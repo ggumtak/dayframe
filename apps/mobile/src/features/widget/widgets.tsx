@@ -637,7 +637,7 @@ function Calendar({
                   clickAction="OPEN_URI"
                   clickActionData={{ uri: overlayQuickAddUri('task', 'Calendar', selectedDate) }}
                   style={{ width: 'match_parent', paddingVertical: 4 }}>
-                  <TextWidget text="일정이 없습니다 · + 눌러 추가" style={{ fontSize: 11, color: palette.faint }} />
+                  <TextWidget text="일정 없음" style={{ fontSize: 11, color: palette.faint }} />
                 </FlexWidget>
               ) : (
                 <FlexWidget style={{ width: 'match_parent' }}>

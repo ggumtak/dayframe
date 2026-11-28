@@ -1,6 +1,6 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 
 const db = new PGlite();
@@ -35,11 +35,10 @@ before(async () => {
     create schema storage;
     create table storage.buckets(id text primary key, name text not null, public boolean not null default false);
   `);
-  for (const file of ["20261121000000_core.sql", "20261121000100_operations.sql", "20261122000000_mcp_connections.sql",
-    "20261122000100_calendar_recurrence.sql", "20261123000000_occurrence_slot.sql",
-    "20261123000100_new_task_date.sql", "20261123000200_duration_and_completion_recurrence.sql",
-    "20261124000000_app_updates.sql"]) {
-    await db.exec(await readFile(new URL("../supabase/migrations/" + file, import.meta.url), "utf8"));
+  // Every migration, in the order Supabase applies them.
+  const migrations = new URL("../supabase/migrations/", import.meta.url);
+  for (const file of (await readdir(migrations)).filter((name) => name.endsWith(".sql")).sort()) {
+    await db.exec(await readFile(new URL(file, migrations), "utf8"));
   }
   await db.query("insert into auth.users values ($1), ($2)", [alice, bob]);
 });
@@ -299,4 +298,60 @@ test("duration_minutes and completion-based recurrence constraints, subtasks vie
     [compId],
   );
   assert.deepEqual(sub.rows, [{ duration_minutes: 15, recurrence_mode: "schedule" }]);
+});
+
+test("an archived habit can be restored, but its archive date cannot be rewritten", async () => {
+  await as("authenticated", alice);
+  const restored = "57555555-5555-4555-8555-555555555555";
+  await db.query("insert into habits(id,name,cadence,timezone,start_date) values ($1,'Read','daily','UTC','2020-01-01')", [restored]);
+  const archivedAt = async () => (await db.query<{ at: string | null }>("select archived_at::text as at from habits where id=$1", [restored])).rows[0].at;
+  // The client's archive time is replaced by the server's.
+  await db.query("update habits set archived_at='2000-01-01T00:00Z' where id=$1", [restored]);
+  const first = await archivedAt();
+  assert.notEqual(first, null);
+  assert.notEqual(first, "2000-01-01 00:00:00+00");
+  await assert.rejects(db.query("update habits set archived_at='2001-01-01T00:00Z' where id=$1", [restored]), { code: "23514" });
+  // Renaming while archived keeps the date.
+  await db.query("update habits set name='Reading' where id=$1", [restored]);
+  assert.equal(await archivedAt(), first);
+  await db.query("update habits set archived_at=null where id=$1", [restored]);
+  assert.equal(await archivedAt(), null);
+  await db.query("insert into habit_logs(habit_id,log_date,status,count) values ($1,(now() at time zone 'UTC')::date,'completed',1)", [restored]);
+  await db.query("update habits set archived_at=now() where id=$1", [restored]);
+  assert.notEqual(await archivedAt(), null);
+  await assert.rejects(db.query("update habits set start_date='2020-01-02' where id=$1", [restored]), { code: "23514" });
+});
+
+test("an offline completion keeps its own time, kept between 30 days ago and now", async () => {
+  await as("authenticated", alice);
+  const completedAt = async (id: string, request: string, at: string | null) => {
+    const rev = (await db.query<{ rev: string }>("select updated_at::text as rev from tasks where id=$1", [id])).rows[0].rev;
+    const result = (await db.query<{ result: { completed_at: string } }>(
+      "select complete_task($1,$2,$3,null,$4) as result", [id, request, rev, at])).rows[0].result;
+    const stored = (await db.query<{ task: string; log: string }>(`select t.completed_at = $3::timestamptz as task,
+      c.completed_at = $3::timestamptz as log from tasks t join task_completions c on c.task_id = t.id
+      where t.id = $1 and c.request_id = $2`, [id, request, result.completed_at])).rows[0];
+    assert.deepEqual(stored, { task: true, log: true });
+    await db.query("update tasks set completed_at=null where id=$1", [id]);
+    return Date.parse(result.completed_at);
+  };
+  const id = (await db.query<{ id: string }>("insert into tasks(title) values ('Offline') returning id")).rows[0].id;
+  const hourAgo = Date.now() - 3_600_000;
+  assert.equal(await completedAt(id, "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1", new Date(hourAgo).toISOString()), hourAgo);
+  const future = await completedAt(id, "a2a2a2a2-a2a2-4a2a-8a2a-a2a2a2a2a2a2", "2999-01-01T00:00Z");
+  assert.ok(Math.abs(future - Date.now()) < 60_000, "a future time is kept at now");
+  const old = await completedAt(id, "a3a3a3a3-a3a3-4a3a-8a3a-a3a3a3a3a3a3", "2000-01-01T00:00Z");
+  assert.ok(Math.abs(old - (Date.now() - 30 * 86_400_000)) < 60_000, "an older time is kept at 30 days ago");
+  const now = await completedAt(id, "a4a4a4a4-a4a4-4a4a-8a4a-a4a4a4a4a4a4", null);
+  assert.ok(Math.abs(now - Date.now()) < 60_000);
+  // Old four-argument callers still resolve to the one function.
+  assert.deepEqual((await db.query("select count(*)::int as n from pg_proc where proname='complete_task'")).rows, [{ n: 1 }]);
+  // A completion-based repeat completed offline may come due again before now, but not before its completion.
+  await db.query("update tasks set due_at=now(), recurrence_rule='FREQ=DAILY', recurrence_mode='completion' where id=$1", [id]);
+  const rev = (await db.query<{ rev: string }>("select updated_at::text as rev from tasks where id=$1", [id])).rows[0].rev;
+  const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
+  await assert.rejects(db.query("select complete_task($1,gen_random_uuid(),$2,$3,$4)",
+    [id, rev, new Date(twoDaysAgo.getTime() - 60_000).toISOString(), twoDaysAgo.toISOString()]), { code: "23514" });
+  await db.query("select complete_task($1,gen_random_uuid(),$2,$3,$4)",
+    [id, rev, new Date(twoDaysAgo.getTime() + 86_400_000).toISOString(), twoDaysAgo.toISOString()]);
 });
