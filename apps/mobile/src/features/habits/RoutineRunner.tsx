@@ -76,6 +76,19 @@ function RoutineRunnerBody({
   const { column } = useLayout();
   const actions = useHabitActions();
 
+  // Callers re-sort their items on every check-in (settled habits sink), so steps follow the order the
+  // runner opened with; fresh logs still come from the latest `items`.
+  const [openOrder] = useState(() => items.map((item) => item.habit.id));
+  const orderedItems = useMemo(() => {
+    const byId = new Map(items.map((item) => [item.habit.id, item]));
+    const ordered = openOrder.flatMap((id) => {
+      const item = byId.get(id);
+      return item ? [item] : [];
+    });
+    const known = new Set(openOrder);
+    return [...ordered, ...items.filter((item) => !known.has(item.habit.id))];
+  }, [items, openOrder]);
+
   const [stepIndex, setStepIndex] = useState(() => {
     const firstOpen = items.findIndex((item) => !isSettledItem(item));
     return firstOpen >= 0 ? firstOpen : 0;
@@ -121,14 +134,14 @@ function RoutineRunnerBody({
     : 0;
   const countdownDone = timerMode?.kind === 'countdown' && countdownRemaining === 0 && elapsedMs > 0;
 
-  const states = useMemo(() => items.map((item) => {
+  const states = useMemo(() => orderedItems.map((item) => {
     const byDate = logsByDate(item.logs);
     const todayLog = byDate.get(item.date);
     const todayCount = todayLog?.count ?? 0;
     const progress = periodProgress(item.habit, item.logs, item.date);
     const settled = progress >= item.habit.target_count || (item.habit.cadence === 'weekly' && todayCount > 0);
     return { item, todayLog, todayCount, progress, settled };
-  }), [items]);
+  }), [orderedItems]);
 
   const safeIndex = Math.max(0, Math.min(stepIndex, Math.max(0, states.length - 1)));
   const current = states[safeIndex];

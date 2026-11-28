@@ -62,7 +62,12 @@ export type TaskPatch = (TaskFields & { preserve_recurrence?: never; expected_du
   | { due_at: Instant; expected_due_at: Instant; preserve_recurrence: true };
 export type TaskInput = TaskFields & Pick<Task, "title"> & Partial<Pick<Task, "id" | "parent_task_id">>;
 export interface TaskTag { user_id: UUID; task_id: UUID; tag_id: UUID }
-export interface CompleteTaskInput { request_id: UUID; expected_updated_at: Instant }
+export interface CompleteTaskInput {
+  request_id: UUID;
+  expected_updated_at: Instant;
+  /** When it was done, for a completion queued offline. The server keeps it between 30 days ago and now. */
+  completed_at?: Instant;
+}
 export interface TaskCompletion {
   task: Task;
   completed_at: Instant;

@@ -130,6 +130,10 @@ async function editResource(request: Request, db: Supabase, table: Resource, fil
   }
 }
 
+function clampInstant(value: Temporal.Instant, min: Temporal.Instant, max: Temporal.Instant): Temporal.Instant {
+  return Temporal.Instant.compare(value, min) < 0 ? min : Temporal.Instant.compare(value, max) > 0 ? max : value;
+}
+
 async function completeTask(request: Request, db: Supabase, id: string) {
   const input = await readJson(request, schema.complete);
   const args = { p_task: id, p_request: input.request_id, p_revision: input.expected_updated_at };
@@ -144,12 +148,17 @@ async function completeTask(request: Request, db: Supabase, id: string) {
   // An occurrence moved earlier than its slot must not come back as its own next occurrence;
   // completion-based repeats anchor from the actual completion time instead.
   const now = Temporal.Now.instant();
+  // An offline completion keeps the time it happened, within the same 30-day window the database applies.
+  const doneAt = input.completed_at === undefined ? now : clampInstant(Temporal.Instant.from(input.completed_at),
+    now.subtract({ hours: 30 * 24 }), now);
   const mode = item.recurrence_mode ?? "schedule";
-  const after = mode === "completion" ? now : occurrenceFloor(item, now);
+  const after = mode === "completion" ? doneAt : occurrenceFloor(item, now);
   const next = item.recurrence_rule && item.recurrence_anchor_at
     ? nextOccurrence(item.recurrence_rule, item.timezone, item.recurrence_anchor_at,
       after, item.all_day, item.recurrence_local_time, mode) : null;
-  return db.rest<TaskCompletion>("rpc/complete_task", {}, "POST", { ...args, p_next_due: next });
+  return db.rest<TaskCompletion>("rpc/complete_task", {}, "POST", {
+    ...args, p_next_due: next, ...(input.completed_at === undefined ? {} : { p_completed_at: doneAt.toString() }),
+  });
 }
 
 async function finishFocus(request: Request, db: Supabase, filter: Record<string, string>) {

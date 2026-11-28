@@ -7,11 +7,12 @@ import { useFocusSessions } from '@/data/focus';
 import { keys } from '@/data/keys';
 import { periodProgress, useHabits } from '@/data/habits';
 import { useDoneToday, useProjects, useSubtaskProgress, useTaskIndex, useTasks } from '@/data/tasks';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { onExternalChange } from '@/features/widget/events';
 import { CALENDAR_RANGE, type WidgetDoneToday, type WidgetFocus, type WidgetHabit } from '@/features/widget/items';
 import { saveWidget } from '@/features/widget/render';
 import { api } from '@/lib/api';
-import { deviceTimeZone, Temporal, today, weekStart } from '@/lib/dates';
+import { deviceTimeZone, logicalToday, Temporal, weekStart } from '@/lib/dates';
 import { countByDate } from '@/lib/occurrences';
 import { type Habit, type HabitLog, nextOccurrence, type Task } from '@/lib/shared';
 
@@ -19,20 +20,24 @@ import { type HabitReminderInfo, listenForReminders, requestReminderPermission, 
 import { useReminderOverrides } from './overrides';
 import { useReminderSettings } from './settings';
 
-function habitFigures(habit: Habit, logs: HabitLog[]): WidgetHabit {
-  const date = today(habit.timezone).toString();
+// The widget counts by the same logical day as the app (a day that starts at `dayStartHour`).
+function habitFigures(habit: Habit, logs: HabitLog[], dayStartHour: number): WidgetHabit {
+  const date = logicalToday(habit.timezone, dayStartHour).toString();
   return {
     id: habit.id, name: habit.name, cadence: habit.cadence, target_count: habit.target_count, timezone: habit.timezone, date,
     todayCount: logs.find((log) => log.log_date === date)?.count ?? 0, progress: periodProgress(habit, logs, date),
   };
 }
 
-function focusFigures(sessions: { id: string; status: string; started_at: string; ended_at: string | null; planned_seconds: number }[]): WidgetFocus {
+function focusFigures(
+  sessions: { id: string; status: string; started_at: string; ended_at: string | null; planned_seconds: number }[],
+  dayStartHour: number,
+): WidgetFocus {
   const zone = deviceTimeZone();
-  const date = today(zone).toString();
+  const date = logicalToday(zone, dayStartHour).toString();
   const running = sessions.find((session) => session.status === 'running');
   const done = sessions.filter((session) => session.status === 'completed' && session.ended_at
-    && Temporal.Instant.from(session.started_at).toZonedDateTimeISO(zone).toPlainDate().toString() === date);
+    && logicalToday(zone, dayStartHour, Temporal.Instant.from(session.started_at)).toString() === date);
   return {
     date, count: done.length,
     seconds: done.reduce((sum, session) => sum + (Date.parse(session.ended_at!) - Date.parse(session.started_at)) / 1000, 0),
@@ -59,11 +64,12 @@ export function BackgroundSync() {
     queries: habits.map((habit) => ({ queryKey: keys.habitLogs(habit.id), queryFn: () => api.habitLogs(habit.id) })),
   });
   const { data: sessions } = useFocusSessions();
+  const { dayStartHour } = usePersonalPrefs();
 
   const habitsReady = allHabits !== undefined && habitLogs.every((query) => query.data !== undefined);
-  const widgetHabits = habitsReady ? habits.map((habit, index) => habitFigures(habit, habitLogs[index].data!)) : undefined;
-  const widgetFocus = sessions ? focusFigures(sessions) : undefined;
-  const todayKey = today(deviceTimeZone()).toString();
+  const widgetHabits = habitsReady ? habits.map((habit, index) => habitFigures(habit, habitLogs[index].data!, dayStartHour)) : undefined;
+  const widgetFocus = sessions ? focusFigures(sessions, dayStartHour) : undefined;
+  const todayKey = logicalToday(deviceTimeZone(), dayStartHour).toString();
   const doneToday: WidgetDoneToday = { date: todayKey, count: doneTodayItems.length };
 
   const signature = JSON.stringify([
@@ -86,7 +92,7 @@ export function BackgroundSync() {
         settings: options, overrides: own, widgetHabits: habitRows, widgetFocus: focus,
       } = latest.current;
       const names = new Map((groups ?? []).map((project) => [project.id, project.name]));
-      const month = today(deviceTimeZone()).toPlainYearMonth();
+      const month = Temporal.PlainDate.from(doneInfo.date).toPlainYearMonth();
       const end = month.add({ months: CALENDAR_RANGE.ahead });
       const calendar = countByDate(list, month.subtract({ months: CALENDAR_RANGE.back }).toPlainDate({ day: 1 }),
         end.toPlainDate({ day: end.daysInMonth }), nextOccurrence);

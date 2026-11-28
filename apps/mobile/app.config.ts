@@ -40,7 +40,8 @@ const config: ExpoConfig = {
     package: 'com.ggumtak.dayframe',
     versionCode,
     adaptiveIcon: {
-      backgroundColor: '#3574F0',
+      backgroundColor: '#12302A',
+      backgroundImage: './assets/images/android-icon-background.png',
       foregroundImage: './assets/images/android-icon-foreground.png',
       monochromeImage: './assets/images/android-icon-monochrome.png',
     },
@@ -77,12 +78,12 @@ const config: ExpoConfig = {
       },
     }],
     ['expo-splash-screen', {
-      backgroundColor: '#FFFFFF',
+      backgroundColor: '#F5F0E4',
       image: './assets/images/splash-icon.png',
       imageWidth: 96,
       // No dark image: the logo is the same, and Android falls back to the light drawables at night
       // instead of shipping a second copy at every density.
-      dark: { backgroundColor: '#15171A' },
+      dark: { backgroundColor: '#0E201C' },
     }],
     // The UI is Korean only, so the APK keeps only Korean translations of library strings (AndroidX, Material,
     // React Native) next to the default (English) ones: about 0.7 MB less resources.arsc than all 85 languages.
@@ -102,7 +103,7 @@ const config: ExpoConfig = {
       },
     }],
     // The status-bar icon is drawn from the PNG's alpha: a white mark on transparency (scripts/notification-icon.mjs).
-    ['expo-notifications', { icon: './assets/images/notification-icon.png', color: '#2B66E0' }],
+    ['expo-notifications', { icon: './assets/images/notification-icon.png', color: '#8A6A1E' }],
     // Keeps the AI 비서 key (Android Keystore) out of Android Auto Backup, where it could not be decrypted anyway.
     'expo-secure-store',
     // previewImage is what the home screen's widget picker shows; redraw with scripts/widget-previews.mjs.

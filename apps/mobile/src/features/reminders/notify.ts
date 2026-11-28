@@ -22,9 +22,9 @@ import { loadReminderSettings } from './settings';
 
 /**
  * The Android notification accent (small icon and action text). A native setting the theme cannot reach, so it is the
- * default blue accent from src/theme (and app.config.ts), for task and habit alerts alike.
+ * palette's gold, for task and habit alerts alike.
  */
-const NOTIFICATION_COLOR = '#2B66E0';
+const NOTIFICATION_COLOR = '#8A6A1E';
 
 const CHANNEL = 'task-reminders';
 const CATEGORY = 'task-actions';
@@ -179,7 +179,14 @@ export async function syncReminders(
     const id = request.identifier;
     // Habit data not loaded yet says nothing about habit alerts, so those already scheduled stay.
     if ((id.startsWith(HABIT_PREFIX) || id.startsWith(HABIT_SNOOZE_PREFIX)) && extra.habits === undefined) continue;
-    if (id.startsWith(REMINDER_PREFIX) || id.startsWith(HABIT_PREFIX) || id.startsWith(BRIEFING_PREFIX)) {
+    // 'habit-snooze-…' also starts with 'habit-', so the snooze rule comes first.
+    if (id.startsWith(HABIT_SNOOZE_PREFIX)) {
+      const parsed = parseHabitReminderId(id);
+      const habit = parsed ? habits.get(parsed.habitId) : undefined;
+      if (!habit || (habit.doneThrough && Temporal.PlainDate.compare(Temporal.PlainDate.from(parsed!.date), Temporal.PlainDate.from(habit.doneThrough)) <= 0)) {
+        await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+      }
+    } else if (id.startsWith(REMINDER_PREFIX) || id.startsWith(HABIT_PREFIX) || id.startsWith(BRIEFING_PREFIX)) {
       const want = wanted.get(id);
       if (want && request.content.data?.signature === want.signature) kept.add(id);
       else await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
@@ -188,12 +195,6 @@ export async function syncReminders(
       const parsed = parseReminderId(id);
       const task = parsed ? byId.get(parsed.taskId) : undefined;
       if (!task || !task.due_at || Date.parse(task.due_at) !== Date.parse(parsed!.occurrence)) {
-        await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
-      }
-    } else if (id.startsWith(HABIT_SNOOZE_PREFIX)) {
-      const parsed = parseHabitReminderId(id);
-      const habit = parsed ? habits.get(parsed.habitId) : undefined;
-      if (!habit || (habit.doneThrough && Temporal.PlainDate.compare(Temporal.PlainDate.from(parsed!.date), Temporal.PlainDate.from(habit.doneThrough)) <= 0)) {
         await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
       }
     }
