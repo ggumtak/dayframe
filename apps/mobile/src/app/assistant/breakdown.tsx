@@ -56,7 +56,7 @@ export default function Breakdown() {
   else body = <Picker tasks={roots} subtasks={children} />;
 
   return (
-    <AiScreen title="큰 일 쪼개기" subtitle={task?.title}>
+    <AiScreen title={task?.title ?? '큰 일 쪼개기'}>
       <KeyGate>{body}</KeyGate>
     </AiScreen>
   );

@@ -5,7 +5,7 @@ import type { StartOfWeek } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { type PlainDate, weekdayLabels } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { leadingBlanks, summarizeYear, yearSummaryText } from '@/lib/yearView';
+import { leadingBlanks, summarizeYear } from '@/lib/yearView';
 import { type Colors, fontFamily, space, useTheme } from '@/theme';
 
 import { IconButton, Txt } from './ui';
@@ -56,7 +56,6 @@ export function YearCalendar({ year, today, counts, columns = 3, onYearChange, o
   const names = useMemo(() => weekdayLabels(startOfWeek), [startOfWeek]);
   const months = useMemo(() => summarizeYear(counts, year), [counts, year]);
   const colours = useMemo(() => palette(colors), [colors]);
-  const summary = useMemo(() => yearSummaryText(months), [months]);
   // Three columns keep the phone's exact 31 %; more share the row with the same ~3 % gaps.
   const monthWidth = useMemo(() => ({ width: columns === 3 ? '31%' : `${(100 - (columns - 1) * 3) / columns}%` } as const), [columns]);
 
@@ -79,7 +78,6 @@ export function YearCalendar({ year, today, counts, columns = 3, onYearChange, o
           <IconButton name="chevron-right" label="다음 해" onPress={() => onYearChange(year + 1)} />
         </View>
       </View>
-      <Txt variant="small" tone="muted" tabular style={styles.summary}>{summary}</Txt>
       <View style={styles.grid}>
         {months.map((entry) => (
           <MonthBlock
@@ -90,13 +88,6 @@ export function YearCalendar({ year, today, counts, columns = 3, onYearChange, o
             startOfWeek={startOfWeek} names={names}
             colours={colours} width={monthWidth} onPick={onPickMonth} />
         ))}
-      </View>
-      <View style={styles.legend} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <Txt variant="caption" tone="faint">적음</Txt>
-        {colours.fills.map((fill, level) => (
-          <View key={level} style={[styles.swatch, level ? { backgroundColor: fill } : { borderWidth: 1, borderColor: colors.border }]} />
-        ))}
-        <Txt variant="caption" tone="faint">많음</Txt>
       </View>
     </View>
   );
@@ -157,8 +148,7 @@ const MonthBlock = memo(function MonthBlock({ year, month, levels, total, todayD
 const CELL = '14.2857%';
 
 const styles = StyleSheet.create({
-  nav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  summary: { textAlign: 'center', marginBottom: space.md },
+  nav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: space.md },
   grid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: space.lg, justifyContent: 'space-between' },
   monthTitle: { fontFamily, fontSize: 13, lineHeight: 18, fontWeight: '700', fontVariant: ['tabular-nums'], marginBottom: 2, paddingLeft: 2 },
   row: { flexDirection: 'row', flexWrap: 'wrap' },
@@ -169,7 +159,4 @@ const styles = StyleSheet.create({
   weekday: { width: CELL, fontFamily, fontSize: 9, lineHeight: 14, fontWeight: '500', textAlign: 'center' },
   dayText: { fontFamily, fontSize: 9, lineHeight: 12, textAlign: 'center', fontVariant: ['tabular-nums'], includeFontPadding: false },
   todayText: { fontWeight: '800' },
-  // Left-aligned so the floating + button at the bottom right never covers it.
-  legend: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 4, marginTop: space.lg },
-  swatch: { width: 12, height: 12, borderRadius: 3 },
 });

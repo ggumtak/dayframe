@@ -169,11 +169,10 @@ export default function Plan() {
       </>
     );
   } else if (!candidates.length) {
-    body = <EmptyState icon="check-circle" title="오늘 할 일이 없습니다" message="오늘 예정되거나 지연된 할 일이 없습니다." />;
+    body = <EmptyState title="오늘 할 일 없음" />;
   } else {
     body = (
       <>
-        <Txt variant="small" tone="muted">오늘·지연 할 일 {candidates.length}개</Txt>
         <Stepper label="시작 시간" value={prefs.dayStart} min={0} max={prefs.dayEnd - 60} onChange={(dayStart) => setAiPrefs({ dayStart })} />
         <Stepper label="종료 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
         {!span ? (
