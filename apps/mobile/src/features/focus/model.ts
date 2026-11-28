@@ -2,9 +2,12 @@ import { Temporal } from '@js-temporal/polyfill';
 
 export type FocusMode = 'pomodoro' | 'timer' | 'stopwatch';
 
-/** Backend `focus_sessions.planned_seconds` accepts 60..28800 (1..480 minutes). */
+/**
+ * Backend `focus_sessions.planned_seconds` accepts 60..28800 (1..480 minutes). Timers stop one minute short of that:
+ * a planned 28800 seconds is how a stopwatch session is told apart (STOPWATCH_MAX_SECONDS).
+ */
 export const FOCUS_LIMITS = {
-  focus: { min: 1, max: 480 },
+  focus: { min: 1, max: 479 },
   shortBreak: { min: 1, max: 60 },
   longBreak: { min: 1, max: 90 },
   rounds: { min: 2, max: 8 },
@@ -78,12 +81,17 @@ export interface FocusDayBar {
 
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
 
-/** Aggregates completed focus sessions across the last 7 local calendar days for the Focus analytics chart. */
+/**
+ * Aggregates completed focus sessions across the last 7 logical days (each starting at `dayStartHour`, as
+ * `logicalToday` in lib/dates counts them) for the Focus analytics chart. `todayDate` is the logical today.
+ */
 export function weeklyFocusStats(
   sessions: { status: string; started_at: string; ended_at: string | null }[],
   todayDate: Temporal.PlainDate,
   timeZone: string,
+  dayStartHour = 0,
 ): { days: FocusDayBar[]; totalSeconds: number; totalCount: number; maxMinutes: number } {
+  const shift = Math.max(0, Math.min(5, Math.round(dayStartHour)));
   const buckets = new Map<string, { seconds: number; count: number }>();
   const dates = Array.from({ length: 7 }, (_, index) => todayDate.subtract({ days: 6 - index }));
   for (const d of dates) buckets.set(d.toString(), { seconds: 0, count: 0 });
@@ -92,7 +100,8 @@ export function weeklyFocusStats(
   let totalCount = 0;
   for (const session of sessions) {
     if (session.status !== 'completed' || !session.ended_at) continue;
-    const dayKey = Temporal.Instant.from(session.started_at).toZonedDateTimeISO(timeZone).toPlainDate().toString();
+    const dayKey = Temporal.Instant.from(session.started_at).subtract({ hours: shift })
+      .toZonedDateTimeISO(timeZone).toPlainDate().toString();
     const bucket = buckets.get(dayKey);
     if (!bucket) continue;
     const secs = Math.max(0, (Date.parse(session.ended_at) - Date.parse(session.started_at)) / 1000);

@@ -21,7 +21,7 @@ import { analyzeTask, nextOccurrence, type Priority, type Task } from '@/lib/sha
 
 import {
   adjustCalendar, CALENDAR_RANGE, type CalendarCell, calendarDateLabel, calendarDateRows, calendarGrid,
-  focusState, habitToday, snapshotTasks, todayOverview, todayWidgetItems, upcomingRows,
+  completedFocusEnd, focusState, habitToday, snapshotTasks, staleFocusFinish, todayOverview, todayWidgetItems, upcomingRows,
   type WidgetDoneToday, type WidgetFocus, type WidgetHabit, type WidgetSnapshot, type WidgetTask, widgetRows,
 } from './items';
 import { externalChange } from './events';
@@ -33,6 +33,7 @@ const ACCENT_KEY = 'dayframe-accent';
 const FOCUS_PREFS_KEY = 'dayframe-focus-prefs';
 const FOCUS_MOD_KEY = 'dayframe-focus-session-mod';
 const PERSONAL_PREFS_KEY = 'dayframe-personal-prefs-v1';
+const PENDING_ADDS_KEY = 'dayframe-widget-pending-adds';
 
 function syncOverlayAccent(accent: AccentId): void {
   try {
@@ -170,8 +171,8 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
         signedIn, notice, accent,
         running: state.running,
         endsAt: state.endsAt ? formatWidgetClock(state.endsAt, timeFormat) : null,
-        count: sameLogicalDay ? snapshot.focus!.count : state.count,
-        minutes: sameLogicalDay ? Math.round(snapshot.focus!.seconds / 60) : state.minutes,
+        count: sameLogicalDay ? snapshot.focus!.count : 0,
+        minutes: sameLogicalDay ? Math.round(snapshot.focus!.seconds / 60) : 0,
         plannedMinutes: state.running ? Math.round(state.running.plannedSeconds / 60) : null,
         presets: prefs.focusPresets,
         primaryMinutes: prefs.focusPrimaryMinutes,
@@ -292,6 +293,7 @@ export async function widgetHabitChanged(habitId: string, date: string, todayCou
 async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise<WidgetSnapshot> {
   if (!snapshot.signedIn) return snapshot;
   try {
+    await retryPendingQuickAdds().catch(() => {});
     const zone = deviceTimeZone();
     const prefs = await readWidgetPrefs();
     const todayDate = logicalToday(zone, prefs.dayStartHour);
@@ -364,22 +366,38 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
   }
 }
 
+// Check-ins reach the server in the order they were tapped, so a later count never lands before an earlier one.
+let habitWrites: Promise<unknown> = Promise.resolve();
+
 async function checkInHabit(id: string): Promise<void> {
-  const [snapshot, prefs] = await Promise.all([readSnapshot(), readWidgetPrefs()]);
-  const habit = snapshot.habits?.find((item) => item.id === id);
-  if (!habit) return;
-  const logicalNow = prefs.dayStartHour > 0 ? Date.now() - prefs.dayStartHour * 3_600_000 : Date.now();
-  const today = habitToday(habit, logicalNow);
-  const next = nextCheckIn(habit, today.todayCount, today.progress);
-  const delta = next.count - today.todayCount;
-  const changed = (item: WidgetHabit): WidgetHabit => (item.id !== id ? item
-    : { ...item, date: today.date, todayCount: next.count, progress: Math.max(0, today.progress + delta) });
-  await update((current) => ({ ...current, notice: null, habits: current.habits?.map(changed) }));
+  const prefs = await readWidgetPrefs();
+  // The next count is worked out inside the queue from the newest snapshot, so two quick taps make two check-ins.
+  const tap: { habit?: WidgetHabit; date?: string; next?: ReturnType<typeof nextCheckIn> } = {};
+  await update((current) => {
+    const habit = current.habits?.find((item) => item.id === id);
+    if (!habit) return current;
+    const logicalNow = prefs.dayStartHour > 0 ? Date.now() - prefs.dayStartHour * 3_600_000 : Date.now();
+    const today = habitToday(habit, logicalNow);
+    const next = nextCheckIn(habit, today.todayCount, today.progress);
+    const delta = next.count - today.todayCount;
+    Object.assign(tap, { habit, date: today.date, next });
+    return {
+      ...current, notice: null,
+      habits: current.habits?.map((item) => (item.id !== id ? item
+        : { ...item, date: today.date, todayCount: next.count, progress: Math.max(0, today.progress + delta) })),
+    };
+  });
+  const { habit, date, next } = tap;
+  if (!habit || !date || !next) return;
+  const write = habitWrites.then(async () => {
+    if (next.status === null) await api.deleteHabitLog(id, date);
+    else await api.setHabitLog(id, date, { status: next.status, count: next.count });
+  });
+  habitWrites = write.catch(() => {});
   try {
-    if (next.status === null) await api.deleteHabitLog(id, today.date);
-    else await api.setHabitLog(id, today.date, { status: next.status, count: next.count });
+    await write;
     // A goal met here needs no reminder later today.
-    if (next.reaches) await cancelHabitAlert(id, today.date);
+    if (next.reaches) await cancelHabitAlert(id, date);
     externalChange();
   } catch {
     // Put the figures back so the widget never shows a check the server does not have.
@@ -387,15 +405,36 @@ async function checkInHabit(id: string): Promise<void> {
   }
 }
 
+/** The pause and +5분 bookkeeping the app keeps for session `id` (shared through FOCUS_MOD_KEY). */
+async function readFocusMod(id: string): Promise<FocusSessionMod> {
+  const empty: FocusSessionMod = { id, pausedAt: null, pausedMs: 0, extraSeconds: 0 };
+  try {
+    const raw = await AsyncStorage.getItem(FOCUS_MOD_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<FocusSessionMod>;
+    if (parsed.id !== id) return empty;
+    return {
+      id,
+      pausedAt: typeof parsed.pausedAt === 'number' ? parsed.pausedAt : null,
+      pausedMs: typeof parsed.pausedMs === 'number' ? parsed.pausedMs : 0,
+      extraSeconds: typeof parsed.extraSeconds === 'number' ? parsed.extraSeconds : 0,
+    };
+  } catch {
+    // A malformed payload says nothing about this session.
+    return empty;
+  }
+}
+
 /**
- * Records a session whose time ran out as completed. Only the Focus tab does this on its own, so a session
- * started here would otherwise stay "running" on the server and block the next one.
+ * Records a session whose time ran out (see staleFocusFinish). Only the Focus tab does this on its own, so a
+ * session started here would otherwise stay "running" on the server and block the next one.
+ * `plannedSeconds` includes any +5분 extensions.
  */
 async function closeStale(running: { id: string; startedAt: string; plannedSeconds: number } | null | undefined): Promise<void> {
   if (!running) return;
-  const end = Date.parse(running.startedAt) + running.plannedSeconds * 1000;
-  if (end > Date.now()) return;
-  await api.finishFocus(running.id, { status: 'completed', ended_at: new Date(end).toISOString() }).catch(() => {});
+  const finish = staleFocusFinish(running, await readFocusMod(running.id), Date.now());
+  if (!finish) return;
+  await api.finishFocus(running.id, { status: finish.status, ended_at: new Date(finish.endedAt).toISOString() }).catch(() => {});
 }
 
 async function startFocus(minutes: number): Promise<void> {
@@ -411,15 +450,19 @@ async function startFocus(minutes: number): Promise<void> {
       // Another session is still open on the server: finish it if its time is up, then try once more.
       const open = (await api.focusSessions()).find((session) => session.status === 'running');
       if (!open) throw error;
-      const end = Date.parse(open.started_at) + open.planned_seconds * 1000;
-      if (end > Date.now()) {
+      const openMod = await readFocusMod(open.id);
+      const openRunning = {
+        id: open.id, startedAt: open.started_at,
+        plannedSeconds: open.planned_seconds + (open.planned_seconds === STOPWATCH_MAX_SECONDS ? 0 : openMod.extraSeconds),
+      };
+      if (!staleFocusFinish(openRunning, openMod, Date.now())) {
         await update((current) => ({
           ...current, notice: null,
-          focus: { ...(current.focus ?? { date: '', count: 0, seconds: 0 }), running: { id: open.id, startedAt: open.started_at, plannedSeconds: open.planned_seconds } },
+          focus: { ...(current.focus ?? { date: '', count: 0, seconds: 0 }), running: openRunning },
         }));
         return;
       }
-      await closeStale({ id: open.id, startedAt: open.started_at, plannedSeconds: open.planned_seconds });
+      await closeStale(openRunning);
       await start();
     }
   } catch (error) {
@@ -432,6 +475,8 @@ async function startFocus(minutes: number): Promise<void> {
   }));
   setFocusSessionMod(EMPTY_SESSION_MOD);
   await AsyncStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
+  // A break alert the app scheduled for an earlier round has nothing to announce now.
+  await cancelAlert('rest');
   await scheduleAlert('focus', Date.parse(startedAt) + minutes * 60_000, `집중 ${minutes}분 완료`, `${minutes >= 50 ? 10 : 5}분 쉬어 가세요.`);
   externalChange();
 }
@@ -449,6 +494,7 @@ async function stopFocus(id: string): Promise<void> {
     return;
   }
   await cancelAlert('focus');
+  await cancelAlert('rest');
   setFocusSessionMod(EMPTY_SESSION_MOD);
   await AsyncStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
   await update((current) => ({ ...current, notice: null, focus: current.focus ? { ...current.focus, running: null } : null }));
@@ -461,24 +507,7 @@ async function extendFocus(id: string, addSeconds: number): Promise<void> {
   const running = snapshot.focus?.running;
   if (!running || (id && running.id !== id) || running.plannedSeconds === STOPWATCH_MAX_SECONDS) return;
 
-  let existingMod: FocusSessionMod = { id: running.id, pausedAt: null, pausedMs: 0, extraSeconds: 0 };
-  try {
-    const raw = await AsyncStorage.getItem(FOCUS_MOD_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<FocusSessionMod>;
-      if (parsed.id === running.id) {
-        existingMod = {
-          id: running.id,
-          pausedAt: typeof parsed.pausedAt === 'number' ? parsed.pausedAt : null,
-          pausedMs: typeof parsed.pausedMs === 'number' ? parsed.pausedMs : 0,
-          extraSeconds: typeof parsed.extraSeconds === 'number' ? parsed.extraSeconds : 0,
-        };
-      }
-    }
-  } catch {
-    // Ignore malformed mod payload and start fresh for this running session.
-  }
-
+  const existingMod = await readFocusMod(running.id);
   const nextMod: FocusSessionMod = { ...existingMod, extraSeconds: existingMod.extraSeconds + delta };
   setFocusSessionMod(nextMod);
   await AsyncStorage.setItem(FOCUS_MOD_KEY, JSON.stringify(nextMod)).catch(() => {});
@@ -497,6 +526,8 @@ async function extendFocus(id: string, addSeconds: number): Promise<void> {
   if (nextEndMs > Date.now()) {
     await scheduleAlert('focus', nextEndMs, `집중 ${totalMinutes}분 완료`, `${totalMinutes >= 50 ? 10 : 5}분 쉬어 가세요.`);
   }
+  // The break alert the app scheduled with the round would now ring early; the app sets it again when the break starts.
+  await cancelAlert('rest');
   externalChange();
 }
 
@@ -507,18 +538,19 @@ async function completeFocus(id: string, prefs: WidgetRenderPrefs): Promise<void
   if (!targetId) return;
 
   const nowMs = Date.now();
-  const nowIso = new Date(nowMs).toISOString();
-  const elapsedSeconds = running && running.id === targetId
-    ? Math.max(1, Math.round((nowMs - Date.parse(running.startedAt)) / 1000))
-    : 0;
+  const known = running && running.id === targetId ? running : null;
+  // Net of pauses and never past the planned length, as the Focus tab records it.
+  const endMs = known ? completedFocusEnd(known, await readFocusMod(known.id), nowMs) : nowMs;
+  const elapsedSeconds = known ? Math.max(1, Math.round((endMs - Date.parse(known.startedAt)) / 1000)) : 0;
   try {
-    await api.finishFocus(targetId, { status: 'completed', ended_at: nowIso });
+    await api.finishFocus(targetId, { status: 'completed', ended_at: new Date(endMs).toISOString() });
   } catch {
     await update((current) => ({ ...current, notice: '연결되지 않아 완료하지 못했습니다' }));
     return;
   }
 
   await cancelAlert('focus');
+  await cancelAlert('rest');
   setFocusSessionMod(EMPTY_SESSION_MOD);
   await AsyncStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
   const todayKey = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
@@ -539,8 +571,10 @@ async function completeFocus(id: string, prefs: WidgetRenderPrefs): Promise<void
   externalChange();
 }
 
-function resolveQuickAddDate(defaultDate: string, zone: string, dayStartHour: number): { due_at: string | null; all_day: boolean } {
-  const todayDate = logicalToday(zone, dayStartHour);
+function resolveQuickAddDate(
+  defaultDate: string, zone: string, dayStartHour: number, at: Temporal.Instant,
+): { due_at: string | null; all_day: boolean } {
+  const todayDate = logicalToday(zone, dayStartHour, at);
   const normalized = defaultDate.trim().toLowerCase();
   if (normalized === 'none') return { due_at: null, all_day: false };
   if (normalized === 'tomorrow') return { due_at: instantFor(todayDate.add({ days: 1 }), null, zone), all_day: true };
@@ -555,17 +589,109 @@ function resolveQuickAddDate(defaultDate: string, zone: string, dayStartHour: nu
   return { due_at: instantFor(todayDate, null, zone), all_day: true };
 }
 
+/** A widget quick add the server has not taken yet, kept until it does (retried by retryPendingQuickAdds). */
+interface PendingQuickAdd {
+  /** The task id, the same on every try, so a try that did reach the server is not added twice. */
+  id: string;
+  text: string;
+  defaultDate: string;
+  priority: number | null;
+  /** When it was typed: "내일" and the default date mean the day it was typed, not the day it is retried. */
+  at: string;
+}
+
+let pendingAddsQueue: Promise<unknown> = Promise.resolve();
+
+function changePendingAdds(change: (items: PendingQuickAdd[]) => PendingQuickAdd[]): Promise<void> {
+  const run = pendingAddsQueue.then(async () => {
+    let items: PendingQuickAdd[] = [];
+    try {
+      const raw = await AsyncStorage.getItem(PENDING_ADDS_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        items = parsed.filter((item): item is PendingQuickAdd => !!item && typeof item.id === 'string'
+          && typeof item.text === 'string' && typeof item.defaultDate === 'string' && typeof item.at === 'string');
+      }
+    } catch {
+      // A malformed list is dropped.
+    }
+    const next = change(items);
+    if (next.length) await AsyncStorage.setItem(PENDING_ADDS_KEY, JSON.stringify(next));
+    else await AsyncStorage.removeItem(PENDING_ADDS_KEY);
+  });
+  pendingAddsQueue = run.catch(() => {});
+  return run.catch(() => {});
+}
+
+/** A failure worth trying again later: no connection, the server busy or down, or the session briefly expired. */
+function retryable(error: unknown): boolean {
+  if (!(error instanceof ApiFailure)) return true;
+  return error.status >= 500 || error.status === 401 || error.status === 408 || error.status === 429;
+}
+
 async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPrefs): Promise<void> {
-  const rawText = String(data.text ?? '').trim();
-  if (!rawText) return;
-  const defaultDate = String(data.defaultDate ?? 'today').trim();
+  const text = String(data.text ?? '').trim();
+  if (!text) return;
   const rawPriority = Number(data.priority);
+  const item: PendingQuickAdd = {
+    id: uuid(),
+    text,
+    defaultDate: String(data.defaultDate ?? 'today').trim(),
+    priority: Number.isFinite(rawPriority) ? rawPriority : null,
+    at: new Date().toISOString(),
+  };
+  const outcome = await addQuickTask(item, prefs, true);
+  if (outcome === 'retry') await changePendingAdds((items) => [...items.filter((other) => other.id !== item.id), item]);
+}
+
+let retryingAdds: Promise<void> | null = null;
+
+/** Sends the widget quick adds that failed earlier; called before each widget fetch and when the app starts. */
+export function retryPendingQuickAdds(): Promise<void> {
+  retryingAdds ??= (async () => {
+    try {
+      await pendingAddsQueue;
+      const raw = await AsyncStorage.getItem(PENDING_ADDS_KEY).catch(() => null);
+      if (!raw) return;
+      let items: PendingQuickAdd[] = [];
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed)) items = parsed as PendingQuickAdd[];
+      } catch {
+        // changePendingAdds below drops a malformed list.
+      }
+      const prefs = await readWidgetPrefs();
+      const settled = new Set<string>();
+      for (const item of items) {
+        if (!item || typeof item.id !== 'string') continue;
+        // An entry that cannot even be read back (a broken `at`) is dropped rather than retried forever.
+        const outcome = await addQuickTask(item, prefs, false).catch(() => 'dropped' as const);
+        if (outcome !== 'retry') settled.add(item.id);
+        // Still offline: the rest would fail the same way.
+        else break;
+      }
+      await changePendingAdds((current) => current.filter((item) => !settled.has(item.id)));
+    } finally {
+      retryingAdds = null;
+    }
+  })();
+  return retryingAdds;
+}
+
+/**
+ * Creates one quick-add task. A first try (`fresh`) shows the task in the widget at once and takes it back if
+ * the server does not accept it; 'retry' means it should be kept and sent again later.
+ */
+async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fresh: boolean): Promise<'done' | 'retry' | 'dropped'> {
+  const { id, text: rawText, defaultDate } = item;
+  const rawPriority = item.priority ?? Number.NaN;
   const zone = deviceTimeZone();
+  const typedAt = Temporal.Instant.from(item.at);
 
   let parsed: ReturnType<typeof analyzeTask>['task'] | null = null;
   let hasExplicitPriority = false;
   try {
-    const analysis = analyzeTask({ text: rawText, timezone: zone, now: new Date().toISOString() });
+    const analysis = analyzeTask({ text: rawText, timezone: zone, now: item.at });
     if (analysis.task.title) {
       parsed = analysis.task;
       hasExplicitPriority = analysis.tokens.some((token) => token.kind === 'priority');
@@ -582,11 +708,10 @@ async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPr
   const title = parsed?.title?.trim() || rawText;
   const schedule = parsed?.due_at
     ? { due_at: parsed.due_at, all_day: parsed.all_day }
-    : resolveQuickAddDate(defaultDate, zone, prefs.dayStartHour);
+    : resolveQuickAddDate(defaultDate, zone, prefs.dayStartHour, typedAt);
 
-  const id = uuid();
   const nowIso = new Date().toISOString();
-  const optimistic: WidgetTask | null = schedule.due_at ? {
+  const optimistic: WidgetTask | null = fresh && schedule.due_at ? {
     id,
     title,
     due_at: schedule.due_at,
@@ -613,13 +738,14 @@ async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPr
     });
   }
 
+  let created: Task;
+  let matchedProject: { id: string; name: string } | undefined;
   try {
-    let matchedProject: { id: string; name: string } | undefined;
     if (parsed?.project) {
       const projects = await api.projects().catch(() => []);
       matchedProject = projects.find((project) => project.name.toLowerCase() === parsed!.project!.toLowerCase());
     }
-    const created = await api.createTask({
+    created = await api.createTask({
       id,
       title,
       priority,
@@ -630,33 +756,40 @@ async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPr
       ...(parsed?.duration_minutes ? { duration_minutes: parsed.duration_minutes } : {}),
       ...(matchedProject ? { project_id: matchedProject.id } : {}),
     });
-    if (parsed?.tags?.length) {
-      const existingTags = await api.tags().catch(() => []);
-      const tagMap = new Map(existingTags.map((tag) => [tag.name.toLowerCase(), tag.id]));
-      await Promise.allSettled(parsed.tags.map((name) => {
-        const tagId = tagMap.get(name.toLowerCase());
-        return tagId ? api.attachTag(created.id, tagId) : Promise.resolve();
+  } catch (error) {
+    // A conflict on this id means an earlier try did reach the server.
+    if (!fresh && error instanceof ApiFailure && error.status === 409) {
+      externalChange();
+      return 'done';
+    }
+    const again = retryable(error);
+    if (fresh) {
+      await update((current) => ({
+        ...current,
+        notice: again ? '연결되면 추가합니다' : '추가하지 못했습니다',
+        tasks: current.tasks.filter((task) => task.id !== id),
+        calendar: optimistic ? adjustCalendar(current.calendar, optimistic, null) : current.calendar,
       }));
     }
-    await update((current) => {
-      const nextSnapshot = withTask(current, id, created);
-      if (matchedProject) {
-        return {
-          ...nextSnapshot,
-          tasks: nextSnapshot.tasks.map((task) => (task.id === created.id ? { ...task, projectName: matchedProject!.name } : task)),
-        };
-      }
-      return nextSnapshot;
-    });
-    externalChange();
-  } catch {
-    await update((current) => ({
-      ...current,
-      notice: '연결되지 않아 추가하지 못했습니다',
-      tasks: current.tasks.filter((task) => task.id !== id),
-      calendar: optimistic ? adjustCalendar(current.calendar, optimistic, null) : current.calendar,
+    return again ? 'retry' : 'dropped';
+  }
+
+  if (parsed?.tags?.length) {
+    const existingTags = await api.tags().catch(() => []);
+    const tagMap = new Map(existingTags.map((tag) => [tag.name.toLowerCase(), tag.id]));
+    await Promise.allSettled(parsed.tags.map((name) => {
+      const tagId = tagMap.get(name.toLowerCase());
+      return tagId ? api.attachTag(created.id, tagId) : Promise.resolve();
     }));
   }
+  await update((current) => {
+    const nextSnapshot = withTask(current, id, created);
+    return matchedProject
+      ? { ...nextSnapshot, tasks: nextSnapshot.tasks.map((task) => (task.id === created.id ? { ...task, projectName: matchedProject!.name } : task)) }
+      : nextSnapshot;
+  });
+  externalChange();
+  return 'done';
 }
 
 async function quickAddHabit(data: Record<string, unknown>, prefs: WidgetRenderPrefs): Promise<void> {
@@ -757,13 +890,18 @@ async function postponeTask(id: string, occurrence: string, prefs: WidgetRenderP
   }
 }
 
+/**
+ * Where 오늘로 puts an overdue task: today at its own time, or all-day today when that time has already passed.
+ * A repeating task keeps its time: turning it all-day would rewrite the whole series, so only the server's
+ * reschedule (which moves just this occurrence) touches it.
+ */
 function rescheduledOverdueFields(
-  task: Pick<Task, 'due_at' | 'all_day' | 'timezone'>,
+  task: Pick<Task, 'due_at' | 'all_day' | 'timezone' | 'recurrence_rule'>,
   nowMs: number,
 ): { due_at: string; all_day: boolean } {
   const targetDay = todayInZone(task.timezone);
   const candidate = instantFor(targetDay, dueMinutes(task), task.timezone);
-  if (!task.all_day && Date.parse(candidate) < nowMs) {
+  if (!task.all_day && !task.recurrence_rule && Date.parse(candidate) < nowMs) {
     return { due_at: instantFor(targetDay, null, task.timezone), all_day: true };
   }
   return { due_at: candidate, all_day: task.all_day };
@@ -786,7 +924,7 @@ async function rescheduleOverdueTasks(): Promise<void> {
 
   try {
     const pastWallClock = (await api.openTasks()).filter((task) => (
-      dueBucket(task) === 'overdue' && !task.all_day && rescheduledOverdueFields(task, nowMs).all_day
+      dueBucket(task) === 'overdue' && !task.all_day && !task.recurrence_rule && rescheduledOverdueFields(task, nowMs).all_day
     ));
     for (const task of pastWallClock) {
       try {

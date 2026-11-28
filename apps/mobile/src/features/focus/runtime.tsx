@@ -137,6 +137,16 @@ function targetsMatch(session: Pick<FocusSession, 'task_id' | 'habit_id'>, next:
   return session.habit_id === next.id && !session.task_id;
 }
 
+/** The "break is over" alert, scheduled at the round's start (see scheduleRunningAlert) and again when a break begins. */
+function scheduleRestAlert(at: number, long: boolean): Promise<void> {
+  return scheduleAlert(
+    'rest',
+    at,
+    long ? '긴 휴식이 끝났습니다' : '휴식이 끝났습니다',
+    long ? '한 사이클을 마쳤습니다. 준비되면 새 사이클을 시작해 보세요.' : '다음 집중을 시작해 보세요.',
+  );
+}
+
 function modeLabel(mode: FocusMode): string {
   return mode === 'pomodoro' ? '뽀모도로' : mode === 'timer' ? '타이머' : '스톱워치';
 }
@@ -320,16 +330,16 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       })
       : undefined;
 
+  /** Starts the break earned by a round that ended at `from` (the round's own end, not when the app noticed it). */
   const beginRest = useCallback((runPrefs: FocusPrefs, roundsBefore: number, from: number) => {
     const earned = nextBreak(runPrefs, roundsBefore);
     if (!earned) return;
-    restStore.set({ endsAt: from + earned.seconds * 1000, seconds: earned.seconds, long: earned.long });
-    void scheduleAlert(
-      'rest',
-      from + earned.seconds * 1000,
-      earned.long ? '긴 휴식이 끝났습니다' : '휴식이 끝났습니다',
-      earned.long ? '한 사이클을 마쳤습니다. 준비되면 새 사이클을 시작해 보세요.' : '다음 집중을 시작해 보세요.',
-    );
+    const endsAt = from + earned.seconds * 1000;
+    // The round and its break both ran out while the app was in the background (the break's alert was scheduled
+    // with the round), so there is no break left to start.
+    if (endsAt <= Date.now()) return;
+    restStore.set({ endsAt, seconds: earned.seconds, long: earned.long });
+    void scheduleRestAlert(endsAt, earned.long);
   }, []);
 
   const endRest = useCallback(() => {
@@ -379,8 +389,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const alertBody = earned
       ? (earned.long ? `긴 휴식입니다. ${earned.minutes}분 쉬어 가세요.` : `${earned.minutes}분 쉬어 가세요.`)
       : '설정한 타이머가 끝났습니다.';
-    void prepareAlerts().then(() =>
-      scheduleAlert('focus', Date.now() + remainingSec * 1000, focusDoneTitle(runPrefs.mode, plannedSec), alertBody));
+    void prepareAlerts().then(() => {
+      const endsAt = Date.now() + remainingSec * 1000;
+      void scheduleAlert('focus', endsAt, focusDoneTitle(runPrefs.mode, plannedSec), alertBody);
+      // The JS tick that starts the break does not run while the phone is locked, so its end is announced now too.
+      if (earned) void scheduleRestAlert(endsAt + earned.seconds * 1000, earned.long);
+    });
   }, []);
 
   const latestRef = useRef({
@@ -435,7 +449,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
               : `${formatMinutes(planned)} 타이머가 끝났습니다.`,
             state.finishToastOptions(session),
           );
-          state.beginRest(runPrefs, state.pomodoroRoundsToday, time);
+          state.beginRest(runPrefs, state.pomodoroRoundsToday, endsAt);
         }
       } else if (!session && state.breakEndsAt !== null && time >= state.breakEndsAt) {
         const wasLong = state.rest?.long ?? false;
@@ -546,6 +560,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       if (!isRunningStopwatch) scheduleRunningAlert(currentRemaining, currentPlanned, activeSessionPrefs, pomodoroRoundsToday);
     } else {
       void cancelAlert('focus');
+      void cancelAlert('rest');
       setFocusSessionMod({ id: running.id, pausedAt: t, pausedMs: activeMod.pausedMs, extraSeconds: activeMod.extraSeconds });
     }
   }, [activeMod, activeSessionPrefs, isPaused, isRunningStopwatch, pomodoroRoundsToday, running, scheduleRunningAlert]);
@@ -569,6 +584,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (!running) return;
     finishedRef.current.add(running.id);
     void cancelAlert('focus');
+    void cancelAlert('rest');
     haptic.light();
     const startedMs = new Date(running.started_at).getTime();
     const netElapsedMs = Math.max(1000, (activeMod.pausedAt ?? Date.now()) - startedMs - activeMod.pausedMs);

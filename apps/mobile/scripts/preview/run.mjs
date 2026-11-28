@@ -166,7 +166,8 @@ async function takeShot(browser, baseUrl, shot, options) {
   try {
     const session = JSON.stringify(fakeSession());
     // The shot's `storage` (key → string) seeds what the app keeps on the device, e.g. list colours and habit looks.
-    const seed = [[AUTH_STORAGE_KEY, session], ...Object.entries(shot.storage ?? {})];
+    // The app starts dark when no theme is stored; 'system' lets --dark (the browser colour scheme) pick the mode.
+    const seed = [[AUTH_STORAGE_KEY, session], ['dayframe-theme', 'system'], ...Object.entries(shot.storage ?? {})];
     await context.addInitScript((entries) => {
       try {
         for (const [key, value] of entries) window.localStorage.setItem(key, value);

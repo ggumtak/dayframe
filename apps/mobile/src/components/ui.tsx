@@ -15,14 +15,13 @@ import { matchesCombo } from '@/features/keyboard/normalize';
 import { KEY_PRIORITY } from '@/features/keyboard/types';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
-import { elevation, radius, space, SPRING_GENTLE, TIMING_FAST, TIMING_SHEET, type, useMotion, useTheme } from '@/theme';
+import { radius, space, SPRING_GENTLE, TIMING_FAST, TIMING_SHEET, type, useMotion, useTheme } from '@/theme';
 
 export type IconName = ComponentProps<typeof Feather>['name'];
 
 type Variant = keyof typeof type;
 type Tone = 'default' | 'muted' | 'faint' | 'accent' | 'danger' | 'onAccent';
 
-const SEGMENT_PAD = 3;
 const CHIP_HIT_SLOP = { top: 6, bottom: 6, left: 2, right: 2 } as const;
 const SKELETON_TITLE_WIDTHS = ['68%', '54%', '76%', '62%', '48%', '70%'] as const;
 const SKELETON_META_WIDTHS = ['34%', '26%', '40%', '30%', '24%', '36%'] as const;
@@ -61,13 +60,18 @@ export function Screen({ children, style, maxWidth }: { children: ReactNode; sty
   );
 }
 
+/**
+ * A screen's title in the serif, with an optional back arrow on the left and at most one icon on the right
+ * (DESIGN.md rule 18). `subtitle` is on its way out (rule 14: no subtitle under a screen title); while callers still
+ * pass one it is drawn as quiet faint meta.
+ */
 export function Header({ title, subtitle, left, right }: { title: string; subtitle?: string; left?: ReactNode; right?: ReactNode }) {
   return (
     <View style={styles.header}>
       {left}
       <View style={{ flex: 1 }}>
         <Txt variant="title" numberOfLines={1} accessibilityRole="header">{title}</Txt>
-        {subtitle ? <Txt variant="small" tone="muted" style={{ marginTop: 2 }}>{subtitle}</Txt> : null}
+        {subtitle ? <Txt variant="meta" tone="faint" style={{ marginTop: 2 }}>{subtitle}</Txt> : null}
       </View>
       {right}
     </View>
@@ -85,7 +89,7 @@ export function IconButton({ name, label, onPress, color, size = 22, style }: {
       style={({ pressed }) => [
         styles.iconButton,
         style,
-        pressed && { backgroundColor: colors.surfaceMuted, opacity: 0.9 },
+        pressed && { backgroundColor: colors.surfaceMuted },
         pressed && !reduced && styles.pressScaleSm,
       ]}>
       <Icon name={name} size={size} color={color} />
@@ -144,7 +148,7 @@ export function Chip({ label, icon, selected, tone, color, onPress, style, acces
 }) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
-  // Neutral unless selected; a selected chip is the accent outline and label on accentSoft. `color` tints only
+  // A hairline outline on nothing unless selected; a selected chip is the accent outline and label on accentSoft. `color` tints only
   // the icon (a list's own mark in a list picker). The border stays neutral even when the label is red.
   const foreground = selected ? colors.accentText : tone === 'danger' ? colors.danger : tone === 'set' ? colors.text : colors.textMuted;
   const iconColor = color ?? (selected ? colors.accentText : tone === 'danger' ? colors.danger : tone === 'set' ? colors.textMuted : colors.textFaint);
@@ -174,11 +178,17 @@ export function Chip({ label, icon, selected, tone, color, onPress, style, acces
   );
 }
 
+/**
+ * Section names are small spaced eyebrows in muted ink, never the accent (DESIGN.md rule 20); only an overdue section
+ * may name itself in red. The accent eyebrow ("지금", weekdays) is drawn by its screen with `variant="eyebrow"`.
+ */
+const sectionTone = (tone?: Tone): Tone => (tone === 'danger' || tone === 'faint' ? tone : 'muted');
+
 export function SectionTitle({ title, count, action, tone }: { title: string; count?: number; action?: ReactNode; tone?: Tone }) {
   return (
     <View style={styles.section}>
-      <Txt variant="section" tone={tone} accessibilityRole="header">{title}</Txt>
-      {count ? <Txt variant="small" tone="faint" tabular>{count}</Txt> : null}
+      <Txt variant="eyebrow" tone={sectionTone(tone)} accessibilityRole="header">{title}</Txt>
+      {count ? <Txt variant="meta" tone="faint" tabular>{count}</Txt> : null}
       <View style={{ flex: 1 }} />
       {action}
     </View>
@@ -207,11 +217,11 @@ export function FoldHeader({ title, titleTone, count, detail, detailTone = 'mute
         onToggle();
       }}
       style={({ pressed }) => [styles.fold, { backgroundColor: pressed ? colors.surfaceMuted : 'transparent' }]}>
-      <Txt variant="section" tone={titleTone} accessibilityRole="header">{title}</Txt>
-      {count ? <Txt variant="small" tone="faint" tabular>{count}</Txt> : null}
+      <Txt variant="eyebrow" tone={sectionTone(titleTone)} accessibilityRole="header">{title}</Txt>
+      {count ? <Txt variant="meta" tone="faint" tabular>{count}</Txt> : null}
       <View style={{ flex: 1 }} />
       {detail ? <Txt variant="small" tone={detailTone}>{detail}</Txt> : null}
-      <Animated.View style={arrow}><Icon name="chevron-down" size={18} color={colors.textMuted} /></Animated.View>
+      <Animated.View style={arrow}><Icon name="chevron-down" size={16} color={colors.textFaint} /></Animated.View>
     </Pressable>
   );
 }
@@ -279,25 +289,27 @@ export function ListSkeleton({ rows = 5 }: { rows?: number }) {
 export const EMPTY_ART = 120;
 
 /**
- * A centred message for an empty or failed screen. `art` (an illustration from `@/components/art`) replaces the
- * icon circle when given; `icon` stays the fallback, and empty states inside sheets or small cards keep using it.
+ * A centred one-line message for an empty or failed screen, in the serif, muted, with an optional action. `message`
+ * (a second, faint line) is for errors that need one. Decoration is off by default: with `showArt`, `art` (an
+ * illustration from `@/components/art`) or else the `icon` in a quiet circle is drawn above the line.
  */
-export function EmptyState({ icon, art, title, message, action }: {
-  icon: IconName; art?: ReactNode; title: string; message?: string; action?: ReactNode;
+export function EmptyState({ icon, art, showArt, title, message, action }: {
+  icon?: IconName; art?: ReactNode; showArt?: boolean; title: string; message?: string; action?: ReactNode;
 }) {
   const { colors } = useTheme();
+  const decoration = !showArt ? null : art ? (
+    <View style={styles.emptyArt}>{art}</View>
+  ) : icon ? (
+    <View style={[styles.emptyIcon, { backgroundColor: colors.surfaceMuted }]}>
+      <Icon name={icon} size={24} color={colors.textMuted} />
+    </View>
+  ) : null;
   return (
-    <View style={[styles.empty, art ? styles.emptyWithArt : null]}>
-      {art ? (
-        <View style={styles.emptyArt}>{art}</View>
-      ) : (
-        <View style={[styles.emptyIcon, { backgroundColor: colors.surfaceMuted }]}>
-          <Icon name={icon} size={26} color={colors.textMuted} />
-        </View>
-      )}
-      <Txt variant="bodyStrong" style={{ textAlign: 'center' }}>{title}</Txt>
-      {message ? <Txt variant="small" tone="muted" style={{ textAlign: 'center' }}>{message}</Txt> : null}
-      {action}
+    <View style={[styles.empty, decoration && art ? styles.emptyWithArt : null]}>
+      {decoration}
+      <Txt variant="serifBody" tone="muted" style={{ textAlign: 'center' }}>{title}</Txt>
+      {message ? <Txt variant="small" tone="faint" style={{ textAlign: 'center' }}>{message}</Txt> : null}
+      {action ? <View style={styles.emptyAction}>{action}</View> : null}
     </View>
   );
 }
@@ -307,71 +319,46 @@ export function Loading() {
   return <View style={styles.empty}><ActivityIndicator color={colors.accent} /></View>;
 }
 
+/**
+ * A row of text options (타임페이지): no track and no thumb. Options are muted text; the selected one is full ink with a
+ * thin accent line under its label. Same API, roles and states as before (a `tablist` of `tab`s).
+ */
 export function Segmented<T extends string>({ value, options, onChange }: {
   value: T; options: { value: T; label: string; icon?: IconName }[]; onChange: (value: T) => void;
 }) {
-  const { colors, isDark } = useTheme();
-  const { reduced, tabSpring } = useMotion();
-  const [trackWidth, setTrackWidth] = useState(0);
-  const activeIndex = Math.max(0, options.findIndex((option) => option.value === value));
-  const count = Math.max(1, options.length);
-  const segmentWidth = trackWidth > SEGMENT_PAD * 2 ? (trackWidth - SEGMENT_PAD * 2) / count : 0;
-  const thumbX = useSharedValue(0);
-  const hasMeasured = useRef(false);
-  const prevWidth = useRef(0);
-
-  useEffect(() => {
-    if (segmentWidth <= 0) return;
-    const target = activeIndex * segmentWidth;
-    if (!hasMeasured.current || prevWidth.current !== segmentWidth || reduced) {
-      thumbX.set(target);
-      hasMeasured.current = true;
-      prevWidth.current = segmentWidth;
-    } else {
-      thumbX.set(withSpring(target, tabSpring));
-    }
-  }, [activeIndex, segmentWidth, reduced, tabSpring, thumbX]);
-
-  const thumbStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: thumbX.value }],
-  }));
-
-  const thumbDecoration = [
-    { backgroundColor: colors.surface },
-    isDark ? { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border } : null,
-    elevation(colors),
-  ];
-
   return (
-    <View
-      onLayout={(event) => {
-        const next = event.nativeEvent.layout.width;
-        if (next > 0 && Math.abs(next - trackWidth) > 0.5) setTrackWidth(next);
-      }}
-      style={[styles.segmented, { backgroundColor: colors.surfaceMuted }]}
-      accessibilityRole="tablist">
-      {segmentWidth > 0 ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.segmentThumb, { width: segmentWidth }, ...thumbDecoration, thumbStyle]}
-        />
-      ) : null}
-      {options.map((option) => {
-        const active = option.value === value;
-        return (
-          <Pressable
-            key={option.value} accessibilityRole="tab" accessibilityLabel={option.label} accessibilityState={{ selected: active }}
-            onPress={() => {
-              if (!active) haptic.tap();
-              onChange(option.value);
-            }}
-            style={[styles.segment, segmentWidth === 0 && active && thumbDecoration]}>
-            {option.icon ? <Icon name={option.icon} size={14} color={active ? colors.text : colors.textMuted} /> : null}
-            <Text style={[type.smallStrong as TextStyle, { color: active ? colors.text : colors.textMuted }]}>{option.label}</Text>
-          </Pressable>
-        );
-      })}
+    <View style={styles.segmented} accessibilityRole="tablist">
+      {options.map((option) => (
+        <SegmentOption
+          key={option.value} label={option.label} icon={option.icon} active={option.value === value}
+          onPress={() => onChange(option.value)} />
+      ))}
     </View>
+  );
+}
+
+function SegmentOption({ label, icon, active, onPress }: { label: string; icon?: IconName; active: boolean; onPress: () => void }) {
+  const { colors } = useTheme();
+  const { reduced } = useMotion();
+  const shown = useDerivedValue(() => (reduced ? (active ? 1 : 0) : withTiming(active ? 1 : 0, TIMING_FAST)));
+  const line = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ scaleX: 0.4 + shown.value * 0.6 }] }));
+  const ink = active ? colors.text : colors.textMuted;
+  return (
+    <Pressable
+      accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: active }}
+      onPress={() => {
+        if (!active) haptic.tap();
+        onPress();
+      }}
+      style={({ pressed }) => [styles.segment, pressed && !active && { opacity: 0.6 }]}>
+      <View>
+        <View style={styles.segmentLabel}>
+          {icon ? <Icon name={icon} size={14} color={active ? colors.text : colors.textFaint} /> : null}
+          <Text style={[type.smallStrong as TextStyle, { color: ink }]} numberOfLines={1}>{label}</Text>
+        </View>
+        <Animated.View style={[styles.segmentLine, { backgroundColor: colors.accent }, line]} />
+      </View>
+    </Pressable>
   );
 }
 
@@ -539,11 +526,11 @@ const styles = StyleSheet.create({
   pressScale: { transform: [{ scale: 0.97 }] },
   pressScaleSm: { transform: [{ scale: 0.95 }] },
   button: {
-    minHeight: 48, borderRadius: radius.md, paddingHorizontal: space.lg, flexDirection: 'row', alignItems: 'center',
+    minHeight: 48, borderRadius: radius.pill, paddingHorizontal: space.xl, flexDirection: 'row', alignItems: 'center',
     justifyContent: 'center', gap: space.sm,
   },
   chip: {
-    flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, minHeight: 34, borderRadius: radius.sm, borderWidth: 1,
+    flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, minHeight: 34, borderRadius: radius.pill, borderWidth: 1,
   },
   section: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingTop: space.xl, paddingBottom: 6, minHeight: 50 },
   fold: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 48, marginTop: space.md },
@@ -558,17 +545,16 @@ const styles = StyleSheet.create({
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.sm, padding: space.xxl, minHeight: 240 },
   emptyWithArt: { paddingVertical: space.xl },
   emptyArt: { marginBottom: space.xs },
-  emptyIcon: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center', marginBottom: space.sm },
-  segmented: { flexDirection: 'row', borderRadius: radius.md, padding: SEGMENT_PAD, position: 'relative' },
-  segmentThumb: { position: 'absolute', left: SEGMENT_PAD, top: SEGMENT_PAD, bottom: SEGMENT_PAD, borderRadius: radius.sm },
-  segment: {
-    flex: 1, minHeight: 36, borderRadius: radius.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    paddingHorizontal: space.md,
-  },
+  emptyIcon: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', marginBottom: space.sm },
+  emptyAction: { marginTop: space.sm },
+  segmented: { flexDirection: 'row' },
+  segment: { flex: 1, minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.sm },
+  segmentLabel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 6, paddingBottom: 5 },
+  segmentLine: { height: 1.5, borderRadius: 1 },
   sheet: {
-    borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, paddingHorizontal: space.lg, paddingTop: space.sm, flexShrink: 1,
+    borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, paddingHorizontal: space.lg, paddingTop: space.sm, flexShrink: 1,
   },
   handleArea: { paddingTop: 2 },
-  grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, marginBottom: space.md },
+  grabber: { alignSelf: 'center', width: 28, height: 4, borderRadius: 2, marginBottom: space.md },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52 },
 });

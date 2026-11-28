@@ -74,6 +74,8 @@ jobs:
       - name: Resolve version
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if [[ "$RELEASE" == "true" ]]; then
             if [[ "$GITHUB_REF_TYPE" != "tag" && "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
@@ -90,6 +92,28 @@ jobs:
           fi
           # Android needs an ever-increasing integer: v1.2.3 becomes 10203.
           code=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
+          if [[ "$RELEASE" == "true" ]]; then
+            # A release must be newer than the latest one: phones only install a higher versionCode, and a re-run
+            # of a published version must not replace its APK.
+            if latest="$(gh release view --json tagName --jq .tagName 2> "$RUNNER_TEMP/latest-release.err")"; then
+              if [[ ! "$latest" =~ ^v([0-9]+)\.([0-9]{1,2})\.([0-9]{1,2})$ ]]; then
+                echo "::error::The latest release '$latest' is not tagged like v1.2.3, so this version cannot be checked against it."
+                exit 1
+              fi
+              latest_code=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
+              if (( code <= latest_code )); then
+                echo "::error::Version $version (versionCode $code) is not higher than the latest release $latest (versionCode $latest_code). Release a higher version."
+                exit 1
+              fi
+              echo "Latest release: $latest (versionCode $latest_code)"
+            elif grep -qi 'not found' "$RUNNER_TEMP/latest-release.err"; then
+              echo "No earlier release."
+            else
+              cat "$RUNNER_TEMP/latest-release.err" >&2
+              echo "::error::Could not read the latest release to check that this version is higher."
+              exit 1
+            fi
+          fi
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
           echo "ANDROID_VERSION_CODE=$code" >> "$GITHUB_ENV"
           echo "Building $version (versionCode $code)"
@@ -172,6 +196,7 @@ jobs:
 
       - name: Verify the APK
         run: |
+          set -o pipefail
           signing="$RUNNER_TEMP/signing"
           apk="$GITHUB_WORKSPACE/dayframe.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "$apk"
@@ -289,7 +314,8 @@ jobs:
         run: |
           sha256sum --check dayframe.apk.sha256
           if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" dayframe.apk dayframe.apk.sha256 --clobber
+            # Never --clobber: a published APK is what phones have installed, so a re-run fails instead of replacing it.
+            gh release upload "$RELEASE_TAG" dayframe.apk dayframe.apk.sha256
           else
             # Creates the tag at the built commit when it does not exist yet (manual releases).
             if [ -n "$RELEASE_NOTES" ]; then notes=(--notes "$RELEASE_NOTES"); else notes=(--generate-notes); fi

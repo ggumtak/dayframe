@@ -231,6 +231,33 @@ function schedule(words: string, timezone: string) {
   };
 }
 
+/** Where one occurrence of a repeating task lands for a date or date and time, keeping the series' time of day if none was given. */
+function occurrenceDue(task: Task, fields: { due_at: string; all_day: boolean }): string {
+  if (task.all_day) {
+    if (!fields.all_day) throw new ToolFailure("This repeating task has no time of day: give only a date, or a repeat to change the whole series");
+    return fields.due_at;
+  }
+  if (!fields.all_day) return fields.due_at;
+  const date = Temporal.Instant.from(fields.due_at).toZonedDateTimeISO(task.timezone).toPlainDate();
+  const time = task.recurrence_local_time
+    ? Temporal.PlainTime.from(task.recurrence_local_time)
+    : Temporal.Instant.from(task.due_at!).toZonedDateTimeISO(task.timezone).toPlainTime();
+  return instantOn(date, time, task.timezone).toInstant().toString();
+}
+
+/** The habit's entry for one date, read newest first until that date is passed. */
+async function logOn(api: Context, habitId: string, date: string): Promise<HabitLog | undefined> {
+  for (let offset: number | null = 0; offset !== null;) {
+    const page: Page<HabitLog> = await api.call("GET", "habits/" + habitId + "/logs?limit=100&offset=" + offset);
+    for (const log of page.items) {
+      if (log.log_date === date) return log;
+      if (log.log_date < date) return undefined;
+    }
+    offset = page.nextOffset;
+  }
+  return undefined;
+}
+
 interface Tool {
   name: string;
   title: string;
@@ -321,7 +348,8 @@ export const tools: Tool[] = [
   },
   {
     name: "update_task", title: "Change a task", annotations: write,
-    description: "Changes a task: rename it, move it to another day (\"미뤄 줘\", \"내일로\"), set priority, notes or list. schedule takes natural language such as \"내일 오후 3시\" or \"매주 월수금 저녁 7시\" and replaces the date, time and repeat. "
+    description: "Changes a task: rename it, move it to another day (\"미뤄 줘\", \"내일로\"), set priority, notes or list. schedule takes natural language such as \"내일 오후 3시\" or \"매주 월수금 저녁 7시\" and replaces the date, time and repeat; "
+      + "on a repeating task a schedule without a repeat moves only the current occurrence and keeps the repeat (and its time of day when none is given). "
       + "clear_schedule removes them. project takes a project name, or an empty string to move the task to the inbox.",
     inputSchema: object({
       task_id: taskId, title: { type: "string" }, notes: { type: "string", description: "Empty string clears the notes" },
@@ -339,13 +367,23 @@ export const tools: Tool[] = [
         if (![1, 2, 3, 4].includes(args.priority as number)) throw new ToolFailure("priority must be 1, 2, 3 or 4");
         patch.priority = args.priority;
       }
+      let move: Json | undefined;
       if (args.clear_schedule === true) Object.assign(patch, { due_at: null, all_day: false, recurrence_rule: null });
-      else if (args.schedule !== undefined) Object.assign(patch, schedule(text(args.schedule, "schedule", 200), current.timezone));
+      else if (args.schedule !== undefined) {
+        const fields = schedule(text(args.schedule, "schedule", 200), current.timezone);
+        if (fields.due_at && !fields.recurrence_rule && current.recurrence_rule && !current.completed_at && current.due_at) {
+          // "내일로 미뤄 줘" on a repeating task moves this occurrence only; the repeat and its time of day stay.
+          move = { preserve_recurrence: true, expected_due_at: current.due_at,
+            due_at: occurrenceDue(current, { due_at: fields.due_at, all_day: fields.all_day === true }) };
+          if (fields.duration_minutes) patch.duration_minutes = fields.duration_minutes;
+        } else Object.assign(patch, fields);
+      }
       if (typeof args.project === "string") {
         Object.assign(patch, { project_id: args.project.trim() ? (await ensureProject(api, args.project)).id : null, section_id: null });
       }
-      if (!Object.keys(patch).length) throw new ToolFailure("Nothing to change: pass at least one field besides task_id");
-      const task = await api.call<Task>("PATCH", "tasks/" + id, patch);
+      if (!move && !Object.keys(patch).length) throw new ToolFailure("Nothing to change: pass at least one field besides task_id");
+      let task = move ? await api.call<Task>("PATCH", "tasks/" + id, move) : current;
+      if (Object.keys(patch).length) task = await api.call<Task>("PATCH", "tasks/" + id, patch);
       const lookup = await names(api);
       return { updated: describe(task, lookup.project(task.project_id), lookup.tagsOf(task.id)) };
     },
@@ -434,8 +472,8 @@ export const tools: Tool[] = [
     },
   },
   {
-    name: "log_habit", title: "Log a habit", annotations: { ...write, idempotentHint: true },
-    description: "Records a habit (\"운동했어\", \"물 마셨어\", \"오늘 명상 건너뛸게\"): sets its entry for one day. status: completed (count is that day's total, default 1), skipped, frozen (keeps the streak), "
+    name: "log_habit", title: "Log a habit", annotations: { ...write, idempotentHint: false },
+    description: "Records a habit (\"운동했어\", \"물 마셨어\", \"오늘 명상 건너뛸게\"): sets its entry for one day. status: completed (count sets that day's total; without count, one more is added to it), skipped, frozen (keeps the streak), "
       + "or clear to remove the entry. date is YYYY-MM-DD and defaults to today.",
     inputSchema: object({
       habit_id: habitId, status: { type: "string", enum: ["completed", "skipped", "frozen", "clear"] },
@@ -453,8 +491,11 @@ export const tools: Tool[] = [
         await api.call("DELETE", "habits/" + id + "/logs/" + date);
         return { habit: habit.name, date, status: "cleared" };
       }
+      // "물 마셨어" again means one more, not a reset of the day to one.
+      const count = status !== "completed" ? undefined : typeof args.count === "number" ? Math.floor(args.count)
+        : Math.min(100, ((await logOn(api, id, date))?.count ?? 0) + 1);
       const log = await api.call<HabitLog>("PUT", "habits/" + id + "/logs/" + date,
-        { status, ...(status === "completed" ? { count: typeof args.count === "number" ? Math.floor(args.count) : 1 } : {}) });
+        { status, ...(count === undefined ? {} : { count }) });
       return { habit: habit.name, date: log.log_date, status: log.status, count: log.count };
     },
   },

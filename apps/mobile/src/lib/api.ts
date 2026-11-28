@@ -1,3 +1,4 @@
+import { ApiFailure } from './apiErrors';
 import { accessToken, refreshedToken } from './auth';
 import { apiBase, env } from './env';
 import type {
@@ -6,30 +7,10 @@ import type {
   Section, SectionInput, SectionPatch, Tag, Task, TaskCompletion, TaskInput, TaskPatch, TaskTag, User, UserPatch,
 } from './shared';
 
-/** An HTTP failure from the Dayframe API, carrying the stable error `code` from the contract. */
-export class ApiFailure extends Error {
-  readonly status: number;
-  readonly code: string;
-  readonly fields?: string[];
+export { ApiFailure, isPermanentFailure, isUnreachable, rejectsField, shouldRetryWrite } from './apiErrors';
 
-  constructor(status: number, code: string, message: string, fields?: string[]) {
-    super(message);
-    this.name = 'ApiFailure';
-    this.status = status;
-    this.code = code;
-    this.fields = fields;
-  }
-}
-
-/** True when the server answered and a retry cannot change that answer, so a queued write should be dropped. */
-export function isPermanentFailure(error: unknown): boolean {
-  return error instanceof ApiFailure && error.status >= 400 && error.status < 500 && error.status !== 429;
-}
-
-/** True when no answer arrived at all: the write is still valid and should wait for the network. */
-export function isUnreachable(error: unknown): boolean {
-  return !(error instanceof ApiFailure);
-}
+/** A request that has not finished by then is abandoned and counts as unreachable, so a queued write retries. */
+export const REQUEST_TIMEOUT_MS = 20_000;
 
 const messages: Record<string, string> = {
   INVALID_INPUT: '입력한 내용을 확인해 주세요.',
@@ -53,20 +34,35 @@ export function errorMessage(error: unknown): string {
 type Query = Record<string, string | number | undefined>;
 interface Options { method?: string; body?: object; query?: Query; anonymous?: boolean }
 
-async function send(path: string, options: Options, token: string | null): Promise<Response> {
+interface Exchange { status: number; ok: boolean; text: string }
+
+/**
+ * One HTTP round trip, body included, abandoned after `REQUEST_TIMEOUT_MS`. A stalled request would otherwise
+ * hold up every write queued behind it. The abort surfaces as a plain error, which callers treat as unreachable.
+ */
+async function send(path: string, options: Options, token: string | null): Promise<Exchange> {
   const search = Object.entries(options.query ?? {})
     .filter(([, value]) => value !== undefined)
     .map(([key, value]) => encodeURIComponent(key) + '=' + encodeURIComponent(String(value)))
     .join('&');
-  return fetch(apiBase + path + (search ? '?' + search : ''), {
-    method: options.method ?? 'GET',
-    headers: {
-      apikey: env.supabaseKey,
-      ...(token ? { Authorization: 'Bearer ' + token } : {}),
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(apiBase + path + (search ? '?' + search : ''), {
+      method: options.method ?? 'GET',
+      headers: {
+        apikey: env.supabaseKey,
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      signal: controller.signal,
+    });
+    const text = response.status === 204 ? '' : await response.text();
+    return { status: response.status, ok: response.ok, text };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function request<T>(path: string, options: Options = {}): Promise<T> {
@@ -79,10 +75,9 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
     if (token) response = await send(path, options, token);
   }
   if (response.status === 204) return undefined as T;
-  const text = await response.text();
   let payload: unknown;
   try {
-    payload = text ? JSON.parse(text) : undefined;
+    payload = response.text ? JSON.parse(response.text) : undefined;
   } catch {
     payload = undefined;
   }
@@ -147,7 +142,7 @@ export const api = {
   deleteHabitLog: (id: string, date: string) => request<void>('/habits/' + id + '/logs/' + date, { method: 'DELETE' }),
   habitStats: (id: string) => request<HabitStats>('/habits/' + id + '/stats'),
 
-  focusSessions: () => request<Page<FocusSession>>('/focus-sessions', { query: { limit: 100 } }).then((page) => page.items),
+  focusSessions: () => all<FocusSession>('/focus-sessions'),
   startFocus: (input: FocusInput) => json<FocusSession>('/focus-sessions', 'POST', input),
   finishFocus: (id: string, input: FinishFocusInput) => json<FocusSession>('/focus-sessions/' + id + '/finish', 'POST', input),
   deleteFocus: (id: string) => request<void>('/focus-sessions/' + id, { method: 'DELETE' }),

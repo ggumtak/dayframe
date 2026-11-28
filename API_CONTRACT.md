@@ -43,9 +43,11 @@ POST `{"text":"Tomorrow 7pm gym every Mon, Wed #health @workout p2","timezone":"
 | `30분간`, `1시간 동안`, `1시간 30분 동안`, `for 30m`, `for 1h 30m` | Estimated task duration (`duration_minutes`, 1–1440) |
 | `다음주 화요일`, `다음 주 화요일`, `next week Tue`, `next Tue` | Weekday in the next Monday-starting week |
 | `이번주 금요일`, `this Fri` | Weekday in the current Monday-starting week |
+| `금요일`, `수요일 3시` | The next such weekday, today included; today's is skipped for next week's once its time has passed |
 | `오전 8시`, `오후 6시 30분`, `7시 반`, `7pm`, `18:30`, `at 7:15 pm` | Local wall-clock time |
 | `7시`, `7:30` (no 오전/오후 or am/pm) | The likelier half of the day: 1–5시 and 12시 are afternoon; 6–11시 is the next one still ahead today, or the morning on another day or for a repeating task. Words such as 저녁, 밤, 아침, 기상 in the title decide it. `07:30` and `19시` are taken as written |
-| `아침`, `새벽`, `낮`, `저녁`, `밤` before an hour, `정오`, `자정`, `noon`, `midnight` | Day period. `밤 12시` is the midnight that ends the given date |
+| `아침`, `새벽`, `낮`, `저녁`, `밤` before an hour, `정오`, `자정`, `noon`, `midnight` | Day period. `밤 12시`, and `자정`/`midnight` on a named date, are the midnight that ends that date; `밤 1–5시` falls after it. On a weekly repeat `밤 12시` and `밤 1–5시` move the weekdays to the following day (`매주 금요일 밤 12시` is `BYDAY=SA`) |
+| `오후 2시~3시`, `2시-3시`, `오후 2~3시`, `9시부터 10시까지`, `5pm-6pm`, `5-6pm`, `14:00-15:30` | A time range: the start is the due time and the span becomes `duration_minutes` unless a duration is written. An end without 오전/오후 is the first such time after the start |
 | `매일`, `매주`, `매주 월수금`, `월요일마다`, `every Mon, Wed`, `every 2 weeks`, `3일마다`, `daily`, `weekly` | Daily or weekly RRULE with optional weekday or interval (`recurrence_mode: "schedule"`) |
 | `완료 후 3일마다`, `완료 후 매일`, `3일마다!`, `every! 3 days`, `every! 2 weeks` | Completion-based recurrence (`recurrence_mode: "completion"`): next due date is computed from completion time |
 | `평일마다`, `매주 주말`, `격주`, `every weekday`, `every weekend`, `every other week` | Monday–Friday, Saturday–Sunday, or a two-week interval |
@@ -53,13 +55,13 @@ POST `{"text":"Tomorrow 7pm gym every Mon, Wed #health @workout p2","timezone":"
 | `매년 5월 10일`, `2년마다`, `yearly`, `every 2 years` | A yearly date or interval |
 | `#공부`, `#"Home Projects"`, `@workout`, `@"Read Later"`, `p1`–`p4` | Project name, tags, and priority |
 
-A date or time may carry `까지`, and a time may carry `쯤` or `에`. These particles are dropped from the title. For midnight at the start of a selected day in a monthly repeat, use `자정` or `00:00`.
+A date or time may carry `까지`, and a time may carry `쯤`, `에` or `부터`. These particles are dropped from the title. For midnight at the start of a selected day in a monthly repeat, use `자정` or `00:00`.
 
 An optional `now` is available for deterministic previews and tests. A time by itself uses the next future occurrence. With a weekly weekday list, the first due date is the first listed weekday on or after any explicit date. For timed recurrences, persist `recurrence_local_time` with `due_at` to retain the requested local time across daylight-saving changes. A skipped wall time moves forward by the transition gap. An ambiguous wall time uses the earlier offset. Daily, weekly, monthly and yearly RRULEs accept intervals from 1 to 52. Weekly lists use `MO,TU,WE,TH,FR,SA,SU`. Monthly and yearly repeats use the starting day or date and skip periods where that date is absent. For month-end repeats, use `FREQ=MONTHLY;BYMONTHDAY=-1`. Set the first due date to the last day of its month. Unrecognized wording remains in the title.
 
 To save, resolve the named project and tags against `/projects` and `/tags`, creating missing ones if the user chooses. POST task fields to `/tasks` with `project_id`, then attach each tag through the link route. An optional client-generated `id` lets an offline queue reconcile a conflicting creation by fetching that ID.
 
-For completion, generate a `request_id` UUID and send it with the unchanged task `updated_at` as `expected_updated_at`. Keep the exact timestamp string, including fractional seconds. Network retries should reuse the same pair. The response includes `task`, completion timestamp, and the original `occurrence_due_at`. A repeating task keeps its ID and advances to the next scheduled time after both the previous due time and completion. Missed occurrences are skipped. A stale revision returns `409`. To reopen a one-off task, call `/reopen` without a body. The earlier completion stays in history.
+For completion, generate a `request_id` UUID and send it with the unchanged task `updated_at` as `expected_updated_at`. Keep the exact timestamp string, including fractional seconds. Network retries should reuse the same pair. A completion queued offline may add `completed_at`, the instant it was checked off; the server keeps it between 30 days ago and now and records it as the completion time. Without it the server time is used. A completion-based repeat counts its next date from that time. The response includes `task`, completion timestamp, and the original `occurrence_due_at`. A repeating task keeps its ID and advances to the next scheduled time after both the previous due time and completion. Missed occurrences are skipped. A stale revision returns `409`. To reopen a one-off task, call `/reopen` without a body. The earlier completion stays in history.
 
 Rescheduling returns `{ "count": number }`. A past-date task moves to the current calendar date in its own zone and retains its wall time and recurrence anchor. Tasks already dated today stay where they are. Refresh the task list after receiving the count.
 

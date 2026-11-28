@@ -7,10 +7,11 @@ import { useFocusSessions } from '@/data/focus';
 import { keys } from '@/data/keys';
 import { periodProgress, useHabits } from '@/data/habits';
 import { useDoneToday, useProjects, useSubtaskProgress, useTaskIndex, useTasks } from '@/data/tasks';
+import { type FocusSessionMod, STOPWATCH_MAX_SECONDS, useFocusSessionMod } from '@/features/focus/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { onExternalChange } from '@/features/widget/events';
 import { CALENDAR_RANGE, type WidgetDoneToday, type WidgetFocus, type WidgetHabit } from '@/features/widget/items';
-import { saveWidget } from '@/features/widget/render';
+import { retryPendingQuickAdds, saveWidget } from '@/features/widget/render';
 import { api } from '@/lib/api';
 import { deviceTimeZone, logicalToday, Temporal, weekStart } from '@/lib/dates';
 import { countByDate } from '@/lib/occurrences';
@@ -32,6 +33,7 @@ function habitFigures(habit: Habit, logs: HabitLog[], dayStartHour: number): Wid
 function focusFigures(
   sessions: { id: string; status: string; started_at: string; ended_at: string | null; planned_seconds: number }[],
   dayStartHour: number,
+  mod: FocusSessionMod,
 ): WidgetFocus {
   const zone = deviceTimeZone();
   const date = logicalToday(zone, dayStartHour).toString();
@@ -41,7 +43,12 @@ function focusFigures(
   return {
     date, count: done.length,
     seconds: done.reduce((sum, session) => sum + (Date.parse(session.ended_at!) - Date.parse(session.started_at)) / 1000, 0),
-    running: running ? { id: running.id, startedAt: running.started_at, plannedSeconds: running.planned_seconds } : null,
+    // The widget's planned length includes +5분 extensions, as the Focus tab's does.
+    running: running ? {
+      id: running.id, startedAt: running.started_at,
+      plannedSeconds: running.planned_seconds
+        + (mod.id === running.id && running.planned_seconds !== STOPWATCH_MAX_SECONDS ? mod.extraSeconds : 0),
+    } : null,
   };
 }
 
@@ -65,10 +72,11 @@ export function BackgroundSync() {
   });
   const { data: sessions } = useFocusSessions();
   const { dayStartHour } = usePersonalPrefs();
+  const focusMod = useFocusSessionMod();
 
   const habitsReady = allHabits !== undefined && habitLogs.every((query) => query.data !== undefined);
   const widgetHabits = habitsReady ? habits.map((habit, index) => habitFigures(habit, habitLogs[index].data!, dayStartHour)) : undefined;
-  const widgetFocus = sessions ? focusFigures(sessions, dayStartHour) : undefined;
+  const widgetFocus = sessions ? focusFigures(sessions, dayStartHour, focusMod) : undefined;
   const todayKey = logicalToday(deviceTimeZone(), dayStartHour).toString();
   const doneToday: WidgetDoneToday = { date: todayKey, count: doneTodayItems.length };
 
@@ -128,6 +136,11 @@ export function BackgroundSync() {
     }, 800);
     return () => clearTimeout(timer);
   }, [loaded, signature]);
+
+  // Widget quick adds that could not reach the server are sent once the app has a signed-in task list.
+  useEffect(() => {
+    if (loaded) void retryPendingQuickAdds();
+  }, [loaded]);
 
   useEffect(() => {
     if (settings.enabled) void requestReminderPermission();

@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { onlineManager } from '@tanstack/react-query';
 import { Tabs, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { memo, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
   cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming,
 } from 'react-native-reanimated';
@@ -22,7 +22,7 @@ import { useMinute } from '@/lib/clock';
 import { dueDate, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { emitTabReselect } from '@/lib/tabScroll';
-import { fontFamily, radius, useMotion, useTheme } from '@/theme';
+import { useMotion, useTheme } from '@/theme';
 
 const PERSONAL_PREFS_KEY = 'dayframe-personal-prefs-v1';
 const LAST_TAB_KEY = 'dayframe-last-tab-v1';
@@ -33,32 +33,26 @@ function isTabName(value: unknown): value is TabName {
 }
 
 /**
- * The count of tasks due today or overdue, on the 오늘 icon. Respects `todayBadgeMode` and `dayStartHour`
- * (`logicalToday`), and alone follows the task list and the clock so the bar around it does not re-render every minute.
+ * A small red dot on the 오늘 icon while anything is overdue (DESIGN.md rule 21: a dot, never a number). Hidden when
+ * `todayBadgeMode` is 'off'. Respects `dayStartHour` (`logicalToday`), and alone follows the task list and the clock
+ * so the bar around it does not re-render every minute.
  */
 const TodayBadge = memo(function TodayBadge() {
   const { colors } = useTheme();
   const { data: tasks } = useTasks();
   const { todayBadgeMode, dayStartHour } = usePersonalPrefs();
   const minute = useMinute();
-  const dueNow = useMemo(() => {
-    if (todayBadgeMode === 'off' || minute < 0) return 0;
+  const overdue = useMemo(() => {
+    if (todayBadgeMode === 'off' || minute < 0) return false;
     const nowInstant = Temporal.Now.instant();
-    return (tasks ?? []).filter((task) => {
+    return (tasks ?? []).some((task) => {
       const date = dueDate(task);
       if (!date) return false;
-      const ref = logicalToday(task.timezone, dayStartHour, nowInstant);
-      const cmp = Temporal.PlainDate.compare(date, ref);
-      return todayBadgeMode === 'overdue' ? cmp < 0 : cmp <= 0;
-    }).length;
+      return Temporal.PlainDate.compare(date, logicalToday(task.timezone, dayStartHour, nowInstant)) < 0;
+    });
   }, [tasks, todayBadgeMode, dayStartHour, minute]);
-  if (dueNow === 0) return null;
-  return (
-    // A count, not an action: neutral ink, so the selected tab stays the bar's only accent.
-    <View style={[styles.badge, { backgroundColor: colors.textMuted, borderColor: colors.surface }]}>
-      <Text style={[styles.badgeText, { color: colors.surface }]}>{dueNow > 99 ? '99+' : dueNow}</Text>
-    </View>
-  );
+  if (!overdue) return null;
+  return <View pointerEvents="none" style={[styles.overdueDot, { backgroundColor: colors.danger }]} />;
 });
 
 /** Subtle pulsing/solid accent dot on the 집중 tab icon whenever a focus timer or rest break is active. */
@@ -96,7 +90,7 @@ const FocusRunningDot = memo(function FocusRunningDot() {
       pointerEvents="none"
       style={[
         styles.focusDot,
-        { backgroundColor: isPaused ? colors.accentRamp[1] : colors.accent, borderColor: colors.surface },
+        { backgroundColor: isPaused ? colors.accentRamp[1] : colors.accent, borderColor: colors.background },
         pulseStyle,
       ]}
     />
@@ -172,14 +166,12 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   return (
     <View>
       <GlobalFocusMiniBar hidden={isFocusTab} />
-      <View style={{ backgroundColor: colors.surface, borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }}>
+      <View style={{ backgroundColor: colors.background, borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }}>
         {online ? null : (
-          <View style={[styles.offline, { backgroundColor: colors.surfaceMuted }]} accessibilityLiveRegion="polite">
-            <Icon name="wifi-off" size={13} color={colors.textFaint} />
+          <View style={styles.offline} accessibilityLiveRegion="polite">
+            <Icon name="wifi-off" size={12} color={colors.textFaint} />
             <Txt variant="caption" tone="muted" tabular>
-              {pendingWrites > 0
-                ? `오프라인 · 저장 대기 ${pendingWrites}건 · 다시 연결되면 저장됩니다`
-                : '오프라인 · 다시 연결되면 자동으로 저장됩니다'}
+              {'오프라인' + (pendingWrites > 0 ? ` · 대기 ${pendingWrites}` : '')}
             </Txt>
           </View>
         )}
@@ -187,7 +179,6 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
           {routes.map((route) => {
             const focused = route.key === focusedKey;
             const label = descriptors[route.key]?.options.title ?? route.name;
-            const color = focused ? colors.accentText : colors.textMuted;
             return (
               <Pressable
                 key={route.key}
@@ -213,14 +204,12 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
                     navigateToTab(route.key);
                   }
                 }}>
-                <View style={[styles.iconPill, focused && { backgroundColor: colors.accentSoft }]}>
-                  <View>
-                    <Icon name={TAB_ICONS[route.name as TabName] ?? 'circle'} size={20} color={focused ? color : colors.textFaint} />
-                    {route.name === 'index' ? <TodayBadge /> : null}
-                    {route.name === 'focus' ? <FocusRunningDot /> : null}
-                  </View>
+                {/* Icons only (DESIGN.md rule 21): the name is the accessibility label. */}
+                <View>
+                  <Icon name={TAB_ICONS[route.name as TabName] ?? 'circle'} size={22} color={focused ? colors.accentText : colors.textFaint} />
+                  {route.name === 'index' ? <TodayBadge /> : null}
+                  {route.name === 'focus' ? <FocusRunningDot /> : null}
                 </View>
-                <Text style={[styles.label, { color, fontWeight: focused ? '700' : '500' }]}>{label}</Text>
               </Pressable>
             );
           })}
@@ -247,23 +236,11 @@ export default function TabsLayout() {
 const styles = StyleSheet.create({
   // With fewer tabs each one stops growing at a comfortable width and the row stays centred.
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  tab: { flex: 1, maxWidth: 112, alignItems: 'center', justifyContent: 'center', gap: 2, height: TAB_BAR_HEIGHT },
-  tabPressed: { transform: [{ scale: 0.95 }] },
-  iconPill: {
-    width: 52,
-    height: 28,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  label: { fontFamily, fontSize: 11, lineHeight: 14 },
-  badge: {
-    position: 'absolute', top: -5, right: -12, minWidth: 17, height: 17, borderRadius: 9, borderWidth: 1.5,
-    alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3,
-  },
-  badgeText: { fontFamily, fontSize: 9, fontWeight: '700', lineHeight: 12, fontVariant: ['tabular-nums'] },
+  tab: { flex: 1, maxWidth: 112, alignItems: 'center', justifyContent: 'center', height: TAB_BAR_HEIGHT },
+  tabPressed: { transform: [{ scale: 0.92 }] },
+  overdueDot: { position: 'absolute', top: -1, right: -5, width: 6, height: 6, borderRadius: 3 },
   focusDot: {
     position: 'absolute', top: -2, right: -4, width: 8, height: 8, borderRadius: 4, borderWidth: 1.5,
   },
-  offline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 5 },
+  offline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 6 },
 });

@@ -169,7 +169,10 @@ export default function Focus() {
     });
   }, [link, params.taskId, params.habitId, params.duration, params.autostart, startFor]);
 
-  const weekly = useMemo(() => weeklyFocusStats(sessions ?? [], day, timeZone), [sessions, day, timeZone]);
+  const weekly = useMemo(
+    () => weeklyFocusStats(sessions ?? [], day, timeZone, personalPrefs.dayStartHour),
+    [sessions, day, timeZone, personalPrefs.dayStartHour],
+  );
 
   const requestCancel = () => {
     if (!running) return;

@@ -171,11 +171,13 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
   consume(new RegExp(left + "(?:이번\\s*주\\s*(" + koDay + ")(?:에|까지)?" + koRight
     + "|this\\s+(?:week\\s+)?(" + enDay + ")" + right + ")", "giu"), "date",
     (kr, en) => setDate(baseMonday.add({ days: week.indexOf(weekday(kr ?? en!)) })));
+  let bareWeekday = false;
   consume(new RegExp(left + "([월화수목금토일]요일)(?:에|까지)?" + koRight, "gu"), "date",
     (kr) => {
       const targetDow = week.indexOf(weekday(kr!)) + 1;
       const delta = (targetDow - today.dayOfWeek + 7) % 7;
       setDate(today.add({ days: delta }));
+      bareWeekday = true;
     });
   consume(new RegExp(left + "(오늘|내일|모레|글피)(?:까지)?" + koRight + "|"
     + left + "(day\\s+after\\s+tomorrow|tomorrow|today)" + right, "giu"), "date",
@@ -212,8 +214,10 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
     (y, m, d) => setDate(Temporal.PlainDate.from(`${y}-${m}-${d}`)));
 
   // `open` marks an hour written without 오전/오후 or am/pm; it is stored as the morning reading until
-  // the rest of the entry is known.
-  const clock: { time?: Temporal.PlainTime; nextDay?: boolean; smallHours?: boolean; open?: boolean } = {};
+  // the rest of the entry is known. `midnight` marks 자정/midnight, which ends a named date.
+  const clock: { time?: Temporal.PlainTime; nextDay?: boolean; smallHours?: boolean; open?: boolean; midnight?: boolean } = {};
+  /** The end of a time range ("2시~3시"), turned into a duration once the start is settled. */
+  let rangeEnd: { minutes: number; open: boolean } | undefined;
   function setRelativeTime(hours: number, minutes: number) {
     if (clock.time) throw new InvalidSchedule("Use one due time per task");
     if (hours === 0 && minutes === 0) throw new InvalidSchedule("Use a positive time offset");
@@ -226,12 +230,12 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
     "time", (h, hm, m) => setRelativeTime(Number(h ?? 0), Number(hm ?? m ?? 0)));
   consume(new RegExp(left + "in\\s+(?:(\\d{1,2})\\s*(?:hours?|hrs?|h)(?:\\s+(\\d{1,2})\\s*(?:minutes?|mins?|m))?|(\\d{1,3})\\s*(?:minutes?|mins?))" + right, "giu"),
     "time", (h, hm, m) => setRelativeTime(Number(h ?? 0), Number(hm ?? m ?? 0)));
-  function setTime(hourValue: string, minuteValue: string | undefined, period?: string) {
-    if (clock.time) throw new InvalidSchedule("Use one due time per task");
+  function readClock(hourValue: string, minuteValue: string | undefined, period?: string) {
     let hour = Number(hourValue);
+    let open = false, nextDay = false, smallHours = false;
     // "07:30" and "19시" are already 24-hour times; "7시" and "7:30" could be either half of the day.
     if (!period && hour >= 1 && hour <= 12 && !hourValue.startsWith("0")) {
-      clock.open = true;
+      open = true;
       hour %= 12;
     }
     if (period) {
@@ -242,26 +246,65 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
       else if (word === "낮") hour = hour >= 11 ? hour : hour + 12;
       else {
         // 밤 6시–11시 is the evening, 밤 12시 is the midnight that ends the day, 밤 1시–5시 is after midnight.
-        clock.nextDay = hour === 12;
-        clock.smallHours = hour < 6;
+        nextDay = hour === 12;
+        smallHours = hour < 6;
         hour = hour === 12 ? 0 : hour >= 6 ? hour + 12 : hour;
       }
     }
-    clock.time = Temporal.PlainTime.from({ hour, minute: Number(minuteValue ?? 0) }, { overflow: "reject" });
+    const time = Temporal.PlainTime.from({ hour, minute: Number(minuteValue ?? 0) }, { overflow: "reject" });
+    return { time, open, nextDay, smallHours };
   }
+  function setTime(hourValue: string, minuteValue: string | undefined, period?: string) {
+    if (clock.time) throw new InvalidSchedule("Use one due time per task");
+    const read = readClock(hourValue, minuteValue, period);
+    clock.time = read.time;
+    if (read.open) clock.open = true;
+    if (read.nextDay) clock.nextDay = true;
+    if (read.smallHours) clock.smallHours = true;
+  }
+  const minutesOf = (time: Temporal.PlainTime) => time.hour * 60 + time.minute;
+  /** A range "start~end": the start is the due time, the end becomes the duration. */
+  function setRange(start: [string, string | undefined, string | undefined], end: [string, string | undefined, string | undefined]) {
+    setTime(...start);
+    const last = readClock(...end);
+    if (clock.open && !last.open) {
+      // "2시~오후 3시": the open start takes the half of the day that comes before the end.
+      const later = clock.time!.add({ hours: 12 });
+      if (Temporal.PlainTime.compare(later, last.time) <= 0 || Temporal.PlainTime.compare(clock.time!, last.time) > 0) {
+        clock.time = later;
+      }
+      clock.open = false;
+    }
+    rangeEnd = { minutes: minutesOf(last.time), open: last.open };
+  }
+  const koClock = (hour: string) => "(?:(" + koPeriod + ")\\s*)?(\\d{1,2})" + hour + "(?:\\s*(\\d{1,2})\\s*분|\\s*(반))?";
+  const koHour = "\\s*시(?!간|리즈|즌)";
+  consume(new RegExp(left + koClock("(?:" + koHour + ")?") + "\\s*(?:~|-|–|부터)\\s*" + koClock(koHour)
+    + "(?:쯤|경)?(?:에|까지)?(?=$|\\s|[,.!?]|[가-힣])", "gu"), "time",
+    (p1, h1, m1, half1, p2, h2, m2, half2) =>
+      setRange([h1!, half1 ? "30" : m1, p1], [h2!, half2 ? "30" : m2, p2]));
+  consume(new RegExp(left + "(?:at\\s+|from\\s+)?(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?\\s*(?:-|–|~|to)\\s*(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)"
+    + right, "giu"), "time", (h1, m1, p1, h2, m2, p2) => setRange([h1!, m1, p1], [h2!, m2, p2]));
+  consume(new RegExp(left + "(?:at\\s+|from\\s+)?(\\d{1,2}):(\\d{2})\\s*(?:-|–|~|to)\\s*(\\d{1,2}):(\\d{2})" + right, "giu"), "time",
+    (h1, m1, h2, m2) => setRange([h1!, m1, undefined], [h2!, m2, undefined]));
   consume(new RegExp(left + "(?:(" + koPeriod + ")\\s*)?(\\d{1,2})\\s*시(?!간|리즈|즌)"
-    + "(?:\\s*(\\d{1,2})\\s*분|\\s*(반)(?=(?:쯤|경)?(?:에|까지)?(?:$|[^가-힣])))?(?:쯤|경)?(?:에|까지)?(?=$|\\s|[,.!?]|[가-힣])", "gu"), "time",
+    + "(?:\\s*(\\d{1,2})\\s*분|\\s*(반)(?=(?:쯤|경)?(?:에|까지|부터)?(?:$|[^가-힣])))?(?:쯤|경)?(?:에|까지|부터)?(?=$|\\s|[,.!?]|[가-힣])", "gu"), "time",
     (period, hour, minute, half) => setTime(hour!, half ? "30" : minute, period));
   consume(new RegExp(left + "(?:at\\s+)?(\\d{1,2})(?::(\\d{1,2}))?\\s*(am|pm)" + right, "giu"), "time",
     (hour, minute, period) => setTime(hour!, minute, period));
   consume(new RegExp(left + "(?:(" + koPeriod + ")\\s*|at\\s+)?(\\d{1,2}):(\\d{1,2})" + right, "giu"), "time",
     (period, hour, minute) => setTime(hour!, minute, period));
   consume(new RegExp(left + "(정오|자정)(?:까지)?" + koRight + "|" + left + "(?:at\\s+)?(noon|midnight)" + right, "giu"), "time",
-    (kr, en) => setTime("12", undefined, kr === "정오" || en?.toLowerCase() === "noon" ? "pm" : "am"));
+    (kr, en) => {
+      const noon = kr === "정오" || en?.toLowerCase() === "noon";
+      setTime("12", undefined, noon ? "pm" : "am");
+      clock.midnight = !noon;
+    });
 
   const title = remaining.replace(/\s+/g, " ").trim();
   if ((!title && !options.draft) || title.length > 500) throw new InvalidSchedule("Task title must have 1–500 characters");
-  const time = clock.time && clock.open && isAfternoon(clock.time) ? clock.time.add({ hours: 12 }) : clock.time;
+  const settle = () => clock.time && clock.open && isAfternoon(clock.time) ? clock.time.add({ hours: 12 }) : clock.time;
+  let time = settle();
   /** Picks the half of the day a person most likely means by an hour written without 오전/오후. */
   function isAfternoon(morning: Temporal.PlainTime): boolean {
     if (morningWords.test(title)) return false;
@@ -295,7 +338,23 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
     }
   } else if (explicitDate || time || rule) {
     // 밤 12시 ends the given date and 밤 1시–5시 falls after its midnight, so both land on the next calendar day.
-    let date = explicitDate ? explicitDate.add({ days: clock.nextDay || clock.smallHours ? 1 : 0 }) : today;
+    // 자정 on a named date is the same midnight, so "오늘 자정 마감" is tonight rather than this morning.
+    const afterMidnight = clock.nextDay || clock.smallHours;
+    const shift = afterMidnight || (clock.midnight && !rule) ? 1 : 0;
+    // Set inside consume() callbacks, which the compiler does not follow.
+    const series = rule as string | null;
+    if (series && afterMidnight && days.length) {
+      // "매주 금요일 밤 12시" is the midnight after each Friday, so the repeat moves to Saturday.
+      days = week.filter((day) => days.includes(week[(week.indexOf(day) + 6) % 7]));
+      rule = series.replace(/BYDAY=[A-Z,]+/, "BYDAY=" + days.join(","));
+    }
+    if (bareWeekday && !rule && time && explicitDate?.equals(today)
+      && Temporal.Instant.compare(instantOn(today.add({ days: shift }), time, input.timezone).toInstant(), now) <= 0) {
+      // A weekday named on that day, at a time already past, means next week's.
+      explicitDate = today.add({ weeks: 1 });
+      time = settle();
+    }
+    let date = explicitDate ? explicitDate.add({ days: shift }) : today;
     for (let offset = 0; offset <= 7; offset++, date = date.add({ days: 1 })) {
       if (days.length && !days.includes(week[date.dayOfWeek - 1])) continue;
       const candidate = instantOn(date, time ?? null, input.timezone).toInstant();
@@ -304,12 +363,20 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
       break;
     }
   }
+  /** Minutes from the settled start to the first matching end after it. */
+  function rangeDuration(): number | null {
+    if (!rangeEnd || !time) return null;
+    const start = minutesOf(time);
+    let end = rangeEnd.minutes;
+    while (end <= start) end += rangeEnd.open ? 720 : 1440;
+    return end - start;
+  }
   tokens.sort((a, b) => a.start - b.start);
   return {
     task: { title, due_at, all_day: due_at !== null && time === undefined, timezone: input.timezone,
       recurrence_rule: rule, recurrence_mode: rule ? recurrenceMode : "schedule",
       recurrence_local_time: rule && time ? time.toString() : null,
-      duration_minutes: durationMinutes,
+      duration_minutes: durationMinutes ?? rangeDuration(),
       project, tags, priority },
     text, tokens,
   };

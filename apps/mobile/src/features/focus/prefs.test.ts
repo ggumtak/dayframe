@@ -3,7 +3,9 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
-import { clampInt, defaultFocusPrefs, focusDoneTitle, nextBreak, normalizeFocusPrefs, weeklyFocusStats } from './model.ts';
+import {
+  clampInt, defaultFocusPrefs, FOCUS_LIMITS, focusDoneTitle, nextBreak, normalizeFocusPrefs, STOPWATCH_MAX_SECONDS, weeklyFocusStats,
+} from './model.ts';
 
 test('clampInt keeps custom durations inside valid server bounds', () => {
   assert.equal(clampInt(0, 1, 480, 25), 1);
@@ -52,6 +54,30 @@ test('weeklyFocusStats aggregates completed sessions across the last 7 local day
   assert.equal(stats.days[6].isToday, true);
   assert.equal(stats.days[6].minutes, 45);
   assert.equal(stats.days[4].minutes, 30);
+});
+
+test('weeklyFocusStats buckets by the logical day when the day starts after midnight', () => {
+  // 02:30 on 11-24 in Seoul still belongs to 11-23 when the day starts at 04:00.
+  const late = { status: 'completed', started_at: '2026-11-23T17:30:00Z', ended_at: '2026-11-23T18:00:00Z' };
+  // 04:30 on 11-17 in Seoul starts 11-17; 03:30 on 11-17 is still 11-16, outside the window.
+  const early = { status: 'completed', started_at: '2026-11-16T19:30:00Z', ended_at: '2026-11-16T19:40:00Z' };
+  const before = { status: 'completed', started_at: '2026-11-16T18:30:00Z', ended_at: '2026-11-16T18:40:00Z' };
+  const todayDate = Temporal.PlainDate.from('2026-11-23');
+  const shifted = weeklyFocusStats([late, early, before], todayDate, 'Asia/Seoul', 4);
+  assert.equal(shifted.days[6].minutes, 30);
+  assert.equal(shifted.days[0].date, '2026-11-17');
+  assert.equal(shifted.days[0].minutes, 10);
+  assert.equal(shifted.totalCount, 2);
+  // At the default midnight boundary the late session falls on 11-24, outside this window.
+  const calendar = weeklyFocusStats([late, early, before], todayDate, 'Asia/Seoul');
+  assert.equal(calendar.days[6].minutes, 0);
+  assert.equal(calendar.totalCount, 2);
+});
+
+test('the longest timer stays distinct from the stopwatch sentinel', () => {
+  assert.ok(FOCUS_LIMITS.focus.max * 60 < STOPWATCH_MAX_SECONDS);
+  assert.equal(normalizeFocusPrefs({ mode: 'timer', timerMinutes: 480 }).timerMinutes, FOCUS_LIMITS.focus.max);
+  assert.equal(normalizeFocusPrefs({ focusMinutes: 480 }).focusMinutes, FOCUS_LIMITS.focus.max);
 });
 
 test("focusDoneTitle names the planned length in the mode's own word", () => {

@@ -5,10 +5,11 @@ import '@/data/habits';
 import '@/data/tasks';
 
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
+import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -26,7 +27,7 @@ import { isConfigured } from '@/lib/env';
 import { LayoutProvider, useLayout } from '@/lib/layoutContext';
 import { keepPhonesPortrait } from '@/lib/orientation';
 import { runSelfCheck } from '@/lib/selfCheck';
-import { ThemeProvider, useTheme } from '@/theme';
+import { serifLight, serifMedium, ThemeProvider, useTheme } from '@/theme';
 
 void SplashScreen.preventAutoHideAsync();
 keepPhonesPortrait();
@@ -85,13 +86,33 @@ function SignedInToast() {
   );
 }
 
-function App() {
+/** How long the splash waits for the serif before the app shows with the fallback face. */
+const FONT_WAIT_MS = 1500;
+
+/**
+ * Loads the bundled serif (theme `serifLight` / `serifMedium`) at runtime. Ready once the files load, fail to load
+ * (text then falls back to the system face) or `FONT_WAIT_MS` passes, so a slow or broken font never holds the app.
+ */
+function useSerifFonts(): boolean {
+  const [loaded, error] = useFonts({
+    [serifLight]: require('../../assets/fonts/NotoSerifKR-Light.ttf'),
+    [serifMedium]: require('../../assets/fonts/NotoSerifKR-Medium.ttf'),
+  });
+  const [timedOut, setTimedOut] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setTimedOut(true), FONT_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return loaded || !!error || timedOut;
+}
+
+function App({ fontsReady }: { fontsReady: boolean }) {
   const { colors, isDark } = useTheme();
   const { account, isLoading } = useSession();
 
   useEffect(() => {
-    if (!isLoading) void SplashScreen.hideAsync();
-  }, [isLoading]);
+    if (!isLoading && fontsReady) void SplashScreen.hideAsync();
+  }, [isLoading, fontsReady]);
 
   if (!isConfigured) {
     return (
@@ -102,7 +123,7 @@ function App() {
       </View>
     );
   }
-  if (isLoading) return <View style={{ flex: 1, backgroundColor: colors.background }} />;
+  if (isLoading || !fontsReady) return <View style={{ flex: 1, backgroundColor: colors.background }} />;
 
   const signedIn = !!account;
   const base = isDark ? DarkTheme : DefaultTheme;
@@ -136,6 +157,7 @@ function App() {
 }
 
 export default function RootLayout() {
+  const fontsReady = useSerifFonts();
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
@@ -145,7 +167,7 @@ export default function RootLayout() {
               client={queryClient} persistOptions={persistOptions}
               onSuccess={() => void resumeWrites()}>
               <SessionProvider>
-                <App />
+                <App fontsReady={fontsReady} />
               </SessionProvider>
             </PersistQueryClientProvider>
           </ThemeProvider>

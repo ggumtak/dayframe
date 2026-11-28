@@ -4,16 +4,17 @@
  *
  * - `accent` fills the one primary button, the FAB, checked boxes and progress data (habit cells and rings).
  *   Text on it is `onAccent` (src/theme/tokens.ts) at 4.5:1 or more in both modes.
- * - `accentText` is the accent as text and icons on the page: links, the selected tab, a selected chip's label.
- *   In light mode it is the accent itself; in dark mode it is a separate, lighter tone, because the fill has to stay
- *   deep enough for light text on it.
+ * - `accentText` is the accent as text and icons on the page: links, the selected tab, a selected chip's label and
+ *   the small `eyebrow` names ("지금", weekdays). It is a touch deeper than the fill on paper and a touch lighter at
+ *   night, so it reads as text.
  * - `accentSoft` is the background of a selected chip or row, and nothing else.
  *
- * Dark fills keep the light hue with about 83% of its OKLCH chroma: saturated colours look brighter than they
- * measure on a dark background (Helmholtz–Kohlrausch), so the same chroma would glare.
+ * Every accent is muted (low OKLCH chroma) so it sits in the 타임페이지 look like a thin line of ink, not a signal
+ * light. At night (밤) the fill is light with the page green as ink on it; on paper (종이) the fill is deep with
+ * ivory on it. 금색 is the reference; 세이지, 강철 and 아이보리 follow the same rules.
  */
 
-export type AccentId = 'blue' | 'teal' | 'purple' | 'slate';
+export type AccentId = 'gold' | 'sage' | 'steel' | 'ivory';
 
 export interface AccentColors {
   accent: string;
@@ -28,39 +29,50 @@ export interface AccentPalette {
   dark: AccentColors;
 }
 
-export const DEFAULT_ACCENT: AccentId = 'blue';
+export const DEFAULT_ACCENT: AccentId = 'gold';
 
 /** Names for the light/dark/system choice, shared by 외관 and the 설정 row that summarises it. */
 export const MODE_LABELS = { system: '시스템', light: '라이트', dark: '다크' } as const;
 
+export type ThemeMode = keyof typeof MODE_LABELS;
+
+/** 밤 is the reference look (DESIGN.md), so a phone with nothing stored starts dark whatever the system says. */
+export const DEFAULT_MODE: ThemeMode = 'dark';
+
+/** Reads a stored light/dark/system choice; nothing stored (or anything unknown) is the dark default. */
+export function parseThemeMode(stored: string | null | undefined): ThemeMode {
+  return stored === 'light' || stored === 'dark' || stored === 'system' ? stored : DEFAULT_MODE;
+}
+
 export const ACCENTS: readonly AccentPalette[] = [
   {
-    id: 'blue', label: '파랑',
-    light: { accent: '#2B66E0', accentText: '#2B66E0', accentSoft: '#F0F4FD' },
-    dark: { accent: '#3B6CD0', accentText: '#82ADFE', accentSoft: '#1D293F' },
+    id: 'gold', label: '금색',
+    light: { accent: '#8A6A1E', accentText: '#7D5F17', accentSoft: '#F0E7D0' },
+    dark: { accent: '#D2B676', accentText: '#D9C089', accentSoft: '#203A31' },
   },
   {
-    id: 'teal', label: '청록',
-    light: { accent: '#027C85', accentText: '#027C85', accentSoft: '#EDF6F6' },
-    dark: { accent: '#2D7A82', accentText: '#71BCC4', accentSoft: '#182D2F' },
+    id: 'sage', label: '세이지',
+    light: { accent: '#4B694F', accentText: '#436147', accentSoft: '#E2EDE0' },
+    dark: { accent: '#A3C5A7', accentText: '#B2D1B5', accentSoft: '#22392C' },
   },
   {
-    id: 'purple', label: '보라',
-    light: { accent: '#7B55E1', accentText: '#7B55E1', accentSoft: '#F6F3FD' },
-    dark: { accent: '#785CCE', accentText: '#AF9DFE', accentSoft: '#29253D' },
+    id: 'steel', label: '강철',
+    light: { accent: '#466175', accentText: '#3E596C', accentSoft: '#E0E9F0' },
+    dark: { accent: '#A4BFD2', accentText: '#B6CEE0', accentSoft: '#20373C' },
   },
   {
-    id: 'slate', label: '슬레이트',
-    light: { accent: '#5F718A', accentText: '#5F718A', accentSoft: '#F4F5F7' },
-    dark: { accent: '#627186', accentText: '#9FAFC6', accentSoft: '#252930' },
+    // Monochrome: deep-green ink on paper, ivory at night.
+    id: 'ivory', label: '아이보리',
+    light: { accent: '#223B33', accentText: '#223B33', accentSoft: '#DDEADF' },
+    dark: { accent: '#E6DFCC', accentText: '#F7F0DB', accentSoft: '#283D36' },
   },
 ];
 
 /**
- * Accents earlier versions offered. Orange and pink sit next to the overdue red, and green next to red is the most
- * common colour-vision confusion, so they were dropped; a stored choice of one of them reads back as blue.
+ * Accents earlier versions offered (파랑, 청록, 보라, 슬레이트, and before them 초록, 주황, 분홍). They belonged to the
+ * old cool look; a stored choice of any of them reads back as 금색.
  */
-export const RETIRED_ACCENTS: readonly string[] = ['green', 'orange', 'pink'];
+export const RETIRED_ACCENTS: readonly string[] = ['blue', 'teal', 'purple', 'slate', 'green', 'orange', 'pink'];
 
 const byId = new Map(ACCENTS.map((palette) => [palette.id, palette]));
 

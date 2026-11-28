@@ -11,7 +11,7 @@ const taskId = "33333333-3333-4333-8333-333333333333";
 const projectId = "11111111-1111-4111-8111-111111111111";
 
 /** A stand-in for Supabase Auth and PostgREST that records every data request the tools make. */
-async function backend(options: { tasks?: object[]; owner?: string; newTaskDate?: "today" | "none" } = {}) {
+async function backend(options: { tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none" } = {}) {
   const owner = options.owner ?? defaultOwner;
   const hash = await hashToken(token);
   const calls: Array<{ method: string; path: string; query: URLSearchParams; body?: Record<string, unknown>; bearer: string }> = [];
@@ -46,6 +46,9 @@ async function backend(options: { tasks?: object[]; owner?: string; newTaskDate?
     }
     if (path === "/rest/v1/tasks" && method === "DELETE") return new Response(null, { status: 204 });
     if (path === "/rest/v1/tasks") return Response.json(options.tasks ?? []);
+    if (path === "/rest/v1/habits") return Response.json(options.habits ?? []);
+    if (path === "/rest/v1/habit_logs" && method === "POST") return Response.json([body]);
+    if (path === "/rest/v1/habit_logs") return Response.json(options.logs ?? []);
     return Response.json([]);
   };
   const handler = createHandler({ url: upstream, key: "anon-key", serviceKey: "service-key", fetch: fetcher });
@@ -256,4 +259,62 @@ test("hosted projects hand out the short functions address, and both forms reach
     const response = await handler(new Request(prefix + token, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) }));
     assert.equal(response.status, 200);
   }
+});
+
+test("moving a repeating task by schedule moves one occurrence and keeps the repeat and its time", async () => {
+  const tomorrow = Temporal.Now.plainDateISO("Asia/Seoul").add({ days: 1 });
+  const due = Temporal.Now.plainDateISO("Asia/Seoul").toZonedDateTime({ timeZone: "Asia/Seoul", plainTime: "19:00" }).toInstant().toString();
+  const base = { id: taskId, title: "운동", priority: 4, project_id: null, parent_task_id: null, notes: null, completed_at: null,
+    timezone: "Asia/Seoul", position: 1024, recurrence_rule: "FREQ=WEEKLY", recurrence_anchor_at: due, occurrence_at: null };
+  const patches = (calls: Array<{ method: string; path: string; body?: Record<string, unknown> }>) =>
+    calls.filter((item) => item.path === "/rest/v1/tasks" && item.method === "PATCH").map((item) => item.body);
+  const timed = { ...base, due_at: due, all_day: false, recurrence_local_time: "19:00:00" };
+
+  const keepTime = await backend({ tasks: [timed] });
+  assert.equal((await keepTime.call("update_task", { task_id: taskId, schedule: "내일" })).isError, false);
+  const at19 = tomorrow.toZonedDateTime({ timeZone: "Asia/Seoul", plainTime: "19:00" }).toInstant().toString();
+  assert.deepEqual(patches(keepTime.calls), [{ due_at: at19, occurrence_at: due }]);
+
+  const newTime = await backend({ tasks: [timed] });
+  assert.equal((await newTime.call("update_task", { task_id: taskId, schedule: "내일 오후 3시", priority: 1 })).isError, false);
+  const at15 = tomorrow.toZonedDateTime({ timeZone: "Asia/Seoul", plainTime: "15:00" }).toInstant().toString();
+  assert.deepEqual(patches(newTime.calls), [{ due_at: at15, occurrence_at: due }, { priority: 1 }]);
+
+  // A new repeat replaces the series, as before.
+  const series = await backend({ tasks: [timed] });
+  await series.call("update_task", { task_id: taskId, schedule: "매일 오전 8시" });
+  const replaced = patches(series.calls)[0]!;
+  assert.equal(replaced.recurrence_rule, "FREQ=DAILY");
+  assert.equal(replaced.recurrence_local_time, "08:00:00");
+
+  // An all-day series moves by date only.
+  const allDay = await backend({ tasks: [{ ...timed, all_day: true, recurrence_local_time: null }] });
+  assert.equal((await allDay.call("update_task", { task_id: taskId, schedule: "내일 오후 3시" })).isError, true);
+  assert.deepEqual(patches(allDay.calls), []);
+
+  // A one-off task still takes the whole schedule.
+  const once = await backend({ tasks: [{ ...timed, recurrence_rule: null, recurrence_anchor_at: null, recurrence_local_time: null }] });
+  await once.call("update_task", { task_id: taskId, schedule: "내일" });
+  assert.deepEqual(patches(once.calls), [{ due_at: tomorrow.toZonedDateTime({ timeZone: "Asia/Seoul" }).toInstant().toString(),
+    all_day: true, recurrence_rule: null, recurrence_mode: "schedule", recurrence_anchor_at: tomorrow.toZonedDateTime({ timeZone: "Asia/Seoul" }).toInstant().toString() }]);
+});
+
+test("log_habit without a count adds one to the day's total instead of resetting it", async () => {
+  const habitId = "44444444-4444-4444-8444-444444444444";
+  const today = Temporal.Now.plainDateISO("Asia/Seoul").toString();
+  const habit = { id: habitId, name: "물", cadence: "daily", target_count: 8, timezone: "Asia/Seoul", archived_at: null };
+  const sent = (calls: Array<{ method: string; path: string; body?: Record<string, unknown> }>) =>
+    calls.filter((item) => item.path === "/rest/v1/habit_logs" && item.method === "POST").map((item) => item.body!.count);
+  const logged = await backend({ habits: [habit], logs: [{ habit_id: habitId, log_date: today, status: "completed", count: 3 }] });
+  assert.equal(JSON.parse((await logged.call("log_habit", { habit_id: habitId })).text).count, 4);
+  assert.equal((await logged.call("log_habit", { habit_id: habitId, count: 2 })).isError, false);
+  assert.deepEqual(sent(logged.calls), [4, 2]);
+  const yesterday = Temporal.PlainDate.from(today).subtract({ days: 1 }).toString();
+  const fresh = await backend({ habits: [habit], logs: [{ habit_id: habitId, log_date: yesterday, status: "completed", count: 5 }] });
+  await fresh.call("log_habit", { habit_id: habitId });
+  const full = await backend({ habits: [habit], logs: [{ habit_id: habitId, log_date: today, status: "completed", count: 100 }] });
+  await full.call("log_habit", { habit_id: habitId });
+  const skipped = await backend({ habits: [habit], logs: [{ habit_id: habitId, log_date: today, status: "skipped", count: 0 }] });
+  await skipped.call("log_habit", { habit_id: habitId });
+  assert.deepEqual([...sent(fresh.calls), ...sent(full.calls), ...sent(skipped.calls)], [1, 100, 1]);
 });

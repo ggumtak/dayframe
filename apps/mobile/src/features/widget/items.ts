@@ -1,5 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+import { STOPWATCH_MAX_SECONDS } from '../focus/model.ts';
 import type { NextOccurrence } from '../../lib/occurrences.ts';
 import { occurrenceDates } from '../../lib/occurrences.ts';
 import type { Priority, Task } from '../../lib/shared.ts';
@@ -272,6 +273,56 @@ export function focusState(focus: WidgetFocus | null | undefined, now: number, t
     count: sameDay ? focus!.count : 0,
     minutes: sameDay ? Math.round(focus!.seconds / 60) : 0,
   };
+}
+
+/** The pause bookkeeping the app keeps for a running session (`FocusSessionMod` without its id). */
+export interface FocusPause {
+  pausedAt: number | null;
+  pausedMs: number;
+}
+
+type RunningFocus = NonNullable<WidgetFocus['running']>;
+
+/** A session's own clock at `now`: wall time with every pause taken out, a pause still going included. */
+function focusNetNow(pause: FocusPause, now: number): number {
+  return (pause.pausedAt ?? now) - pause.pausedMs;
+}
+
+/**
+ * When the widget's 완료 ends a session: its net time now, never past its planned length (a stopwatch has no
+ * planned length) and at least a second after its start.
+ */
+export function completedFocusEnd(running: RunningFocus, pause: FocusPause, now: number): number {
+  const startedMs = Date.parse(running.startedAt);
+  const net = focusNetNow(pause, now);
+  const capped = running.plannedSeconds === STOPWATCH_MAX_SECONDS ? net : Math.min(net, startedMs + running.plannedSeconds * 1000);
+  return Math.max(startedMs + 1000, capped);
+}
+
+/** Under a minute of focus is a false start, as in the Focus tab (MIN_RECORD_SECONDS). */
+const MIN_RECORD_MS = 60_000;
+
+/**
+ * What to record for a session the widget shows as over (its planned end has passed on the wall clock), or null
+ * while it is in fact still running after a pause. A stopwatch that reached its cap is cancelled; a paused session
+ * ends where it was paused.
+ */
+export function staleFocusFinish(
+  running: RunningFocus, pause: FocusPause, now: number,
+): { status: 'completed' | 'cancelled'; endedAt: number } | null {
+  const startedMs = Date.parse(running.startedAt);
+  const plannedEnd = startedMs + running.plannedSeconds * 1000;
+  if (plannedEnd > now) return null;
+  if (running.plannedSeconds === STOPWATCH_MAX_SECONDS) {
+    return { status: 'cancelled', endedAt: Math.max(startedMs, Math.min(focusNetNow(pause, now), plannedEnd)) };
+  }
+  if (pause.pausedAt !== null) {
+    const endedAt = Math.max(startedMs, Math.min(focusNetNow(pause, now), plannedEnd));
+    return { status: endedAt - startedMs >= MIN_RECORD_MS ? 'completed' : 'cancelled', endedAt };
+  }
+  // Resumed after a pause: its real end is later by the time it stood still.
+  if (plannedEnd + pause.pausedMs > now) return null;
+  return { status: 'completed', endedAt: plannedEnd };
 }
 
 /** How far the calendar widget may move from this month: the range the app counts tasks for. */

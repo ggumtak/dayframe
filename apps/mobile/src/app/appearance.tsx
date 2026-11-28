@@ -27,11 +27,9 @@ export default function Appearance() {
   return (
     <Screen>
       <Header title="외관" left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />} />
-      <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}>
-        <Preview density={prefs.density} showNotePreview={prefs.showNotePreview} />
-
-        <View style={{ gap: space.sm }}>
-          <Txt variant="section" tone="muted" accessibilityRole="header">화면 모드</Txt>
+      <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.xl, paddingBottom: space.xxl * 2 }}>
+        <View style={styles.group}>
+          <Heading title="화면 모드" />
           <Segmented<ThemeMode>
             value={mode} onChange={setMode}
             options={[
@@ -41,47 +39,45 @@ export default function Appearance() {
             ]} />
         </View>
 
-        <View style={{ gap: space.sm }}>
-          <Txt variant="section" tone="muted" accessibilityRole="header">강조색</Txt>
-          <Card style={styles.swatches}>
-            <View style={styles.swatchGrid} accessibilityRole="radiogroup">
-              {ACCENTS.map((palette) => {
-                const selected = palette.id === accent;
-                const fill = accentPalette(palette.id)[isDark ? 'dark' : 'light'].accent;
-                return (
-                  <Pressable
-                    key={palette.id} accessibilityRole="radio" accessibilityLabel={palette.label} accessibilityState={{ selected, checked: selected }}
-                    onPress={() => {
-                      if (!selected) haptic.tap();
-                      setAccent(palette.id);
-                      const chosen = accentPalette(palette.id);
-                      try {
-                        widgetQuickAdd?.setAccentColor(chosen.light.accent, chosen.dark.accent);
-                      } catch {
-                        // Safe no-op on web or builds without the native overlay module.
-                      }
-                      setTimeout(() => {
-                        void redrawWidgets();
-                      }, 80);
-                    }}
-                    style={({ pressed }) => [styles.swatch, pressed && { opacity: 0.7 }]}>
-                    <View style={[styles.ring, { borderColor: selected ? fill : 'transparent' }]}>
-                      <View style={[styles.dot, { backgroundColor: fill }]}>
-                        {selected ? <Icon name="check" size={18} color={colors.onAccent} /> : null}
-                      </View>
+        <View style={styles.group}>
+          <Heading title="강조색" />
+          <View style={styles.swatchRow} accessibilityRole="radiogroup">
+            {ACCENTS.map((palette) => {
+              const selected = palette.id === accent;
+              const fill = accentPalette(palette.id)[isDark ? 'dark' : 'light'].accent;
+              return (
+                <Pressable
+                  key={palette.id} accessibilityRole="radio" accessibilityLabel={palette.label} accessibilityState={{ selected, checked: selected }}
+                  onPress={() => {
+                    if (!selected) haptic.tap();
+                    setAccent(palette.id);
+                    const chosen = accentPalette(palette.id);
+                    try {
+                      widgetQuickAdd?.setAccentColor(chosen.light.accent, chosen.dark.accent);
+                    } catch {
+                      // Safe no-op on web or builds without the native overlay module.
+                    }
+                    setTimeout(() => {
+                      void redrawWidgets();
+                    }, 80);
+                  }}
+                  style={({ pressed }) => [styles.swatch, pressed && { opacity: 0.7 }]}>
+                  <View style={[styles.ring, { borderColor: selected ? colors.text : 'transparent' }]}>
+                    <View style={[styles.dot, { backgroundColor: fill }]}>
+                      {selected ? <Icon name="check" size={16} color={colors.onAccent} /> : null}
                     </View>
-                    <Txt variant="caption" tone={selected ? 'default' : 'muted'} style={selected ? { fontWeight: '700' } : undefined}>
-                      {palette.label}
-                    </Txt>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </Card>
+                  </View>
+                  <Txt variant="caption" tone={selected ? 'default' : 'muted'} style={selected ? { fontWeight: '700' } : undefined}>
+                    {palette.label}
+                  </Txt>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
 
-        <View style={{ gap: space.sm }}>
-          <Txt variant="section" tone="muted" accessibilityRole="header">표시 밀도</Txt>
+        <View style={styles.group}>
+          <Heading title="표시 밀도" />
           <Segmented<Density>
             value={prefs.density}
             onChange={(density) => setPersonalPrefs({ density })}
@@ -90,53 +86,59 @@ export default function Appearance() {
               { value: 'default', label: '기본' },
               { value: 'comfortable', label: '여유롭게' },
             ]} />
-          <Card style={styles.noteCard}>
-            <Pressable
-              accessibilityRole="switch"
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel="메모 미리보기"
+            accessibilityState={{ checked: prefs.showNotePreview }}
+            onPress={() => {
+              haptic.tap();
+              setPersonalPrefs({ showNotePreview: !prefs.showNotePreview });
+            }}
+            style={styles.toggleRow}>
+            <Txt style={{ flex: 1 }}>메모 미리보기</Txt>
+            <Switch
               accessibilityLabel="메모 미리보기"
-              accessibilityState={{ checked: prefs.showNotePreview }}
-              onPress={() => {
-                haptic.tap();
-                setPersonalPrefs({ showNotePreview: !prefs.showNotePreview });
-              }}
-              style={styles.toggleRow}>
-              <Txt variant="bodyStrong" style={{ flex: 1 }}>메모 미리보기</Txt>
-              <Switch
-                accessibilityLabel="메모 미리보기"
-                value={prefs.showNotePreview}
-                onValueChange={(showNotePreview) => setPersonalPrefs({ showNotePreview })}
-                trackColor={{ true: colors.accent, false: colors.control }}
-                thumbColor={colors.onAccent} />
-            </Pressable>
-          </Card>
+              value={prefs.showNotePreview}
+              onValueChange={(showNotePreview) => setPersonalPrefs({ showNotePreview })}
+              trackColor={{ true: colors.accent, false: colors.control }}
+              thumbColor={isDark ? colors.text : colors.surfaceElevated}
+              // react-native-web draws the "on" thumb in its own teal unless told otherwise.
+              {...({ activeThumbColor: isDark ? colors.text : colors.surfaceElevated } as object)} />
+          </Pressable>
         </View>
 
-        <View style={{ gap: space.sm }}>
-          <Txt variant="section" tone="muted" accessibilityRole="header">제스처</Txt>
-          <Card style={{ paddingVertical: space.xs }}>
-            <Row
-              icon="sliders"
-              label="맞춤 설정"
-              detail="스와이프 · 진동"
-              trailing={<Icon name="chevron-right" size={18} color={colors.textFaint} />}
-              onPress={() => router.push('/personalization')} />
-          </Card>
+        <View style={styles.group}>
+          <Heading title="미리보기" />
+          <Preview density={prefs.density} showNotePreview={prefs.showNotePreview} />
+        </View>
+
+        <View>
+          <Divider />
+          <Row
+            icon="sliders"
+            label="맞춤 설정"
+            detail="스와이프 · 진동"
+            trailing={<Icon name="chevron-right" size={18} color={colors.textFaint} />}
+            onPress={() => router.push('/personalization')} />
+          <Divider />
         </View>
       </ScrollView>
     </Screen>
   );
 }
 
+function Heading({ title }: { title: string }) {
+  return <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>;
+}
+
 /** A live sample of theme, accent, density, and note preview using the app's own components. */
 function Preview({ density, showNotePreview }: { density: Density; showNotePreview: boolean }) {
-  const { colors } = useTheme();
   const [done, setDone] = useState(false);
   const [doneSecond, setDoneSecond] = useState(false);
   const metrics = DENSITY_METRICS[density];
 
   return (
     <Card style={{ gap: space.md }}>
-      <Txt variant="caption" tone="faint">미리보기</Txt>
       <View>
         <View style={[styles.previewRow, { paddingVertical: metrics.paddingVertical, minHeight: metrics.minHeight }]}>
           <Checkbox checked={done} label="미리보기 할 일 완료" onPress={() => setDone((value) => !value)} />
@@ -149,10 +151,7 @@ function Preview({ density, showNotePreview }: { density: Density; showNotePrevi
                 우유 1L, 계란 1판, 아보카도 2개
               </Txt>
             ) : null}
-            <View style={styles.previewMeta}>
-              <Icon name="calendar" size={12} color={colors.textFaint} />
-              <Txt variant="small" tone="muted" style={{ fontWeight: '600' }}>오늘 오후 6:00</Txt>
-            </View>
+            <Txt variant="small" tone="muted">오후 6:00</Txt>
           </View>
         </View>
         <Divider inset={34} />
@@ -162,11 +161,7 @@ function Preview({ density, showNotePreview }: { density: Density; showNotePrevi
             <Txt variant="bodyStrong" tone={doneSecond ? 'faint' : 'default'} style={doneSecond ? { textDecorationLine: 'line-through' } : undefined}>
               주간 회고 작성하기
             </Txt>
-            <View style={styles.previewMeta}>
-              <Icon name="clock" size={12} color={colors.textFaint} />
-              <Txt variant="small" tone="muted">30분</Txt>
-              <Txt variant="small" tone="faint">#업무</Txt>
-            </View>
+            <Txt variant="small" tone="muted">오후 9:00</Txt>
           </View>
         </View>
       </View>
@@ -180,13 +175,12 @@ function Preview({ density, showNotePreview }: { density: Density; showNotePrevi
 }
 
 const styles = StyleSheet.create({
-  swatches: { paddingVertical: space.md, paddingHorizontal: space.sm },
-  swatchGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', rowGap: space.md },
-  swatch: { width: '25%', alignItems: 'center', gap: 6, minHeight: 64 },
-  ring: { width: 44, height: 44, borderRadius: radius.pill, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  group: { gap: space.md },
+  swatchRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  swatch: { flex: 1, alignItems: 'center', gap: 6, minHeight: 64 },
+  ring: { width: 44, height: 44, borderRadius: radius.pill, borderWidth: 1.25, alignItems: 'center', justifyContent: 'center' },
   dot: { width: 34, height: 34, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  noteCard: { paddingVertical: space.xs },
-  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 40 },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48 },
   previewRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
   previewMeta: { flexDirection: 'row', alignItems: 'center', gap: space.xs, flexWrap: 'wrap' },
 });

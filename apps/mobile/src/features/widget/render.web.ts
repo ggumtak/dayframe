@@ -17,3 +17,4 @@ export async function saveWidget(
 ): Promise<void> {}
 export async function widgetTaskChanged(_taskId: string, _task: Task | null, _options?: { completed?: boolean }): Promise<void> {}
 export async function widgetHabitChanged(_habitId: string, _date: string, _todayCount: number, _progress: number): Promise<void> {}
+export async function retryPendingQuickAdds(): Promise<void> {}

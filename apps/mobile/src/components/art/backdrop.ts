@@ -77,11 +77,11 @@ const MOODS: Record<BackdropVariant, Mood> = {
     extra: [
       { k: 'path', d: crescent(404, 40, 15, 7, -5, 13), fill: tint('warm', 0.3) },
       { k: 'path', d: sparkle(330, 30, 4), fill: tint('warm', 0.26) },
-      { k: 'path', d: sparkle(450, 70, 3.5), fill: tint('accent', 0.32) },
-      { k: 'circle', cx: 290, cy: 52, r: 1.6, fill: tint('accent', 0.34) },
-      { k: 'circle', cx: 362, cy: 62, r: 1.4, fill: tint('accent', 0.34) },
+      { k: 'path', d: sparkle(450, 70, 3.5), fill: tint('accent', 0.24) },
+      { k: 'circle', cx: 290, cy: 52, r: 1.6, fill: tint('accent', 0.24) },
+      { k: 'circle', cx: 362, cy: 62, r: 1.4, fill: tint('accent', 0.24) },
       { k: 'circle', cx: 446, cy: 24, r: 1.6, fill: tint('warm', 0.3) },
-      { k: 'circle', cx: 236, cy: 30, r: 1.4, fill: tint('accent', 0.28) },
+      { k: 'circle', cx: 236, cy: 30, r: 1.4, fill: tint('accent', 0.22) },
     ],
   },
 };

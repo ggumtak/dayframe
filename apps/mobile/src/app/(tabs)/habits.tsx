@@ -6,10 +6,11 @@ import { EmptyHabits } from '@/components/art';
 import { Button, Card, Chip, Divider, EMPTY_ART, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, Txt } from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { nextCheckIn } from '@/features/habits/checkIn';
-import { dayMet, logsByDate, periodProgress } from '@/features/habits/goal';
+import { logsByDate, periodProgress } from '@/features/habits/goal';
 import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habits/HabitCard';
 import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
+import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
@@ -67,40 +68,10 @@ export default function Habits() {
   // Weekly completion summary across all active habits respecting user startOfWeek and dayStartHour.
   const nowKey = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
   const nowDay = useMemo(() => Temporal.PlainDate.from(nowKey), [nowKey]);
-  const weeklySummary = useMemo(() => {
-    if (!habits.length) return [];
-    const firstDay = weekStart(nowDay, prefs.startOfWeek);
-    // One date lookup per habit, built once, instead of searching every habit's logs for every day.
-    const indexes = habits.map((habit) => logsByDate(details.get(habit.id)?.logs ?? NO_LOGS));
-    return Array.from({ length: 7 }, (_, index) => {
-      const date = firstDay.add({ days: index });
-      const key = date.toString();
-      const future = date.until(nowDay).days < 0;
-      let met = 0;
-      let eligible = 0;
-      const eligibleHabits: { habit: Habit; met: boolean; log: HabitLog | undefined }[] = [];
-      habits.forEach((habit, order) => {
-        if (key < habit.start_date) return;
-        const log = indexes[order].get(key);
-        const isMet = dayMet(habit, log);
-        eligible += 1;
-        if (isMet) met += 1;
-        eligibleHabits.push({ habit, met: isMet, log });
-      });
-      return { date, key, future, met, eligible, ratio: eligible > 0 ? met / eligible : 0, eligibleHabits };
-    });
-  }, [habits, details, nowDay, prefs.startOfWeek]);
-
-  const weeklyPct = useMemo(() => {
-    let metTotal = 0;
-    let eligibleTotal = 0;
-    for (const bar of weeklySummary) {
-      if (bar.future) continue;
-      metTotal += bar.met;
-      eligibleTotal += bar.eligible;
-    }
-    return eligibleTotal > 0 ? Math.round((metTotal / eligibleTotal) * 100) : 0;
-  }, [weeklySummary]);
+  const { bars: weeklySummary, pct: weeklyPct } = useMemo(
+    () => weekHabitSummary(habits, (habit) => details.get(habit.id)?.logs ?? NO_LOGS, weekStart(nowDay, prefs.startOfWeek), nowDay),
+    [habits, details, nowDay, prefs.startOfWeek],
+  );
 
   const selectedBar = useMemo(
     () => (selectedDayKey ? weeklySummary.find((bar) => bar.key === selectedDayKey && !bar.future) ?? null : null),

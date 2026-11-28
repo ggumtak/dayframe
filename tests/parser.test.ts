@@ -128,7 +128,8 @@ test("Korean day periods, half hours and particles", () => {
   assert.equal(local("내일 밤 12시 마감"), "2026-11-24T00:00");
   // 밤 1시–5시 on a named day is the small hours after that day, like 밤 12시.
   assert.equal(local("내일 밤 2시 약"), "2026-11-24T02:00");
-  assert.equal(local("내일 자정 마감"), "2026-11-23T00:00");
+  // 자정 on a named date is the midnight that ends it, like 밤 12시; otherwise "오늘 자정" would already be past.
+  assert.equal(local("내일 자정 마감"), "2026-11-24T00:00");
   assert.equal(local("정오 점심"), "2026-11-23T12:00");
   assert.equal(local("at noon lunch"), "2026-11-23T12:00");
   assert.equal(local("7시 반 저녁식사"), "2026-11-22T19:30");
@@ -398,4 +399,67 @@ test("compound Korean dates and recurrences keep their 에 particle without bein
   const monthEnd = parse("이번 달 말일에 정산");
   assert.equal(monthEnd.title, "정산");
   assert.equal(monthEnd.due_at, "2026-11-29T15:00:00Z"); // 2026-11-30 00:00 KST
+});
+
+const seoul = (text: string, clock: string) => {
+  const now = Temporal.PlainDateTime.from(clock).toZonedDateTime("Asia/Seoul").toInstant().toString();
+  const task = parse(text, now);
+  const due = task.due_at && Temporal.Instant.from(task.due_at).toZonedDateTimeISO("Asia/Seoul").toPlainDateTime().toString().slice(0, 16);
+  return { due, title: task.title, minutes: task.duration_minutes, rule: task.recurrence_rule };
+};
+
+test("a time range gives the start as the due time and the rest as the duration", () => {
+  // Wednesday 2026-11-25 08:00 in Seoul.
+  const wed = "2026-11-25T08:00";
+  assert.deepEqual(seoul("오후 2시~3시 회의", wed), { due: "2026-11-25T14:00", title: "회의", minutes: 60, rule: null });
+  assert.deepEqual(seoul("2시-3시 회의", wed), { due: "2026-11-25T14:00", title: "회의", minutes: 60, rule: null });
+  assert.deepEqual(seoul("오후 2시부터 회의", wed), { due: "2026-11-25T14:00", title: "회의", minutes: null, rule: null });
+  assert.deepEqual(seoul("9시부터 10시까지 회의", wed), { due: "2026-11-25T09:00", title: "회의", minutes: 60, rule: null });
+  assert.deepEqual(seoul("5pm-6pm meeting", wed), { due: "2026-11-25T17:00", title: "meeting", minutes: 60, rule: null });
+  assert.deepEqual(seoul("5-6pm meeting", wed), { due: "2026-11-25T17:00", title: "meeting", minutes: 60, rule: null });
+  assert.deepEqual(seoul("오후 2~3시 회의", wed), { due: "2026-11-25T14:00", title: "회의", minutes: 60, rule: null });
+  assert.deepEqual(seoul("14:00-15:30 회의", wed), { due: "2026-11-25T14:00", title: "회의", minutes: 90, rule: null });
+  assert.deepEqual(seoul("오후 2시 반~4시 회의", wed), { due: "2026-11-25T14:30", title: "회의", minutes: 90, rule: null });
+  // The end may cross noon or midnight, and an open start takes the half of the day before the end.
+  assert.deepEqual(seoul("11시~1시 점심", wed), { due: "2026-11-25T11:00", title: "점심", minutes: 120, rule: null });
+  assert.deepEqual(seoul("밤 11시~새벽 1시 작업", wed), { due: "2026-11-25T23:00", title: "작업", minutes: 120, rule: null });
+  assert.deepEqual(seoul("2시~오후 3시 회의", wed), { due: "2026-11-25T14:00", title: "회의", minutes: 60, rule: null });
+  assert.deepEqual(seoul("내일 9시~11시 반 워크숍", wed), { due: "2026-11-26T09:00", title: "워크숍", minutes: 150, rule: null });
+  assert.deepEqual(seoul("매주 월요일 7시~8시 운동", wed), { due: "2026-11-30T07:00", title: "운동", minutes: 60, rule: "FREQ=WEEKLY;BYDAY=MO" });
+  // A written duration wins over the range; hour spans of a duration are not ranges.
+  assert.equal(seoul("1시간 30분 동안 2시~3시 회의", wed).minutes, 90);
+  assert.deepEqual(seoul("2-3시간 독서", wed), { due: null, title: "2-3시간 독서", minutes: null, rule: null });
+  const tokens = analyzeTask({ text: "오후 2시~3시 회의", now: "2026-11-24T23:00:00Z", timezone: "Asia/Seoul" }).tokens;
+  assert.deepEqual(tokens.map((token) => [token.kind, token.text]), [["time", "오후 2시~3시"]]);
+});
+
+test("밤 12시 and 밤 1–5시 on a weekly repeat move the repeat to the following day", () => {
+  const wed = "2026-11-25T10:00";
+  assert.deepEqual(seoul("매주 금요일 밤 12시 마감", wed), { due: "2026-11-28T00:00", title: "마감", minutes: null, rule: "FREQ=WEEKLY;BYDAY=SA" });
+  assert.deepEqual(seoul("매주 일요일 밤 12시 마감", wed), { due: "2026-11-30T00:00", title: "마감", minutes: null, rule: "FREQ=WEEKLY;BYDAY=MO" });
+  assert.deepEqual(seoul("매주 금요일 밤 2시 약", wed), { due: "2026-11-28T02:00", title: "약", minutes: null, rule: "FREQ=WEEKLY;BYDAY=SA" });
+  assert.equal(seoul("매주 월수금 밤 12시 정리", wed).rule, "FREQ=WEEKLY;BYDAY=TU,TH,SA");
+  assert.equal(seoul("매주 금요일 밤 11시 정리", wed).rule, "FREQ=WEEKLY;BYDAY=FR");
+  assert.deepEqual(seoul("매일 밤 12시 일기", wed), { due: "2026-11-26T00:00", title: "일기", minutes: null, rule: "FREQ=DAILY" });
+  // A monthly day keeps its own rule: 밤 12시 is refused, 자정 is the start of that day.
+  assert.throws(() => parse("매월 15일 밤 12시 정산"));
+  assert.deepEqual(seoul("매월 15일 자정 정산", wed), { due: "2026-12-15T00:00", title: "정산", minutes: null, rule: "FREQ=MONTHLY" });
+});
+
+test("a new task is not born overdue: 오늘 자정 is tonight and a weekday already past today is next week", () => {
+  const wedMorning = "2026-11-25T10:00";
+  assert.equal(seoul("오늘 자정 마감", wedMorning).due, "2026-11-26T00:00");
+  assert.equal(seoul("오늘 자정까지 제출", wedMorning).title, "제출");
+  assert.equal(seoul("자정 마감", wedMorning).due, "2026-11-26T00:00");
+  assert.equal(seoul("수요일 자정 마감", wedMorning).due, "2026-11-26T00:00");
+  assert.equal(seoul("tomorrow midnight deadline", wedMorning).due, "2026-11-27T00:00");
+  assert.equal(seoul("수요일 3시 회의", wedMorning).due, "2026-11-25T15:00");
+  const wedNight = "2026-11-25T21:30";
+  assert.equal(seoul("수요일 3시 회의", wedNight).due, "2026-12-02T15:00");
+  // Next week is another day, so 6시–11시 reads as the morning there.
+  assert.equal(seoul("수요일 9시 회의", "2026-11-25T22:00").due, "2026-12-02T09:00");
+  assert.equal(seoul("수요일 밤 12시 마감", wedNight).due, "2026-11-26T00:00");
+  // An all-day weekday is still today, and 이번 주 names this week's day as written.
+  assert.equal(seoul("수요일 회의", wedNight).due, "2026-11-25T00:00");
+  assert.equal(seoul("이번 주 수요일 3시 회의", wedNight).due, "2026-11-25T15:00");
 });
