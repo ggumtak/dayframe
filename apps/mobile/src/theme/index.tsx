@@ -38,7 +38,7 @@ export const type = {
   /** The 지금 task title, and one-line empty states. */
   serifBody: { fontSize: 19, lineHeight: 26, fontFamily: serifLight, fontWeight: 'normal', letterSpacing: -0.2, ...androidFontFix },
   /** A small spaced name for a block, said once ("지금", weekdays, section names); accent or muted ink. */
-  eyebrow: { fontSize: 11, lineHeight: 14, fontFamily, fontWeight: '600', letterSpacing: 3, ...androidFontFix },
+  eyebrow: { fontSize: 12, lineHeight: 16, fontFamily, fontWeight: '600', letterSpacing: 1, ...androidFontFix },
   heading: { fontSize: 20, lineHeight: 26, fontFamily, fontWeight: '700', letterSpacing: -0.2, ...androidFontFix },
   section: { fontSize: 14, lineHeight: 20, fontFamily, fontWeight: '700', letterSpacing: -0.1, ...androidFontFix },
   body: { fontSize: 16, lineHeight: 22, fontFamily, fontWeight: '400', letterSpacing: -0.15, ...androidFontFix },

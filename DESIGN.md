@@ -42,7 +42,7 @@ The app has one user, the owner. Nothing on screen exists to explain the app to 
     Notes, tags, list, duration and repeat live in the task screen. Other lists may add one more faint meta item.
 20. **Type has two voices.** `serif` (Noto Serif KR Light/Medium, bundled and loaded at start) for dates, screen titles
     and the 지금 title; `sans` (Pretendard) for everything you read in lists and controls. Small gold eyebrows
-    (`eyebrow`: 11 px, letter-spacing 3) name a block once ("지금", "토요일").
+    (`eyebrow`: 12 px, letter-spacing 1 — wider spacing breaks Hangul apart) name a block once ("지금", "토요일").
 21. **Tab bar: icons only**, no labels, no pill. Selected = accent icon; others `textFaint`. Overdue shows a 6 px red
     dot on 오늘, never a number.
 
