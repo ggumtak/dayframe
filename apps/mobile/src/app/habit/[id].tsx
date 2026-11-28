@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { type DayMark, MonthCalendar } from '@/components/MonthCalendar';
-import { Button, Card, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, Sheet, Txt } from '@/components/ui';
 import { useHabitActions, useHabitLogs, useHabits, useHabitStats } from '@/data/habits';
 import { habitLook, startDateLabel } from '@/features/habits/display';
 import { logsByDate } from '@/features/habits/goal';
@@ -11,8 +11,7 @@ import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
 import { deleteHabitMeta, HABIT_TIME_GROUPS, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
-import { Heatmap, HeatmapLegend, heatmapWidth } from '@/features/habits/Heatmap';
-import { computeHabitStrength } from '@/features/habits/strength';
+import { Heatmap, heatmapWidth } from '@/features/habits/Heatmap';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { HabitReminderChips } from '@/features/reminders/ReminderChips';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -22,12 +21,12 @@ import type { HabitLogStatus } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
+/** One figure in the serif with its name under it, no box. */
 function Stat({ label, value }: { label: string; value: string }) {
-  const { colors } = useTheme();
   return (
-    <View style={{ flex: 1, backgroundColor: colors.surfaceMuted, borderRadius: radius.md, padding: space.md, gap: 2 }}>
-      <Txt variant="heading" tabular>{value}</Txt>
-      <Txt variant="caption" tone="muted">{label}</Txt>
+    <View style={{ flex: 1, gap: 2 }} accessible accessibilityLabel={`${label} ${value}`}>
+      <Txt variant="display" tabular>{value}</Txt>
+      <Txt variant="meta" tone="faint">{label}</Txt>
     </View>
   );
 }
@@ -231,8 +230,6 @@ export default function HabitDetail() {
 
   const unit = habit.cadence === 'weekly' ? '주' : '일';
   const rate = stats?.completion_rate;
-  const strength = computeHabitStrength(habit, logs ?? [], day);
-  const trendGlyph = strength.trend === 'up' ? ' ↑' : strength.trend === 'down' ? ' ↓' : '';
 
   const meta = habitMeta[habit.id];
   const look = habitLook(habit.name, meta);
@@ -243,7 +240,6 @@ export default function HabitDetail() {
     <Screen>
       <Header
         title={habit.name}
-        subtitle={(habit.archived_at ? '보관 중 · ' : '') + (habit.cadence === 'daily' ? '매일' : '매주') + ` ${habit.target_count}${habit.cadence === 'daily' ? '회' : '일'} · ${startDateLabel(habit.start_date, day.year)}`}
         left={(
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
             <IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />
@@ -257,23 +253,20 @@ export default function HabitDetail() {
           {meta?.quote ? (
             <Txt variant="small" tone="muted" numberOfLines={2} style={{ marginTop: -space.sm }}>“{meta.quote}”</Txt>
           ) : null}
-          <View style={{ flexDirection: 'row', gap: space.sm }}>
-            <Stat label="습관 강도" value={strength.score + '%' + trendGlyph} />
+          <View style={{ flexDirection: 'row', gap: space.lg }}>
             <Stat label="현재 연속" value={(stats?.current_streak ?? 0) + unit} />
-            <Stat label="최장 연속" value={(stats?.longest_streak ?? 0) + unit} />
             <Stat label="달성률" value={rate === null || rate === undefined ? '–' : Math.round(rate * 100) + '%'} />
           </View>
 
-          <Card style={{ gap: space.md }}>
-            <Txt variant="section" tone="muted">최근 17주</Txt>
+          <View style={{ gap: space.md }}>
+            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">최근 17주</Txt>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentOffset={{ x: heatmapWidth, y: 0 }}>
               <Heatmap habit={habit} logs={logs ?? []} today={day} />
             </ScrollView>
-            <HeatmapLegend />
-          </Card>
+          </View>
 
-          <Card style={{ gap: space.sm }}>
-            <Txt variant="section" tone="muted">달력</Txt>
+          <View style={{ gap: space.sm }}>
+            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">달력</Txt>
             <MonthCalendar
               initial={day}
               today={day}
@@ -299,9 +292,9 @@ export default function HabitDetail() {
                           haptic.tap();
                           setDaySheetDate(parsed);
                         }}
-                        style={[styles.statusTag, { backgroundColor: colors.accentSoft, borderColor: colors.accentRamp[1] }]}>
-                        <Icon name="pause" size={11} color={colors.accentText} />
-                        <Txt variant="meta" tone="accent" tabular>{parsed.month}/{parsed.day} 쉬어감</Txt>
+                        style={[styles.statusTag, { borderColor: colors.border }]}>
+                        <Icon name="pause" size={11} color={colors.textFaint} />
+                        <Txt variant="meta" tone="muted" tabular>{parsed.month}/{parsed.day} 쉬어감</Txt>
                       </Pressable>
                     );
                   })}
@@ -316,8 +309,8 @@ export default function HabitDetail() {
                           haptic.tap();
                           setDaySheetDate(parsed);
                         }}
-                        style={[styles.statusTag, { backgroundColor: 'transparent', borderColor: colors.control, borderStyle: 'dashed' }]}>
-                        <Icon name="minus" size={11} color={colors.textMuted} />
+                        style={[styles.statusTag, { borderColor: colors.border, borderStyle: 'dashed' }]}>
+                        <Icon name="minus" size={11} color={colors.textFaint} />
                         <Txt variant="meta" tone="muted" tabular>{parsed.month}/{parsed.day} 건너뜀</Txt>
                       </Pressable>
                     );
@@ -325,11 +318,11 @@ export default function HabitDetail() {
                 </View>
               </View>
             ) : null}
-          </Card>
+          </View>
 
           {!habit.archived_at ? (
-            <Card style={{ gap: space.sm }}>
-              <Txt variant="bodyStrong">실천 시간대</Txt>
+            <View style={{ gap: space.sm }}>
+              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">시간대</Txt>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
                 {HABIT_TIME_GROUPS.map((group) => {
                   const currentGroup = habitMeta[habit.id]?.timeOfDay ?? 'anytime';
@@ -341,20 +334,21 @@ export default function HabitDetail() {
                   );
                 })}
               </View>
-            </Card>
+            </View>
           ) : null}
 
           {Platform.OS !== 'web' && !habit.archived_at ? (
-            <Card style={{ gap: space.sm }}>
-              <Txt variant="bodyStrong">알림</Txt>
+            <View style={{ gap: space.sm }}>
+              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">알림</Txt>
               <HabitReminderChips habitId={habit.id} />
-            </Card>
+            </View>
           ) : null}
 
-          <Card style={{ paddingVertical: space.xs }}>
+          <View style={{ paddingTop: space.sm }}>
+            <Divider />
             {habit.archived_at ? (
               <Row
-                icon="rotate-ccw" label="보관 해제" detail="습관 목록으로 되돌리기"
+                icon="rotate-ccw" label="보관 해제"
                 onPress={() => {
                   haptic.success();
                   actions.unarchive(habit.id);
@@ -362,13 +356,13 @@ export default function HabitDetail() {
                   router.back();
                 }} />
             ) : (
-              <Row icon="clock" label="이 습관으로 집중 시작" onPress={openFocus} />
+              <Row icon="clock" label="집중 시작" onPress={openFocus} />
             )}
             <Row icon="edit-2" label="이름 바꾸기" onPress={() => setName(habit.name)} />
             <Row icon="smile" label="아이콘과 응원 문구" onPress={openLook} />
             {habit.archived_at ? null : (
               <Row
-                icon="archive" label="보관하기" detail="기록은 그대로 남습니다"
+                icon="archive" label="보관"
                 onPress={() => {
                   actions.archive(habit.id);
                   showToast('습관을 보관했습니다.');
@@ -376,7 +370,10 @@ export default function HabitDetail() {
                 }} />
             )}
             <Row icon="trash-2" label="삭제" tone="danger" onPress={() => setConfirm(true)} />
-          </Card>
+            <Txt variant="meta" tone="faint" tabular style={{ paddingTop: space.md }}>
+              {(habit.cadence === 'daily' ? '매일' : '매주') + ` ${habit.target_count}${habit.cadence === 'daily' ? '회' : '일'} · ${startDateLabel(habit.start_date, day.year)}`}
+            </Txt>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -400,7 +397,6 @@ export default function HabitDetail() {
             <Row
               icon="pause-circle"
               label="쉬어가기"
-              detail="연속 기록 유지"
               onPress={() => {
                 haptic.tap();
                 const target = daySheetDate;
@@ -411,7 +407,6 @@ export default function HabitDetail() {
             <Row
               icon="skip-forward"
               label="건너뛰기"
-              detail="달성률에서 제외"
               onPress={() => {
                 haptic.tap();
                 const target = daySheetDate;
@@ -462,7 +457,7 @@ export default function HabitDetail() {
       </Sheet>
 
       <Sheet visible={confirm} onClose={() => setConfirm(false)} title="습관을 삭제할까요?">
-        <Txt tone="muted" style={{ marginBottom: space.lg }}>지금까지의 기록이 모두 사라지며 되돌릴 수 없습니다. 기록을 남기려면 ‘보관하기’를 이용해 보세요.</Txt>
+        <Txt tone="muted" style={{ marginBottom: space.lg }}>기록이 모두 사라지며 되돌릴 수 없습니다.</Txt>
         <View style={{ gap: space.sm }}>
           <Button
             label="삭제" kind="danger"
@@ -478,6 +473,6 @@ const styles = StyleSheet.create({
   statusSummary: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: space.xs },
   statusTag: {
     flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: 8, paddingVertical: 4, borderRadius: radius.pill, borderWidth: 1,
+    paddingHorizontal: 8, paddingVertical: 4, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth,
   },
 });

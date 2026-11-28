@@ -6,6 +6,8 @@ import { AiIcon } from '@/components/AiIcon';
 import { Button, Card, Divider, FoldHeader, Header, Icon, type IconName, IconButton, Row, Screen, Sheet, Txt } from '@/components/ui';
 import { useProfile, useSession } from '@/data/session';
 import { AI_ROUTES, useAiKeyStatus } from '@/features/ai';
+import { useBackup } from '@/features/backup/useBackup';
+import { useAbout } from '@/features/diagnostics/useAbout';
 import { useKeyboard, useScreenContext } from '@/features/keyboard';
 import { RemindersCard } from '@/features/reminders/RemindersCard';
 import { useReminderSettings } from '@/features/reminders/settings';
@@ -64,6 +66,8 @@ export default function Settings() {
   const updateHighlighted = otaReady || update.available || update.phase.name !== 'idle';
   const { openHelp } = useKeyboard();
   const email = account?.email ?? '';
+  const backup = useBackup();
+  const about = useAbout();
 
   useScreenContext('settings');
 
@@ -174,7 +178,41 @@ export default function Settings() {
             <Row icon="log-out" label="로그아웃" tone="danger" onPress={() => setConfirm(true)} />
           </Card>
         </Group>
+
+        <Group title="백업">
+          <Card style={styles.list}>
+            <Row
+              icon="upload" label="백업 내보내기" detail={backup.exporting ? '저장 중' : undefined}
+              onPress={backup.exporting ? undefined : backup.exportNow} />
+            <Divider inset={32} />
+            <Row
+              icon="download" label="백업 가져오기" detail={backup.importing ? '복원 중' : undefined}
+              onPress={backup.importing ? undefined : backup.pick} />
+          </Card>
+        </Group>
+
+        <Group title="정보">
+          <Card style={styles.list}>
+            <Row icon="smartphone" label="앱 버전" detail={about.version} />
+            <Divider inset={32} />
+            <Row icon="package" label="업데이트" detail={about.update} />
+            <Divider inset={32} />
+            <Row icon="refresh-cw" label="마지막 동기화" detail={about.lastSync} />
+            <Divider inset={32} />
+            <Row icon="copy" label="오류 기록 복사" detail={`${about.errorCount}개`} onPress={about.copyLog} />
+          </Card>
+        </Group>
       </ScrollView>
+
+      <Sheet visible={!!backup.pending} onClose={backup.cancel} title="백업을 가져올까요?">
+        <Txt tone="muted" style={{ marginBottom: space.lg }}>
+          {backup.pending}
+        </Txt>
+        <View style={{ gap: space.sm }}>
+          <Button label="가져오기" kind="secondary" icon="download" loading={backup.importing} onPress={backup.confirm} />
+          <Button label="취소" kind="ghost" disabled={backup.importing} onPress={backup.cancel} />
+        </View>
+      </Sheet>
 
       <Sheet visible={confirm} onClose={() => setConfirm(false)} title="로그아웃할까요?">
         <Txt tone="muted" style={{ marginBottom: space.lg }}>

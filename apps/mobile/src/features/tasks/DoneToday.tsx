@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native'
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig } from 'react-native-reanimated';
 
 import { Checkbox } from '@/components/Checkbox';
-import { FoldHeader, Icon, Txt } from '@/components/ui';
+import { Icon, Txt } from '@/components/ui';
 import type { DoneToday as Done } from '@/data/tasks';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, formatTime, Temporal } from '@/lib/dates';
@@ -17,8 +17,8 @@ type Fold = 'open' | 'closed';
 const isFold = (value: string): value is Fold => value === 'open' || value === 'closed';
 
 /**
- * What was finished today, under the open tasks: the day's progress stays visible and a slip of the
- * finger is one tap from being undone. Folded by default, as Todoist keeps it behind a toggle.
+ * What was finished today, under the open tasks: one faint "완료 N" line, folded by default; unfolded, each finished
+ * task is one tap from being undone.
  */
 export function DoneToday({ items }: { items: Done[] }) {
   const { colors } = useTheme();
@@ -31,7 +31,17 @@ export function DoneToday({ items }: { items: Done[] }) {
 
   return (
     <View>
-      <FoldHeader title="완료한 일" count={items.length} open={open} onToggle={() => setFold(open ? 'closed' : 'open')} label="오늘 완료한 일" />
+      <Pressable
+        accessibilityRole="button" accessibilityLabel={`오늘 완료한 일 ${items.length}개 ${open ? '접기' : '펼치기'}`}
+        accessibilityState={{ expanded: open }}
+        onPress={() => {
+          haptic.tap();
+          setFold(open ? 'closed' : 'open');
+        }}
+        style={({ pressed }) => [styles.fold, { opacity: pressed ? 0.6 : 1 }]}>
+        <Txt variant="small" tone="faint" tabular>완료 {items.length}</Txt>
+        <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} color={colors.textFaint} />
+      </Pressable>
       {/* Fades in when unfolded, not when the screen mounts already unfolded. */}
       <LayoutAnimationConfig skipEntering>
         {open ? (
@@ -77,6 +87,7 @@ export function DoneToday({ items }: { items: Done[] }) {
 }
 
 const styles = StyleSheet.create({
+  fold: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', paddingHorizontal: space.lg, minHeight: 44, marginTop: space.sm },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg },
   body: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 46, paddingRight: space.lg,

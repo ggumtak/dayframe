@@ -61,8 +61,7 @@ export function AiLoading({ message, onCancel }: { message: string; onCancel: ()
   return (
     <View style={styles.center} accessibilityLiveRegion="polite">
       <ActivityIndicator color={colors.accent} size="large" />
-      <Txt variant="bodyStrong" style={{ textAlign: 'center' }}>{message}</Txt>
-      <Txt variant="small" tone="muted" style={{ textAlign: 'center' }}>보통 10~30초 정도 걸립니다.</Txt>
+      <Txt variant="serifBody" tone="muted" style={{ textAlign: 'center' }}>{message}</Txt>
       <Button label="취소" kind="secondary" onPress={onCancel} style={{ marginTop: space.sm, minWidth: 120 }} />
     </View>
   );

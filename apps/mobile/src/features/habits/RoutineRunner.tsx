@@ -326,11 +326,8 @@ function RoutineRunnerBody({
         <View style={[styles.column, column.maxWidth ? { maxWidth: column.maxWidth } : null]}>
           {/* Top bar: title, step counter, close */}
           <View style={styles.topBar}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Txt variant="section" tone="muted">{title}</Txt>
-              <Txt variant="small" tone="faint" tabular>
-                {finished ? `${doneCount} / ${states.length} 완료` : `${safeIndex + 1} / ${states.length}`}
-              </Txt>
+            <View style={{ flex: 1 }}>
+              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
             </View>
             <IconButton name="x" label="루틴 닫기" onPress={onClose} color={colors.textMuted} />
           </View>
@@ -341,19 +338,9 @@ function RoutineRunnerBody({
 
           {finished || !current ? (
             <ScrollView contentContainerStyle={styles.doneScroll} showsVerticalScrollIndicator={false}>
-              <View style={[styles.doneIcon, { backgroundColor: colors.accentSoft }]}>
-                <Icon name="check" size={32} color={colors.accent} />
-              </View>
-              <Txt variant="title" tabular style={{ textAlign: 'center' }}>
-                {title} {doneCount}/{states.length} 완료!
-              </Txt>
-              <Txt variant="body" tone="muted" style={{ textAlign: 'center' }}>
-                {doneCount === states.length
-                  ? '오늘의 루틴을 모두 마쳤습니다. 차분하게 다음 일정을 이어가 보세요.'
-                  : '건너뛴 습관은 오늘 안에 언제든 이어서 완료할 수 있습니다.'}
-              </Txt>
+              <Txt variant="serifBody" style={{ textAlign: 'center' }} accessibilityRole="header">루틴 완료</Txt>
 
-              <Card style={{ alignSelf: 'stretch', paddingVertical: space.xs, marginTop: space.md }}>
+              <View style={{ alignSelf: 'stretch', marginTop: space.lg }}>
                 {states.map((entry, idx) => {
                   const entryLook = habitLook(entry.item.habit.name, entry.item.meta);
                   return (
@@ -367,9 +354,8 @@ function RoutineRunnerBody({
                         <HabitAvatar name={entry.item.habit.name} emoji={entryLook.emoji} size={28} />
                         <Txt variant="body" style={{ flex: 1 }} numberOfLines={1}>{entry.item.habit.name}</Txt>
                         {entry.settled ? (
-                          <View style={styles.summaryStatus}>
-                            <Icon name="check" size={14} color={colors.accentText} />
-                            <Txt variant="smallStrong" tone="accent">완료</Txt>
+                          <View accessible accessibilityLabel="완료">
+                            <Icon name="check" size={16} color={colors.accentText} />
                           </View>
                         ) : (
                           <Txt variant="small" tone="faint">건너뜀</Txt>
@@ -378,7 +364,7 @@ function RoutineRunnerBody({
                     </View>
                   );
                 })}
-              </Card>
+              </View>
             </ScrollView>
           ) : (
             <ScrollView contentContainerStyle={styles.stepScroll} showsVerticalScrollIndicator={false}>
@@ -456,7 +442,7 @@ function RoutineRunnerBody({
               <Card style={styles.timerCard}>
                 <View style={styles.timerHeader}>
                   <Icon name="clock" size={14} color={colors.textMuted} />
-                  <Txt variant="smallStrong" tone="muted" style={{ flex: 1 }}>단계 타이머 (선택)</Txt>
+                  <Txt variant="smallStrong" tone="muted" style={{ flex: 1 }}>타이머</Txt>
                   {timerMode ? (
                     <Pressable accessibilityRole="button" accessibilityLabel="타이머 닫기" hitSlop={8} onPress={resetTimer}>
                       <Txt variant="meta" tone="faint">닫기</Txt>
@@ -524,7 +510,7 @@ function RoutineRunnerBody({
           {/* Thumb-friendly bottom actions: strictly 1 filled accent button */}
           <View style={[styles.footer, { borderTopColor: colors.border }]}>
             {finished || !current ? (
-              <Button label="마치기" icon="check" onPress={onClose} />
+              <Button label="닫기" onPress={onClose} />
             ) : (
               <>
                 <Button label={primaryLabel} icon="check" onPress={completeCurrent} />
@@ -573,9 +559,7 @@ const styles = StyleSheet.create({
     flexGrow: 1, alignItems: 'center', justifyContent: 'center',
     paddingHorizontal: space.lg, paddingVertical: space.xl, gap: space.md,
   },
-  doneIcon: { width: 68, height: 68, borderRadius: 34, alignItems: 'center', justifyContent: 'center', marginBottom: space.xs },
   summaryRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.sm },
-  summaryStatus: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   footer: {
     paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.md,
     borderTopWidth: StyleSheet.hairlineWidth, gap: space.sm,

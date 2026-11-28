@@ -56,8 +56,9 @@ export interface PersonalPrefs {
   swipeRightSecondary: SwipeRightSecondary;
   startupTab: StartupTab;
   todayBadgeMode: TodayBadgeMode;
-  /** Placement of TodayHabits on the Today screen; default `'bottom'` preserves the baseline layout. */
+  /** Placement of the habit circles on the Today screen: under the list by default. */
   todayHabitsPosition: TodayHabitsPosition;
+  /** Retired: the 오늘 day bar is gone (the hairline under the date shows progress). Still parsed so stored values read. */
   showTodayFocusStrip: boolean;
   showAllDoneArt: boolean;
   quickAddDefaultProjectId: string | null;
@@ -74,14 +75,14 @@ export const DEFAULT_PERSONAL_PREFS: PersonalPrefs = {
   startOfWeek: 'monday',
   timeFormat: '12h',
   density: 'default',
-  showNotePreview: true,
+  showNotePreview: false,
   swipeLeft: 'complete',
   swipeRightPrimary: 'schedule',
   swipeRightSecondary: 'delete',
   startupTab: 'index',
   todayBadgeMode: 'all',
   todayHabitsPosition: 'bottom',
-  showTodayFocusStrip: true,
+  showTodayFocusStrip: false,
   showAllDoneArt: true,
   quickAddDefaultProjectId: null,
   quickAddKeepOpen: false,

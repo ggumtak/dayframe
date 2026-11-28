@@ -4,7 +4,7 @@ import { Txt } from '@/components/ui';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { type PlainDate, Temporal, weekStart } from '@/lib/dates';
 import type { Habit, HabitLog } from '@/lib/shared';
-import { space, useTheme } from '@/theme';
+import { useTheme } from '@/theme';
 
 const WEEKS = 17;
 const CELL = 15;
@@ -111,27 +111,6 @@ export function Heatmap({ habit, logs, today }: { habit: Habit; logs: HabitLog[]
   );
 }
 
-/** Matching compact legend for Heatmap cells (keeps 1-hue monochrome + accent ramp). */
-export function HeatmapLegend() {
-  const items: { kind: CellKind; label: string }[] = [
-    { kind: 'met', label: '달성' },
-    { kind: 'partial', label: '일부' },
-    { kind: 'frozen', label: '쉬어감' },
-    { kind: 'skipped', label: '건너뜀' },
-    { kind: 'missed', label: '기록 없음' },
-  ];
-  return (
-    <View style={styles.legend}>
-      {items.map((item) => (
-        <View key={item.kind} style={styles.legendItem}>
-          <HeatmapCell kind={item.kind} size={11} />
-          <Txt variant="caption" tone="faint">{item.label}</Txt>
-        </View>
-      ))}
-    </View>
-  );
-}
-
 export const heatmapWidth = WEEKS * (CELL + GAP) - GAP;
 
 const styles = StyleSheet.create({
@@ -141,6 +120,4 @@ const styles = StyleSheet.create({
   frozenSlash: {
     height: 1.5, transform: [{ rotate: '-45deg' }],
   },
-  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, paddingTop: 2 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
 });

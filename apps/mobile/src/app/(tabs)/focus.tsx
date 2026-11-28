@@ -272,7 +272,6 @@ export default function Focus() {
 
   const goalMinutes = personalPrefs.focusDailyGoalMinutes;
   const todayMinutes = Math.round(todayStats.seconds / 60);
-  const goalPct = goalMinutes > 0 ? Math.min(100, Math.round((todayMinutes / goalMinutes) * 100)) : 0;
 
   useKeyHandler(
     (event) => {
@@ -463,7 +462,7 @@ export default function Focus() {
   return (
     <Screen>
       <Header
-        title="집중" subtitle={todayStats.count ? `오늘 ${todayStats.count}회 · ${formatMinutes(todayStats.seconds)}` : '기록 없음'}
+        title="집중"
         right={canConfigure ? (
           <IconButton name="sliders" label="시간 설정" onPress={() => setConfiguring(true)} color={colors.textMuted} />
         ) : undefined} />
@@ -472,13 +471,8 @@ export default function Focus() {
           <View
             accessibilityLabel={`오늘 집중 ${todayMinutes}분, 목표 ${goalMinutes}분`}
             style={styles.goalStrip}>
-            <View style={styles.goalHeader}>
-              <Txt variant="smallStrong" tabular>{`${todayMinutes} / ${goalMinutes}분`}</Txt>
-              <Txt variant="caption" tone={todayMinutes >= goalMinutes ? 'accent' : 'muted'} tabular style={{ fontWeight: '600' }}>
-                {todayMinutes >= goalMinutes ? '달성' : `${goalPct}%`}
-              </Txt>
-            </View>
-            <ProgressBar value={todayMinutes / goalMinutes} height={4} />
+            <ProgressBar value={todayMinutes / goalMinutes} height={2} />
+            <Txt variant="meta" tone="faint" tabular style={{ alignSelf: 'flex-end' }}>{`${todayMinutes} / ${goalMinutes}분`}</Txt>
           </View>
         ) : null}
 
@@ -510,15 +504,16 @@ export default function Focus() {
                 <Circle cx={tipX} cy={tipY} r={STROKE * 0.65} fill={ringColor} stroke={colors.surface} strokeWidth={2.5} />
               ) : null}
             </Svg>
-            <Txt variant="caption" tone={isPaused || onBreak ? 'default' : 'muted'} style={[{ marginBottom: 4 }, (isPaused || onBreak) && { fontWeight: '600' }]}>
-              {isPaused ? '일시정지'
-                : running ? (isRunningStopwatch ? '측정 중' : '집중 중')
-                  : onBreak ? (rest!.long ? '긴 휴식 중' : '휴식 중')
-                    : prefs.mode === 'pomodoro' ? '뽀모도로' : prefs.mode === 'timer' ? '타이머' : '스톱워치'}
-            </Txt>
+            {running || onBreak ? (
+              <Txt variant="eyebrow" tone={isPaused || onBreak ? 'default' : 'muted'} style={{ marginBottom: 6 }}>
+                {isPaused ? '일시정지'
+                  : running ? (isRunningStopwatch ? '측정 중' : '집중 중')
+                    : rest!.long ? '긴 휴식' : '휴식'}
+              </Txt>
+            ) : null}
             <Txt
-              numberOfLines={1} adjustsFontSizeToFit tabular
-              style={{ fontSize: 54, lineHeight: 62, fontWeight: '400', letterSpacing: -1.5, maxWidth: SIZE - 44 }}>
+              variant="display" numberOfLines={1} adjustsFontSizeToFit tabular
+              style={{ fontSize: 58, lineHeight: 68, letterSpacing: -1, maxWidth: SIZE - 44 }}>
               {formatDuration(shown)}
             </Txt>
             {targetName ? (
@@ -574,11 +569,8 @@ export default function Focus() {
                       {Array.from({ length: rounds }, (_, index) => (
                         <View
                           key={index}
-                          style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: index < round ? colors.accent : colors.surfaceMuted }} />
+                          style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: index < round ? colors.accent : colors.border }} />
                       ))}
-                      <Txt variant="small" tone="muted" tabular style={{ marginLeft: 4 }}>
-                        휴식 {prefs.shortBreakMinutes}분 · {rounds}세트
-                      </Txt>
                     </View>
                   </View>
                 ) : prefs.mode === 'timer' ? (
@@ -609,13 +601,12 @@ export default function Focus() {
                 ) : null}
 
                 <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
-                  <Chip icon="link" label={targetName ?? '할 일·습관 연결'} tone={target ? 'set' : undefined} onPress={() => setPicking(true)} style={{ maxWidth: 260 }} />
+                  <Chip icon="link" label={targetName ?? '연결'} accessibilityLabel={targetName ?? '할 일이나 습관 연결'} tone={target ? 'set' : undefined} onPress={() => setPicking(true)} style={{ maxWidth: 260 }} />
                   {target ? <Chip icon="x" label="해제" onPress={() => setTarget(null)} /> : null}
                 </View>
                 <View style={{ alignSelf: 'stretch', gap: space.sm }}>
                   <Button
-                    label={onBreak ? '집중 시작' : prefs.mode === 'pomodoro' ? '집중 시작' : prefs.mode === 'timer' ? '타이머 시작' : '스톱워치 시작'}
-                    icon="play" onPress={() => start()} />
+                    label="집중 시작" onPress={() => start()} />
                   {onBreak ? <Button label="휴식 종료" kind="ghost" onPress={endRest} /> : null}
                 </View>
               </>
@@ -670,12 +661,10 @@ export default function Focus() {
         ) : null}
 
         {weekly.totalCount > 0 ? (
-          <Card style={{ alignSelf: 'stretch', gap: space.md }}>
+          <View style={[styles.block, { borderTopColor: colors.border }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Txt variant="section" tone="muted">최근 7일</Txt>
-              <Txt variant="smallStrong" tabular>
-                {formatMinutes(weekly.totalSeconds)} · {weekly.totalCount}회
-              </Txt>
+              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">최근 7일</Txt>
+              <Txt variant="smallStrong" tone="muted" tabular>{formatMinutes(weekly.totalSeconds)}</Txt>
             </View>
             <View style={styles.chart} accessibilityLabel={`최근 7일 집중 ${formatMinutes(weekly.totalSeconds)}`}>
               {weekly.days.map((bar) => {
@@ -683,7 +672,7 @@ export default function Focus() {
                 return (
                   <View key={bar.date} style={styles.barCol}>
                     <Txt variant="caption" tone={bar.isToday ? 'default' : 'faint'} tabular numberOfLines={1} style={{ height: 14 }}>
-                      {bar.minutes > 0 ? `${bar.minutes}분` : ''}
+                      {bar.isToday && bar.minutes > 0 ? `${bar.minutes}분` : ''}
                     </Txt>
                     <View style={styles.barTrack}>
                       <View
@@ -704,12 +693,12 @@ export default function Focus() {
                 );
               })}
             </View>
-          </Card>
+          </View>
         ) : null}
 
         {recent.length ? (
-          <Card style={{ alignSelf: 'stretch', gap: space.sm }}>
-            <Txt variant="section" tone="muted">최근 기록</Txt>
+          <View style={[styles.block, { borderTopColor: colors.border }]}>
+            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">최근 기록</Txt>
             {recent.map((session) => {
               const started = Temporal.Instant.from(session.started_at).toZonedDateTimeISO(timeZone);
               const seconds = session.ended_at ? (new Date(session.ended_at).getTime() - new Date(session.started_at).getTime()) / 1000 : 0;
@@ -731,7 +720,7 @@ export default function Focus() {
                 </Pressable>
               );
             })}
-          </Card>
+          </View>
         ) : null}
       </ScrollView>
 
@@ -906,12 +895,7 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     gap: 6,
   },
-  goalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: space.sm,
-  },
+  block: { alignSelf: 'stretch', gap: space.md, paddingTop: space.lg, borderTopWidth: StyleSheet.hairlineWidth },
   // The dial, then its controls, each as wide as the column: the phone layout.
   dialStack: { alignSelf: 'stretch', alignItems: 'center', gap: space.lg },
   dialRow: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: space.xl },

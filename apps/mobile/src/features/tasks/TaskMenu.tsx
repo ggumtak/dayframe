@@ -8,7 +8,7 @@ import { useProjects, useSections, useSubtaskProgress, useTagNames, useTaskActio
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { describeRecurrence, deviceTimeZone, formatDue, formatDurationMinutes, logicalToday, today } from '@/lib/dates';
+import { describeRecurrence, deviceTimeZone, formatDue, formatDurationMinutes, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import type { Priority, Task } from '@/lib/shared';
@@ -79,7 +79,7 @@ function TaskMenuContent({
   const isMit = dailyFocus.isMit(task.id);
   const isEvening = dailyFocus.isEvening(task.id);
 
-  const now = today(task.timezone);
+  const now = logicalToday(task.timezone, prefs.dayStartHour);
   const due = formatDue(task, prefs.timeFormat);
   const repeat = describeRecurrence(task.recurrence_rule, task.recurrence_mode);
   const durationLabel = task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;

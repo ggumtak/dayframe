@@ -10,6 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ToastHost } from '@/components/ToastHost';
 import { useKeyHandler } from '@/features/keyboard/manager';
 import { matchesCombo } from '@/features/keyboard/normalize';
 import { KEY_PRIORITY } from '@/features/keyboard/types';
@@ -495,6 +496,8 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
             {children}
           </Animated.View>
         </KeyboardAvoidingView>
+        {/* A sheet's Modal covers the root toast host, so undo toasts raised here show above the sheet. */}
+        {visible ? <ToastHost /> : null}
       </GestureHandlerRootView>
     </Modal>
   );

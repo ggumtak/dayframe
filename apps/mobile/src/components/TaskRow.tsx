@@ -71,6 +71,11 @@ export interface TaskRowProps {
   onSurface?: boolean;
   /** Highlighted by keyboard list navigation. */
   focused?: boolean;
+  /**
+   * `today`: the 오늘 row (DESIGN.md rule 19): ring, priority mark, title and, on the right, the time (or the overdue
+   * date in red). No note, tags, list, duration, repeat or reminder; only a faint subtask count when it has subtasks.
+   */
+  variant?: 'default' | 'today';
 }
 
 function triggerThresholdHaptic() {
@@ -141,6 +146,7 @@ export const TaskRow = memo(function TaskRow({
   task, projectName, projectIcon, tagNames, reminderBadge, subtaskProgress, subtasksExpanded, onToggleSubtasks, hideDate,
   isLast, isMit, isEvening, selectable, selected, onToggleSelect,
   onPress, onComplete, onSchedule, onPostpone, onFocus, onDelete, onLongPress, holdHandled, swipeEnabled = true, onSurface, focused,
+  variant = 'default',
 }: TaskRowProps) {
   const { colors } = useTheme();
   const prefs = usePersonalPrefs();
@@ -150,6 +156,8 @@ export const TaskRow = memo(function TaskRow({
   const finishing = useRef(false);
   const finishTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The completion a pending `finishTimer` will run, so unmounting early (a view switch right after a tick) still runs it. */
+  const pendingComplete = useRef<(() => void) | null>(null);
   const settleOpacity = useSharedValue(1);
 
   const clearTimers = useCallback(() => {
@@ -163,7 +171,18 @@ export const TaskRow = memo(function TaskRow({
     }
   }, []);
 
-  useEffect(() => clearTimers, [clearTimers]);
+  useEffect(() => () => {
+    const pending = finishTimer.current ? pendingComplete.current : null;
+    pendingComplete.current = null;
+    clearTimers();
+    if (pending) {
+      try {
+        pending();
+      } catch {
+        // The row is gone; nothing to restore.
+      }
+    }
+  }, [clearTimers]);
 
   // If the same row instance receives a different task or updated occurrence, restore visual state.
   useEffect(() => {
@@ -199,8 +218,10 @@ export const TaskRow = memo(function TaskRow({
     setChecked(true);
     settleOpacity.set(withTiming(0.45, { duration: 220 }));
     clearTimers();
+    pendingComplete.current = () => onComplete(task);
     finishTimer.current = setTimeout(() => {
       finishTimer.current = null;
+      pendingComplete.current = null;
       try {
         onComplete(task);
       } catch {
@@ -306,6 +327,54 @@ export const TaskRow = memo(function TaskRow({
   }
   const mark = priorityMark(task.priority);
   const subtaskTone = subtasksExpanded ? colors.accentText : colors.textMuted;
+  const today = variant === 'today';
+  // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
+  const todayTrail = !today ? null : bucket === 'overdue' && due
+    ? { text: due, color: colors.danger }
+    : bucket === 'today' && minutes !== null
+      ? { text: formatTime(minutes, prefs.timeFormat), color: colors.textMuted }
+      : bucket === 'upcoming' && due ? { text: due, color: colors.textMuted } : null;
+
+  const todayBody = (
+    <View
+      style={[
+        styles.body,
+        styles.todayBody,
+        { borderBottomColor: colors.border, borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth },
+      ]}>
+      <Text
+        numberOfLines={2}
+        style={[
+          type.body as TextStyle,
+          styles.titleText,
+          { color: checked ? colors.textFaint : colors.text },
+          checked && { textDecorationLine: 'line-through' },
+        ]}>
+        {mark ? <Text style={styles.mark}>{mark + ' '}</Text> : null}
+        {task.title}
+      </Text>
+      {subtaskCount ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`하위 작업 ${subtaskProgress?.completed ?? 0}/${subtaskCount}${onToggleSubtasks ? (subtasksExpanded ? ' 접기' : ' 펼치기') : ''}`}
+          disabled={!onToggleSubtasks} hitSlop={8}
+          onPress={(event) => {
+            event.stopPropagation();
+            haptic.tap();
+            onToggleSubtasks?.(task);
+          }}>
+          <Text style={[type.meta as TextStyle, styles.tabular, { color: subtasksExpanded ? colors.textMuted : colors.textFaint }]}>
+            {`${subtaskProgress?.completed ?? 0}/${subtaskCount}`}
+          </Text>
+        </Pressable>
+      ) : null}
+      {todayTrail ? (
+        <Text numberOfLines={1} style={[type.small as TextStyle, styles.tabular, styles.todayTrail, { color: todayTrail.color }]}>
+          {todayTrail.text}
+        </Text>
+      ) : null}
+    </View>
+  );
 
   const row = (
     <Animated.View style={settleStyle}>
@@ -329,10 +398,11 @@ export const TaskRow = memo(function TaskRow({
         delayLongPress={350}
         style={({ pressed }) => [
           styles.row,
+          today && styles.todayRow,
           { backgroundColor: selected ? colors.accentSoft : pressed ? colors.surfaceMuted : focused ? colors.accentSoft : onSurface ? colors.surface : colors.background },
         ]}>
         {focused ? <View pointerEvents="none" style={[styles.focusBar, { backgroundColor: colors.accent }]} /> : null}
-        <View style={[styles.check, { paddingTop: metrics.checkTop }]}>
+        <View style={[styles.check, { paddingTop: today ? 0 : metrics.checkTop }]}>
           {selectable ? (
             <View
               style={[
@@ -348,6 +418,7 @@ export const TaskRow = memo(function TaskRow({
             <Checkbox checked={checked} onPress={finish} label={task.title + ' 완료'} />
           )}
         </View>
+        {today ? todayBody : (
         <View
           style={[
             styles.body,
@@ -430,6 +501,7 @@ export const TaskRow = memo(function TaskRow({
             </View>
           ) : null}
         </View>
+        )}
       </Pressable>
     </Animated.View>
   );
@@ -497,4 +569,7 @@ const styles = StyleSheet.create({
   action: { width: 76, alignItems: 'center', justifyContent: 'center', gap: 4 },
   actionLabel: { fontFamily, fontSize: 12, fontWeight: '600' },
   mark: { fontWeight: '700' },
+  todayRow: { alignItems: 'center' },
+  todayBody: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48, paddingVertical: 12 },
+  todayTrail: { flexShrink: 0, maxWidth: 140, textAlign: 'right' },
 });

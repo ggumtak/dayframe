@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
-import { Button, Card, Divider, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
+import { Button, Divider, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
 import { useHabitActions } from '@/data/habits';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -17,9 +17,7 @@ import { radius, space, useTheme } from '@/theme';
 import { nextCheckIn } from './checkIn';
 import { habitLook } from './display';
 import { dayState, logsByDate, outsideHabit, periodProgress, weekDates } from './goal';
-import { HabitAvatar } from './HabitAvatar';
 import type { HabitMeta } from './habitMeta';
-import { computeHabitStrength } from './strength';
 
 const SIZE = 52;
 const STROKE = 4;
@@ -147,7 +145,7 @@ export function HabitAdjustSheet({
   );
 
   return (
-    <Sheet visible={visible && !!habit} onClose={onClose} title={habit ? (isMultiDaily ? `${habit.name} · 기록 조절` : habit.name) : undefined}>
+    <Sheet visible={visible && !!habit} onClose={onClose} title={habit?.name}>
       {habit ? (
         <View>
           {isMultiDaily ? (
@@ -161,10 +159,7 @@ export function HabitAdjustSheet({
                   style={{ backgroundColor: colors.surface }}
                 />
                 <View style={{ alignItems: 'center', flex: 1 }}>
-                  <Txt variant="heading" tabular>{todayCount} / {habit.target_count}회</Txt>
-                  <Txt variant="caption" tone="muted">
-                    {todayCount >= habit.target_count ? '목표 달성' : `${habit.target_count - todayCount}회 남음`}
-                  </Txt>
+                  <Txt variant="title" tabular>{todayCount} / {habit.target_count}</Txt>
                 </View>
                 <IconButton
                   name="plus"
@@ -187,7 +182,7 @@ export function HabitAdjustSheet({
                   style={{ flex: 1, minHeight: 42 }}
                 />
                 <Button
-                  label="초기화(0)"
+                  label="초기화"
                   kind="secondary"
                   icon="rotate-ccw"
                   disabled={!todayLog}
@@ -226,8 +221,8 @@ export function HabitAdjustSheet({
             </>
           ) : null}
 
-          <Row icon="skip-forward" label="건너뛰기" detail="달성률 제외" onPress={() => mark('skipped')} />
-          <Row icon="pause-circle" label="쉬어가기" detail="연속 유지" onPress={() => mark('frozen')} />
+          <Row icon="skip-forward" label="건너뛰기" onPress={() => mark('skipped')} />
+          <Row icon="pause-circle" label="쉬어가기" onPress={() => mark('frozen')} />
           {!isMultiDaily && todayLog ? <Row icon="rotate-ccw" label="기록 지우기" onPress={() => mark(null)} /> : null}
         </View>
       ) : null}
@@ -294,19 +289,9 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
   // Respect the user's preferred week start on the 7-day strip; future days stay dimmed.
   const week = useMemo(() => weekDates(weekStart(day, prefs.startOfWeek)), [day, prefs.startOfWeek]);
   const streak = stats?.current_streak ?? 0;
-  const strength = useMemo(() => computeHabitStrength(habit, logs, day), [habit, logs, day]);
   const look = habitLook(habit.name, meta);
-  const statusText = strength.missedYesterday
-    ? ''
-    : weekly || habit.target_count > 1
-      ? (weekly ? `주 ${progress}/${habit.target_count}` : `${progress}/${habit.target_count}회`)
-        + (todayLog?.status === 'skipped' ? ' · 건너뜀' : todayLog?.status === 'frozen' ? ' · 쉬어감' : '')
-      : !done && todayLog?.status === 'skipped'
-        ? '건너뜀'
-        : !done && todayLog?.status === 'frozen'
-          ? '쉬어감'
-          : '';
-  const hasFooter = strength.missedYesterday || !!statusText || streak > 0 || strength.score > 0;
+  // One faint meta: the current streak, once it is a streak (more than one day or week).
+  const streakText = streak > 1 ? `${streak}${weekly ? '주' : '일'}` : '';
 
   const checkIn = () => {
     // Protect completed multi-count habits from accidental wipe to 0: open the adjust sheet instead.
@@ -338,25 +323,19 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
       <Pressable
         accessibilityRole="button" accessibilityLabel={habit.name + ' 자세히 보기'}
         onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })}>
-        <Card style={[styles.card, focused && { borderColor: colors.accent, backgroundColor: colors.accentSoft }]}>
+        <View style={[styles.card, { borderBottomColor: colors.border }, focused && { backgroundColor: colors.surfaceMuted }]}>
           <View style={{ flex: 1, gap: space.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-              <HabitAvatar name={habit.name} emoji={look.emoji} size={24} />
-              <Txt variant="bodyStrong" numberOfLines={1} style={{ flex: 1 }}>{habit.name}</Txt>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${habit.name} 메뉴`}
-                hitSlop={8}
-                onPress={() => {
-                  haptic.tap();
-                  setMenu(true);
-                }}
-                style={({ pressed }) => [
-                  styles.moreBtn,
-                  pressed && { backgroundColor: colors.surfaceMuted },
-                ]}>
-                <Icon name="more-horizontal" size={16} color={colors.textFaint} />
-              </Pressable>
+              {look.emoji ? (
+                <Txt accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.emoji}>{look.emoji}</Txt>
+              ) : null}
+              <Txt variant="bodyStrong" numberOfLines={1} style={{ flexShrink: 1 }}>{habit.name}</Txt>
+              {streakText ? (
+                <Txt
+                  variant="meta" tone="faint" tabular accessibilityLabel={`${streakText} 연속`}>
+                  {streakText}
+                </Txt>
+              ) : null}
             </View>
             <View style={{ flexDirection: 'row', gap: 5 }}>
               {week.map((item) => {
@@ -413,38 +392,11 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
                 );
               })}
             </View>
-            {hasFooter ? (
-              // One quiet line: missed/status signal, then compact icon-led streak and consistency.
-              <View style={styles.footer}>
-                {strength.missedYesterday ? (
-                  <View style={styles.missedBadge}>
-                    <View style={[styles.missedDot, { backgroundColor: colors.danger }]} />
-                    <Txt variant="metaStrong" tone="danger" numberOfLines={1}>어제 놓침</Txt>
-                  </View>
-                ) : statusText ? (
-                  <Txt variant="meta" tone="muted" tabular numberOfLines={1}>
-                    {statusText}
-                  </Txt>
-                ) : null}
-                {streak > 0 ? (
-                  <View style={styles.statItem} accessible accessibilityLabel={`${streak}${weekly ? '주' : '일'} 연속`}>
-                    <Icon name="zap" size={11} color={colors.textFaint} />
-                    <Txt variant="meta" tone="muted" tabular>{streak}{weekly ? '주' : '일'}</Txt>
-                  </View>
-                ) : null}
-                {strength.score > 0 ? (
-                  <View style={styles.statItem} accessible accessibilityLabel={`꾸준함 ${strength.score}%`}>
-                    <Icon name="activity" size={11} color={colors.textFaint} />
-                    <Txt variant="meta" tone="muted" tabular>{strength.score}%</Txt>
-                  </View>
-                ) : null}
-              </View>
-            ) : null}
           </View>
           <CheckIn
             progress={progress} target={habit.target_count} done={done} onPress={checkIn} onLongPress={() => setMenu(true)}
             label={habit.name + (done ? ' 기록 취소' : ' 기록')} />
-        </Card>
+        </View>
       </Pressable>
       <HabitAdjustSheet
         visible={menu}
@@ -458,12 +410,11 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
 });
 
 const styles = StyleSheet.create({
-  card: { flexDirection: 'row', alignItems: 'center', gap: space.lg },
-  footer: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  statItem: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  missedBadge: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  missedDot: { width: 5, height: 5, borderRadius: 2.5 },
-  moreBtn: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  card: {
+    flexDirection: 'row', alignItems: 'center', gap: space.lg, paddingVertical: space.md, paddingHorizontal: space.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  emoji: { fontSize: 17, lineHeight: 22 },
   todayLabel: { fontWeight: '700' },
   dot: { width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   stepperBox: {

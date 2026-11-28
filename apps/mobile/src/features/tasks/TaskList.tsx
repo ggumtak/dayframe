@@ -254,11 +254,13 @@ export interface TaskRowsProps {
   onSurface?: boolean;
   /** Task currently highlighted by keyboard navigation. */
   focusedTaskId?: string | null;
+  /** `today`: the quiet 오늘 row (title + time); see `TaskRow`. */
+  variant?: 'default' | 'today';
 }
 
 /** The rows of a task list without its sheets; see `useTaskListModel`. */
 export const TaskRows = memo(function TaskRows({
-  model, tasks, hideDate, hideProject, sortable, selectedIds, onToggleSelect, onSurface, focusedTaskId,
+  model, tasks, hideDate, hideProject, sortable, selectedIds, onToggleSelect, onSurface, focusedTaskId, variant,
 }: TaskRowsProps) {
   const { colors } = useTheme();
   const {
@@ -323,7 +325,7 @@ export const TaskRows = memo(function TaskRows({
           onToggleSelect={onToggleSelect}
           onPress={open} onComplete={complete} onSchedule={setScheduling} onPostpone={postpone} onDelete={remove}
           onLongPress={allowSort && !nested ? undefined : setMenu} holdHandled={allowSort && !nested}
-          swipeEnabled={!selecting} onSurface={onSurface} focused={focusedTaskId === task.id} />
+          swipeEnabled={!selecting} onSurface={onSurface} focused={focusedTaskId === task.id} variant={variant} />
         {isExpanded ? (
           <View style={{ marginLeft: 28, borderLeftWidth: 1.5, borderLeftColor: colors.border }}>
             {openSubtasks.map((child) => (

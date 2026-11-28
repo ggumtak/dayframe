@@ -261,9 +261,11 @@ queryClient.setMutationDefaults(writes.deleteTask, {
   scope,
   mutationFn: (id: string) => api.deleteTask(id),
   onMutate: async (id: string) => {
-    await hold(keys.tasks);
+    await hold(keys.tasks, keys.completedTasks);
     const removed = withDescendants(queryClient.getQueryData<Task[]>(keys.tasks) ?? [], id);
     editTasks((tasks) => tasks.filter((task) => !removed.has(task.id)));
+    // A deleted completed task (e.g. a checked subtask) leaves the completed list too.
+    queryClient.setQueryData<Task[]>(keys.completedTasks, (tasks) => tasks?.filter((task) => !removed.has(task.id)));
     // From here the cache itself no longer holds them; if the delete fails they come back visibly.
     unhideTasks(removed);
   },
@@ -533,9 +535,16 @@ export const useProjects = () => useQuery({ queryKey: keys.projects, queryFn: ap
 export const useSections = () => useQuery({ queryKey: keys.sections, queryFn: api.sections });
 export const useTags = () => useQuery({ queryKey: keys.tags, queryFn: api.tags });
 export const useTaskTags = () => useQuery({ queryKey: keys.taskTags, queryFn: api.taskTags });
-export const useCompletedTasks = () => useQuery({
-  queryKey: keys.completedTasks, queryFn: api.completedTasks, staleTime: 60_000, meta: { persist: false },
-});
+/** Completed tasks, minus any hidden behind a pending "undo delete". */
+export function useCompletedTasks() {
+  const version = useSyncExternalStore(subscribeHidden, () => hiddenVersion, () => hiddenVersion);
+  const query = useQuery({
+    queryKey: keys.completedTasks, queryFn: api.completedTasks, staleTime: 60_000, meta: { persist: false },
+  });
+  const all = query.data;
+  const data = useMemo(() => (version >= 0 ? all?.filter((task) => !hiddenIds.has(task.id)) : all), [all, version]);
+  return { ...query, data };
+}
 
 export const byPosition = (a: Task, b: Task) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 

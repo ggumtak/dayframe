@@ -6,7 +6,7 @@ import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSh
 import { Checkbox } from '@/components/Checkbox';
 import { Button, Chip, EmptyState, Icon, IconButton, Loading, ProgressBar, Row, Screen, Sheet, Txt } from '@/components/ui';
 import {
-  attachTagByName, nextDueAfterComplete, nextPosition, useProjects, useSections, useSubtaskProgress, useTags, useTaskIndex, useTaskTags,
+  attachTagByName, nextPosition, useCompletedTasks, useProjects, useSections, useSubtaskProgress, useTags, useTaskIndex, useTaskTags,
 } from '@/data/tasks';
 import { AiBreakdownSheet } from '@/features/ai';
 import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
@@ -50,6 +50,7 @@ function extractUrls(raw: string): string[] {
 export default function TaskDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { byId, isLoading } = useTaskIndex();
+  const { data: completed, isLoading: completedLoading } = useCompletedTasks();
   const task = byId.get(id);
   // Completing or deleting from here removes the task before the screen has finished closing;
   // show a blank page for that moment instead of a "not found" message.
@@ -58,16 +59,66 @@ export default function TaskDetail() {
   if (isLoading) return <Screen><Loading /></Screen>;
   if (!task && seen) return <Screen>{null}</Screen>;
   if (!task) {
+    // 오늘's 완료됨 and the timeline open completed one-off tasks too: show those read-only, with 다시 열기.
+    const done = completed?.find((item) => item.id === id);
+    if (done) return <CompletedTask task={done} />;
+    if (completedLoading) return <Screen><Loading /></Screen>;
     return (
       <Screen>
         <EmptyState
-          icon="check-circle" title="이미 없어진 할 일입니다" message="완료 처리했거나 삭제된 할 일입니다."
+          icon="check-circle" title="없어진 할 일입니다"
           action={<Button label="돌아가기" kind="secondary" onPress={() => router.back()} />} />
       </Screen>
     );
   }
   // Keyed by task so the text fields start fresh for each task and are never overwritten while typing.
   return <TaskEditor key={task.id} task={task} />;
+}
+
+/** A completed one-off task: read-only, with 다시 열기 (the screen then shows the editor for the reopened task). */
+function CompletedTask({ task }: { task: Task }) {
+  const { colors } = useTheme();
+  const { timeFormat } = usePersonalPrefs();
+  const flow = useTaskFlow();
+  const due = formatDue(task, timeFormat);
+  return (
+    <Screen>
+      <View style={styles.bar}>
+        <IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />
+      </View>
+      <ScrollView contentContainerStyle={{ paddingBottom: space.xxl * 2 }}>
+        <View style={styles.hero}>
+          <View style={styles.titleRow}>
+            <View style={{ paddingTop: 4 }}>
+              <Checkbox
+                checked done size={24} label={task.title + ' 완료 취소'}
+                onPress={() => {
+                  haptic.tap();
+                  flow.reopen(task);
+                }} />
+            </View>
+            <Text style={[type.heading as TextStyle, { flex: 1, color: colors.textMuted, textDecorationLine: 'line-through' }]}>
+              {task.title}
+            </Text>
+          </View>
+          {task.notes?.trim() ? (
+            <Txt variant="body" tone="muted" style={styles.notes}>{task.notes.trim()}</Txt>
+          ) : null}
+          <Txt variant="caption" tone="faint" tabular style={{ paddingLeft: 36 }}>
+            {[task.completed_at ? shortStamp(task.completed_at, task.timezone) + ' 완료' : null, due].filter(Boolean).join(' · ')}
+          </Txt>
+        </View>
+        <View style={{ paddingHorizontal: space.lg, paddingTop: space.xl }}>
+          <Button
+            label="다시 열기" kind="secondary" icon="rotate-ccw"
+            onPress={() => {
+              haptic.tap();
+              flow.reopen(task);
+            }} />
+        </View>
+      </ScrollView>
+    </Screen>
+  );
 }
 
 type ModalKind = null | 'schedule' | 'duration' | 'repeat' | 'reminder' | 'priority' | 'project' | 'tags' | 'more' | 'breakdown';
@@ -208,7 +259,8 @@ function TaskEditor({ task }: { task: Task }) {
   const [subtaskPlain, setSubtaskPlain] = useState(false);
   const [editingSubId, setEditingSubId] = useState<string | null>(null);
   const [editingSubTitle, setEditingSubTitle] = useState('');
-  const committedSubRef = useRef<string | null>(null);
+  // The subtask being edited and its draft, read by blur/submit handlers that may run after the next edit started.
+  const editingSubRef = useRef<{ id: string; draft: string } | null>(null);
   const [newTag, setNewTag] = useState('');
   const [sheet, setSheet] = useState<ModalKind>(null);
   const [showCompletedSubs, setShowCompletedSubs] = useState(true);
@@ -224,7 +276,6 @@ function TaskEditor({ task }: { task: Task }) {
   const completedSubtasks = completedChildren.get(task.id) ?? [];
   const totalSubtasks = subtasks.length + completedSubtasks.length;
   const progressRatio = totalSubtasks > 0 ? completedSubtasks.length / totalSubtasks : 0;
-  const progressPercent = Math.round(progressRatio * 100);
   const isMit = dailyFocus.isMit(task.id);
   const noteLinks = useMemo(() => extractUrls(notes), [notes]);
 
@@ -236,11 +287,6 @@ function TaskEditor({ task }: { task: Task }) {
   const due = formatDue(task, personalPrefs.timeFormat);
   const repeat = describeRecurrence(task.recurrence_rule, task.recurrence_mode);
   const durationLabel = task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;
-  const nextRepeatPreview = useMemo(() => {
-    if (!task.recurrence_rule) return null;
-    const next = nextDueAfterComplete(task);
-    return next ? formatDue({ due_at: next, timezone: task.timezone, all_day: task.all_day }, personalPrefs.timeFormat) : null;
-  }, [task, personalPrefs.timeFormat]);
 
   const subtaskPreview = useMemo(() => {
     const raw = subtaskText.trim();
@@ -357,20 +403,31 @@ function TaskEditor({ task }: { task: Task }) {
     if (!next) setSubtaskPlain(false);
   };
 
+  const saveSubDraft = (edit: { id: string; draft: string }) => {
+    const trimmed = edit.draft.trim();
+    const original = byId.get(edit.id);
+    if (original && trimmed && trimmed !== original.title) flow.update(edit.id, { title: trimmed });
+  };
+
   const startInlineSubtaskEdit = (sub: Task) => {
     haptic.tap();
-    committedSubRef.current = null;
+    const previous = editingSubRef.current;
+    if (previous && previous.id !== sub.id) saveSubDraft(previous);
+    editingSubRef.current = { id: sub.id, draft: sub.title };
     setEditingSubId(sub.id);
     setEditingSubTitle(sub.title);
   };
 
+  const changeSubDraft = (next: string) => {
+    if (editingSubRef.current) editingSubRef.current = { ...editingSubRef.current, draft: next };
+    setEditingSubTitle(next);
+  };
+
   const commitInlineSubtaskEdit = (sub: Task, focusNext: boolean) => {
-    if (committedSubRef.current === sub.id) return;
-    committedSubRef.current = sub.id;
-    const trimmed = editingSubTitle.trim();
-    if (trimmed && trimmed !== sub.title) {
-      flow.update(sub.id, { title: trimmed });
-    }
+    const edit = editingSubRef.current;
+    if (!edit || edit.id !== sub.id) return;
+    editingSubRef.current = null;
+    saveSubDraft(edit);
     setEditingSubId(null);
     setEditingSubTitle('');
     if (focusNext) {
@@ -413,12 +470,24 @@ function TaskEditor({ task }: { task: Task }) {
     }
   };
 
+  // The short check animation before completing still completes after the user left, but only goes back from here.
+  const onScreen = useRef(true);
+  useEffect(() => {
+    onScreen.current = isFocused;
+  }, [isFocused]);
+  useEffect(() => () => {
+    onScreen.current = false;
+  }, []);
   const complete = () => {
     if (done) return;
+    // Unsaved title and notes land before the auto-save is switched off for a one-off task.
+    saveTitle();
+    saveNotes();
     if (!task.recurrence_rule) skipSave.current = true;
     setDone(true);
     setTimeout(() => {
       flow.complete(task);
+      if (!onScreen.current) return;
       if (task.recurrence_rule) setDone(false);
       else router.back();
     }, 240);
@@ -734,23 +803,10 @@ function TaskEditor({ task }: { task: Task }) {
               <Chip key={tag.id} label={'#' + tag.name} tone="set" onPress={() => setSheet('tags')} />
             ))}
             <Chip icon="tag" label={attachedTags.length ? '+' : '태그'} onPress={() => setSheet('tags')} />
-            {nextRepeatPreview ? (
-              <View style={styles.nextRepeatRow}>
-                <Icon name="corner-down-right" size={12} color={colors.textFaint} />
-                <Txt variant="caption" tone="faint">
-                  완료하면 다음 일정은 {nextRepeatPreview}
-                </Txt>
-              </View>
-            ) : null}
           </View>
 
           <View style={styles.subtaskHeader}>
             <Txt variant="section" tone="muted">하위 작업</Txt>
-            {totalSubtasks > 0 ? (
-              <Txt variant="smallStrong" tone="faint" tabular>
-                {completedSubtasks.length}/{totalSubtasks} 완료 · {progressPercent}%
-              </Txt>
-            ) : null}
             <View style={{ flex: 1 }} />
             {completedSubtasks.length > 0 ? (
               <Pressable
@@ -780,7 +836,7 @@ function TaskEditor({ task }: { task: Task }) {
               editing={editingSubId === sub.id}
               draftTitle={editingSubTitle}
               onStartEdit={() => startInlineSubtaskEdit(sub)}
-              onChangeDraft={setEditingSubTitle}
+              onChangeDraft={changeSubDraft}
               onCommitEdit={(focusNext) => commitInlineSubtaskEdit(sub, focusNext)}
               onComplete={() => flow.complete(sub)}
               onDelete={() => flow.remove(sub)}
@@ -855,25 +911,17 @@ function TaskEditor({ task }: { task: Task }) {
               )) : null}
             </View>
           ) : null}
-
-          <View style={styles.footerMeta}>
-            <Txt variant="caption" tone="faint" tabular>
-              {shortStamp(task.created_at, task.timezone)} 추가 · {shortStamp(task.updated_at, task.timezone)} 수정
-            </Txt>
-          </View>
         </ScrollView>
       </KeyboardAvoidingView>
 
       <ScheduleSheet task={sheet === 'schedule' ? task : null} onClose={() => setSheet(null)} onPick={flow.reschedule} />
       <RepeatSheet
         visible={sheet === 'repeat'} currentRule={task.recurrence_rule} currentMode={task.recurrence_mode}
+        dueAt={task.due_at} timezone={task.timezone} allDay={task.all_day} localTime={task.recurrence_local_time}
         onClose={() => setSheet(null)} onSelect={applyRepeat} />
 
       <Sheet visible={sheet === 'duration'} onClose={() => setSheet(null)} title="예상 소요 시간">
         <View style={{ gap: space.md }}>
-          <Txt variant="small" tone="muted">
-            타임라인에 이 시간만큼 표시되고, 집중 타이머도 이 시간으로 맞춰집니다.
-          </Txt>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
             <Chip
               icon="slash" label="없음" selected={task.duration_minutes === null}
@@ -985,7 +1033,7 @@ function TaskEditor({ task }: { task: Task }) {
                 );
               })}
             </View>
-          ) : <Txt variant="small" tone="muted">아직 등록된 태그가 없습니다. 아래에서 새 태그를 추가해 보세요.</Txt>}
+          ) : <Txt variant="small" tone="muted">태그 없음</Txt>}
           <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
             <TextInput
               value={newTag} onChangeText={setNewTag} placeholder="새 태그 이름" placeholderTextColor={colors.textFaint} maxLength={120}
@@ -1006,7 +1054,7 @@ function TaskEditor({ task }: { task: Task }) {
         )}
         <Row icon="clipboard" label="체크리스트 복사" onPress={copyMarkdown} />
         <Row
-          icon="bookmark" label="체크리스트 템플릿으로 저장" detail="다음에도 바로 불러오기"
+          icon="bookmark" label="체크리스트 템플릿으로 저장"
           onPress={saveAsTemplate} />
         {completedSubtasks.length > 0 ? (
           <Row
@@ -1043,9 +1091,6 @@ const styles = StyleSheet.create({
   pills: {
     flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  nextRepeatRow: {
-    width: '100%', flexDirection: 'row', alignItems: 'center', gap: 5, paddingTop: 2,
   },
   subtaskHeader: {
     flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: 6,
@@ -1087,9 +1132,6 @@ const styles = StyleSheet.create({
   completedSubBody: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 10, paddingRight: space.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  footerMeta: {
-    paddingHorizontal: space.lg, paddingTop: space.xl, alignItems: 'center',
   },
   sheetRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48 },
   tagInput: { minHeight: 46, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.md },

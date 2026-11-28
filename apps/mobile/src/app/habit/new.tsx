@@ -127,18 +127,18 @@ export default function NewHabit() {
           {fromGallery ? null : (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
               {ideas.map((idea) => (
-                <Button key={idea} label={idea} kind="secondary" onPress={() => setName(idea)} style={{ minHeight: 34, paddingHorizontal: space.md }} />
+                <Chip key={idea} label={idea} onPress={() => setName(idea)} />
               ))}
             </View>
           )}
 
           <View style={{ gap: space.sm }}>
-            <Txt variant="section" tone="muted">응원 문구</Txt>
+            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">응원 문구</Txt>
             <QuoteField value={quote} onChange={setQuote} />
           </View>
 
           <View style={{ gap: space.sm }}>
-            <Txt variant="section" tone="muted">주기</Txt>
+            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">주기</Txt>
             <Segmented
               value={cadence} onChange={(value) => {
                 setCadence(value);
@@ -148,7 +148,7 @@ export default function NewHabit() {
           </View>
 
           <View style={{ gap: space.sm }}>
-            <Txt variant="section" tone="muted">실천 시간대</Txt>
+            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">실천 시간대</Txt>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
               {HABIT_TIME_GROUPS.map((group) => (
                 <Chip
@@ -160,7 +160,7 @@ export default function NewHabit() {
           </View>
 
           <View style={{ gap: space.sm }}>
-            <Txt variant="section" tone="muted">{cadence === 'daily' ? '하루 목표 횟수' : '주간 목표 일수'}</Txt>
+            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">목표</Txt>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
               <IconButton name="minus" label="목표 줄이기" onPress={() => setTarget(Math.max(1, target - 1))} style={{ backgroundColor: colors.surfaceMuted }} />
               <Txt variant="heading" tabular style={{ minWidth: 56, textAlign: 'center' }} accessibilityLiveRegion="polite">
@@ -168,7 +168,6 @@ export default function NewHabit() {
               </Txt>
               <IconButton name="plus" label="목표 늘리기" onPress={() => setTarget(Math.min(max, target + 1))} style={{ backgroundColor: colors.surfaceMuted }} />
             </View>
-            <Txt variant="small" tone="faint">기록이 어긋나지 않도록 주기와 목표는 만든 뒤에는 바꿀 수 없습니다.</Txt>
           </View>
 
           <Button label="습관 만들기" onPress={save} disabled={!ready} />

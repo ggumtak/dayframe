@@ -8,7 +8,8 @@ import { keys } from '@/data/keys';
 import { hideTasks, unhideTasks, useProjects, useSections, useTaskActions, withDescendants } from '@/data/tasks';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
-import { deviceTimeZone, dueMinutes, formatDurationMinutes, instantFor, type PlainDate, today, weekdayName } from '@/lib/dates';
+import { getPersonalPrefs } from '@/features/settings/prefsStore';
+import { deviceTimeZone, dueMinutes, formatDurationMinutes, instantFor, logicalToday, type PlainDate, weekdayName } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import type { Priority, Task, TaskPatch } from '@/lib/shared';
@@ -64,7 +65,7 @@ export function BatchBar({
   }, [quickAdd]);
 
   const count = selected.length;
-  const now = today(deviceTimeZone());
+  const now = logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour);
   const tomorrow = now.add({ days: 1 });
   const isWeekendToday = now.dayOfWeek >= 6;
   const weekend = now.add({ days: (6 - now.dayOfWeek + 7) % 7 || 7 });
