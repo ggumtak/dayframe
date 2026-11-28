@@ -31,6 +31,7 @@ import { keepPhonesPortrait } from '@/lib/orientation';
 import { runSelfCheck } from '@/lib/selfCheck';
 import { serifLight, serifMedium, ThemeProvider, useTheme } from '@/theme';
 
+installGlobalErrorHandlers();
 void SplashScreen.preventAutoHideAsync();
 keepPhonesPortrait();
 if (process.env.EXPO_PUBLIC_SELF_CHECK === '1') runSelfCheck();
@@ -157,6 +158,9 @@ function App({ fontsReady }: { fontsReady: boolean }) {
     </NavigationTheme>
   );
 }
+
+/** Shown instead of the app when rendering throws (expo-router's convention for a route's error boundary). */
+export const ErrorBoundary = CrashScreen;
 
 export default function RootLayout() {
   const fontsReady = useSerifFonts();

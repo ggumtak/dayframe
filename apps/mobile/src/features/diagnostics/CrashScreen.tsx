@@ -1,5 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import type { ErrorBoundaryProps } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -25,6 +26,10 @@ function CrashBody({ error, retry }: ErrorBoundaryProps) {
   useEffect(() => {
     recordError(error, 'crash', '화면 오류');
   }, [error]);
+  // A crash during start-up would otherwise stay behind the splash screen.
+  useEffect(() => {
+    SplashScreen.hideAsync().catch(() => {});
+  }, []);
 
   const copy = async () => {
     try {
