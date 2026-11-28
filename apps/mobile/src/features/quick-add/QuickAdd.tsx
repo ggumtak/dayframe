@@ -149,7 +149,8 @@ function EditablePill({
   icon?: IconName;
   label: string;
   active?: boolean;
-  onEdit: () => void;
+  /** Absent for a pill that only shows a parsed value (its x still clears it). */
+  onEdit?: () => void;
   onClear?: () => void;
   editLabel?: string;
   clearLabel?: string;
@@ -165,11 +166,12 @@ function EditablePill({
         },
       ]}>
       <Pressable
-        accessibilityRole="button"
+        accessibilityRole={onEdit ? 'button' : 'text'}
         accessibilityLabel={editLabel ?? label}
+        disabled={!onEdit}
         onPress={() => {
           haptic.tap();
-          onEdit();
+          onEdit?.();
         }}
         style={({ pressed }) => [styles.editablePillMain, { opacity: pressed ? 0.65 : 1 }]}>
         {icon ? <Icon name={icon} size={12} color={active ? colors.accentText : colors.textMuted} /> : null}
@@ -1180,7 +1182,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 <EditablePill
                   icon="clock"
                   label={durationLabel}
-                  onEdit={toggleCalendarPane}
                   onClear={() => stripToken((token) => token.kind === 'duration')} />
               </Animated.View>
             ) : null}
@@ -1190,7 +1191,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 <EditablePill
                   icon="repeat"
                   label={repeat}
-                  onEdit={toggleCalendarPane}
                   onClear={() => stripToken((token) => token.kind === 'recurrence')} />
               </Animated.View>
             ) : null}
@@ -1274,7 +1274,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           </Animated.View>
         ) : null}
 
-        {presetItems.length > 0 ? (
+        {presetItems.length > 0 && !draft?.due_at ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}

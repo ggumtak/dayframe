@@ -1,15 +1,11 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Pressable, RefreshControl, type ScrollViewInstance, Share, StyleSheet, View } from 'react-native';
-import { ScrollView } from 'react-native-gesture-handler';
-import Svg, { Circle } from 'react-native-svg';
-
-import { AiIconButton } from '@/components/AiIcon';
-import { EmptyToday, OfflineArt } from '@/components/art';
-import { AllDoneArt } from '@/components/art/Illustrations';
 import {
-  Button, Card, Chip, EMPTY_ART, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionTitle, Segmented, Sheet, Txt,
-} from '@/components/ui';
+  BackHandler, KeyboardAvoidingView, RefreshControl, type ScrollViewInstance, Share, StyleSheet, View,
+} from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
+
+import { Button, EmptyState, Loading, Screen, Txt } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
 import { useHabits } from '@/data/habits';
 import { byPosition, byPriority, bySchedule, useDoneToday, useProjects, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
@@ -20,27 +16,31 @@ import {
   useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
-import { TODAY_HABITS_POSITIONS, type TodayHabitsPosition } from '@/features/settings/prefs';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { BatchBar } from '@/features/tasks/BatchBar';
 import { DoneToday } from '@/features/tasks/DoneToday';
 import { EisenhowerView } from '@/features/tasks/EisenhowerView';
 import { useDailyFocus } from '@/features/tasks/mitStore';
-import { dismissOnboarding, STARTER_CHECKLIST, useOnboardingDismissed } from '@/features/tasks/onboarding';
+import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { Timeline } from '@/features/tasks/Timeline';
 import { useTodayFoldedGroups } from '@/features/tasks/todayFold';
-import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { TodayGroups } from '@/features/tasks/TodayGroups';
 import {
-  buildShareText, buildTodayGroups, createTodayReuser, deriveToday, partitionDailyFocus, type TodayGrouping,
+  buildShareText, buildTodayGroups, createTodayReuser, dayProgress, deriveToday, partitionDailyFocus, pickNowTask,
+  type TodayGroup, type TodayGrouping, withoutTask,
 } from '@/features/tasks/todayList';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { NowBlock } from '@/features/today/NowBlock';
+import { TodayHeader } from '@/features/today/TodayHeader';
+import {
+  isTodayGrouping, isTodaySort, isTodayView, TodayMenu, type TodaySort, type TodayView,
+} from '@/features/today/TodayMenu';
 import { UpdateBanner } from '@/features/update/UpdateBanner';
 import { useMinute } from '@/lib/clock';
-import { deviceTimeZone, dueMinutes, formatDurationMinutes, formatTime, instantFor, logicalToday, Temporal, weekdayName } from '@/lib/dates';
+import { deviceTimeZone, formatTime, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { PANE_FRAME_MAX } from '@/lib/layout';
@@ -50,34 +50,8 @@ import type { Task, TaskPatch } from '@/lib/shared';
 import { bySmartRank } from '@/lib/smart';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
-import { radius, space, useTheme } from '@/theme';
+import { space, useTheme } from '@/theme';
 
-type TodayView = 'list' | 'timeline' | 'matrix';
-type TodaySort = 'schedule' | 'smart' | 'priority' | 'manual';
-
-const sortLabels: Record<TodaySort, string> = {
-  schedule: '일정순',
-  smart: '추천순',
-  priority: '우선순위순',
-  manual: '직접 정렬',
-};
-
-const groupLabels: Record<TodayGrouping, string> = {
-  project: '목록별',
-  time: '시간대별',
-  priority: '우선순위별',
-  none: '그룹 없음',
-};
-
-const habitPositionLabels: Record<TodayHabitsPosition, string> = {
-  top: '위',
-  bottom: '아래',
-  hidden: '숨김',
-};
-
-const isTodayView = (value: string): value is TodayView => value === 'list' || value === 'timeline' || value === 'matrix';
-const isTodaySort = (value: string): value is TodaySort => value in sortLabels;
-const isTodayGrouping = (value: string): value is TodayGrouping => value in groupLabels;
 const taskId = (task: Task) => task.id;
 
 function snapshotSchedule(task: Task): TaskPatch {
@@ -90,46 +64,29 @@ function snapshotSchedule(task: Task): TaskPatch {
   };
 }
 
-const DAY_RING_SIZE = 18;
-const DAY_RING_STROKE = 2.2;
-const DAY_RING_RADIUS = (DAY_RING_SIZE - DAY_RING_STROKE) / 2;
-const DAY_RING_CIRCUMFERENCE = 2 * Math.PI * DAY_RING_RADIUS;
-
-function DayProgressRing({ value }: { value: number }) {
-  const { colors } = useTheme();
-  const ratio = Math.max(0, Math.min(1, value));
-  const cx = DAY_RING_SIZE / 2;
-  return (
-    <Svg
-      width={DAY_RING_SIZE}
-      height={DAY_RING_SIZE}
-      accessibilityRole="progressbar"
-      accessibilityValue={{ min: 0, max: 100, now: Math.round(ratio * 100) }}>
-      <Circle
-        cx={cx}
-        cy={cx}
-        r={DAY_RING_RADIUS}
-        stroke={colors.border}
-        strokeWidth={DAY_RING_STROKE}
-        fill="none"
-      />
-      {ratio > 0 ? (
-        <Circle
-          cx={cx}
-          cy={cx}
-          r={DAY_RING_RADIUS}
-          stroke={colors.accent}
-          strokeWidth={DAY_RING_STROKE}
-          fill="none"
-          strokeLinecap="round"
-          strokeDasharray={`${DAY_RING_CIRCUMFERENCE * ratio} ${DAY_RING_CIRCUMFERENCE}`}
-          transform={`rotate(-90 ${cx} ${cx})`}
-        />
-      ) : null}
-    </Svg>
-  );
+/** The groups without the 지금 task (it is shown above them), dropping a group it leaves empty. */
+function groupsWithout(groups: TodayGroup[], task: Task | null): TodayGroup[] {
+  if (!task) return groups;
+  let changed = false;
+  const next: TodayGroup[] = [];
+  for (const group of groups) {
+    const overdue = withoutTask(group.overdue, task);
+    const due = withoutTask(group.due, task);
+    if (overdue === group.overdue && due === group.due) {
+      next.push(group);
+      continue;
+    }
+    changed = true;
+    if (overdue.length + due.length > 0) next.push({ ...group, overdue, due });
+  }
+  return changed ? next : groups;
 }
 
+/**
+ * 오늘 (타임페이지): the date, 지금 (the one task to do now), 지난 일 when something is overdue, then one quiet list of
+ * today's tasks (pinned MITs first, 저녁 last), the habit circles and a folded 완료 line. Everything secondary lives in
+ * the 더 보기 menu.
+ */
 export default function Today() {
   const { colors } = useTheme();
   const isFocused = useScreenFocused();
@@ -140,7 +97,6 @@ export default function Today() {
   const { data: sessions } = useFocusSessions();
   const done = useDoneToday();
   const hasHabits = (useHabits().data ?? []).some((habit) => !habit.archived_at);
-  const onboardingDismissed = useOnboardingDismissed();
   const flow = useTaskFlow();
   const quickAdd = useQuickAdd();
   const { model: listModel, sheets: listSheets } = useTaskListModel();
@@ -149,8 +105,8 @@ export default function Today() {
   const { twoPane } = useLayout();
   const mainView: TodayView = twoPane && view === 'timeline' ? 'list' : view;
   const [sort, setSort] = usePersistentState<TodaySort>('dayframe-today-sort', 'schedule', isTodaySort);
-  const [grouping, setGrouping] = usePersistentState<TodayGrouping>('dayframe-today-group', 'project', isTodayGrouping);
-  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [grouping, setGrouping] = usePersistentState<TodayGrouping>('dayframe-today-group', 'none', isTodayGrouping);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [planInitialTab, setPlanInitialTab] = useState<'overdue' | 'suggest' | undefined>(undefined);
   const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null);
@@ -171,6 +127,19 @@ export default function Today() {
   const foldedGroups = useTodayFoldedGroups(todayIso);
   const dailyFocus = useDailyFocus(todayIso);
   useScreenDefaults({ dueToday: true });
+
+  const selecting = selectedIds !== null;
+
+  // Selection mode: Android back clears the selection first, and leaving the tab clears it (B4).
+  useFocusEffect(useCallback(() => {
+    if (!selecting) return undefined;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSelectedIds(null);
+      return true;
+    });
+    return () => back.remove();
+  }, [selecting]));
+  useFocusEffect(useCallback(() => () => setSelectedIds(null), []));
 
   const smartNowMs = sort === 'smart' ? minute * 60_000 : 0;
   const compare = useMemo(() => {
@@ -195,63 +164,45 @@ export default function Today() {
     [overdue, due, dailyFocus.mitIds, dailyFocus.eveningIds],
   );
 
-  const displayGroups = useMemo(() => {
+  const baseGroups = useMemo(() => {
     if (!grouped) return [];
     if (mitTasks.length === 0 && eveningTasks.length === 0) return groups;
     return buildTodayGroups(restOverdue, restDue, projectIds, grouping);
   }, [grouped, mitTasks.length, eveningTasks.length, groups, restOverdue, restDue, projectIds, grouping]);
 
+  // Ungrouped, the list holds today's tasks only; overdue ones wait behind the 지난 일 row (하루 계획).
+  const nowTask = useMemo(() => {
+    if (selecting) return null;
+    const ordered = grouped
+      ? [...mitTasks, ...baseGroups.flatMap((group) => [...group.overdue, ...group.due]), ...eveningTasks]
+      : [...mitTasks, ...restDue, ...eveningTasks];
+    return pickNowTask(due, mitTasks, nowMinutes, ordered);
+  }, [selecting, grouped, mitTasks, baseGroups, eveningTasks, restDue, due, nowMinutes]);
+
+  const mitList = useMemo(() => withoutTask(mitTasks, nowTask), [mitTasks, nowTask]);
+  const dayList = useMemo(() => withoutTask(restDue, nowTask), [restDue, nowTask]);
+  const eveningList = useMemo(() => withoutTask(eveningTasks, nowTask), [eveningTasks, nowTask]);
+  const displayGroups = useMemo(() => groupsWithout(baseGroups, nowTask), [baseGroups, nowTask]);
+  const flatList = useMemo(() => [...mitList, ...dayList], [mitList, dayList]);
+
   const visibleListTasks = useMemo(() => {
     if (mainView !== 'list') return [];
-    const daytime = !grouped
-      ? [...restOverdue, ...restDue]
-      : displayGroups.flatMap((group) => (
-        !selectedIds && foldedGroups.has(group.key) ? [] : [...group.overdue, ...group.due]
-      ));
-    return [...mitTasks, ...daytime, ...eveningTasks];
-  }, [mainView, grouped, restOverdue, restDue, displayGroups, selectedIds, foldedGroups, mitTasks, eveningTasks]);
+    if (!grouped) return [...flatList, ...eveningList];
+    const daytime = displayGroups.flatMap((group) => (
+      !selecting && foldedGroups.has(group.key) ? [] : [...group.overdue, ...group.due]
+    ));
+    return [...mitList, ...daytime, ...eveningList];
+  }, [mainView, grouped, flatList, eveningList, displayGroups, selecting, foldedGroups, mitList]);
 
   const cursor = useListCursor(visibleListTasks, taskId, {
     enabled: isFocused && mainView === 'list',
     scrollRef,
-    estimatedRowHeight: 64,
-    headerOffset: 120,
+    estimatedRowHeight: 49,
+    headerOffset: 200,
   });
 
   const remaining = overdue.length + due.length;
-  const totalToday = remaining + done.length;
-  const summary = remaining || done.length
-    ? [remaining ? `${remaining}개 남음` : '', done.length ? `${done.length}개 완료` : ''].filter(Boolean).join(' · ')
-    : '할 일 없음';
-
-  const plannedMinutes = useMemo(
-    () => allVisibleToday.reduce((sum, task) => sum + (task.duration_minutes ?? 0), 0),
-    [allVisibleToday],
-  );
-
-  const todayFocusMinutes = useMemo(() => {
-    let total = 0;
-    for (const session of sessions ?? []) {
-      if (session.status !== 'completed' || !session.ended_at) continue;
-      const startInstant = Temporal.Instant.from(session.started_at);
-      const sessionDay = logicalToday(timeZone, prefs.dayStartHour, startInstant);
-      if (Temporal.PlainDate.compare(sessionDay, date) !== 0) continue;
-      total += Math.max(0, startInstant.until(Temporal.Instant.from(session.ended_at)).total('minutes'));
-    }
-    return Math.round(total);
-  }, [sessions, timeZone, prefs.dayStartHour, date]);
-
-  const focusTarget = useMemo(() => {
-    const timed = due
-      .map((task) => ({ task, start: dueMinutes(task) }))
-      .filter((entry): entry is { task: Task; start: number } => entry.start !== null)
-      .sort((a, b) => a.start - b.start);
-    const active = timed.find(({ task, start }) => start <= nowMinutes && nowMinutes < start + (task.duration_minutes ?? 30));
-    if (active) return active.task;
-    if (mitTasks.length > 0) return mitTasks[0];
-    const upcoming = timed.find(({ start }) => start >= nowMinutes);
-    return upcoming?.task ?? null;
-  }, [due, nowMinutes, mitTasks]);
+  const progress = dayProgress(remaining, done.length);
 
   const selectedTasks = useMemo(
     () => (selectedIds ? allVisibleToday.filter((t) => selectedIds.has(t.id)) : []),
@@ -312,6 +263,11 @@ export default function Today() {
     setPlanning(true);
   }, []);
 
+  const openMenu = useCallback(() => {
+    haptic.tap();
+    setMenuOpen(true);
+  }, []);
+
   const startQuickFocus = useCallback((task: Task) => {
     haptic.light();
     router.navigate({
@@ -330,27 +286,21 @@ export default function Today() {
     quickAdd.open({ parentTaskId: task.id });
   }, [quickAdd]);
 
+  const switchView = useCallback((next: TodayView) => {
+    setSelectedIds(null);
+    setView(next);
+  }, [setView]);
+
   const handleTodayKey = useCallback((event: HardwareKeyEvent): boolean => {
     if (event.editing || event.modal) return false;
 
-    if (matchesCombo(event, 'tab') || matchesCombo(event, ']')) {
+    const step = matchesCombo(event, 'tab') || matchesCombo(event, ']') ? 1
+      : matchesCombo(event, 'shift+tab') || matchesCombo(event, '[') ? -1 : 0;
+    if (step !== 0) {
       if (!event.repeat) {
         const views: TodayView[] = twoPane ? ['list', 'matrix'] : ['list', 'timeline', 'matrix'];
         const currentIndex = Math.max(0, views.indexOf(mainView));
-        const next = views[(currentIndex + 1) % views.length];
-        setSelectedIds(null);
-        setView(next);
-        haptic.tap();
-      }
-      return true;
-    }
-    if (matchesCombo(event, 'shift+tab') || matchesCombo(event, '[')) {
-      if (!event.repeat) {
-        const views: TodayView[] = twoPane ? ['list', 'matrix'] : ['list', 'timeline', 'matrix'];
-        const currentIndex = Math.max(0, views.indexOf(mainView));
-        const next = views[(currentIndex - 1 + views.length) % views.length];
-        setSelectedIds(null);
-        setView(next);
+        switchView(views[(currentIndex + step + views.length) % views.length]);
         haptic.tap();
       }
       return true;
@@ -360,10 +310,7 @@ export default function Today() {
       return true;
     }
     if (matchesCombo(event, 'shift+o')) {
-      if (!event.repeat) {
-        haptic.tap();
-        setOptionsOpen(true);
-      }
+      if (!event.repeat) openMenu();
       return true;
     }
     if (matchesCombo(event, 'shift+t')) {
@@ -381,13 +328,13 @@ export default function Today() {
       return true;
     }
     return false;
-  }, [twoPane, mainView, setView, openPlanning, overdue.length, moveOverdue, refresh]);
+  }, [twoPane, mainView, switchView, openPlanning, openMenu, overdue.length, moveOverdue, refresh]);
 
-  const todayShortcutsEnabled = isFocused && !planning && !optionsOpen && !listSheets.scheduling && !listSheets.menu;
+  const todayShortcutsEnabled = isFocused && !planning && !menuOpen && !listSheets.scheduling && !listSheets.menu;
 
   useTaskShortcuts(cursor, {
     enabled: todayShortcutsEnabled && mainView === 'list',
-    selecting: !!selectedIds,
+    selecting,
     onToggleSelect: toggleSelect,
     onStartSelect: startSelect,
     onSchedule: listSheets.setScheduling,
@@ -416,8 +363,6 @@ export default function Today() {
     Share.share({ message }).catch(() => showToast('공유하지 못했습니다.'));
   };
 
-  const closeOptions = () => setOptionsOpen(false);
-
   const addAt = (minutes: number) => {
     const clock = String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
     quickAdd.open({ dueToday: true, initialText: '오늘 ' + clock + ' ' });
@@ -433,385 +378,116 @@ export default function Today() {
     });
   };
 
-  const createStarterChecklist = () => {
-    haptic.success();
-    dismissOnboarding();
-    const parentId = flow.create({
-      input: {
-        title: STARTER_CHECKLIST.title,
-        notes: STARTER_CHECKLIST.notes,
-        priority: 2,
-        timezone: timeZone,
-        position: 1024,
-        due_at: instantFor(date, null, timeZone),
-        all_day: true,
-        duration_minutes: STARTER_CHECKLIST.durationMinutes,
-      },
-    });
-    STARTER_CHECKLIST.items.forEach((item, idx) => {
-      flow.create({
-        input: {
-          title: item,
-          priority: 4,
-          timezone: timeZone,
-          position: (idx + 1) * 1024,
-          parent_task_id: parentId,
-        },
-      });
-    });
-    showToast('체험 체크리스트를 추가했습니다. 눌러서 펼쳐 보세요.');
-  };
+  const habitsPosition = hasHabits && !selecting ? prefs.todayHabitsPosition : 'hidden';
 
-  const showOnboarding = !isLoading && !isError && tasks.length === 0 && done.length === 0 && !onboardingDismissed;
-  const showHabitsOnToday = hasHabits && prefs.todayHabitsPosition !== 'hidden';
-  // The day bar: progress and planned/focused time, above the list and the timeline alike.
-  const showFocusStrip = prefs.showTodayFocusStrip
-    && (mainView === 'list' || mainView === 'timeline')
-    && !isLoading
-    && !showOnboarding
-    && (remaining > 0 || done.length > 0 || todayFocusMinutes > 0);
-  const showEveningWrapUp = nowHour >= 18 && remaining > 0 && !selectedIds;
-
-  const allDoneCard = done.length > 0 ? (
-    <View style={styles.allDoneCelebration}>
-      {prefs.showAllDoneArt ? (
-        <View style={{ marginBottom: space.xs }}>
-          <AllDoneArt size={96} />
-        </View>
-      ) : (
-        <Icon name="check-circle" size={24} color={colors.accentText} />
-      )}
-      <Txt variant="bodyStrong" style={{ textAlign: 'center' }}>
-        모두 완료
-      </Txt>
-      <Txt variant="small" tone="muted" tabular style={{ textAlign: 'center' }}>
-        오늘 {done.length}개
-      </Txt>
-      <View style={styles.allDoneActions}>
-        <Pressable
-          accessibilityRole="button" accessibilityLabel="추천 보기" hitSlop={8}
-          onPress={() => openPlanning('suggest')}
-          style={({ pressed }) => [styles.allDoneLink, { opacity: pressed ? 0.6 : 1 }]}>
-          <Txt variant="smallStrong" tone="accent">추천</Txt>
-        </Pressable>
-        <Txt variant="caption" tone="faint">·</Txt>
-        <Pressable
-          accessibilityRole="button" accessibilityLabel="주간 돌아보기" hitSlop={8}
-          onPress={() => {
-            haptic.tap();
-            router.push(AI_ROUTES.review);
-          }}
-          style={({ pressed }) => [styles.allDoneLink, { opacity: pressed ? 0.6 : 1 }]}>
-          <Txt variant="smallStrong" tone="muted">돌아보기</Txt>
-        </Pressable>
-      </View>
-    </View>
-  ) : (
-    <View style={styles.allDone}>
-      <Icon name="check-circle" size={18} color={colors.textFaint} />
-      <View style={{ flex: 1 }}>
-        <Txt variant="bodyStrong">오늘 할 일 없음</Txt>
-      </View>
-      <Pressable
-        accessibilityRole="button" accessibilityLabel="할 일 추가" hitSlop={8}
-        onPress={() => {
-          haptic.tap();
-          quickAdd.open({ dueToday: true });
-        }}
-        style={({ pressed }) => [styles.inlineAddPill, { borderColor: colors.border, backgroundColor: colors.surface, opacity: pressed ? 0.65 : 1 }]}>
-        <Icon name="plus" size={13} color={colors.accentText} />
-        <Txt variant="smallStrong" tone="accent">할 일 추가</Txt>
-      </Pressable>
-    </View>
+  // 지금, then 지난 일: above the list (scrolling with it) and above the timeline and the matrix.
+  const showOverdueRow = overdue.length > 0 && !selecting && !(mainView === 'list' && grouping === 'time');
+  const top = (
+    <>
+      {nowTask ? (
+        <NowBlock
+          task={nowTask} timeFormat={prefs.timeFormat} onOpen={listModel.open} onFocus={startQuickFocus}
+          onLongPress={listSheets.setMenu} />
+      ) : null}
+      {showOverdueRow ? (
+        <OverdueBar count={overdue.length} onOpen={() => openPlanning('overdue')} openLabel={`지난 일 ${overdue.length}개 정리`} separator />
+      ) : null}
+    </>
   );
 
-  const mitSection = mitTasks.length > 0 ? (
-    <View style={styles.focusSection}>
-      <View style={styles.focusSectionHeader}>
-        <Icon name="star" size={14} color={colors.textMuted} />
-        <Txt variant="section" accessibilityRole="header">오늘의 핵심</Txt>
-        <Txt variant="small" tone="faint" tabular>{mitTasks.length}/3</Txt>
-      </View>
-      <View style={[styles.sectionBorder, { borderTopColor: colors.border }]}>
-        <TaskRows
-          model={listModel} tasks={mitTasks} selectedIds={selectedIds} onToggleSelect={toggleSelect}
-          focusedTaskId={cursor.focusedId} />
-      </View>
-    </View>
-  ) : null;
-
-  const eveningSection = eveningTasks.length > 0 ? (
-    <View style={styles.focusSection}>
-      <View style={styles.focusSectionHeader}>
-        <Icon name="moon" size={14} color={colors.textMuted} />
-        <Txt variant="section" tone="muted" accessibilityRole="header">오늘 저녁</Txt>
-        <Txt variant="small" tone="faint" tabular>{eveningTasks.length}</Txt>
-      </View>
-      <View style={[styles.sectionBorder, { borderTopColor: colors.border }]}>
-        <TaskRows
-          model={listModel} tasks={eveningTasks} hideDate selectedIds={selectedIds} onToggleSelect={toggleSelect}
-          focusedTaskId={cursor.focusedId} />
-      </View>
-    </View>
-  ) : null;
-
-  const eveningWrapUpFooter = showEveningWrapUp ? (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`남은 할 일 ${remaining}개 내일로 미루기`}
-      onPress={deferRemainingToTomorrow}
-      style={({ pressed }) => [
-        styles.wrapUpFooter,
-        { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
-      ]}>
-      <Icon name="moon" size={14} color={colors.textMuted} />
-      <Txt variant="smallStrong" tone="muted" style={{ flex: 1 }}>남은 일 내일로</Txt>
-      <Txt variant="caption" tone="faint" tabular>{remaining}개</Txt>
-      <Icon name="arrow-right" size={14} color={colors.textFaint} />
-    </Pressable>
-  ) : null;
+  const listCount = grouped
+    ? mitList.length + displayGroups.length + eveningList.length
+    : flatList.length + eveningList.length;
+  const emptyLine = listCount > 0 || nowTask ? null : remaining === 0 && done.length > 0 ? '모두 끝냈습니다' : '오늘 할 일 없음';
 
   const timeline = (
     <Timeline
-      tasks={due} sessions={sessions ?? []} timeZone={timeZone} overdueCount={twoPane ? 0 : overdue.length}
+      tasks={due} sessions={sessions ?? []} timeZone={timeZone} overdueCount={0}
       completedToday={done}
       onComplete={flow.complete} onAddAt={addAt} onRescheduleTime={rescheduleOnTimeline}
       onPlanOverdue={() => openPlanning('overdue')}
       onMoveOverdueToday={moveOverdue}
-      keyboardActive={isFocused && mainView === 'timeline' && !planning && !optionsOpen} />
+      keyboardActive={isFocused && mainView === 'timeline' && !planning && !menuOpen} />
   );
 
-  const hasCustomViewBar = mainView === 'list' && remaining > 0 && (grouping !== 'project' || sort !== 'schedule');
+  const list = (
+    <KeyboardAvoidingView behavior="padding" style={styles.single}>
+      <ScrollView
+        ref={scrollRef}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: selecting ? 180 : 140, flexGrow: 1 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
+        {isError && tasks.length === 0 ? (
+          <EmptyState
+            icon="cloud-off" title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
+            action={<Button label="다시 시도" kind="secondary" onPress={refresh} />} />
+        ) : (
+          <>
+            {top}
+            {habitsPosition === 'top' ? <TodayHabits /> : null}
+            {emptyLine ? (
+              <Txt variant="serifBody" tone="muted" style={styles.emptyLine}>{emptyLine}</Txt>
+            ) : grouped ? (
+              <>
+                {mitList.length ? (
+                  <TaskRows
+                    model={listModel} tasks={mitList} variant="today"
+                    selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
+                ) : null}
+                {displayGroups.length ? (
+                  <TodayGroups
+                    groups={displayGroups} model={listModel} selectedIds={selectedIds} onToggleSelect={toggleSelect} onStartSelect={startSelect}
+                    focusedTaskId={cursor.focusedId} todayIso={todayIso} sortable={sort === 'manual'} />
+                ) : null}
+              </>
+            ) : flatList.length ? (
+              // No drag here: one flat list mixes lists, and dragging would renumber them all (B2).
+              <TaskRows
+                model={listModel} tasks={flatList} variant="today"
+                selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
+            ) : null}
+            {!emptyLine && eveningList.length ? (
+              <>
+                <Txt variant="eyebrow" tone="faint" accessibilityRole="header" style={styles.evening}>저녁</Txt>
+                <TaskRows
+                  model={listModel} tasks={eveningList} variant="today"
+                  selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
+              </>
+            ) : null}
+            {habitsPosition === 'bottom' ? <TodayHabits /> : null}
+            {!selecting ? <DoneToday items={done} /> : null}
+          </>
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
 
   return (
     <Screen maxWidth={twoPane ? PANE_FRAME_MAX : undefined}>
-      <Header
-        title="오늘"
-        subtitle={[
-          `${date.month}월 ${date.day}일 (${weekdayName(date)})`,
-          // The day bar already shows done/total, so the subtitle keeps only what is left.
-          showFocusStrip ? (remaining ? `${remaining}개 남음` : '') : summary,
-        ].filter(Boolean).join(' · ')}
-        right={(
-          <View style={{ flexDirection: 'row' }}>
-            <AiIconButton label="AI 비서" onPress={() => router.push(AI_ROUTES.hub)} color={colors.textMuted} />
-            <View style={{ position: 'relative' }}>
-              <IconButton
-                name="compass" label="하루 계획·일정 정리"
-                onPress={() => openPlanning()}
-                color={colors.textMuted} />
-              {overdue.length > 0 ? (
-                <View pointerEvents="none" style={[styles.headerBadgeDot, { backgroundColor: colors.danger }]} />
-              ) : null}
-            </View>
-            <IconButton name="search" label="검색" onPress={() => router.push('/search')} color={colors.textMuted} />
-            <IconButton
-              name="more-vertical" label="보기 옵션"
-              onPress={() => {
-                haptic.tap();
-                setOptionsOpen(true);
-              }}
-              color={selectedIds || hasCustomViewBar ? colors.accentText : colors.textMuted} />
-          </View>
-        )} />
+      <TodayHeader date={date} progress={progress} onMore={openMenu} moreActive={selecting} />
       <UpdateBanner />
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
-          <View style={{ paddingHorizontal: space.lg, paddingBottom: space.sm }}>
-            <Segmented<TodayView>
-              value={mainView}
-              onChange={(next) => {
-                setSelectedIds(null);
-                setView(next);
-              }}
-              options={twoPane ? [
-                { value: 'list', label: '목록', icon: 'list' },
-                { value: 'matrix', label: '매트릭스', icon: 'grid' },
-              ] : [
-                { value: 'list', label: '목록', icon: 'list' },
-                { value: 'timeline', label: '타임라인', icon: 'clock' },
-                { value: 'matrix', label: '매트릭스', icon: 'grid' },
-              ]} />
-          </View>
-
-          {showFocusStrip ? (
-            <View style={styles.dayBar}>
-              <View style={styles.dayBarRow}>
-                <View style={styles.dayProgress}>
-                  <DayProgressRing value={totalToday > 0 ? done.length / totalToday : 0} />
-                  <Txt variant="smallStrong" tabular>{done.length}/{totalToday}</Txt>
-                </View>
-                {plannedMinutes > 0 || todayFocusMinutes > 0 ? (
-                  <View style={styles.dayMetaGroup}>
-                    {plannedMinutes > 0 ? (
-                      <View style={styles.dayMetaItem} accessibilityLabel={`예정 ${formatDurationMinutes(plannedMinutes)}`}>
-                        <Icon name="clock" size={12} color={colors.textFaint} />
-                        <Txt variant="caption" tone="muted" tabular numberOfLines={1}>
-                          {formatDurationMinutes(plannedMinutes)}
-                        </Txt>
-                      </View>
-                    ) : null}
-                    {plannedMinutes > 0 && todayFocusMinutes > 0 ? (
-                      <Txt variant="caption" tone="faint">·</Txt>
-                    ) : null}
-                    {todayFocusMinutes > 0 ? (
-                      <View style={styles.dayMetaItem} accessibilityLabel={`집중 ${formatDurationMinutes(todayFocusMinutes)}`}>
-                        <Icon name="target" size={12} color={colors.textFaint} />
-                        <Txt variant="caption" tone="muted" tabular numberOfLines={1}>
-                          {formatDurationMinutes(todayFocusMinutes)}
-                        </Txt>
-                      </View>
-                    ) : null}
-                  </View>
-                ) : null}
-                <View style={{ flex: 1 }} />
-                {focusTarget ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`${focusTarget.title} 집중 시작`}
-                    hitSlop={8}
-                    onPress={() => startQuickFocus(focusTarget)}
-                    style={({ pressed }) => [styles.focusStart, { opacity: pressed ? 0.6 : 1 }]}>
-                    <Icon name="play" size={11} color={colors.accentText} />
-                    <Txt variant="smallStrong" tone="accent">집중 시작</Txt>
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
-          ) : null}
-
-          {hasCustomViewBar ? (
-            <View style={styles.viewPillRow}>
-              <Chip
-                icon="layers" label={groupLabels[grouping]} selected={grouping !== 'project'}
-                onPress={() => setOptionsOpen(true)} />
-              <Chip
-                icon="sliders" label={sortLabels[sort]} selected={sort !== 'schedule'}
-                onPress={() => setOptionsOpen(true)} />
-            </View>
-          ) : null}
-
-          {isLoading ? <Loading /> : mainView === 'timeline' ? timeline : mainView === 'matrix' ? (
-            <EisenhowerView
-              roots={roots} subtaskProgress={subtaskProgress} refreshing={refreshing} onRefresh={refresh}
-              keyboardActive={isFocused && mainView === 'matrix' && !planning && !optionsOpen} />
-          ) : (
-            <ScrollView
-              ref={scrollRef}
-              contentContainerStyle={{ paddingBottom: selectedIds ? 180 : 140, flexGrow: 1 }}
-              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
-              {isError && tasks.length === 0 ? (
-                <EmptyState
-                  icon="cloud-off" art={<OfflineArt size={EMPTY_ART} />} title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
-                  action={<Button label="다시 시도" kind="secondary" onPress={refresh} />} />
-              ) : showOnboarding ? (
-                <View style={{ padding: space.lg, gap: space.md }}>
-                  <Card style={{ gap: space.md }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-                      <View style={[styles.guideBadge, { backgroundColor: colors.surfaceMuted }]}>
-                        <Icon name="compass" size={18} color={colors.textMuted} />
-                      </View>
-                      <Txt variant="bodyStrong" style={{ flex: 1 }}>Dayframe 시작</Txt>
-                    </View>
-                    <View style={{ flexDirection: 'row', gap: space.sm }}>
-                      <Button label="체험 체크리스트 추가" kind="secondary" icon="check-square" onPress={createStarterChecklist} style={{ flex: 1, minHeight: 42 }} />
-                      <Button label="건너뛰기" kind="secondary" onPress={dismissOnboarding} style={{ minHeight: 42 }} />
-                    </View>
-                  </Card>
-                  {showHabitsOnToday ? <TodayHabits /> : null}
-                </View>
-              ) : remaining === 0 && done.length === 0 && !showHabitsOnToday ? (
-                <EmptyState
-                  icon="sun" art={<EmptyToday size={EMPTY_ART} />} title="오늘 할 일 없음"
-                  action={(
-                    <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap', justifyContent: 'center' }}>
-                      <Button
-                        label="할 일 추가" kind="secondary" icon="plus"
-                        onPress={() => quickAdd.open({ dueToday: true })} />
-                      <Button
-                        label="추천" accessibilityLabel="할 일 추천 보기" kind="ghost" icon="compass"
-                        onPress={() => openPlanning('suggest')} />
-                    </View>
-                  )} />
-              ) : grouped ? (
-                <>
-                  {overdue.length && grouping !== 'time' ? (
-                    <OverdueBar count={overdue.length} onSpread={overdue.length >= 2 ? () => openPlanning('overdue') : undefined} onMoveToday={moveOverdue} />
-                  ) : null}
-                  {!selectedIds && prefs.todayHabitsPosition === 'top' ? <TodayHabits /> : null}
-                  {mitSection}
-                  {displayGroups.length ? (
-                    <TodayGroups
-                      groups={displayGroups} model={listModel} selectedIds={selectedIds} onToggleSelect={toggleSelect} onStartSelect={startSelect}
-                      focusedTaskId={cursor.focusedId} todayIso={todayIso} />
-                  ) : remaining === 0 ? (
-                    allDoneCard
-                  ) : null}
-                  {eveningSection}
-                  {eveningWrapUpFooter}
-                  {!selectedIds && prefs.todayHabitsPosition === 'bottom' ? <TodayHabits /> : null}
-                  {!selectedIds ? <DoneToday items={done} /> : null}
-                </>
-              ) : (
-                <>
-                  {!selectedIds && prefs.todayHabitsPosition === 'top' ? <TodayHabits /> : null}
-                  {mitSection}
-                  {restOverdue.length ? (
-                    <>
-                      <SectionTitle
-                        title="기한 지남" count={restOverdue.length} tone="danger"
-                        action={(
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-                            {overdue.length >= 2 ? (
-                              <Pressable
-                                accessibilityRole="button" accessibilityLabel="여러 날에 나누어 배정하기" hitSlop={8}
-                                onPress={() => openPlanning('overdue')}
-                                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-                                <Txt variant="smallStrong">일정 분산</Txt>
-                              </Pressable>
-                            ) : null}
-                            <Pressable
-                              accessibilityRole="button" accessibilityLabel="기한 지난 할 일 오늘로 옮기기" hitSlop={8} onPress={moveOverdue}
-                              style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-                              <Txt variant="smallStrong" tone="muted">오늘로</Txt>
-                            </Pressable>
-                          </View>
-                        )} />
-                      <TaskRows
-                        model={listModel} tasks={restOverdue} sortable={sort === 'manual'}
-                        selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
-                    </>
-                  ) : null}
-                  {restDue.length ? (
-                    <>
-                      <SectionTitle
-                        title="오늘" count={restDue.length}
-                        action={sort !== 'schedule' ? <Txt variant="caption" tone="muted">{sortLabels[sort]}</Txt> : undefined} />
-                      <TaskRows
-                        model={listModel} tasks={restDue} hideDate sortable={sort === 'manual'}
-                        selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
-                    </>
-                  ) : remaining === 0 ? (
-                    allDoneCard
-                  ) : restOverdue.length > 0 && mitTasks.length === 0 && eveningTasks.length === 0 ? (
-                    <Txt variant="small" tone="muted" style={{ padding: space.lg }}>오늘 할 일 없음</Txt>
-                  ) : null}
-                  {eveningSection}
-                  {eveningWrapUpFooter}
-                  {!selectedIds && prefs.todayHabitsPosition === 'bottom' ? <TodayHabits /> : null}
-                  {!selectedIds ? <DoneToday items={done} /> : null}
-                </>
+          {isLoading ? <Loading /> : mainView === 'list' ? list : (
+            <>
+              {top}
+              {mainView === 'timeline' ? timeline : (
+                <EisenhowerView
+                  roots={roots} subtaskProgress={subtaskProgress} refreshing={refreshing} onRefresh={refresh}
+                  keyboardActive={isFocused && mainView === 'matrix' && !planning && !menuOpen} />
               )}
-            </ScrollView>
+            </>
           )}
 
           {selectedIds ? (
             <BatchBar
               selected={selectedTasks}
-              totalCount={allVisibleToday.length}
+              totalCount={visibleListTasks.length}
               onSelectAll={() => {
                 haptic.tap();
-                setSelectedIds((prev) => (prev && prev.size === allVisibleToday.length ? new Set() : new Set(allVisibleToday.map((t) => t.id))));
+                setSelectedIds((prev) => (
+                  prev && prev.size === visibleListTasks.length ? new Set() : new Set(visibleListTasks.map((t) => t.id))
+                ));
               }}
               onCancel={() => setSelectedIds(null)} />
           ) : null}
@@ -829,75 +505,24 @@ export default function Today() {
 
       <TaskListSheets sheets={listSheets} onStartSelect={startSelect} />
 
-      {optionsOpen ? (
-        <Sheet visible onClose={closeOptions} title="보기 옵션">
-          {mainView === 'list' ? (
-            <View style={{ gap: space.md, marginBottom: space.sm }}>
-              <View style={{ gap: 6 }}>
-                <Txt variant="caption" tone="muted">그룹 기준</Txt>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {(['project', 'time', 'priority', 'none'] as TodayGrouping[]).map((option) => (
-                    <Chip
-                      key={option}
-                      icon={option === 'project' ? 'hash' : option === 'time' ? 'clock' : option === 'priority' ? 'flag' : 'list'}
-                      label={groupLabels[option]}
-                      selected={grouping === option}
-                      onPress={() => setGrouping(option)} />
-                  ))}
-                </View>
-              </View>
-              <View style={{ gap: 6 }}>
-                <Txt variant="caption" tone="muted">정렬 기준</Txt>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {(['schedule', 'smart', 'priority', 'manual'] as TodaySort[]).map((option) => (
-                    <Chip
-                      key={option}
-                      icon={option === 'schedule' ? 'calendar' : option === 'smart' ? 'zap' : option === 'priority' ? 'flag' : 'menu'}
-                      label={sortLabels[option]}
-                      selected={sort === option}
-                      onPress={() => setSort(option)} />
-                  ))}
-                </View>
-              </View>
-              {hasHabits ? (
-                <View style={{ gap: 6 }}>
-                  <Txt variant="caption" tone="muted">오늘의 습관 위치</Txt>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                    {TODAY_HABITS_POSITIONS.map((position) => (
-                      <Chip
-                        key={position}
-                        icon={position === 'top' ? 'arrow-up' : position === 'bottom' ? 'arrow-down' : 'eye-off'}
-                        label={habitPositionLabels[position]}
-                        selected={prefs.todayHabitsPosition === position}
-                        onPress={() => setPersonalPrefs({ todayHabitsPosition: position })} />
-                    ))}
-                  </View>
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-          {mainView === 'list' && (selectedIds || allVisibleToday.length > 1) ? (
-            <Row
-              icon="check-square" label={selectedIds ? '선택 취소' : '여러 개 선택'}
-              onPress={() => {
-                haptic.tap();
-                closeOptions();
-                setSelectedIds((prev) => (prev ? null : new Set()));
-              }} />
-          ) : null}
-          <Row
-            icon="share-2" label="오늘 할 일 공유"
-            onPress={() => {
-              closeOptions();
-              shareToday();
-            }} />
-          <Row
-            icon="settings" label="설정"
-            onPress={() => {
-              closeOptions();
-              router.push('/settings');
-            }} />
-        </Sheet>
+      {menuOpen ? (
+        <TodayMenu
+          visible onClose={() => setMenuOpen(false)}
+          view={mainView} views={twoPane ? ['list', 'matrix'] : ['list', 'timeline', 'matrix']} onView={switchView}
+          grouping={grouping} onGrouping={setGrouping} sort={sort} onSort={setSort}
+          habitsPosition={prefs.todayHabitsPosition} onHabitsPosition={(todayHabitsPosition) => setPersonalPrefs({ todayHabitsPosition })}
+          hasHabits={hasHabits}
+          onSearch={() => router.push('/search')}
+          onPlan={() => openPlanning()}
+          onAi={() => router.push(AI_ROUTES.hub)}
+          onDefer={nowHour >= 18 && remaining > 0 ? deferRemainingToTomorrow : undefined}
+          onSelect={mainView === 'list' && (selecting || allVisibleToday.length > 1) ? () => {
+            haptic.tap();
+            setSelectedIds((prev) => (prev ? null : new Set()));
+          } : undefined}
+          selecting={selecting}
+          onShare={shareToday}
+          onSettings={() => router.push('/settings')} />
       ) : null}
     </Screen>
   );
@@ -907,33 +532,6 @@ const styles = StyleSheet.create({
   single: { flex: 1 },
   panes: { flex: 1, flexDirection: 'row' },
   side: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth },
-  headerBadgeDot: { position: 'absolute', top: 7, right: 7, width: 7, height: 7, borderRadius: 4 },
-  dayBar: { paddingHorizontal: space.lg, paddingBottom: space.xs },
-  dayBarRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 28 },
-  dayProgress: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  dayMetaGroup: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
-  dayMetaItem: { flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 1 },
-  focusStart: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 28 },
-  focusSection: { marginTop: space.md },
-  focusSectionHeader: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 40,
-  },
-  sectionBorder: { borderTopWidth: StyleSheet.hairlineWidth },
-  viewPillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: space.lg, paddingBottom: space.xs },
-  guideBadge: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  allDone: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.lg },
-  allDoneCelebration: {
-    alignItems: 'center', gap: 6, paddingHorizontal: space.xl, paddingVertical: space.xl,
-  },
-  allDoneActions: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginTop: space.xs },
-  allDoneLink: { paddingVertical: 4, paddingHorizontal: 6 },
-  inlineAddPill: {
-    flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: radius.pill,
-    paddingHorizontal: space.md, minHeight: 34,
-  },
-  wrapUpFooter: {
-    flexDirection: 'row', alignItems: 'center', gap: space.sm,
-    marginHorizontal: space.lg, marginTop: space.lg, paddingHorizontal: space.md, minHeight: 42,
-    borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth,
-  },
+  emptyLine: { textAlign: 'center', paddingHorizontal: space.xl, paddingVertical: space.xxl * 1.5 },
+  evening: { paddingHorizontal: space.lg, paddingTop: space.xl, paddingBottom: space.xs },
 });

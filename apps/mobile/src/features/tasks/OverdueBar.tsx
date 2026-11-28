@@ -52,7 +52,7 @@ export function OverdueBar({
           haptic.tap();
           onOpen();
         }}
-        style={({ pressed }) => [styles.row, edge, pressed && { backgroundColor: colors.surfaceMuted }]}>
+        style={({ pressed }) => [styles.row, styles.openRow, edge, { opacity: pressed ? 0.6 : 1 }]}>
         <Txt variant="body" tone="danger" tabular style={{ flex: 1 }}>지난 일 {count}</Txt>
         <Icon name="chevron-right" size={16} color={colors.textFaint} />
       </Pressable>
@@ -101,4 +101,6 @@ export function OverdueBar({
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: space.lg, minHeight: 44, paddingHorizontal: space.lg },
   label: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
+  // Inset like the 지금 block above it, so their hairlines line up.
+  openRow: { marginHorizontal: space.lg, paddingHorizontal: 0 },
 });

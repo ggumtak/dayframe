@@ -75,7 +75,7 @@ export default function AssistantHub() {
   return (
     <AiScreen
       title="AI 비서"
-      right={<IconButton name="settings" label="AI 비서 설정" onPress={() => router.push(AI_ROUTES.key)} />}>
+      right={<IconButton name="settings" label="AI 비서 설정" onPress={() => router.push(AI_ROUTES.key)} color={colors.textMuted} />}>
       {ready && !hasKey ? (
         <>
           <Pressable

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { AppState, KeyboardAvoidingView, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { AppState, KeyboardAvoidingView, ScrollView, StyleSheet, TextInput } from 'react-native';
 
-import { Button, Icon, Screen, Txt } from '@/components/ui';
+import { Button, Screen, Txt } from '@/components/ui';
 import { auth, authMessage } from '@/lib/auth';
 import { radius, space, type, useTheme } from '@/theme';
 
@@ -31,7 +31,7 @@ export default function SignIn() {
       if (failure) setError(authMessage(failure));
       else if (!data.session) {
         // The project requires email confirmation before the first sign-in.
-        setNotice('인증 메일을 보냈습니다. 메일의 링크를 누른 뒤 앱으로 돌아오면 자동으로 로그인됩니다. 링크를 열었을 때 빈 화면이나 오류가 보여도 인증은 정상적으로 완료됩니다.');
+        setNotice('인증 메일을 보냈습니다. 링크를 연 뒤 돌아오면 로그인됩니다.');
         setMode('sign-in');
         setAwaitingEmail(true);
       }
@@ -59,11 +59,7 @@ export default function SignIn() {
     <Screen>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <View style={[styles.logo, { backgroundColor: colors.accent }]}>
-            <Icon name="check-square" size={30} color={colors.onAccent} />
-          </View>
-          <Txt variant="title" style={{ textAlign: 'center' }}>Dayframe</Txt>
-          <Txt tone="muted" style={{ textAlign: 'center', marginBottom: space.xl }}>할 일, 습관, 집중을 하루 한 장에.</Txt>
+          <Txt variant="display" accessibilityRole="header" style={{ textAlign: 'center', marginBottom: space.xl }}>Dayframe</Txt>
 
           <TextInput
             value={email} onChangeText={setEmail} placeholder="이메일" placeholderTextColor={colors.textFaint}
@@ -80,7 +76,7 @@ export default function SignIn() {
 
           <Button label={mode === 'sign-in' ? '로그인' : '계정 만들기'} onPress={submit} loading={busy} disabled={!ready} />
           <Button
-            kind="ghost" label={mode === 'sign-in' ? '처음이신가요? 계정 만들기' : '이미 계정이 있나요? 로그인'}
+            kind="ghost" label={mode === 'sign-in' ? '계정 만들기' : '로그인'}
             onPress={() => {
               setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in');
               setError(null);
@@ -93,6 +89,5 @@ export default function SignIn() {
 
 const styles = StyleSheet.create({
   content: { flexGrow: 1, justifyContent: 'center', padding: space.xl, gap: space.md, maxWidth: 440, width: '100%', alignSelf: 'center' },
-  logo: { width: 64, height: 64, borderRadius: 20, alignItems: 'center', justifyContent: 'center', alignSelf: 'center', marginBottom: space.sm },
   field: { minHeight: 52, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.lg },
 });

@@ -17,8 +17,8 @@ const MEMO = '내일 오전 10시에 치과 전화. 금요일까지 분기 보�
 const screens = [
   { name: 'today', path: '/' },
   // Portrait only: in landscape the timeline is always beside the list and the segment is gone.
-  { name: 'today-timeline', path: '/', only: 'port', steps: [{ click: { label: '타임라인' } }, { wait: 500 }] },
-  { name: 'today-matrix', path: '/', steps: [{ click: { label: '매트릭스' } }, { wait: 500 }] },
+  { name: 'today-timeline', path: '/', only: 'port', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '타임라인' } }, { wait: 500 }] },
+  { name: 'today-matrix', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '매트릭스' } }, { wait: 500 }] },
   { name: 'lists', path: '/inbox' },
   { name: 'upcoming-week', path: '/upcoming' },
   { name: 'upcoming-month', path: '/upcoming', steps: [{ click: { text: '월' } }, { wait: 600 }] },

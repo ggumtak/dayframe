@@ -410,10 +410,8 @@ export function BatchBar({
         </ScrollView>
       </Sheet>
 
-      <Sheet visible={sheet === 'delete'} onClose={() => setSheet(null)} title={`할 일 ${count}개를 삭제할까요?`}>
-        <Txt tone="muted" style={{ marginBottom: space.lg }}>
-          선택한 할 일 {count}개와 하위 작업이 삭제됩니다. 삭제 직후 실행 취소로 되돌릴 수 있습니다.
-        </Txt>
+      <Sheet visible={sheet === 'delete'} onClose={() => setSheet(null)} title={`${count}개를 삭제할까요?`}>
+        <Txt tone="muted" style={{ marginBottom: space.lg }}>실행 취소로 되돌릴 수 있습니다.</Txt>
         <View style={{ gap: space.sm }}>
           <Button label={`${count}개 삭제`} kind="danger" onPress={batchDelete} />
           <Button label="취소" kind="secondary" onPress={() => setSheet(null)} />

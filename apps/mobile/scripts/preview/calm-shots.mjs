@@ -2,11 +2,14 @@
 //   EXPO_OFFLINE=1 node scripts/preview/run.mjs --shots scripts/preview/calm-shots.mjs --out <dir> [--dark]
 import { ids } from './fixtures.mjs';
 
-const todayTitles = [
-  '분기 보고서 초안 제출', '치과 예약 전화하기', '팀 스탠드업', '디자인 리뷰 피드백 정리', '우유랑 계란 사기', '저녁 운동 30분',
-  '메일함 정리하고 답장하기',
+// 오늘 keeps overdue tasks behind the 지난 일 row and the 지금 task above the list (no checkbox), so: move the overdue
+// ones to today in 하루 계획, then select every row and complete them at once.
+const allDone = [
+  { click: { label: '지난 일 2개 정리' } }, { wait: 500 }, { click: { text: '모두 오늘로' } }, { wait: 500 },
+  { press: 'Escape' }, { wait: 600 },
+  { click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '여러 개 선택' } }, { wait: 400 },
+  { click: { text: '전체 선택' } }, { wait: 200 }, { click: { label: '완료' } }, { wait: 4500 },
 ];
-const completeAll = todayTitles.flatMap((title) => [{ click: { label: title + ' 완료' } }, { wait: 250 }]);
 
 const KEY = 'sk-ant-api03-preview' + 'x'.repeat(60) + 'abcd';
 const saveKey = [
@@ -37,10 +40,10 @@ const storage = {
 const shots = [
   { name: 'today', path: '/' },
   { name: 'today-bottom', path: '/', steps: [{ scroll: 900 }, { wait: 300 }] },
-  { name: 'today-all-done', path: '/', steps: [...completeAll, { wait: 4500 }] },
-  { name: 'today-timeline', path: '/', steps: [{ click: { label: '타임라인' } }, { wait: 500 }] },
-  { name: 'today-matrix', path: '/', steps: [{ click: { label: '매트릭스' } }, { wait: 500 }] },
-  { name: 'plan-day', path: '/', steps: [{ click: { label: '하루 계획·일정 정리' } }, { wait: 500 }] },
+  { name: 'today-all-done', path: '/', steps: allDone },
+  { name: 'today-timeline', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '타임라인' } }, { wait: 500 }] },
+  { name: 'today-matrix', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '매트릭스' } }, { wait: 500 }] },
+  { name: 'plan-day', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '하루 계획' } }, { wait: 500 }] },
   { name: 'quick-add', path: '/', steps: [
     { click: { label: '할 일 빠른 추가' } }, { fill: { label: '할 일 입력', value: '내일 저녁 7시 운동 #건강 p1' } }, { wait: 300 },
   ] },
@@ -55,6 +58,7 @@ const shots = [
   { name: 'task-detail', path: '/task/' + ids.detailTask },
   { name: 'task-menu', path: '/inbox', steps: [{ hold: { text: '휴대폰 사진 백업' } }, { wait: 600 }] },
   { name: 'completed', path: '/completed' },
+  { name: 'search', path: '/search', steps: [{ fill: { label: '검색어', value: '보고서' } }, { wait: 400 }] },
   { name: 'focus', path: '/focus' },
   { name: 'settings', path: '/settings' },
   { name: 'appearance', path: '/appearance' },

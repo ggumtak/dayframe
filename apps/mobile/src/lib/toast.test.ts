@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { dismissToast, getToastSnapshot, registerToastHost, showToast, triggerActiveToastAction } from './toast.ts';
+import {
+  dismissToast, getToastSnapshot, newToastHostId, registerToastHost, showToast, triggerActiveToastAction,
+} from './toast.ts';
+
+function mountHost() {
+  const id = newToastHostId();
+  return { id, unregister: registerToastHost(id) };
+}
 
 test('without a host a toast is dismissed at once', () => {
   let dismissed = 0;
@@ -11,8 +18,8 @@ test('without a host a toast is dismissed at once', () => {
 });
 
 test('only the top-most host shows the toast, and it falls back when a sheet host goes away', () => {
-  const root = registerToastHost();
-  const sheet = registerToastHost();
+  const root = mountHost();
+  const sheet = mountHost();
   showToast('삭제했습니다');
   assert.equal(getToastSnapshot().hostId, sheet.id);
   assert.equal(getToastSnapshot().toast?.message, '삭제했습니다');
@@ -26,7 +33,7 @@ test('only the top-most host shows the toast, and it falls back when a sheet hos
 });
 
 test('a replaced toast runs onDismiss; the action runs onAction but not onDismiss', () => {
-  const host = registerToastHost();
+  const host = mountHost();
   const calls: string[] = [];
   showToast('첫째', { onDismiss: () => calls.push('dismiss 1') });
   showToast('둘째', {

@@ -183,18 +183,13 @@ function RepeatPickerContent({
 
   return (
     <View>
-      <View style={{ gap: 6, marginBottom: space.md }}>
+      <View style={{ marginBottom: space.md }}>
         <Segmented<RecurrenceMode>
           value={mode} onChange={setMode}
           options={[
             { value: 'schedule', label: '일정 기준', icon: 'calendar' },
             { value: 'completion', label: '완료일 기준', icon: 'check-circle' },
           ]} />
-        <Txt variant="caption" tone="muted">
-          {mode === 'completion'
-            ? '완료한 날을 기준으로 다음 일정을 잡습니다. (예: 필터 교체, 청소, 미용실)'
-            : '정해진 날짜와 요일에 맞춰 반복합니다. (예: 주간 회의, 월세 납부)'}
-        </Txt>
       </View>
 
       <View style={{ marginBottom: space.md }}>
@@ -255,7 +250,7 @@ function RepeatPickerContent({
 
           {frequency === 'WEEKLY' ? (
             <View style={{ gap: space.sm }}>
-              <Txt variant="caption" tone="muted">반복 요일 (선택하지 않으면 현재 요일 기준)</Txt>
+              <Txt variant="caption" tone="muted">반복 요일</Txt>
               <View style={{ flexDirection: 'row', gap: 6 }}>
                 {WEEKDAYS.map((day) => {
                   const active = weekdays.includes(day.code);
@@ -280,7 +275,7 @@ function RepeatPickerContent({
 
           {frequency === 'MONTHLY' ? (
             <Row
-              icon="calendar" label="매월 말일에 반복" detail={lastDay ? '켜짐' : '꺼짐'}
+              icon="calendar" label="매월 말일"
               trailing={<Icon name={lastDay ? 'check-circle' : 'circle'} size={20} color={lastDay ? colors.accentText : colors.textFaint} />}
               onPress={() => {
                 haptic.tap();

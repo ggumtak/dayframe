@@ -277,19 +277,11 @@ function ScheduleContent({ task: opened, onClose, onPick }: {
   const previewDue = useMemo(() => (current ? instantFor(current, minutes, task.timezone) : null), [current, minutes, task.timezone]);
   const chevron = <Icon name="chevron-right" size={18} color={colors.textFaint} />;
 
-  const stagedButtonLabel = (() => {
-    const parts: string[] = [];
-    if (timeChanged) parts.push(minutes === null ? '종일' : formatTime(minutes, timeFormat));
-    if (durationChanged) parts.push(duration === null ? '소요 없음' : formatDurationMinutes(duration));
-    const detail = parts.join(' · ');
-    if (timeChanged && durationChanged) {
-      return `${current ? '시간·소요 시간 변경' : '오늘로 적용'} (${detail})`;
-    }
-    if (timeChanged) {
-      return `${current ? '시간만 변경' : '오늘로 적용'} (${detail})`;
-    }
-    return `소요 시간 변경 (${detail})`;
-  })();
+  const stagedButtonLabel = timeChanged && durationChanged
+    ? (current ? '시간·소요 시간 변경' : '오늘로 적용')
+    : timeChanged
+      ? (current ? '시간만 변경' : '오늘로 적용')
+      : '소요 시간 변경';
 
   useKeyHandler(
     (event) => {
@@ -385,7 +377,7 @@ function ScheduleContent({ task: opened, onClose, onPick }: {
         keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginBottom: space.md }}>
           <Chip icon="sun" label={`오늘 · ${weekdayName(now)}`} onPress={() => choose(now)} />
-          <Chip icon="moon" label="오늘 저녁 (19:00)" onPress={() => choose(now, 19 * 60)} />
+          <Chip icon="moon" label="오늘 저녁" onPress={() => choose(now, 19 * 60)} />
           {showPlusOneHour ? <Chip icon="fast-forward" label="+1시간" onPress={applyPlusOneHour} /> : null}
           <Chip icon="sunrise" label={`내일 · ${weekdayName(tomorrow)}`} onPress={() => choose(tomorrow)} />
           <Chip icon="calendar" label={`모레 · ${weekdayName(dayAfterTomorrow)}`} onPress={() => choose(dayAfterTomorrow)} />

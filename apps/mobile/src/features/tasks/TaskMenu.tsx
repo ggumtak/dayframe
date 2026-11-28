@@ -253,7 +253,6 @@ function TaskMenuContent({
             <Row
               icon="star"
               label={isMit ? '오늘의 핵심 해제' : '오늘의 핵심 고정'}
-              detail={`${dailyFocus.mitIds.length}/3`}
               trailing={isMit ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
               onPress={toggleMit} />
             <Row
@@ -267,13 +266,12 @@ function TaskMenuContent({
           <Row
             icon="skip-forward"
             label="이번 반복 건너뛰기"
-            detail={repeat ?? undefined}
             onPress={() => run(() => flow.skipOccurrence(task))} />
         ) : null}
         {!task.parent_task_id && projects?.length ? (
           <>
             <Row
-              icon="folder" label="목록 옮기기" detail={projectName ? '#' + projectName : '미분류'}
+              icon="folder" label="목록 옮기기"
               trailing={<Icon name={movingProject ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textFaint} />}
               onPress={() => setMovingProject((open) => !open)} />
             {movingProject ? (
@@ -318,7 +316,7 @@ function TaskMenuContent({
           </ScrollView>
         ) : null}
         {onStartSelect && !task.parent_task_id ? (
-          <Row icon="check-square" label="여러 개 선택" detail="한 번에 변경" onPress={() => run(() => onStartSelect(task))} />
+          <Row icon="check-square" label="여러 개 선택" onPress={() => run(() => onStartSelect(task))} />
         ) : null}
         {task.parent_task_id ? null : (
           <Row icon="corner-down-right" label="하위 작업 추가" onPress={() => run(() => quickAdd.open({ parentTaskId: task.id }))} />
@@ -328,11 +326,11 @@ function TaskMenuContent({
         ) : null}
         {doneSubs.length > 0 ? (
           <Row
-            icon="rotate-ccw" label="하위 작업 체크 초기화" detail={`${doneSubs.length}개 완료 해제`}
+            icon="rotate-ccw" label="하위 작업 체크 초기화"
             onPress={() => run(() => flow.resetChecklist(doneSubs))} />
         ) : null}
         <Row
-          icon="copy" label="할 일 복제" detail={openSubs.length + doneSubs.length > 0 ? `하위 ${openSubs.length + doneSubs.length}개 포함` : undefined}
+          icon="copy" label="할 일 복제"
           onPress={() => run(() => flow.duplicate(task, { openSubtasks: openSubs, completedSubtasks: doneSubs, tagNames: tagNames.get(task.id) }))} />
         <Row icon="clipboard" label={openSubs.length + doneSubs.length > 0 ? '체크리스트 복사' : '제목 복사'} onPress={copyTask} />
         <Row icon="maximize-2" label="자세히 보기" onPress={() => run(() => router.push({ pathname: '/task/[id]', params: { id: task.id } }))} />

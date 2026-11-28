@@ -84,9 +84,9 @@ export default function Settings() {
     <Screen>
       <Header title="설정" left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />} />
       <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}>
-        <Card style={styles.account}>
+        <View style={styles.account}>
           <View style={[styles.avatar, { backgroundColor: colors.surfaceMuted }]}>
-            <Txt variant="heading">{email ? email[0].toUpperCase() : '?'}</Txt>
+            <Txt variant="serifBody">{email ? email[0].toUpperCase() : '?'}</Txt>
           </View>
           <View style={{ flex: 1, gap: 2 }}>
             <Txt variant="bodyStrong" numberOfLines={1} accessibilityLabel={`이메일 ${email}`}>{email}</Txt>
@@ -97,7 +97,7 @@ export default function Settings() {
               </Txt>
             </View>
           </View>
-        </Card>
+        </View>
 
         {updateHighlighted ? (
           <Group title="앱 업데이트">
@@ -126,7 +126,7 @@ export default function Settings() {
               href="/tab-bar" />
             <Divider inset={32} />
             <Row
-              icon="command" label="키보드 단축키" detail="? 단축키"
+              icon="command" label="키보드 단축키"
               trailing={<Icon name="chevron-right" size={18} color={colors.textFaint} />}
               onPress={openHelp} />
           </Card>
@@ -149,7 +149,7 @@ export default function Settings() {
           <Card style={styles.list}>
             <LinkRow leading={<AiIcon size={18} color={colors.textMuted} />} label="AI 비서" detail={aiKey.ready && !aiKey.hasKey ? 'API 키 필요' : undefined} href={AI_ROUTES.hub} />
             <Divider inset={32} />
-            <LinkRow icon="cpu" label="AI 연결" detail="Claude · ChatGPT" href="/ai" />
+            <LinkRow icon="cpu" label="AI 연결" href="/ai" />
             <Divider inset={32} />
             <LinkRow icon="check-circle" label="완료 기록" href="/completed" />
             <Divider inset={32} />
@@ -171,9 +171,8 @@ export default function Settings() {
         ) : null}
 
         <Group title="계정">
-          {!updateHighlighted ? <UpdateCard /> : null}
           <Card style={styles.list}>
-            <Row icon="github" label="업데이트 기록" detail={env.githubRepo} onPress={() => void Linking.openURL('https://github.com/' + env.githubRepo + '/releases')} />
+            <Row icon="github" label="업데이트 기록" onPress={() => void Linking.openURL('https://github.com/' + env.githubRepo + '/releases')} />
             <Divider inset={32} />
             <Row icon="log-out" label="로그아웃" tone="danger" onPress={() => setConfirm(true)} />
           </Card>
@@ -195,6 +194,12 @@ export default function Settings() {
           <Card style={styles.list}>
             <Row icon="smartphone" label="앱 버전" detail={about.version} />
             <Divider inset={32} />
+            {!updateHighlighted ? (
+              <>
+                <UpdateCard hideVersion />
+                <Divider inset={32} />
+              </>
+            ) : null}
             <Row icon="package" label="업데이트" detail={about.update} />
             <Divider inset={32} />
             <Row icon="refresh-cw" label="마지막 동기화" detail={about.lastSync} />
@@ -235,7 +240,7 @@ export default function Settings() {
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={{ gap: space.sm }}>
-      <Txt variant="section" tone="muted" accessibilityRole="header">{title}</Txt>
+      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
       {children}
     </View>
   );

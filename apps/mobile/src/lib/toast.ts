@@ -91,18 +91,19 @@ export function subscribeToastStore(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-/** Registers a mounted host; the most recently registered one renders the toast. Returns its id and an unregister. */
-export function registerToastHost(): { id: number; unregister: () => void } {
-  const id = ++hostCounter;
+/** A new host id; a host takes one when it is created and registers it while mounted. */
+export function newToastHostId(): number {
+  return ++hostCounter;
+}
+
+/** Registers a mounted host; the most recently registered one renders the toast. Returns its unregister. */
+export function registerToastHost(id: number): () => void {
   hosts.push(id);
   emit({ toast: snapshot.toast, hostId: topHost() });
-  return {
-    id,
-    unregister: () => {
-      const index = hosts.indexOf(id);
-      if (index < 0) return;
-      hosts.splice(index, 1);
-      emit({ toast: snapshot.toast, hostId: topHost() });
-    },
+  return () => {
+    const index = hosts.indexOf(id);
+    if (index < 0) return;
+    hosts.splice(index, 1);
+    emit({ toast: snapshot.toast, hostId: topHost() });
   };
 }

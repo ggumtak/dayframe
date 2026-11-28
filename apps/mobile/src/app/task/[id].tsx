@@ -1046,7 +1046,7 @@ function TaskEditor({ task }: { task: Task }) {
 
       <Sheet visible={sheet === 'more'} onClose={() => setSheet(null)} title="더 보기">
         <Row
-          icon="copy" label="할 일 복제" detail={totalSubtasks > 0 ? `하위 작업 ${totalSubtasks}개 포함` : undefined}
+          icon="copy" label="할 일 복제"
           onPress={duplicateTask} />
         {task.parent_task_id ? null : (
           // Swapping `sheet` closes 더 보기 as AI로 쪼개기 opens, so the two never stack.

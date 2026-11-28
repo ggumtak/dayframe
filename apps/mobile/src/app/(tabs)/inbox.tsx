@@ -1340,13 +1340,13 @@ export default function Inbox() {
                 showToast(`‘${target.name}’ 고정을 해제했습니다.`);
               }} />
             <Row
-              icon="trash-2" label="뷰 삭제" tone="danger"
+              icon="trash-2" label="필터 삭제" tone="danger"
               onPress={() => {
                 const target = activeSavedFilter;
                 setSavedViewMenu(false);
                 selectScope('inbox');
                 deleteSavedFilter(target.id);
-                showToast(`‘${target.name}’ 스마트 뷰를 삭제했습니다.`);
+                showToast(`‘${target.name}’ 필터를 삭제했습니다.`);
               }} />
           </>
         ) : null}

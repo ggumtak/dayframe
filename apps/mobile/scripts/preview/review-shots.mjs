@@ -3,7 +3,7 @@ import { ids } from './fixtures.mjs';
 
 export default [
   { name: 'today', path: '/' },
-  { name: 'today-menu', path: '/', steps: [{ click: { label: '보기 옵션' } }, { wait: 500 }] },
+  { name: 'today-menu', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 500 }] },
   { name: 'upcoming-year', path: '/upcoming', steps: [{ click: { text: '연' } }, { wait: 600 }] },
   { name: 'habits', path: '/habits' },
   { name: 'habit-overview', path: '/habit/overview' },

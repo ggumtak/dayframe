@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native'
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { dismissToast, getToastSnapshot, registerToastHost, subscribeToastStore, triggerActiveToastAction } from '@/lib/toast';
+import { dismissToast, getToastSnapshot, newToastHostId, registerToastHost, subscribeToastStore, triggerActiveToastAction } from '@/lib/toast';
 import { elevation, radius, space, type, useMotion, useTheme } from '@/theme';
 
 /**
@@ -15,16 +15,11 @@ export function ToastHost({ bottomOffset = 0, rightInset = 0, leftInset = 0 }: {
   const { colors, isDark } = useTheme();
   const { reduced } = useMotion();
   const insets = useSafeAreaInsets();
-  const [hostId, setHostId] = useState<number | null>(null);
+  const [hostId] = useState(newToastHostId);
   const snapshot = useSyncExternalStore(subscribeToastStore, getToastSnapshot, getToastSnapshot);
+  useEffect(() => registerToastHost(hostId), [hostId]);
 
-  useEffect(() => {
-    const host = registerToastHost();
-    setHostId(host.id);
-    return host.unregister;
-  }, []);
-
-  const toast = hostId !== null && snapshot.hostId === hostId ? snapshot.toast : null;
+  const toast = snapshot.hostId === hostId ? snapshot.toast : null;
   const isError = toast?.tone === 'error';
   // One neutral, inverted toast for every message; an error adds only a small red icon, never a red fill.
   const background = isDark ? colors.surfaceElevated : colors.text;

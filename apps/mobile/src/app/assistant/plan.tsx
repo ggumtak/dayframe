@@ -123,7 +123,7 @@ export default function Plan() {
     body = (
       <>
         {plan.note ? <NoteCard icon="sun">{plan.note}</NoteCard> : null}
-        {plan.blocks.length ? <Txt variant="section" style={{ marginTop: space.sm }}>추천 일정</Txt> : null}
+        {plan.blocks.length ? <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ marginTop: space.md }}>일정</Txt> : null}
         {plan.blocks.map((block) => {
           const on = !skipped.has(block.candidate.id);
           return (
@@ -153,7 +153,7 @@ export default function Plan() {
         })}
         {plan.leftOut.length ? (
           <>
-            <Txt variant="section" style={{ marginTop: space.md }}>계획에서 제외한 할 일</Txt>
+            <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ marginTop: space.lg }}>제외</Txt>
             {plan.leftOut.map(({ candidate, reason }) => (
               <View key={candidate.id} style={[styles.left, { backgroundColor: colors.surfaceMuted }]}>
                 <Icon name="corner-down-right" size={14} color={colors.textFaint} />

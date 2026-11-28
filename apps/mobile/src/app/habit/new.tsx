@@ -148,7 +148,7 @@ export default function NewHabit() {
           </View>
 
           <View style={{ gap: space.sm }}>
-            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">실천 시간대</Txt>
+            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">시간대</Txt>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
               {HABIT_TIME_GROUPS.map((group) => (
                 <Chip

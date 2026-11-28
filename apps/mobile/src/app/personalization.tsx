@@ -100,8 +100,6 @@ export default function Personalization() {
     prefs.quickAddPresets.length === DEFAULT_QUICK_ADD_PRESETS.length
     && prefs.quickAddPresets.every((item, idx) => item === DEFAULT_QUICK_ADD_PRESETS[idx]);
 
-  const dayStartValue = prefs.dayStartHour === 0 ? '0시' : `새벽 ${prefs.dayStartHour}시까지 오늘`;
-
   const addPreset = () => {
     const token = presetInput.trim().slice(0, 40);
     if (!token) return;
@@ -146,10 +144,7 @@ export default function Personalization() {
         <Group title="시간">
           <Card style={styles.card}>
             <View style={styles.block}>
-              <View style={styles.labelRow}>
-                <Txt variant="bodyStrong">하루 시작</Txt>
-                <Txt variant="caption" tone="muted" tabular>{dayStartValue}</Txt>
-              </View>
+              <Txt variant="body">하루 시작</Txt>
               <View style={styles.chips}>
                 {DAY_START_OPTIONS.map((option) => (
                   <Chip
@@ -167,7 +162,7 @@ export default function Personalization() {
             <Divider />
 
             <View style={styles.block}>
-              <Txt variant="bodyStrong">주 시작</Txt>
+              <Txt variant="body">주 시작</Txt>
               <Segmented<StartOfWeek>
                 value={prefs.startOfWeek}
                 onChange={(startOfWeek) => {
@@ -183,7 +178,7 @@ export default function Personalization() {
             <Divider />
 
             <View style={styles.block}>
-              <Txt variant="bodyStrong">시간</Txt>
+              <Txt variant="body">시간</Txt>
               <Segmented<TimeFormat>
                 value={prefs.timeFormat}
                 onChange={(timeFormat) => {
@@ -201,7 +196,7 @@ export default function Personalization() {
         <Group title="제스처">
           <Card style={styles.card}>
             <View style={styles.block}>
-              <Txt variant="bodyStrong">오른쪽 스와이프</Txt>
+              <Txt variant="body">오른쪽 스와이프</Txt>
               <View style={styles.chips}>
                 {SWIPE_LEFT_OPTIONS.map((option) => (
                   <Chip
@@ -216,7 +211,7 @@ export default function Personalization() {
             <Divider />
 
             <View style={styles.block}>
-              <Txt variant="bodyStrong">왼쪽 스와이프 1</Txt>
+              <Txt variant="body">왼쪽 스와이프 1</Txt>
               <View style={styles.chips}>
                 {SWIPE_RIGHT_PRIMARY_OPTIONS.map((option) => (
                   <Chip
@@ -231,7 +226,7 @@ export default function Personalization() {
             <Divider />
 
             <View style={styles.block}>
-              <Txt variant="bodyStrong">왼쪽 스와이프 2</Txt>
+              <Txt variant="body">왼쪽 스와이프 2</Txt>
               <View style={styles.chips}>
                 {SWIPE_RIGHT_SECONDARY_OPTIONS.map((option) => (
                   <Chip
@@ -258,7 +253,7 @@ export default function Personalization() {
         <Group title="오늘 화면">
           <Card style={styles.card}>
             <View style={styles.block}>
-              <Txt variant="bodyStrong">습관 위치</Txt>
+              <Txt variant="body">습관 위치</Txt>
               <Segmented<TodayHabitsPosition>
                 value={prefs.todayHabitsPosition}
                 onChange={(todayHabitsPosition) => setPersonalPrefs({ todayHabitsPosition })}
@@ -268,27 +263,13 @@ export default function Personalization() {
                   { value: 'hidden', label: '숨김' },
                 ]} />
             </View>
-
-            <Divider />
-
-            <ToggleRow
-              label="상단 진행률 바"
-              value={prefs.showTodayFocusStrip}
-              onValueChange={(showTodayFocusStrip) => setPersonalPrefs({ showTodayFocusStrip })} />
-
-            <Divider />
-
-            <ToggleRow
-              label="완료 일러스트"
-              value={prefs.showAllDoneArt}
-              onValueChange={(showAllDoneArt) => setPersonalPrefs({ showAllDoneArt })} />
           </Card>
         </Group>
 
         <Group title="빠른 추가">
           <Card style={styles.card}>
             <View style={styles.block}>
-              <Txt variant="bodyStrong">기본 마감일</Txt>
+              <Txt variant="body">기본 마감일</Txt>
               <Segmented<NewTaskDate>
                 value={newTaskDate}
                 onChange={setNewTaskDate}
@@ -301,7 +282,7 @@ export default function Personalization() {
             <Divider />
 
             <View style={styles.block}>
-              <Txt variant="bodyStrong">기본 목록</Txt>
+              <Txt variant="body">기본 목록</Txt>
               <View style={styles.chips}>
                 <Chip
                   label="미분류"
@@ -329,7 +310,7 @@ export default function Personalization() {
 
             <View style={styles.block}>
               <View style={styles.labelRow}>
-                <Txt variant="bodyStrong">빠른 입력 칩</Txt>
+                <Txt variant="body">빠른 입력 칩</Txt>
                 <Txt variant="caption" tone="faint" tabular>
                   {prefs.quickAddPresets.length}/{MAX_QUICK_ADD_PRESETS}
                 </Txt>
@@ -383,7 +364,7 @@ export default function Personalization() {
         <Group title="집중">
           <Card style={styles.card}>
             <View style={styles.block}>
-              <Txt variant="bodyStrong">하루 목표</Txt>
+              <Txt variant="body">하루 목표</Txt>
               <View style={styles.chips}>
                 {FOCUS_GOAL_OPTIONS.map((option) => (
                   <Chip
@@ -436,7 +417,7 @@ export default function Personalization() {
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={{ gap: space.sm }}>
-      <Txt variant="section" tone="muted" accessibilityRole="header">{title}</Txt>
+      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
       {children}
     </View>
   );
@@ -458,7 +439,7 @@ function ToggleRow({ label, value, onValueChange }: {
         onValueChange(!value);
       }}
       style={styles.toggleRow}>
-      <Txt variant="bodyStrong" style={{ flex: 1 }}>{label}</Txt>
+      <Txt variant="body" style={{ flex: 1 }}>{label}</Txt>
       <Switch
         accessibilityLabel={label}
         value={value}
