@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Icon, Txt } from '@/components/ui';
@@ -33,6 +33,8 @@ const GroupSection = memo(function GroupSection({
   // Positions are per list, so only a project group may be dragged into a new order (a mixed group would renumber
   // tasks of several lists and scramble their order in 목록).
   const canSort = !!sortable && !!group.hideProject;
+  // One run of rows (overdue first) so the hairlines between them stay continuous; the 오늘 row shows the date itself.
+  const rows = useMemo(() => [...group.overdue, ...group.due], [group.overdue, group.due]);
 
   return (
     <View style={styles.section}>
@@ -56,18 +58,9 @@ const GroupSection = memo(function GroupSection({
         <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={13} color={colors.textFaint} />
       </Pressable>
       {folded ? null : (
-        <View>
-          {group.overdue.length ? (
-            <TaskRows
-              model={model} tasks={group.overdue} hideProject={!!group.hideProject} sortable={canSort} variant="today"
-              selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} />
-          ) : null}
-          {group.due.length ? (
-            <TaskRows
-              model={model} tasks={group.due} hideDate hideProject={!!group.hideProject} sortable={canSort} variant="today"
-              selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} />
-          ) : null}
-        </View>
+        <TaskRows
+          model={model} tasks={rows} hideProject={!!group.hideProject} sortable={canSort} variant="today"
+          selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} />
       )}
     </View>
   );

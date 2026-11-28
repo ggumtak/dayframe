@@ -714,20 +714,6 @@ function TaskEditor({ task }: { task: Task }) {
           </Pressable>
         )}
         <View style={{ flex: 1 }} />
-        <Pressable
-          accessibilityRole="button" accessibilityLabel={priorityA11y(task.priority)}
-          onPress={() => setSheet('priority')} hitSlop={8}
-          style={({ pressed }) => [styles.priorityBtn, { opacity: pressed ? 0.6 : 1 }]}>
-          {task.priority < 4 ? (
-            <>
-              <Txt variant="bodyStrong" style={{ fontWeight: '700' }}>{priorityMark(task.priority)}</Txt>
-              <Txt variant="caption" tone="muted">{priorityLabel(task.priority)}</Txt>
-            </>
-          ) : <Icon name="flag" size={17} color={colors.textMuted} />}
-        </Pressable>
-        <IconButton
-          name="clock" label="이 할 일로 집중 시작" color={colors.textMuted}
-          onPress={() => openFocus(true)} />
         <IconButton name="more-horizontal" label="더 보기" color={colors.textMuted} onPress={() => setSheet('more')} />
       </View>
 
@@ -783,6 +769,12 @@ function TaskEditor({ task }: { task: Task }) {
                 icon="star" label="오늘의 핵심" selected={isMit}
                 onPress={handleToggleMit} />
             ) : null}
+            <Chip
+              icon={task.priority < 4 ? undefined : 'flag'}
+              label={task.priority < 4 ? `${priorityMark(task.priority)} ${priorityLabel(task.priority)}` : '우선순위'}
+              tone={task.priority < 4 ? 'set' : undefined}
+              accessibilityLabel={priorityA11y(task.priority)}
+              onPress={() => setSheet('priority')} />
             <Chip
               icon="calendar" label={due ?? '일정'}
               tone={!due ? undefined : isPastDue(task) ? 'danger' : 'set'}
@@ -1076,7 +1068,6 @@ function TaskEditor({ task }: { task: Task }) {
 const styles = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.sm, minHeight: 48, gap: 2 },
   crumb: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: space.sm, paddingVertical: 6, maxWidth: 200 },
-  priorityBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 40, paddingHorizontal: 8 },
   markCell: { width: 28, fontWeight: '700' },
   hero: { paddingHorizontal: space.lg, paddingTop: space.xs, gap: 6 },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },

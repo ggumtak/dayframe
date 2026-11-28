@@ -765,7 +765,7 @@ function MonthView({
             onAdd(date);
           }} />
       </View>
-      <View style={[styles.monthBar, { borderTopColor: colors.border }]}>
+      <View style={[styles.monthBar, { borderTopColor: colors.border }, !picked && { paddingTop: 0 }]}>
         <View style={{ flex: 1 }} />
         {picked ? (
           <Pressable

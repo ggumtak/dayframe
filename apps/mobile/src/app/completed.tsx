@@ -389,7 +389,6 @@ export default function Completed() {
                           style={({ pressed }) => ({ flex: 1, gap: 2, opacity: pressed ? 0.6 : 1 })}>
                           <Txt tone="muted" numberOfLines={2}>{task.title}</Txt>
                           <View style={styles.metaRow}>
-                            {entry.isRecurring ? <Icon name="repeat" size={11} color={colors.textFaint} /> : null}
                             <Txt variant="small" tone="faint" tabular numberOfLines={1} style={{ flexShrink: 1 }}>
                               {formatTime(at.hour * 60 + at.minute, prefs.timeFormat)
                                 + (parentTitle ? ' · ' + parentTitle : project ? ' · #' + project : '')}
