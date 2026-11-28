@@ -19,7 +19,8 @@ The app has one user, the owner. Nothing on screen exists to explain the app to 
 7. **Structure before colour.** Fewer boxes: headings + spacing + hairlines; no card inside a card; no badges that do
    not change a decision.
 8. **Icons next to text are one step lighter** than the text (`textMuted` / `textFaint`), unless selected.
-9. **One neutral temperature**: every neutral is a faint green tint (OKLCH hue ≈ 165°, chroma < 0.035). No #000 / #FFF.
+9. **One neutral temperature**: every neutral is a faint green tint (OKLCH hue ≈ 165°, 125–185°) or the ivory of
+   paper and ink (hue ≈ 88°), chroma < 0.04: 종이 = ivory pages, green ink; 밤 = green pages, ivory ink. No #000 / #FFF.
 10. **Two modes, tuned separately.** Dark (밤, the default) is the reference look; light (종이) is ivory paper with
     deep-green ink and a darker ochre accent. Neither is an inverted copy of the other.
 11. **Contrast floor**: text ≥ 4.5:1, icons/controls ≥ 3:1, on the real background (tested in `tokens.test.ts`).
@@ -53,8 +54,8 @@ The app has one user, the owner. Nothing on screen exists to explain the app to 
 | Card, sheet | `surface` / `surfaceElevated` | `#FAF6EC` / `#FFFCF4` | `#132823` / `#18302A` |
 | Neutral fill (inputs, secondary buttons, empty cells) | `surfaceMuted` | `#EAE3D3` | `#1D3730` |
 | Hairline | `border` | `#DDD5C3` | `#26413A` |
-| Unchecked ring, input outline | `control` | `#86907F` | `#6E8C83` |
-| Titles, task titles, `!!!` | `text` | `#1A2D27` | `#EFE9DA` |
+| Unchecked ring, input outline | `control` | `#7C8575` | `#6E8C83` |
+| Titles, task titles, `!!!` | `text` | `#1A2D27` | `#F4EEDF` |
 | Meta, group headings | `textMuted` | `#56655E` | `#A8BAB2` |
 | Counts, completed, placeholders | `textFaint` | `#7C877F` | `#7D958D` |
 | Filled button, FAB, checked, progress | `accent` | `#8A6A1E` | `#D2B676` |
@@ -62,7 +63,7 @@ The app has one user, the owner. Nothing on screen exists to explain the app to 
 | Selected chip background (only) | `accentSoft` | `#F0E7D0` | `#203A31` |
 | Text on accent | `onAccent` | `#FFFCF4` | `#0E201C` |
 | Progress ramp | `accentRamp` | 22 % / 50 % / 100 % accent over surface | same |
-| Overdue, destructive | `danger` | `#B2412F` | `#EBA08C` |
+| Overdue, destructive | `danger` | `#B1402E` | `#EBA08C` |
 
 Values are targets: if a contrast test in `tokens.test.ts` fails, move lightness only (keep hue and chroma).
 Accent options (외관): 금색 (default), 세이지, 강철, 아이보리 (`palettes.ts`). Every earlier accent id
