@@ -18,6 +18,8 @@ import { ToastHost } from '@/components/ToastHost';
 import { EmptyState } from '@/components/ui';
 import { persistOptions, queryClient, resumeWrites } from '@/data/client';
 import { SessionProvider, useSession } from '@/data/session';
+import { CrashScreen } from '@/features/diagnostics/CrashScreen';
+import { installGlobalErrorHandlers } from '@/features/diagnostics/errorLog';
 import { FocusRuntimeProvider, MINI_BAR_HEIGHT, useFocusStatus } from '@/features/focus/runtime';
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
 import { QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
