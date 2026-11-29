@@ -6,7 +6,7 @@ import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notificat
 import { nextCheckIn } from '@/features/habits/checkIn';
 import { widgetHabitChanged, widgetTaskChanged } from '@/features/widget/render';
 import { api } from '@/lib/api';
-import { describeRecurrence, deviceTimeZone, formatDate, formatTime, Temporal } from '@/lib/dates';
+import { describeRecurrence, deviceTimeZone, formatDate, formatTime, logicalToday, Temporal } from '@/lib/dates';
 import { nextOccurrence, occurrenceFloor, type Task } from '@/lib/shared';
 
 import { cancelOccurrence } from './cancel';
@@ -14,7 +14,7 @@ import { completeOccurrence, postponeOccurrenceToTomorrow } from './complete';
 import { leadAhead } from './lead';
 import { loadReminderOverrides, type ReminderOverrides } from './overrides';
 import {
-  alertTime, BRIEFING_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, parseBriefingReminderId, parseHabitReminderId,
+  alertTime, BRIEFING_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, type HabitReminderInput, parseBriefingReminderId, parseHabitReminderId,
   parseReminderId, planBriefingReminders, planHabitReminders, planReminders, type PlannedReminder,
   REMINDER_PREFIX, reminderId, type ReminderSettings, SNOOZE_PREFIX,
 } from './plan';
@@ -109,7 +109,7 @@ function signature(item: { at: number }, content: Notifications.NotificationCont
 }
 
 /** A habit with an alert time, as the app knows it right now. */
-export interface HabitReminderInfo { id: string; name: string; time: string; timezone: string; doneThrough: string | null; progress: string }
+export interface HabitReminderInfo extends HabitReminderInput { name: string; progress: string }
 
 /**
  * Makes the device's scheduled alerts match the task list: new and changed ones are scheduled,
@@ -167,7 +167,7 @@ export async function syncReminders(
   for (const item of granted ? planHabitReminders(extra.habits ?? [], now) : []) {
     const habit = habits.get(item.habitId)!;
     const content: Notifications.NotificationContentInput = {
-      title: habit.name, body: item.date === Temporal.Now.plainDateISO(habit.timezone).toString() ? habit.progress : '오늘의 습관을 기록할 시간입니다.',
+      title: habit.name, body: item.date === logicalToday(habit.timezone, habit.dayStartHour ?? 0).toString() ? habit.progress : '오늘의 습관을 기록할 시간입니다.',
       sound: true, priority: 'high', color: NOTIFICATION_COLOR, categoryIdentifier: HABIT_CATEGORY, data: { url: 'dayframe:///habit/' + habit.id },
     };
     wanted.set(item.id, { item, content, signature: signature(item, content), channel: CHANNEL });

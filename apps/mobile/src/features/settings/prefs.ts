@@ -47,6 +47,7 @@ export interface PersonalPrefs {
   startOfWeek: StartOfWeek;
   timeFormat: TimeFormat;
   density: Density;
+  /** Retired (rows show title + one meta, DESIGN rule 19): no setting and no row reads it. Still parsed. */
   showNotePreview: boolean;
   /** Revealed when dragging right (left side of the row). Default `'complete'` matches existing swipe gesture. */
   swipeLeft: SwipeAction;
@@ -60,6 +61,7 @@ export interface PersonalPrefs {
   todayHabitsPosition: TodayHabitsPosition;
   /** Retired: the 오늘 day bar is gone (the hairline under the date shows progress). Still parsed so stored values read. */
   showTodayFocusStrip: boolean;
+  /** Retired: no setting reads it. Still parsed so stored values read. */
   showAllDoneArt: boolean;
   quickAddDefaultProjectId: string | null;
   quickAddKeepOpen: boolean;

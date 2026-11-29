@@ -77,6 +77,18 @@ test('habit alerts come daily at their time, support snooze IDs, and skip today 
   assert.equal(planHabitReminders([{ ...habit, time: 'soon' }], now).length, 0);
 });
 
+test('habit alerts follow the logical day when the day starts after midnight', () => {
+  const habit = { id: '33333333-3333-4333-8333-333333333333', time: '01:30', timezone: 'Asia/Seoul', doneThrough: null, dayStartHour: 3 };
+  // 00:30 KST on 11-22 still belongs to 11-21: its 01:30 alert is in an hour and covers 11-21.
+  const lateNight = Date.parse('2026-11-21T15:30:00Z');
+  const planned = planHabitReminders([habit], lateNight, 2);
+  assert.deepEqual(planned.map((item) => [item.date, kst(item.at)]), [['2026-11-21', '2026-11-22 01:30'], ['2026-11-22', '2026-11-23 01:30']]);
+  // Met for the logical day 11-21: the 01:30 alert that night stays quiet.
+  assert.deepEqual(planHabitReminders([{ ...habit, doneThrough: '2026-11-21' }], lateNight, 2).map((item) => item.date), ['2026-11-22']);
+  // An evening time keeps its calendar date: 11-21's 21:00 has passed, so the next is 11-22's.
+  assert.deepEqual(planHabitReminders([{ ...habit, time: '21:00' }], lateNight, 2).map((item) => kst(item.at)), ['2026-11-22 21:00']);
+});
+
 test('daily briefing schedules only on days with open or overdue tasks', () => {
   const earlyMorning = Date.parse('2026-11-20T22:00:00Z'); // Saturday 2026-11-21 07:00 KST (before 08:00 briefing)
   const tasks: ReminderTask[] = [

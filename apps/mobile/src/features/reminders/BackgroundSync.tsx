@@ -85,11 +85,11 @@ export function BackgroundSync() {
     [...subtaskProgress].map(([id, p]) => [id, p.completed, p.total]),
     projects?.map((project) => [project.id, project.name]),
     doneToday.count,
-    settings, overrides, widgetHabits, widgetFocus, todayKey,
+    settings, overrides, widgetHabits, widgetFocus, todayKey, dayStartHour,
   ]);
-  const latest = useRef({ tasks, children, subtaskProgress, projects, doneToday, settings, overrides, widgetHabits, widgetFocus });
+  const latest = useRef({ tasks, children, subtaskProgress, projects, doneToday, settings, overrides, widgetHabits, widgetFocus, dayStartHour });
   useEffect(() => {
-    latest.current = { tasks, children, subtaskProgress, projects, doneToday, settings, overrides, widgetHabits, widgetFocus };
+    latest.current = { tasks, children, subtaskProgress, projects, doneToday, settings, overrides, widgetHabits, widgetFocus, dayStartHour };
   });
 
   useEffect(() => {
@@ -97,7 +97,7 @@ export function BackgroundSync() {
     const timer = setTimeout(() => {
       const {
         tasks: list, children: kids, subtaskProgress: progressMap, projects: groups, doneToday: doneInfo,
-        settings: options, overrides: own, widgetHabits: habitRows, widgetFocus: focus,
+        settings: options, overrides: own, widgetHabits: habitRows, widgetFocus: focus, dayStartHour: dayStart,
       } = latest.current;
       const names = new Map((groups ?? []).map((project) => [project.id, project.name]));
       const month = Temporal.PlainDate.from(doneInfo.date).toPlainYearMonth();
@@ -126,6 +126,7 @@ export function BackgroundSync() {
         return [{
           id: habit.id, name: habit.name, time, timezone: habit.timezone,
           doneThrough: met ? (weekly ? weekStart(day).add({ days: 6 }).toString() : habit.date) : null,
+          dayStartHour: dayStart,
           progress: (weekly ? '이번 주 ' : '오늘 ') + habit.progress + '/' + habit.target_count + '회 · 눌러서 기록',
         }];
       });

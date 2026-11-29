@@ -1,5 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+import { clampDayStart, logicalToday } from '../../lib/dayMath.ts';
 import type { Task } from '../../lib/shared.ts';
 
 import { alertTime } from './lead.ts';
@@ -100,20 +101,29 @@ export interface HabitReminderInput {
   id: string; time: string; timezone: string;
   /** The last day already covered by a met goal: today for a daily habit, Sunday for a weekly one. Null if not met. */
   doneThrough: string | null;
+  /** The owner's day boundary (0–5 h past midnight): dates here are logical days, as in the app. */
+  dayStartHour?: number;
 }
 export interface PlannedHabitReminder { id: string; habitId: string; date: string; at: number }
 
-/** A habit's alert for each of the coming days at its chosen time, skipping the days a met goal already covers. */
+/**
+ * A habit's alert for each of the coming logical days at its chosen time, skipping the days a met goal already covers.
+ * With a day boundary past midnight, a time before it (01:30 with the day starting at 03:00) rings on the next
+ * calendar date but belongs to the day before, the same day the app shows at that hour.
+ */
 export function planHabitReminders(habits: HabitReminderInput[], now: number, days = 7): PlannedHabitReminder[] {
   const planned: PlannedHabitReminder[] = [];
   for (const habit of habits) {
     const match = /^(\d{1,2}):(\d{2})$/.exec(habit.time);
     if (!match) continue;
-    const today = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(habit.timezone).toPlainDate();
+    const hour = Number(match[1]);
+    const dayStart = clampDayStart(habit.dayStartHour ?? 0);
+    const today = logicalToday(habit.timezone, dayStart, Temporal.Instant.fromEpochMilliseconds(now));
     for (let offset = 0; offset < days; offset++) {
       const date = today.add({ days: offset });
       if (habit.doneThrough && Temporal.PlainDate.compare(date, Temporal.PlainDate.from(habit.doneThrough)) <= 0) continue;
-      const at = date.toZonedDateTime({ timeZone: habit.timezone, plainTime: { hour: Number(match[1]), minute: Number(match[2]) } }).epochMilliseconds;
+      const calendarDate = hour < dayStart ? date.add({ days: 1 }) : date;
+      const at = calendarDate.toZonedDateTime({ timeZone: habit.timezone, plainTime: { hour, minute: Number(match[2]) } }).epochMilliseconds;
       if (at <= now) continue;
       planned.push({ id: HABIT_PREFIX + habit.id + '-' + date.toString(), habitId: habit.id, date: date.toString(), at });
     }

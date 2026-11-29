@@ -1,7 +1,7 @@
 // Sample themes for checking the artwork outside the app (scripts/art/render.mjs and the tests): the app's own
 // tokens (src/theme/tokens.ts) for every selectable accent. Not used at runtime.
 import { colorsFor } from '../../theme/tokens.ts';
-import { ACCENTS, type AccentId } from '../../features/settings/palettes.ts';
+import { ACCENTS, DEFAULT_ACCENT, isAccentId } from '../../features/settings/palettes.ts';
 
 import type { ArtColors } from './scene.ts';
 
@@ -13,6 +13,5 @@ export const SAMPLE_ACCENTS: Record<string, [string, string]> = Object.fromEntri
 );
 
 export function sampleTheme(accentName: string, dark: boolean): SampleTheme {
-  const id = (accentName in SAMPLE_ACCENTS ? accentName : 'blue') as AccentId;
-  return colorsFor(dark, id);
+  return colorsFor(dark, isAccentId(accentName) ? accentName : DEFAULT_ACCENT);
 }

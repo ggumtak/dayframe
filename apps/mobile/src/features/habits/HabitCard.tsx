@@ -21,6 +21,7 @@ import type { HabitMeta } from './habitMeta';
 
 const SIZE = 52;
 const STROKE = 4;
+const THIN = 1.5;
 
 /** Shows a check-in toast with 1-tap Undo that restores the previous `{ status, count }`. */
 export function showHabitUndoToast(
@@ -238,6 +239,7 @@ function CheckIn({ progress, target, done, onPress, onLongPress, label }: {
   const scale = useSharedValue(1);
   const style = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
   const r = (SIZE - STROKE) / 2;
+  const thinR = (SIZE - THIN) / 2;
   const circumference = 2 * Math.PI * r;
   const ratio = Math.min(1, progress / target);
   return (
@@ -250,14 +252,19 @@ function CheckIn({ progress, target, done, onPress, onLongPress, label }: {
       }}>
       <Animated.View style={[{ width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center' }, style]}>
         <Svg width={SIZE} height={SIZE} style={StyleSheet.absoluteFill}>
-          <Circle cx={SIZE / 2} cy={SIZE / 2} r={r} stroke={done ? colors.accent : colors.border} strokeWidth={STROKE} fill={done ? colors.accent : 'none'} />
-          {done || ratio === 0 ? null : (
-            <Circle
-              cx={SIZE / 2} cy={SIZE / 2} r={r} stroke={colors.accent} strokeWidth={STROKE} fill="none" strokeLinecap="round"
-              strokeDasharray={`${circumference * ratio} ${circumference}`} transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`} />
+          {done || ratio === 0 ? (
+            // Done and empty are thin outlines (DESIGN rule 3: the FAB is the only filled accent control).
+            <Circle cx={SIZE / 2} cy={SIZE / 2} r={thinR} stroke={done ? colors.accent : colors.control} strokeWidth={THIN} fill="none" />
+          ) : (
+            <>
+              <Circle cx={SIZE / 2} cy={SIZE / 2} r={r} stroke={colors.border} strokeWidth={STROKE} fill="none" />
+              <Circle
+                cx={SIZE / 2} cy={SIZE / 2} r={r} stroke={colors.accent} strokeWidth={STROKE} fill="none" strokeLinecap="round"
+                strokeDasharray={`${circumference * ratio} ${circumference}`} transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`} />
+            </>
           )}
         </Svg>
-        {done ? <Icon name="check" size={24} color={colors.onAccent} />
+        {done ? <Icon name="check" size={24} color={colors.accent} />
           : target > 1 ? <Txt variant="smallStrong" tone="muted" tabular>{progress}/{target}</Txt>
             : <Icon name="plus" size={20} color={colors.textMuted} />}
       </Animated.View>

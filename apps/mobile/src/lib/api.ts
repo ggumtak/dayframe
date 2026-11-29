@@ -7,7 +7,10 @@ import type {
   Section, SectionInput, SectionPatch, Tag, Task, TaskCompletion, TaskInput, TaskPatch, TaskTag, User, UserPatch,
 } from './shared';
 
-export { ApiFailure, isPermanentFailure, isUnreachable, rejectsField, shouldRetryWrite } from './apiErrors';
+export {
+  ApiFailure, isPermanentFailure, isServerError, isUnreachable, rejectsField, shouldRetryWrite, STALLED_WRITE_FAILURES,
+  writeRetryDelay, WriteStallTracker,
+} from './apiErrors';
 
 /** A request that has not finished by then is abandoned and counts as unreachable, so a queued write retries. */
 export const REQUEST_TIMEOUT_MS = 20_000;

@@ -9,7 +9,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, Txt } from '@/components/ui';
-import { usePendingWriteCount } from '@/data/client';
+import { usePendingWriteCount, useWritesStalled } from '@/data/client';
 import { useProfile } from '@/data/session';
 import { useTasks } from '@/data/tasks';
 import { GlobalFocusMiniBar, useFocusStatus } from '@/features/focus/runtime';
@@ -103,6 +103,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   const insets = useSafeAreaInsets();
   const online = useSyncExternalStore((notify) => onlineManager.subscribe(notify), () => onlineManager.isOnline(), () => true);
   const pendingWrites = usePendingWriteCount();
+  const stalled = useWritesStalled();
   const config = useTabBarConfig();
   // The bar follows the order and visibility chosen in 설정 → 탭 바; hidden tabs stay registered as screens.
   const routes = useMemo(() => {
@@ -167,14 +168,20 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
     <View>
       <GlobalFocusMiniBar hidden={isFocusTab} />
       <View style={{ backgroundColor: colors.background, borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }}>
-        {online ? null : (
+        {!online ? (
           <View style={styles.offline} accessibilityLiveRegion="polite">
             <Icon name="wifi-off" size={12} color={colors.textFaint} />
             <Txt variant="caption" tone="muted" tabular>
               {'오프라인' + (pendingWrites > 0 ? ` · 대기 ${pendingWrites}` : '')}
             </Txt>
           </View>
-        )}
+        ) : stalled ? (
+          // A queued write the server keeps failing (details in 설정's error log); it keeps retrying.
+          <View style={styles.offline} accessibilityLiveRegion="polite">
+            <Icon name="cloud-off" size={12} color={colors.textFaint} />
+            <Txt variant="caption" tone="muted">동기화 지연</Txt>
+          </View>
+        ) : null}
         <View style={[styles.bar, { height: TAB_BAR_HEIGHT + insets.bottom, paddingBottom: insets.bottom }]} accessibilityRole="tablist">
           {routes.map((route) => {
             const focused = route.key === focusedKey;

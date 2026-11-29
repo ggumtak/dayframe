@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Checkbox } from '@/components/Checkbox';
 import { Button, Card, Chip, Divider, Header, Icon, IconButton, Row, Screen, Segmented, Txt } from '@/components/ui';
@@ -19,7 +19,7 @@ const DENSITY_METRICS: Record<Density, { paddingVertical: number; gap: number; m
   comfortable: { paddingVertical: 14, gap: 4, minHeight: 56 },
 };
 
-/** 외관: light or dark, accent colour, list density, and note preview, with a live preview drawn by the real components. */
+/** 외관: light or dark, accent colour and list density, with a live preview drawn by the real components. */
 export default function Appearance() {
   const { colors, isDark, mode, setMode, accent, setAccent } = useTheme();
   const prefs = usePersonalPrefs();
@@ -86,30 +86,11 @@ export default function Appearance() {
               { value: 'default', label: '기본' },
               { value: 'comfortable', label: '여유롭게' },
             ]} />
-          <Pressable
-            accessibilityRole="switch"
-            accessibilityLabel="메모 미리보기"
-            accessibilityState={{ checked: prefs.showNotePreview }}
-            onPress={() => {
-              haptic.tap();
-              setPersonalPrefs({ showNotePreview: !prefs.showNotePreview });
-            }}
-            style={styles.toggleRow}>
-            <Txt style={{ flex: 1 }}>메모 미리보기</Txt>
-            <Switch
-              accessibilityLabel="메모 미리보기"
-              value={prefs.showNotePreview}
-              onValueChange={(showNotePreview) => setPersonalPrefs({ showNotePreview })}
-              trackColor={{ true: colors.accent, false: colors.control }}
-              thumbColor={isDark ? colors.text : colors.surfaceElevated}
-              // react-native-web draws the "on" thumb in its own teal unless told otherwise.
-              {...({ activeThumbColor: isDark ? colors.text : colors.surfaceElevated } as object)} />
-          </Pressable>
         </View>
 
         <View style={styles.group}>
           <Heading title="미리보기" />
-          <Preview density={prefs.density} showNotePreview={prefs.showNotePreview} />
+          <Preview density={prefs.density} />
         </View>
 
         <View>
@@ -131,8 +112,8 @@ function Heading({ title }: { title: string }) {
   return <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>;
 }
 
-/** A live sample of theme, accent, density, and note preview using the app's own components. */
-function Preview({ density, showNotePreview }: { density: Density; showNotePreview: boolean }) {
+/** A live sample of theme, accent and density using the app's own components. */
+function Preview({ density }: { density: Density }) {
   const [done, setDone] = useState(false);
   const [doneSecond, setDoneSecond] = useState(false);
   const metrics = DENSITY_METRICS[density];
@@ -146,11 +127,6 @@ function Preview({ density, showNotePreview }: { density: Density; showNotePrevi
             <Txt variant="bodyStrong" tone={done ? 'faint' : 'default'} style={done ? { textDecorationLine: 'line-through' } : undefined}>
               장보기 목록 정리하기
             </Txt>
-            {showNotePreview ? (
-              <Txt variant="small" tone="faint" numberOfLines={1}>
-                우유 1L, 계란 1판, 아보카도 2개
-              </Txt>
-            ) : null}
             <Txt variant="small" tone="muted">오후 6:00</Txt>
           </View>
         </View>
@@ -180,7 +156,6 @@ const styles = StyleSheet.create({
   swatch: { flex: 1, alignItems: 'center', gap: 6, minHeight: 64 },
   ring: { width: 44, height: 44, borderRadius: radius.pill, borderWidth: 1.25, alignItems: 'center', justifyContent: 'center' },
   dot: { width: 34, height: 34, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48 },
   previewRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
   previewMeta: { flexDirection: 'row', alignItems: 'center', gap: space.xs, flexWrap: 'wrap' },
 });

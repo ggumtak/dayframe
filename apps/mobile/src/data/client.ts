@@ -5,11 +5,12 @@ import {
   defaultShouldDehydrateQuery, focusManager, MutationCache, onlineManager, QueryCache, QueryClient, useIsMutating,
 } from '@tanstack/react-query';
 import type { PersistQueryClientOptions } from '@tanstack/react-query-persist-client';
+import { useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { recordError } from '@/features/diagnostics/errorLog';
 import { markSynced } from '@/features/diagnostics/lastSync';
-import { ApiFailure, errorMessage, shouldRetryWrite } from '@/lib/api';
+import { ApiFailure, errorMessage, shouldRetryWrite, STALLED_WRITE_FAILURES, writeRetryDelay, WriteStallTracker } from '@/lib/api';
 import { auth } from '@/lib/auth';
 import { resetAccountLocalStores } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
@@ -68,10 +69,45 @@ export const queryClient = new QueryClient({
       // 401 and 429). Unreachable (Wi-Fi without internet looks "connected"), timed out, 5xx and 429 keep
       // waiting with backoff; 401 waits for the owner to sign in again.
       retry: (_count, error) => shouldRetryWrite(error),
-      retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 30_000),
+      retryDelay: (attempt, error) => writeRetryDelay(attempt, error),
     },
   },
 });
+
+// A write the server keeps answering with a 5xx retries forever and never reaches `onError`. After
+// STALLED_WRITE_FAILURES answers in a row it is logged once and the tab bar shows "동기화 지연" until it lands.
+const stalls = new WriteStallTracker();
+let writesStalled = false;
+const stallListeners = new Set<() => void>();
+
+queryClient.getMutationCache().subscribe((event) => {
+  if (event.type === 'updated' && event.action.type === 'failed') {
+    const { mutation } = event;
+    const error = event.action.error;
+    if (stalls.failed(mutation.mutationId, error)) {
+      recordError(error, 'write', [...(mutation.options.mutationKey ?? []), `${STALLED_WRITE_FAILURES}회 연속 실패`].join(' '));
+    }
+  } else if (event.type === 'removed' || (event.type === 'updated' && (event.action.type === 'success' || event.action.type === 'error'))) {
+    stalls.settled(event.mutation.mutationId);
+  } else {
+    return;
+  }
+  if (stalls.stalled !== writesStalled) {
+    writesStalled = stalls.stalled;
+    stallListeners.forEach((listener) => listener());
+  }
+});
+
+const subscribeStalls = (listener: () => void) => {
+  stallListeners.add(listener);
+  return () => { stallListeners.delete(listener); };
+};
+const stalledSnapshot = () => writesStalled;
+
+/** True while a queued write has failed with a 5xx STALLED_WRITE_FAILURES times in a row. */
+export function useWritesStalled(): boolean {
+  return useSyncExternalStore(subscribeStalls, stalledSnapshot, stalledSnapshot);
+}
 
 export const CACHE_KEY = 'dayframe-query-cache';
 
