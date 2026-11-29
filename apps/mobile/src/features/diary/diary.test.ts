@@ -6,14 +6,19 @@ import { Temporal } from '@js-temporal/polyfill';
 import { isDeviceStoreKey } from '../backup/format.ts';
 import {
   addMistakeEntry,
+  applyDiaryQuickInsert,
   applyOrganizedWeek,
+  buildChronologicalDiaryDates,
   buildSaturdayReviewCopyText,
+  daysBetweenDates,
   deleteDiaryEntry,
   deleteMistakeEntry,
   diaryDatesSet,
   EMPTY_MISTAKE_STATE,
   FALLBACK_DIARY_PROMPTS,
+  formatCurrentHHMM,
   formatDiaryDateStamp,
+  formatDiaryDividerDate,
   formatDiaryStreamDate,
   formatReviewWeekRange,
   formatSaturdayTitle,
@@ -82,6 +87,49 @@ test('thought diary sorting, searching, calendar dots, recent themes and deletio
 
   const afterDelete = deleteDiaryEntry(map, '2026-11-27');
   assert.deepEqual(sortedDiaryEntries(afterDelete).map((e) => e.date), ['2026-11-29', '2026-11-25']);
+
+  // Chronological infinite daily blocks flow oldest -> yesterday -> today across month/year boundaries.
+  const nov29 = Temporal.PlainDate.from('2026-11-29');
+  assert.deepEqual(buildChronologicalDiaryDates(nov29, 4), ['2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29']);
+  assert.deepEqual(
+    buildChronologicalDiaryDates(Temporal.PlainDate.from('2026-01-02'), 4),
+    ['2025-12-30', '2025-12-31', '2026-01-01', '2026-01-02'],
+  );
+  const yearStream = buildChronologicalDiaryDates(nov29, 365);
+  assert.equal(yearStream.length, 365);
+  assert.equal(yearStream[0], '2025-11-30');
+  assert.equal(yearStream[364], '2026-11-29');
+  assert.equal(daysBetweenDates(nov29, Temporal.PlainDate.from('2026-11-25')), 4);
+  assert.equal(daysBetweenDates(nov29, nov29), 0);
+  assert.equal(daysBetweenDates(Temporal.PlainDate.from('2026-11-25'), nov29), -4);
+
+  assert.equal(formatDiaryDividerDate(nov29, nov29), '오늘 · 11월 29일 (일)');
+  assert.equal(formatDiaryDividerDate(Temporal.PlainDate.from('2026-11-28'), nov29), '어제 · 11월 28일 (토)');
+  assert.equal(formatDiaryDividerDate(Temporal.PlainDate.from('2026-11-25'), nov29), '11월 25일 (수)');
+  assert.equal(formatDiaryDividerDate(Temporal.PlainDate.from('2025-12-31'), nov29), '2025년 12월 31일 (수)');
+  assert.equal(formatCurrentHHMM(Temporal.Instant.from('2026-11-29T14:35:00Z'), 'Asia/Seoul'), '23:35');
+
+  // Quick-insert tokens preserve cursor position and clean spacing for free-form cause-chain writing.
+  assert.deepEqual(
+    applyDiaryQuickInsert('발가락 찧음', { start: 6, end: 6 }, 'arrow'),
+    { text: '발가락 찧음 -> ', cursor: 10 },
+  );
+  assert.deepEqual(
+    applyDiaryQuickInsert('발가락 찧음 ', { start: 7, end: 7 }, 'arrow'),
+    { text: '발가락 찧음 -> ', cursor: 10 },
+  );
+  assert.deepEqual(
+    applyDiaryQuickInsert('결과: 늦게 잠', { start: 8, end: 8 }, 'nextLineArrow'),
+    { text: '결과: 늦게 잠\n-> ', cursor: 12 },
+  );
+  assert.deepEqual(
+    applyDiaryQuickInsert('', { start: 0, end: 0 }, 'timestamp', '23:35'),
+    { text: '23:35\n', cursor: 6 },
+  );
+  assert.deepEqual(
+    applyDiaryQuickInsert('아침 메모', { start: 5, end: 5 }, 'timestamp', '23:35'),
+    { text: '아침 메모\n\n23:35\n', cursor: 13 },
+  );
 });
 
 test('parseDiaryMap drops malformed and blank entries cleanly', () => {
