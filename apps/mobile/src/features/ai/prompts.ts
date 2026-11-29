@@ -194,6 +194,70 @@ export function commandUser(
   ].join('\n');
 }
 
+export const DIARY_PROMPT_SYSTEM = OWNER
+  + 'The owner wants to write in their freeform thought diary (생각일기) about their worries, feelings, or everyday reflections, '
+  + 'but is unsure what to write about right now. Propose 3 gentle, thought-provoking writing prompts in Korean.\n\n'
+  + 'Rules:\n'
+  + '- Each prompt is one natural, warm Korean question (15–55 characters) in 해요체 that invites honest personal reflection.\n'
+  + '- Vary the 3 prompts across angles: e.g., (1) a concrete moment or feeling from today, (2) a quiet worry or recurring thought, '
+  + '(3) a perspective shift, relationship, or small personal question.\n'
+  + '- Keep them grounded and human — no clichés, no preachy self-help slogans, no exclamation marks.\n'
+  + '- Avoid repeating anything in `<previous_prompts>`. If `<recent_diary>` gives context, stay fresh without being intrusive.\n'
+  + '- If `<current_draft>` already has text, offer questions that help deepen or continue the owner\'s thought.\n\n'
+  + 'Write in natural, calm everyday Korean (해요체 for questions).';
+
+export const MISTAKE_ORGANIZE_SYSTEM = OWNER
+  + 'The owner keeps a Dale Carnegie-inspired weekly mistake notebook (실수노트): Sunday through Friday they jot down raw mistakes, '
+  + 'and every Saturday they review the week\'s mistakes in numbered order and write how to improve.\n\n'
+  + 'Your job is to organize all raw mistake notes for the given Saturday review week so the owner can calmly reflect on them.\n\n'
+  + 'Rules:\n'
+  + '- Include EVERY entry id from `<week_mistakes>` exactly once in `items`. Never invent, drop, or merge ids.\n'
+  + '- `order`: assign unique integers starting from 1 (1, 2, 3...) for Saturday review order. Put repeated patterns and higher-impact '
+  + 'mistakes earlier, then follow chronology.\n'
+  + '- `summary`: rewrite the raw note into 1 crisp, calm, objective Korean sentence (15–90 characters) capturing what happened and why it '
+  + 'mattered. Preserve the owner\'s facts accurately; never scold, lecture, or exaggerate.\n'
+  + '- `category`: one concise Korean pattern word (2–6 characters, e.g. "시간관리", "소통", "집중", "감정", "습관", "건강", "약속", "업무", "판단").\n'
+  + '- `repeated`: true ONLY when a similar mistake clearly appears in `<prior_weeks>`; otherwise false.\n'
+  + '- `repeat_note`: when `repeated` is true, one short factual sentence noting the recurring pattern from `<prior_weeks>` (under 70 characters); '
+  + 'otherwise null.\n'
+  + '- `weekly_insight`: one grounded, encouraging Korean sentence summarizing the key pattern to reflect on this Saturday.\n\n'
+  + KOREAN;
+
+export function diaryPromptUser(
+  now: NowContext,
+  recentThemes: { date: string; excerpt: string }[],
+  currentDraft: string,
+  previousPrompts: string[],
+): string {
+  const recent = recentThemes.map((item) => `- ${item.date}: ${line(item.excerpt)}`);
+  const prev = previousPrompts.map((item) => `- ${line(item)}`);
+  const draft = currentDraft.trim().slice(0, 600);
+  return [
+    describeNow(now),
+    '<recent_diary>\n' + (recent.join('\n') || '(없음)') + '\n</recent_diary>',
+    '<current_draft>\n' + (draft ? draft.replace(/<\/current_draft>/gi, '') : '(비어 있음)') + '\n</current_draft>',
+    '<previous_prompts>\n' + (prev.join('\n') || '(없음)') + '\n</previous_prompts>',
+  ].join('\n');
+}
+
+export function mistakeOrganizeUser(
+  now: NowContext,
+  weekSaturday: string,
+  entries: { id: string; date: string; rawText: string }[],
+  priorMistakes: { weekSaturday: string; summary: string; category: string | null }[],
+): string {
+  const weekRows = entries.map((entry) =>
+    `id=${entry.id} | date=${entry.date} | raw=${line(entry.rawText).slice(0, 400)}`);
+  const priorRows = priorMistakes.map((item) =>
+    `- ${item.weekSaturday}${item.category ? ` [${line(item.category)}]` : ''}: ${line(item.summary).slice(0, 160)}`);
+  return [
+    describeNow(now),
+    `<review_saturday>${weekSaturday}</review_saturday>`,
+    '<week_mistakes>\n' + (weekRows.join('\n') || '(없음)') + '\n</week_mistakes>',
+    '<prior_weeks>\n' + (priorRows.join('\n') || '(없음)') + '\n</prior_weeks>',
+  ].join('\n');
+}
+
 /** The connection check: the smallest request that proves the key, the credit and the model all work. */
 export const CHECK_SYSTEM = 'Reply with the single word OK.';
 export const CHECK_USER = 'OK';

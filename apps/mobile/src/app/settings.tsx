@@ -27,6 +27,7 @@ const STARTUP_LABELS: Record<StartupTab, string> = {
   upcoming: '예정',
   habits: '습관',
   focus: '집중',
+  diary: '일기',
   last: '마지막 탭',
 };
 

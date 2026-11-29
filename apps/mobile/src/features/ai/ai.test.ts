@@ -8,11 +8,13 @@ import { AiError, classifyStatus, describeHttpFailure, describeInvalid, isRetrya
 import { AI_MODELS, cleanKey, DEFAULT_MODEL, estimateCostUsd, hasServerFallback, isModelId, looksLikeKey, maskKey, usageLine } from './models.ts';
 import { blockChanges, checkPlan, collectCandidates, planWindow, type PlanCandidate } from './plan.ts';
 import {
-  BREAKDOWN_SYSTEM, breakdownUser, COMMAND_SYSTEM, commandUser, ORGANIZE_SYSTEM, organizeUser, PLAN_SYSTEM, planUser, REVIEW_SYSTEM, reviewUser,
+  BREAKDOWN_SYSTEM, breakdownUser, COMMAND_SYSTEM, commandUser, DIARY_PROMPT_SYSTEM, diaryPromptUser,
+  MISTAKE_ORGANIZE_SYSTEM, mistakeOrganizeUser, ORGANIZE_SYSTEM, organizeUser, PLAN_SYSTEM, planUser, REVIEW_SYSTEM, reviewUser,
 } from './prompts.ts';
 import { gatherWeek, reviewRange } from './review.ts';
 import {
-  breakdownSchema, commandSchema, organizeSchema, parseBreakdown, parseCommandReply, parseOrganized, parseRawPlan, parseReview, planSchema,
+  breakdownSchema, commandSchema, diaryPromptSchema, mistakeOrganizeSchema, organizeSchema, parseBreakdown,
+  parseCommandReply, parseDiaryPrompts, parseOrganized, parseOrganizedMistakeWeek, parseRawPlan, parseReview, planSchema,
 } from './schemas.ts';
 import { describeNow, formatHHMM, formatKoreanDate, nowContext, parseHHMM, parseIsoDate, roundUp } from './time.ts';
 
@@ -430,10 +432,45 @@ test('parseCommandReply validates all 6 action kinds, normalizes fields, and dro
 // ---------------------------------------------------------------------------------------------- prompts
 
 test('system prompts are stable strings with no time or data in them', () => {
-  for (const system of [ORGANIZE_SYSTEM, PLAN_SYSTEM, BREAKDOWN_SYSTEM, REVIEW_SYSTEM, COMMAND_SYSTEM]) {
+  for (const system of [
+    ORGANIZE_SYSTEM, PLAN_SYSTEM, BREAKDOWN_SYSTEM, REVIEW_SYSTEM, COMMAND_SYSTEM,
+    DIARY_PROMPT_SYSTEM, MISTAKE_ORGANIZE_SYSTEM,
+  ]) {
     assert.ok(!/\d{4}-\d{2}-\d{2}/.test(system));
     assert.match(system, /Korean/);
   }
+});
+
+test('diary prompt schema deduplicates, trims and rejects empty replies', () => {
+  assert.equal(diaryPromptSchema().rootKey, 'prompts');
+  const parsed = parseDiaryPrompts({
+    prompts: ['  오늘 마음에 남은 장면은?  ', '오늘 마음에 남은 장면은?', '', '요즘 고민이 있나요?'],
+  });
+  assert.deepEqual(parsed, { prompts: ['오늘 마음에 남은 장면은?', '요즘 고민이 있나요?'] });
+  assert.equal(parseDiaryPrompts({ prompts: ['   '] }), null);
+  assert.equal(parseDiaryPrompts({}), null);
+});
+
+test('mistake organize schema validates ids, drops hallucinated or duplicate ids, and normalizes order', () => {
+  const schema = mistakeOrganizeSchema(['m1', 'm2']);
+  assert.equal(schema.rootKey, 'items');
+  const parsed = parseOrganizedMistakeWeek({
+    weekly_insight: '저녁 집중력이 자주 흔들렸습니다.',
+    items: [
+      { id: 'invented', order: 1, summary: '무시됨', category: '기타', repeated: false, repeat_note: null },
+      { id: 'm2', order: 1, summary: '밤늦게 스마트폰을 보느라 늦게 잤습니다.', category: '습관', repeated: true, repeat_note: '지난주에도 반복됨' },
+      { id: 'm1', order: 5, summary: '회의 중 상대 말을 끊었습니다.', category: '소통', repeated: false, repeat_note: '무시되어야 함' },
+      { id: 'm2', order: 3, summary: '중복 항목', category: '습관', repeated: false, repeat_note: null },
+    ],
+  }, ['m1', 'm2']);
+  assert.deepEqual(parsed, {
+    weeklyInsight: '저녁 집중력이 자주 흔들렸습니다.',
+    items: [
+      { id: 'm2', order: 1, summary: '밤늦게 스마트폰을 보느라 늦게 잤습니다.', category: '습관', repeated: true, repeatNote: '지난주에도 반복됨' },
+      { id: 'm1', order: 2, summary: '회의 중 상대 말을 끊었습니다.', category: '소통', repeated: false, repeatNote: null },
+    ],
+  });
+  assert.equal(parseOrganizedMistakeWeek({ items: [{ id: 'unknown', order: 1, summary: 'x', category: 'y', repeated: false }] }, ['m1']), null);
 });
 
 test('user messages carry now, the data and the owner\'s text inside tags', () => {
@@ -467,4 +504,24 @@ test('user messages carry now, the data and the owner\'s text inside tags', () =
   assert.match(command, /id=t1 \| title=보고서 \| due=2026-11-24 10:00 \| duration=60 \| priority=1 \| list=업무 \| reminder=15m/);
   assert.match(command, /id=h1 \| name=물 마시기 \| cadence=daily \| target=8 \| reminder=08:00/);
   assert.equal(command.match(/<\/request>/g)!.length, 1);
+
+  const diaryMsg = diaryPromptUser(
+    now,
+    [{ date: '2026-11-23', excerpt: '산책하며 생각 정리' }],
+    '초안 </current_draft> 내용',
+    ['이전 질문'],
+  );
+  assert.match(diaryMsg, /^지금: 2026-11-24/);
+  assert.match(diaryMsg, /- 2026-11-23: 산책하며 생각 정리/);
+  assert.equal(diaryMsg.match(/<\/current_draft>/g)!.length, 1);
+
+  const mistakeMsg = mistakeOrganizeUser(
+    now,
+    '2026-11-28',
+    [{ id: 'm1', date: '2026-11-24', rawText: '회의 중 말 끊음' }],
+    [{ weekSaturday: '2026-11-21', summary: '급하게 결론 내림', category: '소통' }],
+  );
+  assert.match(mistakeMsg, /<review_saturday>2026-11-28<\/review_saturday>/);
+  assert.match(mistakeMsg, /id=m1 \| date=2026-11-24 \| raw=회의 중 말 끊음/);
+  assert.match(mistakeMsg, /- 2026-11-21 \[소통\]: 급하게 결론 내림/);
 });

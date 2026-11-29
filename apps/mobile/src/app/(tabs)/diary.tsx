@@ -1,0 +1,348 @@
+import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { type ScrollViewInstance, StyleSheet, View } from 'react-native';
+
+import { Button, Divider, Header, IconButton, Row, Screen, Segmented, Sheet, Txt } from '@/components/ui';
+import { AI_ROUTES } from '@/features/ai/routes';
+import { MistakeNoteView } from '@/features/diary/MistakeNoteView';
+import {
+  buildSaturdayReviewCopyText,
+  mistakesForWeek,
+  parsePlainDate,
+  weekSaturdayFor,
+} from '@/features/diary/model';
+import { organizeWeekWithSonnet } from '@/features/diary/sonnetOrganizer';
+import { getDiaryMap, getMistakeStore, removeDiaryEntry, useDiaryMap, useMistakeStore } from '@/features/diary/store';
+import { type ThoughtDiaryActions, ThoughtDiaryView } from '@/features/diary/ThoughtDiaryView';
+import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { useMinute } from '@/lib/clock';
+import { deviceTimeZone, logicalToday, Temporal } from '@/lib/dates';
+import { haptic } from '@/lib/haptics';
+import { usePersistentState } from '@/lib/persist';
+import { useTabScrollTop } from '@/lib/tabScroll';
+import { showToast } from '@/lib/toast';
+import { space, useTheme } from '@/theme';
+
+type DiarySection = 'thought' | 'mistake';
+const isDiarySection = (value: unknown): value is DiarySection => value === 'thought' || value === 'mistake';
+
+const SECTION_OPTIONS: { value: DiarySection; label: string }[] = [
+  { value: 'thought', label: '생각일기' },
+  { value: 'mistake', label: '실수노트' },
+];
+
+export default function DiaryTab() {
+  const { colors } = useTheme();
+  const isFocused = useScreenFocused();
+  useScreenContext('diary', isFocused);
+  const params = useLocalSearchParams<{ section?: string; date?: string; at?: string }>();
+  const prefs = usePersonalPrefs();
+
+  const [section, setSection] = usePersistentState<DiarySection>('dayframe-diary-section', 'thought', isDiarySection);
+  const [pinnedDateIso, setPinnedDateIso] = useState<string | null>(null);
+  const [pinnedWeekSatIso, setPinnedWeekSatIso] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [confirmDeleteDiary, setConfirmDeleteDiary] = useState(false);
+
+  const thoughtScrollRef = useRef<ScrollViewInstance>(null);
+  const mistakeScrollRef = useRef<ScrollViewInstance>(null);
+  const thoughtActionsRef = useRef<ThoughtDiaryActions | null>(null);
+  const mistakeFlushRef = useRef<(() => void) | null>(null);
+
+  // Minute tick ensures the quiet top-right date and current Saturday automatically roll over at midnight / dayStartHour.
+  const minute = useMinute();
+  const timeZone = deviceTimeZone();
+  const today = useMemo(
+    () => logicalToday(timeZone, prefs.dayStartHour, Temporal.Instant.fromEpochMilliseconds(minute * 60_000)),
+    [timeZone, prefs.dayStartHour, minute],
+  );
+  const todayIso = today.toString();
+  const currentWeekSatIso = useMemo(() => weekSaturdayFor(today).toString(), [today]);
+
+  // Honor deep links from CommandPalette or external navigation (e.g. /diary?section=mistake&at=...).
+  const paramToken = `${params.section ?? ''}|${params.date ?? ''}|${params.at ?? ''}`;
+  const [sectionOverride, setSectionOverride] = useState<DiarySection | null>(
+    params.section === 'thought' || params.section === 'mistake' ? params.section : null,
+  );
+  const [seenParamToken, setSeenParamToken] = useState(paramToken);
+  if (paramToken !== seenParamToken) {
+    setSeenParamToken(paramToken);
+    if (params.section === 'thought' || params.section === 'mistake') {
+      setSectionOverride(params.section);
+    }
+    if (typeof params.date === 'string' && parsePlainDate(params.date)) {
+      setPinnedDateIso(params.date === todayIso ? null : params.date);
+    }
+  }
+  const activeSection: DiarySection = sectionOverride ?? section;
+  const handleChangeSection = useCallback((next: DiarySection) => {
+    thoughtActionsRef.current?.flush();
+    mistakeFlushRef.current?.();
+    setSectionOverride(null);
+    setSection(next);
+  }, [setSection]);
+
+  const activeScrollRef = activeSection === 'thought' ? thoughtScrollRef : mistakeScrollRef;
+  useTabScrollTop('diary', activeScrollRef);
+
+  const activeDateIso = pinnedDateIso ?? todayIso;
+  const isViewingToday = activeDateIso === todayIso;
+  const activeWeekSatIso = pinnedWeekSatIso ?? currentWeekSatIso;
+  const isViewingCurrentWeek = activeWeekSatIso === currentWeekSatIso;
+
+  const diaryMap = useDiaryMap();
+  const mistakeStore = useMistakeStore();
+  const hasCurrentDiary = Boolean(diaryMap[activeDateIso]?.content.trim());
+  const activeWeekEntries = useMemo(
+    () => mistakesForWeek(mistakeStore, activeWeekSatIso),
+    [mistakeStore, activeWeekSatIso],
+  );
+
+  const handleSelectDate = useCallback((iso: string) => {
+    setPinnedDateIso(iso === todayIso ? null : iso);
+  }, [todayIso]);
+
+  const handleReturnToday = useCallback(() => {
+    setPinnedDateIso(null);
+  }, []);
+
+  const handleChangeWeek = useCallback((iso: string) => {
+    setPinnedWeekSatIso(iso === currentWeekSatIso ? null : iso);
+  }, [currentWeekSatIso]);
+
+  const copyText = useCallback(async (text: string, doneMessage: string) => {
+    try {
+      const Clipboard = await import('expo-clipboard');
+      await Clipboard.setStringAsync(text);
+      showToast(doneMessage);
+    } catch {
+      showToast('복사하지 못했습니다.', { tone: 'error' });
+    }
+  }, []);
+
+  const handleOpenMenu = useCallback(() => {
+    thoughtActionsRef.current?.flush();
+    mistakeFlushRef.current?.();
+    haptic.tap();
+    setMenuOpen(true);
+  }, []);
+
+  const handleDeleteCurrentDiary = useCallback(() => {
+    haptic.medium();
+    // Discard any pending debounce timer first so it cannot resurrect the deleted day.
+    thoughtActionsRef.current?.discard();
+    removeDiaryEntry(activeDateIso);
+    setConfirmDeleteDiary(false);
+    showToast('일기를 삭제했습니다.');
+  }, [activeDateIso]);
+
+  useKeyHandler(
+    (event) => {
+      if (event.editing || event.modal) return false;
+      if (matchesCombo(event, 'tab') || matchesCombo(event, '[') || matchesCombo(event, ']')) {
+        if (!event.repeat) handleChangeSection(activeSection === 'thought' ? 'mistake' : 'thought');
+        return true;
+      }
+      if (matchesCombo(event, 't')) {
+        if (!event.repeat) {
+          if (activeSection === 'thought') {
+            thoughtActionsRef.current?.flush();
+            setPinnedDateIso(null);
+          } else {
+            mistakeFlushRef.current?.();
+            setPinnedWeekSatIso(null);
+          }
+        }
+        return true;
+      }
+      if (activeSection === 'thought' && matchesCombo(event, 'd')) {
+        if (!event.repeat) setCalendarOpen(true);
+        return true;
+      }
+      return false;
+    },
+    { priority: KEY_PRIORITY.screen, enabled: isFocused },
+  );
+
+  return (
+    <Screen>
+      <Header
+        title="일기"
+        right={(
+          <IconButton
+            name="more-horizontal"
+            label="더 보기"
+            color={colors.textMuted}
+            onPress={handleOpenMenu}
+          />
+        )}
+      />
+
+      <View style={[styles.segWrap, { borderBottomColor: colors.border }]}>
+        <Segmented value={activeSection} options={SECTION_OPTIONS} onChange={handleChangeSection} />
+      </View>
+
+      {activeSection === 'thought' ? (
+        <ThoughtDiaryView
+          today={today}
+          timeZone={timeZone}
+          activeDateIso={activeDateIso}
+          isViewingToday={isViewingToday}
+          onSelectDate={handleSelectDate}
+          onReturnToday={handleReturnToday}
+          calendarOpen={calendarOpen}
+          onCalendarOpenChange={setCalendarOpen}
+          searchOpen={searchOpen}
+          onSearchOpenChange={setSearchOpen}
+          scrollRef={thoughtScrollRef}
+          actionsRef={thoughtActionsRef}
+        />
+      ) : (
+        <MistakeNoteView
+          today={today}
+          weekSaturdayIso={activeWeekSatIso}
+          onChangeWeekSaturday={handleChangeWeek}
+          scrollRef={mistakeScrollRef}
+          flushAllRef={mistakeFlushRef}
+        />
+      )}
+
+      {/* Header "더 보기" Sheet */}
+      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title="일기">
+        {activeSection === 'thought' ? (
+          <>
+            <Row
+              icon="calendar"
+              label="날짜 선택"
+              onPress={() => {
+                setMenuOpen(false);
+                setCalendarOpen(true);
+              }}
+            />
+            <Row
+              icon="search"
+              label="일기 검색"
+              onPress={() => {
+                setMenuOpen(false);
+                setSearchOpen(true);
+              }}
+            />
+            {!isViewingToday ? (
+              <Row
+                icon="sun"
+                label="오늘로 이동"
+                onPress={() => {
+                  setMenuOpen(false);
+                  thoughtActionsRef.current?.flush();
+                  handleReturnToday();
+                }}
+              />
+            ) : null}
+            {hasCurrentDiary ? (
+              <Row
+                icon="copy"
+                label="본문 복사"
+                onPress={() => {
+                  setMenuOpen(false);
+                  thoughtActionsRef.current?.flush();
+                  const content = getDiaryMap()[activeDateIso]?.content ?? '';
+                  void copyText(content, '일기를 복사했습니다.');
+                }}
+              />
+            ) : null}
+            {hasCurrentDiary ? (
+              <>
+                <Divider />
+                <Row
+                  icon="trash-2"
+                  label="이 날짜 일기 삭제"
+                  tone="danger"
+                  onPress={() => {
+                    setMenuOpen(false);
+                    setConfirmDeleteDiary(true);
+                  }}
+                />
+              </>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {activeWeekEntries.length > 0 ? (
+              <Row
+                icon="refresh-cw"
+                label="Sonnet으로 다시 정리"
+                onPress={() => {
+                  setMenuOpen(false);
+                  void organizeWeekWithSonnet(activeWeekSatIso, { silent: false });
+                }}
+              />
+            ) : null}
+            {!isViewingCurrentWeek ? (
+              <Row
+                icon="calendar"
+                label="이번 주로 이동"
+                onPress={() => {
+                  setMenuOpen(false);
+                  mistakeFlushRef.current?.();
+                  setPinnedWeekSatIso(null);
+                }}
+              />
+            ) : null}
+            {activeWeekEntries.length > 0 ? (
+              <Row
+                icon="copy"
+                label="복습 내용 복사"
+                onPress={() => {
+                  setMenuOpen(false);
+                  mistakeFlushRef.current?.();
+                  const freshStore = getMistakeStore();
+                  const freshEntries = mistakesForWeek(freshStore, activeWeekSatIso);
+                  const sat = parsePlainDate(activeWeekSatIso) ?? weekSaturdayFor(today);
+                  const text = buildSaturdayReviewCopyText(sat, freshEntries, freshStore.reviews[activeWeekSatIso]);
+                  void copyText(text, '실수노트를 복사했습니다.');
+                }}
+              />
+            ) : null}
+          </>
+        )}
+        <Divider />
+        <Row
+          icon="key"
+          label="AI 비서 설정"
+          onPress={() => {
+            setMenuOpen(false);
+            router.push(AI_ROUTES.key);
+          }}
+        />
+        <Row
+          icon="settings"
+          label="설정"
+          onPress={() => {
+            setMenuOpen(false);
+            router.push('/settings');
+          }}
+        />
+      </Sheet>
+
+      <Sheet visible={confirmDeleteDiary} onClose={() => setConfirmDeleteDiary(false)} title="일기를 삭제할까요?">
+        <Txt tone="muted" style={{ marginBottom: space.lg }}>
+          선택한 날짜의 생각일기가 삭제됩니다.
+        </Txt>
+        <View style={{ gap: space.sm }}>
+          <Button label="삭제" kind="danger" onPress={handleDeleteCurrentDiary} />
+          <Button label="취소" kind="secondary" onPress={() => setConfirmDeleteDiary(false)} />
+        </View>
+      </Sheet>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  segWrap: {
+    paddingHorizontal: space.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+});

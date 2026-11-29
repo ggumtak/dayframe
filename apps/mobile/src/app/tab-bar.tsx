@@ -17,6 +17,7 @@ const STARTUP_TAB_OPTIONS: readonly { value: StartupTab; label: string; icon: Ic
   { value: 'upcoming', label: TAB_LABELS.upcoming, icon: TAB_ICONS.upcoming },
   { value: 'habits', label: TAB_LABELS.habits, icon: TAB_ICONS.habits },
   { value: 'focus', label: TAB_LABELS.focus, icon: TAB_ICONS.focus },
+  { value: 'diary', label: TAB_LABELS.diary, icon: TAB_ICONS.diary },
   { value: 'last', label: '마지막 탭', icon: 'rotate-ccw' },
 ];
 

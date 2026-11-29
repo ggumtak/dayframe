@@ -26,7 +26,7 @@ import { useMotion, useTheme } from '@/theme';
 
 const PERSONAL_PREFS_KEY = 'dayframe-personal-prefs-v1';
 const LAST_TAB_KEY = 'dayframe-last-tab-v1';
-const VALID_TABS: readonly TabName[] = ['index', 'inbox', 'upcoming', 'habits', 'focus'];
+const VALID_TABS: readonly TabName[] = ['index', 'inbox', 'upcoming', 'habits', 'focus', 'diary'];
 
 function isTabName(value: unknown): value is TabName {
   return typeof value === 'string' && (VALID_TABS as readonly string[]).includes(value);
@@ -236,6 +236,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="upcoming" options={{ title: TAB_LABELS.upcoming }} />
       <Tabs.Screen name="habits" options={{ title: TAB_LABELS.habits }} />
       <Tabs.Screen name="focus" options={{ title: TAB_LABELS.focus }} />
+      <Tabs.Screen name="diary" options={{ title: TAB_LABELS.diary }} />
     </Tabs>
   );
 }

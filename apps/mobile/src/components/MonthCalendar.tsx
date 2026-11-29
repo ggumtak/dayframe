@@ -14,7 +14,7 @@ import { Icon, IconButton, Txt } from './ui';
 export type DayMark = 'done' | 'partial' | 'skipped';
 
 /** A month grid respecting `startOfWeek` with horizontal swipe month navigation and optional workload density dots. */
-export function MonthCalendar({ initial, month: shownMonth, selected, today, marks, dots, dotCounts, min, max, onSelect, onLongPress, onMonthChange }: {
+export function MonthCalendar({ initial, month: shownMonth, selected, today, marks, dots, dotCounts, dotA11y, min, max, onSelect, onLongPress, onMonthChange }: {
   initial: PlainDate;
   /**
    * Optional: the month to show, for a screen that holds it itself (e.g. to jump to a month from elsewhere).
@@ -28,6 +28,8 @@ export function MonthCalendar({ initial, month: shownMonth, selected, today, mar
   dots?: Set<string>;
   /** Optional item counts per YYYY-MM-DD date, shown as 1–3 density dots under the date. */
   dotCounts?: Map<string, number>;
+  /** Screen-reader suffix when a day has dots (defaults to ", 일정 N개"). */
+  dotA11y?: (count: number) => string;
   min?: PlainDate;
   max?: PlainDate;
   onSelect?: (date: PlainDate) => void;
@@ -157,7 +159,7 @@ export function MonthCalendar({ initial, month: shownMonth, selected, today, mar
                 return (
                   <Pressable
                     key={column} disabled={disabled} accessibilityRole="button"
-                    accessibilityLabel={`${date.month}월 ${date.day}일${count ? ', 일정 ' + count + '개' : ''}`}
+                    accessibilityLabel={`${date.month}월 ${date.day}일${count ? (dotA11y ? dotA11y(count) : ', 일정 ' + count + '개') : ''}`}
                     accessibilityState={{ selected: isSelected, disabled }}
                     onPress={() => {
                       haptic.tap();

@@ -18,6 +18,7 @@ export default [
   { name: 'upcoming', path: '/upcoming' },
   { name: 'habits', path: '/habits' },
   { name: 'focus', path: '/focus' },
+  { name: 'diary', path: '/diary' },
   { name: 'settings', path: '/settings' },
   { name: 'habit-new', path: '/habit/new' },
   { name: 'routines', path: '/routines' },

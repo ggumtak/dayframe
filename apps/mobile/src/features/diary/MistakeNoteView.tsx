@@ -1,0 +1,877 @@
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  type ScrollViewInstance,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
+
+import { AiIcon } from '@/components/AiIcon';
+import { Checkbox } from '@/components/Checkbox';
+import { Button, Chip, Divider, EmptyState, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
+import { ErrorDetail, UsageLine } from '@/features/ai/components';
+import { AI_ERROR_TEXT, type AiErrorKind } from '@/features/ai/errors';
+import { useAiKeyStatus } from '@/features/ai/keyStore';
+import { AI_ROUTES } from '@/features/ai/routes';
+import { Temporal } from '@/lib/dates';
+import { haptic } from '@/lib/haptics';
+import { showToast } from '@/lib/toast';
+import { fontFamily, radius, space, type, useTheme } from '@/theme';
+
+import {
+  diaryWeekday,
+  formatReviewWeekRange,
+  formatSaturdayTitle,
+  isSaturday,
+  MAX_COMMITMENT_CHARS,
+  MAX_FIX_PLAN_CHARS,
+  MAX_MISTAKE_RAW_CHARS,
+  type MistakeEntry,
+  mistakesForWeek,
+  needsSonnetOrganization,
+  parsePlainDate,
+  shiftReviewWeek,
+  weekReviewProgress,
+  weekSaturdayFor,
+} from './model';
+import {
+  cancelWeekOrganization,
+  clearWeekOrganizerError,
+  organizeWeekWithSonnet,
+  scheduleWeekOrganization,
+  useWeekOrganizerStatus,
+} from './sonnetOrganizer';
+import {
+  createMistake,
+  editMistake,
+  getMistakeStore,
+  removeMistake,
+  saveMistakeFixPlan,
+  saveWeeklyCommitment,
+  toggleMistakeDone,
+  useMistakeStore,
+} from './store';
+
+const AUTOSAVE_MS = 300;
+const KEY_PROBLEM_KINDS = new Set<AiErrorKind>([
+  'no_key', 'bad_key', 'no_credit', 'permission', 'model_unavailable', 'spend_limit',
+]);
+
+export interface MistakeNoteViewProps {
+  today: Temporal.PlainDate;
+  weekSaturdayIso: string;
+  onChangeWeekSaturday: (iso: string) => void;
+  scrollRef: React.RefObject<ScrollViewInstance | null>;
+  flushAllRef: React.RefObject<(() => void) | null>;
+}
+
+/** Auto-saving field for Saturday fix plans and weekly Carnegie commitment, registered with a single screen-level flusher. */
+function AutoSaveField({
+  value,
+  placeholder,
+  accessibilityLabel,
+  maxLength,
+  leadingIcon,
+  onSave,
+  registerFlusher,
+}: {
+  value: string;
+  placeholder: string;
+  accessibilityLabel: string;
+  maxLength: number;
+  leadingIcon?: 'corner-down-right' | 'compass';
+  onSave: (next: string) => void;
+  registerFlusher: (fn: () => void) => () => void;
+}) {
+  const { colors } = useTheme();
+  const [draft, setDraft] = useState(value);
+  const draftRef = useRef(value);
+  const dirtyRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onSaveRef = useRef(onSave);
+  useEffect(() => {
+    onSaveRef.current = onSave;
+  });
+
+  const flush = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (!dirtyRef.current) return;
+    dirtyRef.current = false;
+    onSaveRef.current(draftRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (dirtyRef.current) return;
+    if (value !== draftRef.current) {
+      draftRef.current = value;
+      setDraft(value);
+    }
+  }, [value]);
+
+  useEffect(() => {
+    const unregister = registerFlusher(flush);
+    return () => {
+      unregister();
+      flush();
+    };
+  }, [flush, registerFlusher]);
+
+  const handleChange = (text: string) => {
+    const bounded = text.slice(0, maxLength);
+    draftRef.current = bounded;
+    dirtyRef.current = true;
+    setDraft(bounded);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      dirtyRef.current = false;
+      onSaveRef.current(draftRef.current);
+    }, AUTOSAVE_MS);
+  };
+
+  return (
+    <View style={[styles.fixBox, { backgroundColor: colors.surfaceMuted }]}>
+      {leadingIcon ? (
+        <View style={styles.fixIconWrap}>
+          <Icon name={leadingIcon} size={14} color={colors.textFaint} />
+        </View>
+      ) : null}
+      <TextInput
+        value={draft}
+        onChangeText={handleChange}
+        onBlur={flush}
+        multiline
+        scrollEnabled={false}
+        placeholder={placeholder}
+        placeholderTextColor={colors.textFaint}
+        accessibilityLabel={accessibilityLabel}
+        style={[styles.fixInput, { color: colors.text }]}
+      />
+    </View>
+  );
+}
+
+function errorMessageFor(kind: AiErrorKind): string {
+  if (kind === 'model_unavailable') {
+    return '현재 계정에서 Claude Sonnet 모델을 사용할 수 없습니다.';
+  }
+  return AI_ERROR_TEXT[kind].message;
+}
+
+/**
+ * 실수노트 (Dale Carnegie weekly self-audit):
+ * Sun–Fri capture raw mistakes → Claude Sonnet automatically organizes & numbers them into Saturday's review →
+ * Saturday review reflects on each numbered item, spots repeating patterns, and records concrete improvement actions.
+ */
+export function MistakeNoteView({
+  today,
+  weekSaturdayIso,
+  onChangeWeekSaturday,
+  scrollRef,
+  flushAllRef,
+}: MistakeNoteViewProps) {
+  const { colors } = useTheme();
+  const store = useMistakeStore();
+  const aiKey = useAiKeyStatus();
+
+  const currentSaturday = useMemo(() => weekSaturdayFor(today), [today]);
+  const currentSaturdayIso = currentSaturday.toString();
+  const selectedSaturday = useMemo(
+    () => parsePlainDate(weekSaturdayIso) ?? currentSaturday,
+    [weekSaturdayIso, currentSaturday],
+  );
+  const selectedSaturdayIso = selectedSaturday.toString();
+  const isCurrentWeek = selectedSaturdayIso === currentSaturdayIso;
+  const isReviewDay = isSaturday(today) && isCurrentWeek;
+  const reviewFocusMode = isReviewDay || !isCurrentWeek;
+
+  const weekEntries = useMemo(
+    () => mistakesForWeek(store, selectedSaturdayIso),
+    [store, selectedSaturdayIso],
+  );
+  const reviewMeta = store.reviews[selectedSaturdayIso];
+  const progress = useMemo(() => weekReviewProgress(weekEntries), [weekEntries]);
+  const organizer = useWeekOrganizerStatus(selectedSaturdayIso);
+  const needsOrganize = useMemo(() => needsSonnetOrganization(weekEntries), [weekEntries]);
+
+  const [newRawText, setNewRawText] = useState('');
+  const [composerOpenOnReview, setComposerOpenOnReview] = useState(false);
+  const [expandedRawIds, setExpandedRawIds] = useState<Set<string>>(() => new Set());
+  const [menuEntry, setMenuEntry] = useState<MistakeEntry | null>(null);
+  const [editingEntry, setEditingEntry] = useState<MistakeEntry | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState<MistakeEntry | null>(null);
+
+  // One shared flusher registry for all fix-plan inputs and the weekly commitment field.
+  const flushersRef = useRef<Set<() => void>>(new Set());
+  const registerFlusher = useCallback((fn: () => void) => {
+    flushersRef.current.add(fn);
+    return () => {
+      flushersRef.current.delete(fn);
+    };
+  }, []);
+  const flushAll = useCallback(() => {
+    flushersRef.current.forEach((fn) => fn());
+  }, []);
+
+  useEffect(() => {
+    flushAllRef.current = flushAll;
+    return () => {
+      flushAllRef.current = null;
+    };
+  }, [flushAll, flushAllRef]);
+
+  useFocusEffect(useCallback(() => () => flushAll(), [flushAll]));
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') flushAll();
+    });
+    return () => {
+      sub.remove();
+      flushAll();
+    };
+  }, [flushAll]);
+
+  // Clear a stale "no API key" error banner as soon as the owner saves a key in AI settings.
+  useEffect(() => {
+    if (aiKey.ready && aiKey.hasKey && organizer.errorKind === 'no_key') {
+      clearWeekOrganizerError(selectedSaturdayIso);
+    }
+  }, [aiKey.hasKey, aiKey.ready, organizer.errorKind, selectedSaturdayIso]);
+
+  // On Saturday (review day), automatically trigger Claude Sonnet once if any Sun–Fri notes are still pending.
+  const autoTriggeredWeekRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isReviewDay || !aiKey.ready || !aiKey.hasKey) return;
+    if (!needsOrganize || organizer.running) return;
+    if (autoTriggeredWeekRef.current === selectedSaturdayIso) return;
+    autoTriggeredWeekRef.current = selectedSaturdayIso;
+    scheduleWeekOrganization(selectedSaturdayIso, { silent: true, delayMs: 250 });
+  }, [aiKey.hasKey, aiKey.ready, isReviewDay, needsOrganize, organizer.running, selectedSaturdayIso]);
+
+  const handleAddMistake = useCallback(() => {
+    const trimmed = newRawText.trim();
+    if (!trimmed) return;
+    haptic.light();
+    const recordDate = isCurrentWeek ? today.toString() : selectedSaturdayIso;
+    createMistake(recordDate, trimmed);
+    setNewRawText('');
+    setComposerOpenOnReview(false);
+    // Automatically ask Claude Sonnet to organize & number the week's mistakes into Saturday's review.
+    scheduleWeekOrganization(selectedSaturdayIso, { silent: true, delayMs: 600 });
+  }, [isCurrentWeek, newRawText, selectedSaturdayIso, today]);
+
+  const handleManualOrganize = useCallback(() => {
+    haptic.tap();
+    void organizeWeekWithSonnet(selectedSaturdayIso, { silent: false });
+  }, [selectedSaturdayIso]);
+
+  const handleSaveEdit = useCallback(() => {
+    if (!editingEntry) return;
+    const trimmed = editDraft.trim();
+    if (!trimmed) return;
+    haptic.light();
+    editMistake(editingEntry.id, trimmed);
+    const weekKey = editingEntry.weekSaturday;
+    setEditingEntry(null);
+    scheduleWeekOrganization(weekKey, { silent: true, delayMs: 500 });
+  }, [editDraft, editingEntry]);
+
+  const handleConfirmDelete = useCallback(() => {
+    if (!confirmDelete) return;
+    haptic.medium();
+    const targetWeek = confirmDelete.weekSaturday;
+    removeMistake(confirmDelete.id);
+    setConfirmDelete(null);
+    showToast('실수 기록을 삭제했습니다.');
+    const remaining = mistakesForWeek(getMistakeStore(), targetWeek);
+    if (remaining.length === 0) {
+      cancelWeekOrganization(targetWeek);
+    } else {
+      scheduleWeekOrganization(targetWeek, { silent: true, delayMs: 500 });
+    }
+  }, [confirmDelete]);
+
+  const toggleRawPreview = useCallback((id: string) => {
+    haptic.tap();
+    setExpandedRawIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const canGoNext = Temporal.PlainDate.compare(selectedSaturday, currentSaturday) < 0;
+  const showComposer = !reviewFocusMode || composerOpenOnReview;
+  const progressRatio = progress.total > 0 ? progress.reviewed / progress.total : 0;
+
+  return (
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+      <ScrollView
+        ref={scrollRef}
+        keyboardDismissMode="interactive"
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.scrollContent}>
+        {/* Week Navigator: Dale Carnegie Sun–Fri → Saturday Review Cycle */}
+        <View style={styles.weekNav}>
+          <IconButton
+            name="chevron-left"
+            label="이전 주 복습"
+            size={20}
+            color={colors.textMuted}
+            onPress={() => {
+              flushAll();
+              haptic.tap();
+              onChangeWeekSaturday(shiftReviewWeek(selectedSaturday, -1).toString());
+            }}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={isCurrentWeek ? `${formatSaturdayTitle(selectedSaturday, today)} 복습` : '이번 주로 돌아가기'}
+            disabled={isCurrentWeek}
+            onPress={() => {
+              flushAll();
+              haptic.tap();
+              onChangeWeekSaturday(currentSaturdayIso);
+            }}
+            style={styles.weekCenter}>
+            <Txt variant="eyebrow" tone={isReviewDay ? 'accent' : 'muted'}>
+              {isReviewDay ? '오늘 실수 복습' : isCurrentWeek ? '이번 주 토요일 복습' : '지난 복습'}
+            </Txt>
+            <Txt variant="bodyStrong" tabular>{formatSaturdayTitle(selectedSaturday, today)}</Txt>
+            <Txt variant="caption" tone="faint" tabular>{formatReviewWeekRange(selectedSaturday)}</Txt>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="다음 주 복습"
+            accessibilityState={{ disabled: !canGoNext }}
+            disabled={!canGoNext}
+            hitSlop={8}
+            onPress={() => {
+              flushAll();
+              haptic.tap();
+              onChangeWeekSaturday(shiftReviewWeek(selectedSaturday, 1).toString());
+            }}
+            style={({ pressed }) => [
+              styles.navButton,
+              canGoNext && pressed && { backgroundColor: colors.surfaceMuted },
+            ]}>
+            <Icon name="chevron-right" size={20} color={canGoNext ? colors.textMuted : colors.border} />
+          </Pressable>
+        </View>
+
+        {/* Saturday Review Progress Hairline (DESIGN.md rule 17: progress line alone, matching TodayHeader) */}
+        {reviewFocusMode && progress.total > 0 ? (
+          <View
+            accessibilityRole="progressbar"
+            accessibilityLabel="토요일 실수 복습 진행"
+            accessibilityValue={{ min: 0, max: 100, now: Math.round(progressRatio * 100) }}
+            style={[styles.progressTrack, { backgroundColor: colors.border }]}>
+            <View style={[styles.progressFill, { width: `${progressRatio * 100}%`, backgroundColor: colors.accent }]} />
+          </View>
+        ) : null}
+
+        {/* Mistake Capture Composer (always open Sun–Fri; expandable on Saturday / past weeks) */}
+        {showComposer ? (
+          <View style={styles.composerBlock}>
+            <TextInput
+              value={newRawText}
+              onChangeText={(text) => setNewRawText(text.slice(0, MAX_MISTAKE_RAW_CHARS))}
+              multiline
+              scrollEnabled={false}
+              textAlignVertical="top"
+              placeholder="오늘 있었던 실수를 편하게 적어두세요"
+              placeholderTextColor={colors.textFaint}
+              accessibilityLabel="실수 입력"
+              style={[
+                styles.composerInput,
+                { backgroundColor: colors.surfaceMuted, color: colors.text },
+              ]}
+            />
+            <View style={styles.composerActions}>
+              {reviewFocusMode ? (
+                <Button
+                  label="닫기"
+                  kind="ghost"
+                  onPress={() => setComposerOpenOnReview(false)}
+                  style={styles.compactBtn}
+                />
+              ) : null}
+              <Button
+                label="기록하기"
+                kind="primary"
+                icon="plus"
+                disabled={!newRawText.trim()}
+                onPress={handleAddMistake}
+                style={styles.compactBtn}
+              />
+            </View>
+          </View>
+        ) : (
+          <View style={styles.reviewAddRow}>
+            <Chip
+              label="실수 추가"
+              icon="plus"
+              onPress={() => setComposerOpenOnReview(true)}
+            />
+          </View>
+        )}
+
+        <Divider style={{ marginTop: space.md }} />
+
+        {/* Numbered Saturday Review Bucket Header */}
+        <View style={styles.bucketHeader}>
+          <Txt variant="eyebrow" tone="muted" accessibilityRole="header">
+            {reviewFocusMode ? '복습 목록' : '토요일 복습함'}
+          </Txt>
+          {!reviewFocusMode && weekEntries.length > 0 ? (
+            <Txt variant="meta" tone="faint" tabular>{weekEntries.length}</Txt>
+          ) : null}
+          <View style={{ flex: 1 }} />
+          {organizer.running ? (
+            <View style={styles.sonnetStatus}>
+              <ActivityIndicator size="small" color={colors.accent} />
+              <Txt variant="caption" tone="accent">Sonnet 정리 중</Txt>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Sonnet 정리 취소"
+                hitSlop={6}
+                onPress={() => cancelWeekOrganization(selectedSaturdayIso)}>
+                <Icon name="x" size={13} color={colors.textFaint} />
+              </Pressable>
+            </View>
+          ) : weekEntries.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Claude Sonnet으로 정리"
+              hitSlop={8}
+              onPress={handleManualOrganize}
+              style={({ pressed }) => [styles.sonnetBtn, pressed && { opacity: 0.65 }]}>
+              <AiIcon size={13} color={needsOrganize ? colors.accentText : colors.textFaint} />
+              <Txt variant="caption" tone={needsOrganize ? 'accent' : 'faint'}>
+                {needsOrganize ? 'Sonnet 정리' : '다시 정리'}
+              </Txt>
+            </Pressable>
+          ) : null}
+        </View>
+
+        {/* Box-less Claude Sonnet Weekly Pattern Insight inside the review bucket */}
+        {reviewMeta?.weeklyInsight && weekEntries.length > 0 ? (
+          <View style={[styles.insightQuote, { borderLeftColor: colors.accent }]}>
+            <Txt variant="small" tone="muted" style={styles.insightText}>{reviewMeta.weeklyInsight}</Txt>
+          </View>
+        ) : null}
+
+        {/* Inline Sonnet Error Banner (gated on non-empty week) */}
+        {weekEntries.length > 0 && organizer.errorKind && !organizer.running ? (
+          <View style={[styles.errorStrip, { backgroundColor: colors.surfaceMuted }]}>
+            <Txt variant="smallStrong">{AI_ERROR_TEXT[organizer.errorKind].title}</Txt>
+            <Txt variant="small" tone="muted">{errorMessageFor(organizer.errorKind)}</Txt>
+            <View style={styles.errorActions}>
+              {KEY_PROBLEM_KINDS.has(organizer.errorKind) && organizer.errorKind !== 'model_unavailable' ? (
+                <Chip label="AI 키 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
+              ) : null}
+              <Chip label="다시 시도" icon="refresh-cw" onPress={handleManualOrganize} />
+            </View>
+            <ErrorDetail detail={organizer.errorDetail} align="left" />
+          </View>
+        ) : null}
+
+        {/* Numbered Mistake Review List */}
+        {weekEntries.length === 0 ? (
+          <EmptyState
+            icon="check-circle"
+            title={isCurrentWeek ? '이번 주에 기록한 실수가 없습니다' : '이 주에 기록된 실수가 없습니다'}
+          />
+        ) : (
+          <View>
+            {weekEntries.map((entry, idx) => {
+              const orderLabel = String(idx + 1).padStart(2, '0');
+              const dayObj = parsePlainDate(entry.date);
+              const dayMeta = dayObj ? `${dayObj.month}.${dayObj.day} ${diaryWeekday(dayObj)}` : entry.date;
+              const displaySummary = entry.aiSummary ?? entry.rawText;
+              const hasDifferentRaw = !!entry.aiSummary && entry.aiSummary.trim() !== entry.rawText.trim();
+              const rawExpanded = expandedRawIds.has(entry.id);
+              const metaParts = [dayMeta, entry.aiCategory].filter(Boolean).join(' · ');
+
+              return (
+                <View key={entry.id}>
+                  {idx > 0 ? <Divider /> : null}
+                  <View style={styles.entryRow}>
+                    <View style={styles.entryTop}>
+                      <Checkbox
+                        checked={entry.reviewed}
+                        done={entry.reviewed}
+                        onPress={() => toggleMistakeDone(entry.id)}
+                        label={`${orderLabel}번 실수 복습 완료`}
+                      />
+                      <Txt variant="bodyStrong" tone={entry.reviewed ? 'faint' : 'accent'} tabular>
+                        {orderLabel}
+                      </Txt>
+                      <Txt variant="meta" tone="faint" tabular numberOfLines={1} style={{ flex: 1 }}>
+                        {metaParts}
+                        {entry.aiStatus === 'pending' && !entry.aiSummary ? ' · 정리 대기' : ''}
+                      </Txt>
+                      {entry.aiRepeated ? (
+                        <View style={[styles.repeatMark, { borderColor: colors.accent }]}>
+                          <Txt variant="caption" tone="accent">반복</Txt>
+                        </View>
+                      ) : null}
+                      <IconButton
+                        name="more-horizontal"
+                        label={`${orderLabel}번 실수 더 보기`}
+                        size={18}
+                        color={colors.textFaint}
+                        onPress={() => setMenuEntry(entry)}
+                        style={styles.entryMoreBtn}
+                      />
+                    </View>
+
+                    <View style={styles.entryBody}>
+                      <Txt
+                        variant="body"
+                        tone={entry.reviewed ? 'muted' : 'default'}
+                        style={[styles.entrySummary, entry.reviewed && styles.reviewedText]}>
+                        {displaySummary}
+                      </Txt>
+
+                      {entry.aiRepeated && entry.aiRepeatNote ? (
+                        <View style={styles.repeatNoteRow}>
+                          <Icon name="repeat" size={12} color={colors.accentText} />
+                          <Txt variant="meta" tone="muted" style={{ flex: 1 }}>{entry.aiRepeatNote}</Txt>
+                        </View>
+                      ) : null}
+
+                      {hasDifferentRaw ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={rawExpanded ? '원문 접기' : '원문 보기'}
+                          accessibilityState={{ expanded: rawExpanded }}
+                          hitSlop={6}
+                          onPress={() => toggleRawPreview(entry.id)}
+                          style={styles.rawToggle}>
+                          <Icon name={rawExpanded ? 'chevron-up' : 'chevron-down'} size={12} color={colors.textFaint} />
+                          <Txt variant="caption" tone="faint">원문</Txt>
+                        </Pressable>
+                      ) : null}
+
+                      {hasDifferentRaw && rawExpanded ? (
+                        <Txt variant="small" tone="faint" style={styles.rawText}>{entry.rawText}</Txt>
+                      ) : null}
+
+                      <AutoSaveField
+                        key={`fix-${entry.id}`}
+                        value={entry.fixPlan}
+                        placeholder="다음엔 어떻게 고쳐나갈까요?"
+                        accessibilityLabel={`${orderLabel}번 실수 개선 방법`}
+                        maxLength={MAX_FIX_PLAN_CHARS}
+                        leadingIcon="corner-down-right"
+                        onSave={(next) => saveMistakeFixPlan(entry.id, next)}
+                        registerFlusher={registerFlusher}
+                      />
+                    </View>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        )}
+
+        {/* Weekly Carnegie Commitment */}
+        {weekEntries.length > 0 || (reviewMeta?.weeklyCommitment.trim().length ?? 0) > 0 ? (
+          <View style={styles.commitmentSection}>
+            <Divider />
+            <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={styles.commitmentHeader}>
+              다음 주 한 가지 다짐
+            </Txt>
+            <AutoSaveField
+              key={`commit-${selectedSaturdayIso}`}
+              value={reviewMeta?.weeklyCommitment ?? ''}
+              placeholder="이번 주 실수를 돌아보며 다음 주에 지킬 한 가지 원칙"
+              accessibilityLabel="다음 주 한 가지 다짐"
+              maxLength={MAX_COMMITMENT_CHARS}
+              leadingIcon="compass"
+              onSave={(next) => saveWeeklyCommitment(selectedSaturdayIso, next)}
+              registerFlusher={registerFlusher}
+            />
+          </View>
+        ) : null}
+
+        {organizer.lastResult && weekEntries.length > 0 ? <UsageLine result={organizer.lastResult} /> : null}
+      </ScrollView>
+
+      {/* Item Action Sheet */}
+      <Sheet visible={!!menuEntry} onClose={() => setMenuEntry(null)} title="실수 기록">
+        {menuEntry ? (
+          <>
+            <Row
+              icon="edit-2"
+              label="내용 수정"
+              onPress={() => {
+                const target = menuEntry;
+                setMenuEntry(null);
+                setEditDraft(target.rawText);
+                setEditingEntry(target);
+              }}
+            />
+            <Row
+              icon={menuEntry.reviewed ? 'circle' : 'check-circle'}
+              label={menuEntry.reviewed ? '복습 완료 해제' : '복습 완료'}
+              onPress={() => {
+                toggleMistakeDone(menuEntry.id);
+                setMenuEntry(null);
+              }}
+            />
+            <Divider />
+            <Row
+              icon="trash-2"
+              label="삭제"
+              tone="danger"
+              onPress={() => {
+                const target = menuEntry;
+                setMenuEntry(null);
+                setConfirmDelete(target);
+              }}
+            />
+          </>
+        ) : null}
+      </Sheet>
+
+      {/* Edit Mistake Sheet — mounted only while open so autoFocus works reliably */}
+      <Sheet visible={!!editingEntry} onClose={() => setEditingEntry(null)} title="실수 내용 수정">
+        {editingEntry ? (
+          <>
+            <TextInput
+              value={editDraft}
+              onChangeText={(text) => setEditDraft(text.slice(0, MAX_MISTAKE_RAW_CHARS))}
+              multiline
+              textAlignVertical="top"
+              placeholder="실수 내용을 입력하세요"
+              placeholderTextColor={colors.textFaint}
+              accessibilityLabel="실수 내용 수정 입력"
+              autoFocus
+              style={[
+                styles.editInput,
+                { backgroundColor: colors.surfaceMuted, color: colors.text },
+              ]}
+            />
+            <View style={{ gap: space.sm, marginTop: space.md }}>
+              <Button label="저장" kind="primary" disabled={!editDraft.trim()} onPress={handleSaveEdit} />
+              <Button label="취소" kind="ghost" onPress={() => setEditingEntry(null)} />
+            </View>
+          </>
+        ) : null}
+      </Sheet>
+
+      {/* Confirm Delete Sheet */}
+      <Sheet visible={!!confirmDelete} onClose={() => setConfirmDelete(null)} title="기록을 삭제할까요?">
+        <Txt tone="muted" style={{ marginBottom: space.lg }}>
+          삭제한 실수 기록은 되돌릴 수 없습니다.
+        </Txt>
+        <View style={{ gap: space.sm }}>
+          <Button label="삭제" kind="danger" onPress={handleConfirmDelete} />
+          <Button label="취소" kind="secondary" onPress={() => setConfirmDelete(null)} />
+        </View>
+      </Sheet>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: space.lg,
+    paddingTop: space.sm,
+    paddingBottom: space.xxl * 2,
+  },
+  weekNav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: space.xs,
+  },
+  navButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weekCenter: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+    paddingVertical: space.xs,
+  },
+  progressTrack: {
+    height: 1.5,
+    borderRadius: 1,
+    overflow: 'hidden',
+    marginTop: space.xs,
+    marginBottom: space.xs,
+  },
+  progressFill: {
+    height: 1.5,
+    borderRadius: 1,
+  },
+  insightQuote: {
+    borderLeftWidth: 2,
+    paddingLeft: space.md,
+    paddingVertical: 2,
+    marginBottom: space.md,
+  },
+  insightText: {
+    lineHeight: 20,
+  },
+  composerBlock: {
+    gap: space.sm,
+    marginTop: space.sm,
+  },
+  composerInput: {
+    ...(type.body as object),
+    fontFamily,
+    fontSize: 15,
+    lineHeight: 22,
+    minHeight: 88,
+    borderRadius: radius.md,
+    paddingHorizontal: space.md,
+    paddingVertical: space.md,
+  },
+  composerActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: space.sm,
+  },
+  compactBtn: {
+    minHeight: 40,
+    paddingHorizontal: space.lg,
+  },
+  reviewAddRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: space.sm,
+  },
+  bucketHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingTop: space.lg,
+    paddingBottom: space.sm,
+  },
+  sonnetStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sonnetBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+  },
+  errorStrip: {
+    borderRadius: radius.md,
+    padding: space.md,
+    gap: space.sm,
+    marginBottom: space.md,
+  },
+  errorActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.sm,
+  },
+  entryRow: {
+    paddingVertical: space.md,
+    gap: space.xs,
+  },
+  entryTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+  },
+  entryMoreBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+  },
+  repeatMark: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  entryBody: {
+    paddingLeft: 34,
+    gap: space.sm,
+  },
+  entrySummary: {
+    lineHeight: 23,
+  },
+  reviewedText: {
+    textDecorationLine: 'line-through',
+  },
+  repeatNoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  rawToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    alignSelf: 'flex-start',
+    paddingVertical: 2,
+  },
+  rawText: {
+    lineHeight: 19,
+  },
+  fixBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: space.sm,
+    borderRadius: radius.md,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+  },
+  fixIconWrap: {
+    marginTop: 3,
+  },
+  fixInput: {
+    flex: 1,
+    fontFamily,
+    fontSize: 14,
+    lineHeight: 20,
+    paddingVertical: 0,
+    minHeight: 22,
+  },
+  commitmentSection: {
+    marginTop: space.lg,
+    gap: space.sm,
+  },
+  commitmentHeader: {
+    paddingTop: space.lg,
+  },
+  editInput: {
+    ...(type.body as object),
+    fontFamily,
+    fontSize: 15,
+    lineHeight: 22,
+    minHeight: 120,
+    borderRadius: radius.md,
+    padding: space.md,
+  },
+});

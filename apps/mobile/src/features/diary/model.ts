@@ -1,0 +1,715 @@
+// Pure data model, date math, and state reducers for 생각일기 (Thought Diary) and 실수노트 (Dale Carnegie weekly mistake review).
+// Free of React Native and storage imports so every rule can be unit-tested with `node:test`.
+import { Temporal } from '@js-temporal/polyfill';
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const WEEKDAY_NAMES = ['월', '화', '수', '목', '금', '토', '일'] as const;
+
+export const MAX_DIARY_CHARS = 50_000;
+export const MAX_MISTAKE_RAW_CHARS = 2_000;
+export const MAX_FIX_PLAN_CHARS = 2_000;
+export const MAX_COMMITMENT_CHARS = 2_000;
+
+export function parsePlainDate(value: unknown): Temporal.PlainDate | null {
+  if (typeof value !== 'string' || !ISO_DATE.test(value)) return null;
+  try {
+    return Temporal.PlainDate.from(value);
+  } catch {
+    return null;
+  }
+}
+
+export const diaryWeekday = (date: Temporal.PlainDate): string => WEEKDAY_NAMES[date.dayOfWeek - 1];
+
+// ---------------------------------------------------------------------------------------------------------
+// 생각일기 (Thought Diary)
+
+export interface DiaryEntry {
+  /** YYYY-MM-DD */
+  date: string;
+  /** Freeform thought text */
+  content: string;
+  /** Optional prompt text used while writing this day */
+  promptUsed: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type DiaryMap = Record<string, DiaryEntry>;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+export function parseDiaryMap(raw: string): DiaryMap {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!isRecord(parsed)) return {};
+  const result: DiaryMap = {};
+  for (const [key, item] of Object.entries(parsed)) {
+    if (!parsePlainDate(key) || !isRecord(item)) continue;
+    if (typeof item.content !== 'string') continue;
+    const content = item.content.slice(0, MAX_DIARY_CHARS);
+    if (!content.trim()) continue;
+    const createdAt = typeof item.createdAt === 'string' && item.createdAt ? item.createdAt : new Date(0).toISOString();
+    const updatedAt = typeof item.updatedAt === 'string' && item.updatedAt ? item.updatedAt : createdAt;
+    const promptUsed = typeof item.promptUsed === 'string' && item.promptUsed.trim()
+      ? item.promptUsed.trim().slice(0, 300)
+      : null;
+    result[key] = { date: key, content, promptUsed, createdAt, updatedAt };
+  }
+  return result;
+}
+
+/**
+ * Saves or updates a day's thought diary. Whitespace-only content clears the day cleanly so empty pages
+ * do not leave phantom dots on the calendar.
+ */
+export function upsertDiaryEntry(
+  map: DiaryMap,
+  date: string,
+  content: string,
+  nowIso: string,
+  promptUsed?: string | null,
+): DiaryMap {
+  if (!parsePlainDate(date)) return map;
+  const bounded = content.slice(0, MAX_DIARY_CHARS);
+  const existing = map[date];
+  if (!bounded.trim()) {
+    if (!existing) return map;
+    const next = { ...map };
+    delete next[date];
+    return next;
+  }
+  const resolvedPrompt = promptUsed !== undefined
+    ? (promptUsed && promptUsed.trim() ? promptUsed.trim().slice(0, 300) : null)
+    : (existing?.promptUsed ?? null);
+  if (existing && existing.content === bounded && existing.promptUsed === resolvedPrompt) return map;
+  return {
+    ...map,
+    [date]: {
+      date,
+      content: bounded,
+      promptUsed: resolvedPrompt,
+      createdAt: existing?.createdAt ?? nowIso,
+      updatedAt: nowIso,
+    },
+  };
+}
+
+export function deleteDiaryEntry(map: DiaryMap, date: string): DiaryMap {
+  if (!(date in map)) return map;
+  const next = { ...map };
+  delete next[date];
+  return next;
+}
+
+/** All non-empty entries sorted newest date first. */
+export function sortedDiaryEntries(map: DiaryMap): DiaryEntry[] {
+  return Object.values(map)
+    .filter((entry) => entry.content.trim().length > 0)
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
+export function diaryDatesSet(map: DiaryMap): Set<string> {
+  const set = new Set<string>();
+  for (const [date, entry] of Object.entries(map)) {
+    if (entry.content.trim().length > 0) set.add(date);
+  }
+  return set;
+}
+
+export function searchDiaryEntries(map: DiaryMap, query: string): DiaryEntry[] {
+  const needle = query.trim().toLowerCase();
+  const entries = sortedDiaryEntries(map);
+  if (!needle) return entries;
+  return entries.filter((entry) =>
+    entry.content.toLowerCase().includes(needle)
+    || entry.date.includes(needle)
+    || (entry.promptUsed?.toLowerCase().includes(needle) ?? false),
+  );
+}
+
+/** Recent short excerpts from other dates so AI prompts feel fresh and avoid repeating the same theme. */
+export function recentDiaryThemes(map: DiaryMap, excludeDate: string, limit = 5): { date: string; excerpt: string }[] {
+  return sortedDiaryEntries(map)
+    .filter((entry) => entry.date !== excludeDate)
+    .slice(0, limit)
+    .map((entry) => ({
+      date: entry.date,
+      excerpt: entry.content.replace(/\s+/g, ' ').trim().slice(0, 140),
+    }));
+}
+
+/** Quiet top-right date stamp: "2026.11.29 일" (compact, tabular, unobtrusive). */
+export function formatDiaryDateStamp(date: Temporal.PlainDate): string {
+  const mm = String(date.month).padStart(2, '0');
+  const dd = String(date.day).padStart(2, '0');
+  return `${date.year}.${mm}.${dd} ${diaryWeekday(date)}`;
+}
+
+/** Continuous journal entry header: "오늘 · 11.29 일", "어제 · 11.28 토", "11.25 수", or "2025.12.31 수". */
+export function formatDiaryStreamDate(date: Temporal.PlainDate, today: Temporal.PlainDate): string {
+  const delta = today.until(date, { largestUnit: 'days' }).days;
+  const mm = String(date.month).padStart(2, '0');
+  const dd = String(date.day).padStart(2, '0');
+  const short = date.year === today.year ? `${mm}.${dd} ${diaryWeekday(date)}` : `${date.year}.${mm}.${dd} ${diaryWeekday(date)}`;
+  if (delta === 0) return `오늘 · ${short}`;
+  if (delta === -1) return `어제 · ${short}`;
+  return short;
+}
+
+/** Inserts an AI topic prompt gently into the current diary text without wiping what is already written. */
+export function insertPromptIntoContent(current: string, prompt: string): string {
+  const clean = prompt.trim();
+  if (!clean) return current;
+  const block = `Q. ${clean}\n`;
+  if (!current.trim()) return block;
+  const trailing = current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n';
+  return `${current}${trailing}${block}`;
+}
+
+/** Thoughtful Korean reflection prompts used when offline or before an AI key is configured. */
+export const FALLBACK_DIARY_PROMPTS: readonly string[] = [
+  '오늘 하루 중 유독 마음에 오래 남은 장면은 무엇인가요?',
+  '요즘 자꾸 미루게 되는 일 뒤에는 어떤 마음이 숨어 있을까요?',
+  '오늘 나에게 가장 에너지를 많이 쓴 순간과 반대로 채워준 순간은 언제였나요?',
+  '최근 누군가의 말이나 행동 중 자꾸 곱씹게 되는 일이 있나요?',
+  '지금 머릿속에서 가장 큰 자리를 차지하는 고민을 한 문장으로 적어보면 어떨까요?',
+  '오늘 스스로에게 고마웠던 작은 선택 하나를 떠올려 볼까요?',
+  '요즘 내가 당연하게 여기고 지나친 것 중 사실 소중한 건 무엇일까요?',
+  '내일의 나에게 딱 한 가지만 부탁할 수 있다면 무엇을 말해주고 싶나요?',
+  '최근에 괜히 조급해졌던 순간이 있다면, 무엇이 나를 서두르게 했을까요?',
+  '아무 눈치도 보지 않고 하루를 쓸 수 있다면 지금 가장 하고 싶은 일은 무엇인가요?',
+  '오늘 감정이 크게 흔들렸던 순간이 있었나요? 그때 진짜로 원했던 건 무엇일까요?',
+  '요즘 반복해서 떠오르는 생각이 있다면, 그 생각이 나에게 하려는 말은 무엇일까요?',
+  '최근에 마음을 조금 내려놓아도 괜찮겠다고 느낀 일이 있나요?',
+  '1년 전의 나와 지금의 나를 비교했을 때 가장 달라진 점은 무엇일까요?',
+  '오늘 누군가에게 하지 못하고 삼킨 말이 있다면, 여기에 편하게 적어볼까요?',
+  '요즘 내 일상을 조금 더 가볍게 만들어 줄 작은 변화는 무엇일까요?',
+  '최근에 예상보다 괜찮게 넘겼던 어려움이 있었나요?',
+  '지금 내가 가장 지키고 싶은 나만의 기준이나 리듬은 무엇인가요?',
+  '오늘 하루를 색깔이나 날씨에 비유한다면 어떤 모습이었을까요?',
+  '요즘 나를 가장 자주 피곤하게 만드는 습관이나 생각은 무엇인가요?',
+  '최근에 마음이 따뜻해졌던 아주 사소한 순간을 하나 기록해 볼까요?',
+  '지금 고민 중인 일이 한 달 뒤에도 똑같이 중요할까요?',
+  '오늘 내가 내린 선택 중 가장 나다웠던 순간은 언제였나요?',
+  '요즘 새로 배우고 싶거나 더 깊이 알고 싶은 것이 있나요?',
+];
+
+export function pickFallbackPrompts(seed: string, exclude: readonly string[] = [], count = 3): string[] {
+  const excluded = new Set(exclude.map((item) => item.trim()));
+  const pool = FALLBACK_DIARY_PROMPTS.filter((prompt) => !excluded.has(prompt));
+  const remaining = pool.length >= count ? [...pool] : [...FALLBACK_DIARY_PROMPTS];
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = ((hash << 5) - hash + seed.charCodeAt(i)) | 0;
+  }
+  let cursor = Math.abs(hash);
+  const picked: string[] = [];
+  const limit = Math.min(count, remaining.length);
+  for (let i = 0; i < limit; i += 1) {
+    const idx = cursor % remaining.length;
+    picked.push(remaining.splice(idx, 1)[0]);
+    cursor = Math.abs((cursor * 31 + 7) | 0);
+  }
+  return picked;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// 실수노트 (Dale Carnegie Sun–Fri Capture → Claude Sonnet Organization → Saturday Review)
+
+export type MistakeAiStatus = 'pending' | 'organizing' | 'done' | 'error';
+
+export interface MistakeEntry {
+  id: string;
+  /** YYYY-MM-DD when the mistake was logged */
+  date: string;
+  /** YYYY-MM-DD of the Saturday review day for this Sun–Sat cycle */
+  weekSaturday: string;
+  /** Original raw text written by the owner */
+  rawText: string;
+  /** Claude Sonnet organized fields */
+  aiStatus: MistakeAiStatus;
+  aiSummary: string | null;
+  aiCategory: string | null;
+  aiOrder: number | null;
+  aiRepeated: boolean;
+  aiRepeatNote: string | null;
+  aiOrganizedAt: string | null;
+  /** Owner's Saturday reflection: how to fix / prevent repeating it */
+  fixPlan: string;
+  reviewed: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaturdayReviewMeta {
+  /** YYYY-MM-DD Saturday */
+  weekSaturday: string;
+  /** Claude Sonnet's concise one-sentence pattern summary for this Saturday review */
+  weeklyInsight: string | null;
+  /** Owner's weekly commitment / takeaway for next week */
+  weeklyCommitment: string;
+  organizedAt: string | null;
+  updatedAt: string;
+}
+
+export interface MistakeStoreState {
+  entries: MistakeEntry[];
+  reviews: Record<string, SaturdayReviewMeta>;
+}
+
+export interface OrganizedMistakeInputItem {
+  id: string;
+  order: number;
+  summary: string;
+  category: string;
+  repeated: boolean;
+  repeatNote: string | null;
+}
+
+export interface OrganizedMistakeWeekInput {
+  weeklyInsight: string | null;
+  items: OrganizedMistakeInputItem[];
+}
+
+export const EMPTY_MISTAKE_STATE: MistakeStoreState = { entries: [], reviews: {} };
+
+/**
+ * Computes the Saturday review date for the Dale Carnegie Sun–Sat cycle containing `date`.
+ * Sun (dayOfWeek 7) → +6 days (next Saturday); Mon (1) → +5; ...; Fri (5) → +1; Sat (6) → +0 (same Saturday).
+ */
+export function weekSaturdayFor(date: Temporal.PlainDate): Temporal.PlainDate {
+  const daysUntilSaturday = 6 - (date.dayOfWeek % 7);
+  return date.add({ days: daysUntilSaturday });
+}
+
+/** The Sunday–Saturday range belonging to a Saturday review date. */
+export function weekRangeFor(saturday: Temporal.PlainDate): { start: Temporal.PlainDate; end: Temporal.PlainDate } {
+  const normalized = weekSaturdayFor(saturday);
+  return { start: normalized.subtract({ days: 6 }), end: normalized };
+}
+
+export const isSaturday = (date: Temporal.PlainDate): boolean => date.dayOfWeek === 6;
+
+export function shiftReviewWeek(saturday: Temporal.PlainDate, deltaWeeks: number): Temporal.PlainDate {
+  return weekSaturdayFor(saturday).add({ days: deltaWeeks * 7 });
+}
+
+/** "11.29 일 ~ 12.05 토" */
+export function formatReviewWeekRange(saturday: Temporal.PlainDate): string {
+  const { start, end } = weekRangeFor(saturday);
+  const fmt = (d: Temporal.PlainDate) => `${String(d.month).padStart(2, '0')}.${String(d.day).padStart(2, '0')} ${diaryWeekday(d)}`;
+  return `${fmt(start)} ~ ${fmt(end)}`;
+}
+
+/** "12월 5일 (토)" or "2025년 12월 27일 (토)" when from another year. */
+export function formatSaturdayTitle(saturday: Temporal.PlainDate, today: Temporal.PlainDate): string {
+  const base = `${saturday.month}월 ${saturday.day}일 (토)`;
+  return saturday.year === today.year ? base : `${saturday.year}년 ${base}`;
+}
+
+const VALID_AI_STATUSES = new Set<MistakeAiStatus>(['pending', 'organizing', 'done', 'error']);
+
+export function parseMistakeStoreState(raw: string): MistakeStoreState {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return EMPTY_MISTAKE_STATE;
+  }
+  if (!isRecord(parsed)) return EMPTY_MISTAKE_STATE;
+
+  const entries: MistakeEntry[] = [];
+  const seenIds = new Set<string>();
+  if (Array.isArray(parsed.entries)) {
+    for (const item of parsed.entries) {
+      if (!isRecord(item)) continue;
+      if (typeof item.id !== 'string' || !item.id.trim() || seenIds.has(item.id)) continue;
+      const dateObj = parsePlainDate(item.date);
+      if (!dateObj) continue;
+      if (typeof item.rawText !== 'string' || !item.rawText.trim()) continue;
+      const weekSatObj = parsePlainDate(item.weekSaturday) ?? weekSaturdayFor(dateObj);
+      const weekSaturday = weekSaturdayFor(weekSatObj).toString();
+      // Recover cleanly from an interrupted in-flight organization on reload.
+      const rawStatus = typeof item.aiStatus === 'string' && VALID_AI_STATUSES.has(item.aiStatus as MistakeAiStatus)
+        ? (item.aiStatus as MistakeAiStatus)
+        : 'pending';
+      const aiStatus: MistakeAiStatus = rawStatus === 'organizing' ? 'pending' : rawStatus;
+      const createdAt = typeof item.createdAt === 'string' && item.createdAt ? item.createdAt : new Date(0).toISOString();
+      const updatedAt = typeof item.updatedAt === 'string' && item.updatedAt ? item.updatedAt : createdAt;
+      const aiOrder = typeof item.aiOrder === 'number' && Number.isFinite(item.aiOrder) && item.aiOrder >= 1
+        ? Math.round(item.aiOrder)
+        : null;
+      seenIds.add(item.id);
+      entries.push({
+        id: item.id,
+        date: dateObj.toString(),
+        weekSaturday,
+        rawText: item.rawText.slice(0, MAX_MISTAKE_RAW_CHARS),
+        aiStatus,
+        aiSummary: typeof item.aiSummary === 'string' && item.aiSummary.trim() ? item.aiSummary.trim().slice(0, 400) : null,
+        aiCategory: typeof item.aiCategory === 'string' && item.aiCategory.trim() ? item.aiCategory.trim().slice(0, 40) : null,
+        aiOrder,
+        aiRepeated: item.aiRepeated === true,
+        aiRepeatNote: typeof item.aiRepeatNote === 'string' && item.aiRepeatNote.trim() ? item.aiRepeatNote.trim().slice(0, 200) : null,
+        aiOrganizedAt: typeof item.aiOrganizedAt === 'string' && item.aiOrganizedAt ? item.aiOrganizedAt : null,
+        fixPlan: typeof item.fixPlan === 'string' ? item.fixPlan.slice(0, MAX_FIX_PLAN_CHARS) : '',
+        reviewed: item.reviewed === true,
+        createdAt,
+        updatedAt,
+      });
+    }
+  }
+
+  const reviews: Record<string, SaturdayReviewMeta> = {};
+  if (isRecord(parsed.reviews)) {
+    for (const [key, item] of Object.entries(parsed.reviews)) {
+      const sat = parsePlainDate(key);
+      if (!sat || !isRecord(item)) continue;
+      const weekSaturday = weekSaturdayFor(sat).toString();
+      reviews[weekSaturday] = {
+        weekSaturday,
+        weeklyInsight: typeof item.weeklyInsight === 'string' && item.weeklyInsight.trim()
+          ? item.weeklyInsight.trim().slice(0, 300)
+          : null,
+        weeklyCommitment: typeof item.weeklyCommitment === 'string' ? item.weeklyCommitment.slice(0, MAX_COMMITMENT_CHARS) : '',
+        organizedAt: typeof item.organizedAt === 'string' && item.organizedAt ? item.organizedAt : null,
+        updatedAt: typeof item.updatedAt === 'string' && item.updatedAt ? item.updatedAt : new Date(0).toISOString(),
+      };
+    }
+  }
+
+  return { entries, reviews };
+}
+
+/** Entries for a Saturday review week, ordered by Claude Sonnet's numbering first, then chronology. */
+export function mistakesForWeek(state: MistakeStoreState, weekSaturday: string): MistakeEntry[] {
+  return state.entries
+    .filter((entry) => entry.weekSaturday === weekSaturday)
+    .sort((a, b) => {
+      if (a.aiOrder !== null && b.aiOrder !== null && a.aiOrder !== b.aiOrder) return a.aiOrder - b.aiOrder;
+      if (a.aiOrder !== null && b.aiOrder === null) return -1;
+      if (a.aiOrder === null && b.aiOrder !== null) return 1;
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
+    });
+}
+
+export function weekReviewProgress(entries: readonly MistakeEntry[]): { total: number; reviewed: number } {
+  const total = entries.length;
+  const reviewed = entries.filter((entry) => entry.reviewed).length;
+  return { total, reviewed };
+}
+
+export function needsSonnetOrganization(entries: readonly MistakeEntry[]): boolean {
+  return entries.some((entry) => entry.aiStatus === 'pending' || entry.aiStatus === 'error');
+}
+
+/** Recent mistakes from prior weeks so Claude Sonnet can detect repeating patterns across weeks. */
+export function priorWeekMistakeContext(
+  state: MistakeStoreState,
+  targetWeekSaturday: string,
+  limit = 20,
+): { weekSaturday: string; summary: string; category: string | null }[] {
+  return state.entries
+    .filter((entry) => entry.weekSaturday < targetWeekSaturday)
+    .sort((a, b) => (a.weekSaturday > b.weekSaturday ? -1 : a.weekSaturday < b.weekSaturday ? 1 : a.date > b.date ? -1 : 1))
+    .slice(0, limit)
+    .map((entry) => ({
+      weekSaturday: entry.weekSaturday,
+      summary: (entry.aiSummary ?? entry.rawText).replace(/\s+/g, ' ').trim().slice(0, 160),
+      category: entry.aiCategory,
+    }));
+}
+
+export function addMistakeEntry(
+  state: MistakeStoreState,
+  input: { id: string; date: string; rawText: string; nowIso: string },
+): MistakeStoreState {
+  const dateObj = parsePlainDate(input.date);
+  const trimmed = input.rawText.trim().slice(0, MAX_MISTAKE_RAW_CHARS);
+  if (!dateObj || !trimmed) return state;
+  const weekSaturday = weekSaturdayFor(dateObj).toString();
+  const entry: MistakeEntry = {
+    id: input.id,
+    date: dateObj.toString(),
+    weekSaturday,
+    rawText: trimmed,
+    aiStatus: 'pending',
+    aiSummary: null,
+    aiCategory: null,
+    aiOrder: null,
+    aiRepeated: false,
+    aiRepeatNote: null,
+    aiOrganizedAt: null,
+    fixPlan: '',
+    reviewed: false,
+    createdAt: input.nowIso,
+    updatedAt: input.nowIso,
+  };
+  return { ...state, entries: [...state.entries, entry] };
+}
+
+export function updateMistakeRawText(
+  state: MistakeStoreState,
+  id: string,
+  rawText: string,
+  nowIso: string,
+): MistakeStoreState {
+  const trimmed = rawText.trim().slice(0, MAX_MISTAKE_RAW_CHARS);
+  if (!trimmed) return state;
+  let changed = false;
+  const entries = state.entries.map((entry) => {
+    if (entry.id !== id || entry.rawText === trimmed) return entry;
+    changed = true;
+    return {
+      ...entry,
+      rawText: trimmed,
+      aiStatus: 'pending' as const,
+      updatedAt: nowIso,
+    };
+  });
+  return changed ? { ...state, entries } : state;
+}
+
+export function updateMistakeFixPlan(
+  state: MistakeStoreState,
+  id: string,
+  fixPlan: string,
+  nowIso: string,
+): MistakeStoreState {
+  const bounded = fixPlan.slice(0, MAX_FIX_PLAN_CHARS);
+  let changed = false;
+  const entries = state.entries.map((entry) => {
+    if (entry.id !== id || entry.fixPlan === bounded) return entry;
+    changed = true;
+    return { ...entry, fixPlan: bounded, updatedAt: nowIso };
+  });
+  return changed ? { ...state, entries } : state;
+}
+
+export function toggleMistakeReviewed(state: MistakeStoreState, id: string, nowIso: string): MistakeStoreState {
+  let changed = false;
+  const entries = state.entries.map((entry) => {
+    if (entry.id !== id) return entry;
+    changed = true;
+    return { ...entry, reviewed: !entry.reviewed, updatedAt: nowIso };
+  });
+  return changed ? { ...state, entries } : state;
+}
+
+export function deleteMistakeEntry(state: MistakeStoreState, id: string): MistakeStoreState {
+  const target = state.entries.find((entry) => entry.id === id);
+  if (!target) return state;
+  const entries = state.entries.filter((entry) => entry.id !== id);
+  const stillHasWeekEntries = entries.some((entry) => entry.weekSaturday === target.weekSaturday);
+  const existingMeta = state.reviews[target.weekSaturday];
+  if (stillHasWeekEntries || !existingMeta?.weeklyInsight) {
+    return { ...state, entries };
+  }
+  return {
+    entries,
+    reviews: {
+      ...state.reviews,
+      [target.weekSaturday]: { ...existingMeta, weeklyInsight: null, organizedAt: null },
+    },
+  };
+}
+
+export function setWeeklyCommitment(
+  state: MistakeStoreState,
+  weekSaturday: string,
+  weeklyCommitment: string,
+  nowIso: string,
+): MistakeStoreState {
+  const sat = parsePlainDate(weekSaturday);
+  if (!sat) return state;
+  const key = weekSaturdayFor(sat).toString();
+  const bounded = weeklyCommitment.slice(0, MAX_COMMITMENT_CHARS);
+  const existing = state.reviews[key];
+  if (existing && existing.weeklyCommitment === bounded) return state;
+  return {
+    ...state,
+    reviews: {
+      ...state.reviews,
+      [key]: {
+        weekSaturday: key,
+        weeklyInsight: existing?.weeklyInsight ?? null,
+        weeklyCommitment: bounded,
+        organizedAt: existing?.organizedAt ?? null,
+        updatedAt: nowIso,
+      },
+    },
+  };
+}
+
+/** Merges stored diary entries with early writes made before disk hydration finished (current wins per date). */
+export function mergeDiaryMaps(stored: DiaryMap, current: DiaryMap): DiaryMap {
+  return { ...stored, ...current };
+}
+
+/** Merges stored mistake state with early writes made before disk hydration finished without dropping history. */
+export function mergeMistakeStates(stored: MistakeStoreState, current: MistakeStoreState): MistakeStoreState {
+  const byId = new Map<string, MistakeEntry>();
+  for (const entry of stored.entries) byId.set(entry.id, entry);
+  for (const entry of current.entries) byId.set(entry.id, entry);
+  return {
+    entries: [...byId.values()],
+    reviews: { ...stored.reviews, ...current.reviews },
+  };
+}
+
+export function markWeekOrganizing(state: MistakeStoreState, weekSaturday: string): MistakeStoreState {
+  let changed = false;
+  const entries = state.entries.map((entry) => {
+    if (entry.weekSaturday !== weekSaturday || entry.aiStatus === 'organizing') return entry;
+    changed = true;
+    return { ...entry, aiStatus: 'organizing' as const };
+  });
+  return changed ? { ...state, entries } : state;
+}
+
+/** Reverts organizing entries back to pending (or done if they already have a valid summary) on cancel. */
+export function markWeekPending(state: MistakeStoreState, weekSaturday: string): MistakeStoreState {
+  let changed = false;
+  const entries = state.entries.map((entry) => {
+    if (entry.weekSaturday !== weekSaturday || entry.aiStatus !== 'organizing') return entry;
+    changed = true;
+    return { ...entry, aiStatus: entry.aiSummary ? ('done' as const) : ('pending' as const) };
+  });
+  return changed ? { ...state, entries } : state;
+}
+
+export function markWeekOrganizeError(state: MistakeStoreState, weekSaturday: string): MistakeStoreState {
+  let changed = false;
+  const entries = state.entries.map((entry) => {
+    if (entry.weekSaturday !== weekSaturday || entry.aiStatus !== 'organizing') return entry;
+    changed = true;
+    // Entries that already had a valid summary stay readable as 'done'; newly unorganized ones become 'error'.
+    return { ...entry, aiStatus: entry.aiSummary ? ('done' as const) : ('error' as const) };
+  });
+  return changed ? { ...state, entries } : state;
+}
+
+/**
+ * Applies Claude Sonnet's organized result onto entries in `weekSaturday`.
+ * When `sentRawById` is provided, entries added after the request started or edited while in flight
+ * keep their `'pending'` state instead of being stamped `'done'` with stale text.
+ */
+export function applyOrganizedWeek(
+  state: MistakeStoreState,
+  weekSaturday: string,
+  organized: OrganizedMistakeWeekInput,
+  nowIso: string,
+  sentRawById?: ReadonlyMap<string, string>,
+): MistakeStoreState {
+  const weekEntries = mistakesForWeek(state, weekSaturday);
+  if (weekEntries.length === 0) return state;
+
+  const isEligible = (entry: MistakeEntry): boolean =>
+    !sentRawById || (sentRawById.has(entry.id) && sentRawById.get(entry.id) === entry.rawText);
+
+  const byId = new Map<string, OrganizedMistakeInputItem>();
+  for (const item of organized.items) {
+    if (!byId.has(item.id)) byId.set(item.id, item);
+  }
+
+  const eligibleEntries = weekEntries.filter(isEligible);
+  const ineligibleEntries = weekEntries.filter((entry) => !isEligible(entry));
+
+  // Sort eligible matched entries by Sonnet's requested order first, then eligible omitted entries, then newer pending ones.
+  const matched = eligibleEntries
+    .filter((entry) => byId.has(entry.id))
+    .sort((a, b) => {
+      const orderA = byId.get(a.id)!.order;
+      const orderB = byId.get(b.id)!.order;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.date < b.date ? -1 : a.date > b.date ? 1 : a.createdAt < b.createdAt ? -1 : 1;
+    });
+  const unmatchedEligible = eligibleEntries.filter((entry) => !byId.has(entry.id));
+  const ordered = [...matched, ...unmatchedEligible, ...ineligibleEntries];
+
+  const orderMap = new Map<string, number>();
+  ordered.forEach((entry, idx) => orderMap.set(entry.id, idx + 1));
+
+  const entries = state.entries.map((entry) => {
+    if (entry.weekSaturday !== weekSaturday) return entry;
+    if (!isEligible(entry)) {
+      // Newly added or edited concurrently: never overwrite its text or mark it done.
+      return entry;
+    }
+    const ai = byId.get(entry.id);
+    const assignedOrder = orderMap.get(entry.id) ?? entry.aiOrder;
+    if (!ai) {
+      return {
+        ...entry,
+        aiStatus: 'done' as const,
+        aiSummary: entry.aiSummary ?? entry.rawText,
+        aiOrder: assignedOrder,
+        aiOrganizedAt: nowIso,
+      };
+    }
+    return {
+      ...entry,
+      aiStatus: 'done' as const,
+      aiSummary: ai.summary,
+      aiCategory: ai.category,
+      aiOrder: assignedOrder,
+      aiRepeated: ai.repeated,
+      aiRepeatNote: ai.repeated ? ai.repeatNote : null,
+      aiOrganizedAt: nowIso,
+    };
+  });
+
+  const existingMeta = state.reviews[weekSaturday];
+  const reviews: Record<string, SaturdayReviewMeta> = {
+    ...state.reviews,
+    [weekSaturday]: {
+      weekSaturday,
+      weeklyInsight: organized.weeklyInsight ?? existingMeta?.weeklyInsight ?? null,
+      weeklyCommitment: existingMeta?.weeklyCommitment ?? '',
+      organizedAt: nowIso,
+      updatedAt: nowIso,
+    },
+  };
+
+  return { entries, reviews };
+}
+
+/** Builds plain-text summary of a Saturday review for clipboard copy / sharing. */
+export function buildSaturdayReviewCopyText(
+  weekSaturday: Temporal.PlainDate,
+  entries: readonly MistakeEntry[],
+  meta: SaturdayReviewMeta | undefined,
+): string {
+  const lines: string[] = [
+    `실수노트 · ${weekSaturday.year}년 ${weekSaturday.month}월 ${weekSaturday.day}일 (토) 복습`,
+    `기간: ${formatReviewWeekRange(weekSaturday)}`,
+  ];
+  if (meta?.weeklyInsight) {
+    lines.push('', meta.weeklyInsight);
+  }
+  if (entries.length > 0) {
+    lines.push('');
+    entries.forEach((entry, index) => {
+      const num = String(index + 1).padStart(2, '0');
+      const day = parsePlainDate(entry.date);
+      const dayLabel = day ? `${day.month}/${day.day}(${diaryWeekday(day)})` : entry.date;
+      const tags = [dayLabel, entry.aiCategory, entry.aiRepeated ? '반복' : null].filter(Boolean).join(' · ');
+      const check = entry.reviewed ? '[✓]' : '[ ]';
+      lines.push(`${check} ${num}. ${entry.aiSummary ?? entry.rawText} (${tags})`);
+      if (entry.fixPlan.trim()) {
+        lines.push(`    → 고칠 점: ${entry.fixPlan.trim()}`);
+      }
+    });
+  }
+  if (meta?.weeklyCommitment.trim()) {
+    lines.push('', `다음 주 다짐: ${meta.weeklyCommitment.trim()}`);
+  }
+  return lines.join('\n');
+}

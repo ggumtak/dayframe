@@ -60,6 +60,8 @@ const shots = [
   { name: 'completed', path: '/completed' },
   { name: 'search', path: '/search', steps: [{ fill: { label: '검색어', value: '보고서' } }, { wait: 400 }] },
   { name: 'focus', path: '/focus' },
+  { name: 'diary', path: '/diary' },
+  { name: 'diary-mistake', path: '/diary?section=mistake' },
   { name: 'settings', path: '/settings' },
   { name: 'appearance', path: '/appearance' },
   { name: 'ai-hub', path: '/assistant', steps: saveKey },

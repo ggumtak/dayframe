@@ -20,6 +20,7 @@ import { persistOptions, queryClient, resumeWrites } from '@/data/client';
 import { SessionProvider, useSession } from '@/data/session';
 import { CrashScreen } from '@/features/diagnostics/CrashScreen';
 import { installGlobalErrorHandlers } from '@/features/diagnostics/errorLog';
+import { preloadDiaryStores } from '@/features/diary/store';
 import { FocusRuntimeProvider, MINI_BAR_HEIGHT, useFocusStatus } from '@/features/focus/runtime';
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
 import { QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
@@ -32,6 +33,7 @@ import { runSelfCheck } from '@/lib/selfCheck';
 import { fontExtraLight, ThemeProvider, useTheme } from '@/theme';
 
 installGlobalErrorHandlers();
+preloadDiaryStores();
 void SplashScreen.preventAutoHideAsync();
 keepPhonesPortrait();
 if (process.env.EXPO_PUBLIC_SELF_CHECK === '1') runSelfCheck();
@@ -78,13 +80,14 @@ function SignedInToast() {
   const { column } = useLayout();
   const inTabs = segments[0] === '(tabs)';
   const onFocusTab = inTabs && segments[1] === 'focus';
+  const onDiaryTab = inTabs && segments[1] === 'diary';
   const miniBarOffset = inTabs && isActive && !onFocusTab ? MINI_BAR_HEIGHT : 0;
   // Lifts above BatchBar when multi-select hides the FAB, and leaves room for the FAB and focus mini-bar otherwise;
   // on a tablet it stays inside the centred column.
   return (
     <ToastHost
       bottomOffset={(fabHidden ? TAB_BAR_HEIGHT + 92 : TAB_BAR_HEIGHT) + miniBarOffset}
-      rightInset={column.inset + (fabHidden ? 0 : 70)}
+      rightInset={column.inset + (fabHidden || onDiaryTab ? 0 : 70)}
       leftInset={column.inset}
     />
   );

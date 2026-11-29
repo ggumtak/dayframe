@@ -1,0 +1,133 @@
+import { uuid } from '@/lib/ids';
+import { createLocalStore } from '@/lib/localStore';
+
+import {
+  addMistakeEntry,
+  applyOrganizedWeek,
+  deleteDiaryEntry,
+  deleteMistakeEntry,
+  type DiaryMap,
+  EMPTY_MISTAKE_STATE,
+  markWeekOrganizeError,
+  markWeekOrganizing,
+  markWeekPending,
+  mergeDiaryMaps,
+  mergeMistakeStates,
+  type MistakeStoreState,
+  type OrganizedMistakeWeekInput,
+  parseDiaryMap,
+  parseMistakeStoreState,
+  setWeeklyCommitment,
+  toggleMistakeReviewed,
+  updateMistakeFixPlan,
+  updateMistakeRawText,
+  upsertDiaryEntry,
+} from './model';
+
+export const DIARY_STORAGE_KEY = 'dayframe-diary-entries-v1';
+export const MISTAKE_STORAGE_KEY = 'dayframe-mistake-notes-v1';
+
+const diaryStore = createLocalStore<DiaryMap>({
+  key: DIARY_STORAGE_KEY,
+  initial: {},
+  parse: parseDiaryMap,
+  mergeOnHydrate: mergeDiaryMaps,
+  accountScoped: true,
+});
+
+const mistakeStore = createLocalStore<MistakeStoreState>({
+  key: MISTAKE_STORAGE_KEY,
+  initial: EMPTY_MISTAKE_STATE,
+  parse: parseMistakeStoreState,
+  mergeOnHydrate: mergeMistakeStates,
+  accountScoped: true,
+});
+
+/** Triggers AsyncStorage hydration early during app startup so saved diaries are warm before the tab opens. */
+export function preloadDiaryStores(): void {
+  diaryStore.get();
+  mistakeStore.get();
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// 생각일기 (Thought Diary) store actions
+
+export function useDiaryMap(): DiaryMap {
+  return diaryStore.useValue();
+}
+
+export function getDiaryMap(): DiaryMap {
+  return diaryStore.get();
+}
+
+export function saveDiaryContent(date: string, content: string, promptUsed?: string | null): void {
+  const nowIso = new Date().toISOString();
+  diaryStore.set((prev) => upsertDiaryEntry(prev, date, content, nowIso, promptUsed));
+}
+
+export function removeDiaryEntry(date: string): void {
+  diaryStore.set((prev) => deleteDiaryEntry(prev, date));
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// 실수노트 (Mistake Note) store actions
+
+export function useMistakeStore(): MistakeStoreState {
+  return mistakeStore.useValue();
+}
+
+export function getMistakeStore(): MistakeStoreState {
+  return mistakeStore.get();
+}
+
+export function createMistake(date: string, rawText: string): string {
+  const id = uuid();
+  const nowIso = new Date().toISOString();
+  mistakeStore.set((prev) => addMistakeEntry(prev, { id, date, rawText, nowIso }));
+  return id;
+}
+
+export function editMistake(id: string, rawText: string): void {
+  const nowIso = new Date().toISOString();
+  mistakeStore.set((prev) => updateMistakeRawText(prev, id, rawText, nowIso));
+}
+
+export function saveMistakeFixPlan(id: string, fixPlan: string): void {
+  const nowIso = new Date().toISOString();
+  mistakeStore.set((prev) => updateMistakeFixPlan(prev, id, fixPlan, nowIso));
+}
+
+export function toggleMistakeDone(id: string): void {
+  const nowIso = new Date().toISOString();
+  mistakeStore.set((prev) => toggleMistakeReviewed(prev, id, nowIso));
+}
+
+export function removeMistake(id: string): void {
+  mistakeStore.set((prev) => deleteMistakeEntry(prev, id));
+}
+
+export function saveWeeklyCommitment(weekSaturday: string, weeklyCommitment: string): void {
+  const nowIso = new Date().toISOString();
+  mistakeStore.set((prev) => setWeeklyCommitment(prev, weekSaturday, weeklyCommitment, nowIso));
+}
+
+export function setWeekOrganizing(weekSaturday: string): void {
+  mistakeStore.set((prev) => markWeekOrganizing(prev, weekSaturday));
+}
+
+export function setWeekPending(weekSaturday: string): void {
+  mistakeStore.set((prev) => markWeekPending(prev, weekSaturday));
+}
+
+export function setWeekOrganizeError(weekSaturday: string): void {
+  mistakeStore.set((prev) => markWeekOrganizeError(prev, weekSaturday));
+}
+
+export function applySonnetOrganizedWeek(
+  weekSaturday: string,
+  organized: OrganizedMistakeWeekInput,
+  sentRawById?: ReadonlyMap<string, string>,
+): void {
+  const nowIso = new Date().toISOString();
+  mistakeStore.set((prev) => applyOrganizedWeek(prev, weekSaturday, organized, nowIso, sentRawById));
+}

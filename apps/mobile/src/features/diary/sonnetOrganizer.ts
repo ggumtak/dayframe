@@ -1,0 +1,263 @@
+// Race-safe coordinator that automatically sends a review week's raw mistake notes to Claude Sonnet
+// (`claude-sonnet-5-5`), numbers and summarizes them for Saturday review, and detects recurring patterns.
+import { useSyncExternalStore } from 'react';
+
+import { type AiResult, runAi } from '@/features/ai/client';
+import { AiError, type AiErrorKind } from '@/features/ai/errors';
+import { readKey } from '@/features/ai/keyStore';
+import type { AiModelId } from '@/features/ai/models';
+import { MISTAKE_ORGANIZE_SYSTEM, mistakeOrganizeUser } from '@/features/ai/prompts';
+import { mistakeOrganizeSchema, type OrganizedMistakeWeek } from '@/features/ai/schemas';
+import { nowContext } from '@/features/ai/time';
+import { deviceTimeZone, Temporal } from '@/lib/dates';
+import { registerAccountStoreReload, registerAccountStoreReset } from '@/lib/localStore';
+
+import { mistakesForWeek, priorWeekMistakeContext } from './model';
+import {
+  applySonnetOrganizedWeek,
+  getMistakeStore,
+  setWeekOrganizeError,
+  setWeekOrganizing,
+  setWeekPending,
+} from './store';
+
+/** Mistake Note organization is explicitly pinned to Claude Sonnet. */
+export const MISTAKE_ORGANIZER_MODEL: AiModelId = 'claude-sonnet-5-5';
+
+export interface WeekOrganizerStatus {
+  running: boolean;
+  errorKind: AiErrorKind | null;
+  errorDetail: string | null;
+  lastResult: Pick<AiResult<OrganizedMistakeWeek>, 'model' | 'usage'> | null;
+}
+
+const IDLE_STATUS: WeekOrganizerStatus = {
+  running: false,
+  errorKind: null,
+  errorDetail: null,
+  lastResult: null,
+};
+
+const statuses = new Map<string, WeekOrganizerStatus>();
+const controllers = new Map<string, AbortController>();
+const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const runGenerations = new Map<string, number>();
+const listeners = new Set<() => void>();
+
+function notify() {
+  listeners.forEach((listener) => listener());
+}
+
+function setStatus(weekSaturday: string, next: WeekOrganizerStatus) {
+  statuses.set(weekSaturday, next);
+  notify();
+}
+
+function bumpGeneration(weekSaturday: string): number {
+  const next = (runGenerations.get(weekSaturday) ?? 0) + 1;
+  runGenerations.set(weekSaturday, next);
+  return next;
+}
+
+function abortInFlight(weekSaturday: string): void {
+  const timer = debounceTimers.get(weekSaturday);
+  if (timer) {
+    clearTimeout(timer);
+    debounceTimers.delete(weekSaturday);
+  }
+  const controller = controllers.get(weekSaturday);
+  if (controller) {
+    controller.abort();
+    controllers.delete(weekSaturday);
+  }
+}
+
+/** Aborts every pending timer/request and wipes UI status on sign-out, account switch, or backup restore. */
+export function resetAllWeekOrganizers(): void {
+  for (const [week] of debounceTimers) bumpGeneration(week);
+  for (const [week] of controllers) bumpGeneration(week);
+  for (const [week] of statuses) bumpGeneration(week);
+  for (const timer of debounceTimers.values()) clearTimeout(timer);
+  debounceTimers.clear();
+  for (const controller of controllers.values()) controller.abort();
+  controllers.clear();
+  if (statuses.size > 0) {
+    statuses.clear();
+    notify();
+  }
+}
+
+registerAccountStoreReset(resetAllWeekOrganizers);
+registerAccountStoreReload(resetAllWeekOrganizers);
+
+export function useWeekOrganizerStatus(weekSaturday: string): WeekOrganizerStatus {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    () => statuses.get(weekSaturday) ?? IDLE_STATUS,
+    () => IDLE_STATUS,
+  );
+}
+
+export function clearWeekOrganizerError(weekSaturday: string): void {
+  const current = statuses.get(weekSaturday);
+  if (!current || (!current.errorKind && !current.errorDetail)) return;
+  setStatus(weekSaturday, { ...current, errorKind: null, errorDetail: null });
+}
+
+export function cancelWeekOrganization(weekSaturday: string): void {
+  bumpGeneration(weekSaturday);
+  abortInFlight(weekSaturday);
+  setWeekPending(weekSaturday);
+  const current = statuses.get(weekSaturday);
+  if (current && (current.running || current.errorKind || current.errorDetail)) {
+    setStatus(weekSaturday, { ...current, running: false, errorKind: null, errorDetail: null });
+  }
+}
+
+export interface OrganizeWeekOptions {
+  /** Silent background auto-trigger (skips cleanly when no API key is saved). */
+  silent?: boolean;
+  /** Optional debounce in ms when rapidly capturing multiple mistakes in a row. */
+  delayMs?: number;
+}
+
+/**
+ * Organizes all mistake notes belonging to `weekSaturday` using Claude Sonnet.
+ * Immediately invalidates/aborts any stale in-flight run before debouncing so concurrent additions or edits
+ * can never be overwritten by an earlier response.
+ */
+export function scheduleWeekOrganization(weekSaturday: string, options: OrganizeWeekOptions = {}): void {
+  const { silent = false, delayMs = 0 } = options;
+  bumpGeneration(weekSaturday);
+  abortInFlight(weekSaturday);
+  setWeekPending(weekSaturday);
+  const current = statuses.get(weekSaturday);
+  if (current?.running) {
+    setStatus(weekSaturday, { ...current, running: false });
+  }
+  if (delayMs > 0) {
+    const timer = setTimeout(() => {
+      debounceTimers.delete(weekSaturday);
+      void organizeWeekWithSonnet(weekSaturday, { silent });
+    }, delayMs);
+    debounceTimers.set(weekSaturday, timer);
+    return;
+  }
+  void organizeWeekWithSonnet(weekSaturday, { silent });
+}
+
+export async function organizeWeekWithSonnet(
+  weekSaturday: string,
+  options: { silent?: boolean } = {},
+): Promise<boolean> {
+  const { silent = false } = options;
+  // Claim a fresh generation and abort any prior run synchronously BEFORE awaiting readKey().
+  const generation = bumpGeneration(weekSaturday);
+  abortInFlight(weekSaturday);
+
+  const key = await readKey();
+  if (runGenerations.get(weekSaturday) !== generation) return false;
+
+  const snapshot = getMistakeStore();
+  const entries = mistakesForWeek(snapshot, weekSaturday);
+  if (entries.length === 0) {
+    clearWeekOrganizerError(weekSaturday);
+    return false;
+  }
+
+  if (!key) {
+    if (!silent) {
+      setStatus(weekSaturday, {
+        running: false,
+        errorKind: 'no_key',
+        errorDetail: null,
+        lastResult: statuses.get(weekSaturday)?.lastResult ?? null,
+      });
+    }
+    return false;
+  }
+
+  const controller = new AbortController();
+  controllers.set(weekSaturday, controller);
+
+  setWeekOrganizing(weekSaturday);
+  setStatus(weekSaturday, {
+    running: true,
+    errorKind: null,
+    errorDetail: null,
+    lastResult: statuses.get(weekSaturday)?.lastResult ?? null,
+  });
+
+  const sentRawById = new Map(entries.map((entry) => [entry.id, entry.rawText]));
+  const sentSignature = entries.map((entry) => `${entry.id}:${entry.rawText}`).join('\n');
+
+  try {
+    const zone = deviceTimeZone();
+    const now = nowContext(Temporal.Now.instant(), zone);
+    const prior = priorWeekMistakeContext(snapshot, weekSaturday);
+    const userMessage = mistakeOrganizeUser(
+      now,
+      weekSaturday,
+      entries.map((entry) => ({ id: entry.id, date: entry.date, rawText: entry.rawText })),
+      prior,
+    );
+    const result = await runAi<OrganizedMistakeWeek>({
+      feature: 'mistakeOrganize',
+      system: MISTAKE_ORGANIZE_SYSTEM,
+      user: userMessage,
+      schema: mistakeOrganizeSchema(entries.map((entry) => entry.id)),
+      effort: 'low',
+      signal: controller.signal,
+      modelOverride: MISTAKE_ORGANIZER_MODEL,
+    });
+
+    if (runGenerations.get(weekSaturday) !== generation) return false;
+
+    applySonnetOrganizedWeek(weekSaturday, result.data, sentRawById);
+    setStatus(weekSaturday, {
+      running: false,
+      errorKind: null,
+      errorDetail: null,
+      lastResult: { model: result.model, usage: result.usage },
+    });
+
+    // If the user added or edited another mistake in this week while Sonnet was working, organize once more.
+    const latestEntries = mistakesForWeek(getMistakeStore(), weekSaturday);
+    const latestSignature = latestEntries.map((entry) => `${entry.id}:${entry.rawText}`).join('\n');
+    if (latestEntries.length > 0 && latestSignature !== sentSignature) {
+      scheduleWeekOrganization(weekSaturday, { silent: true, delayMs: 400 });
+    }
+    return true;
+  } catch (error) {
+    if (runGenerations.get(weekSaturday) !== generation) return false;
+    const kind = error instanceof AiError ? error.kind : 'server';
+    const detail = error instanceof AiError ? error.detail : null;
+    if (kind === 'cancelled') {
+      setWeekPending(weekSaturday);
+      setStatus(weekSaturday, {
+        running: false,
+        errorKind: null,
+        errorDetail: null,
+        lastResult: statuses.get(weekSaturday)?.lastResult ?? null,
+      });
+      return false;
+    }
+    setWeekOrganizeError(weekSaturday);
+    setStatus(weekSaturday, {
+      running: false,
+      errorKind: kind,
+      errorDetail: detail,
+      lastResult: statuses.get(weekSaturday)?.lastResult ?? null,
+    });
+    return false;
+  } finally {
+    if (controllers.get(weekSaturday) === controller) {
+      controllers.delete(weekSaturday);
+    }
+  }
+}
