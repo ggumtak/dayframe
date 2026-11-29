@@ -16,7 +16,7 @@ interface Palette {
 // The app's own tokens (src/theme/tokens.ts, 타임페이지), copied because widgets are drawn natively, outside the
 // theme. The same budget as the app: neutral rows, the accent only for the add button and progress, red only overdue.
 const light: Palette = {
-  background: '#F5F0E4', text: '#1A2D27', muted: '#56655E', faint: '#7C877F', control: '#7C877F', accent: '#8A6A1E', accentText: '#8A6A1E',
+  background: '#F5F0E4', text: '#14251F', muted: '#3B4B43', faint: '#56655C', control: '#68766A', accent: '#8A6A1E', accentText: '#8A6A1E',
   onAccent: '#FFFCF4', danger: '#B2412F', border: '#DDD5C3', track: '#FAF6EC',
 };
 const dark: Palette = {
@@ -326,7 +326,7 @@ function Habits({ rows, signedIn, notice, palette }: HabitsWidgetProps & { palet
                     style={{ width: 'match_parent', flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: 16, height: 46 }}>
                     <SvgWidget
                       svg={progressRing(row.ratio, palette)} clickAction={ACTIONS.habit} clickActionData={{ id: row.id }}
-                      accessibilityLabel={row.name + ' 기록'} style={{ height: 46, width: 40, paddingHorizontal: 8, paddingVertical: 11 }} />
+                      accessibilityLabel={row.name + (row.ratio >= 1 ? ' 오늘 기록 취소' : ' 오늘 기록')} style={{ height: 46, width: 40, paddingHorizontal: 8, paddingVertical: 11 }} />
                     <FlexWidget style={{ flex: 1, height: 46, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: palette.border }}>
                       <FlexWidget style={{ flex: 1 }}>
                         <TextWidget text={row.name} maxLines={1} truncate="END" style={{ fontSize: 14, color: met ? palette.muted : palette.text }} />

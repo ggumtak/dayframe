@@ -66,6 +66,17 @@ for (const dark of [false, true]) {
   });
 }
 
+test('light task titles, secondary text and small labels remain readable on every paper and selected surface', () => {
+  for (const palette of ACCENTS) {
+    const c = colorsFor(false, palette.id);
+    for (const page of [c.background, c.surface, c.surfaceElevated, c.surfaceMuted, c.accentSoft]) {
+      assert.ok(ratio(c.text, page) >= 12, `task title on ${page}`);
+      assert.ok(ratio(c.textMuted, page) >= 7, `time on ${page}`);
+      assert.ok(ratio(c.textFaint, page) >= 4.5, `small label on ${page}`);
+    }
+  }
+});
+
 test('dark mode is tuned on its own: desaturated red, ivory text, no pure black or white anywhere', () => {
   const light = colorsFor(false, 'gold');
   const dark = colorsFor(true, 'gold');

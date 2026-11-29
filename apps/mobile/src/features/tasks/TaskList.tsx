@@ -234,7 +234,7 @@ export interface TaskRowsProps {
 export const TaskRows = memo(function TaskRows({
   model, tasks, hideDate, hideProject, sortable, selectedIds, onToggleSelect, onSurface, focusedTaskId, variant,
 }: TaskRowsProps) {
-  const { colors } = useTheme();
+  const { colors, taskTitleFace } = useTheme();
   const {
     children, completedChildren, progress, projectNames, expanded, isMit, isEvening,
     open, toggleSubtasks, addSubtask, createSubtask, complete, postpone, remove, reopen, reorder, setScheduling, setMenu,
@@ -300,7 +300,7 @@ export const TaskRows = memo(function TaskRows({
                     }}
                     style={({ pressed }) => [styles.doneSubRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
                     <Checkbox checked done size={19} onPress={() => reopen(child)} label={child.title + ' 완료 해제'} />
-                    <Text numberOfLines={1} style={[type.taskTitle as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
+                    <Text numberOfLines={1} style={[type.taskTitle as TextStyle, taskTitleFace, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
                       {child.title}
                     </Text>
                   </Pressable>

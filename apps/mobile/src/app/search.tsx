@@ -64,7 +64,7 @@ const filterLabels: Record<QuickFilterKey, string> = {
  * recent searches, and inspectable completed-task results.
  */
 export default function Search() {
-  const { colors, isDark } = useTheme();
+  const { colors, isDark, taskTitleFace } = useTheme();
   const isFocused = useScreenFocused();
   useScreenContext('search', isFocused);
   const prefs = usePersonalPrefs();
@@ -551,7 +551,7 @@ export default function Search() {
                             setInspectingDone(task);
                           }}
                           style={({ pressed }) => [styles.completedBody, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-                          <Text numberOfLines={1} style={[type.taskTitle as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
+                          <Text numberOfLines={1} style={[type.taskTitle as TextStyle, taskTitleFace, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
                             {task.title}
                           </Text>
                           <Txt variant="caption" tone="faint" tabular>{doneDay}</Txt>

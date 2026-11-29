@@ -15,10 +15,18 @@ export function periodStart(habit: Pick<Habit, 'cadence'>, date: string): string
   return (habit.cadence === 'weekly' ? mondayOf(day) : day).toString();
 }
 
+/** Weekly habits have one check-in per day, independently of their weekly target. */
+export function dayTarget(habit: Pick<Habit, 'cadence' | 'target_count'>): number {
+  return habit.cadence === 'weekly' ? 1 : habit.target_count;
+}
+
 /** Check-ins counted toward the period (day or week) that holds `date`. */
 export function periodProgress(habit: Pick<Habit, 'cadence'>, logs: HabitLog[], date: string): number {
   const start = periodStart(habit, date);
-  return logs.reduce((sum, log) => (periodStart(habit, log.log_date) === start ? sum + log.count : sum), 0);
+  const end = habit.cadence === 'weekly' ? Temporal.PlainDate.from(start).add({ days: 6 }).toString() : start;
+  return logs.reduce((sum, log) => (
+    log.status === 'completed' && log.log_date >= start && log.log_date <= end ? sum + log.count : sum
+  ), 0);
 }
 
 /**
@@ -31,8 +39,8 @@ export function dayState(habit: Pick<Habit, 'cadence' | 'target_count'>, log: Pi
   if (!log) return 'empty';
   if (log.status === 'skipped') return 'skipped';
   if (log.status === 'frozen') return 'frozen';
-  if (habit.cadence === 'weekly' || log.count >= habit.target_count) return 'met';
-  return 'partial';
+  if (log.count <= 0) return 'empty';
+  return log.count >= dayTarget(habit) ? 'met' : 'partial';
 }
 
 export const dayMet = (habit: Pick<Habit, 'cadence' | 'target_count'>, log: Pick<HabitLog, 'status' | 'count'> | undefined): boolean =>

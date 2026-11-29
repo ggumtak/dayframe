@@ -1,13 +1,11 @@
-// Draws the Android status-bar notification icon (assets/images/notification-icon.png) from the SVG below.
+// Draws the Android status-bar notification icon (assets/images/notification-icon.png) from the same checklist as the launcher.
 //
 //   node scripts/notification-icon.mjs                     # writes the PNG
 //   node scripts/notification-icon.mjs --preview <file>    # also a sheet at 24, 48 and 96 px on dark and light bars
 //
 // Android draws a notification's small icon as a silhouette of its alpha channel (white on a dark status bar, grey
 // on a light one, the plugin's `color` in the shade), so the icon is a white glyph on a transparent background.
-// It is the app icon's mark (day-frame capsule with the sun low in it, android-icon-monochrome.png) on a 24 dp grid:
-// 96 px = 4 px per dp, the mark filling 20 dp tall with 2 dp padding and a stroke of 2.5 dp so it still reads at 24 dp. expo-notifications
-// scales it to 24 dp per density (mdpi 24 px ... xxxhdpi 96 px).
+// Crop the adaptive launcher's safe-zone padding for the status bar. The checklist occupies 20 of 24 dp.
 // Needs Playwright with Chromium (not an app dependency).
 import { execSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -15,14 +13,14 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { checklistMark } from './icon/checklist.mjs';
+
 const here = dirname(fileURLToPath(import.meta.url));
 const output = join(here, '../assets/images/notification-icon.png');
 const SIZE = 96;
 
-// 96 × 96: the capsule's outer edge spans y 8..88 (2 dp padding); the stroke (10 = 2.5 dp) is centred on the path.
-export const NOTIFICATION_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">
-  <rect x="27" y="13" width="42" height="70" rx="21" fill="none" stroke="#fff" stroke-width="10"/>
-  <circle cx="48" cy="62" r="10" fill="#fff"/>
+export const NOTIFICATION_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="12 11.5 84 84">
+  ${checklistMark('#fff', '#fff')}
 </svg>`;
 
 async function loadPlaywright() {

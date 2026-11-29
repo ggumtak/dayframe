@@ -22,13 +22,13 @@ const lightBase = {
   /** Hairlines and dividers (decorative, exempt from 3:1). */
   border: '#DDD5C3',
   /** Unchecked checkbox rings, switches off, input outlines: 3:1 on every page tone. */
-  control: '#7C8575',
+  control: '#68766A',
   /** Titles, task titles, priority marks. */
-  text: '#1A2D27',
+  text: '#14251F',
   /** Meta: time, duration, repeat, group headings; icons next to body text. */
-  textMuted: '#56655E',
+  textMuted: '#3B4B43',
   /** Counts, tags, placeholders, timestamps, completed items; icons next to meta text. */
-  textFaint: '#7C877F',
+  textFaint: '#56655C',
   /** Text and icons on an `accent` fill. */
   onAccent: '#FFFCF4',
   /** Overdue dates and the overdue count, destructive labels. Small marks only, never a background. */

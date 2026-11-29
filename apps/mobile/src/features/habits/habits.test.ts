@@ -5,7 +5,7 @@ import { Temporal } from '@js-temporal/polyfill';
 
 import type { HabitLog } from '@/lib/shared';
 import {
-  dayMet, dayState, earliestStart, logsByDate, monthCells, outsideHabit, periodProgress, periodStart, weekDates,
+  dayMet, dayState, dayTarget, earliestStart, logsByDate, monthCells, outsideHabit, periodProgress, periodStart, weekDates,
 } from './goal.ts';
 import { HABIT_COLORS, HABIT_EMOJIS, HABIT_QUOTES, initialOf, nextQuote } from './palette.ts';
 import { featuredRoutines, galleryCategories, routineGroups, routineLabel, sameRoutine } from './routines.ts';
@@ -25,6 +25,8 @@ test('periods: a daily habit counts the day, a weekly one the ISO week from Mond
   assert.equal(periodProgress(daily, logs, '2026-11-25'), 2);
   assert.equal(periodProgress(weekly, logs, '2026-11-25'), 3);
   assert.equal(periodProgress(weekly, logs, '2026-11-22'), 2);
+  assert.equal(periodProgress(weekly, [...logs, log('2026-11-28', 1, 'skipped')], '2026-11-29'), 3);
+  assert.equal(periodProgress(weekly, [log('2026-12-31'), log('2027-01-01'), log('2027-01-04')], '2027-01-03'), 2);
 });
 
 test('a day is met at the daily goal, partial below it, and a weekly tick always meets the day', () => {
@@ -37,6 +39,20 @@ test('a day is met at the daily goal, partial below it, and a weekly tick always
   assert.equal(dayMet(daily, log('2026-11-23', 4)), true);
   assert.equal(dayMet(daily, log('2026-11-23', 0, 'frozen')), false);
   assert.equal(logsByDate([log('2026-11-23', 2)]).get('2026-11-23')?.count, 2);
+});
+
+test('today can be checked and cleared after earlier gym days have already met the weekly goal', () => {
+  const earlier = ['2026-11-23', '2026-11-24', '2026-11-26'].map((date) => log(date));
+  const date = '2026-11-29';
+  const withToday = [...earlier, log(date)];
+  for (const [logs, checked, total] of [[earlier, false, 3], [withToday, true, 4], [earlier, false, 3]] as const) {
+    const today = logs.find((item) => item.log_date === date);
+    assert.equal(dayMet(weekly, today), checked);
+    assert.equal((today?.count ?? 0) / dayTarget(weekly), checked ? 1 : 0);
+    assert.equal(periodProgress(weekly, logs, date), total);
+  }
+  assert.equal(dayMet(weekly, log(date, 0)), false);
+  assert.equal(dayTarget(daily), 3);
 });
 
 test('week and month grids are Monday-first and padded to whole weeks', () => {

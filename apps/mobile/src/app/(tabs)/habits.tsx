@@ -4,8 +4,8 @@ import { Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSh
 
 import { Button, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, Sheet, Txt } from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
-import { nextCheckIn } from '@/features/habits/checkIn';
-import { logsByDate, periodProgress } from '@/features/habits/goal';
+import { checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
+import { dayMet, logsByDate, periodProgress } from '@/features/habits/goal';
 import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habits/HabitCard';
 import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
@@ -58,9 +58,7 @@ export default function Habits() {
   const isSettledToday = (habit: Habit) => {
     const date = habitDateFor(habit);
     const logs = details.get(habit.id)?.logs ?? NO_LOGS;
-    const progress = periodProgress(habit, logs, date);
-    const todayCount = logsByDate(logs).get(date)?.count ?? 0;
-    return progress >= habit.target_count || (habit.cadence === 'weekly' && todayCount > 0);
+    return dayMet(habit, logs.find((log) => log.log_date === date));
   };
 
   // Weekly completion summary across all active habits respecting user startOfWeek and dayStartHour.
@@ -170,7 +168,7 @@ export default function Habits() {
             const date = habitDateFor(habit);
             const logs = details.get(habit.id)?.logs ?? NO_LOGS;
             const todayLog = logsByDate(logs).get(date);
-            const todayCount = todayLog?.count ?? 0;
+            const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
             const progress = periodProgress(habit, logs, date);
             const isMultiDaily = habit.cadence === 'daily' && habit.target_count > 1;
             if (isMultiDaily && progress >= habit.target_count) {
@@ -184,12 +182,7 @@ export default function Habits() {
             if (next.reaches) haptic.success();
             else haptic.light();
             habitActions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
-            const msg = next.status === null
-              ? `‘${habit.name}’ 오늘 기록을 취소했습니다.`
-              : isMultiDaily
-                ? `‘${habit.name}’ ${next.count}/${habit.target_count}회 기록했습니다.`
-                : `‘${habit.name}’ 오늘 기록을 남겼습니다.`;
-            showHabitUndoToast(msg, () => {
+            showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
               habitActions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
             });
           }

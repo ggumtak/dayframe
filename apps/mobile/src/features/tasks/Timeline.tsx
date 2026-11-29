@@ -22,7 +22,7 @@ import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import type { FocusSession, Task, TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { elevation, priorityMarkStyle, radius, space, taskTitleFace, type, useTheme } from '@/theme';
+import { elevation, priorityMarkStyle, radius, space, type, useTheme } from '@/theme';
 
 import { OverdueBar } from './OverdueBar';
 import { priorityMark } from './priority';
@@ -144,7 +144,7 @@ function HorizontalTaskBar({
   onRescheduleTime?: (task: Task, minutes: number) => void;
   onDragPreview: (preview: { title: string; start: number; duration: number } | null) => void;
 }) {
-  const { colors } = useTheme();
+  const { colors, taskTitleFace } = useTheme();
   const { entry, leftPct, widthPct, isFirst, isLast } = slice;
   const { task, start, duration, completed, undoable, occurrenceDueAt } = entry;
   const mark = priorityMark(task.priority);
@@ -313,7 +313,7 @@ export function Timeline({
   onMoveOverdueToday?: () => void;
   keyboardActive?: boolean;
 }) {
-  const { colors } = useTheme();
+  const { colors, taskTitleFace } = useTheme();
   const { keyboardMode } = useKeyboard();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const flow = useTaskFlow();

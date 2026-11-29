@@ -4,6 +4,8 @@
 // `npx expo-updates fingerprint:generate`, so the two always agree.
 /** @type {import('expo/fingerprint').Config} */
 module.exports = {
+  // The notifications plugin embeds this mask in Android resources; replacing it requires an APK.
+  extraSources: [{ type: 'file', filePath: 'assets/images/notification-icon.png', reasons: ['Android notification icon'] }],
   sourceSkips: [
     'ExpoConfigVersions',
     'ExpoConfigRuntimeVersionIfString',

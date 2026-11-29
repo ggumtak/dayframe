@@ -13,7 +13,8 @@ import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
 import { habitLook } from './display';
-import { logsByDate, periodProgress } from './goal';
+import { checkInMessage } from './checkIn';
+import { dayMet, periodProgress } from './goal';
 import { HabitAvatar } from './HabitAvatar';
 import type { HabitMeta } from './habitMeta';
 
@@ -37,10 +38,7 @@ const TIMER_PRESETS: readonly { label: string; mode: TimerMode }[] = [
 ];
 
 function isSettledItem(item: RoutineRunnerItem): boolean {
-  const byDate = logsByDate(item.logs);
-  const todayCount = byDate.get(item.date)?.count ?? 0;
-  const progress = periodProgress(item.habit, item.logs, item.date);
-  return progress >= item.habit.target_count || (item.habit.cadence === 'weekly' && todayCount > 0);
+  return dayMet(item.habit, item.logs.find((log) => log.log_date === item.date));
 }
 
 /**
@@ -135,11 +133,10 @@ function RoutineRunnerBody({
   const countdownDone = timerMode?.kind === 'countdown' && countdownRemaining === 0 && elapsedMs > 0;
 
   const states = useMemo(() => orderedItems.map((item) => {
-    const byDate = logsByDate(item.logs);
-    const todayLog = byDate.get(item.date);
-    const todayCount = todayLog?.count ?? 0;
+    const todayLog = item.logs.find((log) => log.log_date === item.date);
+    const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
     const progress = periodProgress(item.habit, item.logs, item.date);
-    const settled = progress >= item.habit.target_count || (item.habit.cadence === 'weekly' && todayCount > 0);
+    const settled = dayMet(item.habit, todayLog);
     return { item, todayLog, todayCount, progress, settled };
   }), [orderedItems]);
 
@@ -187,7 +184,7 @@ function RoutineRunnerBody({
       const targetCount = habit.cadence === 'weekly' ? 1 : Math.max(todayCount + 1, habit.target_count);
       haptic.success();
       actions.setLog({ habitId: habit.id, date, status: 'completed', count: targetCount });
-      showToast(`‘${habit.name}’ 완료했습니다.`, {
+      showToast(checkInMessage(habit, current.progress, targetCount), {
         actionLabel: '실행 취소',
         onAction: () => {
           haptic.light();
