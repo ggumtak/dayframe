@@ -134,13 +134,14 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
   const selectionRef = useRef<{ start: number; end: number } | null>(null);
 
   const hasText = draft.trim().length > 0;
-  // Sizing the bottom anchor block (today) to the viewport height makes scrollToEnd() pin today's
-  // divider right at the top of the screen while keeping yesterday immediately above on scroll-up.
+  // Sizing the bottom anchor block (today) to `viewportHeight - bottomPadding` makes
+  // `scrollToOffset(contentHeight - viewportHeight)` pin today's divider right at y=0 of the viewport
+  // while keeping yesterday immediately above when scrolling up.
   const blockMinHeight = viewportHeight && viewportHeight > 0
-    ? Math.max(200, viewportHeight - space.lg - space.xs)
+    ? Math.max(200, viewportHeight - space.lg)
     : undefined;
-  const minHeight = viewportHeight && viewportHeight > 0
-    ? Math.max(140, viewportHeight - 96)
+  const minHeight = blockMinHeight
+    ? Math.max(140, blockMinHeight - 60)
     : (isToday ? 180 : (hasText || isActive ? 44 : 36));
 
   const flush = useCallback(() => {
@@ -361,6 +362,7 @@ export function ThoughtDiaryView({
   const [loadedDays, setLoadedDays] = useState(INITIAL_DAYS);
   const [displayDateIso, setDisplayDateIso] = useState(activeDateIso);
   const [listHeight, setListHeight] = useState(0);
+  const [initialPositioned, setInitialPositioned] = useState(false);
   const [savePhase, setSavePhase] = useState<SavePhase>('idle');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -375,8 +377,11 @@ export function ThoughtDiaryView({
   const handlesRef = useRef<Map<string, DayBlockHandle>>(new Map());
   const activeDateRef = useRef(activeDateIso);
   const pendingJumpRef = useRef<{ iso: string; focus: boolean; toEnd?: boolean } | null>(null);
-  const settledRef = useRef(false);
+  const pendingBottomSyncRef = useRef(false);
+  const initialPositionedRef = useRef(false);
+  const hasReachedBottomRef = useRef(false);
   const userScrolledRef = useRef(false);
+  const listHeightRef = useRef(0);
   const scrollOffsetRef = useRef(0);
   const contentHeightRef = useRef(0);
   const webPrependPrevHeightRef = useRef<number | null>(null);
@@ -397,19 +402,44 @@ export function ThoughtDiaryView({
     [diaryMap, searchOpen, searchQuery],
   );
 
-  // Allow initial layout + web font resize to finish settling at bottom (today at top of viewport) before upward prepend.
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      settledRef.current = true;
-    }, 650);
-    return () => clearTimeout(timer);
+  // Never rely on FlatList.scrollToEnd() without getItemLayout — React Native's VirtualizedList
+  // estimates the last cell height and stops halfway down on Android. Use exact measured pixel offsets.
+  const scrollToBottomExact = useCallback((animated: boolean) => {
+    const ch = contentHeightRef.current;
+    const vh = listHeightRef.current;
+    if (ch <= 0 || vh <= 0) return false;
+    const targetY = Math.max(0, ch - vh);
+    listRef.current?.scrollToOffset({ offset: targetY, animated });
+    if (targetY > TOP_LOAD_THRESHOLD_PX) {
+      hasReachedBottomRef.current = true;
+    }
+    return true;
+  }, [listRef]);
+
+  const markInitialPositioned = useCallback(() => {
+    if (initialPositionedRef.current) return;
+    initialPositionedRef.current = true;
+    setInitialPositioned(true);
   }, []);
 
+  // Safety reveal once listHeight is measured so the list can never remain hidden if onScroll is skipped.
   useEffect(() => {
-    if (listHeight > 0 && !settledRef.current && !userScrolledRef.current && streamBottomIso === null) {
-      listRef.current?.scrollToEnd({ animated: false });
-    }
-  }, [listHeight, listRef, streamBottomIso]);
+    if (listHeight <= 0 || initialPositionedRef.current) return;
+    const timer = setTimeout(() => {
+      if (!userScrolledRef.current && streamBottomIso === null) {
+        scrollToBottomExact(false);
+      }
+      markInitialPositioned();
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [listHeight, markInitialPositioned, scrollToBottomExact, streamBottomIso]);
+
+  const handleContainerLayout = useCallback((e: { nativeEvent: { layout: { height: number } } }) => {
+    const h = Math.round(e.nativeEvent.layout.height);
+    if (h <= 0) return;
+    listHeightRef.current = h;
+    setListHeight((prev) => (Math.abs(prev - h) > 2 ? h : prev));
+  }, []);
 
   const registerHandle = useCallback((iso: string, handle: DayBlockHandle | null) => {
     if (handle) handlesRef.current.set(iso, handle);
@@ -452,10 +482,11 @@ export function ThoughtDiaryView({
     setDisplayDateIso(iso);
     onSelectDate(iso);
 
-    // Jumping back to today while anchored at today scrolls cleanly to bottom.
+    // Jumping back to today while anchored at today scrolls cleanly to exact bottom (today at top).
     if (iso === todayIso && streamBottomIso === null) {
       pendingJumpRef.current = null;
-      listRef.current?.scrollToEnd({ animated: true });
+      pendingBottomSyncRef.current = false;
+      scrollToBottomExact(true);
       if (shouldFocus) setTimeout(() => handlesRef.current.get(iso)?.focus(), 100);
       return;
     }
@@ -464,8 +495,9 @@ export function ThoughtDiaryView({
     if (diff >= 0 && diff < streamDates.length) {
       const idx = streamDates.length - 1 - diff;
       pendingJumpRef.current = null;
-      if (idx === streamDates.length - 1) listRef.current?.scrollToEnd({ animated: true });
-      else listRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0.2 });
+      pendingBottomSyncRef.current = false;
+      if (idx === streamDates.length - 1) scrollToBottomExact(true);
+      else listRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0 });
       if (shouldFocus) setTimeout(() => handlesRef.current.get(iso)?.focus(), 140);
       return;
     }
@@ -478,9 +510,10 @@ export function ThoughtDiaryView({
 
     // Far-past jump (> 60 days) or forward jump past a custom anchor: re-anchor cleanly at bottom.
     pendingJumpRef.current = { iso, focus: shouldFocus, toEnd: true };
+    pendingBottomSyncRef.current = true;
     setStreamBottomIso(iso === todayIso ? null : iso);
     setLoadedDays(INITIAL_DAYS);
-  }, [flushAllBlocks, listRef, onSelectDate, streamBottomDate, streamBottomIso, streamDates.length, todayIso]);
+  }, [flushAllBlocks, listRef, onSelectDate, scrollToBottomExact, streamBottomDate, streamBottomIso, streamDates.length, todayIso]);
 
   const handleReturnTodayPress = useCallback(() => {
     haptic.tap();
@@ -490,13 +523,15 @@ export function ThoughtDiaryView({
     onReturnToday();
     if (streamBottomIso !== null) {
       pendingJumpRef.current = { iso: todayIso, focus: false, toEnd: true };
+      pendingBottomSyncRef.current = true;
       setStreamBottomIso(null);
       setLoadedDays(INITIAL_DAYS);
     } else {
       pendingJumpRef.current = null;
-      listRef.current?.scrollToEnd({ animated: true });
+      pendingBottomSyncRef.current = false;
+      scrollToBottomExact(true);
     }
-  }, [flushAllBlocks, listRef, onReturnToday, streamBottomIso, todayIso]);
+  }, [flushAllBlocks, onReturnToday, scrollToBottomExact, streamBottomIso, todayIso]);
 
   // Execute deferred jump once FlatList receives the expanded/re-anchored `streamDates`.
   useEffect(() => {
@@ -507,16 +542,17 @@ export function ThoughtDiaryView({
     pendingJumpRef.current = null;
     const timer = setTimeout(() => {
       if (pending.toEnd || idx === streamDates.length - 1) {
-        listRef.current?.scrollToEnd({ animated: true });
+        pendingBottomSyncRef.current = false;
+        scrollToBottomExact(true);
       } else {
-        listRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0.2 });
+        listRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0 });
       }
       if (pending.focus) {
         setTimeout(() => handlesRef.current.get(pending.iso)?.focus(), 140);
       }
     }, 80);
     return () => clearTimeout(timer);
-  }, [listRef, streamDates]);
+  }, [listRef, scrollToBottomExact, streamDates]);
 
   // Keep activeDateRef synced and cancel in-flight prompt if user switches days.
   useEffect(() => {
@@ -544,11 +580,13 @@ export function ThoughtDiaryView({
           setDisplayDateIso(todayIso);
           if (streamBottomIso !== null) {
             pendingJumpRef.current = { iso: todayIso, focus: false, toEnd: true };
+            pendingBottomSyncRef.current = true;
             setStreamBottomIso(null);
             setLoadedDays(INITIAL_DAYS);
           } else {
             pendingJumpRef.current = null;
-            listRef.current?.scrollToEnd({ animated: true });
+            pendingBottomSyncRef.current = false;
+            scrollToBottomExact(true);
           }
         } else {
           jumpToDate(iso, false);
@@ -558,10 +596,18 @@ export function ThoughtDiaryView({
     return () => {
       actionsRef.current = null;
     };
-  }, [actionsRef, discardBlock, flushAllBlocks, jumpToDate, listRef, streamBottomIso, todayIso]);
+  }, [actionsRef, discardBlock, flushAllBlocks, jumpToDate, scrollToBottomExact, streamBottomIso, todayIso]);
 
-  // Flush all mounted day blocks when leaving the tab, backgrounding the app, or unmounting.
-  useFocusEffect(useCallback(() => () => flushAllBlocks(), [flushAllBlocks]));
+  // Re-verify bottom position on tab focus if user hasn't scrolled away, and flush all blocks on blur.
+  useFocusEffect(useCallback(() => {
+    if (!userScrolledRef.current && streamBottomIso === null && contentHeightRef.current > 0 && listHeightRef.current > 0) {
+      const targetY = Math.max(0, contentHeightRef.current - listHeightRef.current);
+      if (Math.abs(scrollOffsetRef.current - targetY) > 8) {
+        scrollToBottomExact(false);
+      }
+    }
+    return () => flushAllBlocks();
+  }, [flushAllBlocks, scrollToBottomExact, streamBottomIso]));
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
@@ -589,26 +635,60 @@ export function ThoughtDiaryView({
       listRef.current?.scrollToOffset({ offset: scrollOffsetRef.current + delta, animated: false });
       return;
     }
-    if (!settledRef.current && !userScrolledRef.current && streamBottomIso === null) {
-      listRef.current?.scrollToEnd({ animated: false });
+    const shouldPinBottom = (!userScrolledRef.current && streamBottomIso === null) || pendingBottomSyncRef.current;
+    if (shouldPinBottom && listHeightRef.current > 0) {
+      const targetY = Math.max(0, h - listHeightRef.current);
+      scrollToBottomExact(false);
+      if (targetY <= 2) {
+        pendingBottomSyncRef.current = false;
+        markInitialPositioned();
+      } else {
+        // Guard against Android Fabric committing ScrollView content height one frame after JS callback.
+        requestAnimationFrame(() => {
+          if ((!userScrolledRef.current && streamBottomIso === null) || pendingBottomSyncRef.current) {
+            const latestTarget = Math.max(0, contentHeightRef.current - listHeightRef.current);
+            if (Math.abs(scrollOffsetRef.current - latestTarget) > 6) {
+              scrollToBottomExact(false);
+            }
+          }
+        });
+        setTimeout(() => {
+          if ((!userScrolledRef.current && streamBottomIso === null) || pendingBottomSyncRef.current) {
+            const latestTarget = Math.max(0, contentHeightRef.current - listHeightRef.current);
+            if (Math.abs(scrollOffsetRef.current - latestTarget) > 6) {
+              scrollToBottomExact(false);
+            }
+            pendingBottomSyncRef.current = false;
+          }
+          markInitialPositioned();
+        }, 60);
+      }
     }
-  }, [listRef, streamBottomIso]);
+  }, [listRef, markInitialPositioned, scrollToBottomExact, streamBottomIso]);
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
     const y = contentOffset.y;
     scrollOffsetRef.current = y;
+    const targetY = Math.max(0, contentSize.height - layoutMeasurement.height);
+    if (!initialPositionedRef.current && y >= targetY - 24) {
+      markInitialPositioned();
+    }
+    if (y > TOP_LOAD_THRESHOLD_PX) {
+      hasReachedBottomRef.current = true;
+    }
     const hasScrollableOverflow = contentSize.height > layoutMeasurement.height + TOP_LOAD_THRESHOLD_PX;
-    if (settledRef.current && hasScrollableOverflow && y < TOP_LOAD_THRESHOLD_PX) {
+    if (hasReachedBottomRef.current && hasScrollableOverflow && y < TOP_LOAD_THRESHOLD_PX) {
       userScrolledRef.current = true;
       loadOlderDays();
     }
-  }, [loadOlderDays]);
+  }, [loadOlderDays, markInitialPositioned]);
 
   const handleScrollBeginDrag = useCallback(() => {
     userScrolledRef.current = true;
-    settledRef.current = true;
-  }, []);
+    pendingBottomSyncRef.current = false;
+    markInitialPositioned();
+  }, [markInitialPositioned]);
 
   // Stable reference (empty deps) as required by React Native FlatList's onViewableItemsChanged invariant.
   const handleViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: { item: unknown }[] }) => {
@@ -628,7 +708,7 @@ export function ThoughtDiaryView({
       animated: false,
     });
     setTimeout(() => {
-      listRef.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.2 });
+      listRef.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0 });
     }, 120);
   }, [listRef]);
 
@@ -638,8 +718,8 @@ export function ThoughtDiaryView({
     const mounted = handlesRef.current.get(targetIso);
     if (mounted) {
       mounted.quickInsert(kind, currentHHMM);
-      if (targetIso === streamBottomDate.toString()) {
-        setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 40);
+      if (targetIso === streamBottomDateIso) {
+        setTimeout(() => scrollToBottomExact(true), 40);
       }
       return;
     }
@@ -652,7 +732,7 @@ export function ThoughtDiaryView({
     );
     saveDiaryContent(targetIso, nextText);
     jumpToDate(targetIso, true);
-  }, [currentHHMM, jumpToDate, listRef, streamBottomDate]);
+  }, [currentHHMM, jumpToDate, scrollToBottomExact, streamBottomDateIso]);
 
   const showFallbackPrompts = useCallback(() => {
     const nextCycle = fallbackCycle + 1;
@@ -781,7 +861,7 @@ export function ThoughtDiaryView({
       accessibilityLabel="이전 날짜 더 불러오기"
       onPress={() => {
         userScrolledRef.current = true;
-        settledRef.current = true;
+        hasReachedBottomRef.current = true;
         loadOlderDays();
       }}
       style={({ pressed }) => [styles.loadOlderBtn, pressed && { opacity: 0.6 }]}>
@@ -926,34 +1006,35 @@ export function ThoughtDiaryView({
         </View>
       ) : null}
 
-      {/* Virtualized chronological feed: yesterday sits directly above today; scrolling up loads older history */}
-      <FlatList
-        ref={listRef}
-        data={streamDates}
-        keyExtractor={(iso) => iso}
-        renderItem={renderDayItem}
-        ListHeaderComponent={listHeader}
-        contentContainerStyle={styles.scrollContent}
-        keyboardDismissMode="interactive"
-        keyboardShouldPersistTaps="handled"
-        initialNumToRender={10}
-        maxToRenderPerBatch={6}
-        windowSize={5}
-        updateCellsBatchingPeriod={40}
-        removeClippedSubviews={false}
-        maintainVisibleContentPosition={MAINTAIN_VISIBLE_POSITION}
-        onLayout={(e) => {
-          const h = Math.round(e.nativeEvent.layout.height);
-          setListHeight((prev) => (Math.abs(prev - h) > 2 ? h : prev));
-        }}
-        onContentSizeChange={handleContentSizeChange}
-        onScroll={handleScroll}
-        onScrollBeginDrag={handleScrollBeginDrag}
-        scrollEventThrottle={100}
-        viewabilityConfig={VIEWABILITY_CONFIG}
-        onViewableItemsChanged={handleViewableItemsChanged}
-        onScrollToIndexFailed={handleScrollToIndexFailed}
-      />
+      {/* Virtualized chronological feed: measure container first so today mounts at full viewport height on frame 1 */}
+      <View style={{ flex: 1 }} onLayout={handleContainerLayout}>
+        {listHeight > 0 ? (
+          <FlatList
+            ref={listRef}
+            data={streamDates}
+            keyExtractor={(iso) => iso}
+            renderItem={renderDayItem}
+            ListHeaderComponent={listHeader}
+            style={{ flex: 1, opacity: initialPositioned ? 1 : 0 }}
+            contentContainerStyle={styles.scrollContent}
+            keyboardDismissMode="interactive"
+            keyboardShouldPersistTaps="handled"
+            initialNumToRender={10}
+            maxToRenderPerBatch={6}
+            windowSize={5}
+            updateCellsBatchingPeriod={40}
+            removeClippedSubviews={false}
+            maintainVisibleContentPosition={MAINTAIN_VISIBLE_POSITION}
+            onContentSizeChange={handleContentSizeChange}
+            onScroll={handleScroll}
+            onScrollBeginDrag={handleScrollBeginDrag}
+            scrollEventThrottle={100}
+            viewabilityConfig={VIEWABILITY_CONFIG}
+            onViewableItemsChanged={handleViewableItemsChanged}
+            onScrollToIndexFailed={handleScrollToIndexFailed}
+          />
+        ) : null}
+      </View>
 
       {/* Slim one-tap writing toolbar anchored cleanly above the keyboard: `->`, newline `->`, and current `HH:MM` */}
       <View style={[styles.quickBar, { borderTopColor: colors.border, backgroundColor: colors.background }]}>
