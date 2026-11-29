@@ -9,6 +9,7 @@ import {
 import { EMPTY_SESSION_MOD, type FocusSessionMod, setFocusSessionMod } from '@/features/focus/prefs';
 import { endLinkedRest } from '@/features/focus/rest';
 import { nextCheckIn } from '@/features/habits/checkIn';
+import { dayTarget } from '@/features/habits/goal';
 import { cancelHabitAlert, cancelOccurrence } from '@/features/reminders/cancel';
 import { completeOccurrence } from '@/features/reminders/complete';
 import { type AccentId, accentPalette, DEFAULT_ACCENT, parseAccent } from '@/features/settings/palettes';
@@ -161,7 +162,7 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
           const today = habitToday(habit, logicalNow);
           const weekly = habit.cadence === 'weekly';
           const label = (weekly ? '이번 주 ' : '') + today.progress + '/' + habit.target_count;
-          return { id: habit.id, name: habit.name, label, ratio: today.progress / habit.target_count, date: today.date };
+          return { id: habit.id, name: habit.name, label, ratio: today.todayCount / dayTarget(habit), date: today.date };
         }),
       });
     case WIDGETS.focus: {

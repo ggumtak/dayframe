@@ -29,7 +29,7 @@ import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { analyzeTask, type Priority, type RecurrenceMode, type Task, type TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { radius, space, taskTitleFace, type, useTheme } from '@/theme';
+import { radius, space, type, useTheme } from '@/theme';
 
 const priorities: { value: Priority; label: string }[] = ([1, 2, 3, 4] as Priority[]).map((value) => ({ value, label: priorityLabel(value) }));
 
@@ -77,7 +77,7 @@ export default function TaskDetail() {
 
 /** A completed one-off task: read-only, with 다시 열기 (the screen then shows the editor for the reopened task). */
 function CompletedTask({ task }: { task: Task }) {
-  const { colors } = useTheme();
+  const { colors, taskTitleFace } = useTheme();
   const { timeFormat } = usePersonalPrefs();
   const flow = useTaskFlow();
   const due = formatDue(task, timeFormat);
@@ -153,7 +153,7 @@ function InlineSubtaskRow({
   onDelete: () => void;
   onOpenDetail: () => void;
 }) {
-  const { colors } = useTheme();
+  const { colors, taskTitleFace } = useTheme();
   const [checked, setChecked] = useState(false);
   const subDue = formatDue(sub, timeFormat);
   const subDuration = sub.duration_minutes ? formatDurationMinutes(sub.duration_minutes) : null;
@@ -187,7 +187,7 @@ function InlineSubtaskRow({
             submitBehavior="submit"
             maxLength={500}
             accessibilityLabel={sub.title + ' 제목 수정'}
-            style={[type.taskTitle, styles.subInlineInput, { color: colors.text }]} />
+            style={[type.taskTitle, taskTitleFace, styles.subInlineInput, { color: colors.text }]} />
         ) : (
           <Pressable
             accessibilityRole="button"
@@ -230,7 +230,7 @@ function InlineSubtaskRow({
 }
 
 function TaskEditor({ task }: { task: Task }) {
-  const { colors } = useTheme();
+  const { colors, taskTitleFace } = useTheme();
   const isFocused = useScreenFocused();
   useScreenContext('task-detail', isFocused);
   const { blurActiveInput } = useKeyboard();
@@ -890,7 +890,7 @@ function TaskEditor({ task }: { task: Task }) {
                     }}
                     label={sub.title + ' 완료 취소'} />
                   <View style={[styles.completedSubBody, { borderBottomColor: colors.border }]}>
-                    <Text numberOfLines={2} style={[type.taskTitle as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
+                    <Text numberOfLines={2} style={[type.taskTitle as TextStyle, taskTitleFace, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
                       {sub.title}
                     </Text>
                     <IconButton

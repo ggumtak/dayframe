@@ -41,7 +41,7 @@ The app has one user, the owner. Nothing on screen exists to explain the app to 
 19. **Rows show title + one meta.** A task row in 오늘 shows priority mark, title and its time (or overdue date) only.
     Notes, tags, list, duration and repeat live in the task screen. Other lists may add one more faint meta item.
 20. **Type: one family (Pretendard).** Big titles (date, screen titles, big numbers) SemiBold with tight tracking;
-    every task/plan title ExtraLight (`taskTitle`, `nowTitle`); everything else regular-to-bold. No serif. Small gold
+    task and plan titles (`taskTitle`, `nowTitle`) use Medium on paper and ExtraLight at night; everything else regular-to-bold. No serif. Small gold
     eyebrows (`eyebrow`: 12 px, letter-spacing 1 — wider spacing breaks Hangul apart) name a block once ("지금", "토요일").
 21. **Tab bar: icons only**, no labels, no pill. Selected = accent icon; others `textFaint`. Overdue shows a 6 px red
     dot on 오늘, never a number.
@@ -54,10 +54,10 @@ The app has one user, the owner. Nothing on screen exists to explain the app to 
 | Card, sheet | `surface` / `surfaceElevated` | `#FAF6EC` / `#FFFCF4` | `#132823` / `#18302A` |
 | Neutral fill (inputs, secondary buttons, empty cells) | `surfaceMuted` | `#EAE3D3` | `#1D3730` |
 | Hairline | `border` | `#DDD5C3` | `#26413A` |
-| Unchecked ring, input outline | `control` | `#7C8575` | `#6E8C83` |
-| Titles, task titles, `!!!` | `text` | `#1A2D27` | `#F4EEDF` |
-| Meta, group headings | `textMuted` | `#56655E` | `#A8BAB2` |
-| Counts, completed, placeholders | `textFaint` | `#7C877F` | `#7D958D` |
+| Unchecked ring, input outline | `control` | `#68766A` | `#6E8C83` |
+| Titles, task titles, `!!!` | `text` | `#14251F` | `#F4EEDF` |
+| Meta, group headings | `textMuted` | `#3B4B43` | `#A8BAB2` |
+| Counts, completed, placeholders | `textFaint` | `#56655C` | `#7D958D` |
 | Filled button, FAB, checked, progress | `accent` | `#8A6A1E` | `#D2B676` |
 | Accent text / links / selected / eyebrow | `accentText` | `#7D5F17` | `#D9C089` |
 | Selected chip background (only) | `accentSoft` | `#F0E7D0` | `#203A31` |

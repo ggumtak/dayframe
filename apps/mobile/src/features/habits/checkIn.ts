@@ -1,4 +1,9 @@
-import type { HabitLogStatus } from '@/lib/shared';
+import type { Habit, HabitLogStatus } from '@/lib/shared';
+
+export function checkInLabel(habit: Pick<Habit, 'name' | 'cadence' | 'target_count'>, doneToday: boolean): string {
+  if (!doneToday) return habit.name + ' 기록';
+  return habit.name + (habit.cadence === 'daily' && habit.target_count > 1 ? ' 기록 조절' : ' 기록 취소');
+}
 
 /**
  * What one tap on a habit does. Daily habits count up to the goal, then a tap undoes today; weekly habits

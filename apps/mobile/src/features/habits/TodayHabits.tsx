@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native'
 import { ScrollView } from 'react-native-gesture-handler';
 import Svg, { Circle } from 'react-native-svg';
 
-import { Txt } from '@/components/ui';
+import { Icon, Txt } from '@/components/ui';
 import { periodProgress, useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday } from '@/lib/dates';
@@ -12,7 +12,8 @@ import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { space, type, useTheme } from '@/theme';
 
-import { nextCheckIn } from './checkIn';
+import { checkInLabel, nextCheckIn } from './checkIn';
+import { dayMet, dayTarget } from './goal';
 import { HabitAdjustSheet, showHabitUndoToast } from './HabitCard';
 import { useHabitMetaMap } from './habitMeta';
 
@@ -23,7 +24,7 @@ const LENGTH = 2 * Math.PI * R;
 
 /**
  * One habit as a 40 px circle: its emoji (or first letter) inside a ring. A thin `control` ring while nothing is
- * logged, an accent arc toward the goal, and a full accent ring on a soft accent fill once today is settled.
+ * logged, an arc for a partial day, and a check mark once today is complete.
  */
 function HabitCircle({ habit, emoji, ratio, settled, onPress, onLongPress }: {
   habit: Habit; emoji?: string; ratio: number; settled: boolean; onPress: () => void; onLongPress: () => void;
@@ -32,8 +33,8 @@ function HabitCircle({ habit, emoji, ratio, settled, onPress, onLongPress }: {
   const c = SIZE / 2;
   return (
     <Pressable
-      accessibilityRole="checkbox" accessibilityState={{ checked: settled }}
-      accessibilityLabel={habit.name + (settled ? ' 기록 취소' : ' 기록')}
+      accessibilityRole="checkbox" aria-checked={settled || (ratio > 0 ? 'mixed' : false)}
+      accessibilityLabel={checkInLabel(habit, settled)}
       accessibilityHint="길게 눌러 습관 열기"
       hitSlop={4} delayLongPress={350} onPress={onPress} onLongPress={onLongPress}
       style={({ pressed }) => [styles.circle, { opacity: pressed ? 0.7 : 1 }]}>
@@ -58,6 +59,12 @@ function HabitCircle({ habit, emoji, ratio, settled, onPress, onLongPress }: {
           {Array.from(habit.name.trim())[0] ?? ''}
         </Text>
       )}
+      {settled ? (
+        <View pointerEvents="none" accessible={false}
+          style={[styles.check, { backgroundColor: colors.accent, borderColor: colors.background }]}>
+          <Icon name="check" size={10} color={colors.onAccent} />
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -89,16 +96,14 @@ export function TodayHabits() {
           const date = logicalToday(habit.timezone, prefs.dayStartHour).toString();
           const logs = details.get(habit.id)?.logs ?? [];
           const todayLog = logs.find((log) => log.log_date === date);
-          const todayCount = todayLog?.count ?? 0;
-          const progress = periodProgress(habit, logs, date);
+          const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
           const weekly = habit.cadence === 'weekly';
-          // A weekly habit ticked today has nothing more to do today, even while the week's goal is open.
-          const settled = progress >= habit.target_count || (weekly && todayCount > 0);
+          const settled = dayMet(habit, todayLog);
           const isMultiDaily = !weekly && habit.target_count > 1;
           return (
             <HabitCircle
               key={habit.id} habit={habit} emoji={habitMeta[habit.id]?.emoji}
-              ratio={habit.target_count > 0 ? progress / habit.target_count : 0} settled={settled}
+              ratio={todayCount / dayTarget(habit)} settled={settled}
               onLongPress={() => {
                 haptic.medium();
                 router.push({ pathname: '/habit/[id]', params: { id: habit.id } });
@@ -111,7 +116,7 @@ export function TodayHabits() {
                 }
                 const prevStatus = todayLog?.status ?? null;
                 const prevCount = todayLog?.count ?? 0;
-                const next = nextCheckIn(habit, todayCount, progress);
+                const next = nextCheckIn(habit, todayCount, periodProgress(habit, logs, date));
                 if (next.reaches) haptic.success();
                 else haptic.light();
                 actions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
@@ -146,5 +151,6 @@ const styles = StyleSheet.create({
   eyebrow: { paddingHorizontal: space.lg, paddingBottom: space.md },
   row: { flexDirection: 'row', gap: space.md, paddingHorizontal: space.lg },
   circle: { width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center' },
+  check: { position: 'absolute', right: 0, bottom: 0, width: 15, height: 15, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   emoji: { fontSize: 18, lineHeight: 22, textAlign: 'center' },
 });

@@ -5,7 +5,7 @@ import { Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSh
 import { Button, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, Sheet, Txt } from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { nextCheckIn } from '@/features/habits/checkIn';
-import { logsByDate, periodProgress } from '@/features/habits/goal';
+import { dayMet, logsByDate, periodProgress } from '@/features/habits/goal';
 import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habits/HabitCard';
 import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
@@ -58,9 +58,7 @@ export default function Habits() {
   const isSettledToday = (habit: Habit) => {
     const date = habitDateFor(habit);
     const logs = details.get(habit.id)?.logs ?? NO_LOGS;
-    const progress = periodProgress(habit, logs, date);
-    const todayCount = logsByDate(logs).get(date)?.count ?? 0;
-    return progress >= habit.target_count || (habit.cadence === 'weekly' && todayCount > 0);
+    return dayMet(habit, logs.find((log) => log.log_date === date));
   };
 
   // Weekly completion summary across all active habits respecting user startOfWeek and dayStartHour.

@@ -135,7 +135,7 @@ export const TaskRow = memo(function TaskRow({
   onPress, onComplete, onSchedule, onPostpone, onFocus, onDelete, onLongPress, holdHandled, swipeEnabled = true, onSurface, focused,
   variant = 'default',
 }: TaskRowProps) {
-  const { colors } = useTheme();
+  const { colors, taskTitleFace } = useTheme();
   const prefs = usePersonalPrefs();
   const startTaskFocus = useStartTaskFocus();
   const metrics = DENSITY_METRICS[prefs.density];
@@ -310,7 +310,7 @@ export const TaskRow = memo(function TaskRow({
       <Text
         numberOfLines={2}
         style={[
-          type.taskTitle as TextStyle,
+          type.taskTitle as TextStyle, taskTitleFace,
           styles.titleText,
           { color: checked ? colors.textFaint : colors.text },
           checked && { textDecorationLine: 'line-through' },
@@ -397,7 +397,7 @@ export const TaskRow = memo(function TaskRow({
             <Text
               numberOfLines={2}
               style={[
-                type.taskTitle as TextStyle,
+                type.taskTitle as TextStyle, taskTitleFace,
                 styles.titleText,
                 { color: checked ? colors.textFaint : colors.text },
                 checked && { textDecorationLine: 'line-through' },

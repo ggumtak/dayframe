@@ -31,12 +31,13 @@ const DEFAULT_SHEET_HEIGHT = 360;
 export function Txt({ variant = 'body', tone = 'default', tabular, style, ...props }: TextProps & {
   variant?: Variant; tone?: Tone; tabular?: boolean;
 }) {
-  const { colors } = useTheme();
+  const { colors, taskTitleFace } = useTheme();
+  const face = variant === 'taskTitle' || variant === 'nowTitle' ? taskTitleFace : undefined;
   const color = {
     default: colors.text, muted: colors.textMuted, faint: colors.textFaint, accent: colors.accentText,
     danger: colors.danger, onAccent: colors.onAccent,
   }[tone];
-  return <Text {...props} style={[type[variant] as TextStyle, { color }, tabular && styles.tabular, style]} />;
+  return <Text {...props} style={[type[variant] as TextStyle, face, { color }, tabular && styles.tabular, style]} />;
 }
 
 export function Icon({ name, size = 20, color }: { name: IconName; size?: number; color?: string }) {
