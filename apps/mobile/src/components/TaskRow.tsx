@@ -1,5 +1,4 @@
 import Feather from '@expo/vector-icons/Feather';
-import { router } from 'expo-router';
 import { type ComponentProps, memo, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
 import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -8,6 +7,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { useStartTaskFocus } from '@/features/focus/runtime';
 import type { Density, SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { priorityMark, taskA11yLabel } from '@/features/tasks/priority';
@@ -137,6 +137,7 @@ export const TaskRow = memo(function TaskRow({
 }: TaskRowProps) {
   const { colors } = useTheme();
   const prefs = usePersonalPrefs();
+  const startTaskFocus = useStartTaskFocus();
   const metrics = DENSITY_METRICS[prefs.density];
   const swipe = useRef<SwipeableMethods>(null);
   const [checked, setChecked] = useState(false);
@@ -224,22 +225,7 @@ export const TaskRow = memo(function TaskRow({
     }, 240);
   }, [checked, clearTimers, onComplete, resetFinishing, settleOpacity, task]);
 
-  const runFocus = useCallback(() => {
-    if (onFocus) {
-      onFocus(task);
-      return;
-    }
-    router.navigate({
-      pathname: '/focus',
-      params: {
-        taskId: task.id,
-        title: task.title,
-        autostart: '1',
-        at: String(Date.now()),
-        ...(task.duration_minutes ? { duration: String(task.duration_minutes), minutes: String(task.duration_minutes) } : {}),
-      },
-    });
-  }, [onFocus, task]);
+  const runFocus = useCallback(() => (onFocus ?? startTaskFocus)(task), [onFocus, startTaskFocus, task]);
 
   const swipeVisual = (kind: AnySwipeAction): {
     key: AnySwipeAction; icon: SwipeIconName; label: string; color: string; foreground: string;

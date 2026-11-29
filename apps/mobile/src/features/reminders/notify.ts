@@ -315,7 +315,7 @@ export async function handleReminderAction(response: Response): Promise<void> {
     return;
   }
   await cancelOccurrence(parsed.taskId, parsed.occurrence);
-  await widgetTaskChanged(parsed.taskId, outcome.task, { completed: outcome.status === 'done' });
+  await widgetTaskChanged(parsed.taskId, outcome.task, outcome.status === 'done' ? outcome.completedAt : undefined);
 }
 
 /**

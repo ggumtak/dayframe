@@ -11,6 +11,7 @@ import { Button, Chip, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui
 import { useDeleteFocus } from '@/data/focus';
 import { useHabits } from '@/data/habits';
 import { type DoneToday, useCompletedTasks, useTaskIndex } from '@/data/tasks';
+import { useStartTaskFocus } from '@/features/focus/runtime';
 import { type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler } from '@/features/keyboard';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
 import type { TimeFormat } from '@/features/settings/prefs';
@@ -316,6 +317,7 @@ export function Timeline({
   const { keyboardMode } = useKeyboard();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const flow = useTaskFlow();
+  const startTaskFocus = useStartTaskFocus();
   const { byId: openById } = useTaskIndex();
   const { data: completedAll } = useCompletedTasks();
   const { data: habits } = useHabits();
@@ -600,19 +602,8 @@ export function Timeline({
 
   const startFocusForPicked = () => {
     if (!pickedTask) return;
-    const target = pickedTask;
     setPickedTaskId(null);
-    haptic.light();
-    router.navigate({
-      pathname: '/focus',
-      params: {
-        taskId: target.id,
-        title: target.title,
-        ...(target.duration_minutes ? { minutes: String(target.duration_minutes), duration: String(target.duration_minutes) } : {}),
-        autostart: '1',
-        at: String(Date.now()),
-      },
-    });
+    startTaskFocus(pickedTask);
   };
 
   const pickedStart = pickedTask ? dueMinutes(pickedTask) : null;

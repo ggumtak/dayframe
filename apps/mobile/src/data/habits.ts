@@ -125,23 +125,23 @@ export function useHabitDetails(habits: Habit[]) {
 }
 
 export function useHabitActions() {
-  const create = useMutation<Habit, Error, CreateHabitVars>({ mutationKey: writes.createHabit });
-  const update = useMutation<Habit, Error, UpdateHabitVars>({ mutationKey: writes.updateHabit });
-  const remove = useMutation<void, Error, string>({ mutationKey: writes.deleteHabit });
-  const setLog = useMutation<unknown, Error, SetHabitLogVars>({ mutationKey: writes.setHabitLog });
-  return {
+  const { mutate: create } = useMutation<Habit, Error, CreateHabitVars>({ mutationKey: writes.createHabit });
+  const { mutate: update } = useMutation<Habit, Error, UpdateHabitVars>({ mutationKey: writes.updateHabit });
+  const { mutate: remove } = useMutation<void, Error, string>({ mutationKey: writes.deleteHabit });
+  const { mutate: setLog } = useMutation<unknown, Error, SetHabitLogVars>({ mutationKey: writes.setHabitLog });
+  return useMemo(() => ({
     // The start date is fixed now, so check-ins made offline still fall inside the habit once it syncs.
     create: (input: HabitInput) => {
       const id = uuid();
-      create.mutate({
+      create({
         ...input, id, start_date: input.start_date ?? today(input.timezone).toString(),
       });
       return id;
     },
-    rename: (id: string, name: string) => update.mutate({ id, name }),
-    archive: (id: string) => update.mutate({ id, archive: true }),
-    unarchive: (id: string) => update.mutate({ id, archive: false }),
-    remove: (id: string) => remove.mutate(id),
-    setLog: (vars: SetHabitLogVars) => setLog.mutate(vars),
-  };
+    rename: (id: string, name: string) => update({ id, name }),
+    archive: (id: string) => update({ id, archive: true }),
+    unarchive: (id: string) => update({ id, archive: false }),
+    remove: (id: string) => remove(id),
+    setLog,
+  }), [create, update, remove, setLog]);
 }

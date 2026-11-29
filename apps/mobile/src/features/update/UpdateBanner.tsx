@@ -8,7 +8,7 @@ import { space, useTheme } from '@/theme';
 
 import { useUpdate } from './useUpdate';
 
-/** A quiet one-line notice that a newer release exists. Tapping it opens the update card in Settings. */
+/** A quiet one-line notice that a newer release exists. Tapping it opens the app-update screen. */
 export function UpdateBanner() {
   const { colors } = useTheme();
   const { available, required, release } = useUpdate();
@@ -18,7 +18,7 @@ export function UpdateBanner() {
     <Animated.View entering={FadeInUp.duration(200)} exiting={FadeOutUp.duration(160)} style={styles.wrap}>
       <Pressable
         accessibilityRole="button" accessibilityLabel={`새 버전 ${release.version} 업데이트`}
-        onPress={() => router.push('/settings')}
+        onPress={() => router.push('/app-update')}
         style={({ pressed }) => [styles.banner, { opacity: pressed ? 0.6 : 1 }]}>
         <Icon name="download" size={15} color={colors.textFaint} />
         <View style={{ flex: 1 }}>
@@ -27,17 +27,17 @@ export function UpdateBanner() {
           </Txt>
         </View>
         <Txt variant="smallStrong" tone="accent">업데이트</Txt>
-        {required ? null : (
-          <IconButton
-            name="x" label="업데이트 알림 닫기" size={16} color={colors.textMuted} style={{ width: 28, height: 28 }}
-            onPress={() => setDismissed(release.version)} />
-        )}
       </Pressable>
+      {required ? null : (
+        <IconButton
+          name="x" label="업데이트 알림 닫기" size={16} color={colors.textMuted} style={{ width: 28, height: 28 }}
+          onPress={() => setDismissed(release.version)} />
+      )}
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { paddingHorizontal: space.lg, paddingBottom: space.sm },
-  banner: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 40 },
+  wrap: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, paddingBottom: space.sm },
+  banner: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 40 },
 });

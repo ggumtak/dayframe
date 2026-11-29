@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
 
 import { api, ApiFailure } from '@/lib/api';
 import { uuid } from '@/lib/ids';
@@ -40,7 +41,9 @@ queryClient.setMutationDefaults(writes.startFocus, {
     };
     editSessions((sessions) => [draft, ...sessions.filter((session) => session.id !== vars.id)]);
   },
-  onSuccess: (session: FocusSession) => editSessions((sessions) => sessions.map((item) => (item.id === session.id ? session : item))),
+  // A fast check-off can finish this session before its start request returns.
+  onSuccess: (session: FocusSession) => editSessions((sessions) => sessions.map((item) =>
+    item.id === session.id && item.status === 'running' ? session : item)),
   onSettled: () => settle(keys.focus),
 });
 
@@ -70,13 +73,13 @@ queryClient.setMutationDefaults(writes.deleteFocus, {
 export const useFocusSessions = () => useQuery({ queryKey: keys.focus, queryFn: api.focusSessions });
 
 export function useFocusActions() {
-  const start = useMutation<FocusSession, Error, StartFocusVars>({ mutationKey: writes.startFocus });
-  const finish = useMutation<FocusSession, Error, FinishFocusVars>({ mutationKey: writes.finishFocus });
-  return {
+  const { mutate: start } = useMutation<FocusSession, Error, StartFocusVars>({ mutationKey: writes.startFocus });
+  const { mutate: finish } = useMutation<FocusSession, Error, FinishFocusVars>({ mutationKey: writes.finishFocus });
+  return useMemo(() => ({
     start: (vars: Omit<StartFocusVars, 'id' | 'started_at'>) =>
-      start.mutate({ ...vars, id: uuid(), started_at: new Date().toISOString() }),
-    finish: (vars: FinishFocusVars) => finish.mutate(vars),
-  };
+      start({ ...vars, id: uuid(), started_at: new Date().toISOString() }),
+    finish,
+  }), [start, finish]);
 }
 
 /** Removes a focus record, such as a test round, from the timeline and the day's totals. */

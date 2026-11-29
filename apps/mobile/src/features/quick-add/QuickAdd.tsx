@@ -13,6 +13,7 @@ import { Chip, Icon, IconButton, type IconName, Row, Sheet, Txt } from '@/compon
 import { useNewTaskDate } from '@/data/session';
 import { nextPosition, useProjects, useSections, useSubtaskProgress, useTags, useTaskActions, useTaskIndex } from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai/routes';
+import { MINI_BAR_HEIGHT, useFocusStatus } from '@/features/focus/runtime';
 import {
   KEY_PRIORITY, matchesCombo, moveCursor, useInputCapture, useKeyboard, useKeyHandler, useScreenContext,
 } from '@/features/keyboard';
@@ -1528,7 +1529,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
       setActive({ key: openKey.current, defaults: defaults ?? screenDefaults.current ?? {} });
     },
     setScreenDefaults: (defaults) => { screenDefaults.current = defaults; },
-    setFabHidden: (hidden) => setFabHidden(hidden),
+    setFabHidden,
     fabHidden,
   }), [fabHidden]);
   const close = useCallback(() => setActive(null), []);
@@ -1536,6 +1537,8 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   const showButton = segments[0] === '(tabs)' && !fabHidden;
   const onHabits = showButton && segments[1] === 'habits';
   const quiet = showButton && segments[1] === 'focus';
+  const { isActive: focusActive } = useFocusStatus();
+  const miniBarOffset = focusActive && !quiet ? MINI_BAR_HEIGHT : 0;
   const onToday = segments[0] === '(tabs)' && (segments[1] === undefined || segments[1] === 'index');
   const paneFrame = twoPane && onToday ? twoPane : null;
   const fabRight = space.lg + (paneFrame ? paneFrame.inset + paneFrame.sideWidth : column.inset);
@@ -1556,7 +1559,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
         <QuickAddFab
           label={onHabits ? '습관 추가' : '할 일 빠른 추가'}
           quiet={quiet}
-          bottom={insets.bottom + TAB_BAR_HEIGHT + FAB_MARGIN}
+          bottom={insets.bottom + TAB_BAR_HEIGHT + miniBarOffset + FAB_MARGIN}
           right={fabRight}
           onPress={() => {
             haptic.light();

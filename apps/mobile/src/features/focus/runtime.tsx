@@ -17,26 +17,23 @@ import { nextCheckIn } from '@/features/habits/checkIn';
 import { logsByDate } from '@/features/habits/goal';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
-import { cancelAlert, prepareAlerts, scheduleAlert } from '@/lib/alerts';
+import { cancelAlert, scheduleAlert } from '@/lib/alerts';
 import { api } from '@/lib/api';
 import { useMinute } from '@/lib/clock';
 import { deviceTimeZone, formatDuration, formatMinutes, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { createLocalStore, registerAccountStoreReset } from '@/lib/localStore';
-import type { FocusSession, Habit } from '@/lib/shared';
+import type { FocusSession, Habit, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { radius, space, useMotion, useTheme } from '@/theme';
 
-export const MIN_RECORD_SECONDS = 60;
+import { completedFocusEnd, MIN_RECORD_SECONDS } from './model';
+import { type FocusRestState, restStore } from './rest';
+import { TaskFocusCompletion } from './TaskFocusCompletion';
+
 export const MINI_BAR_HEIGHT = 54;
 
 export type FocusTarget = { kind: 'task' | 'habit'; id: string } | null;
-
-export interface FocusRestState {
-  endsAt: number;
-  seconds: number;
-  long: boolean;
-}
 
 export interface StartForOptions {
   taskId?: string | null;
@@ -63,25 +60,6 @@ const MAX_RECORDED_MODES = 200;
 function isFocusMode(value: unknown): value is FocusMode {
   return value === 'pomodoro' || value === 'timer' || value === 'stopwatch';
 }
-
-const restStore = createLocalStore<FocusRestState | null>({
-  key: 'dayframe-focus-rest-v1',
-  initial: null,
-  accountScoped: true,
-  parse: (raw) => {
-    const parsed = JSON.parse(raw) as Partial<FocusRestState> | null;
-    if (
-      !parsed
-      || typeof parsed.endsAt !== 'number'
-      || typeof parsed.seconds !== 'number'
-      || typeof parsed.long !== 'boolean'
-      || parsed.endsAt <= Date.now()
-    ) {
-      return null;
-    }
-    return { endsAt: parsed.endsAt, seconds: Math.max(1, parsed.seconds), long: parsed.long };
-  },
-});
 
 const metaStore = createLocalStore<FocusMetaStoreState>({
   key: 'dayframe-focus-meta-v1',
@@ -220,7 +198,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const habitActions = useHabitActions();
   const { byId } = useTaskIndex();
   const actions = useFocusActions();
-  const flow = useTaskFlow();
+  const { complete } = useTaskFlow();
   const prefs = useFocusPrefs();
   const sessionMod = useFocusSessionMod();
   const personalPrefs = usePersonalPrefs();
@@ -286,7 +264,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     : (durationOverride ?? (prefs.mode === 'pomodoro' ? prefs.focusMinutes : prefs.timerMinutes));
 
   const day = useMemo(
-    () => (minute >= 0 ? logicalToday(timeZone, personalPrefs.dayStartHour) : logicalToday(timeZone, personalPrefs.dayStartHour)),
+    () => logicalToday(timeZone, personalPrefs.dayStartHour, Temporal.Instant.fromEpochMilliseconds(minute * 60_000)),
     [timeZone, personalPrefs.dayStartHour, minute],
   );
 
@@ -331,14 +309,17 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       : undefined;
 
   /** Starts the break earned by a round that ended at `from` (the round's own end, not when the app noticed it). */
-  const beginRest = useCallback((runPrefs: FocusPrefs, roundsBefore: number, from: number) => {
+  const beginRest = useCallback((runPrefs: FocusPrefs, roundsBefore: number, from: number, session: FocusSession) => {
     const earned = nextBreak(runPrefs, roundsBefore);
     if (!earned) return;
     const endsAt = from + earned.seconds * 1000;
     // The round and its break both ran out while the app was in the background (the break's alert was scheduled
     // with the round), so there is no break left to start.
     if (endsAt <= Date.now()) return;
-    restStore.set({ endsAt, seconds: earned.seconds, long: earned.long });
+    restStore.set({
+      endsAt, seconds: earned.seconds, long: earned.long,
+      ...(session.task_id ? { taskId: session.task_id, sessionStartedAt: session.started_at } : {}),
+    });
     void scheduleRestAlert(endsAt, earned.long);
   }, []);
 
@@ -374,14 +355,14 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const finishToastOptions = useCallback((session: Pick<FocusSession, 'task_id' | 'habit_id'>) => {
     if (session.task_id) {
       const task = byId.get(session.task_id);
-      if (task) return { actionLabel: '할 일 완료', onAction: () => flow.complete(task) };
+      if (task) return { actionLabel: '할 일 완료', onAction: () => complete(task) };
     }
     if (session.habit_id) {
       const habit = habits?.find((item) => item.id === session.habit_id);
       if (habit) return { actionLabel: '습관 기록', onAction: () => { void logHabitFromFocus(habit); } };
     }
     return {};
-  }, [byId, flow, habits, logHabitFromFocus]);
+  }, [byId, complete, habits, logHabitFromFocus]);
 
   const scheduleRunningAlert = useCallback((remainingSec: number, plannedSec: number, runPrefs: FocusPrefs, roundsBefore: number) => {
     if (runPrefs.mode === 'stopwatch' || remainingSec <= 1) return;
@@ -389,12 +370,10 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const alertBody = earned
       ? (earned.long ? `긴 휴식입니다. ${earned.minutes}분 쉬어 가세요.` : `${earned.minutes}분 쉬어 가세요.`)
       : '설정한 타이머가 끝났습니다.';
-    void prepareAlerts().then(() => {
-      const endsAt = Date.now() + remainingSec * 1000;
-      void scheduleAlert('focus', endsAt, focusDoneTitle(runPrefs.mode, plannedSec), alertBody);
-      // The JS tick that starts the break does not run while the phone is locked, so its end is announced now too.
-      if (earned) void scheduleRestAlert(endsAt + earned.seconds * 1000, earned.long);
-    });
+    const endsAt = Date.now() + remainingSec * 1000;
+    void scheduleAlert('focus', endsAt, focusDoneTitle(runPrefs.mode, plannedSec), alertBody);
+    // The JS tick that starts the break does not run while the phone is locked, so its end is announced now too.
+    if (earned) void scheduleRestAlert(endsAt + earned.seconds * 1000, earned.long);
   }, []);
 
   const latestRef = useRef({
@@ -449,7 +428,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
               : `${formatMinutes(planned)} 타이머가 끝났습니다.`,
             state.finishToastOptions(session),
           );
-          state.beginRest(runPrefs, state.pomodoroRoundsToday, endsAt);
+          state.beginRest(runPrefs, state.pomodoroRoundsToday, endsAt, session);
         }
       } else if (!session && state.breakEndsAt !== null && time >= state.breakEndsAt) {
         const wasLong = state.rest?.long ?? false;
@@ -580,33 +559,46 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     showToast('집중 시간을 5분 연장했습니다.');
   }, [activeMod, activeSessionPrefs, isPaused, isRunningStopwatch, pomodoroRoundsToday, running, scheduleRunningAlert]);
 
-  const stop = useCallback((status: 'completed' | 'cancelled', options?: { skipRest?: boolean }) => {
-    if (!running) return;
+  const stop = useCallback((status: 'completed' | 'cancelled', options?: { skipRest?: boolean; taskCompletedAt?: number }) => {
+    if (!running || finishedRef.current.has(running.id)) return;
     finishedRef.current.add(running.id);
     void cancelAlert('focus');
     void cancelAlert('rest');
-    haptic.light();
+    const taskCompleted = options?.taskCompletedAt !== undefined;
+    if (!taskCompleted) haptic.light();
     const startedMs = new Date(running.started_at).getTime();
-    const netElapsedMs = Math.max(1000, (activeMod.pausedAt ?? Date.now()) - startedMs - activeMod.pausedMs);
-    const sessionNetSeconds = netElapsedMs / 1000;
+    const now = Date.now();
+    const end = completedFocusEnd({
+      startedAt: running.started_at, plannedSeconds: running.planned_seconds + (isRunningStopwatch ? 0 : activeMod.extraSeconds),
+    }, activeMod, Math.min(options?.taskCompletedAt ?? now, now), isRunningStopwatch);
+    const sessionNetSeconds = (end - startedMs) / 1000;
     // A run of under a minute is a false start, not focus: it earns no record, round or break.
     const counts = status === 'completed' && sessionNetSeconds >= MIN_RECORD_SECONDS;
-    const endedAt = new Date(startedMs + netElapsedMs).toISOString();
+    const endedAt = new Date(end).toISOString();
     actions.finish({ id: running.id, status: counts ? 'completed' : 'cancelled', ended_at: endedAt });
     setFocusSessionMod(EMPTY_SESSION_MOD);
     clearActiveSessionMeta(running.id);
+    if (taskCompleted) return; // Keep the task's undo action and skip the break.
     if (counts) {
       showToast(
         `${formatMinutes(sessionNetSeconds)} 집중을 기록했습니다.`,
         finishToastOptions(running),
       );
       if (!isRunningStopwatch && !options?.skipRest) {
-        beginRest(activeSessionPrefs, pomodoroRoundsToday, Date.now());
+        beginRest(activeSessionPrefs, pomodoroRoundsToday, Date.now(), running);
       }
     } else if (status === 'completed') {
       showToast('1분 미만 집중은 기록되지 않습니다.');
     }
   }, [actions, activeMod, activeSessionPrefs, beginRest, finishToastOptions, isRunningStopwatch, pomodoroRoundsToday, running]);
+
+  const linkedTaskId = running ? running.task_id : rest?.taskId;
+  const linkedSince = running ? running.started_at : rest?.sessionStartedAt;
+  const finishLinkedTask = useCallback((at: number) => {
+    if (running) stop('completed', { taskCompletedAt: at });
+    else endRest();
+    if (target?.kind === 'task' && target.id === linkedTaskId) setTarget(null);
+  }, [running, stop, endRest, target, linkedTaskId, setTarget]);
 
   const confirmSwitch = useCallback(() => {
     if (!activePendingSwitch) return;
@@ -684,6 +676,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     <FocusStatusContext.Provider value={statusValue}>
       <FocusClockContext.Provider value={clockValue}>
         {children}
+        {linkedTaskId && linkedSince ? (
+          <TaskFocusCompletion taskId={linkedTaskId} startedAt={linkedSince} onComplete={finishLinkedTask} />
+        ) : null}
         <Sheet visible={!!activePendingSwitch} onClose={() => setPendingSwitch(null)} title="진행 중인 집중을 바꿀까요?">
           <View style={{ gap: space.md }}>
             <Txt tone="muted">
@@ -738,6 +733,14 @@ export function useFocusStatus(): FocusStatusValue {
     };
   }
   return ctx;
+}
+
+/** Task-list actions start in place; the mini timer opens the full Focus tab on demand. */
+export function useStartTaskFocus() {
+  const { startFor } = useFocusStatus();
+  return useCallback((task: Task) => startFor({
+    taskId: task.id, title: task.title, minutes: task.duration_minutes, autoStart: true,
+  }), [startFor]);
 }
 
 /** Full live focus runtime including the 500ms timer clock values. */

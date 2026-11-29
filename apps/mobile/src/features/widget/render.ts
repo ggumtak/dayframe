@@ -4,9 +4,10 @@ import { requestWidgetUpdate, type WidgetTaskHandler } from 'react-native-androi
 import widgetQuickAdd from '../../../modules/widget-quick-add';
 import { periodProgress } from '@/data/habits';
 import {
-  defaultFocusPrefs, FOCUS_LIMITS, type FocusPrefs, normalizeFocusPrefs, STOPWATCH_MAX_SECONDS,
+  completedFocusEnd, defaultFocusPrefs, FOCUS_LIMITS, type FocusPrefs, MIN_RECORD_SECONDS, normalizeFocusPrefs, STOPWATCH_MAX_SECONDS,
 } from '@/features/focus/model';
 import { EMPTY_SESSION_MOD, type FocusSessionMod, setFocusSessionMod } from '@/features/focus/prefs';
+import { endLinkedRest } from '@/features/focus/rest';
 import { nextCheckIn } from '@/features/habits/checkIn';
 import { cancelHabitAlert, cancelOccurrence } from '@/features/reminders/cancel';
 import { completeOccurrence } from '@/features/reminders/complete';
@@ -21,7 +22,7 @@ import { analyzeTask, nextOccurrence, type Priority, type Task } from '@/lib/sha
 
 import {
   adjustCalendar, CALENDAR_RANGE, type CalendarCell, calendarDateLabel, calendarDateRows, calendarGrid,
-  completedFocusEnd, focusState, habitToday, snapshotTasks, staleFocusFinish, todayOverview, todayWidgetItems, upcomingRows,
+  focusState, habitToday, snapshotTasks, staleFocusFinish, todayOverview, todayWidgetItems, upcomingRows,
   type WidgetDoneToday, type WidgetFocus, type WidgetHabit, type WidgetSnapshot, type WidgetTask, widgetRows,
 } from './items';
 import { externalChange } from './events';
@@ -273,10 +274,16 @@ export async function saveWidget(
 }
 
 /** Applies a completion or reschedule made outside the app to the widgets. */
-export async function widgetTaskChanged(taskId: string, task: Task | null, options?: { completed?: boolean }): Promise<void> {
+export async function widgetTaskChanged(taskId: string, task: Task | null, completedAt?: string): Promise<void> {
   const prefs = await readWidgetPrefs();
-  const completedOnDate = options?.completed ? logicalToday(deviceTimeZone(), prefs.dayStartHour).toString() : undefined;
-  await update((snapshot) => withTask(snapshot, taskId, task, { completedOnDate }));
+  const completedOnDate = completedAt ? logicalToday(deviceTimeZone(), prefs.dayStartHour, Temporal.Instant.from(completedAt)).toString() : undefined;
+  const snapshot = await update((current) => withTask(current, taskId, task, { completedOnDate }));
+  const running = snapshot.focus?.running;
+  if (completedAt && running?.taskId === taskId && Date.parse(completedAt) >= Date.parse(running.startedAt)) {
+    await completeFocus(running.id, prefs, Date.parse(completedAt));
+  } else if (completedAt && !running) {
+    await endLinkedRest(taskId, Date.parse(completedAt));
+  }
   externalChange();
 }
 
@@ -452,7 +459,7 @@ async function startFocus(minutes: number): Promise<void> {
       if (!open) throw error;
       const openMod = await readFocusMod(open.id);
       const openRunning = {
-        id: open.id, startedAt: open.started_at,
+        id: open.id, startedAt: open.started_at, taskId: open.task_id,
         plannedSeconds: open.planned_seconds + (open.planned_seconds === STOPWATCH_MAX_SECONDS ? 0 : openMod.extraSeconds),
       };
       if (!staleFocusFinish(openRunning, openMod, Date.now())) {
@@ -531,43 +538,40 @@ async function extendFocus(id: string, addSeconds: number): Promise<void> {
   externalChange();
 }
 
-async function completeFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
-  const snapshot = await readSnapshot();
-  const running = snapshot.focus?.running;
-  const targetId = id || running?.id || '';
-  if (!targetId) return;
-
-  const nowMs = Date.now();
-  const known = running && running.id === targetId ? running : null;
-  // Net of pauses and never past the planned length, as the Focus tab records it.
-  const endMs = known ? completedFocusEnd(known, await readFocusMod(known.id), nowMs) : nowMs;
-  const elapsedSeconds = known ? Math.max(1, Math.round((endMs - Date.parse(known.startedAt)) / 1000)) : 0;
+async function completeFocus(id: string, prefs: WidgetRenderPrefs, taskCompletedAt?: number): Promise<void> {
+  const running = (await readSnapshot()).focus?.running;
+  // A delayed tap must never clear a newer session or its scheduled alerts.
+  if (!running || (id && running.id !== id)) return;
+  const now = Date.now();
+  const end = completedFocusEnd(running, await readFocusMod(running.id), Math.min(taskCompletedAt ?? now, now));
+  const seconds = (end - Date.parse(running.startedAt)) / 1000;
+  const counts = taskCompletedAt === undefined || seconds >= MIN_RECORD_SECONDS;
   try {
-    await api.finishFocus(targetId, { status: 'completed', ended_at: new Date(endMs).toISOString() });
-  } catch {
-    await update((current) => ({ ...current, notice: '연결되지 않아 완료하지 못했습니다' }));
+    await api.finishFocus(running.id, { status: counts ? 'completed' : 'cancelled', ended_at: new Date(end).toISOString() });
+  } catch (error) {
+    if (!(error instanceof ApiFailure && error.status === 409)) {
+      await update((current) => ({ ...current, notice: '연결되지 않아 집중을 종료하지 못했습니다' }));
+    }
+    externalChange();
     return;
   }
-
-  await cancelAlert('focus');
-  await cancelAlert('rest');
-  setFocusSessionMod(EMPTY_SESSION_MOD);
-  await AsyncStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
-  const todayKey = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
-  await update((current) => {
+  const today = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
+  const startedToday = logicalToday(deviceTimeZone(), prefs.dayStartHour, Temporal.Instant.from(running.startedAt)).toString() === today;
+  const saved = await update((current) => {
     const prev = current.focus;
-    const sameDay = prev?.date === todayKey;
-    return {
-      ...current,
-      notice: null,
-      focus: {
-        date: todayKey,
-        count: (sameDay ? prev!.count : 0) + 1,
-        seconds: (sameDay ? prev!.seconds : 0) + elapsedSeconds,
-        running: null,
-      },
-    };
+    if (prev?.running?.id !== running.id) return current;
+    const sameDay = prev.date === today;
+    return { ...current, notice: null, focus: {
+      date: today, running: null,
+      count: (sameDay ? prev.count : 0) + (counts && startedToday ? 1 : 0),
+      seconds: (sameDay ? prev.seconds : 0) + (counts && startedToday ? seconds : 0),
+    } };
   });
+  if (!saved.focus?.running) {
+    await Promise.all([cancelAlert('focus'), cancelAlert('rest')]);
+    setFocusSessionMod(EMPTY_SESSION_MOD);
+    await AsyncStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
+  }
   externalChange();
 }
 
@@ -961,7 +965,7 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
       const outcome = await completeOccurrence(id, occurrence);
       if (outcome.status === 'failed') await update((current) => ({ ...current, notice: '연결되지 않아 완료하지 못했습니다' }));
       else {
-        await widgetTaskChanged(id, outcome.task, { completed: outcome.status === 'done' });
+        await widgetTaskChanged(id, outcome.task, outcome.status === 'done' ? outcome.completedAt : undefined);
         await cancelOccurrence(id, occurrence);
       }
     } else if (clickAction === ACTIONS.habit) await checkInHabit(String(data.id ?? ''));
