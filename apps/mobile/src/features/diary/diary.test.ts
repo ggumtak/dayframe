@@ -1,0 +1,273 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { Temporal } from '@js-temporal/polyfill';
+
+import { isDeviceStoreKey } from '../backup/format.ts';
+import {
+  addMistakeEntry,
+  applyOrganizedWeek,
+  buildSaturdayReviewCopyText,
+  deleteDiaryEntry,
+  deleteMistakeEntry,
+  diaryDatesSet,
+  EMPTY_MISTAKE_STATE,
+  FALLBACK_DIARY_PROMPTS,
+  formatDiaryDateStamp,
+  formatDiaryStreamDate,
+  formatReviewWeekRange,
+  formatSaturdayTitle,
+  insertPromptIntoContent,
+  isSaturday,
+  markWeekOrganizeError,
+  markWeekOrganizing,
+  markWeekPending,
+  mergeDiaryMaps,
+  mergeMistakeStates,
+  mistakesForWeek,
+  needsSonnetOrganization,
+  parseDiaryMap,
+  parseMistakeStoreState,
+  pickFallbackPrompts,
+  priorWeekMistakeContext,
+  recentDiaryThemes,
+  searchDiaryEntries,
+  setWeeklyCommitment,
+  shiftReviewWeek,
+  sortedDiaryEntries,
+  toggleMistakeReviewed,
+  updateMistakeFixPlan,
+  updateMistakeRawText,
+  upsertDiaryEntry,
+  weekRangeFor,
+  weekReviewProgress,
+  weekSaturdayFor,
+} from './model.ts';
+
+const NOW_ISO = '2026-11-29T13:00:00.000Z';
+const LATER_ISO = '2026-11-29T14:30:00.000Z';
+
+// ---------------------------------------------------------------------------------------------- thought diary
+
+test('thought diary upsert saves, updates preserving createdAt, and removes whitespace-only entries', () => {
+  let map = upsertDiaryEntry({}, '2026-11-29', '오늘 문득 든 생각', NOW_ISO, '요즘 고민이 있나요?');
+  assert.equal(map['2026-11-29']?.content, '오늘 문득 든 생각');
+  assert.equal(map['2026-11-29']?.createdAt, NOW_ISO);
+  assert.equal(map['2026-11-29']?.promptUsed, '요즘 고민이 있나요?');
+
+  map = upsertDiaryEntry(map, '2026-11-29', '조금 더 길게 적어봤다.', LATER_ISO);
+  assert.equal(map['2026-11-29']?.createdAt, NOW_ISO);
+  assert.equal(map['2026-11-29']?.updatedAt, LATER_ISO);
+  assert.equal(map['2026-11-29']?.promptUsed, '요즘 고민이 있나요?');
+
+  // Clearing text removes the date entry so no empty dot remains on the calendar.
+  const cleared = upsertDiaryEntry(map, '2026-11-29', '   \n  ', LATER_ISO);
+  assert.equal('2026-11-29' in cleared, false);
+  assert.equal(diaryDatesSet(cleared).size, 0);
+
+  // Invalid date is ignored.
+  assert.deepEqual(upsertDiaryEntry(map, 'not-a-date', 'hello', NOW_ISO), map);
+});
+
+test('thought diary sorting, searching, calendar dots, recent themes and deletion', () => {
+  let map = upsertDiaryEntry({}, '2026-11-25', '회의 끝나고 산책했다.', NOW_ISO);
+  map = upsertDiaryEntry(map, '2026-11-29', '오늘은 마음이 한결 가벼웠다.', NOW_ISO);
+  map = upsertDiaryEntry(map, '2026-11-27', '책 읽고 생각 정리.', NOW_ISO);
+
+  assert.deepEqual(sortedDiaryEntries(map).map((e) => e.date), ['2026-11-29', '2026-11-27', '2026-11-25']);
+  assert.deepEqual([...diaryDatesSet(map)].sort(), ['2026-11-25', '2026-11-27', '2026-11-29']);
+  assert.deepEqual(searchDiaryEntries(map, '산책').map((e) => e.date), ['2026-11-25']);
+  assert.deepEqual(searchDiaryEntries(map, '2026-11-27').map((e) => e.date), ['2026-11-27']);
+  assert.deepEqual(recentDiaryThemes(map, '2026-11-29', 2).map((t) => t.date), ['2026-11-27', '2026-11-25']);
+
+  const afterDelete = deleteDiaryEntry(map, '2026-11-27');
+  assert.deepEqual(sortedDiaryEntries(afterDelete).map((e) => e.date), ['2026-11-29', '2026-11-25']);
+});
+
+test('parseDiaryMap drops malformed and blank entries cleanly', () => {
+  assert.deepEqual(parseDiaryMap('not json'), {});
+  const parsed = parseDiaryMap(JSON.stringify({
+    '2026-11-29': { content: '잘 저장된 일기', createdAt: NOW_ISO, updatedAt: LATER_ISO },
+    '2026-11-28': { content: '   ' },
+    'bad-key': { content: '무시됨' },
+  }));
+  assert.deepEqual(Object.keys(parsed), ['2026-11-29']);
+  assert.equal(parsed['2026-11-29']?.content, '잘 저장된 일기');
+});
+
+test('diary date stamps, prompt insertion and fallback prompt picker', () => {
+  const today = Temporal.PlainDate.from('2026-11-29'); // Sunday
+  assert.equal(formatDiaryDateStamp(today), '2026.11.29 일');
+  assert.equal(formatDiaryStreamDate(today, today), '오늘 · 11.29 일');
+  assert.equal(formatDiaryStreamDate(Temporal.PlainDate.from('2026-11-28'), today), '어제 · 11.28 토');
+  assert.equal(formatDiaryStreamDate(Temporal.PlainDate.from('2026-11-25'), today), '11.25 수');
+  assert.equal(formatDiaryStreamDate(Temporal.PlainDate.from('2025-12-31'), today), '2025.12.31 수');
+
+  assert.equal(insertPromptIntoContent('', '오늘 어떤 순간이 남았나요?'), 'Q. 오늘 어떤 순간이 남았나요?\n');
+  assert.equal(insertPromptIntoContent('첫 줄', '두 번째 질문?'), '첫 줄\n\nQ. 두 번째 질문?\n');
+  assert.equal(insertPromptIntoContent('첫 줄\n', '두 번째 질문?'), '첫 줄\n\nQ. 두 번째 질문?\n');
+
+  const first = pickFallbackPrompts('2026-11-29-0', [], 3);
+  assert.equal(first.length, 3);
+  const second = pickFallbackPrompts('2026-11-29-3', first, 3);
+  assert.equal(second.length, 3);
+  for (const item of second) assert.equal(first.includes(item), false);
+});
+
+// ---------------------------------------------------------------------------------------------- mistake note (Dale Carnegie cycle)
+
+test('weekSaturdayFor maps every Sun–Sat day to the cycle Saturday review date', () => {
+  // 2026-11-29 is Sunday → Saturday review is 2026-12-05
+  assert.equal(weekSaturdayFor(Temporal.PlainDate.from('2026-11-29')).toString(), '2026-12-05'); // Sun
+  assert.equal(weekSaturdayFor(Temporal.PlainDate.from('2026-11-30')).toString(), '2026-12-05'); // Mon
+  assert.equal(weekSaturdayFor(Temporal.PlainDate.from('2026-12-01')).toString(), '2026-12-05'); // Tue
+  assert.equal(weekSaturdayFor(Temporal.PlainDate.from('2026-12-02')).toString(), '2026-12-05'); // Wed
+  assert.equal(weekSaturdayFor(Temporal.PlainDate.from('2026-12-03')).toString(), '2026-12-05'); // Thu
+  assert.equal(weekSaturdayFor(Temporal.PlainDate.from('2026-12-04')).toString(), '2026-12-05'); // Fri
+  assert.equal(weekSaturdayFor(Temporal.PlainDate.from('2026-12-05')).toString(), '2026-12-05'); // Sat
+
+  // Previous Saturday 2026-11-28 stays 2026-11-28
+  assert.equal(weekSaturdayFor(Temporal.PlainDate.from('2026-11-28')).toString(), '2026-11-28');
+  assert.equal(isSaturday(Temporal.PlainDate.from('2026-11-28')), true);
+  assert.equal(isSaturday(Temporal.PlainDate.from('2026-11-29')), false);
+
+  const range = weekRangeFor(Temporal.PlainDate.from('2026-12-05'));
+  assert.equal(range.start.toString(), '2026-11-29');
+  assert.equal(range.end.toString(), '2026-12-05');
+  assert.equal(formatReviewWeekRange(range.end), '11.29 일 ~ 12.05 토');
+  assert.equal(formatSaturdayTitle(range.end, Temporal.PlainDate.from('2026-11-29')), '12월 5일 (토)');
+  assert.equal(shiftReviewWeek(range.end, -1).toString(), '2026-11-28');
+});
+
+test('mistake lifecycle: Sun–Fri capture, Sonnet organization ordering, Saturday fix plans, and repeat context', () => {
+  // Prior week mistake (2026-11-28 Saturday cycle)
+  let state = addMistakeEntry(EMPTY_MISTAKE_STATE, {
+    id: 'm-prev', date: '2026-11-24', rawText: '밤에 유튜브 보다가 늦게 잠듦', nowIso: '2026-11-24T14:00:00Z',
+  });
+  state = applyOrganizedWeek(state, '2026-11-28', {
+    weeklyInsight: '수면 리듬이 자주 흔들렸습니다.',
+    items: [{
+      id: 'm-prev', order: 1, summary: '밤늦게 영상을 보느라 취침 시간을 놓쳤습니다.', category: '습관', repeated: false, repeatNote: null,
+    }],
+  }, '2026-11-24T14:01:00Z');
+
+  // Current week mistakes (2026-12-05 Saturday cycle)
+  state = addMistakeEntry(state, {
+    id: 'm-1', date: '2026-11-30', rawText: '회의에서 상대 말을 끝까지 안 듣고 끊음', nowIso: '2026-11-30T09:00:00Z',
+  });
+  state = addMistakeEntry(state, {
+    id: 'm-2', date: '2026-12-02', rawText: '또 쇼츠 보다가 새벽 2시에 잠', nowIso: '2026-12-02T15:00:00Z',
+  });
+  state = addMistakeEntry(state, {
+    id: 'm-3', date: '2026-12-04', rawText: '메일 첨부파일 빠뜨리고 발송', nowIso: '2026-12-04T08:00:00Z',
+  });
+
+  const prior = priorWeekMistakeContext(state, '2026-12-05');
+  assert.equal(prior.length, 1);
+  assert.equal(prior[0]?.weekSaturday, '2026-11-28');
+  assert.equal(prior[0]?.category, '습관');
+
+  assert.equal(needsSonnetOrganization(mistakesForWeek(state, '2026-12-05')), true);
+  state = markWeekOrganizing(state, '2026-12-05');
+  assert.equal(mistakesForWeek(state, '2026-12-05').every((e) => e.aiStatus === 'organizing'), true);
+
+  // Even if Sonnet omits m-3 defensively, applyOrganizedWeek preserves every entry with contiguous 1..3 numbering.
+  state = applyOrganizedWeek(state, '2026-12-05', {
+    weeklyInsight: '피로가 쌓인 저녁에 수면 습관이 반복해서 무너졌습니다.',
+    items: [
+      { id: 'm-2', order: 1, summary: '밤늦게 쇼츠를 보느라 새벽 2시까지 잠들지 못했습니다.', category: '습관', repeated: true, repeatNote: '지난주에도 야간 영상 시청으로 취침이 밀렸습니다.' },
+      { id: 'm-1', order: 2, summary: '회의 중 상대방 말을 끝까지 듣지 않고 끊었습니다.', category: '소통', repeated: false, repeatNote: null },
+    ],
+  }, '2026-12-04T08:05:00Z');
+
+  const ordered = mistakesForWeek(state, '2026-12-05');
+  assert.deepEqual(ordered.map((e) => [e.id, e.aiOrder]), [['m-2', 1], ['m-1', 2], ['m-3', 3]]);
+  assert.equal(ordered[0]?.aiRepeated, true);
+  assert.equal(ordered[0]?.aiRepeatNote, '지난주에도 야간 영상 시청으로 취침이 밀렸습니다.');
+  assert.equal(ordered[2]?.aiSummary, '메일 첨부파일 빠뜨리고 발송');
+  assert.equal(state.reviews['2026-12-05']?.weeklyInsight, '피로가 쌓인 저녁에 수면 습관이 반복해서 무너졌습니다.');
+  assert.equal(needsSonnetOrganization(ordered), false);
+
+  // Saturday reflection: fix plans, checkboxes, and weekly commitment.
+  state = updateMistakeFixPlan(state, 'm-2', '밤 11시 반에는 충전기를 책상 위에 두기', LATER_ISO);
+  state = toggleMistakeReviewed(state, 'm-2', LATER_ISO);
+  state = setWeeklyCommitment(state, '2026-12-05', '잠들기 전 침대에 폰을 들고 가지 않기', LATER_ISO);
+
+  const afterReview = mistakesForWeek(state, '2026-12-05');
+  assert.deepEqual(weekReviewProgress(afterReview), { total: 3, reviewed: 1 });
+  const copy = buildSaturdayReviewCopyText(Temporal.PlainDate.from('2026-12-05'), afterReview, state.reviews['2026-12-05']);
+  assert.match(copy, /\[✓\] 01\./);
+  assert.match(copy, /고칠 점: 밤 11시 반에는 충전기를 책상 위에 두기/);
+  assert.match(copy, /다음 주 다짐: 잠들기 전 침대에 폰을 들고 가지 않기/);
+
+  // Editing rawText marks the entry pending again for Sonnet.
+  state = updateMistakeRawText(state, 'm-1', '회의에서 급하게 말 끊음', LATER_ISO);
+  assert.equal(needsSonnetOrganization(mistakesForWeek(state, '2026-12-05')), true);
+
+  // Deleting removes cleanly; deleting the final entry clears stale weeklyInsight while keeping weeklyCommitment.
+  state = deleteMistakeEntry(state, 'm-3');
+  assert.equal(mistakesForWeek(state, '2026-12-05').length, 2);
+  assert.ok(state.reviews['2026-12-05']?.weeklyInsight);
+  state = deleteMistakeEntry(deleteMistakeEntry(state, 'm-1'), 'm-2');
+  assert.equal(mistakesForWeek(state, '2026-12-05').length, 0);
+  assert.equal(state.reviews['2026-12-05']?.weeklyInsight, null);
+  assert.equal(state.reviews['2026-12-05']?.weeklyCommitment, '잠들기 전 침대에 폰을 들고 가지 않기');
+});
+
+test('parseMistakeStoreState recovers interrupted organizing status and markWeekPending/Error handle states cleanly', () => {
+  let state = addMistakeEntry(EMPTY_MISTAKE_STATE, { id: 'a', date: '2026-12-01', rawText: '실수 A', nowIso: NOW_ISO });
+  state = markWeekOrganizing(state, '2026-12-05');
+  const recovered = parseMistakeStoreState(JSON.stringify(state));
+  assert.equal(recovered.entries[0]?.aiStatus, 'pending');
+
+  const cancelled = markWeekPending(state, '2026-12-05');
+  assert.equal(cancelled.entries[0]?.aiStatus, 'pending');
+
+  const errored = markWeekOrganizeError(state, '2026-12-05');
+  assert.equal(errored.entries[0]?.aiStatus, 'error');
+});
+
+test('applyOrganizedWeek with sentRawById never stamps concurrently added or edited mistakes as done', () => {
+  let state = addMistakeEntry(EMPTY_MISTAKE_STATE, { id: 'm1', date: '2026-11-30', rawText: '원래 실수', nowIso: NOW_ISO });
+  const sentRawById = new Map([['m1', '원래 실수']]);
+
+  // While Sonnet is in flight, the owner edits m1 and adds m2.
+  state = updateMistakeRawText(state, 'm1', '수정된 실수', LATER_ISO);
+  state = addMistakeEntry(state, { id: 'm2', date: '2026-12-01', rawText: '새로 추가한 실수', nowIso: LATER_ISO });
+
+  state = applyOrganizedWeek(state, '2026-12-05', {
+    weeklyInsight: '이전 기준 요약',
+    items: [{ id: 'm1', order: 1, summary: '오래된 요약', category: '업무', repeated: false, repeatNote: null }],
+  }, LATER_ISO, sentRawById);
+
+  const byId = new Map(mistakesForWeek(state, '2026-12-05').map((e) => [e.id, e]));
+  assert.equal(byId.get('m1')?.aiStatus, 'pending');
+  assert.equal(byId.get('m1')?.aiSummary, null);
+  assert.equal(byId.get('m2')?.aiStatus, 'pending');
+  assert.equal(byId.get('m2')?.aiSummary, null);
+});
+
+test('pickFallbackPrompts always returns distinct prompts even when remaining pool size is 5 or 10', () => {
+  for (const excludeCount of [0, 5, 14, 19, 21]) {
+    const picked = pickFallbackPrompts(`seed-${excludeCount}`, FALLBACK_DIARY_PROMPTS.slice(0, excludeCount), 3);
+    assert.equal(picked.length, 3);
+    assert.equal(new Set(picked).size, 3, `duplicates for excludeCount=${excludeCount}`);
+  }
+});
+
+test('cold-start hydration mergers preserve prior entries alongside early writes', () => {
+  const storedDiary = upsertDiaryEntry({}, '2026-11-28', '어제 일기', NOW_ISO);
+  const earlyDiary = upsertDiaryEntry({}, '2026-11-29', '오늘 새 일기', LATER_ISO);
+  const mergedDiary = mergeDiaryMaps(storedDiary, earlyDiary);
+  assert.deepEqual(Object.keys(mergedDiary).sort(), ['2026-11-28', '2026-11-29']);
+
+  const storedMistakes = addMistakeEntry(EMPTY_MISTAKE_STATE, { id: 'old', date: '2026-11-24', rawText: '이전 실수', nowIso: NOW_ISO });
+  const earlyMistakes = addMistakeEntry(EMPTY_MISTAKE_STATE, { id: 'new', date: '2026-11-29', rawText: '새 실수', nowIso: LATER_ISO });
+  const mergedMistakes = mergeMistakeStates(storedMistakes, earlyMistakes);
+  assert.deepEqual(mergedMistakes.entries.map((e) => e.id).sort(), ['new', 'old']);
+});
+
+test('diary and mistake storage keys are automatically included in Dayframe device backups', () => {
+  assert.equal(isDeviceStoreKey('dayframe-diary-entries-v1'), true);
+  assert.equal(isDeviceStoreKey('dayframe-mistake-notes-v1'), true);
+});

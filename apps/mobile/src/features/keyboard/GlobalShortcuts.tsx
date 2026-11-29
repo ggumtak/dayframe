@@ -26,6 +26,8 @@ function tabRoute(name: TabName): Href {
       return '/habits';
     case 'focus':
       return '/focus';
+    case 'diary':
+      return '/diary';
   }
 }
 
@@ -53,7 +55,7 @@ export function GlobalShortcuts() {
   const handleKey = useCallback(
     (event: HardwareKeyEvent): boolean => {
       const digit =
-        event.key.length === 1 && event.key >= '1' && event.key <= '5' ? Number(event.key) : 0;
+        event.key.length === 1 && event.key >= '1' && event.key <= '6' ? Number(event.key) : 0;
 
       // Always active, including while editing inside a text input.
       if (matchesCombo(event, 'mod+k')) {

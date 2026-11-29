@@ -6,6 +6,7 @@ import { queryClient } from '@/data/client';
 import { appInfo } from '@/features/diagnostics/appInfo';
 import { api, ApiFailure, isUnreachable } from '@/lib/api';
 import { uuid } from '@/lib/ids';
+import { reloadAccountLocalStores } from '@/lib/localStore';
 import type { HabitLog, Project, Section, Tag } from '@/lib/shared';
 
 import {
@@ -82,13 +83,33 @@ export async function pickBackup(): Promise<PickResult> {
   return parseBackup(text);
 }
 
-/** Short summary for the confirmation: "11월 28일 백업 · 할 일 120개 · 습관 5개". */
+/** Short summary for the confirmation: "11월 28일 백업 · 할 일 120개 · 습관 5개 · 일기 10개". */
 export function describeBackup(backup: BackupFile): string {
   const date = new Date(backup.exported_at);
   const parts = [Number.isNaN(date.getTime()) ? '백업' : `${date.getMonth() + 1}월 ${date.getDate()}일 백업`];
   const { tasks, habits } = backup.server;
   if (tasks.length) parts.push(`할 일 ${tasks.length}개`);
   if (habits.length) parts.push(`습관 ${habits.length}개`);
+  const diaryRaw = backup.device['dayframe-diary-entries-v1'];
+  if (diaryRaw) {
+    try {
+      const parsed = JSON.parse(diaryRaw) as Record<string, unknown>;
+      const count = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.keys(parsed).length : 0;
+      if (count) parts.push(`일기 ${count}개`);
+    } catch {
+      // Ignore malformed device backup value.
+    }
+  }
+  const mistakeRaw = backup.device['dayframe-mistake-notes-v1'];
+  if (mistakeRaw) {
+    try {
+      const parsed = JSON.parse(mistakeRaw) as { entries?: unknown[] };
+      const count = Array.isArray(parsed?.entries) ? parsed.entries.length : 0;
+      if (count) parts.push(`실수노트 ${count}개`);
+    } catch {
+      // Ignore malformed device backup value.
+    }
+  }
   return parts.join(' · ');
 }
 
@@ -204,7 +225,10 @@ async function restoreServer(plan: RestorePlan, serverTaskIds: Set<string>, serv
  */
 export async function restoreBackup(backup: BackupFile): Promise<RestoreResult> {
   const devicePairs = Object.entries(backup.device).filter(([key]) => isDeviceStoreKey(key));
-  if (devicePairs.length) await AsyncStorage.multiSet(devicePairs);
+  if (devicePairs.length) {
+    await AsyncStorage.multiSet(devicePairs);
+    await reloadAccountLocalStores();
+  }
 
   const current = await serverData();
   const snapshot: ServerSnapshot = {

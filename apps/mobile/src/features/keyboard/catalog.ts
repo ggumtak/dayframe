@@ -9,7 +9,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { keys: ['N', 'Q'], label: '빠른 할 일 추가' },
       { keys: ['Ctrl+K'], label: '커맨드 팔레트' },
       { keys: ['/', 'Ctrl+F'], label: '검색' },
-      { keys: ['1~5'], label: '탭 전환', detail: '입력 중엔 Alt+1~5' },
+      { keys: ['1~6'], label: '탭 전환', detail: '입력 중엔 Alt+1~6' },
       { keys: ['Shift+N'], label: '새 습관' },
       { keys: [','], label: '설정' },
       { keys: ['U', 'Ctrl+Z'], label: '실행 취소' },
@@ -116,6 +116,16 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { keys: ['X'], label: '바로 완료' },
       { keys: ['P'], label: '할 일·습관 연결' },
       { keys: ['T'], label: '시간 설정' },
+    ],
+  },
+  {
+    id: 'diary',
+    title: '일기 화면',
+    context: 'diary',
+    items: [
+      { keys: ['Tab', '[', ']'], label: '보기 전환', detail: '생각일기·실수노트' },
+      { keys: ['D'], label: '날짜 선택' },
+      { keys: ['T'], label: '오늘·이번 주로 돌아가기' },
     ],
   },
   {

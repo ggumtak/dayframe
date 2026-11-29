@@ -11,6 +11,11 @@ export interface LocalStoreOptions<T> {
   /** Optional equality check used when hydrating from disk; defaults to serialized comparison. */
   equals?: (a: T, b: T) => boolean;
   /**
+   * Optional merger invoked if a write happened before initial disk hydration finished, preventing
+   * cold-start writes from wiping persisted history on disk.
+   */
+  mergeOnHydrate?: (stored: T, current: T) => T;
+  /**
    * When true, `resetAccountLocalStores()` (called by `clearLocalData()`) wipes both
    * the in-memory cache and the AsyncStorage key so another account never inherits it.
    */
@@ -23,9 +28,12 @@ export interface LocalStore<T> {
   subscribe: (listener: () => void) => () => void;
   useValue: () => T;
   reset: () => Promise<void>;
+  /** Re-reads AsyncStorage and updates in-memory state (e.g. after restoring a backup). */
+  reload: () => Promise<void>;
 }
 
 const accountResetters = new Set<() => void | Promise<void>>();
+const accountReloaders = new Set<() => void | Promise<void>>();
 
 /** Registers a reset handler invoked whenever local account data is cleared (sign-out or account switch). */
 export function registerAccountStoreReset(fn: () => void | Promise<void>): () => void {
@@ -35,25 +43,40 @@ export function registerAccountStoreReset(fn: () => void | Promise<void>): () =>
   };
 }
 
+/** Registers a reload handler invoked whenever device backup data is restored. */
+export function registerAccountStoreReload(fn: () => void | Promise<void>): () => void {
+  accountReloaders.add(fn);
+  return () => {
+    accountReloaders.delete(fn);
+  };
+}
+
 /** Clears every account-scoped local store's in-memory cache and persisted AsyncStorage entry. */
 export async function resetAccountLocalStores(): Promise<void> {
   await Promise.all([...accountResetters].map((fn) => Promise.resolve().then(fn).catch(() => {})));
 }
 
+/** Re-reads every account-scoped local store from AsyncStorage (used after importing a backup). */
+export async function reloadAccountLocalStores(): Promise<void> {
+  await Promise.all([...accountReloaders].map((fn) => Promise.resolve().then(fn).catch(() => {})));
+}
+
 /**
  * Creates a lightweight AsyncStorage-backed external store safe for `useSyncExternalStore`.
- * Early writes before initial hydration completes are preserved via a `changedBeforeLoad` guard,
- * and `reset()` invalidates any in-flight load so cleared state cannot be clobbered.
+ * Early writes before initial hydration completes are preserved via `mergeOnHydrate` (when supplied)
+ * or a `changedBeforeLoad` guard, and `reset()` / `set()` invalidate stale async reloads.
  */
 export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T> {
-  const { key, initial, parse, accountScoped = false } = options;
+  const { key, initial, parse, mergeOnHydrate, accountScoped = false } = options;
   const serialize = options.serialize ?? ((v: T) => JSON.stringify(v));
   const equals = options.equals ?? ((a: T, b: T) => serialize(a) === serialize(b));
 
   let value: T = initial;
   let loaded = false;
+  let hydrated = false;
   let changedBeforeLoad = false;
-  let loadGeneration = 0;
+  let resetGeneration = 0;
+  let reloadGeneration = 0;
   const listeners = new Set<() => void>();
 
   const notify = () => {
@@ -63,21 +86,42 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   const ensureLoaded = () => {
     if (loaded) return;
     loaded = true;
-    const generation = loadGeneration;
+    const gen = resetGeneration;
     AsyncStorage.getItem(key)
       .then((raw) => {
-        if (generation !== loadGeneration || changedBeforeLoad || raw === null) return;
+        if (gen !== resetGeneration) return;
+        hydrated = true;
+        if (raw === null) {
+          if (changedBeforeLoad && mergeOnHydrate) {
+            AsyncStorage.setItem(key, serialize(value)).catch(() => {});
+          }
+          return;
+        }
         let stored: T;
         try {
           stored = parse(raw);
         } catch {
+          if (changedBeforeLoad && mergeOnHydrate) {
+            AsyncStorage.setItem(key, serialize(value)).catch(() => {});
+          }
+          return;
+        }
+        if (changedBeforeLoad) {
+          if (!mergeOnHydrate) return;
+          const merged = mergeOnHydrate(stored, value);
+          const changed = !equals(merged, value);
+          value = merged;
+          AsyncStorage.setItem(key, serialize(merged)).catch(() => {});
+          if (changed) notify();
           return;
         }
         if (equals(stored, value)) return;
         value = stored;
         notify();
       })
-      .catch(() => {});
+      .catch(() => {
+        if (gen === resetGeneration) hydrated = true;
+      });
   };
 
   const subscribe = (listener: () => void) => {
@@ -96,12 +140,18 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   };
 
   const set = (next: T | ((prev: T) => T)): void => {
+    ensureLoaded();
     const resolved = typeof next === 'function' ? (next as (prev: T) => T)(value) : next;
     if (Object.is(resolved, value)) return;
-    changedBeforeLoad = true;
+    reloadGeneration += 1;
+    if (!hydrated) changedBeforeLoad = true;
     value = resolved;
     notify();
-    AsyncStorage.setItem(key, serialize(resolved)).catch(() => {});
+    // When mergeOnHydrate is provided and disk hydration hasn't completed yet, defer writing to disk
+    // until hydration finishes and merges the persisted history with this early write.
+    if (hydrated || !mergeOnHydrate) {
+      AsyncStorage.setItem(key, serialize(resolved)).catch(() => {});
+    }
   };
 
   const useValue = (): T => {
@@ -110,8 +160,10 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   };
 
   const reset = async (): Promise<void> => {
-    loadGeneration += 1;
+    resetGeneration += 1;
+    reloadGeneration += 1;
     loaded = true;
+    hydrated = true;
     changedBeforeLoad = false;
     if (!Object.is(value, initial)) {
       value = initial;
@@ -120,7 +172,29 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     await AsyncStorage.removeItem(key).catch(() => {});
   };
 
-  const store: LocalStore<T> = { get, set, subscribe, useValue, reset };
-  if (accountScoped) registerAccountStoreReset(() => store.reset());
+  const reload = async (): Promise<void> => {
+    resetGeneration += 1;
+    reloadGeneration += 1;
+    const gen = reloadGeneration;
+    loaded = true;
+    hydrated = true;
+    changedBeforeLoad = false;
+    try {
+      const raw = await AsyncStorage.getItem(key);
+      if (gen !== reloadGeneration) return;
+      const next = raw === null ? initial : parse(raw);
+      if (equals(next, value)) return;
+      value = next;
+      notify();
+    } catch {
+      // Keep existing state if storage cannot be read or parsed.
+    }
+  };
+
+  const store: LocalStore<T> = { get, set, subscribe, useValue, reset, reload };
+  if (accountScoped) {
+    registerAccountStoreReset(() => store.reset());
+    registerAccountStoreReload(() => store.reload());
+  }
   return store;
 }

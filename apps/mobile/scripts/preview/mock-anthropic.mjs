@@ -206,6 +206,47 @@ function command(user) {
   };
 }
 
+function diaryPrompts() {
+  return {
+    prompts: [
+      '오늘 하루 중 유독 오래 마음에 머문 순간은 언제였나요?',
+      '요즘 자꾸 신경이 쓰이지만 아직 꺼내놓지 못한 고민이 있나요?',
+      '내일의 나에게 가장 먼저 건네고 싶은 한 마디는 무엇인가요?',
+    ],
+  };
+}
+
+function mistakeOrganize(user) {
+  const rows = (/<week_mistakes>\n([\s\S]*?)\n<\/week_mistakes>/.exec(user)?.[1] ?? '')
+    .split('\n')
+    .filter((row) => row && row !== '(없음)')
+    .map((row) => {
+      const id = /(?:^| \| )id=([^|]*?)(?: \||$)/.exec(row)?.[1]?.trim() ?? '';
+      const raw = /(?:^| \| )raw=([^|]*?)(?: \||$)/.exec(row)?.[1]?.trim() ?? '';
+      return { id, raw };
+    })
+    .filter((row) => row.id);
+  const priorText = /<prior_weeks>\n([\s\S]*?)\n<\/prior_weeks>/.exec(user)?.[1] ?? '';
+  const items = rows.map((row, idx) => {
+    const isSleep = /수면|늦게|유튜브|쇼츠|폰/.test(row.raw);
+    const isTalk = /회의|말|소통|끼어들/.test(row.raw);
+    const category = isSleep ? '습관' : isTalk ? '소통' : '집중';
+    const repeated = isSleep && /수면|유튜브|폰|취침/.test(priorText);
+    return {
+      id: row.id,
+      order: idx + 1,
+      summary: row.raw.endsWith('.') ? row.raw : `${row.raw} — 다음엔 미리 기준을 정해두는 편이 좋습니다.`,
+      category,
+      repeated,
+      repeat_note: repeated ? '지난주에도 늦은 시간 스마트폰 사용으로 취침이 밀렸습니다.' : null,
+    };
+  });
+  return {
+    weekly_insight: '이번 주에는 피로가 쌓인 저녁 시간대에 습관과 집중이 흔들리는 흐름이 보였습니다.',
+    items,
+  };
+}
+
 /** Validates the request the way the API would, then answers it. `headers` are lower-cased. */
 export function handleAnthropic(method, headers, body, log) {
   if (method !== 'POST') return error(405, 'invalid_request_error', 'Method not allowed');
@@ -242,6 +283,8 @@ export function handleAnthropic(method, headers, body, log) {
   else if ('steps' in properties) reply = breakdown(user);
   else if ('headline' in properties) reply = review(user);
   else if ('actions' in properties) reply = command(user);
+  else if ('prompts' in properties) reply = diaryPrompts();
+  else if ('weekly_insight' in properties) reply = mistakeOrganize(user);
   else reply = null; // the connection check: plain text
 
   const text = reply ? JSON.stringify(reply) : 'OK';

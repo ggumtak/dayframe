@@ -44,7 +44,7 @@ test('sectionsForContext prioritizes task-list screens with task-list, global, q
 });
 
 test('sectionsForContext prioritizes non-task-list dedicated contexts cleanly', () => {
-  for (const context of ['habits', 'focus', 'task-detail'] as const) {
+  for (const context of ['habits', 'focus', 'diary', 'task-detail'] as const) {
     const sections = sectionsForContext(context);
     const ids = sections.map((section) => section.id);
 

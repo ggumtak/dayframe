@@ -447,3 +447,98 @@ export function parseCommandReply(raw: unknown, { listNames, taskIds, habitIds, 
   if (!reply && actions.length === 0) return null;
   return { reply: reply ?? '요청하신 내용을 정리했습니다.', actions };
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// 생각일기 주제 추천
+
+export interface DiaryPromptsReply {
+  prompts: string[];
+}
+
+export function diaryPromptSchema(): AiSchema<DiaryPromptsReply> {
+  const json = obj({
+    prompts: arr(str('One gentle, thought-provoking diary question in natural Korean (해요체).')),
+  });
+  return { json, rootKey: 'prompts', parse: parseDiaryPrompts };
+}
+
+export function parseDiaryPrompts(raw: unknown): DiaryPromptsReply | null {
+  if (!isRecord(raw) || !Array.isArray(raw.prompts)) return null;
+  const seen = new Set<string>();
+  const prompts: string[] = [];
+  for (const item of raw.prompts) {
+    const cleaned = cleanText(item, 140);
+    if (!cleaned) continue;
+    const key = cleaned.replace(/\s+/g, '').toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    prompts.push(cleaned);
+    if (prompts.length >= 5) break;
+  }
+  return prompts.length > 0 ? { prompts } : null;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// 실수노트 토요일 복습 정리 (Claude Sonnet)
+
+export interface OrganizedMistakeItem {
+  id: string;
+  order: number;
+  summary: string;
+  category: string;
+  repeated: boolean;
+  repeatNote: string | null;
+}
+
+export interface OrganizedMistakeWeek {
+  weeklyInsight: string | null;
+  items: OrganizedMistakeItem[];
+}
+
+export function mistakeOrganizeSchema(entryIds: string[]): AiSchema<OrganizedMistakeWeek> {
+  const validIds = [...new Set(entryIds.filter((id) => id.trim()))];
+  const idSchema = validIds.length ? { type: 'string', enum: validIds } : str();
+  const json = obj({
+    weekly_insight: nullable(str('One calm, encouraging Korean sentence summarizing the week\'s key mistake pattern.')),
+    items: arr(obj({
+      id: idSchema,
+      order: int('Unique 1-based review order (1, 2, 3...).'),
+      summary: str('One concise, objective Korean sentence summarizing the mistake.'),
+      category: str('Short Korean pattern word, 2–6 characters (e.g. 시간관리, 소통, 집중).'),
+      repeated: { type: 'boolean', description: 'True only if a similar mistake occurred in prior_weeks.' },
+      repeat_note: nullable(str('Short factual note about the prior repetition when repeated is true, else null.')),
+    })),
+  });
+  return {
+    json,
+    rootKey: 'items',
+    parse: (raw) => parseOrganizedMistakeWeek(raw, validIds),
+  };
+}
+
+export function parseOrganizedMistakeWeek(raw: unknown, validEntryIds: string[]): OrganizedMistakeWeek | null {
+  if (!isRecord(raw) || !Array.isArray(raw.items)) return null;
+  const allowed = new Set(validEntryIds);
+  const seen = new Set<string>();
+  const items: OrganizedMistakeItem[] = [];
+
+  for (const item of raw.items) {
+    if (!isRecord(item) || typeof item.id !== 'string') continue;
+    if (!allowed.has(item.id) || seen.has(item.id)) continue;
+    const summary = cleanText(item.summary, 280);
+    if (!summary) continue;
+    const order = wholeIn(item.order, 1, Math.max(validEntryIds.length * 2, 100)) ?? (items.length + 1);
+    const category = cleanText(item.category, 24) ?? '기록';
+    const repeated = item.repeated === true;
+    const repeatNote = repeated ? cleanText(item.repeat_note, 160) : null;
+    seen.add(item.id);
+    items.push({ id: item.id, order, summary, category, repeated, repeatNote });
+  }
+
+  if (validEntryIds.length > 0 && items.length === 0) return null;
+  items.sort((a, b) => a.order - b.order);
+  return {
+    weeklyInsight: cleanText(raw.weekly_insight, 280),
+    items: items.map((item, idx) => ({ ...item, order: idx + 1 })),
+  };
+}

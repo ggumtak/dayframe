@@ -19,7 +19,7 @@ import { readAiPrefs } from './prefs';
 import { CHECK_SYSTEM, CHECK_USER } from './prompts';
 import type { AiSchema } from './schemas';
 
-export type AiFeature = 'ask' | 'organize' | 'plan' | 'breakdown' | 'review';
+export type AiFeature = 'ask' | 'organize' | 'plan' | 'breakdown' | 'review' | 'diaryPrompt' | 'mistakeOrganize';
 
 export interface AiResult<T> {
   data: T;
@@ -31,7 +31,15 @@ export interface AiResult<T> {
 }
 
 /** Room for adaptive thinking plus the JSON; a short list of steps needs less. Non-streaming stays well under the SDK timeout. */
-const MAX_TOKENS: Record<AiFeature, number> = { ask: 16_000, organize: 16_000, plan: 16_000, breakdown: 8_000, review: 16_000 };
+const MAX_TOKENS: Record<AiFeature, number> = {
+  ask: 16_000,
+  organize: 16_000,
+  plan: 16_000,
+  breakdown: 8_000,
+  review: 16_000,
+  diaryPrompt: 4_000,
+  mistakeOrganize: 12_000,
+};
 const TIMEOUT_MS = 180_000;
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
@@ -91,15 +99,18 @@ function usageOf(usage: {
   };
 }
 
-export async function runAi<T>({ feature, system, user, schema, effort, signal }: {
+export async function runAi<T>({ feature, system, user, schema, effort, signal, modelOverride }: {
   feature: AiFeature;
   system: string;
   user: string;
   schema: AiSchema<T>;
   effort: AiEffort;
   signal?: AbortSignal;
+  /** Pin a specific Claude model regardless of the user's global default (e.g. Sonnet for mistake notes). */
+  modelOverride?: AiModelId;
 }): Promise<AiResult<T>> {
-  const { key, model } = await modelAndKey();
+  const { key, model: preferredModel } = await modelAndKey();
+  const model = modelOverride ?? preferredModel;
   try {
     const client = await clientFor(key);
     const send = (withFallback: boolean) => {
