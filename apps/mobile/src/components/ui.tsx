@@ -117,7 +117,7 @@ export function Button({ label, onPress, kind = 'primary', icon, leading, loadin
   const inactive = disabled || loading;
   return (
     <Pressable
-      {...props} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!inactive }}
+      {...props} accessibilityRole="button" accessibilityLabel={props.accessibilityLabel ?? label} accessibilityState={{ disabled: !!inactive }}
       disabled={inactive}
       onPress={(event) => {
         haptic.light();

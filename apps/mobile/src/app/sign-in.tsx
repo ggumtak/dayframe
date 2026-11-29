@@ -77,6 +77,7 @@ export default function SignIn() {
           <Button label={mode === 'sign-in' ? '로그인' : '계정 만들기'} onPress={submit} loading={busy} disabled={!ready} />
           <Button
             kind="ghost" label={mode === 'sign-in' ? '계정 만들기' : '로그인'}
+            accessibilityLabel={mode === 'sign-in' ? '계정 만들기로 전환' : '로그인으로 전환'}
             onPress={() => {
               setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in');
               setError(null);
