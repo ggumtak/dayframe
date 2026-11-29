@@ -12,6 +12,7 @@ import { useDeleteFocus } from '@/data/focus';
 import { useHabits } from '@/data/habits';
 import { type DoneToday, useCompletedTasks, useTaskIndex } from '@/data/tasks';
 import { type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler } from '@/features/keyboard';
+import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
@@ -20,7 +21,7 @@ import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import type { FocusSession, Task, TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { elevation, radius, space, type, useTheme } from '@/theme';
+import { elevation, priorityMarkStyle, radius, space, taskTitleFace, type, useTheme } from '@/theme';
 
 import { OverdueBar } from './OverdueBar';
 import { priorityMark } from './priority';
@@ -272,9 +273,9 @@ function HorizontalTaskBar({
               (compactBar ? type.caption : type.small) as TextStyle,
               {
                 color: completed ? colors.textFaint : isFirst ? colors.text : colors.textMuted,
-                fontWeight: isFirst && !completed ? '600' : '400',
                 flex: 1,
               },
+              taskTitleFace,
               completed && styles.struck,
             ]}>
             {isFirst && !completed && mark ? <Text style={styles.mark}>{mark + ' '}</Text> : null}
@@ -637,7 +638,7 @@ export function Timeline({
                 onPress={() => router.push({ pathname: '/task/[id]', params: { id: task.id } })}
                 style={[styles.allDayItem, { backgroundColor: colors.surfaceMuted }]}>
                 <Checkbox checked={false} size={18} onPress={() => onComplete(task)} label={task.title + ' 완료'} />
-                <Text numberOfLines={1} style={[type.small as TextStyle, { color: colors.text, flex: 1 }]}>{task.title}</Text>
+                <Text numberOfLines={1} style={[type.small as TextStyle, taskTitleFace, { color: colors.text, flex: 1 }]}>{task.title}</Text>
                 {task.duration_minutes ? (
                   <Txt variant="caption" tone="faint" tabular>{formatDurationMinutes(task.duration_minutes)}</Txt>
                 ) : null}
@@ -693,7 +694,7 @@ export function Timeline({
       <View style={{ flex: 1, position: 'relative' }}>
         <ScrollView
           ref={scroll}
-          contentContainerStyle={{ paddingBottom: 140 }}
+          contentContainerStyle={{ paddingBottom: FAB_CLEARANCE }}
           onScroll={handleScroll}
           scrollEventThrottle={64}
           onLayout={(event) => {
@@ -1018,5 +1019,5 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill,
     paddingHorizontal: space.md, minHeight: 34,
   },
-  mark: { fontWeight: '700' },
+  mark: priorityMarkStyle,
 });

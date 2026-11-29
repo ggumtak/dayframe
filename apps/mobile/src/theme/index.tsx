@@ -19,25 +19,32 @@ export const radius = { sm: 8, md: 10, lg: 14, xl: 20, sheet: 24, pill: 999 } as
  */
 export const fontFamily = Platform.OS === 'android' ? 'Pretendard' : undefined;
 /**
- * The display voice (DESIGN.md rule 20): Pretendard ExtraLight and Light, subset to KS X 1001 Hangul + ASCII and loaded
- * at start by src/app/_layout.tsx (expo-font `useFonts`) under these family names, on every platform. Each family is one
- * weight, so these styles keep `fontWeight: 'normal'`; until the files load (or if they fail) text falls back to the
+ * The task-title voice (DESIGN.md rule 20): Pretendard ExtraLight, subset to KS X 1001 Hangul + ASCII and loaded at
+ * start by src/app/_layout.tsx (expo-font `useFonts`) under this family name, on every platform. The family is one
+ * weight, so its styles keep `fontWeight: 'normal'`; until the file loads (or if it fails) text falls back to the
  * system face. (The native Pretendard family registered in app.config.ts carries 400–800 only.)
  */
 export const fontExtraLight = 'Pretendard-ExtraLight';
-export const fontLight = 'Pretendard-Light';
+/**
+ * The sans family by name, for a span inside an ExtraLight title that must not inherit it (the bold `!!!` mark):
+ * Pretendard on Android, the system stack elsewhere ('System' is mapped by React Native and react-native-web).
+ */
+export const fontSans = fontFamily ?? 'System';
 const androidFontFix = Platform.OS === 'android' ? ({ includeFontPadding: false } as const) : ({} as const);
-
-/** Screen titles (<Header>): Pretendard ExtraLight. */
-const titleLight = { fontSize: 30, lineHeight: 36, fontFamily: fontExtraLight, fontWeight: 'normal', letterSpacing: -0.8, ...androidFontFix } as const;
+/** The ExtraLight task-title face at another size (timeline bars, the task screen's title field). */
+export const taskTitleFace = { fontFamily: fontExtraLight, fontWeight: 'normal' } as const;
+/** The `!!!` / `!!` / `!` before an ExtraLight title: bold sans, never the title's face (DESIGN.md rule 6). */
+export const priorityMarkStyle = { fontFamily: fontSans, fontWeight: '700' } as const;
 
 export const type = {
-  /** The big date at the top of 오늘 and the day views. */
-  display: { fontSize: 44, lineHeight: 50, fontFamily: fontExtraLight, fontWeight: 'normal', letterSpacing: -1.5, ...androidFontFix },
-  title: titleLight,
-  titleLight,
-  /** The 지금 task title, and one-line empty states. */
-  bodyLight: { fontSize: 19, lineHeight: 26, fontFamily: fontLight, fontWeight: 'normal', letterSpacing: -0.4, ...androidFontFix },
+  /** The big date at the top of 오늘 and the day views, and big numbers (timer, habit stats): Pretendard SemiBold. */
+  display: { fontSize: 40, lineHeight: 46, fontFamily, fontWeight: '600', letterSpacing: -1.2, ...androidFontFix },
+  /** Screen titles (<Header>): Pretendard SemiBold. */
+  title: { fontSize: 28, lineHeight: 34, fontFamily, fontWeight: '600', letterSpacing: -0.8, ...androidFontFix },
+  /** The 지금 task title: Pretendard ExtraLight. */
+  nowTitle: { fontSize: 20, lineHeight: 27, fontFamily: fontExtraLight, fontWeight: 'normal', letterSpacing: -0.4, ...androidFontFix },
+  /** Every task or plan title in a list (rows, timeline, matrix, sheets): Pretendard ExtraLight. */
+  taskTitle: { fontSize: 16, lineHeight: 22, fontFamily: fontExtraLight, fontWeight: 'normal', letterSpacing: -0.2, ...androidFontFix },
   /** A small spaced name for a block, said once ("지금", weekdays, section names); accent or muted ink. */
   eyebrow: { fontSize: 12, lineHeight: 16, fontFamily, fontWeight: '600', letterSpacing: 1, ...androidFontFix },
   heading: { fontSize: 20, lineHeight: 26, fontFamily, fontWeight: '700', letterSpacing: -0.2, ...androidFontFix },

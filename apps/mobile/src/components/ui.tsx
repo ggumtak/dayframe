@@ -308,7 +308,7 @@ export function EmptyState({ icon, art, showArt, title, message, action }: {
   return (
     <View style={[styles.empty, decoration && art ? styles.emptyWithArt : null]}>
       {decoration}
-      <Txt variant="bodyLight" tone="muted" style={{ textAlign: 'center' }}>{title}</Txt>
+      <Txt variant="body" tone="muted" style={{ textAlign: 'center' }}>{title}</Txt>
       {message ? <Txt variant="small" tone="faint" style={{ textAlign: 'center' }}>{message}</Txt> : null}
       {action ? <View style={styles.emptyAction}>{action}</View> : null}
     </View>

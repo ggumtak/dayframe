@@ -20,7 +20,7 @@ import {
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
-import { useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { BatchBar } from '@/features/tasks/BatchBar';
 import { LIST_COLORS, listColor, listColorEntry } from '@/features/tasks/listColors';
@@ -818,7 +818,7 @@ export default function Inbox() {
       {isLoading ? <Loading /> : (
         <ScrollView
           ref={scrollRef}
-          contentContainerStyle={{ paddingBottom: selectedIds ? 180 : 140, flexGrow: 1 }}
+          contentContainerStyle={{ paddingBottom: selectedIds ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
           {tasks.length === 0 && listFilter !== 'all' ? (
             <EmptyState

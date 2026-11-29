@@ -11,7 +11,7 @@ import { bySchedule, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
-import { useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
@@ -480,7 +480,7 @@ export default function Upcoming() {
           {isLoading ? <Loading /> : (
             <ScrollView
               ref={listScroll}
-              contentContainerStyle={{ paddingBottom: 140, flexGrow: 1 }}
+              contentContainerStyle={{ paddingBottom: FAB_CLEARANCE, flexGrow: 1 }}
               refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
               {weekOffset === 0 && !selected && overdue.length > 0 ? (
                 <View>
@@ -753,7 +753,7 @@ function MonthView({
   return (
     <ScrollView
       ref={scrollRef}
-      contentContainerStyle={{ paddingBottom: 140, flexGrow: 1 }}
+      contentContainerStyle={{ paddingBottom: FAB_CLEARANCE, flexGrow: 1 }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
       <View style={{ paddingHorizontal: space.md }}>
         <MonthCalendar
@@ -822,7 +822,7 @@ function YearView({ scrollRef, tasks, year, today: now, onYearChange, onPickMont
   return (
     <ScrollView
       ref={scrollRef}
-      contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: 140, flexGrow: 1 }}
+      contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: FAB_CLEARANCE, flexGrow: 1 }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
       <YearCalendar
         year={year} today={now} counts={counts} columns={columns} onYearChange={onYearChange} onPickMonth={onPickMonth} />

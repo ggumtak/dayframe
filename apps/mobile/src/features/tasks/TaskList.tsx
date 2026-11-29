@@ -1,7 +1,7 @@
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
 import { memo, useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform, Pressable, StyleSheet, Text, TextInput, type TextInputInstance, type TextStyle, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, type TextInputInstance, type TextStyle, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
 
 import { Checkbox } from '@/components/Checkbox';
@@ -10,7 +10,6 @@ import { TaskRow } from '@/components/TaskRow';
 import { nextPosition, useProjects, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { AiBreakdownSheet } from '@/features/ai';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
-import { taskReminderBadge } from '@/features/reminders/lead';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -301,7 +300,7 @@ export const TaskRows = memo(function TaskRows({
                     }}
                     style={({ pressed }) => [styles.doneSubRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
                     <Checkbox checked done size={19} onPress={() => reopen(child)} label={child.title + ' 완료 해제'} />
-                    <Text numberOfLines={1} style={[type.small as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
+                    <Text numberOfLines={1} style={[type.taskTitle as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
                       {child.title}
                     </Text>
                   </Pressable>

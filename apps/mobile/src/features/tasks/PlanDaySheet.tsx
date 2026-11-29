@@ -14,7 +14,7 @@ import { josa } from '@/lib/josa';
 import { nextOccurrence, type Task, type TaskPatch } from '@/lib/shared';
 import { planBalancedReschedule, type SubtaskProgress, suggestForToday } from '@/lib/smart';
 import { showToast } from '@/lib/toast';
-import { radius, space, useTheme } from '@/theme';
+import { priorityMarkStyle, radius, space, useTheme } from '@/theme';
 
 import { priorityMark } from './priority';
 import { planAutoTimeSlots } from './todayList';
@@ -278,8 +278,9 @@ export function PlanDaySheet({
                     cursor.focusedId === task.id && { backgroundColor: colors.accentSoft, borderRadius: radius.sm },
                   ]}>
                   <View style={styles.itemHeader}>
-                    <Txt variant="bodyStrong" numberOfLines={1} style={{ flex: 1 }}>
-                      {task.priority < 4 ? priorityMark(task.priority) + ' ' : ''}{task.title}
+                    <Txt variant="taskTitle" numberOfLines={1} style={{ flex: 1 }}>
+                      {task.priority < 4 ? <Txt variant="taskTitle" style={priorityMarkStyle}>{priorityMark(task.priority) + ' '}</Txt> : null}
+                      {task.title}
                     </Txt>
                     <Txt variant="smallStrong" tone="muted">
                       → {targetLabel}
@@ -369,8 +370,9 @@ export function PlanDaySheet({
                         cursor.focusedId === task.id && { backgroundColor: colors.accentSoft, borderRadius: radius.sm },
                       ]}>
                       <View style={{ flex: 1, gap: 3 }}>
-                        <Txt variant="bodyStrong" numberOfLines={1}>
-                          {task.priority < 4 ? priorityMark(task.priority) + ' ' : ''}{task.title}
+                        <Txt variant="taskTitle" numberOfLines={1}>
+                          {task.priority < 4 ? <Txt variant="taskTitle" style={priorityMarkStyle}>{priorityMark(task.priority) + ' '}</Txt> : null}
+                          {task.title}
                         </Txt>
                         {hasMeta ? (
                           <View style={styles.suggestMeta}>

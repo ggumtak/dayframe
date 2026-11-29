@@ -40,10 +40,9 @@ The app has one user, the owner. Nothing on screen exists to explain the app to 
     검색, 보기, 정렬, 선택, 공유, 설정 …). Back arrow on the left of pushed screens.
 19. **Rows show title + one meta.** A task row in 오늘 shows priority mark, title and its time (or overdue date) only.
     Notes, tags, list, duration and repeat live in the task screen. Other lists may add one more faint meta item.
-20. **Type has two weights, one family.** Pretendard ExtraLight (`display`, `titleLight`; tight negative tracking) for
-    dates and screen titles and Pretendard Light (`bodyLight`) for the 지금 title, bundled and loaded at start;
-    regular-to-bold Pretendard for everything you read in lists and controls. No serif: it read as old, not refined. Small gold eyebrows
-    (`eyebrow`: 12 px, letter-spacing 1 — wider spacing breaks Hangul apart) name a block once ("지금", "토요일").
+20. **Type: one family (Pretendard).** Big titles (date, screen titles, big numbers) SemiBold with tight tracking;
+    every task/plan title ExtraLight (`taskTitle`, `nowTitle`); everything else regular-to-bold. No serif. Small gold
+    eyebrows (`eyebrow`: 12 px, letter-spacing 1 — wider spacing breaks Hangul apart) name a block once ("지금", "토요일").
 21. **Tab bar: icons only**, no labels, no pill. Selected = accent icon; others `textFaint`. Overdue shows a 6 px red
     dot on 오늘, never a number.
 

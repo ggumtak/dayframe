@@ -551,7 +551,7 @@ export default function Search() {
                             setInspectingDone(task);
                           }}
                           style={({ pressed }) => [styles.completedBody, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-                          <Text numberOfLines={1} style={[type.body as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
+                          <Text numberOfLines={1} style={[type.taskTitle as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
                             {task.title}
                           </Text>
                           <Txt variant="caption" tone="faint" tabular>{doneDay}</Txt>

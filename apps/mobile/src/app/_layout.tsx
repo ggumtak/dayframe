@@ -29,7 +29,7 @@ import { isConfigured } from '@/lib/env';
 import { LayoutProvider, useLayout } from '@/lib/layoutContext';
 import { keepPhonesPortrait } from '@/lib/orientation';
 import { runSelfCheck } from '@/lib/selfCheck';
-import { fontExtraLight, fontLight, ThemeProvider, useTheme } from '@/theme';
+import { fontExtraLight, ThemeProvider, useTheme } from '@/theme';
 
 installGlobalErrorHandlers();
 void SplashScreen.preventAutoHideAsync();
@@ -89,17 +89,16 @@ function SignedInToast() {
   );
 }
 
-/** How long the splash waits for the light display faces before the app shows with the fallback face. */
+/** How long the splash waits for the ExtraLight task-title face before the app shows with the fallback face. */
 const FONT_WAIT_MS = 1500;
 
 /**
- * Loads the bundled light Pretendard faces (theme `fontExtraLight` / `fontLight`) at runtime. Ready once the files load, fail to load
+ * Loads the bundled Pretendard ExtraLight face (theme `fontExtraLight`, task titles) at runtime. Ready once the files load, fail to load
  * (text then falls back to the system face) or `FONT_WAIT_MS` passes, so a slow or broken font never holds the app.
  */
-function useSerifFonts(): boolean {
+function useTitleFont(): boolean {
   const [loaded, error] = useFonts({
     [fontExtraLight]: require('../../assets/fonts/Pretendard-ExtraLight.otf'),
-    [fontLight]: require('../../assets/fonts/Pretendard-Light.otf'),
   });
   const [timedOut, setTimedOut] = useState(false);
   useEffect(() => {
@@ -163,7 +162,7 @@ function App({ fontsReady }: { fontsReady: boolean }) {
 export const ErrorBoundary = CrashScreen;
 
 export default function RootLayout() {
-  const fontsReady = useSerifFonts();
+  const fontsReady = useTitleFont();
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>

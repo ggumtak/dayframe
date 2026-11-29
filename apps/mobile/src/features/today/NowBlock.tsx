@@ -6,7 +6,7 @@ import { priorityMark, taskA11yLabel } from '@/features/tasks/priority';
 import { dueBucket, dueMinutes, formatDue, formatDurationMinutes, formatTime } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
-import { space, useTheme } from '@/theme';
+import { priorityMarkStyle, space, useTheme } from '@/theme';
 
 const PLAY = 46;
 
@@ -45,7 +45,10 @@ export function NowBlock({ task, timeFormat, onOpen, onFocus, onLongPress }: {
           } : undefined}
           delayLongPress={350}
           style={({ pressed }) => [styles.body, { opacity: pressed ? 0.6 : 1 }]}>
-          <Txt variant="bodyLight" numberOfLines={1}>{mark ? mark + ' ' : ''}{task.title}</Txt>
+          <Txt variant="nowTitle" numberOfLines={1}>
+            {mark ? <Txt variant="nowTitle" style={priorityMarkStyle}>{mark + ' '}</Txt> : null}
+            {task.title}
+          </Txt>
           {when || duration ? (
             <Txt variant="small" tone="muted" tabular numberOfLines={1} style={styles.meta}>
               {when ? <Txt variant="small" tone={late ? 'danger' : 'muted'} tabular>{when}</Txt> : null}

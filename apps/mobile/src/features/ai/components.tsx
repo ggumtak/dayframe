@@ -61,7 +61,7 @@ export function AiLoading({ message, onCancel }: { message: string; onCancel: ()
   return (
     <View style={styles.center} accessibilityLiveRegion="polite">
       <ActivityIndicator color={colors.accent} size="large" />
-      <Txt variant="bodyLight" tone="muted" style={{ textAlign: 'center' }}>{message}</Txt>
+      <Txt variant="body" tone="muted" style={{ textAlign: 'center' }}>{message}</Txt>
       <Button label="취소" kind="secondary" onPress={onCancel} style={{ marginTop: space.sm, minWidth: 120 }} />
     </View>
   );

@@ -15,7 +15,7 @@ import { dueBucket, dueMinutes, formatDue, formatTime, isPastDue } from '@/lib/d
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
-import { fontFamily, radius, space, type, useTheme } from '@/theme';
+import { fontFamily, priorityMarkStyle, space, type, useTheme } from '@/theme';
 
 import { Checkbox } from './Checkbox';
 
@@ -189,7 +189,6 @@ export const TaskRow = memo(function TaskRow({
   const subtaskLabel = subtaskProgress
     ? (subtaskProgress.completed > 0 ? `${subtaskProgress.completed}/${subtaskProgress.total}` : String(subtaskProgress.open))
     : '';
-  const hasProgress = (subtaskProgress?.completed ?? 0) > 0;
 
   const resetFinishing = useCallback(() => {
     finishing.current = false;
@@ -325,7 +324,7 @@ export const TaskRow = memo(function TaskRow({
       <Text
         numberOfLines={2}
         style={[
-          type.body as TextStyle,
+          type.taskTitle as TextStyle,
           styles.titleText,
           { color: checked ? colors.textFaint : colors.text },
           checked && { textDecorationLine: 'line-through' },
@@ -413,7 +412,7 @@ export const TaskRow = memo(function TaskRow({
             <Text
               numberOfLines={2}
               style={[
-                type.body as TextStyle,
+                type.taskTitle as TextStyle,
                 styles.titleText,
                 { color: checked ? colors.textFaint : colors.text },
                 checked && { textDecorationLine: 'line-through' },
@@ -533,7 +532,7 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row' },
   action: { width: 76, alignItems: 'center', justifyContent: 'center', gap: 4 },
   actionLabel: { fontFamily, fontSize: 12, fontWeight: '600' },
-  mark: { fontWeight: '700' },
+  mark: priorityMarkStyle,
   todayRow: { alignItems: 'center' },
   todayBody: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48, paddingVertical: 12 },
   todayTrail: { flexShrink: 0, maxWidth: 140, textAlign: 'right' },

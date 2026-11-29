@@ -387,7 +387,7 @@ export default function Completed() {
                             setInspecting(entry);
                           }}
                           style={({ pressed }) => ({ flex: 1, gap: 2, opacity: pressed ? 0.6 : 1 })}>
-                          <Txt tone="muted" numberOfLines={2}>{task.title}</Txt>
+                          <Txt variant="taskTitle" tone="muted" numberOfLines={2}>{task.title}</Txt>
                           <View style={styles.metaRow}>
                             <Txt variant="small" tone="faint" tabular numberOfLines={1} style={{ flexShrink: 1 }}>
                               {formatTime(at.hour * 60 + at.minute, prefs.timeFormat)

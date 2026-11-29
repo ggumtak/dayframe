@@ -15,7 +15,7 @@ import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor,
   useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
-import { useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { BatchBar } from '@/features/tasks/BatchBar';
 import { DoneToday } from '@/features/tasks/DoneToday';
@@ -415,7 +415,7 @@ export default function Today() {
       <ScrollView
         ref={scrollRef}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingBottom: selecting ? 180 : 140, flexGrow: 1 }}
+        contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
         {isError && tasks.length === 0 ? (
           <EmptyState
@@ -426,7 +426,7 @@ export default function Today() {
             {top}
             {habitsPosition === 'top' ? <TodayHabits /> : null}
             {emptyLine ? (
-              <Txt variant="bodyLight" tone="muted" style={styles.emptyLine}>{emptyLine}</Txt>
+              <Txt variant="body" tone="muted" style={styles.emptyLine}>{emptyLine}</Txt>
             ) : grouped ? (
               <>
                 {mitList.length ? (

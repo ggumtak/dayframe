@@ -86,7 +86,7 @@ export default function Settings() {
       <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}>
         <View style={styles.account}>
           <View style={[styles.avatar, { backgroundColor: colors.surfaceMuted }]}>
-            <Txt variant="bodyLight">{email ? email[0].toUpperCase() : '?'}</Txt>
+            <Txt variant="bodyStrong">{email ? email[0].toUpperCase() : '?'}</Txt>
           </View>
           <View style={{ flex: 1, gap: 2 }}>
             <Txt variant="bodyStrong" numberOfLines={1} accessibilityLabel={`이메일 ${email}`}>{email}</Txt>

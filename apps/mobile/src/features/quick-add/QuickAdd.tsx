@@ -42,6 +42,11 @@ import {
 } from './suggest';
 
 export const TAB_BAR_HEIGHT = 58;
+/** The floating add button: its diameter and its gap above the tab bar. */
+export const FAB_SIZE = 58;
+export const FAB_MARGIN = space.lg;
+/** Bottom content padding for every scrolling list on a screen with the FAB, so its last row clears the button. */
+export const FAB_CLEARANCE = FAB_SIZE + FAB_MARGIN + space.lg;
 
 /** Where a new task lands unless the text says otherwise. */
 export interface QuickAddDefaults {
@@ -1551,7 +1556,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
         <QuickAddFab
           label={onHabits ? '습관 추가' : '할 일 빠른 추가'}
           quiet={quiet}
-          bottom={insets.bottom + TAB_BAR_HEIGHT + space.lg}
+          bottom={insets.bottom + TAB_BAR_HEIGHT + FAB_MARGIN}
           right={fabRight}
           onPress={() => {
             haptic.light();
@@ -1698,5 +1703,5 @@ const styles = StyleSheet.create({
   },
   send: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   fabWrap: { position: 'absolute' },
-  fab: { width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center' },
+  fab: { width: FAB_SIZE, height: FAB_SIZE, borderRadius: FAB_SIZE / 2, alignItems: 'center', justifyContent: 'center' },
 });

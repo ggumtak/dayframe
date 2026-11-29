@@ -5,7 +5,7 @@ import { ScrollView } from 'react-native-gesture-handler';
 import { QuadrantIcon } from '@/components/QuadrantIcon';
 import { Chip, Icon, Txt } from '@/components/ui';
 import { type HardwareKeyEvent, matchesCombo, useListCursor, useTaskShortcuts } from '@/features/keyboard';
-import { useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { useMinute } from '@/lib/clock';
@@ -147,7 +147,7 @@ export function EisenhowerView({
     <>
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={{ paddingTop: space.xs, paddingBottom: 140 }}
+        contentContainerStyle={{ paddingTop: space.xs, paddingBottom: FAB_CLEARANCE }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
         <View style={styles.scopeRow}>
           <Chip

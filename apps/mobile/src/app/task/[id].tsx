@@ -29,7 +29,7 @@ import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { analyzeTask, type Priority, type RecurrenceMode, type Task, type TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { radius, space, type, useTheme } from '@/theme';
+import { radius, space, taskTitleFace, type, useTheme } from '@/theme';
 
 const priorities: { value: Priority; label: string }[] = ([1, 2, 3, 4] as Priority[]).map((value) => ({ value, label: priorityLabel(value) }));
 
@@ -97,7 +97,7 @@ function CompletedTask({ task }: { task: Task }) {
                   flow.reopen(task);
                 }} />
             </View>
-            <Text style={[type.heading as TextStyle, { flex: 1, color: colors.textMuted, textDecorationLine: 'line-through' }]}>
+            <Text style={[type.heading as TextStyle, taskTitleFace, { flex: 1, color: colors.textMuted, textDecorationLine: 'line-through' }]}>
               {task.title}
             </Text>
           </View>
@@ -189,7 +189,7 @@ function InlineSubtaskRow({
             submitBehavior="submit"
             maxLength={500}
             accessibilityLabel={sub.title + ' 제목 수정'}
-            style={[type.body, styles.subInlineInput, { color: colors.text }]} />
+            style={[type.taskTitle, styles.subInlineInput, { color: colors.text }]} />
         ) : (
           <Pressable
             accessibilityRole="button"
@@ -200,7 +200,7 @@ function InlineSubtaskRow({
               onDelete();
             }}
             style={({ pressed }) => [styles.subTitleTouch, { opacity: pressed ? 0.65 : 1 }]}>
-            <Txt variant="body" numberOfLines={3} style={checked ? { color: colors.textFaint, textDecorationLine: 'line-through' } : undefined}>
+            <Txt variant="taskTitle" numberOfLines={3} style={checked ? { color: colors.textFaint, textDecorationLine: 'line-through' } : undefined}>
               {sub.title}
             </Txt>
             {subMeta ? (
@@ -728,7 +728,7 @@ function TaskEditor({ task }: { task: Task }) {
                 ref={titleInput}
                 value={title} onChangeText={setTitle} onBlur={saveTitle} multiline submitBehavior="blurAndSubmit" maxLength={500}
                 accessibilityLabel="제목" placeholder="제목" placeholderTextColor={colors.textFaint}
-                style={[type.heading, { flex: 1, color: colors.text, padding: 0, textAlignVertical: 'top' }]} />
+                style={[type.heading, taskTitleFace, { flex: 1, color: colors.text, padding: 0, textAlignVertical: 'top' }]} />
             </View>
             <TextInput
               ref={notesInput}
@@ -892,7 +892,7 @@ function TaskEditor({ task }: { task: Task }) {
                     }}
                     label={sub.title + ' 완료 취소'} />
                   <View style={[styles.completedSubBody, { borderBottomColor: colors.border }]}>
-                    <Text numberOfLines={2} style={[type.body as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
+                    <Text numberOfLines={2} style={[type.taskTitle as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
                       {sub.title}
                     </Text>
                     <IconButton
