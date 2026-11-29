@@ -57,7 +57,7 @@ function ChipGroup<T extends string>({ title, options, value, labels, icons, onC
 }
 
 /**
- * Every secondary action of 오늘 behind the one header button (DESIGN.md rule 18): 보기, 검색, 하루 계획, AI 비서,
+ * Secondary actions in the 오늘 overflow menu (DESIGN.md rule 18): 보기, 검색, 하루 계획, AI 비서,
  * 남은 일 내일로 (evenings), 그룹·정렬 (folded), 여러 개 선택, 오늘 공유, 설정. Each action closes the sheet first.
  */
 export function TodayMenu({

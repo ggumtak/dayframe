@@ -36,8 +36,8 @@ The app has one user, the owner. Nothing on screen exists to explain the app to 
     control, and box-less one-line rows (지금, 지난 일, filters). No bordered cards or filled bands there.
 17. **One number per fact (숫자는 한 번).** A count or a percentage appears once per screen. No "3/10" next to a
     progress line that already shows it, no "N개 남음" subtitle above the list that holds them.
-18. **Header: at most one icon on the right** (usually `more-horizontal`, opening a sheet with every secondary action:
-    검색, 보기, 정렬, 선택, 공유, 설정 …). Back arrow on the left of pushed screens.
+18. **Header: normally one icon on the right** (usually `more-horizontal`, opening a sheet with every secondary action:
+    검색, 보기, 정렬, 선택, 공유, 설정 …). Today also has a direct AI assistant button at the far right. Back arrow on the left of pushed screens.
 19. **Rows show title + one meta.** A task row in 오늘 shows priority mark, title and its time (or overdue date) only.
     Notes, tags, list, duration and repeat live in the task screen. Other lists may add one more faint meta item.
 20. **Type: one family (Pretendard).** Big titles (date, screen titles, big numbers) SemiBold with tight tracking;
