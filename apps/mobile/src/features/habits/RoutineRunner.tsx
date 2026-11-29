@@ -338,7 +338,7 @@ function RoutineRunnerBody({
 
           {finished || !current ? (
             <ScrollView contentContainerStyle={styles.doneScroll} showsVerticalScrollIndicator={false}>
-              <Txt variant="serifBody" style={{ textAlign: 'center' }} accessibilityRole="header">루틴 완료</Txt>
+              <Txt variant="bodyLight" style={{ textAlign: 'center' }} accessibilityRole="header">루틴 완료</Txt>
 
               <View style={{ alignSelf: 'stretch', marginTop: space.lg }}>
                 {states.map((entry, idx) => {

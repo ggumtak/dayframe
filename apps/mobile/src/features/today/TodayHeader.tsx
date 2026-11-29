@@ -5,7 +5,7 @@ import { type Temporal, weekdayName } from '@/lib/dates';
 import { space, useTheme } from '@/theme';
 
 /**
- * The top of 오늘 (타임페이지): the weekday as a gold eyebrow over the date in the serif, one `more-horizontal` button on
+ * The top of 오늘 (타임페이지): the weekday as a gold eyebrow over the date in the light display face, one `more-horizontal` button on
  * the right, and under it a hairline whose accent part is the share of today already done (no number: rule 17).
  */
 export function TodayHeader({ date, progress, onMore, moreActive }: {

@@ -21,7 +21,7 @@ import type { HabitLogStatus } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
-/** One figure in the serif with its name under it, no box. */
+/** One figure in the light display face with its name under it, no box. */
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <View style={{ flex: 1, gap: 2 }} accessible accessibilityLabel={`${label} ${value}`}>

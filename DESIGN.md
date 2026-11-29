@@ -1,6 +1,6 @@
 # Dayframe design (디자인 규칙)
 
-Look: **타임페이지** — a paper diary at night. Deep green page, ivory ink, one thin gold line. Calm first: the eye
+Look: **타임페이지** — a paper diary at night. Deep green page, ivory ink, one thin gold line, thin large type. Calm first: the eye
 lands on **지금 할 일 → 기한 지난 일 (if any) → task titles → everything else**. Structure (position, spacing, size,
 weight, ink level) carries hierarchy; colour is a signal, not decoration. Tokens: `apps/mobile/src/theme/tokens.ts`.
 
@@ -40,8 +40,9 @@ The app has one user, the owner. Nothing on screen exists to explain the app to 
     검색, 보기, 정렬, 선택, 공유, 설정 …). Back arrow on the left of pushed screens.
 19. **Rows show title + one meta.** A task row in 오늘 shows priority mark, title and its time (or overdue date) only.
     Notes, tags, list, duration and repeat live in the task screen. Other lists may add one more faint meta item.
-20. **Type has two voices.** `serif` (Noto Serif KR Light/Medium, bundled and loaded at start) for dates, screen titles
-    and the 지금 title; `sans` (Pretendard) for everything you read in lists and controls. Small gold eyebrows
+20. **Type has two weights, one family.** Pretendard ExtraLight (`display`, `titleLight`; tight negative tracking) for
+    dates and screen titles and Pretendard Light (`bodyLight`) for the 지금 title, bundled and loaded at start;
+    regular-to-bold Pretendard for everything you read in lists and controls. No serif: it read as old, not refined. Small gold eyebrows
     (`eyebrow`: 12 px, letter-spacing 1 — wider spacing breaks Hangul apart) name a block once ("지금", "토요일").
 21. **Tab bar: icons only**, no labels, no pill. Selected = accent icon; others `textFaint`. Overdue shows a 6 px red
     dot on 오늘, never a number.

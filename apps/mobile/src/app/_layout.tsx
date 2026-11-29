@@ -29,7 +29,7 @@ import { isConfigured } from '@/lib/env';
 import { LayoutProvider, useLayout } from '@/lib/layoutContext';
 import { keepPhonesPortrait } from '@/lib/orientation';
 import { runSelfCheck } from '@/lib/selfCheck';
-import { serifLight, serifMedium, ThemeProvider, useTheme } from '@/theme';
+import { fontExtraLight, fontLight, ThemeProvider, useTheme } from '@/theme';
 
 installGlobalErrorHandlers();
 void SplashScreen.preventAutoHideAsync();
@@ -89,17 +89,17 @@ function SignedInToast() {
   );
 }
 
-/** How long the splash waits for the serif before the app shows with the fallback face. */
+/** How long the splash waits for the light display faces before the app shows with the fallback face. */
 const FONT_WAIT_MS = 1500;
 
 /**
- * Loads the bundled serif (theme `serifLight` / `serifMedium`) at runtime. Ready once the files load, fail to load
+ * Loads the bundled light Pretendard faces (theme `fontExtraLight` / `fontLight`) at runtime. Ready once the files load, fail to load
  * (text then falls back to the system face) or `FONT_WAIT_MS` passes, so a slow or broken font never holds the app.
  */
 function useSerifFonts(): boolean {
   const [loaded, error] = useFonts({
-    [serifLight]: require('../../assets/fonts/NotoSerifKR-Light.ttf'),
-    [serifMedium]: require('../../assets/fonts/NotoSerifKR-Medium.ttf'),
+    [fontExtraLight]: require('../../assets/fonts/Pretendard-ExtraLight.otf'),
+    [fontLight]: require('../../assets/fonts/Pretendard-Light.otf'),
   });
   const [timedOut, setTimedOut] = useState(false);
   useEffect(() => {

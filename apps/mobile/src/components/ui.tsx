@@ -62,7 +62,7 @@ export function Screen({ children, style, maxWidth }: { children: ReactNode; sty
 }
 
 /**
- * A screen's title in the serif, with an optional back arrow on the left and at most one icon on the right
+ * A screen's title in the light display face, with an optional back arrow on the left and at most one icon on the right
  * (DESIGN.md rule 18). `subtitle` is on its way out (rule 14: no subtitle under a screen title); while callers still
  * pass one it is drawn as quiet faint meta.
  */
@@ -290,7 +290,7 @@ export function ListSkeleton({ rows = 5 }: { rows?: number }) {
 export const EMPTY_ART = 120;
 
 /**
- * A centred one-line message for an empty or failed screen, in the serif, muted, with an optional action. `message`
+ * A centred one-line message for an empty or failed screen, in the light display face, muted, with an optional action. `message`
  * (a second, faint line) is for errors that need one. Decoration is off by default: with `showArt`, `art` (an
  * illustration from `@/components/art`) or else the `icon` in a quiet circle is drawn above the line.
  */
@@ -308,7 +308,7 @@ export function EmptyState({ icon, art, showArt, title, message, action }: {
   return (
     <View style={[styles.empty, decoration && art ? styles.emptyWithArt : null]}>
       {decoration}
-      <Txt variant="serifBody" tone="muted" style={{ textAlign: 'center' }}>{title}</Txt>
+      <Txt variant="bodyLight" tone="muted" style={{ textAlign: 'center' }}>{title}</Txt>
       {message ? <Txt variant="small" tone="faint" style={{ textAlign: 'center' }}>{message}</Txt> : null}
       {action ? <View style={styles.emptyAction}>{action}</View> : null}
     </View>

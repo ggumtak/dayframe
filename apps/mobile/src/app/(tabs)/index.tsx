@@ -426,7 +426,7 @@ export default function Today() {
             {top}
             {habitsPosition === 'top' ? <TodayHabits /> : null}
             {emptyLine ? (
-              <Txt variant="serifBody" tone="muted" style={styles.emptyLine}>{emptyLine}</Txt>
+              <Txt variant="bodyLight" tone="muted" style={styles.emptyLine}>{emptyLine}</Txt>
             ) : grouped ? (
               <>
                 {mitList.length ? (

@@ -11,7 +11,7 @@ import { space, useTheme } from '@/theme';
 const PLAY = 46;
 
 /**
- * 지금: the one task to do now, first thing under the date. A gold eyebrow, the title in the serif, one meta line
+ * 지금: the one task to do now, first thing under the date. A gold eyebrow, the title in the light display face, one meta line
  * (time · duration, only the parts that exist) and an outlined play circle that starts focus. No box, no fill.
  */
 export function NowBlock({ task, timeFormat, onOpen, onFocus, onLongPress }: {
@@ -45,7 +45,7 @@ export function NowBlock({ task, timeFormat, onOpen, onFocus, onLongPress }: {
           } : undefined}
           delayLongPress={350}
           style={({ pressed }) => [styles.body, { opacity: pressed ? 0.6 : 1 }]}>
-          <Txt variant="serifBody" numberOfLines={1}>{mark ? mark + ' ' : ''}{task.title}</Txt>
+          <Txt variant="bodyLight" numberOfLines={1}>{mark ? mark + ' ' : ''}{task.title}</Txt>
           {when || duration ? (
             <Txt variant="small" tone="muted" tabular numberOfLines={1} style={styles.meta}>
               {when ? <Txt variant="small" tone={late ? 'danger' : 'muted'} tabular>{when}</Txt> : null}

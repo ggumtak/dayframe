@@ -19,24 +19,25 @@ export const radius = { sm: 8, md: 10, lg: 14, xl: 20, sheet: 24, pill: 999 } as
  */
 export const fontFamily = Platform.OS === 'android' ? 'Pretendard' : undefined;
 /**
- * The second voice (DESIGN.md rule 20): Noto Serif KR, subset to KS X 1001 Hangul + ASCII and loaded at start by
- * src/app/_layout.tsx (expo-font `useFonts`) under these family names, on every platform. Each family is one weight,
- * so serif styles keep `fontWeight: 'normal'`; until the files load (or if they fail) text falls back to the system face.
+ * The display voice (DESIGN.md rule 20): Pretendard ExtraLight and Light, subset to KS X 1001 Hangul + ASCII and loaded
+ * at start by src/app/_layout.tsx (expo-font `useFonts`) under these family names, on every platform. Each family is one
+ * weight, so these styles keep `fontWeight: 'normal'`; until the files load (or if they fail) text falls back to the
+ * system face. (The native Pretendard family registered in app.config.ts carries 400–800 only.)
  */
-export const serifLight = 'NotoSerifKR-Light';
-export const serifMedium = 'NotoSerifKR-Medium';
+export const fontExtraLight = 'Pretendard-ExtraLight';
+export const fontLight = 'Pretendard-Light';
 const androidFontFix = Platform.OS === 'android' ? ({ includeFontPadding: false } as const) : ({} as const);
 
-/** Screen titles (<Header>): the serif, light. */
-const serifTitle = { fontSize: 26, lineHeight: 32, fontFamily: serifLight, fontWeight: 'normal', letterSpacing: -0.3, ...androidFontFix } as const;
+/** Screen titles (<Header>): Pretendard ExtraLight. */
+const titleLight = { fontSize: 30, lineHeight: 36, fontFamily: fontExtraLight, fontWeight: 'normal', letterSpacing: -0.8, ...androidFontFix } as const;
 
 export const type = {
   /** The big date at the top of 오늘 and the day views. */
-  display: { fontSize: 40, lineHeight: 46, fontFamily: serifLight, fontWeight: 'normal', letterSpacing: -0.5, ...androidFontFix },
-  title: serifTitle,
-  serifTitle,
+  display: { fontSize: 44, lineHeight: 50, fontFamily: fontExtraLight, fontWeight: 'normal', letterSpacing: -1.5, ...androidFontFix },
+  title: titleLight,
+  titleLight,
   /** The 지금 task title, and one-line empty states. */
-  serifBody: { fontSize: 19, lineHeight: 26, fontFamily: serifLight, fontWeight: 'normal', letterSpacing: -0.2, ...androidFontFix },
+  bodyLight: { fontSize: 19, lineHeight: 26, fontFamily: fontLight, fontWeight: 'normal', letterSpacing: -0.4, ...androidFontFix },
   /** A small spaced name for a block, said once ("지금", weekdays, section names); accent or muted ink. */
   eyebrow: { fontSize: 12, lineHeight: 16, fontFamily, fontWeight: '600', letterSpacing: 1, ...androidFontFix },
   heading: { fontSize: 20, lineHeight: 26, fontFamily, fontWeight: '700', letterSpacing: -0.2, ...androidFontFix },
