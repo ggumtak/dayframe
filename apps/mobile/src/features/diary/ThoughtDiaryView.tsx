@@ -102,6 +102,7 @@ interface DiaryDayBlockProps {
   isToday: boolean;
   isActive: boolean;
   storedContent: string;
+  viewportHeight?: number;
   onFocusDay: (iso: string) => void;
   onSavePhaseChange: (iso: string, phase: SavePhase) => void;
   registerHandle: (iso: string, handle: DayBlockHandle | null) => void;
@@ -117,6 +118,7 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
   isToday,
   isActive,
   storedContent,
+  viewportHeight,
   onFocusDay,
   onSavePhaseChange,
   registerHandle,
@@ -132,7 +134,14 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
   const selectionRef = useRef<{ start: number; end: number } | null>(null);
 
   const hasText = draft.trim().length > 0;
-  const minHeight = isToday ? 136 : (hasText || isActive ? 44 : 36);
+  // Sizing the bottom anchor block (today) to the viewport height makes scrollToEnd() pin today's
+  // divider right at the top of the screen while keeping yesterday immediately above on scroll-up.
+  const blockMinHeight = viewportHeight && viewportHeight > 0
+    ? Math.max(200, viewportHeight - space.lg - space.xs)
+    : undefined;
+  const minHeight = viewportHeight && viewportHeight > 0
+    ? Math.max(140, viewportHeight - 96)
+    : (isToday ? 180 : (hasText || isActive ? 44 : 36));
 
   const flush = useCallback(() => {
     if (saveTimerRef.current) {
@@ -263,7 +272,7 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
     : (isActive ? '이날의 생각을 편하게 적어보세요' : '생각 남기기');
 
   return (
-    <View style={isToday ? styles.todayBlock : styles.dayBlock}>
+    <View style={[isToday ? styles.todayBlock : styles.dayBlock, blockMinHeight ? { minHeight: blockMinHeight } : undefined]}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${dividerLabel} 일기 편집`}
@@ -351,6 +360,7 @@ export function ThoughtDiaryView({
   const [streamBottomIso, setStreamBottomIso] = useState<string | null>(null);
   const [loadedDays, setLoadedDays] = useState(INITIAL_DAYS);
   const [displayDateIso, setDisplayDateIso] = useState(activeDateIso);
+  const [listHeight, setListHeight] = useState(0);
   const [savePhase, setSavePhase] = useState<SavePhase>('idle');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -376,6 +386,7 @@ export function ThoughtDiaryView({
     () => (streamBottomIso ? (parsePlainDate(streamBottomIso) ?? today) : today),
     [streamBottomIso, today],
   );
+  const streamBottomDateIso = streamBottomDate.toString();
   const streamDates = useMemo(
     () => buildChronologicalDiaryDates(streamBottomDate, loadedDays),
     [streamBottomDate, loadedDays],
@@ -386,13 +397,19 @@ export function ThoughtDiaryView({
     [diaryMap, searchOpen, searchQuery],
   );
 
-  // Allow initial layout + web font resize to finish settling at bottom (today) before enabling upward prepend.
+  // Allow initial layout + web font resize to finish settling at bottom (today at top of viewport) before upward prepend.
   useEffect(() => {
     const timer = setTimeout(() => {
       settledRef.current = true;
     }, 650);
     return () => clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    if (listHeight > 0 && !settledRef.current && !userScrolledRef.current && streamBottomIso === null) {
+      listRef.current?.scrollToEnd({ animated: false });
+    }
+  }, [listHeight, listRef, streamBottomIso]);
 
   const registerHandle = useCallback((iso: string, handle: DayBlockHandle | null) => {
     if (handle) handlesRef.current.set(iso, handle);
@@ -735,6 +752,7 @@ export function ThoughtDiaryView({
   const renderDayItem = useCallback(({ item: dateIso }: { item: string }) => {
     const dateObj = parsePlainDate(dateIso);
     const dividerLabel = dateObj ? formatDiaryDividerDate(dateObj, today) : dateIso;
+    const isBottomAnchor = dateIso === streamBottomDateIso;
     return (
       <DiaryDayBlock
         dateIso={dateIso}
@@ -742,12 +760,13 @@ export function ThoughtDiaryView({
         isToday={dateIso === todayIso}
         isActive={dateIso === activeDateIso}
         storedContent={diaryMap[dateIso]?.content ?? ''}
+        viewportHeight={isBottomAnchor ? listHeight : undefined}
         onFocusDay={handleFocusDay}
         onSavePhaseChange={handleSavePhaseChange}
         registerHandle={registerHandle}
       />
     );
-  }, [activeDateIso, diaryMap, handleFocusDay, handleSavePhaseChange, registerHandle, today, todayIso]);
+  }, [activeDateIso, diaryMap, handleFocusDay, handleSavePhaseChange, listHeight, registerHandle, streamBottomDateIso, today, todayIso]);
 
   const headerDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
   const dateStamp = formatDiaryDateStamp(headerDate);
@@ -923,6 +942,10 @@ export function ThoughtDiaryView({
         updateCellsBatchingPeriod={40}
         removeClippedSubviews={false}
         maintainVisibleContentPosition={MAINTAIN_VISIBLE_POSITION}
+        onLayout={(e) => {
+          const h = Math.round(e.nativeEvent.layout.height);
+          setListHeight((prev) => (Math.abs(prev - h) > 2 ? h : prev));
+        }}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleScroll}
         onScrollBeginDrag={handleScrollBeginDrag}
