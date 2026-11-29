@@ -11,7 +11,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import type { Density, SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { priorityMark, taskA11yLabel } from '@/features/tasks/priority';
-import { describeRecurrence, dueBucket, dueMinutes, formatDue, formatDurationMinutes, formatTime, isPastDue } from '@/lib/dates';
+import { dueBucket, dueMinutes, formatDue, formatTime, isPastDue } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
@@ -25,19 +25,15 @@ type SwipeIconName = 'check' | 'sunrise' | 'clock' | 'play' | 'trash-2';
 const LEFT_THRESHOLD = 72;
 const RIGHT_THRESHOLD = 40;
 
-const DENSITY_METRICS: Record<Density, { paddingVertical: number; minHeight: number; checkTop: number; noteLines: number }> = {
-  compact: { paddingVertical: 7, minHeight: 40, checkTop: 7, noteLines: 0 },
-  default: { paddingVertical: 11, minHeight: 46, checkTop: 11, noteLines: 1 },
-  comfortable: { paddingVertical: 14, minHeight: 52, checkTop: 14, noteLines: 2 },
+const DENSITY_METRICS: Record<Density, { paddingVertical: number; minHeight: number; checkTop: number }> = {
+  compact: { paddingVertical: 7, minHeight: 40, checkTop: 7 },
+  default: { paddingVertical: 11, minHeight: 46, checkTop: 11 },
+  comfortable: { paddingVertical: 14, minHeight: 52, checkTop: 14 },
 };
 
 export interface TaskRowProps {
   task: Task;
   projectName?: string;
-  projectIcon?: ComponentProps<typeof Feather>['name'];
-  tagNames?: string[];
-  /** Active alert indicator for Android notifications, with optional custom lead text. */
-  reminderBadge?: { active: boolean; label?: string };
   /** Open and completed direct subtasks, shown as a compact counter (`3` or `2/5`). */
   subtaskProgress?: SubtaskProgress;
   /** Whether inline subtasks beneath this row are currently expanded. */
@@ -133,17 +129,8 @@ function SwipeSide({ translation, side, threshold, style, children }: {
   return <Animated.View style={[style, shown]}>{children}</Animated.View>;
 }
 
-function firstNoteLine(notes: string | null): string | undefined {
-  if (!notes) return undefined;
-  for (const raw of notes.split(/\r?\n/)) {
-    const cleaned = raw.replace(/^[-*•]\s*(?:\[[ xX]\]\s*)?/, '').trim();
-    if (cleaned) return cleaned;
-  }
-  return undefined;
-}
-
 export const TaskRow = memo(function TaskRow({
-  task, projectName, projectIcon, tagNames, reminderBadge, subtaskProgress, subtasksExpanded, onToggleSubtasks, hideDate,
+  task, projectName, subtaskProgress, subtasksExpanded, onToggleSubtasks, hideDate,
   isLast, isMit, isEvening, selectable, selected, onToggleSelect,
   onPress, onComplete, onSchedule, onPostpone, onFocus, onDelete, onLongPress, holdHandled, swipeEnabled = true, onSurface, focused,
   variant = 'default',
@@ -195,7 +182,6 @@ export const TaskRow = memo(function TaskRow({
   const settleStyle = useAnimatedStyle(() => ({ opacity: settleOpacity.value }));
 
   const due = formatDue(task, prefs.timeFormat);
-  const repeat = describeRecurrence(task.recurrence_rule);
   const late = isPastDue(task);
   const bucket = dueBucket(task);
 
@@ -204,7 +190,6 @@ export const TaskRow = memo(function TaskRow({
     ? (subtaskProgress.completed > 0 ? `${subtaskProgress.completed}/${subtaskProgress.total}` : String(subtaskProgress.open))
     : '';
   const hasProgress = (subtaskProgress?.completed ?? 0) > 0;
-  const noteSnippet = prefs.showNotePreview && metrics.noteLines > 0 ? firstNoteLine(task.notes) : undefined;
 
   const resetFinishing = useCallback(() => {
     finishing.current = false;
@@ -300,33 +285,28 @@ export const TaskRow = memo(function TaskRow({
     }
   }, [checked, finish, onDelete, onPostpone, onSchedule, runFocus, task]);
 
+  // Default rows (DESIGN.md rule 19): the date or time (red when overdue) and at most one faint item, the list name,
+  // which the caller passes only where the screen mixes lists. Duration, repeat, tags, reminder and note live in the
+  // task screen.
   const meta: {
-    key: string; icon?: 'calendar' | 'clock' | 'repeat' | 'git-merge' | 'bell'; text: string; color: string; iconColor?: string;
+    key: string; text: string; color: string;
     weight?: '500' | '600'; tabular?: boolean;
   }[] = [];
   const minutes = dueMinutes(task);
   if (due && !(hideDate && minutes === null)) {
     const timeOnly = hideDate && minutes !== null;
     meta.push({
-      key: 'due', icon: timeOnly && !late ? undefined : 'calendar', text: timeOnly ? formatTime(minutes, prefs.timeFormat) : due,
-      color: late ? colors.danger : colors.textMuted, iconColor: late ? colors.danger : colors.textFaint,
-      weight: late || (!timeOnly && bucket === 'today') ? '600' : timeOnly ? '500' : undefined,
+      key: 'due', text: timeOnly ? formatTime(minutes, prefs.timeFormat) : due,
+      color: late ? colors.danger : colors.textMuted,
+      weight: late ? '600' : undefined,
       tabular: true,
     });
   }
-  if (task.duration_minutes) {
-    meta.push({ key: 'duration', icon: 'clock', text: formatDurationMinutes(task.duration_minutes), color: colors.textMuted, tabular: true });
-  }
-  if (repeat) meta.push({ key: 'repeat', icon: 'repeat', text: repeat, color: colors.textMuted });
-  if (reminderBadge?.active) {
-    meta.push({ key: 'reminder', icon: 'bell', text: reminderBadge.label ?? '', color: colors.textMuted, tabular: true });
-  }
-  for (const name of tagNames ?? []) meta.push({ key: 'tag-' + name, text: '#' + name, color: colors.textFaint });
   if (subtaskCount && !onToggleSubtasks) {
-    meta.push({ key: 'subtasks', icon: 'git-merge', text: subtaskLabel, color: colors.textMuted, tabular: true });
+    meta.push({ key: 'subtasks', text: subtaskLabel, color: colors.textFaint, tabular: true });
   }
   const mark = priorityMark(task.priority);
-  const subtaskTone = subtasksExpanded ? colors.accentText : colors.textMuted;
+  const subtaskTone = subtasksExpanded ? colors.textMuted : colors.textFaint;
   const today = variant === 'today';
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
   const todayTrail = !today ? null : bucket === 'overdue' && due
@@ -448,17 +428,11 @@ export const TaskRow = memo(function TaskRow({
               </View>
             ) : null}
           </View>
-          {!checked && noteSnippet ? (
-            <Text numberOfLines={metrics.noteLines} style={[type.meta as TextStyle, { color: colors.textMuted }]}>
-              {noteSnippet}
-            </Text>
-          ) : null}
           {meta.length || projectName || (subtaskCount && onToggleSubtasks) ? (
             <View style={styles.metaRow}>
               <View style={styles.meta}>
                 {meta.map((item) => (
                   <View key={item.key} style={styles.metaItem}>
-                    {item.icon ? <Feather name={item.icon} size={11} color={item.iconColor ?? colors.textFaint} /> : null}
                     {item.text ? (
                       <Text
                         style={[
@@ -476,27 +450,20 @@ export const TaskRow = memo(function TaskRow({
                 {subtaskCount && onToggleSubtasks ? (
                   <Pressable
                     accessibilityRole="button" accessibilityLabel={`하위 작업 ${subtaskLabel} ${subtasksExpanded ? '접기' : '펼치기'}`}
-                    hitSlop={6}
+                    hitSlop={10}
                     onPress={(event) => {
                       event.stopPropagation();
                       haptic.tap();
                       onToggleSubtasks(task);
                     }}
-                    style={[
-                      styles.subtaskPill,
-                      { backgroundColor: subtasksExpanded ? colors.accentSoft : colors.surfaceMuted },
-                    ]}>
-                    <Feather name={hasProgress ? 'check-square' : 'git-merge'} size={11} color={subtaskTone} />
-                    <Text style={[type.metaStrong as TextStyle, styles.tabular, { color: subtaskTone }]}>{subtaskLabel}</Text>
+                    style={styles.metaItem}>
+                    <Text style={[type.meta as TextStyle, styles.tabular, { color: subtaskTone }]}>{subtaskLabel}</Text>
                     <Feather name={subtasksExpanded ? 'chevron-up' : 'chevron-down'} size={12} color={subtaskTone} />
                   </Pressable>
                 ) : null}
               </View>
               {projectName ? (
-                <View style={styles.metaItem}>
-                  <Feather name={projectIcon ?? 'hash'} size={11} color={colors.textFaint} />
-                  <Text style={[type.meta as TextStyle, { color: colors.textFaint }]} numberOfLines={1}>{projectName}</Text>
-                </View>
+                <Text style={[type.meta as TextStyle, styles.project, { color: colors.textFaint }]} numberOfLines={1}>{projectName}</Text>
               ) : null}
             </View>
           ) : null}
@@ -558,11 +525,9 @@ const styles = StyleSheet.create({
   titleText: { flex: 1 },
   badges: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4 },
   metaRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
-  meta: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: 2 },
+  meta: { flex: 1, flexDirection: 'row', alignItems: 'center', columnGap: 10 },
+  project: { flexShrink: 1, maxWidth: 160 },
   metaItem: { flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: 190 },
-  subtaskPill: {
-    flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 28, paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.sm,
-  },
   tabular: { fontVariant: ['tabular-nums'] },
   complete: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: space.xl },
   actions: { flexDirection: 'row' },

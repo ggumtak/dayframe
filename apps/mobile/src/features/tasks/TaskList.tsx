@@ -7,13 +7,10 @@ import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, LinearTransition } fr
 import { Checkbox } from '@/components/Checkbox';
 import { SortableList } from '@/components/SortableList';
 import { TaskRow } from '@/components/TaskRow';
-import { nextPosition, useProjects, useSubtaskProgress, useTagNames, useTaskIndex } from '@/data/tasks';
+import { nextPosition, useProjects, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { AiBreakdownSheet } from '@/features/ai';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { taskReminderBadge } from '@/features/reminders/lead';
-import { type ReminderOverrides, useReminderOverrides } from '@/features/reminders/overrides';
-import type { ReminderSettings } from '@/features/reminders/plan';
-import { useReminderSettings } from '@/features/reminders/settings';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -22,7 +19,6 @@ import type { SubtaskProgress } from '@/lib/smart';
 import { radius, space, type, useTheme } from '@/theme';
 
 import { useDailyFocus } from './mitStore';
-import { type ProjectMeta, useProjectMetaMap } from './projectMeta';
 import { ScheduleSheet } from './ScheduleSheet';
 import { TaskMenu } from './TaskMenu';
 import { useTaskFlow } from './useTaskFlow';
@@ -45,19 +41,6 @@ function subscribeExpanded(listener: () => void) {
 }
 
 const getExpandedSnapshot = () => expandedSnapshot;
-
-// Intern active reminder badge objects so memo(TaskRow) is never defeated by fresh literal instances on Android.
-const reminderBadgePool = new Map<string, { active: boolean; label?: string }>();
-function internReminderBadge(badge: { active: boolean; label?: string } | undefined): { active: boolean; label?: string } | undefined {
-  if (!badge?.active) return undefined;
-  const key = badge.label ?? '';
-  let cached = reminderBadgePool.get(key);
-  if (!cached) {
-    cached = badge.label ? { active: true, label: badge.label } : { active: true };
-    reminderBadgePool.set(key, cached);
-  }
-  return cached;
-}
 
 /** Positions that put `ordered` in sequence, touching as few tasks as possible. */
 export function positionsFor(ordered: Task[], moved: Task): { id: string; position: number }[] {
@@ -84,10 +67,6 @@ export interface TaskListModel {
   completedChildren: Map<string, Task[]>;
   progress: Map<string, SubtaskProgress>;
   projectNames: Map<string, string>;
-  projectMeta: Record<string, ProjectMeta>;
-  tagNames: Map<string, string[]>;
-  reminderSettings: ReminderSettings;
-  reminderOverrides: ReminderOverrides;
   expanded: Set<string>;
   isMit?: (taskId: string) => boolean;
   isEvening?: (taskId: string) => boolean;
@@ -122,10 +101,6 @@ export function useTaskListModel(): { model: TaskListModel; sheets: TaskListShee
   const { children } = useTaskIndex();
   const { completedChildren, progress } = useSubtaskProgress();
   const { data: projects } = useProjects();
-  const projectMeta = useProjectMetaMap();
-  const tagNames = useTagNames();
-  const reminderSettings = useReminderSettings();
-  const reminderOverrides = useReminderOverrides();
   const [scheduling, setScheduling] = useState<Task | null>(null);
   const [menu, setMenu] = useState<Task | null>(null);
   const expanded = useSyncExternalStore(subscribeExpanded, getExpandedSnapshot, getExpandedSnapshot);
@@ -152,12 +127,10 @@ export function useTaskListModel(): { model: TaskListModel; sheets: TaskListShee
   }, [create]);
   const { isMit, isEvening } = dailyFocus;
   const model = useMemo<TaskListModel>(() => ({
-    children, completedChildren, progress, projectNames, projectMeta, tagNames,
-    reminderSettings, reminderOverrides, expanded, isMit, isEvening,
+    children, completedChildren, progress, projectNames, expanded, isMit, isEvening,
     open, toggleSubtasks, addSubtask, createSubtask, complete, postpone, remove, reopen, reorder, setScheduling, setMenu,
   }), [
-    children, completedChildren, progress, projectNames, projectMeta, tagNames,
-    reminderSettings, reminderOverrides, expanded, isMit, isEvening,
+    children, completedChildren, progress, projectNames, expanded, isMit, isEvening,
     open, toggleSubtasks, addSubtask, createSubtask, complete, postpone, remove, reopen, reorder,
   ]);
   const sheets = useMemo<TaskListSheetState>(
@@ -264,8 +237,7 @@ export const TaskRows = memo(function TaskRows({
 }: TaskRowsProps) {
   const { colors } = useTheme();
   const {
-    children, completedChildren, progress, projectNames, projectMeta, tagNames,
-    reminderSettings, reminderOverrides, expanded, isMit, isEvening,
+    children, completedChildren, progress, projectNames, expanded, isMit, isEvening,
     open, toggleSubtasks, addSubtask, createSubtask, complete, postpone, remove, reopen, reorder, setScheduling, setMenu,
   } = model;
   const [expandedDone, setExpandedDone] = useState<Set<string>>(() => new Set());
@@ -283,24 +255,6 @@ export const TaskRows = memo(function TaskRows({
     });
   }, []);
 
-  // Memoize Android reminder badges once per list update so memo(TaskRow) keeps hit rate high.
-  const reminderBadges = useMemo(() => {
-    if (Platform.OS !== 'android') return null;
-    const map = new Map<string, { active: boolean; label?: string } | undefined>();
-    const record = (t: Task) => {
-      const badge = internReminderBadge(taskReminderBadge(t, reminderSettings, reminderOverrides.tasks[t.id]));
-      if (badge) map.set(t.id, badge);
-    };
-    for (const task of tasks) {
-      record(task);
-      const subs = children.get(task.id);
-      if (subs) {
-        for (const child of subs) record(child);
-      }
-    }
-    return map;
-  }, [tasks, children, reminderSettings, reminderOverrides]);
-
   const renderTask = (task: Task, isLastRow: boolean, nested = false) => {
     const openSubtasks = children.get(task.id) ?? [];
     const doneSubtasks = completedChildren.get(task.id) ?? [];
@@ -308,8 +262,6 @@ export const TaskRows = memo(function TaskRows({
     const hasAnySubtasks = openSubtasks.length + doneSubtasks.length > 0;
     const isExpanded = !nested && !selecting && expanded.has(task.id) && hasAnySubtasks;
     const projectId = hideProject ? null : task.project_id;
-    const projMeta = projectId ? projectMeta[projectId] : undefined;
-    const reminder = reminderBadges?.get(task.id);
     const collapseDone = doneSubtasks.length > 2 && !expandedDone.has(task.id);
     return (
       <View>
@@ -318,8 +270,7 @@ export const TaskRows = memo(function TaskRows({
           isMit={!nested && isMit ? isMit(task.id) : false}
           isEvening={!nested && isEvening ? isEvening(task.id) : false}
           projectName={projectId ? projectNames.get(projectId) : undefined}
-          projectIcon={projMeta?.icon}
-          tagNames={tagNames.get(task.id)} reminderBadge={reminder} subtaskProgress={subProgress}
+          subtaskProgress={subProgress}
           subtasksExpanded={isExpanded} onToggleSubtasks={!nested && !selecting && hasAnySubtasks ? toggleSubtasks : undefined}
           selectable={selecting && !nested} selected={selecting ? selectedIds.has(task.id) : false}
           onToggleSelect={onToggleSelect}
