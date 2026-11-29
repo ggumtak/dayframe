@@ -23,7 +23,10 @@ export function dayTarget(habit: Pick<Habit, 'cadence' | 'target_count'>): numbe
 /** Check-ins counted toward the period (day or week) that holds `date`. */
 export function periodProgress(habit: Pick<Habit, 'cadence'>, logs: HabitLog[], date: string): number {
   const start = periodStart(habit, date);
-  return logs.reduce((sum, log) => (periodStart(habit, log.log_date) === start ? sum + log.count : sum), 0);
+  const end = habit.cadence === 'weekly' ? Temporal.PlainDate.from(start).add({ days: 6 }).toString() : start;
+  return logs.reduce((sum, log) => (
+    log.status === 'completed' && log.log_date >= start && log.log_date <= end ? sum + log.count : sum
+  ), 0);
 }
 
 /**

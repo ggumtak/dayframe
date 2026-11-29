@@ -14,7 +14,7 @@ import type { Habit, HabitLog, HabitLogStatus, HabitStats } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
-import { checkInLabel, nextCheckIn } from './checkIn';
+import { checkInLabel, checkInMessage, nextCheckIn } from './checkIn';
 import { habitLook } from './display';
 import { dayMet, dayState, dayTarget, logsByDate, outsideHabit, periodProgress, weekDates } from './goal';
 import type { HabitMeta } from './habitMeta';
@@ -293,6 +293,7 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
   const progress = useMemo(() => periodProgress(habit, logs, activeDate), [habit, logs, activeDate]);
   const done = dayMet(habit, todayLog);
   const weekly = habit.cadence === 'weekly';
+  const weeklyGoalMet = weekly && progress >= habit.target_count;
   const isMultiDaily = !weekly && habit.target_count > 1;
   // Respect the user's preferred week start on the 7-day strip; future days stay dimmed.
   const week = useMemo(() => weekDates(weekStart(day, prefs.startOfWeek)), [day, prefs.startOfWeek]);
@@ -314,14 +315,7 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
     if (next.reaches) haptic.success();
     else haptic.light();
     actions.setLog({ habitId: habit.id, date: activeDate, status: next.status, count: next.count });
-    const message = next.status === null
-      ? `‘${habit.name}’ 오늘 기록을 취소했습니다.`
-      : isMultiDaily
-        ? (next.reaches
-          ? `‘${habit.name}’ 오늘 목표(${habit.target_count}회)를 달성했습니다!`
-          : `‘${habit.name}’ ${next.count}/${habit.target_count}회 기록했습니다.`)
-        : `‘${habit.name}’ 오늘 기록을 남겼습니다.`;
-    showHabitUndoToast(message, () => {
+    showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
       actions.setLog({ habitId: habit.id, date: activeDate, status: prevStatus, count: prevCount });
     });
   };
@@ -338,7 +332,7 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
                 <Txt accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.emoji}>{look.emoji}</Txt>
               ) : null}
               <Txt variant="bodyStrong" numberOfLines={1} style={{ flexShrink: 1 }}>{habit.name}</Txt>
-              {weekly ? <Txt variant="meta" tone="muted" tabular>{`이번 주 ${progress}/${habit.target_count}`}</Txt> : null}
+              {weekly ? <Txt variant="meta" tone="muted" tabular>{`이번 주 ${progress}/${habit.target_count}${weeklyGoalMet ? ' ✓' : ''}`}</Txt> : null}
               {streakText ? (
                 <Txt
                   variant="meta" tone="faint" tabular accessibilityLabel={`${streakText} 연속`}>
@@ -404,7 +398,7 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
           </View>
           <CheckIn
             progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn} onLongPress={() => setMenu(true)}
-            label={checkInLabel(habit, done)} />
+            label={checkInLabel(habit, done, weeklyGoalMet)} />
         </View>
       </Pressable>
       <HabitAdjustSheet

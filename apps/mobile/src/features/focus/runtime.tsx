@@ -13,7 +13,7 @@ import {
   clampInt, EMPTY_SESSION_MOD, FOCUS_LIMITS, focusDoneTitle, type FocusMode, type FocusPrefs, type FocusSessionMod,
   nextBreak, normalizeFocusPrefs, setFocusSessionMod, STOPWATCH_MAX_SECONDS, useFocusPrefs, useFocusSessionMod,
 } from '@/features/focus/prefs';
-import { nextCheckIn } from '@/features/habits/checkIn';
+import { checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { logsByDate } from '@/features/habits/goal';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
@@ -349,7 +349,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (next.reaches) haptic.success();
     else haptic.light();
     habitActions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
-    showToast(next.reaches ? `‘${habit.name}’ 목표를 달성했습니다.` : `‘${habit.name}’ 습관을 기록했습니다.`);
+    showToast(checkInMessage(habit, progress, next.count));
   }, [habitActions, personalPrefs.dayStartHour]);
 
   const finishToastOptions = useCallback((session: Pick<FocusSession, 'task_id' | 'habit_id'>) => {

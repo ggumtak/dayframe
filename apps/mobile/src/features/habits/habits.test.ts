@@ -25,6 +25,8 @@ test('periods: a daily habit counts the day, a weekly one the ISO week from Mond
   assert.equal(periodProgress(daily, logs, '2026-11-25'), 2);
   assert.equal(periodProgress(weekly, logs, '2026-11-25'), 3);
   assert.equal(periodProgress(weekly, logs, '2026-11-22'), 2);
+  assert.equal(periodProgress(weekly, [...logs, log('2026-11-28', 1, 'skipped')], '2026-11-29'), 3);
+  assert.equal(periodProgress(weekly, [log('2026-12-31'), log('2027-01-01'), log('2027-01-04')], '2027-01-03'), 2);
 });
 
 test('a day is met at the daily goal, partial below it, and a weekly tick always meets the day', () => {

@@ -4,6 +4,7 @@ import { AppState, Linking } from 'react-native';
 import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notifications';
 
 import { nextCheckIn } from '@/features/habits/checkIn';
+import { dayMet, periodProgress } from '@/features/habits/goal';
 import { widgetHabitChanged, widgetTaskChanged } from '@/features/widget/render';
 import { api } from '@/lib/api';
 import { describeRecurrence, deviceTimeZone, formatDate, formatTime, logicalToday, Temporal } from '@/lib/dates';
@@ -357,14 +358,10 @@ async function logHabitFromAlert(habitId: string, date: string): Promise<void> {
     const [habits, logs] = await Promise.all([api.habits(), api.habitLogs(habitId)]);
     const habit = habits.find((item) => item.id === habitId);
     if (!habit || habit.archived_at) return;
-    const day = Temporal.PlainDate.from(date);
-    const weekStart = day.subtract({ days: day.dayOfWeek - 1 });
-    const inPeriod = logs.filter((log) => (habit.cadence === 'weekly'
-      ? Temporal.PlainDate.compare(Temporal.PlainDate.from(log.log_date), weekStart) >= 0 && Temporal.PlainDate.compare(Temporal.PlainDate.from(log.log_date), day) <= 0
-      : log.log_date === date));
-    const todayCount = logs.find((log) => log.log_date === date)?.count ?? 0;
-    const progress = inPeriod.reduce((sum, log) => sum + log.count, 0);
-    if (progress >= habit.target_count) return;
+    const todayLog = logs.find((log) => log.log_date === date);
+    if (dayMet(habit, todayLog)) return;
+    const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
+    const progress = periodProgress(habit, logs, date);
     const next = nextCheckIn(habit, todayCount, progress);
     if (!next.status) return;
     await api.setHabitLog(habitId, date, { status: next.status, count: next.count });

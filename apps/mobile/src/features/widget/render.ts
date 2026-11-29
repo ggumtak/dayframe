@@ -405,7 +405,7 @@ async function checkInHabit(id: string): Promise<void> {
   try {
     await write;
     // A goal met here needs no reminder later today.
-    if (next.reaches) await cancelHabitAlert(id, date);
+    if (next.count >= dayTarget(habit)) await cancelHabitAlert(id, date);
     externalChange();
   } catch {
     // Put the figures back so the widget never shows a check the server does not have.

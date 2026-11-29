@@ -1,8 +1,27 @@
 import type { Habit, HabitLogStatus } from '@/lib/shared';
 
-export function checkInLabel(habit: Pick<Habit, 'name' | 'cadence' | 'target_count'>, doneToday: boolean): string {
-  if (!doneToday) return habit.name + ' 기록';
-  return habit.name + (habit.cadence === 'daily' && habit.target_count > 1 ? ' 기록 조절' : ' 기록 취소');
+type CheckInHabit = Pick<Habit, 'name' | 'cadence' | 'target_count'>;
+
+export function checkInLabel(habit: CheckInHabit, doneToday: boolean, weeklyGoalMet = false): string {
+  const action = !doneToday ? '기록' : habit.cadence === 'daily' && habit.target_count > 1 ? '기록 조절' : '기록 취소';
+  const label = `${habit.name} ${action}`;
+  return weeklyGoalMet ? `${label}, 주간 목표 달성` : label;
+}
+
+/** The message for a tap, including the first time a weekly goal is reached and each extra day after it. */
+export function checkInMessage(habit: CheckInHabit, progressBefore: number, nextCount: number): string {
+  const name = `‘${habit.name}’`;
+  if (nextCount === 0) return `${name} 오늘 기록을 취소했습니다.`;
+  if (habit.cadence === 'weekly') {
+    const total = progressBefore + 1;
+    if (progressBefore >= habit.target_count) return `${name} 목표 달성 후 추가 기록 · 이번 주 ${total}회`;
+    if (total >= habit.target_count) return `${name} 주간 목표 달성 · ${total}/${habit.target_count}회`;
+    return `${name} 이번 주 ${total}/${habit.target_count}회 기록했습니다.`;
+  }
+  if (habit.target_count === 1) return `${name} 오늘 기록을 남겼습니다.`;
+  return nextCount >= habit.target_count
+    ? `${name} 오늘 목표(${habit.target_count}회)를 달성했습니다!`
+    : `${name} ${nextCount}/${habit.target_count}회 기록했습니다.`;
 }
 
 /**
@@ -15,5 +34,5 @@ export function nextCheckIn(habit: { cadence: 'daily' | 'weekly'; target_count: 
   const done = progress >= habit.target_count;
   const next = weekly ? (todayCount ? 0 : 1) : done ? 0 : todayCount + 1;
   if (next === 0) return { status: null, count: 0, reaches: false };
-  return { status: 'completed', count: next, reaches: (weekly ? progress + 1 : next) >= habit.target_count };
+  return { status: 'completed', count: next, reaches: !done && (weekly ? progress + 1 : next) >= habit.target_count };
 }

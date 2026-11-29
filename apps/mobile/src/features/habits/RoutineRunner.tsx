@@ -13,6 +13,7 @@ import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
 import { habitLook } from './display';
+import { checkInMessage } from './checkIn';
 import { dayMet, periodProgress } from './goal';
 import { HabitAvatar } from './HabitAvatar';
 import type { HabitMeta } from './habitMeta';
@@ -183,7 +184,7 @@ function RoutineRunnerBody({
       const targetCount = habit.cadence === 'weekly' ? 1 : Math.max(todayCount + 1, habit.target_count);
       haptic.success();
       actions.setLog({ habitId: habit.id, date, status: 'completed', count: targetCount });
-      showToast(`‘${habit.name}’ 완료했습니다.`, {
+      showToast(checkInMessage(habit, current.progress, targetCount), {
         actionLabel: '실행 취소',
         onAction: () => {
           haptic.light();
