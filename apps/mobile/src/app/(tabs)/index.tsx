@@ -263,6 +263,7 @@ export default function Today() {
     setPlanning(true);
   }, []);
 
+  const openAssistant = () => router.push(AI_ROUTES.hub);
   const openMenu = useCallback(() => {
     haptic.tap();
     setMenuOpen(true);
@@ -464,7 +465,7 @@ export default function Today() {
 
   return (
     <Screen maxWidth={twoPane ? PANE_FRAME_MAX : undefined}>
-      <TodayHeader date={date} progress={progress} onMore={openMenu} moreActive={selecting} />
+      <TodayHeader date={date} progress={progress} onMore={openMenu} onAi={openAssistant} moreActive={selecting} />
       <UpdateBanner />
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
@@ -514,7 +515,7 @@ export default function Today() {
           hasHabits={hasHabits}
           onSearch={() => router.push('/search')}
           onPlan={() => openPlanning()}
-          onAi={() => router.push(AI_ROUTES.hub)}
+          onAi={openAssistant}
           onDefer={nowHour >= 18 && remaining > 0 ? deferRemainingToTomorrow : undefined}
           onSelect={mainView === 'list' && (selecting || allVisibleToday.length > 1) ? () => {
             haptic.tap();

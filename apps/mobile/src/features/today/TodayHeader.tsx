@@ -1,18 +1,17 @@
 import { StyleSheet, View } from 'react-native';
 
+import { AiIconButton } from '@/components/AiIcon';
 import { IconButton, Txt } from '@/components/ui';
 import { type Temporal, weekdayName } from '@/lib/dates';
 import { space, useTheme } from '@/theme';
 
-/**
- * The top of 오늘 (타임페이지): the weekday as a gold eyebrow over the date in the light display face, one `more-horizontal` button on
- * the right, and under it a hairline whose accent part is the share of today already done (no number: rule 17).
- */
-export function TodayHeader({ date, progress, onMore, moreActive }: {
+/** The date, Today actions and the share of today's work already done. */
+export function TodayHeader({ date, progress, onMore, onAi, moreActive }: {
   date: Temporal.PlainDate;
   /** done / total for today; null hides the line (nothing today). */
   progress: number | null;
   onMore: () => void;
+  onAi: () => void;
   /** Tints the button while the menu holds a non-default state (selection mode). */
   moreActive?: boolean;
 }) {
@@ -29,6 +28,7 @@ export function TodayHeader({ date, progress, onMore, moreActive }: {
         <IconButton
           name="more-horizontal" label="더 보기" onPress={onMore}
           color={moreActive ? colors.accentText : colors.textMuted} />
+        <AiIconButton onPress={onAi} />
       </View>
       {progress === null ? null : (
         <View

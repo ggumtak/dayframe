@@ -1,4 +1,4 @@
-import { Pressable, type StyleProp, StyleSheet, type ViewStyle } from 'react-native';
+import { Image, Pressable, StyleSheet } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 import { haptic } from '@/lib/haptics';
@@ -23,31 +23,30 @@ export function AiIcon({ size = 20, color }: { size?: number; color?: string }) 
   );
 }
 
-/** Header-sized icon button hosting AiIcon, matching IconButton's geometry and press feedback. */
-export function AiIconButton({ label, onPress, color, size = 21, style }: {
-  label: string; onPress: () => void; color?: string; size?: number; style?: StyleProp<ViewStyle>;
-}) {
+/** The Today header uses Ailey's full-colour portrait at a readable size. */
+export function AiIconButton({ onPress }: { onPress: () => void }) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel={label} hitSlop={8}
+      accessibilityRole="button" accessibilityLabel="에일리 AI 비서 열기"
       onPress={() => {
         haptic.tap();
         onPress();
       }}
       style={({ pressed }) => [
         styles.button,
-        style,
         pressed && { backgroundColor: colors.surfaceMuted, opacity: 0.9 },
         pressed && !reduced && styles.pressScale,
       ]}>
-      <AiIcon size={size} color={color} />
+      <Image source={require('../../assets/images/ailey.png')} style={styles.portrait}
+        resizeMode="contain" accessible={false} />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  button: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  button: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  portrait: { width: 40, height: 40 },
   pressScale: { transform: [{ scale: 0.94 }] },
 });
