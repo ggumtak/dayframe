@@ -5,6 +5,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Chip, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { useProjects, useSections, useSubtaskProgress, useTagNames, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { useStartTaskFocus } from '@/features/focus/runtime';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -64,6 +65,7 @@ function TaskMenuContent({
   const prefs = usePersonalPrefs();
   const projectMeta = useProjectMetaMap();
   const flow = useTaskFlow();
+  const startTaskFocus = useStartTaskFocus();
   const actions = useTaskActions();
   const { byId, children } = useTaskIndex();
   const task = byId.get(opened.id) ?? opened;
@@ -92,16 +94,7 @@ function TaskMenuContent({
     action();
   };
 
-  const openFocus = () => run(() => router.navigate({
-    pathname: '/focus',
-    params: {
-      taskId: task.id,
-      title: task.title,
-      autostart: '1',
-      at: String(Date.now()),
-      ...(task.duration_minutes ? { duration: String(task.duration_minutes), minutes: String(task.duration_minutes) } : {}),
-    },
-  }));
+  const openFocus = () => run(() => startTaskFocus(task));
 
   const toggleMit = () => {
     const result = dailyFocus.toggleMit(task.id);

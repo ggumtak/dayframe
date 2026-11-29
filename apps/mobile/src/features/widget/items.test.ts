@@ -3,9 +3,9 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
-import { STOPWATCH_MAX_SECONDS } from '../focus/model.ts';
+import { completedFocusEnd, STOPWATCH_MAX_SECONDS } from '../focus/model.ts';
 import {
-  adjustCalendar, buildWidgetMeta, calendarDateLabel, calendarDateRows, calendarGrid, completedFocusEnd, focusState, habitToday,
+  adjustCalendar, buildWidgetMeta, calendarDateLabel, calendarDateRows, calendarGrid, focusState, habitToday,
   snapshotTasks, staleFocusFinish, todayOverview, todayWidgetItems, upcomingRows, widgetDate, widgetRows, type WidgetTask,
 } from './items.ts';
 
@@ -180,6 +180,8 @@ test('widget 완료 records the net time, capped at the planned length; a stopwa
   const stopwatch = { ...run, plannedSeconds: STOPWATCH_MAX_SECONDS };
   assert.equal(completedFocusEnd(stopwatch, noPause, start + 90 * 60_000), start + 90 * 60_000);
   assert.equal(completedFocusEnd(run, noPause, start), start + 1000);
+  // Completion on another device can predate the last local pause.
+  assert.equal(completedFocusEnd(run, { pausedAt: start + 120_000, pausedMs: 0 }, start + 75_000), start + 75_000);
 });
 
 test('a stale session: completed at its planned end, a stopwatch cancelled, a paused one ended where it paused', () => {

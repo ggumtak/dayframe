@@ -15,6 +15,20 @@ export const FOCUS_LIMITS = {
 
 /** Maximum session length sent to the backend for open-ended stopwatch sessions (8 hours). */
 export const STOPWATCH_MAX_SECONDS = 28_800;
+export const MIN_RECORD_SECONDS = 60;
+
+/** End in focused time: ignore pauses, cap timed rounds, and keep even a very short session valid. */
+export function completedFocusEnd(
+  running: { startedAt: string; plannedSeconds: number },
+  pause: { pausedAt: number | null; pausedMs: number },
+  at: number,
+  stopwatch = running.plannedSeconds === STOPWATCH_MAX_SECONDS,
+): number {
+  const start = Date.parse(running.startedAt);
+  const netEnd = Math.min(at, pause.pausedAt ?? at) - pause.pausedMs;
+  const limit = stopwatch ? Infinity : start + running.plannedSeconds * 1000;
+  return Math.max(start + 1000, Math.min(netEnd, limit));
+}
 
 export interface FocusPrefs {
   mode: FocusMode;

@@ -1,6 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
-import { STOPWATCH_MAX_SECONDS } from '../focus/model.ts';
+import { MIN_RECORD_SECONDS, STOPWATCH_MAX_SECONDS } from '../focus/model.ts';
 import type { NextOccurrence } from '../../lib/occurrences.ts';
 import { occurrenceDates } from '../../lib/occurrences.ts';
 import type { Priority, Task } from '../../lib/shared.ts';
@@ -26,7 +26,7 @@ export interface WidgetHabit {
 }
 
 export interface WidgetFocus {
-  running: { id: string; startedAt: string; plannedSeconds: number } | null;
+  running: { id: string; startedAt: string; plannedSeconds: number; taskId?: string | null } | null;
   /** The local day the totals belong to. */
   date: string;
   count: number;
@@ -289,20 +289,6 @@ function focusNetNow(pause: FocusPause, now: number): number {
 }
 
 /**
- * When the widget's 완료 ends a session: its net time now, never past its planned length (a stopwatch has no
- * planned length) and at least a second after its start.
- */
-export function completedFocusEnd(running: RunningFocus, pause: FocusPause, now: number): number {
-  const startedMs = Date.parse(running.startedAt);
-  const net = focusNetNow(pause, now);
-  const capped = running.plannedSeconds === STOPWATCH_MAX_SECONDS ? net : Math.min(net, startedMs + running.plannedSeconds * 1000);
-  return Math.max(startedMs + 1000, capped);
-}
-
-/** Under a minute of focus is a false start, as in the Focus tab (MIN_RECORD_SECONDS). */
-const MIN_RECORD_MS = 60_000;
-
-/**
  * What to record for a session the widget shows as over (its planned end has passed on the wall clock), or null
  * while it is in fact still running after a pause. A stopwatch that reached its cap is cancelled; a paused session
  * ends where it was paused.
@@ -318,7 +304,7 @@ export function staleFocusFinish(
   }
   if (pause.pausedAt !== null) {
     const endedAt = Math.max(startedMs, Math.min(focusNetNow(pause, now), plannedEnd));
-    return { status: endedAt - startedMs >= MIN_RECORD_MS ? 'completed' : 'cancelled', endedAt };
+    return { status: endedAt - startedMs >= MIN_RECORD_SECONDS * 1000 ? 'completed' : 'cancelled', endedAt };
   }
   // Resumed after a pause: its real end is later by the time it stood still.
   if (plannedEnd + pause.pausedMs > now) return null;

@@ -4,14 +4,15 @@ import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type 
 import Svg, { Circle } from 'react-native-svg';
 
 import { Checkbox } from '@/components/Checkbox';
-import { Button, Card, Chip, Header, Icon, IconButton, ProgressBar, Row, Screen, Segmented, Sheet, Txt } from '@/components/ui';
+import { Button, Card, Chip, FoldHeader, Header, Icon, IconButton, ProgressBar, Row, Screen, Segmented, Sheet, Txt } from '@/components/ui';
 import { useDeleteFocus, useFocusSessions } from '@/data/focus';
 import { useHabits } from '@/data/habits';
 import { bySchedule, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import {
   clampInt, FOCUS_LIMITS, type FocusMode, setFocusPrefs, useFocusPrefs, weeklyFocusStats,
 } from '@/features/focus/prefs';
-import { MIN_RECORD_SECONDS, useFocusRuntime } from '@/features/focus/runtime';
+import { MIN_RECORD_SECONDS } from '@/features/focus/model';
+import { useFocusRuntime } from '@/features/focus/runtime';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -121,7 +122,7 @@ export default function Focus() {
   const { completedChildren } = useSubtaskProgress();
   const deleteFocus = useDeleteFocus();
   const flow = useTaskFlow();
-  const quickAdd = useQuickAdd();
+  const { setFabHidden } = useQuickAdd();
   const prefs = useFocusPrefs();
   const personalPrefs = usePersonalPrefs();
 
@@ -136,6 +137,7 @@ export default function Focus() {
   const [pickerQuery, setPickerQuery] = useState('');
   const [configuring, setConfiguring] = useState(false);
   const [confirmCancelSessionId, setConfirmCancelSessionId] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [pickedRecord, setPickedRecord] = useState<FocusSession | null>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const pickerScrollRef = useRef<ScrollViewInstance>(null);
@@ -144,9 +146,10 @@ export default function Focus() {
 
   // Keep the focus view distraction-free by hiding the floating + button while a session is running.
   useEffect(() => {
-    quickAdd.setFabHidden(!!running);
-    return () => quickAdd.setFabHidden(false);
-  }, [quickAdd, running]);
+    if (!isFocused || !running) return;
+    setFabHidden(true);
+    return () => setFabHidden(false);
+  }, [isFocused, running, setFabHidden]);
 
   // Arriving from a task or habit attaches it (with session-local duration & optional 1-tap autostart).
   const link = [
@@ -619,8 +622,12 @@ export default function Focus() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
               <Checkbox
                 checked={false} size={20}
-                onPress={() => flow.complete(linkedTask)} label={linkedTask.title + ' 완료'} />
-              <Pressable
+                onPress={() => {
+                  flow.complete(linkedTask);
+                  if (target?.kind === 'task' && target.id === linkedTask.id) setTarget(null);
+                  router.navigate('/');
+                }} label={linkedTask.title + ' 완료'} />
+              <Pressable accessibilityRole="button" accessibilityLabel={linkedTask.title + ' 자세히 보기'}
                 onPress={() => router.push({ pathname: '/task/[id]', params: { id: linkedTask.id } })}
                 style={{ flex: 1 }}>
                 <Txt variant="bodyStrong" numberOfLines={1}>{linkedTask.title}</Txt>
@@ -630,10 +637,6 @@ export default function Focus() {
                   </Txt>
                 ) : null}
               </Pressable>
-              <IconButton
-                name="maximize-2" label="할 일 자세히 보기" size={16} color={colors.textFaint}
-                onPress={() => router.push({ pathname: '/task/[id]', params: { id: linkedTask.id } })}
-                style={{ width: 32, height: 32 }} />
             </View>
             {linkedTotalSubs > 0 ? (
               <View style={{ gap: 2 }}>
@@ -660,7 +663,12 @@ export default function Focus() {
           </Card>
         ) : null}
 
-        {weekly.totalCount > 0 ? (
+        {weekly.totalCount > 0 || recent.length > 0 ? (
+          <View style={{ alignSelf: 'stretch' }}>
+            <FoldHeader title="집중 기록" open={historyOpen} onToggle={() => setHistoryOpen(!historyOpen)} label="집중 기록" />
+          </View>
+        ) : null}
+        {historyOpen && weekly.totalCount > 0 ? (
           <View style={[styles.block, { borderTopColor: colors.border }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <Txt variant="eyebrow" tone="muted" accessibilityRole="header">최근 7일</Txt>
@@ -696,7 +704,7 @@ export default function Focus() {
           </View>
         ) : null}
 
-        {recent.length ? (
+        {historyOpen && recent.length > 0 ? (
           <View style={[styles.block, { borderTopColor: colors.border }]}>
             <Txt variant="eyebrow" tone="muted" accessibilityRole="header">최근 기록</Txt>
             {recent.map((session) => {

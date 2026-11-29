@@ -194,7 +194,11 @@ export default function Today() {
     return [...mitList, ...daytime, ...eveningList];
   }, [mainView, grouped, flatList, eveningList, displayGroups, selecting, foldedGroups, mitList]);
 
-  const cursor = useListCursor(visibleListTasks, taskId, {
+  const keyboardTasks = useMemo(
+    () => nowTask ? [nowTask, ...visibleListTasks] : visibleListTasks,
+    [nowTask, visibleListTasks],
+  );
+  const cursor = useListCursor(keyboardTasks, taskId, {
     enabled: isFocused && mainView === 'list',
     scrollRef,
     estimatedRowHeight: 49,
@@ -267,20 +271,6 @@ export default function Today() {
   const openMenu = useCallback(() => {
     haptic.tap();
     setMenuOpen(true);
-  }, []);
-
-  const startQuickFocus = useCallback((task: Task) => {
-    haptic.light();
-    router.navigate({
-      pathname: '/focus',
-      params: {
-        taskId: task.id,
-        title: task.title,
-        ...(task.duration_minutes ? { minutes: String(task.duration_minutes), duration: String(task.duration_minutes) } : {}),
-        autostart: '1',
-        at: String(Date.now()),
-      },
-    });
   }, []);
 
   const handleAddSubtask = useCallback((task: Task) => {
@@ -387,8 +377,8 @@ export default function Today() {
     <>
       {nowTask ? (
         <NowBlock
-          task={nowTask} timeFormat={prefs.timeFormat} onOpen={listModel.open} onFocus={startQuickFocus}
-          onLongPress={listSheets.setMenu} />
+          task={nowTask} timeFormat={prefs.timeFormat} onOpen={listModel.open} onComplete={flow.complete}
+          onMenu={listSheets.setMenu} focused={cursor.focusedId === nowTask.id} />
       ) : null}
       {showOverdueRow ? (
         <OverdueBar count={overdue.length} onOpen={() => openPlanning('overdue')} openLabel={`지난 일 ${overdue.length}개 정리`} separator />
@@ -399,7 +389,7 @@ export default function Today() {
   const listCount = grouped
     ? mitList.length + displayGroups.length + eveningList.length
     : flatList.length + eveningList.length;
-  const emptyLine = listCount > 0 || nowTask ? null : remaining === 0 && done.length > 0 ? '모두 끝냈습니다' : '오늘 할 일 없음';
+  const emptyLine = listCount > 0 || nowTask ? null : overdue.length > 0 ? null : done.length > 0 ? '모두 끝냈습니다' : '오늘 할 일 없음';
 
   const timeline = (
     <Timeline

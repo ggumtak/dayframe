@@ -37,10 +37,21 @@ export function prepareAlerts(): Promise<boolean> {
   return prepared;
 }
 
+// A fast stop (or a newer timer) wins even while Android is asking for notification permission.
+const revision = { focus: 0, rest: 0 };
+const pending = { focus: Promise.resolve(), rest: Promise.resolve() };
+
+function enqueue(key: AlertKey, operation: () => Promise<void>) {
+  pending[key] = pending[key].then(operation).catch(() => {});
+  return pending[key];
+}
+
 /** Schedules the alert for `key`, replacing one already waiting. The system delivers it even if the app is closed. */
 export async function scheduleAlert(key: AlertKey, at: number, title: string, body: string): Promise<void> {
+  const request = ++revision[key];
   if (!supported || at <= Date.now() || !(await prepareAlerts())) return;
-  try {
+  await enqueue(key, async () => {
+    if (request !== revision[key] || at <= Date.now()) return;
     await Notifications.scheduleNotificationAsync({
       identifier: 'dayframe-' + key,
       content: { title, body, sound: true },
@@ -50,12 +61,11 @@ export async function scheduleAlert(key: AlertKey, at: number, title: string, bo
         ...(Platform.OS === 'android' ? { channelId: CHANNEL } : {}),
       },
     });
-  } catch {
-    // An alert is a convenience; the timer must never fail because of it.
-  }
+  });
 }
 
 export async function cancelAlert(key: AlertKey): Promise<void> {
   if (!supported) return;
-  await Notifications.cancelScheduledNotificationAsync('dayframe-' + key).catch(() => {});
+  revision[key]++;
+  await enqueue(key, () => Notifications.cancelScheduledNotificationAsync('dayframe-' + key));
 }

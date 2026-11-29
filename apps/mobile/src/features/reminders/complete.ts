@@ -6,7 +6,7 @@ import type { Task } from '@/lib/shared';
 import { stableUuid } from './plan';
 
 export type Completion =
-  | { status: 'done'; task: Task }
+  | { status: 'done'; task: Task; completedAt?: string }
   /** Someone already finished, moved or deleted this occurrence; there is nothing left to do. */
   | { status: 'gone'; task: Task | null }
   | { status: 'failed' };
@@ -24,7 +24,7 @@ export async function completeOccurrence(taskId: string, occurrence: string): Pr
       // Same tap, same id; a reopen changes `updated_at`, so completing again later is a new request.
       request_id: stableUuid(taskId + '@' + Date.parse(occurrence) + '@' + task.updated_at), expected_updated_at: task.updated_at,
     });
-    return { status: 'done', task: result.task };
+    return { status: 'done', task: result.task, completedAt: result.completed_at };
   } catch (error) {
     if (error instanceof ApiFailure && error.status === 404) return { status: 'gone', task: null };
     return { status: 'failed' };

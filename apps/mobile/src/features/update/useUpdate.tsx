@@ -70,6 +70,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<UpdatePhase>({ name: 'idle' });
   const [ota, setOta] = useState<OtaPhase>('idle');
   const [otaCheckedAt, setOtaCheckedAt] = useState(0);
+  const checking = useRef(false);
   const abort = useRef<AbortController | null>(null);
   const available = !!release && isNewer(release, installed);
   const action: UpdateValue['action'] = available && canSelfUpdate && release?.apkUrl ? 'install' : 'none';
@@ -115,28 +116,34 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
 
   /** Over-the-air first: it needs no install. Only when there is none for this build is a new APK looked for. */
   const check = async () => {
+    if (checking.current || abort.current || phase.name === 'permission' || phase.name === 'installing') return;
     setPhase({ name: 'idle' });
     // A downloaded update is the answer already; restarting applies it.
     if (ota === 'ready') return;
-    if (otaEnabled && ota !== 'checking' && ota !== 'downloading') {
-      try {
-        setOta('checking');
-        if (await isOtaAvailable()) {
-          setOta('downloading');
-          if (await downloadOta()) {
-            setOta('ready');
-            setOtaCheckedAt(Date.now());
-            haptic.success();
-            return;
+    checking.current = true;
+    try {
+      if (otaEnabled && ota !== 'checking' && ota !== 'downloading') {
+        try {
+          setOta('checking');
+          if (await isOtaAvailable()) {
+            setOta('downloading');
+            if (await downloadOta()) {
+              setOta('ready');
+              setOtaCheckedAt(Date.now());
+              haptic.success();
+              return;
+            }
           }
+          setOta('idle');
+        } catch {
+          setOta('failed');
         }
-        setOta('idle');
-      } catch {
-        setOta('failed');
+        setOtaCheckedAt(Date.now());
       }
-      setOtaCheckedAt(Date.now());
+      await query.refetch();
+    } finally {
+      checking.current = false;
     }
-    void query.refetch();
   };
 
   const start = () => {

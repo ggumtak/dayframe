@@ -1,6 +1,7 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { Icon, Txt } from '@/components/ui';
+import { Checkbox } from '@/components/Checkbox';
+import { IconButton, Txt } from '@/components/ui';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { priorityMark, taskA11yLabel } from '@/features/tasks/priority';
 import { dueBucket, dueMinutes, formatDue, formatDurationMinutes, formatTime } from '@/lib/dates';
@@ -8,18 +9,14 @@ import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import { priorityMarkStyle, space, useTheme } from '@/theme';
 
-const PLAY = 46;
-
-/**
- * 지금: the one task to do now, first thing under the date. A gold eyebrow, the title in the light display face, one meta line
- * (time · duration, only the parts that exist) and an outlined play circle that starts focus. No box, no fill.
- */
-export function NowBlock({ task, timeFormat, onOpen, onFocus, onLongPress }: {
+/** Today's next task uses the same check-off and detail gestures as the list below it. */
+export function NowBlock({ task, timeFormat, onOpen, onComplete, onMenu, focused }: {
   task: Task;
   timeFormat: TimeFormat;
   onOpen: (task: Task) => void;
-  onFocus: (task: Task) => void;
-  onLongPress?: (task: Task) => void;
+  onComplete: (task: Task) => void;
+  onMenu: (task: Task) => void;
+  focused: boolean;
 }) {
   const { colors } = useTheme();
   const bucket = dueBucket(task);
@@ -32,20 +29,21 @@ export function NowBlock({ task, timeFormat, onOpen, onFocus, onLongPress }: {
   return (
     <View style={[styles.block, { borderBottomColor: colors.border }]}>
       <Txt variant="eyebrow" tone="accent" accessibilityRole="header">지금</Txt>
-      <View style={styles.row}>
+      <View style={[styles.row, focused && { backgroundColor: colors.accentSoft }]}>
+        <Checkbox checked={false} size={26} label={task.title + ' 완료'} onPress={() => onComplete(task)} />
         <Pressable
           accessibilityRole="button" accessibilityLabel={'지금 할 일: ' + taskA11yLabel(task.title, task.priority)}
           onPress={() => {
             haptic.tap();
             onOpen(task);
           }}
-          onLongPress={onLongPress ? () => {
+          onLongPress={() => {
             haptic.medium();
-            onLongPress(task);
-          } : undefined}
+            onMenu(task);
+          }}
           delayLongPress={350}
           style={({ pressed }) => [styles.body, { opacity: pressed ? 0.6 : 1 }]}>
-          <Txt variant="nowTitle" numberOfLines={1}>
+          <Txt variant="nowTitle" numberOfLines={2}>
             {mark ? <Txt variant="nowTitle" style={priorityMarkStyle}>{mark + ' '}</Txt> : null}
             {task.title}
           </Txt>
@@ -57,17 +55,7 @@ export function NowBlock({ task, timeFormat, onOpen, onFocus, onLongPress }: {
             </Txt>
           ) : null}
         </Pressable>
-        <Pressable
-          accessibilityRole="button" accessibilityLabel={`${task.title} 집중 시작`} hitSlop={6}
-          onPress={() => onFocus(task)}
-          style={({ pressed }) => [
-            styles.play,
-            { borderColor: colors.accent, backgroundColor: pressed ? colors.accentSoft : 'transparent' },
-          ]}>
-          <View style={styles.playNudge}>
-            <Icon name="play" size={18} color={colors.accentText} />
-          </View>
-        </Pressable>
+        <IconButton name="more-horizontal" label={task.title + ' 옵션'} onPress={() => onMenu(task)} />
       </View>
     </View>
   );
@@ -77,10 +65,7 @@ const styles = StyleSheet.create({
   block: {
     marginHorizontal: space.lg, paddingTop: space.xl, paddingBottom: space.lg, borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.lg, marginTop: space.sm },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48, marginTop: space.sm },
   body: { flex: 1 },
   meta: { marginTop: space.xs },
-  play: { width: PLAY, height: PLAY, borderRadius: PLAY / 2, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  // Feather's play triangle sits left of its box's centre; nudge it so it looks centred in the circle.
-  playNudge: { marginLeft: 2 },
 });

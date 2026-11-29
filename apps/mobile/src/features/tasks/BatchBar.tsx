@@ -52,7 +52,7 @@ export function BatchBar({
   onCancel: () => void;
 }) {
   const { colors } = useTheme();
-  const quickAdd = useQuickAdd();
+  const { setFabHidden } = useQuickAdd();
   const flow = useTaskFlow();
   const actions = useTaskActions();
   const { data: projects } = useProjects();
@@ -60,9 +60,9 @@ export function BatchBar({
   const [sheet, setSheet] = useState<SheetKind>(null);
 
   useEffect(() => {
-    quickAdd.setFabHidden(true);
-    return () => quickAdd.setFabHidden(false);
-  }, [quickAdd]);
+    setFabHidden(true);
+    return () => setFabHidden(false);
+  }, [setFabHidden]);
 
   const count = selected.length;
   const now = logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour);

@@ -47,6 +47,7 @@ function Routes({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="habit/new" options={{ presentation: 'modal' }} />
         <Stack.Screen name="habit/overview" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="app-update" />
         <Stack.Screen name="appearance" />
         <Stack.Screen name="personalization" options={{ title: '맞춤 설정' }} />
         <Stack.Screen name="tab-bar" />
@@ -136,16 +137,16 @@ function App({ fontsReady }: { fontsReady: boolean }) {
       <UpdateProvider>
         {signedIn ? (
           <KeyboardProvider>
-            <QuickAddProvider>
-              <FocusRuntimeProvider>
+            <FocusRuntimeProvider>
+              <QuickAddProvider>
                 <Routes signedIn />
                 <BackgroundSync />
                 <SignedInToast />
                 <GlobalShortcuts />
                 <CommandPalette />
                 <ShortcutHelpSheet />
-              </FocusRuntimeProvider>
-            </QuickAddProvider>
+              </QuickAddProvider>
+            </FocusRuntimeProvider>
           </KeyboardProvider>
         ) : (
           <>

@@ -1,6 +1,6 @@
 import { type Href, router } from 'expo-router';
 import { type ReactNode, useMemo, useState } from 'react';
-import { Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
 import { Button, Card, Divider, FoldHeader, Header, Icon, type IconName, IconButton, Row, Screen, Sheet, Txt } from '@/components/ui';
@@ -17,10 +17,8 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { hiddenTabs, TAB_ICONS, TAB_LABELS, visibleTabs } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { useOtaPending } from '@/features/update/ota';
-import { UpdateCard } from '@/features/update/UpdateCard';
 import { useUpdate } from '@/features/update/useUpdate';
 import { deviceTimeZone } from '@/lib/dates';
-import { env } from '@/lib/env';
 import { radius, space, useTheme } from '@/theme';
 
 const STARTUP_LABELS: Record<StartupTab, string> = {
@@ -63,11 +61,10 @@ export default function Settings() {
   const reminderSettings = useReminderSettings();
   const update = useUpdate();
   const otaReady = useOtaPending() || update.ota === 'ready';
-  const updateHighlighted = otaReady || update.available || update.phase.name !== 'idle';
+  const [infoOpen, setInfoOpen] = useState(false);
   const { openHelp } = useKeyboard();
   const email = account?.email ?? '';
   const backup = useBackup();
-  const about = useAbout();
 
   useScreenContext('settings');
 
@@ -84,6 +81,11 @@ export default function Settings() {
     <Screen>
       <Header title="설정" left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />} />
       <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}>
+        <Button label={otaReady ? '업데이트 적용' : update.available ? '새 버전 업데이트' : '업데이트 확인'}
+          icon="download" kind="secondary" onPress={() => {
+            if (!otaReady && !update.available && update.phase.name === 'idle') update.check();
+            router.push('/app-update');
+          }} />
         <View style={styles.account}>
           <View style={[styles.avatar, { backgroundColor: colors.surfaceMuted }]}>
             <Txt variant="bodyStrong">{email ? email[0].toUpperCase() : '?'}</Txt>
@@ -98,12 +100,6 @@ export default function Settings() {
             </View>
           </View>
         </View>
-
-        {updateHighlighted ? (
-          <Group title="앱 업데이트">
-            <UpdateCard />
-          </Group>
-        ) : null}
 
         <Group title="일반">
           <Card style={styles.list}>
@@ -172,8 +168,6 @@ export default function Settings() {
 
         <Group title="계정">
           <Card style={styles.list}>
-            <Row icon="github" label="업데이트 기록" onPress={() => void Linking.openURL('https://github.com/' + env.githubRepo + '/releases')} />
-            <Divider inset={32} />
             <Row icon="log-out" label="로그아웃" tone="danger" onPress={() => setConfirm(true)} />
           </Card>
         </Group>
@@ -190,23 +184,10 @@ export default function Settings() {
           </Card>
         </Group>
 
-        <Group title="정보">
-          <Card style={styles.list}>
-            <Row icon="smartphone" label="앱 버전" detail={about.version} />
-            <Divider inset={32} />
-            {!updateHighlighted ? (
-              <>
-                <UpdateCard hideVersion />
-                <Divider inset={32} />
-              </>
-            ) : null}
-            <Row icon="package" label="업데이트" detail={about.update} />
-            <Divider inset={32} />
-            <Row icon="refresh-cw" label="마지막 동기화" detail={about.lastSync} />
-            <Divider inset={32} />
-            <Row icon="copy" label="오류 기록 복사" detail={`${about.errorCount}개`} onPress={about.copyLog} />
-          </Card>
-        </Group>
+        <View>
+          <FoldHeader title="앱 정보" open={infoOpen} onToggle={() => setInfoOpen(!infoOpen)} label="앱 정보" />
+          {infoOpen ? <Diagnostics /> : null}
+        </View>
       </ScrollView>
 
       <Sheet visible={!!backup.pending} onClose={backup.cancel} title="백업을 가져올까요?">
@@ -234,6 +215,19 @@ export default function Settings() {
         </View>
       </Sheet>
     </Screen>
+  );
+}
+
+function Diagnostics() {
+  const about = useAbout();
+  return (
+    <Card style={styles.list}>
+      <Row icon="package" label="실행 중인 업데이트" detail={about.update} />
+      <Divider inset={32} />
+      <Row icon="refresh-cw" label="마지막 동기화" detail={about.lastSync} />
+      <Divider inset={32} />
+      <Row icon="copy" label="오류 기록 복사" detail={`${about.errorCount}개`} onPress={about.copyLog} />
+    </Card>
   );
 }
 

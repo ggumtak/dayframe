@@ -1,44 +1,38 @@
-import { ActivityIndicator, Platform, View } from 'react-native';
+import { Platform, View } from 'react-native';
 
-import { Button, Card, IconButton, ProgressBar, Row, Txt } from '@/components/ui';
+import { Button, Card, ProgressBar, Txt } from '@/components/ui';
 import { space, useTheme } from '@/theme';
 
 import { useOtaPending } from './ota';
 import { useUpdate } from './useUpdate';
 import { updateDateLabel } from './version';
 
-/**
- * Settings: while the app is up to date, one row ("최신 버전 1.9.0" and a check button; `hideVersion` drops the number
- * where the screen shows it already); otherwise a card with the release notes and the update flow itself.
- */
-export function UpdateCard({ hideVersion = false }: { hideVersion?: boolean }) {
+export function UpdateCard() {
   const { colors } = useTheme();
   const update = useUpdate();
   const { release, phase, installed } = update;
   // Downloaded by this check, or in the background when the app started.
   const otaReady = useOtaPending() || update.ota === 'ready';
   const busy = phase.name === 'downloading' || phase.name === 'installing';
-  // "1.9.0 · 11월 24일 업데이트" while running an over-the-air update, "1.9.0 (10900)" on the APK's own code.
   const updated = updateDateLabel(update.runningUpdateDate, new Date());
-  const current = (installed.version ?? '알 수 없음') + (updated ? ` · ${updated}` : installed.build ? ` (${installed.build})` : '');
+  const current = (installed.version ?? '알 수 없음') + (updated ? ` · ${updated}` : '');
   const quiet = !otaReady && !update.available && phase.name === 'idle' && update.ota !== 'downloading';
 
   if (quiet) {
     return (
-      <View>
-        <Row
-          icon="check-circle" label="최신 버전" detail={hideVersion ? undefined : current}
-          trailing={update.isChecking ? <ActivityIndicator size="small" color={colors.textMuted} style={{ width: 40 }} /> : (
-            <IconButton name="refresh-cw" label="업데이트 확인" size={18} color={colors.textMuted} onPress={update.check} />
-          )} />
-        {update.checkFailed && !update.isChecking ? (
-          <Txt variant="small" tone="danger" style={{ paddingBottom: space.sm }}>업데이트 정보를 가져오지 못했습니다.</Txt>
-        ) : null}
-      </View>
+      <Card style={{ gap: space.md }}>
+        <Txt variant="bodyStrong" accessibilityLiveRegion="polite">
+          {update.isChecking ? '업데이트 확인 중…' : update.checkFailed ? '업데이트를 확인하지 못했습니다' :
+            update.lastChecked ? '최신 버전입니다' : '업데이트 확인'}
+        </Txt>
+        <Txt variant="small" tone="muted">현재 {current}</Txt>
+        <Button label={update.checkFailed ? '다시 확인' : '업데이트 확인'} icon="refresh-cw"
+          kind="secondary" loading={update.isChecking} onPress={update.check} />
+      </Card>
     );
   }
 
-  const title = otaReady ? '업데이트 준비됨' : update.available ? `새 버전 ${release?.version}` : '최신 버전';
+  const title = otaReady ? '업데이트 준비됨' : update.available ? `새 버전 ${release?.version}` : '앱 업데이트';
 
   return (
     <Card style={{ gap: space.md }}>
