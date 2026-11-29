@@ -114,6 +114,24 @@ export function sortedDiaryEntries(map: DiaryMap): DiaryEntry[] {
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }
 
+/**
+ * Generates a contiguous chronological (oldest -> newest) list of ISO calendar dates for the
+ * infinite-scroll thought-diary feed: `[bottomDate - (count - 1)d, ..., bottomDate - 1d, bottomDate]`.
+ */
+export function buildChronologicalDiaryDates(bottomDate: Temporal.PlainDate, count: number): string[] {
+  const safeCount = Math.max(1, Math.floor(count));
+  const dates: string[] = [];
+  for (let i = safeCount - 1; i >= 0; i -= 1) {
+    dates.push(bottomDate.subtract({ days: i }).toString());
+  }
+  return dates;
+}
+
+/** Signed day difference `later - earlier` (positive when `earlier` is before `later`). */
+export function daysBetweenDates(later: Temporal.PlainDate, earlier: Temporal.PlainDate): number {
+  return earlier.until(later, { largestUnit: 'day' }).days;
+}
+
 export function diaryDatesSet(map: DiaryMap): Set<string> {
   const set = new Set<string>();
   for (const [date, entry] of Object.entries(map)) {
@@ -160,6 +178,59 @@ export function formatDiaryStreamDate(date: Temporal.PlainDate, today: Temporal.
   if (delta === 0) return `오늘 · ${short}`;
   if (delta === -1) return `어제 · ${short}`;
   return short;
+}
+
+/** Centered editorial date divider inside the chronological feed: "오늘 · 11월 29일 (일)", "어제 · 11월 28일 (토)", "11월 25일 (수)". */
+export function formatDiaryDividerDate(date: Temporal.PlainDate, today: Temporal.PlainDate): string {
+  const delta = today.until(date, { largestUnit: 'days' }).days;
+  const md = `${date.month}월 ${date.day}일 (${diaryWeekday(date)})`;
+  if (delta === 0) return `오늘 · ${md}`;
+  if (delta === -1) return `어제 · ${md}`;
+  if (date.year !== today.year) return `${date.year}년 ${md}`;
+  return md;
+}
+
+/** Formats local clock time as `HH:MM` (e.g. `23:35`) for moment timestamps. */
+export function formatCurrentHHMM(instant: Temporal.Instant, timeZone: string): string {
+  const zdt = instant.toZonedDateTimeISO(timeZone);
+  return `${String(zdt.hour).padStart(2, '0')}:${String(zdt.minute).padStart(2, '0')}`;
+}
+
+export type DiaryQuickInsertKind = 'arrow' | 'nextLineArrow' | 'timestamp';
+
+/**
+ * Inserts a one-tap writing token (`->`, newline `->`, or `HH:MM` moment timestamp) at the exact
+ * cursor/selection range while keeping spacing clean and honoring `MAX_DIARY_CHARS`.
+ */
+export function applyDiaryQuickInsert(
+  text: string,
+  selection: { start: number; end: number },
+  kind: DiaryQuickInsertKind,
+  hhmm = '00:00',
+): { text: string; cursor: number } {
+  const start = Math.max(0, Math.min(text.length, selection.start));
+  const end = Math.max(start, Math.min(text.length, selection.end));
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+
+  let snippet: string;
+  if (kind === 'arrow') {
+    const needsLeadingSpace = before.length > 0 && !/\s$/.test(before);
+    snippet = needsLeadingSpace ? ' -> ' : '-> ';
+  } else if (kind === 'nextLineArrow') {
+    const atLineStart = before.length === 0 || before.endsWith('\n');
+    snippet = atLineStart ? '-> ' : '\n-> ';
+  } else {
+    const stamp = `${hhmm}\n`;
+    if (before.length === 0 || before.endsWith('\n\n')) snippet = stamp;
+    else if (before.endsWith('\n')) snippet = `\n${stamp}`;
+    else snippet = `\n\n${stamp}`;
+  }
+
+  const remaining = Math.max(0, MAX_DIARY_CHARS - (before.length + after.length));
+  const fitted = snippet.slice(0, remaining);
+  const nextText = `${before}${fitted}${after}`;
+  return { text: nextText, cursor: before.length + fitted.length };
 }
 
 /** Inserts an AI topic prompt gently into the current diary text without wiping what is already written. */

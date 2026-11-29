@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type FlatList, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { Button, Divider, Header, IconButton, Row, Screen, Segmented, Sheet, Txt } from '@/components/ui';
 import { AI_ROUTES } from '@/features/ai/routes';
@@ -47,7 +47,7 @@ export default function DiaryTab() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [confirmDeleteDiary, setConfirmDeleteDiary] = useState(false);
 
-  const thoughtScrollRef = useRef<ScrollViewInstance>(null);
+  const thoughtListRef = useRef<FlatList<string>>(null);
   const mistakeScrollRef = useRef<ScrollViewInstance>(null);
   const thoughtActionsRef = useRef<ThoughtDiaryActions | null>(null);
   const mistakeFlushRef = useRef<(() => void) | null>(null);
@@ -85,7 +85,24 @@ export default function DiaryTab() {
     setSection(next);
   }, [setSection]);
 
-  const activeScrollRef = activeSection === 'thought' ? thoughtScrollRef : mistakeScrollRef;
+  const thoughtTabScrollRef = useRef<{ scrollTo: () => void }>({
+    scrollTo: () => {
+      thoughtActionsRef.current?.flush();
+      setPinnedDateIso(null);
+      thoughtActionsRef.current?.scrollToDate(todayIso);
+    },
+  });
+  useEffect(() => {
+    thoughtTabScrollRef.current = {
+      scrollTo: () => {
+        thoughtActionsRef.current?.flush();
+        setPinnedDateIso(null);
+        thoughtActionsRef.current?.scrollToDate(todayIso);
+      },
+    };
+  }, [todayIso]);
+
+  const activeScrollRef = activeSection === 'thought' ? thoughtTabScrollRef : mistakeScrollRef;
   useTabScrollTop('diary', activeScrollRef);
 
   const activeDateIso = pinnedDateIso ?? todayIso;
@@ -133,7 +150,7 @@ export default function DiaryTab() {
   const handleDeleteCurrentDiary = useCallback(() => {
     haptic.medium();
     // Discard any pending debounce timer first so it cannot resurrect the deleted day.
-    thoughtActionsRef.current?.discard();
+    thoughtActionsRef.current?.discard(activeDateIso);
     removeDiaryEntry(activeDateIso);
     setConfirmDeleteDiary(false);
     showToast('일기를 삭제했습니다.');
@@ -151,6 +168,7 @@ export default function DiaryTab() {
           if (activeSection === 'thought') {
             thoughtActionsRef.current?.flush();
             setPinnedDateIso(null);
+            thoughtActionsRef.current?.scrollToDate(todayIso);
           } else {
             mistakeFlushRef.current?.();
             setPinnedWeekSatIso(null);
@@ -197,7 +215,7 @@ export default function DiaryTab() {
           onCalendarOpenChange={setCalendarOpen}
           searchOpen={searchOpen}
           onSearchOpenChange={setSearchOpen}
-          scrollRef={thoughtScrollRef}
+          listRef={thoughtListRef}
           actionsRef={thoughtActionsRef}
         />
       ) : (
@@ -238,6 +256,7 @@ export default function DiaryTab() {
                   setMenuOpen(false);
                   thoughtActionsRef.current?.flush();
                   handleReturnToday();
+                  thoughtActionsRef.current?.scrollToDate(todayIso);
                 }}
               />
             ) : null}
