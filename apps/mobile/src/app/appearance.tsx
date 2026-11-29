@@ -124,7 +124,7 @@ function Preview({ density }: { density: Density }) {
         <View style={[styles.previewRow, { paddingVertical: metrics.paddingVertical, minHeight: metrics.minHeight }]}>
           <Checkbox checked={done} label="미리보기 할 일 완료" onPress={() => setDone((value) => !value)} />
           <View style={{ flex: 1, gap: metrics.gap }}>
-            <Txt variant="bodyStrong" tone={done ? 'faint' : 'default'} style={done ? { textDecorationLine: 'line-through' } : undefined}>
+            <Txt variant="taskTitle" tone={done ? 'faint' : 'default'} style={done ? { textDecorationLine: 'line-through' } : undefined}>
               장보기 목록 정리하기
             </Txt>
             <Txt variant="small" tone="muted">오후 6:00</Txt>
@@ -134,7 +134,7 @@ function Preview({ density }: { density: Density }) {
         <View style={[styles.previewRow, { paddingVertical: metrics.paddingVertical, minHeight: metrics.minHeight }]}>
           <Checkbox checked={doneSecond} label="두 번째 미리보기 할 일 완료" onPress={() => setDoneSecond((value) => !value)} />
           <View style={{ flex: 1, gap: metrics.gap }}>
-            <Txt variant="bodyStrong" tone={doneSecond ? 'faint' : 'default'} style={doneSecond ? { textDecorationLine: 'line-through' } : undefined}>
+            <Txt variant="taskTitle" tone={doneSecond ? 'faint' : 'default'} style={doneSecond ? { textDecorationLine: 'line-through' } : undefined}>
               주간 회고 작성하기
             </Txt>
             <Txt variant="small" tone="muted">오후 9:00</Txt>

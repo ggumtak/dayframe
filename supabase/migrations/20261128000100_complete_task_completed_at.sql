@@ -1,7 +1,8 @@
 -- An offline completion can carry the time it happened. It is kept between 30 days ago and now; without it the
--- statement time is used as before. The old four-argument function is replaced (not overloaded) so PostgREST's
--- named-argument calls stay unambiguous; callers that omit p_completed_at are unaffected.
-drop function public.complete_task(uuid, uuid, timestamptz, timestamptz);
+-- statement time is used as before. The old four-argument function is renamed out of the way (not overloaded, and
+-- not dropped) so PostgREST's named-argument calls stay unambiguous; callers that omit p_completed_at are unaffected.
+alter function public.complete_task(uuid, uuid, timestamptz, timestamptz) rename to complete_task_v1_retired;
+revoke all on function public.complete_task_v1_retired(uuid, uuid, timestamptz, timestamptz) from public, anon, authenticated;
 
 create function public.complete_task(
   p_task uuid, p_request uuid, p_revision timestamptz, p_next_due timestamptz default null,

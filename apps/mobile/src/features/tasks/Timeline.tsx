@@ -38,7 +38,7 @@ import {
 } from './timelineLayout';
 import { useTaskFlow } from './useTaskFlow';
 
-const GUTTER = 58;
+const GUTTER = 66;
 const EARLY_END_HOUR = 6;
 const EARLY_BANNER_HEIGHT = 40;
 const DEFAULT_BLOCK_MINUTES = 30;

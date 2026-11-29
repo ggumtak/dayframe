@@ -780,7 +780,7 @@ export default function Inbox() {
             );
           })}
         </PlainScroll>
-        <View style={{ paddingRight: space.md, paddingBottom: space.xs }}>
+        <View style={{ paddingLeft: space.xs, paddingRight: space.md, paddingBottom: space.xs }}>
           <IconButton
             name="plus" label="새 목록 만들기" size={18} color={colors.textMuted}
             onPress={openCreate}

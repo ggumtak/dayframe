@@ -388,10 +388,9 @@ export const TaskRow = memo(function TaskRow({
                 styles.selectBox,
                 {
                   borderColor: selected ? colors.accent : colors.control,
-                  backgroundColor: selected ? colors.accent : 'transparent',
                 },
               ]}>
-              {selected ? <Feather name="check" size={14} color={colors.onAccent} /> : null}
+              {selected ? <Feather name="check" size={14} color={colors.accentText} /> : null}
             </View>
           ) : (
             <Checkbox checked={checked} onPress={finish} label={task.title + ' 완료'} />

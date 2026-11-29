@@ -134,14 +134,14 @@ export function UsageLine({ result }: { result: Pick<AiResult<unknown>, 'model' 
   );
 }
 
-/** A tappable row with a checkbox look, used by every preview list. */
+/** A tappable row with a checkbox look, used by every preview list. Checked is an accent outline, not a fill (rule 3). */
 export function Toggle({ on, onPress, label }: { on: boolean; onPress: () => void; label: string }) {
   const { colors } = useTheme();
   return (
     <Pressable
       accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={label} hitSlop={8} onPress={onPress}
-      style={[styles.toggle, { borderColor: on ? colors.accent : colors.control, backgroundColor: on ? colors.accent : 'transparent' }]}>
-      {on ? <Icon name="check" size={14} color={colors.onAccent} /> : null}
+      style={[styles.toggle, { borderColor: on ? colors.accent : colors.control }]}>
+      {on ? <Icon name="check" size={14} color={colors.accentText} /> : null}
     </Pressable>
   );
 }

@@ -174,9 +174,7 @@ function InlineSubtaskRow({
 
   return (
     <View style={styles.subRow}>
-      <View style={{ paddingTop: 2 }}>
-        <Checkbox checked={checked} size={20} onPress={handleCheck} label={sub.title + ' 완료'} />
-      </View>
+      <Checkbox checked={checked} size={20} onPress={handleCheck} label={sub.title + ' 완료'} />
       <View style={[styles.subRowBody, { borderBottomColor: colors.border }]}>
         {editing ? (
           <TextInput
@@ -1090,7 +1088,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg, paddingBottom: space.sm,
   },
   subRow: {
-    flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingLeft: space.lg,
+    flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg,
   },
   subRowBody: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingVertical: 10, paddingRight: space.sm,
