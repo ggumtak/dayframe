@@ -14,10 +14,10 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'assets/widgets');
 const font = (weight, file) => `@font-face { font-family: Pretendard; font-weight: ${weight}; src: url("${pathToFileURL(join(root, 'assets/fonts', file))}"); }`;
 
-// The calm light palette of widgets.tsx (DESIGN.md: <= 2 hues, neutral rings, red only for overdue).
+// The 타임페이지 light palette of widgets.tsx (DESIGN.md: <= 2 hues, neutral rings, red only for overdue).
 const c = {
-  background: '#FFFFFF', text: '#1D2129', muted: '#5C6675', faint: '#858E9C', control: '#868E9C',
-  accent: '#2B66E0', onAccent: '#FFFFFF', danger: '#CC3A2E', border: '#E6E9EE', track: '#F3F5F8',
+  background: '#F5F0E4', text: '#1A2D27', muted: '#56655E', faint: '#7C877F', control: '#7C877F',
+  accent: '#8A6A1E', onAccent: '#FFFCF4', danger: '#B2412F', border: '#DDD5C3', track: '#FAF6EC',
 };
 
 const css = `
@@ -33,7 +33,7 @@ html, body { background: transparent; font-family: Pretendard, sans-serif; color
 .bar-track { height: 4px; background: ${c.track}; border-radius: 2px; margin-top: 6px; overflow: hidden; }
 .bar-fill { height: 4px; background: ${c.accent}; border-radius: 2px; }
 .plus { width: 32px; height: 32px; border-radius: 16px; background: ${c.accent}; margin-left: 6px; position: relative; flex: none; }
-.plus::before, .plus::after { content: ''; position: absolute; background: #fff; border-radius: 2px; left: 9px; top: 14.8px; width: 14px; height: 2.4px; }
+.plus::before, .plus::after { content: ''; position: absolute; background: ${c.onAccent}; border-radius: 2px; left: 9px; top: 14.8px; width: 14px; height: 2.4px; }
 .plus::after { transform: rotate(90deg); }
 .refresh { width: 22px; height: 22px; margin-left: auto; flex: none; display: flex; align-items: center; justify-content: center; }
 .row { display: flex; align-items: center; min-height: 44px; padding: 0 16px 0 8px; }
@@ -57,7 +57,7 @@ const task = (name, when, meta = '', late = false) =>
   + (when ? `<div class="when" style="${late ? 'color:' + c.danger + ';font-weight:600' : ''}">${when}</div>` : '') + '</div></div>';
 const progress = (ratio) => {
   if (ratio >= 1) {
-    return `<svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="${c.accent}"/><path d="M7.5 12.3l3 3 6-6.3" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    return `<svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="${c.accent}"/><path d="M7.5 12.3l3 3 6-6.3" fill="none" stroke="${c.onAccent}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   }
   const length = 2 * Math.PI * 9;
   return `<svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="${c.control}" stroke-width="1.5"/>`
@@ -80,7 +80,7 @@ function calendar() {
       const today = day === 23;
       return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center">`
         + `<div style="width:26px;height:26px;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:13px;`
-        + `font-weight:${today || dots.has(day) ? 700 : 400};background:${today ? c.text : 'transparent'};color:${today ? '#fff' : c.text}">${day}</div>`
+        + `font-weight:${today || dots.has(day) ? 700 : 400};background:${today ? c.text : 'transparent'};color:${today ? c.background : c.text}">${day}</div>`
         + `<div style="width:4px;height:4px;border-radius:2px;margin-top:1px;background:${dots.has(day) ? c.muted : 'transparent'}"></div></div>`;
     }).join('') + '</div>');
   }
@@ -92,7 +92,7 @@ function calendar() {
 
 const button = (label, primary) =>
   `<div style="flex:1;height:38px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;`
-  + `background:${primary ? c.accent : c.track};color:${primary ? '#fff' : c.text}">${label}</div>`;
+  + `background:${primary ? c.accent : c.track};color:${primary ? c.onAccent : c.text}">${label}</div>`;
 
 const quickIcon = (body) =>
   `<div style="width:36px;height:36px;border-radius:18px;background:${c.track};display:flex;align-items:center;justify-content:center;margin-left:6px;flex:none">`

@@ -1,5 +1,6 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { Button, Chip, Icon, IconButton, Txt } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
@@ -84,10 +85,19 @@ export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = 
           <Txt variant="small" tone="muted" style={{ flex: 1 }}>{preview}</Txt>
         </View>
       ) : null}
-      {!settings.enabled ? <Txt variant="small" tone="muted">할 일 알림이 꺼져 있습니다. 설정 → 알림에서 켤 수 있습니다.</Txt> : null}
-      {settings.enabled && allDayBlocked ? (
-        <Txt variant="small" tone="muted">설정 → 알림에서 종일 할 일 알림 시각을 지정하면 당일·하루 전 알림을 선택할 수 있습니다.</Txt>
-      ) : null}
+      {!settings.enabled ? <SettingsLine text="알림 꺼짐" /> : settings.enabled && allDayBlocked ? <SettingsLine text="종일 알림 시각 없음" /> : null}
+    </View>
+  );
+}
+
+/** One short status line with an inline 설정 link (reminder settings live in 설정). */
+function SettingsLine({ text }: { text: string }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+      <Txt variant="small" tone="muted">{text}</Txt>
+      <Pressable accessibilityRole="link" accessibilityLabel="알림 설정 열기" hitSlop={8} onPress={() => router.push('/settings')}>
+        <Txt variant="smallStrong" tone="accent">설정</Txt>
+      </Pressable>
     </View>
   );
 }
@@ -144,9 +154,6 @@ export function HabitReminderChips({ habitId }: { habitId: string }) {
             }} />
         ))}
       </View>
-      <Txt variant="small" tone="muted">
-        {own ? '매일 ' + timeLabel(own) + '에 알려 드립니다. 목표를 달성한 날에는 울리지 않으며, 알림에서 바로 기록할 수 있습니다.' : '시각을 선택하면 매일 그 시간에 알려 드립니다.'}
-      </Txt>
     </View>
   );
 }

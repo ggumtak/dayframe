@@ -24,7 +24,7 @@ const newEmptyList = [
 export default [
   { name: 'today', path: '/' },
   { name: 'today-small', path: '/', viewport: SMALL },
-  { name: 'today-timeline', path: '/', steps: [{ click: { label: '타임라인' } }, { wait: 500 }] },
+  { name: 'today-timeline', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '타임라인' } }, { wait: 500 }] },
   { name: 'today-all-done', path: '/', steps: [...completeAll, { wait: 4500 }] },
   { name: 'today-all-done-small', path: '/', viewport: SMALL, steps: [...completeAll, { wait: 4500 }] },
   { name: 'list-empty', path: '/inbox', steps: newEmptyList },

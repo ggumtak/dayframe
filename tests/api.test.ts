@@ -245,6 +245,38 @@ test("completing a completion-based recurring task computes next due from comple
   assert.ok(diffDays >= 2 && diffDays <= 4, `expected ~3 days from now, got ${sentNext}`);
 });
 
+test("an offline completion sends its time, and a completion-based repeat counts from it", async () => {
+  const revision = "2026-11-22T09:00:00.123456Z";
+  const sent: Array<Record<string, string>> = [];
+  const handler = createHandler({ url: upstream, key: "anon-key", fetch: async (input, init) => {
+    switch (new URL(String(input)).pathname) {
+      case "/auth/v1/user": return Response.json({ id: userId });
+      case "/rest/v1/task_completions": return Response.json([]);
+      case "/rest/v1/tasks": return Response.json([{ due_at: "2099-01-31T10:00:00Z", recurrence_anchor_at: "2099-01-31T10:00:00Z",
+        all_day: false, recurrence_rule: "FREQ=DAILY;INTERVAL=3", recurrence_mode: "completion", timezone: "UTC",
+        recurrence_local_time: "10:00:00", updated_at: revision }]);
+      case "/rest/v1/rpc/complete_task": sent.push(JSON.parse(String(init?.body))); return Response.json({});
+      default: throw new Error("Unexpected request");
+    }
+  } });
+  const complete = (completed_at: unknown) =>
+    handler(request("tasks/" + habitId + "/complete", "POST", { request_id: userId, expected_updated_at: revision, completed_at }));
+  const day = 86_400_000;
+  const twoDaysAgo = new Date(Date.now() - 2 * day);
+  assert.equal((await complete(twoDaysAgo.toISOString())).status, 200);
+  assert.equal(Date.parse(sent[0].p_completed_at), twoDaysAgo.getTime());
+  // Three days after the completion at the series' 10:00, not three days after now.
+  const nextDate = new Date(twoDaysAgo.getTime() + 3 * day).toISOString().slice(0, 10);
+  assert.equal(sent[0].p_next_due, nextDate + "T10:00:00Z");
+  // A future time is kept at now and a very old one at 30 days ago.
+  assert.equal((await complete("2999-01-01T00:00:00Z")).status, 200);
+  assert.ok(Math.abs(Date.parse(sent[1].p_completed_at) - Date.now()) < 60_000);
+  assert.equal((await complete("2000-01-01T00:00:00Z")).status, 200);
+  assert.ok(Math.abs(Date.parse(sent[2].p_completed_at) - (Date.now() - 30 * day)) < 60_000);
+  assert.equal((await complete("yesterday")).status, 400);
+  assert.equal(sent.length, 3);
+});
+
 test("habits can be archived and unarchived via PATCH archive boolean", async () => {
   const bodies: unknown[] = [];
   const handler = createHandler({ url: upstream, key: "anon-key", fetch: async (input, init) => {

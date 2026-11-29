@@ -1,0 +1,46 @@
+import * as Application from 'expo-application';
+import Constants from 'expo-constants';
+import * as Updates from 'expo-updates';
+import { Platform } from 'react-native';
+
+export interface AppInfo {
+  /** "1.9.0 · 10900" */
+  version: string;
+  /** "a1b2c3d4 · 11월 24일" for an over-the-air update, "기본 번들" for the code inside the APK. */
+  update: string;
+}
+
+const dateLabel = (date: Date) => `${date.getMonth() + 1}월 ${date.getDate()}일`;
+
+export function appInfo(): AppInfo {
+  const name = Application.nativeApplicationVersion ?? Constants.expoConfig?.version ?? '?';
+  const code = Application.nativeBuildVersion;
+  let update = '기본 번들';
+  try {
+    if (Updates.isEnabled && !Updates.isEmbeddedLaunch && Updates.updateId) {
+      const created = Updates.createdAt;
+      update = Updates.updateId.slice(0, 8) + (created && !Number.isNaN(created.getTime()) ? ' · ' + dateLabel(created) : '');
+    }
+  } catch {
+    // expo-updates is absent in some development builds.
+  }
+  return { version: code ? name + ' · ' + code : name, update };
+}
+
+/** The lines a copied error report or backup starts with. */
+export function versionLines(): string[] {
+  const info = appInfo();
+  let updateId: string | null = null;
+  let runtime: string | null = null;
+  try {
+    updateId = Updates.isEmbeddedLaunch ? null : Updates.updateId;
+    runtime = Updates.runtimeVersion;
+  } catch {
+    // Same as above.
+  }
+  return [
+    '앱 ' + info.version,
+    '업데이트 ' + (updateId ?? info.update) + (runtime ? ' (런타임 ' + runtime + ')' : ''),
+    Platform.OS + ' ' + String(Platform.Version),
+  ];
+}

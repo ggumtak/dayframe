@@ -5,10 +5,11 @@ import '@/data/habits';
 import '@/data/tasks';
 
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
+import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -17,6 +18,8 @@ import { ToastHost } from '@/components/ToastHost';
 import { EmptyState } from '@/components/ui';
 import { persistOptions, queryClient, resumeWrites } from '@/data/client';
 import { SessionProvider, useSession } from '@/data/session';
+import { CrashScreen } from '@/features/diagnostics/CrashScreen';
+import { installGlobalErrorHandlers } from '@/features/diagnostics/errorLog';
 import { FocusRuntimeProvider, MINI_BAR_HEIGHT, useFocusStatus } from '@/features/focus/runtime';
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
 import { QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
@@ -26,8 +29,9 @@ import { isConfigured } from '@/lib/env';
 import { LayoutProvider, useLayout } from '@/lib/layoutContext';
 import { keepPhonesPortrait } from '@/lib/orientation';
 import { runSelfCheck } from '@/lib/selfCheck';
-import { ThemeProvider, useTheme } from '@/theme';
+import { fontExtraLight, ThemeProvider, useTheme } from '@/theme';
 
+installGlobalErrorHandlers();
 void SplashScreen.preventAutoHideAsync();
 keepPhonesPortrait();
 if (process.env.EXPO_PUBLIC_SELF_CHECK === '1') runSelfCheck();
@@ -85,13 +89,32 @@ function SignedInToast() {
   );
 }
 
-function App() {
+/** How long the splash waits for the ExtraLight task-title face before the app shows with the fallback face. */
+const FONT_WAIT_MS = 1500;
+
+/**
+ * Loads the bundled Pretendard ExtraLight face (theme `fontExtraLight`, task titles) at runtime. Ready once the files load, fail to load
+ * (text then falls back to the system face) or `FONT_WAIT_MS` passes, so a slow or broken font never holds the app.
+ */
+function useTitleFont(): boolean {
+  const [loaded, error] = useFonts({
+    [fontExtraLight]: require('../../assets/fonts/Pretendard-ExtraLight.otf'),
+  });
+  const [timedOut, setTimedOut] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setTimedOut(true), FONT_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return loaded || !!error || timedOut;
+}
+
+function App({ fontsReady }: { fontsReady: boolean }) {
   const { colors, isDark } = useTheme();
   const { account, isLoading } = useSession();
 
   useEffect(() => {
-    if (!isLoading) void SplashScreen.hideAsync();
-  }, [isLoading]);
+    if (!isLoading && fontsReady) void SplashScreen.hideAsync();
+  }, [isLoading, fontsReady]);
 
   if (!isConfigured) {
     return (
@@ -102,7 +125,7 @@ function App() {
       </View>
     );
   }
-  if (isLoading) return <View style={{ flex: 1, backgroundColor: colors.background }} />;
+  if (isLoading || !fontsReady) return <View style={{ flex: 1, backgroundColor: colors.background }} />;
 
   const signedIn = !!account;
   const base = isDark ? DarkTheme : DefaultTheme;
@@ -135,7 +158,11 @@ function App() {
   );
 }
 
+/** Shown instead of the app when rendering throws (expo-router's convention for a route's error boundary). */
+export const ErrorBoundary = CrashScreen;
+
 export default function RootLayout() {
+  const fontsReady = useTitleFont();
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
@@ -145,7 +172,7 @@ export default function RootLayout() {
               client={queryClient} persistOptions={persistOptions}
               onSuccess={() => void resumeWrites()}>
               <SessionProvider>
-                <App />
+                <App fontsReady={fontsReady} />
               </SessionProvider>
             </PersistQueryClientProvider>
           </ThemeProvider>

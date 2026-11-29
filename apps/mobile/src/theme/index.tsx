@@ -2,27 +2,51 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, useColorScheme } from 'react-native';
 
-import { type AccentId, DEFAULT_ACCENT, parseAccent } from '@/features/settings/palettes';
+import { type AccentId, DEFAULT_ACCENT, DEFAULT_MODE, parseAccent, parseThemeMode, type ThemeMode } from '@/features/settings/palettes';
 
 import { type Colors, colorsFor } from './tokens';
 
-export { ACCENTS, type AccentId, type AccentPalette } from '@/features/settings/palettes';
+export { ACCENTS, type AccentId, type AccentPalette, DEFAULT_MODE, type ThemeMode } from '@/features/settings/palettes';
 export { type MotionConfig, SPRING_GENTLE, SPRING_SNAPPY, TIMING_FAST, TIMING_SHEET, useMotion } from './motion';
 export type { Colors } from './tokens';
 
-export type ThemeMode = 'system' | 'light' | 'dark';
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
-export const radius = { sm: 8, md: 10, lg: 14, xl: 20, pill: 999 } as const;
+export const radius = { sm: 8, md: 10, lg: 14, xl: 20, sheet: 24, pill: 999 } as const;
 /**
  * The app's own typeface, bundled so text looks the same on every phone. Android picks the right file for
  * each fontWeight from the family registered in app.config.ts; the web build falls back to the system font.
  */
 export const fontFamily = Platform.OS === 'android' ? 'Pretendard' : undefined;
+/**
+ * The task-title voice (DESIGN.md rule 20): Pretendard ExtraLight, subset to KS X 1001 Hangul + ASCII and loaded at
+ * start by src/app/_layout.tsx (expo-font `useFonts`) under this family name, on every platform. The family is one
+ * weight, so its styles keep `fontWeight: 'normal'`; until the file loads (or if it fails) text falls back to the
+ * system face. (The native Pretendard family registered in app.config.ts carries 400–800 only.)
+ */
+export const fontExtraLight = 'Pretendard-ExtraLight';
+/**
+ * The sans family by name, for a span inside an ExtraLight title that must not inherit it (the bold `!!!` mark):
+ * Pretendard on Android, the system stack elsewhere ('System' is mapped by React Native and react-native-web).
+ */
+export const fontSans = fontFamily ?? 'System';
 const androidFontFix = Platform.OS === 'android' ? ({ includeFontPadding: false } as const) : ({} as const);
+/** The ExtraLight task-title face at another size (timeline bars, the task screen's title field). */
+export const taskTitleFace = { fontFamily: fontExtraLight, fontWeight: 'normal' } as const;
+/** The `!!!` / `!!` / `!` before an ExtraLight title: bold sans, never the title's face (DESIGN.md rule 6). */
+export const priorityMarkStyle = { fontFamily: fontSans, fontWeight: '700' } as const;
 
 export const type = {
-  title: { fontSize: 26, lineHeight: 32, fontFamily, fontWeight: '800', letterSpacing: -0.3, ...androidFontFix },
+  /** The big date at the top of 오늘 and the day views, and big numbers (timer, habit stats): Pretendard SemiBold. */
+  display: { fontSize: 40, lineHeight: 46, fontFamily, fontWeight: '600', letterSpacing: -1.2, ...androidFontFix },
+  /** Screen titles (<Header>): Pretendard SemiBold. */
+  title: { fontSize: 28, lineHeight: 34, fontFamily, fontWeight: '600', letterSpacing: -0.8, ...androidFontFix },
+  /** The 지금 task title: Pretendard ExtraLight. */
+  nowTitle: { fontSize: 20, lineHeight: 27, fontFamily: fontExtraLight, fontWeight: 'normal', letterSpacing: -0.4, ...androidFontFix },
+  /** Every task or plan title in a list (rows, timeline, matrix, sheets): Pretendard ExtraLight. */
+  taskTitle: { fontSize: 16, lineHeight: 22, fontFamily: fontExtraLight, fontWeight: 'normal', letterSpacing: -0.2, ...androidFontFix },
+  /** A small spaced name for a block, said once ("지금", weekdays, section names); accent or muted ink. */
+  eyebrow: { fontSize: 12, lineHeight: 16, fontFamily, fontWeight: '600', letterSpacing: 1, ...androidFontFix },
   heading: { fontSize: 20, lineHeight: 26, fontFamily, fontWeight: '700', letterSpacing: -0.2, ...androidFontFix },
   section: { fontSize: 14, lineHeight: 20, fontFamily, fontWeight: '700', letterSpacing: -0.1, ...androidFontFix },
   body: { fontSize: 16, lineHeight: 22, fontFamily, fontWeight: '400', letterSpacing: -0.15, ...androidFontFix },
@@ -52,26 +76,24 @@ interface ThemeValue {
 }
 
 const ThemeContext = createContext<ThemeValue>({
-  colors: colorsFor(false, DEFAULT_ACCENT), isDark: false, mode: 'system', setMode: () => {}, accent: DEFAULT_ACCENT, setAccent: () => {},
+  colors: colorsFor(true, DEFAULT_ACCENT), isDark: true, mode: DEFAULT_MODE, setMode: () => {}, accent: DEFAULT_ACCENT, setAccent: () => {},
 });
 const STORAGE_KEY = 'dayframe-theme';
 const ACCENT_KEY = 'dayframe-accent';
 
-const isThemeMode = (value: unknown): value is ThemeMode => value === 'light' || value === 'dark' || value === 'system';
-
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const system = useColorScheme();
   // Mode and accent live in one state so the stored pair arrives in a single repaint at startup.
-  const [prefs, setPrefs] = useState<{ mode: ThemeMode; accent: AccentId }>({ mode: 'system', accent: DEFAULT_ACCENT });
+  const [prefs, setPrefs] = useState<{ mode: ThemeMode; accent: AccentId }>({ mode: DEFAULT_MODE, accent: DEFAULT_ACCENT });
   const touched = useRef(false);
 
   useEffect(() => {
     AsyncStorage.multiGet([STORAGE_KEY, ACCENT_KEY]).then((entries) => {
       if (touched.current) return;
       const stored = Object.fromEntries(entries);
-      const mode = isThemeMode(stored[STORAGE_KEY]) ? stored[STORAGE_KEY] : 'system';
+      const mode = parseThemeMode(stored[STORAGE_KEY]);
       const accent = parseAccent(stored[ACCENT_KEY]);
-      // A retired accent (주황, 분홍, 초록) reads back as blue; store that so it stays blue.
+      // A retired accent (파랑, 청록, 보라, 슬레이트, …) reads back as 금색; store that so it stays 금색.
       if (stored[ACCENT_KEY] && stored[ACCENT_KEY] !== accent) AsyncStorage.setItem(ACCENT_KEY, accent).catch(() => {});
       setPrefs((current) => (current.mode === mode && current.accent === accent ? current : { mode, accent }));
     }).catch(() => {});

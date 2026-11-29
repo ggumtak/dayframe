@@ -6,6 +6,8 @@ import { AiIcon } from '@/components/AiIcon';
 import { Button, Card, Divider, FoldHeader, Header, Icon, type IconName, IconButton, Row, Screen, Sheet, Txt } from '@/components/ui';
 import { useProfile, useSession } from '@/data/session';
 import { AI_ROUTES, useAiKeyStatus } from '@/features/ai';
+import { useBackup } from '@/features/backup/useBackup';
+import { useAbout } from '@/features/diagnostics/useAbout';
 import { useKeyboard, useScreenContext } from '@/features/keyboard';
 import { RemindersCard } from '@/features/reminders/RemindersCard';
 import { useReminderSettings } from '@/features/reminders/settings';
@@ -64,6 +66,8 @@ export default function Settings() {
   const updateHighlighted = otaReady || update.available || update.phase.name !== 'idle';
   const { openHelp } = useKeyboard();
   const email = account?.email ?? '';
+  const backup = useBackup();
+  const about = useAbout();
 
   useScreenContext('settings');
 
@@ -80,9 +84,9 @@ export default function Settings() {
     <Screen>
       <Header title="설정" left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />} />
       <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}>
-        <Card style={styles.account}>
+        <View style={styles.account}>
           <View style={[styles.avatar, { backgroundColor: colors.surfaceMuted }]}>
-            <Txt variant="heading">{email ? email[0].toUpperCase() : '?'}</Txt>
+            <Txt variant="bodyStrong">{email ? email[0].toUpperCase() : '?'}</Txt>
           </View>
           <View style={{ flex: 1, gap: 2 }}>
             <Txt variant="bodyStrong" numberOfLines={1} accessibilityLabel={`이메일 ${email}`}>{email}</Txt>
@@ -93,7 +97,7 @@ export default function Settings() {
               </Txt>
             </View>
           </View>
-        </Card>
+        </View>
 
         {updateHighlighted ? (
           <Group title="앱 업데이트">
@@ -122,7 +126,7 @@ export default function Settings() {
               href="/tab-bar" />
             <Divider inset={32} />
             <Row
-              icon="command" label="키보드 단축키" detail="? 단축키"
+              icon="command" label="키보드 단축키"
               trailing={<Icon name="chevron-right" size={18} color={colors.textFaint} />}
               onPress={openHelp} />
           </Card>
@@ -145,7 +149,7 @@ export default function Settings() {
           <Card style={styles.list}>
             <LinkRow leading={<AiIcon size={18} color={colors.textMuted} />} label="AI 비서" detail={aiKey.ready && !aiKey.hasKey ? 'API 키 필요' : undefined} href={AI_ROUTES.hub} />
             <Divider inset={32} />
-            <LinkRow icon="cpu" label="AI 연결" detail="Claude · ChatGPT" href="/ai" />
+            <LinkRow icon="cpu" label="AI 연결" href="/ai" />
             <Divider inset={32} />
             <LinkRow icon="check-circle" label="완료 기록" href="/completed" />
             <Divider inset={32} />
@@ -167,14 +171,53 @@ export default function Settings() {
         ) : null}
 
         <Group title="계정">
-          {!updateHighlighted ? <UpdateCard /> : null}
           <Card style={styles.list}>
-            <Row icon="github" label="업데이트 기록" detail={env.githubRepo} onPress={() => void Linking.openURL('https://github.com/' + env.githubRepo + '/releases')} />
+            <Row icon="github" label="업데이트 기록" onPress={() => void Linking.openURL('https://github.com/' + env.githubRepo + '/releases')} />
             <Divider inset={32} />
             <Row icon="log-out" label="로그아웃" tone="danger" onPress={() => setConfirm(true)} />
           </Card>
         </Group>
+
+        <Group title="백업">
+          <Card style={styles.list}>
+            <Row
+              icon="upload" label="백업 내보내기" detail={backup.exporting ? '저장 중' : undefined}
+              onPress={backup.exporting ? undefined : backup.exportNow} />
+            <Divider inset={32} />
+            <Row
+              icon="download" label="백업 가져오기" detail={backup.importing ? '복원 중' : undefined}
+              onPress={backup.importing ? undefined : backup.pick} />
+          </Card>
+        </Group>
+
+        <Group title="정보">
+          <Card style={styles.list}>
+            <Row icon="smartphone" label="앱 버전" detail={about.version} />
+            <Divider inset={32} />
+            {!updateHighlighted ? (
+              <>
+                <UpdateCard hideVersion />
+                <Divider inset={32} />
+              </>
+            ) : null}
+            <Row icon="package" label="업데이트" detail={about.update} />
+            <Divider inset={32} />
+            <Row icon="refresh-cw" label="마지막 동기화" detail={about.lastSync} />
+            <Divider inset={32} />
+            <Row icon="copy" label="오류 기록 복사" detail={`${about.errorCount}개`} onPress={about.copyLog} />
+          </Card>
+        </Group>
       </ScrollView>
+
+      <Sheet visible={!!backup.pending} onClose={backup.cancel} title="백업을 가져올까요?">
+        <Txt tone="muted" style={{ marginBottom: space.lg }}>
+          {backup.pending}
+        </Txt>
+        <View style={{ gap: space.sm }}>
+          <Button label="가져오기" kind="secondary" icon="download" loading={backup.importing} onPress={backup.confirm} />
+          <Button label="취소" kind="ghost" disabled={backup.importing} onPress={backup.cancel} />
+        </View>
+      </Sheet>
 
       <Sheet visible={confirm} onClose={() => setConfirm(false)} title="로그아웃할까요?">
         <Txt tone="muted" style={{ marginBottom: space.lg }}>
@@ -197,7 +240,7 @@ export default function Settings() {
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={{ gap: space.sm }}>
-      <Txt variant="section" tone="muted" accessibilityRole="header">{title}</Txt>
+      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
       {children}
     </View>
   );

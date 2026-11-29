@@ -13,15 +13,15 @@ interface Palette {
   border: Hex; track: Hex;
 }
 
-// The app's own tokens (src/theme/tokens.ts, default blue), copied because widgets are drawn natively, outside the
+// The app's own tokens (src/theme/tokens.ts, 타임페이지), copied because widgets are drawn natively, outside the
 // theme. The same budget as the app: neutral rows, the accent only for the add button and progress, red only overdue.
 const light: Palette = {
-  background: '#FFFFFF', text: '#1D2129', muted: '#5C6675', faint: '#858E9C', control: '#868E9C', accent: '#2B66E0', accentText: '#2B66E0',
-  onAccent: '#FFFFFF', danger: '#CC3A2E', border: '#E6E9EE', track: '#F3F5F8',
+  background: '#F5F0E4', text: '#1A2D27', muted: '#56655E', faint: '#7C877F', control: '#7C877F', accent: '#8A6A1E', accentText: '#8A6A1E',
+  onAccent: '#FFFCF4', danger: '#B2412F', border: '#DDD5C3', track: '#FAF6EC',
 };
 const dark: Palette = {
-  background: '#1D2024', text: '#E8EAED', muted: '#A0A7B2', faint: '#767E8B', control: '#7A8290', accent: '#3B6CD0', accentText: '#82ADFE',
-  onAccent: '#F5F7FA', danger: '#F08074', border: '#31353C', track: '#272B31',
+  background: '#0E201C', text: '#EFE9DA', muted: '#A8BAB2', faint: '#7D958D', control: '#7D958D', accent: '#D2B676', accentText: '#D2B676',
+  onAccent: '#0E201C', danger: '#EBA08C', border: '#26413A', track: '#132823',
 };
 
 function palettesFor(accent: AccentId = DEFAULT_ACCENT): { light: Palette; dark: Palette } {
@@ -238,7 +238,6 @@ function Today({ items, subtitle, progress, doneCount, signedIn, notice, palette
         : !hasTasks ? (
           <Message
             text={doneCount > 0 ? `오늘 할 일 ${doneCount}개를 모두 마쳤습니다.` : '오늘 남은 할 일이 없습니다.'}
-            subtext="눌러서 새 할 일을 추가해 보세요"
             palette={palette} uri={addUri} />
         ) : (
           <ListWidget style={{ height: 'match_parent', width: 'match_parent' }}>
@@ -278,7 +277,7 @@ function Upcoming({ rows, signedIn, stamp = 0, notice, palette }: UpcomingWidget
         subtitleColor={notice ? palette.danger : undefined}
         uri="dayframe:///upcoming" add={signedIn} addUri={addUri} refresh={signedIn} palette={palette} />
       {!signedIn ? <Message text={SIGNED_OUT.tasks} palette={palette} uri="dayframe:///" />
-        : count === 0 ? <Message text="앞으로 7일간 예정된 할 일이 없습니다." subtext="눌러서 일정을 추가해 보세요" palette={palette} uri={addUri} />
+        : count === 0 ? <Message text="앞으로 7일간 예정된 할 일이 없습니다." palette={palette} uri={addUri} />
           : (
             <ListWidget style={{ height: 'match_parent', width: 'match_parent' }}>
               {rows.map((row) => (row.kind === 'day' ? (
@@ -316,7 +315,7 @@ function Habits({ rows, signedIn, notice, palette }: HabitsWidgetProps & { palet
         subtitleColor={notice ? palette.danger : undefined}
         subtitle={notice ?? (signedIn && rows.length ? '오늘 ' + done + '/' + rows.length + ' 달성' : '')} />
       {!signedIn ? <Message text={SIGNED_OUT.habits} palette={palette} uri="dayframe:///" />
-        : ordered.length === 0 ? <Message text="오늘 실천할 습관을 만들어 보세요." subtext="눌러서 첫 습관을 추가해 보세요" palette={palette} uri={addUri} />
+        : ordered.length === 0 ? <Message text="오늘 실천할 습관을 만들어 보세요." palette={palette} uri={addUri} />
           : (
             <ListWidget style={{ height: 'match_parent', width: 'match_parent' }}>
               {ordered.map((row) => {
@@ -638,7 +637,7 @@ function Calendar({
                   clickAction="OPEN_URI"
                   clickActionData={{ uri: overlayQuickAddUri('task', 'Calendar', selectedDate) }}
                   style={{ width: 'match_parent', paddingVertical: 4 }}>
-                  <TextWidget text="일정이 없습니다 · + 눌러 추가" style={{ fontSize: 11, color: palette.faint }} />
+                  <TextWidget text="일정 없음" style={{ fontSize: 11, color: palette.faint }} />
                 </FlexWidget>
               ) : (
                 <FlexWidget style={{ width: 'match_parent' }}>

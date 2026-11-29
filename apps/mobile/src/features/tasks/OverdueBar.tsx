@@ -6,18 +6,23 @@ import { haptic } from '@/lib/haptics';
 import { space, useMotion, useTheme } from '@/theme';
 
 /**
- * The one look for "기한 지남" above a day's tasks (Today list, Timeline, Upcoming): a plain row, red mark and count on
- * the left, two text actions on the right. With `open`/`onToggle` the left part folds the overdue rows below it.
+ * The one look for overdue tasks above a day's list (오늘, Timeline, Upcoming): a box-less 44 px row, "지난 일 N" in red
+ * and nothing else coloured. With `onOpen` the whole row is one button with a chevron (오늘: it opens 하루 계획, which
+ * offers 모두 오늘로 and spreading). Without it, the row keeps two text actions on the right, and with
+ * `open`/`onToggle` the label folds the overdue rows below it.
  */
 export function OverdueBar({
-  count, onSpread, onMoveToday, spreadLabel = '여러 날에 나누어 배정하기', moveTodayLabel = '모두 오늘로 옮기기',
+  count, onOpen, openLabel, onSpread, onMoveToday, spreadLabel = '여러 날에 나누어 배정하기', moveTodayLabel = '모두 오늘로 옮기기',
   open, onToggle, separator = false,
 }: {
   count: number;
+  /** One tap target for the whole row (no inline actions). */
+  onOpen?: () => void;
+  openLabel?: string;
   /** Shown only when given. */
   onSpread?: () => void;
   /** The caller owns the haptic and the toast: moving is a success, not a tap. */
-  onMoveToday: () => void;
+  onMoveToday?: () => void;
   spreadLabel?: string;
   moveTodayLabel?: string;
   open?: boolean;
@@ -27,21 +32,35 @@ export function OverdueBar({
 }) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
-  const foldable = open !== undefined && !!onToggle;
+  const foldable = !onOpen && open !== undefined && !!onToggle;
   const turn = useDerivedValue(() => withTiming(open ? 1 : 0, { duration: reduced ? 0 : 180 }));
   const arrow = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value * 180}deg` }] }));
+  const edge = separator && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border };
 
   const label = (
     <>
-      <Icon name="alert-circle" size={14} color={colors.danger} />
-      <Txt variant="smallStrong" tone="danger" accessibilityRole="header">기한 지남</Txt>
-      <Txt variant="small" tone="danger" tabular>{count}</Txt>
+      <Txt variant="body" tone="danger" tabular accessibilityRole="header">지난 일 {count}</Txt>
       {foldable ? <Animated.View style={arrow}><Icon name="chevron-down" size={16} color={colors.textFaint} /></Animated.View> : null}
     </>
   );
 
+  if (onOpen) {
+    return (
+      <Pressable
+        accessibilityRole="button" accessibilityLabel={openLabel ?? `기한 지난 할 일 ${count}개 정리`}
+        onPress={() => {
+          haptic.tap();
+          onOpen();
+        }}
+        style={({ pressed }) => [styles.row, styles.openRow, edge, { opacity: pressed ? 0.6 : 1 }]}>
+        <Txt variant="body" tone="danger" tabular style={{ flex: 1 }}>지난 일 {count}</Txt>
+        <Icon name="chevron-right" size={16} color={colors.textFaint} />
+      </Pressable>
+    );
+  }
+
   return (
-    <View style={[styles.row, separator && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }]}>
+    <View style={[styles.row, edge]}>
       {foldable ? (
         <Pressable
           accessibilityRole="button" accessibilityLabel={`기한 지난 할 일 ${count}개 ${open ? '접기' : '펼치기'}`}
@@ -65,14 +84,16 @@ export function OverdueBar({
             onSpread();
           }}
           style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-          <Txt variant="smallStrong">일정 분산</Txt>
+          <Txt variant="smallStrong" tone="muted">일정 분산</Txt>
         </Pressable>
       ) : null}
-      <Pressable
-        accessibilityRole="button" accessibilityLabel={moveTodayLabel} hitSlop={8} onPress={onMoveToday}
-        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-        <Txt variant="smallStrong" tone="muted">오늘로</Txt>
-      </Pressable>
+      {onMoveToday ? (
+        <Pressable
+          accessibilityRole="button" accessibilityLabel={moveTodayLabel} hitSlop={8} onPress={onMoveToday}
+          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
+          <Txt variant="smallStrong" tone="muted">오늘로</Txt>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -80,4 +101,6 @@ export function OverdueBar({
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: space.lg, minHeight: 44, paddingHorizontal: space.lg },
   label: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
+  // Inset like the 지금 block above it, so their hairlines line up.
+  openRow: { marginHorizontal: space.lg, paddingHorizontal: 0 },
 });

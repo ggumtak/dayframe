@@ -16,7 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  BUCKET, buildManifest, hashes, manifestUrlFor, planUpdate, sameContent, signatureHeader,
+  BUCKET, buildManifest, hashes, manifestUrlFor, planUpdate, sameContent, servesUpdate, signatureHeader,
 } from './lib.mjs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -199,15 +199,17 @@ async function main() {
   if (!inserted.ok) throw await failed(inserted, 'Recording the update');
   console.log(`Published update ${id}${signature ? ' (signed)' : ' (unsigned)'}.`);
 
-  // Ask the endpoint the app asks. Before the function is redeployed with the updates route this reports a
-  // problem without undoing anything: the row simply waits.
+  // Ask the endpoint the app asks. A miss fails the run without undoing anything (the row simply waits), so a
+  // publish is never reported as done while phones cannot fetch it.
   const served = await fetch(updateUrl, {
     headers: { 'expo-platform': PLATFORM, 'expo-runtime-version': args.runtime, 'expo-protocol-version': '1', accept: 'multipart/mixed' },
     signal: AbortSignal.timeout(30_000),
   });
   const body = await served.text();
-  if (served.status === 200 && body.includes(`"id":"${id}"`)) console.log('The manifest endpoint serves it.');
-  else console.log(`::warning::The manifest endpoint answered HTTP ${served.status} without this update. Is the api function deployed with the updates route?`);
+  if (!servesUpdate(served.status, body, id)) {
+    throw new Error(`The manifest endpoint answered HTTP ${served.status} without update ${id}. Is the api function deployed with the updates route?`);
+  }
+  console.log('The manifest endpoint serves it.');
 }
 
 main().catch((error) => {

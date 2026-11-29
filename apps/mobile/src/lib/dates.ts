@@ -3,7 +3,10 @@ import { getCalendars } from 'expo-localization';
 
 import type { StartOfWeek, TimeFormat } from '@/features/settings/prefs';
 
+import { dueDate, dueMinutes } from './dayMath';
 import { recurrence, type RecurrenceMode, type Task } from './shared';
+
+export { clampDayStart, dueDate, dueMinutes, instantFor, logicalDayStart, logicalToday } from './dayMath';
 
 export { Temporal };
 export type PlainDate = Temporal.PlainDate;
@@ -32,16 +35,6 @@ export function sameInstant(a: string | null, b: string | null): boolean {
 
 export const today = (timeZone: string): PlainDate => Temporal.Now.plainDateISO(timeZone);
 
-/**
- * The logical "today" date when a user shifts their day boundary past midnight.
- * With `dayStartHour = 2`, 00:00–01:59 still counts as yesterday's "today".
- */
-export function logicalToday(timeZone: string, dayStartHour = 0, now: Temporal.Instant = Temporal.Now.instant()): PlainDate {
-  const shift = Math.max(0, Math.min(5, Math.round(dayStartHour)));
-  if (shift === 0) return now.toZonedDateTimeISO(timeZone).toPlainDate();
-  return now.subtract({ hours: shift }).toZonedDateTimeISO(timeZone).toPlainDate();
-}
-
 export const weekdayName = (date: PlainDate): string => weekdayNames[date.dayOfWeek - 1];
 
 /** Ordered weekday headers (`월..일` or `일..토`) matching `startOfWeek`. */
@@ -51,26 +44,6 @@ export const weekdayLabels = (startOfWeek: StartOfWeek = 'monday'): readonly str
 /** First day of the week containing `date`, defaulting to ISO Monday. */
 export const weekStart = (date: PlainDate, startOfWeek: StartOfWeek = 'monday'): PlainDate =>
   date.subtract({ days: startOfWeek === 'sunday' ? date.dayOfWeek % 7 : date.dayOfWeek - 1 });
-
-function zoned(task: Pick<Task, 'due_at' | 'timezone'>): Temporal.ZonedDateTime | null {
-  if (!task.due_at) return null;
-  try {
-    return Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone);
-  } catch {
-    return null;
-  }
-}
-
-/** The calendar date a task is due, in the task's own time zone (the same rule the server uses). */
-export function dueDate(task: Pick<Task, 'due_at' | 'timezone'>): PlainDate | null {
-  return zoned(task)?.toPlainDate() ?? null;
-}
-
-/** Minutes after local midnight for a timed task, or null for all-day and unscheduled tasks. */
-export function dueMinutes(task: Pick<Task, 'due_at' | 'timezone' | 'all_day'>): number | null {
-  const at = task.all_day ? null : zoned(task);
-  return at ? at.hour * 60 + at.minute : null;
-}
 
 export type DueBucket = 'none' | 'overdue' | 'today' | 'upcoming';
 
@@ -147,12 +120,6 @@ export function formatDurationMinutes(minutes: number): string {
   const hours = Math.floor(minutes / 60);
   const rem = minutes % 60;
   return rem ? `${hours}시간 ${rem}분` : `${hours}시간`;
-}
-
-/** ISO instant for the start of `date`, or for `minutes` past its local midnight. */
-export function instantFor(date: PlainDate, minutes: number | null, timeZone: string): string {
-  const time = minutes === null ? undefined : Temporal.PlainTime.from({ hour: Math.floor(minutes / 60), minute: minutes % 60 });
-  return date.toZonedDateTime({ timeZone, plainTime: time }).toInstant().toString();
 }
 
 export function formatDuration(seconds: number): string {

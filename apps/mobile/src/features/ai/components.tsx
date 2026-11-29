@@ -61,8 +61,7 @@ export function AiLoading({ message, onCancel }: { message: string; onCancel: ()
   return (
     <View style={styles.center} accessibilityLiveRegion="polite">
       <ActivityIndicator color={colors.accent} size="large" />
-      <Txt variant="bodyStrong" style={{ textAlign: 'center' }}>{message}</Txt>
-      <Txt variant="small" tone="muted" style={{ textAlign: 'center' }}>보통 10~30초 정도 걸립니다.</Txt>
+      <Txt variant="body" tone="muted" style={{ textAlign: 'center' }}>{message}</Txt>
       <Button label="취소" kind="secondary" onPress={onCancel} style={{ marginTop: space.sm, minWidth: 120 }} />
     </View>
   );
@@ -135,14 +134,14 @@ export function UsageLine({ result }: { result: Pick<AiResult<unknown>, 'model' 
   );
 }
 
-/** A tappable row with a checkbox look, used by every preview list. */
+/** A tappable row with a checkbox look, used by every preview list. Checked is an accent outline, not a fill (rule 3). */
 export function Toggle({ on, onPress, label }: { on: boolean; onPress: () => void; label: string }) {
   const { colors } = useTheme();
   return (
     <Pressable
       accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={label} hitSlop={8} onPress={onPress}
-      style={[styles.toggle, { borderColor: on ? colors.accent : colors.control, backgroundColor: on ? colors.accent : 'transparent' }]}>
-      {on ? <Icon name="check" size={14} color={colors.onAccent} /> : null}
+      style={[styles.toggle, { borderColor: on ? colors.accent : colors.control }]}>
+      {on ? <Icon name="check" size={14} color={colors.accentText} /> : null}
     </Pressable>
   );
 }

@@ -298,8 +298,7 @@ export default function Completed() {
         left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />}
         right={allEntries.length > 0 ? (
           <View style={styles.weekStat}>
-            <Icon name="check-circle" size={14} color={colors.accentText} />
-            <Txt variant="smallStrong" tone="muted" tabular>이번 주 {weekDoneCount}</Txt>
+            <Txt variant="small" tone="faint" tabular>이번 주 {weekDoneCount}</Txt>
           </View>
         ) : undefined} />
       {query.isPending ? <Loading /> : query.isError ? (
@@ -362,7 +361,7 @@ export default function Completed() {
                 ) : undefined} />
             ) : days.map(([day, entries]) => (
               <View key={day}>
-                <SectionTitle title={formatDate(Temporal.PlainDate.from(day), now)} count={entries.length} />
+                <SectionTitle title={formatDate(Temporal.PlainDate.from(day), now)} />
                 {entries.map((entry) => {
                   const { task } = entry;
                   const at = Temporal.Instant.from(entry.completedAt).toZonedDateTimeISO(zone);
@@ -388,20 +387,13 @@ export default function Completed() {
                             setInspecting(entry);
                           }}
                           style={({ pressed }) => ({ flex: 1, gap: 2, opacity: pressed ? 0.6 : 1 })}>
-                          <Txt tone="muted" numberOfLines={2}>{task.title}</Txt>
+                          <Txt variant="taskTitle" tone="muted" numberOfLines={2}>{task.title}</Txt>
                           <View style={styles.metaRow}>
-                            {entry.isRecurring ? <Icon name="repeat" size={11} color={colors.textFaint} /> : null}
-                            <Txt variant="small" tone="faint" tabular>
+                            <Txt variant="small" tone="faint" tabular numberOfLines={1} style={{ flexShrink: 1 }}>
                               {formatTime(at.hour * 60 + at.minute, prefs.timeFormat)
-                                + (project ? ' · #' + project : '')}
+                                + (parentTitle ? ' · ' + parentTitle : project ? ' · #' + project : '')}
                             </Txt>
                           </View>
-                          {parentTitle ? (
-                            <View style={styles.metaRow}>
-                              <Icon name="corner-down-right" size={11} color={colors.textFaint} />
-                              <Txt variant="caption" tone="faint" numberOfLines={1}>{parentTitle}</Txt>
-                            </View>
-                          ) : null}
                         </Pressable>
                         {!entry.isRecurring ? (
                           <IconButton

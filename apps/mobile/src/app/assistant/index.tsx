@@ -6,8 +6,6 @@ import { AiIcon } from '@/components/AiIcon';
 import { Icon, type IconName, IconButton, Txt } from '@/components/ui';
 import { AiScreen } from '@/features/ai/components';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
-import { AI_MODELS } from '@/features/ai/models';
-import { useAiPrefs } from '@/features/ai/prefs';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
 import { fontFamily, radius, space, useTheme } from '@/theme';
@@ -21,7 +19,8 @@ const TOOLS: readonly { icon: IconName; name: string; tag: string; route: string
 
 const SHORTCUT_ROUTES = [AI_ROUTES.ask, ...TOOLS.map((tool) => tool.route)] as const;
 
-function ToolTile({ icon, name, tag, onPress }: { icon: IconName; name: string; tag: string; onPress: () => void }) {
+/** One tool: its icon and name on one line, a hairline under it. */
+function ToolRow({ icon, name, tag, onPress }: { icon: IconName; name: string; tag: string; onPress: () => void }) {
   const { colors } = useTheme();
   return (
     <Pressable
@@ -29,27 +28,20 @@ function ToolTile({ icon, name, tag, onPress }: { icon: IconName; name: string; 
       accessibilityLabel={name}
       accessibilityHint={tag}
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.tile,
-        { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.72 : 1 },
-      ]}>
-      <Icon name={icon} size={20} color={colors.textMuted} />
-      <View style={styles.tileText}>
-        <Txt variant="bodyStrong" numberOfLines={1}>{name}</Txt>
-        <Txt variant="caption" tone="muted" numberOfLines={1}>{tag}</Txt>
-      </View>
+      style={({ pressed }) => [styles.row, { borderBottomColor: colors.border }, pressed && { backgroundColor: colors.surfaceMuted }]}>
+      <Icon name={icon} size={18} color={colors.textMuted} />
+      <Txt variant="body" numberOfLines={1} style={{ flex: 1 }}>{name}</Txt>
+      <Icon name="chevron-right" size={16} color={colors.textFaint} />
     </Pressable>
   );
 }
 
-/** AI 비서: direct free-form prompt bar and compact 2×2 tool tiles. */
+/** AI 비서: a free-form prompt bar, then one line per tool. */
 export default function AssistantHub() {
   const { colors } = useTheme();
   const isFocused = useScreenFocused();
   const { ready, hasKey } = useAiKeyStatus();
-  const { model } = useAiPrefs();
   const [prompt, setPrompt] = useState('');
-  const modelName = AI_MODELS.find((item) => item.id === model)?.name ?? model;
 
   const submitPrompt = () => {
     const trimmed = prompt.trim();
@@ -83,8 +75,7 @@ export default function AssistantHub() {
   return (
     <AiScreen
       title="AI 비서"
-      subtitle={hasKey ? modelName : undefined}
-      right={<IconButton name="settings" label="AI 비서 설정" onPress={() => router.push(AI_ROUTES.key)} />}>
+      right={<IconButton name="settings" label="AI 비서 설정" onPress={() => router.push(AI_ROUTES.key)} color={colors.textMuted} />}>
       {ready && !hasKey ? (
         <>
           <Pressable
@@ -92,27 +83,18 @@ export default function AssistantHub() {
             accessibilityLabel="먼저 키를 저장해 주세요"
             accessibilityHint="Anthropic API 키 필요"
             onPress={() => router.push(AI_ROUTES.key)}
-            style={({ pressed }) => [
-              styles.banner,
-              { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.75 : 1 },
-            ]}>
-            <Icon name="key" size={20} color={colors.accentText} />
-            <View style={styles.bannerText}>
-              <Txt variant="bodyStrong">먼저 키를 저장해 주세요</Txt>
-              <Txt variant="small" tone="muted">Anthropic API 키 필요</Txt>
-            </View>
-            <Icon name="chevron-right" size={18} color={colors.textFaint} />
+            style={({ pressed }) => [styles.row, { borderBottomColor: colors.border }, pressed && { backgroundColor: colors.surfaceMuted }]}>
+            <Icon name="key" size={18} color={colors.accentText} />
+            <Txt variant="body" tone="accent" style={{ flex: 1 }}>먼저 키를 저장해 주세요</Txt>
+            <Icon name="chevron-right" size={16} color={colors.textFaint} />
           </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="자유 부탁"
             onPress={() => router.push(AI_ROUTES.ask)}
-            style={({ pressed }) => [
-              styles.askLink,
-              { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.72 : 1 },
-            ]}>
+            style={({ pressed }) => [styles.row, { borderBottomColor: colors.border }, pressed && { backgroundColor: colors.surfaceMuted }]}>
             <AiIcon size={18} color={colors.textMuted} />
-            <Txt variant="bodyStrong" style={{ flex: 1 }}>자유 부탁</Txt>
+            <Txt variant="body" style={{ flex: 1 }}>자유 부탁</Txt>
             <Icon name="chevron-right" size={16} color={colors.textFaint} />
           </Pressable>
         </>
@@ -144,19 +126,15 @@ export default function AssistantHub() {
         </View>
       ) : null}
 
-      <View style={styles.grid}>
-        {[TOOLS.slice(0, 2), TOOLS.slice(2, 4)].map((pair, rowIndex) => (
-          <View key={rowIndex} style={styles.gridRow}>
-            {pair.map((tool) => (
-              <ToolTile
-                key={tool.route}
-                icon={tool.icon}
-                name={tool.name}
-                tag={tool.tag}
-                onPress={() => router.push(tool.route as never)}
-              />
-            ))}
-          </View>
+      <View>
+        {TOOLS.map((tool) => (
+          <ToolRow
+            key={tool.route}
+            icon={tool.icon}
+            name={tool.name}
+            tag={tool.tag}
+            onPress={() => router.push(tool.route as never)}
+          />
         ))}
       </View>
     </AiScreen>
@@ -164,21 +142,13 @@ export default function AssistantHub() {
 }
 
 const styles = StyleSheet.create({
-  banner: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.md,
-    borderRadius: radius.md,
-    padding: space.md,
-  },
-  bannerText: { flex: 1, gap: 2 },
-  askLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    borderRadius: radius.md,
-    paddingHorizontal: space.md,
-    minHeight: 48,
+    minHeight: 52,
+    paddingHorizontal: space.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   promptBar: {
     flexDirection: 'row',
@@ -202,15 +172,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  grid: { gap: space.sm },
-  gridRow: { flexDirection: 'row', gap: space.sm },
-  tile: {
-    flex: 1,
-    borderRadius: radius.md,
-    padding: space.md,
-    gap: space.md,
-    minHeight: 104,
-    justifyContent: 'space-between',
-  },
-  tileText: { gap: 2 },
 });

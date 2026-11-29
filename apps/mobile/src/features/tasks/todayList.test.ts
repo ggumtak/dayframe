@@ -5,8 +5,8 @@ import { Temporal } from '@js-temporal/polyfill';
 
 import type { Task } from '../../lib/shared';
 import {
-  buildShareText, createTodayReuser, deriveToday, groupByPriority, groupByProject, groupByTimeOfDay, INBOX_GROUP,
-  partitionDailyFocus, planAutoTimeSlots, splitToday,
+  buildShareText, createTodayReuser, dayProgress, deriveToday, groupByPriority, groupByProject, groupByTimeOfDay, INBOX_GROUP,
+  partitionDailyFocus, pickNowTask, planAutoTimeSlots, splitToday, withoutTask,
 } from './todayList.ts';
 
 const nowMs = Date.parse('2026-11-23T03:00:00Z'); // Monday 2026-11-23 12:00 KST
@@ -199,4 +199,34 @@ test('buildShareText supports 24h timeFormat', () => {
     timeFormat: '24h',
   });
   assert.equal(text, '11월 23일 (월) 할 일\n☐ 운동 · 15:00');
+});
+
+test('pickNowTask prefers the task happening now, then a pinned MIT, then the next timed task, then the first row', () => {
+  // Times are KST; nowMinutes 12:00 = 720.
+  const morning = makeTask('morning', { due_at: '2026-11-23T00:00:00Z', duration_minutes: 60 }); // 09:00–10:00
+  const lunch = makeTask('lunch', { due_at: '2026-11-23T02:30:00Z', duration_minutes: 60 }); // 11:30–12:30
+  const later = makeTask('later', { due_at: '2026-11-23T05:00:00Z' }); // 14:00
+  const allDay = makeTask('allDay', { due_at: '2026-11-22T15:00:00Z', all_day: true });
+  const mit = makeTask('mit', { due_at: '2026-11-22T15:00:00Z', all_day: true });
+
+  assert.equal(pickNowTask([morning, lunch, later, allDay], [mit], 720)?.id, 'lunch');
+  assert.equal(pickNowTask([morning, later, allDay], [mit], 720)?.id, 'mit');
+  assert.equal(pickNowTask([morning, later, allDay], [], 720)?.id, 'later');
+  // A timed task without a duration counts as 30 minutes long.
+  assert.equal(pickNowTask([later], [], 14 * 60 + 29)?.id, 'later');
+  assert.equal(pickNowTask([morning, allDay], [], 720, [allDay, morning])?.id, 'allDay');
+  assert.equal(pickNowTask([], [], 720), null);
+});
+
+test('withoutTask keeps the same array when the task is absent, and dayProgress hides an empty day', () => {
+  const a = makeTask('a');
+  const b = makeTask('b');
+  const list = [a, b];
+  assert.equal(withoutTask(list, null), list);
+  assert.equal(withoutTask(list, makeTask('c')), list);
+  assert.deepEqual(withoutTask(list, a).map((task) => task.id), ['b']);
+
+  assert.equal(dayProgress(0, 0), null);
+  assert.equal(dayProgress(3, 1), 0.25);
+  assert.equal(dayProgress(0, 2), 1);
 });

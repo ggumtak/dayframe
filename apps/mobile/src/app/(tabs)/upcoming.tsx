@@ -6,14 +6,15 @@ import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handl
 import { EmptyUpcoming } from '@/components/art';
 import { MonthCalendar } from '@/components/MonthCalendar';
 import { YearCalendar } from '@/components/YearCalendar';
-import { Header, Icon, IconButton, Loading, Screen, SectionTitle, Segmented, Txt } from '@/components/ui';
+import { Header, Icon, IconButton, Loading, Row, Screen, SectionTitle, Segmented, Sheet, Txt } from '@/components/ui';
 import { bySchedule, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
-import { useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
@@ -64,6 +65,7 @@ export default function Upcoming() {
   const [weekOffset, setWeekOffset] = useState(0);
   const [overdueOpen, setOverdueOpen] = useState(false);
   const [showPlanDay, setShowPlanDay] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [view, setView] = usePersistentState<UpcomingView>('dayframe-upcoming-view', 'week', isUpcomingView);
   const [monthDay, setMonthDay] = useState<string | null>(null);
   // The calendar's shown month ("YYYY-MM") once the person moves it or picks one in the year view; until then it
@@ -140,7 +142,7 @@ export default function Upcoming() {
       }
     }
     map.forEach((entry) => {
-      entry.real.sort(bySchedule);
+      entry.real = withoutNestedSubtasks(entry.real).sort(bySchedule);
       entry.previews.sort(bySchedule);
     });
     return map;
@@ -172,17 +174,13 @@ export default function Upcoming() {
       }
     }
     groups.forEach((entry) => {
-      entry.real.sort(bySchedule);
+      entry.real = withoutNestedSubtasks(entry.real).sort(bySchedule);
       entry.previews.sort(bySchedule);
     });
     return [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, entry]) => ({ key, ...entry }));
   }, [tasks, weekOffset, weekLastDay, now]);
 
   const selected = picked && week.some((date) => date.toString() === picked) ? picked : null;
-  const upcomingCount = useMemo(
-    () => tasks.filter((item) => taskBucket(item, prefs.dayStartHour, nowInstant) === 'upcoming').length,
-    [tasks, prefs.dayStartHour, nowInstant],
-  );
 
   const plannerDays = useMemo(() => (
     selected
@@ -214,7 +212,7 @@ export default function Upcoming() {
     return unique;
   }, [weekOffset, selected, overdueOpen, overdue, plannerDays]);
 
-  const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay;
+  const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay || menuOpen;
 
   const swipeWeek = Gesture.Pan()
     .activeOffsetX([-24, 24])
@@ -375,13 +373,7 @@ export default function Upcoming() {
     <Screen>
       <Header
         title="예정"
-        subtitle={upcomingCount ? `예정된 할 일 ${upcomingCount}개` : '날짜별 일정을 계획해 보세요'}
-        right={(
-          <View style={{ flexDirection: 'row' }}>
-            <IconButton name="search" label="검색" onPress={() => router.push('/search')} color={colors.textMuted} />
-            <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
-          </View>
-        )} />
+        right={<IconButton name="more-horizontal" label="더 보기" onPress={() => setMenuOpen(true)} color={colors.textMuted} />} />
       <View style={{ paddingHorizontal: space.lg, paddingBottom: space.sm }}>
         <Segmented<UpcomingView>
           value={view} onChange={setView}
@@ -488,7 +480,7 @@ export default function Upcoming() {
           {isLoading ? <Loading /> : (
             <ScrollView
               ref={listScroll}
-              contentContainerStyle={{ paddingBottom: 140, flexGrow: 1 }}
+              contentContainerStyle={{ paddingBottom: FAB_CLEARANCE, flexGrow: 1 }}
               refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
               {weekOffset === 0 && !selected && overdue.length > 0 ? (
                 <View>
@@ -523,7 +515,7 @@ export default function Upcoming() {
                       title={title} count={total}
                       action={<AddButton date={date} onPress={() => addOn(date)} />} />
                     {day.real.length ? <TaskRows model={model} tasks={day.real} hideDate focusedTaskId={weekCursor.focusedId} /> : null}
-                    {day.previews.map((task) => <Preview key={task.id + '-' + day.key} task={task} date={date} timeFormat={prefs.timeFormat} />)}
+                    {day.previews.map((task) => <Preview key={task.id + '-' + day.key} task={task} timeFormat={prefs.timeFormat} />)}
                   </View>
                 );
               })}
@@ -532,6 +524,20 @@ export default function Upcoming() {
         </>
       )}
 
+      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
+        <Row
+          icon="search" label="검색"
+          onPress={() => {
+            setMenuOpen(false);
+            router.push('/search');
+          }} />
+        <Row
+          icon="settings" label="설정"
+          onPress={() => {
+            setMenuOpen(false);
+            router.push('/settings');
+          }} />
+      </Sheet>
       <TaskListSheets sheets={sheets} />
       <PlanDaySheet
         visible={showPlanDay} onClose={() => setShowPlanDay(false)}
@@ -587,7 +593,7 @@ const styles = StyleSheet.create({
 });
 
 /** One task as it will fall on a later date of its repeat: shown for planning, opened to edit the task. */
-function Preview({ task, date, timeFormat }: { task: Task; date: Temporal.PlainDate; timeFormat: TimeFormat }) {
+function Preview({ task, timeFormat }: { task: Task; timeFormat: TimeFormat }) {
   const { colors } = useTheme();
   const at = task.due_at && !task.all_day ? Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone) : null;
   return (
@@ -600,10 +606,7 @@ function Preview({ task, date, timeFormat }: { task: Task; date: Temporal.PlainD
       </View>
       <View style={[styles.previewBody, { borderBottomColor: colors.border }]}>
         <Txt tone="muted" numberOfLines={1}>{task.title}</Txt>
-        <Txt variant="small" tone="faint" tabular>
-          {(at ? formatTime(at.hour * 60 + at.minute, timeFormat) + ' · ' : '')
-            + (task.recurrence_mode === 'completion' ? '완료 기준 반복 예정 · ' : '반복 예정 · ') + date.month + '월 ' + date.day + '일'}
-        </Txt>
+        {at ? <Txt variant="small" tone="faint" tabular>{formatTime(at.hour * 60 + at.minute, timeFormat)}</Txt> : null}
       </View>
     </Pressable>
   );
@@ -647,18 +650,16 @@ function MonthView({
       }
     }
     // Sorted once here, not on every render of every day section.
-    map.forEach((entry) => entry.real.sort(bySchedule));
+    map.forEach((entry) => {
+      entry.real = withoutNestedSubtasks(entry.real).sort(bySchedule);
+    });
     return map;
   }, [tasks, monthKey]);
 
-  const [dotCounts, total] = useMemo(() => {
+  const dotCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    let sum = 0;
-    days.forEach((entry, key) => {
-      counts.set(key, entry.real.length + entry.previews.length);
-      sum += entry.real.length + entry.previews.length;
-    });
-    return [counts, sum] as const;
+    days.forEach((entry, key) => counts.set(key, entry.real.length + entry.previews.length));
+    return counts;
   }, [days]);
 
   const listed = useMemo(() => {
@@ -752,7 +753,7 @@ function MonthView({
   return (
     <ScrollView
       ref={scrollRef}
-      contentContainerStyle={{ paddingBottom: 140, flexGrow: 1 }}
+      contentContainerStyle={{ paddingBottom: FAB_CLEARANCE, flexGrow: 1 }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
       <View style={{ paddingHorizontal: space.md }}>
         <MonthCalendar
@@ -764,12 +765,8 @@ function MonthView({
             onAdd(date);
           }} />
       </View>
-      <View style={[styles.monthBar, { borderTopColor: colors.border }]}>
-        <Txt variant="small" tone="muted" tabular style={{ flex: 1 }}>
-          {picked
-            ? `${picked.month}월 ${picked.day}일 (${weekdayName(picked)}) · ${dotCounts.get(picked.toString()) ?? 0}개`
-            : `${month.month}월 일정 ${total}개`}
-        </Txt>
+      <View style={[styles.monthBar, { borderTopColor: colors.border }, !picked && { paddingTop: 0 }]}>
+        <View style={{ flex: 1 }} />
         {picked ? (
           <Pressable
             accessibilityRole="button" accessibilityLabel="이번 달 전체 보기" hitSlop={10}
@@ -796,7 +793,7 @@ function MonthView({
               title={title(date)} count={entry.real.length + entry.previews.length} tone={Temporal.PlainDate.compare(date, now) < 0 ? 'danger' : undefined}
               action={<AddButton date={date} onPress={() => onAdd(date)} />} />
             {entry.real.length ? <TaskRows model={model} tasks={entry.real} hideDate focusedTaskId={cursor.focusedId} /> : null}
-            {entry.previews.map((task) => <Preview key={task.id + '-' + key} task={task} date={date} timeFormat={timeFormat} />)}
+            {entry.previews.map((task) => <Preview key={task.id + '-' + key} task={task} timeFormat={timeFormat} />)}
             {entry.real.length + entry.previews.length === 0 ? (
               <Txt variant="small" tone="muted" style={{ paddingHorizontal: space.lg, paddingVertical: space.sm }}>이 날은 예정된 할 일이 없습니다.</Txt>
             ) : null}
@@ -825,7 +822,7 @@ function YearView({ scrollRef, tasks, year, today: now, onYearChange, onPickMont
   return (
     <ScrollView
       ref={scrollRef}
-      contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: 140, flexGrow: 1 }}
+      contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: FAB_CLEARANCE, flexGrow: 1 }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
       <YearCalendar
         year={year} today={now} counts={counts} columns={columns} onYearChange={onYearChange} onPickMonth={onPickMonth} />

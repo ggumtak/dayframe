@@ -12,7 +12,7 @@ import { TaskReminderPicker } from '@/features/reminders/ReminderChips';
 import { useReminderSettings } from '@/features/reminders/settings';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import {
-  describeRecurrence, dueDate, dueMinutes, formatDue, formatDurationMinutes, formatTime, instantFor, type PlainDate, Temporal, today,
+  describeRecurrence, dueDate, dueMinutes, formatDue, formatDurationMinutes, formatTime, instantFor, logicalToday, type PlainDate, Temporal,
   weekdayName,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -84,7 +84,7 @@ function ScheduleContent({ task: opened, onClose, onPick }: {
   task: Task; onClose: () => void; onPick: SchedulePickHandler;
 }) {
   const { colors } = useTheme();
-  const { timeFormat } = usePersonalPrefs();
+  const { timeFormat, dayStartHour } = usePersonalPrefs();
   const actions = useTaskActions();
   const { height } = useWindowDimensions();
   const reminderSettings = useReminderSettings();
@@ -92,7 +92,7 @@ function ScheduleContent({ task: opened, onClose, onPick }: {
   // A caller may hold the task as it was when the sheet opened; the live copy shows edits made here.
   const { byId } = useTaskIndex();
   const task = byId.get(opened.id) ?? opened;
-  const now = useMemo(() => today(task.timezone), [task.timezone]);
+  const now = useMemo(() => logicalToday(task.timezone, dayStartHour), [task.timezone, dayStartHour]);
   const current = useMemo(() => dueDate({ due_at: task.due_at, timezone: task.timezone }), [task.due_at, task.timezone]);
   const initialMinutes = dueMinutes(task);
   const initialDuration = task.duration_minutes ?? null;
@@ -277,19 +277,11 @@ function ScheduleContent({ task: opened, onClose, onPick }: {
   const previewDue = useMemo(() => (current ? instantFor(current, minutes, task.timezone) : null), [current, minutes, task.timezone]);
   const chevron = <Icon name="chevron-right" size={18} color={colors.textFaint} />;
 
-  const stagedButtonLabel = (() => {
-    const parts: string[] = [];
-    if (timeChanged) parts.push(minutes === null ? '종일' : formatTime(minutes, timeFormat));
-    if (durationChanged) parts.push(duration === null ? '소요 없음' : formatDurationMinutes(duration));
-    const detail = parts.join(' · ');
-    if (timeChanged && durationChanged) {
-      return `${current ? '시간·소요 시간 변경' : '오늘로 적용'} (${detail})`;
-    }
-    if (timeChanged) {
-      return `${current ? '시간만 변경' : '오늘로 적용'} (${detail})`;
-    }
-    return `소요 시간 변경 (${detail})`;
-  })();
+  const stagedButtonLabel = timeChanged && durationChanged
+    ? (current ? '시간·소요 시간 변경' : '오늘로 적용')
+    : timeChanged
+      ? (current ? '시간만 변경' : '오늘로 적용')
+      : '소요 시간 변경';
 
   useKeyHandler(
     (event) => {
@@ -385,7 +377,7 @@ function ScheduleContent({ task: opened, onClose, onPick }: {
         keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginBottom: space.md }}>
           <Chip icon="sun" label={`오늘 · ${weekdayName(now)}`} onPress={() => choose(now)} />
-          <Chip icon="moon" label="오늘 저녁 (19:00)" onPress={() => choose(now, 19 * 60)} />
+          <Chip icon="moon" label="오늘 저녁" onPress={() => choose(now, 19 * 60)} />
           {showPlusOneHour ? <Chip icon="fast-forward" label="+1시간" onPress={applyPlusOneHour} /> : null}
           <Chip icon="sunrise" label={`내일 · ${weekdayName(tomorrow)}`} onPress={() => choose(tomorrow)} />
           <Chip icon="calendar" label={`모레 · ${weekdayName(dayAfterTomorrow)}`} onPress={() => choose(dayAfterTomorrow)} />

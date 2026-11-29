@@ -2,8 +2,7 @@ import { router } from 'expo-router';
 import { memo, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 
-import { EmptyHabits } from '@/components/art';
-import { Card, EMPTY_ART, EmptyState, Header, Icon, IconButton, Loading, Screen, Segmented, Txt } from '@/components/ui';
+import { Card, EmptyState, Header, Icon, IconButton, Loading, Screen, Segmented, Txt } from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { type DayState, dayState, earliestStart, logsByDate, outsideHabit, weekDates } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
@@ -247,12 +246,12 @@ export default function HabitOverview() {
 
   return (
     <Screen>
-      <Header title="기록 한눈에 보기" left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />} />
+      <Header title="한눈에 보기" left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />} />
       <View style={{ paddingHorizontal: space.lg, paddingBottom: space.sm }}>
         <Segmented<Mode> value={mode} onChange={setMode} options={[{ value: 'week', label: '주간' }, { value: 'month', label: '월간' }]} />
       </View>
       {isLoading ? <Loading /> : !habits.length ? (
-        <EmptyState icon="grid" art={<EmptyHabits size={EMPTY_ART} />} title="아직 등록된 습관이 없습니다" message="습관을 만들면 이곳에서 기록을 한눈에 볼 수 있습니다." />
+        <EmptyState title="습관 없음" />
       ) : mode === 'week' ? (
         <ScrollView contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.xxl, gap: space.sm }}>
           <Stepper
@@ -283,7 +282,6 @@ export default function HabitOverview() {
               />
             ))}
           </Card>
-          <Legend />
         </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.xxl, gap: space.sm }}>
@@ -308,37 +306,9 @@ export default function HabitOverview() {
               <View key={'spacer' + index} style={miniWidth} />
             ))}
           </View>
-          <Legend />
         </ScrollView>
       )}
     </Screen>
-  );
-}
-
-function Legend() {
-  const { colors } = useTheme();
-  const fills = cellColors(colors);
-  const items: { state: DayState; label: string }[] = [
-    { state: 'met', label: '달성' },
-    { state: 'partial', label: '일부 달성' },
-    { state: 'frozen', label: '쉬어감' },
-    { state: 'skipped', label: '건너뜀' },
-    { state: 'empty', label: '기록 없음' },
-  ];
-  return (
-    <View style={styles.legend}>
-      {items.map((item) => (
-        <View key={item.state} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-          <View
-            style={[
-              { width: 10, height: 10, borderRadius: 3, backgroundColor: fills[item.state] },
-              cellBorderStyle(colors, item.state, false, false),
-            ]}
-          />
-          <Txt variant="caption" tone="faint">{item.label}</Txt>
-        </View>
-      ))}
-    </View>
   );
 }
 
@@ -355,5 +325,4 @@ const styles = StyleSheet.create({
   miniDay: { width: '14.28%', textAlign: 'center', fontSize: 9, lineHeight: 12 },
   miniGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   miniCell: { width: '12.28%', aspectRatio: 1, margin: '1%', borderRadius: 3, alignItems: 'center', justifyContent: 'center' },
-  legend: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: space.md, marginTop: space.xs },
 });

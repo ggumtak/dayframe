@@ -18,6 +18,9 @@ test('missing or unreadable JSON returns the default preferences', () => {
   assert.equal(DEFAULT_PERSONAL_PREFS.swipeRightPrimary, 'schedule');
   assert.equal(DEFAULT_PERSONAL_PREFS.swipeRightSecondary, 'delete');
   assert.equal(DEFAULT_PERSONAL_PREFS.todayHabitsPosition, 'bottom');
+  // 오늘 rows show title + time only (DESIGN.md rule 19); the old day bar is off.
+  assert.equal(DEFAULT_PERSONAL_PREFS.showNotePreview, false);
+  assert.equal(DEFAULT_PERSONAL_PREFS.showTodayFocusStrip, false);
   assert.deepEqual(DEFAULT_PERSONAL_PREFS.quickAddPresets, [...DEFAULT_QUICK_ADD_PRESETS]);
 });
 

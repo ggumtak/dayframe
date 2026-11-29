@@ -3,6 +3,7 @@ import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, 
 import { AppState } from 'react-native';
 
 import { keys } from '@/data/keys';
+import { ScreenTracker } from '@/features/diagnostics/ScreenTracker';
 import { haptic } from '@/lib/haptics';
 
 import { fetchLatestRelease, installedApp } from './check';
@@ -73,29 +74,38 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
   const available = !!release && isNewer(release, installed);
   const action: UpdateValue['action'] = available && canSelfUpdate && release?.apkUrl ? 'install' : 'none';
 
-  // A previous APK update may have left its download in the cache; remove it once start-up has settled.
+  // A previous APK update may have left its download in the cache; remove it once start-up has settled,
+  // but never while a download started in the meantime is writing that same file.
   useEffect(() => {
-    const timer = setTimeout(cleanUpDownloadedApk, 5000);
+    const timer = setTimeout(() => {
+      if (!abort.current) cleanUpDownloadedApk();
+    }, 5000);
     return () => clearTimeout(timer);
   }, []);
 
   const download = async (target: ReleaseInfo) => {
     const controller = new AbortController();
     abort.current = controller;
+    // A download that was cancelled and replaced by a newer one must not touch the newer one's state.
+    const current = () => abort.current === controller;
     setPhase({ name: 'downloading', progress: 0 });
     try {
-      const file = await downloadApk(target, (progress) => setPhase({ name: 'downloading', progress }), controller.signal);
+      const file = await downloadApk(target, (progress) => {
+        if (current()) setPhase({ name: 'downloading', progress });
+      }, controller.signal);
+      if (!current()) return;
       setPhase({ name: 'installing' });
       haptic.success();
       await installApk(file);
       // The system installer takes over; if the user backs out, the button is ready again.
-      setPhase({ name: 'idle' });
+      if (current()) setPhase({ name: 'idle' });
     } catch (error) {
+      if (!current()) return;
       const reason = error instanceof UpdateError ? error.reason : 'download';
       setPhase(reason === 'cancelled' ? { name: 'idle' } : { name: 'error', message: messages[reason] });
       if (reason !== 'cancelled') haptic.warning();
     } finally {
-      abort.current = null;
+      if (current()) abort.current = null;
     }
   };
   const resume = useRef(download);
@@ -157,6 +167,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     start,
     cancel: () => {
       abort.current?.abort();
+      abort.current = null;
       setPhase({ name: 'idle' });
     },
     restart: () => {
@@ -164,7 +175,13 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     },
     openPermissionSettings: openInstallPermissionSettings,
   };
-  return <UpdateContext.Provider value={value}>{children}</UpdateContext.Provider>;
+  return (
+    <UpdateContext.Provider value={value}>
+      {/* Mounted here because this provider wraps every route; it re-renders only itself. */}
+      <ScreenTracker />
+      {children}
+    </UpdateContext.Provider>
+  );
 }
 
 export function useUpdate(): UpdateValue {

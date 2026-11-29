@@ -5,8 +5,8 @@
 //
 // Android draws a notification's small icon as a silhouette of its alpha channel (white on a dark status bar, grey
 // on a light one, the plugin's `color` in the shade), so the icon is a white glyph on a transparent background.
-// It is the app icon's mark (rounded square + check, android-icon-monochrome.png) on a 24 dp grid: 96 px = 4 px per
-// dp, the mark filling 20 dp with 2 dp padding and strokes of about 2.5 dp so it still reads at 24 dp. expo-notifications
+// It is the app icon's mark (day-frame capsule with the sun low in it, android-icon-monochrome.png) on a 24 dp grid:
+// 96 px = 4 px per dp, the mark filling 20 dp tall with 2 dp padding and a stroke of 2.5 dp so it still reads at 24 dp. expo-notifications
 // scales it to 24 dp per density (mdpi 24 px ... xxxhdpi 96 px).
 // Needs Playwright with Chromium (not an app dependency).
 import { execSync } from 'node:child_process';
@@ -19,11 +19,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const output = join(here, '../assets/images/notification-icon.png');
 const SIZE = 96;
 
-// 96 × 96: the square spans 8..88 (2 dp padding). Stroke 10 (2.5 dp) is centred on the path, so the outer edge
-// sits exactly on the padding line. Corner radius and check proportions follow the app icon.
+// 96 × 96: the capsule's outer edge spans y 8..88 (2 dp padding); the stroke (10 = 2.5 dp) is centred on the path.
 export const NOTIFICATION_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">
-  <rect x="13" y="13" width="70" height="70" rx="18" fill="none" stroke="#fff" stroke-width="10"/>
-  <path d="M32 49.5 L43.5 61 L64.5 36" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="27" y="13" width="42" height="70" rx="21" fill="none" stroke="#fff" stroke-width="10"/>
+  <circle cx="48" cy="62" r="10" fill="#fff"/>
 </svg>`;
 
 async function loadPlaywright() {
@@ -40,9 +39,9 @@ const dataUrl = (svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
 // A status bar draws the icon's alpha in one colour; a CSS mask does the same here.
 function previewHtml(pngUrl) {
   const bars = [
-    { name: 'dark status bar', bg: '#15171A', ink: '#E8EAED' },
-    { name: 'light status bar', bg: '#F3F5F8', ink: '#1D2129' },
-    { name: 'shade (plugin color)', bg: '#FFFFFF', ink: '#2B66E0' },
+    { name: 'dark status bar', bg: '#0E201C', ink: '#EFE9DA' },
+    { name: 'light status bar', bg: '#F5F0E4', ink: '#1A2D27' },
+    { name: 'shade (plugin color)', bg: '#F5F0E4', ink: '#8A6A1E' },
   ];
   const cell = (ink, px) => `<div style="width:${px}px;height:${px}px;background:${ink};-webkit-mask:url(${pngUrl}) center/contain no-repeat"></div>`;
   const rows = bars.map(({ name, bg, ink }) => `

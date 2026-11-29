@@ -6,6 +6,9 @@ import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, w
 import { haptic } from '@/lib/haptics';
 import { SPRING_SNAPPY, useMotion, useTheme } from '@/theme';
 
+/** The empty ring: a thin line of `control` ink, like a pencil circle on paper. */
+const RING_WIDTH = 1.25;
+
 /**
  * A round check that fills with a small bounce, so finishing something feels like something. The empty ring is the
  * neutral `control` colour for every task (priority is the `!!!` mark, not a colour); it fills with the accent only
@@ -57,7 +60,7 @@ export function Checkbox({ checked, done, size = 22, onPress, label }: {
       }}>
       <Animated.View
         style={[{
-          width: size, height: size, borderRadius: size / 2, borderWidth: 1.5, borderColor: checked ? fill : colors.control,
+          width: size, height: size, borderRadius: size / 2, borderWidth: RING_WIDTH, borderColor: checked ? fill : colors.control,
           backgroundColor: checked ? fill : 'transparent', alignItems: 'center', justifyContent: 'center',
         }, animated]}>
         {checked ? (

@@ -4,8 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 
 import { Icon, IconButton, Txt } from '@/components/ui';
-import { josa } from '@/lib/josa';
-import { radius, space, useTheme } from '@/theme';
+import { space, useTheme } from '@/theme';
 
 import { useUpdate } from './useUpdate';
 
@@ -20,11 +19,11 @@ export function UpdateBanner() {
       <Pressable
         accessibilityRole="button" accessibilityLabel={`새 버전 ${release.version} 업데이트`}
         onPress={() => router.push('/settings')}
-        style={({ pressed }) => [styles.banner, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.8 : 1 }]}>
-        <Icon name="download" size={16} color={colors.textMuted} />
+        style={({ pressed }) => [styles.banner, { opacity: pressed ? 0.6 : 1 }]}>
+        <Icon name="download" size={15} color={colors.textFaint} />
         <View style={{ flex: 1 }}>
-          <Txt variant="smallStrong">
-            {required ? '업데이트가 필요합니다' : `새 버전 ${release.version}${josa(release.version, '이/가')} 나왔습니다`}
+          <Txt variant="small" tone="muted" numberOfLines={1}>
+            {required ? '업데이트 필요' : `새 버전 ${release.version}`}
           </Txt>
         </View>
         <Txt variant="smallStrong" tone="accent">업데이트</Txt>
@@ -40,5 +39,5 @@ export function UpdateBanner() {
 
 const styles = StyleSheet.create({
   wrap: { paddingHorizontal: space.lg, paddingBottom: space.sm },
-  banner: { flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.md, paddingLeft: space.md, paddingRight: space.sm, minHeight: 44 },
+  banner: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 40 },
 });

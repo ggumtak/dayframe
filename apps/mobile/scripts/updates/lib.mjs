@@ -102,6 +102,11 @@ export function sameContent(a, b) {
   return digest(a) === digest(b);
 }
 
+/** True when the manifest endpoint's reply (status and body) carries the update with this id. */
+export function servesUpdate(status, body, id) {
+  return status === 200 && typeof body === 'string' && body.includes(`"id":"${id}"`);
+}
+
 /** The `expo-signature` structured-field dictionary for an RSA-SHA256 signature (expo-updates SignatureHeaderInfo). */
 export function signatureHeader(signatureBase64, keyid) {
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(signatureBase64)) throw new Error('Signature must be base64');

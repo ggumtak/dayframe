@@ -57,7 +57,7 @@ const names = Object.keys(ILLUSTRATIONS);
 
 function illustrationSheet(dark) {
   const accents = Object.keys(SAMPLE_ACCENTS);
-  const page = sampleTheme('blue', dark);
+  const page = sampleTheme('gold', dark);
   let html = `<h1>Illustrations · ${dark ? 'dark' : 'light'} · every accent (160×120)</h1>`;
   html += `<div class="grid" style="grid-template-columns: 56px repeat(${names.length}, 168px)">`;
   html += `<div></div>` + names.map((n) => `<div class="colhead" style="color:${page.textMuted}">${n} · ${nodeCount(ILLUSTRATIONS[n])}</div>`).join('');
@@ -79,9 +79,9 @@ const COPY = {
 };
 
 function detailSheet() {
-  let html = `<h1>Detail · every piece at 2× (320×240), blue, light then dark</h1>`;
+  let html = `<h1>Detail · every piece at 2× (320×240), gold, light then dark</h1>`;
   for (const dark of [false, true]) {
-    const t = sampleTheme('blue', dark);
+    const t = sampleTheme('gold', dark);
     const p = artPalette(t);
     html += `<div style="display:grid; grid-template-columns: repeat(5, 330px); background:${t.background}; padding:8px">`
       + names.map((n) => `<div class="tile">${img(toSvgString(ILLUSTRATIONS[n], p, { width: 320, height: 240 }), 320, 240)}</div>`).join('')
@@ -91,8 +91,8 @@ function detailSheet() {
 }
 
 function contextSheet() {
-  let html = `<h1>In context · empty states at 1.25× (200px), light + dark, blue / green / pink</h1>`;
-  for (const a of ['blue', 'green', 'pink']) {
+  let html = `<h1>In context · empty states at 1.25× (200px), light + dark, gold / sage / steel / ivory</h1>`;
+  for (const a of ['gold', 'sage', 'steel', 'ivory']) {
     html += `<div style="display:flex">`;
     for (const dark of [false, true]) {
       const t = sampleTheme(a, dark);
@@ -121,7 +121,7 @@ function contextSheet() {
 }
 
 function backdropSheet() {
-  let html = `<h1>DayBackdrop · 4 variants × light/dark × blue/green/pink, at 360px; last rows at 320 and 480px</h1>`;
+  let html = `<h1>DayBackdrop · 4 variants × light/dark × gold/sage/steel/ivory, at 360px; last rows at 320 and 480px</h1>`;
   const header = (t, variant, w) => {
     const p = artPalette(t);
     return `<div class="header" style="width:${w}px;height:${BACKDROP_H}px;background:${t.background}">`
@@ -129,14 +129,14 @@ function backdropSheet() {
       + `<div class="t" style="color:${t.text}">오늘</div><div class="s" style="color:${t.textMuted}">11월 24일 화요일 · ${variant}</div></div>`;
   };
   for (const dark of [false, true]) {
-    for (const a of ['blue', 'green', 'pink']) {
+    for (const a of ['gold', 'sage', 'steel', 'ivory']) {
       const t = sampleTheme(a, dark);
       html += `<div style="display:flex; gap:8px; margin-bottom:8px">` + BACKDROP_VARIANTS.map((v) => header(t, v, 360)).join('') + `</div>`;
     }
   }
   for (const w of [320, 480]) {
     for (const dark of [false, true]) {
-      const t = sampleTheme('blue', dark);
+      const t = sampleTheme('gold', dark);
       html += `<div style="display:flex; gap:8px; margin-bottom:8px">` + BACKDROP_VARIANTS.map((v) => header(t, v, w)).join('') + `</div>`;
     }
   }

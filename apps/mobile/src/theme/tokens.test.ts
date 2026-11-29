@@ -45,7 +45,7 @@ for (const palette of ACCENTS) {
 
 for (const dark of [false, true]) {
   const mode = dark ? 'dark' : 'light';
-  const c = colorsFor(dark, 'blue');
+  const c = colorsFor(dark, 'gold');
   const pages = [c.background, c.surface, c.surfaceElevated, c.surfaceMuted];
 
   test(`${mode}: text levels — text and textMuted reach 4.5:1, textFaint and controls 3:1, on every page tone`, () => {
@@ -66,38 +66,67 @@ for (const dark of [false, true]) {
   });
 }
 
-test('dark mode is tuned on its own: desaturated red, off-white text, no pure black or white text', () => {
-  const light = colorsFor(false, 'blue');
-  const dark = colorsFor(true, 'blue');
+test('dark mode is tuned on its own: desaturated red, ivory text, no pure black or white anywhere', () => {
+  const light = colorsFor(false, 'gold');
+  const dark = colorsFor(true, 'gold');
   assert.ok(toOklch(dark.danger).c < toOklch(light.danger).c * 0.85);
   for (const key of ['text', 'textMuted', 'textFaint', 'onAccent', 'surfaceElevated'] as const) {
     assert.notEqual(dark[key].toUpperCase(), '#FFFFFF');
     assert.notEqual(dark[key].toUpperCase(), '#000000');
   }
   assert.notEqual(dark.background.toUpperCase(), '#000000');
+  for (const key of ['background', 'surface', 'surfaceElevated', 'text', 'onAccent'] as const) {
+    assert.notEqual(light[key].toUpperCase(), '#FFFFFF', `light ${key}`);
+    assert.notEqual(light[key].toUpperCase(), '#000000', `light ${key}`);
+  }
   assert.ok(relativeLuminance(dark.surfaceElevated) > relativeLuminance(dark.surface), 'surfaceElevated lifts above dark surface');
+  assert.ok(relativeLuminance(dark.surface) > relativeLuminance(dark.background), 'cards lift above the dark page');
+  // Paper: the page is a shade deeper than the cards and sheets on it.
+  assert.ok(relativeLuminance(light.surfaceElevated) > relativeLuminance(light.surface));
+  assert.ok(relativeLuminance(light.surface) > relativeLuminance(light.background));
 });
 
-test('one neutral temperature: every grey is a faint cool tint of the same hue family', () => {
-  for (const base of [BASES.light, BASES.dark]) {
-    const greys = [base.surfaceMuted, base.border, base.control, base.text, base.textMuted, base.textFaint];
-    if (base.background !== '#FFFFFF') greys.push(base.background, base.surface);
-    if (base.surfaceElevated !== '#FFFFFF') greys.push(base.surfaceElevated);
-    for (const grey of greys) {
-      const { c, h } = toOklch(grey);
-      assert.ok(c < 0.03, `${grey} chroma ${c.toFixed(3)}`);
-      assert.ok(h > 240 && h < 275, `${grey} hue ${h.toFixed(0)} (cool blue-grey)`);
-    }
-  }
+test('the default look is 밤 with 금색: a deep green page, ivory ink and a gold accent', () => {
+  const c = colorsFor(true, 'gold');
+  const page = toOklch(c.background);
+  assert.ok(page.l < 0.3 && page.h > 160 && page.h < 190, `page ${c.background}`);
+  const ink = toOklch(c.text);
+  assert.ok(ink.l > 0.9 && ink.h > 80 && ink.h < 100, `ink ${c.text}`);
+  const gold = toOklch(c.accent);
+  assert.ok(gold.h > 75 && gold.h < 95 && gold.c > 0.05, `accent ${c.accent}`);
+});
+
+test('one neutral temperature: every neutral is a faint green or the ivory of paper and ink', () => {
+  // Two families, both low chroma: green (OKLCH hue 125–185°) and ivory (hue 80–95°). Paper is ivory with green ink;
+  // night is green with ivory ink. No cool blue-grey and no plain grey.
+  const green = (hex: string) => {
+    const { c, h } = toOklch(hex);
+    assert.ok(c < 0.04, `${hex} chroma ${c.toFixed(3)}`);
+    assert.ok(c > 0.012, `${hex} chroma ${c.toFixed(3)} (a tint, not a plain grey)`);
+    assert.ok(h > 125 && h < 185, `${hex} hue ${h.toFixed(0)} (green)`);
+  };
+  const ivory = (hex: string) => {
+    const { c, h } = toOklch(hex);
+    assert.ok(c < 0.035, `${hex} chroma ${c.toFixed(3)}`);
+    assert.ok(c > 0.008, `${hex} chroma ${c.toFixed(3)} (a tint, not a plain white)`);
+    assert.ok(h > 80 && h < 95, `${hex} hue ${h.toFixed(0)} (ivory)`);
+  };
+  const light = BASES.light;
+  for (const hex of [light.background, light.surface, light.surfaceElevated, light.surfaceMuted, light.border, light.onAccent]) ivory(hex);
+  for (const hex of [light.text, light.textMuted, light.textFaint, light.control]) green(hex);
+  const dark = BASES.dark;
+  for (const hex of [dark.background, dark.surface, dark.surfaceElevated, dark.surfaceMuted, dark.border, dark.control]) green(hex);
+  for (const hex of [dark.textMuted, dark.textFaint, dark.onAccent]) green(hex);
+  ivory(dark.text);
 });
 
 test('mixHex blends and is opaque', () => {
   assert.equal(mixHex('#000000', '#FFFFFF', 0.5), '#808080');
-  assert.equal(mixHex('#FFFFFF', '#2B66E0', 0), '#FFFFFF');
-  assert.equal(mixHex('#FFFFFF', '#2B66E0', 1), '#2B66E0');
+  assert.equal(mixHex('#FFFFFF', '#8A6A1E', 0), '#FFFFFF');
+  assert.equal(mixHex('#FFFFFF', '#8A6A1E', 1), '#8A6A1E');
 });
 
 test('the same mode and accent give the same frozen colours object', () => {
-  assert.equal(colorsFor(true, 'teal'), colorsFor(true, 'teal'));
-  assert.ok(Object.isFrozen(colorsFor(false, 'blue')));
+  assert.equal(colorsFor(true, 'sage'), colorsFor(true, 'sage'));
+  assert.ok(Object.isFrozen(colorsFor(false, 'gold')));
 });

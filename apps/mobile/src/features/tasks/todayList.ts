@@ -246,6 +246,42 @@ export function partitionDailyFocus(
   return { mitTasks, eveningTasks, restOverdue, restDue };
 }
 
+/**
+ * The one task the 지금 block offers: the timed task happening now, else the first pinned MIT, else the next timed
+ * task today, else the first task of `ordered` (the list as displayed). Null when there is nothing open today.
+ */
+export function pickNowTask(
+  due: readonly Task[],
+  mitTasks: readonly Task[],
+  nowMinutes: number,
+  ordered: readonly Task[] = [],
+): Task | null {
+  const timed: { task: Task; start: number }[] = [];
+  for (const task of due) {
+    const { minutes } = dueParts(task);
+    if (minutes !== null) timed.push({ task, start: minutes });
+  }
+  timed.sort((a, b) => a.start - b.start);
+  const active = timed.find(({ task, start }) => start <= nowMinutes && nowMinutes < start + (task.duration_minutes ?? 30));
+  if (active) return active.task;
+  if (mitTasks.length > 0) return mitTasks[0];
+  const upcoming = timed.find(({ start }) => start >= nowMinutes);
+  return upcoming?.task ?? ordered[0] ?? null;
+}
+
+/** `tasks` without `task` (same array back when it is not there, so memoised rows keep their props). */
+export function withoutTask(tasks: Task[], task: Task | null): Task[] {
+  if (!task || !tasks.some((item) => item.id === task.id)) return tasks;
+  return tasks.filter((item) => item.id !== task.id);
+}
+
+/** Share of today's tasks already done, for the hairline under the date; null when there is nothing today. */
+export function dayProgress(open: number, done: number): number | null {
+  const total = open + done;
+  if (total <= 0) return null;
+  return Math.max(0, Math.min(1, done / total));
+}
+
 export interface AutoSlotAssignment {
   task: Task;
   minutes: number;

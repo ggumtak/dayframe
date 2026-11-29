@@ -240,7 +240,7 @@ export default function Search() {
       pinned: viewPinned,
     });
     setSavingView(false);
-    showToast(viewPinned ? `‘${trimmed}’ 스마트 뷰를 목록 탭에 고정했습니다.` : `‘${trimmed}’ 스마트 뷰를 저장했습니다.`);
+    showToast(viewPinned ? `‘${trimmed}’ 필터를 목록 탭에 고정했습니다.` : `‘${trimmed}’ 필터를 저장했습니다.`);
   };
 
   const saveTagRename = () => {
@@ -400,7 +400,7 @@ export default function Search() {
               icon="check-circle" label="완료 포함" selected={includeCompleted}
               onPress={() => setIncludeCompleted((prev) => !prev)} />
             <Chip
-              icon="bookmark" label="뷰 저장"
+              icon="bookmark" label="필터 저장"
               onPress={openSaveSmartView} />
           </View>
         </View>
@@ -515,7 +515,6 @@ export default function Search() {
                 style={({ pressed }) => [styles.link, { borderColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
                 <Icon name="check-circle" size={18} color={colors.textMuted} />
                 <Txt style={{ flex: 1 }}>완료 기록</Txt>
-                {completedAll?.length ? <Txt variant="small" tone="faint" tabular>{completedAll.length}</Txt> : null}
                 <Icon name="chevron-right" size={18} color={colors.textFaint} />
               </Pressable>
             </View>
@@ -523,13 +522,13 @@ export default function Search() {
             <>
               {results.length > 0 ? (
                 <>
-                  <SectionTitle title={activeTitle} count={results.length} />
+                  <SectionTitle title={activeTitle} />
                   <TaskRows model={searchModel} tasks={results} focusedTaskId={cursor.focusedId} />
                 </>
               ) : null}
               {completedResults.length > 0 ? (
                 <>
-                  <SectionTitle title="완료한 일" count={completedResults.length} />
+                  <SectionTitle title="완료한 일" />
                   {completedResults.map((task) => {
                     const doneDay = task.completed_at
                       ? formatDate(Temporal.Instant.from(task.completed_at).toZonedDateTimeISO(zone).toPlainDate(), nowDate)
@@ -552,7 +551,7 @@ export default function Search() {
                             setInspectingDone(task);
                           }}
                           style={({ pressed }) => [styles.completedBody, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-                          <Text numberOfLines={1} style={[type.body as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
+                          <Text numberOfLines={1} style={[type.taskTitle as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
                             {task.title}
                           </Text>
                           <Txt variant="caption" tone="faint" tabular>{doneDay}</Txt>
@@ -576,12 +575,12 @@ export default function Search() {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      <Sheet visible={savingView} onClose={() => setSavingView(false)} title="스마트 뷰">
+      <Sheet visible={savingView} onClose={() => setSavingView(false)} title="필터 저장">
         <View style={{ gap: space.md }}>
           <TextInput
             value={viewName} onChangeText={setViewName} autoFocus maxLength={60}
-            placeholder="뷰 이름" placeholderTextColor={colors.textFaint}
-            returnKeyType="done" onSubmitEditing={confirmSaveSmartView} accessibilityLabel="스마트 뷰 이름"
+            placeholder="필터 이름" placeholderTextColor={colors.textFaint}
+            returnKeyType="done" onSubmitEditing={confirmSaveSmartView} accessibilityLabel="필터 이름"
             style={[type.body, styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text }]} />
           <View style={{ gap: 6 }}>
             <Txt variant="caption" tone="muted">아이콘</Txt>

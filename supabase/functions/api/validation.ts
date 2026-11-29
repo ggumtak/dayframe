@@ -44,7 +44,11 @@ export const taskPatch = z.union([taskFields.partial(), z.strictObject({
   expected_due_at: instant.describe("Current occurrence's due time."),
   due_at: instant.describe("New due time for the occurrence."),
 })]);
-export const complete = z.strictObject({ request_id: uuid, expected_updated_at: instant });
+export const complete = z.strictObject({
+  request_id: uuid, expected_updated_at: instant,
+  completed_at: instant.optional()
+    .describe("When it was done, for a completion queued offline. Kept between 30 days ago and now; defaults to now."),
+});
 export const parse = z.strictObject({ text: z.string().trim().min(1).max(1000), timezone, now: instant.optional() });
 
 export const habit = z.strictObject({

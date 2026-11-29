@@ -6,7 +6,7 @@ import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notificat
 import { nextCheckIn } from '@/features/habits/checkIn';
 import { widgetHabitChanged, widgetTaskChanged } from '@/features/widget/render';
 import { api } from '@/lib/api';
-import { describeRecurrence, deviceTimeZone, formatDate, formatTime, Temporal } from '@/lib/dates';
+import { describeRecurrence, deviceTimeZone, formatDate, formatTime, logicalToday, Temporal } from '@/lib/dates';
 import { nextOccurrence, occurrenceFloor, type Task } from '@/lib/shared';
 
 import { cancelOccurrence } from './cancel';
@@ -14,7 +14,7 @@ import { completeOccurrence, postponeOccurrenceToTomorrow } from './complete';
 import { leadAhead } from './lead';
 import { loadReminderOverrides, type ReminderOverrides } from './overrides';
 import {
-  alertTime, BRIEFING_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, parseBriefingReminderId, parseHabitReminderId,
+  alertTime, BRIEFING_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, type HabitReminderInput, parseBriefingReminderId, parseHabitReminderId,
   parseReminderId, planBriefingReminders, planHabitReminders, planReminders, type PlannedReminder,
   REMINDER_PREFIX, reminderId, type ReminderSettings, SNOOZE_PREFIX,
 } from './plan';
@@ -22,9 +22,9 @@ import { loadReminderSettings } from './settings';
 
 /**
  * The Android notification accent (small icon and action text). A native setting the theme cannot reach, so it is the
- * default blue accent from src/theme (and app.config.ts), for task and habit alerts alike.
+ * palette's gold, for task and habit alerts alike.
  */
-const NOTIFICATION_COLOR = '#2B66E0';
+const NOTIFICATION_COLOR = '#8A6A1E';
 
 const CHANNEL = 'task-reminders';
 const CATEGORY = 'task-actions';
@@ -109,7 +109,7 @@ function signature(item: { at: number }, content: Notifications.NotificationCont
 }
 
 /** A habit with an alert time, as the app knows it right now. */
-export interface HabitReminderInfo { id: string; name: string; time: string; timezone: string; doneThrough: string | null; progress: string }
+export interface HabitReminderInfo extends HabitReminderInput { name: string; progress: string }
 
 /**
  * Makes the device's scheduled alerts match the task list: new and changed ones are scheduled,
@@ -167,7 +167,7 @@ export async function syncReminders(
   for (const item of granted ? planHabitReminders(extra.habits ?? [], now) : []) {
     const habit = habits.get(item.habitId)!;
     const content: Notifications.NotificationContentInput = {
-      title: habit.name, body: item.date === Temporal.Now.plainDateISO(habit.timezone).toString() ? habit.progress : '오늘의 습관을 기록할 시간입니다.',
+      title: habit.name, body: item.date === logicalToday(habit.timezone, habit.dayStartHour ?? 0).toString() ? habit.progress : '오늘의 습관을 기록할 시간입니다.',
       sound: true, priority: 'high', color: NOTIFICATION_COLOR, categoryIdentifier: HABIT_CATEGORY, data: { url: 'dayframe:///habit/' + habit.id },
     };
     wanted.set(item.id, { item, content, signature: signature(item, content), channel: CHANNEL });
@@ -179,7 +179,14 @@ export async function syncReminders(
     const id = request.identifier;
     // Habit data not loaded yet says nothing about habit alerts, so those already scheduled stay.
     if ((id.startsWith(HABIT_PREFIX) || id.startsWith(HABIT_SNOOZE_PREFIX)) && extra.habits === undefined) continue;
-    if (id.startsWith(REMINDER_PREFIX) || id.startsWith(HABIT_PREFIX) || id.startsWith(BRIEFING_PREFIX)) {
+    // 'habit-snooze-…' also starts with 'habit-', so the snooze rule comes first.
+    if (id.startsWith(HABIT_SNOOZE_PREFIX)) {
+      const parsed = parseHabitReminderId(id);
+      const habit = parsed ? habits.get(parsed.habitId) : undefined;
+      if (!habit || (habit.doneThrough && Temporal.PlainDate.compare(Temporal.PlainDate.from(parsed!.date), Temporal.PlainDate.from(habit.doneThrough)) <= 0)) {
+        await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+      }
+    } else if (id.startsWith(REMINDER_PREFIX) || id.startsWith(HABIT_PREFIX) || id.startsWith(BRIEFING_PREFIX)) {
       const want = wanted.get(id);
       if (want && request.content.data?.signature === want.signature) kept.add(id);
       else await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
@@ -188,12 +195,6 @@ export async function syncReminders(
       const parsed = parseReminderId(id);
       const task = parsed ? byId.get(parsed.taskId) : undefined;
       if (!task || !task.due_at || Date.parse(task.due_at) !== Date.parse(parsed!.occurrence)) {
-        await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
-      }
-    } else if (id.startsWith(HABIT_SNOOZE_PREFIX)) {
-      const parsed = parseHabitReminderId(id);
-      const habit = parsed ? habits.get(parsed.habitId) : undefined;
-      if (!habit || (habit.doneThrough && Temporal.PlainDate.compare(Temporal.PlainDate.from(parsed!.date), Temporal.PlainDate.from(habit.doneThrough)) <= 0)) {
         await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
       }
     }

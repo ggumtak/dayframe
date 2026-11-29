@@ -42,7 +42,7 @@ adb shell pidof "$package" > /dev/null || fail "The app is no longer running."
 grep -q 'text="Dayframe"' "$out/window.xml" || fail "The sign-in screen is not showing."
 
 # One interaction end to end: switching to sign-up must re-render the form.
-bounds="$(grep -o 'content-desc="처음이신가요? 계정 만들기"[^>]*bounds="[^"]*"' "$out/window.xml" | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)"
+bounds="$(grep -o 'content-desc="계정 만들기로 전환"[^>]*bounds="[^"]*"' "$out/window.xml" | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)"
 [[ -n "$bounds" ]] || fail "The sign-up toggle is missing from the screen."
 read -r left top right bottom <<< "$(echo "$bounds" | tr -c '0-9' ' ')"
 adb shell input tap $(( (left + right) / 2 )) $(( (top + bottom) / 2 ))
@@ -50,7 +50,7 @@ sleep 2
 adb shell uiautomator dump /sdcard/window.xml > /dev/null
 adb shell cat /sdcard/window.xml > "$out/window-after-tap.xml"
 adb exec-out screencap -p > "$out/after-tap.png"
-grep -q 'content-desc="이미 계정이 있나요? 로그인"' "$out/window-after-tap.xml" || fail "Tapping the sign-up toggle did not update the screen."
+grep -q 'content-desc="로그인으로 전환"' "$out/window-after-tap.xml" || fail "Tapping the sign-up toggle did not update the screen."
 
 # The updater's download path needs the network, so a miss here is reported without failing the run.
 for _ in $(seq 1 10); do

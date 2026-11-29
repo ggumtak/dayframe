@@ -87,7 +87,6 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet }: { task: Tas
       ) : state.status === 'done' && drafts ? (
         <View style={{ gap: space.md }}>
           <ScrollView style={maxHeight ? { maxHeight } : undefined} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: space.sm }}>
-            <Txt variant="small" tone="muted">‘{task.title}’의 하위 작업으로 추가합니다. 항목을 눌러 바로 수정할 수 있습니다.</Txt>
             {drafts.map((draft) => (
               <View key={draft.key} style={[styles.row, { borderColor: colors.border, opacity: draft.include ? 1 : 0.5 }]}>
                 <Toggle

@@ -143,10 +143,12 @@ export function MonthCalendar({ initial, month: shownMonth, selected, today, mar
                 const isToday = Temporal.PlainDate.compare(today, date) === 0;
                 const disabled = !onSelect || (!!min && Temporal.PlainDate.compare(date, min) < 0)
                   || (!!max && Temporal.PlainDate.compare(date, max) > 0);
-                // Habit marks use the accent ramp (done, partial); today is a neutral ring and bold, not a colour.
-                const fill = isSelected ? colors.accent : mark === 'done' ? colors.accent
-                  : mark === 'partial' ? colors.accentRamp[1] : mark === 'skipped' ? colors.surfaceMuted : 'transparent';
-                const foreground = isSelected || mark === 'done' ? colors.onAccent
+                // Habit marks: a done day is a thin accent ring (DESIGN.md rule 3: the selected day is the only filled
+                // accent cell), a partial day a light accent tint; today is a neutral ring and bold, not a colour.
+                const done = mark === 'done' && !isSelected;
+                const fill = isSelected ? colors.accent
+                  : mark === 'partial' ? colors.accentRamp[0] : mark === 'skipped' ? colors.surfaceMuted : 'transparent';
+                const foreground = isSelected ? colors.onAccent : done ? colors.accentText
                   : disabled && onSelect ? colors.textFaint : colors.text;
                 const count = dotCounts ? (dotCounts.get(key) ?? 0) : (dots?.has(key) ? 1 : 0);
                 // How busy a day is: one grey dot, two from three items. Neutral, so red still means only overdue.
@@ -172,9 +174,10 @@ export function MonthCalendar({ initial, month: shownMonth, selected, today, mar
                           style={[
                             styles.day,
                             { backgroundColor: pressed && !disabled && !isSelected ? colors.surfaceMuted : fill },
+                            done && { borderWidth: 1.5, borderColor: colors.accent },
                             isToday && !isSelected && { borderWidth: 1.5, borderColor: colors.text },
                           ]}>
-                          <Text style={[type.small as TextStyle, styles.tabular, { color: foreground, fontWeight: isToday ? '700' : '400' }]}>
+                          <Text style={[type.small as TextStyle, styles.tabular, { color: foreground, fontWeight: isToday || done ? '700' : '400' }]}>
                             {date.day}
                           </Text>
                         </View>

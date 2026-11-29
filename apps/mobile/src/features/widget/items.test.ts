@@ -3,9 +3,10 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
+import { STOPWATCH_MAX_SECONDS } from '../focus/model.ts';
 import {
-  adjustCalendar, buildWidgetMeta, calendarDateLabel, calendarDateRows, calendarGrid, focusState, habitToday,
-  snapshotTasks, todayOverview, todayWidgetItems, upcomingRows, widgetDate, widgetRows, type WidgetTask,
+  adjustCalendar, buildWidgetMeta, calendarDateLabel, calendarDateRows, calendarGrid, completedFocusEnd, focusState, habitToday,
+  snapshotTasks, staleFocusFinish, todayOverview, todayWidgetItems, upcomingRows, widgetDate, widgetRows, type WidgetTask,
 } from './items.ts';
 
 // Local stand-in for the backend recurrence engine so this mobile unit test only depends on apps/mobile packages.
@@ -164,3 +165,41 @@ test('calendarDateRows lists real tasks and repeat previews for a selected calen
   assert.equal(calendarDateLabel('2026-11-26'), '11월 26일 (목)');
 });
 
+
+test('widget 완료 records the net time, capped at the planned length; a stopwatch has no cap', () => {
+  const startedAt = '2026-11-21T09:00:00Z';
+  const start = Date.parse(startedAt);
+  const run = { id: 's', startedAt, plannedSeconds: 25 * 60 };
+  const noPause = { pausedAt: null, pausedMs: 0 };
+  // Tapped 40 minutes in: the round only lasted 25.
+  assert.equal(completedFocusEnd(run, noPause, start + 40 * 60_000), start + 25 * 60_000);
+  // Tapped 20 minutes in after a 5-minute pause: 15 minutes of focus.
+  assert.equal(completedFocusEnd(run, { pausedAt: null, pausedMs: 5 * 60_000 }, start + 20 * 60_000), start + 15 * 60_000);
+  // Tapped while paused: ends where it was paused.
+  assert.equal(completedFocusEnd(run, { pausedAt: start + 10 * 60_000, pausedMs: 0 }, start + 30 * 60_000), start + 10 * 60_000);
+  const stopwatch = { ...run, plannedSeconds: STOPWATCH_MAX_SECONDS };
+  assert.equal(completedFocusEnd(stopwatch, noPause, start + 90 * 60_000), start + 90 * 60_000);
+  assert.equal(completedFocusEnd(run, noPause, start), start + 1000);
+});
+
+test('a stale session: completed at its planned end, a stopwatch cancelled, a paused one ended where it paused', () => {
+  const startedAt = '2026-11-21T09:00:00Z';
+  const start = Date.parse(startedAt);
+  const run = { id: 's', startedAt, plannedSeconds: 25 * 60 };
+  const noPause = { pausedAt: null, pausedMs: 0 };
+  assert.equal(staleFocusFinish(run, noPause, start + 10 * 60_000), null);
+  assert.deepEqual(staleFocusFinish(run, noPause, start + 60 * 60_000), { status: 'completed', endedAt: start + 25 * 60_000 });
+  // Resumed after a 10-minute pause: still running at minute 30.
+  assert.equal(staleFocusFinish(run, { pausedAt: null, pausedMs: 10 * 60_000 }, start + 30 * 60_000), null);
+  assert.deepEqual(staleFocusFinish(run, { pausedAt: null, pausedMs: 10 * 60_000 }, start + 40 * 60_000),
+    { status: 'completed', endedAt: start + 25 * 60_000 });
+  // Paused at minute 12 after 2 paused minutes: 10 minutes of focus.
+  assert.deepEqual(staleFocusFinish(run, { pausedAt: start + 12 * 60_000, pausedMs: 2 * 60_000 }, start + 60 * 60_000),
+    { status: 'completed', endedAt: start + 10 * 60_000 });
+  // Paused 30 seconds in: a false start.
+  assert.equal(staleFocusFinish(run, { pausedAt: start + 30_000, pausedMs: 0 }, start + 60 * 60_000)?.status, 'cancelled');
+  const stopwatch = { ...run, plannedSeconds: STOPWATCH_MAX_SECONDS };
+  assert.equal(staleFocusFinish(stopwatch, noPause, start + 60 * 60_000), null);
+  assert.deepEqual(staleFocusFinish(stopwatch, noPause, start + 9 * 3_600_000),
+    { status: 'cancelled', endedAt: start + STOPWATCH_MAX_SECONDS * 1000 });
+});

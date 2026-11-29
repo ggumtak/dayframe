@@ -1,7 +1,7 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  Pressable, RefreshControl, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, Switch, Text, type TextStyle, TextInput, View,
+  BackHandler, Pressable, RefreshControl, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, Switch, Text, type TextStyle, TextInput, View,
 } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import Svg, { Circle } from 'react-native-svg';
@@ -20,7 +20,7 @@ import {
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
-import { useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { BatchBar } from '@/features/tasks/BatchBar';
 import { LIST_COLORS, listColor, listColorEntry } from '@/features/tasks/listColors';
@@ -109,6 +109,8 @@ export default function Inbox() {
   const [pickingSort, setPickingSort] = useState(false);
   const [projectMenu, setProjectMenu] = useState(false);
   const [savedViewMenu, setSavedViewMenu] = useState(false);
+  const [listMenu, setListMenu] = useState(false);
+  const [pickingSavedFilter, setPickingSavedFilter] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
   const [checklistDoneCollapsed, setChecklistDoneCollapsed] = useState(false);
@@ -130,6 +132,19 @@ export default function Inbox() {
   useTabScrollTop('inbox', scrollRef);
 
   const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null);
+  // Selection belongs to this screen: Android back leaves it first, and switching tabs ends it (and brings the FAB back).
+  const selecting = selectedIds !== null;
+  useFocusEffect(useCallback(() => {
+    if (!selecting) return undefined;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSelectedIds(null);
+      return true;
+    });
+    return () => {
+      back.remove();
+      setSelectedIds(null);
+    };
+  }, [selecting]));
 
   const [editor, setEditor] = useState<{ mode: 'create' } | { mode: 'rename'; id: string } | null>(null);
   const [projectName, setProjectName] = useState('');
@@ -616,7 +631,7 @@ export default function Inbox() {
     [orderedProjects, pinnedViews],
   );
 
-  const anySheetOpen = pickingSort || projectMenu || savedViewMenu || showTemplates || pickingDoneWindow
+  const anySheetOpen = pickingSort || projectMenu || savedViewMenu || listMenu || pickingSavedFilter || showTemplates || pickingDoneWindow
     || !!editor || !!sectionEditor || !!managingSection || confirmDelete || !!triageIds
     || !!sheets.scheduling || !!sheets.menu;
 
@@ -725,29 +740,7 @@ export default function Inbox() {
     <Screen>
       <Header
         title={title}
-        right={(
-          <View style={{ flexDirection: 'row' }}>
-            {tasks.length > 0 ? (
-              <IconButton
-                name="check-square" label="여러 개 선택"
-                onPress={() => {
-                  haptic.tap();
-                  setSelectedIds((prev) => (prev ? null : new Set()));
-                }}
-                color={selectedIds ? colors.accentText : colors.textMuted} />
-            ) : null}
-            <IconButton name="bookmark" label="체크리스트 템플릿" onPress={() => setShowTemplates(true)} color={colors.textMuted} />
-            <IconButton
-              name="sliders" label="정렬" onPress={() => setPickingSort(true)}
-              color={sort !== 'manual' ? colors.accentText : colors.textMuted} />
-            <IconButton name="search" label="검색" onPress={() => router.push('/search')} color={colors.textMuted} />
-            {selected ? (
-              <IconButton name="more-horizontal" label="목록 관리" onPress={() => setProjectMenu(true)} color={colors.textMuted} />
-            ) : activeSavedFilter ? (
-              <IconButton name="more-horizontal" label="스마트 뷰 관리" onPress={() => setSavedViewMenu(true)} color={colors.textMuted} />
-            ) : null}
-          </View>
-        )} />
+        right={<IconButton name="more-horizontal" label="더 보기" onPress={() => setListMenu(true)} color={colors.textMuted} />} />
 
       <View style={styles.chipStripRow}>
         <PlainScroll
@@ -787,7 +780,7 @@ export default function Inbox() {
             );
           })}
         </PlainScroll>
-        <View style={{ paddingRight: space.md, paddingBottom: space.xs }}>
+        <View style={{ paddingLeft: space.xs, paddingRight: space.md, paddingBottom: space.xs }}>
           <IconButton
             name="plus" label="새 목록 만들기" size={18} color={colors.textMuted}
             onPress={openCreate}
@@ -815,29 +808,17 @@ export default function Inbox() {
           {filterOptions.map((option) => (
             <FilterPill
               key={option.value} label={option.label}
-              count={option.value === 'all' ? undefined : filterCounts[option.value]}
+              count={option.value === 'due' ? filterCounts.due : undefined}
               selected={listFilter === option.value}
               onPress={() => selectFilter(option.value)} />
           ))}
         </PlainScroll>
       ) : null}
 
-      {!selectedIds && effectiveScope === 'inbox' && scopeRoots.length >= 2 ? (
-        <Pressable
-          accessibilityRole="button" accessibilityLabel={`미분류 ${scopeRoots.length}개 정리`}
-          onPress={openTriage}
-          style={({ pressed }) => [styles.triageRow, { opacity: pressed ? 0.6 : 1 }]}>
-          <Icon name="zap" size={14} color={colors.accentText} />
-          <Txt variant="smallStrong" tone="accent">미분류 정리</Txt>
-          <Txt variant="smallStrong" tone="accent" tabular>{scopeRoots.length}</Txt>
-          <Icon name="chevron-right" size={14} color={colors.accentText} />
-        </Pressable>
-      ) : null}
-
       {isLoading ? <Loading /> : (
         <ScrollView
           ref={scrollRef}
-          contentContainerStyle={{ paddingBottom: selectedIds ? 180 : 140, flexGrow: 1 }}
+          contentContainerStyle={{ paddingBottom: selectedIds ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
           {tasks.length === 0 && listFilter !== 'all' ? (
             <EmptyState
@@ -1039,6 +1020,82 @@ export default function Inbox() {
           onCancel={() => setSelectedIds(null)} />
       ) : null}
 
+      <Sheet visible={listMenu} onClose={() => setListMenu(false)}>
+        <Row
+          icon="search" label="검색"
+          onPress={() => {
+            setListMenu(false);
+            router.push('/search');
+          }} />
+        {savedFilters.length > 0 ? (
+          <Row
+            icon="filter" label="저장된 필터"
+            onPress={() => {
+              setListMenu(false);
+              setPickingSavedFilter(true);
+            }} />
+        ) : null}
+        <Row
+          icon="sliders" label="보기 옵션" detail={sort !== 'manual' ? sortLabels[sort] : undefined}
+          onPress={() => {
+            setListMenu(false);
+            setPickingSort(true);
+          }} />
+        {tasks.length > 0 ? (
+          <Row
+            icon="check-square" label="여러 개 선택"
+            onPress={() => {
+              haptic.tap();
+              setListMenu(false);
+              setSelectedIds(new Set());
+            }} />
+        ) : null}
+        {effectiveScope === 'inbox' && scopeRoots.length >= 2 ? (
+          <Row
+            icon="zap" label="미분류 정리"
+            onPress={() => {
+              setListMenu(false);
+              openTriage();
+            }} />
+        ) : null}
+        <Row
+          icon="bookmark" label="체크리스트 템플릿"
+          onPress={() => {
+            setListMenu(false);
+            setShowTemplates(true);
+          }} />
+        {selected ? (
+          <Row
+            icon="edit-2" label="목록 관리"
+            onPress={() => {
+              setListMenu(false);
+              setProjectMenu(true);
+            }} />
+        ) : activeSavedFilter ? (
+          <Row
+            icon="edit-2" label="필터 관리"
+            onPress={() => {
+              setListMenu(false);
+              setSavedViewMenu(true);
+            }} />
+        ) : null}
+      </Sheet>
+
+      <Sheet visible={pickingSavedFilter} onClose={() => setPickingSavedFilter(false)} title="저장된 필터">
+        <PlainScroll style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
+          {savedFilters.map((filter) => (
+            <Row
+              key={filter.id} icon={savedFilterIcon(filter.icon)} label={filter.name}
+              trailing={effectiveScope === VIEW_PREFIX + filter.id ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+              onPress={() => {
+                haptic.tap();
+                setPickingSavedFilter(false);
+                selectScope(VIEW_PREFIX + filter.id);
+              }} />
+          ))}
+        </PlainScroll>
+      </Sheet>
+
       <TemplatesSheet
         visible={showTemplates} onClose={() => setShowTemplates(false)}
         projectId={selected?.id ?? null} />
@@ -1180,7 +1237,7 @@ export default function Inbox() {
           }} />
       </Sheet>
 
-      <Sheet visible={pickingSort} onClose={() => setPickingSort(false)} title="정렬">
+      <Sheet visible={pickingSort} onClose={() => setPickingSort(false)} title="보기 옵션">
         {(['manual', 'smart', 'schedule', 'priority', 'title'] as SortMode[]).map((option) => (
           <Row
             key={option}
@@ -1283,13 +1340,13 @@ export default function Inbox() {
                 showToast(`‘${target.name}’ 고정을 해제했습니다.`);
               }} />
             <Row
-              icon="trash-2" label="뷰 삭제" tone="danger"
+              icon="trash-2" label="필터 삭제" tone="danger"
               onPress={() => {
                 const target = activeSavedFilter;
                 setSavedViewMenu(false);
                 selectScope('inbox');
                 deleteSavedFilter(target.id);
-                showToast(`‘${target.name}’ 스마트 뷰를 삭제했습니다.`);
+                showToast(`‘${target.name}’ 필터를 삭제했습니다.`);
               }} />
           </>
         ) : null}
@@ -1469,7 +1526,7 @@ function FilterPill({ label, count, selected, onPress }: { label: string; count?
         styles.filterPill,
         { backgroundColor: selected ? colors.surfaceMuted : 'transparent', opacity: pressed ? 0.6 : 1 },
       ]}>
-      <Txt variant="smallStrong" tone={selected ? 'default' : 'muted'} style={{ fontWeight: selected ? '600' : '500' }}>{label}</Txt>
+      <Txt variant="smallStrong" tone={selected ? 'default' : 'faint'} style={{ fontWeight: selected ? '600' : '500' }}>{label}</Txt>
       {count ? <Txt variant="caption" tone="faint" tabular>{count}</Txt> : null}
     </Pressable>
   );
@@ -1480,7 +1537,6 @@ const styles = StyleSheet.create({
   projectChipWrap: { flexDirection: 'row', alignItems: 'center' },
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingTop: 2, paddingBottom: space.xs },
   progressHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  triageRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, paddingLeft: space.lg, paddingRight: space.md, paddingVertical: 8 },
   filterPill: { height: 30, paddingHorizontal: 10, borderRadius: radius.sm, flexDirection: 'row', alignItems: 'center', gap: 4 },
   triageCard: {
     borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, padding: space.md, gap: 4,

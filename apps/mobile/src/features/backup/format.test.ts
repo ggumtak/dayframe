@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import type { FocusSession, Habit, HabitLog, Project, Section, Tag, Task } from '../../lib/shared.ts';
+import {
+  type BackupServerData, backupFileName, buildBackup, habitLogInputFor, isDeviceStoreKey, parseBackup, planRestore, planSize,
+  plannedSecondsFor, type ServerSnapshot, taskInputFor,
+} from './format.ts';
+
+const base = { user_id: 'u', created_at: '2026-11-01T00:00:00Z' };
+const project = (id: string, name: string): Project => ({ ...base, id, name, position: 0 });
+const section = (id: string, name: string, project_id: string): Section => ({ ...base, id, name, position: 0, project_id });
+const tag = (id: string, name: string): Tag => ({ ...base, id, name });
+const task = (id: string, over: Partial<Task> = {}): Task => ({
+  ...base, id, project_id: null, section_id: null, parent_task_id: null, title: 'T ' + id, notes: null, priority: 4, position: 0,
+  due_at: null, all_day: false, timezone: 'Asia/Seoul', recurrence_rule: null, recurrence_mode: 'schedule', recurrence_anchor_at: null,
+  recurrence_local_time: null, occurrence_at: null, duration_minutes: null, completed_at: null, updated_at: base.created_at, ...over,
+});
+const habit = (id: string): Habit => ({ ...base, id, name: 'H ' + id, cadence: 'daily', target_count: 1, timezone: 'Asia/Seoul', start_date: '2026-11-01', archived_at: null });
+const log = (habit_id: string, log_date: string, over: Partial<HabitLog> = {}): HabitLog => ({
+  user_id: 'u', habit_id, log_date, status: 'completed', count: 1, created_at: base.created_at, ...over,
+});
+const focus = (id: string, status: FocusSession['status'] = 'completed'): FocusSession => ({
+  ...base, id, task_id: null, habit_id: null, started_at: '2026-11-02T00:00:00Z', ended_at: null, planned_seconds: 1500, status,
+});
+
+const empty: BackupServerData = {
+  profile: null, projects: [], sections: [], tags: [], tasks: [], task_tags: [], task_completions: [], habits: [], habit_logs: [], focus_sessions: [],
+};
+const emptyServer: ServerSnapshot = { projects: [], sections: [], tags: [], tasks: [], task_tags: [], habits: [], habit_logs: [], focus_sessions: [] };
+
+test('device rows exclude the sign-in, the query cache and install-only rows', () => {
+  assert.equal(isDeviceStoreKey('dayframe-personal-prefs-v1'), true);
+  assert.equal(isDeviceStoreKey('dayframe-theme'), true);
+  assert.equal(isDeviceStoreKey('dayframe-auth'), false);
+  assert.equal(isDeviceStoreKey('dayframe-auth-code-verifier'), false);
+  assert.equal(isDeviceStoreKey('dayframe-query-cache'), false);
+  assert.equal(isDeviceStoreKey('dayframe-error-log'), false);
+  assert.equal(isDeviceStoreKey('other-app'), false);
+});
+
+test('a built backup reads back the same', () => {
+  const backup = buildBackup({ ...empty, tasks: [task('a')] }, { 'dayframe-theme': 'dark', 'dayframe-auth': 'secret' },
+    { version: '1.0.0 · 10000', update: '기본 번들' }, new Date('2026-11-28T06:00:00Z'));
+  assert.deepEqual(Object.keys(backup.device), ['dayframe-theme']);
+  const parsed = parseBackup(JSON.stringify(backup));
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.backup, backup);
+});
+
+test('files that are not a backup, or from a newer app, are refused', () => {
+  assert.deepEqual(parseBackup('nope'), { ok: false, reason: 'not-json' });
+  assert.deepEqual(parseBackup('{"format":"other","version":1,"server":{}}'), { ok: false, reason: 'not-backup' });
+  assert.deepEqual(parseBackup('{"format":"dayframe-backup","version":2,"server":{}}'), { ok: false, reason: 'newer-version' });
+  const sparse = parseBackup('{"format":"dayframe-backup","version":1,"server":{"tasks":[{"id":"a","title":"x"},{"title":"no id"}]}}');
+  assert.ok(sparse.ok);
+  assert.equal(sparse.backup.server.tasks.length, 1);
+  assert.deepEqual(sparse.backup.server.habits, []);
+});
+
+test('the file name sorts by date', () => {
+  assert.equal(backupFileName(new Date(2026, 10, 8, 9, 5)), 'dayframe-backup-2026-11-08-0905.json');
+});
+
+test('restore adds only what the server lacks, matching lists and tags by name', () => {
+  const backup: BackupServerData = {
+    ...empty,
+    projects: [project('p1', '집'), project('p2', '회사')],
+    sections: [section('s1', '이번 주', 'p1'), section('s2', '나중', 'p2')],
+    tags: [tag('t1', '건강'), tag('t2', '외출')],
+    tasks: [task('child', { parent_task_id: 'parent' }), task('parent', { project_id: 'p1', section_id: 's1' }), task('kept')],
+    task_tags: [{ user_id: 'u', task_id: 'parent', tag_id: 't1' }, { user_id: 'u', task_id: 'kept', tag_id: 't2' }],
+    habits: [habit('h1'), habit('h2')],
+    habit_logs: [log('h1', '2026-11-27'), log('h1', '2026-11-26'), log('gone', '2026-11-26')],
+    focus_sessions: [focus('f1'), focus('f2'), focus('live', 'running')],
+  };
+  const server: ServerSnapshot = {
+    ...emptyServer,
+    projects: [project('server-home', '집')],
+    sections: [section('server-week', '이번 주', 'server-home')],
+    tags: [tag('t2', '외출')],
+    tasks: [task('kept')],
+    task_tags: [{ user_id: 'u', task_id: 'kept', tag_id: 't2' }],
+    habits: [habit('h1')],
+    habit_logs: [log('h1', '2026-11-27')],
+    focus_sessions: [focus('f1')],
+  };
+  const plan = planRestore(backup, server);
+  assert.deepEqual([...plan.projectIds], [['p1', 'server-home']]);
+  assert.deepEqual([...plan.sectionIds], [['s1', 'server-week']]);
+  assert.deepEqual(plan.projects.map((row) => row.id), ['p2']);
+  assert.deepEqual(plan.sections.map((row) => row.id), ['s2']);
+  assert.deepEqual(plan.tags.map((row) => row.id), ['t1']);
+  assert.deepEqual(plan.tasks.map((row) => row.id), ['parent', 'child']);
+  assert.deepEqual(plan.taskTags.map((row) => row.task_id), ['parent']);
+  assert.deepEqual(plan.habits.map((row) => row.id), ['h2']);
+  assert.deepEqual(plan.habitLogs.map((row) => row.log_date), ['2026-11-26']);
+  assert.deepEqual(plan.focusSessions.map((row) => row.id), ['f2']);
+  assert.equal(planSize(plan), 9);
+  assert.equal(planSize(planRestore(backup, { ...emptyServer, ...backup })), 0);
+});
+
+test('a restored task points at the server lists and drops links that no longer exist', () => {
+  const plan = { projectIds: new Map([['p1', 'server-home']]), sectionIds: new Map<string, string>() };
+  const input = taskInputFor(task('a', { project_id: 'p1', section_id: 's-gone' }), plan, new Set());
+  assert.equal(input.project_id, 'server-home');
+  assert.equal(input.section_id, null);
+  const orphan = taskInputFor(task('b', { parent_task_id: 'missing' }), plan, new Set());
+  assert.equal(orphan.parent_task_id, null);
+  const child = taskInputFor(task('c', { parent_task_id: 'a', project_id: 'p1' }), plan, new Set(['a']));
+  assert.equal(child.parent_task_id, 'a');
+  assert.equal(child.project_id, null);
+});
+
+test('check-ins and focus lengths are kept inside what the API accepts', () => {
+  assert.deepEqual(habitLogInputFor(log('h', '2026-11-01', { count: 0 })), { status: 'completed', count: 1 });
+  assert.deepEqual(habitLogInputFor(log('h', '2026-11-01', { status: 'skipped', count: 3 })), { status: 'skipped', count: 0 });
+  assert.equal(plannedSecondsFor({ ...focus('f'), planned_seconds: 10 }), 60);
+  assert.equal(plannedSecondsFor({ ...focus('f'), planned_seconds: 99_999 }), 28_800);
+});

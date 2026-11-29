@@ -1,23 +1,17 @@
-import { Platform, View } from 'react-native';
+import { ActivityIndicator, Platform, View } from 'react-native';
 
-import { Button, Card, Icon, ProgressBar, Txt } from '@/components/ui';
+import { Button, Card, IconButton, ProgressBar, Row, Txt } from '@/components/ui';
 import { space, useTheme } from '@/theme';
 
 import { useOtaPending } from './ota';
 import { useUpdate } from './useUpdate';
 import { updateDateLabel } from './version';
 
-function checkedLabel(timestamp: number): string {
-  if (!timestamp) return '아직 확인 전';
-  const minutes = Math.floor((Date.now() - timestamp) / 60000);
-  if (minutes < 1) return '방금 확인';
-  if (minutes < 60) return minutes + '분 전 확인';
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? hours + '시간 전 확인' : Math.floor(hours / 24) + '일 전 확인';
-}
-
-/** Settings card: current version, the check button, release notes, and the update flow itself. */
-export function UpdateCard() {
+/**
+ * Settings: while the app is up to date, one row ("최신 버전 1.9.0" and a check button; `hideVersion` drops the number
+ * where the screen shows it already); otherwise a card with the release notes and the update flow itself.
+ */
+export function UpdateCard({ hideVersion = false }: { hideVersion?: boolean }) {
   const { colors } = useTheme();
   const update = useUpdate();
   const { release, phase, installed } = update;
@@ -27,44 +21,55 @@ export function UpdateCard() {
   // "1.9.0 · 11월 24일 업데이트" while running an over-the-air update, "1.9.0 (10900)" on the APK's own code.
   const updated = updateDateLabel(update.runningUpdateDate, new Date());
   const current = (installed.version ?? '알 수 없음') + (updated ? ` · ${updated}` : installed.build ? ` (${installed.build})` : '');
-  const title = otaReady ? '업데이트가 준비되었습니다' : update.available ? `새 버전 ${release?.version}` : '최신 버전입니다';
+  const quiet = !otaReady && !update.available && phase.name === 'idle' && update.ota !== 'downloading';
+
+  if (quiet) {
+    return (
+      <View>
+        <Row
+          icon="check-circle" label="최신 버전" detail={hideVersion ? undefined : current}
+          trailing={update.isChecking ? <ActivityIndicator size="small" color={colors.textMuted} style={{ width: 40 }} /> : (
+            <IconButton name="refresh-cw" label="업데이트 확인" size={18} color={colors.textMuted} onPress={update.check} />
+          )} />
+        {update.checkFailed && !update.isChecking ? (
+          <Txt variant="small" tone="danger" style={{ paddingBottom: space.sm }}>업데이트 정보를 가져오지 못했습니다.</Txt>
+        ) : null}
+      </View>
+    );
+  }
+
+  const title = otaReady ? '업데이트 준비됨' : update.available ? `새 버전 ${release?.version}` : '최신 버전';
 
   return (
     <Card style={{ gap: space.md }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-        <View style={{ flex: 1 }}>
-          <Txt variant="bodyStrong">{title}</Txt>
-          <Txt variant="small" tone="muted">현재 {current} · {update.isChecking ? '확인 중…' : checkedLabel(update.lastChecked)}</Txt>
-        </View>
-        <Icon
-          name={otaReady || update.available ? 'download-cloud' : 'check-circle'} size={24}
-          color={colors.textMuted} />
+      <View style={{ gap: 2 }}>
+        <Txt variant="bodyStrong">{title}</Txt>
+        <Txt variant="small" tone="muted" tabular>현재 {current}</Txt>
       </View>
 
       {update.checkFailed && !update.isChecking ? (
-        <Txt variant="small" tone="danger">업데이트 정보를 가져오지 못했습니다. 인터넷 연결을 확인해 주세요.</Txt>
+        <Txt variant="small" tone="danger">업데이트 정보를 가져오지 못했습니다.</Txt>
       ) : null}
 
       {otaReady ? (
-        <Txt variant="small" tone="muted">새 버전을 다운로드했습니다. 지금 다시 시작하면 바로 적용되며, 다음에 앱을 열 때도 자동으로 적용됩니다.</Txt>
+        <Txt variant="small" tone="muted">다시 시작하면 적용됩니다.</Txt>
       ) : null}
       {update.ota === 'downloading' ? <Txt variant="small" tone="muted" accessibilityLiveRegion="polite">새 버전을 다운로드하는 중…</Txt> : null}
 
       {!otaReady && update.available && release?.notes ? (
         <View style={{ backgroundColor: colors.surfaceMuted, borderRadius: 10, padding: space.md, gap: 4 }}>
-          <Txt variant="caption" tone="muted">변경 사항</Txt>
           <Txt variant="small" numberOfLines={12}>{release.notes}</Txt>
         </View>
       ) : null}
 
       {update.required ? (
-        <Txt variant="smallStrong">이 버전은 더 이상 지원되지 않습니다. 계속 사용하려면 업데이트해 주세요.</Txt>
+        <Txt variant="smallStrong">업데이트가 필요합니다.</Txt>
       ) : null}
 
       {phase.name === 'permission' ? (
         <View style={{ gap: space.sm }}>
           <Txt variant="small" tone="muted">
-            처음 한 번만 허용하면 됩니다. 설정에서 ‘이 출처 허용’을 켜고 돌아오면 다운로드가 자동으로 시작됩니다.
+            ‘이 출처 허용’을 켜고 돌아오면 다운로드가 시작됩니다.
           </Txt>
           <Button label="설치 권한 설정 열기" icon="shield" onPress={update.openPermissionSettings} />
           <Button label="취소" kind="ghost" onPress={update.cancel} />
@@ -102,7 +107,7 @@ export function UpdateCard() {
               icon="download" onPress={update.start} style={{ flex: 1 }} />
           ) : null}
           <Button
-            label="업데이트 확인" kind={update.action === 'none' ? 'primary' : 'secondary'} icon="refresh-cw"
+            label="업데이트 확인" kind="secondary" icon="refresh-cw"
             loading={update.isChecking} onPress={update.check} style={{ flex: 1 }} />
         </View>
       )}

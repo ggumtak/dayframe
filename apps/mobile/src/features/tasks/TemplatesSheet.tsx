@@ -367,10 +367,9 @@ export function TemplatesSheet({
                             styles.miniBox,
                             {
                               borderColor: checked ? colors.accent : colors.control,
-                              backgroundColor: checked ? colors.accent : 'transparent',
                             },
                           ]}>
-                          {checked ? <Icon name="check" size={12} color={colors.onAccent} /> : null}
+                          {checked ? <Icon name="check" size={12} color={colors.accentText} /> : null}
                         </View>
                         <Txt
                           variant="body"

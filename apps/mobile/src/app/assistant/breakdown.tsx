@@ -15,10 +15,9 @@ function Picker({ tasks, subtasks }: { tasks: Task[]; subtasks: Map<string, Task
   const { colors } = useTheme();
   const sorted = useMemo(() => tasks.slice().sort((a, b) => a.priority - b.priority
     || (a.due_at ?? '9999').localeCompare(b.due_at ?? '9999')).slice(0, 60), [tasks]);
-  if (!sorted.length) return <EmptyState icon="inbox" title="쪼갤 할 일이 없습니다" message="할 일을 먼저 추가해 주세요." />;
+  if (!sorted.length) return <EmptyState title="할 일 없음" />;
   return (
     <>
-      <Txt variant="small" tone="muted">어떤 할 일을 나눌까요? 막막하거나 오래 미뤄 둔 일을 선택해 보세요.</Txt>
       {sorted.map((task) => {
         const due = formatDue(task);
         const subs = subtasks.get(task.id)?.length ?? 0;
@@ -57,7 +56,7 @@ export default function Breakdown() {
   else body = <Picker tasks={roots} subtasks={children} />;
 
   return (
-    <AiScreen title="큰 일 쪼개기" subtitle={task?.title}>
+    <AiScreen title={task?.title ?? '큰 일 쪼개기'}>
       <KeyGate>{body}</KeyGate>
     </AiScreen>
   );

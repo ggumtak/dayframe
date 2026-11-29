@@ -1,0 +1,220 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Directory, File, Paths } from 'expo-file-system';
+import { Platform } from 'react-native';
+
+import { queryClient } from '@/data/client';
+import { appInfo } from '@/features/diagnostics/appInfo';
+import { api, ApiFailure, isUnreachable } from '@/lib/api';
+import { uuid } from '@/lib/ids';
+import type { HabitLog, Project, Section, Tag } from '@/lib/shared';
+
+import {
+  type BackupFile, type BackupServerData, backupFileName, buildBackup, habitLogInputFor, isDeviceStoreKey, parseBackup,
+  type ParseResult, plannedSecondsFor, planRestore, planSize, type RestorePlan, type ServerSnapshot, taskInputFor,
+} from './format';
+
+const FOLDER_KEY = 'dayframe-backup-folder';
+const EPOCH = '1970-01-01T00:00:00Z';
+
+/** Every row the server keeps for this account. Needs a connection. */
+async function serverData(): Promise<BackupServerData> {
+  const [profile, projects, sections, tags, open, completed, taskTags, completions, habits, focusSessions] = await Promise.all([
+    api.me(), api.projects(), api.sections(), api.tags(), api.openTasks(), api.completedTasks(), api.taskTags(),
+    api.completionsSince(EPOCH), api.habits(), api.focusSessions(),
+  ]);
+  const habitLogs: HabitLog[] = [];
+  for (const habit of habits) habitLogs.push(...await api.habitLogs(habit.id));
+  return {
+    profile, projects, sections, tags, tasks: [...open, ...completed], task_tags: taskTags, task_completions: completions,
+    habits, habit_logs: habitLogs, focus_sessions: focusSessions,
+  };
+}
+
+async function deviceData(): Promise<Record<string, string>> {
+  const keys = (await AsyncStorage.getAllKeys()).filter(isDeviceStoreKey);
+  const pairs = await AsyncStorage.multiGet(keys);
+  return Object.fromEntries(pairs.filter((pair): pair is [string, string] => pair[1] !== null));
+}
+
+const cancelled = (error: unknown) => error instanceof Error && /cancel/i.test(error.message);
+
+export type ExportResult = { saved: true; name: string } | { saved: false };
+
+/**
+ * Writes the backup as one JSON file. On Android the owner picks the folder (the system's folder picker, so the
+ * file lands where a file manager or Drive can reach it); the folder is offered again next time.
+ */
+export async function exportBackup(): Promise<ExportResult> {
+  const now = new Date();
+  const backup = buildBackup(await serverData(), await deviceData(), appInfo(), now);
+  const text = JSON.stringify(backup);
+  const name = backupFileName(now);
+  if (Platform.OS !== 'android') {
+    await new File(Paths.document, name).write(text);
+    return { saved: true, name };
+  }
+  let folder: Directory;
+  try {
+    const last = await AsyncStorage.getItem(FOLDER_KEY).catch(() => null);
+    folder = await Directory.pickDirectoryAsync(last ?? undefined);
+  } catch (error) {
+    if (cancelled(error)) return { saved: false };
+    throw error;
+  }
+  AsyncStorage.setItem(FOLDER_KEY, folder.uri).catch(() => {});
+  const file = folder.createFile(name, 'application/json');
+  await file.write(text);
+  return { saved: true, name };
+}
+
+export type PickResult = ParseResult | { ok: false; reason: 'cancelled' | 'unreadable' };
+
+/** Lets the owner choose a backup file and checks it. Nothing is changed yet. */
+export async function pickBackup(): Promise<PickResult> {
+  const picked = await File.pickFileAsync({ mimeTypes: ['application/json', 'text/plain', 'application/octet-stream'] });
+  if (picked.canceled) return { ok: false, reason: 'cancelled' };
+  let text: string;
+  try {
+    text = await picked.result.text();
+  } catch {
+    return { ok: false, reason: 'unreadable' };
+  }
+  return parseBackup(text);
+}
+
+/** Short summary for the confirmation: "11월 28일 백업 · 할 일 120개 · 습관 5개". */
+export function describeBackup(backup: BackupFile): string {
+  const date = new Date(backup.exported_at);
+  const parts = [Number.isNaN(date.getTime()) ? '백업' : `${date.getMonth() + 1}월 ${date.getDate()}일 백업`];
+  const { tasks, habits } = backup.server;
+  if (tasks.length) parts.push(`할 일 ${tasks.length}개`);
+  if (habits.length) parts.push(`습관 ${habits.length}개`);
+  return parts.join(' · ');
+}
+
+export interface RestoreResult {
+  /** Server rows created and device settings written. */
+  restored: number;
+  /** Rows the server refused (for example a link to something deleted since). */
+  skipped: number;
+  deviceRestored: boolean;
+}
+
+/** A row that is already there, or that the server will never accept, is passed over; anything else stops the run. */
+async function attempt(run: () => Promise<unknown>, tally: { done: number; skipped: number }): Promise<boolean> {
+  try {
+    await run();
+    tally.done += 1;
+    return true;
+  } catch (error) {
+    if (isUnreachable(error) || (error instanceof ApiFailure && (error.status >= 500 || error.status === 401 || error.status === 429))) throw error;
+    if (!(error instanceof ApiFailure && error.status === 409)) tally.skipped += 1;
+    return false;
+  }
+}
+
+async function createNamed<T extends Project | Section | Tag>(
+  create: () => Promise<T>, findExisting: () => Promise<T | undefined>, tally: { done: number; skipped: number },
+): Promise<T | undefined> {
+  try {
+    const row = await create();
+    tally.done += 1;
+    return row;
+  } catch (error) {
+    if (error instanceof ApiFailure && error.status === 409) return findExisting();
+    if (isUnreachable(error) || (error instanceof ApiFailure && error.status >= 500)) throw error;
+    tally.skipped += 1;
+    return undefined;
+  }
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+async function restoreServer(plan: RestorePlan, serverTaskIds: Set<string>, serverHabitIds: Set<string>) {
+  const tally = { done: 0, skipped: 0 };
+  for (const project of plan.projects) {
+    const row = await createNamed(() => api.createProject({ name: project.name, position: project.position }),
+      async () => (await api.projects()).find((item) => sameName(item.name, project.name)), tally);
+    if (row) plan.projectIds.set(project.id, row.id);
+  }
+  for (const section of plan.sections) {
+    const projectId = plan.projectIds.get(section.project_id) ?? section.project_id;
+    const row = await createNamed(() => api.createSection({ project_id: projectId, name: section.name, position: section.position }),
+      async () => (await api.sections()).find((item) => item.project_id === projectId && sameName(item.name, section.name)), tally);
+    if (row) plan.sectionIds.set(section.id, row.id);
+  }
+  for (const tag of plan.tags) {
+    const row = await createNamed(() => api.createTag(tag.name),
+      async () => (await api.tags()).find((item) => sameName(item.name, tag.name)), tally);
+    if (row) plan.tagIds.set(tag.id, row.id);
+  }
+
+  const taskIds = new Set(serverTaskIds);
+  for (const task of plan.tasks) {
+    const created = await attempt(async () => {
+      const row = await api.createTask(taskInputFor(task, plan, taskIds));
+      // Completed one-off tasks come back completed. The server keeps a completion time within the last 30 days.
+      if (task.completed_at && !task.recurrence_rule) {
+        await api.completeTask(row.id, { request_id: uuid(), expected_updated_at: row.updated_at, completed_at: task.completed_at });
+      }
+    }, tally);
+    if (created) taskIds.add(task.id);
+  }
+  for (const link of plan.taskTags) {
+    const tagId = plan.tagIds.get(link.tag_id);
+    if (!tagId || !taskIds.has(link.task_id)) continue;
+    await attempt(() => api.attachTag(link.task_id, tagId), tally);
+  }
+
+  const habitIds = new Set(serverHabitIds);
+  for (const habit of plan.habits) {
+    const created = await attempt(async () => {
+      await api.createHabit({
+        id: habit.id, name: habit.name, cadence: habit.cadence, timezone: habit.timezone,
+        target_count: habit.target_count, start_date: habit.start_date,
+      });
+      if (habit.archived_at) await api.updateHabit(habit.id, { archive: true });
+    }, tally);
+    if (created) habitIds.add(habit.id);
+  }
+  for (const log of plan.habitLogs) {
+    if (!habitIds.has(log.habit_id)) continue;
+    await attempt(() => api.setHabitLog(log.habit_id, log.log_date, habitLogInputFor(log)), tally);
+  }
+
+  for (const session of plan.focusSessions) {
+    await attempt(async () => {
+      await api.startFocus({
+        id: session.id, started_at: session.started_at, planned_seconds: plannedSecondsFor(session),
+        task_id: session.task_id && taskIds.has(session.task_id) ? session.task_id : null,
+        habit_id: !session.task_id && session.habit_id && habitIds.has(session.habit_id) ? session.habit_id : null,
+      });
+      if (session.status !== 'running') {
+        await api.finishFocus(session.id, { status: session.status, ...(session.ended_at ? { ended_at: session.ended_at } : {}) });
+      }
+    }, tally);
+  }
+  return tally;
+}
+
+/**
+ * Restores a checked backup: device settings first, then every server row that is missing, with its own ID where
+ * the API allows one (lists, sections and tags are matched by name or created anew). Nothing on the server is
+ * changed or deleted, so running it twice adds nothing the second time.
+ */
+export async function restoreBackup(backup: BackupFile): Promise<RestoreResult> {
+  const devicePairs = Object.entries(backup.device).filter(([key]) => isDeviceStoreKey(key));
+  if (devicePairs.length) await AsyncStorage.multiSet(devicePairs);
+
+  const current = await serverData();
+  const snapshot: ServerSnapshot = {
+    projects: current.projects, sections: current.sections, tags: current.tags, tasks: current.tasks, task_tags: current.task_tags,
+    habits: current.habits, habit_logs: current.habit_logs, focus_sessions: current.focus_sessions,
+  };
+  const plan = planRestore(backup.server, snapshot);
+  const tally = planSize(plan) > 0
+    ? await restoreServer(plan, new Set(current.tasks.map((task) => task.id)), new Set(current.habits.map((habit) => habit.id)))
+    : { done: 0, skipped: 0 };
+  await queryClient.invalidateQueries();
+  return { restored: tally.done + devicePairs.length, skipped: tally.skipped, deviceRestored: devicePairs.length > 0 };
+}

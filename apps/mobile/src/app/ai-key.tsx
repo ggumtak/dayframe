@@ -18,7 +18,7 @@ const CONSOLE_URL = 'https://console.anthropic.com/settings/keys';
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={{ gap: space.sm, marginTop: space.md }}>
-      <Txt variant="section" accessibilityRole="header">{title}</Txt>
+      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
       {children}
     </View>
   );
@@ -166,15 +166,12 @@ export default function AiKeySettings() {
 
   return (
     <AiScreen title="AI 비서 설정">
-      <Section title="Anthropic API 키">
+      <Section title="API 키">
         {!ready ? null : hasKey && !editing ? (
           <Card style={{ gap: space.md }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-              <View style={[styles.keyIcon, { backgroundColor: colors.surfaceMuted }]}><Icon name="key" size={18} color={colors.textMuted} /></View>
-              <View style={{ flex: 1 }}>
-                <Txt variant="bodyStrong" accessibilityLabel="저장된 API 키">{masked}</Txt>
-                <Txt variant="small" tone="muted">기기 암호화 저장</Txt>
-              </View>
+              <Icon name="key" size={18} color={colors.textMuted} />
+              <Txt variant="bodyStrong" accessibilityLabel="저장된 API 키" style={{ flex: 1 }}>{masked}</Txt>
             </View>
             {check ? <CheckLine result={check} /> : null}
             <Button
@@ -187,7 +184,6 @@ export default function AiKeySettings() {
           </Card>
         ) : (
           <Card style={{ gap: space.sm }}>
-            {hasKey ? <Txt variant="small" tone="muted">새 키로 교체합니다.</Txt> : null}
             <KeyEditor canCancel={hasKey} onDone={() => setEditing(false)} />
           </Card>
         )}
@@ -259,7 +255,6 @@ const styles = StyleSheet.create({
   field: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.md, borderWidth: 1, paddingLeft: space.md, minHeight: 48 },
   input: { flex: 1, fontSize: 16, paddingVertical: space.sm },
   paste: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: space.md, minHeight: 44 },
-  keyIcon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   check: { flexDirection: 'row', gap: space.sm, alignItems: 'center' },
   model: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md },
   radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },

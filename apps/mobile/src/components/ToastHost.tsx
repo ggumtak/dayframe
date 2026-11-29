@@ -1,63 +1,25 @@
 import Feather from '@expo/vector-icons/Feather';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { setActiveToastTrigger, subscribeToasts, type Toast } from '@/lib/toast';
+import { dismissToast, getToastSnapshot, newToastHostId, registerToastHost, subscribeToastStore, triggerActiveToastAction } from '@/lib/toast';
 import { elevation, radius, space, type, useMotion, useTheme } from '@/theme';
 
-const DURATION = 4200;
-
-/** Renders the newest toast above the tab bar. A replaced or expired toast runs its `onDismiss`. */
+/**
+ * Renders the toast from `lib/toast` when this is the top-most mounted host (the root one, or the one inside the
+ * open Sheet), so a toast is never hidden under a sheet and never shows twice.
+ */
 export function ToastHost({ bottomOffset = 0, rightInset = 0, leftInset = 0 }: { bottomOffset?: number; rightInset?: number; leftInset?: number }) {
   const { colors, isDark } = useTheme();
   const { reduced } = useMotion();
   const insets = useSafeAreaInsets();
-  const [toast, setToast] = useState<Toast | null>(null);
-  const current = useRef<Toast | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [hostId] = useState(newToastHostId);
+  const snapshot = useSyncExternalStore(subscribeToastStore, getToastSnapshot, getToastSnapshot);
+  useEffect(() => registerToastHost(hostId), [hostId]);
 
-  const triggerActiveAction = useCallback((): boolean => {
-    const active = current.current;
-    if (!active || !active.actionLabel || !active.onAction) return false;
-    if (timer.current) {
-      clearTimeout(timer.current);
-      timer.current = null;
-    }
-    current.current = null;
-    setActiveToastTrigger(null);
-    setToast(null);
-    active.onAction();
-    return true;
-  }, []);
-
-  useEffect(() => {
-    const close = (dismissed: boolean) => {
-      if (timer.current) {
-        clearTimeout(timer.current);
-        timer.current = null;
-      }
-      if (dismissed) current.current?.onDismiss?.();
-      current.current = null;
-      setActiveToastTrigger(null);
-    };
-    const unsubscribe = subscribeToasts((next) => {
-      close(true);
-      current.current = next;
-      setActiveToastTrigger(next.actionLabel && next.onAction ? triggerActiveAction : null);
-      setToast(next);
-      timer.current = setTimeout(() => {
-        close(true);
-        setToast(null);
-      }, DURATION);
-    });
-    return () => {
-      unsubscribe();
-      close(true);
-    };
-  }, [triggerActiveAction]);
-
+  const toast = snapshot.hostId === hostId ? snapshot.toast : null;
   const isError = toast?.tone === 'error';
   // One neutral, inverted toast for every message; an error adds only a small red icon, never a red fill.
   const background = isDark ? colors.surfaceElevated : colors.text;
@@ -84,18 +46,7 @@ export function ToastHost({ bottomOffset = 0, rightInset = 0, leftInset = 0 }: {
           {toast.actionLabel ? (
             <Pressable
               accessibilityRole="button" accessibilityLabel={toast.actionLabel} hitSlop={8}
-              onPress={() => {
-                if (!triggerActiveAction()) {
-                  if (timer.current) {
-                    clearTimeout(timer.current);
-                    timer.current = null;
-                  }
-                  current.current = null;
-                  setActiveToastTrigger(null);
-                  setToast(null);
-                  toast.onAction?.();
-                }
-              }}
+              onPress={() => { if (!triggerActiveToastAction()) dismissToast(); }}
               style={({ pressed }) => [
                 styles.actionPill,
                 isDark

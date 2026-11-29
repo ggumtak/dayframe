@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import {
   buildManifest, contentTypeFor, fingerprintChanges, hashes, manifestUrlFor, planUpdate, sameContent, scopeKeyFor,
-  signatureHeader,
+  servesUpdate, signatureHeader,
 } from './lib.mjs';
 
 const supabaseUrl = 'https://wasffexunmarprxpsawf.supabase.co/';
@@ -113,4 +113,13 @@ test('content types cover what expo export produces', () => {
   assert.equal(contentTypeFor('.TTF'), 'font/ttf');
   assert.equal(contentTypeFor('xml'), 'application/xml');
   assert.equal(contentTypeFor('bin'), 'application/octet-stream');
+});
+
+test('a publish counts only when the manifest endpoint serves the new update id', () => {
+  const id = '0b3c8f9e-1d2a-4c5b-8e7f-6a5b4c3d2e1f';
+  const body = '--b\r\ncontent-type: application/json\r\n\r\n{"id":"' + id + '","runtimeVersion":"x"}\r\n--b--';
+  assert.equal(servesUpdate(200, body, id), true);
+  assert.equal(servesUpdate(200, body.replace(id, 'older-update'), id), false);
+  assert.equal(servesUpdate(404, body, id), false);
+  assert.equal(servesUpdate(204, '', id), false);
 });

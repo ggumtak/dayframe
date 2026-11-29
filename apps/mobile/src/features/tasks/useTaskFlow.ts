@@ -4,7 +4,7 @@ import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { hideTasks, nextDueAfterComplete, nextPosition, unhideTasks, useTaskActions, withDescendants } from '@/data/tasks';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
-import { dueMinutes, formatDue, instantFor, type PlainDate, sameInstant, Temporal, today } from '@/lib/dates';
+import { dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
 import { josa } from '@/lib/josa';
 import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
@@ -35,6 +35,13 @@ export function toMarkdownChecklist(task: Task, openSubtasks: Task[], completedS
   return lines.join('\n');
 }
 
+/** Every open task nested under `id` (not `id` itself). */
+function openTasksUnder(openTasks: Task[], id: string): Task[] {
+  const ids = withDescendants(openTasks, id);
+  ids.delete(id);
+  return openTasks.filter((item) => ids.has(item.id));
+}
+
 export interface RescheduleOptions {
   durationMinutes?: number | null;
   toastMessage?: string;
@@ -61,7 +68,11 @@ export function useTaskFlow() {
   const complete = useCallback((task: Task) => {
     const completedChildren = (queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [])
       .filter((item) => item.parent_task_id === task.id);
+    // A one-off parent takes its open subtasks with it, so none is left loose in 미분류; one undo reopens them all.
+    const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+    const openDescendants = task.recurrence_rule ? [] : openTasksUnder(openTasks, task.id);
     actions.complete(task);
+    for (const child of openDescendants) actions.complete(child);
     if (task.recurrence_rule) {
       // Recurring checklists (e.g. weekly packing/review) automatically reset completed subtasks for the next cycle.
       for (const child of completedChildren) actions.reopen(child);
@@ -69,12 +80,16 @@ export function useTaskFlow() {
     const next = nextDueAfterComplete(task);
     const when = next ? formatDue({ due_at: next, timezone: task.timezone, all_day: task.all_day }, getPersonalPrefs().timeFormat) : null;
     const message = !task.recurrence_rule
-      ? '완료했습니다.'
+      ? (openDescendants.length > 0 ? `하위 작업 ${openDescendants.length}개와 함께 완료했습니다.` : '완료했습니다.')
       : completedChildren.length > 0
         ? (when ? `다음 일정: ${when} · 하위 작업 ${completedChildren.length}개 초기화` : `완료했습니다. 하위 작업 ${completedChildren.length}개를 초기화했습니다.`)
         : (when ? `다음 일정: ${when}` : '완료했습니다. 다음 일정으로 넘어갑니다.');
     showToast(message, {
-      actionLabel: '실행 취소', onAction: () => uncomplete(task, task.due_at),
+      actionLabel: '실행 취소',
+      onAction: () => {
+        uncomplete(task, task.due_at);
+        for (const child of openDescendants) uncomplete(child, child.due_at);
+      },
     });
   }, [actions, uncomplete]);
 
@@ -181,7 +196,7 @@ export function useTaskFlow() {
   }, [actions]);
 
   const postpone = useCallback((task: Task) => {
-    reschedule(task, today(task.timezone).add({ days: 1 }), undefined, { toastMessage: '내일로 옮겼습니다.' });
+    reschedule(task, logicalToday(task.timezone, getPersonalPrefs().dayStartHour).add({ days: 1 }), undefined, { toastMessage: '내일로 옮겼습니다.' });
   }, [reschedule]);
 
   const skipOccurrence = useCallback((task: Task) => {

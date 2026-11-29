@@ -8,7 +8,8 @@ import { keys } from '@/data/keys';
 import { hideTasks, unhideTasks, useProjects, useSections, useTaskActions, withDescendants } from '@/data/tasks';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
-import { deviceTimeZone, dueMinutes, formatDurationMinutes, instantFor, type PlainDate, today, weekdayName } from '@/lib/dates';
+import { getPersonalPrefs } from '@/features/settings/prefsStore';
+import { deviceTimeZone, dueMinutes, formatDurationMinutes, instantFor, logicalToday, type PlainDate, weekdayName } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import type { Priority, Task, TaskPatch } from '@/lib/shared';
@@ -64,7 +65,7 @@ export function BatchBar({
   }, [quickAdd]);
 
   const count = selected.length;
-  const now = today(deviceTimeZone());
+  const now = logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour);
   const tomorrow = now.add({ days: 1 });
   const isWeekendToday = now.dayOfWeek >= 6;
   const weekend = now.add({ days: (6 - now.dayOfWeek + 7) % 7 || 7 });
@@ -409,10 +410,8 @@ export function BatchBar({
         </ScrollView>
       </Sheet>
 
-      <Sheet visible={sheet === 'delete'} onClose={() => setSheet(null)} title={`할 일 ${count}개를 삭제할까요?`}>
-        <Txt tone="muted" style={{ marginBottom: space.lg }}>
-          선택한 할 일 {count}개와 하위 작업이 삭제됩니다. 삭제 직후 실행 취소로 되돌릴 수 있습니다.
-        </Txt>
+      <Sheet visible={sheet === 'delete'} onClose={() => setSheet(null)} title={`${count}개를 삭제할까요?`}>
+        <Txt tone="muted" style={{ marginBottom: space.lg }}>실행 취소로 되돌릴 수 있습니다.</Txt>
         <View style={{ gap: space.sm }}>
           <Button label={`${count}개 삭제`} kind="danger" onPress={batchDelete} />
           <Button label="취소" kind="secondary" onPress={() => setSheet(null)} />
