@@ -23,3 +23,7 @@ export function LayoutProvider({ children }: { children: ReactNode }) {
 }
 
 export const useLayout = () => useContext(LayoutContext);
+
+/** True when a root-level top chrome strip (such as FocusLiveTopBar) already owns `insets.top`. */
+export const TopChromeInsetContext = createContext(false);
+export const useTopChromeHandlesSafeArea = () => useContext(TopChromeInsetContext);

@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { buildFocusLivePayload, liveNotificationSyncKey } from './liveNotificationModel.ts';
+
+const START = Date.parse('2026-11-30T10:00:00.000Z');
+const ACCENT = '#6133B4';
+
+test('buildFocusLivePayload builds countdown Pomodoro notification with exact target end and progress', () => {
+  const spec = buildFocusLivePayload({
+    running: { id: 's1', started_at: new Date(START).toISOString(), planned_seconds: 1500 },
+    activeMod: { pausedAt: null, pausedMs: 0, extraSeconds: 0 },
+    isRunningStopwatch: false,
+    activeMode: 'pomodoro',
+    rest: null,
+    targetName: '저녁 운동 30분',
+    nowMs: START + 300_000, // 5 min elapsed out of 25 min -> 20%
+    accentColor: ACCENT,
+  });
+  assert.ok(spec);
+  assert.equal(spec.phase, 'focus');
+  assert.equal(spec.isCountdown, true);
+  assert.equal(spec.targetEpochMs, START + 1_500_000);
+  assert.equal(spec.title, '저녁 운동 30분');
+  assert.equal(spec.badgeText, '뽀모도로');
+  assert.equal(spec.subtitle, '목표 25분 · 집중 중');
+  assert.equal(spec.progress, 200);
+  assert.equal(spec.canExtend, true);
+});
+
+test('buildFocusLivePayload accounts for pause time and +5m extensions cleanly', () => {
+  const paused = buildFocusLivePayload({
+    running: { id: 's1', started_at: new Date(START).toISOString(), planned_seconds: 1500 },
+    activeMod: { pausedAt: START + 600_000, pausedMs: 60_000, extraSeconds: 300 },
+    isRunningStopwatch: false,
+    activeMode: 'pomodoro',
+    rest: null,
+    targetName: undefined,
+    nowMs: START + 900_000,
+    accentColor: ACCENT,
+  });
+  assert.ok(paused);
+  assert.equal(paused.phase, 'paused');
+  // Elapsed = 600s - 60s = 540s (9m); Planned = 1500 + 300 = 1800s (30m); Remaining = 1260s = 21:00
+  assert.equal(paused.pausedText, '21:00');
+  assert.equal(paused.title, '뽀모도로');
+  assert.equal(paused.badgeText, '일시정지');
+  assert.equal(paused.canExtend, false);
+});
+
+test('buildFocusLivePayload supports stopwatch count-up and rest breaks', () => {
+  const sw = buildFocusLivePayload({
+    running: { id: 's2', started_at: new Date(START).toISOString(), planned_seconds: 28_800 },
+    activeMod: { pausedAt: null, pausedMs: 10_000, extraSeconds: 0 },
+    isRunningStopwatch: true,
+    activeMode: 'stopwatch',
+    rest: null,
+    targetName: '알고리즘 풀이',
+    nowMs: START + 130_000,
+    accentColor: ACCENT,
+  });
+  assert.ok(sw);
+  assert.equal(sw.isCountdown, false);
+  assert.equal(sw.targetEpochMs, START + 10_000);
+  assert.equal(sw.badgeText, '스톱워치');
+  assert.equal(sw.canExtend, false);
+
+  const brk = buildFocusLivePayload({
+    running: null,
+    activeMod: { pausedAt: null, pausedMs: 0, extraSeconds: 0 },
+    isRunningStopwatch: false,
+    activeMode: 'pomodoro',
+    rest: { endsAt: START + 300_000, seconds: 300, long: false },
+    targetName: undefined,
+    nowMs: START + 150_000,
+    accentColor: ACCENT,
+  });
+  assert.ok(brk);
+  assert.equal(brk.phase, 'break');
+  assert.equal(brk.isCountdown, true);
+  assert.equal(brk.targetEpochMs, START + 300_000);
+  assert.equal(brk.progress, 500);
+});
+
+test('liveNotificationSyncKey stays stable across sub-bucket ticks so native notify is not spammed', () => {
+  const base = {
+    running: { id: 's1', started_at: new Date(START).toISOString(), planned_seconds: 1500 },
+    activeMod: { pausedAt: null, pausedMs: 0, extraSeconds: 0 },
+    isRunningStopwatch: false,
+    activeMode: 'pomodoro' as const,
+    rest: null,
+    targetName: '집중',
+    accentColor: ACCENT,
+  };
+  const keyA = liveNotificationSyncKey(buildFocusLivePayload({ ...base, nowMs: START + 1000 }));
+  const keyB = liveNotificationSyncKey(buildFocusLivePayload({ ...base, nowMs: START + 5000 }));
+  assert.equal(keyA, keyB);
+  assert.equal(liveNotificationSyncKey(null), 'none');
+});

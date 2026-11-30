@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dayframe_focus_text">#19122E</color>
+    <color name="dayframe_focus_muted">#5A4F7C</color>
+    <color name="dayframe_focus_timer">#432874</color>
+    <color name="dayframe_focus_timer_break">#0D8577</color>
+    <color name="dayframe_focus_timer_paused">#5F5678</color>
+    <color name="dayframe_focus_badge_text">#FEFDFF</color>
+    <color name="dayframe_focus_track">#E6E0F4</color>
+</resources>

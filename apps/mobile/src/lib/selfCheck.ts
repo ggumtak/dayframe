@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 
 import ApkInstaller from '../../modules/apk-installer';
+import FocusLiveNotification from '../../modules/focus-live-notification';
 import HardwareKeys from '../../modules/hardware-keys';
 import { defaultReminderSettings, planReminders, reminderId } from '../features/reminders/plan';
 import { widgetRows } from '../features/widget/items';
@@ -39,6 +40,7 @@ export function runSelfCheck(): void {
     apkInstaller: () => Platform.OS !== 'android' || (!!ApkInstaller
       && typeof ApkInstaller.canInstallPackages() === 'boolean' && ApkInstaller.inspect('file:///missing.apk') === null),
     hardwareKeys: () => Platform.OS !== 'android' || (!!HardwareKeys && HardwareKeys.isAvailable() === true),
+    focusLiveNotification: () => Platform.OS !== 'android' || (!!FocusLiveNotification && FocusLiveNotification.isAvailable() === true),
   };
   const failed: string[] = [];
   for (const [name, check] of Object.entries(checks)) {

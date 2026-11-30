@@ -48,7 +48,10 @@ const config: ExpoConfig = {
     // Lets the in-app updater hand a downloaded APK to the system installer.
     // The exact-alarm permissions let a focus timer's alert arrive on time while the phone sleeps.
     permissions: [
-      'android.permission.REQUEST_INSTALL_PACKAGES', 'android.permission.USE_EXACT_ALARM', 'android.permission.SCHEDULE_EXACT_ALARM',
+      'android.permission.REQUEST_INSTALL_PACKAGES',
+      'android.permission.USE_EXACT_ALARM',
+      'android.permission.SCHEDULE_EXACT_ALARM',
+      'android.permission.POST_PROMOTED_NOTIFICATIONS',
     ],
     // Updates download into the app's own cache, so shared storage and overlay access are never needed.
     blockedPermissions: [
