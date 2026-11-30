@@ -822,3 +822,16 @@ export function buildSaturdayReviewCopyText(
   }
   return lines.join('\n');
 }
+
+// Only the owner's fix-plan field is eligible. AI summaries and suggested themes are never sources.
+export function appendWrittenPlans(memo: string, entries: readonly Pick<MistakeEntry, 'fixPlan'>[]) {
+  const plans = new Set(entries.map(entry => entry.fixPlan.trim()).filter(Boolean));
+  const padded = '\n' + memo + '\n';
+  const additions = [...plans].filter(plan => !padded.includes('\n' + plan + '\n'));
+  const separator = memo && !memo.endsWith('\n') ? '\n' : '';
+  return {
+    memo: additions.length ? memo + separator + additions.join('\n') : memo,
+    added: additions.length,
+    hasPlans: plans.size > 0,
+  };
+}

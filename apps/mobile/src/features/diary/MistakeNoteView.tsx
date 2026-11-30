@@ -27,6 +27,7 @@ import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
 import {
+  appendWrittenPlans,
   diaryWeekday,
   formatReviewWeekRange,
   formatSaturdayTitle,
@@ -227,6 +228,18 @@ export function MistakeNoteView({
   const flushAll = useCallback(() => {
     flushersRef.current.forEach((fn) => fn());
   }, []);
+
+  const copyPlansToMemo = () => {
+    flushAll();
+    const entries = mistakesForWeek(getMistakeStore(), selectedSaturdayIso);
+    const result = appendWrittenPlans(mistakeMemo.get(), entries);
+    if (result.added) {
+      mistakeMemo.set(result.memo);
+      showToast(`개선 방법 ${result.added}개를 메모에 옮겼어요.`);
+    } else {
+      showToast(result.hasPlans ? '이미 메모에 있는 개선 방법이에요.' : '이 주에 직접 적은 개선 방법이 아직 없어요.');
+    }
+  };
 
   useEffect(() => {
     flushAllRef.current = flushAll;
@@ -631,6 +644,12 @@ export function MistakeNoteView({
           <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={styles.commitmentHeader}>
             자유 메모
           </Txt>
+          <Button
+            kind="ghost"
+            leading={<AiIcon size={14} color={colors.accentText} />}
+            label="내가 쓴 개선 방법 옮기기"
+            onPress={copyPlansToMemo}
+          />
           <AutoSaveField
             value={memo}
             placeholder="반복되는 실수나 기억해 둘 점을 자유롭게 적어 보세요."

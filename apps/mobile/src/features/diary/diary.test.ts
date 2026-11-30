@@ -6,6 +6,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { isDeviceStoreKey } from '../backup/format.ts';
 import {
   addMistakeEntry,
+  appendWrittenPlans,
   applyDiaryQuickInsert,
   applyOrganizedWeek,
   buildChronologicalDiaryDates,
@@ -345,4 +346,12 @@ test('cold-start hydration mergers preserve prior entries alongside early writes
 test('diary and mistake storage keys are automatically included in Dayframe device backups', () => {
   assert.equal(isDeviceStoreKey('dayframe-diary-entries-v1'), true);
   assert.equal(isDeviceStoreKey('dayframe-mistake-notes-v1'), true);
+});
+
+test('the shared memo copies only written fix plans and a repeat adds nothing', () => {
+  const entries = [{ fixPlan: ' ', aiSummary: '추측' }, { fixPlan: '확인하기\n기록하기' }];
+  const result = appendWrittenPlans('내 메모', entries);
+  assert.equal(result.memo, '내 메모\n확인하기\n기록하기');
+  assert.equal(appendWrittenPlans(result.memo, entries).added, 0);
+  assert.deepEqual(appendWrittenPlans('내 메모', entries.slice(0,1)), { memo: '내 메모', added: 0, hasPlans: false });
 });
