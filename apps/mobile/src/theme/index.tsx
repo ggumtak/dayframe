@@ -1,7 +1,7 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useMemo } from 'react';
 import { Platform, type TextStyle, useColorScheme } from 'react-native';
 
+import { usePreference, writePreference } from '@/features/settings/accountPreferences';
 import { type AccentId, DEFAULT_ACCENT, DEFAULT_MODE, parseAccent, parseThemeMode, type ThemeMode } from '@/features/settings/palettes';
 
 import { type Colors, colorsFor } from './tokens';
@@ -85,35 +85,10 @@ const ACCENT_KEY = 'dayframe-accent';
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const system = useColorScheme();
-  // Mode and accent live in one state so the stored pair arrives in a single repaint at startup.
-  const [prefs, setPrefs] = useState<{ mode: ThemeMode; accent: AccentId }>({ mode: DEFAULT_MODE, accent: DEFAULT_ACCENT });
-  const touched = useRef(false);
-
-  useEffect(() => {
-    AsyncStorage.multiGet([STORAGE_KEY, ACCENT_KEY]).then((entries) => {
-      if (touched.current) return;
-      const stored = Object.fromEntries(entries);
-      const mode = parseThemeMode(stored[STORAGE_KEY]);
-      const accent = parseAccent(stored[ACCENT_KEY]);
-      // A retired accent (파랑, 청록, 보라, 슬레이트, …) reads back as 금색; store that so it stays 금색.
-      if (stored[ACCENT_KEY] && stored[ACCENT_KEY] !== accent) AsyncStorage.setItem(ACCENT_KEY, accent).catch(() => {});
-      setPrefs((current) => (current.mode === mode && current.accent === accent ? current : { mode, accent }));
-    }).catch(() => {});
-  }, []);
-
-  const setMode = useCallback((mode: ThemeMode) => {
-    touched.current = true;
-    setPrefs((current) => (current.mode === mode ? current : { ...current, mode }));
-    AsyncStorage.setItem(STORAGE_KEY, mode).catch(() => {});
-  }, []);
-
-  const setAccent = useCallback((accent: AccentId) => {
-    touched.current = true;
-    setPrefs((current) => (current.accent === accent ? current : { ...current, accent }));
-    AsyncStorage.setItem(ACCENT_KEY, accent).catch(() => {});
-  }, []);
-
-  const { mode, accent } = prefs;
+  const mode = parseThemeMode(usePreference(STORAGE_KEY));
+  const accent = parseAccent(usePreference(ACCENT_KEY));
+  const setMode = useCallback((value: ThemeMode) => { void writePreference(STORAGE_KEY, value).catch(() => {}); }, []);
+  const setAccent = useCallback((value: AccentId) => { void writePreference(ACCENT_KEY, value).catch(() => {}); }, []);
   const value = useMemo<ThemeValue>(() => {
     const isDark = mode === 'system' ? system === 'dark' : mode === 'dark';
     return { colors: colorsFor(isDark, accent), taskTitleFace: isDark ? nightTitleFace : paperTitleFace, isDark, mode, setMode, accent, setAccent };

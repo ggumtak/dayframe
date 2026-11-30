@@ -1,36 +1,23 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useSyncExternalStore } from 'react';
+import { readPreference, useParsedPreference, writePreference } from '@/features/settings/accountPreferences';
 
 import { defaultReminderSettings, type ReminderSettings } from './plan';
 
 const KEY = 'dayframe-reminder-settings';
-let current: ReminderSettings = defaultReminderSettings;
-let loaded: Promise<ReminderSettings> | undefined;
-const listeners = new Set<() => void>();
-
-/** The saved settings; background tasks call this because they start without the app's state. */
-export function loadReminderSettings(): Promise<ReminderSettings> {
-  loaded ??= AsyncStorage.getItem(KEY)
-    .then((stored) => {
-      current = { ...defaultReminderSettings, ...(stored ? JSON.parse(stored) as Partial<ReminderSettings> : {}) };
-      listeners.forEach((listener) => listener());
-      return current;
-    })
-    .catch(() => current);
-  return loaded;
+function parse(raw: string | null): ReminderSettings {
+  try {
+    const v = JSON.parse(raw ?? '{}');
+    const hour = (n: unknown, fallback: number | null) =>
+      n === null || (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 23) ? n : fallback;
+    return {
+      enabled: typeof v.enabled === 'boolean' ? v.enabled : defaultReminderSettings.enabled,
+      leadMinutes: [0, 5, 10, 15, 30, 60].includes(v.leadMinutes) ? v.leadMinutes : defaultReminderSettings.leadMinutes,
+      allDayHour: hour(v.allDayHour, defaultReminderSettings.allDayHour),
+      briefingHour: hour(v.briefingHour, defaultReminderSettings.briefingHour ?? null),
+    };
+  } catch { return defaultReminderSettings; }
 }
-
-export function setReminderSettings(patch: Partial<ReminderSettings>): void {
-  current = { ...current, ...patch };
-  loaded = Promise.resolve(current);
-  listeners.forEach((listener) => listener());
-  AsyncStorage.setItem(KEY, JSON.stringify(current)).catch(() => {});
-}
-
-export function useReminderSettings(): ReminderSettings {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    void loadReminderSettings();
-    return () => { listeners.delete(listener); };
-  }, () => current, () => current);
+export const loadReminderSettings = async () => parse(await readPreference(KEY));
+export const useReminderSettings = () => useParsedPreference(KEY, parse);
+export function setReminderSettings(patch: Partial<ReminderSettings>) {
+  void writePreference(KEY, JSON.stringify(patch)).catch(() => {});
 }

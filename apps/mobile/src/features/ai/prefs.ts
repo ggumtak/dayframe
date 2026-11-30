@@ -1,11 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useSyncExternalStore } from 'react';
+import { readPreference, useParsedPreference, writePreference } from '@/features/settings/accountPreferences';
 
 import { type AiModelId, DEFAULT_MODEL, isModelId } from './models';
 import type { WeeklyReview } from './schemas';
 import type { ReviewRange } from './review';
 
-// AI settings that are not secret: the chosen model and the day window for 하루 계획. Kept on this phone.
+// AI settings that are not secret: the chosen model and the day window for 하루 계획. Shared within the account.
 export interface AiPrefs {
   model: AiModelId;
   /** 하루 시작 / 하루 끝, minutes after midnight. */
@@ -15,11 +15,6 @@ export interface AiPrefs {
 
 const KEY = 'dayframe-ai-prefs-v1';
 const DEFAULTS: AiPrefs = { model: DEFAULT_MODEL, dayStart: 9 * 60, dayEnd: 22 * 60 };
-
-let prefs: AiPrefs = DEFAULTS;
-let loaded: Promise<void> | null = null;
-let changedBeforeLoad = false;
-const listeners = new Set<() => void>();
 
 function accept(raw: unknown): Partial<AiPrefs> {
   if (typeof raw !== 'object' || raw === null) return {};
@@ -33,39 +28,13 @@ function accept(raw: unknown): Partial<AiPrefs> {
   return result;
 }
 
-function ensureLoaded(): Promise<void> {
-  loaded ??= AsyncStorage.getItem(KEY)
-    .then((raw) => {
-      if (changedBeforeLoad || !raw) return;
-      prefs = { ...prefs, ...accept(JSON.parse(raw)) };
-      listeners.forEach((listener) => listener());
-    })
-    .catch(() => {});
-  return loaded;
+function parse(raw: string | null): AiPrefs {
+  try { return { ...DEFAULTS, ...accept({ ...DEFAULTS, ...JSON.parse(raw ?? '{}') }) }; } catch { return DEFAULTS; }
 }
-
-export async function readAiPrefs(): Promise<AiPrefs> {
-  await ensureLoaded();
-  return prefs;
-}
-
+export const readAiPrefs = async () => parse(await readPreference(KEY));
+export const useAiPrefs = () => useParsedPreference(KEY, parse);
 export function setAiPrefs(patch: Partial<AiPrefs>): void {
-  changedBeforeLoad = true;
-  prefs = { ...prefs, ...patch };
-  listeners.forEach((listener) => listener());
-  AsyncStorage.setItem(KEY, JSON.stringify(prefs)).catch(() => {});
-}
-
-export function useAiPrefs(): AiPrefs {
-  void ensureLoaded();
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    () => prefs,
-    () => prefs,
-  );
+  void writePreference(KEY, JSON.stringify(patch)).catch(() => {});
 }
 
 // The last weekly review, so reopening the screen shows it again without a new (paid) request.

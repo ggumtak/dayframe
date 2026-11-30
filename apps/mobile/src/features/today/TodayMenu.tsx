@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
-import { AiIcon } from '@/components/AiIcon';
 import { Chip, Icon, type IconName, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import { TODAY_HABITS_POSITIONS, type TodayHabitsPosition } from '@/features/settings/prefs';
 import type { TodayGrouping } from '@/features/tasks/todayList';
@@ -57,12 +56,12 @@ function ChipGroup<T extends string>({ title, options, value, labels, icons, onC
 }
 
 /**
- * Secondary actions in the 오늘 overflow menu (DESIGN.md rule 18): 보기, 검색, 하루 계획, AI 비서,
+ * Secondary actions in the 오늘 overflow menu (DESIGN.md rule 18): 보기, 검색, 하루 계획,
  * 남은 일 내일로 (evenings), 그룹·정렬 (folded), 여러 개 선택, 오늘 공유, 설정. Each action closes the sheet first.
  */
 export function TodayMenu({
   visible, onClose, view, views, onView, grouping, onGrouping, sort, onSort, habitsPosition, onHabitsPosition, hasHabits,
-  onSearch, onPlan, onAi, onDefer, onSelect, selecting, onShare, onSettings,
+  onSearch, onPlan, onDefer, onSelect, selecting, onShare, onSettings,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -78,7 +77,6 @@ export function TodayMenu({
   hasHabits: boolean;
   onSearch: () => void;
   onPlan: () => void;
-  onAi: () => void;
   /** 남은 일 내일로: only given in the evening while something is open. */
   onDefer?: () => void;
   /** 여러 개 선택 / 선택 취소: only given in the list view with something to select. */
@@ -113,7 +111,6 @@ export function TodayMenu({
         </View>
         <Row icon="search" label="검색" onPress={run(onSearch)} />
         <Row icon="compass" label="하루 계획" onPress={run(onPlan)} />
-        <Row leading={<AiIcon size={20} color={colors.textMuted} />} label="AI 비서" onPress={run(onAi)} />
         {onDefer ? <Row icon="moon" label="남은 일 내일로" onPress={run(onDefer)} /> : null}
         {view === 'list' ? (
           <>

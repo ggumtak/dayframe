@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import { clearReminders } from '@/features/reminders/notify';
+import { bindPreferences, unbindPreferences } from '@/features/settings/accountPreferences';
+import { usePreferenceSync } from '@/features/settings/usePreferenceSync';
 import { saveWidget } from '@/features/widget/render';
 import { api, errorMessage } from '@/lib/api';
 import { auth, AUTH_STORAGE_KEY } from '@/lib/auth';
@@ -34,10 +36,11 @@ async function storedAccount(): Promise<Account | null> {
 // Cached lists and queued writes belong to one account. They are wiped only when a different
 // account signs in or on an explicit sign-out, never because a token refresh failed while offline.
 let ownership: Promise<void> = Promise.resolve();
-function claimLocalData(account: Account): Promise<void> {
+function claimLocalData(account: Account, metadata?: unknown): Promise<void> {
   ownership = ownership.then(async () => {
     const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
     if (previous && previous !== account.id) await clearLocalData();
+    await bindPreferences(account.id, previous, metadata);
     if (previous !== account.id) await AsyncStorage.setItem(ACCOUNT_KEY, account.id);
   }).catch(() => {});
   return ownership;
@@ -47,16 +50,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [account, setAccount] = useState<Account | null>(null);
   const [isLoading, setLoading] = useState(isConfigured);
 
+  usePreferenceSync(account?.id);
+
   useEffect(() => {
     if (!isConfigured) return;
     let active = true;
     let settled = false;
-    const apply = (next: Account | null) => {
+    let request = 0;
+    const apply = (next: Account | null, metadata?: unknown) => {
       if (!active) return;
       settled = true;
-      if (next) void claimLocalData(next);
-      setAccount((current) => (current?.id === next?.id && current?.email === next?.email ? current : next));
-      setLoading(false);
+      const version = ++request;
+      if (next) {
+        void claimLocalData(next, metadata).then(() => {
+          if (!active || version !== request) return;
+          setAccount((current) => (current?.id === next.id && current.email === next.email ? current : next));
+          setLoading(false);
+        });
+      } else {
+        setAccount(null);
+        setLoading(false);
+      }
     };
 
     // Show the signed-in app straight from storage; the auth client may spend a long time
@@ -66,8 +80,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
 
     const { data } = auth.onAuthStateChange((event, session) => {
-      if (session) apply({ id: session.user.id, email: session.user.email ?? null });
-      else if (event === 'SIGNED_OUT') apply(null);
+      if (session) apply({ id: session.user.id, email: session.user.email ?? null }, session.user.user_metadata);
+      else if (event === 'SIGNED_OUT') {
+        ownership = ownership.then(unbindPreferences).catch(() => {});
+        apply(null);
+      }
       // No session without a sign-out means the refresh could not reach the server: keep what is stored.
       else void storedAccount().then(apply);
     });
