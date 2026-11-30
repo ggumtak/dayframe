@@ -53,6 +53,7 @@ import {
   createMistake,
   editMistake,
   getMistakeStore,
+  mistakeMemo,
   removeMistake,
   saveMistakeFixPlan,
   saveWeeklyCommitment,
@@ -86,7 +87,7 @@ function AutoSaveField({
   value: string;
   placeholder: string;
   accessibilityLabel: string;
-  maxLength: number;
+  maxLength?: number;
   leadingIcon?: 'corner-down-right' | 'compass';
   onSave: (next: string) => void;
   registerFlusher: (fn: () => void) => () => void;
@@ -128,7 +129,7 @@ function AutoSaveField({
   }, [flush, registerFlusher]);
 
   const handleChange = (text: string) => {
-    const bounded = text.slice(0, maxLength);
+    const bounded = maxLength === undefined ? text : text.slice(0, maxLength);
     draftRef.current = bounded;
     dirtyRef.current = true;
     setDraft(bounded);
@@ -183,6 +184,7 @@ export function MistakeNoteView({
 }: MistakeNoteViewProps) {
   const { colors } = useTheme();
   const store = useMistakeStore();
+  const memo = mistakeMemo.useValue();
   const aiKey = useAiKeyStatus();
 
   const currentSaturday = useMemo(() => weekSaturdayFor(today), [today]);
@@ -623,6 +625,20 @@ export function MistakeNoteView({
             })}
           </View>
         )}
+
+        <View style={styles.commitmentSection}>
+          <Divider />
+          <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={styles.commitmentHeader}>
+            자유 메모
+          </Txt>
+          <AutoSaveField
+            value={memo}
+            placeholder="반복되는 실수나 기억해 둘 점을 자유롭게 적어 보세요."
+            accessibilityLabel="실수노트 자유 메모"
+            onSave={mistakeMemo.set}
+            registerFlusher={registerFlusher}
+          />
+        </View>
 
         {/* Weekly Carnegie Commitment */}
         {weekEntries.length > 0 || (reviewMeta?.weeklyCommitment.trim().length ?? 0) > 0 ? (
