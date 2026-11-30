@@ -3,6 +3,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, Card, Chip, Divider, Icon, IconButton, ProgressBar, Txt } from '@/components/ui';
+import { guard } from '@/features/focusGuard/settings';
 import { useHabitActions } from '@/data/habits';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { rewardHabitCheckIn, undoRpgReward } from '@/features/rpg/store';
@@ -17,7 +18,7 @@ import { habitLook } from './display';
 import { checkInMessage } from './checkIn';
 import { dayMet, periodProgress } from './goal';
 import { HabitAvatar } from './HabitAvatar';
-import type { HabitMeta } from './habitMeta';
+import type { HabitMeta, HabitTimeOfDay } from './habitMeta';
 
 export interface RoutineRunnerItem {
   habit: Habit;
@@ -48,24 +49,28 @@ function isSettledItem(item: RoutineRunnerItem): boolean {
  */
 export function RoutineRunner({
   visible,
+  group,
   title,
   items,
   onClose,
 }: {
   visible: boolean;
+  group: HabitTimeOfDay | null;
   title: string;
   items: RoutineRunnerItem[];
   onClose: () => void;
 }) {
-  if (!visible) return null;
-  return <RoutineRunnerBody title={title} items={items} onClose={onClose} />;
+  if (!visible || !group) return null;
+  return <RoutineRunnerBody group={group} title={title} items={items} onClose={onClose} />;
 }
 
 function RoutineRunnerBody({
+  group,
   title,
   items,
   onClose,
 }: {
+  group: HabitTimeOfDay;
   title: string;
   items: RoutineRunnerItem[];
   onClose: () => void;
@@ -143,6 +148,11 @@ function RoutineRunnerBody({
 
   const safeIndex = Math.max(0, Math.min(stepIndex, Math.max(0, states.length - 1)));
   const current = states[safeIndex];
+  const activeGroup = current && !finished ? group : '';
+  useEffect(() => {
+    guard?.setRoutine(activeGroup);
+    return () => guard?.setRoutine('');
+  }, [activeGroup]);
   const doneCount = states.filter((entry) => entry.settled).length;
   const remainingCount = states.filter((entry) => !entry.settled && !skippedIds.has(entry.item.habit.id)).length;
 

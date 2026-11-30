@@ -29,6 +29,9 @@ import { showToast } from '@/lib/toast';
 import { radius, space, useMotion, useTheme } from '@/theme';
 
 import { completedFocusEnd, MIN_RECORD_SECONDS } from './model';
+import { guardDeadline } from '@/features/focusGuard/deadline';
+import { guard, guardSettings } from '@/features/focusGuard/settings';
+
 import { type FocusRestState, restStore } from './rest';
 import { TaskFocusCompletion } from './TaskFocusCompletion';
 
@@ -290,6 +293,18 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       pomodoroRoundsToday: pomoCount,
     };
   }, [sessions, timeZone, personalPrefs.dayStartHour, day, meta.modes, prefs.focusMinutes]);
+
+  const guardChoices = guardSettings.useValue();
+  useEffect(() => {
+    guard?.configure(guardChoices.apps, guardChoices.scopes);
+  }, [guardChoices]);
+  const until = useMemo(() => guardDeadline(running, activeMode, activeMod,
+    nextBreak(activeSessionPrefs, pomodoroRoundsToday), rest), [running, activeMode, activeMod, activeSessionPrefs, pomodoroRoundsToday, rest]);
+  const sessionsLoaded = sessions !== undefined;
+  useEffect(() => {
+    if (sessionsLoaded || until > 0) guard?.setFocusUntil(until);
+  }, [sessionsLoaded, until]);
+  useEffect(() => () => guard?.setFocusUntil(0), []);
 
   const nameOf = useCallback(
     (session: Pick<FocusSession, 'task_id' | 'habit_id'>) => (session.task_id

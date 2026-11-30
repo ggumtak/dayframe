@@ -413,6 +413,7 @@ export default function Habits() {
       </Sheet>
 
       <RoutineRunner
+        group={runnerGroup}
         visible={runnerGroup !== null}
         title={runnerGroup ? ROUTINE_TITLES[runnerGroup] : '오늘의 루틴'}
         items={runnerItems}

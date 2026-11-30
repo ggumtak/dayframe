@@ -78,4 +78,8 @@ grep -q "com.ggumtak.dayframe" "$out/appwidget.txt" || fail "The home-screen wid
 echo "--- Widget providers"
 grep -A2 "com.ggumtak.dayframe" "$out/appwidget.txt" | head -6 || true
 
+# Verify that the signed APK exposes the opt-in service to Android's accessibility settings.
+adb shell cmd package query-services --brief -a android.accessibilityservice.AccessibilityService -p "$package" > "$out/focus-guard.txt"
+grep -q 'FocusGuardService' "$out/focus-guard.txt" || fail "Android could not discover the focus guard."
+
 echo "Smoke test passed."

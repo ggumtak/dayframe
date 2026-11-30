@@ -124,6 +124,10 @@ export default function Settings() {
               detail={tabBarDetail}
               href="/tab-bar" />
             <Divider inset={32} />
+            {Platform.OS === 'android' ? <>
+              <LinkRow icon="shield" label="집중 앱 차단" href="/focus-block" />
+              <Divider inset={32} />
+            </> : null}
             <Row
               icon="command" label="키보드 단축키"
               trailing={<Icon name="chevron-right" size={18} color={colors.textFaint} />}

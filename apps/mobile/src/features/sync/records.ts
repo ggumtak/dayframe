@@ -8,7 +8,7 @@ export const recordKeys = [
   'dayframe-project-meta-v1', 'dayframe-checklist-templates', 'dayframe-reminder-overrides',
   'dayframe-recent-searches-v1', 'dayframe-ai-review-v1', 'dayframe-saved-filters-v1',
   'dayframe-dismissed-completions-v1', 'dayframe-daily-focus-v1', 'dayframe-today-folded',
-  'dayframe-focus-meta-v1', 'dayframe-focus-session-mod', 'dayframe-focus-rest-v1',
+  'dayframe-focus-guard-v1', 'dayframe-focus-meta-v1', 'dayframe-focus-session-mod', 'dayframe-focus-rest-v1',
   'dayframe-onboarding-dismissed-v1', 'dayframe-last-tab-v1',
 ];
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };

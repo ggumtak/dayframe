@@ -37,6 +37,15 @@ export function isNewer(release: Pick<ReleaseInfo, 'version' | 'versionCode'>, i
   return compareVersions(release.version, installed.version) > 0;
 }
 
+export function newestRelease(backend: ReleaseInfo | null, github: ReleaseInfo | null): ReleaseInfo | null {
+  if (!github || !backend) return github ?? backend;
+  const order = compareVersions(github.version, backend.version);
+  if (order > 0 || (order === 0 && !backend.apkUrl && github.apkUrl)) {
+    return { ...github, minSupportedVersion: backend.minSupportedVersion };
+  }
+  return backend;
+}
+
 /** True when the installed build is older than the oldest one the server still supports. */
 export function isRequired(release: Pick<ReleaseInfo, 'minSupportedVersion'>, installed: InstalledApp): boolean {
   return !!release.minSupportedVersion && !!parseVersion(installed.version)

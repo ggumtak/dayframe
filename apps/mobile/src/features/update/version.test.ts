@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import {
   APK_CACHE_MAX_AGE_MS, compareVersions, fromGithubRelease, isNewer, isRequired, isStaleApk, isTrustedApkUrl, parseVersion,
-  readableNotes, updateDateLabel, versionCodeOf,
+  newestRelease, readableNotes, updateDateLabel, versionCodeOf,
 } from './version.ts';
 
 test('versions parse and compare numerically', () => {
@@ -105,4 +105,12 @@ test('a cached APK is deleted once installed, unreadable or abandoned, and kept 
   assert.equal(isStaleApk({ versionCode: undefined, modifiedAt: fresh }, 10900, now), false);
   assert.equal(isStaleApk({ versionCode: undefined, modifiedAt: now - APK_CACHE_MAX_AGE_MS - 1 }, 10900, now), true);
   assert.equal(isStaleApk({ versionCode: 11000, modifiedAt: undefined }, null, now), false);
+});
+
+test('a new published APK wins over an older backend row and preserves the minimum version', () => {
+  const github = fromGithubRelease({ tag_name: 'v2.0.10' }, 'ggumtak/dayframe')!;
+  const backend = { ...github, version: '2.0.8', versionCode: 20008, minSupportedVersion: '2.0.7' };
+  assert.deepEqual(newestRelease(backend, github), { ...github, minSupportedVersion: '2.0.7' });
+  assert.equal(newestRelease(backend, null), backend);
+  assert.equal(newestRelease(null, github), github);
 });
