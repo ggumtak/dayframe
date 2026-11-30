@@ -29,6 +29,7 @@ import { showToast } from '@/lib/toast';
 import { radius, space, useMotion, useTheme } from '@/theme';
 
 import { completedFocusEnd, MIN_RECORD_SECONDS } from './model';
+import { openChain } from '@/features/habits/openChain';
 import { guardDeadline } from '@/features/focusGuard/deadline';
 import { guard, guardSettings } from '@/features/focusGuard/settings';
 
@@ -500,6 +501,10 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
               state.nameOf(session) ?? modeLabel(runPrefs.mode),
             );
           }
+          if (session.habit_id && openChain(session.habit_id)) {
+            showToast('집중을 마쳤어요. 연결한 루틴을 시작해요.', state.finishToastOptions(session));
+            return;
+          }
           showToast(
             runPrefs.mode === 'pomodoro'
               ? `${formatMinutes(planned)} 집중을 마쳤습니다. 휴식을 시작합니다.`
@@ -663,6 +668,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         `${formatMinutes(sessionNetSeconds)} 집중을 기록했습니다.`,
         finishToastOptions(running),
       );
+      if (running.habit_id && openChain(running.habit_id)) return;
       if (!isRunningStopwatch && !options?.skipRest) {
         beginRest(activeSessionPrefs, pomodoroRoundsToday, Date.now(), running);
       }

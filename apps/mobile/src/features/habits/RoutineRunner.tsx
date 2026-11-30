@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -21,6 +21,7 @@ import { HabitAvatar } from './HabitAvatar';
 import type { HabitMeta, HabitTimeOfDay } from './habitMeta';
 
 export interface RoutineRunnerItem {
+  parent?: string;
   habit: Habit;
   logs: HabitLog[];
   meta?: HabitMeta;
@@ -36,11 +37,21 @@ const TIMER_PRESETS: readonly { label: string; mode: TimerMode }[] = [
   { label: '3분', mode: { kind: 'countdown', totalSeconds: 180 } },
   { label: '5분', mode: { kind: 'countdown', totalSeconds: 300 } },
   { label: '10분', mode: { kind: 'countdown', totalSeconds: 600 } },
+  { label: '20분', mode: { kind: 'countdown', totalSeconds: 1200 } },
   { label: '스톱워치', mode: { kind: 'stopwatch' } },
 ];
 
 function isSettledItem(item: RoutineRunnerItem): boolean {
-  return dayMet(item.habit, item.logs.find((log) => log.log_date === item.date));
+  const log = item.logs.find(l => l.log_date === item.date);
+  return dayMet(item.habit, log);
+}
+
+function canRun(item: RoutineRunnerItem, items: RoutineRunnerItem[], justCompleted?: string): boolean {
+  const log = item.logs.find(l => l.log_date === item.date);
+  if (log && log.status !== 'completed') return false;
+  if (!item.parent || item.parent === justCompleted) return true;
+  const parent = items.find(i => i.habit.id === item.parent);
+  return !!parent && isSettledItem(parent);
 }
 
 /**
@@ -94,11 +105,11 @@ function RoutineRunnerBody({
   }, [items, openOrder]);
 
   const [stepIndex, setStepIndex] = useState(() => {
-    const firstOpen = items.findIndex((item) => !isSettledItem(item));
+    const firstOpen = items.findIndex((item) => !isSettledItem(item) && canRun(item, items));
     return firstOpen >= 0 ? firstOpen : 0;
   });
   const [skippedIds, setSkippedIds] = useState<Set<string>>(() => new Set());
-  const [finished, setFinished] = useState(() => items.length > 0 && items.every((item) => isSettledItem(item)));
+  const [finished, setFinished] = useState(() => items.length > 0 && !items.some(item => !isSettledItem(item) && canRun(item, items)));
 
   // Built-in lightweight step timer state (pure outside the interval subscription).
   const [timerMode, setTimerMode] = useState<TimerMode | null>(null);
@@ -110,27 +121,6 @@ function RoutineRunnerBody({
     setTimerRunning(false);
     setElapsedMs(0);
   };
-
-  // Tick elapsed milliseconds using monotonic delta inside the interval callback.
-  useEffect(() => {
-    if (!timerRunning || !timerMode) return;
-    let last = Date.now();
-    const id = setInterval(() => {
-      const now = Date.now();
-      const delta = Math.max(0, now - last);
-      last = now;
-      setElapsedMs((prev) => {
-        const next = prev + delta;
-        if (timerMode.kind === 'countdown' && next >= timerMode.totalSeconds * 1000) {
-          setTimerRunning(false);
-          haptic.success();
-          return timerMode.totalSeconds * 1000;
-        }
-        return next;
-      });
-    }, 250);
-    return () => clearInterval(id);
-  }, [timerRunning, timerMode]);
 
   const totalElapsedSeconds = Math.floor(elapsedMs / 1000);
   const countdownRemaining = timerMode?.kind === 'countdown'
@@ -163,7 +153,7 @@ function RoutineRunnerBody({
       if (!entry) return false;
       const id = entry.item.habit.id;
       if (id === justCompletedId) return false;
-      if (entry.settled) return false;
+      if (entry.settled || !canRun(entry.item, orderedItems, justCompletedId)) return false;
       if (skipSet.has(id)) return false;
       return true;
     };
@@ -177,7 +167,7 @@ function RoutineRunnerBody({
   };
 
   const jumpTo = (index: number) => {
-    if (index < 0 || index >= states.length) return;
+    if (index < 0 || index >= states.length || !canRun(states[index].item, orderedItems)) return;
     haptic.tap();
     resetTimer();
     setFinished(false);
@@ -194,7 +184,7 @@ function RoutineRunnerBody({
       const prevCount = todayLog?.count ?? 0;
       const targetCount = habit.cadence === 'weekly' ? 1 : Math.max(todayCount + 1, habit.target_count);
       haptic.success();
-      actions.setLog({ habitId: habit.id, date, status: 'completed', count: targetCount });
+      actions.setLog({ habitId: habit.id, date, status: 'completed', count: targetCount }, false);
       const rpgToken = rewardHabitCheckIn(habit, { todayIso: date, step: targetCount });
       showToast(checkInMessage(habit, current.progress, targetCount), {
         actionLabel: '실행 취소',
@@ -212,6 +202,28 @@ function RoutineRunnerBody({
     else setFinished(true);
   };
 
+  const finishTimedLink = useEffectEvent(() => {
+    if (current && !current.settled && orderedItems.some(item => item.parent === current.item.habit.id)) completeCurrent();
+  });
+  const readElapsed = useEffectEvent(() => elapsedMs);
+  useEffect(() => {
+    if (!timerRunning || !timerMode) return;
+    const start = Date.now() - readElapsed();
+    const timer = setInterval(() => {
+      const elapsed = Math.max(0, Date.now() - start);
+      if (timerMode.kind === 'countdown' && elapsed >= timerMode.totalSeconds * 1000) {
+        clearInterval(timer);
+        setTimerRunning(false);
+        setElapsedMs(timerMode.totalSeconds * 1000);
+        haptic.success();
+        finishTimedLink();
+      } else {
+        setElapsedMs(elapsed);
+      }
+    }, 250);
+    return () => clearInterval(timer);
+  }, [timerRunning, timerMode]);
+
   const incrementCurrent = () => {
     if (!current) return;
     const { item, todayLog, todayCount } = current;
@@ -223,7 +235,7 @@ function RoutineRunnerBody({
     const reaches = nextCount >= habit.target_count;
     if (reaches) haptic.success();
     else haptic.light();
-    actions.setLog({ habitId: habit.id, date, status: 'completed', count: nextCount });
+    actions.setLog({ habitId: habit.id, date, status: 'completed', count: nextCount }, false);
     const rpgToken = rewardHabitCheckIn(habit, { todayIso: date, step: nextCount });
     showToast(
       reaches ? `‘${habit.name}’ 오늘 목표를 달성했습니다!` : `‘${habit.name}’ ${nextCount}/${habit.target_count}회 기록했습니다.`,

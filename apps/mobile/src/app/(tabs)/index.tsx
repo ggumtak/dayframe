@@ -11,6 +11,7 @@ import { useHabitDetails, useHabits } from '@/data/habits';
 import { byPosition, byPriority, bySchedule, useDoneToday, useProjects, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai';
 import { dayMet } from '@/features/habits/goal';
+import { WakeRoutineButton } from '@/features/habits/WakeRoutineButton';
 import { TodayHabits } from '@/features/habits/TodayHabits';
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor,
@@ -489,6 +490,7 @@ export default function Today() {
     <Screen maxWidth={twoPane ? PANE_FRAME_MAX : undefined}>
       <TodayHeader date={date} progress={progress} onMore={openMenu} onAi={openAssistant} moreActive={selecting} />
       <UpdateBanner />
+      <WakeRoutineButton habits={activeHabits} />
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
           {isLoading ? <Loading /> : mainView === 'list' ? list : (

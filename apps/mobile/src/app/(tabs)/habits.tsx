@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
@@ -9,6 +9,8 @@ import { dayMet, logsByDate, periodProgress } from '@/features/habits/goal';
 import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habits/HabitCard';
 import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
+import { routineSteps, WAKE } from '@/features/habits/chain';
+import { WakeRoutineButton } from '@/features/habits/WakeRoutineButton';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
@@ -45,6 +47,9 @@ export default function Habits() {
   const [showArchived, setShowArchived] = useState(false);
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [kbdMenuHabit, setKbdMenuHabit] = useState<Habit | null>(null);
+  const { after, chainRun } = useLocalSearchParams<{ after?: string; chainRun?: string }>();
+  const [closedRun, closeRun] = useState<string>();
+  const anchor = after && chainRun && chainRun !== closedRun ? after : undefined;
   const [runnerGroup, setRunnerGroup] = useState<HabitTimeOfDay | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -88,19 +93,27 @@ export default function Habits() {
   }, [habits, habitMeta, hasTimeGroups]);
 
   const runnerItems = useMemo<RoutineRunnerItem[]>(() => {
-    if (!runnerGroup) return [];
-    const targetGroup = groupedHabits.find((group) => group.key === runnerGroup);
-    const list = targetGroup ? targetGroup.items : habits;
-    return list.map((habit) => ({
-      habit,
-      logs: details.get(habit.id)?.logs ?? NO_LOGS,
-      meta: habitMeta[habit.id],
-      date: logicalToday(habit.timezone, prefs.dayStartHour).toString(),
-    }));
-  }, [runnerGroup, groupedHabits, habits, details, habitMeta, prefs.dayStartHour]);
+    if (!runnerGroup && !anchor) return [];
+    const byId = new Map(habits.map(h => [h.id, h]));
+    const group = groupedHabits.find(g => g.key === runnerGroup);
+    const roots = anchor ? habits.filter(h => habitMeta[h.id]?.after === anchor)
+      : (group?.items ?? []).filter(h => {
+        const parent = habitMeta[h.id]?.after;
+        return !parent || (parent !== WAKE && !byId.has(parent));
+      });
+    return routineSteps([...byId.keys()], roots.map(h => h.id), habitMeta).flatMap(step => {
+      const habit = byId.get(step.id)!;
+      const date = logicalToday(habit.timezone, prefs.dayStartHour).toString();
+      if (habit.start_date > date) return [];
+      return [{ habit, date, parent: step.parent, logs: details.get(habit.id)?.logs ?? NO_LOGS, meta: habitMeta[habit.id] }];
+    });
+  }, [anchor, runnerGroup, groupedHabits, habits, details, habitMeta, prefs.dayStartHour]);
 
   // Groups with at least two habits still open today can run as a routine (from the header menu).
-  const routineGroups = groupedHabits.filter((group) => group.items.filter((habit) => !isSettledToday(habit)).length >= 2);
+  const routineGroups = groupedHabits.filter(group => {
+    const roots = group.items.filter(h => !habitMeta[h.id]?.after || (habitMeta[h.id]?.after !== WAKE && !habits.some(p => p.id === habitMeta[h.id]?.after)));
+    return roots.some(h => !isSettledToday(h)) && (roots.length >= 2 || roots.some(h => habits.some(child => habitMeta[child.id]?.after === h.id)));
+  });
   const fromMenu = (action: () => void) => {
     setMenuOpen(false);
     action();
@@ -240,6 +253,7 @@ export default function Habits() {
           <View style={{ marginHorizontal: -space.lg }}>
             <QuickHabitsStrip />
           </View>
+          <WakeRoutineButton habits={habits} />
           {habits.length ? (
             <>
               <View style={[styles.weekStrip, { borderBottomColor: colors.border }]}>
@@ -413,11 +427,12 @@ export default function Habits() {
       </Sheet>
 
       <RoutineRunner
-        group={runnerGroup}
-        visible={runnerGroup !== null}
-        title={runnerGroup ? ROUTINE_TITLES[runnerGroup] : '오늘의 루틴'}
+        key={anchor ? chainRun : runnerGroup}
+        group={anchor ? (anchor === WAKE ? 'morning' : habitMeta[anchor]?.timeOfDay ?? 'anytime') : runnerGroup}
+        visible={isFocused && !!(anchor || runnerGroup) && runnerItems.length > 0 && !runnerItems.some(i => details.get(i.habit.id)?.logsPending)}
+        title={anchor === WAKE ? '기상 후 루틴' : anchor ? '이어지는 루틴' : runnerGroup ? ROUTINE_TITLES[runnerGroup] : '오늘의 루틴'}
         items={runnerItems}
-        onClose={() => setRunnerGroup(null)}
+        onClose={() => { closeRun(chainRun); setRunnerGroup(null); }}
       />
     </Screen>
   );

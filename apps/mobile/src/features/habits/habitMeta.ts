@@ -12,6 +12,7 @@ export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
  */
 export interface HabitMeta {
   timeOfDay?: HabitTimeOfDay;
+  after?: string;
   emoji?: string;
   color?: string;
   quote?: string;
@@ -80,6 +81,11 @@ export function deleteHabitMeta(habitId: string): void {
   cache = next;
   notify();
   save();
+}
+
+export function getHabitMetaMap(): Record<string, HabitMeta> {
+  ensureLoaded();
+  return cache;
 }
 
 export function useHabitMetaMap(): Record<string, HabitMeta> {

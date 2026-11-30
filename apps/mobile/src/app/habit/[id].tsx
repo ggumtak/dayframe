@@ -3,14 +3,15 @@ import { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { type DayMark, MonthCalendar } from '@/components/MonthCalendar';
-import { Button, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, Sheet, Txt } from '@/components/ui';
+import { Button, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, Sheet, Txt } from '@/components/ui';
 import { useHabitActions, useHabitLogs, useHabits, useHabitStats } from '@/data/habits';
+import { StartCondition } from '@/features/habits/StartCondition';
 import { habitLook, startDateLabel } from '@/features/habits/display';
 import { logsByDate } from '@/features/habits/goal';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
-import { deleteHabitMeta, HABIT_TIME_GROUPS, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
+import { deleteHabitMeta, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { Heatmap, heatmapWidth } from '@/features/habits/Heatmap';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { HabitReminderChips } from '@/features/reminders/ReminderChips';
@@ -321,20 +322,9 @@ export default function HabitDetail() {
           </View>
 
           {!habit.archived_at ? (
-            <View style={{ gap: space.sm }}>
-              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">시간대</Txt>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-                {HABIT_TIME_GROUPS.map((group) => {
-                  const currentGroup = habitMeta[habit.id]?.timeOfDay ?? 'anytime';
-                  return (
-                    <Chip
-                      key={group.key} icon={group.icon} label={group.label}
-                      selected={currentGroup === group.key}
-                      onPress={() => setHabitMeta(habit.id, { timeOfDay: group.key })} />
-                  );
-                })}
-              </View>
-            </View>
+            <StartCondition id={habit.id} time={habitMeta[habit.id]?.timeOfDay ?? 'anytime'}
+              after={habitMeta[habit.id]?.after}
+              onChange={(timeOfDay, after) => setHabitMeta(habit.id, { timeOfDay, after })} />
           ) : null}
 
           {Platform.OS !== 'web' && !habit.archived_at ? (
