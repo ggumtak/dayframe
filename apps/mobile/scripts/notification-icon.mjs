@@ -19,8 +19,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const output = join(here, '../assets/images/notification-icon.png');
 const SIZE = 96;
 
-export const NOTIFICATION_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="12 11.5 84 84">
-  ${checklistMark('#fff', '#fff')}
+export const NOTIFICATION_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="26 26 508 508">
+  ${checklistMark({ monochrome: true })}
 </svg>`;
 
 async function loadPlaywright() {

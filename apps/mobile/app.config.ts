@@ -40,7 +40,7 @@ const config: ExpoConfig = {
     package: 'com.ggumtak.dayframe',
     versionCode,
     adaptiveIcon: {
-      backgroundColor: '#12302A',
+      backgroundColor: '#0E201C',
       backgroundImage: './assets/images/android-icon-background.png',
       foregroundImage: './assets/images/android-icon-foreground.png',
       monochromeImage: './assets/images/android-icon-monochrome.png',

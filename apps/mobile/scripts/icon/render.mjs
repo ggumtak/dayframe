@@ -1,9 +1,9 @@
-// Draws the app icon set (assets/images/*.png) from one inline SVG mark: a two-row checklist on deep green.
+// Draws the app icon set (assets/images/*.png) from one inline SVG mark: a check calendar on the default dark theme background.
 //
 //   node scripts/icon/render.mjs
 //
 // Writes icon.png (1024, full bleed), android-icon-foreground.png / -monochrome.png / -background.png (1024, the mark
-// scaled down to sit inside the 66/108 adaptive safe zone), splash-icon.png (512, checklist on transparency) and
+// scaled down to sit inside the 66/108 adaptive safe zone), splash-icon.png (512, rounded calendar tile) and
 // favicon.png (48). Needs Playwright with Chromium installed globally (not an app dependency).
 import { execSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -11,24 +11,22 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { checklistMark } from './checklist.mjs';
+import { calendarBackground, checklistMark } from './checklist.mjs';
 
 const out = join(dirname(fileURLToPath(import.meta.url)), '../../assets/images');
 const { chromium } = createRequire(execSync('npm root -g', { encoding: 'utf8' }).trim() + '/x.js')('playwright');
 
-const PAPER = '#FFF3D9';
-const TAB = '#F3B955';
-const gradient = '<defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#26564A"/><stop offset="1" stop-color="#102E28"/></linearGradient></defs>'
-  + '<rect width="108" height="108" fill="url(#g)"/>';
-const svg = (body, viewBox = '0 0 108 108') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${body}</svg>`;
+const background = `<rect width="560" height="560" fill="${calendarBackground}"/>`;
+const svg = (body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 560">${body}</svg>`;
+const adaptiveScale = 0.60;
 
 const files = [
-  ['icon.png', 1024, svg(gradient + checklistMark(PAPER, TAB))],
-  ['android-icon-foreground.png', 1024, svg(checklistMark(PAPER, TAB, 0.74))],
-  ['android-icon-monochrome.png', 1024, svg(checklistMark('#fff', '#fff', 0.74))],
-  ['android-icon-background.png', 1024, svg(gradient)],
-  ['splash-icon.png', 512, svg(checklistMark('#9A7835', '#C49746'), '16 16 76 76')],
-  ['favicon.png', 48, svg(gradient + checklistMark(PAPER, TAB))],
+  ['icon.png', 1024, svg(background + checklistMark())],
+  ['android-icon-foreground.png', 1024, svg(checklistMark({ scale: adaptiveScale }))],
+  ['android-icon-monochrome.png', 1024, svg(checklistMark({ scale: adaptiveScale, monochrome: true }))],
+  ['android-icon-background.png', 1024, svg(background)],
+  ['splash-icon.png', 512, svg(`<rect width="560" height="560" rx="109" fill="${calendarBackground}"/>` + checklistMark())],
+  ['favicon.png', 48, svg(background + checklistMark())],
 ];
 
 const browser = await chromium.launch();
