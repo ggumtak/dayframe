@@ -33,10 +33,9 @@ import {
 } from '@/features/tasks/todayList';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
-import { HeroHud } from '@/features/rpg/HeroHud';
-import { QuestPulseStrip } from '@/features/rpg/QuestPulseStrip';
 import { QuickHabitsStrip } from '@/features/rpg/QuickHabitsStrip';
 import { NowBlock } from '@/features/today/NowBlock';
+import { TodayHeader } from '@/features/today/TodayHeader';
 import {
   isTodayGrouping, isTodaySort, isTodayView, TodayMenu, type TodaySort, type TodayView,
 } from '@/features/today/TodayMenu';
@@ -204,7 +203,7 @@ export default function Today() {
     enabled: isFocused && mainView === 'list',
     scrollRef,
     estimatedRowHeight: 49,
-    headerOffset: 200,
+    headerOffset: 150,
   });
 
   const remaining = overdue.length + due.length;
@@ -416,7 +415,6 @@ export default function Today() {
             action={<Button label="다시 시도" kind="secondary" onPress={refresh} />} />
         ) : (
           <>
-            {!selecting ? <QuestPulseStrip /> : null}
             {!selecting ? <QuickHabitsStrip /> : null}
             {top}
             {habitsPosition === 'top' ? <TodayHabits /> : null}
@@ -437,9 +435,17 @@ export default function Today() {
               </>
             ) : flatList.length ? (
               // No drag here: one flat list mixes lists, and dragging would renumber them all (B2).
-              <TaskRows
-                model={listModel} tasks={flatList} variant="today"
-                selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
+              <>
+                {nowTask ? (
+                  <View style={styles.sectionHeader}>
+                    <Txt variant="eyebrow" tone="muted" accessibilityRole="header">오늘 할 일</Txt>
+                    <Txt variant="caption" tone="faint" tabular>{flatList.length}</Txt>
+                  </View>
+                ) : null}
+                <TaskRows
+                  model={listModel} tasks={flatList} variant="today"
+                  selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
+              </>
             ) : null}
             {!emptyLine && eveningList.length ? (
               <>
@@ -459,7 +465,7 @@ export default function Today() {
 
   return (
     <Screen maxWidth={twoPane ? PANE_FRAME_MAX : undefined}>
-      <HeroHud date={date} progress={progress} onMore={openMenu} onAi={openAssistant} moreActive={selecting} />
+      <TodayHeader date={date} progress={progress} onMore={openMenu} onAi={openAssistant} moreActive={selecting} />
       <UpdateBanner />
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
@@ -527,5 +533,13 @@ const styles = StyleSheet.create({
   panes: { flex: 1, flexDirection: 'row' },
   side: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth },
   emptyLine: { textAlign: 'center', paddingHorizontal: space.xl, paddingVertical: space.xxl * 1.5 },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: space.lg,
+    paddingTop: space.md,
+    paddingBottom: space.xs,
+  },
   evening: { paddingHorizontal: space.lg, paddingTop: space.xl, paddingBottom: space.xs },
 });

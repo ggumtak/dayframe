@@ -1,18 +1,16 @@
-// Habitica-style Royal Purple Hero HUD banner for Today screen.
-// Preserves Dayframe's date, progress, AI assistant button, and overflow menu right inside the RPG header.
-import { router } from 'expo-router';
+// Habitica-style Royal Purple Hero HUD card for Quest HQ.
+// Displays the live pixel-art avatar (with gear/pet/mount), visual HP/XP/MP bars, active buffs, class change, and inn rest.
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
 
-import { AiIcon } from '@/components/AiIcon';
-import { Icon } from '@/components/ui';
-import { type Temporal, weekdayName } from '@/lib/dates';
+import { Card } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
+import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
 import { CLASS_BY_ID, masteryRankForStars } from './catalog';
 import { HeroAvatarView } from './PixelArt';
-import { useRpgState, useRpgStats } from './store';
+import { rpgReviveAtTavern, rpgToggleInnRest, useRpgState, useRpgStats } from './store';
 
 function StatBar({
   label,
@@ -44,17 +42,9 @@ function StatBar({
 }
 
 export const HeroHud = memo(function HeroHud({
-  date,
-  progress,
-  onMore,
-  onAi,
-  moreActive,
+  onOpenClassSheet,
 }: {
-  date: Temporal.PlainDate;
-  progress: number | null;
-  onMore: () => void;
-  onAi: () => void;
-  moreActive?: boolean;
+  onOpenClassSheet?: () => void;
 }) {
   const { colors } = useTheme();
   const rpg = useRpgState();
@@ -64,69 +54,17 @@ export const HeroHud = memo(function HeroHud({
   const activePet = rpg.activePetKey ? rpg.pets[rpg.activePetKey] : null;
   const activeMount = rpg.activeMountKey ? rpg.pets[rpg.activeMountKey] : null;
 
-  const openQuestHub = () => {
-    haptic.tap();
-    router.navigate('/rpg');
-  };
-
   return (
-    <View style={[styles.wrap, { backgroundColor: colors.rpgHeader, borderBottomColor: colors.rpgHeaderBorder }]}>
-      {/* Top date + preserved Dayframe controls (More & AI Assistant) */}
-      <View style={styles.topRow}>
-        <View style={styles.dateRow}>
-          <Text style={[type.heading as TextStyle, { color: colors.rpgHeaderText }]} numberOfLines={1}>
-            {date.month}월 {date.day}일 {weekdayName(date)}요일
-          </Text>
-          {progress !== null ? (
-            <View style={[styles.pill, { backgroundColor: colors.rpgHeaderAlt }]}>
-              <Text style={[type.caption as TextStyle, { color: colors.rpgHeaderText }]}>
-                오늘 {Math.round(progress * 100)}%
-              </Text>
-            </View>
-          ) : null}
-        </View>
-        <View style={styles.actions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="더 보기"
-            hitSlop={8}
-            onPress={onMore}
-            style={({ pressed }) => [
-              styles.headerBtn,
-              { backgroundColor: moreActive ? colors.rpgHeaderBorder : colors.rpgHeaderAlt, opacity: pressed ? 0.75 : 1 },
-            ]}>
-            <Icon name="more-horizontal" size={18} color={colors.rpgHeaderText} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="에일리"
-            hitSlop={8}
-            onPress={() => {
-              haptic.tap();
-              onAi();
-            }}
-            style={({ pressed }) => [
-              styles.headerBtn,
-              { backgroundColor: colors.rpgHeaderAlt, opacity: pressed ? 0.75 : 1 },
-            ]}>
-            <AiIcon size={18} color={colors.rpgHeaderText} />
-          </Pressable>
-        </View>
-      </View>
-
+    <Card style={[styles.wrap, { backgroundColor: colors.rpgHeader, borderColor: colors.rpgHeaderBorder }]}>
       {/* Habitica Hero Avatar + HP/XP/MP bars */}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`영웅 상태, 레벨 ${rpg.level}, 퀘스트 본부 열기`}
-        onPress={openQuestHub}
-        style={({ pressed }) => [styles.heroRow, { opacity: pressed ? 0.92 : 1 }]}>
+      <View style={styles.heroRow}>
         <View style={[styles.avatarFrame, { borderColor: colors.rpgHeaderBorder }]}>
           <HeroAvatarView
             classId={rpg.classId}
             equipped={rpg.equipped}
             activePet={activePet}
             activeMount={activeMount}
-            size={66}
+            size={78}
             fainted={rpg.fainted}
           />
           <View style={[styles.lvBadge, { backgroundColor: colors.rpgHeaderGold }]}>
@@ -136,7 +74,7 @@ export const HeroHud = memo(function HeroHud({
 
         <View style={styles.statsCol}>
           <View style={styles.titleRow}>
-            <Text style={[type.smallStrong as TextStyle, { color: colors.rpgHeaderText }]} numberOfLines={1}>
+            <Text style={[type.bodyStrong as TextStyle, { color: colors.rpgHeaderText, flexShrink: 1 }]} numberOfLines={1}>
               {cls?.emoji ?? '⚔️'} {cls?.name ?? '전사'} · {rank.badge} {rank.name}
             </Text>
             {rpg.combo > 0 ? (
@@ -186,76 +124,86 @@ export const HeroHud = memo(function HeroHud({
             textColor={colors.rpgHeaderMuted}
           />
         </View>
-      </Pressable>
+      </View>
 
-      {/* Currency & Buff strip */}
+      {/* Buffs, summary & hero actions */}
       <View style={styles.footerRow}>
-        <Pressable onPress={openQuestHub} style={styles.currencies}>
-          <View style={[styles.currencyPill, { backgroundColor: colors.rpgHeaderAlt }]}>
-            <Text style={[type.metaStrong as TextStyle, styles.tabular, { color: colors.rpgHeaderGold }]}>💰 {rpg.gold}G</Text>
-          </View>
-          <View style={[styles.currencyPill, { backgroundColor: colors.rpgHeaderAlt }]}>
-            <Text style={[type.metaStrong as TextStyle, styles.tabular, { color: colors.rpgHeaderGem }]}>💎 {rpg.gems}</Text>
-          </View>
-          <View style={[styles.currencyPill, { backgroundColor: colors.rpgHeaderAlt }]}>
-            <Text style={[type.metaStrong as TextStyle, styles.tabular, { color: colors.rpgHeaderText }]}>🛡️ {rpg.streakShields}</Text>
-          </View>
+        <View style={styles.actions}>
+          {onOpenClassSheet ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="직업 변경"
+              onPress={() => {
+                haptic.tap();
+                onOpenClassSheet();
+              }}
+              style={({ pressed }) => [
+                styles.actionPill,
+                { backgroundColor: colors.rpgHeaderAlt, opacity: pressed ? 0.78 : 1 },
+              ]}>
+              <Text style={[type.caption as TextStyle, { color: colors.rpgHeaderText, fontWeight: '700' }]}>⚔️ 전직</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={rpg.innResting ? '여관 휴식 해제' : '여관 휴식 시작'}
+            onPress={() => {
+              rpgToggleInnRest();
+              showToast(rpg.innResting ? '여관에서 나와 모험을 재개합니다!' : '여관 휴식 중: 바쁜 날 HP와 연승이 보호됩니다.');
+            }}
+            style={({ pressed }) => [
+              styles.actionPill,
+              { backgroundColor: rpg.innResting ? colors.mp : colors.rpgHeaderAlt, opacity: pressed ? 0.78 : 1 },
+            ]}>
+            <Text style={[type.caption as TextStyle, { color: colors.rpgHeaderText, fontWeight: '700' }]}>
+              {rpg.innResting ? '🛏️ 여관 휴식 중' : '🛏️ 여관 휴식'}
+            </Text>
+          </Pressable>
+          {rpg.fainted ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="여관에서 회복"
+              onPress={() => {
+                rpgReviveAtTavern();
+                showToast('체력이 완전히 회복되었습니다!');
+              }}
+              style={({ pressed }) => [
+                styles.actionPill,
+                { backgroundColor: colors.hp, opacity: pressed ? 0.8 : 1 },
+              ]}>
+              <Text style={[type.caption as TextStyle, { color: colors.rpgHeaderText, fontWeight: '800' }]}>
+                💖 즉시 회복
+              </Text>
+            </Pressable>
+          ) : null}
           {rpg.doubleXpCharges > 0 ? (
-            <View style={[styles.currencyPill, { backgroundColor: colors.rpgHeaderXp }]}>
-              <Text style={[type.caption as TextStyle, { color: colors.rpgHeader, fontWeight: '800' }]}>XP×2 ({rpg.doubleXpCharges})</Text>
+            <View style={[styles.actionPill, { backgroundColor: colors.rpgHeaderXp }]}>
+              <Text style={[type.caption as TextStyle, { color: colors.rpgHeader, fontWeight: '800' }]}>
+                XP×2 ({rpg.doubleXpCharges})
+              </Text>
             </View>
           ) : null}
           {rpg.bossPowerCharges > 0 ? (
-            <View style={[styles.currencyPill, { backgroundColor: colors.combo }]}>
-              <Text style={[type.caption as TextStyle, { color: colors.rpgHeaderText, fontWeight: '800' }]}>딜×1.5 ({rpg.bossPowerCharges})</Text>
+            <View style={[styles.actionPill, { backgroundColor: colors.combo }]}>
+              <Text style={[type.caption as TextStyle, { color: colors.rpgHeaderText, fontWeight: '800' }]}>
+                딜×1.5 ({rpg.bossPowerCharges})
+              </Text>
             </View>
           ) : null}
-        </Pressable>
-        <Pressable onPress={openQuestHub} hitSlop={6} style={styles.hubLink}>
-          <Text style={[type.caption as TextStyle, { color: colors.rpgHeaderMuted, fontWeight: '700' }]}>퀘스트 본부</Text>
-          <Icon name="chevron-right" size={13} color={colors.rpgHeaderMuted} />
-        </Pressable>
+        </View>
+        <Text style={[type.caption as TextStyle, styles.tabular, { color: colors.rpgHeaderMuted }]}>
+          보스 {rpg.bossesDefeated}승 · 최고 {rpg.maxCombo}콤보
+        </Text>
       </View>
-    </View>
+    </Card>
   );
 });
 
 const styles = StyleSheet.create({
   wrap: {
-    paddingHorizontal: space.lg,
-    paddingTop: space.sm,
-    paddingBottom: space.md,
-    gap: space.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: space.sm,
-  },
-  dateRow: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-  },
-  pill: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: radius.pill,
-  },
-  actions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.xs,
-  },
-  headerBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
+    padding: space.md,
+    gap: space.md,
+    borderWidth: 1.5,
   },
   heroRow: {
     flexDirection: 'row',
@@ -272,7 +220,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: -6,
     alignSelf: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 7,
     paddingVertical: 1,
     borderRadius: radius.pill,
   },
@@ -282,7 +230,7 @@ const styles = StyleSheet.create({
   },
   statsCol: {
     flex: 1,
-    gap: 5,
+    gap: 6,
   },
   titleRow: {
     flexDirection: 'row',
@@ -310,7 +258,7 @@ const styles = StyleSheet.create({
   },
   barTrack: {
     flex: 1,
-    height: 7,
+    height: 8,
     borderRadius: radius.pill,
     overflow: 'hidden',
   },
@@ -328,26 +276,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: space.sm,
-    marginTop: 2,
+    flexWrap: 'wrap',
   },
-  currencies: {
+  actions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     flexWrap: 'wrap',
-    flex: 1,
   },
-  currencyPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+  actionPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: radius.pill,
   },
   tabular: {
     fontVariant: ['tabular-nums'],
-  },
-  hubLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
   },
 });

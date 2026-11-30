@@ -185,7 +185,7 @@ function RoutineRunnerBody({
       const targetCount = habit.cadence === 'weekly' ? 1 : Math.max(todayCount + 1, habit.target_count);
       haptic.success();
       actions.setLog({ habitId: habit.id, date, status: 'completed', count: targetCount });
-      const rpgToken = rewardHabitCheckIn(habit, { todayIso: date });
+      const rpgToken = rewardHabitCheckIn(habit, { todayIso: date, step: targetCount });
       showToast(checkInMessage(habit, current.progress, targetCount), {
         actionLabel: '실행 취소',
         onAction: () => {
@@ -214,7 +214,7 @@ function RoutineRunnerBody({
     if (reaches) haptic.success();
     else haptic.light();
     actions.setLog({ habitId: habit.id, date, status: 'completed', count: nextCount });
-    const rpgToken = rewardHabitCheckIn(habit, { todayIso: date });
+    const rpgToken = rewardHabitCheckIn(habit, { todayIso: date, step: nextCount });
     showToast(
       reaches ? `‘${habit.name}’ 오늘 목표를 달성했습니다!` : `‘${habit.name}’ ${nextCount}/${habit.target_count}회 기록했습니다.`,
       {

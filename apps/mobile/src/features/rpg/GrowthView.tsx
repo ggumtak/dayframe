@@ -1,14 +1,21 @@
 // Quest HQ — Long-Term Retention: Mastery Rank Ladder, Stat Point Allocation (STR/INT/CON/PER), and Achievements Hall!
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { Card, Icon, Txt } from '@/components/ui';
+import { Button, Card, Icon, Sheet, Txt } from '@/components/ui';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
 import { ACHIEVEMENTS, MASTERY_RANKS, masteryRankForStars, type StatKey } from './catalog';
 import { achievementProgress } from './engine';
-import { rpgAllocateStat, rpgClaimAchievement, rpgClaimMasteryTier, useRpgState, useRpgStats } from './store';
+import {
+  rpgAllocateStat,
+  rpgClaimAchievement,
+  rpgClaimMasteryTier,
+  rpgHardResetCharacter,
+  useRpgState,
+  useRpgStats,
+} from './store';
 
 const STAT_META: readonly { key: StatKey; name: string; emoji: string; effect: string }[] = [
   { key: 'str', name: '힘 (STR)', emoji: '⚔️', effect: '보스 공격력 증가' },
@@ -21,6 +28,7 @@ export const GrowthView = memo(function GrowthView() {
   const { colors } = useTheme();
   const rpg = useRpgState();
   const stats = useRpgStats();
+  const [confirmReset, setConfirmReset] = useState(false);
   const currentRank = masteryRankForStars(rpg.masteryStars);
   const nextRank = MASTERY_RANKS.find((r) => r.tier === currentRank.tier + 1) ?? null;
   const rankPct = nextRank
@@ -175,6 +183,52 @@ export const GrowthView = memo(function GrowthView() {
           );
         })}
       </View>
+      {/* Character Hard Reset to Lv.1 */}
+      <Card style={[styles.card, { borderColor: colors.border }]}>
+        <View style={styles.rowBetween}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Txt variant="smallStrong">캐릭터 1레벨 초기화</Txt>
+            <Txt variant="caption" tone="muted">
+              할 일·습관·일기 데이터는 그대로 유지되며, RPG 캐릭터만 Lv.1 처음 상태로 되돌립니다.
+            </Txt>
+          </View>
+          <Button
+            label="초기화"
+            kind="secondary"
+            icon="rotate-ccw"
+            onPress={() => setConfirmReset(true)}
+            style={{ minHeight: 38, paddingHorizontal: space.md }}
+          />
+        </View>
+      </Card>
+
+      <Sheet visible={confirmReset} onClose={() => setConfirmReset(false)} title="캐릭터를 1레벨로 초기화할까요?">
+        <View style={{ gap: space.md }}>
+          <Txt variant="body" tone="muted">
+            레벨, 경험치, 골드, 보석, 장비, 펫, 보스 진행도가 모두 Lv.1 초기 상태로 돌아갑니다.
+            기존 할 일·습관·달력·일기 기록은 전혀 삭제되지 않습니다.
+          </Txt>
+          <View style={{ flexDirection: 'row', gap: space.sm }}>
+            <Button
+              label="취소"
+              kind="secondary"
+              onPress={() => setConfirmReset(false)}
+              style={{ flex: 1 }}
+            />
+            <Button
+              label="1레벨로 초기화"
+              kind="danger"
+              icon="rotate-ccw"
+              onPress={() => {
+                rpgHardResetCharacter();
+                setConfirmReset(false);
+                showToast('캐릭터가 Lv.1 초기 상태로 리셋되었습니다! 새로운 모험을 시작해 보세요.');
+              }}
+              style={{ flex: 1 }}
+            />
+          </View>
+        </View>
+      </Sheet>
     </View>
   );
 });

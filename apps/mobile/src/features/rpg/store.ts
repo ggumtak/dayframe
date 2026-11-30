@@ -1,4 +1,5 @@
 // Account-scoped persistent store and action hooks for Dayframe Quest RPG.
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useMemo } from 'react';
 
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
@@ -13,6 +14,7 @@ import {
   allocateStat,
   applyActionReward,
   applyBadHabit,
+  type BattleLogEntry,
   buyConsumable,
   buyEquipment,
   castSkill,
@@ -23,11 +25,13 @@ import {
   claimMasteryTier,
   completeAdventure,
   computeStats,
+  consumeUnseenBattleHits,
   createInitialRpgState,
   equipItem,
   equipMount,
   equipPet,
   feedPet,
+  hardResetRpgState,
   hatchPet,
   mergeRpgStates,
   parseRpgState,
@@ -35,6 +39,8 @@ import {
   removeCustomReward,
   removeQuickHabit,
   revertActionReward,
+  revertHabitStepsAbove,
+  revertTaskRewards,
   reviveAtTavern,
   rollGacha,
   type RpgState,
@@ -45,7 +51,9 @@ import {
 } from './engine';
 import { emitRpgEvent } from './events';
 
-export const RPG_STORAGE_KEY = 'dayframe-rpg-state-v1';
+const LEGACY_RPG_STORAGE_KEY_V1 = 'dayframe-rpg-state-v1';
+/** Bumped to v2 for the v2.0.1 one-time Lv.1 character hard reset after fixing uncheck/undo rollback. */
+export const RPG_STORAGE_KEY = 'dayframe-rpg-state-v2';
 
 function todayDateIso(): string {
   try {
@@ -64,6 +72,7 @@ const rpgStore = createLocalStore<RpgState>({
 });
 
 export function preloadRpgStore(): void {
+  AsyncStorage.removeItem(LEGACY_RPG_STORAGE_KEY_V1).catch(() => {});
   rpgStore.get();
 }
 
@@ -98,17 +107,31 @@ export function syncRpgDailyRollover(todayIso: string, missedCount = 0): void {
   rpgStore.set((prev) => runDailyReset(prev, todayIso, missedCount));
 }
 
+function taskEntityKey(taskId: string, recurrenceRule?: string | null, occurrenceDueAt?: string | null, todayIso?: string): string {
+  if (recurrenceRule) return `task:${taskId}:${occurrenceDueAt ?? todayIso ?? 'once'}`;
+  return `task:${taskId}`;
+}
+
+function habitEntityKey(habitId: string, dateIso: string, step: number): string {
+  return `habit:${habitId}:${dateIso}:${Math.max(1, Math.floor(step))}`;
+}
+
 /** Called when any Dayframe Task is completed; returns undoToken for "실행 취소". */
 export function rewardTaskCompletion(
-  task: Pick<Task, 'id' | 'title' | 'priority'>,
+  task: Pick<Task, 'id' | 'title' | 'priority'> & Partial<Pick<Task, 'due_at' | 'recurrence_rule'>>,
   options: { overdue?: boolean; subtaskCount?: number; todayIso?: string } = {},
 ): string | null {
   const todayIso = options.todayIso ?? todayDateIso();
-  const entityKey = `task:${task.id}`;
+  const entityKey = taskEntityKey(task.id, task.recurrence_rule, task.due_at, todayIso);
   let undoToken: string | null = null;
   rpgStore.set((prev) => {
     const rolled = runDailyReset(prev, todayIso, 0);
-    if (rolled.rewardedEntityKeysToday.includes(entityKey)) return rolled;
+    if (
+      rolled.rewardedEntityKeysToday.includes(entityKey)
+      || rolled.undoLog.some((u) => u.entityKey === entityKey)
+    ) {
+      return rolled;
+    }
     const { state, outcome } = applyActionReward(rolled, {
       source: 'task',
       title: task.title,
@@ -130,17 +153,25 @@ export function rewardTaskCompletion(
 /** Called when any Dayframe Habit check-in increases progress; returns undoToken for "실행 취소". */
 export function rewardHabitCheckIn(
   habit: Pick<Habit, 'id' | 'name'>,
-  options: { streak?: number; todayIso?: string } = {},
+  options: { streak?: number; todayIso?: string; step?: number } = {},
 ): string | null {
   const todayIso = options.todayIso ?? todayDateIso();
+  const entityKey = habitEntityKey(habit.id, todayIso, options.step ?? 1);
   let undoToken: string | null = null;
   rpgStore.set((prev) => {
     const rolled = runDailyReset(prev, todayIso, 0);
+    if (
+      rolled.rewardedEntityKeysToday.includes(entityKey)
+      || rolled.undoLog.some((u) => u.entityKey === entityKey)
+    ) {
+      return rolled;
+    }
     const { state, outcome } = applyActionReward(rolled, {
       source: 'habit',
       title: habit.name,
       todayIso,
       nowMs: Date.now(),
+      entityKey,
       streak: options.streak ?? 0,
     });
     undoToken = outcome.undoToken;
@@ -149,6 +180,28 @@ export function rewardHabitCheckIn(
     return state;
   });
   return undoToken;
+}
+
+/** Reverts a task's RPG XP/gold/drops/boss damage whenever it is reopened or unchecked anywhere in the app. */
+export function revertTaskCompletion(taskId: string, occurrenceDueAt?: string | null): boolean {
+  let reverted = false;
+  rpgStore.set((prev) => {
+    const next = revertTaskRewards(prev, taskId, occurrenceDueAt);
+    if (next !== prev) reverted = true;
+    return next;
+  });
+  return reverted;
+}
+
+/** Reverts habit check-in rewards for any completed step above `newCompletedCount` when unchecked or decreased. */
+export function revertHabitCheckIn(habitId: string, dateIso: string, newCompletedCount: number): boolean {
+  let reverted = false;
+  rpgStore.set((prev) => {
+    const next = revertHabitStepsAbove(prev, habitId, dateIso, Math.max(0, Math.floor(newCompletedCount)));
+    if (next !== prev) reverted = true;
+    return next;
+  });
+  return reverted;
 }
 
 /** Called when a Focus timer/pomodoro session completes (>= 1 min). */
@@ -272,20 +325,30 @@ export function rpgClaimDailyChest(chestId: string): boolean {
   return ok;
 }
 
-export function rpgCastSkill(skillId: string): boolean {
-  let ok = false;
+export function rpgCastSkill(skillId: string): BattleLogEntry | null {
+  let entry: BattleLogEntry | null = null;
   rpgStore.set((prev) => {
     const { state, outcome } = castSkill(prev, skillId);
     if (!outcome.ok) {
       haptic.warning();
       return prev;
     }
-    ok = true;
+    entry = outcome.battleEntry ?? null;
     haptic.success();
     emitRpgEvent({ kind: 'skill', outcome });
     return state;
   });
-  return ok;
+  return entry;
+}
+
+export function rpgConsumeBattleHits(): void {
+  rpgStore.set(consumeUnseenBattleHits);
+}
+
+export function rpgHardResetCharacter(): void {
+  haptic.medium();
+  AsyncStorage.removeItem(LEGACY_RPG_STORAGE_KEY_V1).catch(() => {});
+  rpgStore.set(() => hardResetRpgState(todayDateIso()));
 }
 
 export function rpgSelectClass(classId: RpgClassId): void {

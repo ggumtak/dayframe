@@ -74,17 +74,49 @@ export interface DropItem {
   count?: number;
 }
 
+/** Incremented when an update performs a one-time fresh Lv.1 character hard reset. */
+export const RPG_RESET_EPOCH = 2;
+
+export type BattleVfxStyle = 'slash' | 'magic' | 'shadow' | 'holy' | 'buff';
+
+export interface BattleLogEntry {
+  id: string;
+  kind: 'attack' | 'skill_attack' | 'skill_buff' | 'boss_defeated';
+  label: string;
+  emoji: string;
+  damage: number;
+  heal?: number;
+  isCrit: boolean;
+  bossName: string;
+  style: BattleVfxStyle;
+  atMs: number;
+}
+
 export interface UndoRecord {
   token: string;
+  /** Stable key linking this reward to a task or habit check-in step so any uncheck/reopen rolls it back. */
+  entityKey?: string;
+  source: ActionSource;
   xpDelta: number;
   goldDelta: number;
   mpDelta: number;
+  hpHealed: number;
   bossDamage: number;
   bossIndexBefore: number;
   bossHpBefore: number;
+  bossDefeatedCount: number;
+  bossRewardXp: number;
+  bossLootGold: number;
+  bossLootGems: number;
+  bossStarDelta: number;
+  drops: DropItem[];
   energyDelta: number;
+  adventureAcceleratedMinutes: number;
   dailyActionDelta: number;
   starDelta: number;
+  wasCrit: boolean;
+  doubleXpUsed: boolean;
+  bossPowerUsed: boolean;
   comboBefore: number;
   levelBefore: number;
   xpBefore: number;
@@ -92,6 +124,7 @@ export interface UndoRecord {
 
 export interface RpgState {
   version: 1;
+  resetEpoch: number;
   heroName: string;
   classId: RpgClassId;
   level: number;
@@ -131,11 +164,13 @@ export interface RpgState {
   activeAdventure: ActiveAdventure | null;
   adventureLogs: AdventureLogEntry[];
 
-  // Boss Raid
+  // Boss Raid & Battle Arena
   bossIndex: number;
   bossHp: number;
   bossesDefeated: number;
   lastBossAttackReport: { date: string; missed: number; damage: number; shielded: boolean } | null;
+  battleLog: BattleLogEntry[];
+  unseenBattleHits: BattleLogEntry[];
 
   // Daily loops & long-term retention
   lastActiveDate: string;
@@ -167,7 +202,7 @@ export interface RpgState {
   customRewards: CustomReward[];
   quickHabits: QuickHabit[];
 
-  // Recent undo tokens (transient, capped)
+  // Persisted rollback log so unchecking tasks/habits always reclaims exact rewards
   undoLog: UndoRecord[];
 }
 
@@ -244,6 +279,7 @@ export interface SkillOutcome {
   hpHealed: number;
   leveledUp: boolean;
   newLevel: number;
+  battleEntry?: BattleLogEntry;
 }
 
 export interface GachaOutcome {
@@ -269,6 +305,7 @@ export function createInitialRpgState(todayIso = '2026-01-01'): RpgState {
   const starterPetKey = petKey('fox', 'sakura');
   const draft: RpgState = {
     version: 1,
+    resetEpoch: RPG_RESET_EPOCH,
     heroName: '모험가',
     classId: 'warrior',
     level: 1,
@@ -311,6 +348,8 @@ export function createInitialRpgState(todayIso = '2026-01-01'): RpgState {
     bossHp: firstBoss.maxHp,
     bossesDefeated: 0,
     lastBossAttackReport: null,
+    battleLog: [],
+    unseenBattleHits: [],
     lastActiveDate: todayIso,
     loginStreak: 1,
     longestLoginStreak: 1,
@@ -647,25 +686,13 @@ export function applyActionReward(
     adventureEnergy = Math.min(100, state.adventureEnergy + energyGained);
   }
 
+  const nowMs = input.nowMs ?? Date.now();
   const nextDailyActions = state.dailyActionsToday + 1;
   const starGain = input.source === 'focus' || input.source === 'diary' ? 2 : 1;
-  const undoToken = `u_${Date.now()}_${Math.floor(rng() * 1e6)}`;
-
-  const undoRecord: UndoRecord = {
-    token: undoToken,
-    xpDelta: xpGained,
-    goldDelta: goldGained,
-    mpDelta: mpGainRaw,
-    bossDamage,
-    bossIndexBefore: state.bossIndex,
-    bossHpBefore: state.bossHp,
-    energyDelta: activeAdventure ? 0 : adventureEnergy - state.adventureEnergy,
-    dailyActionDelta: 1,
-    starDelta: starGain,
-    comboBefore: state.combo,
-    levelBefore: state.level,
-    xpBefore: state.xp,
-  };
+  const undoToken = `u_${nowMs}_${Math.floor(rng() * 1e6)}`;
+  const doubleXpUsed = state.doubleXpCharges > 0;
+  const bossPowerUsed = state.bossPowerCharges > 0;
+  const targetBoss = bossForIndex(state.bossIndex);
 
   let next: RpgState = {
     ...state,
@@ -692,9 +719,8 @@ export function applyActionReward(
     diaryRewardDate: input.source === 'diary' ? input.todayIso : state.diaryRewardDate,
     mistakeRewardDate: input.source === 'mistake' ? input.todayIso : state.mistakeRewardDate,
     rewardedEntityKeysToday: input.entityKey
-      ? [...state.rewardedEntityKeysToday.slice(-120), input.entityKey]
+      ? [...state.rewardedEntityKeysToday.slice(-160), input.entityKey]
       : state.rewardedEntityKeysToday,
-    undoLog: [...state.undoLog.slice(-9), undoRecord],
   };
 
   const leveled = applyXpAndLevelUp(next, xpGained);
@@ -703,6 +729,75 @@ export function applyActionReward(
   const bossResult = applyBossDamage(next, bossDamage, rng);
   next = bossResult.next;
   const allDrops = [...drops, ...bossResult.bossDrops];
+
+  const undoRecord: UndoRecord = {
+    token: undoToken,
+    entityKey: input.entityKey,
+    source: input.source,
+    xpDelta: xpGained,
+    goldDelta: goldGained,
+    mpDelta: mpGainRaw,
+    hpHealed,
+    bossDamage,
+    bossIndexBefore: state.bossIndex,
+    bossHpBefore: state.bossHp,
+    bossDefeatedCount: bossResult.bossDefeated ? 1 : 0,
+    bossRewardXp: bossResult.bossDefeated ? targetBoss.rewardXp : 0,
+    bossLootGold: bossResult.bossLootGold ?? 0,
+    bossLootGems: bossResult.bossLootGems ?? 0,
+    bossStarDelta: bossResult.bossDefeated ? 5 : 0,
+    drops: allDrops,
+    energyDelta: activeAdventure ? 0 : adventureEnergy - state.adventureEnergy,
+    adventureAcceleratedMinutes,
+    dailyActionDelta: 1,
+    starDelta: starGain,
+    wasCrit: isCrit,
+    doubleXpUsed,
+    bossPowerUsed,
+    comboBefore: state.combo,
+    levelBefore: state.level,
+    xpBefore: state.xp,
+  };
+
+  const attackStyle: BattleVfxStyle = state.classId === 'mage'
+    ? 'magic'
+    : state.classId === 'rogue'
+      ? 'shadow'
+      : state.classId === 'healer'
+        ? 'holy'
+        : 'slash';
+  const attackEntry: BattleLogEntry = {
+    id: undoToken,
+    kind: 'attack',
+    label: input.title,
+    emoji: isCrit ? '💥' : (CLASS_BY_ID.get(state.classId)?.emoji ?? '⚔️'),
+    damage: bossDamage,
+    isCrit,
+    bossName: targetBoss.name,
+    style: attackStyle,
+    atMs: nowMs,
+  };
+  const newBattleEntries: BattleLogEntry[] = [attackEntry];
+  if (bossResult.bossDefeated) {
+    newBattleEntries.push({
+      id: `${undoToken}_ko`,
+      kind: 'boss_defeated',
+      label: `${targetBoss.name} 토벌!`,
+      emoji: '🏆',
+      damage: 0,
+      isCrit: true,
+      bossName: targetBoss.name,
+      style: 'holy',
+      atMs: nowMs + 1,
+    });
+  }
+
+  next = {
+    ...next,
+    undoLog: [...state.undoLog.slice(-79), undoRecord],
+    battleLog: [...state.battleLog, ...newBattleEntries].slice(-12),
+    unseenBattleHits: [...state.unseenBattleHits, ...newBattleEntries].slice(-6),
+  };
 
   const chestsUnlocked = DAILY_CHESTS.filter(
     (c) => nextDailyActions >= c.milestone && !next.claimedChestsToday.includes(c.id),
@@ -736,27 +831,190 @@ export function applyActionReward(
   };
 }
 
-/** Cleanly reverts an action reward when the user taps "실행 취소" in Dayframe's toast. */
+function applyUndoRecordAt(state: RpgState, index: number): RpgState {
+  if (index < 0 || index >= state.undoLog.length) return state;
+  const record = state.undoLog[index];
+  const nextUndo = state.undoLog.filter((_, i) => i !== index);
+
+  const canRestoreSlainBoss = record.bossDefeatedCount > 0 && state.bossIndex === record.bossIndexBefore + record.bossDefeatedCount;
+  const canRestoreDamagedBoss = record.bossDefeatedCount === 0 && state.bossIndex === record.bossIndexBefore;
+
+  // Step XP and level back across level boundaries cleanly (supports both in-order and out-of-order undos).
+  const xpToSubtract = Math.max(0, record.xpDelta) + (canRestoreSlainBoss ? Math.max(0, record.bossRewardXp) : 0);
+  let nextLevel = state.level;
+  let nextXp = state.xp - xpToSubtract;
+  while (nextXp < 0 && nextLevel > 1) {
+    nextLevel -= 1;
+    nextXp += xpToNextLevel(nextLevel);
+  }
+  nextXp = Math.max(0, nextXp);
+
+  const levelsDropped = Math.max(0, state.level - nextLevel);
+  let nextStatPoints = state.statPoints - levelsDropped;
+  const allocatedStats: StatBonus = { ...state.allocatedStats };
+  if (nextStatPoints < 0) {
+    let deficit = -nextStatPoints;
+    nextStatPoints = 0;
+    const keys: StatKey[] = ['str', 'int', 'con', 'per'];
+    while (deficit > 0) {
+      let bestKey: StatKey | null = null;
+      let bestVal = 0;
+      for (const k of keys) {
+        if (allocatedStats[k] > bestVal) {
+          bestVal = allocatedStats[k];
+          bestKey = k;
+        }
+      }
+      if (!bestKey) break;
+      allocatedStats[bestKey] -= 1;
+      deficit -= 1;
+    }
+  }
+
+  // Revert item drops (eggs, potions, foods, shields) safely clamped at 0.
+  let eggs = state.eggs;
+  let potions = state.potions;
+  let foods = state.foods;
+  let streakShields = state.streakShields;
+  for (const drop of record.drops) {
+    const qty = Math.max(1, drop.count ?? 1);
+    if (drop.kind === 'egg') eggs = addCount(eggs, drop.id as PetSpeciesId, -qty);
+    else if (drop.kind === 'potion') potions = addCount(potions, drop.id as PotionId, -qty);
+    else if (drop.kind === 'food') foods = addCount(foods, drop.id as FoodId, -qty);
+    else if (drop.kind === 'shield') streakShields = Math.max(0, streakShields - qty);
+  }
+
+  // Restore boss HP / boss stage if applicable.
+  let bossIndex = state.bossIndex;
+  let bossHp = state.bossHp;
+  let bossesDefeated = state.bossesDefeated;
+  if (canRestoreSlainBoss) {
+    bossIndex = record.bossIndexBefore;
+    bossHp = record.bossHpBefore;
+    bossesDefeated = Math.max(0, state.bossesDefeated - record.bossDefeatedCount);
+  } else if (canRestoreDamagedBoss) {
+    const cap = bossForIndex(state.bossIndex).maxHp;
+    bossHp = Math.min(cap, state.bossHp + record.bossDamage);
+  }
+
+  // Revert active adventure time acceleration if still running.
+  let activeAdventure = state.activeAdventure;
+  if (activeAdventure && record.adventureAcceleratedMinutes > 0) {
+    const dest = DESTINATION_BY_ID.get(activeAdventure.destinationId);
+    const maxEnd = dest ? activeAdventure.startedAtMs + dest.durationMinutes * 60_000 : Number.MAX_SAFE_INTEGER;
+    activeAdventure = {
+      ...activeAdventure,
+      endsAtMs: Math.min(maxEnd, activeAdventure.endsAtMs + record.adventureAcceleratedMinutes * 60_000),
+    };
+  }
+
+  // Remove one matching entityKey so genuinely re-completing later earns fair rewards again.
+  let rewardedEntityKeysToday = state.rewardedEntityKeysToday;
+  if (record.entityKey) {
+    const kIdx = rewardedEntityKeysToday.lastIndexOf(record.entityKey);
+    if (kIdx >= 0) {
+      rewardedEntityKeysToday = rewardedEntityKeysToday.filter((_, i) => i !== kIdx);
+    }
+  }
+
+  const removeIds = new Set([record.token, `${record.token}_ko`]);
+  const draft: RpgState = {
+    ...state,
+    level: nextLevel,
+    xp: nextXp,
+    statPoints: nextStatPoints,
+    allocatedStats,
+    gold: Math.max(0, state.gold - record.goldDelta - (canRestoreSlainBoss ? record.bossLootGold : 0)),
+    gems: Math.max(0, state.gems - levelsDropped * 2 - (canRestoreSlainBoss ? record.bossLootGems : 0)),
+    mp: Math.max(0, state.mp - record.mpDelta),
+    streakShields,
+    eggs,
+    potions,
+    foods,
+    bossIndex,
+    bossHp,
+    bossesDefeated,
+    adventureEnergy: Math.max(0, state.adventureEnergy - record.energyDelta),
+    activeAdventure,
+    dailyActionsToday: Math.max(0, state.dailyActionsToday - record.dailyActionDelta),
+    masteryStars: Math.max(0, state.masteryStars - record.starDelta - (canRestoreSlainBoss ? record.bossStarDelta : 0)),
+    totalActions: Math.max(0, state.totalActions - 1),
+    critsLanded: Math.max(0, state.critsLanded - (record.wasCrit ? 1 : 0)),
+    doubleXpCharges: state.doubleXpCharges + (record.doubleXpUsed ? 1 : 0),
+    bossPowerCharges: state.bossPowerCharges + (record.bossPowerUsed ? 1 : 0),
+    combo: index === state.undoLog.length - 1 ? record.comboBefore : Math.max(0, state.combo - 1),
+    rewardedEntityKeysToday,
+    battleLog: state.battleLog.filter((b) => !removeIds.has(b.id)),
+    unseenBattleHits: state.unseenBattleHits.filter((b) => !removeIds.has(b.id)),
+    undoLog: nextUndo,
+  };
+
+  const nextStats = computeStats(draft);
+  return {
+    ...draft,
+    hp: state.fainted ? 0 : Math.min(nextStats.maxHp, Math.max(1, state.hp - record.hpHealed)),
+    mp: Math.min(nextStats.maxMp, draft.mp),
+  };
+}
+
+/** Cleanly reverts an action reward by its undo token (toast "실행 취소"). */
 export function revertActionReward(state: RpgState, token: string): RpgState {
   const index = state.undoLog.findIndex((r) => r.token === token);
   if (index < 0) return state;
-  const record = state.undoLog[index];
-  const nextUndo = state.undoLog.filter((_, i) => i !== index);
-  const canRestoreBoss = state.bossIndex === record.bossIndexBefore;
-  return {
-    ...state,
-    level: record.levelBefore,
-    xp: record.xpBefore,
-    gold: Math.max(0, state.gold - record.goldDelta),
-    mp: Math.max(0, state.mp - record.mpDelta),
-    bossHp: canRestoreBoss ? record.bossHpBefore : state.bossHp,
-    adventureEnergy: Math.max(0, state.adventureEnergy - record.energyDelta),
-    dailyActionsToday: Math.max(0, state.dailyActionsToday - record.dailyActionDelta),
-    masteryStars: Math.max(0, state.masteryStars - record.starDelta),
-    totalActions: Math.max(0, state.totalActions - 1),
-    combo: record.comboBefore,
-    undoLog: nextUndo,
-  };
+  return applyUndoRecordAt(state, index);
+}
+
+/** Reverts a task's RPG reward whenever it is reopened or unchecked from anywhere in the app. */
+export function revertTaskRewards(state: RpgState, taskId: string, occurrenceDueAt?: string | null): RpgState {
+  const exactWithOcc = occurrenceDueAt ? `task:${taskId}:${occurrenceDueAt}` : null;
+  const exactSimple = `task:${taskId}`;
+  const prefix = `task:${taskId}:`;
+
+  for (let i = state.undoLog.length - 1; i >= 0; i--) {
+    const key = state.undoLog[i].entityKey;
+    if (!key) continue;
+    if ((exactWithOcc && key === exactWithOcc) || key === exactSimple) {
+      return applyUndoRecordAt(state, i);
+    }
+  }
+  for (let i = state.undoLog.length - 1; i >= 0; i--) {
+    const key = state.undoLog[i].entityKey;
+    if (key && key.startsWith(prefix)) {
+      return applyUndoRecordAt(state, i);
+    }
+  }
+  return state;
+}
+
+/** Reverts every habit check-in step above `maxKeptStep` for `(habitId, dateIso)` when unchecked or decreased. */
+export function revertHabitStepsAbove(
+  state: RpgState,
+  habitId: string,
+  dateIso: string,
+  maxKeptStep: number,
+): RpgState {
+  const prefix = `habit:${habitId}:${dateIso}:`;
+  let next = state;
+  for (let i = next.undoLog.length - 1; i >= 0; i--) {
+    const key = next.undoLog[i].entityKey;
+    if (!key || !key.startsWith(prefix)) continue;
+    const step = Number(key.slice(prefix.length));
+    if (Number.isFinite(step) && step > maxKeptStep) {
+      next = applyUndoRecordAt(next, i);
+    }
+  }
+  return next;
+}
+
+/** Marks queued boss battle hits as played once BattleScene begins animating them. */
+export function consumeUnseenBattleHits(state: RpgState): RpgState {
+  if (state.unseenBattleHits.length === 0) return state;
+  return { ...state, unseenBattleHits: [] };
+}
+
+/** Hard resets the character back to a fresh Level 1 hero (keeps app tasks/habits/diary untouched). */
+export function hardResetRpgState(todayIso: string): RpgState {
+  return createInitialRpgState(todayIso);
 }
 
 /** Habitica bad habit (-) trigger: fair HP damage mitigated by CON & Armor; never wipes level or gear. */
@@ -1330,6 +1588,7 @@ export function castSkill(state: RpgState, skillId: string, rng: Rng = defaultRn
 
   let bossDefeated = false;
   let defeatedBossName: string | undefined;
+  const targetBoss = bossForIndex(state.bossIndex);
   if (bossDamage > 0) {
     const b = applyBossDamage(next, bossDamage, rng);
     next = b.next;
@@ -1337,6 +1596,47 @@ export function castSkill(state: RpgState, skillId: string, rng: Rng = defaultRn
     defeatedBossName = b.defeatedBossName;
     if (next.level > state.level) leveledUp = true;
   }
+
+  const nowMs = Date.now();
+  const skillStyle: BattleVfxStyle = skill.kind === 'boss_strike'
+    ? 'slash'
+    : skill.kind === 'xp_burst'
+      ? 'magic'
+      : skill.kind === 'gold_steal'
+        ? 'shadow'
+        : skill.kind === 'heal_hp'
+          ? 'holy'
+          : 'buff';
+  const battleEntry: BattleLogEntry = {
+    id: `sk_${nowMs}_${Math.floor(rng() * 1e6)}`,
+    kind: bossDamage > 0 ? 'skill_attack' : 'skill_buff',
+    label: skill.name,
+    emoji: skill.emoji,
+    damage: bossDamage,
+    heal: hpHealed > 0 ? hpHealed : undefined,
+    isCrit: bossDamage >= 40,
+    bossName: targetBoss.name,
+    style: skillStyle,
+    atMs: nowMs,
+  };
+  const addedLogs: BattleLogEntry[] = [battleEntry];
+  if (bossDefeated) {
+    addedLogs.push({
+      id: `${battleEntry.id}_ko`,
+      kind: 'boss_defeated',
+      label: `${targetBoss.name} 토벌!`,
+      emoji: '🏆',
+      damage: 0,
+      isCrit: true,
+      bossName: targetBoss.name,
+      style: 'holy',
+      atMs: nowMs + 1,
+    });
+  }
+  next = {
+    ...next,
+    battleLog: [...next.battleLog, ...addedLogs].slice(-12),
+  };
 
   return {
     state: next,
@@ -1353,6 +1653,7 @@ export function castSkill(state: RpgState, skillId: string, rng: Rng = defaultRn
       hpHealed,
       leveledUp,
       newLevel: next.level,
+      battleEntry,
     },
   };
 }
@@ -1533,6 +1834,8 @@ export function parseRpgState(raw: string): RpgState {
   const parsed = JSON.parse(raw) as Partial<RpgState> | null;
   const base = createInitialRpgState();
   if (!parsed || typeof parsed !== 'object') return base;
+  // One-time hard reset to Level 1 when upgrading from a pre-epoch save (e.g. v2.0.0 -> v2.0.1).
+  if (parsed.resetEpoch !== RPG_RESET_EPOCH) return base;
 
   const num = (v: unknown, fb: number, min = 0) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(min, v) : fb);
   const str = (v: unknown, fb: string) => (typeof v === 'string' && v.length > 0 ? v : fb);
@@ -1584,14 +1887,77 @@ export function parseRpgState(raw: string): RpgState {
   const bossIndex = Math.floor(num(parsed.bossIndex, 0));
   const currentBoss = bossForIndex(bossIndex);
 
+  const parseBattleEntries = (items: unknown, limit: number): BattleLogEntry[] => {
+    if (!Array.isArray(items)) return [];
+    const out: BattleLogEntry[] = [];
+    for (const rawItem of items.slice(-limit)) {
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const b = rawItem as Partial<BattleLogEntry>;
+      if (typeof b.id !== 'string' || typeof b.label !== 'string') continue;
+      out.push({
+        id: b.id,
+        kind: b.kind === 'skill_attack' || b.kind === 'skill_buff' || b.kind === 'boss_defeated' ? b.kind : 'attack',
+        label: b.label,
+        emoji: typeof b.emoji === 'string' ? b.emoji : '⚔️',
+        damage: Math.floor(num(b.damage, 0)),
+        heal: typeof b.heal === 'number' && Number.isFinite(b.heal) ? Math.max(0, Math.floor(b.heal)) : undefined,
+        isCrit: bool(b.isCrit, false),
+        bossName: typeof b.bossName === 'string' ? b.bossName : currentBoss.name,
+        style: b.style === 'magic' || b.style === 'shadow' || b.style === 'holy' || b.style === 'buff' ? b.style : 'slash',
+        atMs: num(b.atMs, 0),
+      });
+    }
+    return out;
+  };
+
+  const parseUndoLog = (items: unknown): UndoRecord[] => {
+    if (!Array.isArray(items)) return [];
+    const out: UndoRecord[] = [];
+    for (const rawItem of items.slice(-80)) {
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const r = rawItem as Partial<UndoRecord>;
+      if (typeof r.token !== 'string' || !r.token) continue;
+      out.push({
+        token: r.token,
+        entityKey: typeof r.entityKey === 'string' ? r.entityKey : undefined,
+        source: r.source ?? 'task',
+        xpDelta: Math.floor(num(r.xpDelta, 0)),
+        goldDelta: Math.floor(num(r.goldDelta, 0)),
+        mpDelta: Math.floor(num(r.mpDelta, 0)),
+        hpHealed: Math.floor(num(r.hpHealed, 0)),
+        bossDamage: Math.floor(num(r.bossDamage, 0)),
+        bossIndexBefore: Math.floor(num(r.bossIndexBefore, 0)),
+        bossHpBefore: Math.max(1, Math.floor(num(r.bossHpBefore, 1, 1))),
+        bossDefeatedCount: Math.floor(num(r.bossDefeatedCount, 0)),
+        bossRewardXp: Math.floor(num(r.bossRewardXp, 0)),
+        bossLootGold: Math.floor(num(r.bossLootGold, 0)),
+        bossLootGems: Math.floor(num(r.bossLootGems, 0)),
+        bossStarDelta: Math.floor(num(r.bossStarDelta, 0)),
+        drops: Array.isArray(r.drops) ? r.drops.filter((d): d is DropItem => !!d && typeof d === 'object' && typeof d.id === 'string') : [],
+        energyDelta: Math.floor(num(r.energyDelta, 0)),
+        adventureAcceleratedMinutes: Math.floor(num(r.adventureAcceleratedMinutes, 0)),
+        dailyActionDelta: Math.floor(num(r.dailyActionDelta, 0)),
+        starDelta: Math.floor(num(r.starDelta, 0)),
+        wasCrit: bool(r.wasCrit, false),
+        doubleXpUsed: bool(r.doubleXpUsed, false),
+        bossPowerUsed: bool(r.bossPowerUsed, false),
+        comboBefore: Math.floor(num(r.comboBefore, 0)),
+        levelBefore: Math.max(1, Math.floor(num(r.levelBefore, 1, 1))),
+        xpBefore: Math.floor(num(r.xpBefore, 0)),
+      });
+    }
+    return out;
+  };
+
   return {
     ...base,
+    resetEpoch: RPG_RESET_EPOCH,
     heroName: str(parsed.heroName, base.heroName),
     classId,
     level: Math.max(1, Math.floor(num(parsed.level, 1, 1))),
     xp: num(parsed.xp, 0),
-    hp: num(parsed.hp, 50),
-    mp: num(parsed.mp, 30),
+    hp: num(parsed.hp, base.hp),
+    mp: num(parsed.mp, base.mp),
     gold: num(parsed.gold, base.gold),
     gems: num(parsed.gems, base.gems),
     statPoints: Math.floor(num(parsed.statPoints, 0)),
@@ -1637,6 +2003,8 @@ export function parseRpgState(raw: string): RpgState {
     lastBossAttackReport: parsed.lastBossAttackReport && typeof parsed.lastBossAttackReport === 'object'
       ? parsed.lastBossAttackReport
       : null,
+    battleLog: parseBattleEntries(parsed.battleLog, 12),
+    unseenBattleHits: parseBattleEntries(parsed.unseenBattleHits, 6),
     lastActiveDate: str(parsed.lastActiveDate, base.lastActiveDate),
     loginStreak: Math.max(1, Math.floor(num(parsed.loginStreak, 1, 1))),
     longestLoginStreak: Math.max(1, Math.floor(num(parsed.longestLoginStreak, 1, 1))),
@@ -1648,7 +2016,7 @@ export function parseRpgState(raw: string): RpgState {
     diaryRewardDate: typeof parsed.diaryRewardDate === 'string' ? parsed.diaryRewardDate : null,
     mistakeRewardDate: typeof parsed.mistakeRewardDate === 'string' ? parsed.mistakeRewardDate : null,
     rewardedEntityKeysToday: Array.isArray(parsed.rewardedEntityKeysToday)
-      ? parsed.rewardedEntityKeysToday.filter((id): id is string => typeof id === 'string').slice(-120)
+      ? parsed.rewardedEntityKeysToday.filter((id): id is string => typeof id === 'string').slice(-160)
       : [],
     masteryStars: Math.floor(num(parsed.masteryStars, 0)),
     claimedMasteryTiers: Array.isArray(parsed.claimedMasteryTiers)
@@ -1667,7 +2035,7 @@ export function parseRpgState(raw: string): RpgState {
     critsLanded: Math.floor(num(parsed.critsLanded, 0)),
     customRewards: Array.isArray(parsed.customRewards) ? parsed.customRewards : base.customRewards,
     quickHabits: Array.isArray(parsed.quickHabits) ? parsed.quickHabits : base.quickHabits,
-    undoLog: [],
+    undoLog: parseUndoLog(parsed.undoLog),
   };
 }
 

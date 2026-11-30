@@ -3,7 +3,7 @@ import { useCallback } from 'react';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { hideTasks, nextDueAfterComplete, nextPosition, unhideTasks, useTaskActions, withDescendants } from '@/data/tasks';
-import { rewardTaskCompletion, undoRpgReward } from '@/features/rpg/store';
+import { revertTaskCompletion, rewardTaskCompletion, undoRpgReward } from '@/features/rpg/store';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { dueBucket, dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
 import { josa } from '@/lib/josa';
@@ -54,11 +54,12 @@ export function useTaskFlow() {
 
   /**
    * Takes back a completion. A one-off task is reopened; a repeating task has no completed state, so it
-   * moves back to the occurrence that was checked off.
+   * moves back to the occurrence that was checked off. Always rolls back any RPG reward earned for it.
    */
   const uncomplete = useCallback((task: Task, occurrenceDueAt: string | null) => {
+    revertTaskCompletion(task.id, occurrenceDueAt ?? task.occurrence_at ?? task.due_at);
     if (!task.recurrence_rule) {
-      actions.reopen(task);
+      actions.reopen(task, { skipRpgRevert: true });
       return;
     }
     const current = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === task.id);
@@ -77,7 +78,7 @@ export function useTaskFlow() {
     for (const child of openDescendants) actions.complete(child);
     if (task.recurrence_rule) {
       // Recurring checklists (e.g. weekly packing/review) automatically reset completed subtasks for the next cycle.
-      for (const child of completedChildren) actions.reopen(child);
+      for (const child of completedChildren) actions.reopen(child, { skipRpgRevert: true });
     }
     const rpgUndoToken = rewardTaskCompletion(task, {
       overdue,

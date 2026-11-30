@@ -17,13 +17,18 @@ import {
   claimLoginReward,
   completeAdventure,
   computeStats,
+  consumeUnseenBattleHits,
   createInitialRpgState,
   feedPet,
+  hardResetRpgState,
   hatchPet,
   parseRpgState,
   revertActionReward,
+  revertHabitStepsAbove,
+  revertTaskRewards,
   reviveAtTavern,
   rollGacha,
+  RPG_RESET_EPOCH,
   runDailyReset,
   selectClass,
   startAdventure,
@@ -39,6 +44,7 @@ const fixedRng = (seq: number[]) => {
 test('initial state starts ready to play with starter companion, egg+potion, and quick level 1->2 curve', () => {
   const s = createInitialRpgState('2026-11-30');
   assert.equal(s.level, 1);
+  assert.equal(s.resetEpoch, RPG_RESET_EPOCH);
   assert.ok(xpToNextLevel(1) <= 50, 'early level-up should happen within ~2 tasks');
   assert.ok(s.activePetKey && s.pets[s.activePetKey], 'starter companion pet present');
   assert.equal(s.eggs.wolf, 1);
@@ -72,7 +78,7 @@ test('undo cleanly reverts task completion rewards, boss HP, and combo', () => {
   const initial = createInitialRpgState('2026-11-30');
   const { state: after, outcome } = applyActionReward(
     initial,
-    { source: 'task', title: '테스트', todayIso: '2026-11-30', priority: 4 },
+    { source: 'task', title: '테스트', todayIso: '2026-11-30', priority: 4, entityKey: 'task:t1' },
     fixedRng([0.99, 0.99]),
   );
   const reverted = revertActionReward(after, outcome.undoToken);
@@ -82,6 +88,120 @@ test('undo cleanly reverts task completion rewards, boss HP, and combo', () => {
   assert.equal(reverted.bossHp, initial.bossHp);
   assert.equal(reverted.combo, initial.combo);
   assert.equal(reverted.dailyActionsToday, initial.dailyActionsToday);
+  assert.equal(reverted.battleLog.length, 0);
+  assert.equal(reverted.unseenBattleHits.length, 0);
+});
+
+test('unchecking tasks/habits rolls back level-ups, allocated stats, drops, boss kills, and survives restarts with zero exploit', () => {
+  const initial = { ...createInitialRpgState('2026-11-30'), bossHp: 10 };
+  // Complete task that crits, drops loot, kills boss #1, and levels up!
+  const done = applyActionReward(
+    initial,
+    { source: 'task', title: '큰 과제', todayIso: '2026-11-30', priority: 1, overdue: true, entityKey: 'task:big1' },
+    fixedRng([0.01, 0.01, 0.2, 0.2]),
+  );
+  assert.ok(done.state.level >= 2);
+  assert.equal(done.state.bossIndex, 1);
+  assert.equal(done.state.bossesDefeated, 1);
+  assert.ok(done.state.statPoints >= 1);
+
+  // Even if user spends the stat point AND restarts the app before unchecking!
+  const allocated = allocateStat(done.state, 'str');
+  assert.equal(allocated.allocatedStats.str, 1);
+  const reloaded = parseRpgState(JSON.stringify(allocated));
+  assert.ok(reloaded.undoLog.length === 1, 'undoLog must persist across restarts');
+
+  // Reopening / unchecking the task reclaims EVERYTHING cleanly!
+  const reverted = revertTaskRewards(reloaded, 'big1');
+  assert.equal(reverted.level, initial.level);
+  assert.equal(reverted.xp, initial.xp);
+  assert.equal(reverted.gold, initial.gold);
+  assert.equal(reverted.gems, initial.gems);
+  assert.equal(reverted.statPoints, 0);
+  assert.equal(reverted.allocatedStats.str, 0, 'allocated stat from reverted level-up must be reclaimed');
+  assert.equal(reverted.bossIndex, 0);
+  assert.equal(reverted.bossHp, 10);
+  assert.equal(reverted.bossesDefeated, 0);
+  assert.equal(reverted.eggs.wolf ?? 0, initial.eggs.wolf ?? 0);
+  assert.equal(reverted.eggs.slime ?? 0, 0);
+  assert.equal(reverted.potions.base ?? 0, initial.potions.base ?? 0);
+  assert.equal(reverted.potions.golden ?? 0, 0);
+  assert.equal(reverted.foods.berry ?? 0, initial.foods.berry ?? 0);
+  assert.equal(reverted.foods.meat ?? 0, initial.foods.meat ?? 0);
+  assert.equal(reverted.dailyActionsToday, 0);
+  assert.equal(reverted.rewardedEntityKeysToday.includes('task:big1'), false);
+
+  // Repeated habit check -> uncheck loop yields ZERO net XP/gold
+  let hState = createInitialRpgState('2026-11-30');
+  const startXp = hState.xp;
+  const startGold = hState.gold;
+  for (let i = 0; i < 6; i++) {
+    const checked = applyActionReward(
+      hState,
+      { source: 'habit', title: '물 마시기', todayIso: '2026-11-30', entityKey: 'habit:h1:2026-11-30:1' },
+      fixedRng([0.9, 0.9, 0.2]),
+    );
+    hState = revertHabitStepsAbove(checked.state, 'h1', '2026-11-30', 0);
+  }
+  assert.equal(hState.level, 1);
+  assert.equal(hState.xp, startXp);
+  assert.equal(hState.gold, startGold);
+  assert.equal(hState.dailyActionsToday, 0);
+});
+
+test('out-of-order task uncheck preserves only the remaining task rewards and multi-step habits roll back exact steps', () => {
+  const initial = createInitialRpgState('2026-11-30');
+  const a = applyActionReward(
+    initial,
+    { source: 'task', title: 'A', todayIso: '2026-11-30', priority: 1, entityKey: 'task:A' },
+    fixedRng([0.99, 0.99]),
+  );
+  const b = applyActionReward(
+    a.state,
+    { source: 'task', title: 'B', todayIso: '2026-11-30', priority: 2, entityKey: 'task:B' },
+    fixedRng([0.99, 0.99]),
+  );
+  assert.ok(b.state.level >= 2, 'A + B should push past Lv1->2 threshold');
+
+  // Uncheck A while keeping B: exact XP/Gold of B remains!
+  const afterUncheckA = revertTaskRewards(b.state, 'A');
+  assert.equal(afterUncheckA.level, 1);
+  assert.equal(afterUncheckA.xp, b.outcome.xpGained);
+  assert.equal(afterUncheckA.gold, initial.gold + b.outcome.goldGained);
+  assert.equal(afterUncheckA.gems, initial.gems);
+
+  // Multi-count habit: step 1 -> step 2 -> decrement to 1 -> clear to 0
+  const s1 = applyActionReward(initial, { source: 'habit', title: '스트레칭', todayIso: '2026-11-30', entityKey: 'habit:m1:2026-11-30:1' }, fixedRng([0.99, 0.99]));
+  const s2 = applyActionReward(s1.state, { source: 'habit', title: '스트레칭', todayIso: '2026-11-30', entityKey: 'habit:m1:2026-11-30:2' }, fixedRng([0.99, 0.99]));
+  const dec1 = revertHabitStepsAbove(s2.state, 'm1', '2026-11-30', 1);
+  assert.equal(dec1.xp, s1.outcome.xpGained);
+  const dec0 = revertHabitStepsAbove(dec1, 'm1', '2026-11-30', 0);
+  assert.equal(dec0.xp, 0);
+  assert.equal(dec0.gold, initial.gold);
+});
+
+test('pre-epoch legacy saves trigger one-time Lv.1 hard reset and battle hit queue consumes cleanly', () => {
+  // Legacy v2.0.0 payload without resetEpoch resets to Lv.1 on parse
+  const legacyRaw = JSON.stringify({ version: 1, level: 12, xp: 40, gold: 9999, gems: 99, bossIndex: 5 });
+  const migrated = parseRpgState(legacyRaw);
+  assert.equal(migrated.level, 1);
+  assert.equal(migrated.xp, 0);
+  assert.equal(migrated.gold, 25);
+  assert.equal(migrated.bossIndex, 0);
+  assert.equal(migrated.resetEpoch, RPG_RESET_EPOCH);
+
+  // Manual hard reset also returns clean Lv.1
+  const reset = hardResetRpgState('2026-11-30');
+  assert.equal(reset.level, 1);
+  assert.equal(reset.xp, 0);
+
+  // Battle log & unseen hits populate on actions and consume cleanly
+  const hit = applyActionReward(reset, { source: 'task', title: '보스 공격', todayIso: '2026-11-30' }, fixedRng([0.9, 0.9]));
+  assert.equal(hit.state.battleLog.length, 1);
+  assert.equal(hit.state.unseenBattleHits.length, 1);
+  const consumed = consumeUnseenBattleHits(hit.state);
+  assert.equal(consumed.unseenBattleHits.length, 0);
+  assert.equal(consumed.battleLog.length, 1);
 });
 
 test('slaying a boss awards gems, gold, egg+potion loot, and advances to the next boss stage', () => {
@@ -187,6 +307,7 @@ test('shop equipment, consumables, gacha pity, custom rewards, skills, chests, l
   const skillRes = castSkill(s, 'mage_flare', fixedRng([0.5]));
   assert.equal(skillRes.outcome.ok, true);
   assert.ok(skillRes.outcome.xpGained > 0);
+  assert.ok(skillRes.outcome.battleEntry);
   s = skillRes.state;
 
   // Consumable purchase
