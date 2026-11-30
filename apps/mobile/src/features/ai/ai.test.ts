@@ -460,7 +460,7 @@ test('diary prompt schema deduplicates, trims and rejects empty replies', () => 
   assert.equal(parseDiaryPrompts({}), null);
 });
 
-test('mistake organize schema validates ids, drops hallucinated or duplicate ids, and normalizes order', () => {
+test('mistake organize schema validates ids, keeps same-id items as split mistakes, and normalizes order', () => {
   const schema = mistakeOrganizeSchema(['m1', 'm2']);
   assert.equal(schema.rootKey, 'items');
   const parsed = parseOrganizedMistakeWeek({
@@ -469,14 +469,16 @@ test('mistake organize schema validates ids, drops hallucinated or duplicate ids
       { id: 'invented', order: 1, summary: '무시됨', category: '기타', repeated: false, repeat_note: null },
       { id: 'm2', order: 1, summary: '1. 밤늦게 스마트폰을 보느라 늦게 잤습니다.', category: '습관', repeated: true, repeat_note: '지난주에도 반복됨' },
       { id: 'm1', order: 5, summary: '02) 회의 중 상대 말을 끊었습니다.', category: '소통', repeated: false, repeat_note: '무시되어야 함' },
-      { id: 'm2', order: 3, summary: '중복 항목', category: '습관', repeated: false, repeat_note: null },
+      { id: 'm2', order: 3, summary: '연락 확인에 시간을 써 할 일을 못했습니다.', category: '집중', repeated: false, repeat_note: null, raw_part: '연락 확인하느라 할 일 못함' },
+      { id: 'm2', order: 4, summary: '연락 확인에 시간을 써 할 일을 못했습니다.', category: '집중', repeated: false, repeat_note: null },
     ],
   }, ['m1', 'm2']);
   assert.deepEqual(parsed, {
     weeklyInsight: '저녁 집중력이 자주 흔들렸습니다.',
     items: [
-      { id: 'm2', order: 1, summary: '밤늦게 스마트폰을 보느라 늦게 잤습니다.', category: '습관', repeated: true, repeatNote: '지난주에도 반복됨' },
-      { id: 'm1', order: 2, summary: '회의 중 상대 말을 끊었습니다.', category: '소통', repeated: false, repeatNote: null },
+      { id: 'm2', order: 1, summary: '밤늦게 스마트폰을 보느라 늦게 잤습니다.', category: '습관', repeated: true, repeatNote: '지난주에도 반복됨', rawPart: null },
+      { id: 'm2', order: 2, summary: '연락 확인에 시간을 써 할 일을 못했습니다.', category: '집중', repeated: false, repeatNote: null, rawPart: '연락 확인하느라 할 일 못함' },
+      { id: 'm1', order: 3, summary: '회의 중 상대 말을 끊었습니다.', category: '소통', repeated: false, repeatNote: null, rawPart: null },
     ],
   });
   assert.equal(parseOrganizedMistakeWeek({ items: [{ id: 'unknown', order: 1, summary: 'x', category: 'y', repeated: false }] }, ['m1']), null);

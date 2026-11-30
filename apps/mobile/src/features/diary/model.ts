@@ -346,6 +346,8 @@ export interface OrganizedMistakeInputItem {
   category: string;
   repeated: boolean;
   repeatNote: string | null;
+  /** The part of the raw note this item covers, when one note was split into several mistakes. */
+  rawPart?: string | null;
 }
 
 export interface OrganizedMistakeWeekInput {
@@ -690,57 +692,84 @@ export function applyOrganizedWeek(
   const isEligible = (entry: MistakeEntry): boolean =>
     !sentRawById || (sentRawById.has(entry.id) && sentRawById.get(entry.id) === entry.rawText);
 
-  const byId = new Map<string, OrganizedMistakeInputItem>();
+  // One raw note may hold several distinct mistakes: Sonnet then returns several items with the same id.
+  const itemsById = new Map<string, OrganizedMistakeInputItem[]>();
   for (const item of organized.items) {
-    if (!byId.has(item.id)) byId.set(item.id, item);
+    const list = itemsById.get(item.id);
+    if (list) list.push(item);
+    else itemsById.set(item.id, [item]);
   }
 
-  const eligibleEntries = weekEntries.filter(isEligible);
-  const ineligibleEntries = weekEntries.filter((entry) => !isEligible(entry));
+  const existingIds = new Set(state.entries.map((entry) => entry.id));
+  const pieces: { entry: MistakeEntry; order: number; sourceId: string }[] = [];
+  const unmatchedEligible: MistakeEntry[] = [];
+  const ineligibleEntries: MistakeEntry[] = [];
 
-  // Sort eligible matched entries by Sonnet's requested order first, then eligible omitted entries, then newer pending ones.
-  const matched = eligibleEntries
-    .filter((entry) => byId.has(entry.id))
-    .sort((a, b) => {
-      const orderA = byId.get(a.id)!.order;
-      const orderB = byId.get(b.id)!.order;
-      if (orderA !== orderB) return orderA - orderB;
-      return a.date < b.date ? -1 : a.date > b.date ? 1 : a.createdAt < b.createdAt ? -1 : 1;
-    });
-  const unmatchedEligible = eligibleEntries.filter((entry) => !byId.has(entry.id));
-  const ordered = [...matched, ...unmatchedEligible, ...ineligibleEntries];
-
-  const orderMap = new Map<string, number>();
-  ordered.forEach((entry, idx) => orderMap.set(entry.id, idx + 1));
-
-  const entries = state.entries.map((entry) => {
-    if (entry.weekSaturday !== weekSaturday) return entry;
+  for (const entry of weekEntries) {
     if (!isEligible(entry)) {
       // Newly added or edited concurrently: never overwrite its text or mark it done.
-      return entry;
+      ineligibleEntries.push(entry);
+      continue;
     }
-    const ai = byId.get(entry.id);
-    const assignedOrder = orderMap.get(entry.id) ?? entry.aiOrder;
-    if (!ai) {
-      return {
+    const items = itemsById.get(entry.id);
+    if (!items) {
+      unmatchedEligible.push({
         ...entry,
-        aiStatus: 'done' as const,
+        aiStatus: 'done',
         aiSummary: entry.aiSummary ?? entry.rawText,
-        aiOrder: assignedOrder,
+        aiOrganizedAt: nowIso,
+      });
+      continue;
+    }
+    const split = items.length > 1;
+    items.forEach((ai, idx) => {
+      const organizedFields = {
+        aiStatus: 'done' as const,
+        aiSummary: ai.summary,
+        aiCategory: ai.category,
+        aiRepeated: ai.repeated,
+        aiRepeatNote: ai.repeated ? ai.repeatNote : null,
         aiOrganizedAt: nowIso,
       };
-    }
-    return {
-      ...entry,
-      aiStatus: 'done' as const,
-      aiSummary: ai.summary,
-      aiCategory: ai.category,
-      aiOrder: assignedOrder,
-      aiRepeated: ai.repeated,
-      aiRepeatNote: ai.repeated ? ai.repeatNote : null,
-      aiOrganizedAt: nowIso,
-    };
+      const rawText = split
+        ? (ai.rawPart?.trim() || ai.summary).slice(0, MAX_MISTAKE_RAW_CHARS)
+        : entry.rawText;
+      if (idx === 0) {
+        pieces.push({ entry: { ...entry, ...organizedFields, rawText }, order: ai.order, sourceId: entry.id });
+        return;
+      }
+      // Each further mistake becomes its own entry with its own fix plan and review check.
+      let suffix = idx + 1;
+      let id = `${entry.id}~${suffix}`;
+      while (existingIds.has(id)) id = `${entry.id}~${++suffix}`;
+      existingIds.add(id);
+      pieces.push({
+        entry: { ...entry, ...organizedFields, id, rawText, fixPlan: '', reviewed: false, updatedAt: nowIso },
+        order: ai.order,
+        sourceId: entry.id,
+      });
+    });
+  }
+
+  // Sonnet's order first, then eligible entries it omitted, then newer pending ones.
+  pieces.sort((a, b) => {
+    if (a.order !== b.order) return a.order - b.order;
+    const x = a.entry;
+    const y = b.entry;
+    return x.date < y.date ? -1 : x.date > y.date ? 1 : x.createdAt < y.createdAt ? -1 : x.createdAt > y.createdAt ? 1 : 0;
   });
+  const bySource = new Map<string, MistakeEntry[]>();
+  pieces.forEach((piece, idx) => {
+    const numbered = { ...piece.entry, aiOrder: idx + 1 };
+    const list = bySource.get(piece.sourceId);
+    if (list) list.push(numbered);
+    else bySource.set(piece.sourceId, [numbered]);
+  });
+  unmatchedEligible.forEach((entry, idx) => {
+    bySource.set(entry.id, [{ ...entry, aiOrder: pieces.length + idx + 1 }]);
+  });
+  const entries = state.entries.flatMap((entry) =>
+    (entry.weekSaturday === weekSaturday ? bySource.get(entry.id) ?? [entry] : [entry]));
 
   const existingMeta = state.reviews[weekSaturday];
   const reviews: Record<string, SaturdayReviewMeta> = {

@@ -234,6 +234,7 @@ function mistakeOrganize(user) {
     const repeated = isSleep && /수면|유튜브|폰|취침/.test(priorText);
     return {
       id: row.id,
+      raw_part: row.raw,
       order: idx + 1,
       summary: row.raw.endsWith('.') ? row.raw : `${row.raw} — 다음엔 미리 기준을 정해두는 편이 좋습니다.`,
       category,
