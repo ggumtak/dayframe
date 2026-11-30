@@ -158,8 +158,9 @@ export const QuickHabitsStrip = memo(function QuickHabitsStrip() {
 
 const styles = StyleSheet.create({
   wrap: {
-    paddingTop: space.md,
-    gap: space.xs,
+    paddingTop: space.sm,
+    paddingBottom: 2,
+    gap: 6,
   },
   head: {
     flexDirection: 'row',
@@ -172,7 +173,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 3,
     paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingVertical: 2,
     borderRadius: radius.pill,
   },
   row: {
@@ -185,21 +186,21 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    minHeight: 46,
+    minHeight: 40,
   },
   valueStrip: {
     width: 4,
     alignSelf: 'stretch',
   },
   actionBtn: {
-    width: 34,
+    width: 32,
     alignSelf: 'stretch',
     alignItems: 'center',
     justifyContent: 'center',
   },
   center: {
     paddingHorizontal: space.sm,
-    paddingVertical: 6,
+    paddingVertical: 4,
     maxWidth: 160,
   },
   input: {

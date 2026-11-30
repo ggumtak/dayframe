@@ -1,5 +1,5 @@
-// High-dopamine micro-dashboard right under HeroHud on Today:
-// 1-tap Daily Login Bonus, Active Boss HP bar, Daily Treasure Chests (1/3/5/8), and Finch-style Pet Adventure status!
+// High-dopamine daily quest pulse inside Quest HQ:
+// 1-tap Faint Revival, 1-tap Daily Login Bonus, Daily Milestone Treasure Chests (1/3/5/8), and Pet Adventure status.
 import { router } from 'expo-router';
 import { memo, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
@@ -10,8 +10,8 @@ import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
-import { bossForIndex, DAILY_CHESTS, DESTINATION_BY_ID, LOGIN_STREAK_REWARDS } from './catalog';
-import { BossSpriteView, ChestSpriteView } from './PixelArt';
+import { DAILY_CHESTS, DESTINATION_BY_ID, LOGIN_STREAK_REWARDS } from './catalog';
+import { ChestSpriteView } from './PixelArt';
 import {
   rpgClaimDailyChest,
   rpgClaimLoginReward,
@@ -21,7 +21,11 @@ import {
   useRpgState,
 } from './store';
 
-export const QuestPulseStrip = memo(function QuestPulseStrip() {
+export const QuestPulseStrip = memo(function QuestPulseStrip({
+  onOpenPets,
+}: {
+  onOpenPets?: () => void;
+}) {
   const { colors } = useTheme();
   const rpg = useRpgState();
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -35,9 +39,6 @@ export const QuestPulseStrip = memo(function QuestPulseStrip() {
   const todayIso = logicalToday(deviceTimeZone()).toString();
   const canClaimLogin = rpg.loginClaimedDate !== todayIso;
   const loginReward = LOGIN_STREAK_REWARDS[(rpg.loginStreak - 1) % LOGIN_STREAK_REWARDS.length];
-
-  const boss = bossForIndex(rpg.bossIndex);
-  const bossPct = Math.max(0, Math.min(100, (rpg.bossHp / boss.maxHp) * 100));
 
   const adv = rpg.activeAdventure;
   const advDone = !!adv && nowMs >= adv.endsAtMs;
@@ -92,92 +93,7 @@ export const QuestPulseStrip = memo(function QuestPulseStrip() {
         </Pressable>
       ) : null}
 
-      {/* Boss Raid & Pet Adventure Dual Card */}
-      <View style={styles.grid}>
-        {/* Boss Raid Mini Card */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`현재 보스 ${boss.name}, 체력 ${rpg.bossHp} / ${boss.maxHp}`}
-          onPress={() => {
-            haptic.tap();
-            router.navigate('/rpg');
-          }}
-          style={({ pressed }) => [
-            styles.card,
-            { backgroundColor: colors.surface, borderColor: colors.border, opacity: pressed ? 0.88 : 1 },
-          ]}>
-          <View style={styles.cardTop}>
-            <BossSpriteView bossIndex={rpg.bossIndex} size={34} />
-            <View style={{ flex: 1 }}>
-              <Txt variant="caption" style={{ color: colors.boss, fontWeight: '700' }}>BOSS #{boss.stage}</Txt>
-              <Txt variant="smallStrong" numberOfLines={1}>{boss.name}</Txt>
-            </View>
-          </View>
-          <View style={[styles.miniTrack, { backgroundColor: colors.bossSoft }]}>
-            <View style={[styles.miniFill, { width: `${bossPct}%`, backgroundColor: colors.boss }]} />
-          </View>
-          <View style={styles.cardFoot}>
-            <Txt variant="caption" tone="muted" tabular>{rpg.bossHp}/{boss.maxHp} HP</Txt>
-            <Txt variant="caption" style={{ color: colors.gold, fontWeight: '700' }}>💎+{boss.rewardGems}</Txt>
-          </View>
-        </Pressable>
-
-        {/* Pet Adventure Mini Card */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="펫 탐험 상태"
-          onPress={() => {
-            if (advDone) {
-              rpgCompleteAdventure();
-            } else if (advReady) {
-              if (rpgStartAdventure('starlight_forest')) {
-                showToast('🐾 펫이 별빛 숲 탐험을 떠났어요! 할 일을 완료하면 더 빨리 돌아와요.');
-              }
-            } else {
-              haptic.tap();
-              router.navigate({ pathname: '/rpg', params: { tab: 'pets' } });
-            }
-          }}
-          style={({ pressed }) => [
-            styles.card,
-            {
-              backgroundColor: advDone || advReady ? colors.successSoft : colors.surface,
-              borderColor: advDone || advReady ? colors.success : colors.border,
-              opacity: pressed ? 0.88 : 1,
-            },
-          ]}>
-          <View style={styles.cardTop}>
-            <Text style={styles.advEmoji}>{advDone ? '🎁' : adv ? (advDest?.emoji ?? '🧭') : '🐾'}</Text>
-            <View style={{ flex: 1 }}>
-              <Txt variant="caption" style={{ color: colors.success, fontWeight: '700' }}>
-                {advDone ? '탐험 귀환!' : adv ? '펫 탐험 중' : '펫 모험 에너지'}
-              </Txt>
-              <Txt variant="smallStrong" numberOfLines={1}>
-                {advDone ? '보물 열기!' : adv ? `${advDest?.name ?? '모험'}` : advReady ? '출발 준비 완료!' : `${rpg.adventureEnergy}/100 ⚡`}
-              </Txt>
-            </View>
-          </View>
-          <View style={[styles.miniTrack, { backgroundColor: colors.surfaceMuted }]}>
-            <View
-              style={[
-                styles.miniFill,
-                {
-                  width: `${advDone ? 100 : adv ? Math.max(15, 100 - Math.min(95, (advRemMins / 180) * 100)) : rpg.adventureEnergy}%`,
-                  backgroundColor: colors.success,
-                },
-              ]}
-            />
-          </View>
-          <View style={styles.cardFoot}>
-            <Txt variant="caption" tone="muted" tabular>
-              {advDone ? '보상 수령 가능' : adv ? `약 ${advRemMins}분 남음` : advReady ? '바로 출발' : '완료 시 충전'}
-            </Txt>
-            <Icon name="chevron-right" size={12} color={colors.textFaint} />
-          </View>
-        </Pressable>
-      </View>
-
-      {/* Daily Milestone Treasure Chests (Short-cycle 1 / 3 / 5 / 8 rewards!) */}
+      {/* Daily Milestone Treasure Chests (Short-cycle 1 / 3 / 5 / 8 rewards) */}
       <View style={[styles.chestBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <View style={styles.chestHead}>
           <Txt variant="caption" tone="muted" style={{ fontWeight: '700' }}>오늘의 보물상자</Txt>
@@ -206,7 +122,7 @@ export const QuestPulseStrip = memo(function QuestPulseStrip() {
                     opacity: pressed ? 0.8 : claimed ? 0.65 : 1,
                   },
                 ]}>
-                <ChestSpriteView open={claimed} rarity={chest.rarity} size={28} />
+                <ChestSpriteView open={claimed} rarity={chest.rarity} size={30} />
                 <Txt
                   variant="caption"
                   style={{
@@ -221,14 +137,62 @@ export const QuestPulseStrip = memo(function QuestPulseStrip() {
           })}
         </View>
       </View>
+
+      {/* Pet Adventure Quick Card */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="펫 탐험 상태"
+        onPress={() => {
+          if (advDone) {
+            rpgCompleteAdventure();
+          } else if (advReady) {
+            if (rpgStartAdventure('starlight_forest')) {
+              showToast('🐾 펫이 별빛 숲 탐험을 떠났어요! 할 일을 완료하면 더 빨리 돌아와요.');
+            }
+          } else {
+            haptic.tap();
+            if (onOpenPets) onOpenPets();
+            else router.navigate({ pathname: '/rpg', params: { tab: 'pets' } });
+          }
+        }}
+        style={({ pressed }) => [
+          styles.advCard,
+          {
+            backgroundColor: advDone || advReady ? colors.successSoft : colors.surface,
+            borderColor: advDone || advReady ? colors.success : colors.border,
+            opacity: pressed ? 0.88 : 1,
+          },
+        ]}>
+        <Text style={styles.advEmoji}>{advDone ? '🎁' : adv ? (advDest?.emoji ?? '🧭') : '🐾'}</Text>
+        <View style={{ flex: 1, gap: 5 }}>
+          <View style={styles.advHead}>
+            <Txt variant="smallStrong" numberOfLines={1}>
+              {advDone ? '펫 탐험 귀환! 보물 열기' : adv ? `${advDest?.name ?? '모험'} 탐험 중` : advReady ? '펫 탐험 출발 준비 완료!' : `펫 모험 에너지 ${rpg.adventureEnergy}/100 ⚡`}
+            </Txt>
+            <Txt variant="caption" style={{ color: advDone || advReady ? colors.success : colors.textMuted, fontWeight: '700' }} tabular>
+              {advDone ? '보상 수령' : adv ? `약 ${advRemMins}분` : advReady ? '바로 출발' : '할 일 완료 시 충전'}
+            </Txt>
+          </View>
+          <View style={[styles.miniTrack, { backgroundColor: colors.surfaceMuted }]}>
+            <View
+              style={[
+                styles.miniFill,
+                {
+                  width: `${advDone ? 100 : adv ? Math.max(15, 100 - Math.min(95, (advRemMins / 180) * 100)) : rpg.adventureEnergy}%`,
+                  backgroundColor: colors.success,
+                },
+              ]}
+            />
+          </View>
+        </View>
+        <Icon name="chevron-right" size={16} color={colors.textFaint} />
+      </Pressable>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
   wrap: {
-    paddingHorizontal: space.lg,
-    paddingTop: space.md,
     gap: space.sm,
   },
   banner: {
@@ -244,39 +208,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: radius.pill,
-  },
-  grid: {
-    flexDirection: 'row',
-    gap: space.sm,
-  },
-  card: {
-    flex: 1,
-    padding: space.sm,
-    borderRadius: radius.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    gap: 6,
-  },
-  cardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.xs,
-  },
-  advEmoji: {
-    fontSize: 22,
-  },
-  miniTrack: {
-    height: 6,
-    borderRadius: radius.pill,
-    overflow: 'hidden',
-  },
-  miniFill: {
-    height: '100%',
-    borderRadius: radius.pill,
-  },
-  cardFoot: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
   },
   chestBar: {
     paddingHorizontal: space.md,
@@ -302,5 +233,32 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     borderWidth: 1,
     gap: 2,
+  },
+  advCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  advEmoji: {
+    fontSize: 24,
+  },
+  advHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+  },
+  miniTrack: {
+    height: 6,
+    borderRadius: radius.pill,
+    overflow: 'hidden',
+  },
+  miniFill: {
+    height: '100%',
+    borderRadius: radius.pill,
   },
 });

@@ -51,6 +51,9 @@ export default function RpgTab() {
           <View style={[styles.pill, { backgroundColor: colors.rpgHeaderAlt }]}>
             <Text style={[type.metaStrong as TextStyle, styles.tabular, { color: colors.rpgHeaderGem }]}>💎 {rpg.gems}</Text>
           </View>
+          <View style={[styles.pill, { backgroundColor: colors.rpgHeaderAlt }]}>
+            <Text style={[type.metaStrong as TextStyle, styles.tabular, { color: colors.rpgHeaderText }]}>🛡️ {rpg.streakShields}</Text>
+          </View>
         </View>
       </View>
 
@@ -61,7 +64,7 @@ export default function RpgTab() {
       <ScrollView
         ref={scrollRef}
         contentContainerStyle={{ padding: space.lg, paddingTop: space.sm, paddingBottom: FAB_CLEARANCE + space.xl }}>
-        {section === 'battle' ? <BattleView /> : null}
+        {section === 'battle' ? <BattleView onOpenPets={() => setSection('pets')} /> : null}
         {section === 'pets' ? <PetsView /> : null}
         {section === 'shop' ? <ShopView /> : null}
         {section === 'growth' ? <GrowthView /> : null}

@@ -1,36 +1,37 @@
-// Quest HQ — Battle, Boss Raid, Class Skills, Daily Chests & 7-Day Login Attendance.
+// Quest HQ — Hero HUD, Daily Pulse (Attendance/Chests/Pet Adventure), Boss Raid, Class Skills & 7-Day Attendance.
 import { memo, useState } from 'react';
-import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Card, Chip, Icon, Sheet, Txt } from '@/components/ui';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
-import { radius, space, type, useTheme } from '@/theme';
+import { radius, space, useTheme } from '@/theme';
 
 import {
   bossForIndex,
   CLASS_BY_ID,
   CLASSES,
-  DAILY_CHESTS,
   LOGIN_STREAK_REWARDS,
-  masteryRankForStars,
   POTION_BY_ID,
   SPECIES_BY_ID,
 } from './catalog';
-import { BossSpriteView, ChestSpriteView, HeroAvatarView } from './PixelArt';
+import { HeroHud } from './HeroHud';
+import { BossSpriteView } from './PixelArt';
+import { QuestPulseStrip } from './QuestPulseStrip';
 import {
   rpgCastSkill,
-  rpgClaimDailyChest,
   rpgClaimLoginReward,
-  rpgReviveAtTavern,
   rpgSelectClass,
-  rpgToggleInnRest,
   useRpgState,
   useRpgStats,
 } from './store';
 
-export const BattleView = memo(function BattleView() {
+export const BattleView = memo(function BattleView({
+  onOpenPets,
+}: {
+  onOpenPets?: () => void;
+}) {
   const { colors } = useTheme();
   const rpg = useRpgState();
   const stats = useRpgStats();
@@ -40,9 +41,6 @@ export const BattleView = memo(function BattleView() {
   const cls = CLASS_BY_ID.get(rpg.classId) ?? CLASSES[0];
   const boss = bossForIndex(rpg.bossIndex);
   const bossPct = Math.max(0, Math.min(100, (rpg.bossHp / boss.maxHp) * 100));
-  const rank = masteryRankForStars(rpg.masteryStars);
-  const activePet = rpg.activePetKey ? rpg.pets[rpg.activePetKey] : null;
-  const activeMount = rpg.activeMountKey ? rpg.pets[rpg.activeMountKey] : null;
   const todayIso = logicalToday(deviceTimeZone()).toString();
   const canClaimLogin = rpg.loginClaimedDate !== todayIso;
   const currentLoginDay = ((rpg.loginStreak - 1) % LOGIN_STREAK_REWARDS.length) + 1;
@@ -51,78 +49,11 @@ export const BattleView = memo(function BattleView() {
 
   return (
     <View style={styles.wrap}>
-      {/* Hero Stage Card */}
-      <Card style={[styles.heroCard, { backgroundColor: colors.rpgHeader, borderColor: colors.rpgHeaderBorder }]}>
-        <View style={styles.heroTop}>
-          <HeroAvatarView
-            classId={rpg.classId}
-            equipped={rpg.equipped}
-            activePet={activePet}
-            activeMount={activeMount}
-            size={92}
-            fainted={rpg.fainted}
-          />
-          <View style={{ flex: 1, gap: 6 }}>
-            <View style={styles.heroHeaderRow}>
-              <Text style={[type.heading as TextStyle, { color: colors.rpgHeaderText }]}>
-                Lv.{rpg.level} {cls.emoji} {cls.name}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="직업 변경"
-                onPress={() => {
-                  haptic.tap();
-                  setClassSheet(true);
-                }}
-                style={[styles.smallBtn, { backgroundColor: colors.rpgHeaderAlt }]}>
-                <Text style={[type.caption as TextStyle, { color: colors.rpgHeaderText, fontWeight: '700' }]}>전직</Text>
-              </Pressable>
-            </View>
-            <Text style={[type.meta as TextStyle, { color: colors.rpgHeaderMuted }]}>
-              {rank.badge} {rank.name} · 보스 {rpg.bossesDefeated}회 토벌 · 최고 {rpg.maxCombo}콤보
-            </Text>
-            <View style={styles.statPills}>
-              <Text style={[type.caption as TextStyle, styles.statTag, { backgroundColor: colors.rpgHeaderAlt, color: colors.rpgHeaderHp }]}>
-                ❤️ {rpg.hp}/{stats.maxHp}
-              </Text>
-              <Text style={[type.caption as TextStyle, styles.statTag, { backgroundColor: colors.rpgHeaderAlt, color: colors.rpgHeaderXp }]}>
-                ⭐ {rpg.xp}/{stats.xpToNext}
-              </Text>
-              <Text style={[type.caption as TextStyle, styles.statTag, { backgroundColor: colors.rpgHeaderAlt, color: colors.rpgHeaderMp }]}>
-                ⚡ {rpg.mp}/{stats.maxMp}
-              </Text>
-            </View>
-            <View style={styles.heroActions}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={rpg.innResting ? '여관 휴식 해제' : '여관 휴식 시작'}
-                onPress={() => {
-                  rpgToggleInnRest();
-                  showToast(rpg.innResting ? '여관에서 나와 모험을 재개합니다!' : '여관 휴식 중: 바쁜 날 HP와 연승이 보호됩니다.');
-                }}
-                style={[styles.smallBtn, { backgroundColor: rpg.innResting ? colors.mp : colors.rpgHeaderAlt }]}>
-                <Text style={[type.caption as TextStyle, { color: colors.rpgHeaderText, fontWeight: '700' }]}>
-                  {rpg.innResting ? '🛏️ 여관 휴식 중' : '🛏️ 여관 휴식'}
-                </Text>
-              </Pressable>
-              {rpg.fainted ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="여관에서 회복"
-                  onPress={() => {
-                    rpgReviveAtTavern();
-                    showToast('체력이 완전히 회복되었습니다!');
-                  }}
-                  style={[styles.smallBtn, { backgroundColor: colors.hp }]}>
-                  <Text style={[type.caption as TextStyle, { color: colors.rpgHeaderText, fontWeight: '800' }]}>
-                    💖 즉시 회복
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-          </View>
-        </View>
-      </Card>
+      {/* Unified Royal Purple Hero HUD (moved from Today so Today stays task-focused) */}
+      <HeroHud onOpenClassSheet={() => setClassSheet(true)} />
+
+      {/* Daily Quest Pulse: Faint revival, 1-tap attendance, Daily Treasure Chests, Pet Adventure status */}
+      <QuestPulseStrip onOpenPets={onOpenPets} />
 
       {/* Active Boss Raid Arena */}
       <Card style={[styles.sectionCard, { borderColor: colors.boss }]}>
@@ -215,44 +146,6 @@ export const BattleView = memo(function BattleView() {
         </View>
       </View>
 
-      {/* Daily Treasure Chests */}
-      <View style={{ gap: space.sm }}>
-        <View style={styles.rowBetween}>
-          <Txt variant="eyebrow" tone="muted" accessibilityRole="header">오늘의 보물상자</Txt>
-          <Txt variant="caption" tone="accent" tabular style={{ fontWeight: '700' }}>완료 {rpg.dailyActionsToday}회</Txt>
-        </View>
-        <View style={styles.chestGrid}>
-          {DAILY_CHESTS.map((chest) => {
-            const claimed = rpg.claimedChestsToday.includes(chest.id);
-            const ready = rpg.dailyActionsToday >= chest.milestone && !claimed;
-            return (
-              <Pressable
-                key={chest.id}
-                accessibilityRole="button"
-                accessibilityLabel={`${chest.name} ${chest.milestone}회 목표`}
-                disabled={!ready}
-                onPress={() => rpgClaimDailyChest(chest.id)}
-                style={({ pressed }) => [
-                  styles.chestCard,
-                  {
-                    backgroundColor: ready ? colors.goldSoft : colors.surface,
-                    borderColor: ready ? colors.gold : colors.border,
-                    opacity: pressed ? 0.8 : claimed ? 0.6 : 1,
-                  },
-                ]}>
-                <ChestSpriteView open={claimed} rarity={chest.rarity} size={36} />
-                <Txt variant="caption" style={{ fontWeight: '700', color: ready ? colors.gold : colors.text }} tabular>
-                  {chest.milestone}회
-                </Txt>
-                <Txt variant="caption" tone="muted" tabular>
-                  {claimed ? '수령됨' : ready ? '열기!' : `+${chest.gold}G`}
-                </Txt>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-
       {/* 7-Day Attendance Calendar */}
       <Card style={{ gap: space.sm }}>
         <View style={styles.rowBetween}>
@@ -339,14 +232,7 @@ export const BattleView = memo(function BattleView() {
 });
 
 const styles = StyleSheet.create({
-  wrap: { gap: space.lg },
-  heroCard: { borderWidth: 1.5, padding: space.md },
-  heroTop: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  heroHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.xs },
-  smallBtn: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },
-  statPills: { flexDirection: 'row', gap: 6, flexWrap: 'wrap' },
-  statTag: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill, fontWeight: '700', overflow: 'hidden' },
-  heroActions: { flexDirection: 'row', gap: space.xs, marginTop: 2 },
+  wrap: { gap: space.md },
   sectionCard: { gap: space.md, borderWidth: 1.5 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
   bossSpriteBox: { padding: space.sm, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
@@ -357,8 +243,6 @@ const styles = StyleSheet.create({
   skillGrid: { flexDirection: 'row', gap: space.sm },
   skillCard: { flex: 1, padding: space.md, borderRadius: radius.lg, borderWidth: 1.25, gap: 6 },
   mpPill: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill },
-  chestGrid: { flexDirection: 'row', gap: space.xs },
-  chestCard: { flex: 1, alignItems: 'center', paddingVertical: space.sm, borderRadius: radius.md, borderWidth: 1, gap: 3 },
   loginRow: { flexDirection: 'row', gap: 4 },
   loginCell: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: radius.sm, borderWidth: 1, gap: 2 },
   classOption: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md, borderRadius: radius.lg, borderWidth: 1.25 },
