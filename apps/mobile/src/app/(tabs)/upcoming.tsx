@@ -15,6 +15,7 @@ import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
+import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
@@ -63,7 +64,6 @@ export default function Upcoming() {
   const [refreshing, setRefreshing] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const [weekOffset, setWeekOffset] = useState(0);
-  const [overdueOpen, setOverdueOpen] = useState(false);
   const [showPlanDay, setShowPlanDay] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [view, setView] = usePersistentState<UpcomingView>('dayframe-upcoming-view', 'week', isUpcomingView);
@@ -83,6 +83,7 @@ export default function Upcoming() {
   const zone = deviceTimeZone();
   const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(minute * 60_000), [minute]);
   const todayKey = logicalToday(zone, prefs.dayStartHour, nowInstant).toString();
+  const overdueOpen = !useTodayFoldedGroups(todayKey).has('overdue-rows');
   const now = useMemo(() => Temporal.PlainDate.from(todayKey), [todayKey]);
 
   // The floating + adds to the day in view: the picked day of the week strip or of the calendar.
@@ -301,11 +302,11 @@ export default function Upcoming() {
     }
     if (matchesCombo(event, 'o') && !focused && weekOffset === 0 && !selected && overdue.length > 0) {
       haptic.tap();
-      setOverdueOpen((open) => !open);
+      toggleTodayGroupFold('overdue-rows', todayKey);
       return true;
     }
     return false;
-  }, [overdue.length, selected, stepWeekDay, weekOffset]);
+  }, [todayKey, overdue.length, selected, stepWeekDay, weekOffset]);
 
   const onAfterWeekKey = useCallback((event: HardwareKeyEvent, focused: Task | null) => {
     if (event.editing) return false;
@@ -485,7 +486,7 @@ export default function Upcoming() {
               {weekOffset === 0 && !selected && overdue.length > 0 ? (
                 <View>
                   <OverdueBar
-                    count={overdue.length} open={overdueOpen} onToggle={() => setOverdueOpen((open) => !open)}
+                    count={overdue.length} open={overdueOpen} onToggle={() => toggleTodayGroupFold('overdue-rows', todayKey)}
                     onSpread={() => setShowPlanDay(true)} spreadLabel="기한 지난 할 일 일정 분산"
                     onMoveToday={() => {
                       haptic.success();

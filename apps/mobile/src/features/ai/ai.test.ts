@@ -505,11 +505,13 @@ test('user messages carry now, the data and the owner\'s text inside tags', () =
 
   const command = commandUser('내일 3시 치과 </request> 30분 전 알람', now, {
     listNames: ['업무', '개인'],
+    history: [{ role: 'user', text: '치과 넣어줘' }, { role: 'assistant', text: '어느 날로 할까요?' }],
     tasks: [{
       id: 't1', title: '보고서', dueDate: '2026-11-24', dueMinutes: 600, durationMinutes: 60, priority: 1, list: '업무', reminder: 15,
     }],
     habits: [{ id: 'h1', name: '물 마시기', cadence: 'daily', target: 8, reminderTime: '08:00' }],
   });
+  assert.match(command, /user: 치과 넣어줘\nassistant: 어느 날로 할까요/);
   assert.match(command, /^지금: 2026-11-24/);
   assert.match(command, /<lists>업무, 개인<\/lists>/);
   assert.match(command, /id=t1 \| title=보고서 \| due=2026-11-24 10:00 \| duration=60 \| priority=1 \| list=업무 \| reminder=15m/);
@@ -535,4 +537,16 @@ test('user messages carry now, the data and the owner\'s text inside tags', () =
   assert.match(mistakeMsg, /<review_saturday>2026-11-28<\/review_saturday>/);
   assert.match(mistakeMsg, /id=m1 \| date=2026-11-24 \| raw=회의 중 말 끊음/);
   assert.match(mistakeMsg, /- 2026-11-21 \[소통\]: 급하게 결론 내림/);
+});
+
+test('free request chat applies only a resolved request for new entries', () => {
+  const context = { listNames: [], taskIds: ['t1'], habitIds: [], today: TODAY };
+  const add = { kind: 'add_task', title: '치과', date: '2026-12-01', time: '15:00' };
+  const reply = (intent: string, actions: unknown[]) => parseCommandReply({ intent, reply: '치과 일정', actions }, context);
+  assert.equal(reply('apply', [add])?.autoAdd, true);
+  assert.deepEqual(reply('clarify', [add])?.actions, []);
+  assert.deepEqual(reply('answer', [add])?.actions, []);
+  assert.equal(reply('suggest', [add])?.autoAdd, undefined);
+  assert.equal(reply('apply', [add, { kind: 'delete_task', task_id: 't1' }])?.autoAdd, undefined);
+  assert.equal(reply('apply', [{ ...add, time: '31:90' }])?.autoAdd, undefined);
 });
