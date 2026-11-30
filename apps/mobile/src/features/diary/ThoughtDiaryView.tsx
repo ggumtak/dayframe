@@ -76,6 +76,7 @@ interface DayBlockHandle {
 }
 
 export interface ThoughtDiaryActions {
+  quickInsert: (kind: DiaryQuickInsertKind) => void;
   flush: () => void;
   discard: (dateIso?: string) => void;
   scrollToDate: (iso: string) => void;
@@ -309,6 +310,7 @@ function DiaryEditor({
   return (
     <TextInput
       ref={inputRef}
+      nativeID={`thought-diary-body-${dateIso}`}
       value={draft}
       maxLength={MAX_DIARY_CHARS}
       onChangeText={handleChangeText}
@@ -580,36 +582,6 @@ export function ThoughtDiaryView({
     }
   }, [activeDateIso, cancelPromptAi]);
 
-  // Expose actions to parent screen (header menu copy/delete, tab re-tap, keyboard shortcut `t`).
-  useEffect(() => {
-    actionsRef.current = {
-      flush: flushAllBlocks,
-      discard: discardBlock,
-      scrollToDate: (iso: string) => {
-        if (iso === todayIso) {
-          flushAllBlocks();
-          activeDateRef.current = todayIso;
-          setDisplayDateIso(todayIso);
-          if (streamBottomIso !== null) {
-            pendingJumpRef.current = { iso: todayIso, focus: false, toEnd: true };
-            pendingBottomSyncRef.current = true;
-            setStreamBottomIso(null);
-            setLoadedDays(INITIAL_DAYS);
-          } else {
-            pendingJumpRef.current = null;
-            pendingBottomSyncRef.current = false;
-            scrollToBottomExact(true);
-          }
-        } else {
-          jumpToDate(iso, false);
-        }
-      },
-    };
-    return () => {
-      actionsRef.current = null;
-    };
-  }, [actionsRef, discardBlock, flushAllBlocks, jumpToDate, scrollToBottomExact, streamBottomIso, todayIso]);
-
   // Re-verify bottom position on tab focus if user hasn't scrolled away, and flush all blocks on blur.
   useFocusEffect(useCallback(() => {
     if (!userScrolledRef.current && streamBottomIso === null && contentHeightRef.current > 0 && listHeightRef.current > 0) {
@@ -746,6 +718,37 @@ export function ThoughtDiaryView({
     saveDiaryContent(targetIso, nextText);
     jumpToDate(targetIso, true);
   }, [currentHHMM, jumpToDate, scrollToBottomExact, streamBottomDateIso]);
+
+  // Expose actions to parent screen (header menu copy/delete, tab re-tap, keyboard shortcut `t`).
+  useEffect(() => {
+    actionsRef.current = {
+      quickInsert: handleQuickInsert,
+      flush: flushAllBlocks,
+      discard: discardBlock,
+      scrollToDate: (iso: string) => {
+        if (iso === todayIso) {
+          flushAllBlocks();
+          activeDateRef.current = todayIso;
+          setDisplayDateIso(todayIso);
+          if (streamBottomIso !== null) {
+            pendingJumpRef.current = { iso: todayIso, focus: false, toEnd: true };
+            pendingBottomSyncRef.current = true;
+            setStreamBottomIso(null);
+            setLoadedDays(INITIAL_DAYS);
+          } else {
+            pendingJumpRef.current = null;
+            pendingBottomSyncRef.current = false;
+            scrollToBottomExact(true);
+          }
+        } else {
+          jumpToDate(iso, false);
+        }
+      },
+    };
+    return () => {
+      actionsRef.current = null;
+    };
+  }, [actionsRef, handleQuickInsert, discardBlock, flushAllBlocks, jumpToDate, scrollToBottomExact, streamBottomIso, todayIso]);
 
   const showFallbackPrompts = useCallback(() => {
     const nextCycle = fallbackCycle + 1;

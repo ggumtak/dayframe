@@ -233,6 +233,7 @@ function isAllowedWhileEditing(
   meta: boolean,
   capture?: WebCaptureOptions,
 ): boolean {
+  if (ctrl && !shift && !alt && !meta && (key === '1' || key === '2')) return true;
   if (key === 'escape' || key === 'f1') return true;
 
   const mod = ctrl || meta;

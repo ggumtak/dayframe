@@ -273,7 +273,9 @@ class HardwareKeysModule : Module() {
         }
       }
 
-      if (editing && !shouldInterceptWhileEditing(key, ctrl, alt, shift, meta)) {
+      val diaryInsert = ctrl && !shift && !alt && !meta && (key == "1" || key == "2") &&
+        (focused?.getTag(com.facebook.react.R.id.view_tag_native_id) as? String)?.startsWith("thought-diary-body-") == true
+      if (editing && !diaryInsert && !shouldInterceptWhileEditing(key, ctrl, alt, shift, meta)) {
         return delegate.dispatchKeyEvent(event)
       }
 
