@@ -1,37 +1,46 @@
-import { router } from 'expo-router';
-import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 
 import { Icon, IconButton, Txt } from '@/components/ui';
 import { space, useTheme } from '@/theme';
 
-import { useUpdate } from './useUpdate';
+import { useOtaPending } from './ota';
+import { releaseQuery, useUpdate } from './useUpdate';
 
 /** A quiet one-line notice that a newer release exists. Tapping it opens the app-update screen. */
 export function UpdateBanner() {
   const { colors } = useTheme();
-  const { available, required, release } = useUpdate();
+  const { available, required, release, ota } = useUpdate();
+  const otaReady = useOtaPending() || ota === 'ready';
+  const client = useQueryClient();
+  useFocusEffect(useCallback(() => {
+    void client.fetchQuery(releaseQuery).catch(() => {});
+  }, [client]));
   const [dismissed, setDismissed] = useState<string | null>(null);
-  if (!available || !release || (!required && dismissed === release.version)) return null;
+  const key = otaReady ? 'ota' : available ? release?.version : null;
+  if (!key || (!required && dismissed === key)) return null;
+  const title = otaReady ? '업데이트 준비됨' : required ? '업데이트 필요' : `새 버전 ${key}`;
   return (
     <Animated.View entering={FadeInUp.duration(200)} exiting={FadeOutUp.duration(160)} style={styles.wrap}>
       <Pressable
-        accessibilityRole="button" accessibilityLabel={`새 버전 ${release.version} 업데이트`}
+        accessibilityRole="button" accessibilityLabel={title}
         onPress={() => router.push('/app-update')}
         style={({ pressed }) => [styles.banner, { opacity: pressed ? 0.6 : 1 }]}>
         <Icon name="download" size={15} color={colors.textFaint} />
         <View style={{ flex: 1 }}>
           <Txt variant="small" tone="muted" numberOfLines={1}>
-            {required ? '업데이트 필요' : `새 버전 ${release.version}`}
+            {title}
           </Txt>
         </View>
-        <Txt variant="smallStrong" tone="accent">업데이트</Txt>
+        <Txt variant="smallStrong" tone="accent">{otaReady ? '재시작 안내' : '업데이트'}</Txt>
       </Pressable>
       {required ? null : (
         <IconButton
           name="x" label="업데이트 알림 닫기" size={16} color={colors.textMuted} style={{ width: 28, height: 28 }}
-          onPress={() => setDismissed(release.version)} />
+          onPress={() => setDismissed(key)} />
       )}
     </Animated.View>
   );

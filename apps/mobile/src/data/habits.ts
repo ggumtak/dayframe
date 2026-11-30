@@ -1,10 +1,12 @@
 import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
-import { periodProgress, periodStart } from '@/features/habits/goal';
+import { getPersonalPrefs } from '@/features/settings/prefsStore';
+import { openChain } from '@/features/habits/openChain';
+import { dayTarget, periodProgress, periodStart } from '@/features/habits/goal';
 import { revertHabitCheckIn } from '@/features/rpg/store';
 import { api, ApiFailure } from '@/lib/api';
-import { today } from '@/lib/dates';
+import { logicalToday, today } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import type { Habit, HabitInput, HabitLog, HabitLogStatus, HabitStats } from '@/lib/shared';
 
@@ -121,7 +123,7 @@ export function useHabitDetails(habits: Habit[]) {
     queries: habits.map((habit) => ({ queryKey: keys.habitStats(habit.id), queryFn: () => api.habitStats(habit.id) })),
   });
   return useMemo(() => new Map(habits.map((habit, index) => [habit.id, {
-    logs: logs[index]?.data ?? [], stats: stats[index]?.data,
+    logs: logs[index]?.data ?? [], logsPending: logs[index]?.isPending, stats: stats[index]?.data,
   }])), [habits, logs, stats]);
 }
 
@@ -143,7 +145,7 @@ export function useHabitActions() {
     archive: (id: string) => update({ id, archive: true }),
     unarchive: (id: string) => update({ id, archive: false }),
     remove: (id: string) => remove(id),
-    setLog: (vars: SetHabitLogVars) => {
+    setLog: (vars: SetHabitLogVars, continueChain = true) => {
       const before = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(vars.habitId)) ?? [];
       const prevLog = before.find((log) => log.log_date === vars.date);
       const prevCompleted = prevLog?.status === 'completed' ? prevLog.count : 0;
@@ -152,6 +154,11 @@ export function useHabitActions() {
         revertHabitCheckIn(vars.habitId, vars.date, nextCompleted);
       }
       setLog(vars);
+      if (continueChain && nextCompleted > prevCompleted) {
+        const habit = queryClient.getQueryData<Habit[]>(keys.habits)?.find(h => h.id === vars.habitId);
+        if (habit && prevCompleted < dayTarget(habit) && nextCompleted >= dayTarget(habit)
+          && vars.date === logicalToday(habit.timezone, getPersonalPrefs().dayStartHour).toString()) openChain(habit.id);
+      }
     },
   }), [create, update, remove, setLog]);
 }

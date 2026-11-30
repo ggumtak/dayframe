@@ -1,10 +1,15 @@
-import { type ReactNode, useCallback, useEffect, useRef } from 'react';
-import { type LayoutChangeEvent, StyleSheet, View } from 'react-native';
+import { createContext, type ReactNode, type RefObject, useCallback, useContext, useEffect, useRef } from 'react';
+import { type LayoutChangeEvent, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { type SharedValue, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 
 import { haptic } from '@/lib/haptics';
 import { elevation, useTheme } from '@/theme';
+
+export const SortScrollContext = createContext<{
+  ref: RefObject<ScrollViewInstance | null>;
+  metrics: RefObject<{ y: number; max: number }>;
+} | null>(null);
 
 interface Drag {
   /** Index being dragged, or -1 when idle. */
@@ -24,6 +29,15 @@ function SortableRow({ index, count, drag, enabled, onCancelDrop, onScheduleDrop
 }) {
   const { colors, isDark } = useTheme();
   const { active, target, offset, heights } = drag;
+  const scroll = useContext(SortScrollContext);
+  const edgeTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pointer = useRef({ held: false, y: 0, translation: 0, startScroll: 0 });
+  const stopEdgeScroll = useCallback(() => {
+    pointer.current.held = false;
+    if (edgeTimer.current !== null) clearInterval(edgeTimer.current);
+    edgeTimer.current = null;
+  }, []);
+  useEffect(() => stopEdgeScroll, [stopEdgeScroll]);
 
   const slotFor = (translation: number) => {
     // Walk outward from the row's own slot, crossing a neighbour once past its midpoint.
@@ -47,27 +61,54 @@ function SortableRow({ index, count, drag, enabled, onCancelDrop, onScheduleDrop
     return distance;
   };
 
+  const moveRow = (distance: number) => {
+    offset.set(distance);
+    const slot = slotFor(distance);
+    if (slot !== target.get()) {
+      haptic.tap();
+      target.set(slot);
+    }
+  };
+
+  // Gesture builder methods register these handlers. Their refs are read only during touch events.
+  /* eslint-disable react-hooks/refs */
   const pan = Gesture.Pan()
     .enabled(enabled)
     .activateAfterLongPress(280)
     .runOnJS(true)
-    .onStart(() => {
+    .onStart(event => {
       onCancelDrop();
       haptic.medium();
       offset.set(0);
       target.set(index);
       active.set(index);
+      stopEdgeScroll();
+      if (!scroll?.ref.current) return;
+      pointer.current = { held: true, y: event.absoluteY, translation: 0, startScroll: scroll.metrics.current.y };
+      scroll.ref.current.measureInWindow((_x, top, _width, height) => {
+        if (!pointer.current.held || active.get() !== index || height <= 0) return;
+        edgeTimer.current = setInterval(() => {
+          const { y, translation, startScroll } = pointer.current;
+          const margin = 48;
+          const delta = y < top + margin ? -10 : y > top + height - margin ? 10 : 0;
+          if (!delta || !translation || active.get() !== index) return;
+          const metrics = scroll.metrics.current;
+          const next = Math.max(0, Math.min(metrics.max, metrics.y + delta));
+          if (next === metrics.y) return;
+          metrics.y = next;
+          scroll.ref.current?.scrollTo({ y: next, animated: false });
+          moveRow(translation + next - startScroll);
+        }, 32);
+      });
     })
     .onUpdate((event) => {
       if (active.get() !== index) return;
-      offset.set(event.translationY);
-      const slot = slotFor(event.translationY);
-      if (slot !== target.get()) {
-        haptic.tap();
-        target.set(slot);
-      }
+      pointer.current.y = event.absoluteY;
+      pointer.current.translation = event.translationY;
+      moveRow(event.translationY + (scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0));
     })
     .onEnd((event) => {
+      stopEdgeScroll();
       if (active.get() !== index) return;
       onCancelDrop();
       if (onHold && Math.abs(event.translationY) < 8 && Math.abs(event.translationX) < 8) {
@@ -83,6 +124,7 @@ function SortableRow({ index, count, drag, enabled, onCancelDrop, onScheduleDrop
       onScheduleDrop(index, slot);
     })
     .onFinalize((_event, success) => {
+      stopEdgeScroll();
       if (!success && active.get() === index) {
         onCancelDrop();
         offset.set(withTiming(0, { duration: 140 }));
@@ -90,6 +132,8 @@ function SortableRow({ index, count, drag, enabled, onCancelDrop, onScheduleDrop
         target.set(-1);
       }
     });
+
+  /* eslint-enable react-hooks/refs */
 
   const style = useAnimatedStyle(() => {
     const dragging = active.value;
@@ -181,11 +225,12 @@ export function SortableList<T>({ items, keyOf, renderItem, onReorder, onHold, e
   useEffect(() => cancelDrop, [cancelDrop]);
 
   useEffect(() => {
+    cancelDrop();
     // Rows now sit in their new slots; clear the transforms that got them there.
     active.set(-1);
     target.set(-1);
     offset.set(0);
-  }, [order, active, target, offset]);
+  }, [order, active, target, offset, cancelDrop]);
 
   useEffect(() => {
     // Trim stale trailing measurements whenever items shrink.

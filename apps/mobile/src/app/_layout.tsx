@@ -55,6 +55,7 @@ function Routes({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="habit/overview" />
         <Stack.Screen name="settings" />
         <Stack.Screen name="app-update" />
+        <Stack.Screen name="focus-block" />
         <Stack.Screen name="appearance" />
         <Stack.Screen name="personalization" options={{ title: '맞춤 설정' }} />
         <Stack.Screen name="tab-bar" />

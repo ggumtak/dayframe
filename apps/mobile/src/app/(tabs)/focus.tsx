@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 
 import { Checkbox } from '@/components/Checkbox';
@@ -736,6 +736,12 @@ export default function Focus() {
         <View style={{ gap: space.md }}>
           {prefs.mode === 'pomodoro' ? (
             <>
+              {Platform.OS === 'android' ? (
+                <Button label="집중 앱 차단" icon="shield" kind="secondary" onPress={() => {
+                  setConfiguring(false);
+                  router.push('/focus-block');
+                }} />
+              ) : null}
               <MinuteControl
                 label="집중 시간" value={prefs.focusMinutes} min={FOCUS_LIMITS.focus.min} max={FOCUS_LIMITS.focus.max} step={5}
                 onChange={(focusMinutes) => {

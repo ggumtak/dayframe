@@ -6,7 +6,8 @@ import { Button, Chip, Header, Icon, IconButton, Screen, Segmented, Sheet, Txt }
 import { useHabitActions } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
-import { HABIT_TIME_GROUPS, type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
+import { type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
+import { StartCondition } from '@/features/habits/StartCondition';
 import { isHabitColor } from '@/features/habits/palette';
 import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { deviceTimeZone } from '@/lib/dates';
@@ -39,6 +40,7 @@ export default function NewHabit() {
     const paramTime = one(params.timeOfDay);
     return isTimeOfDay(paramTime) ? paramTime : 'anytime';
   });
+  const [after, setAfter] = useState<string>();
   const [look, setLook] = useState<HabitLook>(() => {
     const color = one(params.color);
     return { emoji: one(params.emoji) || undefined, color: isHabitColor(color) ? color : undefined };
@@ -53,7 +55,7 @@ export default function NewHabit() {
     if (!ready) return;
     const id = actions.create({ name: name.trim(), cadence, target_count: Math.min(target, max), timezone: deviceTimeZone() });
     const meta = {
-      timeOfDay: timeOfDay !== 'anytime' ? timeOfDay : undefined, emoji: look.emoji, color: look.color, quote: quote.trim() || undefined,
+      after, timeOfDay: timeOfDay !== 'anytime' ? timeOfDay : undefined, emoji: look.emoji, color: look.color, quote: quote.trim() || undefined,
     };
     if (Object.values(meta).some(Boolean)) setHabitMeta(id, meta);
     haptic.success();
@@ -147,17 +149,10 @@ export default function NewHabit() {
               options={[{ value: 'daily', label: '매일' }, { value: 'weekly', label: '매주' }]} />
           </View>
 
-          <View style={{ gap: space.sm }}>
-            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">시간대</Txt>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-              {HABIT_TIME_GROUPS.map((group) => (
-                <Chip
-                  key={group.key} icon={group.icon} label={group.label}
-                  selected={timeOfDay === group.key}
-                  onPress={() => setTimeOfDay(group.key)} />
-              ))}
-            </View>
-          </View>
+          <StartCondition time={timeOfDay} after={after} onChange={(time, parent) => {
+            setTimeOfDay(time);
+            setAfter(parent);
+          }} />
 
           <View style={{ gap: space.sm }}>
             <Txt variant="eyebrow" tone="muted" accessibilityRole="header">목표</Txt>

@@ -56,15 +56,18 @@ const messages: Record<UpdateFailure, string> = {
   restart: '앱을 다시 시작하지 못했습니다. 앱을 완전히 종료한 뒤 다시 열면 적용됩니다.',
 };
 
+export const releaseQuery = {
+  queryKey: keys.update, queryFn: fetchLatestRelease, staleTime: 60_000, retry: 1,
+  meta: { persist: false },
+};
+
 const UpdateContext = createContext<UpdateValue | null>(null);
 
 export function UpdateProvider({ children }: { children: ReactNode }) {
   const installed = useMemo(() => installedApp(), []);
   const updateDate = useMemo(() => runningUpdateDate(), []);
   const query = useQuery({
-    queryKey: keys.update, queryFn: fetchLatestRelease, staleTime: 6 * 60 * 60 * 1000, retry: 1,
-    // A stale answer from a previous install must not advertise an update that is already applied.
-    meta: { persist: false },
+    ...releaseQuery, refetchInterval: 5 * 60_000, refetchIntervalInBackground: false,
   });
   const release = query.data ?? null;
   const [phase, setPhase] = useState<UpdatePhase>({ name: 'idle' });

@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
@@ -25,8 +24,8 @@ const LENGTH = 2 * Math.PI * R;
  * One habit as a 40 px circle: its emoji (or first letter) inside a ring. A thin `control` ring while nothing is
  * logged, an arc for a partial day, and a check mark once today is complete.
  */
-function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress, onLongPress }: {
-  habit: Habit; emoji?: string; ratio: number; settled: boolean; weeklyGoalMet: boolean; onPress: () => void; onLongPress: () => void;
+function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress }: {
+  habit: Habit; emoji?: string; ratio: number; settled: boolean; weeklyGoalMet: boolean; onPress: () => void;
 }) {
   const { colors } = useTheme();
   const c = SIZE / 2;
@@ -34,8 +33,7 @@ function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress, onL
     <Pressable
       accessibilityRole="checkbox" aria-checked={settled || (ratio > 0 ? 'mixed' : false)}
       accessibilityLabel={checkInLabel(habit, settled, weeklyGoalMet)}
-      accessibilityHint="길게 눌러 전체 이름 보기"
-      hitSlop={4} delayLongPress={350} onPress={onPress} onLongPress={onLongPress}
+      hitSlop={4} onPress={onPress} onLongPress={() => {}}
       style={({ pressed }) => [styles.habit, { opacity: pressed ? 0.7 : 1 }]}>
       <View style={styles.circle}>
         <Svg width={SIZE} height={SIZE} style={StyleSheet.absoluteFill}>
@@ -66,7 +64,7 @@ function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress, onL
           </View>
         ) : null}
       </View>
-      <Txt variant="smallStrong" numberOfLines={2} style={styles.habitName}>{habit.name}</Txt>
+      <Txt variant="smallStrong" style={styles.habitName}>{habit.name}</Txt>
       {weeklyGoalMet ? <Txt variant="caption" tone="muted">주간 달성</Txt> : null}
     </Pressable>
   );
@@ -74,21 +72,17 @@ function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress, onL
 
 /**
  * Today's habits in 오늘: one row of circles under a "습관" eyebrow, scrolling sideways when they overflow. A tap checks
- * in exactly as the habit card does (with 실행 취소); a long press shows the full name. Nothing when there are no habits.
+ * in exactly as the habit card does (with 실행 취소). Nothing when there are no habits.
  */
-export function TodayHabits({ habits, details, dates, dailyList = false }: {
+export function TodayHabits({ habits, details, dates }: {
   habits: Habit[];
   details: ReturnType<typeof useHabitDetails>;
   dates: ReadonlyMap<string, string>;
-  dailyList?: boolean;
 }) {
-  const { colors } = useTheme();
   const habitMeta = useHabitMetaMap();
   const actions = useHabitActions();
   const [adjusting, setAdjusting] = useState<{ habit: Habit; date: string; todayLog?: HabitLog } | null>(null);
 
-  const [namedId, setNamedId] = useState<string | null>(null);
-  const namedHabit = habits.find(habit => habit.id === namedId);
   if (!habits.length) return null;
 
   const adjustingLog = adjusting
@@ -105,10 +99,6 @@ export function TodayHabits({ habits, details, dates, dailyList = false }: {
     const progress = weekly ? periodProgress(habit, logs, date) : todayCount;
     const settled = dayMet(habit, todayLog);
     const isMultiDaily = !weekly && habit.target_count > 1;
-    const onLongPress = () => {
-      haptic.medium();
-      setNamedId(id => id === habit.id ? null : habit.id);
-    };
     const onPress = () => {
       if (isMultiDaily && settled) {
         haptic.tap();
@@ -130,38 +120,15 @@ export function TodayHabits({ habits, details, dates, dailyList = false }: {
         actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
       });
     };
-    if (dailyList) return (
-      <Pressable key={habit.id} accessibilityRole="checkbox"
-        accessibilityHint="길게 눌러 전체 이름 보기" accessibilityLabel={checkInLabel(habit, settled, false)}
-        accessibilityState={{ checked: settled ? true : todayCount > 0 ? 'mixed' : false }}
-        onPress={onPress} onLongPress={onLongPress}
-        style={({ pressed }) => [styles.dailyRow, { opacity: pressed ? 0.65 : 1, borderBottomColor: colors.border }]}>
-        <Icon name={settled ? 'check-circle' : 'circle'} size={21} color={settled ? colors.accent : colors.control} />
-        <Txt variant="body" tone={settled ? 'muted' : undefined} style={{ flex: 1, textDecorationLine: settled ? 'line-through' : 'none' }}>{habit.name}</Txt>
-        <Txt variant="caption" tone="muted">{isMultiDaily ? `${todayCount}/${habit.target_count}회` : '매일'}</Txt>
-      </Pressable>
-    );
     return <HabitCircle key={habit.id} habit={habit} emoji={habitMeta[habit.id]?.emoji}
       ratio={todayCount / dayTarget(habit)} settled={settled} weeklyGoalMet={weekly && progress >= habit.target_count}
-      onPress={onPress} onLongPress={onLongPress} />;
+      onPress={onPress} />;
   });
 
   return (
-    <View style={dailyList ? undefined : styles.block}>
-      {namedHabit ? <View style={[styles.nameBubble, { backgroundColor: colors.surfaceMuted }]}>
-        <Txt variant="bodyStrong" style={{ flex: 1 }}>{namedHabit.name}</Txt>
-        <Pressable accessibilityRole="button" accessibilityLabel="습관 상세 열기" hitSlop={8}
-          onPress={() => { setNamedId(null); router.push({ pathname: '/habit/[id]', params: { id: namedHabit.id } }); }}>
-          <Txt variant="smallStrong" tone="accent">상세</Txt>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="말풍선 닫기" hitSlop={8} onPress={() => setNamedId(null)}>
-          <Icon name="x" size={16} color={colors.textMuted} />
-        </Pressable>
-      </View> : null}
-      {dailyList ? rows : <>
-        <Txt variant="eyebrow" tone="faint" accessibilityRole="header" style={styles.eyebrow}>습관</Txt>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>{rows}</ScrollView>
-      </>}
+    <View style={styles.block}>
+      <Txt variant="eyebrow" tone="faint" accessibilityRole="header" style={styles.eyebrow}>습관</Txt>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>{rows}</ScrollView>
       <HabitAdjustSheet
         visible={!!adjusting}
         onClose={() => setAdjusting(null)}
@@ -174,12 +141,10 @@ export function TodayHabits({ habits, details, dates, dailyList = false }: {
 }
 
 const styles = StyleSheet.create({
-  dailyRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, borderBottomWidth: StyleSheet.hairlineWidth },
   block: { paddingTop: space.xl },
   eyebrow: { paddingHorizontal: space.lg, paddingBottom: space.md },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingHorizontal: space.lg },
   habitName: { textAlign: 'center' },
-  nameBubble: { flexDirection: 'row', alignItems: 'center', marginHorizontal: space.lg, padding: space.md, gap: space.md, borderRadius: 16 },
   habit: { width: 78, gap: space.xs, alignItems: 'center' },
   circle: { width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center' },
   check: { position: 'absolute', right: 0, bottom: 0, width: 15, height: 15, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },

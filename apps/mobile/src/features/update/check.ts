@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 import { api } from '@/lib/api';
 import { env, isConfigured } from '@/lib/env';
 
-import { fromGithubRelease, type InstalledApp, isTrustedApkUrl, readableNotes, type ReleaseInfo } from './version';
+import { newestRelease, fromGithubRelease, type InstalledApp, isTrustedApkUrl, readableNotes, type ReleaseInfo } from './version';
 
 export function installedApp(): InstalledApp {
   const build = Number(Application.nativeBuildVersion);
@@ -36,16 +36,13 @@ async function fromGithub(): Promise<ReleaseInfo | null> {
   return fromGithubRelease(await response.json(), env.githubRepo);
 }
 
-/**
- * The newest published release. The backend is asked first because it can also state the minimum
- * supported version; GitHub Releases answers when the backend has no release row or is unreachable.
- */
+/** An older backend row must not hide a newly published GitHub APK. */
 export async function fetchLatestRelease(): Promise<ReleaseInfo | null> {
-  try {
-    const release = await fromBackend();
-    if (release) return release;
-  } catch {
-    // Fall through: an unpublished or unreachable backend must not hide a GitHub release.
-  }
-  return fromGithub();
+  const [backend, github] = await Promise.allSettled([fromBackend(), fromGithub()]);
+  const result = newestRelease(
+    backend.status === 'fulfilled' ? backend.value : null,
+    github.status === 'fulfilled' ? github.value : null,
+  );
+  if (!result && github.status === 'rejected') throw github.reason;
+  return result;
 }

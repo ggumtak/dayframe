@@ -29,6 +29,10 @@ import { showToast } from '@/lib/toast';
 import { radius, space, useMotion, useTheme } from '@/theme';
 
 import { completedFocusEnd, MIN_RECORD_SECONDS } from './model';
+import { openChain } from '@/features/habits/openChain';
+import { guardDeadline } from '@/features/focusGuard/deadline';
+import { guard, guardSettings } from '@/features/focusGuard/settings';
+
 import { type FocusRestState, restStore } from './rest';
 import { TaskFocusCompletion } from './TaskFocusCompletion';
 
@@ -291,6 +295,18 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     };
   }, [sessions, timeZone, personalPrefs.dayStartHour, day, meta.modes, prefs.focusMinutes]);
 
+  const guardChoices = guardSettings.useValue();
+  useEffect(() => {
+    guard?.configure(guardChoices.apps, guardChoices.scopes);
+  }, [guardChoices]);
+  const until = useMemo(() => guardDeadline(running, activeMode, activeMod,
+    nextBreak(activeSessionPrefs, pomodoroRoundsToday), rest), [running, activeMode, activeMod, activeSessionPrefs, pomodoroRoundsToday, rest]);
+  const sessionsLoaded = sessions !== undefined;
+  useEffect(() => {
+    if (sessionsLoaded || until > 0) guard?.setFocusUntil(until);
+  }, [sessionsLoaded, until]);
+  useEffect(() => () => guard?.setFocusUntil(0), []);
+
   const nameOf = useCallback(
     (session: Pick<FocusSession, 'task_id' | 'habit_id'>) => (session.task_id
       ? byId.get(session.task_id)?.title
@@ -485,6 +501,10 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
               state.nameOf(session) ?? modeLabel(runPrefs.mode),
             );
           }
+          if (session.habit_id && openChain(session.habit_id)) {
+            showToast('집중을 마쳤어요. 연결한 루틴을 시작해요.', state.finishToastOptions(session));
+            return;
+          }
           showToast(
             runPrefs.mode === 'pomodoro'
               ? `${formatMinutes(planned)} 집중을 마쳤습니다. 휴식을 시작합니다.`
@@ -648,6 +668,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         `${formatMinutes(sessionNetSeconds)} 집중을 기록했습니다.`,
         finishToastOptions(running),
       );
+      if (running.habit_id && openChain(running.habit_id)) return;
       if (!isRunningStopwatch && !options?.skipRest) {
         beginRest(activeSessionPrefs, pomodoroRoundsToday, Date.now(), running);
       }
