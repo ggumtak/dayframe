@@ -38,6 +38,21 @@ export interface DiaryEntry {
 
 export type DiaryMap = Record<string, DiaryEntry>;
 
+// Reducers replace an edited entry. Reuse the JSON of untouched days on the
+// next autosave, keeping the on-disk backup and sync format byte-compatible.
+const encodedEntries = new WeakMap<DiaryEntry, string>();
+export function serializeDiaryMap(map: DiaryMap): string {
+  const days = Object.entries(map).map(([date, entry]) => {
+    let encoded = encodedEntries.get(entry);
+    if (encoded === undefined) {
+      encoded = JSON.stringify(entry);
+      encodedEntries.set(entry, encoded);
+    }
+    return JSON.stringify(date) + ':' + encoded;
+  });
+  return '{' + days.join(',') + '}';
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -821,4 +836,17 @@ export function buildSaturdayReviewCopyText(
     lines.push('', `다음 주 다짐: ${meta.weeklyCommitment.trim()}`);
   }
   return lines.join('\n');
+}
+
+// Only the owner's fix-plan field is eligible. AI summaries and suggested themes are never sources.
+export function appendWrittenPlans(memo: string, entries: readonly Pick<MistakeEntry, 'fixPlan'>[]) {
+  const plans = new Set(entries.map(entry => entry.fixPlan.trim()).filter(Boolean));
+  const padded = '\n' + memo + '\n';
+  const additions = [...plans].filter(plan => !padded.includes('\n' + plan + '\n'));
+  const separator = memo && !memo.endsWith('\n') ? '\n' : '';
+  return {
+    memo: additions.length ? memo + separator + additions.join('\n') : memo,
+    added: additions.length,
+    hasPlans: plans.size > 0,
+  };
 }

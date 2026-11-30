@@ -1,8 +1,9 @@
 // Data written by a person or produced by using Dayframe. The existing API owns tasks,
 // habits and sessions, and preferences use their existing account synchronization.
 export const diaryKey = 'dayframe-diary-entries-v1';
+export const mistakeMemoKey = 'dayframe-mistake-memo-v1';
 export const recordKeys = [
-  diaryKey, 'dayframe-mistake-notes-v1', 'dayframe-rpg-state-v2', 'dayframe-habit-meta-v1',
+  diaryKey, mistakeMemoKey, 'dayframe-mistake-notes-v1', 'dayframe-rpg-state-v2', 'dayframe-habit-meta-v1',
   'dayframe-project-meta-v1', 'dayframe-checklist-templates', 'dayframe-reminder-overrides',
   'dayframe-recent-searches-v1', 'dayframe-ai-review-v1', 'dayframe-saved-filters-v1',
   'dayframe-dismissed-completions-v1', 'dayframe-daily-focus-v1', 'dayframe-today-folded',

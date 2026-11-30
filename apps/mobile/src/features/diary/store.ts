@@ -1,3 +1,4 @@
+import { mistakeMemoKey } from '@/features/sync/records';
 import { rewardDiaryWrite, rewardMistakeReflect } from '@/features/rpg/store';
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
@@ -18,6 +19,7 @@ import {
   type OrganizedMistakeWeekInput,
   parseDiaryMap,
   parseMistakeStoreState,
+  serializeDiaryMap,
   setWeeklyCommitment,
   toggleMistakeReviewed,
   updateMistakeFixPlan,
@@ -32,7 +34,18 @@ const diaryStore = createLocalStore<DiaryMap>({
   key: DIARY_STORAGE_KEY,
   initial: {},
   parse: parseDiaryMap,
+  serialize: serializeDiaryMap,
   mergeOnHydrate: mergeDiaryMaps,
+  accountScoped: true,
+});
+
+export const mistakeMemo = createLocalStore<string>({
+  key: mistakeMemoKey,
+  initial: '',
+  parse: raw => {
+    const text: unknown = JSON.parse(raw);
+    return typeof text === 'string' ? text : '';
+  },
   accountScoped: true,
 });
 
