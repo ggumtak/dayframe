@@ -208,22 +208,13 @@ function InlineSubtaskRow({
             ) : null}
           </Pressable>
         )}
-        <View style={styles.subRowActions}>
-          <IconButton
-            name="x"
-            label={sub.title + ' 삭제'}
-            size={14}
-            color={colors.textFaint}
-            onPress={onDelete}
-            style={{ width: 28, height: 28 }} />
-          <IconButton
-            name="chevron-right"
-            label="하위 작업 자세히 보기"
-            size={15}
-            color={colors.textFaint}
-            onPress={onOpenDetail}
-            style={{ width: 28, height: 28 }} />
-        </View>
+        <IconButton
+          name="chevron-right"
+          label="하위 작업 자세히 보기"
+          size={15}
+          color={colors.textFaint}
+          onPress={onOpenDetail}
+          style={{ width: 30, height: 30 }} />
       </View>
     </View>
   );
@@ -261,6 +252,7 @@ function TaskEditor({ task }: { task: Task }) {
   const editingSubRef = useRef<{ id: string; draft: string } | null>(null);
   const [newTag, setNewTag] = useState('');
   const [sheet, setSheet] = useState<ModalKind>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [showCompletedSubs, setShowCompletedSubs] = useState(true);
   const [done, setDone] = useState(false);
   const titleInput = useRef<TextInputInstance>(null);
@@ -758,45 +750,100 @@ function TaskEditor({ task }: { task: Task }) {
             ) : null}
           </View>
 
-          <View style={[styles.pills, { borderBottomColor: colors.border }]}>
-            <Chip
-              icon="play" label="집중 시작" tone="set"
-              onPress={() => openFocus(true)} />
-            {!parent ? (
+          <View style={[styles.pillsWrap, { borderBottomColor: colors.border }]}>
+            <View style={styles.pills}>
               <Chip
-                icon="star" label="오늘의 핵심" selected={isMit}
-                onPress={handleToggleMit} />
-            ) : null}
-            <Chip
-              icon={task.priority < 4 ? undefined : 'flag'}
-              label={task.priority < 4 ? `${priorityMark(task.priority)} ${priorityLabel(task.priority)}` : '우선순위'}
-              tone={task.priority < 4 ? 'set' : undefined}
-              accessibilityLabel={priorityA11y(task.priority)}
-              onPress={() => setSheet('priority')} />
-            <Chip
-              icon="calendar" label={due ?? '일정'}
-              tone={!due ? undefined : isPastDue(task) ? 'danger' : 'set'}
-              onPress={() => setSheet('schedule')} />
-            <Chip
-              icon="clock" label={durationLabel ?? '소요 시간'}
-              tone={durationLabel ? 'set' : undefined}
-              onPress={() => setSheet('duration')} />
-            <Chip
-              icon="repeat" label={repeat ?? '반복'} tone={repeat ? 'set' : undefined}
-              onPress={() => setSheet('repeat')} />
-            {Platform.OS !== 'web' && task.due_at ? (
+                icon="calendar"
+                label={due ?? '일정'}
+                selected={!!due && !isPastDue(task)}
+                tone={!due ? undefined : isPastDue(task) ? 'danger' : 'set'}
+                onPress={() => setSheet('schedule')} />
               <Chip
-                icon={reminderOff ? 'bell-off' : 'bell'} label={reminderLabel}
-                onPress={() => setSheet('reminder')} />
+                icon={task.priority < 4 ? undefined : 'flag'}
+                label={task.priority < 4 ? `${priorityMark(task.priority)} ${priorityLabel(task.priority)}` : '우선순위'}
+                selected={task.priority < 4}
+                accessibilityLabel={priorityA11y(task.priority)}
+                onPress={() => setSheet('priority')} />
+              <Chip
+                icon="play"
+                label="집중"
+                accessibilityLabel="집중 시작"
+                tone="set"
+                onPress={() => openFocus(true)} />
+              {!parent && isMit ? (
+                <Chip icon="star" label="핵심" accessibilityLabel="오늘의 핵심 해제" selected onPress={handleToggleMit} />
+              ) : null}
+              {durationLabel ? (
+                <Chip icon="clock" label={durationLabel} tone="set" onPress={() => setSheet('duration')} />
+              ) : null}
+              {repeat ? (
+                <Chip icon="repeat" label={repeat} tone="set" onPress={() => setSheet('repeat')} />
+              ) : null}
+              {Platform.OS !== 'web' && task.due_at && reminderOverrides.tasks[task.id] !== undefined ? (
+                <Chip
+                  icon={reminderOff ? 'bell-off' : 'bell'}
+                  label={reminderLabel}
+                  tone={reminderOff ? undefined : 'set'}
+                  onPress={() => setSheet('reminder')} />
+              ) : null}
+              {attachedTags.map((tag) => (
+                <Chip key={tag.id} label={'#' + tag.name} tone="set" onPress={() => setSheet('tags')} />
+              ))}
+              <Chip
+                icon={optionsOpen ? 'chevron-up' : 'sliders'}
+                label={optionsOpen ? '접기' : '옵션'}
+                accessibilityLabel={optionsOpen ? '추가 옵션 접기' : '추가 옵션 보기'}
+                selected={optionsOpen}
+                onPress={() => setOptionsOpen((open) => !open)} />
+            </View>
+
+            {optionsOpen ? (
+              <View style={[styles.optionsCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                {!parent ? (
+                  <Row
+                    icon="star"
+                    label="오늘의 핵심"
+                    detail={isMit ? '고정됨' : '꺼짐'}
+                    trailing={isMit ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
+                    onPress={handleToggleMit} />
+                ) : null}
+                <Row
+                  icon="clock"
+                  label="소요 시간"
+                  detail={durationLabel ?? '없음'}
+                  trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                  onPress={() => setSheet('duration')} />
+                <Row
+                  icon="repeat"
+                  label="반복"
+                  detail={repeat ?? '없음'}
+                  trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                  onPress={() => setSheet('repeat')} />
+                {Platform.OS !== 'web' && task.due_at ? (
+                  <Row
+                    icon={reminderOff ? 'bell-off' : 'bell'}
+                    label="알림"
+                    detail={reminderLabel}
+                    trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                    onPress={() => setSheet('reminder')} />
+                ) : null}
+                <Row
+                  icon="tag"
+                  label="태그"
+                  detail={attachedTags.length ? attachedTags.map((t) => `#${t.name}`).join(' ') : '없음'}
+                  trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                  onPress={() => setSheet('tags')} />
+              </View>
             ) : null}
-            {attachedTags.map((tag) => (
-              <Chip key={tag.id} label={'#' + tag.name} tone="set" onPress={() => setSheet('tags')} />
-            ))}
-            <Chip icon="tag" label={attachedTags.length ? '+' : '태그'} onPress={() => setSheet('tags')} />
           </View>
 
           <View style={styles.subtaskHeader}>
             <Txt variant="section" tone="muted">하위 작업</Txt>
+            {totalSubtasks > 0 ? (
+              <Txt variant="caption" tone="faint" tabular>
+                {completedSubtasks.length > 0 ? `${completedSubtasks.length}/${totalSubtasks}` : String(totalSubtasks)}
+              </Txt>
+            ) : null}
             <View style={{ flex: 1 }} />
             {completedSubtasks.length > 0 ? (
               <Pressable
@@ -1077,9 +1124,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, height: 28,
     borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth,
   },
-  pills: {
-    flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.md,
+  pillsWrap: {
+    paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.md, gap: space.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  pills: {
+    flexDirection: 'row', flexWrap: 'wrap', gap: space.xs,
+  },
+  optionsCard: {
+    borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: space.md, paddingVertical: 2,
   },
   subtaskHeader: {
     flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: 6,
@@ -1099,9 +1152,6 @@ const styles = StyleSheet.create({
   },
   subInlineInput: {
     flex: 1, paddingVertical: 0, paddingHorizontal: 0,
-  },
-  subRowActions: {
-    flexDirection: 'row', alignItems: 'center', gap: 2,
   },
   inlineAdd: {
     flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, minHeight: 48,

@@ -18,6 +18,7 @@ import {
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { BatchBar } from '@/features/tasks/BatchBar';
+import { groupDoneToday } from '@/features/tasks/doneGrouping';
 import { DoneToday } from '@/features/tasks/DoneToday';
 import { EisenhowerView } from '@/features/tasks/EisenhowerView';
 import { useDailyFocus } from '@/features/tasks/mitStore';
@@ -207,7 +208,8 @@ export default function Today() {
   });
 
   const remaining = overdue.length + due.length;
-  const progress = dayProgress(remaining, done.length);
+  const doneTopLevel = useMemo(() => groupDoneToday(done), [done]);
+  const progress = dayProgress(remaining, doneTopLevel.length);
 
   const selectedTasks = useMemo(
     () => (selectedIds ? allVisibleToday.filter((t) => selectedIds.has(t.id)) : []),

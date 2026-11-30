@@ -64,7 +64,7 @@ export default function RpgTab() {
       <ScrollView
         ref={scrollRef}
         contentContainerStyle={{ padding: space.lg, paddingTop: space.sm, paddingBottom: FAB_CLEARANCE + space.xl }}>
-        {section === 'battle' ? <BattleView onOpenPets={() => setSection('pets')} /> : null}
+        {section === 'battle' ? <BattleView /> : null}
         {section === 'pets' ? <PetsView /> : null}
         {section === 'shop' ? <ShopView /> : null}
         {section === 'growth' ? <GrowthView /> : null}
