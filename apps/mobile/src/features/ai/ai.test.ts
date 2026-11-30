@@ -169,7 +169,7 @@ test('organized tasks are cleaned, and unknown lists and bad values are dropped'
   }, ['업무', '개인'], TODAY);
   assert.deepEqual(result, [
     { title: '치과 예약 전화', date: '2026-11-25', minutes: 600, list: '개인', priority: 2, durationMinutes: 15, subtasks: ['번호 찾기'] },
-    { title: '보고서 초안', date: null, minutes: null, list: null, priority: 4, durationMinutes: null, subtasks: [] },
+    { title: '보고서 초안', date: '2026-11-24', minutes: null, list: null, priority: 4, durationMinutes: null, subtasks: [] },
     { title: '운동', date: '2026-11-24', minutes: 1140, list: null, priority: 3, durationMinutes: null, subtasks: [] },
   ]);
   assert.equal(parseOrganized({ nope: [] }, [], TODAY), null);
@@ -417,6 +417,15 @@ test('parseCommandReply validates all 6 action kinds, normalizes fields, and dro
   assert.deepEqual(parseCommandReply({ reply: '오늘은 할 일이 3개 있습니다.', actions: [] }, ctx), {
     reply: '오늘은 할 일이 3개 있습니다.', actions: [],
   });
+  const dateDefaults = parseCommandReply({
+    reply: '추가할게요.',
+    actions: [
+      { kind: 'add_task', title: '장보기', date: null, time: null },
+      { kind: 'add_task', title: '언젠가 책 읽기', date: 'clear', time: null },
+    ],
+  }, ctx);
+  assert.equal(dateDefaults?.actions[0]?.date, '2026-11-24');
+  assert.equal(dateDefaults?.actions[1]?.date, null);
   // Missing actions or completely empty reply+actions returns null
   assert.equal(parseCommandReply({ reply: 'hi' }, ctx), null);
   assert.equal(parseCommandReply({ reply: '', actions: [] }, ctx), null);

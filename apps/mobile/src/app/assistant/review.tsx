@@ -17,7 +17,7 @@ import { formatKoreanDate, nowContext } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { api } from '@/lib/api';
-import { deviceTimeZone, formatMinutes, Temporal, today } from '@/lib/dates';
+import { deviceTimeZone, formatMinutes, instantFor, Temporal, today } from '@/lib/dates';
 import type { TaskCompletion } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
@@ -117,9 +117,11 @@ export default function Review() {
 
   const addTask = (key: string, title: string) => {
     const inbox = (openTasks ?? []).filter((task) => !task.parent_task_id && !task.project_id);
-    flow.create({ input: { title, priority: 4, timezone: zone, position: nextPosition(inbox) } });
+    flow.create({
+      input: { title, priority: 4, timezone: zone, position: nextPosition(inbox), due_at: instantFor(today(zone), null, zone), all_day: true },
+    });
     setAdded((current) => new Set(current).add(key));
-    showToast('할 일로 추가했습니다.');
+    showToast('오늘 할 일로 추가했습니다.');
   };
 
   const { state } = request;
