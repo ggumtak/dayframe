@@ -229,15 +229,13 @@ export function rewardDiaryWrite(dateIso: string): void {
   rpgStore.set((prev) => {
     const rolled = runDailyReset(prev, todayIso, 0);
     if (rolled.diaryRewardDate === todayIso) return rolled;
-    const { state, outcome } = applyActionReward(rolled, {
+    // Autosave can run mid-sentence. Credit the reward without taking focus for a celebration.
+    return applyActionReward(rolled, {
       source: 'diary',
       title: '오늘의 생각일기',
       todayIso,
       nowMs: Date.now(),
-    });
-    triggerRewardHaptic(outcome.isCrit, outcome.leveledUp, outcome.bossDefeated);
-    emitRpgEvent({ kind: 'reward', outcome });
-    return state;
+    }).state;
   });
 }
 
