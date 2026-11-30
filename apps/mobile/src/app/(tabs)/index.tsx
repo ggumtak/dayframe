@@ -505,7 +505,6 @@ export default function Today() {
           hasHabits={hasHabits}
           onSearch={() => router.push('/search')}
           onPlan={() => openPlanning()}
-          onAi={openAssistant}
           onDefer={nowHour >= 18 && remaining > 0 ? deferRemainingToTomorrow : undefined}
           onSelect={mainView === 'list' && (selecting || allVisibleToday.length > 1) ? () => {
             haptic.tap();

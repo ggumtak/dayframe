@@ -89,7 +89,8 @@ function habitStats(habit, logs, today) {
 
 export function createMockApi() {
   let db = createFixtures();
-  const reset = () => { db = createFixtures(); };
+  let userMetadata = {};
+  const reset = () => { db = createFixtures(); userMetadata = {}; };
   const today = () => Temporal.Now.plainDateISO(TIME_ZONE);
   const owned = (extra) => ({ id: randomUUID(), user_id: USER_ID, created_at: nowIso(), ...extra });
 
@@ -97,8 +98,10 @@ export function createMockApi() {
     projects: () => db.projects, sections: () => db.sections, tags: () => db.tags, habits: () => db.habits,
   };
 
-  function handleAuth(method, path) {
+  function handleAuth(method, path, body) {
     const session = fakeSession();
+    if (path === '/user' && method === 'PUT') Object.assign(userMetadata, body?.data);
+    session.user.user_metadata = { ...userMetadata };
     if (path.startsWith('/token')) return ok(session);
     if (path.startsWith('/user')) return ok(session.user);
     if (path.startsWith('/logout')) return noContent();
@@ -324,7 +327,7 @@ export function createMockApi() {
   /** Returns { status, json } for a known route, or null for an unknown one. */
   function handle(method, rawUrl, body) {
     const url = new URL(rawUrl);
-    if (isAuthPath(url.pathname)) return handleAuth(method, url.pathname.slice(url.pathname.indexOf(AUTH_PREFIX) + AUTH_PREFIX.length));
+    if (isAuthPath(url.pathname)) return handleAuth(method, url.pathname.slice(url.pathname.indexOf(AUTH_PREFIX) + AUTH_PREFIX.length), body);
     const rest = url.pathname.slice(url.pathname.indexOf(API_PREFIX) + API_PREFIX.length);
     const parts = rest.split('/').filter(Boolean).map(decodeURIComponent);
     return handleApi(method, parts, url.searchParams, body);

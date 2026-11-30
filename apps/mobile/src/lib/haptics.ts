@@ -1,46 +1,16 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 
+import { getPreference, usePreference, writePreference } from '@/features/settings/accountPreferences';
+
 const KEY = 'dayframe-haptics-enabled';
-let enabled = true;
-let loaded = false;
-const listeners = new Set<() => void>();
-
-function ensureLoaded() {
-  if (loaded) return;
-  loaded = true;
-  AsyncStorage.getItem(KEY)
-    .then((raw) => {
-      if (raw === '0') {
-        enabled = false;
-        listeners.forEach((listener) => listener());
-      }
-    })
-    .catch(() => {});
-}
-
 export function setHapticsEnabled(next: boolean): void {
-  enabled = next;
-  listeners.forEach((listener) => listener());
-  AsyncStorage.setItem(KEY, next ? '1' : '0').catch(() => {});
+  void writePreference(KEY, next ? '1' : '0').catch(() => {});
 }
-
-export function useHapticsEnabled(): boolean {
-  ensureLoaded();
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    () => enabled,
-    () => true,
-  );
-}
+export const useHapticsEnabled = () => usePreference(KEY) !== '0';
 
 const safely = (run: () => Promise<void>) => {
-  if (!enabled || Platform.OS === 'web') return;
+  if (getPreference(KEY) === '0' || Platform.OS === 'web') return;
   run().catch(() => {});
 };
 

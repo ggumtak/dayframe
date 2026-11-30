@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
 
+import { readPreference, useParsedPreference, writePreference } from '@/features/settings/accountPreferences';
+
 import { defaultFocusPrefs, type FocusPrefs, normalizeFocusPrefs } from './model';
 
 export {
@@ -9,34 +11,13 @@ export {
 } from './model';
 
 const KEY = 'dayframe-focus-prefs';
-let current: FocusPrefs = defaultFocusPrefs;
-let loaded: Promise<FocusPrefs> | undefined;
-const listeners = new Set<() => void>();
-
-export function loadFocusPrefs(): Promise<FocusPrefs> {
-  loaded ??= AsyncStorage.getItem(KEY)
-    .then((stored) => {
-      current = normalizeFocusPrefs(stored ? JSON.parse(stored) as Partial<FocusPrefs> : undefined);
-      listeners.forEach((listener) => listener());
-      return current;
-    })
-    .catch(() => current);
-  return loaded;
+function parse(raw: string | null): FocusPrefs {
+  try { return normalizeFocusPrefs(JSON.parse(raw ?? '{}')); } catch { return defaultFocusPrefs; }
 }
-
+export const loadFocusPrefs = async () => parse(await readPreference(KEY));
+export const useFocusPrefs = () => useParsedPreference(KEY, parse);
 export function setFocusPrefs(patch: Partial<FocusPrefs>): void {
-  current = normalizeFocusPrefs({ ...current, ...patch });
-  loaded = Promise.resolve(current);
-  listeners.forEach((listener) => listener());
-  AsyncStorage.setItem(KEY, JSON.stringify(current)).catch(() => {});
-}
-
-export function useFocusPrefs(): FocusPrefs {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    void loadFocusPrefs();
-    return () => { listeners.delete(listener); };
-  }, () => current, () => current);
+  void writePreference(KEY, JSON.stringify(patch)).catch(() => {});
 }
 
 /** Persisted pause & +5m extension state for the currently running focus session so restarts never lose it. */

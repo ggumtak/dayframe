@@ -3,6 +3,8 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { queryClient } from '@/data/client';
+import { writePreference } from '@/features/settings/accountPreferences';
+import { preferenceKeys } from '@/features/settings/preferenceFields';
 import { appInfo } from '@/features/diagnostics/appInfo';
 import { api, ApiFailure, isUnreachable } from '@/lib/api';
 import { uuid } from '@/lib/ids';
@@ -227,6 +229,9 @@ export async function restoreBackup(backup: BackupFile): Promise<RestoreResult> 
   const devicePairs = Object.entries(backup.device).filter(([key]) => isDeviceStoreKey(key));
   if (devicePairs.length) {
     await AsyncStorage.multiSet(devicePairs);
+    for (const [key, value] of devicePairs) {
+      if (preferenceKeys.includes(key)) await writePreference(key, value);
+    }
     await reloadAccountLocalStores();
   }
 

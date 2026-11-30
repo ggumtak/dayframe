@@ -1,13 +1,16 @@
-// Punch the rows through the paper so the monochrome layer also works with launcher-selected colours.
-export const checklistMark = (paper, tab, scale = 1) => `
-  <defs><mask id="rows">
-    <rect width="108" height="108" fill="white"/>
-    <g fill="none" stroke="black" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round">
-      <path d="m35 48 4 4 7-9 M53 48h18 M53 65h14"/>
-      <rect x="35.5" y="61" width="8" height="8" rx="2" stroke-width="3.5"/>
-    </g>
-  </mask></defs>
-  <g transform="translate(54 54) scale(${scale}) translate(-54 -54)">
-    <rect x="25" y="22" width="58" height="67" rx="11" fill="${paper}" mask="url(#rows)"/>
-    <rect x="41" y="18" width="26" height="10" rx="5" fill="${tab}"/>
-  </g>`;
+// Geometry from the selected calendar artwork, in its original 560-unit coordinate space.
+export const calendarBackground = '#0E201C';
+const bindings = '<rect x="174" y="70" width="50" height="105" rx="25"/><rect x="335" y="70" width="50" height="105" rx="25"/>';
+const details = (ink) => `
+    <path d="m209 294 48 48 102-109" fill="none" stroke="${ink}" stroke-width="50" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="151" y="397" width="260" height="34" rx="17" fill="${ink}"/>`;
+const page = (paper) => `<rect x="85" y="120" width="389" height="374" rx="56" fill="${paper}"/>`;
+
+// Android tints nontransparent pixels together. Cut the check and rule out of the paper in single-colour icons.
+export function checklistMark({ scale = 1, monochrome = false } = {}) {
+  const mark = monochrome
+    ? `<defs><mask id="calendar-cutouts"><rect width="560" height="560" fill="white"/>${details('black')}</mask></defs>
+       <g fill="white" mask="url(#calendar-cutouts)">${page('white')}${bindings}</g>`
+    : `${page('#FFF4DF')}<g fill="#041138">${bindings}</g>${details('#041138')}`;
+  return `<g transform="translate(280 280) scale(${scale}) translate(-280 -280)">${mark}</g>`;
+}

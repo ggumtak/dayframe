@@ -32,8 +32,8 @@ The app has one user, the owner. Nothing on screen exists to explain the app to 
     title. Allowed: one-line empty states, errors, destructive confirmations, settings descriptions of one line.
 15. **One name per thing (이름은 하나).** A section, tab or filter label is one word or one short phrase. Matrix
     quadrants are 먼저 / 계획 / 오늘 / 나중에 with `QuadrantIcon`.
-16. **Nothing boxed above the first row.** Above the first content row a screen has its header, at most one segmented
-    control, and box-less one-line rows (지금, 지난 일, filters). No bordered cards or filled bands there.
+16. **Keep the area above the list quiet.** The header, segmented control, overdue row and filters sit directly on the page.
+    On Today, group 지금 and its task inside one rounded surface with a neutral hairline and no shadow.
 17. **One number per fact (숫자는 한 번).** A count or a percentage appears once per screen. No "3/10" next to a
     progress line that already shows it, no "N개 남음" subtitle above the list that holds them.
 18. **Header: normally one icon on the right** (usually `more-horizontal`, opening a sheet with every secondary action:
