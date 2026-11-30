@@ -5,6 +5,7 @@ import { createLocalStore } from '@/lib/localStore';
 
 export interface FocusRestState {
   endsAt: number;
+  nextSessionId?: string;
   seconds: number;
   long: boolean;
   /** Automatically starts the next Pomodoro focus round when this break finishes (default true). */
@@ -31,6 +32,7 @@ function parseRest(raw: string): FocusRestState | null {
   }
   return {
     endsAt: parsed.endsAt,
+    ...(typeof parsed.nextSessionId === 'string' ? { nextSessionId: parsed.nextSessionId } : {}),
     seconds: Math.max(1, parsed.seconds),
     long: parsed.long,
     autoNextFocus: parsed.autoNextFocus !== false,

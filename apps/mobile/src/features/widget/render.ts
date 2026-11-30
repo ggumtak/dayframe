@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { recordStorage } from '@/features/sync/storage';
 import { requestWidgetUpdate, type WidgetTaskHandler } from 'react-native-android-widget';
 
 import widgetQuickAdd from '../../../modules/widget-quick-add';
@@ -482,7 +483,7 @@ async function startFocus(minutes: number): Promise<void> {
     focus: { ...(current.focus ?? { date: '', count: 0, seconds: 0 }), running: { id, startedAt, plannedSeconds: minutes * 60 } },
   }));
   setFocusSessionMod(EMPTY_SESSION_MOD);
-  await AsyncStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
+  await recordStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
   // A break alert the app scheduled for an earlier round has nothing to announce now.
   await cancelAlert('rest');
   await scheduleAlert('focus', Date.parse(startedAt) + minutes * 60_000, `집중 ${minutes}분 완료`, `${minutes >= 50 ? 10 : 5}분 쉬어 가세요.`);
@@ -504,7 +505,7 @@ async function stopFocus(id: string): Promise<void> {
   await cancelAlert('focus');
   await cancelAlert('rest');
   setFocusSessionMod(EMPTY_SESSION_MOD);
-  await AsyncStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
+  await recordStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
   await update((current) => ({ ...current, notice: null, focus: current.focus ? { ...current.focus, running: null } : null }));
   externalChange();
 }
@@ -518,7 +519,7 @@ async function extendFocus(id: string, addSeconds: number): Promise<void> {
   const existingMod = await readFocusMod(running.id);
   const nextMod: FocusSessionMod = { ...existingMod, extraSeconds: existingMod.extraSeconds + delta };
   setFocusSessionMod(nextMod);
-  await AsyncStorage.setItem(FOCUS_MOD_KEY, JSON.stringify(nextMod)).catch(() => {});
+  await recordStorage.setItem(FOCUS_MOD_KEY, JSON.stringify(nextMod)).catch(() => {});
 
   const nextPlannedSeconds = running.plannedSeconds + delta;
   await update((current) => ({
@@ -571,7 +572,7 @@ async function completeFocus(id: string, prefs: WidgetRenderPrefs, taskCompleted
   if (!saved.focus?.running) {
     await Promise.all([cancelAlert('focus'), cancelAlert('rest')]);
     setFocusSessionMod(EMPTY_SESSION_MOD);
-    await AsyncStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
+    await recordStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
   }
   externalChange();
 }

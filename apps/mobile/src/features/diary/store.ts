@@ -61,9 +61,17 @@ export function getDiaryMap(): DiaryMap {
   return diaryStore.get();
 }
 
-export function saveDiaryContent(date: string, content: string, promptUsed?: string | null): void {
+export function saveDiaryContent(date: string, content: string, promptUsed?: string | null, initialText?: string): void {
   const nowIso = new Date().toISOString();
-  diaryStore.set((prev) => upsertDiaryEntry(prev, date, content, nowIso, promptUsed));
+  diaryStore.set(prev => {
+    const prior = prev[date];
+    if (prior && initialText !== undefined && prior.content !== initialText && prior.content !== content) {
+      if (!content.trim()) return prev;
+      const next = upsertDiaryEntry(prev, date, content, nowIso, promptUsed);
+      return { ...next, [date]: { ...next[date], otherTexts: [...new Set([...(prior.otherTexts ?? []), prior.content])] } };
+    }
+    return upsertDiaryEntry(prev, date, content, nowIso, promptUsed);
+  });
   if (content.trim().length >= 5) rewardDiaryWrite(date);
 }
 

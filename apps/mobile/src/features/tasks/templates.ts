@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
 import type { IconName } from '@/components/ui';
@@ -107,7 +107,7 @@ function sanitizeTemplate(raw: unknown): ChecklistTemplate | null {
 export function loadCustomTemplates(): Promise<ChecklistTemplate[]> {
   if (!loaded) {
     const generation = loadGeneration;
-    loaded = AsyncStorage.getItem(KEY)
+    loaded = recordStorage.getItem(KEY)
       .then((raw) => {
         if (generation !== loadGeneration || changedBeforeLoad || !raw) return customTemplates;
         const parsed = JSON.parse(raw) as unknown;
@@ -144,7 +144,7 @@ export function saveCustomTemplate(template: Omit<ChecklistTemplate, 'id' | 'bui
   customTemplates = [created, ...customTemplates];
   loaded = Promise.resolve(customTemplates);
   notify();
-  AsyncStorage.setItem(KEY, JSON.stringify(customTemplates)).catch(() => {});
+  recordStorage.setItem(KEY, JSON.stringify(customTemplates)).catch(() => {});
   return created;
 }
 
@@ -153,7 +153,7 @@ export function deleteCustomTemplate(id: string): void {
   customTemplates = customTemplates.filter((item) => item.id !== id);
   loaded = Promise.resolve(customTemplates);
   notify();
-  AsyncStorage.setItem(KEY, JSON.stringify(customTemplates)).catch(() => {});
+  recordStorage.setItem(KEY, JSON.stringify(customTemplates)).catch(() => {});
 }
 
 export function restoreCustomTemplate(template: ChecklistTemplate, index = 0): void {
@@ -165,7 +165,7 @@ export function restoreCustomTemplate(template: ChecklistTemplate, index = 0): v
   customTemplates = next;
   loaded = Promise.resolve(customTemplates);
   notify();
-  AsyncStorage.setItem(KEY, JSON.stringify(customTemplates)).catch(() => {});
+  recordStorage.setItem(KEY, JSON.stringify(customTemplates)).catch(() => {});
 }
 
 export async function resetCustomTemplates(): Promise<void> {
@@ -176,9 +176,17 @@ export async function resetCustomTemplates(): Promise<void> {
     customTemplates = [];
     notify();
   }
-  await AsyncStorage.removeItem(KEY).catch(() => {});
+  await recordStorage.removeItem(KEY).catch(() => {});
 }
 
+onRecordChange(KEY, raw => {
+  loadGeneration += 1;
+  changedBeforeLoad = false;
+  const parsed: unknown = JSON.parse(raw ?? '[]');
+  customTemplates = Array.isArray(parsed) ? parsed.map(sanitizeTemplate).filter(item => item !== null) : [];
+  loaded = Promise.resolve(customTemplates);
+  notify();
+});
 registerAccountStoreReset(() => resetCustomTemplates());
 
 export function useChecklistTemplates(): { custom: ChecklistTemplate[]; builtin: ChecklistTemplate[] } {

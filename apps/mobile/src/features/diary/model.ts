@@ -29,6 +29,7 @@ export interface DiaryEntry {
   date: string;
   /** Freeform thought text */
   content: string;
+  otherTexts?: string[];
   /** Optional prompt text used while writing this day */
   promptUsed: string | null;
   createdAt: string;
@@ -59,7 +60,10 @@ export function parseDiaryMap(raw: string): DiaryMap {
     const promptUsed = typeof item.promptUsed === 'string' && item.promptUsed.trim()
       ? item.promptUsed.trim().slice(0, 300)
       : null;
-    result[key] = { date: key, content, promptUsed, createdAt, updatedAt };
+    const otherTexts = Array.isArray(item.otherTexts)
+      ? item.otherTexts.filter((v): v is string => typeof v === 'string' && !!v.trim() && v !== content)
+      : [];
+    result[key] = { date: key, content, promptUsed, createdAt, updatedAt, ...(otherTexts.length ? { otherTexts } : {}) };
   }
   return result;
 }
@@ -93,6 +97,7 @@ export function upsertDiaryEntry(
     [date]: {
       date,
       content: bounded,
+      ...(existing?.otherTexts?.length ? { otherTexts: existing.otherTexts } : {}),
       promptUsed: resolvedPrompt,
       createdAt: existing?.createdAt ?? nowIso,
       updatedAt: nowIso,

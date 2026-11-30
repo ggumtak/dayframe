@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
 const KEY = 'dayframe-onboarding-dismissed-v1';
@@ -13,7 +13,7 @@ function notify() {
 function ensureLoaded() {
   if (loaded) return;
   loaded = true;
-  AsyncStorage.getItem(KEY)
+  recordStorage.getItem(KEY)
     .then((raw) => {
       dismissed = raw === '1';
       notify();
@@ -21,10 +21,16 @@ function ensureLoaded() {
     .catch(() => {});
 }
 
+onRecordChange(KEY, raw => {
+  loaded = true;
+  dismissed = raw === '1';
+  notify();
+});
+
 export function dismissOnboarding(): void {
   dismissed = true;
   notify();
-  AsyncStorage.setItem(KEY, '1').catch(() => {});
+  recordStorage.setItem(KEY, '1').catch(() => {});
 }
 
 export function useOnboardingDismissed(): boolean {

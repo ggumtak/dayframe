@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
 import type { IconName } from '@/components/ui';
@@ -36,7 +36,7 @@ function notify() {
 function ensureLoaded() {
   if (loaded) return;
   loaded = true;
-  AsyncStorage.getItem(KEY)
+  recordStorage.getItem(KEY)
     .then((raw) => {
       if (!raw) return;
       const parsed = JSON.parse(raw) as Record<string, HabitMeta>;
@@ -48,8 +48,14 @@ function ensureLoaded() {
     .catch(() => {});
 }
 
+onRecordChange(KEY, raw => {
+  loaded = true;
+  cache = JSON.parse(raw ?? '{}');
+  notify();
+});
+
 function save() {
-  AsyncStorage.setItem(KEY, JSON.stringify(cache)).catch(() => {});
+  recordStorage.setItem(KEY, JSON.stringify(cache)).catch(() => {});
 }
 
 /**

@@ -1,3 +1,4 @@
+import { useRecordSyncStatus } from '@/features/sync/useRecordSync';
 import { type Href, router } from 'expo-router';
 import { type ReactNode, useMemo, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, View } from 'react-native';
@@ -221,10 +222,13 @@ export default function Settings() {
 }
 
 function Diagnostics() {
+  const records = useRecordSyncStatus();
   const about = useAbout();
   return (
     <Card style={styles.list}>
       <Row icon="package" label="실행 중인 업데이트" detail={about.update} />
+      <Divider inset={32} />
+      <Row icon="book-open" label="일기 · 개인 기록 동기화" detail={records} />
       <Divider inset={32} />
       <Row icon="refresh-cw" label="마지막 동기화" detail={about.lastSync} />
       <Divider inset={32} />

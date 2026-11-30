@@ -1,4 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { recordKeys } from '@/features/sync/records';
+import { acceptRecordRestore, recordStorage } from '@/features/sync/storage';
 import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
@@ -237,10 +239,13 @@ async function restoreServer(plan: RestorePlan, serverTaskIds: Set<string>, serv
 export async function restoreBackup(backup: BackupFile): Promise<RestoreResult> {
   const devicePairs = Object.entries(backup.device).filter(([key]) => isDeviceStoreKey(key));
   if (devicePairs.length) {
-    await AsyncStorage.multiSet(devicePairs);
+    const deviceOnly = devicePairs.filter(([key]) => !recordKeys.includes(key));
+    if (deviceOnly.length) await AsyncStorage.multiSet(deviceOnly);
+    await Promise.all(devicePairs.filter(([key]) => recordKeys.includes(key)).map(([key,raw]) => recordStorage.setItem(key,raw)));
     for (const [key, value] of devicePairs) {
       if (preferenceKeys.includes(key)) await writePreference(key, value);
     }
+    devicePairs.forEach(([key,raw]) => { if (recordKeys.includes(key)) acceptRecordRestore(key,raw); });
     await reloadAccountLocalStores();
   }
 

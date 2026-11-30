@@ -102,6 +102,7 @@ interface DiaryDayBlockProps {
   isToday: boolean;
   isActive: boolean;
   storedContent: string;
+  otherTexts?: string[];
   viewportHeight?: number;
   onFocusDay: (iso: string) => void;
   registerHandle: (iso: string, handle: DayBlockHandle | null) => void;
@@ -112,9 +113,10 @@ interface DiaryDayBlockProps {
  * FlatList virtualizes mounted blocks so years of daily thoughts stay smooth and light on memory.
  */
 const DiaryDayBlock = memo(function DiaryDayBlock({
-  viewportHeight, ...props
+  viewportHeight, otherTexts, ...props
 }: DiaryDayBlockProps) {
   const { colors } = useTheme();
+  const [versionsOpen, openVersions] = useState(false);
   const inputRef = useRef<TextInputInstance>(null);
   const { dateIso, dividerLabel, isToday, isActive, onFocusDay } = props;
   // Sizing the bottom anchor block (today) to `viewportHeight - bottomPadding` makes
@@ -146,6 +148,12 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
         <View style={[styles.dayDividerLine, { backgroundColor: isActive ? colors.accent : colors.border }]} />
       </Pressable>
 
+      {otherTexts?.length ? <Button label={`이 날짜의 다른 기록 · ${otherTexts.length}개`} kind="ghost" onPress={() => openVersions(true)} /> : null}
+      {versionsOpen && <Sheet visible onClose={() => openVersions(false)} title="이 날짜의 다른 기록">
+        <ScrollView>{otherTexts?.map((text, i) => <View key={i} style={{ paddingVertical: space.sm }}>
+          <Txt selectable>{text}</Txt>
+        </View>)}</ScrollView>
+      </Sheet>}
       <DiaryEditor {...props} inputRef={inputRef} blockMinHeight={blockMinHeight} />
     </View>
   );
@@ -161,6 +169,7 @@ function DiaryEditor({
   const [draft, setDraft] = useState(storedContent);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draftRef = useRef(draft);
+  const initialText = useRef(storedContent);
   const dirtyRef = useRef(false);
   const pendingPromptRef = useRef<string | null | undefined>(undefined);
   const selectionRef = useRef<{ start: number; end: number } | null>(null);
@@ -179,7 +188,8 @@ function DiaryEditor({
     const promptUsed = pendingPromptRef.current;
     dirtyRef.current = false;
     pendingPromptRef.current = undefined;
-    saveDiaryContent(dateIso, contentToSave, promptUsed);
+    saveDiaryContent(dateIso, contentToSave, promptUsed, initialText.current);
+    initialText.current = contentToSave;
   }, [dateIso]);
 
   const discard = useCallback(() => {
@@ -250,6 +260,7 @@ function DiaryEditor({
   // Keep local draft synced with store hydration, backup restores, or external deletions when not actively dirty.
   useEffect(() => {
     if (dirtyRef.current) return;
+    initialText.current = storedContent;
     if (storedContent !== draftRef.current) {
       draftRef.current = storedContent;
       setDraft(storedContent);
@@ -841,6 +852,7 @@ export function ThoughtDiaryView({
         dividerLabel={dividerLabel}
         isToday={dateIso === todayIso}
         isActive={dateIso === activeDateIso}
+        otherTexts={diaryMap[dateIso]?.otherTexts}
         storedContent={diaryMap[dateIso]?.content ?? ''}
         viewportHeight={isBottomAnchor ? listHeight : undefined}
         onFocusDay={handleFocusDay}
