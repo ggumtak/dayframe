@@ -467,8 +467,8 @@ test('mistake organize schema validates ids, drops hallucinated or duplicate ids
     weekly_insight: '저녁 집중력이 자주 흔들렸습니다.',
     items: [
       { id: 'invented', order: 1, summary: '무시됨', category: '기타', repeated: false, repeat_note: null },
-      { id: 'm2', order: 1, summary: '밤늦게 스마트폰을 보느라 늦게 잤습니다.', category: '습관', repeated: true, repeat_note: '지난주에도 반복됨' },
-      { id: 'm1', order: 5, summary: '회의 중 상대 말을 끊었습니다.', category: '소통', repeated: false, repeat_note: '무시되어야 함' },
+      { id: 'm2', order: 1, summary: '1. 밤늦게 스마트폰을 보느라 늦게 잤습니다.', category: '습관', repeated: true, repeat_note: '지난주에도 반복됨' },
+      { id: 'm1', order: 5, summary: '02) 회의 중 상대 말을 끊었습니다.', category: '소통', repeated: false, repeat_note: '무시되어야 함' },
       { id: 'm2', order: 3, summary: '중복 항목', category: '습관', repeated: false, repeat_note: null },
     ],
   }, ['m1', 'm2']);

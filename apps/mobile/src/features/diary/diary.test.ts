@@ -244,7 +244,9 @@ test('mistake lifecycle: Sun–Fri capture, Sonnet organization ordering, Saturd
   const afterReview = mistakesForWeek(state, '2026-12-05');
   assert.deepEqual(weekReviewProgress(afterReview), { total: 3, reviewed: 1 });
   const copy = buildSaturdayReviewCopyText(Temporal.PlainDate.from('2026-12-05'), afterReview, state.reviews['2026-12-05']);
-  assert.match(copy, /\[✓\] 01\./);
+  assert.match(copy, /^1\. \[반복\] 밤늦게 쇼츠를 보느라 새벽 2시까지 잠들지 못했습니다\. ✓/m);
+  assert.match(copy, /↳ 반복: 지난주에도 야간 영상 시청으로 취침이 밀렸습니다\./);
+  assert.match(copy, /^2\. 회의 중 상대방 말을 끝까지 듣지 않고 끊었습니다\./m);
   assert.match(copy, /고칠 점: 밤 11시 반에는 충전기를 책상 위에 두기/);
   assert.match(copy, /다음 주 다짐: 잠들기 전 침대에 폰을 들고 가지 않기/);
 

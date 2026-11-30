@@ -9,6 +9,7 @@ import {
   ScrollView,
   type ScrollViewInstance,
   StyleSheet,
+  Text,
   TextInput,
   View,
 } from 'react-native';
@@ -201,6 +202,7 @@ export function MistakeNoteView({
   );
   const reviewMeta = store.reviews[selectedSaturdayIso];
   const progress = useMemo(() => weekReviewProgress(weekEntries), [weekEntries]);
+  const repeatedCount = useMemo(() => weekEntries.filter((entry) => entry.aiRepeated).length, [weekEntries]);
   const organizer = useWeekOrganizerStatus(selectedSaturdayIso);
   const needsOrganize = useMemo(() => needsSonnetOrganization(weekEntries), [weekEntries]);
 
@@ -436,8 +438,14 @@ export function MistakeNoteView({
           <Txt variant="eyebrow" tone="muted" accessibilityRole="header">
             {reviewFocusMode ? '복습 목록' : '토요일 복습함'}
           </Txt>
-          {!reviewFocusMode && weekEntries.length > 0 ? (
+          {weekEntries.length > 0 ? (
             <Txt variant="meta" tone="faint" tabular>{weekEntries.length}</Txt>
+          ) : null}
+          {repeatedCount > 0 ? (
+            <View style={[styles.headerRepeatPill, { backgroundColor: colors.hpSoft }]}>
+              <Icon name="repeat" size={11} color={colors.danger} />
+              <Txt variant="caption" tone="danger" tabular style={{ fontWeight: '700' }}>반복 {repeatedCount}</Txt>
+            </View>
           ) : null}
           <View style={{ flex: 1 }} />
           {organizer.running ? (
@@ -489,49 +497,67 @@ export function MistakeNoteView({
           </View>
         ) : null}
 
-        {/* Numbered Mistake Review List */}
+        {/* Numbered Mistake Review List (1. ~~~~~, 2. ~~~~~, 3. ~~~~~) */}
         {weekEntries.length === 0 ? (
           <EmptyState
             icon="check-circle"
             title={isCurrentWeek ? '이번 주에 기록한 실수가 없습니다' : '이 주에 기록된 실수가 없습니다'}
           />
         ) : (
-          <View>
+          <View style={{ gap: 2 }}>
             {weekEntries.map((entry, idx) => {
-              const orderLabel = String(idx + 1).padStart(2, '0');
+              const num = idx + 1;
               const dayObj = parsePlainDate(entry.date);
               const dayMeta = dayObj ? `${dayObj.month}.${dayObj.day} ${diaryWeekday(dayObj)}` : entry.date;
               const displaySummary = entry.aiSummary ?? entry.rawText;
               const hasDifferentRaw = !!entry.aiSummary && entry.aiSummary.trim() !== entry.rawText.trim();
               const rawExpanded = expandedRawIds.has(entry.id);
               const metaParts = [dayMeta, entry.aiCategory].filter(Boolean).join(' · ');
+              const prevRepeated = idx > 0 && weekEntries[idx - 1].aiRepeated;
+              const showDivider = idx > 0 && !entry.aiRepeated && !prevRepeated;
 
               return (
                 <View key={entry.id}>
-                  {idx > 0 ? <Divider /> : null}
-                  <View style={styles.entryRow}>
-                    <View style={styles.entryTop}>
-                      <Checkbox
-                        checked={entry.reviewed}
-                        done={entry.reviewed}
-                        onPress={() => toggleMistakeDone(entry.id)}
-                        label={`${orderLabel}번 실수 복습 완료`}
-                      />
-                      <Txt variant="bodyStrong" tone={entry.reviewed ? 'faint' : 'accent'} tabular>
-                        {orderLabel}
+                  {showDivider ? <Divider /> : null}
+                  <View
+                    style={[
+                      styles.entryRow,
+                      entry.aiRepeated && [
+                        styles.repeatedEntryCard,
+                        { backgroundColor: colors.hpSoft, borderLeftColor: colors.danger },
+                      ],
+                    ]}>
+                    <View style={styles.entryHeaderRow}>
+                      <View style={styles.checkboxWrap}>
+                        <Checkbox
+                          checked={entry.reviewed}
+                          done={entry.reviewed}
+                          onPress={() => toggleMistakeDone(entry.id)}
+                          label={`${num}번 실수 복습 완료`}
+                        />
+                      </View>
+                      <Txt
+                        variant="body"
+                        tone={entry.reviewed ? 'muted' : 'default'}
+                        style={[styles.entrySummary, { flex: 1 }, entry.reviewed && styles.reviewedText]}>
+                        <Text
+                          style={[
+                            styles.orderPrefix,
+                            {
+                              color: entry.reviewed
+                                ? colors.textFaint
+                                : entry.aiRepeated
+                                  ? colors.danger
+                                  : colors.accentText,
+                            },
+                          ]}>
+                          {`${num}. `}
+                        </Text>
+                        {displaySummary}
                       </Txt>
-                      <Txt variant="meta" tone="faint" tabular numberOfLines={1} style={{ flex: 1 }}>
-                        {metaParts}
-                        {entry.aiStatus === 'pending' && !entry.aiSummary ? ' · 정리 대기' : ''}
-                      </Txt>
-                      {entry.aiRepeated ? (
-                        <View style={[styles.repeatMark, { borderColor: colors.accent }]}>
-                          <Txt variant="caption" tone="accent">반복</Txt>
-                        </View>
-                      ) : null}
                       <IconButton
                         name="more-horizontal"
-                        label={`${orderLabel}번 실수 더 보기`}
+                        label={`${num}번 실수 더 보기`}
                         size={18}
                         color={colors.textFaint}
                         onPress={() => setMenuEntry(entry)}
@@ -540,31 +566,40 @@ export function MistakeNoteView({
                     </View>
 
                     <View style={styles.entryBody}>
-                      <Txt
-                        variant="body"
-                        tone={entry.reviewed ? 'muted' : 'default'}
-                        style={[styles.entrySummary, entry.reviewed && styles.reviewedText]}>
-                        {displaySummary}
-                      </Txt>
+                      <View style={styles.entryMetaLine}>
+                        {entry.aiRepeated ? (
+                          <View style={[styles.repeatBadge, { backgroundColor: colors.danger }]}>
+                            <Icon name="repeat" size={11} color={colors.onDanger} />
+                            <Txt variant="caption" style={[styles.repeatBadgeText, { color: colors.onDanger }]}>
+                              반복 실수
+                            </Txt>
+                          </View>
+                        ) : null}
+                        <Txt variant="meta" tone="faint" tabular numberOfLines={1} style={{ flexShrink: 1 }}>
+                          {metaParts}
+                          {entry.aiStatus === 'pending' && !entry.aiSummary ? ' · 정리 대기' : ''}
+                        </Txt>
+                        {hasDifferentRaw ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={rawExpanded ? '원문 접기' : '원문 보기'}
+                            accessibilityState={{ expanded: rawExpanded }}
+                            hitSlop={6}
+                            onPress={() => toggleRawPreview(entry.id)}
+                            style={styles.rawToggle}>
+                            <Txt variant="caption" tone="faint">원문</Txt>
+                            <Icon name={rawExpanded ? 'chevron-up' : 'chevron-down'} size={12} color={colors.textFaint} />
+                          </Pressable>
+                        ) : null}
+                      </View>
 
                       {entry.aiRepeated && entry.aiRepeatNote ? (
                         <View style={styles.repeatNoteRow}>
-                          <Icon name="repeat" size={12} color={colors.accentText} />
-                          <Txt variant="meta" tone="muted" style={{ flex: 1 }}>{entry.aiRepeatNote}</Txt>
+                          <Icon name="alert-circle" size={13} color={colors.danger} />
+                          <Txt variant="small" tone="danger" style={{ flex: 1, fontWeight: '500' }}>
+                            {entry.aiRepeatNote}
+                          </Txt>
                         </View>
-                      ) : null}
-
-                      {hasDifferentRaw ? (
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={rawExpanded ? '원문 접기' : '원문 보기'}
-                          accessibilityState={{ expanded: rawExpanded }}
-                          hitSlop={6}
-                          onPress={() => toggleRawPreview(entry.id)}
-                          style={styles.rawToggle}>
-                          <Icon name={rawExpanded ? 'chevron-up' : 'chevron-down'} size={12} color={colors.textFaint} />
-                          <Txt variant="caption" tone="faint">원문</Txt>
-                        </Pressable>
                       ) : null}
 
                       {hasDifferentRaw && rawExpanded ? (
@@ -575,7 +610,7 @@ export function MistakeNoteView({
                         key={`fix-${entry.id}`}
                         value={entry.fixPlan}
                         placeholder="다음엔 어떻게 고쳐나갈까요?"
-                        accessibilityLabel={`${orderLabel}번 실수 개선 방법`}
+                        accessibilityLabel={`${num}번 실수 개선 방법`}
                         maxLength={MAX_FIX_PLAN_CHARS}
                         leadingIcon="corner-down-right"
                         onSave={(next) => saveMistakeFixPlan(entry.id, next)}
@@ -771,6 +806,14 @@ const styles = StyleSheet.create({
     paddingTop: space.lg,
     paddingBottom: space.sm,
   },
+  headerRepeatPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+  },
   sonnetStatus: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -798,24 +841,49 @@ const styles = StyleSheet.create({
     paddingVertical: space.md,
     gap: space.xs,
   },
-  entryTop: {
+  repeatedEntryCard: {
+    borderLeftWidth: 3,
+    borderRadius: radius.md,
+    paddingHorizontal: space.md,
+    marginVertical: 4,
+  },
+  entryHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: space.sm,
+  },
+  checkboxWrap: {
+    marginTop: 1,
+  },
+  orderPrefix: {
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   entryMoreBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
+    marginTop: -4,
   },
-  repeatMark: {
-    borderWidth: StyleSheet.hairlineWidth,
+  entryMetaLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  repeatBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     borderRadius: radius.pill,
-    paddingHorizontal: 7,
+    paddingHorizontal: 8,
     paddingVertical: 2,
   },
+  repeatBadgeText: {
+    fontWeight: '700',
+  },
   entryBody: {
-    paddingLeft: 34,
+    paddingLeft: 32,
     gap: space.sm,
   },
   entrySummary: {
@@ -827,14 +895,13 @@ const styles = StyleSheet.create({
   repeatNoteRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
   },
   rawToggle: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    alignSelf: 'flex-start',
-    paddingVertical: 2,
+    gap: 2,
+    paddingVertical: 1,
   },
   rawText: {
     lineHeight: 19,

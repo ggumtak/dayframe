@@ -768,14 +768,18 @@ export function buildSaturdayReviewCopyText(
   if (entries.length > 0) {
     lines.push('');
     entries.forEach((entry, index) => {
-      const num = String(index + 1).padStart(2, '0');
+      const num = index + 1;
       const day = parsePlainDate(entry.date);
       const dayLabel = day ? `${day.month}/${day.day}(${diaryWeekday(day)})` : entry.date;
-      const tags = [dayLabel, entry.aiCategory, entry.aiRepeated ? '반복' : null].filter(Boolean).join(' · ');
-      const check = entry.reviewed ? '[✓]' : '[ ]';
-      lines.push(`${check} ${num}. ${entry.aiSummary ?? entry.rawText} (${tags})`);
+      const tags = [dayLabel, entry.aiCategory].filter(Boolean).join(' · ');
+      const repeatTag = entry.aiRepeated ? '[반복] ' : '';
+      const doneMark = entry.reviewed ? ' ✓' : '';
+      lines.push(`${num}. ${repeatTag}${entry.aiSummary ?? entry.rawText}${doneMark} (${tags})`);
+      if (entry.aiRepeated && entry.aiRepeatNote) {
+        lines.push(`   ↳ 반복: ${entry.aiRepeatNote}`);
+      }
       if (entry.fixPlan.trim()) {
-        lines.push(`    → 고칠 점: ${entry.fixPlan.trim()}`);
+        lines.push(`   → 고칠 점: ${entry.fixPlan.trim()}`);
       }
     });
   }
