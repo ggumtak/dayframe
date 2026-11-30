@@ -488,12 +488,16 @@ export interface OrganizedMistakeItem {
   category: string;
   repeated: boolean;
   repeatNote: string | null;
+  rawPart: string | null;
 }
 
 export interface OrganizedMistakeWeek {
   weeklyInsight: string | null;
   items: OrganizedMistakeItem[];
 }
+
+/** One raw note can be split into at most this many separate mistakes. */
+export const MAX_MISTAKES_PER_NOTE = 6;
 
 export function mistakeOrganizeSchema(entryIds: string[]): AiSchema<OrganizedMistakeWeek> {
   const validIds = [...new Set(entryIds.filter((id) => id.trim()))];
@@ -503,7 +507,8 @@ export function mistakeOrganizeSchema(entryIds: string[]): AiSchema<OrganizedMis
     items: arr(obj({
       id: idSchema,
       order: int('Unique 1-based review order (1, 2, 3...).'),
-      summary: str('One concise, objective Korean sentence summarizing the mistake (no leading number prefix).'),
+      summary: str('One concise, objective Korean sentence summarizing exactly ONE mistake (no leading number prefix).'),
+      raw_part: str('The part of the raw note this single mistake comes from, quoted in the owner\'s own words.'),
       category: str('Short Korean pattern word, 2–6 characters (e.g. 시간관리, 소통, 집중).'),
       repeated: {
         type: 'boolean',
@@ -522,21 +527,25 @@ export function mistakeOrganizeSchema(entryIds: string[]): AiSchema<OrganizedMis
 export function parseOrganizedMistakeWeek(raw: unknown, validEntryIds: string[]): OrganizedMistakeWeek | null {
   if (!isRecord(raw) || !Array.isArray(raw.items)) return null;
   const allowed = new Set(validEntryIds);
-  const seen = new Set<string>();
+  const perIdCount = new Map<string, number>();
+  const seenSummaries = new Set<string>();
   const items: OrganizedMistakeItem[] = [];
 
   for (const item of raw.items) {
     if (!isRecord(item) || typeof item.id !== 'string') continue;
-    if (!allowed.has(item.id) || seen.has(item.id)) continue;
+    if (!allowed.has(item.id)) continue;
+    const perId = perIdCount.get(item.id) ?? 0;
+    if (perId >= MAX_MISTAKES_PER_NOTE) continue;
     const rawSummary = cleanText(item.summary, 280);
     const summary = rawSummary ? rawSummary.replace(/^\d+\s*[.)]\s*/, '').trim() : null;
-    if (!summary) continue;
-    const order = wholeIn(item.order, 1, Math.max(validEntryIds.length * 2, 100)) ?? (items.length + 1);
+    if (!summary || seenSummaries.has(`${item.id}\n${summary}`)) continue;
+    const order = wholeIn(item.order, 1, Math.max(validEntryIds.length * MAX_MISTAKES_PER_NOTE, 100)) ?? (items.length + 1);
     const category = cleanText(item.category, 24) ?? '기록';
     const repeated = item.repeated === true;
     const repeatNote = repeated ? cleanText(item.repeat_note, 160) : null;
-    seen.add(item.id);
-    items.push({ id: item.id, order, summary, category, repeated, repeatNote });
+    perIdCount.set(item.id, perId + 1);
+    seenSummaries.add(`${item.id}\n${summary}`);
+    items.push({ id: item.id, order, summary, category, repeated, repeatNote, rawPart: cleanText(item.raw_part, 2000) });
   }
 
   if (validEntryIds.length > 0 && items.length === 0) return null;

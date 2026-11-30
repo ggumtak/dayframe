@@ -297,6 +297,31 @@ test('applyOrganizedWeek with sentRawById never stamps concurrently added or edi
   assert.equal(byId.get('m2')?.aiSummary, null);
 });
 
+test('applyOrganizedWeek splits one raw note holding two mistakes into two numbered entries', () => {
+  let state = addMistakeEntry(EMPTY_MISTAKE_STATE, {
+    id: 'm1', date: '2026-11-30', rawText: '추운 데서 자서 잠 설침. 인스타 연락 기다리느라 할 일 못함', nowIso: NOW_ISO,
+  });
+  state = updateMistakeFixPlan(state, 'm1', '전기장판 켜기', NOW_ISO);
+  state = addMistakeEntry(state, { id: 'm2', date: '2026-12-01', rawText: '약속에 늦음', nowIso: NOW_ISO });
+  const organized = {
+    weeklyInsight: null,
+    items: [
+      { id: 'm1', order: 1, summary: '추운 방에서 자 잠을 설쳤습니다.', category: '건강', repeated: false, repeatNote: null, rawPart: '추운 데서 자서 잠 설침' },
+      { id: 'm1', order: 2, summary: '연락을 기다리느라 할 일을 하지 못했습니다.', category: '집중', repeated: false, repeatNote: null, rawPart: '인스타 연락 기다리느라 할 일 못함' },
+      { id: 'm2', order: 3, summary: '약속에 늦었습니다.', category: '약속', repeated: false, repeatNote: null, rawPart: '약속에 늦음' },
+    ],
+  };
+  state = applyOrganizedWeek(state, '2026-12-05', organized, LATER_ISO, new Map(state.entries.map((e) => [e.id, e.rawText])));
+  const week = mistakesForWeek(state, '2026-12-05');
+  assert.deepEqual(week.map((e) => [e.id, e.aiOrder, e.rawText, e.fixPlan]), [
+    ['m1', 1, '추운 데서 자서 잠 설침', '전기장판 켜기'],
+    ['m1~2', 2, '인스타 연락 기다리느라 할 일 못함', ''],
+    ['m2', 3, '약속에 늦음', ''],
+  ]);
+  assert.equal(week.every((e) => e.aiStatus === 'done'), true);
+  assert.equal(parseMistakeStoreState(JSON.stringify(state)).entries.length, 3);
+});
+
 test('pickFallbackPrompts always returns distinct prompts even when remaining pool size is 5 or 10', () => {
   for (const excludeCount of [0, 5, 14, 19, 21]) {
     const picked = pickFallbackPrompts(`seed-${excludeCount}`, FALLBACK_DIARY_PROMPTS.slice(0, excludeCount), 3);

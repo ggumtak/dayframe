@@ -218,6 +218,9 @@ export async function organizeWeekWithSonnet(
 
     if (runGenerations.get(weekSaturday) !== generation) return false;
 
+    // Compare before applying: splitting one note into several mistakes changes ids and must not trigger a re-run.
+    const signatureBeforeApply = mistakesForWeek(getMistakeStore(), weekSaturday)
+      .map((entry) => `${entry.id}:${entry.rawText}`).join('\n');
     applySonnetOrganizedWeek(weekSaturday, result.data, sentRawById);
     setStatus(weekSaturday, {
       running: false,
@@ -227,9 +230,7 @@ export async function organizeWeekWithSonnet(
     });
 
     // If the user added or edited another mistake in this week while Sonnet was working, organize once more.
-    const latestEntries = mistakesForWeek(getMistakeStore(), weekSaturday);
-    const latestSignature = latestEntries.map((entry) => `${entry.id}:${entry.rawText}`).join('\n');
-    if (latestEntries.length > 0 && latestSignature !== sentSignature) {
+    if (signatureBeforeApply !== sentSignature) {
       scheduleWeekOrganization(weekSaturday, { silent: true, delayMs: 400 });
     }
     return true;
