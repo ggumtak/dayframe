@@ -1,0 +1,197 @@
+// Quest HQ — Long-Term Retention: Mastery Rank Ladder, Stat Point Allocation (STR/INT/CON/PER), and Achievements Hall!
+import { memo } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+
+import { Card, Icon, Txt } from '@/components/ui';
+import { showToast } from '@/lib/toast';
+import { radius, space, useTheme } from '@/theme';
+
+import { ACHIEVEMENTS, MASTERY_RANKS, masteryRankForStars, type StatKey } from './catalog';
+import { achievementProgress } from './engine';
+import { rpgAllocateStat, rpgClaimAchievement, rpgClaimMasteryTier, useRpgState, useRpgStats } from './store';
+
+const STAT_META: readonly { key: StatKey; name: string; emoji: string; effect: string }[] = [
+  { key: 'str', name: '힘 (STR)', emoji: '⚔️', effect: '보스 공격력 증가' },
+  { key: 'int', name: '지능 (INT)', emoji: '🔮', effect: '경험치 배율 & 최대 MP 증가' },
+  { key: 'con', name: '체력 (CON)', emoji: '🛡️', effect: '최대 HP 증가 & 보스 반격 경감' },
+  { key: 'per', name: '행운 (PER)', emoji: '🍀', effect: '골드 배율 · 치명타 · 아이템 드랍률 상승' },
+];
+
+export const GrowthView = memo(function GrowthView() {
+  const { colors } = useTheme();
+  const rpg = useRpgState();
+  const stats = useRpgStats();
+  const currentRank = masteryRankForStars(rpg.masteryStars);
+  const nextRank = MASTERY_RANKS.find((r) => r.tier === currentRank.tier + 1) ?? null;
+  const rankPct = nextRank
+    ? Math.min(100, Math.round(((rpg.masteryStars - currentRank.minStars) / Math.max(1, nextRank.minStars - currentRank.minStars)) * 100))
+    : 100;
+
+  return (
+    <View style={styles.wrap}>
+      {/* Mastery Tier Ladder */}
+      <Card style={[styles.card, { borderColor: colors.accent }]}>
+        <View style={styles.rowBetween}>
+          <View>
+            <Txt variant="eyebrow" tone="accent" accessibilityRole="header">👑 시즌 마스터리 랭크</Txt>
+            <Txt variant="heading">{currentRank.badge} {currentRank.name}</Txt>
+          </View>
+          <Txt variant="bodyStrong" style={{ color: colors.xp }} tabular>⭐ {rpg.masteryStars}</Txt>
+        </View>
+        <View style={[styles.track, { backgroundColor: colors.surfaceMuted }]}>
+          <View style={[styles.fill, { width: `${rankPct}%`, backgroundColor: colors.accent }]} />
+        </View>
+        <Txt variant="caption" tone="muted" tabular>
+          {nextRank ? `다음 등급 '${nextRank.badge} ${nextRank.name}'까지 별 ${Math.max(0, nextRank.minStars - rpg.masteryStars)}개!` : '최고 등급 레전드 달성!'}
+        </Txt>
+
+        <View style={styles.tierRow}>
+          {MASTERY_RANKS.filter((r) => r.tier > 1).map((r) => {
+            const reached = rpg.masteryStars >= r.minStars;
+            const claimed = rpg.claimedMasteryTiers.includes(r.tier);
+            const claimable = reached && !claimed;
+            return (
+              <Pressable
+                key={r.tier}
+                disabled={!claimable}
+                onPress={() => {
+                  const res = rpgClaimMasteryTier(r.tier);
+                  if (res) showToast(`👑 ${res.name} 승급 보상! +${res.gold}G · +${res.gems}💎`);
+                }}
+                style={({ pressed }) => [
+                  styles.tierChip,
+                  {
+                    backgroundColor: claimable ? colors.goldSoft : claimed ? colors.successSoft : colors.surfaceMuted,
+                    borderColor: claimable ? colors.gold : claimed ? colors.success : colors.border,
+                    opacity: pressed ? 0.8 : reached ? 1 : 0.55,
+                  },
+                ]}>
+                <Txt variant="caption" style={{ fontWeight: '700' }}>{r.badge} {r.name}</Txt>
+                <Txt variant="caption" style={{ color: claimable ? colors.gold : claimed ? colors.success : colors.textFaint }} tabular>
+                  {claimed ? '완료 ✓' : claimable ? `수령 +${r.rewardGems}💎` : `⭐${r.minStars}`}
+                </Txt>
+              </Pressable>
+            );
+          })}
+        </View>
+      </Card>
+
+      {/* RPG Stat Allocation */}
+      <Card style={styles.card}>
+        <View style={styles.rowBetween}>
+          <Txt variant="eyebrow" tone="muted" accessibilityRole="header">💪 영웅 스탯 육성</Txt>
+          <View style={[styles.ptPill, { backgroundColor: rpg.statPoints > 0 ? colors.goldSoft : colors.surfaceMuted }]}>
+            <Txt variant="caption" style={{ color: rpg.statPoints > 0 ? colors.gold : colors.textMuted, fontWeight: '800' }} tabular>
+              잔여 포인트 {rpg.statPoints}
+            </Txt>
+          </View>
+        </View>
+
+        <View style={{ gap: space.xs }}>
+          {STAT_META.map((s) => (
+            <View key={s.key} style={[styles.statRow, { backgroundColor: colors.background, borderColor: colors.border }]}>
+              <View style={{ flex: 1 }}>
+                <Txt variant="smallStrong">{s.emoji} {s.name}</Txt>
+                <Txt variant="caption" tone="muted">{s.effect}</Txt>
+              </View>
+              <Txt variant="heading" tone="accent" tabular>{stats[s.key]}</Txt>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${s.name} 올리기`}
+                disabled={rpg.statPoints <= 0}
+                onPress={() => rpgAllocateStat(s.key)}
+                style={({ pressed }) => [
+                  styles.plusBtn,
+                  {
+                    backgroundColor: rpg.statPoints > 0 ? colors.accent : colors.surfaceMuted,
+                    opacity: rpg.statPoints <= 0 ? 0.4 : pressed ? 0.78 : 1,
+                  },
+                ]}>
+                <Icon name="plus" size={16} color={rpg.statPoints > 0 ? colors.onAccent : colors.textFaint} />
+              </Pressable>
+            </View>
+          ))}
+        </View>
+
+        <View style={[styles.summaryGrid, { backgroundColor: colors.surfaceMuted }]}>
+          <Txt variant="caption" tone="muted" tabular>⚔️ 보스 딜 {stats.bossDamageBase}</Txt>
+          <Txt variant="caption" tone="muted" tabular>💥 치명타 {Math.round(stats.critChance * 100)}%</Txt>
+          <Txt variant="caption" tone="muted" tabular>🎁 드랍률 {Math.round(stats.dropChance * 100)}%</Txt>
+          <Txt variant="caption" tone="muted" tabular>✨ XP ×{stats.xpMultiplier.toFixed(2)}</Txt>
+          <Txt variant="caption" tone="muted" tabular>💰 골드 ×{stats.goldMultiplier.toFixed(2)}</Txt>
+          <Txt variant="caption" tone="muted" tabular>🛡️ 피해경감 {Math.round(stats.damageMitigation * 100)}%</Txt>
+        </View>
+      </Card>
+
+      {/* Achievements Hall */}
+      <View style={{ gap: space.sm }}>
+        <View style={styles.rowBetween}>
+          <Txt variant="eyebrow" tone="muted" accessibilityRole="header">🏅 업적 도감</Txt>
+          <Txt variant="caption" tone="accent" tabular style={{ fontWeight: '700' }}>
+            {rpg.claimedAchievements.length} / {ACHIEVEMENTS.length} 달성
+          </Txt>
+        </View>
+        {ACHIEVEMENTS.map((ach) => {
+          const cur = achievementProgress(rpg, ach.metric);
+          const done = cur >= ach.target;
+          const claimed = rpg.claimedAchievements.includes(ach.id);
+          const pct = Math.min(100, Math.round((cur / ach.target) * 100));
+          return (
+            <View
+              key={ach.id}
+              style={[
+                styles.achRow,
+                {
+                  backgroundColor: done && !claimed ? colors.goldSoft : colors.surface,
+                  borderColor: done && !claimed ? colors.gold : colors.border,
+                  opacity: claimed ? 0.68 : 1,
+                },
+              ]}>
+              <View style={{ flex: 1, gap: 4 }}>
+                <View style={styles.rowBetween}>
+                  <Txt variant="smallStrong">{ach.title}</Txt>
+                  <Txt variant="caption" tone="muted" tabular>{Math.min(cur, ach.target)}/{ach.target}</Txt>
+                </View>
+                <Txt variant="caption" tone="muted">{ach.desc}</Txt>
+                <View style={[styles.miniTrack, { backgroundColor: colors.surfaceMuted }]}>
+                  <View style={[styles.fill, { width: `${pct}%`, backgroundColor: claimed ? colors.success : colors.accent }]} />
+                </View>
+              </View>
+              {done && !claimed ? (
+                <Pressable
+                  onPress={() => {
+                    const res = rpgClaimAchievement(ach.id);
+                    if (res) showToast(`🏅 업적 '${res.title}' 달성! +${res.gold}G · +${res.gems}💎`);
+                  }}
+                  style={[styles.claimBtn, { backgroundColor: colors.gold }]}>
+                  <Txt variant="caption" style={{ color: colors.onAccent, fontWeight: '800' }}>수령</Txt>
+                </Pressable>
+              ) : (
+                <Txt variant="caption" style={{ color: claimed ? colors.success : colors.gold, fontWeight: '700' }} tabular>
+                  {claimed ? '완료 ✓' : `💎${ach.rewardGems}`}
+                </Txt>
+              )}
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+});
+
+const styles = StyleSheet.create({
+  wrap: { gap: space.lg },
+  card: { gap: space.md, borderWidth: 1.25 },
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
+  track: { height: 10, borderRadius: radius.pill, overflow: 'hidden' },
+  miniTrack: { height: 6, borderRadius: radius.pill, overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: radius.pill },
+  tierRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
+  tierChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.md, borderWidth: 1, gap: 2 },
+  ptPill: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: radius.pill },
+  statRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, padding: space.sm, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
+  plusBtn: { width: 32, height: 32, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  summaryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, padding: space.sm, borderRadius: radius.md },
+  achRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md, borderRadius: radius.lg, borderWidth: 1 },
+  claimBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill },
+});

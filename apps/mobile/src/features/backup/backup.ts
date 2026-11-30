@@ -112,6 +112,15 @@ export function describeBackup(backup: BackupFile): string {
       // Ignore malformed device backup value.
     }
   }
+  const rpgRaw = backup.device['dayframe-rpg-state-v1'];
+  if (rpgRaw) {
+    try {
+      const parsed = JSON.parse(rpgRaw) as { level?: unknown };
+      if (typeof parsed?.level === 'number' && parsed.level >= 1) parts.push(`퀘스트 Lv.${parsed.level}`);
+    } catch {
+      // Ignore malformed device backup value.
+    }
+  }
   return parts.join(' · ');
 }
 

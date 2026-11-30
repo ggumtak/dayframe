@@ -7,6 +7,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { Button, Divider, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
 import { useHabitActions } from '@/data/habits';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
+import { rewardHabitCheckIn, undoRpgReward } from '@/features/rpg/store';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -315,7 +316,11 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
     if (next.reaches) haptic.success();
     else haptic.light();
     actions.setLog({ habitId: habit.id, date: activeDate, status: next.status, count: next.count });
+    const rpgToken = next.status === 'completed' && next.count > todayCount
+      ? rewardHabitCheckIn(habit, { streak, todayIso: activeDate })
+      : null;
     showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
+      undoRpgReward(rpgToken);
       actions.setLog({ habitId: habit.id, date: activeDate, status: prevStatus, count: prevCount });
     });
   };

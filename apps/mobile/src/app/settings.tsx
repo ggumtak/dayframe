@@ -23,6 +23,7 @@ import { radius, space, useTheme } from '@/theme';
 
 const STARTUP_LABELS: Record<StartupTab, string> = {
   index: '오늘',
+  rpg: '퀘스트',
   inbox: '목록',
   upcoming: '예정',
   habits: '습관',

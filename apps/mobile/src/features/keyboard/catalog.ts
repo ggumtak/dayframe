@@ -9,7 +9,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { keys: ['N', 'Q'], label: '빠른 할 일 추가' },
       { keys: ['Ctrl+K'], label: '커맨드 팔레트' },
       { keys: ['/', 'Ctrl+F'], label: '검색' },
-      { keys: ['1~6'], label: '탭 전환', detail: '입력 중엔 Alt+1~6' },
+      { keys: ['1~7'], label: '탭 전환', detail: '입력 중엔 Alt+1~7' },
       { keys: ['Shift+N'], label: '새 습관' },
       { keys: [','], label: '설정' },
       { keys: ['U', 'Ctrl+Z'], label: '실행 취소' },

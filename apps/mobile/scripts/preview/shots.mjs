@@ -14,6 +14,7 @@ import { ids } from './fixtures.mjs';
 
 export default [
   { name: 'today', path: '/' },
+  { name: 'rpg', path: '/rpg' },
   { name: 'inbox', path: '/inbox' },
   { name: 'upcoming', path: '/upcoming' },
   { name: 'habits', path: '/habits' },

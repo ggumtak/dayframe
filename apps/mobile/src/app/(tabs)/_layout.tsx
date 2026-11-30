@@ -14,19 +14,21 @@ import { useProfile } from '@/data/session';
 import { useTasks } from '@/data/tasks';
 import { GlobalFocusMiniBar, useFocusStatus } from '@/features/focus/runtime';
 import { TAB_BAR_HEIGHT } from '@/features/quick-add/QuickAdd';
+import { claimableNotificationsCount } from '@/features/rpg/engine';
+import { useRpgState } from '@/features/rpg/store';
 import { parsePersonalPrefs } from '@/features/settings/prefs';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { useMinute } from '@/lib/clock';
-import { dueDate, logicalToday, Temporal } from '@/lib/dates';
+import { deviceTimeZone, dueDate, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { emitTabReselect } from '@/lib/tabScroll';
 import { useMotion, useTheme } from '@/theme';
 
 const PERSONAL_PREFS_KEY = 'dayframe-personal-prefs-v1';
 const LAST_TAB_KEY = 'dayframe-last-tab-v1';
-const VALID_TABS: readonly TabName[] = ['index', 'inbox', 'upcoming', 'habits', 'focus', 'diary'];
+const VALID_TABS: readonly TabName[] = ['index', 'rpg', 'inbox', 'upcoming', 'habits', 'focus', 'diary'];
 
 function isTabName(value: unknown): value is TabName {
   return typeof value === 'string' && (VALID_TABS as readonly string[]).includes(value);
@@ -95,6 +97,21 @@ const FocusRunningDot = memo(function FocusRunningDot() {
       ]}
     />
   );
+});
+
+/** Gold notification dot on the 퀘스트 tab whenever a login reward, chest, pet adventure, or achievement is ready. */
+const RpgBadge = memo(function RpgBadge() {
+  const { colors } = useTheme();
+  const rpg = useRpgState();
+  const { dayStartHour } = usePersonalPrefs();
+  const minute = useMinute();
+  const hasClaimable = useMemo(() => {
+    const nowInstant = Temporal.Instant.fromEpochMilliseconds(minute * 60_000);
+    const todayIso = logicalToday(deviceTimeZone(), dayStartHour, nowInstant).toString();
+    return claimableNotificationsCount(rpg, todayIso, minute * 60_000) > 0;
+  }, [rpg, dayStartHour, minute]);
+  if (!hasClaimable) return null;
+  return <View pointerEvents="none" style={[styles.overdueDot, { backgroundColor: colors.gold }]} />;
 });
 
 function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProps) {
@@ -167,7 +184,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   return (
     <View>
       <GlobalFocusMiniBar hidden={isFocusTab} />
-      <View style={{ backgroundColor: colors.background, borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }}>
+      <View style={{ backgroundColor: colors.surface, borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }}>
         {!online ? (
           <View style={styles.offline} accessibilityLiveRegion="polite">
             <Icon name="wifi-off" size={12} color={colors.textFaint} />
@@ -211,11 +228,20 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
                     navigateToTab(route.key);
                   }
                 }}>
-                {/* Icons only (DESIGN.md rule 21): the name is the accessibility label. */}
-                <View>
-                  <Icon name={TAB_ICONS[route.name as TabName] ?? 'circle'} size={22} color={focused ? colors.accentText : colors.textFaint} />
-                  {route.name === 'index' ? <TodayBadge /> : null}
-                  {route.name === 'focus' ? <FocusRunningDot /> : null}
+                <View style={styles.tabInner}>
+                  <View>
+                    <Icon name={TAB_ICONS[route.name as TabName] ?? 'circle'} size={20} color={focused ? colors.accentText : colors.textFaint} />
+                    {route.name === 'index' ? <TodayBadge /> : null}
+                    {route.name === 'rpg' ? <RpgBadge /> : null}
+                    {route.name === 'focus' ? <FocusRunningDot /> : null}
+                  </View>
+                  <Txt
+                    variant="caption"
+                    tone={focused ? 'accent' : 'faint'}
+                    numberOfLines={1}
+                    style={[styles.tabLabel, focused && styles.tabLabelFocused]}>
+                    {label}
+                  </Txt>
                 </View>
               </Pressable>
             );
@@ -232,6 +258,7 @@ export default function TabsLayout() {
   return (
     <Tabs screenOptions={{ headerShown: false }} tabBar={(props) => <TabBar {...props} />}>
       <Tabs.Screen name="index" options={{ title: TAB_LABELS.index }} />
+      <Tabs.Screen name="rpg" options={{ title: TAB_LABELS.rpg }} />
       <Tabs.Screen name="inbox" options={{ title: TAB_LABELS.inbox }} />
       <Tabs.Screen name="upcoming" options={{ title: TAB_LABELS.upcoming }} />
       <Tabs.Screen name="habits" options={{ title: TAB_LABELS.habits }} />
@@ -245,6 +272,9 @@ const styles = StyleSheet.create({
   // With fewer tabs each one stops growing at a comfortable width and the row stays centred.
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   tab: { flex: 1, maxWidth: 112, alignItems: 'center', justifyContent: 'center', height: TAB_BAR_HEIGHT },
+  tabInner: { alignItems: 'center', justifyContent: 'center', gap: 2 },
+  tabLabel: { fontSize: 10, lineHeight: 12 },
+  tabLabelFocused: { fontWeight: '700' },
   tabPressed: { transform: [{ scale: 0.92 }] },
   overdueDot: { position: 'absolute', top: -1, right: -5, width: 6, height: 6, borderRadius: 3 },
   focusDot: {

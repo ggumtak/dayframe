@@ -25,6 +25,9 @@ import { FocusRuntimeProvider, MINI_BAR_HEIGHT, useFocusStatus } from '@/feature
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
 import { QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
+import { RewardBurstOverlay } from '@/features/rpg/RewardBurstOverlay';
+import { RpgDailySync } from '@/features/rpg/RpgDailySync';
+import { preloadRpgStore } from '@/features/rpg/store';
 import { UpdateProvider } from '@/features/update/useUpdate';
 import { isConfigured } from '@/lib/env';
 import { LayoutProvider, useLayout } from '@/lib/layoutContext';
@@ -34,6 +37,7 @@ import { fontExtraLight, ThemeProvider, useTheme } from '@/theme';
 
 installGlobalErrorHandlers();
 preloadDiaryStores();
+preloadRpgStore();
 void SplashScreen.preventAutoHideAsync();
 keepPhonesPortrait();
 if (process.env.EXPO_PUBLIC_SELF_CHECK === '1') runSelfCheck();
@@ -80,14 +84,14 @@ function SignedInToast() {
   const { column } = useLayout();
   const inTabs = segments[0] === '(tabs)';
   const onFocusTab = inTabs && segments[1] === 'focus';
-  const onDiaryTab = inTabs && segments[1] === 'diary';
+  const noFabTab = inTabs && (segments[1] === 'diary' || segments[1] === 'rpg');
   const miniBarOffset = inTabs && isActive && !onFocusTab ? MINI_BAR_HEIGHT : 0;
   // Lifts above BatchBar when multi-select hides the FAB, and leaves room for the FAB and focus mini-bar otherwise;
   // on a tablet it stays inside the centred column.
   return (
     <ToastHost
       bottomOffset={(fabHidden ? TAB_BAR_HEIGHT + 92 : TAB_BAR_HEIGHT) + miniBarOffset}
-      rightInset={column.inset + (fabHidden || onDiaryTab ? 0 : 70)}
+      rightInset={column.inset + (fabHidden || noFabTab ? 0 : 70)}
       leftInset={column.inset}
     />
   );
@@ -144,7 +148,9 @@ function App({ fontsReady }: { fontsReady: boolean }) {
               <QuickAddProvider>
                 <Routes signedIn />
                 <BackgroundSync />
+                <RpgDailySync />
                 <SignedInToast />
+                <RewardBurstOverlay />
                 <GlobalShortcuts />
                 <CommandPalette />
                 <ShortcutHelpSheet />

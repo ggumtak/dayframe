@@ -59,10 +59,12 @@ const TAB_ROUTES: Record<TabName, Href> = {
   habits: '/habits',
   focus: '/focus',
   diary: '/diary',
+  rpg: '/rpg',
 };
 
 const TAB_KEYWORDS: Record<TabName, readonly string[]> = {
   index: ['today', '홈', '오늘 할 일'],
+  rpg: ['quest', 'rpg', '퀘스트', '펫', '보스', '상점', '뽑기', '가챠', '장비', '캐릭터'],
   inbox: ['inbox', '프로젝트', '할 일 목록'],
   upcoming: ['upcoming', '달력', '일정', '캘린더'],
   habits: ['habits', '루틴'],

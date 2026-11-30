@@ -3,8 +3,9 @@ import { useCallback } from 'react';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { hideTasks, nextDueAfterComplete, nextPosition, unhideTasks, useTaskActions, withDescendants } from '@/data/tasks';
+import { rewardTaskCompletion, undoRpgReward } from '@/features/rpg/store';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
-import { dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
+import { dueBucket, dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
 import { josa } from '@/lib/josa';
 import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
@@ -71,12 +72,18 @@ export function useTaskFlow() {
     // A one-off parent takes its open subtasks with it, so none is left loose in 미분류; one undo reopens them all.
     const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const openDescendants = task.recurrence_rule ? [] : openTasksUnder(openTasks, task.id);
+    const overdue = dueBucket(task) === 'overdue';
     actions.complete(task);
     for (const child of openDescendants) actions.complete(child);
     if (task.recurrence_rule) {
       // Recurring checklists (e.g. weekly packing/review) automatically reset completed subtasks for the next cycle.
       for (const child of completedChildren) actions.reopen(child);
     }
+    const rpgUndoToken = rewardTaskCompletion(task, {
+      overdue,
+      subtaskCount: openDescendants.length,
+      todayIso: logicalToday(task.timezone, getPersonalPrefs().dayStartHour).toString(),
+    });
     const next = nextDueAfterComplete(task);
     const when = next ? formatDue({ due_at: next, timezone: task.timezone, all_day: task.all_day }, getPersonalPrefs().timeFormat) : null;
     const message = !task.recurrence_rule
@@ -87,6 +94,7 @@ export function useTaskFlow() {
     showToast(message, {
       actionLabel: '실행 취소',
       onAction: () => {
+        undoRpgReward(rpgUndoToken);
         uncomplete(task, task.due_at);
         for (const child of openDescendants) uncomplete(child, child.due_at);
       },
