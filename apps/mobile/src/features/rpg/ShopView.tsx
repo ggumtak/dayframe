@@ -28,10 +28,12 @@ import {
 
 const SLOTS: readonly EquipmentSlot[] = ['weapon', 'armor', 'head', 'shield', 'backdrop'];
 const REWARD_EMOJIS = ['📺', '☕', '🎮', '🍰', '🎬', '🛍️', '🍕', '🎵', '😴', '🎁'] as const;
+type ShopTab = 'gacha' | 'gear' | 'rewards';
 
 export const ShopView = memo(function ShopView() {
   const { colors } = useTheme();
   const rpg = useRpgState();
+  const [shopTab, setShopTab] = useState<ShopTab>('gear');
   const [slot, setSlot] = useState<EquipmentSlot>('weapon');
   const [addingReward, setAddingReward] = useState(false);
   const [rewTitle, setRewTitle] = useState('');
@@ -60,228 +62,239 @@ export const ShopView = memo(function ShopView() {
 
   return (
     <View style={styles.wrap}>
-      {/* Lucky Treasure Gacha */}
-      <Card style={[styles.card, { borderColor: colors.gold }]}>
-        <View style={styles.rowBetween}>
-          <View>
-            <Txt variant="eyebrow" style={{ color: colors.gold }} accessibilityRole="header">🎲 보물상자 럭키 뽑기</Txt>
-            <Txt variant="caption" tone="muted">
-              영웅·전설 확정 천장까지 {pityLeft}회! (장비 · 희귀 알 · 포션)
-            </Txt>
-          </View>
-          <ChestSpriteView open={false} rarity="legendary" size={38} />
-        </View>
-        <View style={styles.gachaGrid}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="골드 럭키 상자 뽑기 40골드"
-            onPress={() => {
-              if (!rpgRollGacha('gold')) showToast('골드가 부족합니다! (필요 40G)');
-            }}
-            style={({ pressed }) => [
-              styles.gachaBtn,
-              {
-                backgroundColor: colors.goldSoft,
-                borderColor: colors.gold,
-                opacity: rpg.gold < 40 ? 0.55 : pressed ? 0.8 : 1,
-              },
-            ]}>
-            <Txt variant="smallStrong" style={{ color: colors.gold }}>럭키 상자</Txt>
-            <Txt variant="bodyStrong" style={{ color: colors.gold }} tabular>💰 40G</Txt>
-            <Txt variant="caption" tone="muted">일반~전설 랜덤</Txt>
-          </Pressable>
+      <View style={styles.subTabs}>
+        <Chip label="⚔️ 장비" selected={shopTab === 'gear'} onPress={() => setShopTab('gear')} />
+        <Chip label="🎲 뽑기·물약" selected={shopTab === 'gacha'} onPress={() => setShopTab('gacha')} />
+        <Chip label="🎁 현실 보상" selected={shopTab === 'rewards'} onPress={() => setShopTab('rewards')} />
+      </View>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="신화 별빛 상자 뽑기 보석 5개"
-            onPress={() => {
-              if (!rpgRollGacha('gem')) showToast('보석이 부족합니다! (필요 5💎 · 보스/레벨업으로 획득)');
-            }}
-            style={({ pressed }) => [
-              styles.gachaBtn,
-              {
-                backgroundColor: colors.gemSoft,
-                borderColor: colors.gem,
-                opacity: rpg.gems < 5 ? 0.55 : pressed ? 0.8 : 1,
-              },
-            ]}>
-            <Txt variant="smallStrong" style={{ color: colors.gem }}>신화 별빛 상자</Txt>
-            <Txt variant="bodyStrong" style={{ color: colors.gem }} tabular>💎 5개</Txt>
-            <Txt variant="caption" tone="muted">희귀 이상 확정!</Txt>
-          </Pressable>
-        </View>
-      </Card>
-
-      {/* Habitica Custom Real-Life Rewards */}
-      <Card style={styles.card}>
-        <View style={styles.rowBetween}>
-          <Txt variant="eyebrow" tone="muted" accessibilityRole="header">🎁 나만의 현실 보상 (Habitica)</Txt>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="현실 보상 추가"
-            onPress={() => {
-              haptic.tap();
-              setAddingReward(true);
-            }}
-            style={[styles.addBtn, { backgroundColor: colors.accentSoft }]}>
-            <Icon name="plus" size={13} color={colors.accentText} />
-            <Txt variant="caption" tone="accent" style={{ fontWeight: '700' }}>추가</Txt>
-          </Pressable>
-        </View>
-        <View style={{ gap: space.xs }}>
-          {rpg.customRewards.map((r) => {
-            const canBuy = rpg.gold >= r.costGold;
-            return (
-              <View
-                key={r.id}
-                style={[styles.rewardRow, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                <Text style={{ fontSize: 22 }}>{r.emoji}</Text>
-                <View style={{ flex: 1 }}>
-                  <Txt variant="smallStrong" numberOfLines={1}>{r.title}</Txt>
-                  <Txt variant="caption" tone="faint" tabular>누적 {r.claimedCount}회 사용</Txt>
-                </View>
+      {shopTab === 'gear' ? (
+        <Card style={styles.card}>
+          <Txt variant="eyebrow" tone="muted" accessibilityRole="header">⚔️ 장비 상점</Txt>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.xs }}>
+            {SLOTS.map((s) => (
+              <Chip key={s} label={SLOT_LABELS[s]} selected={slot === s} onPress={() => setSlot(s)} />
+            ))}
+          </ScrollView>
+          <View style={{ gap: space.xs }}>
+            {slotItems.map((item) => {
+              const owned = rpg.ownedEquipment.includes(item.id);
+              const equipped = rpg.equipped[item.slot] === item.id;
+              const rc = rarityColor(item.rarity);
+              const statParts: string[] = [];
+              if (item.stats.str) statParts.push(`STR+${item.stats.str}`);
+              if (item.stats.int) statParts.push(`INT+${item.stats.int}`);
+              if (item.stats.con) statParts.push(`CON+${item.stats.con}`);
+              if (item.stats.per) statParts.push(`PER+${item.stats.per}`);
+              return (
                 <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`${r.title} ${r.costGold}골드로 사용하기`}
+                  key={item.id}
                   onPress={() => {
-                    if (!rpgClaimCustomReward(r.id)) showToast(`골드가 ${r.costGold - rpg.gold}G 더 필요해요!`);
+                    if (!rpgBuyOrEquip(item.id)) {
+                      showToast(`골드가 부족합니다! (필요 ${item.priceGold}G)`);
+                    } else {
+                      showToast(owned ? `✨ ${item.name} 장착 완료!` : `🎉 ${item.name} 구매 및 장착 완료!`);
+                    }
                   }}
                   style={({ pressed }) => [
-                    styles.buyPill,
+                    styles.equipRow,
                     {
-                      backgroundColor: canBuy ? colors.gold : colors.surfaceMuted,
-                      opacity: pressed ? 0.78 : 1,
+                      backgroundColor: equipped ? colors.accentSoft : colors.background,
+                      borderColor: equipped ? colors.accent : rc,
+                      opacity: pressed ? 0.84 : 1,
                     },
                   ]}>
-                  <Txt
-                    variant="caption"
-                    style={{ color: canBuy ? colors.onAccent : colors.textMuted, fontWeight: '800' }}
-                    tabular>
-                    💰 {r.costGold}G
-                  </Txt>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <View style={styles.equipTitleRow}>
+                      <Txt variant="caption" style={{ color: rc, fontWeight: '800' }}>{RARITY_LABELS[item.rarity]}</Txt>
+                      <Txt variant="smallStrong" numberOfLines={1}>{item.name}</Txt>
+                    </View>
+                    {statParts.length > 0 ? (
+                      <Txt variant="caption" style={{ color: rc, fontWeight: '700' }}>{statParts.join(' · ')}</Txt>
+                    ) : (
+                      <Txt variant="caption" tone="muted" numberOfLines={1}>{item.flavor}</Txt>
+                    )}
+                  </View>
+                  <View
+                    style={[
+                      styles.buyPill,
+                      {
+                        backgroundColor: equipped
+                          ? colors.accent
+                          : owned
+                            ? colors.surfaceMuted
+                            : rpg.gold >= item.priceGold
+                              ? colors.gold
+                              : colors.surfaceMuted,
+                      },
+                    ]}>
+                    <Txt
+                      variant="caption"
+                      style={{
+                        color: equipped || (!owned && rpg.gold >= item.priceGold) ? colors.onAccent : colors.text,
+                        fontWeight: '800',
+                      }}
+                      tabular>
+                      {equipped ? '장착 중' : owned ? '장착' : `${item.priceGold}G`}
+                    </Txt>
+                  </View>
                 </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`${r.title} 삭제`}
-                  hitSlop={8}
-                  onPress={() => rpgRemoveCustomReward(r.id)}
-                  style={{ padding: 4 }}>
-                  <Icon name="x" size={14} color={colors.textFaint} />
-                </Pressable>
-              </View>
-            );
-          })}
-        </View>
-      </Card>
+              );
+            })}
+          </View>
+        </Card>
+      ) : null}
 
-      {/* Equipment Armory (visibly dresses your Pixel Hero!) */}
-      <Card style={styles.card}>
-        <Txt variant="eyebrow" tone="muted" accessibilityRole="header">⚔️ 장비 상점 (장착 시 아바타 외형 & 스탯 변화!)</Txt>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.xs }}>
-          {SLOTS.map((s) => (
-            <Chip key={s} label={SLOT_LABELS[s]} selected={slot === s} onPress={() => setSlot(s)} />
-          ))}
-        </ScrollView>
-        <View style={{ gap: space.xs }}>
-          {slotItems.map((item) => {
-            const owned = rpg.ownedEquipment.includes(item.id);
-            const equipped = rpg.equipped[item.slot] === item.id;
-            const rc = rarityColor(item.rarity);
-            const statParts: string[] = [];
-            if (item.stats.str) statParts.push(`STR+${item.stats.str}`);
-            if (item.stats.int) statParts.push(`INT+${item.stats.int}`);
-            if (item.stats.con) statParts.push(`CON+${item.stats.con}`);
-            if (item.stats.per) statParts.push(`PER+${item.stats.per}`);
-            return (
+      {shopTab === 'gacha' ? (
+        <>
+          <Card style={[styles.card, { borderColor: colors.gold }]}>
+            <View style={styles.rowBetween}>
+              <View>
+                <Txt variant="eyebrow" style={{ color: colors.gold }} accessibilityRole="header">🎲 보물상자 뽑기</Txt>
+                <Txt variant="caption" tone="muted">
+                  영웅·전설 확정까지 {pityLeft}회
+                </Txt>
+              </View>
+              <ChestSpriteView open={false} rarity="legendary" size={34} />
+            </View>
+            <View style={styles.gachaGrid}>
               <Pressable
-                key={item.id}
+                accessibilityRole="button"
+                accessibilityLabel="골드 럭키 상자 뽑기 40골드"
                 onPress={() => {
-                  if (!rpgBuyOrEquip(item.id)) {
-                    showToast(`골드가 부족합니다! (필요 ${item.priceGold}G)`);
-                  } else {
-                    showToast(owned ? `✨ ${item.name} 장착 완료!` : `🎉 ${item.name} 구매 및 장착 완료!`);
-                  }
+                  if (!rpgRollGacha('gold')) showToast('골드가 부족합니다! (필요 40G)');
                 }}
                 style={({ pressed }) => [
-                  styles.equipRow,
+                  styles.gachaBtn,
                   {
-                    backgroundColor: equipped ? colors.accentSoft : colors.background,
-                    borderColor: equipped ? colors.accent : rc,
-                    opacity: pressed ? 0.84 : 1,
+                    backgroundColor: colors.goldSoft,
+                    borderColor: colors.gold,
+                    opacity: rpg.gold < 40 ? 0.55 : pressed ? 0.8 : 1,
                   },
                 ]}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <View style={styles.equipTitleRow}>
-                    <Txt variant="caption" style={{ color: rc, fontWeight: '800' }}>[{RARITY_LABELS[item.rarity]}]</Txt>
-                    <Txt variant="smallStrong" numberOfLines={1}>{item.name}</Txt>
-                  </View>
-                  <Txt variant="caption" tone="muted" numberOfLines={1}>{item.flavor}</Txt>
-                  {statParts.length > 0 ? (
-                    <Txt variant="caption" style={{ color: rc, fontWeight: '700' }}>{statParts.join(' · ')}</Txt>
-                  ) : null}
-                </View>
-                <View
-                  style={[
-                    styles.buyPill,
-                    {
-                      backgroundColor: equipped
-                        ? colors.accent
-                        : owned
-                          ? colors.surfaceMuted
-                          : rpg.gold >= item.priceGold
-                            ? colors.gold
-                            : colors.surfaceMuted,
-                    },
-                  ]}>
-                  <Txt
-                    variant="caption"
-                    style={{
-                      color: equipped || (!owned && rpg.gold >= item.priceGold) ? colors.onAccent : colors.text,
-                      fontWeight: '800',
-                    }}
-                    tabular>
-                    {equipped ? '장착 중' : owned ? '장착' : `${item.priceGold}G`}
-                  </Txt>
-                </View>
+                <Txt variant="smallStrong" style={{ color: colors.gold }}>럭키 상자</Txt>
+                <Txt variant="bodyStrong" style={{ color: colors.gold }} tabular>💰 40G</Txt>
+                <Txt variant="caption" tone="muted">일반~전설</Txt>
               </Pressable>
-            );
-          })}
-        </View>
-      </Card>
 
-      {/* Consumables */}
-      <Card style={styles.card}>
-        <Txt variant="eyebrow" tone="muted" accessibilityRole="header">🧪 물약 · 보호막 · 펫 상점</Txt>
-        <View style={{ gap: space.xs }}>
-          {CONSUMABLES.map((item) => {
-            const canBuy = rpg.gold >= item.priceGold;
-            return (
               <Pressable
-                key={item.id}
+                accessibilityRole="button"
+                accessibilityLabel="신화 별빛 상자 뽑기 보석 5개"
                 onPress={() => {
-                  const res = rpgBuyConsumable(item.id);
-                  if (!res) showToast(`골드가 부족합니다! (필요 ${item.priceGold}G)`);
-                  else showToast(res);
+                  if (!rpgRollGacha('gem')) showToast('보석이 부족합니다! (필요 5💎)');
                 }}
                 style={({ pressed }) => [
-                  styles.rewardRow,
-                  { backgroundColor: colors.background, borderColor: colors.border, opacity: pressed ? 0.8 : 1 },
+                  styles.gachaBtn,
+                  {
+                    backgroundColor: colors.gemSoft,
+                    borderColor: colors.gem,
+                    opacity: rpg.gems < 5 ? 0.55 : pressed ? 0.8 : 1,
+                  },
                 ]}>
-                <Text style={{ fontSize: 22 }}>{item.emoji}</Text>
-                <View style={{ flex: 1 }}>
-                  <Txt variant="smallStrong">{item.name}</Txt>
-                  <Txt variant="caption" tone="muted">{item.desc}</Txt>
-                </View>
-                <View style={[styles.buyPill, { backgroundColor: canBuy ? colors.gold : colors.surfaceMuted }]}>
-                  <Txt variant="caption" style={{ color: canBuy ? colors.onAccent : colors.textMuted, fontWeight: '800' }} tabular>
-                    {item.priceGold}G
-                  </Txt>
-                </View>
+                <Txt variant="smallStrong" style={{ color: colors.gem }}>별빛 상자</Txt>
+                <Txt variant="bodyStrong" style={{ color: colors.gem }} tabular>💎 5개</Txt>
+                <Txt variant="caption" tone="muted">희귀 이상 확정</Txt>
               </Pressable>
-            );
-          })}
-        </View>
-      </Card>
+            </View>
+          </Card>
+
+          <Card style={styles.card}>
+            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">🧪 물약 · 아이템</Txt>
+            <View style={{ gap: space.xs }}>
+              {CONSUMABLES.map((item) => {
+                const canBuy = rpg.gold >= item.priceGold;
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => {
+                      const res = rpgBuyConsumable(item.id);
+                      if (!res) showToast(`골드가 부족합니다! (필요 ${item.priceGold}G)`);
+                      else showToast(res);
+                    }}
+                    style={({ pressed }) => [
+                      styles.rewardRow,
+                      { backgroundColor: colors.background, borderColor: colors.border, opacity: pressed ? 0.8 : 1 },
+                    ]}>
+                    <Text style={{ fontSize: 20 }}>{item.emoji}</Text>
+                    <View style={{ flex: 1 }}>
+                      <Txt variant="smallStrong">{item.name}</Txt>
+                      <Txt variant="caption" tone="muted" numberOfLines={1}>{item.desc}</Txt>
+                    </View>
+                    <View style={[styles.buyPill, { backgroundColor: canBuy ? colors.gold : colors.surfaceMuted }]}>
+                      <Txt variant="caption" style={{ color: canBuy ? colors.onAccent : colors.textMuted, fontWeight: '800' }} tabular>
+                        {item.priceGold}G
+                      </Txt>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </Card>
+        </>
+      ) : null}
+
+      {shopTab === 'rewards' ? (
+        <Card style={styles.card}>
+          <View style={styles.rowBetween}>
+            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">🎁 나만의 현실 보상</Txt>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="현실 보상 추가"
+              onPress={() => {
+                haptic.tap();
+                setAddingReward(true);
+              }}
+              style={[styles.addBtn, { backgroundColor: colors.accentSoft }]}>
+              <Icon name="plus" size={13} color={colors.accentText} />
+              <Txt variant="caption" tone="accent" style={{ fontWeight: '700' }}>추가</Txt>
+            </Pressable>
+          </View>
+          <View style={{ gap: space.xs }}>
+            {rpg.customRewards.map((r) => {
+              const canBuy = rpg.gold >= r.costGold;
+              return (
+                <View
+                  key={r.id}
+                  style={[styles.rewardRow, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                  <Text style={{ fontSize: 20 }}>{r.emoji}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Txt variant="smallStrong" numberOfLines={1}>{r.title}</Txt>
+                    <Txt variant="caption" tone="faint" tabular>{r.claimedCount}회 사용</Txt>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${r.title} ${r.costGold}골드로 사용하기`}
+                    onPress={() => {
+                      if (!rpgClaimCustomReward(r.id)) showToast(`골드가 ${r.costGold - rpg.gold}G 더 필요해요!`);
+                    }}
+                    style={({ pressed }) => [
+                      styles.buyPill,
+                      {
+                        backgroundColor: canBuy ? colors.gold : colors.surfaceMuted,
+                        opacity: pressed ? 0.78 : 1,
+                      },
+                    ]}>
+                    <Txt
+                      variant="caption"
+                      style={{ color: canBuy ? colors.onAccent : colors.textMuted, fontWeight: '800' }}
+                      tabular>
+                      💰 {r.costGold}G
+                    </Txt>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${r.title} 삭제`}
+                    hitSlop={8}
+                    onPress={() => rpgRemoveCustomReward(r.id)}
+                    style={{ padding: 4 }}>
+                    <Icon name="x" size={14} color={colors.textFaint} />
+                  </Pressable>
+                </View>
+              );
+            })}
+          </View>
+        </Card>
+      ) : null}
 
       <Sheet visible={addingReward} onClose={() => setAddingReward(false)} title="나만의 현실 보상 추가">
         <View style={{ gap: space.md }}>
@@ -325,7 +338,8 @@ export const ShopView = memo(function ShopView() {
 });
 
 const styles = StyleSheet.create({
-  wrap: { gap: space.lg },
+  wrap: { gap: space.md },
+  subTabs: { flexDirection: 'row', gap: space.xs },
   card: { gap: space.md, borderWidth: 1.25 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
   gachaGrid: { flexDirection: 'row', gap: space.sm },

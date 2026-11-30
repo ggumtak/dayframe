@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { Chip, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
+import { Chip, Divider, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { useProjects, useSections, useSubtaskProgress, useTagNames, useTaskActions, useTaskIndex } from '@/data/tasks';
 import { useStartTaskFocus } from '@/features/focus/runtime';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
@@ -75,6 +75,7 @@ function TaskMenuContent({
   const tagNames = useTagNames();
   const quickAdd = useQuickAdd();
   const [movingProject, setMovingProject] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   const logicalDate = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
   const dailyFocus = useDailyFocus(logicalDate);
@@ -221,112 +222,128 @@ function TaskMenuContent({
         })}
       </View>
 
-      <View style={styles.durations}>
-        {([15, 30, 60, null] as (number | null)[]).map((mins) => {
-          const active = task.duration_minutes === mins;
-          return (
-            <Chip
-              key={mins === null ? 'none' : String(mins)}
-              icon={mins === null ? 'slash' : 'clock'}
-              label={mins === null ? '없음' : formatDurationMinutes(mins)}
-              selected={active}
-              onPress={() => run(() => {
-                actions.update(task.id, { duration_minutes: mins });
-                showToast(mins ? `소요 시간을 ${formatDurationMinutes(mins)}${josa(formatDurationMinutes(mins), '으로/로')} 설정했습니다.` : '소요 시간을 지웠습니다.');
-              })}
-              style={{ flex: 1, justifyContent: 'center' }} />
-          );
-        })}
-      </View>
-
-      <ScrollView style={{ maxHeight: 320, marginTop: space.sm }}>
+      <ScrollView style={{ maxHeight: 420, marginTop: space.sm }}>
         <Row icon="check" label="완료" onPress={() => run(() => flow.complete(task))} />
         {!task.parent_task_id ? (
-          <>
-            <Row
-              icon="star"
-              label={isMit ? '오늘의 핵심 해제' : '오늘의 핵심 고정'}
-              trailing={isMit ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-              onPress={toggleMit} />
-            <Row
-              icon="moon"
-              label={isEvening ? '오늘 저녁 해제' : '오늘 저녁으로'}
-              trailing={isEvening ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-              onPress={toggleEvening} />
-          </>
-        ) : null}
-        {task.recurrence_rule ? (
           <Row
-            icon="skip-forward"
-            label="이번 반복 건너뛰기"
-            onPress={() => run(() => flow.skipOccurrence(task))} />
+            icon="star"
+            label={isMit ? '오늘의 핵심 해제' : '오늘의 핵심 고정'}
+            trailing={isMit ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+            onPress={toggleMit} />
         ) : null}
         {!task.parent_task_id && projects?.length ? (
           <>
             <Row
               icon="folder" label="목록 옮기기"
+              detail={projectName ?? '미분류'}
               trailing={<Icon name={movingProject ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textFaint} />}
               onPress={() => setMovingProject((open) => !open)} />
             {movingProject ? (
-              <ScrollView
-                horizontal showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 6, paddingBottom: space.sm }}>
-                <Chip
-                  icon="inbox" label="미분류" selected={!task.project_id}
-                  onPress={() => run(() => {
-                    actions.update(task.id, { project_id: null, section_id: null });
-                    showToast('미분류로 옮겼습니다.');
-                  })} />
-                {projects.map((project) => (
+              <View style={{ gap: 6, paddingBottom: space.sm }}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
                   <Chip
-                    key={project.id} icon={projectMeta[project.id]?.icon ?? 'hash'} color={listColor(projectMeta[project.id]?.color, isDark)}
-                    label={project.name} selected={task.project_id === project.id}
+                    icon="inbox" label="미분류" selected={!task.project_id}
                     onPress={() => run(() => {
-                      actions.update(task.id, { project_id: project.id, section_id: null });
-                      showToast(`#${project.name} 목록으로 옮겼습니다.`);
+                      actions.update(task.id, { project_id: null, section_id: null });
+                      showToast('미분류로 옮겼습니다.');
                     })} />
-                ))}
-              </ScrollView>
+                  {projects.map((project) => (
+                    <Chip
+                      key={project.id} icon={projectMeta[project.id]?.icon ?? 'hash'} color={listColor(projectMeta[project.id]?.color, isDark)}
+                      label={project.name} selected={task.project_id === project.id}
+                      onPress={() => run(() => {
+                        actions.update(task.id, { project_id: project.id, section_id: null });
+                        showToast(`#${project.name} 목록으로 옮겼습니다.`);
+                      })} />
+                  ))}
+                </ScrollView>
+                {projectSections.length > 0 ? (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    <Chip
+                      icon="minus" label="섹션 없음" selected={!task.section_id}
+                      onPress={() => run(() => {
+                        actions.update(task.id, { section_id: null });
+                        showToast('섹션 지정을 해제했습니다.');
+                      })} />
+                    {projectSections.map((section) => (
+                      <Chip
+                        key={section.id} icon="bookmark" label={section.name} selected={task.section_id === section.id}
+                        onPress={() => run(() => {
+                          actions.update(task.id, { section_id: section.id });
+                          showToast(`‘${section.name}’ 섹션으로 옮겼습니다.`);
+                        })} />
+                    ))}
+                  </ScrollView>
+                ) : null}
+              </View>
             ) : null}
           </>
-        ) : null}
-        {!task.parent_task_id && projectSections.length > 0 ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: space.sm }}>
-            <Chip
-              icon="minus" label="섹션 없음" selected={!task.section_id}
-              onPress={() => run(() => {
-                actions.update(task.id, { section_id: null });
-                showToast('섹션 지정을 해제했습니다.');
-              })} />
-            {projectSections.map((section) => (
-              <Chip
-                key={section.id} icon="bookmark" label={section.name} selected={task.section_id === section.id}
-                onPress={() => run(() => {
-                  actions.update(task.id, { section_id: section.id });
-                  showToast(`‘${section.name}’ 섹션으로 옮겼습니다.`);
-                })} />
-            ))}
-          </ScrollView>
-        ) : null}
-        {onStartSelect && !task.parent_task_id ? (
-          <Row icon="check-square" label="여러 개 선택" onPress={() => run(() => onStartSelect(task))} />
         ) : null}
         {task.parent_task_id ? null : (
           <Row icon="corner-down-right" label="하위 작업 추가" onPress={() => run(() => quickAdd.open({ parentTaskId: task.id }))} />
         )}
-        {onBreakdown && !task.parent_task_id ? (
-          <Row icon="layers" label="AI로 쪼개기" onPress={() => run(() => onBreakdown(task))} />
-        ) : null}
-        {doneSubs.length > 0 ? (
-          <Row
-            icon="rotate-ccw" label="하위 작업 체크 초기화"
-            onPress={() => run(() => flow.resetChecklist(doneSubs))} />
-        ) : null}
-        <Row
-          icon="copy" label="할 일 복제"
-          onPress={() => run(() => flow.duplicate(task, { openSubtasks: openSubs, completedSubtasks: doneSubs, tagNames: tagNames.get(task.id) }))} />
-        <Row icon="clipboard" label={openSubs.length + doneSubs.length > 0 ? '체크리스트 복사' : '제목 복사'} onPress={copyTask} />
         <Row icon="maximize-2" label="자세히 보기" onPress={() => run(() => router.push({ pathname: '/task/[id]', params: { id: task.id } }))} />
+
+        <Row
+          icon="more-horizontal"
+          label="더 많은 작업"
+          trailing={<Icon name={moreOpen ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textFaint} />}
+          onPress={() => {
+            haptic.tap();
+            setMoreOpen((open) => !open);
+          }} />
+
+        {moreOpen ? (
+          <View style={styles.moreGroup}>
+            <View style={styles.durations}>
+              {([15, 30, 60, null] as (number | null)[]).map((mins) => {
+                const active = task.duration_minutes === mins;
+                return (
+                  <Chip
+                    key={mins === null ? 'none' : String(mins)}
+                    icon={mins === null ? 'slash' : 'clock'}
+                    label={mins === null ? '없음' : formatDurationMinutes(mins)}
+                    selected={active}
+                    onPress={() => run(() => {
+                      actions.update(task.id, { duration_minutes: mins });
+                      showToast(mins ? `소요 시간을 ${formatDurationMinutes(mins)}${josa(formatDurationMinutes(mins), '으로/로')} 설정했습니다.` : '소요 시간을 지웠습니다.');
+                    })}
+                    style={{ flex: 1, justifyContent: 'center' }} />
+                );
+              })}
+            </View>
+            {!task.parent_task_id ? (
+              <Row
+                icon="moon"
+                label={isEvening ? '오늘 저녁 해제' : '오늘 저녁으로'}
+                trailing={isEvening ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+                onPress={toggleEvening} />
+            ) : null}
+            {task.recurrence_rule ? (
+              <Row
+                icon="skip-forward"
+                label="이번 반복 건너뛰기"
+                onPress={() => run(() => flow.skipOccurrence(task))} />
+            ) : null}
+            {onStartSelect && !task.parent_task_id ? (
+              <Row icon="check-square" label="여러 개 선택" onPress={() => run(() => onStartSelect(task))} />
+            ) : null}
+            {onBreakdown && !task.parent_task_id ? (
+              <Row icon="layers" label="AI로 쪼개기" onPress={() => run(() => onBreakdown(task))} />
+            ) : null}
+            {doneSubs.length > 0 ? (
+              <Row
+                icon="rotate-ccw" label="하위 작업 체크 초기화"
+                onPress={() => run(() => flow.resetChecklist(doneSubs))} />
+            ) : null}
+            <Row
+              icon="copy" label="할 일 복제"
+              onPress={() => run(() => flow.duplicate(task, { openSubtasks: openSubs, completedSubtasks: doneSubs, tagNames: tagNames.get(task.id) }))} />
+            <Row icon="clipboard" label={openSubs.length + doneSubs.length > 0 ? '체크리스트 복사' : '제목 복사'} onPress={copyTask} />
+          </View>
+        ) : null}
+
+        <Divider style={{ marginVertical: space.xs }} />
         <Row icon="trash-2" label="삭제" tone="danger" onPress={() => run(() => flow.remove(task))} />
       </ScrollView>
     </Sheet>
@@ -342,5 +359,6 @@ const styles = StyleSheet.create({
     flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, height: 38, paddingHorizontal: 3,
     borderRadius: radius.md, borderWidth: 1,
   },
-  durations: { flexDirection: 'row', gap: 6, marginTop: space.sm },
+  moreGroup: { paddingLeft: space.sm, paddingBottom: space.xs },
+  durations: { flexDirection: 'row', gap: 6, marginBottom: space.xs },
 });

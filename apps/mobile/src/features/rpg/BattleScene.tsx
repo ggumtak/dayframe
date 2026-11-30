@@ -505,7 +505,7 @@ export const BattleScene = memo(function BattleScene({
           <Text style={[type.caption as TextStyle, { color: colors.rpgHeaderText, flex: 1 }]} numberOfLines={1}>
             {playback
               ? `${playback.entry.emoji} ${playback.entry.label}${playback.practice ? '' : playback.entry.damage > 0 ? ` → -${playback.entry.damage} 피해!` : ''}`
-              : '⚔️ 오늘 할 일·습관 완료 또는 아래 스킬로 보스를 공격하세요!'}
+              : '⚔️ 할 일 완료 · 스킬로 보스 공격!'}
           </Text>
           <Pressable
             accessibilityRole="button"

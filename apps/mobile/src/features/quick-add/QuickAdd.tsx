@@ -74,7 +74,7 @@ interface QuickAddValue {
 const QuickAddContext = createContext<QuickAddValue>({ open: () => {}, setScreenDefaults: () => {}, setFabHidden: () => {}, fabHidden: false });
 export const useQuickAdd = () => useContext(QuickAddContext);
 
-type OpenPane = null | 'calendar' | 'project' | 'tag' | 'priority' | 'reminder';
+type OpenPane = null | 'calendar' | 'project' | 'tag' | 'priority' | 'reminder' | 'more';
 
 const priorities: Priority[] = [1, 2, 3, 4];
 
@@ -841,12 +841,13 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const hasChips = !!draft && (due || durationLabel || repeat || draft.project || draft.tags.length > 0 || draft.priority < 4 || reminderChipLabel);
   const showParsedPills = (checklistMode || !isMultiLine) && (hasChips || defaultProjectName || reminderChipLabel || (defaultsToToday && !due));
   const canSend = (plainText ? !!text.trim() : !!parsed) || isMultiLine;
-  const saturday = todayDate.add({ days: (6 - todayDate.dayOfWeek + 7) % 7 || 7 });
   const nextMonday = todayDate.add({ days: 8 - todayDate.dayOfWeek });
   const hasRawTokens = tokens.length > 0 || plainText;
   const presetItems = useMemo(
-    () => personalPrefs.quickAddPresets.map((label) => ({ label, icon: presetIconFor(label, timezone) })),
-    [personalPrefs.quickAddPresets, timezone],
+    () => personalPrefs.quickAddPresets
+      .filter((label) => !(defaultsToToday && !undated && label.trim() === '오늘'))
+      .map((label) => ({ label, icon: presetIconFor(label, timezone) })),
+    [personalPrefs.quickAddPresets, timezone, defaultsToToday, undated],
   );
 
   const keyboardHint = openPane === 'calendar'
@@ -1023,8 +1024,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6 }}>
               <Chip icon="sun" label="오늘" onPress={() => applyPickedDate(todayDate)} />
               <Chip icon="sunrise" label="내일" onPress={() => applyPickedDate(todayDate.add({ days: 1 }))} />
-              <Chip label="모레" onPress={() => applyPickedDate(todayDate.add({ days: 2 }))} />
-              <Chip icon="coffee" label="주말" onPress={() => applyPickedDate(saturday)} />
               <Chip icon="arrow-right" label="다음 주" onPress={() => applyPickedDate(nextMonday)} />
               <Chip icon="slash" label="날짜 없음" onPress={() => applyPickedDate(null)} />
             </ScrollView>
@@ -1154,6 +1153,43 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 }} />
             ))}
           </ScrollView>
+        ) : null}
+
+        {openPane === 'more' ? (
+          <View style={[styles.paneBox, { backgroundColor: colors.surfaceMuted }]}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6 }}>
+              <Chip
+                icon="tag"
+                label="태그"
+                selected={!!draft?.tags.length}
+                onPress={() => togglePane('tag')} />
+              {!parent ? (
+                <Chip
+                  icon="check-square"
+                  label="체크리스트"
+                  selected={checklistMode}
+                  onPress={toggleChecklistMode} />
+              ) : null}
+              {!parent ? (
+                <Chip
+                  icon="bookmark"
+                  label="템플릿"
+                  onPress={handleOpenTemplates} />
+              ) : null}
+              {hasRawTokens ? (
+                <Chip
+                  icon="type"
+                  label={plainText ? '자동 인식 켜기' : '그대로 저장'}
+                  selected={plainText}
+                  onPress={() => {
+                    haptic.tap();
+                    setPlainText((on) => !on);
+                    closePane();
+                    input.current?.focus();
+                  }} />
+              ) : null}
+            </ScrollView>
+          </View>
         ) : null}
 
         {showParsedPills ? (
@@ -1339,19 +1375,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="태그 선택"
-              accessibilityState={{ selected: openPane === 'tag' || !!draft?.tags.length }}
-              onPress={() => togglePane('tag')}
-              style={({ pressed }) => [
-                styles.barIcon,
-                (openPane === 'tag' || !!draft?.tags.length) && { backgroundColor: colors.accentSoft },
-                { opacity: pressed ? 0.65 : 1 },
-              ]}>
-              <Icon name="tag" size={18} color={openPane === 'tag' || !!draft?.tags.length ? colors.accentText : colors.textMuted} />
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
               accessibilityLabel="우선순위 선택"
               accessibilityState={{ selected: openPane === 'priority' || (!!draft && draft.priority < 4) }}
               onPress={() => togglePane('priority')}
@@ -1362,21 +1385,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               ]}>
               <Icon name="flag" size={18} color={openPane === 'priority' || (!!draft && draft.priority < 4) ? colors.accentText : colors.textMuted} />
             </Pressable>
-
-            {!parent ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="체크리스트 모드"
-                accessibilityState={{ selected: checklistMode }}
-                onPress={toggleChecklistMode}
-                style={({ pressed }) => [
-                  styles.barIcon,
-                  checklistMode && { backgroundColor: colors.accentSoft },
-                  { opacity: pressed ? 0.65 : 1 },
-                ]}>
-                <Icon name="check-square" size={18} color={checklistMode ? colors.accentText : colors.textMuted} />
-              </Pressable>
-            ) : null}
 
             <Pressable
               accessibilityRole="button"
@@ -1394,35 +1402,21 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               <Icon name="align-left" size={18} color={showNotes || !!notes.trim() ? colors.accentText : colors.textMuted} />
             </Pressable>
 
-            {!parent ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="템플릿 불러오기"
-                onPress={handleOpenTemplates}
-                style={({ pressed }) => [styles.barIcon, { opacity: pressed ? 0.65 : 1 }]}>
-                <Icon name="bookmark" size={18} color={colors.textMuted} />
-              </Pressable>
-            ) : null}
-
-            {hasRawTokens ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="그대로 저장 전환"
-                accessibilityState={{ selected: plainText }}
-                onPress={() => {
-                  haptic.tap();
-                  setPlainText((on) => !on);
-                  closePane();
-                  input.current?.focus();
-                }}
-                style={({ pressed }) => [
-                  styles.barIcon,
-                  plainText && { backgroundColor: colors.accentSoft },
-                  { opacity: pressed ? 0.65 : 1 },
-                ]}>
-                <Icon name="type" size={18} color={plainText ? colors.accentText : colors.textMuted} />
-              </Pressable>
-            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="더 많은 옵션"
+              accessibilityState={{ selected: openPane === 'more' || openPane === 'tag' || checklistMode || plainText || !!draft?.tags.length }}
+              onPress={() => togglePane('more')}
+              style={({ pressed }) => [
+                styles.barIcon,
+                (openPane === 'more' || openPane === 'tag' || checklistMode || plainText || !!draft?.tags.length) && { backgroundColor: colors.accentSoft },
+                { opacity: pressed ? 0.65 : 1 },
+              ]}>
+              <Icon
+                name="more-horizontal"
+                size={18}
+                color={openPane === 'more' || openPane === 'tag' || checklistMode || plainText || !!draft?.tags.length ? colors.accentText : colors.textMuted} />
+            </Pressable>
           </View>
 
           <View style={styles.sendGroup}>

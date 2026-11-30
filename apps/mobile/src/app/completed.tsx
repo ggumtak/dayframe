@@ -72,7 +72,7 @@ export default function Completed() {
   const [period, setPeriod] = useState<PeriodFilter>('all');
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>('all');
   const [pickingProject, setPickingProject] = useState(false);
-  const [hideSubtasks, setHideSubtasks] = useState(false);
+  const [hideSubtasks, setHideSubtasks] = useState(true);
   const [removed, setRemoved] = useState<Set<string>>(() => new Set());
   const [inspecting, setInspecting] = useState<LogbookEntry | null>(null);
   const [deleting, setDeleting] = useState<Task | null>(null);
@@ -181,7 +181,7 @@ export default function Completed() {
   });
 
   const total = filtered.length;
-  const hasAnyFilters = period !== 'all' || projectFilter !== 'all' || hideSubtasks || !!search.trim();
+  const hasAnyFilters = period !== 'all' || projectFilter !== 'all' || !hideSubtasks || !!search.trim();
 
   const reopen = (task: Task) => {
     setRemoved((current) => new Set(current).add(task.id));
@@ -333,7 +333,7 @@ export default function Completed() {
                   selected={projectFilter !== 'all'}
                   onPress={() => setPickingProject(true)} />
                 <Chip
-                  icon="layers" label="하위 제외" selected={hideSubtasks}
+                  icon="layers" label="하위 포함" selected={!hideSubtasks}
                   onPress={() => setHideSubtasks((prev) => !prev)} />
               </ScrollView>
             </View>
@@ -356,7 +356,7 @@ export default function Completed() {
                       setSearch('');
                       setPeriod('all');
                       setProjectFilter('all');
-                      setHideSubtasks(false);
+                      setHideSubtasks(true);
                     }} />
                 ) : undefined} />
             ) : days.map(([day, entries]) => (
