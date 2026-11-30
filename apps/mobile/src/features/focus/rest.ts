@@ -7,7 +7,12 @@ export interface FocusRestState {
   endsAt: number;
   seconds: number;
   long: boolean;
+  /** Automatically starts the next Pomodoro focus round when this break finishes (default true). */
+  autoNextFocus?: boolean;
+  /** Focus duration in minutes to preserve when auto-cycling into the next Pomodoro round. */
+  nextFocusMinutes?: number;
   taskId?: string;
+  habitId?: string;
   sessionStartedAt?: string;
 }
 
@@ -25,9 +30,15 @@ function parseRest(raw: string): FocusRestState | null {
     return null;
   }
   return {
-    endsAt: parsed.endsAt, seconds: Math.max(1, parsed.seconds), long: parsed.long,
+    endsAt: parsed.endsAt,
+    seconds: Math.max(1, parsed.seconds),
+    long: parsed.long,
+    autoNextFocus: parsed.autoNextFocus !== false,
+    ...(typeof parsed.nextFocusMinutes === 'number' && Number.isFinite(parsed.nextFocusMinutes) && parsed.nextFocusMinutes >= 1
+      ? { nextFocusMinutes: Math.round(parsed.nextFocusMinutes) } : {}),
     ...(typeof parsed.taskId === 'string' && typeof parsed.sessionStartedAt === 'string' && Number.isFinite(Date.parse(parsed.sessionStartedAt))
       ? { taskId: parsed.taskId, sessionStartedAt: parsed.sessionStartedAt } : {}),
+    ...(typeof parsed.habitId === 'string' && parsed.habitId ? { habitId: parsed.habitId } : {}),
   };
 }
 

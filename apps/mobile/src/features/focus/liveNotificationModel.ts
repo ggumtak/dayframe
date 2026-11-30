@@ -144,7 +144,7 @@ export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNo
       pausedText: formatClock(remainingSec),
       title: rest.long ? '긴 휴식 시간' : '잠시 쉬어 가세요',
       badgeText: breakLabel,
-      subtitle: `${formatPlannedLabel(rest.seconds)} 휴식`,
+      subtitle: `${formatPlannedLabel(rest.seconds)} 휴식 · 끝나면 자동 집중`,
       shortChipText: '휴식',
       progress: Math.round(ratio * PROGRESS_MAX),
       progressMax: PROGRESS_MAX,
