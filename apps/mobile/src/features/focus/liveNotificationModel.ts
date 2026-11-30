@@ -31,7 +31,6 @@ export interface FocusLiveNotificationSpec {
   title: string;
   badgeText: string;
   subtitle: string;
-  shortChipText: string;
   progress: number;
   progressMax: number;
   canExtend: boolean;
@@ -88,7 +87,6 @@ export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNo
         title,
         badgeText: '일시정지',
         subtitle: isRunningStopwatch ? `${modeName(activeMode)} 일시정지` : `목표 ${formatPlannedLabel(plannedSec)} · 일시정지`,
-        shortChipText: '일시정지',
         progress: Math.round(ratio * PROGRESS_MAX),
         progressMax: PROGRESS_MAX,
         canExtend: false,
@@ -107,7 +105,6 @@ export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNo
         title,
         badgeText: '스톱워치',
         subtitle: '실시간 측정 중',
-        shortChipText: '측정 중',
         progress: Math.round(ratio * PROGRESS_MAX),
         progressMax: PROGRESS_MAX,
         canExtend: false,
@@ -125,7 +122,6 @@ export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNo
       title,
       badgeText: modeName(activeMode),
       subtitle: `목표 ${formatPlannedLabel(plannedSec)} · 집중 중`,
-      shortChipText: activeMode === 'pomodoro' ? '뽀모도로' : '집중',
       progress: Math.round(ratio * PROGRESS_MAX),
       progressMax: PROGRESS_MAX,
       canExtend: true,
@@ -145,7 +141,6 @@ export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNo
       title: rest.long ? '긴 휴식 시간' : '잠시 쉬어 가세요',
       badgeText: breakLabel,
       subtitle: `${formatPlannedLabel(rest.seconds)} 휴식 · 끝나면 자동 집중`,
-      shortChipText: '휴식',
       progress: Math.round(ratio * PROGRESS_MAX),
       progressMax: PROGRESS_MAX,
       canExtend: false,

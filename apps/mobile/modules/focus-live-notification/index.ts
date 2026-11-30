@@ -17,8 +17,6 @@ export interface FocusLiveNotificationPayload {
   badgeText: string;
   /** Secondary helper line (e.g. "목표 25분 · 집중 중"). */
   subtitle: string;
-  /** Short status-bar chip text for Android 16+ promoted live notifications (<= 7 chars). */
-  shortChipText: string;
   /** 0..1000 progress bar value. */
   progress: number;
   /** Max progress bar value (1000). */

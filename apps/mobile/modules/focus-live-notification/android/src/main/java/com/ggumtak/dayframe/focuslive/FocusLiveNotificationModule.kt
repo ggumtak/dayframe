@@ -30,7 +30,6 @@ class FocusLivePayload : Record {
   @Field var title: String = ""
   @Field var badgeText: String = "뽀모도로"
   @Field var subtitle: String = ""
-  @Field var shortChipText: String = ""
   @Field var progress: Int = 0
   @Field var progressMax: Int = 1000
   @Field var canExtend: Boolean = false
@@ -118,6 +117,82 @@ class FocusLiveNotificationModule : Module() {
     val isPaused = payload.phase == "paused"
     val isBreak = payload.phase == "break"
     val targetEpochMs = payload.targetEpochMs.toLong()
+    val accentInt = runCatching { Color.parseColor(payload.accentColor) }.getOrDefault(DEFAULT_ACCENT_COLOR)
+
+    val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse("dayframe:///focus")).apply {
+      setPackage(ctx.packageName)
+      addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+    val contentPendingIntent = PendingIntent.getActivity(
+      ctx,
+      REQ_OPEN_FOCUS,
+      openIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
+      .setSmallIcon(resolveSmallIcon(ctx))
+      .setColor(accentInt)
+      .setContentTitle(payload.title)
+      .setContentText(if (isPaused) "${payload.pausedText} · ${payload.subtitle}" else payload.subtitle)
+      .setSubText(payload.badgeText)
+      .setOngoing(true)
+      .setOnlyAlertOnce(true)
+      .setSilent(true)
+      .setAutoCancel(false)
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      .setCategory(CATEGORY_STOPWATCH)
+      .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+      .setContentIntent(contentPendingIntent)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+      // Custom RemoteViews disqualify a notification from the system's live status chip.
+      builder.setRequestPromotedOngoing(true)
+      // A running timer gets its chip text from the system chronometer, even with JS suspended.
+      if (isPaused) builder.setShortCriticalText(payload.pausedText)
+    } else {
+      applyLegacyLayout(ctx, builder, payload)
+    }
+
+    if (!isPaused) {
+      builder
+        .setUsesChronometer(true)
+        .setChronometerCountDown(payload.isCountdown)
+        .setWhen(targetEpochMs)
+        .setShowWhen(true)
+    } else {
+      builder
+        .setUsesChronometer(false)
+        .setShowWhen(false)
+    }
+
+    // Native notification shade action buttons.
+    if (isBreak) {
+      builder.addAction(0, "휴식 끝내기", actionPendingIntent(ctx, "endRest", REQ_ACTION_END_REST))
+    } else if (isPaused) {
+      builder.addAction(0, "계속", actionPendingIntent(ctx, "resume", REQ_ACTION_TOGGLE))
+      builder.addAction(0, "종료", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
+    } else {
+      builder.addAction(0, "일시정지", actionPendingIntent(ctx, "pause", REQ_ACTION_TOGGLE))
+      if (payload.canExtend) {
+        builder.addAction(0, "+5분", actionPendingIntent(ctx, "extend5", REQ_ACTION_EXTEND))
+      }
+      builder.addAction(0, "종료", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
+    }
+
+    val notification = builder.build()
+    notification.flags = notification.flags or Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR
+    NotificationManagerCompat.from(ctx).notify(NOTIFICATION_ID, notification)
+  }
+
+  private fun applyLegacyLayout(
+    ctx: Context,
+    builder: NotificationCompat.Builder,
+    payload: FocusLivePayload,
+  ) {
+    val isPaused = payload.phase == "paused"
+    val isBreak = payload.phase == "break"
+    val targetEpochMs = payload.targetEpochMs.toLong()
     val nowEpochMs = System.currentTimeMillis()
     val baseElapsedMs = if (payload.isCountdown) {
       val remainingMs = (targetEpochMs - nowEpochMs).coerceAtLeast(0L)
@@ -127,7 +202,6 @@ class FocusLiveNotificationModule : Module() {
       SystemClock.elapsedRealtime() - elapsedMs
     }
 
-    val accentInt = runCatching { Color.parseColor(payload.accentColor) }.getOrDefault(DEFAULT_ACCENT_COLOR)
     val badgeDrawable = when (payload.phase) {
       "break" -> R.drawable.bg_focus_live_badge_break
       "paused" -> R.drawable.bg_focus_live_badge_paused
@@ -161,78 +235,9 @@ class FocusLiveNotificationModule : Module() {
       expanded.setProgressBar(R.id.focus_progress_focus, maxProgress, clampedProgress, false)
     }
 
-    val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse("dayframe:///focus")).apply {
-      setPackage(ctx.packageName)
-      addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-    }
-    val contentPendingIntent = PendingIntent.getActivity(
-      ctx,
-      REQ_OPEN_FOCUS,
-      openIntent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
-
-    val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
-      .setSmallIcon(resolveSmallIcon(ctx))
-      .setColor(accentInt)
-      .setContentTitle(payload.title)
-      .setContentText(if (isPaused) "${payload.pausedText} · ${payload.subtitle}" else payload.subtitle)
-      .setSubText(payload.badgeText)
-      .setOngoing(true)
-      .setOnlyAlertOnce(true)
-      .setSilent(true)
-      .setAutoCancel(false)
-      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-      .setCategory(CATEGORY_STOPWATCH)
-      .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-      .setContentIntent(contentPendingIntent)
-      .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+    builder.setStyle(NotificationCompat.DecoratedCustomViewStyle())
       .setCustomContentView(collapsed)
       .setCustomBigContentView(expanded)
-
-    if (!isPaused) {
-      builder
-        .setUsesChronometer(true)
-        .setChronometerCountDown(payload.isCountdown)
-        .setWhen(targetEpochMs)
-        .setShowWhen(true)
-    } else {
-      builder
-        .setUsesChronometer(false)
-        .setShowWhen(false)
-    }
-
-    // Android 16+ / One UI 8 Live Updates: promote ongoing timer to the top-left status bar pill.
-    runCatching {
-      val promoteMethod = builder.javaClass.getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
-      promoteMethod.invoke(builder, true)
-    }
-    if (payload.shortChipText.isNotBlank()) {
-      runCatching {
-        val chipMethod = builder.javaClass.methods.firstOrNull {
-          it.name == "setShortCriticalText" && it.parameterTypes.size == 1
-        }
-        chipMethod?.invoke(builder, payload.shortChipText.take(7))
-      }
-    }
-
-    // Native notification shade action buttons.
-    if (isBreak) {
-      builder.addAction(0, "휴식 끝내기", actionPendingIntent(ctx, "endRest", REQ_ACTION_END_REST))
-    } else if (isPaused) {
-      builder.addAction(0, "계속", actionPendingIntent(ctx, "resume", REQ_ACTION_TOGGLE))
-      builder.addAction(0, "종료", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
-    } else {
-      builder.addAction(0, "일시정지", actionPendingIntent(ctx, "pause", REQ_ACTION_TOGGLE))
-      if (payload.canExtend) {
-        builder.addAction(0, "+5분", actionPendingIntent(ctx, "extend5", REQ_ACTION_EXTEND))
-      }
-      builder.addAction(0, "종료", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
-    }
-
-    val notification = builder.build()
-    notification.flags = notification.flags or Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR
-    NotificationManagerCompat.from(ctx).notify(NOTIFICATION_ID, notification)
   }
 
   private fun bindCommonViews(
