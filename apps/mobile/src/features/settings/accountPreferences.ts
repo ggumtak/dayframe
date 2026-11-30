@@ -121,7 +121,8 @@ export async function syncPreferences(id: string, exchange: (patch?: Fields) => 
     current.state = next;
     if (modified.length) publish(next.values);
     if (needsSave) await save(current, modified);
-    if (Object.keys(next.pending).length) requestSync?.();
+    const uploaded = decodeRemote(sent).values;
+    if (Object.entries(next.pending).some(([key, value]) => uploaded[key] !== value)) requestSync?.();
     return modified;
   } finally { current.syncing = false; }
 }
