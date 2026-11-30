@@ -3,6 +3,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 
 import { revertTaskCompletion } from '@/features/rpg/store';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
+import { completionDismissKey, useDismissedCompletions } from '@/features/tasks/dismissedCompletions';
 import { api, ApiFailure, rejectsField } from '@/lib/api';
 import { deviceTimeZone, dueDate, logicalDayStart, logicalToday, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
@@ -262,15 +263,23 @@ queryClient.setMutationDefaults(writes.deleteTask, {
   scope,
   mutationFn: (id: string) => api.deleteTask(id),
   onMutate: async (id: string) => {
-    await hold(keys.tasks, keys.completedTasks);
-    const removed = withDescendants(queryClient.getQueryData<Task[]>(keys.tasks) ?? [], id);
+    await hold(keys.tasks, keys.completedTasks, keys.done);
+    const pool = [
+      ...(queryClient.getQueryData<Task[]>(keys.tasks) ?? []),
+      ...(queryClient.getQueryData<Task[]>(keys.completedTasks) ?? []),
+    ];
+    const removed = withDescendants(pool, id);
     editTasks((tasks) => tasks.filter((task) => !removed.has(task.id)));
-    // A deleted completed task (e.g. a checked subtask) leaves the completed list too.
+    // A deleted completed task (and any completed descendants) leaves both completedTasks and done caches immediately.
     queryClient.setQueryData<Task[]>(keys.completedTasks, (tasks) => tasks?.filter((task) => !removed.has(task.id)));
+    queryClient.setQueriesData<TaskCompletion[]>(
+      { queryKey: keys.done },
+      (list) => list?.filter((item) => !removed.has(item.task.id)),
+    );
     // From here the cache itself no longer holds them; if the delete fails they come back visibly.
     unhideTasks(removed);
   },
-  onSettled: () => settle(keys.tasks, keys.taskTags),
+  onSettled: () => settle(keys.tasks, keys.completedTasks, keys.done, keys.taskTags),
 });
 
 export type ReorderVars = { id: string; position: number }[];
@@ -497,6 +506,8 @@ export interface DoneToday {
  * completion was undone, are left out even though the server keeps their completion records.
  */
 export function useDoneToday(): DoneToday[] {
+  const version = useSyncExternalStore(subscribeHidden, () => hiddenVersion, () => hiddenVersion);
+  const dismissed = useDismissedCompletions();
   const zone = deviceTimeZone();
   const { dayStartHour: shift } = usePersonalPrefs();
   const date = logicalToday(zone, shift);
@@ -507,10 +518,13 @@ export function useDoneToday(): DoneToday[] {
     meta: { persist: false },
   });
   return useMemo(() => {
+    void version;
     const current = new Map((open ?? []).map((task) => [task.id, task]));
     const seen = new Set<string>();
     const list: DoneToday[] = [];
     for (const completion of data ?? []) {
+      if (hiddenIds.has(completion.task.id)) continue;
+      if (dismissed.has(completionDismissKey(completion.task.id, completion.completed_at))) continue;
       const now = current.get(completion.task.id);
       const repeats = !!completion.task.recurrence_rule;
       // An open one-off task was reopened; a repeating task back on this occurrence had its completion undone.
@@ -520,7 +534,7 @@ export function useDoneToday(): DoneToday[] {
       seen.add(completion.task.id);
     }
     return list;
-  }, [data, open]);
+  }, [data, open, version, dismissed]);
 }
 
 /** Open tasks, minus any that are hidden behind a pending "undo delete". */

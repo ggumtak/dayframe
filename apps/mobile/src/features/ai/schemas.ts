@@ -503,10 +503,13 @@ export function mistakeOrganizeSchema(entryIds: string[]): AiSchema<OrganizedMis
     items: arr(obj({
       id: idSchema,
       order: int('Unique 1-based review order (1, 2, 3...).'),
-      summary: str('One concise, objective Korean sentence summarizing the mistake.'),
+      summary: str('One concise, objective Korean sentence summarizing the mistake (no leading number prefix).'),
       category: str('Short Korean pattern word, 2–6 characters (e.g. 시간관리, 소통, 집중).'),
-      repeated: { type: 'boolean', description: 'True only if a similar mistake occurred in prior_weeks.' },
-      repeat_note: nullable(str('Short factual note about the prior repetition when repeated is true, else null.')),
+      repeated: {
+        type: 'boolean',
+        description: 'True when the same or closely similar mistake appears in prior_weeks or repeats within week_mistakes.',
+      },
+      repeat_note: nullable(str('Short factual note about the repetition when repeated is true, else null.')),
     })),
   });
   return {
@@ -525,7 +528,8 @@ export function parseOrganizedMistakeWeek(raw: unknown, validEntryIds: string[])
   for (const item of raw.items) {
     if (!isRecord(item) || typeof item.id !== 'string') continue;
     if (!allowed.has(item.id) || seen.has(item.id)) continue;
-    const summary = cleanText(item.summary, 280);
+    const rawSummary = cleanText(item.summary, 280);
+    const summary = rawSummary ? rawSummary.replace(/^\d+\s*[.)]\s*/, '').trim() : null;
     if (!summary) continue;
     const order = wholeIn(item.order, 1, Math.max(validEntryIds.length * 2, 100)) ?? (items.length + 1);
     const category = cleanText(item.category, 24) ?? '기록';
