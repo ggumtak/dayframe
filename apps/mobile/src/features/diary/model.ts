@@ -38,6 +38,21 @@ export interface DiaryEntry {
 
 export type DiaryMap = Record<string, DiaryEntry>;
 
+// Reducers replace an edited entry. Reuse the JSON of untouched days on the
+// next autosave, keeping the on-disk backup and sync format byte-compatible.
+const encodedEntries = new WeakMap<DiaryEntry, string>();
+export function serializeDiaryMap(map: DiaryMap): string {
+  const days = Object.entries(map).map(([date, entry]) => {
+    let encoded = encodedEntries.get(entry);
+    if (encoded === undefined) {
+      encoded = JSON.stringify(entry);
+      encodedEntries.set(entry, encoded);
+    }
+    return JSON.stringify(date) + ':' + encoded;
+  });
+  return '{' + days.join(',') + '}';
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 

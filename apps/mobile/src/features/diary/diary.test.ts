@@ -38,6 +38,7 @@ import {
   priorWeekMistakeContext,
   recentDiaryThemes,
   searchDiaryEntries,
+  serializeDiaryMap,
   setWeeklyCommitment,
   shiftReviewWeek,
   sortedDiaryEntries,
@@ -354,4 +355,14 @@ test('the shared memo copies only written fix plans and a repeat adds nothing', 
   assert.equal(result.memo, '내 메모\n확인하기\n기록하기');
   assert.equal(appendWrittenPlans(result.memo, entries).added, 0);
   assert.deepEqual(appendWrittenPlans('내 메모', entries.slice(0,1)), { memo: '내 메모', added: 0, hasPlans: false });
+});
+
+test('cached diary encoding follows edits, deletes and alternate text without changing disk format', () => {
+  const first = upsertDiaryEntry({}, '2026-11-28', '한글 "메모"\n둘째 줄', NOW_ISO);
+  const both = upsertDiaryEntry(first, '2026-11-29', '둘째 날', NOW_ISO);
+  const edited = upsertDiaryEntry(both, '2026-11-29', '수정', LATER_ISO);
+  const merged = { ...edited, '2026-11-29': { ...edited['2026-11-29'], otherTexts: ['다른 기기'] } };
+  for (const map of [first, both, edited, merged, deleteDiaryEntry(merged, '2026-11-28'), {}]) {
+    assert.equal(serializeDiaryMap(map), JSON.stringify(map));
+  }
 });

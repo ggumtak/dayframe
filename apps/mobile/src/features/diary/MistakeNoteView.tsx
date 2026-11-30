@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 
+import { useWritingInput } from './useWritingInput';
 import { AiIcon } from '@/components/AiIcon';
 import { Checkbox } from '@/components/Checkbox';
 import { Button, Chip, Divider, EmptyState, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
@@ -94,7 +95,7 @@ function AutoSaveField({
   registerFlusher: (fn: () => void) => () => void;
 }) {
   const { colors } = useTheme();
-  const [draft, setDraft] = useState(value);
+  const { inputProps, typedText, replaceText } = useWritingInput(value);
   const draftRef = useRef(value);
   const dirtyRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -117,9 +118,9 @@ function AutoSaveField({
     if (dirtyRef.current) return;
     if (value !== draftRef.current) {
       draftRef.current = value;
-      setDraft(value);
+      replaceText(value);
     }
-  }, [value]);
+  }, [value, replaceText]);
 
   useEffect(() => {
     const unregister = registerFlusher(flush);
@@ -133,7 +134,7 @@ function AutoSaveField({
     const bounded = maxLength === undefined ? text : text.slice(0, maxLength);
     draftRef.current = bounded;
     dirtyRef.current = true;
-    setDraft(bounded);
+    typedText(bounded);
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
@@ -150,7 +151,8 @@ function AutoSaveField({
         </View>
       ) : null}
       <TextInput
-        value={draft}
+        {...inputProps}
+        maxLength={maxLength}
         onChangeText={handleChange}
         onBlur={flush}
         multiline
@@ -209,12 +211,17 @@ export function MistakeNoteView({
   const organizer = useWeekOrganizerStatus(selectedSaturdayIso);
   const needsOrganize = useMemo(() => needsSonnetOrganization(weekEntries), [weekEntries]);
 
-  const [newRawText, setNewRawText] = useState('');
+  const newRawText = useRef('');
+  const [canAdd, setCanAdd] = useState(false);
+  const composer = useWritingInput('');
+  const resetComposer = composer.replaceText;
   const [composerOpenOnReview, setComposerOpenOnReview] = useState(false);
   const [expandedRawIds, setExpandedRawIds] = useState<Set<string>>(() => new Set());
   const [menuEntry, setMenuEntry] = useState<MistakeEntry | null>(null);
   const [editingEntry, setEditingEntry] = useState<MistakeEntry | null>(null);
-  const [editDraft, setEditDraft] = useState('');
+  const editDraft = useRef('');
+  const [canSaveEdit, setCanSaveEdit] = useState(false);
+  const editField = useWritingInput('');
   const [confirmDelete, setConfirmDelete] = useState<MistakeEntry | null>(null);
 
   // One shared flusher registry for all fix-plan inputs and the weekly commitment field.
@@ -278,16 +285,18 @@ export function MistakeNoteView({
   }, [aiKey.hasKey, aiKey.ready, isReviewDay, needsOrganize, organizer.running, selectedSaturdayIso]);
 
   const handleAddMistake = useCallback(() => {
-    const trimmed = newRawText.trim();
+    const trimmed = newRawText.current.trim();
     if (!trimmed) return;
     haptic.light();
     const recordDate = isCurrentWeek ? today.toString() : selectedSaturdayIso;
     createMistake(recordDate, trimmed);
-    setNewRawText('');
+    newRawText.current = '';
+    resetComposer('');
+    setCanAdd(false);
     setComposerOpenOnReview(false);
     // Automatically ask Claude Sonnet to organize & number the week's mistakes into Saturday's review.
     scheduleWeekOrganization(selectedSaturdayIso, { silent: true, delayMs: 600 });
-  }, [isCurrentWeek, newRawText, selectedSaturdayIso, today]);
+  }, [isCurrentWeek, resetComposer, selectedSaturdayIso, today]);
 
   const handleManualOrganize = useCallback(() => {
     haptic.tap();
@@ -296,14 +305,14 @@ export function MistakeNoteView({
 
   const handleSaveEdit = useCallback(() => {
     if (!editingEntry) return;
-    const trimmed = editDraft.trim();
+    const trimmed = editDraft.current.trim();
     if (!trimmed) return;
     haptic.light();
     editMistake(editingEntry.id, trimmed);
     const weekKey = editingEntry.weekSaturday;
     setEditingEntry(null);
     scheduleWeekOrganization(weekKey, { silent: true, delayMs: 500 });
-  }, [editDraft, editingEntry]);
+  }, [editingEntry]);
 
   const handleConfirmDelete = useCallback(() => {
     if (!confirmDelete) return;
@@ -401,11 +410,15 @@ export function MistakeNoteView({
         ) : null}
 
         {/* Mistake Capture Composer (always open Sun–Fri; expandable on Saturday / past weeks) */}
-        {showComposer ? (
-          <View style={styles.composerBlock}>
+        <View style={[styles.composerBlock, !showComposer && { display: 'none' }]}>
             <TextInput
-              value={newRawText}
-              onChangeText={(text) => setNewRawText(text.slice(0, MAX_MISTAKE_RAW_CHARS))}
+              {...composer.inputProps}
+              maxLength={MAX_MISTAKE_RAW_CHARS}
+              onChangeText={(text) => {
+                newRawText.current = text;
+                composer.typedText(text);
+                setCanAdd(Boolean(text.trim()));
+              }}
               multiline
               scrollEnabled={false}
               textAlignVertical="top"
@@ -430,13 +443,13 @@ export function MistakeNoteView({
                 label="기록하기"
                 kind="primary"
                 icon="plus"
-                disabled={!newRawText.trim()}
+                disabled={!canAdd}
                 onPress={handleAddMistake}
                 style={styles.compactBtn}
               />
             </View>
           </View>
-        ) : (
+        {!showComposer && (
           <View style={styles.reviewAddRow}>
             <Chip
               label="실수 추가"
@@ -692,7 +705,9 @@ export function MistakeNoteView({
               onPress={() => {
                 const target = menuEntry;
                 setMenuEntry(null);
-                setEditDraft(target.rawText);
+                editDraft.current = target.rawText;
+                editField.replaceText(target.rawText);
+                setCanSaveEdit(Boolean(target.rawText.trim()));
                 setEditingEntry(target);
               }}
             />
@@ -724,8 +739,13 @@ export function MistakeNoteView({
         {editingEntry ? (
           <>
             <TextInput
-              value={editDraft}
-              onChangeText={(text) => setEditDraft(text.slice(0, MAX_MISTAKE_RAW_CHARS))}
+              {...editField.inputProps}
+              maxLength={MAX_MISTAKE_RAW_CHARS}
+              onChangeText={(text) => {
+                editDraft.current = text;
+                editField.typedText(text);
+                setCanSaveEdit(Boolean(text.trim()));
+              }}
               multiline
               textAlignVertical="top"
               placeholder="실수 내용을 입력하세요"
@@ -738,7 +758,7 @@ export function MistakeNoteView({
               ]}
             />
             <View style={{ gap: space.sm, marginTop: space.md }}>
-              <Button label="저장" kind="primary" disabled={!editDraft.trim()} onPress={handleSaveEdit} />
+              <Button label="저장" kind="primary" disabled={!canSaveEdit} onPress={handleSaveEdit} />
               <Button label="취소" kind="ghost" onPress={() => setEditingEntry(null)} />
             </View>
           </>

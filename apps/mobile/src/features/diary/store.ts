@@ -19,6 +19,7 @@ import {
   type OrganizedMistakeWeekInput,
   parseDiaryMap,
   parseMistakeStoreState,
+  serializeDiaryMap,
   setWeeklyCommitment,
   toggleMistakeReviewed,
   updateMistakeFixPlan,
@@ -33,6 +34,7 @@ const diaryStore = createLocalStore<DiaryMap>({
   key: DIARY_STORAGE_KEY,
   initial: {},
   parse: parseDiaryMap,
+  serialize: serializeDiaryMap,
   mergeOnHydrate: mergeDiaryMaps,
   accountScoped: true,
 });

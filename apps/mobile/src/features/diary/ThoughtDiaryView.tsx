@@ -50,6 +50,7 @@ import {
   recentDiaryThemes,
   searchDiaryEntries,
 } from './model';
+import { useWritingInput } from './useWritingInput';
 import { getDiaryMap, saveDiaryContent, useDiaryMap } from './store';
 
 const needsWebHeightFallback = Platform.OS === 'web' && typeof document !== 'undefined'
@@ -167,9 +168,9 @@ function DiaryEditor({
   blockMinHeight?: number;
 }) {
   const { colors } = useTheme();
-  const [draft, setDraft] = useState(storedContent);
+  const { inputProps, typedText, replaceText } = useWritingInput(storedContent);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const draftRef = useRef(draft);
+  const draftRef = useRef(storedContent);
   const initialText = useRef(storedContent);
   const dirtyRef = useRef(false);
   const pendingPromptRef = useRef<string | null | undefined>(undefined);
@@ -202,20 +203,22 @@ function DiaryEditor({
     pendingPromptRef.current = undefined;
     draftRef.current = '';
     selectionRef.current = { start: 0, end: 0 };
-    setDraft('');
-  }, []);
+    replaceText('');
+  }, [replaceText]);
 
   const handleChangeText = useCallback((text: string) => {
     draftRef.current = text;
     dirtyRef.current = true;
-    setDraft(text);
+    typedText(text);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(flush, AUTOSAVE_DELAY_MS);
-  }, [flush]);
+  }, [flush, typedText]);
 
   const moveCaret = useCallback((pos: number) => {
     selectionRef.current = { start: pos, end: pos };
+    const originalText = draftRef.current;
     const apply = () => {
+      if (draftRef.current !== originalText) return;
       const node = inputRef.current as unknown as {
         focus?: () => void;
         setSelection?: (s: number, e: number) => void;
@@ -234,16 +237,18 @@ function DiaryEditor({
     const nextText = insertPromptIntoContent(draftRef.current, prompt).slice(0, MAX_DIARY_CHARS);
     pendingPromptRef.current = prompt;
     handleChangeText(nextText);
+    replaceText(nextText);
     moveCaret(nextText.length);
-  }, [handleChangeText, moveCaret]);
+  }, [handleChangeText, moveCaret, replaceText]);
 
   const quickInsert = useCallback((kind: DiaryQuickInsertKind, hhmm: string) => {
     const current = draftRef.current;
     const sel = selectionRef.current ?? { start: current.length, end: current.length };
     const { text: nextText, cursor } = applyDiaryQuickInsert(current, sel, kind, hhmm);
     handleChangeText(nextText);
+    replaceText(nextText);
     moveCaret(cursor);
-  }, [handleChangeText, moveCaret]);
+  }, [handleChangeText, moveCaret, replaceText]);
 
   // Modern browsers size the textarea in CSS. Older ones measure at most once per frame.
   const fallbackFrame = useRef<number | null>(null);
@@ -264,13 +269,13 @@ function DiaryEditor({
     initialText.current = storedContent;
     if (storedContent !== draftRef.current) {
       draftRef.current = storedContent;
-      setDraft(storedContent);
+      replaceText(storedContent);
     }
-  }, [storedContent]);
+  }, [storedContent, replaceText]);
 
   useEffect(() => {
     scheduleFallbackHeight();
-  }, [draft, minHeight, scheduleFallbackHeight]);
+  }, [inputProps.value, minHeight, scheduleFallbackHeight]);
 
   useEffect(() => {
     if (!needsWebHeightFallback) return;
@@ -311,7 +316,7 @@ function DiaryEditor({
     <TextInput
       ref={inputRef}
       nativeID={`thought-diary-body-${dateIso}`}
-      value={draft}
+      {...inputProps}
       maxLength={MAX_DIARY_CHARS}
       onChangeText={handleChangeText}
       onSelectionChange={(e) => {
@@ -620,7 +625,7 @@ export function ThoughtDiaryView({
       listRef.current?.scrollToOffset({ offset: scrollOffsetRef.current + delta, animated: false });
       return;
     }
-    const shouldPinBottom = (!userScrolledRef.current && streamBottomIso === null) || pendingBottomSyncRef.current;
+    const shouldPinBottom = (!initialPositionedRef.current && !userScrolledRef.current && streamBottomIso === null) || pendingBottomSyncRef.current;
     if (shouldPinBottom && listHeightRef.current > 0) {
       const targetY = Math.max(0, h - listHeightRef.current);
       scrollToBottomExact(false);
@@ -630,7 +635,7 @@ export function ThoughtDiaryView({
       } else {
         // Guard against Android Fabric committing ScrollView content height one frame after JS callback.
         requestAnimationFrame(() => {
-          if ((!userScrolledRef.current && streamBottomIso === null) || pendingBottomSyncRef.current) {
+          if ((!initialPositionedRef.current && !userScrolledRef.current && streamBottomIso === null) || pendingBottomSyncRef.current) {
             const latestTarget = Math.max(0, contentHeightRef.current - listHeightRef.current);
             if (Math.abs(scrollOffsetRef.current - latestTarget) > 6) {
               scrollToBottomExact(false);
@@ -638,7 +643,7 @@ export function ThoughtDiaryView({
           }
         });
         setTimeout(() => {
-          if ((!userScrolledRef.current && streamBottomIso === null) || pendingBottomSyncRef.current) {
+          if ((!initialPositionedRef.current && !userScrolledRef.current && streamBottomIso === null) || pendingBottomSyncRef.current) {
             const latestTarget = Math.max(0, contentHeightRef.current - listHeightRef.current);
             if (Math.abs(scrollOffsetRef.current - latestTarget) > 6) {
               scrollToBottomExact(false);
