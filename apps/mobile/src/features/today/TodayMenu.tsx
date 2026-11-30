@@ -131,7 +131,7 @@ export function TodayMenu({
                   labels={sortLabels} icons={sortIcons} onChange={onSort} />
                 {hasHabits ? (
                   <ChipGroup
-                    title="습관" options={TODAY_HABITS_POSITIONS} value={habitsPosition}
+                    title="주간 습관" options={TODAY_HABITS_POSITIONS} value={habitsPosition}
                     labels={habitPositionLabels} icons={habitIcons} onChange={onHabitsPosition} />
                 ) : null}
               </View>

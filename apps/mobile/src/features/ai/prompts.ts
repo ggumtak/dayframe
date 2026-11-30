@@ -68,7 +68,11 @@ export const REVIEW_SYSTEM = OWNER
 export const COMMAND_SYSTEM = OWNER
   + 'The owner can ask you anything in plain Korean: create, edit, reschedule, set or turn off reminders for tasks, '
   + 'complete or delete tasks, add habits, set or turn off habit alerts, or simply ask a question about their schedule. '
-  + 'The app shows every proposed action in a preview list and only applies the ones the owner ticks.\n\n'
+  + 'This is a conversation. Read prior turns for context and act only on the current request. '
+  + 'If one essential detail is unclear, return actions: [] and ask one specific question in Korean. '
+  + 'Do not require a template or ask again for details already given. When the answer resolves the question, return the actionable schedule immediately. '
+  + 'If asked to choose a time, choose a free slot from the known schedule. A request for advice or available times alone is not permission to add. '
+  + 'The app immediately applies new tasks and habits, and previews edits, completions, and deletions. Never recreate items already recorded.\n\n'
   + 'Action kinds (use `actions` array; return `actions: []` for pure questions):\n'
   + '- add_task: create a new task. Require `title`. Set `date` (YYYY-MM-DD) to today by default unless the owner names another day; '
   + 'use `"clear"` ONLY if the owner explicitly asks for no date ("날짜 없이", "언젠가"). Fill `time` (24-hour HH:MM), `duration_minutes` (1–1440), '
@@ -166,7 +170,7 @@ export interface CommandHabitInput {
 export function commandUser(
   requestText: string,
   now: NowContext,
-  context: { listNames: string[]; tasks: CommandTaskInput[]; habits: CommandHabitInput[] },
+  context: { listNames: string[]; tasks: CommandTaskInput[]; habits: CommandHabitInput[]; history?: readonly { role: 'user' | 'assistant'; text: string; at?: number }[] },
 ): string {
   const taskRows = context.tasks.map((task) => [
     `id=${task.id}`,
@@ -191,6 +195,8 @@ export function commandUser(
     '<lists>' + (context.listNames.length ? context.listNames.map(line).join(', ') : '(없음)') + '</lists>',
     '<tasks>\n' + (taskRows.join('\n') || '(없음)') + '\n</tasks>',
     '<habits>\n' + (habitRows.join('\n') || '(없음)') + '\n</habits>',
+    ...(context.history?.length ? ['<conversation>\n' + context.history.slice(-24)
+      .map(m => (m.at === undefined ? '' : new Date(m.at).toISOString() + ' ') + m.role + ': ' + line(m.text).slice(0, 3000)).join('\n') + '\n</conversation>'] : []),
     '<request>\n' + requestText.replace(/<\/request>/gi, '').trim() + '\n</request>',
   ].join('\n');
 }

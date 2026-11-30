@@ -230,6 +230,7 @@ export interface CommandAction {
 }
 
 export interface CommandReply {
+  autoAdd?: true;
   reply: string;
   actions: CommandAction[];
 }
@@ -307,6 +308,8 @@ export function commandSchema({ listNames, taskIds, habitIds, today }: CommandCo
   const listEnum = [...new Set(['inbox', ...names])];
 
   const json = obj({
+    intent: { type: 'string', enum: ['answer', 'clarify', 'suggest', 'apply'],
+      description: 'Use apply when asked to carry out a request and ready, suggest for a proposed plan, clarify if details are missing, answer for informational questions.' },
     reply: str('Short, natural Korean reply in 합니다체 summarizing what was prepared or answering the question.'),
     actions: arr(obj({
       kind: { type: 'string', enum: [...COMMAND_KINDS] },
@@ -445,7 +448,14 @@ export function parseCommandReply(raw: unknown, { listNames, taskIds, habitIds, 
 
   const reply = cleanText(raw.reply, 600);
   if (!reply && actions.length === 0) return null;
-  return { reply: reply ?? '요청하신 내용을 정리했습니다.', actions };
+  if (raw.intent === 'clarify' || raw.intent === 'answer') return reply ? { reply, actions: [] } : null;
+  const readyToAdd = raw.intent === 'apply' && actions.length > 0 && actions.length === raw.actions.length
+    && actions.every(a => a.kind === 'add_task' || a.kind === 'add_habit')
+    && raw.actions.every(item => isRecord(item) && (item.kind !== 'add_task' || (
+      (item.date == null || item.date === 'clear' || parseCommandDate(item.date, true) !== null)
+      && (item.time == null || parseCommandTime(item.time, false) !== null)
+    )));
+  return { reply: reply ?? '요청하신 내용을 정리했습니다.', actions, ...(readyToAdd ? { autoAdd: true as const } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------------------

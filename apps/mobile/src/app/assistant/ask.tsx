@@ -1,11 +1,11 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
 
-import { AiIcon } from '@/components/AiIcon';
-import { Button, Card, Chip, Txt } from '@/components/ui';
+import { Button, Chip, Txt } from '@/components/ui';
 import { useHabitActions, useHabits } from '@/data/habits';
 import { nextPosition, useProjects, useTaskActions, useTasks } from '@/data/tasks';
+import { appendChat, askChat } from '@/features/ai/askChat';
 import { runAi } from '@/features/ai/client';
 import { AiErrorView, AiLoading, AiScreen, KeyGate, Toggle, UsageLine } from '@/features/ai/components';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
@@ -275,7 +275,13 @@ export default function AskAssistant() {
   const { q, text: carried } = useLocalSearchParams<{ q?: string; text?: string }>();
   const initialQuery = typeof q === 'string' && q.trim() ? q.trim() : '';
   const [promptText, setPromptText] = useState(initialQuery || (typeof carried === 'string' ? carried : ''));
-  const [replyText, setReplyText] = useState<string | null>(null);
+  const history = askChat.useValue();
+  const [visibleCount, setVisibleCount] = useState(40);
+  const [pending, setPending] = useState('');
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const followEnd = useRef(true);
+  const busy = useRef(false);
+  const appliedActions = useRef(new WeakSet<CommandAction>());
   const [drafts, setDrafts] = useState<DraftAction[] | null>(null);
 
   const sortedProjects = useMemo(
@@ -322,61 +328,17 @@ export default function AskAssistant() {
 
   const chosen = drafts?.filter((draft) => draft.include) ?? [];
   const { state } = request;
-  const preview = state.status === 'done' && replyText !== null && drafts !== null;
-
-  const submit = async (override?: string) => {
-    const text = (override ?? promptText).trim();
-    if (!text) return;
-    const result = await request.run((signal) => runAi({
-      feature: 'ask',
-      system: COMMAND_SYSTEM,
-      user: commandUser(text, nowContext(Temporal.Now.instant(), zone), {
-        listNames,
-        tasks: contextTasks,
-        habits: contextHabits,
-      }),
-      schema: commandSchema({
-        listNames,
-        taskIds: contextTasks.map((task) => task.id),
-        habitIds: contextHabits.map((habit) => habit.id),
-        today: now,
-      }),
-      effort: 'medium',
-      signal,
-    }));
-    if (result) {
-      setReplyText(result.data.reply);
-      setDrafts(result.data.actions.map((action, index) => ({ key: index, action, include: true })));
-    }
-  };
-
-  const autoSubmitted = useRef(false);
-  useEffect(() => {
-    if (autoSubmitted.current || !initialQuery || !keyReady || !hasKey) return;
-    autoSubmitted.current = true;
-    void submit(initialQuery);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialQuery, keyReady, hasKey]);
-
-  const resetToInput = () => {
-    setDrafts(null);
-    setReplyText(null);
-    request.reset();
-  };
-
-  const clearAndReset = () => {
-    setPromptText('');
-    resetToInput();
-  };
-
-  const apply = () => {
-    if (!chosen.length) return;
+  const apply = (actions: CommandAction[]) => {
+    if (!actions.length) return;
+    const applied: string[] = [];
     const placed = new Map<string, number>();
     const undoSteps: (() => void)[] = [];
     let appliedCount = 0;
     let allUndoable = true;
 
-    for (const { action } of chosen) {
+    for (const action of actions) {
+      if (appliedActions.current.has(action)) continue;
+      const countBefore = appliedCount;
       if (action.kind === 'add_task' && action.title) {
         const projectId = action.list && action.list !== 'inbox' ? projectByName.get(action.list) ?? null : null;
         const slot = projectId ?? '';
@@ -544,6 +506,11 @@ export default function AskAssistant() {
         undoSteps.push(() => setHabitReminder(existing.id, prevTime));
         appliedCount += 1;
       }
+      if (appliedCount > countBefore) {
+        appliedActions.current.add(action);
+        const summary = describeAction(action, { taskById, habitById, overrides, now, timeFormat });
+        applied.push([KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · '));
+      }
     }
 
     if (appliedCount === 0) {
@@ -552,24 +519,82 @@ export default function AskAssistant() {
     }
 
     haptic.success();
-    clearAndReset();
+    setDrafts(null);
+    appendChat({ role: 'assistant', text: '반영했어요.\n' + applied.join('\n') });
     if (allUndoable && undoSteps.length > 0) {
       showToast(`${appliedCount}개 반영했습니다.`, {
         actionLabel: '실행 취소',
-        onAction: () => undoSteps.forEach((step) => step()),
+        onAction: () => {
+          undoSteps.forEach(step => step());
+          appendChat({ role: 'assistant', text: '실행을 취소했어요.\n' + applied.join('\n') });
+        },
       });
     } else {
       showToast(`${appliedCount}개 반영했습니다.`);
     }
   };
 
+  const submit = async (override?: string, previewOnly = false) => {
+    const text = (override ?? promptText).trim();
+    if (!text || busy.current) return;
+    busy.current = true;
+    followEnd.current = true;
+    setPending(text);
+    setPromptText('');
+    const result = await request.run((signal) => runAi({
+      feature: 'ask',
+      system: COMMAND_SYSTEM,
+      user: commandUser(text, nowContext(Temporal.Now.instant(), zone), {
+        listNames,
+        tasks: contextTasks,
+        habits: contextHabits,
+        history,
+      }),
+      schema: commandSchema({
+        listNames,
+        taskIds: contextTasks.map((task) => task.id),
+        habitIds: contextHabits.map((habit) => habit.id),
+        today: now,
+      }),
+      effort: 'medium',
+      signal,
+    }));
+    busy.current = false;
+    setPending('');
+    if (!result) {
+      setPromptText(text);
+      return;
+    }
+    const actions = result.data.actions;
+    const summaries = actions.map(action => {
+      const summary = describeAction(action, { taskById, habitById, overrides, now, timeFormat });
+      return [summary.title, summary.detail].filter(Boolean).join(' · ');
+    });
+    const autoAdd = !previewOnly && result.data.autoAdd === true;
+    appendChat({ role: 'user', text }, { role: 'assistant', text: result.data.reply +
+      (!autoAdd && actions.length ? '\n적용 전 제안\n' + summaries.join('\n') : '') });
+    if (autoAdd) {
+      apply(actions);
+    } else {
+      setDrafts(actions.map((action, key) => ({ action, key, include: true })));
+    }
+  };
+
+  const autoSubmitted = useRef(false);
+  useEffect(() => {
+    if (autoSubmitted.current || !initialQuery || !keyReady || !hasKey) return;
+    autoSubmitted.current = true;
+    void submit(initialQuery, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuery, keyReady, hasKey]);
+
   useKeyHandler(
     (event) => {
       if (event.modal) return false;
       if (matchesCombo(event, 'mod+enter')) {
         if (!event.repeat) {
-          if (preview && chosen.length > 0) apply();
-          else if (!preview && state.status !== 'loading' && promptText.trim()) void submit();
+          if (promptText.trim() && !busy.current) void submit();
+          else if (!busy.current && chosen.length) apply(chosen.map(draft => draft.action));
         }
         return true;
       }
@@ -582,115 +607,64 @@ export default function AskAssistant() {
     { priority: KEY_PRIORITY.screen, enabled: isFocused },
   );
 
-  const footer = state.status === 'loading' || state.status === 'error' ? undefined : preview ? (
-    drafts.length > 0 ? (
-      <View style={styles.footerRow}>
-        <Button label="다시 적기" kind="secondary" onPress={resetToInput} style={{ flex: 1 }} />
-        <Button
-          label={chosen.length ? `선택한 ${chosen.length}개 적용` : '선택한 항목 없음'}
-          icon="check"
-          disabled={!chosen.length}
-          onPress={apply}
-          style={{ flex: 2 }}
-        />
-      </View>
-    ) : (
-      <Button
-        label="새로 부탁하기"
-        leading={<AiIcon size={16} color={colors.onAccent} />}
-        onPress={clearAndReset}
-      />
-    )
-  ) : (
-    <Button
-      label="부탁하기"
-      leading={<AiIcon size={16} color={colors.onAccent} />}
-      disabled={!promptText.trim()}
-      onPress={() => void submit()}
-    />
+  const loading = state.status === 'loading';
+  const footer = (
+    <View style={styles.composer}>
+      <TextInput value={promptText} onChangeText={setPromptText} editable={!loading} multiline
+        accessibilityLabel="자유 부탁 메시지" placeholder={history.length ? '답장하거나 새로 부탁하기' : '어떤 일정을 넣을까?'}
+        placeholderTextColor={colors.textFaint}
+        style={[styles.textInput, { color: colors.text, backgroundColor: colors.surfaceMuted, fontFamily }]} />
+      <Button label="보내기" disabled={loading || !promptText.trim()} onPress={() => void submit()} />
+    </View>
   );
-
   return (
-    <AiScreen title="자유 부탁" footer={footer}>
+    <AiScreen title="자유 부탁" footer={footer} scroll={false}>
       <KeyGate>
-        {state.status === 'loading' ? (
-          <AiLoading message="부탁하신 내용을 정리하고 있습니다" onCancel={request.cancel} />
-        ) : state.status === 'error' ? (
-          <AiErrorView kind={state.kind} detail={state.detail} onRetry={() => void submit()} />
-        ) : preview ? (
-          <>
-            <Card style={styles.replyCard}>
-              <View style={styles.replyRow}>
-                <View style={styles.replyIcon}>
-                  <AiIcon size={18} color={colors.accentText} />
-                </View>
-                <Txt variant="body" style={{ flex: 1 }}>{replyText}</Txt>
-              </View>
-            </Card>
-            {drafts.length > 0 ? (
-              <View>
-                {drafts.map((draft) => (
-                  <ActionPreviewRow
-                    key={draft.key}
-                    draft={draft}
-                    summary={describeAction(draft.action, { taskById, habitById, overrides, now, timeFormat })}
-                    onToggle={() => setDrafts((list) => list?.map((item) => (
-                      item.key === draft.key ? { ...item, include: !item.include } : item
-                    )) ?? null)}
-                  />
-                ))}
-              </View>
-            ) : null}
-            <UsageLine result={state.result} />
-          </>
-        ) : (
-          <>
-            <View style={[styles.inputBox, { backgroundColor: colors.surfaceMuted }]}>
-              <TextInput
-                value={promptText}
-                onChangeText={setPromptText}
-                multiline
-                textAlignVertical="top"
-                accessibilityLabel="부탁할 내용"
-                placeholder="예: 내일 3시 치과, 30분 전 알람"
-                placeholderTextColor={colors.textFaint}
-                style={[styles.textInput, { color: colors.text, fontFamily }]}
-              />
+        <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chat}
+          onScroll={({ nativeEvent: e }) => {
+            followEnd.current = e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 80;
+          }} scrollEventThrottle={100}
+          onContentSizeChange={() => { if (followEnd.current) scrollRef.current?.scrollToEnd({ animated: false }); }}>
+          {history.length > visibleCount ? <Button label="이전 대화 보기" kind="ghost" onPress={() => {
+            followEnd.current = false;
+            setVisibleCount(n => n + 40);
+          }} /> : null}
+          {history.slice(-visibleCount).map(m => (
+            <View key={m.id} style={[styles.bubble, m.role === 'user'
+              ? { alignSelf: 'flex-end', backgroundColor: colors.accentRamp[0] }
+              : { alignSelf: 'flex-start', backgroundColor: colors.surfaceMuted }]}>
+              <Txt variant="caption" tone="muted">{m.role === 'user' ? '나' : 'AI 비서'}</Txt>
+              <Txt selectable variant="body">{m.text}</Txt>
             </View>
-            {promptText.trim() === '' ? (
-              <View style={styles.examples}>
-                {EXAMPLES.map((example) => (
-                  <Chip
-                    key={example.label}
-                    label={example.label}
-                    onPress={() => setPromptText(example.prompt)}
-                  />
-                ))}
-              </View>
-            ) : (
-              <View style={styles.clearRow}>
-                <Pressable accessibilityRole="button" accessibilityLabel="지우기" onPress={() => setPromptText('')} hitSlop={6} style={styles.clearBtn}>
-                  <Txt variant="smallStrong" tone="muted">지우기</Txt>
-                </Pressable>
-              </View>
-            )}
-          </>
-        )}
+          ))}
+          {pending ? <View style={[styles.bubble, { alignSelf: 'flex-end', backgroundColor: colors.accentRamp[0] }]}>
+            <Txt variant="caption" tone="muted">나</Txt><Txt>{pending}</Txt>
+          </View> : null}
+          {loading ? <AiLoading message="답장을 작성하고 있어요" onCancel={request.cancel} /> : null}
+          {state.status === 'error' ? <AiErrorView kind={state.kind} detail={state.detail} onRetry={() => void submit()} /> : null}
+          {!loading && drafts?.length ? <View>
+            {drafts.map(draft => <ActionPreviewRow key={draft.key} draft={draft}
+              summary={describeAction(draft.action, { taskById, habitById, overrides, now, timeFormat })}
+              onToggle={() => setDrafts(list => list?.map(item => item.key === draft.key ? { ...item, include: !item.include } : item) ?? null)} />)}
+            <Button label={chosen.length ? `선택한 ${chosen.length}개 적용` : '선택한 항목 없음'} disabled={!chosen.length}
+              onPress={() => apply(chosen.map(draft => draft.action))} />
+          </View> : null}
+          {state.status === 'done' ? <UsageLine result={state.result} /> : null}
+          {!history.length && !loading ? <View style={styles.examples}>
+            {EXAMPLES.map(example => <Chip key={example.label} label={example.label} onPress={() => setPromptText(example.prompt)} />)}
+          </View> : null}
+        </ScrollView>
       </KeyGate>
     </AiScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  inputBox: { borderRadius: radius.lg, padding: space.md, minHeight: 200 },
-  textInput: { flex: 1, fontSize: 16, lineHeight: 24, minHeight: 176 },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: space.sm },
+  textInput: { flex: 1, minHeight: 44, maxHeight: 128, borderRadius: radius.md, padding: space.sm, fontSize: 16 },
+  chat: { padding: space.lg, gap: space.md },
+  bubble: { maxWidth: '92%', padding: space.md, borderRadius: radius.lg, gap: space.xs },
   examples: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  clearRow: { flexDirection: 'row', justifyContent: 'flex-end' },
-  clearBtn: { flexDirection: 'row', alignItems: 'center', minHeight: 36 },
-  footerRow: { flexDirection: 'row', gap: space.sm },
-  replyCard: { padding: space.md },
-  replyRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
-  replyIcon: { marginTop: 2 },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingVertical: space.md, borderBottomWidth: StyleSheet.hairlineWidth },
   rowTitleLine: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   tag: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.sm },

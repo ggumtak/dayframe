@@ -7,9 +7,10 @@ import { ScrollView } from 'react-native-gesture-handler';
 
 import { Button, EmptyState, Loading, Screen, Txt } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
-import { useHabits } from '@/data/habits';
+import { useHabitDetails, useHabits } from '@/data/habits';
 import { byPosition, byPriority, bySchedule, useDoneToday, useProjects, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai';
+import { dayMet } from '@/features/habits/goal';
 import { TodayHabits } from '@/features/habits/TodayHabits';
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor,
@@ -26,7 +27,7 @@ import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { Timeline } from '@/features/tasks/Timeline';
-import { useTodayFoldedGroups } from '@/features/tasks/todayFold';
+import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
 import { TodayGroups } from '@/features/tasks/TodayGroups';
 import {
   buildShareText, buildTodayGroups, createTodayReuser, dayProgress, deriveToday, partitionDailyFocus, pickNowTask,
@@ -98,7 +99,7 @@ export default function Today() {
   const { progress: subtaskProgress } = useSubtaskProgress();
   const { data: sessions } = useFocusSessions();
   const done = useDoneToday();
-  const hasHabits = (useHabits().data ?? []).some((habit) => !habit.archived_at);
+  const { data: habitData } = useHabits();
   const flow = useTaskFlow();
   const quickAdd = useQuickAdd();
   const { model: listModel, sheets: listSheets } = useTaskListModel();
@@ -127,6 +128,23 @@ export default function Today() {
   const nowHour = zonedNow.hour;
 
   const foldedGroups = useTodayFoldedGroups(todayIso);
+  const overdueOpen = !foldedGroups.has('overdue-rows');
+  const { activeHabits, dailyHabits, weeklyHabits, habitDates } = useMemo(() => {
+    const habitDates = new Map<string, string>();
+    const activeHabits = (habitData ?? []).filter(habit => {
+      if (habit.archived_at) return false;
+      const day = habitDates.get(habit.timezone) ?? logicalToday(habit.timezone, prefs.dayStartHour, nowInstant).toString();
+      habitDates.set(habit.timezone, day);
+      return habit.start_date <= day;
+    });
+    return { activeHabits, habitDates, dailyHabits: activeHabits.filter(h => h.cadence === 'daily'),
+      weeklyHabits: activeHabits.filter(h => h.cadence === 'weekly') };
+  }, [habitData, prefs.dayStartHour, nowInstant]);
+  const habitDetails = useHabitDetails(activeHabits);
+  const dailyDone = dailyHabits.filter(habit => dayMet(habit, habitDetails.get(habit.id)?.logs.find(
+    log => log.log_date === habitDates.get(habit.timezone)
+  ))).length;
+  const hasHabits = weeklyHabits.length > 0;
   const dailyFocus = useDailyFocus(todayIso);
   useScreenDefaults({ dueToday: true });
 
@@ -154,25 +172,21 @@ export default function Today() {
   const projectIds = useMemo(() => (projects ?? []).map((project) => project.id), [projects]);
 
   const [reuseToday] = useState(createTodayReuser);
-  const { overdue, due, groups } = useMemo(
+  const { overdue, due } = useMemo(
     () => reuseToday(deriveToday(tasks, compare, projectIds, minute * 60_000, grouping, prefs.dayStartHour)),
     [reuseToday, tasks, compare, projectIds, minute, grouping, prefs.dayStartHour],
   );
   const allVisibleToday = useMemo(() => [...overdue, ...due], [overdue, due]);
   const grouped = grouping !== 'none';
 
-  const { mitTasks, eveningTasks, restOverdue, restDue } = useMemo(
-    () => partitionDailyFocus(overdue, due, dailyFocus.mitIds, dailyFocus.eveningIds),
-    [overdue, due, dailyFocus.mitIds, dailyFocus.eveningIds],
+  const { mitTasks, eveningTasks, restDue } = useMemo(
+    () => partitionDailyFocus([], due, dailyFocus.mitIds, dailyFocus.eveningIds),
+    [due, dailyFocus.mitIds, dailyFocus.eveningIds],
   );
 
-  const baseGroups = useMemo(() => {
-    if (!grouped) return [];
-    if (mitTasks.length === 0 && eveningTasks.length === 0) return groups;
-    return buildTodayGroups(restOverdue, restDue, projectIds, grouping);
-  }, [grouped, mitTasks.length, eveningTasks.length, groups, restOverdue, restDue, projectIds, grouping]);
+  const baseGroups = useMemo(() => grouped ? buildTodayGroups([], restDue, projectIds, grouping) : [],
+    [grouped, restDue, projectIds, grouping]);
 
-  // Ungrouped, the list holds today's tasks only; overdue ones wait behind the 지난 일 row (하루 계획).
   const nowTask = useMemo(() => {
     if (selecting) return null;
     const ordered = grouped
@@ -189,12 +203,13 @@ export default function Today() {
 
   const visibleListTasks = useMemo(() => {
     if (mainView !== 'list') return [];
-    if (!grouped) return [...flatList, ...eveningList];
+    const past = selecting || overdueOpen ? overdue : [];
+    if (!grouped) return [...past, ...flatList, ...eveningList];
     const daytime = displayGroups.flatMap((group) => (
       !selecting && foldedGroups.has(group.key) ? [] : [...group.overdue, ...group.due]
     ));
-    return [...mitList, ...daytime, ...eveningList];
-  }, [mainView, grouped, flatList, eveningList, displayGroups, selecting, foldedGroups, mitList]);
+    return [...past, ...mitList, ...daytime, ...eveningList];
+  }, [mainView, overdue, overdueOpen, grouped, flatList, eveningList, displayGroups, selecting, foldedGroups, mitList]);
 
   const keyboardTasks = useMemo(
     () => nowTask ? [nowTask, ...visibleListTasks] : visibleListTasks,
@@ -209,7 +224,7 @@ export default function Today() {
 
   const remaining = overdue.length + due.length;
   const doneTopLevel = useMemo(() => groupDoneToday(done), [done]);
-  const progress = dayProgress(remaining, doneTopLevel.length);
+  const progress = dayProgress(remaining + dailyHabits.length - dailyDone, doneTopLevel.length + dailyDone);
 
   const selectedTasks = useMemo(
     () => (selectedIds ? allVisibleToday.filter((t) => selectedIds.has(t.id)) : []),
@@ -375,7 +390,7 @@ export default function Today() {
   const habitsPosition = hasHabits && !selecting ? prefs.todayHabitsPosition : 'hidden';
 
   // 지금, then 지난 일: above the list (scrolling with it) and above the timeline and the matrix.
-  const showOverdueRow = overdue.length > 0 && !selecting && !(mainView === 'list' && grouping === 'time');
+  const showOverdueRow = overdue.length > 0;
   const top = (
     <>
       {nowTask ? (
@@ -384,7 +399,13 @@ export default function Today() {
           onMenu={listSheets.setMenu} focused={cursor.focusedId === nowTask.id} />
       ) : null}
       {showOverdueRow ? (
-        <OverdueBar count={overdue.length} onOpen={() => openPlanning('overdue')} openLabel={`지난 일 ${overdue.length}개 정리`} separator />
+        mainView === 'list' ? <>
+          <OverdueBar count={overdue.length} open={selecting || overdueOpen}
+            onToggle={selecting ? undefined : () => toggleTodayGroupFold('overdue-rows', todayIso)}
+            onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue} />
+          {selecting || overdueOpen ? <TaskRows model={listModel} tasks={overdue} variant="today"
+            selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} /> : null}
+        </> : <OverdueBar count={overdue.length} onOpen={() => openPlanning('overdue')} openLabel={`지난 일 ${overdue.length}개 정리`} separator />
       ) : null}
     </>
   );
@@ -392,7 +413,7 @@ export default function Today() {
   const listCount = grouped
     ? mitList.length + displayGroups.length + eveningList.length
     : flatList.length + eveningList.length;
-  const emptyLine = listCount > 0 || nowTask ? null : overdue.length > 0 ? null : done.length > 0 ? '모두 끝냈습니다' : '오늘 할 일 없음';
+  const emptyLine = listCount > 0 || dailyHabits.length > 0 || nowTask ? null : overdue.length > 0 ? null : done.length > 0 ? '모두 끝냈습니다' : '오늘 할 일 없음';
 
   const timeline = (
     <Timeline
@@ -419,7 +440,13 @@ export default function Today() {
           <>
             {!selecting ? <QuickHabitsStrip /> : null}
             {top}
-            {habitsPosition === 'top' ? <TodayHabits /> : null}
+            {habitsPosition === 'top' ? <TodayHabits habits={weeklyHabits} details={habitDetails} dates={habitDates} /> : null}
+            {!selecting && (dailyHabits.length > 0 || (nowTask && flatList.length > 0 && !grouped)) ? (
+              <View style={styles.sectionHeader}>
+                <Txt variant="eyebrow" tone="muted" accessibilityRole="header">오늘 할 일</Txt>
+                <Txt variant="caption" tone="faint" tabular>{flatList.length + dailyHabits.length}</Txt>
+              </View>
+            ) : null}
             {emptyLine ? (
               <Txt variant="body" tone="muted" style={styles.emptyLine}>{emptyLine}</Txt>
             ) : grouped ? (
@@ -437,18 +464,11 @@ export default function Today() {
               </>
             ) : flatList.length ? (
               // No drag here: one flat list mixes lists, and dragging would renumber them all (B2).
-              <>
-                {nowTask ? (
-                  <View style={styles.sectionHeader}>
-                    <Txt variant="eyebrow" tone="muted" accessibilityRole="header">오늘 할 일</Txt>
-                    <Txt variant="caption" tone="faint" tabular>{flatList.length}</Txt>
-                  </View>
-                ) : null}
-                <TaskRows
-                  model={listModel} tasks={flatList} variant="today"
-                  selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
-              </>
+              <TaskRows
+                model={listModel} tasks={flatList} variant="today"
+                selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
             ) : null}
+            {!selecting && dailyHabits.length > 0 ? <TodayHabits habits={dailyHabits} details={habitDetails} dates={habitDates} dailyList /> : null}
             {!emptyLine && eveningList.length ? (
               <>
                 <Txt variant="eyebrow" tone="faint" accessibilityRole="header" style={styles.evening}>저녁</Txt>
@@ -457,7 +477,7 @@ export default function Today() {
                   selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
               </>
             ) : null}
-            {habitsPosition === 'bottom' ? <TodayHabits /> : null}
+            {habitsPosition === 'bottom' ? <TodayHabits habits={weeklyHabits} details={habitDetails} dates={habitDates} /> : null}
             {!selecting ? <DoneToday items={done} /> : null}
           </>
         )}
