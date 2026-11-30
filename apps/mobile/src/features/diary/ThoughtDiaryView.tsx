@@ -52,6 +52,8 @@ import {
 } from './model';
 import { getDiaryMap, saveDiaryContent, useDiaryMap } from './store';
 
+const needsWebHeightFallback = Platform.OS === 'web' && typeof document !== 'undefined'
+  && !globalThis.CSS?.supports('field-sizing', 'content');
 const AUTOSAVE_DELAY_MS = 300;
 const INITIAL_DAYS = 7;
 const PAGE_SIZE = 14;
@@ -63,8 +65,6 @@ const MAINTAIN_VISIBLE_POSITION = { minIndexForVisible: 0 } as const;
 const KEY_PROBLEM_KINDS = new Set<AiErrorKind>([
   'no_key', 'bad_key', 'no_credit', 'permission', 'model_unavailable', 'spend_limit',
 ]);
-
-type SavePhase = 'idle' | 'saving' | 'saved';
 
 interface DayBlockHandle {
   flush: () => void;
@@ -104,7 +104,6 @@ interface DiaryDayBlockProps {
   storedContent: string;
   viewportHeight?: number;
   onFocusDay: (iso: string) => void;
-  onSavePhaseChange: (iso: string, phase: SavePhase) => void;
   registerHandle: (iso: string, handle: DayBlockHandle | null) => void;
 }
 
@@ -113,164 +112,17 @@ interface DiaryDayBlockProps {
  * FlatList virtualizes mounted blocks so years of daily thoughts stay smooth and light on memory.
  */
 const DiaryDayBlock = memo(function DiaryDayBlock({
-  dateIso,
-  dividerLabel,
-  isToday,
-  isActive,
-  storedContent,
-  viewportHeight,
-  onFocusDay,
-  onSavePhaseChange,
-  registerHandle,
+  viewportHeight, ...props
 }: DiaryDayBlockProps) {
   const { colors } = useTheme();
-  const [draft, setDraft] = useState(storedContent);
-
   const inputRef = useRef<TextInputInstance>(null);
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const draftRef = useRef(draft);
-  const dirtyRef = useRef(false);
-  const pendingPromptRef = useRef<string | null | undefined>(undefined);
-  const selectionRef = useRef<{ start: number; end: number } | null>(null);
-
-  const hasText = draft.trim().length > 0;
+  const { dateIso, dividerLabel, isToday, isActive, onFocusDay } = props;
   // Sizing the bottom anchor block (today) to `viewportHeight - bottomPadding` makes
   // `scrollToOffset(contentHeight - viewportHeight)` pin today's divider right at y=0 of the viewport
   // while keeping yesterday immediately above when scrolling up.
   const blockMinHeight = viewportHeight && viewportHeight > 0
     ? Math.max(200, viewportHeight - space.lg)
     : undefined;
-  const minHeight = blockMinHeight
-    ? Math.max(140, blockMinHeight - 60)
-    : (isToday ? 180 : (hasText || isActive ? 44 : 36));
-
-  const flush = useCallback(() => {
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    if (!dirtyRef.current) return;
-    const contentToSave = draftRef.current;
-    const promptUsed = pendingPromptRef.current;
-    dirtyRef.current = false;
-    pendingPromptRef.current = undefined;
-    saveDiaryContent(dateIso, contentToSave, promptUsed);
-    onSavePhaseChange(dateIso, contentToSave.trim() ? 'saved' : 'idle');
-  }, [dateIso, onSavePhaseChange]);
-
-  const discard = useCallback(() => {
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    dirtyRef.current = false;
-    pendingPromptRef.current = undefined;
-    draftRef.current = '';
-    selectionRef.current = { start: 0, end: 0 };
-    setDraft('');
-    onSavePhaseChange(dateIso, 'idle');
-  }, [dateIso, onSavePhaseChange]);
-
-  const handleChangeText = useCallback((text: string) => {
-    const bounded = text.slice(0, MAX_DIARY_CHARS);
-    draftRef.current = bounded;
-    dirtyRef.current = true;
-    setDraft(bounded);
-    onSavePhaseChange(dateIso, 'saving');
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => {
-      saveTimerRef.current = null;
-      const contentToSave = draftRef.current;
-      const promptUsed = pendingPromptRef.current;
-      dirtyRef.current = false;
-      pendingPromptRef.current = undefined;
-      saveDiaryContent(dateIso, contentToSave, promptUsed);
-      onSavePhaseChange(dateIso, contentToSave.trim() ? 'saved' : 'idle');
-    }, AUTOSAVE_DELAY_MS);
-  }, [dateIso, onSavePhaseChange]);
-
-  const moveCaret = useCallback((pos: number) => {
-    selectionRef.current = { start: pos, end: pos };
-    const apply = () => {
-      const node = inputRef.current as unknown as {
-        focus?: () => void;
-        setSelection?: (s: number, e: number) => void;
-        setSelectionRange?: (s: number, e: number) => void;
-      } | null;
-      if (!node) return;
-      node.focus?.();
-      if (Platform.OS === 'web') node.setSelectionRange?.(pos, pos);
-      else node.setSelection?.(pos, pos);
-    };
-    if (Platform.OS === 'web') requestAnimationFrame(apply);
-    else setTimeout(apply, 30);
-  }, []);
-
-  const insertPrompt = useCallback((prompt: string) => {
-    const nextText = insertPromptIntoContent(draftRef.current, prompt);
-    pendingPromptRef.current = prompt;
-    handleChangeText(nextText);
-    moveCaret(nextText.length);
-  }, [handleChangeText, moveCaret]);
-
-  const quickInsert = useCallback((kind: DiaryQuickInsertKind, hhmm: string) => {
-    const current = draftRef.current;
-    const sel = selectionRef.current ?? { start: current.length, end: current.length };
-    const { text: nextText, cursor } = applyDiaryQuickInsert(current, sel, kind, hhmm);
-    handleChangeText(nextText);
-    moveCaret(cursor);
-  }, [handleChangeText, moveCaret]);
-
-  const syncWebHeight = useCallback(() => {
-    if (Platform.OS !== 'web') return;
-    const node = inputRef.current as unknown as { style?: { height?: string }; scrollHeight?: number } | null;
-    if (!node?.style || typeof node.scrollHeight !== 'number') return;
-    node.style.height = 'auto';
-    node.style.height = `${Math.max(minHeight, node.scrollHeight)}px`;
-  }, [minHeight]);
-
-  // Keep local draft synced with store hydration, backup restores, or external deletions when not actively dirty.
-  useEffect(() => {
-    if (dirtyRef.current) return;
-    if (storedContent !== draftRef.current) {
-      draftRef.current = storedContent;
-      setDraft(storedContent);
-    }
-  }, [storedContent]);
-
-  // Auto-size multiline textarea on web so full multi-paragraph entries never clip or scroll internally.
-  useEffect(() => {
-    syncWebHeight();
-    if (Platform.OS !== 'web') return;
-    let alive = true;
-    const fonts = (globalThis as { document?: { fonts?: { ready?: Promise<unknown> } } }).document?.fonts;
-    void fonts?.ready?.then(() => {
-      if (alive) syncWebHeight();
-    });
-    return () => {
-      alive = false;
-    };
-  }, [draft, syncWebHeight]);
-
-  // Register handle for parent actions and flush cleanly if FlatList unmounts an offscreen block.
-  useEffect(() => {
-    registerHandle(dateIso, {
-      flush,
-      discard,
-      focus: () => inputRef.current?.focus(),
-      getDraft: () => draftRef.current,
-      insertPrompt,
-      quickInsert,
-    });
-    return () => {
-      flush();
-      registerHandle(dateIso, null);
-    };
-  }, [dateIso, discard, flush, insertPrompt, quickInsert, registerHandle]);
-
-  const placeholder = isToday
-    ? '지금 떠오른 생각이나 고민을 편하게 적어보세요'
-    : (isActive ? '이날의 생각을 편하게 적어보세요' : '생각 남기기');
 
   return (
     <View style={[isToday ? styles.todayBlock : styles.dayBlock, blockMinHeight ? { minHeight: blockMinHeight } : undefined]}>
@@ -294,31 +146,186 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
         <View style={[styles.dayDividerLine, { backgroundColor: isActive ? colors.accent : colors.border }]} />
       </Pressable>
 
-      <TextInput
-        ref={inputRef}
-        value={draft}
-        onChangeText={handleChangeText}
-        onSelectionChange={(e) => {
-          selectionRef.current = e.nativeEvent.selection;
-        }}
-        onFocus={() => onFocusDay(dateIso)}
-        onBlur={flush}
-        onLayout={syncWebHeight}
-        onContentSizeChange={syncWebHeight}
-        multiline
-        scrollEnabled={false}
-        textAlignVertical="top"
-        placeholder={placeholder}
-        placeholderTextColor={colors.textFaint}
-        accessibilityLabel={isToday ? '생각일기 본문' : `${dividerLabel} 일기 본문`}
-        style={[
-          styles.editor,
-          { minHeight, color: colors.text },
-        ]}
-      />
+      <DiaryEditor {...props} inputRef={inputRef} blockMinHeight={blockMinHeight} />
     </View>
   );
 });
+
+function DiaryEditor({
+  dateIso, dividerLabel, isToday, isActive, storedContent, onFocusDay, registerHandle, inputRef, blockMinHeight,
+}: Omit<DiaryDayBlockProps, 'viewportHeight'> & {
+  inputRef: React.RefObject<TextInputInstance | null>;
+  blockMinHeight?: number;
+}) {
+  const { colors } = useTheme();
+  const [draft, setDraft] = useState(storedContent);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const draftRef = useRef(draft);
+  const dirtyRef = useRef(false);
+  const pendingPromptRef = useRef<string | null | undefined>(undefined);
+  const selectionRef = useRef<{ start: number; end: number } | null>(null);
+
+  const minHeight = blockMinHeight
+    ? Math.max(140, blockMinHeight - 60)
+    : (isToday ? 180 : (isActive || storedContent.length > 0 ? 44 : 36));
+
+  const flush = useCallback(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (!dirtyRef.current) return;
+    const contentToSave = draftRef.current;
+    const promptUsed = pendingPromptRef.current;
+    dirtyRef.current = false;
+    pendingPromptRef.current = undefined;
+    saveDiaryContent(dateIso, contentToSave, promptUsed);
+  }, [dateIso]);
+
+  const discard = useCallback(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    dirtyRef.current = false;
+    pendingPromptRef.current = undefined;
+    draftRef.current = '';
+    selectionRef.current = { start: 0, end: 0 };
+    setDraft('');
+  }, []);
+
+  const handleChangeText = useCallback((text: string) => {
+    draftRef.current = text;
+    dirtyRef.current = true;
+    setDraft(text);
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(flush, AUTOSAVE_DELAY_MS);
+  }, [flush]);
+
+  const moveCaret = useCallback((pos: number) => {
+    selectionRef.current = { start: pos, end: pos };
+    const apply = () => {
+      const node = inputRef.current as unknown as {
+        focus?: () => void;
+        setSelection?: (s: number, e: number) => void;
+        setSelectionRange?: (s: number, e: number) => void;
+      } | null;
+      if (!node) return;
+      node.focus?.();
+      if (Platform.OS === 'web') node.setSelectionRange?.(pos, pos);
+      else node.setSelection?.(pos, pos);
+    };
+    if (Platform.OS === 'web') requestAnimationFrame(apply);
+    else setTimeout(apply, 30);
+  }, [inputRef]);
+
+  const insertPrompt = useCallback((prompt: string) => {
+    const nextText = insertPromptIntoContent(draftRef.current, prompt).slice(0, MAX_DIARY_CHARS);
+    pendingPromptRef.current = prompt;
+    handleChangeText(nextText);
+    moveCaret(nextText.length);
+  }, [handleChangeText, moveCaret]);
+
+  const quickInsert = useCallback((kind: DiaryQuickInsertKind, hhmm: string) => {
+    const current = draftRef.current;
+    const sel = selectionRef.current ?? { start: current.length, end: current.length };
+    const { text: nextText, cursor } = applyDiaryQuickInsert(current, sel, kind, hhmm);
+    handleChangeText(nextText);
+    moveCaret(cursor);
+  }, [handleChangeText, moveCaret]);
+
+  // Modern browsers size the textarea in CSS. Older ones measure at most once per frame.
+  const fallbackFrame = useRef<number | null>(null);
+  const scheduleFallbackHeight = useCallback(() => {
+    if (!needsWebHeightFallback || fallbackFrame.current !== null) return;
+    fallbackFrame.current = requestAnimationFrame(() => {
+      fallbackFrame.current = null;
+      const node = inputRef.current as unknown as HTMLTextAreaElement | null;
+      if (!node) return;
+      node.style.height = 'auto';
+      node.style.height = `${node.scrollHeight}px`;
+    });
+  }, [inputRef]);
+
+  // Keep local draft synced with store hydration, backup restores, or external deletions when not actively dirty.
+  useEffect(() => {
+    if (dirtyRef.current) return;
+    if (storedContent !== draftRef.current) {
+      draftRef.current = storedContent;
+      setDraft(storedContent);
+    }
+  }, [storedContent]);
+
+  useEffect(() => {
+    scheduleFallbackHeight();
+  }, [draft, minHeight, scheduleFallbackHeight]);
+
+  useEffect(() => {
+    if (!needsWebHeightFallback) return;
+    let mounted = true;
+    void document.fonts?.ready.then(() => {
+      if (mounted) scheduleFallbackHeight();
+    });
+    return () => {
+      mounted = false;
+      if (fallbackFrame.current !== null) cancelAnimationFrame(fallbackFrame.current);
+      fallbackFrame.current = null;
+    };
+  }, [scheduleFallbackHeight]);
+
+  const layoutWidth = useRef(0);
+
+  // Register handle for parent actions and flush cleanly if FlatList unmounts an offscreen block.
+  useEffect(() => {
+    registerHandle(dateIso, {
+      flush,
+      discard,
+      focus: () => inputRef.current?.focus(),
+      getDraft: () => draftRef.current,
+      insertPrompt,
+      quickInsert,
+    });
+    return () => {
+      flush();
+      registerHandle(dateIso, null);
+    };
+  }, [dateIso, discard, flush, insertPrompt, quickInsert, registerHandle, inputRef]);
+
+  const placeholder = isToday
+    ? '지금 떠오른 생각이나 고민을 편하게 적어보세요'
+    : (isActive ? '이날의 생각을 편하게 적어보세요' : '생각 남기기');
+
+  return (
+    <TextInput
+      ref={inputRef}
+      value={draft}
+      maxLength={MAX_DIARY_CHARS}
+      onChangeText={handleChangeText}
+      onSelectionChange={(e) => {
+        selectionRef.current = e.nativeEvent.selection;
+      }}
+      onFocus={() => onFocusDay(dateIso)}
+      onBlur={flush}
+      onLayout={needsWebHeightFallback ? (e) => {
+        const width = e.nativeEvent.layout.width;
+        if (width !== layoutWidth.current) {
+          layoutWidth.current = width;
+          scheduleFallbackHeight();
+        }
+      } : undefined}
+      multiline
+      scrollEnabled={false}
+      textAlignVertical="top"
+      placeholder={placeholder}
+      placeholderTextColor={colors.textFaint}
+      accessibilityLabel={isToday ? '생각일기 본문' : `${dividerLabel} 일기 본문`}
+      style={[
+        styles.editor,
+        { minHeight, color: colors.text },
+      ]}
+    />
+  );
+}
 
 /**
  * 생각일기: Chronological infinite-scroll diary feed (KakaoTalk + Logseq hybrid).
@@ -363,7 +370,6 @@ export function ThoughtDiaryView({
   const [displayDateIso, setDisplayDateIso] = useState(activeDateIso);
   const [listHeight, setListHeight] = useState(0);
   const [initialPositioned, setInitialPositioned] = useState(false);
-  const [savePhase, setSavePhase] = useState<SavePhase>('idle');
   const [searchQuery, setSearchQuery] = useState('');
 
   // AI writing prompt state
@@ -396,7 +402,7 @@ export function ThoughtDiaryView({
     () => buildChronologicalDiaryDates(streamBottomDate, loadedDays),
     [streamBottomDate, loadedDays],
   );
-  const diaryDates = useMemo(() => diaryDatesSet(diaryMap), [diaryMap]);
+  const diaryDates = useMemo(() => calendarOpen ? diaryDatesSet(diaryMap) : undefined, [calendarOpen, diaryMap]);
   const searchResults = useMemo(
     () => (searchOpen ? searchDiaryEntries(diaryMap, searchQuery) : []),
     [diaryMap, searchOpen, searchQuery],
@@ -455,10 +461,6 @@ export function ThoughtDiaryView({
   const discardBlock = useCallback((dateIso?: string) => {
     const target = dateIso ?? activeDateRef.current;
     handlesRef.current.get(target)?.discard();
-  }, []);
-
-  const handleSavePhaseChange = useCallback((iso: string, phase: SavePhase) => {
-    if (iso === activeDateRef.current) setSavePhase(phase);
   }, []);
 
   const loadOlderDays = useCallback(() => {
@@ -559,7 +561,6 @@ export function ThoughtDiaryView({
     if (activeDateRef.current !== activeDateIso) {
       activeDateRef.current = activeDateIso;
       setDisplayDateIso(activeDateIso);
-      setSavePhase('idle');
       cancelPromptAi();
       setPromptVisible(false);
       setPromptBatch([]);
@@ -613,7 +614,9 @@ export function ThoughtDiaryView({
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active') flushAllBlocks();
     });
+    if (Platform.OS === 'web') window.addEventListener('pagehide', flushAllBlocks);
     return () => {
+      if (Platform.OS === 'web') window.removeEventListener('pagehide', flushAllBlocks);
       sub.remove();
       flushAllBlocks();
     };
@@ -622,7 +625,6 @@ export function ThoughtDiaryView({
   const handleFocusDay = useCallback((iso: string) => {
     activeDateRef.current = iso;
     setDisplayDateIso(iso);
-    setSavePhase('idle');
     onSelectDate(iso);
   }, [onSelectDate]);
 
@@ -842,16 +844,14 @@ export function ThoughtDiaryView({
         storedContent={diaryMap[dateIso]?.content ?? ''}
         viewportHeight={isBottomAnchor ? listHeight : undefined}
         onFocusDay={handleFocusDay}
-        onSavePhaseChange={handleSavePhaseChange}
         registerHandle={registerHandle}
       />
     );
-  }, [activeDateIso, diaryMap, handleFocusDay, handleSavePhaseChange, listHeight, registerHandle, streamBottomDateIso, today, todayIso]);
+  }, [activeDateIso, diaryMap, handleFocusDay, listHeight, registerHandle, streamBottomDateIso, today, todayIso]);
 
   const headerDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
   const dateStamp = formatDiaryDateStamp(headerDate);
   const isAtToday = isViewingToday && displayDateIso === todayIso && streamBottomIso === null;
-  const statusLabel = savePhase === 'saving' ? '저장 중' : savePhase === 'saved' ? '저장됨' : '';
   const noKeyNeedsNotice = promptVisible && aiKey.ready && !aiKey.hasKey && promptBatch.length === 0 && promptState.status !== 'loading';
   const calendarDate = useMemo(() => parsePlainDate(activeDateIso) ?? today, [activeDateIso, today]);
 
@@ -1075,9 +1075,6 @@ export function ThoughtDiaryView({
             <Txt variant="meta" tone="muted" tabular>{currentHHMM}</Txt>
           </Pressable>
         </View>
-        {statusLabel ? (
-          <Txt variant="caption" tone="faint" tabular>{statusLabel}</Txt>
-        ) : null}
       </View>
 
       {/* Date Picker Sheet — mounted only while open so MonthCalendar always opens on activeDate's month */}
@@ -1307,7 +1304,7 @@ const styles = StyleSheet.create({
     paddingTop: space.xs,
     paddingBottom: space.xs,
     paddingHorizontal: 0,
-    ...Platform.select({ web: { outlineStyle: 'none', overflow: 'hidden', resize: 'none' } as object, default: {} }),
+    ...Platform.select({ web: { outlineStyle: 'none', overflow: 'hidden', resize: 'none', fieldSizing: 'content' } as object, default: {} }),
   },
   quickBar: {
     flexDirection: 'row',
