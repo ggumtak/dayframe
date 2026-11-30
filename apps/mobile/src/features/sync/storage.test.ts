@@ -7,6 +7,10 @@ import { diaryKey } from './records.ts';
 test('two device stores converge after migration, offline edits, deletion, and switching accounts', async () => {
   // Each replica uses its own disk, as on two separate phones. Run the production exchange loop.
   const hooks = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === './disk.ts') {
+      const target = next(specifier, context);
+      return { ...target, url: target.url + new URL(context.parentURL!).search };
+    }
     if (specifier !== '@react-native-async-storage/async-storage') return next(specifier, context);
     const device = new URL(context.parentURL!).searchParams.get('device');
     const source = `
@@ -56,6 +60,16 @@ test('two device stores converge after migration, offline edits, deletion, and s
     await sync(a);
     await sync(b);
     assert.equal(await read(b),undefined);
+    // Several long diary days exceed the size of a single Android SQLite cursor row.
+    const days = Object.fromEntries(Array.from({length:25},(_,i) => {
+      const date = '2026-11-' + String(i+1).padStart(2,'0');
+      return [date,{date,content:'긴 기록'.repeat(12_000)}];
+    }));
+    const large = JSON.stringify(days);
+    await a.recordStorage.setItem(diaryKey,large);
+    await sync(a);
+    await sync(b);
+    assert.deepEqual(JSON.parse(await b.recordStorage.getItem(diaryKey) ?? '{}'),days);
     await write(a,'오프라인 기록');
     await a.detachRecords('owner');
     await a.bindRecords('someone-else',null);

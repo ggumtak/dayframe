@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { recordDisk } from '@/features/sync/disk';
 import { recordKeys } from '@/features/sync/records';
 import { acceptRecordRestore, recordStorage } from '@/features/sync/storage';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -37,7 +38,7 @@ async function serverData(): Promise<BackupServerData> {
 
 async function deviceData(): Promise<Record<string, string>> {
   const keys = (await AsyncStorage.getAllKeys()).filter(isDeviceStoreKey);
-  const pairs = await AsyncStorage.multiGet(keys);
+  const pairs = await recordDisk.multiGet(keys);
   return Object.fromEntries(pairs.filter((pair): pair is [string, string] => pair[1] !== null));
 }
 

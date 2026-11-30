@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { recordDisk } from './disk.ts';
 
 import { diaryKey, domainOf, type Json, mergeRecord, pack, recordKeys, same, unpack } from './records.ts';
 
@@ -10,6 +10,7 @@ interface Replica {
   raw: Map<string, string | null>;
   records: Record<string, Json>;
   changed: Set<string>;
+  pendingDisk: Set<string>;
 }
 
 const allowed = new Set(recordKeys);
@@ -54,13 +55,17 @@ function write(key: string, raw: string | null) {
   const r = replica;
   if (r && allowed.has(key)) {
     remember(r, key, raw);
+    r.pendingDisk.add(key);
     edits.forEach(fn => fn());
   }
-  return ordered(() => raw === null ? AsyncStorage.removeItem(key) : AsyncStorage.setItem(key, raw));
+  const persisted = ordered(() => raw === null ? recordDisk.removeItem(key) : recordDisk.setItem(key, raw));
+  return persisted.then(() => {
+    if (r?.raw.get(key) === raw) r.pendingDisk.delete(key);
+  });
 }
 
 export const recordStorage = {
-  getItem: (key: string) => ordered(() => AsyncStorage.getItem(key)),
+  getItem: (key: string) => ordered(() => recordDisk.getItem(key)),
   setItem: (key: string, raw: string) => write(key, raw),
   removeItem: (key: string) => write(key, null),
 };
@@ -69,16 +74,16 @@ export const recordStorage = {
 export async function detachRecords(previous: string | null) {
   replica = undefined;
   await ordered(async () => {
-    const marker = await AsyncStorage.getItem(ownerKey);
+    const marker = await recordDisk.getItem(ownerKey);
     const outgoing = marker ?? previous;
     if (outgoing) {
-      const pairs = await AsyncStorage.multiGet(recordKeys);
+      const pairs = await recordDisk.multiGet(recordKeys);
       const backup: [string,string][] = pairs.map(([k,v]) => [shadow(outgoing,k),JSON.stringify(v)]);
-      await AsyncStorage.multiSet([...backup, [ownerKey, '']]);
+      await recordDisk.multiSet([...backup, [ownerKey, '']]);
     } else {
-      await AsyncStorage.setItem(ownerKey, '');
+      await recordDisk.setItem(ownerKey, '');
     }
-    await AsyncStorage.multiRemove(recordKeys);
+    await recordDisk.multiRemove(recordKeys);
     recordKeys.forEach(key => publish(key, null));
   });
 }
@@ -86,32 +91,33 @@ export async function detachRecords(previous: string | null) {
 export async function bindRecords(id: string, previous: string | null) {
   if (replica?.id === id) return;
   await ordered(async () => {
-    const raw = new Map(await AsyncStorage.multiGet(recordKeys));
-    const marker = await AsyncStorage.getItem(ownerKey);
+    const raw = new Map(await recordDisk.multiGet(recordKeys));
+    const marker = await recordDisk.getItem(ownerKey);
     if ((marker ?? previous) !== id) {
       raw.clear();
       recordKeys.forEach(k => raw.set(k, null));
-      const saved = await AsyncStorage.multiGet(recordKeys.map(k => shadow(id, k)));
+      const saved = await recordDisk.multiGet(recordKeys.map(k => shadow(id, k)));
       for (const [i, [, data]] of saved.entries()) {
         if (data !== null) raw.set(recordKeys[i], JSON.parse(data) as string | null);
       }
       const restored: [string, string][] = [];
       raw.forEach((v,k) => { if (v !== null) restored.push([k,v]); });
       const absent = recordKeys.filter(k => raw.get(k) === null);
-      if (absent.length) await AsyncStorage.multiRemove(absent);
-      await AsyncStorage.multiSet([...restored,[ownerKey,id]]);
+      if (absent.length) await recordDisk.multiRemove(absent);
+      await recordDisk.multiSet([...restored,[ownerKey,id]]);
+      await recordDisk.multiRemove(recordKeys.map(k => shadow(id,k)));
     }
     const prefix = basePrefix(id);
-    const keys = (await AsyncStorage.getAllKeys()).filter(k => k.startsWith(prefix));
+    const keys = (await recordDisk.getAllKeys()).filter(k => k.startsWith(prefix));
     const base = new Map<string, Row>();
-    for (const [, value] of await AsyncStorage.multiGet(keys)) {
+    for (const [, value] of await recordDisk.multiGet(keys)) {
       if (value) {
         const row = JSON.parse(value) as Row;
         base.set(row.record_key, row);
       }
     }
-    if (marker === null && previous === id) await AsyncStorage.setItem(ownerKey,id);
-    replica = { id, raw, base, records: {}, changed: new Set(recordKeys) };
+    if (marker === null && previous === id) await recordDisk.setItem(ownerKey,id);
+    replica = { id, raw, base, records: {}, changed: new Set(recordKeys), pendingDisk: new Set() };
     raw.forEach((value, key) => publish(key, value));
   });
 }
@@ -145,6 +151,20 @@ type Exchange = (known: Record<string, number>, changes: Change[]) => Promise<Ro
 export async function exchangeRecords(id: string, exchange: Exchange): Promise<boolean> {
   const r = replica;
   if (!r || r.id !== id) throw new Error('Account storage is not ready');
+  await queued;
+  // Retry a local I/O failure before acknowledging that version to the server.
+  if (r.pendingDisk.size) {
+    const pending = [...r.pendingDisk].map(key => [key,r.raw.get(key) ?? null] as const);
+    await ordered(async () => {
+      for (const [key,raw] of pending) {
+        if (r.raw.get(key) !== raw) continue;
+        if (raw === null) await recordDisk.removeItem(key);
+        else await recordDisk.setItem(key,raw);
+        if (r.raw.get(key) === raw) r.pendingDisk.delete(key);
+      }
+    });
+  }
+  if (r !== replica) return false;
   refreshRecords(r);
   const changes: Change[] = [];
   for (const key of new Set([...Object.keys(r.records), ...r.base.keys()])) {
@@ -184,16 +204,18 @@ export async function exchangeRecords(id: string, exchange: Exchange): Promise<b
       if (raw === null) removes.push(key);
       else pairs.push([key,raw]);
     }
-    if (removes.length) await AsyncStorage.multiRemove(removes);
-    if (pairs.length) await AsyncStorage.multiSet(pairs);
-    await AsyncStorage.multiSet(rows.map(row => [basePrefix(id) + row.record_key, JSON.stringify(row)]));
+    if (removes.length) await recordDisk.multiRemove(removes);
+    if (pairs.length) await recordDisk.multiSet(pairs);
+    await recordDisk.multiSet(rows.map(row => [basePrefix(id) + row.record_key, JSON.stringify(row)]));
   });
   r.records = nextRecords;
   for (const [key,raw] of updates) {
     r.raw.set(key,raw);
+    r.pendingDisk.add(key);
     publish(key,raw);
   }
   await persisted;
+  for (const [key,raw] of updates) if (r.raw.get(key) === raw) r.pendingDisk.delete(key);
   for (const row of rows) r.base.set(row.record_key,row);
   return true;
 }

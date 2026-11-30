@@ -1,4 +1,4 @@
-import { useQueries } from '@tanstack/react-query';
+import { focusManager, onlineManager, useQueries } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect, useRef } from 'react';
 
@@ -146,6 +146,16 @@ export function BackgroundSync() {
   useEffect(() => {
     if (settings.enabled) void requestReminderPermission();
   }, [settings.enabled]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!focusManager.isFocused() || !onlineManager.isOnline() || queryClient.isMutating()) return;
+      void queryClient.refetchQueries({
+        type: 'active', stale: true, predicate: query => query.queryKey[0] !== keys.update[0],
+      }, { cancelRefetch: false });
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => onExternalChange(() => void queryClient.invalidateQueries()), []);
 
