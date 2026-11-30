@@ -65,7 +65,7 @@ export function organizeSchema(listNames: string[], today: Temporal.PlainDate): 
   const json = obj({
     tasks: arr(obj({
       title: str('Short task title in Korean, as the owner would write it.'),
-      date: nullable(str('YYYY-MM-DD, only when the memo implies a day.')),
+      date: nullable(str('YYYY-MM-DD. Defaults to today unless the memo specifies another day.')),
       time: nullable(str('24-hour HH:MM, only when the memo names a time.')),
       list: names.length ? nullable({ type: 'string', enum: names }) : { type: 'null' },
       priority: { type: 'integer', enum: [1, 2, 3, 4], description: '1 highest, 4 none.' },
@@ -84,9 +84,7 @@ export function parseOrganized(raw: unknown, listNames: string[], today: Tempora
     const title = cleanText(item.title);
     if (!title) continue;
     const minutes = parseHHMM(item.time);
-    let date = parseIsoDate(item.date)?.toString() ?? null;
-    // A time without a day means today; the app cannot store a time on an undated task.
-    if (minutes !== null && !date) date = today.toString();
+    const date = parseIsoDate(item.date)?.toString() ?? today.toString();
     const listName = typeof item.list === 'string' ? listNames.find((name) => sameText(name, item.list as string)) ?? null : null;
     const priority = wholeIn(item.priority, 1, 4) ?? 4;
     const subtasks = list(item.subtasks).map((sub) => cleanText(sub)).filter((sub): sub is string => !!sub).slice(0, 20);
@@ -315,7 +313,7 @@ export function commandSchema({ listNames, taskIds, habitIds, today }: CommandCo
       task_id: validTaskIds.length ? nullable({ type: 'string', enum: validTaskIds }) : { type: 'null' },
       habit_id: validHabitIds.length ? nullable({ type: 'string', enum: validHabitIds }) : { type: 'null' },
       title: nullable(str('Task or habit title in Korean. Required for add_task and add_habit; set on update_task only to rename.')),
-      date: nullable(str('YYYY-MM-DD, or "clear" to remove the schedule on update_task.')),
+      date: nullable(str('YYYY-MM-DD (defaults to today on add_task), or "clear" to leave undated / remove schedule.')),
       time: nullable(str('24-hour HH:MM, or "clear" to make an existing task all-day on update_task.')),
       duration_minutes: nullable(int('Estimated minutes (1..1440), or 0 to clear on update_task.')),
       priority: nullable({ type: 'integer', enum: [1, 2, 3, 4], description: '1 highest, 4 none.' }),
@@ -368,8 +366,10 @@ export function parseCommandReply(raw: unknown, { listNames, taskIds, habitIds, 
       const title = cleanText(item.title);
       if (!title) continue;
       const minutes = parseCommandTime(item.time, false);
-      let date = parseCommandDate(item.date, false);
-      if (typeof minutes === 'number' && !date) date = today.toString();
+      const rawDate = parseCommandDate(item.date, true);
+      const date = rawDate === 'clear'
+        ? (typeof minutes === 'number' ? today.toString() : null)
+        : (rawDate ?? today.toString());
       const subtasks = list(item.subtasks).map((sub) => cleanText(sub)).filter((sub): sub is string => !!sub).slice(0, 20);
       actions.push({
         ...base,
