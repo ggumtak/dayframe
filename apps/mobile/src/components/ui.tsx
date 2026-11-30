@@ -15,7 +15,7 @@ import { useKeyHandler } from '@/features/keyboard/manager';
 import { matchesCombo } from '@/features/keyboard/normalize';
 import { KEY_PRIORITY } from '@/features/keyboard/types';
 import { haptic } from '@/lib/haptics';
-import { useLayout } from '@/lib/layoutContext';
+import { useLayout, useTopChromeHandlesSafeArea } from '@/lib/layoutContext';
 import { radius, space, SPRING_GENTLE, TIMING_FAST, TIMING_SHEET, type, useMotion, useTheme } from '@/theme';
 
 export type IconName = ComponentProps<typeof Feather>['name'];
@@ -54,9 +54,10 @@ export function Screen({ children, style, maxWidth }: { children: ReactNode; sty
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { column } = useLayout();
+  const topHandled = useTopChromeHandlesSafeArea();
   const columnMax = column.maxWidth === undefined ? undefined : maxWidth ?? column.maxWidth;
   return (
-    <View style={[{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top }, style]}>
+    <View style={[{ flex: 1, backgroundColor: colors.background, paddingTop: topHandled ? 0 : insets.top }, style]}>
       <View style={[styles.column, columnMax === undefined ? null : { maxWidth: columnMax }]}>{children}</View>
     </View>
   );

@@ -12,7 +12,7 @@ import { Icon, Txt } from '@/components/ui';
 import { usePendingWriteCount, useWritesStalled } from '@/data/client';
 import { useProfile } from '@/data/session';
 import { useTasks } from '@/data/tasks';
-import { GlobalFocusMiniBar, useFocusStatus } from '@/features/focus/runtime';
+import { useFocusStatus } from '@/features/focus/runtime';
 import { TAB_BAR_HEIGHT } from '@/features/quick-add/QuickAdd';
 import { claimableNotificationsCount } from '@/features/rpg/engine';
 import { useRpgState } from '@/features/rpg/store';
@@ -131,7 +131,6 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   const focusedRoute = state.routes[state.index];
   const focusedKey = focusedRoute?.key;
   const focusedName = focusedRoute?.name;
-  const isFocusTab = focusedName === 'focus';
 
   const initialHasParams = Boolean(focusedRoute?.params && Object.keys(focusedRoute.params as Record<string, unknown>).length > 0);
   const startupSettledRef = useRef(focusedName !== 'index' || initialHasParams);
@@ -183,7 +182,6 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
 
   return (
     <View>
-      <GlobalFocusMiniBar hidden={isFocusTab} />
       <View style={{ backgroundColor: colors.surface, borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }}>
         {!online ? (
           <View style={styles.offline} accessibilityLiveRegion="polite">

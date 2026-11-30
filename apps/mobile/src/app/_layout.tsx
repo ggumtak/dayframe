@@ -21,7 +21,8 @@ import { SessionProvider, useSession } from '@/data/session';
 import { CrashScreen } from '@/features/diagnostics/CrashScreen';
 import { installGlobalErrorHandlers } from '@/features/diagnostics/errorLog';
 import { preloadDiaryStores } from '@/features/diary/store';
-import { FocusRuntimeProvider, MINI_BAR_HEIGHT, useFocusStatus } from '@/features/focus/runtime';
+import { FocusLiveNotificationBridge, FocusLiveTopBar, useFocusTopBarVisible } from '@/features/focus/FocusLiveTopBar';
+import { FocusRuntimeProvider } from '@/features/focus/runtime';
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
 import { QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
@@ -30,7 +31,7 @@ import { RpgDailySync } from '@/features/rpg/RpgDailySync';
 import { preloadRpgStore } from '@/features/rpg/store';
 import { UpdateProvider } from '@/features/update/useUpdate';
 import { isConfigured } from '@/lib/env';
-import { LayoutProvider, useLayout } from '@/lib/layoutContext';
+import { LayoutProvider, TopChromeInsetContext, useLayout } from '@/lib/layoutContext';
 import { keepPhonesPortrait } from '@/lib/orientation';
 import { runSelfCheck } from '@/lib/selfCheck';
 import { fontExtraLight, ThemeProvider, useTheme } from '@/theme';
@@ -77,20 +78,37 @@ function Routes({ signedIn }: { signedIn: boolean }) {
   );
 }
 
+function SignedInShell() {
+  const topBarVisible = useFocusTopBarVisible();
+  return (
+    <TopChromeInsetContext.Provider value={topBarVisible}>
+      <FocusLiveNotificationBridge />
+      <FocusLiveTopBar />
+      <View style={{ flex: 1 }}>
+        <Routes signedIn />
+      </View>
+      <BackgroundSync />
+      <RpgDailySync />
+      <SignedInToast />
+      <RewardBurstOverlay />
+      <GlobalShortcuts />
+      <CommandPalette />
+      <ShortcutHelpSheet />
+    </TopChromeInsetContext.Provider>
+  );
+}
+
 function SignedInToast() {
   const { fabHidden } = useQuickAdd();
-  const { isActive } = useFocusStatus();
   const segments = useSegments() as readonly string[];
   const { column } = useLayout();
   const inTabs = segments[0] === '(tabs)';
-  const onFocusTab = inTabs && segments[1] === 'focus';
   const noFabTab = inTabs && (segments[1] === 'diary' || segments[1] === 'rpg');
-  const miniBarOffset = inTabs && isActive && !onFocusTab ? MINI_BAR_HEIGHT : 0;
-  // Lifts above BatchBar when multi-select hides the FAB, and leaves room for the FAB and focus mini-bar otherwise;
+  // Lifts above BatchBar when multi-select hides the FAB, and leaves room for the FAB otherwise;
   // on a tablet it stays inside the centred column.
   return (
     <ToastHost
-      bottomOffset={(fabHidden ? TAB_BAR_HEIGHT + 92 : TAB_BAR_HEIGHT) + miniBarOffset}
+      bottomOffset={fabHidden ? TAB_BAR_HEIGHT + 92 : TAB_BAR_HEIGHT}
       rightInset={column.inset + (fabHidden || noFabTab ? 0 : 70)}
       leftInset={column.inset}
     />
@@ -146,14 +164,7 @@ function App({ fontsReady }: { fontsReady: boolean }) {
           <KeyboardProvider>
             <FocusRuntimeProvider>
               <QuickAddProvider>
-                <Routes signedIn />
-                <BackgroundSync />
-                <RpgDailySync />
-                <SignedInToast />
-                <RewardBurstOverlay />
-                <GlobalShortcuts />
-                <CommandPalette />
-                <ShortcutHelpSheet />
+                <SignedInShell />
               </QuickAddProvider>
             </FocusRuntimeProvider>
           </KeyboardProvider>
