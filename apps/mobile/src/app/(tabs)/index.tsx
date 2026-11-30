@@ -5,12 +5,12 @@ import {
 } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 
+import { SortScrollContext } from '@/components/SortableList';
 import { Button, EmptyState, Loading, Screen, Txt } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
 import { useHabitDetails, useHabits } from '@/data/habits';
 import { byPosition, byPriority, bySchedule, useDoneToday, useProjects, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai';
-import { dayMet } from '@/features/habits/goal';
 import { WakeRoutineButton } from '@/features/habits/WakeRoutineButton';
 import { TodayHabits } from '@/features/habits/TodayHabits';
 import {
@@ -29,6 +29,8 @@ import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { Timeline } from '@/features/tasks/Timeline';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
+import { todayOrder } from '@/features/tasks/todayOrderStore';
+import { manualRank, withSectionOrder } from '@/features/tasks/todayOrder';
 import { TodayGroups } from '@/features/tasks/TodayGroups';
 import {
   buildShareText, buildTodayGroups, createTodayReuser, dayProgress, deriveToday, partitionDailyFocus, pickNowTask,
@@ -116,6 +118,8 @@ export default function Today() {
   const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
+  const scrollMetrics = useRef({ y: 0, max: 0 });
+  const sortScroll = useMemo(() => ({ ref: scrollRef, metrics: scrollMetrics }), []);
   useTabScrollTop('index', scrollRef);
   const { data: projects } = useProjects();
 
@@ -130,7 +134,7 @@ export default function Today() {
 
   const foldedGroups = useTodayFoldedGroups(todayIso);
   const overdueOpen = !foldedGroups.has('overdue-rows');
-  const { activeHabits, dailyHabits, weeklyHabits, habitDates } = useMemo(() => {
+  const { activeHabits, habitDates } = useMemo(() => {
     const habitDates = new Map<string, string>();
     const activeHabits = (habitData ?? []).filter(habit => {
       if (habit.archived_at) return false;
@@ -138,14 +142,10 @@ export default function Today() {
       habitDates.set(habit.timezone, day);
       return habit.start_date <= day;
     });
-    return { activeHabits, habitDates, dailyHabits: activeHabits.filter(h => h.cadence === 'daily'),
-      weeklyHabits: activeHabits.filter(h => h.cadence === 'weekly') };
+    return { activeHabits, habitDates };
   }, [habitData, prefs.dayStartHour, nowInstant]);
   const habitDetails = useHabitDetails(activeHabits);
-  const dailyDone = dailyHabits.filter(habit => dayMet(habit, habitDetails.get(habit.id)?.logs.find(
-    log => log.log_date === habitDates.get(habit.timezone)
-  ))).length;
-  const hasHabits = weeklyHabits.length > 0;
+  const hasHabits = activeHabits.length > 0;
   const dailyFocus = useDailyFocus(todayIso);
   useScreenDefaults({ dueToday: true });
 
@@ -163,13 +163,15 @@ export default function Today() {
   useFocusEffect(useCallback(() => () => setSelectedIds(null), []));
 
   const smartNowMs = sort === 'smart' ? minute * 60_000 : 0;
+  const savedOrder = todayOrder.useValue();
+  const compareManual = useMemo(() => manualRank(savedOrder), [savedOrder]);
   const compare = useMemo(() => {
-    if (sort === 'manual') return byPosition;
+    if (sort === 'manual') return (a: Task, b: Task) => compareManual(a, b) || byPosition(a, b);
     if (sort === 'priority') return byPriority;
     if (sort === 'schedule') return bySchedule;
     const context = { subtaskProgress, nowMs: smartNowMs };
     return (a: Task, b: Task) => bySmartRank(a, b, context);
-  }, [sort, subtaskProgress, smartNowMs]);
+  }, [sort, compareManual, subtaskProgress, smartNowMs]);
   const projectIds = useMemo(() => (projects ?? []).map((project) => project.id), [projects]);
 
   const [reuseToday] = useState(createTodayReuser);
@@ -196,11 +198,22 @@ export default function Today() {
     return pickNowTask(due, mitTasks, nowMinutes, ordered);
   }, [selecting, grouped, mitTasks, baseGroups, eveningTasks, restDue, due, nowMinutes]);
 
-  const mitList = useMemo(() => withoutTask(mitTasks, nowTask), [mitTasks, nowTask]);
+  const mitList = useMemo(() => {
+    const list = withoutTask(mitTasks, nowTask);
+    return sort === 'manual' ? [...list].sort(compareManual) : list;
+  }, [mitTasks, nowTask, sort, compareManual]);
   const dayList = useMemo(() => withoutTask(restDue, nowTask), [restDue, nowTask]);
   const eveningList = useMemo(() => withoutTask(eveningTasks, nowTask), [eveningTasks, nowTask]);
   const displayGroups = useMemo(() => groupsWithout(baseGroups, nowTask), [baseGroups, nowTask]);
-  const flatList = useMemo(() => [...mitList, ...dayList], [mitList, dayList]);
+  const flatList = useMemo(() => {
+    const rows = [...mitList, ...dayList];
+    return sort === 'manual' ? rows.sort(compareManual) : rows;
+  }, [mitList, dayList, sort, compareManual]);
+  const reorderToday = useCallback((rows: Task[]) => {
+    const visible = nowTask ? [nowTask, ...allVisibleToday.filter(t => t.id !== nowTask.id)] : allVisibleToday;
+    todayOrder.set(withSectionOrder(visible.map(taskId), rows.map(taskId)));
+    setSort('manual');
+  }, [nowTask, allVisibleToday, setSort]);
 
   const visibleListTasks = useMemo(() => {
     if (mainView !== 'list') return [];
@@ -225,7 +238,7 @@ export default function Today() {
 
   const remaining = overdue.length + due.length;
   const doneTopLevel = useMemo(() => groupDoneToday(done), [done]);
-  const progress = dayProgress(remaining + dailyHabits.length - dailyDone, doneTopLevel.length + dailyDone);
+  const progress = dayProgress(remaining, doneTopLevel.length);
 
   const selectedTasks = useMemo(
     () => (selectedIds ? allVisibleToday.filter((t) => selectedIds.has(t.id)) : []),
@@ -404,7 +417,7 @@ export default function Today() {
           <OverdueBar count={overdue.length} open={selecting || overdueOpen}
             onToggle={selecting ? undefined : () => toggleTodayGroupFold('overdue-rows', todayIso)}
             onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue} />
-          {selecting || overdueOpen ? <TaskRows model={listModel} tasks={overdue} variant="today"
+          {selecting || overdueOpen ? <TaskRows model={listModel} onOrderChange={reorderToday} tasks={overdue} variant="today"
             selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} /> : null}
         </> : <OverdueBar count={overdue.length} onOpen={() => openPlanning('overdue')} openLabel={`지난 일 ${overdue.length}개 정리`} separator />
       ) : null}
@@ -414,7 +427,7 @@ export default function Today() {
   const listCount = grouped
     ? mitList.length + displayGroups.length + eveningList.length
     : flatList.length + eveningList.length;
-  const emptyLine = listCount > 0 || dailyHabits.length > 0 || nowTask ? null : overdue.length > 0 ? null : done.length > 0 ? '모두 끝냈습니다' : '오늘 할 일 없음';
+  const emptyLine = listCount > 0 || nowTask ? null : overdue.length > 0 ? null : done.length > 0 ? '모두 끝냈습니다' : '오늘 할 일 없음';
 
   const timeline = (
     <Timeline
@@ -427,9 +440,16 @@ export default function Today() {
   );
 
   const list = (
-    <KeyboardAvoidingView behavior="padding" style={styles.single}>
+    <SortScrollContext.Provider value={sortScroll}><KeyboardAvoidingView behavior="padding" style={styles.single}>
       <ScrollView
         ref={scrollRef}
+        scrollEventThrottle={16}
+        onScroll={({ nativeEvent: e }) => {
+          scrollMetrics.current = { y: e.contentOffset.y, max: Math.max(0, e.contentSize.height - e.layoutMeasurement.height) };
+        }}
+        onContentSizeChange={(_w, h) => scrollRef.current?.measureInWindow((_x, _y, _width, height) => {
+          scrollMetrics.current.max = Math.max(0, h - height);
+        })}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
@@ -441,11 +461,11 @@ export default function Today() {
           <>
             {!selecting ? <QuickHabitsStrip /> : null}
             {top}
-            {habitsPosition === 'top' ? <TodayHabits habits={weeklyHabits} details={habitDetails} dates={habitDates} /> : null}
-            {!selecting && (dailyHabits.length > 0 || (nowTask && flatList.length > 0 && !grouped)) ? (
+            {habitsPosition === 'top' ? <TodayHabits habits={activeHabits} details={habitDetails} dates={habitDates} /> : null}
+            {!selecting && flatList.length > 0 && !grouped ? (
               <View style={styles.sectionHeader}>
                 <Txt variant="eyebrow" tone="muted" accessibilityRole="header">오늘 할 일</Txt>
-                <Txt variant="caption" tone="faint" tabular>{flatList.length + dailyHabits.length}</Txt>
+                <Txt variant="caption" tone="faint" tabular>{flatList.length}</Txt>
               </View>
             ) : null}
             {emptyLine ? (
@@ -454,36 +474,34 @@ export default function Today() {
               <>
                 {mitList.length ? (
                   <TaskRows
-                    model={listModel} tasks={mitList} variant="today"
+                    model={listModel} onOrderChange={reorderToday} tasks={mitList} variant="today"
                     selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                 ) : null}
                 {displayGroups.length ? (
                   <TodayGroups
                     groups={displayGroups} model={listModel} selectedIds={selectedIds} onToggleSelect={toggleSelect} onStartSelect={startSelect}
-                    focusedTaskId={cursor.focusedId} todayIso={todayIso} sortable={sort === 'manual'} />
+                    focusedTaskId={cursor.focusedId} todayIso={todayIso} onOrderChange={reorderToday} />
                 ) : null}
               </>
             ) : flatList.length ? (
-              // No drag here: one flat list mixes lists, and dragging would renumber them all (B2).
               <TaskRows
-                model={listModel} tasks={flatList} variant="today"
+                model={listModel} onOrderChange={reorderToday} tasks={flatList} variant="today"
                 selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
             ) : null}
-            {!selecting && dailyHabits.length > 0 ? <TodayHabits habits={dailyHabits} details={habitDetails} dates={habitDates} dailyList /> : null}
             {!emptyLine && eveningList.length ? (
               <>
                 <Txt variant="eyebrow" tone="faint" accessibilityRole="header" style={styles.evening}>저녁</Txt>
                 <TaskRows
-                  model={listModel} tasks={eveningList} variant="today"
+                  model={listModel} onOrderChange={reorderToday} tasks={eveningList} variant="today"
                   selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
               </>
             ) : null}
-            {habitsPosition === 'bottom' ? <TodayHabits habits={weeklyHabits} details={habitDetails} dates={habitDates} /> : null}
+            {habitsPosition === 'bottom' ? <TodayHabits habits={activeHabits} details={habitDetails} dates={habitDates} /> : null}
             {!selecting ? <DoneToday items={done} /> : null}
           </>
         )}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardAvoidingView></SortScrollContext.Provider>
   );
 
   return (

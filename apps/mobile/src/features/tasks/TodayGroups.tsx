@@ -15,7 +15,7 @@ import type { TodayGroup } from './todayList';
  * when folded rows include overdue ones), then the rows. No icon, count or "+" (DESIGN.md rules 7, 13, 17).
  */
 const GroupSection = memo(function GroupSection({
-  group, model, folded, selectedIds, onToggleSelect, focusedTaskId, todayIso, sortable,
+  group, model, folded, selectedIds, onToggleSelect, focusedTaskId, todayIso, onOrderChange,
 }: {
   group: TodayGroup;
   model: TaskListModel;
@@ -24,15 +24,12 @@ const GroupSection = memo(function GroupSection({
   onToggleSelect: (task: Task) => void;
   focusedTaskId?: string | null;
   todayIso?: string;
-  sortable?: boolean;
+  onOrderChange?: (tasks: Task[]) => void;
 }) {
   const { colors } = useTheme();
   const name = group.title ?? (group.projectId ? model.projectNames.get(group.projectId) ?? '목록' : '미분류');
   const count = group.overdue.length + group.due.length;
   const hiddenOverdue = folded && !group.danger ? group.overdue.length : 0;
-  // Positions are per list, so only a project group may be dragged into a new order (a mixed group would renumber
-  // tasks of several lists and scramble their order in 목록).
-  const canSort = !!sortable && !!group.hideProject;
   // One run of rows (overdue first) so the hairlines between them stay continuous; the 오늘 row shows the date itself.
   const rows = useMemo(() => [...group.overdue, ...group.due], [group.overdue, group.due]);
 
@@ -59,7 +56,7 @@ const GroupSection = memo(function GroupSection({
       </Pressable>
       {folded ? null : (
         <TaskRows
-          model={model} tasks={rows} hideProject={!!group.hideProject} sortable={canSort} variant="today"
+          model={model} tasks={rows} hideProject={!!group.hideProject} onOrderChange={onOrderChange} variant="today"
           selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} />
       )}
     </View>
@@ -75,12 +72,11 @@ interface TodayGroupsProps {
   todayIso?: string;
   /** Optional hoisted model from the parent screen so only one sheet tree is mounted. */
   model?: TaskListModel;
-  /** 직접 정렬: rows of project groups can be dragged (other groups mix lists, so they never are). */
-  sortable?: boolean;
+  onOrderChange?: (tasks: Task[]) => void;
 }
 
 function TodayGroupsContent({
-  groups, model, selectedIds, onToggleSelect, focusedTaskId, todayIso, sortable,
+  groups, model, selectedIds, onToggleSelect, focusedTaskId, todayIso, onOrderChange,
 }: Omit<TodayGroupsProps, 'onStartSelect' | 'model'> & { model: TaskListModel }) {
   const folded = useTodayFoldedGroups(todayIso);
   return (
@@ -89,7 +85,7 @@ function TodayGroupsContent({
         <GroupSection
           key={group.key} group={group} model={model} folded={!selectedIds && folded.has(group.key)}
           selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} todayIso={todayIso}
-          sortable={sortable} />
+          onOrderChange={onOrderChange} />
       ))}
     </View>
   );
@@ -111,7 +107,7 @@ export const TodayGroups = memo(function TodayGroups(props: TodayGroupsProps) {
       <TodayGroupsContent
         groups={props.groups} model={props.model} selectedIds={props.selectedIds}
         onToggleSelect={props.onToggleSelect} focusedTaskId={props.focusedTaskId} todayIso={props.todayIso}
-        sortable={props.sortable} />
+        onOrderChange={props.onOrderChange} />
     );
   }
   return <TodayGroupsWithOwnModel {...props} />;

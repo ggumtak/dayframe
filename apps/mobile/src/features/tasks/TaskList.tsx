@@ -219,6 +219,7 @@ export interface TaskRowsProps {
   hideProject?: boolean;
   /** Long-press rows to drag them into a new order (for lists sorted by position). */
   sortable?: boolean;
+  onOrderChange?: (tasks: Task[]) => void;
   /** When provided, the list enters multi-select mode for batch editing. */
   selectedIds?: Set<string> | null;
   onToggleSelect?: (task: Task) => void;
@@ -232,7 +233,7 @@ export interface TaskRowsProps {
 
 /** The rows of a task list without its sheets; see `useTaskListModel`. */
 export const TaskRows = memo(function TaskRows({
-  model, tasks, hideDate, hideProject, sortable, selectedIds, onToggleSelect, onSurface, focusedTaskId, variant,
+  model, tasks, hideDate, hideProject, sortable, onOrderChange, selectedIds, onToggleSelect, onSurface, focusedTaskId, variant,
 }: TaskRowsProps) {
   const { colors, taskTitleFace } = useTheme();
   const {
@@ -241,7 +242,7 @@ export const TaskRows = memo(function TaskRows({
   } = model;
   const [expandedDone, setExpandedDone] = useState<Set<string>>(() => new Set());
   const selecting = selectedIds !== null && selectedIds !== undefined;
-  const allowSort = !!sortable && !selecting;
+  const allowSort = (!!sortable || !!onOrderChange) && tasks.length > 1 && !selecting;
   const rowBackground = onSurface ? colors.surface : colors.background;
 
   const toggleDoneSubtasks = useCallback((parentId: string) => {
@@ -333,7 +334,7 @@ export const TaskRows = memo(function TaskRows({
       <SortableList
         items={tasks} keyOf={(task) => task.id}
         renderItem={(task, index) => renderTask(task, index === tasks.length - 1)}
-        onReorder={(ordered, moved) => reorder(positionsFor(ordered, moved))} onHold={setMenu} />
+        onReorder={onOrderChange ?? ((ordered, moved) => reorder(positionsFor(ordered, moved)))} onHold={setMenu} />
     );
   }
   return (
