@@ -366,7 +366,23 @@ export const TaskRow = memo(function TaskRow({
           today && styles.todayRow,
           { backgroundColor: selected ? colors.accentSoft : pressed ? colors.surfaceMuted : focused ? colors.accentSoft : onSurface ? colors.surface : colors.background },
         ]}>
-        {focused ? <View pointerEvents="none" style={[styles.focusBar, { backgroundColor: colors.accent }]} /> : null}
+        <View
+          pointerEvents="none"
+          style={[
+            styles.focusBar,
+            {
+              backgroundColor: focused
+                ? colors.accent
+                : late
+                  ? colors.hp
+                  : task.priority === 1
+                    ? colors.gold
+                    : task.priority === 2
+                      ? colors.xp
+                      : colors.accentSoft,
+            },
+          ]}
+        />
         <View style={[styles.check, { paddingTop: today ? 0 : metrics.checkTop }]}>
           {selectable ? (
             <View

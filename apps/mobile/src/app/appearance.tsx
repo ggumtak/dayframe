@@ -67,7 +67,7 @@ export default function Appearance() {
                       {selected ? <Icon name="check" size={16} color={colors.onAccent} /> : null}
                     </View>
                   </View>
-                  <Txt variant="caption" tone={selected ? 'default' : 'muted'} style={selected ? { fontWeight: '700' } : undefined}>
+                  <Txt variant="caption" tone={selected ? 'default' : 'muted'} style={[{ textAlign: 'center' }, selected ? { fontWeight: '700' } : undefined]}>
                     {palette.label}
                   </Txt>
                 </Pressable>

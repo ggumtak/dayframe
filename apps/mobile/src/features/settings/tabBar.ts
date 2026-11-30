@@ -7,7 +7,7 @@
 import type { IconName } from '@/components/ui';
 
 export const FIXED_TAB = 'index';
-export const MOVABLE_TABS = ['inbox', 'upcoming', 'habits', 'focus', 'diary'] as const;
+export const MOVABLE_TABS = ['rpg', 'inbox', 'upcoming', 'habits', 'focus', 'diary'] as const;
 
 export type MovableTab = (typeof MOVABLE_TABS)[number];
 export type TabName = typeof FIXED_TAB | MovableTab;
@@ -20,11 +20,11 @@ export interface TabBarConfig {
 }
 
 export const TAB_LABELS: Record<TabName, string> = {
-  index: '오늘', inbox: '목록', upcoming: '예정', habits: '습관', focus: '집중', diary: '일기',
+  index: '오늘', rpg: '퀘스트', inbox: '목록', upcoming: '예정', habits: '습관', focus: '집중', diary: '일기',
 };
 
 export const TAB_ICONS: Record<TabName, IconName> = {
-  index: 'sun', inbox: 'list', upcoming: 'calendar', habits: 'repeat', focus: 'clock', diary: 'book-open',
+  index: 'sun', rpg: 'shield', inbox: 'list', upcoming: 'calendar', habits: 'repeat', focus: 'clock', diary: 'book-open',
 };
 
 export const DEFAULT_TAB_BAR: TabBarConfig = { order: [...MOVABLE_TABS], hidden: [] };

@@ -33,8 +33,10 @@ import {
 } from '@/features/tasks/todayList';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { HeroHud } from '@/features/rpg/HeroHud';
+import { QuestPulseStrip } from '@/features/rpg/QuestPulseStrip';
+import { QuickHabitsStrip } from '@/features/rpg/QuickHabitsStrip';
 import { NowBlock } from '@/features/today/NowBlock';
-import { TodayHeader } from '@/features/today/TodayHeader';
 import {
   isTodayGrouping, isTodaySort, isTodayView, TodayMenu, type TodaySort, type TodayView,
 } from '@/features/today/TodayMenu';
@@ -414,6 +416,8 @@ export default function Today() {
             action={<Button label="다시 시도" kind="secondary" onPress={refresh} />} />
         ) : (
           <>
+            {!selecting ? <QuestPulseStrip /> : null}
+            {!selecting ? <QuickHabitsStrip /> : null}
             {top}
             {habitsPosition === 'top' ? <TodayHabits /> : null}
             {emptyLine ? (
@@ -455,7 +459,7 @@ export default function Today() {
 
   return (
     <Screen maxWidth={twoPane ? PANE_FRAME_MAX : undefined}>
-      <TodayHeader date={date} progress={progress} onMore={openMenu} onAi={openAssistant} moreActive={selecting} />
+      <HeroHud date={date} progress={progress} onMore={openMenu} onAi={openAssistant} moreActive={selecting} />
       <UpdateBanner />
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>

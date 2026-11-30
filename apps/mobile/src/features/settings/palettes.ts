@@ -1,20 +1,10 @@
 /**
- * Accent palettes the person can choose in 외관. Only the accent family changes; every neutral and the danger
- * red stay the same in every palette (src/theme/tokens.ts). Kept free of React Native so it can be tested.
- *
- * - `accent` fills the one primary button, the FAB, checked boxes and progress data (habit cells and rings).
- *   Text on it is `onAccent` (src/theme/tokens.ts) at 4.5:1 or more in both modes.
- * - `accentText` is the accent as text and icons on the page: links, the selected tab, a selected chip's label and
- *   the small `eyebrow` names ("지금", weekdays). It is a touch deeper than the fill on paper and a touch lighter at
- *   night, so it reads as text.
- * - `accentSoft` is the background of a selected chip or row, and nothing else.
- *
- * Every accent is muted (low OKLCH chroma) so it sits in the 타임페이지 look like a thin line of ink, not a signal
- * light. At night (밤) the fill is light with the page green as ink on it; on paper (종이) the fill is deep with
- * ivory on it. 금색 is the reference; 세이지, 강철 and 아이보리 follow the same rules.
+ * Accent palettes for Dayframe Quest (Habitica-inspired RPG theme).
+ * `royal` (아케인 퍼플) is the signature default; `gold`, `sage`, `steel`, and `ivory` remain selectable in 외관.
+ * Kept free of React Native so contrast & palette invariants can be unit-tested directly.
  */
 
-export type AccentId = 'gold' | 'sage' | 'steel' | 'ivory';
+export type AccentId = 'royal' | 'gold' | 'sage' | 'steel' | 'ivory';
 
 export interface AccentColors {
   accent: string;
@@ -29,14 +19,14 @@ export interface AccentPalette {
   dark: AccentColors;
 }
 
-export const DEFAULT_ACCENT: AccentId = 'gold';
+export const DEFAULT_ACCENT: AccentId = 'royal';
 
 /** Names for the light/dark/system choice, shared by 외관 and the 설정 row that summarises it. */
 export const MODE_LABELS = { system: '시스템', light: '라이트', dark: '다크' } as const;
 
 export type ThemeMode = keyof typeof MODE_LABELS;
 
-/** 밤 is the reference look (DESIGN.md), so a phone with nothing stored starts dark whatever the system says. */
+/** Dark Arcane Tavern is the default look when nothing is stored. */
 export const DEFAULT_MODE: ThemeMode = 'dark';
 
 /** Reads a stored light/dark/system choice; nothing stored (or anything unknown) is the dark default. */
@@ -46,31 +36,35 @@ export function parseThemeMode(stored: string | null | undefined): ThemeMode {
 
 export const ACCENTS: readonly AccentPalette[] = [
   {
-    id: 'gold', label: '금색',
-    light: { accent: '#8A6A1E', accentText: '#7D5F17', accentSoft: '#F0E7D0' },
-    dark: { accent: '#D2B676', accentText: '#D9C089', accentSoft: '#203A31' },
+    // Habitica's iconic royal purple!
+    id: 'royal', label: '아케인 퍼플',
+    light: { accent: '#6133B4', accentText: '#4F249E', accentSoft: '#EAE2FA' },
+    dark: { accent: '#B894FF', accentText: '#CEB4FF', accentSoft: '#2E2152' },
   },
   {
-    id: 'sage', label: '세이지',
-    light: { accent: '#4B694F', accentText: '#436147', accentSoft: '#E2EDE0' },
-    dark: { accent: '#A3C5A7', accentText: '#B2D1B5', accentSoft: '#22392C' },
+    id: 'gold', label: '황금 기사',
+    light: { accent: '#8A6314', accentText: '#75530E', accentSoft: '#F6EBD2' },
+    dark: { accent: '#F2C14E', accentText: '#F8D479', accentSoft: '#352A1E' },
   },
   {
-    id: 'steel', label: '강철',
-    light: { accent: '#466175', accentText: '#3E596C', accentSoft: '#E0E9F0' },
-    dark: { accent: '#A4BFD2', accentText: '#B6CEE0', accentSoft: '#20373C' },
+    id: 'sage', label: '에메랄드',
+    light: { accent: '#236F50', accentText: '#1A5E42', accentSoft: '#DEF2E9' },
+    dark: { accent: '#6CE0AB', accentText: '#8CEBC0', accentSoft: '#1B3431' },
   },
   {
-    // Monochrome: deep-green ink on paper, ivory at night.
-    id: 'ivory', label: '아이보리',
-    light: { accent: '#223B33', accentText: '#223B33', accentSoft: '#DDEADF' },
-    dark: { accent: '#E6DFCC', accentText: '#F7F0DB', accentSoft: '#283D36' },
+    id: 'steel', label: '사파이어',
+    light: { accent: '#275D9E', accentText: '#1F4E87', accentSoft: '#E0ECFA' },
+    dark: { accent: '#7DBBFF', accentText: '#9ECCFF', accentSoft: '#1D2D49' },
+  },
+  {
+    id: 'ivory', label: '문라이트',
+    light: { accent: '#352958', accentText: '#2A1F4A', accentSoft: '#E5DFF5' },
+    dark: { accent: '#E5DEFA', accentText: '#F4F0FF', accentSoft: '#2E2647' },
   },
 ];
 
 /**
- * Accents earlier versions offered (파랑, 청록, 보라, 슬레이트, and before them 초록, 주황, 분홍). They belonged to the
- * old cool look; a stored choice of any of them reads back as 금색.
+ * Legacy accent IDs from earlier versions; any stored retired ID reads back as the Habitica default (`royal`).
  */
 export const RETIRED_ACCENTS: readonly string[] = ['blue', 'teal', 'purple', 'slate', 'green', 'orange', 'pink'];
 

@@ -12,6 +12,8 @@ import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/Routine
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
+import { QuickHabitsStrip } from '@/features/rpg/QuickHabitsStrip';
+import { rewardHabitCheckIn, undoRpgReward } from '@/features/rpg/store';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
 import { deviceTimeZone, logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
@@ -182,7 +184,12 @@ export default function Habits() {
             if (next.reaches) haptic.success();
             else haptic.light();
             habitActions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
+            const streak = details.get(habit.id)?.stats?.current_streak ?? 0;
+            const rpgToken = next.status === 'completed' && next.count > todayCount
+              ? rewardHabitCheckIn(habit, { streak, todayIso: date })
+              : null;
             showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
+              undoRpgReward(rpgToken);
               habitActions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
             });
           }
@@ -230,6 +237,9 @@ export default function Habits() {
           ref={scrollRef}
           contentContainerStyle={{ padding: space.lg, paddingBottom: FAB_CLEARANCE, gap: space.lg, flexGrow: 1 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
+          <View style={{ marginHorizontal: -space.lg }}>
+            <QuickHabitsStrip />
+          </View>
           {habits.length ? (
             <>
               <View style={[styles.weekStrip, { borderBottomColor: colors.border }]}>

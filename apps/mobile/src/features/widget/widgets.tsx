@@ -13,15 +13,14 @@ interface Palette {
   border: Hex; track: Hex;
 }
 
-// The app's own tokens (src/theme/tokens.ts, 타임페이지), copied because widgets are drawn natively, outside the
-// theme. The same budget as the app: neutral rows, the accent only for the add button and progress, red only overdue.
+// Mirrored from src/theme/tokens.ts (Habitica RPG palette) for native Android home-screen widgets.
 const light: Palette = {
-  background: '#F5F0E4', text: '#14251F', muted: '#3B4B43', faint: '#56655C', control: '#68766A', accent: '#8A6A1E', accentText: '#8A6A1E',
-  onAccent: '#FFFCF4', danger: '#B2412F', border: '#DDD5C3', track: '#FAF6EC',
+  background: '#F3F0FA', text: '#19122E', muted: '#423763', faint: '#5A4F7C', control: '#695D89', accent: '#6133B4', accentText: '#4F249E',
+  onAccent: '#FEFDFF', danger: '#B82537', border: '#D5CCE8', track: '#FAF8FF',
 };
 const dark: Palette = {
-  background: '#0E201C', text: '#EFE9DA', muted: '#A8BAB2', faint: '#7D958D', control: '#7D958D', accent: '#D2B676', accentText: '#D2B676',
-  onAccent: '#0E201C', danger: '#EBA08C', border: '#26413A', track: '#132823',
+  background: '#130F21', text: '#F6F3FF', muted: '#C3B9E0', faint: '#A196C4', control: '#968AC0', accent: '#B894FF', accentText: '#CEB4FF',
+  onAccent: '#130F21', danger: '#FF8A90', border: '#3F3468', track: '#1C1630',
 };
 
 function palettesFor(accent: AccentId = DEFAULT_ACCENT): { light: Palette; dark: Palette } {

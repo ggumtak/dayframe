@@ -12,6 +12,7 @@ export const COLOR_ALLOW_LIST: readonly { path: string; why: string }[] = [
   { path: 'src/features/tasks/listColors.ts', why: 'the muted list palette and the stored hexes it maps from' },
   { path: 'src/features/habits/palette.ts', why: 'stored habit colours (kept as data, no longer drawn)' },
   { path: 'src/components/art/', why: 'artwork maths and preview samples; the art reads its colours from the theme' },
+  { path: 'src/features/rpg/sprites.ts', why: 'pixel-art SVG sprite palettes (heroes, pets, mounts, bosses, chests)' },
   { path: 'src/features/widget/', why: 'home-screen widgets are drawn natively, outside React and the theme' },
   { path: 'src/features/reminders/notify.ts', why: 'the Android notification accent colour is a native setting' },
 ];

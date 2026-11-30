@@ -9,7 +9,7 @@ import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import { priorityMarkStyle, radius, space, useTheme } from '@/theme';
 
-/** Today's next task uses the same check-off and detail gestures as the list below it. */
+/** Today's active priority quest card with Habitica-style value stripe and instant reward preview. */
 export function NowBlock({ task, timeFormat, onOpen, onComplete, onMenu, focused }: {
   task: Task;
   timeFormat: TimeFormat;
@@ -25,10 +25,30 @@ export function NowBlock({ task, timeFormat, onOpen, onComplete, onMenu, focused
   const when = late ? formatDue(task, timeFormat) : minutes !== null ? formatTime(minutes, timeFormat) : null;
   const duration = task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;
   const mark = priorityMark(task.priority);
+  const stripeColor = late ? colors.hp : task.priority === 1 ? colors.gold : colors.accent;
+  const estXp = Math.round(18 * (task.priority === 1 ? 1.55 : task.priority === 2 ? 1.3 : 1) * (late ? 1.4 : 1));
+  const estGold = Math.round(11 * (task.priority === 1 ? 1.55 : task.priority === 2 ? 1.3 : 1) * (late ? 1.4 : 1));
 
   return (
-    <View style={[styles.block, { backgroundColor: focused ? colors.accentSoft : colors.surface, borderColor: colors.border }]}>
-      <Txt variant="eyebrow" tone="accent" accessibilityRole="header">지금</Txt>
+    <View
+      style={[
+        styles.block,
+        {
+          backgroundColor: focused ? colors.accentSoft : colors.surface,
+          borderColor: late ? colors.hp : colors.border,
+          borderLeftColor: stripeColor,
+        },
+      ]}>
+      <View style={styles.headRow}>
+        <Txt variant="eyebrow" style={{ color: stripeColor }} accessibilityRole="header">
+          {late ? '🔥 지금 처치 퀘스트' : '⚔️ 지금 퀘스트'}
+        </Txt>
+        <View style={[styles.rewardPill, { backgroundColor: colors.xpSoft }]}>
+          <Txt variant="caption" style={{ color: colors.xp, fontWeight: '800' }} tabular>
+            +{estXp}XP · +{estGold}G
+          </Txt>
+        </View>
+      </View>
       <View style={styles.row}>
         <Checkbox checked={false} size={26} label={task.title + ' 완료'} onPress={() => onComplete(task)} />
         <Pressable
@@ -63,11 +83,13 @@ export function NowBlock({ task, timeFormat, onOpen, onComplete, onMenu, focused
 
 const styles = StyleSheet.create({
   block: {
-    marginHorizontal: space.lg, marginTop: space.lg, marginBottom: space.sm,
-    paddingHorizontal: space.lg, paddingVertical: space.md,
-    borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth,
+    marginHorizontal: space.lg, marginTop: space.md, marginBottom: space.xs,
+    paddingHorizontal: space.md, paddingVertical: space.md,
+    borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, borderLeftWidth: 4,
   },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48, marginTop: space.sm },
+  headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
+  rewardPill: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 46, marginTop: space.xs },
   body: { flex: 1 },
   meta: { marginTop: space.xs },
 });

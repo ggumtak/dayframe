@@ -25,6 +25,7 @@ export type KeyPriority = (typeof KEY_PRIORITY)[keyof typeof KEY_PRIORITY];
 
 export type ShortcutContextId =
   | 'today'
+  | 'rpg'
   | 'inbox'
   | 'upcoming'
   | 'habits'
