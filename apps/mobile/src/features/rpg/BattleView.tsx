@@ -1,4 +1,4 @@
-// Quest HQ — Hero HUD, Daily Pulse (Attendance/Chests/Pet Adventure), Boss Raid, Class Skills & 7-Day Attendance.
+// Quest HQ — Hero HUD, Daily Pulse (Attendance/Chests/Pet Adventure), Live Animated Boss Battle Arena, Class Skills & 7-Day Attendance.
 import { memo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -8,6 +8,7 @@ import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
+import { BattleScene } from './BattleScene';
 import {
   bossForIndex,
   CLASS_BY_ID,
@@ -16,8 +17,8 @@ import {
   POTION_BY_ID,
   SPECIES_BY_ID,
 } from './catalog';
+import type { BattleLogEntry } from './engine';
 import { HeroHud } from './HeroHud';
-import { BossSpriteView } from './PixelArt';
 import { QuestPulseStrip } from './QuestPulseStrip';
 import {
   rpgCastSkill,
@@ -36,11 +37,10 @@ export const BattleView = memo(function BattleView({
   const rpg = useRpgState();
   const stats = useRpgStats();
   const [classSheet, setClassSheet] = useState(false);
-  const [hitPulse, setHitPulse] = useState(0);
+  const [liveTrigger, setLiveTrigger] = useState<{ key: number; entry: BattleLogEntry } | null>(null);
 
   const cls = CLASS_BY_ID.get(rpg.classId) ?? CLASSES[0];
   const boss = bossForIndex(rpg.bossIndex);
-  const bossPct = Math.max(0, Math.min(100, (rpg.bossHp / boss.maxHp) * 100));
   const todayIso = logicalToday(deviceTimeZone()).toString();
   const canClaimLogin = rpg.loginClaimedDate !== todayIso;
   const currentLoginDay = ((rpg.loginStreak - 1) % LOGIN_STREAK_REWARDS.length) + 1;
@@ -55,32 +55,25 @@ export const BattleView = memo(function BattleView({
       {/* Daily Quest Pulse: Faint revival, 1-tap attendance, Daily Treasure Chests, Pet Adventure status */}
       <QuestPulseStrip onOpenPets={onOpenPets} />
 
-      {/* Active Boss Raid Arena */}
+      {/* Active Boss Raid Arena with Live Animated 2D Pixel Battle Scene */}
       <Card style={[styles.sectionCard, { borderColor: colors.boss }]}>
         <View style={styles.rowBetween}>
-          <View>
+          <View style={{ flex: 1 }}>
             <Txt variant="caption" style={{ color: colors.boss, fontWeight: '800' }}>BOSS RAID · STAGE {boss.stage}</Txt>
             <Txt variant="heading">{boss.name}</Txt>
             <Txt variant="meta" tone="muted">{boss.subtitle}</Txt>
           </View>
-          <View style={[styles.bossSpriteBox, { backgroundColor: colors.bossSoft }]}>
-            <BossSpriteView bossIndex={rpg.bossIndex} size={74} hitPulse={hitPulse} />
+          <View style={[styles.atkBadge, { backgroundColor: colors.bossSoft }]}>
+            <Txt variant="caption" style={{ color: colors.boss, fontWeight: '800' }} tabular>
+              ⚔️ 공격력 {stats.bossDamageBase}
+            </Txt>
+            <Txt variant="caption" tone="muted" tabular>
+              HP {rpg.bossHp}/{boss.maxHp}
+            </Txt>
           </View>
         </View>
 
-        <View style={{ gap: 6 }}>
-          <View style={styles.rowBetween}>
-            <Txt variant="smallStrong" style={{ color: colors.boss }} tabular>
-              보스 HP {rpg.bossHp} / {boss.maxHp}
-            </Txt>
-            <Txt variant="caption" tone="muted" tabular>
-              예상 기본 공격력 {stats.bossDamageBase}
-            </Txt>
-          </View>
-          <View style={[styles.bossBarTrack, { backgroundColor: colors.bossSoft }]}>
-            <View style={[styles.bossBarFill, { width: `${bossPct}%`, backgroundColor: colors.boss }]} />
-          </View>
-        </View>
+        <BattleScene liveTrigger={liveTrigger} />
 
         <View style={[styles.lootPreview, { backgroundColor: colors.surfaceMuted }]}>
           <Txt variant="caption" tone="muted" style={{ fontWeight: '700' }}>처치 보상</Txt>
@@ -100,7 +93,7 @@ export const BattleView = memo(function BattleView({
         ) : null}
       </Card>
 
-      {/* Class Skills (MP Spenders!) */}
+      {/* Class Skills (MP Spenders -> Live Arena Animation!) */}
       <View style={{ gap: space.sm }}>
         <View style={styles.rowBetween}>
           <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{cls.emoji} {cls.name} 액티브 스킬</Txt>
@@ -120,8 +113,9 @@ export const BattleView = memo(function BattleView({
                     showToast(`마나가 부족합니다 (필요 ${skill.mpCost} MP). 할 일을 완료하면 마나가 차요!`);
                     return;
                   }
-                  if (rpgCastSkill(skill.id)) {
-                    setHitPulse((p) => p + 1);
+                  const entry = rpgCastSkill(skill.id);
+                  if (entry) {
+                    setLiveTrigger((prev) => ({ key: (prev?.key ?? 0) + 1, entry }));
                   }
                 }}
                 style={({ pressed }) => [
@@ -235,9 +229,7 @@ const styles = StyleSheet.create({
   wrap: { gap: space.md },
   sectionCard: { gap: space.md, borderWidth: 1.5 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
-  bossSpriteBox: { padding: space.sm, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
-  bossBarTrack: { height: 12, borderRadius: radius.pill, overflow: 'hidden' },
-  bossBarFill: { height: '100%', borderRadius: radius.pill },
+  atkBadge: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.md, alignItems: 'flex-end', gap: 2 },
   lootPreview: { padding: space.sm, borderRadius: radius.md, gap: 2 },
   reportPill: { padding: space.sm, borderRadius: radius.md },
   skillGrid: { flexDirection: 'row', gap: space.sm },

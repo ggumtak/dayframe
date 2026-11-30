@@ -186,7 +186,7 @@ export default function Habits() {
             habitActions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
             const streak = details.get(habit.id)?.stats?.current_streak ?? 0;
             const rpgToken = next.status === 'completed' && next.count > todayCount
-              ? rewardHabitCheckIn(habit, { streak, todayIso: date })
+              ? rewardHabitCheckIn(habit, { streak, todayIso: date, step: next.count })
               : null;
             showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
               undoRpgReward(rpgToken);

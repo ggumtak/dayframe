@@ -112,7 +112,7 @@ export function describeBackup(backup: BackupFile): string {
       // Ignore malformed device backup value.
     }
   }
-  const rpgRaw = backup.device['dayframe-rpg-state-v1'];
+  const rpgRaw = backup.device['dayframe-rpg-state-v2'] ?? backup.device['dayframe-rpg-state-v1'];
   if (rpgRaw) {
     try {
       const parsed = JSON.parse(rpgRaw) as { level?: unknown };

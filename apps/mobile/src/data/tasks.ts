@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMemo, useSyncExternalStore } from 'react';
 
+import { revertTaskCompletion } from '@/features/rpg/store';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { api, ApiFailure, rejectsField } from '@/lib/api';
 import { deviceTimeZone, dueDate, logicalDayStart, logicalToday, sameInstant, Temporal } from '@/lib/dates';
@@ -707,7 +708,12 @@ export function useTaskActions() {
       id: task.id, request_id: uuid(), expected_updated_at: task.updated_at, occurrence_due_at: task.due_at,
       completed_at: new Date().toISOString(),
     }),
-    reopen: (task: Task) => reopen(task),
+    reopen: (task: Task, options?: { skipRpgRevert?: boolean }) => {
+      if (!options?.skipRpgRevert) {
+        revertTaskCompletion(task.id, task.occurrence_at ?? task.due_at);
+      }
+      reopen(task);
+    },
     remove: (id: string) => remove(id),
     reorder: (vars: ReorderVars) => reorder(vars),
     rescheduleOverdue: () => rescheduleOverdue(),

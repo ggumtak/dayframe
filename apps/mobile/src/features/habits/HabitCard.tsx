@@ -71,9 +71,14 @@ export function HabitAdjustSheet({
     if (!habit) return;
     const prevStatus = todayLog?.status ?? null;
     const prevCount = todayLog?.count ?? 0;
+    const prevCompleted = prevStatus === 'completed' ? prevCount : 0;
     if (closeAfter) onClose();
     actions.setLog({ habitId: habit.id, date, status: nextStatus, count: nextCount });
+    const rpgToken = nextStatus === 'completed' && nextCount > prevCompleted
+      ? rewardHabitCheckIn(habit, { todayIso: date, step: nextCount })
+      : null;
     showHabitUndoToast(message, () => {
+      undoRpgReward(rpgToken);
       actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
     });
   };
@@ -317,7 +322,7 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
     else haptic.light();
     actions.setLog({ habitId: habit.id, date: activeDate, status: next.status, count: next.count });
     const rpgToken = next.status === 'completed' && next.count > todayCount
-      ? rewardHabitCheckIn(habit, { streak, todayIso: activeDate })
+      ? rewardHabitCheckIn(habit, { streak, todayIso: activeDate, step: next.count })
       : null;
     showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
       undoRpgReward(rpgToken);

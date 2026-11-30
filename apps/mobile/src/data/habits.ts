@@ -2,6 +2,7 @@ import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
 import { periodProgress, periodStart } from '@/features/habits/goal';
+import { revertHabitCheckIn } from '@/features/rpg/store';
 import { api, ApiFailure } from '@/lib/api';
 import { today } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
@@ -142,6 +143,15 @@ export function useHabitActions() {
     archive: (id: string) => update({ id, archive: true }),
     unarchive: (id: string) => update({ id, archive: false }),
     remove: (id: string) => remove(id),
-    setLog,
+    setLog: (vars: SetHabitLogVars) => {
+      const before = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(vars.habitId)) ?? [];
+      const prevLog = before.find((log) => log.log_date === vars.date);
+      const prevCompleted = prevLog?.status === 'completed' ? prevLog.count : 0;
+      const nextCompleted = vars.status === 'completed' ? vars.count : 0;
+      if (nextCompleted < prevCompleted) {
+        revertHabitCheckIn(vars.habitId, vars.date, nextCompleted);
+      }
+      setLog(vars);
+    },
   }), [create, update, remove, setLog]);
 }
