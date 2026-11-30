@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
 export interface LocalStoreOptions<T> {
@@ -87,13 +87,13 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     if (loaded) return;
     loaded = true;
     const gen = resetGeneration;
-    AsyncStorage.getItem(key)
+    recordStorage.getItem(key)
       .then((raw) => {
         if (gen !== resetGeneration) return;
         hydrated = true;
         if (raw === null) {
           if (changedBeforeLoad && mergeOnHydrate) {
-            AsyncStorage.setItem(key, serialize(value)).catch(() => {});
+            recordStorage.setItem(key, serialize(value)).catch(() => {});
           }
           return;
         }
@@ -102,7 +102,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
           stored = parse(raw);
         } catch {
           if (changedBeforeLoad && mergeOnHydrate) {
-            AsyncStorage.setItem(key, serialize(value)).catch(() => {});
+            recordStorage.setItem(key, serialize(value)).catch(() => {});
           }
           return;
         }
@@ -111,7 +111,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
           const merged = mergeOnHydrate(stored, value);
           const changed = !equals(merged, value);
           value = merged;
-          AsyncStorage.setItem(key, serialize(merged)).catch(() => {});
+          recordStorage.setItem(key, serialize(merged)).catch(() => {});
           if (changed) notify();
           return;
         }
@@ -150,7 +150,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     // When mergeOnHydrate is provided and disk hydration hasn't completed yet, defer writing to disk
     // until hydration finishes and merges the persisted history with this early write.
     if (hydrated || !mergeOnHydrate) {
-      AsyncStorage.setItem(key, serialize(resolved)).catch(() => {});
+      recordStorage.setItem(key, serialize(resolved)).catch(() => {});
     }
   };
 
@@ -169,7 +169,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
       value = initial;
       notify();
     }
-    await AsyncStorage.removeItem(key).catch(() => {});
+    await recordStorage.removeItem(key).catch(() => {});
   };
 
   const reload = async (): Promise<void> => {
@@ -180,7 +180,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     hydrated = true;
     changedBeforeLoad = false;
     try {
-      const raw = await AsyncStorage.getItem(key);
+      const raw = await recordStorage.getItem(key);
       if (gen !== reloadGeneration) return;
       const next = raw === null ? initial : parse(raw);
       if (equals(next, value)) return;
@@ -193,6 +193,17 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
 
   const store: LocalStore<T> = { get, set, subscribe, useValue, reset, reload };
   if (accountScoped) {
+    onRecordChange(key, raw => {
+      resetGeneration += 1;
+      reloadGeneration += 1;
+      loaded = hydrated = true;
+      changedBeforeLoad = false;
+      const next = raw === null ? initial : parse(raw);
+      if (!equals(value, next)) {
+        value = next;
+        notify();
+      }
+    });
     registerAccountStoreReset(() => store.reset());
     registerAccountStoreReload(() => store.reload());
   }

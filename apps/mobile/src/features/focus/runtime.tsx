@@ -371,7 +371,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     setDurationOverrideState(clampDurationMinutes(minutes));
   }, []);
 
-  const start = useCallback((override?: { target?: FocusTarget; minutes?: number | null; mode?: FocusMode }) => {
+  const start = useCallback((override?: { target?: FocusTarget; minutes?: number | null; mode?: FocusMode; sessionId?: string }) => {
     haptic.medium();
     endRest();
     setFocusSessionMod(EMPTY_SESSION_MOD);
@@ -385,6 +385,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     pendingStartMetaRef.current = { mode: useMode, prefs: runPrefs };
     if (!isStopwatch) scheduleRunningAlert(seconds, seconds, runPrefs, pomodoroRoundsToday);
     actions.start({
+      id: override?.sessionId,
       planned_seconds: seconds,
       ...(useTarget?.kind === 'task' ? { task_id: useTarget.id } : useTarget?.kind === 'habit' ? { habit_id: useTarget.id } : {}),
     });
@@ -396,6 +397,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const earned = nextBreak(runPrefs, roundsBefore);
     if (!earned) return;
     const endsAt = from + earned.seconds * 1000;
+    // Both devices finishing the same break must enqueue the same next round.
+    const tail = (parseInt(session.id.slice(-8), 16) + 1) >>> 0;
+    const nextSessionId = session.id.slice(0, -8) + tail.toString(16).padStart(8, '0');
     const nextFocusMinutes = clampDurationMinutes(Math.round(session.planned_seconds / 60)) ?? runPrefs.focusMinutes;
     const nextTarget: FocusTarget = session.task_id
       ? { kind: 'task', id: session.task_id }
@@ -406,12 +410,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     // If the round and its break both ended shortly before waking up (within 30 min), auto-continue into next focus.
     if (endsAt <= nowMs) {
       if (nowMs - endsAt <= 30 * 60_000) {
-        start({ mode: 'pomodoro', target: nextTarget, minutes: nextFocusMinutes });
+        start({ mode: 'pomodoro', target: nextTarget, minutes: nextFocusMinutes, sessionId: nextSessionId });
       }
       return;
     }
     restStore.set({
-      endsAt,
+      nextSessionId, endsAt,
       seconds: earned.seconds,
       long: earned.long,
       autoNextFocus: true,
@@ -504,6 +508,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
               ? { kind: 'habit', id: finishedRest.habitId }
               : state.target;
           state.start({
+            sessionId: finishedRest?.nextSessionId,
             mode: 'pomodoro',
             target: nextTarget,
             minutes: finishedRest?.nextFocusMinutes ?? null,

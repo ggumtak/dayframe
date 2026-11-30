@@ -66,6 +66,7 @@ const config: ExpoConfig = {
   updates: { url: updatesUrl, enabled: true, checkAutomatically: 'ON_LOAD', fallbackToCacheTimeout: 0, ...codeSigning() },
   plugins: [
     'expo-router',
+    './plugins/withAccountStorage.cjs',
     ['expo-build-properties', {
       android: {
         // Native libraries are stored compressed in the APK (about a third of their size) and unpacked once at

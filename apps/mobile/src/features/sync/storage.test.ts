@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+
+import { diaryKey } from './records.ts';
+
+test('two device stores converge after migration, offline edits, deletion, and switching accounts', async () => {
+  // Each replica uses its own disk, as on two separate phones. Run the production exchange loop.
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === './disk.ts') {
+      const target = next(specifier, context);
+      return { ...target, url: target.url + new URL(context.parentURL!).search };
+    }
+    if (specifier !== '@react-native-async-storage/async-storage') return next(specifier, context);
+    const device = new URL(context.parentURL!).searchParams.get('device');
+    const source = `
+      const data = new Map();
+      export default {
+        getAllKeys: async () => [...data.keys()],
+        multiGet: async keys => keys.map(k => [k, data.get(k) ?? null]),
+        multiSet: async pairs => pairs.forEach(([k,v]) => data.set(k,v)),
+        multiRemove: async keys => keys.forEach(k => data.delete(k)),
+        getItem: async k => data.get(k) ?? null,
+        setItem: async (k,v) => { data.set(k,v); },
+        removeItem: async k => { data.delete(k); }
+      };
+    `;
+    return { shortCircuit:true, url:'data:text/javascript,' + encodeURIComponent(source) + '#' + device };
+  } });
+  try {
+    const device = (name: string) => import('./storage.ts?device=' + name) as Promise<typeof import('./storage.ts')>;
+    const a = await device('a'), b = await device('b');
+    const day = '2026-11-30';
+    const write = (d: typeof a, content: string) => d.recordStorage.setItem(diaryKey, JSON.stringify({[day]:{date:day,content}}));
+    const read = async (d: typeof a) => JSON.parse(await d.recordStorage.getItem(diaryKey) ?? '{}')[day];
+    await write(a,'기존 기록');
+    await a.bindRecords('owner','owner');
+    await b.bindRecords('owner','owner');
+    const rows = new Map();
+    type Exchange = Parameters<typeof a.exchangeRecords>[1];
+    const exchange: Exchange = async (known,patch) => {
+      for (const c of patch) {
+        const rev = rows.get(c.key)?.revision ?? 0;
+        if (c.revision === rev) rows.set(c.key,{record_key:c.key,revision:rev+1,payload:c.value});
+      }
+      return [...rows.values()].filter(r => known[r.record_key] !== r.revision);
+    };
+    const sync = async (d: typeof a) => { while(await d.exchangeRecords('owner',exchange)) { /* drain */ } };
+    await sync(a);
+    await sync(b);
+    assert.equal((await read(b)).content,'기존 기록');
+    await write(a,'휴대폰 편집');
+    await write(b,'태블릿 편집');
+    await sync(a);
+    await sync(b);
+    await sync(a);
+    assert.deepEqual(await read(a), await read(b));
+    assert.deepEqual((await read(a)).otherTexts,['휴대폰 편집']);
+    await a.recordStorage.removeItem(diaryKey);
+    await sync(a);
+    await sync(b);
+    assert.equal(await read(b),undefined);
+    // Several long diary days exceed the size of a single Android SQLite cursor row.
+    const days = Object.fromEntries(Array.from({length:25},(_,i) => {
+      const date = '2026-11-' + String(i+1).padStart(2,'0');
+      return [date,{date,content:'긴 기록'.repeat(12_000)}];
+    }));
+    const large = JSON.stringify(days);
+    await a.recordStorage.setItem(diaryKey,large);
+    await sync(a);
+    await sync(b);
+    assert.deepEqual(JSON.parse(await b.recordStorage.getItem(diaryKey) ?? '{}'),days);
+    await write(a,'오프라인 기록');
+    await a.detachRecords('owner');
+    await a.bindRecords('someone-else',null);
+    assert.equal(await read(a),undefined);
+    await a.detachRecords('someone-else');
+    await a.bindRecords('owner',null);
+    assert.equal((await read(a)).content,'오프라인 기록');
+    await sync(a);
+    await sync(b);
+    assert.equal((await read(b)).content,'오프라인 기록');
+  } finally { hooks.deregister(); }
+});

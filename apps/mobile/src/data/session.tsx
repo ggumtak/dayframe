@@ -5,6 +5,8 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { clearReminders } from '@/features/reminders/notify';
 import { bindPreferences, unbindPreferences } from '@/features/settings/accountPreferences';
 import { usePreferenceSync } from '@/features/settings/usePreferenceSync';
+import { bindRecords, detachRecords } from '@/features/sync/storage';
+import { useRecordSync } from '@/features/sync/useRecordSync';
 import { saveWidget } from '@/features/widget/render';
 import { api, errorMessage } from '@/lib/api';
 import { auth, AUTH_STORAGE_KEY } from '@/lib/auth';
@@ -37,13 +39,18 @@ async function storedAccount(): Promise<Account | null> {
 // account signs in or on an explicit sign-out, never because a token refresh failed while offline.
 let ownership: Promise<void> = Promise.resolve();
 function claimLocalData(account: Account, metadata?: unknown): Promise<void> {
-  ownership = ownership.then(async () => {
+  const claim = ownership.then(async () => {
     const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
-    if (previous && previous !== account.id) await clearLocalData();
+    if (previous !== account.id) {
+      await detachRecords(previous);
+      await clearLocalData();
+    }
+    await bindRecords(account.id, previous);
     await bindPreferences(account.id, previous, metadata);
     if (previous !== account.id) await AsyncStorage.setItem(ACCOUNT_KEY, account.id);
-  }).catch(() => {});
-  return ownership;
+  });
+  ownership = claim.catch(() => {});
+  return claim;
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
@@ -51,6 +58,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [isLoading, setLoading] = useState(isConfigured);
 
   usePreferenceSync(account?.id);
+  useRecordSync(account?.id);
 
   useEffect(() => {
     if (!isConfigured) return;
@@ -66,6 +74,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           if (!active || version !== request) return;
           setAccount((current) => (current?.id === next.id && current.email === next.email ? current : next));
           setLoading(false);
+        }).catch(() => {
+          if (!active || version !== request) return;
+          setAccount(null);
+          setLoading(false);
+          showToast('계정 기록을 열지 못했습니다. 앱을 다시 열어 주세요.', { tone: 'error' });
         });
       } else {
         setAccount(null);
@@ -98,10 +111,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     account, isLoading,
     signOut: async () => {
       await auth.signOut({ scope: 'local' });
-      await clearLocalData();
+      ownership = ownership.then(async () => {
+        await detachRecords(await AsyncStorage.getItem(ACCOUNT_KEY));
+        await clearLocalData();
+        await AsyncStorage.removeItem(ACCOUNT_KEY);
+      });
+      await ownership;
       // Alerts and the widget must not keep showing this account's tasks.
       await Promise.all([clearReminders(), saveWidget(null)]);
-      await AsyncStorage.removeItem(ACCOUNT_KEY);
     },
   }), [account, isLoading]);
 

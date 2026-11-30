@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { recordStorage } from '@/features/sync/storage';
 import { readPreference, useParsedPreference, writePreference } from '@/features/settings/accountPreferences';
 
 import { type AiModelId, DEFAULT_MODEL, isModelId } from './models';
@@ -50,7 +50,7 @@ export interface CachedReview {
 
 export async function readCachedReview(): Promise<CachedReview | null> {
   try {
-    const raw = await AsyncStorage.getItem(REVIEW_KEY);
+    const raw = await recordStorage.getItem(REVIEW_KEY);
     if (!raw) return null;
     const value = JSON.parse(raw) as CachedReview;
     return value && value.review && typeof value.review.headline === 'string' && value.range ? value : null;
@@ -60,5 +60,5 @@ export async function readCachedReview(): Promise<CachedReview | null> {
 }
 
 export function saveCachedReview(review: CachedReview): void {
-  AsyncStorage.setItem(REVIEW_KEY, JSON.stringify(review)).catch(() => {});
+  recordStorage.setItem(REVIEW_KEY, JSON.stringify(review)).catch(() => {});
 }

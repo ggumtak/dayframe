@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -97,13 +97,16 @@ export default function Search() {
   const scrollRef = useRef<ScrollViewInstance>(null);
 
   useEffect(() => {
-    AsyncStorage.getItem(RECENT_KEY)
-      .then((raw) => {
-        if (!raw) return;
+    let active = true;
+    const apply = (raw: string | null) => {
+        if (!active) return;
+        if (!raw) { setRecent([]); return; }
         const parsed = JSON.parse(raw) as unknown;
         if (Array.isArray(parsed)) setRecent(parsed.filter((item): item is string => typeof item === 'string').slice(0, MAX_RECENT));
-      })
-      .catch(() => {});
+    };
+    void recordStorage.getItem(RECENT_KEY).then(apply).catch(() => {});
+    const unsubscribe = onRecordChange(RECENT_KEY, apply);
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   const recordRecent = useCallback((raw: string) => {
@@ -111,7 +114,7 @@ export default function Search() {
     if (!trimmed) return;
     setRecent((prev) => {
       const next = [trimmed, ...prev.filter((item) => item.toLowerCase() !== trimmed.toLowerCase())].slice(0, MAX_RECENT);
-      AsyncStorage.setItem(RECENT_KEY, JSON.stringify(next)).catch(() => {});
+      recordStorage.setItem(RECENT_KEY, JSON.stringify(next)).catch(() => {});
       return next;
     });
   }, []);
@@ -120,7 +123,7 @@ export default function Search() {
     haptic.tap();
     setRecent((prev) => {
       const next = prev.filter((item) => item !== target);
-      AsyncStorage.setItem(RECENT_KEY, JSON.stringify(next)).catch(() => {});
+      recordStorage.setItem(RECENT_KEY, JSON.stringify(next)).catch(() => {});
       return next;
     });
   }, []);
@@ -128,7 +131,7 @@ export default function Search() {
   const clearRecent = () => {
     haptic.tap();
     setRecent([]);
-    AsyncStorage.removeItem(RECENT_KEY).catch(() => {});
+    recordStorage.removeItem(RECENT_KEY).catch(() => {});
   };
 
   const toggleQuickFilter = useCallback((key: QuickFilterKey) => {

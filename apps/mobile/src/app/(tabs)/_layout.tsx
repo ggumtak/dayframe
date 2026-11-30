@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { recordStorage } from '@/features/sync/storage';
 import { onlineManager } from '@tanstack/react-query';
 import { Tabs, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { memo, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
@@ -176,7 +177,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   useEffect(() => {
     if (!startupSettledRef.current) return;
     if (isTabName(focusedName)) {
-      AsyncStorage.setItem(LAST_TAB_KEY, focusedName).catch(() => {});
+      recordStorage.setItem(LAST_TAB_KEY, focusedName).catch(() => {});
     }
   }, [focusedName]);
 
@@ -221,7 +222,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
                   } else if (!event.defaultPrevented) {
                     haptic.tap();
                     if (isTabName(route.name)) {
-                      AsyncStorage.setItem(LAST_TAB_KEY, route.name).catch(() => {});
+                      recordStorage.setItem(LAST_TAB_KEY, route.name).catch(() => {});
                     }
                     navigateToTab(route.key);
                   }

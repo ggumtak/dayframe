@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
 import { readPreference, useParsedPreference, writePreference } from '@/features/settings/accountPreferences';
@@ -37,7 +37,7 @@ const modListeners = new Set<() => void>();
 function ensureModLoaded() {
   if (modLoaded) return;
   modLoaded = true;
-  AsyncStorage.getItem(MOD_KEY)
+  recordStorage.getItem(MOD_KEY)
     .then((raw) => {
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<FocusSessionMod>;
@@ -54,11 +54,17 @@ function ensureModLoaded() {
     .catch(() => {});
 }
 
+onRecordChange(MOD_KEY, raw => {
+  modLoaded = true;
+  currentMod = raw ? JSON.parse(raw) : EMPTY_SESSION_MOD;
+  modListeners.forEach(listener => listener());
+});
+
 export function setFocusSessionMod(next: FocusSessionMod): void {
   currentMod = next;
   modListeners.forEach((listener) => listener());
-  if (!next.id) AsyncStorage.removeItem(MOD_KEY).catch(() => {});
-  else AsyncStorage.setItem(MOD_KEY, JSON.stringify(next)).catch(() => {});
+  if (!next.id) recordStorage.removeItem(MOD_KEY).catch(() => {});
+  else recordStorage.setItem(MOD_KEY, JSON.stringify(next)).catch(() => {});
 }
 
 export function useFocusSessionMod(): FocusSessionMod {

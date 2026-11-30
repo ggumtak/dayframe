@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
 import { cleanReminder, type TaskReminder } from './lead';
@@ -6,8 +6,7 @@ import { cleanReminder, type TaskReminder } from './lead';
 export type { TaskReminder };
 
 /**
- * Per-task alert timing and per-habit alert times. They live on this phone only: alerts are scheduled
- * here, and keeping them out of the shared data means the AI assistant and the server never see them.
+ * Account-synced alert timing. Each device schedules its own notifications.
  */
 export interface ReminderOverrides {
   tasks: Record<string, TaskReminder>;
@@ -22,7 +21,7 @@ const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 
 export function loadReminderOverrides(): Promise<ReminderOverrides> {
-  loaded ??= AsyncStorage.getItem(KEY)
+  loaded ??= recordStorage.getItem(KEY)
     .then((stored) => {
       const parsed = stored ? JSON.parse(stored) as Partial<ReminderOverrides> : {};
       // Values saved by older versions (0, 5, 10, 30, 60 or 'off') read back unchanged; anything unreadable is dropped.
@@ -39,11 +38,17 @@ export function loadReminderOverrides(): Promise<ReminderOverrides> {
   return loaded;
 }
 
+onRecordChange(KEY, raw => {
+  current = raw ? JSON.parse(raw) : { tasks: {}, habits: {} };
+  loaded = Promise.resolve(current);
+  notify();
+});
+
 function save(next: ReminderOverrides) {
   current = next;
   loaded = Promise.resolve(next);
   notify();
-  AsyncStorage.setItem(KEY, JSON.stringify(next)).catch(() => {});
+  recordStorage.setItem(KEY, JSON.stringify(next)).catch(() => {});
 }
 
 export function setTaskReminder(taskId: string, value: TaskReminder | null): void {

@@ -1,0 +1,72 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+// Android's CursorWindow cannot return an individual SQLite row larger than about 2 MB.
+// A diary assembled from two devices can exceed that even when both originals were readable.
+const chunkSize = 180_000;
+const marker = '~dayframe-record-parts:';
+const counts = new Map<string, number>();
+const partKey = (key: string, index: number) => 'record-parts/' + key + '/' + index;
+function count(raw: string | null) {
+  return raw?.startsWith(marker) ? Number(raw.slice(marker.length)) : 0;
+}
+
+async function multiGet(keys: readonly string[]): Promise<[string, string | null][]> {
+  const rows = await AsyncStorage.multiGet(keys);
+  const parts: string[] = [];
+  for (const [key, raw] of rows) {
+    const size = count(raw);
+    counts.set(key, size);
+    for (let i = 0; i < size; i++) parts.push(partKey(key,i));
+  }
+  const values = new Map(parts.length ? await AsyncStorage.multiGet(parts) : []);
+  return rows.map(([key,raw]) => {
+    const size = count(raw);
+    if (!size) return [key,raw];
+    const text: string[] = [];
+    for (let i = 0; i < size; i++) {
+      const part = values.get(partKey(key,i));
+      if (part == null) throw new Error('Missing account record part');
+      text.push(part);
+    }
+    return [key,text.join('')];
+  });
+}
+async function multiSet(rows: [string,string][]) {
+  const writes: [string,string][] = [];
+  const removed: string[] = [];
+  const next = new Map<string,number>();
+  for (const [key,raw] of rows) {
+    let size = 0;
+    if (raw.length > chunkSize) {
+      for (let start = 0; start < raw.length;) {
+        let end = Math.min(start + chunkSize, raw.length);
+        const last = raw.charCodeAt(end-1);
+        if (end < raw.length && last >= 0xd800 && last <= 0xdbff) end--;
+        writes.push([partKey(key,size++),raw.slice(start,end)]);
+        start = end;
+      }
+    }
+    writes.push([key, size ? marker + size : raw]);
+    next.set(key,size);
+    for (let i = size; i < (counts.get(key) ?? 0); i++) removed.push(partKey(key,i));
+  }
+  await AsyncStorage.multiSet(writes);
+  next.forEach((size,key) => counts.set(key,size));
+  if (removed.length) await AsyncStorage.multiRemove(removed);
+}
+async function multiRemove(keys: readonly string[]) {
+  const removed = [...keys];
+  for (const key of keys) {
+    for (let i = 0; i < (counts.get(key) ?? 0); i++) removed.push(partKey(key,i));
+    counts.delete(key);
+  }
+  await AsyncStorage.multiRemove(removed);
+}
+
+export const recordDisk = {
+  multiGet, multiSet, multiRemove,
+  getAllKeys: () => AsyncStorage.getAllKeys(),
+  getItem: async (key: string) => (await multiGet([key]))[0][1],
+  setItem: (key: string, raw: string) => multiSet([[key,raw]]),
+  removeItem: (key: string) => multiRemove([key]),
+};
