@@ -7,7 +7,7 @@ import { priorityMark, taskA11yLabel } from '@/features/tasks/priority';
 import { dueBucket, dueMinutes, formatDue, formatDurationMinutes, formatTime } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
-import { priorityMarkStyle, space, useTheme } from '@/theme';
+import { priorityMarkStyle, radius, space, useTheme } from '@/theme';
 
 /** Today's next task uses the same check-off and detail gestures as the list below it. */
 export function NowBlock({ task, timeFormat, onOpen, onComplete, onMenu, focused }: {
@@ -27,9 +27,9 @@ export function NowBlock({ task, timeFormat, onOpen, onComplete, onMenu, focused
   const mark = priorityMark(task.priority);
 
   return (
-    <View style={[styles.block, { borderBottomColor: colors.border }]}>
+    <View style={[styles.block, { backgroundColor: focused ? colors.accentSoft : colors.surface, borderColor: colors.border }]}>
       <Txt variant="eyebrow" tone="accent" accessibilityRole="header">지금</Txt>
-      <View style={[styles.row, focused && { backgroundColor: colors.accentSoft }]}>
+      <View style={styles.row}>
         <Checkbox checked={false} size={26} label={task.title + ' 완료'} onPress={() => onComplete(task)} />
         <Pressable
           accessibilityRole="button" accessibilityLabel={'지금 할 일: ' + taskA11yLabel(task.title, task.priority)}
@@ -63,7 +63,9 @@ export function NowBlock({ task, timeFormat, onOpen, onComplete, onMenu, focused
 
 const styles = StyleSheet.create({
   block: {
-    marginHorizontal: space.lg, paddingTop: space.xl, paddingBottom: space.lg, borderBottomWidth: StyleSheet.hairlineWidth,
+    marginHorizontal: space.lg, marginTop: space.lg, marginBottom: space.sm,
+    paddingHorizontal: space.lg, paddingVertical: space.md,
+    borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth,
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48, marginTop: space.sm },
   body: { flex: 1 },
