@@ -1,4 +1,5 @@
 <resources>
   <string name="dayframe_focus_guard_name">DayFrame 집중 앱 차단</string>
-  <string name="dayframe_focus_guard_description">설정한 뽀모도로나 루틴 중에 선택한 앱을 열면 홈 화면으로 돌아갑니다. 화면 내용과 메시지는 읽지 않습니다.</string>
+  <string name="dayframe_focus_guard_description">설정한 뽀모도로나 루틴 중에 선택한 앱을 열면 홈 화면으로 돌아갑니다. 루틴 실행 중에는 허용한 앱만 열립니다. 화면 내용과 메시지는 읽지 않습니다.</string>
+  <string name="dayframe_routine_listener_name">DayFrame 루틴 중 알림 숨김</string>
 </resources>

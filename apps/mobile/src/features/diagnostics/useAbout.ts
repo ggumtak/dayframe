@@ -1,9 +1,12 @@
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useMemo, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { showToast } from '@/lib/toast';
 
-import { appInfo, versionLines } from './appInfo';
+import FocusLiveNotification from '../../../modules/focus-live-notification';
+import { chipSummary } from '../focus/chipStatus';
+import { appInfo, readChipStatus, versionLines } from './appInfo';
 import { readErrorLog, useErrorLog } from './errorLog';
 import { useLastSync } from './lastSync';
 import { formatReport, relativeTime } from './log';
@@ -18,6 +21,15 @@ export function useAbout() {
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
+  }, []);
+
+  // Read again on coming back, so the row is right after a trip to the phone's settings.
+  const [chip, setChip] = useState(() => chipSummary(readChipStatus()));
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setChip(chipSummary(readChipStatus()));
+    });
+    return () => sub.remove();
   }, []);
 
   const copyLog = async () => {
@@ -36,5 +48,9 @@ export function useAbout() {
     lastSync: lastSync === null ? '없음' : relativeTime(lastSync, Math.max(now, lastSync)),
     errorCount: errors.length,
     copyLog: () => void copyLog(),
+    chip: chip.label,
+    openChipSettings: chip.fixable && FocusLiveNotification?.openChipSettings
+      ? () => { try { FocusLiveNotification?.openChipSettings?.(); } catch { showToast('휴대폰 설정에서 Dayframe 알림을 열어 주세요.'); } }
+      : undefined,
   };
 }

@@ -114,7 +114,8 @@ async function runStep(page, step) {
   if (step.drag) {
     // Horizontal drag from the first visible match (text or accessibility label), e.g. a task row's swipe actions.
     // The finger stays down unless `release` is set, so the shot shows the row mid-swipe.
-    const { text, label, dx, dy = 0, steps = 12, release = false } = step.drag;
+    // `hold` keeps the finger still first (ms), for lists that pick a row up on a long press.
+    const { text, label, dx = 0, dy = 0, steps = 12, release = false, hold = 0 } = step.drag;
     const target = label !== undefined ? page.locator(`[aria-label="${label.replaceAll('"', '\\"')}"]`) : page.getByText(text);
     const box = await visible(target).boundingBox({ timeout: 5000 });
     if (!box) throw new Error('drag target has no box');
@@ -127,6 +128,7 @@ async function runStep(page, step) {
       type, touchPoints: type === 'touchEnd' ? [] : [{ x: px, y: py, id: 1, radiusX: 4, radiusY: 4, force: 1 }],
     });
     await touch('touchStart', x, y);
+    if (hold) await sleep(hold);
     for (let i = 1; i <= steps; i += 1) {
       await touch('touchMove', x + (dx * i) / steps, y + (dy * i) / steps);
       await sleep(16);

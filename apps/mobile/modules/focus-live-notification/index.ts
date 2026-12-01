@@ -31,10 +31,41 @@ export interface FocusLiveSubscription {
   remove(): void;
 }
 
+/** Why the status-bar timer does or does not show on this phone. */
+export interface FocusChipStatus {
+  /** Android API level (36 = Android 16). */
+  sdk: number;
+  maker: string;
+  /** "8.5" on a Galaxy, null elsewhere. */
+  oneUi: string | null;
+  /** Android 16 or later: earlier versions have no way to put a timer in the status bar. */
+  supported: boolean;
+  notificationsOn: boolean;
+  channelOn: boolean;
+  /** The phone's per-app "실시간 알림" switch. A Galaxy answers false even while it shows the chip. */
+  liveAllowed: boolean;
+  /** One UI's developer option "모든 앱의 실시간 정보 보기": 1 on, 0 off, -1 absent, -2 unreadable. */
+  samsungAllApps: number;
+  /** Whether the last timer notification qualified for the status bar; null before any timer ran. */
+  promotable: boolean | null;
+}
+
 interface FocusLiveNotificationNativeModule {
   isAvailable(): boolean;
   show(payload: FocusLiveNotificationPayload): void;
   dismiss(): void;
+  /** Missing on builds made before 2.1.0. */
+  chipStatus?(): FocusChipStatus;
+  openChipSettings?(): void;
+  /** Missing on builds made before 2.2.0. `json`: `[{ at, rising }]` (epoch ms); `[]` cancels. */
+  setChimes?(json: string): void;
+  earphonesConnected?(): boolean;
+  /** Plays the chime now if earphones are connected; returns whether it played. */
+  previewChime?(rising: boolean): boolean;
+  /** The timer pill over other apps: whether 다른 앱 위에 표시 is allowed, the owner's switch, the settings page. */
+  overlayAllowed?(): boolean;
+  setOverlayEnabled?(enabled: boolean): void;
+  openOverlaySettings?(): void;
   addListener(
     eventName: 'onFocusLiveAction',
     listener: (event: { action: FocusLiveAction }) => void,

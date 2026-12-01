@@ -5,9 +5,40 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 
-/** Receives notification shade quick-action taps (pause, resume, +5m, stop, skip break) and dispatches to JS. */
+/**
+ * Receives notification shade quick-action taps (pause, resume, +5m, stop, skip break) and dispatches to JS,
+ * and the minute alarm that redraws the status-bar text on phones whose chip cannot count by itself.
+ */
 class FocusLiveActionReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
+    if (intent?.action == ACTION_CHIME) {
+      // Keeps the process alive while the half-second chime plays.
+      val pending = goAsync()
+      runCatching { FocusChime.onAlarm(context) }
+      android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ pending.finish() }, 1200)
+      return
+    }
+    if (intent?.action == ACTION_TICK) {
+      runCatching { FocusLiveRenderer.redraw(context) }
+      return
+    }
+    // A routine run is drawn for its engine (focus-app-guard), which reaches this module only by broadcast.
+    if (intent?.action == ACTION_ROUTINE_SHOW) {
+      runCatching {
+        val timed = intent.getBooleanExtra("timed", false)
+        FocusLiveRenderer.show(context, LiveState(
+          phase = "focus", isCountdown = timed, targetEpochMs = intent.getLongExtra("target", System.currentTimeMillis()),
+          pausedText = "", title = intent.getStringExtra("title").orEmpty(), badgeText = intent.getStringExtra("badge").orEmpty(),
+          subtitle = intent.getStringExtra("subtitle").orEmpty(), progress = 0, progressMax = 1000, canExtend = false,
+          accentColor = FocusLiveRenderer.lastAccent(context), routine = true,
+        ))
+      }
+      return
+    }
+    if (intent?.action == ACTION_ROUTINE_DISMISS) {
+      runCatching { FocusLiveRenderer.dismiss(context) }
+      return
+    }
     val action = intent?.getStringExtra(EXTRA_ACTION) ?: return
     val delivered = FocusLiveNotificationModule.dispatchAction(action)
     if (!delivered) {
@@ -22,5 +53,9 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
 
   companion object {
     const val EXTRA_ACTION = "dayframe_focus_live_action"
+    const val ACTION_TICK = "com.ggumtak.dayframe.focuslive.TICK"
+    const val ACTION_CHIME = "com.ggumtak.dayframe.focuslive.CHIME"
+    const val ACTION_ROUTINE_SHOW = "com.ggumtak.dayframe.focuslive.ROUTINE_SHOW"
+    const val ACTION_ROUTINE_DISMISS = "com.ggumtak.dayframe.focuslive.ROUTINE_DISMISS"
   }
 }

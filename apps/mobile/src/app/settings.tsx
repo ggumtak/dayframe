@@ -46,6 +46,7 @@ function summarizePersonalPrefs(prefs: PersonalPrefs): string | undefined {
     parts.push('스와이프');
   }
   if (prefs.todayHabitsPosition === 'top') parts.push('습관 상단');
+  else if (prefs.todayHabitsPosition === 'list') parts.push('습관 목록');
   else if (prefs.todayHabitsPosition === 'hidden') parts.push('습관 숨김');
   if (!prefs.singleKeyShortcuts) parts.push('단일 키 끔');
   return parts.length > 0 ? parts.slice(0, 2).join(' · ') : undefined;
@@ -236,6 +237,10 @@ function Diagnostics() {
       <Divider inset={32} />
       <Row icon="refresh-cw" label="마지막 동기화" detail={about.lastSync} />
       <Divider inset={32} />
+      {Platform.OS === 'android' ? <>
+        <Row icon="clock" label="상태바 타이머" detail={about.chip} onPress={about.openChipSettings} />
+        <Divider inset={32} />
+      </> : null}
       <Row icon="copy" label="오류 기록 복사" detail={`${about.errorCount}개`} onPress={about.copyLog} />
     </Card>
   );

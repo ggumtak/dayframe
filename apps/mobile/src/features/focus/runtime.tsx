@@ -18,7 +18,7 @@ import { logsByDate } from '@/features/habits/goal';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { rewardFocusSession } from '@/features/rpg/store';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
-import { cancelAlert, scheduleAlert } from '@/lib/alerts';
+import { cancelAlert, scheduleAlert, setQuietAlerts } from '@/lib/alerts';
 import { api } from '@/lib/api';
 import { useMinute } from '@/lib/clock';
 import { deviceTimeZone, formatDuration, formatMinutes, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
@@ -26,10 +26,15 @@ import { haptic } from '@/lib/haptics';
 import { createLocalStore, registerAccountStoreReset } from '@/lib/localStore';
 import type { FocusSession, Habit, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
+
+import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { radius, space, useMotion, useTheme } from '@/theme';
 
 import { completedFocusEnd, MIN_RECORD_SECONDS } from './model';
 import { openChain } from '@/features/habits/openChain';
+import { chimeTimes } from '@/features/focus/chimes';
+import { dndDeadline } from '@/features/focusDnd/deadline';
+import { dnd } from '@/features/focusDnd/native';
 import { guardDeadline } from '@/features/focusGuard/deadline';
 import { guard, guardSettings } from '@/features/focusGuard/settings';
 
@@ -61,6 +66,8 @@ interface FocusMetaStoreState {
 
 const EMPTY_META: FocusMetaStoreState = { active: null, modes: {} };
 const MAX_RECORDED_MODES = 200;
+/** The Do Not Disturb permission hint is shown once per app launch. */
+let dndAccessAsked = false;
 
 function isFocusMode(value: unknown): value is FocusMode {
   return value === 'pomodoro' || value === 'timer' || value === 'stopwatch';
@@ -307,6 +314,30 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   }, [sessionsLoaded, until]);
   useEffect(() => () => guard?.setFocusUntil(0), []);
 
+  // Do Not Disturb follows the focus stretch itself; Android ends it on time even if this timer is asleep.
+  const quietUntil = useMemo(() => dndDeadline(personalPrefs.focusDnd, running, activeMod, isRunningStopwatch),
+    [personalPrefs.focusDnd, running, activeMod, isRunningStopwatch]);
+  useEffect(() => {
+    if (sessionsLoaded || quietUntil > 0) dnd?.setUntil(quietUntil);
+  }, [sessionsLoaded, quietUntil]);
+  useEffect(() => () => dnd?.setUntil(0), []);
+
+  // The soft chime with earphones (personalisation > 집중 > 전환음), kept by Android so it is on time while asleep.
+  useEffect(() => {
+    setQuietAlerts(personalPrefs.focusSound !== 'alert');
+  }, [personalPrefs.focusSound]);
+  useEffect(() => {
+    FocusLiveNotification?.setOverlayEnabled?.(personalPrefs.focusOverlay);
+  }, [personalPrefs.focusOverlay]);
+  const chimeJson = useMemo(() => {
+    if (personalPrefs.focusSound !== 'earphones') return '[]';
+    // Android drops the moments already behind, so none are filtered out here.
+    return JSON.stringify(chimeTimes(running, activeMode, activeMod, nextBreak(activeSessionPrefs, pomodoroRoundsToday), rest, 0));
+  }, [personalPrefs.focusSound, running, activeMode, activeMod, activeSessionPrefs, pomodoroRoundsToday, rest]);
+  useEffect(() => {
+    if (sessionsLoaded || chimeJson !== '[]') FocusLiveNotification?.setChimes?.(chimeJson);
+  }, [sessionsLoaded, chimeJson]);
+
   const nameOf = useCallback(
     (session: Pick<FocusSession, 'task_id' | 'habit_id'>) => (session.task_id
       ? byId.get(session.task_id)?.title
@@ -406,7 +437,17 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       ...(useTarget?.kind === 'task' ? { task_id: useTarget.id } : useTarget?.kind === 'habit' ? { habit_id: useTarget.id } : {}),
     });
     setNow(Date.now());
-  }, [actions, durationOverride, endRest, pomodoroRoundsToday, prefs, scheduleRunningAlert, target]);
+    // Without the phone's permission the switch does nothing, so say so once instead of failing silently.
+    if (personalPrefs.focusDnd && dnd && !dndAccessAsked && !dnd.hasAccess()) {
+      dndAccessAsked = true;
+      showToast('방해금지 권한을 허용하면 집중 중에 자동으로 켜져요.', {
+        actionLabel: '허용',
+        onAction: () => {
+          try { dnd?.openAccessSettings(); } catch { /* The same button is in 맞춤 설정. */ }
+        },
+      });
+    }
+  }, [actions, durationOverride, endRest, personalPrefs.focusDnd, pomodoroRoundsToday, prefs, scheduleRunningAlert, target]);
 
   /** Starts the break earned by a round that ended at `from` (the round's own end, not when the app noticed it). */
   const beginRest = useCallback((runPrefs: FocusPrefs, roundsBefore: number, from: number, session: FocusSession) => {

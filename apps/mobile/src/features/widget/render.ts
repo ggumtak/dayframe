@@ -9,7 +9,9 @@ import {
 } from '@/features/focus/model';
 import { EMPTY_SESSION_MOD, type FocusSessionMod, setFocusSessionMod } from '@/features/focus/prefs';
 import { endLinkedRest } from '@/features/focus/rest';
+import { dayKindOn, habitApplies } from '@/features/dayType/model';
 import { nextCheckIn } from '@/features/habits/checkIn';
+import { orderByIds } from '@/features/habits/order';
 import { dayTarget } from '@/features/habits/goal';
 import { cancelHabitAlert, cancelOccurrence } from '@/features/reminders/cancel';
 import { completeOccurrence } from '@/features/reminders/complete';
@@ -326,7 +328,24 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
 
     let freshHabits: WidgetHabit[] | undefined;
     if (includeHabits) {
-      const activeHabits = (await timeout(api.habits())).filter((h) => !h.archived_at);
+      // The same habits as 오늘 shows: today's kind of day (출근 / 쉬는 날), in the owner's own order.
+      const stored = async <T>(key: string, fallback: T): Promise<T> => {
+        try {
+          const raw = await recordStorage.getItem(key);
+          return raw ? (JSON.parse(raw) as T) ?? fallback : fallback;
+        } catch {
+          return fallback;
+        }
+      };
+      const [habitMeta, dayType, habitIds] = await Promise.all([
+        stored<Record<string, { days?: 'work' | 'rest' } | undefined>>('dayframe-habit-meta-v1', {}),
+        stored<{ kinds?: Record<string, 'work' | 'rest'> }>('dayframe-day-type-v1', {}),
+        stored<string[]>('dayframe-habit-order-v1', []),
+      ]);
+      const everyHabit = (await timeout(api.habits())).filter((h) => !h.archived_at);
+      const activeHabits = orderByIds(everyHabit.filter((h) => habitApplies(
+        habitMeta[h.id]?.days, dayKindOn(logicalToday(h.timezone, prefs.dayStartHour).toString(), dayType.kinds ?? {}),
+      )), Array.isArray(habitIds) ? habitIds : []);
       const logsList = await timeout(Promise.all(activeHabits.map((h) => api.habitLogs(h.id).catch(() => []))));
       freshHabits = activeHabits.map((habit, idx) => {
         const d = logicalToday(habit.timezone, prefs.dayStartHour).toString();

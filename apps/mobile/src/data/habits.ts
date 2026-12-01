@@ -1,7 +1,8 @@
 import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
+import { habitOrder, orderByIds } from '@/features/habits/habitOrder';
 import { openChain } from '@/features/habits/openChain';
 import { dayTarget, periodProgress, periodStart } from '@/features/habits/goal';
 import { revertHabitCheckIn } from '@/features/rpg/store';
@@ -110,7 +111,12 @@ queryClient.setMutationDefaults(writes.setHabitLog, {
     settle(keys.habitLogs(vars.habitId), keys.habitStats(vars.habitId)),
 });
 
-export const useHabits = () => useQuery({ queryKey: keys.habits, queryFn: api.habits });
+/** Every habit, in the owner's own order where they set one (습관 순서). */
+export function useHabits() {
+  const order = habitOrder.useValue();
+  const select = useCallback((habits: Habit[]) => orderByIds(habits, order), [order]);
+  return useQuery({ queryKey: keys.habits, queryFn: api.habits, select });
+}
 export const useHabitLogs = (id: string) => useQuery({ queryKey: keys.habitLogs(id), queryFn: () => api.habitLogs(id) });
 export const useHabitStats = (id: string) => useQuery({ queryKey: keys.habitStats(id), queryFn: () => api.habitStats(id) });
 

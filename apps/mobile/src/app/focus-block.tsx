@@ -4,15 +4,22 @@ import { AppState, ScrollView, View } from 'react-native';
 
 import { Button, Card, Chip, Header, IconButton, Screen, Txt } from '@/components/ui';
 import { apps, guard, guardSettings, scopes } from '@/features/focusGuard/settings';
+import { AppPickerSheet } from '@/features/routineRun/AppPicker';
+import { routineApps } from '@/features/routineRun/store';
 import { showToast } from '@/lib/toast';
 import { space } from '@/theme';
 
 export default function FocusBlock() {
   const settings = guardSettings.useValue();
   const [enabled, setEnabled] = useState(() => guard?.isEnabled() ?? false);
+  const [listening, setListening] = useState(() => guard?.listenerEnabled?.() ?? false);
+  const allowed = routineApps.useValue();
+  const [picking, setPicking] = useState(false);
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
-      if (state === 'active') setEnabled(guard?.isEnabled() ?? false);
+      if (state !== 'active') return;
+      setEnabled(guard?.isEnabled() ?? false);
+      setListening(guard?.listenerEnabled?.() ?? false);
     });
     return () => sub.remove();
   }, []);
@@ -37,6 +44,25 @@ export default function FocusBlock() {
           }} />
           {enabled ? null : <Txt variant="small" tone="muted">접근성 설정의 설치된 앱에서 ‘DayFrame 집중 앱 차단’을 켜 주세요.</Txt>}
         </Card>
+        <Card style={{ gap: space.sm }}>
+          <Txt variant="bodyStrong">루틴 실행 중 허용 앱</Txt>
+          <Txt variant="small" tone="muted">루틴을 실행하는 동안에는 그 루틴의 앱과 여기 고른 앱만 열려요. 전화, 홈 화면, 설정, 시계는 언제나 열려요.</Txt>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+            {allowed.map(app => (
+              <Chip key={app.package} icon="x" label={app.label} selected
+                onPress={() => routineApps.set(list => list.filter(item => item.package !== app.package))} />
+            ))}
+            <Chip icon="plus" label="앱 추가" onPress={() => setPicking(true)} />
+          </View>
+        </Card>
+        <Card style={{ gap: space.sm }}>
+          <Txt variant="bodyStrong">{listening ? '루틴 중 알림 숨김 켜짐' : '루틴 중 알림 숨김 꺼짐'}</Txt>
+          <Txt variant="small" tone="muted">루틴을 실행하는 동안 허용하지 않은 앱의 알림을 치워 두었다가 끝나면 몇 분 안에 다시 보여 줘요. 전화와 알람은 그대로 와요. 알림 내용은 읽거나 저장하지 않아요.</Txt>
+          <Button label="알림 접근 설정 열기" kind="secondary" onPress={() => {
+            try { if (guard?.openListenerSettings) guard.openListenerSettings(); else showToast('Android 앱의 새 버전에서 사용할 수 있어요.'); }
+            catch { showToast('휴대폰 설정의 알림 접근에서 ‘DayFrame 루틴 중 알림 숨김’을 켜 주세요.'); }
+          }} />
+        </Card>
         {(['apps', 'scopes'] as const).map(field => (
           <Card key={field} style={{ gap: space.sm }}>
             <Txt variant="bodyStrong">{field === 'apps' ? '차단할 앱' : '차단할 때'}</Txt>
@@ -49,6 +75,11 @@ export default function FocusBlock() {
           </Card>
         ))}
       </ScrollView>
+      <AppPickerSheet
+        visible={picking} title="루틴 중에 열어도 되는 앱" selected={allowed.map(app => app.package)}
+        onPick={app => routineApps.set(list => list.some(item => item.package === app.package)
+          ? list.filter(item => item.package !== app.package) : [...list, { package: app.package, label: app.label }])}
+        onClose={() => setPicking(false)} />
     </Screen>
   );
 }

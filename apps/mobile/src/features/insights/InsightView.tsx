@@ -1,0 +1,167 @@
+import * as Clipboard from 'expo-clipboard';
+import { type RefObject, useMemo, useState } from 'react';
+import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
+
+import { Button, Chip, Icon, Sheet, Txt } from '@/components/ui';
+import { haptic } from '@/lib/haptics';
+import { showToast } from '@/lib/toast';
+import { fontFamily, radius, space, type, useTheme } from '@/theme';
+
+import { type Insight, INSIGHT_KIND_LABEL, type InsightKind, MAX_INSIGHT_CHARS, searchInsights, sortInsights } from './model';
+import { addInsight, insights, removeInsight, restoreInsight, updateInsight } from './store';
+
+const KINDS: InsightKind[] = ['insight', 'resolve'];
+
+function dateLabel(iso: string): string {
+  const date = new Date(iso);
+  const now = new Date();
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return (sameYear ? '' : `${date.getFullYear()}년 `) + `${date.getMonth() + 1}월 ${date.getDate()}일`;
+}
+
+/**
+ * 일기 > 깨달음: a quick box for a realisation or a resolution worth keeping for years, and the list of them,
+ * pinned ones first. Tap an entry to edit, pin, copy or delete it.
+ */
+export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInstance | null> }) {
+  const { colors } = useTheme();
+  const all = insights.useValue();
+  const [kind, setKind] = useState<InsightKind>('insight');
+  const [draft, setDraft] = useState('');
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<InsightKind | null>(null);
+  const [open, setOpen] = useState<Insight | null>(null);
+
+  const shown = useMemo(
+    () => sortInsights(searchInsights(all, query)).filter((item) => !filter || item.kind === filter),
+    [all, query, filter],
+  );
+
+  const save = () => {
+    const item = addInsight(kind, draft);
+    if (!item) return;
+    haptic.success();
+    setDraft('');
+    showToast(`${INSIGHT_KIND_LABEL[kind]}을 남겼어요.`);
+  };
+
+  return (
+    <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+      <View style={{ gap: space.sm }}>
+        <View style={styles.row}>
+          {KINDS.map((value) => (
+            <Chip key={value} label={INSIGHT_KIND_LABEL[value]} selected={kind === value} onPress={() => setKind(value)} />
+          ))}
+        </View>
+        <TextInput
+          value={draft} onChangeText={setDraft} multiline scrollEnabled={false} textAlignVertical="top" maxLength={MAX_INSIGHT_CHARS}
+          placeholder={kind === 'insight' ? '오래 남겨 두고 싶은 깨달음' : '앞으로 지킬 다짐'} placeholderTextColor={colors.textFaint}
+          accessibilityLabel={kind === 'insight' ? '깨달음 입력' : '다짐 입력'}
+          style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
+        <View style={styles.actions}>
+          <Button label="남기기" kind="secondary" disabled={!draft.trim()} onPress={save} style={styles.compact} />
+        </View>
+      </View>
+
+      {all.length ? (
+        <View style={{ gap: space.sm }}>
+          <View style={styles.row}>
+            <Chip label={`전체 ${all.length}`} selected={!filter} onPress={() => setFilter(null)} />
+            {KINDS.map((value) => (
+              <Chip key={value} label={INSIGHT_KIND_LABEL[value]} selected={filter === value} onPress={() => setFilter(filter === value ? null : value)} />
+            ))}
+          </View>
+          {all.length > 5 ? (
+            <TextInput
+              value={query} onChangeText={setQuery} placeholder="찾기" placeholderTextColor={colors.textFaint}
+              accessibilityLabel="깨달음 찾기" autoCorrect={false}
+              style={[styles.search, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
+          ) : null}
+        </View>
+      ) : null}
+
+      <View>
+        {shown.map((item, index) => (
+          <Pressable
+            key={item.id} accessibilityRole="button" accessibilityLabel={`${INSIGHT_KIND_LABEL[item.kind]}: ${item.text}`}
+            onPress={() => { haptic.tap(); setOpen(item); }}
+            style={({ pressed }) => [styles.item, {
+              borderBottomColor: colors.border, borderBottomWidth: index === shown.length - 1 ? 0 : StyleSheet.hairlineWidth,
+              opacity: pressed ? 0.65 : 1,
+            }]}>
+            <View style={styles.itemHead}>
+              {item.pinned ? <Icon name="bookmark" size={13} color={colors.accentText} /> : null}
+              <Txt variant="caption" tone={item.kind === 'resolve' ? 'accent' : 'muted'} style={{ fontWeight: '700' }}>
+                {INSIGHT_KIND_LABEL[item.kind]}
+              </Txt>
+              <Txt variant="caption" tone="faint" tabular>{dateLabel(item.createdAt)}</Txt>
+            </View>
+            <Txt variant="body">{item.text}</Txt>
+          </Pressable>
+        ))}
+        {!all.length ? (
+          <Txt variant="small" tone="muted" style={{ paddingVertical: space.lg }}>
+            살다가 얻은 깨달음이나 다짐을 바로 적어 두세요. + 버튼의 ⋯에서도 남길 수 있어요.
+          </Txt>
+        ) : !shown.length ? <Txt variant="small" tone="muted" style={{ paddingVertical: space.lg }}>찾는 기록이 없어요.</Txt> : null}
+      </View>
+
+      <InsightSheet item={open} onClose={() => setOpen(null)} />
+    </ScrollView>
+  );
+}
+
+function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => void }) {
+  const { colors } = useTheme();
+  const [text, setText] = useState(item?.text ?? '');
+  const [seen, setSeen] = useState(item?.id);
+  if (item?.id !== seen) {
+    setSeen(item?.id);
+    setText(item?.text ?? '');
+  }
+  const close = () => {
+    if (item && text.trim() && text.trim() !== item.text) updateInsight(item.id, { text });
+    onClose();
+  };
+  return (
+    <Sheet visible={!!item} onClose={close} title={item ? INSIGHT_KIND_LABEL[item.kind] : ''}>
+      {item ? (
+        <View style={{ gap: space.md }}>
+          <TextInput
+            value={text} onChangeText={setText} multiline scrollEnabled={false} textAlignVertical="top" maxLength={MAX_INSIGHT_CHARS}
+            accessibilityLabel="내용 고치기"
+            style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
+          <View style={styles.row}>
+            <Chip icon="bookmark" label={item.pinned ? '고정 해제' : '맨 위에 고정'} selected={!!item.pinned}
+              onPress={() => { updateInsight(item.id, { pinned: !item.pinned }); onClose(); }} />
+            <Chip label={item.kind === 'insight' ? '다짐으로 바꾸기' : '깨달음으로 바꾸기'}
+              onPress={() => { updateInsight(item.id, { kind: item.kind === 'insight' ? 'resolve' : 'insight' }); onClose(); }} />
+            <Chip icon="copy" label="복사" onPress={() => {
+              void Clipboard.setStringAsync(item.text).then(() => showToast('복사했어요.')).catch(() => showToast('복사하지 못했어요.'));
+            }} />
+            <Chip icon="trash-2" label="삭제" onPress={() => {
+              const removed = removeInsight(item.id);
+              onClose();
+              if (removed) showToast('삭제했어요.', { actionLabel: '실행 취소', onAction: () => restoreInsight(removed) });
+            }} />
+          </View>
+          <Button label="완료" kind="ghost" onPress={close} />
+        </View>
+      ) : null}
+    </Sheet>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: { padding: space.lg, paddingBottom: space.xxl * 3, gap: space.lg },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  input: {
+    ...(type.body as object), fontFamily, fontSize: 15, lineHeight: 22, minHeight: 96,
+    borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm,
+  },
+  search: { minHeight: 40, borderRadius: radius.md, paddingHorizontal: space.md, fontFamily, fontSize: 15 },
+  actions: { flexDirection: 'row', justifyContent: 'flex-end' },
+  compact: { minHeight: 40, paddingHorizontal: space.lg },
+  item: { paddingVertical: space.md, gap: 6 },
+  itemHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+});

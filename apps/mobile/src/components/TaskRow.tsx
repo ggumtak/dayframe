@@ -1,5 +1,5 @@
 import Feather from '@expo/vector-icons/Feather';
-import { type ComponentProps, memo, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ComponentProps, memo, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
 import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, {
@@ -11,6 +11,7 @@ import { useStartTaskFocus } from '@/features/focus/runtime';
 import type { Density, SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { priorityMark, taskA11yLabel } from '@/features/tasks/priority';
+import { TaskWaitContext } from '@/features/tasks/taskLinks';
 import { dueBucket, dueMinutes, formatDue, formatTime, isPastDue } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
@@ -183,6 +184,8 @@ export const TaskRow = memo(function TaskRow({
   const settleStyle = useAnimatedStyle(() => ({ opacity: settleOpacity.value }));
 
   const due = formatDue(task, prefs.timeFormat);
+  // 오늘: a task that starts after another one says so where its time would be.
+  const waitLabel = useContext(TaskWaitContext).get(task.id);
   const late = isPastDue(task);
   const bucket = dueBucket(task);
 
@@ -294,7 +297,7 @@ export const TaskRow = memo(function TaskRow({
   const subtaskTone = subtasksExpanded ? colors.textMuted : colors.textFaint;
   const today = variant === 'today';
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
-  const todayTrail = !today ? null : bucket === 'overdue' && due
+  const todayTrail = !today ? null : waitLabel ? { text: waitLabel, color: colors.textFaint } : bucket === 'overdue' && due
     ? { text: due, color: colors.danger }
     : bucket === 'today' && minutes !== null
       ? { text: formatTime(minutes, prefs.timeFormat), color: colors.textMuted }

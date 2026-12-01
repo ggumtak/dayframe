@@ -6,13 +6,25 @@ import { Platform } from 'react-native';
 export type AlertKey = 'focus' | 'rest';
 
 const CHANNEL = 'focus-timer';
+// Android fixes a channel's sound once it exists, so the silent variant is a channel of its own.
+const QUIET_CHANNEL = 'focus-timer-quiet';
 const supported = Platform.OS !== 'web';
 let prepared: Promise<boolean> | undefined;
+let quiet = false;
+
+/** True while the owner chose the earphone chime or no sound: the alert then shows and buzzes once, silently. */
+export function setQuietAlerts(value: boolean): void {
+  quiet = value;
+}
 
 async function prepare(): Promise<boolean> {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(CHANNEL, {
       name: '집중 타이머', importance: AndroidImportance.HIGH, vibrationPattern: [0, 300, 200, 300],
+      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
+    });
+    await Notifications.setNotificationChannelAsync(QUIET_CHANNEL, {
+      name: '집중 타이머 (무음)', importance: AndroidImportance.HIGH, sound: null, vibrationPattern: [0, 150],
       lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
     });
   }
@@ -54,11 +66,11 @@ export async function scheduleAlert(key: AlertKey, at: number, title: string, bo
     if (request !== revision[key] || at <= Date.now()) return;
     await Notifications.scheduleNotificationAsync({
       identifier: 'dayframe-' + key,
-      content: { title, body, sound: true },
+      content: { title, body, sound: !quiet },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
         date: at,
-        ...(Platform.OS === 'android' ? { channelId: CHANNEL } : {}),
+        ...(Platform.OS === 'android' ? { channelId: quiet ? QUIET_CHANNEL : CHANNEL } : {}),
       },
     });
   });

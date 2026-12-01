@@ -13,6 +13,13 @@ export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
 export interface HabitMeta {
   timeOfDay?: HabitTimeOfDay;
   after?: string;
+  /** The days it belongs to: work days only, days off only, or (absent) every day. */
+  days?: 'work' | 'rest';
+  /** Routine runs: the app to open (package and the name it was picked under) and its length in minutes. */
+  app?: string;
+  appLabel?: string;
+  /** Absent: it lasts until the owner marks it done. */
+  minutes?: number;
   emoji?: string;
   color?: string;
   quote?: string;

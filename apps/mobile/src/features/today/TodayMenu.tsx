@@ -25,14 +25,15 @@ export const groupLabels: Record<TodayGrouping, string> = {
 };
 
 const habitPositionLabels: Record<TodayHabitsPosition, string> = {
-  top: '위',
-  bottom: '아래',
+  top: '동그라미 위',
+  bottom: '동그라미 아래',
+  list: '할 일 목록',
   hidden: '숨김',
 };
 
 const groupIcons: Record<TodayGrouping, IconName> = { none: 'list', project: 'hash', time: 'clock', priority: 'flag' };
 const sortIcons: Record<TodaySort, IconName> = { schedule: 'calendar', smart: 'zap', priority: 'flag', manual: 'menu' };
-const habitIcons: Record<TodayHabitsPosition, IconName> = { top: 'arrow-up', bottom: 'arrow-down', hidden: 'eye-off' };
+const habitIcons: Record<TodayHabitsPosition, IconName> = { top: 'arrow-up', bottom: 'arrow-down', list: 'list', hidden: 'eye-off' };
 
 export const isTodayView = (value: string): value is TodayView => value === 'list' || value === 'timeline' || value === 'matrix';
 export const isTodaySort = (value: string): value is TodaySort => value in sortLabels;
@@ -131,7 +132,7 @@ export function TodayMenu({
                   labels={sortLabels} icons={sortIcons} onChange={onSort} />
                 {hasHabits ? (
                   <ChipGroup
-                    title="주간 습관" options={TODAY_HABITS_POSITIONS} value={habitsPosition}
+                    title="습관" options={TODAY_HABITS_POSITIONS} value={habitsPosition}
                     labels={habitPositionLabels} icons={habitIcons} onChange={onHabitsPosition} />
                 ) : null}
               </View>

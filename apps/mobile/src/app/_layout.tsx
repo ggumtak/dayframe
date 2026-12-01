@@ -22,6 +22,7 @@ import { CrashScreen } from '@/features/diagnostics/CrashScreen';
 import { installGlobalErrorHandlers } from '@/features/diagnostics/errorLog';
 import { preloadDiaryStores } from '@/features/diary/store';
 import { FocusLiveNotificationBridge, FocusLiveTopBar, useFocusTopBarVisible } from '@/features/focus/FocusLiveTopBar';
+import { useRoutineReconcile } from '@/features/routineRun/useRoutineReconcile';
 import { FocusRuntimeProvider } from '@/features/focus/runtime';
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
 import { QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
@@ -71,6 +72,7 @@ function Routes({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="search" options={{ animation: 'fade' }} />
         <Stack.Screen name="completed" />
         <Stack.Screen name="routines" />
+        <Stack.Screen name="habit-order" />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="sign-in" />
@@ -79,11 +81,18 @@ function Routes({ signedIn }: { signedIn: boolean }) {
   );
 }
 
+/** Records the routines a run finished while the app slept (features/routineRun). */
+function RoutineReconcile() {
+  useRoutineReconcile();
+  return null;
+}
+
 function SignedInShell() {
   const topBarVisible = useFocusTopBarVisible();
   return (
     <TopChromeInsetContext.Provider value={topBarVisible}>
       <FocusLiveNotificationBridge />
+      <RoutineReconcile />
       <FocusLiveTopBar />
       <View style={{ flex: 1 }}>
         <Routes signedIn />

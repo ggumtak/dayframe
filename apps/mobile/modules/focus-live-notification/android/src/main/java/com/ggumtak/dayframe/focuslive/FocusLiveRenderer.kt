@@ -1,0 +1,462 @@
+package com.ggumtak.dayframe.focuslive
+
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.View
+import android.widget.RemoteViews
+import androidx.annotation.RequiresApi
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import java.time.Duration
+import java.time.Instant
+
+/** What JavaScript last asked to show. Kept on disk so an alarm can redraw it while the app is asleep. */
+internal data class LiveState(
+  val phase: String,
+  val isCountdown: Boolean,
+  val targetEpochMs: Long,
+  val pausedText: String,
+  val title: String,
+  val badgeText: String,
+  val subtitle: String,
+  val progress: Int,
+  val progressMax: Int,
+  val canExtend: Boolean,
+  val accentColor: String,
+  /** A routine run (focus-app-guard's RoutineEngine): its buttons go to that engine, not to JavaScript. */
+  val routine: Boolean = false,
+) {
+  val isPaused get() = phase == "paused"
+  val isBreak get() = phase == "break"
+
+  fun save(prefs: SharedPreferences) {
+    prefs.edit()
+      .putBoolean(KEY_SHOWN, true)
+      .putString("phase", phase).putBoolean("isCountdown", isCountdown).putLong("targetEpochMs", targetEpochMs)
+      .putString("pausedText", pausedText).putString("title", title).putString("badgeText", badgeText)
+      .putString("subtitle", subtitle).putInt("progress", progress).putInt("progressMax", progressMax)
+      .putBoolean("canExtend", canExtend).putString("accentColor", accentColor).putBoolean("routine", routine)
+      .apply()
+  }
+
+  companion object {
+    const val KEY_SHOWN = "shown"
+
+    fun load(prefs: SharedPreferences): LiveState? {
+      if (!prefs.getBoolean(KEY_SHOWN, false)) return null
+      return LiveState(
+        phase = prefs.getString("phase", null) ?: return null,
+        isCountdown = prefs.getBoolean("isCountdown", true),
+        targetEpochMs = prefs.getLong("targetEpochMs", 0L),
+        pausedText = prefs.getString("pausedText", "").orEmpty(),
+        title = prefs.getString("title", "").orEmpty(),
+        badgeText = prefs.getString("badgeText", "").orEmpty(),
+        subtitle = prefs.getString("subtitle", "").orEmpty(),
+        progress = prefs.getInt("progress", 0),
+        progressMax = prefs.getInt("progressMax", 1000),
+        canExtend = prefs.getBoolean("canExtend", false),
+        accentColor = prefs.getString("accentColor", null) ?: "#6133B4",
+        routine = prefs.getBoolean("routine", false),
+      )
+    }
+  }
+}
+
+/**
+ * Draws the running focus timer as an ongoing notification and, where the phone allows it, as the timer in the
+ * status bar. Which route reaches the status bar depends on the phone:
+ *
+ * - Android 17: `Notification.MetricStyle` with the timer as its critical metric. The system counts it down by
+ *   itself in the chip, also on One UI 9.
+ * - Android 16, not Samsung: a promoted ongoing notification whose chronometer the chip counts down by itself.
+ * - Android 16 on a Galaxy (One UI 8.5): the chip shows the notification's short text rather than its
+ *   chronometer, so the minutes left are written there and redrawn by an alarm each time the minute changes.
+ * - Before Android 16 nothing can put text in the status bar; the timer counts in the notification shade only.
+ *
+ * One UI shows a status-bar chip only for apps on Samsung's own list unless the notification carries the
+ * `automation` extra below or the owner turned on Developer options > "모든 앱의 실시간 정보 보기".
+ */
+internal object FocusLiveRenderer {
+  private const val CHANNEL_ID = "focus-live-timer"
+  private const val CHANNEL_NAME = "실시간 집중 타이머"
+  private const val CATEGORY_STOPWATCH = "stopwatch"
+  private const val NOTIFICATION_ID = 42077
+  private const val DEFAULT_ACCENT_COLOR = 0xFF6133B4.toInt()
+  private const val REQ_OPEN_FOCUS = 42100
+  private const val REQ_ACTION_TOGGLE = 42101
+  private const val REQ_ACTION_EXTEND = 42102
+  private const val REQ_ACTION_STOP = 42103
+  private const val REQ_ACTION_END_REST = 42104
+  private const val REQ_TICK = 42105
+  private const val REQ_ROUTINE_DONE = 42106
+  private const val REQ_ROUTINE_STOP = 42107
+  private const val ROUTINE_RECEIVER = "com.ggumtak.dayframe.focusguard.RoutineReceiver"
+  private const val ROUTINE_DONE = "com.ggumtak.dayframe.focusguard.ROUTINE_DONE"
+  private const val ROUTINE_STOP = "com.ggumtak.dayframe.focusguard.ROUTINE_STOP"
+  private const val ANDROID_17 = 37
+
+  // Undocumented One UI keys, read by its SystemUI (One UI 8.5 and 9): they let a notification that already
+  // meets Android's own Live Update rules past Samsung's app list. No other key of that family may be added;
+  // `android.ongoingActivityNoti.style` in particular sends the notification down a path that cancels this one.
+  private const val SAMSUNG_AUTOMATION = "android.ongoingActivityNoti.automation"
+  private const val SAMSUNG_AUTOMATION_PACKAGE = "android.ongoingActivityNoti.automationPackage"
+  private const val SAMSUNG_ALL_APPS_LIVE = "enable_notification_nowbar_test"
+
+  @Volatile
+  var lastPromotable: Boolean? = null
+    private set
+
+  private fun prefs(context: Context): SharedPreferences =
+    context.getSharedPreferences("focus-live", Context.MODE_PRIVATE)
+
+  val isSamsung: Boolean get() = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+
+  /** One UI's "모든 앱의 실시간 정보 보기": 1 on, 0 off, -1 absent (not a Galaxy), -2 not readable. */
+  fun samsungAllAppsLive(context: Context): Int = runCatching {
+    Settings.Secure.getInt(context.contentResolver, SAMSUNG_ALL_APPS_LIVE, -1)
+  }.getOrDefault(-2)
+
+  /** A Galaxy on Android 16 draws the short text in its chip, never the chronometer. */
+  private val chipNeedsText: Boolean
+    get() = isSamsung && Build.VERSION.SDK_INT == Build.VERSION_CODES.BAKLAVA
+
+  @Synchronized
+  fun show(context: Context, state: LiveState) {
+    val app = context.applicationContext
+    state.save(prefs(app))
+    post(app, state)
+    FocusOverlay.show(app, state)
+  }
+
+  /** Called by the minute alarm: redraws what was last shown, if it is still showing. */
+  @Synchronized
+  fun redraw(context: Context) {
+    val app = context.applicationContext
+    val state = LiveState.load(prefs(app)) ?: return
+    val running = !state.isPaused && (!state.isCountdown || state.targetEpochMs > System.currentTimeMillis())
+    if (!running) return
+    post(app, state)
+  }
+
+  @Synchronized
+  fun dismiss(context: Context) {
+    val app = context.applicationContext
+    prefs(app).edit().putBoolean(LiveState.KEY_SHOWN, false).apply()
+    FocusOverlay.hide(app)
+    cancelTick(app)
+    NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID)
+  }
+
+  private fun ensureChannel(ctx: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+    // IMPORTANCE_DEFAULT keeps the status-bar icon & live chip visible while staying completely silent.
+    val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT).apply {
+      description = "집중·뽀모도로 실행 중 상태바와 알림창에 실시간 타이머를 표시합니다."
+      setSound(null, null)
+      enableVibration(false)
+      enableLights(false)
+      setShowBadge(false)
+      lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+    }
+    manager.createNotificationChannel(channel)
+  }
+
+  fun channelOn(ctx: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+    val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return true
+    return manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+  }
+
+  private fun post(ctx: Context, state: LiveState) {
+    cancelTick(ctx)
+    if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return
+    ensureChannel(ctx)
+
+    val now = System.currentTimeMillis()
+    val isPaused = state.isPaused
+    val accentInt = runCatching { Color.parseColor(state.accentColor) }.getOrDefault(DEFAULT_ACCENT_COLOR)
+    val liveChip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
+
+    val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(if (state.routine) "dayframe:///" else "dayframe:///focus")).apply {
+      setPackage(ctx.packageName)
+      addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+    // One UI hides a Live Update that opens nothing, so this is always an activity.
+    val contentPendingIntent = PendingIntent.getActivity(
+      ctx,
+      REQ_OPEN_FOCUS,
+      openIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
+      .setSmallIcon(resolveSmallIcon(ctx))
+      .setColor(accentInt)
+      .setContentTitle(state.title)
+      .setContentText(if (isPaused) "${state.pausedText} · ${state.subtitle}" else state.subtitle)
+      .setSubText(state.badgeText)
+      .setOngoing(true)
+      .setOnlyAlertOnce(true)
+      .setSilent(true)
+      .setAutoCancel(false)
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      .setCategory(CATEGORY_STOPWATCH)
+      .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+      .setContentIntent(contentPendingIntent)
+
+    if (liveChip) {
+      // Custom RemoteViews, a colorized background or a group summary would each cost the status chip.
+      builder.setRequestPromotedOngoing(true)
+      // Text set here wins over the system's own ticking clock, so it is used only where no clock would show:
+      // a paused timer, and a Galaxy on Android 16.
+      if (isPaused) {
+        builder.setShortCriticalText(state.pausedText)
+      } else if (chipNeedsText) {
+        builder.setShortCriticalText(minutesText(state, now))
+        scheduleTick(ctx, nextMinuteChange(state, now))
+      }
+      if (isSamsung && samsungAllAppsLive(ctx) != 1) {
+        builder.addExtras(Bundle().apply {
+          putBoolean(SAMSUNG_AUTOMATION, true)
+          putString(SAMSUNG_AUTOMATION_PACKAGE, ctx.packageName)
+        })
+      }
+    } else {
+      applyLegacyLayout(ctx, builder, state, now)
+    }
+
+    if (!isPaused) {
+      builder
+        .setUsesChronometer(true)
+        .setChronometerCountDown(state.isCountdown)
+        .setWhen(state.targetEpochMs)
+        .setShowWhen(true)
+      // A countdown that reached zero while the app sleeps would sit there as a stale timer; the system
+      // takes it down instead. An awake app replaces it first with the break or the next round.
+      if (state.isCountdown) builder.setTimeoutAfter((state.targetEpochMs - now).coerceAtLeast(0L) + 2000L)
+    } else {
+      builder
+        .setUsesChronometer(false)
+        .setShowWhen(false)
+    }
+
+    // Native notification shade action buttons.
+    if (state.routine) {
+      builder.addAction(0, "완료", routinePendingIntent(ctx, ROUTINE_DONE, REQ_ROUTINE_DONE))
+      builder.addAction(0, "종료", routinePendingIntent(ctx, ROUTINE_STOP, REQ_ROUTINE_STOP))
+    } else if (state.isBreak) {
+      builder.addAction(0, "휴식 끝내기", actionPendingIntent(ctx, "endRest", REQ_ACTION_END_REST))
+    } else if (isPaused) {
+      builder.addAction(0, "계속", actionPendingIntent(ctx, "resume", REQ_ACTION_TOGGLE))
+      builder.addAction(0, "종료", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
+    } else {
+      builder.addAction(0, "일시정지", actionPendingIntent(ctx, "pause", REQ_ACTION_TOGGLE))
+      if (state.canExtend) {
+        builder.addAction(0, "+5분", actionPendingIntent(ctx, "extend5", REQ_ACTION_EXTEND))
+      }
+      builder.addAction(0, "종료", actionPendingIntent(ctx, "stop", REQ_ACTION_STOP))
+    }
+
+    var notification = builder.build()
+    if (Build.VERSION.SDK_INT >= ANDROID_17) {
+      // If the metric template is refused for any reason, the plain promoted notification above still goes out.
+      notification = runCatching { withTimerMetric(ctx, notification, state, now) }.getOrDefault(notification)
+    }
+    notification.flags = notification.flags or Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR
+    if (liveChip) {
+      lastPromotable = runCatching { notification.hasPromotableCharacteristics() }.getOrNull()
+    }
+    NotificationManagerCompat.from(ctx).notify(NOTIFICATION_ID, notification)
+  }
+
+  /** Android 17's timer template: the system itself counts the critical metric down in the status-bar chip. */
+  @RequiresApi(ANDROID_17)
+  private fun withTimerMetric(ctx: Context, base: Notification, state: LiveState, now: Long): Notification {
+    val format = Notification.Metric.TimeDifference.FORMAT_CHRONOMETER
+    val value = when {
+      state.isPaused && state.isCountdown ->
+        Notification.Metric.TimeDifference.forPausedTimer(pausedDuration(state.pausedText), format)
+      state.isPaused ->
+        Notification.Metric.TimeDifference.forPausedStopwatch(pausedDuration(state.pausedText), format)
+      state.isCountdown ->
+        Notification.Metric.TimeDifference.forTimer(Instant.ofEpochMilli(state.targetEpochMs.coerceAtLeast(now)), format)
+      else ->
+        Notification.Metric.TimeDifference.forStopwatch(Instant.ofEpochMilli(state.targetEpochMs.coerceAtMost(now)), format)
+    }
+    val label = if (state.isCountdown) "남은 시간" else "집중 시간"
+    val style = Notification.MetricStyle()
+      .addMetric(Notification.Metric(value, label))
+      .setCriticalMetric(0)
+    return Notification.Builder.recoverBuilder(ctx, base).setStyle(style).build()
+  }
+
+  /** "18:42" or "1:02:03" back to a duration. */
+  private fun pausedDuration(text: String): Duration {
+    val seconds = text.split(':').fold(0L) { total, part -> total * 60 + (part.trim().toLongOrNull() ?: 0L) }
+    return Duration.ofSeconds(seconds.coerceAtLeast(0L))
+  }
+
+  /** "25분" down to "1분" for a countdown, "0분" upward for a stopwatch; "1시간 5분" from an hour on. */
+  private fun minutesText(state: LiveState, now: Long): String {
+    val minutes = if (state.isCountdown) {
+      (state.targetEpochMs - now).coerceAtLeast(0L).let { (it + 59_999L) / 60_000L }
+    } else {
+      (now - state.targetEpochMs).coerceAtLeast(0L) / 60_000L
+    }
+    return if (minutes < 60) "${minutes}분" else "${minutes / 60}시간 ${minutes % 60}분"
+  }
+
+  /** The instant at which [minutesText] next reads differently. */
+  private fun nextMinuteChange(state: LiveState, now: Long): Long {
+    if (state.isCountdown) {
+      val left = (state.targetEpochMs - now).coerceAtLeast(0L)
+      val shown = (left + 59_999L) / 60_000L
+      return state.targetEpochMs - (shown - 1) * 60_000L + 200L
+    }
+    val elapsed = (now - state.targetEpochMs).coerceAtLeast(0L)
+    return state.targetEpochMs + (elapsed / 60_000L + 1) * 60_000L + 200L
+  }
+
+  private fun tickIntent(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
+    ctx,
+    REQ_TICK,
+    Intent(ctx, FocusLiveActionReceiver::class.java).setAction(FocusLiveActionReceiver.ACTION_TICK),
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+  )
+
+  private fun scheduleTick(ctx: Context, at: Long) {
+    val alarms = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+    val intent = tickIntent(ctx)
+    // RTC, not RTC_WAKEUP: with the screen off nobody reads the chip, and the alarm fires as the phone wakes.
+    val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()
+    runCatching {
+      if (exact) alarms.setExact(AlarmManager.RTC, at, intent) else alarms.set(AlarmManager.RTC, at, intent)
+    }.onFailure {
+      runCatching { alarms.set(AlarmManager.RTC, at, intent) }
+    }
+  }
+
+  private fun cancelTick(ctx: Context) {
+    val alarms = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+    runCatching { alarms.cancel(tickIntent(ctx)) }
+  }
+
+  private fun applyLegacyLayout(ctx: Context, builder: NotificationCompat.Builder, state: LiveState, now: Long) {
+    val isPaused = state.isPaused
+    val baseElapsedMs = if (state.isCountdown) {
+      val remainingMs = (state.targetEpochMs - now).coerceAtLeast(0L)
+      SystemClock.elapsedRealtime() + remainingMs
+    } else {
+      val elapsedMs = (now - state.targetEpochMs).coerceAtLeast(0L)
+      SystemClock.elapsedRealtime() - elapsedMs
+    }
+
+    val badgeDrawable = when (state.phase) {
+      "break" -> R.drawable.bg_focus_live_badge_break
+      "paused" -> R.drawable.bg_focus_live_badge_paused
+      else -> R.drawable.bg_focus_live_badge_focus
+    }
+    val timerColor = ContextCompat.getColor(
+      ctx,
+      when (state.phase) {
+        "break" -> R.color.dayframe_focus_timer_break
+        "paused" -> R.color.dayframe_focus_timer_paused
+        else -> R.color.dayframe_focus_timer
+      },
+    )
+
+    val collapsed = RemoteViews(ctx.packageName, R.layout.notification_focus_live_collapsed)
+    val expanded = RemoteViews(ctx.packageName, R.layout.notification_focus_live_expanded)
+
+    bindCommonViews(collapsed, state, badgeDrawable, timerColor, baseElapsedMs, isPaused)
+    bindCommonViews(expanded, state, badgeDrawable, timerColor, baseElapsedMs, isPaused)
+
+    expanded.setTextViewText(R.id.focus_subtitle, state.subtitle)
+    val maxProgress = state.progressMax.coerceAtLeast(1)
+    val clampedProgress = state.progress.coerceIn(0, maxProgress)
+    if (state.isBreak) {
+      expanded.setViewVisibility(R.id.focus_progress_focus, View.GONE)
+      expanded.setViewVisibility(R.id.focus_progress_break, View.VISIBLE)
+      expanded.setProgressBar(R.id.focus_progress_break, maxProgress, clampedProgress, false)
+    } else {
+      expanded.setViewVisibility(R.id.focus_progress_break, View.GONE)
+      expanded.setViewVisibility(R.id.focus_progress_focus, View.VISIBLE)
+      expanded.setProgressBar(R.id.focus_progress_focus, maxProgress, clampedProgress, false)
+    }
+
+    builder.setStyle(NotificationCompat.DecoratedCustomViewStyle())
+      .setCustomContentView(collapsed)
+      .setCustomBigContentView(expanded)
+  }
+
+  private fun bindCommonViews(
+    views: RemoteViews,
+    state: LiveState,
+    badgeDrawable: Int,
+    timerColor: Int,
+    baseElapsedMs: Long,
+    isPaused: Boolean,
+  ) {
+    views.setTextViewText(R.id.focus_badge, state.badgeText)
+    views.setInt(R.id.focus_badge, "setBackgroundResource", badgeDrawable)
+    views.setTextViewText(R.id.focus_title, state.title)
+    if (isPaused) {
+      views.setViewVisibility(R.id.focus_chronometer, View.GONE)
+      views.setViewVisibility(R.id.focus_paused_time, View.VISIBLE)
+      views.setTextViewText(R.id.focus_paused_time, state.pausedText)
+      views.setTextColor(R.id.focus_paused_time, timerColor)
+    } else {
+      views.setViewVisibility(R.id.focus_paused_time, View.GONE)
+      views.setViewVisibility(R.id.focus_chronometer, View.VISIBLE)
+      views.setTextColor(R.id.focus_chronometer, timerColor)
+      views.setChronometer(R.id.focus_chronometer, baseElapsedMs, null, true)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        views.setChronometerCountDown(R.id.focus_chronometer, state.isCountdown)
+      }
+    }
+  }
+
+  private fun actionPendingIntent(ctx: Context, action: String, requestCode: Int): PendingIntent {
+    val intent = Intent(ctx, FocusLiveActionReceiver::class.java).apply {
+      putExtra(FocusLiveActionReceiver.EXTRA_ACTION, action)
+    }
+    return PendingIntent.getBroadcast(
+      ctx,
+      requestCode,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+  }
+
+  /** A button of a routine run, answered by the engine itself so it works while JavaScript sleeps. */
+  private fun routinePendingIntent(ctx: Context, action: String, requestCode: Int): PendingIntent = PendingIntent.getBroadcast(
+    ctx,
+    requestCode,
+    Intent(action).setComponent(ComponentName(ctx.packageName, ROUTINE_RECEIVER)),
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+  )
+
+  /** The last accent colour JavaScript used, so a routine's notification matches the app's theme. */
+  fun lastAccent(context: Context): String = prefs(context.applicationContext).getString("accentColor", null) ?: "#6133B4"
+
+  private fun resolveSmallIcon(ctx: Context): Int {
+    val resId = ctx.resources.getIdentifier("notification_icon", "drawable", ctx.packageName)
+    return if (resId != 0) resId else ctx.applicationInfo.icon
+  }
+}
