@@ -1,24 +1,9 @@
-/** A day the owner goes to work, or a day off. Routines differ between the two. */
-export type DayKind = 'work' | 'rest';
-/** Which days a habit belongs to; absent means every day. */
-export type HabitDays = DayKind | undefined;
+import { type DayKind, habitApplies, type HabitDayFields } from '../../../../../supabase/functions/api/dayKind.ts';
 
-/** What a day is until the owner says otherwise: Monday to Friday are work days. */
-export function defaultDayKind(isoDate: string): DayKind {
-  const [year, month, day] = isoDate.split('-').map(Number);
-  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
-  return weekday === 0 || weekday === 6 ? 'rest' : 'work';
-}
+// The kinds of day and what a habit stores about them are shared with the backend, whose AI connection sets them too.
+export * from '../../../../../supabase/functions/api/dayKind.ts';
 
-export function dayKindOn(isoDate: string, chosen: Readonly<Record<string, DayKind | undefined>>): DayKind {
-  return chosen[isoDate] ?? defaultDayKind(isoDate);
-}
-
-export function habitApplies(days: HabitDays, kind: DayKind): boolean {
-  return !days || days === kind;
-}
-
-export interface FreezeHabit { id: string; cadence: 'daily' | 'weekly'; start_date: string; days: HabitDays }
+export interface FreezeHabit { id: string; cadence: 'daily' | 'weekly'; start_date: string; days: HabitDayFields | undefined }
 
 /**
  * Days a daily habit sits out (a work-day habit on a day off, and the other way round) are marked frozen, so

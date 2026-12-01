@@ -102,9 +102,11 @@ The `url` has the form `https://<ref>.functions.supabase.co/api/mcp/<token>` on 
 | `update_task` | Title, notes, priority, project, and a natural-language `schedule` or `clear_schedule` |
 | `complete_task`, `reopen_task`, `move_overdue_to_today` | Same behavior as the REST routes |
 | `delete_task`, `remove_habit` | Permanent deletion (or archiving a habit); marked destructive |
-| `add_habit`, `log_habit` | Create a habit, or set, skip, freeze or clear one day's entry |
+| `add_habit`, `update_habit` | Create or change a habit. `days` (any of `work` 주간 근무, `duty` 24시간 근무, `rest` 쉬는 날), `time_of_day` and `minutes` say when Today shows it; a routine is stored as habits, in the order added |
+| `set_day_type` | Says whether a date is `work`, `duty` or `rest`, which decides the habits Today shows |
+| `log_habit` | Set, skip, freeze or clear one day's entry |
 
-Each tool call runs through the REST routes with a session for the connection's owner, so validation and row-level security are the same as for the app.
+Each tool call runs through the REST routes with a session for the connection's owner, so validation and row-level security are the same as for the app. The days a habit belongs to, the habit order and the kind of each day live in the app's own account records (`dayframe-habit-meta-v1`, `dayframe-habit-order-v1`, `dayframe-day-type-v1`); the tools read and write those three rows, as the owner, moving the revision on by one so the app's devices pick the change up.
 
 ## App updates
 

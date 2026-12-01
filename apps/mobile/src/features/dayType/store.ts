@@ -16,7 +16,7 @@ export const dayTypes = createLocalStore<DayTypeState>({
   parse: raw => {
     const value = JSON.parse(raw) as Partial<DayTypeState> | null;
     const kinds: Record<string, DayKind> = {};
-    for (const [date, kind] of Object.entries(value?.kinds ?? {})) if (kind === 'work' || kind === 'rest') kinds[date] = kind;
+    for (const [date, kind] of Object.entries(value?.kinds ?? {})) if (kind === 'work' || kind === 'duty' || kind === 'rest') kinds[date] = kind;
     return { kinds, auto: Array.isArray(value?.auto) ? value.auto.filter((key): key is string => typeof key === 'string') : [] };
   },
 });

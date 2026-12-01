@@ -11,7 +11,7 @@ import { useFocusSessions } from '@/data/focus';
 import { useHabitDetails, useHabits } from '@/data/habits';
 import { byPosition, byPriority, bySchedule, useDoneToday, useProjects, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai';
-import { habitApplies } from '@/features/dayType/model';
+import { DAY_KIND_LABEL, habitApplies, nextDayKind } from '@/features/dayType/model';
 import { setDayKind, useDayKind } from '@/features/dayType/store';
 import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
 import { dayMet } from '@/features/habits/goal';
@@ -144,7 +144,7 @@ export default function Today() {
 
   const foldedGroups = useTodayFoldedGroups(todayIso);
   const overdueOpen = !foldedGroups.has('overdue-rows');
-  // 출근 / 쉬는 날: the owner says which today is, and only the habits of that kind of day are shown.
+  // 주간 근무 / 24시간 근무 / 쉬는 날: the owner says which today is, and only the habits of that kind of day are shown.
   const dayKind = useDayKind(todayIso);
   const habitMeta = useHabitMetaMap();
   const { startedHabits, habitDates } = useMemo(() => {
@@ -157,15 +157,15 @@ export default function Today() {
     });
     return { startedHabits, habitDates };
   }, [habitData, prefs.dayStartHour, nowInstant]);
-  const activeHabits = useMemo(() => startedHabits.filter(habit => habitApplies(habitMeta[habit.id]?.days, dayKind)),
+  const activeHabits = useMemo(() => startedHabits.filter(habit => habitApplies(habitMeta[habit.id], dayKind)),
     [startedHabits, habitMeta, dayKind]);
   const habitDetails = useHabitDetails(startedHabits);
   useDayTypeFreezes(startedHabits, habitDetails, todayIso);
   const toggleDayKind = () => {
     haptic.tap();
-    const next = dayKind === 'work' ? 'rest' : 'work';
+    const next = nextDayKind(dayKind);
     setDayKind(todayIso, next);
-    showToast(next === 'work' ? '오늘은 출근하는 날로 바꿨어요.' : '오늘은 쉬는 날로 바꿨어요.');
+    showToast(next === 'rest' ? '오늘은 쉬는 날로 바꿨어요.' : `오늘은 ${DAY_KIND_LABEL[next]}하는 날로 바꿨어요.`);
   };
   const hasHabits = activeHabits.length > 0;
   // 할 일 목록 표시: the habits are rows of the list, so they count toward the day like tasks do.

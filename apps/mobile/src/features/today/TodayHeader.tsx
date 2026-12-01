@@ -1,15 +1,17 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AiIconButton } from '@/components/AiIcon';
-import { Icon, IconButton, Txt } from '@/components/ui';
-import type { DayKind } from '@/features/dayType/model';
+import { Icon, IconButton, type IconName, Txt } from '@/components/ui';
+import { DAY_KIND_LABEL, type DayKind } from '@/features/dayType/model';
 import { type Temporal, weekdayName } from '@/lib/dates';
 import { space, useTheme } from '@/theme';
+
+const DAY_KIND_ICON: Record<DayKind, IconName> = { work: 'briefcase', duty: 'moon', rest: 'coffee' };
 
 /** The date, Today actions and the share of today's work already done. */
 export function TodayHeader({ date, progress, onMore, onAi, moreActive, dayKind, onToggleDayKind }: {
   date: Temporal.PlainDate;
-  /** Whether today is a work day or a day off; a tap on its chip switches it. */
+  /** Whether today is 주간 근무, 24시간 근무 or a day off; a tap on its chip moves to the next. */
   dayKind: DayKind;
   onToggleDayKind: () => void;
   /** done / total for today; null hides the line (nothing today). */
@@ -27,12 +29,11 @@ export function TodayHeader({ date, progress, onMore, onAi, moreActive, dayKind,
           <View style={styles.dayLine}>
             <Txt variant="eyebrow" tone="accent">{weekdayName(date)}요일</Txt>
             <Pressable
-              accessibilityRole="switch" accessibilityState={{ checked: dayKind === 'work' }}
-              accessibilityLabel={dayKind === 'work' ? '오늘은 출근하는 날' : '오늘은 쉬는 날'}
+              accessibilityRole="button" accessibilityLabel={'오늘은 ' + DAY_KIND_LABEL[dayKind]}
               hitSlop={8} onPress={onToggleDayKind}
               style={({ pressed }) => [styles.dayKind, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.6 : 1 }]}>
-              <Icon name={dayKind === 'work' ? 'briefcase' : 'coffee'} size={12} color={colors.textMuted} />
-              <Txt variant="caption" tone="muted" style={{ fontWeight: '700' }}>{dayKind === 'work' ? '출근' : '쉬는 날'}</Txt>
+              <Icon name={DAY_KIND_ICON[dayKind]} size={12} color={colors.textMuted} />
+              <Txt variant="caption" tone="muted" style={{ fontWeight: '700' }}>{DAY_KIND_LABEL[dayKind]}</Txt>
             </Pressable>
           </View>
           <Txt variant="display" accessibilityRole="header" numberOfLines={1} style={styles.date}>

@@ -19,8 +19,8 @@ export function openChain(after: string): boolean {
   const hasNext = habits.some(h => {
     if (h.archived_at || links[h.id]?.after !== after) return false;
     const date = logicalToday(h.timezone, getPersonalPrefs().dayStartHour).toString();
-    // A habit of the other kind of day (출근 / 쉬는 날) is not part of today's routine.
-    if (!habitApplies(links[h.id]?.days, getDayKind(date))) return false;
+    // A habit of the other kind of day (주간 근무 / 24시간 근무 / 쉬는 날) is not part of today's routine.
+    if (!habitApplies(links[h.id], getDayKind(date))) return false;
     const log = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(h.id))?.find(l => l.log_date === date);
     return h.start_date <= date && (!log || (log.status === 'completed' && !dayMet(h, log)));
   });
