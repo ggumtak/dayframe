@@ -236,6 +236,10 @@ function Diagnostics() {
       <Divider inset={32} />
       <Row icon="refresh-cw" label="마지막 동기화" detail={about.lastSync} />
       <Divider inset={32} />
+      {Platform.OS === 'android' ? <>
+        <Row icon="clock" label="상태바 타이머" detail={about.chip} onPress={about.openChipSettings} />
+        <Divider inset={32} />
+      </> : null}
       <Row icon="copy" label="오류 기록 복사" detail={`${about.errorCount}개`} onPress={about.copyLog} />
     </Card>
   );

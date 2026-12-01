@@ -1,10 +1,11 @@
 import { router } from 'expo-router';
-import { type ReactNode, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { AppState, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 
 import { Button, Card, Chip, Divider, Header, IconButton, Screen, Segmented, Sheet, Txt } from '@/components/ui';
 import { useNewTaskDate } from '@/data/session';
 import { useProjects } from '@/data/tasks';
+import { dnd } from '@/features/focusDnd/native';
 import { useScreenContext } from '@/features/keyboard';
 import {
   DEFAULT_QUICK_ADD_PRESETS,
@@ -382,6 +383,10 @@ export default function Personalization() {
               label="화면 켜짐 유지"
               value={prefs.focusKeepAwake}
               onValueChange={(focusKeepAwake) => setPersonalPrefs({ focusKeepAwake })} />
+
+            <Divider />
+
+            <FocusDndRow value={prefs.focusDnd} />
           </Card>
         </Group>
 
@@ -419,6 +424,37 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
     <View style={{ gap: space.sm }}>
       <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
       {children}
+    </View>
+  );
+}
+
+/** The switch is the same on every phone of the account; the system permission is given once per phone. */
+function FocusDndRow({ value }: { value: boolean }) {
+  const [granted, setGranted] = useState(() => dnd?.hasAccess() ?? false);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setGranted(dnd?.hasAccess() ?? false);
+    });
+    return () => sub.remove();
+  }, []);
+  const needsAccess = value && !!dnd && !granted;
+  return (
+    <View style={styles.block}>
+      <ToggleRow label="집중 중 방해금지" value={value} onValueChange={(focusDnd) => setPersonalPrefs({ focusDnd })} />
+      <Txt variant="small" tone="muted">
+        {needsAccess
+          ? '이 휴대폰에서 방해금지 권한을 한 번 허용하면 켜져요.'
+          : '집중하는 동안만 켜지고 일시정지·휴식·종료 때 풀려요.'}
+      </Txt>
+      {needsAccess ? (
+        <Button
+          label="방해금지 권한 허용"
+          kind="secondary"
+          onPress={() => {
+            try { dnd?.openAccessSettings(); }
+            catch { showToast('휴대폰 설정의 ‘방해 금지 접근 허용’에서 Dayframe을 켜 주세요.'); }
+          }} />
+      ) : null}
     </View>
   );
 }

@@ -30,6 +30,8 @@ import { radius, space, useMotion, useTheme } from '@/theme';
 
 import { completedFocusEnd, MIN_RECORD_SECONDS } from './model';
 import { openChain } from '@/features/habits/openChain';
+import { dndDeadline } from '@/features/focusDnd/deadline';
+import { dnd } from '@/features/focusDnd/native';
 import { guardDeadline } from '@/features/focusGuard/deadline';
 import { guard, guardSettings } from '@/features/focusGuard/settings';
 
@@ -61,6 +63,8 @@ interface FocusMetaStoreState {
 
 const EMPTY_META: FocusMetaStoreState = { active: null, modes: {} };
 const MAX_RECORDED_MODES = 200;
+/** The Do Not Disturb permission hint is shown once per app launch. */
+let dndAccessAsked = false;
 
 function isFocusMode(value: unknown): value is FocusMode {
   return value === 'pomodoro' || value === 'timer' || value === 'stopwatch';
@@ -307,6 +311,14 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   }, [sessionsLoaded, until]);
   useEffect(() => () => guard?.setFocusUntil(0), []);
 
+  // Do Not Disturb follows the focus stretch itself; Android ends it on time even if this timer is asleep.
+  const quietUntil = useMemo(() => dndDeadline(personalPrefs.focusDnd, running, activeMod, isRunningStopwatch),
+    [personalPrefs.focusDnd, running, activeMod, isRunningStopwatch]);
+  useEffect(() => {
+    if (sessionsLoaded || quietUntil > 0) dnd?.setUntil(quietUntil);
+  }, [sessionsLoaded, quietUntil]);
+  useEffect(() => () => dnd?.setUntil(0), []);
+
   const nameOf = useCallback(
     (session: Pick<FocusSession, 'task_id' | 'habit_id'>) => (session.task_id
       ? byId.get(session.task_id)?.title
@@ -406,7 +418,17 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       ...(useTarget?.kind === 'task' ? { task_id: useTarget.id } : useTarget?.kind === 'habit' ? { habit_id: useTarget.id } : {}),
     });
     setNow(Date.now());
-  }, [actions, durationOverride, endRest, pomodoroRoundsToday, prefs, scheduleRunningAlert, target]);
+    // Without the phone's permission the switch does nothing, so say so once instead of failing silently.
+    if (personalPrefs.focusDnd && dnd && !dndAccessAsked && !dnd.hasAccess()) {
+      dndAccessAsked = true;
+      showToast('방해금지 권한을 허용하면 집중 중에 자동으로 켜져요.', {
+        actionLabel: '허용',
+        onAction: () => {
+          try { dnd?.openAccessSettings(); } catch { /* The same button is in 맞춤 설정. */ }
+        },
+      });
+    }
+  }, [actions, durationOverride, endRest, personalPrefs.focusDnd, pomodoroRoundsToday, prefs, scheduleRunningAlert, target]);
 
   /** Starts the break earned by a round that ended at `from` (the round's own end, not when the app noticed it). */
   const beginRest = useCallback((runPrefs: FocusPrefs, roundsBefore: number, from: number, session: FocusSession) => {

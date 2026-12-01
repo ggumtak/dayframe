@@ -33,6 +33,9 @@ npm test            # 업데이트 버전 비교 로직 단위 테스트
 | `src/data` | TanStack Query 캐시와 오프라인 쓰기 큐 |
 | `src/lib` | API 클라이언트, 인증, 날짜 계산 |
 | `modules/apk-installer` | Android 전용 네이티브 모듈: 설치 권한 확인, APK 서명·버전 검사, 설치 화면 열기 |
+| `modules/focus-live-notification` | Android 전용: 집중 타이머 알림과 상태바 타이머(Android 16부터, 갤럭시는 One UI 8.5부터) |
+| `modules/focus-dnd` | Android 전용: 집중하는 동안 방해금지 켜기, 끝나는 시각에 알람으로 끄기 |
+| `modules/focus-app-guard` | Android 전용: 뽀모도로·루틴 중 선택한 앱 차단(접근성 서비스) |
 
 빠른 입력 해석기는 서버와 같은 코드(`supabase/functions/api/parser.ts`)를 그대로 가져다 씁니다. 그래서 오프라인에서도 서버와 똑같이 해석하고, 입력하는 동안 토큰 위치를 바로 표시할 수 있습니다. 이 연결은 `src/lib/shared.ts`와 `metro.config.js`가 담당합니다.
 

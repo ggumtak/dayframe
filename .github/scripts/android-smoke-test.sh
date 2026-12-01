@@ -11,6 +11,8 @@ mkdir -p "$out"
 adb install -r "$apk"
 # Android 13+ asks before showing notifications; grant it so the alert check can run unattended.
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS || true
+# Do Not Disturb access is a switch in the phone's settings; grant it so the focus-silence check can run.
+adb shell cmd notification allow_dnd "$package" || true
 adb logcat -c
 adb shell am start -W -n "$package/.MainActivity"
 
@@ -81,5 +83,36 @@ grep -A2 "com.ggumtak.dayframe" "$out/appwidget.txt" | head -6 || true
 # Verify that the signed APK exposes the opt-in service to Android's accessibility settings.
 adb shell cmd package query-services --brief -a android.accessibilityservice.AccessibilityService -p "$package" > "$out/focus-guard.txt"
 grep -q 'FocusGuardService' "$out/focus-guard.txt" || fail "Android could not discover the focus guard."
+
+# Focus silence: with access granted, a focus stretch must turn Do Not Disturb on, the native alarm must end
+# it on time, and stopping by hand must end it too.
+for _ in $(seq 1 25); do
+  adb logcat -d > "$out/logcat.txt"
+  if grep -q "DAYFRAME_SELF_CHECK_DND" "$out/logcat.txt"; then break; fi
+  sleep 2
+done
+grep "DAYFRAME_SELF_CHECK_DND" "$out/logcat.txt" | tail -1 || true
+adb shell settings get global zen_mode > "$out/zen-mode.txt" || true
+grep -q "DAYFRAME_SELF_CHECK_DND ok" "$out/logcat.txt" || fail "A focus stretch did not switch Do Not Disturb on and off."
+grep -qx "0" "$out/zen-mode.txt" || fail "Do Not Disturb was left on after the focus check."
+
+# The focus timer: it must be in the shade on every Android, and from Android 16 the system must accept it for
+# the status bar. The chip is drawn only while another app is in front, so go home before the screenshot.
+grep "DAYFRAME_SELF_CHECK_CHIP" "$out/logcat.txt" | tail -1 || true
+adb shell dumpsys notification --noredact > "$out/notifications-timer.txt" || true
+grep -q "focus-live-timer" "$out/notifications-timer.txt" || fail "The focus timer is not in the notification shade."
+adb shell input keyevent KEYCODE_HOME
+sleep 4
+adb exec-out screencap -p > "$out/status-bar-timer.png"
+adb shell cmd statusbar expand-notifications || true
+sleep 2
+adb exec-out screencap -p > "$out/shade-timer.png"
+adb shell cmd statusbar collapse || true
+if [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 36 ]]; then
+  grep -q "DAYFRAME_SELF_CHECK_CHIP ok" "$out/logcat.txt" || fail "Android did not accept the focus timer for the status bar."
+  grep -q "PROMOTED_ONGOING" "$out/notifications-timer.txt" || fail "The focus timer was not promoted to a Live Update."
+else
+  grep -q "DAYFRAME_SELF_CHECK_CHIP skipped" "$out/logcat.txt" || fail "The focus timer check did not run."
+fi
 
 echo "Smoke test passed."

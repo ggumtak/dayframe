@@ -3,6 +3,9 @@ import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import { Platform } from 'react-native';
 
+import FocusLiveNotification from '../../../modules/focus-live-notification';
+import { chipReportLine, type ChipStatus } from '../focus/chipStatus';
+
 export interface AppInfo {
   /** "1.9.0 · 10900" */
   version: string;
@@ -27,6 +30,15 @@ export function appInfo(): AppInfo {
   return { version: code ? name + ' · ' + code : name, update };
 }
 
+/** Android's view of the status-bar timer; null on web and on an APK from before the check existed. */
+export function readChipStatus(): ChipStatus | null {
+  try {
+    return FocusLiveNotification?.chipStatus?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** The lines a copied error report or backup starts with. */
 export function versionLines(): string[] {
   const info = appInfo();
@@ -42,5 +54,6 @@ export function versionLines(): string[] {
     '앱 ' + info.version,
     '업데이트 ' + (updateId ?? info.update) + (runtime ? ' (런타임 ' + runtime + ')' : ''),
     Platform.OS + ' ' + String(Platform.Version),
+    ...(Platform.OS === 'android' ? [chipReportLine(readChipStatus())] : []),
   ];
 }

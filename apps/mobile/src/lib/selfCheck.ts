@@ -1,10 +1,14 @@
 import { Platform } from 'react-native';
 
 import ApkInstaller from '../../modules/apk-installer';
+import FocusDnd from '../../modules/focus-dnd';
 import FocusLiveNotification from '../../modules/focus-live-notification';
 import HardwareKeys from '../../modules/hardware-keys';
+import { chipReportLine } from '../features/focus/chipStatus';
 import { defaultReminderSettings, planReminders, reminderId } from '../features/reminders/plan';
+import { DEFAULT_ACCENT } from '../features/settings/palettes';
 import { widgetRows } from '../features/widget/items';
+import { colorsFor } from '../theme/tokens';
 import { deviceTimeZone, formatDue, Temporal } from './dates';
 import { uuid } from './ids';
 import { analyzeTask, nextOccurrence } from './shared';
@@ -40,7 +44,15 @@ export function runSelfCheck(): void {
     apkInstaller: () => Platform.OS !== 'android' || (!!ApkInstaller
       && typeof ApkInstaller.canInstallPackages() === 'boolean' && ApkInstaller.inspect('file:///missing.apk') === null),
     hardwareKeys: () => Platform.OS !== 'android' || (!!HardwareKeys && HardwareKeys.isAvailable() === true),
-    focusLiveNotification: () => Platform.OS !== 'android' || (!!FocusLiveNotification && FocusLiveNotification.isAvailable() === true),
+    focusLiveNotification: () => Platform.OS !== 'android' || (!!FocusLiveNotification && FocusLiveNotification.isAvailable() === true
+      && typeof FocusLiveNotification.chipStatus?.().sdk === 'number'),
+    // Without the owner's permission the call must be a harmless no-op, never a crash.
+    focusDnd: () => {
+      if (Platform.OS !== 'android') return true;
+      if (!FocusDnd || typeof FocusDnd.hasAccess() !== 'boolean') return false;
+      FocusDnd.setUntil(0);
+      return true;
+    },
   };
   const failed: string[] = [];
   for (const [name, check] of Object.entries(checks)) {
@@ -53,7 +65,59 @@ export function runSelfCheck(): void {
   console.log('DAYFRAME_SELF_CHECK ' + (failed.length ? 'fail: ' + failed.join(', ') : 'ok'));
   if (Platform.OS === 'android') {
     void checkDownload();
-    void checkBackground();
+    checkFocusChip();
+    // Do Not Disturb goes on only after the alert check, so the two never overlap.
+    void checkBackground().then(checkFocusSilence);
+  }
+}
+
+/**
+ * With Do Not Disturb access granted (the smoke test grants it), a focus stretch must silence the phone and the
+ * alarm set by the native side must end the silence on time without JavaScript asking for it.
+ */
+async function checkFocusSilence(): Promise<void> {
+  try {
+    if (!FocusDnd) throw new Error('module missing');
+    if (!FocusDnd.hasAccess()) {
+      console.log('DAYFRAME_SELF_CHECK_DND skipped: no access');
+      return;
+    }
+    const before = FocusDnd.isQuiet();
+    FocusDnd.setUntil(Date.now() + 8000);
+    const during = FocusDnd.isQuiet();
+    let ended = false;
+    for (let waited = 0; !ended && waited < 30; waited++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      ended = !FocusDnd.isQuiet();
+    }
+    // A second stretch ended by hand, as a pause or an early stop does.
+    FocusDnd.setUntil(Date.now() + 60_000);
+    const again = FocusDnd.isQuiet();
+    FocusDnd.setUntil(0);
+    const stopped = !FocusDnd.isQuiet();
+    const ok = !before && during && ended && again && stopped;
+    console.log(`DAYFRAME_SELF_CHECK_DND ${ok ? 'ok' : 'fail'} before=${before} during=${during} endedByAlarm=${ended} again=${again} stopped=${stopped}`);
+  } catch (error) {
+    console.log('DAYFRAME_SELF_CHECK_DND fail: ' + (error instanceof Error ? error.message : String(error)));
+  }
+}
+
+/**
+ * Posts the focus timer the way a running pomodoro does and reports whether Android accepts it for the status
+ * bar. The notification stays up so the smoke test can read it from the system and screenshot the bar.
+ */
+function checkFocusChip(): void {
+  try {
+    if (!FocusLiveNotification?.chipStatus) throw new Error('module missing');
+    FocusLiveNotification.show({
+      phase: 'focus', isCountdown: true, targetEpochMs: Date.now() + 25 * 60_000, pausedText: '25:00', title: '뽀모도로',
+      badgeText: '뽀모도로', subtitle: '목표 25분 · 집중 중', progress: 0, progressMax: 1000, canExtend: true, accentColor: colorsFor(false, DEFAULT_ACCENT).accent,
+    });
+    const status = FocusLiveNotification.chipStatus();
+    const verdict = !status.supported ? 'skipped' : status.liveAllowed && status.promotable === true ? 'ok' : 'fail';
+    console.log(`DAYFRAME_SELF_CHECK_CHIP ${verdict} ${chipReportLine(status)}`);
+  } catch (error) {
+    console.log('DAYFRAME_SELF_CHECK_CHIP fail: ' + (error instanceof Error ? error.message : String(error)));
   }
 }
 

@@ -206,6 +206,9 @@ jobs:
           head -1 "$RUNNER_TEMP/badging.txt"
           grep -q "^package: name='com.ggumtak.dayframe' versionCode='$ANDROID_VERSION_CODE' versionName='$APP_VERSION'" "$RUNNER_TEMP/badging.txt"
           grep -q "^uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'" "$RUNNER_TEMP/badging.txt"
+          # Focus sessions: Do Not Disturb, and the timer in the status bar.
+          grep -q "^uses-permission: name='android.permission.ACCESS_NOTIFICATION_POLICY'" "$RUNNER_TEMP/badging.txt"
+          grep -q "^uses-permission: name='android.permission.POST_PROMOTED_NOTIFICATIONS'" "$RUNNER_TEMP/badging.txt"
           if [[ -f "$signing/release.jks" ]]; then
             expected="$(keytool -list -v -keystore "$signing/release.jks" -storepass "$(< "$signing/store-password")" \
               -alias "$(< "$signing/key-alias")" | grep 'SHA256:' | head -1 | sed 's/.*SHA256: //; s/://g' | tr 'A-F' 'a-f')"
@@ -248,11 +251,23 @@ jobs:
 
 
   smoke:
-    name: Emulator smoke test
+    name: Emulator smoke test (API ${{ matrix.api-level }})
     needs: build
     if: ${{ !(github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.version != '')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 34 is the long-standing baseline. 37 (Android 17) is where the focus timer reaches the status bar and
+        # where Do Not Disturb goes through the app's own mode; its emulator image is newer and slower, so a
+        # failure there is reported without blocking the pull request.
+        include:
+          - api-level: 34
+            experimental: false
+          - api-level: 37
+            experimental: true
+    continue-on-error: ${{ matrix.experimental }}
     steps:
       - uses: actions/checkout@v4
 
@@ -269,7 +284,7 @@ jobs:
       - name: Launch the app on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api-level }}
           arch: x86_64
           target: google_apis
           disable-animations: true
@@ -279,7 +294,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: smoke-test
+          name: smoke-test-api-${{ matrix.api-level }}
           path: smoke
           retention-days: 14
 

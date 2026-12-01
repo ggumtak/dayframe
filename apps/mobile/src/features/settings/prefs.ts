@@ -69,6 +69,8 @@ export interface PersonalPrefs {
   /** Daily focus target in minutes (0..600; 0 disables the daily goal). */
   focusDailyGoalMinutes: number;
   focusKeepAwake: boolean;
+  /** Turns Do Not Disturb on for the length of a focus stretch, on phones where the owner allowed it. */
+  focusDnd: boolean;
   singleKeyShortcuts: boolean;
 }
 
@@ -91,6 +93,7 @@ export const DEFAULT_PERSONAL_PREFS: PersonalPrefs = {
   quickAddPresets: [...DEFAULT_QUICK_ADD_PRESETS],
   focusDailyGoalMinutes: 60,
   focusKeepAwake: true,
+  focusDnd: true,
   singleKeyShortcuts: true,
 };
 
@@ -158,6 +161,7 @@ export function normalizePersonalPrefs(value: unknown): PersonalPrefs {
       DEFAULT_PERSONAL_PREFS.focusDailyGoalMinutes,
     ),
     focusKeepAwake: bool(source.focusKeepAwake, DEFAULT_PERSONAL_PREFS.focusKeepAwake),
+    focusDnd: bool(source.focusDnd, DEFAULT_PERSONAL_PREFS.focusDnd),
     singleKeyShortcuts: bool(source.singleKeyShortcuts, DEFAULT_PERSONAL_PREFS.singleKeyShortcuts),
   };
 }
