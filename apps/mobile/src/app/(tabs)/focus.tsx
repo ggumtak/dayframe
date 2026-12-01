@@ -14,7 +14,7 @@ import {
 import { MIN_RECORD_SECONDS } from '@/features/focus/model';
 import { useFocusRuntime } from '@/features/focus/runtime';
 import { BreakIdeasCard, BreakIdeasSheet } from '@/features/breakIdeas/BreakIdeas';
-import { RoutineRunEntry } from '@/features/routineRun/RoutineRunEntry';
+import { RoutineBar } from '@/features/routineRun/RoutineBar';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -473,7 +473,7 @@ export default function Focus() {
           <IconButton name="sliders" label="시간 설정" onPress={() => setConfiguring(true)} color={colors.textMuted} />
         ) : undefined} />
       <ScrollView ref={scrollRef} contentContainerStyle={{ padding: space.lg, paddingBottom: FAB_CLEARANCE, gap: space.lg, alignItems: 'center' }}>
-        {running ? null : <View style={{ alignSelf: 'stretch', marginHorizontal: -space.lg, marginTop: -space.sm }}><RoutineRunEntry /></View>}
+        {running ? null : <View style={{ alignSelf: 'stretch', marginHorizontal: -space.lg, marginTop: -space.sm }}><RoutineBar wake={false} /></View>}
         {goalMinutes > 0 ? (
           <View
             accessibilityLabel={`오늘 집중 ${todayMinutes}분, 목표 ${goalMinutes}분`}

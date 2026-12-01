@@ -6,8 +6,8 @@ import type { DayKind } from '@/features/dayType/model';
 import { type Temporal, weekdayName } from '@/lib/dates';
 import { space, useTheme } from '@/theme';
 
-/** The date, Today actions and the share of today's work already done. */
-export function TodayHeader({ date, progress, onMore, onAi, moreActive, dayKind, onToggleDayKind }: {
+/** The date, Today actions (AI 비서 · 더 보기 · 설정, settings always last) and the share of today's work already done. */
+export function TodayHeader({ date, progress, onMore, onAi, onSettings, moreActive, dayKind, onToggleDayKind }: {
   date: Temporal.PlainDate;
   /** Whether today is a work day or a day off; a tap on its chip switches it. */
   dayKind: DayKind;
@@ -16,6 +16,7 @@ export function TodayHeader({ date, progress, onMore, onAi, moreActive, dayKind,
   progress: number | null;
   onMore: () => void;
   onAi: () => void;
+  onSettings: () => void;
   /** Tints the button while the menu holds a non-default state (selection mode). */
   moreActive?: boolean;
 }) {
@@ -39,10 +40,11 @@ export function TodayHeader({ date, progress, onMore, onAi, moreActive, dayKind,
             {date.month}월 {date.day}일
           </Txt>
         </View>
+        <AiIconButton onPress={onAi} />
         <IconButton
           name="more-horizontal" label="더 보기" onPress={onMore}
           color={moreActive ? colors.accentText : colors.textMuted} />
-        <AiIconButton onPress={onAi} />
+        <IconButton name="settings" label="설정" onPress={onSettings} color={colors.textMuted} />
       </View>
       {progress === null ? null : (
         <View
@@ -59,7 +61,7 @@ export function TodayHeader({ date, progress, onMore, onAi, moreActive, dayKind,
 const styles = StyleSheet.create({
   dayLine: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   dayKind: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, height: 22, borderRadius: 11 },
-  row: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.sm },
+  row: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.xs },
   date: { marginTop: space.xs },
   line: { height: 1, marginHorizontal: space.lg, marginTop: space.md },
   lineFill: { height: 1 },

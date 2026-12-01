@@ -15,9 +15,10 @@ import type { TodayGroup } from './todayList';
  * when folded rows include overdue ones), then the rows. No icon, count or "+" (DESIGN.md rules 7, 13, 17).
  */
 const GroupSection = memo(function GroupSection({
-  group, model, folded, selectedIds, onToggleSelect, focusedTaskId, todayIso, onOrderChange,
+  group, model, folded, selectedIds, onToggleSelect, focusedTaskId, todayIso, onOrderChange, nowTaskId,
 }: {
   group: TodayGroup;
+  nowTaskId?: string | null;
   model: TaskListModel;
   folded: boolean;
   selectedIds: Set<string> | null;
@@ -57,7 +58,7 @@ const GroupSection = memo(function GroupSection({
       {folded ? null : (
         <TaskRows
           model={model} tasks={rows} hideProject={!!group.hideProject} onOrderChange={onOrderChange} variant="today"
-          selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} />
+          selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} nowTaskId={nowTaskId} />
       )}
     </View>
   );
@@ -73,10 +74,12 @@ interface TodayGroupsProps {
   /** Optional hoisted model from the parent screen so only one sheet tree is mounted. */
   model?: TaskListModel;
   onOrderChange?: (tasks: Task[]) => void;
+  /** 오늘's 지금 task, badged where it sits. */
+  nowTaskId?: string | null;
 }
 
 function TodayGroupsContent({
-  groups, model, selectedIds, onToggleSelect, focusedTaskId, todayIso, onOrderChange,
+  groups, model, selectedIds, onToggleSelect, focusedTaskId, todayIso, onOrderChange, nowTaskId,
 }: Omit<TodayGroupsProps, 'onStartSelect' | 'model'> & { model: TaskListModel }) {
   const folded = useTodayFoldedGroups(todayIso);
   return (
@@ -85,7 +88,7 @@ function TodayGroupsContent({
         <GroupSection
           key={group.key} group={group} model={model} folded={!selectedIds && folded.has(group.key)}
           selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} todayIso={todayIso}
-          onOrderChange={onOrderChange} />
+          onOrderChange={onOrderChange} nowTaskId={nowTaskId} />
       ))}
     </View>
   );
@@ -107,7 +110,7 @@ export const TodayGroups = memo(function TodayGroups(props: TodayGroupsProps) {
       <TodayGroupsContent
         groups={props.groups} model={props.model} selectedIds={props.selectedIds}
         onToggleSelect={props.onToggleSelect} focusedTaskId={props.focusedTaskId} todayIso={props.todayIso}
-        onOrderChange={props.onOrderChange} />
+        onOrderChange={props.onOrderChange} nowTaskId={props.nowTaskId} />
     );
   }
   return <TodayGroupsWithOwnModel {...props} />;

@@ -24,10 +24,11 @@ export { completedEntryKey } from './completedEntries';
  * - tap: `onPress` (open `CompletedInspectSheet`); in selection mode, toggles the row
  * - long press: `onStartSelect` (multi-select), never a delete
  * - left-to-right: 다시 열기 at once (`onReopen`, not for a repeat's occurrence); right-to-left: [삭제], acting on a tap
- * - the round check (a one-off) reopens; a repeat's occurrence shows a quiet repeat mark instead
+ * - the round check (a one-off) reopens; a repeat's occurrence shows a quiet repeat mark instead, unless the host can
+ *   take that occurrence back (`reopensOccurrence`: 오늘's 완료, where a repeat checked off today can be unchecked)
  */
 export const CompletedTaskRow = memo(function CompletedTaskRow({
-  entry, meta, trailing, nested, undoable = true, selecting, selected, focused,
+  entry, meta, trailing, nested, undoable = true, reopensOccurrence, selecting, selected, focused,
   onPress, onToggleSelect, onStartSelect, onReopen, onDelete,
 }: {
   entry: CompletedEntry;
@@ -39,6 +40,8 @@ export const CompletedTaskRow = memo(function CompletedTaskRow({
   nested?: boolean;
   /** False when the completion can no longer be taken back (an older repeat occurrence): the check is dimmed. */
   undoable?: boolean;
+  /** `onReopen` can also take back a repeat's occurrence (it moves the task back to that occurrence). */
+  reopensOccurrence?: boolean;
   selecting?: boolean;
   selected?: boolean;
   focused?: boolean;
@@ -50,7 +53,7 @@ export const CompletedTaskRow = memo(function CompletedTaskRow({
 }) {
   const { colors } = useTheme();
   const { task, isRecurring } = entry;
-  const canReopen = !!onReopen && !isRecurring && undoable;
+  const canReopen = !!onReopen && (!isRecurring || !!reopensOccurrence) && undoable;
   // The long press re-renders the row as selectable without `onLongPress`; this keeps its release from toggling it off.
   const longPressed = useRef(false);
 
@@ -66,7 +69,7 @@ export const CompletedTaskRow = memo(function CompletedTaskRow({
         <View style={styles.lead}>
           {selecting ? (
             <SelectBox selected={!!selected} size={nested ? 18 : 22} label={task.title + ' 선택'} onPress={() => onToggleSelect(entry)} />
-          ) : isRecurring ? (
+          ) : isRecurring && !reopensOccurrence ? (
             <View
               accessibilityLabel={task.title + ' 반복 완료 기록'}
               style={[styles.recurringMark, { borderColor: colors.border, backgroundColor: colors.surfaceMuted }]}>
@@ -132,14 +135,16 @@ export const CompletedTaskRow = memo(function CompletedTaskRow({
 export function useCompletedEntryActions() {
   const actions = useTaskActions();
 
-  const remove = useCallback((entries: readonly CompletedEntry[]) => {
+  /** `alsoHide`: more rows to hide with them (finished subtasks listed under a finished parent), restored on undo. */
+  const remove = useCallback((entries: readonly CompletedEntry[], alsoHide: readonly string[] = []) => {
     if (!entries.length) return;
     haptic.warning();
     const pool = [
       ...(queryClient.getQueryData<Task[]>(keys.tasks) ?? []),
       ...(queryClient.getQueryData<Task[]>(keys.completedTasks) ?? []),
     ];
-    const plan = completedDeletePlan(entries, (id) => withDescendants(pool, id));
+    const planned = completedDeletePlan(entries, (id) => withDescendants(pool, id));
+    const plan = { ...planned, hiddenIds: [...new Set([...planned.hiddenIds, ...alsoHide])] };
     if (plan.hiddenIds.length) hideTasks(plan.hiddenIds);
     if (plan.dismissKeys.length) dismissCompletions(plan.dismissKeys);
     showToast(completedDeleteMessage(entries.length), {

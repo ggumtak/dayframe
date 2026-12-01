@@ -237,7 +237,7 @@ export function PlanDaySheet({
   );
 
   return (
-    <Sheet visible={visible} onClose={onClose} title="하루 계획">
+    <Sheet visible={visible} onClose={onClose} title="오늘 정리">
       {overdue.length > 0 ? (
         <View style={{ marginBottom: space.md }}>
           <Segmented<'overdue' | 'suggest'>

@@ -23,8 +23,9 @@ const LENGTH = 2 * Math.PI * R;
  * One habit as a 40 px circle: its emoji (or first letter) inside a ring. A thin `control` ring while nothing is
  * logged, an arc for a partial day, and a check mark once today is complete.
  */
-function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress }: {
+function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress, onLongPress }: {
   habit: Habit; emoji?: string; ratio: number; settled: boolean; weeklyGoalMet: boolean; onPress: () => void;
+  onLongPress: () => void;
 }) {
   const { colors } = useTheme();
   const c = SIZE / 2;
@@ -32,7 +33,7 @@ function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress }: {
     <Pressable
       accessibilityRole="checkbox" aria-checked={settled || (ratio > 0 ? 'mixed' : false)}
       accessibilityLabel={checkInLabel(habit, settled, weeklyGoalMet)}
-      hitSlop={4} onPress={onPress} onLongPress={() => {}}
+      hitSlop={4} onPress={onPress} onLongPress={onLongPress} delayLongPress={350}
       style={({ pressed }) => [styles.habit, { opacity: pressed ? 0.7 : 1 }]}>
       <View style={styles.circle}>
         <Svg width={SIZE} height={SIZE} style={StyleSheet.absoluteFill}>
@@ -72,7 +73,7 @@ function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress }: {
 /**
  * Today's habits in 오늘: one row of circles under a "습관" eyebrow, scrolling sideways when they overflow, or with
  * `asList` one row per habit that reads as part of the task list. A tap checks in exactly as the habit card does
- * (with 실행 취소). Nothing when there are no habits.
+ * (with 실행 취소); a long press opens HabitAdjustSheet, as on the card. Nothing when there are no habits.
  */
 export function TodayHabits({ habits, details, dates, asList = false }: {
   habits: Habit[];
@@ -101,6 +102,11 @@ export function TodayHabits({ habits, details, dates, asList = false }: {
     const progress = weekly ? periodProgress(habit, logs, date) : todayCount;
     const settled = dayMet(habit, todayLog);
     const isMultiDaily = !weekly && habit.target_count > 1;
+    // A long press opens the same sheet as on the habit card: set today's count, skip, or undo a check-in.
+    const onLongPress = () => {
+      haptic.medium();
+      setAdjusting({ habit, date, todayLog });
+    };
     const onPress = () => {
       if (isMultiDaily && settled) {
         haptic.tap();
@@ -124,7 +130,7 @@ export function TodayHabits({ habits, details, dates, asList = false }: {
         <Pressable
           key={habit.id} accessibilityRole="checkbox" accessibilityLabel={checkInLabel(habit, settled, weekly && progress >= habit.target_count)}
           accessibilityState={{ checked: settled ? true : todayCount > 0 ? 'mixed' : false }}
-          onPress={onPress}
+          onPress={onPress} onLongPress={onLongPress} delayLongPress={350}
           style={({ pressed }) => [styles.listRow, { opacity: pressed ? 0.65 : 1, borderBottomColor: colors.border }]}>
           <Icon name={settled ? 'check-circle' : 'circle'} size={21} color={settled ? colors.accent : colors.control} />
           <Txt variant="body" tone={settled ? 'muted' : undefined} numberOfLines={1}
@@ -135,7 +141,7 @@ export function TodayHabits({ habits, details, dates, asList = false }: {
     }
     return <HabitCircle key={habit.id} habit={habit} emoji={habitMeta[habit.id]?.emoji}
       ratio={todayCount / dayTarget(habit)} settled={settled} weeklyGoalMet={weekly && progress >= habit.target_count}
-      onPress={onPress} />;
+      onPress={onPress} onLongPress={onLongPress} />;
   });
 
   return (

@@ -1,49 +1,81 @@
-import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig } from 'react-native-reanimated';
 
-import { Checkbox } from '@/components/Checkbox';
 import { Icon, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { type DoneToday as Done, hideTasks, unhideTasks, useTaskActions, withDescendants } from '@/data/tasks';
+import { type DoneToday as Done, useTaskActions } from '@/data/tasks';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, formatTime, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { josa } from '@/lib/josa';
 import { usePersistentState } from '@/lib/persist';
 import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { radius, space, type, useTheme } from '@/theme';
+import { radius, space, useTheme } from '@/theme';
 
-import { completionDismissKey, dismissCompletions, restoreDismissedCompletions } from './dismissedCompletions';
+import { CompletedInspectSheet } from './CompletedInspectSheet';
+import { type CompletedEntry, completedEntryKey, CompletedTaskRow, useCompletedEntryActions } from './CompletedTaskRow';
 import { type GroupedDoneItem, groupDoneToday, subtasksCompletedWithParent } from './doneGrouping';
-import { SwipeDeleteRow } from './SwipeDeleteRow';
 import { useTaskFlow } from './useTaskFlow';
 
 type Fold = 'open' | 'closed';
 const isFold = (value: string): value is Fold => value === 'open' || value === 'closed';
 
-const doneEntryKey = (entry: Done) => `${entry.completion.task.id}|${entry.completion.completed_at}`;
+const entryOf = (item: Done): CompletedEntry => ({
+  key: completedEntryKey(item.completion.task.id, item.completion.completed_at),
+  task: item.completion.task,
+  completedAt: item.completion.completed_at,
+  isRecurring: !!item.completion.task.recurrence_rule,
+});
+
+interface DoneRow {
+  group: GroupedDoneItem<Done>;
+  entry: CompletedEntry;
+  subs: { item: Done; entry: CompletedEntry }[];
+}
 
 /**
- * What was finished today, under the open tasks: one faint "완료 N" line, folded by default; unfolded, each finished
- * task can be undone, swiped right-to-left or long-pressed to delete, or multi-selected for batch deletion.
+ * What was finished today, under the open tasks: one faint "완료 N" line, folded by default. Unfolded, the rows are the
+ * shared 완료한 일 rows: the check (or a left-to-right swipe) takes a completion back, a tap shows the record, a long
+ * press selects (Android back ends it), and right-to-left reveals [삭제]. Nothing is deleted without an undo.
  */
 export function DoneToday({ items }: { items: Done[] }) {
   const { colors } = useTheme();
   const flow = useTaskFlow();
   const actions = useTaskActions();
+  const completed = useCompletedEntryActions();
   const { timeFormat } = usePersonalPrefs();
   const [fold, setFold] = usePersistentState<Fold>('dayframe-today-done', 'closed', isFold);
   const [expandedParents, setExpandedParents] = useState<Set<string>>(() => new Set());
   const [selectedKeys, setSelectedKeys] = useState<Set<string> | null>(null);
-  const grouped = useMemo(() => groupDoneToday(items), [items]);
-
-  if (!grouped.length) return null;
+  const [inspecting, setInspecting] = useState<CompletedEntry | null>(null);
+  const rows = useMemo<DoneRow[]>(() => groupDoneToday(items).map((group) => ({
+    group, entry: entryOf(group.item), subs: group.subtasks.map((item) => ({ item, entry: entryOf(item) })),
+  })), [items]);
   const open = fold === 'open';
   const selecting = open && selectedKeys !== null;
+
+  // Selection belongs to this list: Android back ends it first, and leaving the tab ends it.
+  useFocusEffect(useCallback(() => {
+    if (!selecting) return undefined;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSelectedKeys(null);
+      return true;
+    });
+    return () => back.remove();
+  }, [selecting]));
+  useFocusEffect(useCallback(() => () => setSelectedKeys(null), []));
+
+  if (!rows.length) return null;
   const zone = deviceTimeZone();
+  const byKey = new Map<string, { item: Done; subs: Done[] }>();
+  for (const row of rows) {
+    byKey.set(row.entry.key, { item: row.group.item, subs: subtasksCompletedWithParent(row.group) });
+    for (const sub of row.subs) byKey.set(sub.entry.key, { item: sub.item, subs: [] });
+  }
 
   const toggleSubs = (parentId: string) => {
     haptic.tap();
@@ -55,71 +87,57 @@ export function DoneToday({ items }: { items: Done[] }) {
     });
   };
 
-  const toggleSelectKey = (key: string) => {
-    haptic.tap();
+  const toggleSelect = (entry: CompletedEntry) => {
     setSelectedKeys((prev) => {
       const next = new Set(prev ?? []);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      if (next.has(entry.key)) next.delete(entry.key);
+      else next.add(entry.key);
       return next;
     });
   };
 
-  const deleteGroups = (targets: GroupedDoneItem<Done>[]) => {
-    if (!targets.length) return;
-    const oneOffRootIds: string[] = [];
-    const oneOffHideIds = new Set<string>();
-    const recurringKeys: string[] = [];
-    const pool = [
-      ...(queryClient.getQueryData<Task[]>(keys.tasks) ?? []),
-      ...(queryClient.getQueryData<Task[]>(keys.completedTasks) ?? []),
-    ];
-
-    for (const group of targets) {
-      const { task } = group.item.completion;
-      if (task.recurrence_rule) {
-        recurringKeys.push(completionDismissKey(task.id, group.item.completion.completed_at));
-      } else {
-        oneOffRootIds.push(task.id);
-        for (const id of withDescendants(pool, task.id)) oneOffHideIds.add(id);
-        for (const sub of group.subtasks) oneOffHideIds.add(sub.completion.task.id);
-      }
-    }
-
-    const hideList = [...oneOffHideIds];
-    if (hideList.length) hideTasks(hideList);
-    if (recurringKeys.length) dismissCompletions(recurringKeys);
-
-    const label = targets.length === 1
-      ? '완료 기록을 삭제했습니다.'
-      : `완료 기록 ${targets.length}개를 삭제했습니다.`;
-
-    showToast(label, {
+  // Takes the completion back (a repeat returns to the occurrence it was checked off on), with the subtasks that were
+  // finished together with it; the toast's undo checks them off again.
+  const reopen = (entry: CompletedEntry) => {
+    const found = byKey.get(entry.key);
+    if (!found || !found.item.undoable) return;
+    const restored = [found.item, ...found.subs.filter((sub) => sub.undoable)];
+    for (const done of restored) flow.uncomplete(done.completion.task, done.completion.occurrence_due_at);
+    haptic.tap();
+    const { title } = entry.task;
+    showToast(`‘${title}’${josa(title, '을/를')} 할 일로 되돌렸습니다.`, {
       actionLabel: '실행 취소',
       onAction: () => {
-        if (hideList.length) unhideTasks(hideList);
-        if (recurringKeys.length) restoreDismissedCompletions(recurringKeys);
-      },
-      onDismiss: () => {
-        for (const id of oneOffRootIds) actions.remove(id);
+        const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+        for (const done of restored) {
+          const current = openTasks.find((task) => task.id === done.completion.task.id);
+          if (current) actions.complete(current);
+        }
       },
     });
   };
 
-  const deleteSingleSub = (sub: Done) => {
-    deleteGroups([{ item: sub, subtasks: [] }]);
+  // A finished one-off parent takes the finished subtasks listed under it along (hidden, then deleted with it).
+  const removeEntries = (entries: readonly CompletedEntry[]) => {
+    const alsoHide = entries.flatMap((entry) => {
+      const row = rows.find((item) => item.entry.key === entry.key);
+      return row && !entry.isRecurring ? row.subs.map((sub) => sub.entry.task.id) : [];
+    });
+    completed.remove(entries, alsoHide);
   };
 
-  const selectedGroups = selecting
-    ? grouped.filter((g) => selectedKeys.has(doneEntryKey(g.item)))
-    : [];
-  const allSelected = selecting && selectedGroups.length === grouped.length;
+  const selectedEntries = selecting ? rows.filter((row) => selectedKeys.has(row.entry.key)).map((row) => row.entry) : [];
+  const allSelected = selecting && selectedEntries.length === rows.length;
+  const timeOf = (entry: CompletedEntry) => {
+    const at = Temporal.Instant.from(entry.completedAt).toZonedDateTimeISO(zone);
+    return formatTime(at.hour * 60 + at.minute, timeFormat);
+  };
 
   return (
     <View>
       <View style={styles.foldRow}>
         <Pressable
-          accessibilityRole="button" accessibilityLabel={`오늘 완료한 일 ${grouped.length}개 ${open ? '접기' : '펼치기'}`}
+          accessibilityRole="button" accessibilityLabel={`오늘 완료한 일 ${rows.length}개 ${open ? '접기' : '펼치기'}`}
           accessibilityState={{ expanded: open }}
           onPress={() => {
             haptic.tap();
@@ -127,74 +145,56 @@ export function DoneToday({ items }: { items: Done[] }) {
             setFold(open ? 'closed' : 'open');
           }}
           style={({ pressed }) => [styles.fold, { opacity: pressed ? 0.6 : 1 }]}>
-          <Txt variant="small" tone="faint" tabular>완료 {grouped.length}</Txt>
+          <Txt variant="small" tone="faint" tabular>완료 {rows.length}</Txt>
           <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} color={colors.textFaint} />
         </Pressable>
         <View style={{ flex: 1 }} />
         {open ? (
           selecting ? (
             <View style={styles.selectActions}>
+              <Txt variant="caption" tone="muted" tabular>{selectedEntries.length}개 선택됨</Txt>
               <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={allSelected ? '전체 해제' : '전체 선택'}
-                hitSlop={8}
+                accessibilityRole="button" accessibilityLabel={allSelected ? '전체 해제' : '전체 선택'} hitSlop={8}
                 onPress={() => {
                   haptic.tap();
-                  setSelectedKeys(allSelected ? new Set() : new Set(grouped.map((g) => doneEntryKey(g.item))));
+                  setSelectedKeys(allSelected ? new Set() : new Set(rows.map((row) => row.entry.key)));
                 }}
                 style={({ pressed }) => [styles.foldBtn, { opacity: pressed ? 0.6 : 1 }]}>
-                <Txt variant="caption" tone="muted" style={{ fontWeight: '600' }}>
-                  {allSelected ? '전체 해제' : '전체 선택'}
-                </Txt>
+                <Txt variant="caption" tone="muted" style={styles.strong}>{allSelected ? '전체 해제' : '전체 선택'}</Txt>
               </Pressable>
               <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`선택한 완료 기록 ${selectedGroups.length}개 삭제`}
-                disabled={selectedGroups.length === 0}
-                hitSlop={8}
+                accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${selectedEntries.length}개 삭제`}
+                disabled={selectedEntries.length === 0} hitSlop={8}
                 onPress={() => {
-                  haptic.warning();
-                  const targets = [...selectedGroups];
+                  const targets = [...selectedEntries];
                   setSelectedKeys(null);
-                  deleteGroups(targets);
+                  removeEntries(targets);
                 }}
                 style={({ pressed }) => [
                   styles.deletePill,
-                  {
-                    backgroundColor: selectedGroups.length > 0 ? colors.danger : colors.surfaceMuted,
-                    opacity: selectedGroups.length === 0 ? 0.5 : pressed ? 0.78 : 1,
-                  },
+                  { backgroundColor: colors.dangerSoft, opacity: selectedEntries.length === 0 ? 0.5 : pressed ? 0.7 : 1 },
                 ]}>
-                <Txt
-                  variant="caption"
-                  style={{ color: selectedGroups.length > 0 ? colors.onDanger : colors.textFaint, fontWeight: '700' }}
-                  tabular>
-                  삭제 {selectedGroups.length}
-                </Txt>
+                <Txt variant="caption" tone="danger" style={styles.strong}>삭제</Txt>
               </Pressable>
               <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="선택 취소"
-                hitSlop={8}
+                accessibilityRole="button" accessibilityLabel="선택 끝내기" hitSlop={8}
                 onPress={() => {
                   haptic.tap();
                   setSelectedKeys(null);
                 }}
                 style={({ pressed }) => [styles.foldBtn, { opacity: pressed ? 0.6 : 1 }]}>
-                <Txt variant="caption" tone="muted" style={{ fontWeight: '600' }}>취소</Txt>
+                <Txt variant="caption" tone="muted" style={styles.strong}>닫기</Txt>
               </Pressable>
             </View>
           ) : (
             <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="완료 기록 여러 개 선택"
-              hitSlop={8}
+              accessibilityRole="button" accessibilityLabel="완료 기록 여러 개 선택" hitSlop={8}
               onPress={() => {
                 haptic.tap();
                 setSelectedKeys(new Set());
               }}
               style={({ pressed }) => [styles.foldBtn, { opacity: pressed ? 0.6 : 1 }]}>
-              <Txt variant="caption" tone="faint" style={{ fontWeight: '600' }}>선택</Txt>
+              <Txt variant="caption" tone="faint" style={styles.strong}>선택</Txt>
             </Pressable>
           )
         ) : null}
@@ -204,122 +204,43 @@ export function DoneToday({ items }: { items: Done[] }) {
       <LayoutAnimationConfig skipEntering>
         {open ? (
         <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(100)}>
-          {grouped.map((group) => {
-            const { completion, undoable } = group.item;
-            const { task } = completion;
-            const entryKey = doneEntryKey(group.item);
-            const selected = selecting && selectedKeys.has(entryKey);
-            const at = Temporal.Instant.from(completion.completed_at).toZonedDateTimeISO(zone);
-            const hasSubs = group.subtasks.length > 0;
-            const subsOpen = hasSubs && expandedParents.has(task.id);
+          {rows.map(({ group, entry, subs }) => {
+            const { task } = entry;
+            const hasSubs = subs.length > 0;
+            const subsOpen = hasSubs && !selecting && expandedParents.has(task.id);
             return (
-              <View key={entryKey}>
-                <SwipeDeleteRow
-                  enabled={!selecting}
-                  label={task.title + ' 삭제'}
-                  onDelete={() => deleteGroups([group])}>
-                  <View style={[styles.row, { backgroundColor: selected ? colors.accentSoft : colors.background }]}>
-                    {selecting ? (
-                      <Pressable
-                        accessibilityRole="checkbox"
-                        accessibilityState={{ checked: selected }}
-                        accessibilityLabel={task.title + ' 선택'}
-                        hitSlop={8}
-                        onPress={() => toggleSelectKey(entryKey)}
-                        style={[
-                          styles.selectBox,
-                          {
-                            borderColor: selected ? colors.accent : colors.control,
-                            backgroundColor: selected ? colors.accent : 'transparent',
-                          },
-                        ]}>
-                        {selected ? <Icon name="check" size={13} color={colors.onAccent} /> : null}
-                      </Pressable>
-                    ) : (
-                      <View style={{ opacity: undoable ? 1 : 0.5 }}>
-                        <Checkbox
-                          checked done label={task.title + ' 완료 취소'}
-                          onPress={() => {
-                            if (!undoable) return;
-                            flow.uncomplete(task, completion.occurrence_due_at);
-                            for (const sub of subtasksCompletedWithParent(group)) {
-                              if (sub.undoable) flow.uncomplete(sub.completion.task, sub.completion.occurrence_due_at);
-                            }
-                          }} />
-                      </View>
-                    )}
-                    <View style={[styles.body, { borderBottomColor: colors.border }]}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={selecting ? task.title + ' 선택' : task.title + ' 자세히 보기'}
-                        onPress={() => {
-                          if (selecting) {
-                            toggleSelectKey(entryKey);
-                            return;
-                          }
-                          haptic.tap();
-                          router.push({ pathname: '/task/[id]', params: { id: task.id } });
-                        }}
-                        onLongPress={!selecting ? () => {
-                          haptic.warning();
-                          deleteGroups([group]);
-                        } : undefined}
-                        delayLongPress={350}
-                        style={({ pressed }) => [{ flex: 1, opacity: pressed ? 0.65 : 1 }]}>
-                        <Text numberOfLines={1} style={[type.body as TextStyle, styles.title, { color: colors.textFaint }]}>{task.title}</Text>
-                      </Pressable>
+              <View key={entry.key}>
+                <CompletedTaskRow
+                  entry={entry} undoable={group.item.undoable} reopensOccurrence
+                  selecting={selecting} selected={selecting && selectedKeys.has(entry.key)}
+                  trailing={(
+                    <View style={styles.trailing}>
                       {hasSubs && !selecting ? (
                         <Pressable
                           accessibilityRole="button"
-                          accessibilityLabel={`하위 작업 ${group.subtasks.length}개 ${subsOpen ? '접기' : '펼치기'}`}
+                          accessibilityLabel={`하위 작업 ${subs.length}개 ${subsOpen ? '접기' : '펼치기'}`}
                           hitSlop={6}
                           onPress={() => toggleSubs(task.id)}
                           style={({ pressed }) => [styles.subBadge, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 }]}>
-                          <Txt variant="meta" tone="muted" tabular>{group.subtasks.length}</Txt>
+                          <Txt variant="meta" tone="muted" tabular>{subs.length}</Txt>
                           <Icon name={subsOpen ? 'chevron-up' : 'chevron-down'} size={11} color={colors.textFaint} />
                         </Pressable>
                       ) : null}
-                      {task.recurrence_rule ? <Icon name="repeat" size={12} color={colors.textFaint} /> : null}
-                      <Txt variant="meta" tone="faint" tabular>{formatTime(at.hour * 60 + at.minute, timeFormat)}</Txt>
+                      {entry.isRecurring ? <Icon name="repeat" size={12} color={colors.textFaint} /> : null}
+                      <Txt variant="meta" tone="faint" tabular>{timeOf(entry)}</Txt>
                     </View>
-                  </View>
-                </SwipeDeleteRow>
-
-                {subsOpen && !selecting ? group.subtasks.map((sub) => {
-                  const subTask = sub.completion.task;
-                  return (
-                    <SwipeDeleteRow
-                      key={subTask.id + sub.completion.completed_at}
-                      label={subTask.title + ' 삭제'}
-                      onDelete={() => deleteSingleSub(sub)}>
-                      <View style={[styles.subRow, { backgroundColor: colors.background }]}>
-                        <View style={{ opacity: sub.undoable ? 1 : 0.5 }}>
-                          <Checkbox
-                            checked done size={18} label={subTask.title + ' 완료 취소'}
-                            onPress={() => {
-                              if (sub.undoable) flow.uncomplete(subTask, sub.completion.occurrence_due_at);
-                            }} />
-                        </View>
-                        <Pressable
-                          accessibilityRole="button" accessibilityLabel={subTask.title + ' 자세히 보기'}
-                          onPress={() => {
-                            haptic.tap();
-                            router.push({ pathname: '/task/[id]', params: { id: subTask.id } });
-                          }}
-                          onLongPress={() => {
-                            haptic.warning();
-                            deleteSingleSub(sub);
-                          }}
-                          delayLongPress={350}
-                          style={({ pressed }) => [styles.subBody, { borderBottomColor: colors.border, opacity: pressed ? 0.65 : 1 }]}>
-                          <Text numberOfLines={1} style={[type.small as TextStyle, styles.title, { color: colors.textFaint }]}>
-                            {subTask.title}
-                          </Text>
-                        </Pressable>
-                      </View>
-                    </SwipeDeleteRow>
-                  );
-                }) : null}
+                  )}
+                  onPress={setInspecting}
+                  onToggleSelect={toggleSelect}
+                  onStartSelect={(start) => setSelectedKeys(new Set([start.key]))}
+                  onReopen={reopen}
+                  onDelete={(target) => removeEntries([target])} />
+                {subsOpen ? subs.map((sub) => (
+                  <CompletedTaskRow
+                    key={sub.entry.key} entry={sub.entry} nested undoable={sub.item.undoable} reopensOccurrence
+                    onPress={setInspecting} onToggleSelect={toggleSelect} onReopen={reopen}
+                    onDelete={(target) => removeEntries([target])} />
+                )) : null}
               </View>
             );
           })}
@@ -333,6 +254,10 @@ export function DoneToday({ items }: { items: Done[] }) {
         </Animated.View>
         ) : null}
       </LayoutAnimationConfig>
+
+      <CompletedInspectSheet
+        entry={inspecting} onClose={() => setInspecting(null)}
+        onReopen={(entry) => reopen(entry)} onDelete={(entry) => removeEntries([entry])} />
     </View>
   );
 }
@@ -340,26 +265,14 @@ export function DoneToday({ items }: { items: Done[] }) {
 const styles = StyleSheet.create({
   foldRow: { flexDirection: 'row', alignItems: 'center', paddingRight: space.lg, marginTop: space.sm, minHeight: 44 },
   fold: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: space.lg, paddingRight: space.sm, minHeight: 44 },
-  selectActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  selectActions: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   foldBtn: { paddingHorizontal: 4, paddingVertical: 6 },
+  strong: { fontWeight: '700' },
   deletePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg },
-  selectBox: {
-    width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center',
-  },
-  body: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 46, paddingRight: space.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
+  trailing: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   subBadge: {
     flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill,
   },
-  subRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: space.lg + 28 },
-  subBody: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 38, paddingRight: space.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  title: { flex: 1, textDecorationLine: 'line-through' },
   allLink: {
     flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: space.lg, paddingVertical: space.md,
   },

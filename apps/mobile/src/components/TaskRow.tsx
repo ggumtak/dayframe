@@ -57,6 +57,8 @@ export interface TaskRowProps {
   isMit?: boolean;
   /** Marked for "오늘 저녁". */
   isEvening?: boolean;
+  /** 오늘's 지금 task (the one to do now): a quiet `지금` badge on the row. */
+  isNow?: boolean;
   /** Selection mode for batch operations. */
   selectable?: boolean;
   selected?: boolean;
@@ -145,7 +147,7 @@ function SwipeSide({ translation, side, threshold, style, children }: {
 
 export const TaskRow = memo(function TaskRow({
   task, projectName, subtaskProgress, subtasksExpanded, onToggleSubtasks, hideDate,
-  isLast, isMit, isEvening, selectable, selected, onToggleSelect,
+  isLast, isMit, isEvening, isNow, selectable, selected, onToggleSelect,
   onPress, onComplete, onSchedule, onPostpone, onFocus, onDelete, onLongPress, swipeEnabled = true, onSurface, focused,
   variant = 'default', isSubtask = !!task.parent_task_id,
 }: TaskRowProps) {
@@ -348,6 +350,17 @@ export const TaskRow = memo(function TaskRow({
         {mark ? <Text style={styles.mark}>{mark + ' '}</Text> : null}
         {task.title}
       </Text>
+      {isNow || isMit || isEvening ? (
+        <View style={styles.todayBadges}>
+          {isNow ? (
+            <View style={[styles.nowBadge, { backgroundColor: colors.accentSoft }]}>
+              <Text style={[type.meta as TextStyle, styles.nowText, { color: colors.accentText }]}>지금</Text>
+            </View>
+          ) : null}
+          {isMit ? <Feather name="star" size={13} color={colors.accentText} /> : null}
+          {isEvening ? <Feather name="moon" size={13} color={colors.textMuted} /> : null}
+        </View>
+      ) : null}
       {subtaskCount ? (
         <Pressable
           accessibilityRole="button"
@@ -376,7 +389,8 @@ export const TaskRow = memo(function TaskRow({
       <Pressable
         accessibilityRole={selectable ? 'checkbox' : 'button'}
         accessibilityState={selectable ? { checked: !!selected } : undefined}
-        accessibilityLabel={taskA11yLabel(task.title, task.priority)}
+        accessibilityLabel={taskA11yLabel(task.title, task.priority)
+          + (isNow ? ', 지금 할 일' : '') + (isMit ? ', 오늘의 핵심' : '') + (isEvening ? ', 오늘 저녁' : '')}
         accessibilityHint={selectable ? '눌러서 선택 또는 해제' : '눌러서 자세히 보기'}
         onPressIn={() => {
           longPressed.current = false;
@@ -558,4 +572,7 @@ const styles = StyleSheet.create({
   todayRow: { alignItems: 'center' },
   todayBody: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48, paddingVertical: 12 },
   todayTrail: { flexShrink: 0, maxWidth: 140, textAlign: 'right' },
+  todayBadges: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },
+  nowBadge: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6 },
+  nowText: { fontWeight: '700' },
 });

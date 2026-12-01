@@ -1,10 +1,15 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, type TextStyle, TextInput, type TextInputInstance, View } from 'react-native';
+import {
+  KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput,
+  type TextInputInstance, View,
+} from 'react-native';
+import { ScrollView as GestureScrollView } from 'react-native-gesture-handler';
 
 import { Checkbox } from '@/components/Checkbox';
-import { Button, Chip, EmptyState, Icon, IconButton, Loading, ProgressBar, Row, Screen, Sheet, Txt } from '@/components/ui';
+import { SortableList, SortScrollContext, useSortableRow, useSortScroll } from '@/components/SortableList';
+import { Button, Chip, EmptyState, Icon, IconButton, Loading, ProgressBar, Row, safeBack, Screen, Sheet, Txt } from '@/components/ui';
 import {
   attachTagByName, nextPosition, useCompletedTasks, useProjects, useSections, useSubtaskProgress, useTags, useTaskIndex, useTaskTags,
 } from '@/data/tasks';
@@ -23,6 +28,9 @@ import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { priorityA11y, priorityLabel, priorityMark } from '@/features/tasks/priority';
 import { RepeatSheet, repeatPatch } from '@/features/tasks/RepeatSheet';
 import { ScheduleSheet } from '@/features/tasks/ScheduleSheet';
+import { SubtaskMenu, usePromoteSubtask } from '@/features/tasks/SubtaskMenu';
+import { SwipeDeleteRow } from '@/features/tasks/SwipeDeleteRow';
+import { positionsFor } from '@/features/tasks/taskOrdering';
 import { saveCustomTemplate } from '@/features/tasks/templates';
 import { toMarkdownChecklist, useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { errorMessage } from '@/lib/api';
@@ -132,6 +140,12 @@ function shortStamp(iso: string, zone: string): string {
   return `${dt.year}.${String(dt.month).padStart(2, '0')}.${String(dt.day).padStart(2, '0')}`;
 }
 
+/**
+ * One open subtask on its parent's screen: a tap renames it in place, ⋯ (or a long press) opens SubtaskMenu, the check
+ * or a left-to-right swipe completes it, right-to-left shows [삭제] (acting only on a tap). Never deleted by a long
+ * press. In the sortable list the long press belongs to the list (hold = menu, hold and move = reorder), so
+ * `onLongPress` is left out there.
+ */
 function InlineSubtaskRow({
   sub,
   timeFormat,
@@ -142,7 +156,8 @@ function InlineSubtaskRow({
   onCommitEdit,
   onComplete,
   onDelete,
-  onOpenDetail,
+  onMenu,
+  onLongPress,
 }: {
   sub: Task;
   timeFormat: '12h' | '24h';
@@ -153,9 +168,11 @@ function InlineSubtaskRow({
   onCommitEdit: (focusNext: boolean) => void;
   onComplete: () => void;
   onDelete: () => void;
-  onOpenDetail: () => void;
+  onMenu: () => void;
+  onLongPress?: () => void;
 }) {
   const { colors, taskTitleFace } = useTheme();
+  const { dragging, pressBlocked } = useSortableRow();
   const [checked, setChecked] = useState(false);
   const subDue = formatDue(sub, timeFormat);
   const subDuration = sub.duration_minutes ? formatDurationMinutes(sub.duration_minutes) : null;
@@ -175,50 +192,61 @@ function InlineSubtaskRow({
   };
 
   return (
-    <View style={styles.subRow}>
-      <Checkbox checked={checked} size={20} onPress={handleCheck} label={sub.title + ' 완료'} />
-      <View style={[styles.subRowBody, { borderBottomColor: colors.border }]}>
-        {editing ? (
-          <TextInput
-            autoFocus
-            value={draftTitle}
-            onChangeText={onChangeDraft}
-            onBlur={() => onCommitEdit(false)}
-            onSubmitEditing={() => onCommitEdit(true)}
-            returnKeyType="next"
-            submitBehavior="submit"
-            maxLength={500}
-            accessibilityLabel={sub.title + ' 제목 수정'}
-            style={[type.taskTitle, taskTitleFace, styles.subInlineInput, { color: colors.text }]} />
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={sub.title + ' 인라인 편집'}
-            onPress={onStartEdit}
-            onLongPress={() => {
-              haptic.medium();
-              onDelete();
-            }}
-            style={({ pressed }) => [styles.subTitleTouch, { opacity: pressed ? 0.65 : 1 }]}>
-            <Txt variant="taskTitle" numberOfLines={3} style={checked ? { color: colors.textFaint, textDecorationLine: 'line-through' } : undefined}>
-              {sub.title}
-            </Txt>
-            {subMeta ? (
-              <Txt variant="caption" tone={subDue && isPastDue(sub) ? 'danger' : 'faint'} numberOfLines={1}>
-                {subMeta}
+    <SwipeDeleteRow
+      enabled={!editing && !dragging} label={sub.title + ' 삭제'} onDelete={onDelete}
+      onSwipeRight={handleCheck} rightLabel="완료" rightIcon="check">
+      <View style={[styles.subRow, { backgroundColor: colors.background }]}>
+        <Checkbox
+          checked={checked} size={20} label={sub.title + ' 완료'}
+          onPress={() => {
+            if (!pressBlocked()) handleCheck();
+          }} />
+        <View style={[styles.subRowBody, { borderBottomColor: colors.border }]}>
+          {editing ? (
+            <TextInput
+              autoFocus
+              value={draftTitle}
+              onChangeText={onChangeDraft}
+              onBlur={() => onCommitEdit(false)}
+              onSubmitEditing={() => onCommitEdit(true)}
+              returnKeyType="next"
+              submitBehavior="submit"
+              maxLength={500}
+              accessibilityLabel={sub.title + ' 제목 수정'}
+              style={[type.taskTitle, taskTitleFace, styles.subInlineInput, { color: colors.text }]} />
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={sub.title + ' 이름 수정'}
+              onPress={() => {
+                if (!pressBlocked()) onStartEdit();
+              }}
+              onLongPress={onLongPress ? () => {
+                haptic.medium();
+                onLongPress();
+              } : undefined}
+              delayLongPress={350}
+              style={({ pressed }) => [styles.subTitleTouch, { opacity: pressed ? 0.65 : 1 }]}>
+              <Txt variant="taskTitle" numberOfLines={3} style={checked ? { color: colors.textFaint, textDecorationLine: 'line-through' } : undefined}>
+                {sub.title}
               </Txt>
-            ) : null}
-          </Pressable>
-        )}
-        <IconButton
-          name="chevron-right"
-          label="하위 작업 자세히 보기"
-          size={15}
-          color={colors.textFaint}
-          onPress={onOpenDetail}
-          style={{ width: 30, height: 30 }} />
+              {subMeta ? (
+                <Txt variant="caption" tone={subDue && isPastDue(sub) ? 'danger' : 'faint'} numberOfLines={1}>
+                  {subMeta}
+                </Txt>
+              ) : null}
+            </Pressable>
+          )}
+          <IconButton
+            name="more-horizontal"
+            label={sub.title + ' 하위 작업 메뉴'}
+            size={17}
+            color={colors.textFaint}
+            onPress={onMenu}
+            style={{ width: 32, height: 32 }} />
+        </View>
       </View>
-    </View>
+    </SwipeDeleteRow>
   );
 }
 
@@ -247,7 +275,9 @@ function TaskEditor({ task }: { task: Task }) {
   const [title, setTitle] = useState(task.title);
   const [notes, setNotes] = useState(task.notes ?? '');
   const [subtaskText, setSubtaskText] = useState('');
-  const [subtaskPlain, setSubtaskPlain] = useState(false);
+  // New subtasks are taken as typed; reading a date or priority out of the text is opt-in per entry (적용).
+  const [subtaskParse, setSubtaskParse] = useState(false);
+  const [subtaskMenu, setSubtaskMenu] = useState<Task | null>(null);
   const [editingSubId, setEditingSubId] = useState<string | null>(null);
   const [editingSubTitle, setEditingSubTitle] = useState('');
   // The subtask being edited and its draft, read by blur/submit handlers that may run after the next edit started.
@@ -260,6 +290,10 @@ function TaskEditor({ task }: { task: Task }) {
   const titleInput = useRef<TextInputInstance>(null);
   const notesInput = useRef<TextInputInstance>(null);
   const subtaskInput = useRef<TextInputInstance>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  // The subtask list is sortable: holding a row locks this ScrollView so the finger moves the row, not the page.
+  const { context: sortScroll, scrollEnabled, onScroll } = useSortScroll(scrollRef);
+  const promoteSubtask = usePromoteSubtask();
   // Prevents unmount auto-save from firing a stale PATCH after the user explicitly deleted or completed a one-off task.
   const skipSave = useRef(false);
 
@@ -284,7 +318,7 @@ function TaskEditor({ task }: { task: Task }) {
 
   const subtaskPreview = useMemo(() => {
     const raw = subtaskText.trim();
-    if (!raw || subtaskPlain || raw.includes('\n')) return null;
+    if (!raw || raw.includes('\n')) return null;
     try {
       const tz = deviceTimeZone();
       const { task: parsed, tokens } = analyzeTask({ text: raw, timezone: tz });
@@ -298,7 +332,7 @@ function TaskEditor({ task }: { task: Task }) {
     } catch {
       return null;
     }
-  }, [subtaskText, subtaskPlain, personalPrefs.timeFormat]);
+  }, [subtaskText, personalPrefs.timeFormat]);
 
   // Compact reminder summary for the metadata pill.
   const { label: reminderLabel, off: reminderOff } = reminderSummary(reminderOverrides.tasks[task.id], reminderSettings, task.all_day);
@@ -361,18 +395,18 @@ function TaskEditor({ task }: { task: Task }) {
     if (raw.includes('\n')) {
       const lines = parseChecklistLines(raw);
       if (lines.length === 0) return;
-      lines.forEach((line, index) => createSubtaskLine(line, basePos + index * 1024, subtaskPlain));
+      lines.forEach((line, index) => createSubtaskLine(line, basePos + index * 1024, !subtaskParse));
       haptic.success();
       setSubtaskText('');
-      setSubtaskPlain(false);
+      setSubtaskParse(false);
       if (lines.length > 1) showToast(`하위 작업 ${lines.length}개를 추가했습니다.`);
       subtaskInput.current?.focus();
       return;
     }
-    createSubtaskLine(raw, basePos, subtaskPlain);
+    createSubtaskLine(raw, basePos, !subtaskParse);
     haptic.success();
     setSubtaskText('');
-    setSubtaskPlain(false);
+    setSubtaskParse(false);
     subtaskInput.current?.focus();
   };
 
@@ -381,20 +415,20 @@ function TaskEditor({ task }: { task: Task }) {
       const lines = parseChecklistLines(next);
       if (lines.length >= 2) {
         const basePos = nextPosition(subtasks);
-        lines.forEach((line, index) => createSubtaskLine(line, basePos + index * 1024, subtaskPlain));
+        lines.forEach((line, index) => createSubtaskLine(line, basePos + index * 1024, !subtaskParse));
         haptic.success();
         setSubtaskText('');
-        setSubtaskPlain(false);
+        setSubtaskParse(false);
         showToast(`하위 작업 ${lines.length}개를 추가했습니다.`);
         subtaskInput.current?.focus();
         return;
       }
       setSubtaskText(lines[0] ?? '');
-      if (!lines[0]) setSubtaskPlain(false);
+      if (!lines[0]) setSubtaskParse(false);
       return;
     }
     setSubtaskText(next);
-    if (!next) setSubtaskPlain(false);
+    if (!next) setSubtaskParse(false);
   };
 
   const saveSubDraft = (edit: { id: string; draft: string }) => {
@@ -427,6 +461,24 @@ function TaskEditor({ task }: { task: Task }) {
     if (focusNext) {
       setTimeout(() => subtaskInput.current?.focus(), 20);
     }
+  };
+
+  // While a subtask is being renamed, its list stays put (a long press in the field selects text).
+  const sortable = editingSubId === null;
+  const openSubtaskMenu = (sub: Task) => {
+    const edit = editingSubRef.current;
+    if (edit) commitInlineSubtaskEdit(byId.get(edit.id) ?? sub, false);
+    setSubtaskMenu(sub);
+  };
+
+  // 상위 할 일로 분리 for this subtask: what was typed lands first, the copy takes it along, and the screen closes (the
+  // original is hidden until the undo toast goes).
+  const splitOff = () => {
+    saveTitle();
+    saveNotes();
+    skipSave.current = true;
+    promoteSubtask({ ...task, title: title.trim() || task.title, notes: notes.trim() ? notes : null });
+    safeBack();
   };
 
   const handleToggleMit = () => {
@@ -711,8 +763,10 @@ function TaskEditor({ task }: { task: Task }) {
         <IconButton name="more-horizontal" label="더 보기" color={colors.textMuted} onPress={() => setSheet('more')} />
       </View>
 
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={{ paddingBottom: space.xxl * 2 }} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}><SortScrollContext.Provider value={sortScroll}>
+        <GestureScrollView
+          ref={scrollRef} scrollEnabled={scrollEnabled} onScroll={onScroll} scrollEventThrottle={16}
+          contentContainerStyle={{ paddingBottom: space.xxl * 2 }} keyboardShouldPersistTaps="handled">
           <View style={styles.hero}>
             <View style={styles.titleRow}>
               <View style={{ paddingTop: 4 }}>
@@ -756,24 +810,34 @@ function TaskEditor({ task }: { task: Task }) {
 
           <View style={[styles.pillsWrap, { borderBottomColor: colors.border }]}>
             <View style={styles.pills}>
-              <Chip
-                icon="calendar"
-                label={due ?? '일정'}
-                selected={!!due && !isPastDue(task)}
-                tone={!due ? undefined : isPastDue(task) ? 'danger' : 'set'}
-                onPress={() => setSheet('schedule')} />
-              <Chip
-                icon={task.priority < 4 ? undefined : 'flag'}
-                label={task.priority < 4 ? `${priorityMark(task.priority)} ${priorityLabel(task.priority)}` : '우선순위'}
-                selected={task.priority < 4}
-                accessibilityLabel={priorityA11y(task.priority)}
-                onPress={() => setSheet('priority')} />
-              <Chip
-                icon="play"
-                label="집중"
-                accessibilityLabel="집중 시작"
-                tone="set"
-                onPress={() => openFocus(true)} />
+              {/* A subtask leads with its note (above) and 상위 할 일로 분리; its schedule and the rest sit under 옵션 until set. */}
+              {parent ? (
+                <Chip icon="corner-left-up" label="상위 할 일로 분리" onPress={splitOff} />
+              ) : null}
+              {!parent || due ? (
+                <Chip
+                  icon="calendar"
+                  label={due ?? '일정'}
+                  selected={!!due && !isPastDue(task)}
+                  tone={!due ? undefined : isPastDue(task) ? 'danger' : 'set'}
+                  onPress={() => setSheet('schedule')} />
+              ) : null}
+              {!parent || task.priority < 4 ? (
+                <Chip
+                  icon={task.priority < 4 ? undefined : 'flag'}
+                  label={task.priority < 4 ? `${priorityMark(task.priority)} ${priorityLabel(task.priority)}` : '우선순위'}
+                  selected={task.priority < 4}
+                  accessibilityLabel={priorityA11y(task.priority)}
+                  onPress={() => setSheet('priority')} />
+              ) : null}
+              {parent ? null : (
+                <Chip
+                  icon="play"
+                  label="집중"
+                  accessibilityLabel="집중 시작"
+                  tone="set"
+                  onPress={() => openFocus(true)} />
+              )}
               {!parent && isMit ? (
                 <Chip icon="star" label="핵심" accessibilityLabel="오늘의 핵심 해제" selected onPress={handleToggleMit} />
               ) : null}
@@ -794,7 +858,7 @@ function TaskEditor({ task }: { task: Task }) {
                 <Chip icon="link" label={startLabel} tone="set" onPress={() => setSheet('after')} />
               ) : null}
               {attachedTags.map((tag) => (
-                <Chip key={tag.id} label={'#' + tag.name} tone="set" onPress={() => setSheet('tags')} />
+                <Chip key={tag.id} label={'@' + tag.name} tone="set" onPress={() => setSheet('tags')} />
               ))}
               <Chip
                 icon={optionsOpen ? 'chevron-up' : 'sliders'}
@@ -806,6 +870,23 @@ function TaskEditor({ task }: { task: Task }) {
 
             {optionsOpen ? (
               <View style={[styles.optionsCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                {parent ? (
+                  <>
+                    <Row
+                      icon="calendar"
+                      label="일정"
+                      detail={due ?? '없음'}
+                      trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                      onPress={() => setSheet('schedule')} />
+                    <Row
+                      icon="flag"
+                      label="우선순위"
+                      detail={task.priority < 4 ? priorityLabel(task.priority) : '없음'}
+                      trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                      onPress={() => setSheet('priority')} />
+                    <Row icon="play" label="집중 시작" onPress={() => openFocus(true)} />
+                  </>
+                ) : null}
                 {!parent ? (
                   <Row
                     icon="star"
@@ -845,7 +926,7 @@ function TaskEditor({ task }: { task: Task }) {
                 <Row
                   icon="tag"
                   label="태그"
-                  detail={attachedTags.length ? attachedTags.map((t) => `#${t.name}`).join(' ') : '없음'}
+                  detail={attachedTags.length ? attachedTags.map((t) => `@${t.name}`).join(' ') : '없음'}
                   trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
                   onPress={() => setSheet('tags')} />
               </View>
@@ -880,20 +961,26 @@ function TaskEditor({ task }: { task: Task }) {
             </View>
           ) : null}
 
-          {subtasks.map((sub) => (
-            <InlineSubtaskRow
-              key={sub.id}
-              sub={sub}
-              timeFormat={personalPrefs.timeFormat}
-              editing={editingSubId === sub.id}
-              draftTitle={editingSubTitle}
-              onStartEdit={() => startInlineSubtaskEdit(sub)}
-              onChangeDraft={changeSubDraft}
-              onCommitEdit={(focusNext) => commitInlineSubtaskEdit(sub, focusNext)}
-              onComplete={() => flow.complete(sub)}
-              onDelete={() => flow.remove(sub)}
-              onOpenDetail={() => router.push({ pathname: '/task/[id]', params: { id: sub.id } })} />
-          ))}
+          {subtasks.length ? (
+            <SortableList
+              items={subtasks} keyOf={(sub) => sub.id} enabled={sortable}
+              onReorder={(ordered, moved) => flow.reorder(positionsFor(ordered, moved))}
+              onHold={openSubtaskMenu}
+              renderItem={(sub) => (
+                <InlineSubtaskRow
+                  sub={sub}
+                  timeFormat={personalPrefs.timeFormat}
+                  editing={editingSubId === sub.id}
+                  draftTitle={editingSubTitle}
+                  onStartEdit={() => startInlineSubtaskEdit(sub)}
+                  onChangeDraft={changeSubDraft}
+                  onCommitEdit={(focusNext) => commitInlineSubtaskEdit(sub, focusNext)}
+                  onComplete={() => flow.complete(sub)}
+                  onDelete={() => flow.remove(sub)}
+                  onMenu={() => openSubtaskMenu(sub)}
+                  onLongPress={sortable ? undefined : () => openSubtaskMenu(sub)} />
+              )} />
+          ) : null}
 
           <View style={[styles.inlineAdd, { borderBottomColor: colors.border }]}>
             <Icon name="plus" size={18} color={colors.textMuted} />
@@ -920,11 +1007,15 @@ function TaskEditor({ task }: { task: Task }) {
           </View>
           {subtaskPreview ? (
             <View style={[styles.subPreview, { backgroundColor: colors.surfaceMuted }]}>
-              <Txt variant="caption" numberOfLines={1} style={{ flex: 1 }}>
-                자동 인식 · {subtaskPreview.summary}
+              <Txt variant="caption" tone={subtaskParse ? 'default' : 'muted'} numberOfLines={1} style={{ flex: 1 }}>
+                {(subtaskParse ? '자동 인식 · ' : '날짜·우선순위 인식 가능 · ') + subtaskPreview.summary}
               </Txt>
-              <Pressable hitSlop={8} onPress={() => setSubtaskPlain(true)}>
-                <Txt variant="caption" tone="muted" style={{ fontWeight: '600' }}>그대로 입력</Txt>
+              <Pressable
+                accessibilityRole="button" accessibilityLabel={subtaskParse ? '입력한 그대로 추가' : '인식한 날짜와 우선순위 적용'}
+                hitSlop={8} onPress={() => setSubtaskParse((on) => !on)}>
+                <Txt variant="caption" tone={subtaskParse ? 'muted' : 'accent'} style={{ fontWeight: '600' }}>
+                  {subtaskParse ? '그대로 입력' : '적용'}
+                </Txt>
               </Pressable>
             </View>
           ) : null}
@@ -963,8 +1054,8 @@ function TaskEditor({ task }: { task: Task }) {
               )) : null}
             </View>
           ) : null}
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </GestureScrollView>
+      </SortScrollContext.Provider></KeyboardAvoidingView>
 
       <ScheduleSheet task={sheet === 'schedule' ? task : null} onClose={() => setSheet(null)} onPick={flow.reschedule} />
       <RepeatSheet
@@ -1125,6 +1216,7 @@ function TaskEditor({ task }: { task: Task }) {
           onPress={deleteTask} />
       </Sheet>
       {sheet === 'breakdown' ? <AiBreakdownSheet task={task} visible onClose={() => setSheet(null)} /> : null}
+      <SubtaskMenu task={subtaskMenu} onClose={() => setSubtaskMenu(null)} />
     </Screen>
   );
 }

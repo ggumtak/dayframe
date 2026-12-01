@@ -227,12 +227,14 @@ export interface TaskRowsProps {
   focusedTaskId?: string | null;
   /** `today`: the quiet 오늘 row (title + time); see `TaskRow`. */
   variant?: 'default' | 'today';
+  /** 오늘's 지금 task: its row carries the `지금` badge. */
+  nowTaskId?: string | null;
 }
 
 /** The rows of a task list without its sheets; see `useTaskListModel`. */
 export const TaskRows = memo(function TaskRows({
   model, tasks, hideDate, hideProject, sortable, onOrderChange, selectedIds: selectedProp, onToggleSelect: toggleProp,
-  onStartSelect: startProp, onSurface, focusedTaskId, variant,
+  onStartSelect: startProp, onSurface, focusedTaskId, variant, nowTaskId,
 }: TaskRowsProps) {
   const { colors, taskTitleFace } = useTheme();
   const selection = useContext(TaskSelectionContext);
@@ -281,6 +283,7 @@ export const TaskRows = memo(function TaskRows({
         task={task} hideDate={hideDate} isLast={isLastRow && !isExpanded}
         isMit={!nested && isMit ? isMit(task.id) : false}
         isEvening={!nested && isEvening ? isEvening(task.id) : false}
+        isNow={!nested && !selecting && !!nowTaskId && nowTaskId === task.id}
         projectName={projectId ? projectNames.get(projectId) : undefined}
         subtaskProgress={progress.get(task.id)}
         subtasksExpanded={isExpanded} onToggleSubtasks={!nested && !selecting && hasAnySubtasks ? toggleSubtasks : undefined}

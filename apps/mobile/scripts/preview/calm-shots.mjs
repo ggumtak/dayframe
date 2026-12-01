@@ -2,8 +2,8 @@
 //   EXPO_OFFLINE=1 node scripts/preview/run.mjs --shots scripts/preview/calm-shots.mjs --out <dir> [--dark]
 import { ids } from './fixtures.mjs';
 
-// 오늘 keeps overdue tasks behind the 지난 일 row and the 지금 task above the list (no checkbox), so: move the overdue
-// ones to today in 하루 계획, then select every row and complete them at once.
+// 오늘 keeps overdue tasks behind the 지난 일 row, so: move the overdue
+// ones to today in 오늘 정리, then select every row and complete them at once.
 const allDone = [
   { click: { label: '지난 일 2개 정리' } }, { wait: 500 }, { click: { text: '모두 오늘로' } }, { wait: 500 },
   { press: 'Escape' }, { wait: 600 },
@@ -43,7 +43,7 @@ const shots = [
   { name: 'today-all-done', path: '/', steps: allDone },
   { name: 'today-timeline', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '타임라인' } }, { wait: 500 }] },
   { name: 'today-matrix', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '매트릭스' } }, { wait: 500 }] },
-  { name: 'plan-day', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '하루 계획' } }, { wait: 500 }] },
+  { name: 'plan-day', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '오늘 정리' } }, { wait: 500 }] },
   { name: 'quick-add', path: '/', steps: [
     { click: { label: '할 일 빠른 추가' } }, { fill: { label: '할 일 입력', value: '내일 저녁 7시 운동 #건강 p1' } }, { wait: 300 },
   ] },

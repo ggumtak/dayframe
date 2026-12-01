@@ -69,7 +69,7 @@ export default [
   // Entry points elsewhere in the app.
   { name: 'entry-settings', path: '/settings', steps: [{ scroll: 500 }] },
   { name: 'entry-today-options', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 500 }] },
-  { name: 'entry-plan-day-sheet', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '하루 계획' } }, { wait: 500 }] },
+  { name: 'entry-plan-day-sheet', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '오늘 정리' } }, { wait: 500 }] },
   { name: 'entry-task-menu', path: '/', steps: [{ hold: { text: '메일함 정리하고 답장하기' } }, { wait: 500 }, { scroll: 300 }] },
   { name: 'entry-task-menu-breakdown', path: '/assistant', steps: [
     ...saveKey(), { click: { label: '뒤로' } }, { hold: { text: '메일함 정리하고 답장하기' } }, { wait: 500 },

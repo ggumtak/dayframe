@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { IDLE_RUN, parseDone, parseRunState, runSteps, stepLengthLabel } from './plan.ts';
+import { WAKE } from '../habits/chain.ts';
+import { IDLE_RUN, parseDone, parseRunState, routineBarChoices, runSteps, stepLengthLabel, WAKE_ANCHOR } from './plan.ts';
 
 test('a run goes from the chosen routine down its chain, passing over what is not open today', () => {
   const habits = [
@@ -37,4 +38,30 @@ test('what the native side hands over is read defensively', () => {
   assert.equal(parseRunState(undefined), IDLE_RUN);
   assert.deepEqual(parseRunState('{"active":true,"index":1,"total":3,"id":"a","name":"일본어","app":"com.anki","startedAt":5,"endsAt":9,"next":"복습"}'),
     { active: true, index: 1, total: 3, id: 'a', name: '일본어', app: 'com.anki', startedAt: 5, endsAt: 9, next: '복습' });
+});
+
+test('the routine bar counts what is left of the 기상 루틴 and offers runs only where they can start', () => {
+  assert.equal(WAKE_ANCHOR, WAKE);
+  const habits = [
+    { id: 'water', name: '물 한 잔', after: WAKE, open: false },
+    { id: 'stretch', name: '스트레칭', after: 'water', minutes: 5, open: true },
+    { id: 'journal', name: '아침 일기', after: 'stretch', open: true },
+    { id: 'read', name: '독서', app: 'com.books', open: true },
+    { id: 'walk', name: '산책', open: false },
+  ];
+  const both = routineBarChoices(habits, { appRuns: true });
+  assert.equal(both.wakeOpen, 2);
+  assert.deepEqual(both.startable.map((habit) => habit.id), ['stretch', 'journal', 'read']);
+  // An APK without the routine engine: only the 기상 루틴 (it runs in the app).
+  assert.deepEqual(routineBarChoices(habits, { appRuns: false }).startable, []);
+  // 집중 shows runs only.
+  assert.equal(routineBarChoices(habits, { wake: false, appRuns: true }).wakeOpen, 0);
+});
+
+test('the routine bar has nothing to offer once the morning is done and no habit has an app or a length', () => {
+  const habits = [
+    { id: 'water', name: '물 한 잔', after: WAKE, open: false },
+    { id: 'read', name: '독서', open: true },
+  ];
+  assert.deepEqual(routineBarChoices(habits, { appRuns: true }), { wakeOpen: 0, startable: [] });
 });

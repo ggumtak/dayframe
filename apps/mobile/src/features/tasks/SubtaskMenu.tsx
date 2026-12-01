@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Platform, StyleSheet, TextInput, View } from 'react-native';
 
 import { Divider, Row, Sheet, Txt } from '@/components/ui';
@@ -17,44 +17,18 @@ import { promotedSubtaskInput, rootSiblingsIn } from './subtaskPromotion';
 import { useTaskFlow } from './useTaskFlow';
 
 /**
- * The one menu a subtask gets (UX law 3): 이름 수정 · 상위 할 일로 분리 · 세부 설정 열기, then 삭제 (undo in its toast).
- * Never the parent's TaskMenu, and nothing here deletes without an undo.
+ * 상위 할 일로 분리: a top-level copy of the subtask in its parent's list, with anything nested under it; the original
+ * goes when the undo toast does. Pass the subtask as it should be copied (the task screen passes its unsaved edits).
  */
-export function SubtaskMenu({ task, onClose }: { task: Task | null; onClose: () => void }) {
-  if (!task) return null;
-  return <SubtaskMenuContent key={task.id} task={task} onClose={onClose} />;
-}
-
-function SubtaskMenuContent({ task: opened, onClose }: { task: Task; onClose: () => void }) {
-  const { colors } = useTheme();
-  const flow = useTaskFlow();
+export function usePromoteSubtask() {
   const actions = useTaskActions();
   const tagNames = useTagNames();
   const { byId } = useTaskIndex();
-  const task = byId.get(opened.id) ?? opened;
-  const parent = task.parent_task_id ? byId.get(task.parent_task_id) : undefined;
-  const [renaming, setRenaming] = useState(false);
-  const [draft, setDraft] = useState(task.title);
-
-  const saveName = () => {
-    const title = draft.trim();
-    if (!title || title === task.title) {
-      setRenaming(false);
-      return;
-    }
-    const previous = task.title;
-    haptic.tap();
-    actions.update(task.id, { title });
-    onClose();
-    showToast('이름을 바꿨습니다.', { actionLabel: '실행 취소', onAction: () => actions.update(task.id, { title: previous }) });
-  };
-
-  const promote = () => {
-    onClose();
+  return useCallback((task: Task) => {
     haptic.success();
     const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const completedParent = (queryClient.getQueryData<Task[]>(keys.completedTasks) ?? []).find((item) => item.id === task.parent_task_id);
-    const owner = parent ?? completedParent;
+    const owner = (task.parent_task_id ? byId.get(task.parent_task_id) : undefined) ?? completedParent;
     const input = promotedSubtaskInput(task, owner, rootSiblingsIn(open, owner?.project_id ?? null));
     const copyId = actions.create({ input, tagNames: tagNames.get(task.id) });
     // The server never changes a task's parent, so the original goes once the toast does (hidden until then) and
@@ -79,6 +53,45 @@ function SubtaskMenuContent({ task: opened, onClose }: { task: Task; onClose: ()
       },
       onDismiss: () => actions.remove(task.id),
     });
+  }, [actions, tagNames, byId]);
+}
+
+/**
+ * The one menu a subtask gets (UX law 3): 이름 수정 · 상위 할 일로 분리 · 세부 설정 열기, then 삭제 (undo in its toast).
+ * Never the parent's TaskMenu, and nothing here deletes without an undo.
+ */
+export function SubtaskMenu({ task, onClose }: { task: Task | null; onClose: () => void }) {
+  if (!task) return null;
+  return <SubtaskMenuContent key={task.id} task={task} onClose={onClose} />;
+}
+
+function SubtaskMenuContent({ task: opened, onClose }: { task: Task; onClose: () => void }) {
+  const { colors } = useTheme();
+  const flow = useTaskFlow();
+  const actions = useTaskActions();
+  const promoteSubtask = usePromoteSubtask();
+  const { byId } = useTaskIndex();
+  const task = byId.get(opened.id) ?? opened;
+  const parent = task.parent_task_id ? byId.get(task.parent_task_id) : undefined;
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(task.title);
+
+  const saveName = () => {
+    const title = draft.trim();
+    if (!title || title === task.title) {
+      setRenaming(false);
+      return;
+    }
+    const previous = task.title;
+    haptic.tap();
+    actions.update(task.id, { title });
+    onClose();
+    showToast('이름을 바꿨습니다.', { actionLabel: '실행 취소', onAction: () => actions.update(task.id, { title: previous }) });
+  };
+
+  const promote = () => {
+    onClose();
+    promoteSubtask(task);
   };
 
   const openDetail = () => {
