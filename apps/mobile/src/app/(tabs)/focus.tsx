@@ -13,6 +13,8 @@ import {
 } from '@/features/focus/prefs';
 import { MIN_RECORD_SECONDS } from '@/features/focus/model';
 import { useFocusRuntime } from '@/features/focus/runtime';
+import { BreakIdeasCard, BreakIdeasSheet } from '@/features/breakIdeas/BreakIdeas';
+import { RoutineRunEntry } from '@/features/routineRun/RoutineRunEntry';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -136,6 +138,7 @@ export default function Focus() {
   const [picking, setPicking] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
   const [configuring, setConfiguring] = useState(false);
+  const [editingBreakIdeas, setEditingBreakIdeas] = useState(false);
   const [confirmCancelSessionId, setConfirmCancelSessionId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pickedRecord, setPickedRecord] = useState<FocusSession | null>(null);
@@ -470,6 +473,7 @@ export default function Focus() {
           <IconButton name="sliders" label="시간 설정" onPress={() => setConfiguring(true)} color={colors.textMuted} />
         ) : undefined} />
       <ScrollView ref={scrollRef} contentContainerStyle={{ padding: space.lg, paddingBottom: FAB_CLEARANCE, gap: space.lg, alignItems: 'center' }}>
+        {running ? null : <View style={{ alignSelf: 'stretch', marginHorizontal: -space.lg, marginTop: -space.sm }}><RoutineRunEntry /></View>}
         {goalMinutes > 0 ? (
           <View
             accessibilityLabel={`오늘 집중 ${todayMinutes}분, 목표 ${goalMinutes}분`}
@@ -617,6 +621,8 @@ export default function Focus() {
           </View>
         </View>
 
+        {onBreak && rest ? <BreakIdeasCard key={rest.endsAt} restEndsAt={rest.endsAt} /> : null}
+
         {linkedTask ? (
           <Card style={{ alignSelf: 'stretch', gap: space.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
@@ -732,6 +738,8 @@ export default function Focus() {
         ) : null}
       </ScrollView>
 
+      <BreakIdeasSheet visible={editingBreakIdeas} onClose={() => setEditingBreakIdeas(false)} />
+
       <Sheet visible={configuring} onClose={() => setConfiguring(false)} title={prefs.mode === 'pomodoro' ? '뽀모도로 설정' : '타이머 설정'}>
         <View style={{ gap: space.md }}>
           {prefs.mode === 'pomodoro' ? (
@@ -742,6 +750,10 @@ export default function Focus() {
                   router.push('/focus-block');
                 }} />
               ) : null}
+              <Button label="쉬는 시간에 할 것" icon="coffee" kind="secondary" onPress={() => {
+                setConfiguring(false);
+                setEditingBreakIdeas(true);
+              }} />
               <MinuteControl
                 label="집중 시간" value={prefs.focusMinutes} min={FOCUS_LIMITS.focus.min} max={FOCUS_LIMITS.focus.max} step={5}
                 onChange={(focusMinutes) => {

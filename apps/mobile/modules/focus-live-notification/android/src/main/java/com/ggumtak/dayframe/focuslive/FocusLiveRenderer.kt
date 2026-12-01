@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -36,6 +37,8 @@ internal data class LiveState(
   val progressMax: Int,
   val canExtend: Boolean,
   val accentColor: String,
+  /** A routine run (focus-app-guard's RoutineEngine): its buttons go to that engine, not to JavaScript. */
+  val routine: Boolean = false,
 ) {
   val isPaused get() = phase == "paused"
   val isBreak get() = phase == "break"
@@ -46,7 +49,7 @@ internal data class LiveState(
       .putString("phase", phase).putBoolean("isCountdown", isCountdown).putLong("targetEpochMs", targetEpochMs)
       .putString("pausedText", pausedText).putString("title", title).putString("badgeText", badgeText)
       .putString("subtitle", subtitle).putInt("progress", progress).putInt("progressMax", progressMax)
-      .putBoolean("canExtend", canExtend).putString("accentColor", accentColor)
+      .putBoolean("canExtend", canExtend).putString("accentColor", accentColor).putBoolean("routine", routine)
       .apply()
   }
 
@@ -67,6 +70,7 @@ internal data class LiveState(
         progressMax = prefs.getInt("progressMax", 1000),
         canExtend = prefs.getBoolean("canExtend", false),
         accentColor = prefs.getString("accentColor", null) ?: "#6133B4",
+        routine = prefs.getBoolean("routine", false),
       )
     }
   }
@@ -98,6 +102,11 @@ internal object FocusLiveRenderer {
   private const val REQ_ACTION_STOP = 42103
   private const val REQ_ACTION_END_REST = 42104
   private const val REQ_TICK = 42105
+  private const val REQ_ROUTINE_DONE = 42106
+  private const val REQ_ROUTINE_STOP = 42107
+  private const val ROUTINE_RECEIVER = "com.ggumtak.dayframe.focusguard.RoutineReceiver"
+  private const val ROUTINE_DONE = "com.ggumtak.dayframe.focusguard.ROUTINE_DONE"
+  private const val ROUTINE_STOP = "com.ggumtak.dayframe.focusguard.ROUTINE_STOP"
   private const val ANDROID_17 = 37
 
   // Undocumented One UI keys, read by its SystemUI (One UI 8.5 and 9): they let a notification that already
@@ -130,6 +139,7 @@ internal object FocusLiveRenderer {
     val app = context.applicationContext
     state.save(prefs(app))
     post(app, state)
+    FocusOverlay.show(app, state)
   }
 
   /** Called by the minute alarm: redraws what was last shown, if it is still showing. */
@@ -146,6 +156,7 @@ internal object FocusLiveRenderer {
   fun dismiss(context: Context) {
     val app = context.applicationContext
     prefs(app).edit().putBoolean(LiveState.KEY_SHOWN, false).apply()
+    FocusOverlay.hide(app)
     cancelTick(app)
     NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID)
   }
@@ -182,7 +193,7 @@ internal object FocusLiveRenderer {
     val accentInt = runCatching { Color.parseColor(state.accentColor) }.getOrDefault(DEFAULT_ACCENT_COLOR)
     val liveChip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
 
-    val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse("dayframe:///focus")).apply {
+    val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(if (state.routine) "dayframe:///" else "dayframe:///focus")).apply {
       setPackage(ctx.packageName)
       addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
@@ -246,7 +257,10 @@ internal object FocusLiveRenderer {
     }
 
     // Native notification shade action buttons.
-    if (state.isBreak) {
+    if (state.routine) {
+      builder.addAction(0, "완료", routinePendingIntent(ctx, ROUTINE_DONE, REQ_ROUTINE_DONE))
+      builder.addAction(0, "종료", routinePendingIntent(ctx, ROUTINE_STOP, REQ_ROUTINE_STOP))
+    } else if (state.isBreak) {
       builder.addAction(0, "휴식 끝내기", actionPendingIntent(ctx, "endRest", REQ_ACTION_END_REST))
     } else if (isPaused) {
       builder.addAction(0, "계속", actionPendingIntent(ctx, "resume", REQ_ACTION_TOGGLE))
@@ -429,6 +443,17 @@ internal object FocusLiveRenderer {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
   }
+
+  /** A button of a routine run, answered by the engine itself so it works while JavaScript sleeps. */
+  private fun routinePendingIntent(ctx: Context, action: String, requestCode: Int): PendingIntent = PendingIntent.getBroadcast(
+    ctx,
+    requestCode,
+    Intent(action).setComponent(ComponentName(ctx.packageName, ROUTINE_RECEIVER)),
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+  )
+
+  /** The last accent colour JavaScript used, so a routine's notification matches the app's theme. */
+  fun lastAccent(context: Context): String = prefs(context.applicationContext).getString("accentColor", null) ?: "#6133B4"
 
   private fun resolveSmallIcon(ctx: Context): Int {
     val resId = ctx.resources.getIdentifier("notification_icon", "drawable", ctx.packageName)

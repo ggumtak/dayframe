@@ -14,6 +14,9 @@ import {
 import { organizeWeekWithSonnet } from '@/features/diary/sonnetOrganizer';
 import { getDiaryMap, getMistakeStore, removeDiaryEntry, useDiaryMap, useMistakeStore } from '@/features/diary/store';
 import { type ThoughtDiaryActions, ThoughtDiaryView } from '@/features/diary/ThoughtDiaryView';
+import { InsightView } from '@/features/insights/InsightView';
+import { INSIGHT_KIND_LABEL, sortInsights } from '@/features/insights/model';
+import { insights } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
@@ -24,12 +27,13 @@ import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
 
-type DiarySection = 'thought' | 'mistake';
-const isDiarySection = (value: unknown): value is DiarySection => value === 'thought' || value === 'mistake';
+type DiarySection = 'thought' | 'mistake' | 'insight';
+const isDiarySection = (value: unknown): value is DiarySection => value === 'thought' || value === 'mistake' || value === 'insight';
 
 const SECTION_OPTIONS: { value: DiarySection; label: string }[] = [
   { value: 'thought', label: '생각일기' },
   { value: 'mistake', label: '실수노트' },
+  { value: 'insight', label: '깨달음' },
 ];
 
 export default function DiaryTab() {
@@ -65,12 +69,12 @@ export default function DiaryTab() {
   // Honor deep links from CommandPalette or external navigation (e.g. /diary?section=mistake&at=...).
   const paramToken = `${params.section ?? ''}|${params.date ?? ''}|${params.at ?? ''}`;
   const [sectionOverride, setSectionOverride] = useState<DiarySection | null>(
-    params.section === 'thought' || params.section === 'mistake' ? params.section : null,
+    isDiarySection(params.section) ? params.section : null,
   );
   const [seenParamToken, setSeenParamToken] = useState(paramToken);
   if (paramToken !== seenParamToken) {
     setSeenParamToken(paramToken);
-    if (params.section === 'thought' || params.section === 'mistake') {
+    if (isDiarySection(params.section)) {
       setSectionOverride(params.section);
     }
     if (typeof params.date === 'string' && parsePlainDate(params.date)) {
@@ -102,7 +106,8 @@ export default function DiaryTab() {
     };
   }, [todayIso]);
 
-  const activeScrollRef = activeSection === 'thought' ? thoughtTabScrollRef : mistakeScrollRef;
+  const insightScrollRef = useRef<ScrollViewInstance>(null);
+  const activeScrollRef = activeSection === 'thought' ? thoughtTabScrollRef : activeSection === 'insight' ? insightScrollRef : mistakeScrollRef;
   useTabScrollTop('diary', activeScrollRef);
 
   const activeDateIso = pinnedDateIso ?? todayIso;
@@ -165,7 +170,11 @@ export default function DiaryTab() {
       }
       if (event.editing) return false;
       if (matchesCombo(event, 'tab') || matchesCombo(event, '[') || matchesCombo(event, ']')) {
-        if (!event.repeat) handleChangeSection(activeSection === 'thought' ? 'mistake' : 'thought');
+        if (!event.repeat) {
+          const order = SECTION_OPTIONS.map(option => option.value);
+          const step = matchesCombo(event, '[') ? -1 : 1;
+          handleChangeSection(order[(order.indexOf(activeSection) + step + order.length) % order.length]);
+        }
         return true;
       }
       if (matchesCombo(event, 't')) {
@@ -223,6 +232,8 @@ export default function DiaryTab() {
           listRef={thoughtListRef}
           actionsRef={thoughtActionsRef}
         />
+      ) : activeSection === 'insight' ? (
+        <InsightView scrollRef={insightScrollRef} />
       ) : (
         <MistakeNoteView
           today={today}
@@ -292,6 +303,17 @@ export default function DiaryTab() {
               </>
             ) : null}
           </>
+        ) : activeSection === 'insight' ? (
+          <Row
+            icon="copy"
+            label="깨달음 전체 복사"
+            onPress={() => {
+              setMenuOpen(false);
+              const text = sortInsights(insights.get())
+                .map(item => `[${INSIGHT_KIND_LABEL[item.kind]}] ${item.text}`).join('\n\n');
+              void copyText(text || '기록 없음', '깨달음을 복사했습니다.');
+            }}
+          />
         ) : (
           <>
             {activeWeekEntries.length > 0 ? (

@@ -1,10 +1,12 @@
 import { Platform } from 'react-native';
 
 import ApkInstaller from '../../modules/apk-installer';
+import FocusGuard from '../../modules/focus-app-guard';
 import FocusDnd from '../../modules/focus-dnd';
 import FocusLiveNotification from '../../modules/focus-live-notification';
 import HardwareKeys from '../../modules/hardware-keys';
 import { chipReportLine } from '../features/focus/chipStatus';
+import { parseDone, parseRunState } from '../features/routineRun/plan';
 import { defaultReminderSettings, planReminders, reminderId } from '../features/reminders/plan';
 import { DEFAULT_ACCENT } from '../features/settings/palettes';
 import { widgetRows } from '../features/widget/items';
@@ -46,6 +48,16 @@ export function runSelfCheck(): void {
     hardwareKeys: () => Platform.OS !== 'android' || (!!HardwareKeys && HardwareKeys.isAvailable() === true),
     focusLiveNotification: () => Platform.OS !== 'android' || (!!FocusLiveNotification && FocusLiveNotification.isAvailable() === true
       && typeof FocusLiveNotification.chipStatus?.().sdk === 'number'),
+    // The emulator has no earphones: the chime must be scheduled and then refuse to play, never crash.
+    focusChime: () => {
+      if (Platform.OS !== 'android') return true;
+      if (!FocusLiveNotification?.setChimes || !FocusLiveNotification.earphonesConnected || !FocusLiveNotification.previewChime) return false;
+      FocusLiveNotification.setChimes(JSON.stringify([{ at: Date.now() + 2000, rising: true }]));
+      FocusLiveNotification.setChimes('[]');
+      return FocusLiveNotification.earphonesConnected() === false && FocusLiveNotification.previewChime(true) === false;
+    },
+    focusOverlay: () => Platform.OS !== 'android' || (typeof FocusLiveNotification?.overlayAllowed?.() === 'boolean'
+      && (FocusLiveNotification.setOverlayEnabled?.(true), true)),
     // Without the owner's permission the call must be a harmless no-op, never a crash.
     focusDnd: () => {
       if (Platform.OS !== 'android') return true;
@@ -65,9 +77,9 @@ export function runSelfCheck(): void {
   console.log('DAYFRAME_SELF_CHECK ' + (failed.length ? 'fail: ' + failed.join(', ') : 'ok'));
   if (Platform.OS === 'android') {
     void checkDownload();
-    checkFocusChip();
-    // Do Not Disturb goes on only after the alert check, so the two never overlap.
-    void checkBackground().then(checkFocusSilence);
+    // One after the other: Do Not Disturb must not overlap the alert check, and the routine run and the focus
+    // timer share one notification, which the timer check leaves up for the smoke test to read.
+    void checkBackground().then(checkFocusSilence).then(checkRoutineRun).then(checkFocusChip);
   }
 }
 
@@ -99,6 +111,38 @@ async function checkFocusSilence(): Promise<void> {
     console.log(`DAYFRAME_SELF_CHECK_DND ${ok ? 'ok' : 'fail'} before=${before} during=${during} endedByAlarm=${ended} again=${again} stopped=${stopped}`);
   } catch (error) {
     console.log('DAYFRAME_SELF_CHECK_DND fail: ' + (error instanceof Error ? error.message : String(error)));
+  }
+}
+
+/**
+ * A routine run must go on without JavaScript: the engine's own alarm ends a timed routine and starts the next,
+ * "완료" ends one without a timer, and what was finished is kept for the app to record. No app is opened here,
+ * since that would put this check to sleep.
+ */
+async function checkRoutineRun(): Promise<void> {
+  try {
+    if (!FocusGuard?.routineStart || !FocusGuard.routineState || !FocusGuard.routineDrain || !FocusGuard.listApps) throw new Error('module missing');
+    const apps = FocusGuard.listApps().length;
+    const state = () => parseRunState(FocusGuard?.routineState?.());
+    FocusGuard.routineDrain();
+    FocusGuard.routineStart(JSON.stringify([
+      { id: 'self-check-a', name: '점검 루틴 1', app: '', seconds: 4 }, { id: 'self-check-b', name: '점검 루틴 2', app: '', seconds: 0 },
+    ]), []);
+    const first = state();
+    let second = state();
+    for (let waited = 0; second.index !== 1 && waited < 30; waited++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      second = state();
+    }
+    FocusGuard.routineDone?.();
+    const after = state();
+    const done = parseDone(FocusGuard.routineDrain());
+    const ok = apps > 0 && first.active && first.index === 0 && first.endsAt > 0 && second.active && second.index === 1
+      && second.endsAt === 0 && !after.active && done.length === 2 && done[0].id === 'self-check-a';
+    console.log(`DAYFRAME_SELF_CHECK_ROUTINE ${ok ? 'ok' : 'fail'} apps=${apps} first=${first.index}/${first.total} `
+      + `movedOnByAlarm=${second.index === 1} ended=${!after.active} recorded=${done.length}`);
+  } catch (error) {
+    console.log('DAYFRAME_SELF_CHECK_ROUTINE fail: ' + (error instanceof Error ? error.message : String(error)));
   }
 }
 

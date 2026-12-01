@@ -209,6 +209,7 @@ jobs:
           # Focus sessions: Do Not Disturb, and the timer in the status bar.
           grep -q "^uses-permission: name='android.permission.ACCESS_NOTIFICATION_POLICY'" "$RUNNER_TEMP/badging.txt"
           grep -q "^uses-permission: name='android.permission.POST_PROMOTED_NOTIFICATIONS'" "$RUNNER_TEMP/badging.txt"
+          grep -q "^uses-permission: name='android.permission.SYSTEM_ALERT_WINDOW'" "$RUNNER_TEMP/badging.txt"
           if [[ -f "$signing/release.jks" ]]; then
             expected="$(keytool -list -v -keystore "$signing/release.jks" -storepass "$(< "$signing/store-password")" \
               -alias "$(< "$signing/key-alias")" | grep 'SHA256:' | head -1 | sed 's/.*SHA256: //; s/://g' | tr 'A-F' 'a-f')"

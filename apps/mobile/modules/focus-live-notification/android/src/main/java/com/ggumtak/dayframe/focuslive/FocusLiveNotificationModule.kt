@@ -3,6 +3,7 @@ package com.ggumtak.dayframe.focuslive
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
@@ -51,6 +52,7 @@ class FocusLiveNotificationModule : Module() {
 
     OnCreate {
       activeInstance = WeakReference(this@FocusLiveNotificationModule)
+      runCatching { appContext.reactContext?.let { FocusOverlay.watch(it) } }
     }
 
     OnStartObserving(EVENT_ACTION) {
@@ -88,6 +90,32 @@ class FocusLiveNotificationModule : Module() {
 
     Function("openChipSettings") {
       openChipSettings()
+    }
+
+    // The soft chime at the end of a focus round or a break (FocusChime).
+    Function("setChimes") { json: String ->
+      runCatching { FocusChime.set(context, json) }
+    }
+    Function("earphonesConnected") {
+      FocusChime.earphonesConnected(context)
+    }
+    Function("previewChime") { rising: Boolean ->
+      FocusChime.play(context, rising)
+    }
+
+    // The timer pill over other apps (FocusOverlay).
+    Function("overlayAllowed") {
+      FocusOverlay.allowed(context)
+    }
+    Function("setOverlayEnabled") { enabled: Boolean ->
+      FocusOverlay.setEnabled(context, enabled)
+    }
+    Function("openOverlaySettings") {
+      val activity = appContext.throwingActivity
+      val own = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + activity.packageName))
+      if (runCatching { activity.startActivity(own) }.isFailure) {
+        activity.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+      }
     }
   }
 

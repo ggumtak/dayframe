@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -12,8 +13,23 @@ class FocusGuardModule : Module() {
   private val context: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
 
+  @Volatile
+  private var observing = false
+
   override fun definition() = ModuleDefinition {
     Name("DayframeFocusGuard")
+
+    Events(EVENT_ROUTINE)
+
+    OnCreate {
+      RoutineEngine.onChange = { if (observing) runCatching { sendEvent(EVENT_ROUTINE, mapOf("at" to System.currentTimeMillis().toDouble())) } }
+    }
+    OnStartObserving(EVENT_ROUTINE) { observing = true }
+    OnStopObserving(EVENT_ROUTINE) { observing = false }
+    OnDestroy {
+      observing = false
+      RoutineEngine.onChange = null
+    }
 
     Function("isEnabled") {
       val service = ComponentName(context, FocusGuardService::class.java)
@@ -32,5 +48,51 @@ class FocusGuardModule : Module() {
     Function("setRoutine") { group: String ->
       FocusGuardService.routine = group
     }
+
+    // Routine runs: a chain of routines, each with an app to open, that goes on while JavaScript sleeps.
+    Function("listApps") {
+      val pm = context.packageManager
+      val own = context.packageName
+      pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+        .mapNotNull { info ->
+          val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+          if (pkg == own) null else pkg to info.loadLabel(pm).toString()
+        }
+        .distinctBy { it.first }
+        .sortedBy { it.second.lowercase() }
+        .map { mapOf("package" to it.first, "label" to it.second) }
+    }
+    Function("routineStart") { stepsJson: String, allowed: List<String> ->
+      RoutineEngine.start(context, stepsJson, allowed)
+    }
+    Function("routineDone") {
+      RoutineEngine.completeCurrent(context)
+    }
+    Function("routineStop") {
+      RoutineEngine.stop(context)
+    }
+    Function("routineState") {
+      RoutineEngine.stateJson(context)
+    }
+    Function("routineDrain") {
+      RoutineEngine.drainDone(context)
+    }
+    Function("listenerEnabled") {
+      NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    }
+    Function("openListenerSettings") {
+      val activity = appContext.throwingActivity
+      val own = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+        Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+        ComponentName(activity, RoutineNotificationListener::class.java).flattenToString(),
+      )
+      if (runCatching { activity.startActivity(own) }.isFailure) {
+        activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+      }
+    }
+  }
+
+  companion object {
+    private const val EVENT_ROUTINE = "onRoutineChange"
   }
 }

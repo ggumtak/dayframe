@@ -22,6 +22,7 @@ import { setTaskReminder } from '@/features/reminders/overrides';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { priorityA11y, priorityLabel, priorityMark, priorityOption } from '@/features/tasks/priority';
+import { addInsight } from '@/features/insights/store';
 import { useStartChoices } from '@/features/tasks/StartAfter';
 import type { TaskLink } from '@/features/tasks/taskChain';
 import { setTaskLink } from '@/features/tasks/taskLinks';
@@ -1199,6 +1200,20 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   label="시작 조건"
                   selected={!!afterChoice}
                   onPress={() => togglePane('after')} />
+              ) : null}
+              {!parent && text.trim() ? (
+                <Chip
+                  icon="feather"
+                  label="깨달음으로 남기기"
+                  onPress={() => {
+                    // Kept word for word: a realisation is not a task, so nothing in it is read as a date or a list.
+                    if (!addInsight('insight', text)) return;
+                    haptic.success();
+                    setText('');
+                    closePane();
+                    showToast('깨달음으로 남겼어요. 일기 > 깨달음에서 볼 수 있어요.');
+                    closeSheet();
+                  }} />
               ) : null}
               {!parent ? (
                 <Chip

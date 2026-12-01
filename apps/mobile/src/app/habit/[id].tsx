@@ -6,6 +6,7 @@ import { type DayMark, MonthCalendar } from '@/components/MonthCalendar';
 import { Button, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, Sheet, Txt } from '@/components/ui';
 import { useHabitActions, useHabitLogs, useHabits, useHabitStats } from '@/data/habits';
 import { HabitDaysPicker, StartCondition } from '@/features/habits/StartCondition';
+import { RoutineRunSetup } from '@/features/routineRun/RoutineRunSetup';
 import { habitLook, startDateLabel } from '@/features/habits/display';
 import { logsByDate } from '@/features/habits/goal';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
@@ -328,6 +329,9 @@ export default function HabitDetail() {
           ) : null}
           {!habit.archived_at ? (
             <HabitDaysPicker value={habitMeta[habit.id]?.days} onChange={(days) => setHabitMeta(habit.id, { days })} />
+          ) : null}
+          {!habit.archived_at ? (
+            <RoutineRunSetup value={habitMeta[habit.id] ?? {}} onChange={({ app, appLabel, minutes }) => setHabitMeta(habit.id, { app, appLabel, minutes })} />
           ) : null}
 
           {Platform.OS !== 'web' && !habit.archived_at ? (

@@ -45,6 +45,8 @@ test('a valid full PersonalPrefs object round-trips through JSON', () => {
     focusDailyGoalMinutes: 120,
     focusKeepAwake: false,
     focusDnd: false,
+    focusSound: 'alert',
+    focusOverlay: false,
     singleKeyShortcuts: false,
   };
   assert.deepEqual(parsePersonalPrefs(JSON.stringify(custom)), custom);
@@ -82,6 +84,8 @@ test('invalid enum, boolean, and project id fields fall back safely', () => {
     quickAddKeepOpen: 'true',
     focusKeepAwake: null,
     focusDnd: 'yes',
+    focusSound: 'loud',
+    focusOverlay: 2,
     singleKeyShortcuts: [],
   });
   assert.deepEqual(parsed, DEFAULT_PERSONAL_PREFS);

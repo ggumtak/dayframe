@@ -52,11 +52,12 @@ const config: ExpoConfig = {
       'android.permission.USE_EXACT_ALARM',
       'android.permission.SCHEDULE_EXACT_ALARM',
       'android.permission.POST_PROMOTED_NOTIFICATIONS',
+      // The focus timer as a small pill over other apps, once the owner allows 다른 앱 위에 표시.
+      'android.permission.SYSTEM_ALERT_WINDOW',
     ],
-    // Updates download into the app's own cache, so shared storage and overlay access are never needed.
+    // Updates download into the app's own cache, so shared storage is never needed.
     blockedPermissions: [
       'android.permission.READ_EXTERNAL_STORAGE', 'android.permission.WRITE_EXTERNAL_STORAGE',
-      'android.permission.SYSTEM_ALERT_WINDOW',
     ],
     predictiveBackGestureEnabled: false,
   },

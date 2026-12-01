@@ -12,6 +12,14 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
   companion object {
     // Routine progress belongs to the open runner and is discarded if its process ends.
     @Volatile internal var routine = ""
+
+    /** The connected service, which may open an app while Dayframe is not in front. */
+    @Volatile internal var instance: FocusGuardService? = null
+
+    /** A routine run began, moved on or ended: listen to every app during one, to the chosen few otherwise. */
+    internal fun refresh() {
+      instance?.updateFilter()
+    }
   }
 
   private val prefs by lazy { guardPrefs(this) }
@@ -19,14 +27,16 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
 
   override fun onServiceConnected() {
     super.onServiceConnected()
+    instance = this
     prefs.registerOnSharedPreferenceChangeListener(this)
     updateFilter()
   }
 
   private fun updateFilter() {
     val info = serviceInfo ?: return
-    // An empty packageNames means every package on Android. Use our own as the idle filter.
-    info.packageNames = selected().ifEmpty { setOf(packageName) }.toTypedArray()
+    // During a routine run every app but the allowed ones is closed, so every window change is needed.
+    // Otherwise an empty packageNames would also mean every package; our own is the idle filter.
+    info.packageNames = if (RoutineEngine.isActive(this)) null else selected().ifEmpty { setOf(packageName) }.toTypedArray()
     serviceInfo = info
   }
 
@@ -36,14 +46,26 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-    if (event.packageName?.toString() !in selected()) return
+    val pkg = event.packageName?.toString() ?: return
+    if (RoutineEngine.isActive(this)) {
+      if (RoutineEngine.blocks(this, pkg)) performGlobalAction(GLOBAL_ACTION_HOME)
+      return
+    }
+    if (pkg !in selected()) return
     val scopes = prefs.getStringSet("scopes", emptySet()).orEmpty()
     val focusing = "pomodoro" in scopes && System.currentTimeMillis() < prefs.getLong("until", 0L)
     if (focusing || routine in scopes) performGlobalAction(GLOBAL_ACTION_HOME)
   }
 
   override fun onInterrupt() {}
+
+  override fun onUnbind(intent: android.content.Intent?): Boolean {
+    if (instance === this) instance = null
+    return super.onUnbind(intent)
+  }
+
   override fun onDestroy() {
+    if (instance === this) instance = null
     prefs.unregisterOnSharedPreferenceChangeListener(this)
     super.onDestroy()
   }

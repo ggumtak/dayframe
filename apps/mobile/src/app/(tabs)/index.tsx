@@ -33,6 +33,7 @@ import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { afterParents, chainStatuses, type TaskLink } from '@/features/tasks/taskChain';
+import { RoutineRunEntry } from '@/features/routineRun/RoutineRunEntry';
 import { taskLinks, TaskWaitContext } from '@/features/tasks/taskLinks';
 import { Timeline } from '@/features/tasks/Timeline';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
@@ -562,6 +563,7 @@ export default function Today() {
         dayKind={dayKind} onToggleDayKind={toggleDayKind} />
       <UpdateBanner />
       <WakeRoutineButton habits={activeHabits} />
+      {selecting ? null : <RoutineRunEntry />}
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
           {isLoading ? <Loading /> : mainView === 'list' ? list : (

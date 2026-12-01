@@ -18,7 +18,7 @@ import { logsByDate } from '@/features/habits/goal';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { rewardFocusSession } from '@/features/rpg/store';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
-import { cancelAlert, scheduleAlert } from '@/lib/alerts';
+import { cancelAlert, scheduleAlert, setQuietAlerts } from '@/lib/alerts';
 import { api } from '@/lib/api';
 import { useMinute } from '@/lib/clock';
 import { deviceTimeZone, formatDuration, formatMinutes, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
@@ -26,10 +26,13 @@ import { haptic } from '@/lib/haptics';
 import { createLocalStore, registerAccountStoreReset } from '@/lib/localStore';
 import type { FocusSession, Habit, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
+
+import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { radius, space, useMotion, useTheme } from '@/theme';
 
 import { completedFocusEnd, MIN_RECORD_SECONDS } from './model';
 import { openChain } from '@/features/habits/openChain';
+import { chimeTimes } from '@/features/focus/chimes';
 import { dndDeadline } from '@/features/focusDnd/deadline';
 import { dnd } from '@/features/focusDnd/native';
 import { guardDeadline } from '@/features/focusGuard/deadline';
@@ -318,6 +321,22 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (sessionsLoaded || quietUntil > 0) dnd?.setUntil(quietUntil);
   }, [sessionsLoaded, quietUntil]);
   useEffect(() => () => dnd?.setUntil(0), []);
+
+  // The soft chime with earphones (personalisation > 집중 > 전환음), kept by Android so it is on time while asleep.
+  useEffect(() => {
+    setQuietAlerts(personalPrefs.focusSound !== 'alert');
+  }, [personalPrefs.focusSound]);
+  useEffect(() => {
+    FocusLiveNotification?.setOverlayEnabled?.(personalPrefs.focusOverlay);
+  }, [personalPrefs.focusOverlay]);
+  const chimeJson = useMemo(() => {
+    if (personalPrefs.focusSound !== 'earphones') return '[]';
+    // Android drops the moments already behind, so none are filtered out here.
+    return JSON.stringify(chimeTimes(running, activeMode, activeMod, nextBreak(activeSessionPrefs, pomodoroRoundsToday), rest, 0));
+  }, [personalPrefs.focusSound, running, activeMode, activeMod, activeSessionPrefs, pomodoroRoundsToday, rest]);
+  useEffect(() => {
+    if (sessionsLoaded || chimeJson !== '[]') FocusLiveNotification?.setChimes?.(chimeJson);
+  }, [sessionsLoaded, chimeJson]);
 
   const nameOf = useCallback(
     (session: Pick<FocusSession, 'task_id' | 'habit_id'>) => (session.task_id

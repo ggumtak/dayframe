@@ -57,6 +57,15 @@ interface FocusLiveNotificationNativeModule {
   /** Missing on builds made before 2.1.0. */
   chipStatus?(): FocusChipStatus;
   openChipSettings?(): void;
+  /** Missing on builds made before 2.2.0. `json`: `[{ at, rising }]` (epoch ms); `[]` cancels. */
+  setChimes?(json: string): void;
+  earphonesConnected?(): boolean;
+  /** Plays the chime now if earphones are connected; returns whether it played. */
+  previewChime?(rising: boolean): boolean;
+  /** The timer pill over other apps: whether 다른 앱 위에 표시 is allowed, the owner's switch, the settings page. */
+  overlayAllowed?(): boolean;
+  setOverlayEnabled?(enabled: boolean): void;
+  openOverlaySettings?(): void;
   addListener(
     eventName: 'onFocusLiveAction',
     listener: (event: { action: FocusLiveAction }) => void,

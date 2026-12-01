@@ -1,11 +1,30 @@
 import { requireOptionalNativeModule } from 'expo';
 
+export interface InstalledApp { package: string; label: string }
+
 interface FocusGuard {
   isEnabled(): boolean;
   openSettings(): void;
   configure(apps: string[], scopes: string[]): void;
   setFocusUntil(epochMs: number): void;
   setRoutine(group: string): void;
+
+  // Routine runs (missing on builds made before 2.2.0).
+  /** Every app with a launcher icon, by name. */
+  listApps?(): InstalledApp[];
+  /** `stepsJson`: `[{ id, name, app, seconds }]`; `allowed`: packages that may be opened during the run. */
+  routineStart?(stepsJson: string, allowed: string[]): void;
+  /** Finishes the routine in progress and moves on to the next one. */
+  routineDone?(): void;
+  routineStop?(): void;
+  /** JSON: `{ active, index, total, id, name, app, startedAt, endsAt, next }`. */
+  routineState?(): string;
+  /** JSON list of routines finished since the last call: `[{ id, startedAt, endedAt, seconds }]`. */
+  routineDrain?(): string;
+  /** Whether the owner let Dayframe put notifications away (설정 > 알림 접근). */
+  listenerEnabled?(): boolean;
+  openListenerSettings?(): void;
+  addListener?(eventName: 'onRoutineChange', listener: () => void): { remove(): void };
 }
 
 export default requireOptionalNativeModule<FocusGuard>('DayframeFocusGuard');

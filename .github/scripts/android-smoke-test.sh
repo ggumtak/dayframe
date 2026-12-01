@@ -13,6 +13,8 @@ adb install -r "$apk"
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS || true
 # Do Not Disturb access is a switch in the phone's settings; grant it so the focus-silence check can run.
 adb shell cmd notification allow_dnd "$package" || true
+# 다른 앱 위에 표시, so the timer pill can be seen on the home-screen capture below.
+adb shell appops set "$package" SYSTEM_ALERT_WINDOW allow || true
 adb logcat -c
 adb shell am start -W -n "$package/.MainActivity"
 
@@ -96,6 +98,18 @@ adb shell settings get global zen_mode > "$out/zen-mode.txt" || true
 grep -q "DAYFRAME_SELF_CHECK_DND ok" "$out/logcat.txt" || fail "A focus stretch did not switch Do Not Disturb on and off."
 grep -qx "0" "$out/zen-mode.txt" || fail "Do Not Disturb was left on after the focus check."
 
+# A routine run: the engine's own alarm must end a timed routine and start the next, and what was finished
+# must be kept for the app. The focus timer check comes after it, since the two share one notification.
+for _ in $(seq 1 30); do
+  adb logcat -d > "$out/logcat.txt"
+  if grep -q "DAYFRAME_SELF_CHECK_CHIP" "$out/logcat.txt"; then break; fi
+  sleep 2
+done
+grep "DAYFRAME_SELF_CHECK_ROUTINE" "$out/logcat.txt" | tail -1 || true
+grep -q "DAYFRAME_SELF_CHECK_ROUTINE ok" "$out/logcat.txt" || fail "A routine run did not move on by itself."
+adb shell cmd package query-services --brief -a android.service.notification.NotificationListenerService -p "$package" > "$out/routine-listener.txt"
+grep -q 'RoutineNotificationListener' "$out/routine-listener.txt" || fail "Android could not discover the routine notification listener."
+
 # The focus timer: it must be in the shade on every Android, and from Android 16 the system must accept it for
 # the status bar. The chip is drawn only while another app is in front, so go home before the screenshot.
 grep "DAYFRAME_SELF_CHECK_CHIP" "$out/logcat.txt" | tail -1 || true
@@ -104,6 +118,13 @@ grep -q "focus-live-timer" "$out/notifications-timer.txt" || fail "The focus tim
 adb shell input keyevent KEYCODE_HOME
 sleep 4
 adb exec-out screencap -p > "$out/status-bar-timer.png"
+# The timer pill over other apps: reported, not enforced, since the window list reads differently per Android.
+adb shell dumpsys window windows > "$out/windows.txt" || true
+if grep -B2 -A12 "$package" "$out/windows.txt" | grep -q "APPLICATION_OVERLAY\|ty=2038\|type=2038"; then
+  echo "Timer pill over other apps: shown"
+else
+  echo "::warning::The timer pill over other apps was not found in the window list; see status-bar-timer.png."
+fi
 adb shell cmd statusbar expand-notifications || true
 sleep 2
 adb exec-out screencap -p > "$out/shade-timer.png"

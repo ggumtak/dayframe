@@ -1,0 +1,135 @@
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { AppState } from 'react-native';
+
+import { queryClient } from '@/data/client';
+import { keys } from '@/data/keys';
+import { habitApplies } from '@/features/dayType/model';
+import { getDayKind } from '@/features/dayType/store';
+import { dayMet } from '@/features/habits/goal';
+import { getHabitMetaMap } from '@/features/habits/habitMeta';
+import { getPersonalPrefs } from '@/features/settings/prefsStore';
+import { logicalToday } from '@/lib/dates';
+import type { Habit, HabitLog } from '@/lib/shared';
+import { showToast } from '@/lib/toast';
+
+import guard from '../../../modules/focus-app-guard';
+import { IDLE_RUN, parseRunState, type PlanHabit, type RunState, runSteps, type RunStep } from './plan';
+import { routineApps } from './store';
+
+/** True on an APK that has the routine engine (2.2.0 and later). */
+export const routineRunsAvailable = (): boolean => !!guard?.routineStart;
+
+let state: RunState = IDLE_RUN;
+const listeners = new Set<() => void>();
+
+/** Reads the engine again; called when it says something changed and whenever the app comes back in front. */
+export function refreshRun(): void {
+  let next = IDLE_RUN;
+  try {
+    next = parseRunState(guard?.routineState?.());
+  } catch {
+    next = IDLE_RUN;
+  }
+  if (JSON.stringify(next) === JSON.stringify(state)) return;
+  state = next;
+  listeners.forEach((listener) => listener());
+}
+
+let wired = false;
+function wire(): void {
+  if (wired) return;
+  wired = true;
+  refreshRun();
+  try {
+    guard?.addListener?.('onRoutineChange', refreshRun);
+  } catch {
+    // An older APK has no such event; the app-state check below still keeps the screen right.
+  }
+  AppState.addEventListener('change', (next) => {
+    if (next === 'active') refreshRun();
+  });
+}
+
+/** The routine run in progress, if any. */
+export function useRoutineRun(): RunState {
+  return useSyncExternalStore(
+    (listener) => {
+      wire();
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => state,
+    () => IDLE_RUN,
+  );
+}
+
+/** Seconds left of a timed routine, or seconds spent on one that lasts until it is marked done. */
+export function useRunClock(run: RunState): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!run.active) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [run.active, run.id, run.startedAt]);
+  if (!run.active) return 0;
+  // `now` may be a second older than the routine that just began; never before its start.
+  const at = Math.max(now, run.startedAt);
+  return Math.max(0, Math.round((run.endsAt > 0 ? run.endsAt - at : at - run.startedAt) / 1000));
+}
+
+/** Today's habits as the run planner sees them, from what is already loaded. */
+export function planHabits(): PlanHabit[] {
+  const habits = queryClient.getQueryData<Habit[]>(keys.habits) ?? [];
+  const meta = getHabitMetaMap();
+  const prefs = getPersonalPrefs();
+  return habits.filter((habit) => !habit.archived_at).map((habit) => {
+    const date = logicalToday(habit.timezone, prefs.dayStartHour).toString();
+    const log = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(habit.id))?.find((item) => item.log_date === date);
+    const info = meta[habit.id];
+    return {
+      id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes,
+      open: habit.start_date <= date && habitApplies(info?.days, getDayKind(date)) && !dayMet(habit, log)
+        && (!log || log.status === 'completed'),
+    };
+  });
+}
+
+export function stepsFrom(habitId: string): RunStep[] {
+  return runSteps(habitId, planHabits());
+}
+
+/** Starts a run at `habitId`. False, with a message on screen, when nothing could be started. */
+export function startRoutineRun(habitId: string): boolean {
+  if (!guard?.routineStart) {
+    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
+    return false;
+  }
+  const steps = stepsFrom(habitId);
+  if (!steps.length) {
+    showToast('오늘 할 루틴이 남아 있지 않아요.');
+    return false;
+  }
+  try {
+    guard.routineStart(JSON.stringify(steps), routineApps.get().map((app) => app.package));
+  } catch {
+    showToast('루틴을 시작하지 못했어요.', { tone: 'error' });
+    return false;
+  }
+  refreshRun();
+  if (!guard.isEnabled()) {
+    showToast('접근성에서 ‘DayFrame 집중 앱 차단’을 켜면 다른 앱을 막고 다음 앱으로 넘어가요.', {
+      actionLabel: '설정', onAction: () => { try { guard?.openSettings(); } catch { /* The same switch is in 집중 앱 차단. */ } },
+    });
+  }
+  return true;
+}
+
+export function finishRunStep(): void {
+  try { guard?.routineDone?.(); } catch { /* Nothing to finish. */ }
+  refreshRun();
+}
+
+export function stopRoutineRun(): void {
+  try { guard?.routineStop?.(); } catch { /* Nothing to stop. */ }
+  refreshRun();
+}

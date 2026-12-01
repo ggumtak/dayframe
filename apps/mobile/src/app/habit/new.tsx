@@ -6,8 +6,9 @@ import { Button, Chip, Header, Icon, IconButton, Screen, Segmented, Sheet, Txt }
 import { useHabitActions } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
-import { type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
+import { type HabitMeta, type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
 import { HabitDaysPicker, StartCondition } from '@/features/habits/StartCondition';
+import { RoutineRunSetup } from '@/features/routineRun/RoutineRunSetup';
 import { isHabitColor } from '@/features/habits/palette';
 import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { deviceTimeZone } from '@/lib/dates';
@@ -42,6 +43,7 @@ export default function NewHabit() {
   });
   const [after, setAfter] = useState<string>();
   const [days, setDays] = useState<'work' | 'rest'>();
+  const [run, setRun] = useState<Pick<HabitMeta, 'app' | 'appLabel' | 'minutes'>>({});
   const [look, setLook] = useState<HabitLook>(() => {
     const color = one(params.color);
     return { emoji: one(params.emoji) || undefined, color: isHabitColor(color) ? color : undefined };
@@ -56,7 +58,7 @@ export default function NewHabit() {
     if (!ready) return;
     const id = actions.create({ name: name.trim(), cadence, target_count: Math.min(target, max), timezone: deviceTimeZone() });
     const meta = {
-      after, days, timeOfDay: timeOfDay !== 'anytime' ? timeOfDay : undefined, emoji: look.emoji, color: look.color, quote: quote.trim() || undefined,
+      after, days, app: run.app, appLabel: run.appLabel, minutes: run.minutes, timeOfDay: timeOfDay !== 'anytime' ? timeOfDay : undefined, emoji: look.emoji, color: look.color, quote: quote.trim() || undefined,
     };
     if (Object.values(meta).some(Boolean)) setHabitMeta(id, meta);
     haptic.success();
@@ -156,6 +158,8 @@ export default function NewHabit() {
           }} />
 
           <HabitDaysPicker value={days} onChange={setDays} />
+
+          <RoutineRunSetup value={run} onChange={setRun} />
 
           <View style={{ gap: space.sm }}>
             <Txt variant="eyebrow" tone="muted" accessibilityRole="header">목표</Txt>

@@ -9,6 +9,7 @@ import { dnd } from '@/features/focusDnd/native';
 import { useScreenContext } from '@/features/keyboard';
 import {
   DEFAULT_QUICK_ADD_PRESETS,
+  type FocusSound,
   MAX_QUICK_ADD_PRESETS,
   type StartOfWeek,
   type SwipeAction,
@@ -23,6 +24,8 @@ import type { NewTaskDate } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
+import FocusLiveNotification from '../../modules/focus-live-notification';
+
 const DAY_START_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 0, label: '0시' },
   { value: 1, label: '새벽 1시' },
@@ -30,6 +33,12 @@ const DAY_START_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 3, label: '새벽 3시' },
   { value: 4, label: '새벽 4시' },
   { value: 5, label: '새벽 5시' },
+];
+
+const FOCUS_SOUND_OPTIONS: readonly { value: FocusSound; label: string }[] = [
+  { value: 'earphones', label: '이어폰일 때만 작게' },
+  { value: 'alert', label: '알림 소리' },
+  { value: 'off', label: '끄기' },
 ];
 
 const TODAY_HABITS_OPTIONS: readonly { value: TodayHabitsPosition; label: string }[] = [
@@ -396,6 +405,36 @@ export default function Personalization() {
             <Divider />
 
             <FocusDndRow value={prefs.focusDnd} />
+
+            {FocusLiveNotification?.setOverlayEnabled ? <>
+              <Divider />
+              <FocusOverlayRow value={prefs.focusOverlay} />
+            </> : null}
+
+            <Divider />
+
+            <View style={styles.block}>
+              <Txt variant="body">끝날 때 소리</Txt>
+              <View style={styles.chips}>
+                {FOCUS_SOUND_OPTIONS.map((option) => (
+                  <Chip
+                    key={option.value}
+                    label={option.label}
+                    selected={prefs.focusSound === option.value}
+                    onPress={() => setPersonalPrefs({ focusSound: option.value })} />
+                ))}
+              </View>
+              <Txt variant="small" tone="muted">
+                {prefs.focusSound === 'earphones'
+                  ? '집중과 휴식이 끝날 때 이어폰을 꼈을 때만 미디어 볼륨으로 작게 울려요. 알림은 소리 없이 짧게 진동해요.'
+                  : prefs.focusSound === 'alert' ? '알림 소리와 진동으로 알려요.' : '소리 없이 짧게 진동해요.'}
+              </Txt>
+              {prefs.focusSound === 'earphones' && FocusLiveNotification?.previewChime ? (
+                <Button label="미리 듣기" icon="headphones" kind="ghost" onPress={() => {
+                  if (!FocusLiveNotification?.previewChime?.(true)) showToast('이어폰을 연결하면 들려요.');
+                }} />
+              ) : null}
+            </View>
           </Card>
         </Group>
 
@@ -433,6 +472,37 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
     <View style={{ gap: space.sm }}>
       <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
       {children}
+    </View>
+  );
+}
+
+/** The timer pill over other apps: the switch, and the phone's 다른 앱 위에 표시 permission once per phone. */
+function FocusOverlayRow({ value }: { value: boolean }) {
+  const [granted, setGranted] = useState(() => FocusLiveNotification?.overlayAllowed?.() ?? false);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setGranted(FocusLiveNotification?.overlayAllowed?.() ?? false);
+    });
+    return () => sub.remove();
+  }, []);
+  const needsAccess = value && !granted;
+  return (
+    <View style={styles.block}>
+      <ToggleRow label="다른 앱 위에 타이머" value={value} onValueChange={(focusOverlay) => setPersonalPrefs({ focusOverlay })} />
+      <Txt variant="small" tone="muted">
+        {needsAccess
+          ? '이 휴대폰에서 ‘다른 앱 위에 표시’를 한 번 허용하면 켜져요.'
+          : '다른 앱을 쓰는 동안 타이머가 왼쪽 위에 작게 떠요.'}
+      </Txt>
+      {needsAccess ? (
+        <Button
+          label="다른 앱 위에 표시 허용"
+          kind="secondary"
+          onPress={() => {
+            try { FocusLiveNotification?.openOverlaySettings?.(); }
+            catch { showToast('휴대폰 설정의 ‘다른 앱 위에 표시’에서 Dayframe을 켜 주세요.'); }
+          }} />
+      ) : null}
     </View>
   );
 }
