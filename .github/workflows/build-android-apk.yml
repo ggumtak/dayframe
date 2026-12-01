@@ -281,10 +281,31 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      # Newer platforms carry a minor version in their package names (android-37.0), so the names are read from
+      # the SDK's own list instead of being assumed.
+      - name: Find the emulator image
+        id: image
+        env:
+          MAJOR: ${{ matrix.api-level }}
+        run: |
+          list="$("$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2> /dev/null || true)"
+          platform="$(grep -oE "platforms;android-${MAJOR}(\.[0-9]+)?[[:space:]]" <<< "$list" | tr -d '[:space:]' | sort -uV | tail -1)"
+          image="$(grep -oE "system-images;android-${MAJOR}(\.[0-9]+)?;google_apis;x86_64" <<< "$list" | sort -uV | tail -1)"
+          if [[ -z "$platform" || -z "$image" ]]; then
+            echo "::error::No platform or google_apis x86_64 image for API $MAJOR in the SDK list."
+            grep -oE "(platforms|system-images);android-3[4-9][^ |]*" <<< "$list" | sort -u || true
+            exit 1
+          fi
+          echo "platform=${platform#platforms;android-}" >> "$GITHUB_OUTPUT"
+          image="${image#system-images;android-}"
+          echo "image=${image%%;*}" >> "$GITHUB_OUTPUT"
+          echo "Platform $platform, image $image"
+
       - name: Launch the app on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: ${{ matrix.api-level }}
+          api-level: ${{ steps.image.outputs.platform }}
+          system-image-api-level: ${{ steps.image.outputs.image }}
           arch: x86_64
           target: google_apis
           disable-animations: true
