@@ -1,7 +1,7 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, Pressable, RefreshControl, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, Switch, Text, type TextStyle, TextInput, View,
+  Pressable, RefreshControl, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput, View,
 } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import Svg, { Circle } from 'react-native-svg';
@@ -9,8 +9,9 @@ import Svg, { Circle } from 'react-native-svg';
 import { Checkbox } from '@/components/Checkbox';
 import { EmptyList } from '@/components/art';
 import {
-  Button, Chip, Divider, EMPTY_ART, EmptyState, Header, Icon, IconButton, type IconName, Loading, ProgressBar, Row, Screen, Sheet, Txt,
+  AppSwitch, Button, Chip, Divider, EMPTY_ART, EmptyState, Header, Icon, IconButton, type IconName, Loading, ProgressBar, Row, Screen, Sheet, Txt,
 } from '@/components/ui';
+import { SortScrollContext, useSortScroll } from '@/components/SortableList';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import {
@@ -22,7 +23,7 @@ import {
 } from '@/features/keyboard';
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { BatchBar } from '@/features/tasks/BatchBar';
+import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { LIST_COLORS, listColor, listColorEntry } from '@/features/tasks/listColors';
 import { priorityMark } from '@/features/tasks/priority';
 import { deleteProjectMeta, patchProjectMeta, PROJECT_COLORS, PROJECT_ICONS, setProjectMeta, useProjectMetaMap } from '@/features/tasks/projectMeta';
@@ -31,6 +32,7 @@ import { positionsFor, TaskListSheets, TaskRows, useTaskListModel } from '@/feat
 import { TemplatesSheet } from '@/features/tasks/TemplatesSheet';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { api } from '@/lib/api';
 import { useMinute } from '@/lib/clock';
 import { deviceTimeZone, dueDate, formatDate, logicalToday, Temporal } from '@/lib/dates';
@@ -131,20 +133,12 @@ export default function Inbox() {
   const scrollRef = useRef<ScrollViewInstance>(null);
   useTabScrollTop('inbox', scrollRef);
 
-  const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null);
+  // Held rows lock the list's ScrollView while they move and scroll it near the edges (SortableList).
+  const { context: sortScroll, scrollEnabled, onScroll } = useSortScroll(scrollRef);
+
   // Selection belongs to this screen: Android back leaves it first, and switching tabs ends it (and brings the FAB back).
-  const selecting = selectedIds !== null;
-  useFocusEffect(useCallback(() => {
-    if (!selecting) return undefined;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      setSelectedIds(null);
-      return true;
-    });
-    return () => {
-      back.remove();
-      setSelectedIds(null);
-    };
-  }, [selecting]));
+  const selection = useTaskSelection();
+  const { selectedIds, toggle: toggleSelect, start: startSelect, clear: clearSelection } = selection;
 
   const [editor, setEditor] = useState<{ mode: 'create' } | { mode: 'rename'; id: string } | null>(null);
   const [projectName, setProjectName] = useState('');
@@ -356,11 +350,6 @@ export default function Inbox() {
     return map;
   }, [roots]);
 
-  const selectedTasks = useMemo(
-    () => (selectedIds ? tasks.filter((t) => selectedIds.has(t.id)) : []),
-    [selectedIds, tasks],
-  );
-
   // Memoize per-section task arrays so TaskRows never receives freshly filtered arrays on unrelated renders.
   const tasksBySection = useMemo(() => {
     const map = new Map<string, Task[]>();
@@ -380,30 +369,17 @@ export default function Inbox() {
     return tasks.filter((t) => !t.section_id || !validIds.has(t.section_id));
   }, [hasSections, tasks, projectSections]);
 
-  const toggleSelect = useCallback((task: Task) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev ?? []);
-      if (next.has(task.id)) next.delete(task.id);
-      else next.add(task.id);
-      return next;
-    });
-  }, []);
-
-  const startSelect = useCallback((task: Task) => {
-    setSelectedIds(new Set([task.id]));
-  }, []);
-
   const selectScope = useCallback((next: Scope) => {
-    setSelectedIds(null);
+    clearSelection();
     setListFilter('all');
     setChecklistDoneCollapsed(false);
     setScope(next);
-  }, [setScope]);
+  }, [setScope, clearSelection]);
 
   const selectFilter = useCallback((next: ListFilter) => {
-    setSelectedIds(null);
+    clearSelection();
     setListFilter(next);
-  }, []);
+  }, [clearSelection]);
 
   const toggleSectionCollapse = (id: string) => {
     haptic.tap();
@@ -737,7 +713,7 @@ export default function Inbox() {
   const triageDueDate = triageTask ? dueDate(triageTask) : null;
 
   return (
-    <Screen>
+    <TaskSelectionContext.Provider value={selection}><Screen>
       <Header
         title={title}
         right={<IconButton name="more-horizontal" label="더 보기" onPress={() => setListMenu(true)} color={colors.textMuted} />} />
@@ -816,8 +792,12 @@ export default function Inbox() {
       ) : null}
 
       {isLoading ? <Loading /> : (
+        <SortScrollContext.Provider value={sortScroll}>
         <ScrollView
           ref={scrollRef}
+          scrollEventThrottle={16}
+          scrollEnabled={scrollEnabled}
+          onScroll={onScroll}
           contentContainerStyle={{ paddingBottom: selectedIds ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
           {tasks.length === 0 && listFilter !== 'all' ? (
@@ -1007,18 +987,10 @@ export default function Inbox() {
             </View>
           ) : null}
         </ScrollView>
+        </SortScrollContext.Provider>
       )}
 
-      {selectedIds ? (
-        <BatchBar
-          selected={selectedTasks}
-          totalCount={tasks.length}
-          onSelectAll={() => {
-            haptic.tap();
-            setSelectedIds((prev) => (prev && prev.size === tasks.length ? new Set() : new Set(tasks.map((t) => t.id))));
-          }}
-          onCancel={() => setSelectedIds(null)} />
-      ) : null}
+      <SelectionBatchBar selection={selection} inView={visibleTasks} />
 
       <Sheet visible={listMenu} onClose={() => setListMenu(false)}>
         <Row
@@ -1047,7 +1019,7 @@ export default function Inbox() {
             onPress={() => {
               haptic.tap();
               setListMenu(false);
-              setSelectedIds(new Set());
+              selection.enter();
             }} />
         ) : null}
         {effectiveScope === 'inbox' && scopeRoots.length >= 2 ? (
@@ -1266,41 +1238,35 @@ export default function Inbox() {
           <Row
             icon="check-square" label="체크리스트 모드"
             trailing={(
-              <Switch
+              <AppSwitch
                 value={!!selectedMeta?.checklistMode}
                 onValueChange={(val) => {
                   if (!selected) return;
                   haptic.tap();
                   patchProjectMeta(selected.id, { checklistMode: val });
-                }}
-                trackColor={{ false: colors.border, true: colors.accent }}
-                thumbColor={colors.surface} />
+                }} />
             )} />
           <Row
             icon="bookmark" label="상단 고정"
             trailing={(
-              <Switch
+              <AppSwitch
                 value={!!selectedMeta?.pinned}
                 onValueChange={(val) => {
                   if (!selected) return;
                   haptic.tap();
                   patchProjectMeta(selected.id, { pinned: val });
-                }}
-                trackColor={{ false: colors.border, true: colors.accent }}
-                thumbColor={colors.surface} />
+                }} />
             )} />
           <Row
             icon="bar-chart-2" label="진행률 표시"
             trailing={(
-              <Switch
+              <AppSwitch
                 value={selectedMeta?.showProgress !== false}
                 onValueChange={(val) => {
                   if (!selected) return;
                   haptic.tap();
                   patchProjectMeta(selected.id, { showProgress: val });
-                }}
-                trackColor={{ false: colors.border, true: colors.accent }}
-                thumbColor={colors.surface} />
+                }} />
             )} />
           {canMoveProjectUp || canMoveProjectDown ? <Divider style={{ marginVertical: space.xs }} /> : null}
           {canMoveProjectUp ? (
@@ -1487,7 +1453,7 @@ export default function Inbox() {
       </Sheet>
 
       <TaskListSheets sheets={sheets} onStartSelect={startSelect} />
-    </Screen>
+    </Screen></TaskSelectionContext.Provider>
   );
 }
 

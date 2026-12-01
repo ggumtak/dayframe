@@ -7,7 +7,9 @@ import { Chip, Icon, Txt } from '@/components/ui';
 import { type HardwareKeyEvent, matchesCombo, useListCursor, useTaskShortcuts } from '@/features/keyboard';
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
+import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { useMinute } from '@/lib/clock';
 import { deviceTimeZone, dueDate, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -56,6 +58,8 @@ export function EisenhowerView({
   const quickAdd = useQuickAdd();
   const { dayStartHour } = usePersonalPrefs();
   const { model, sheets } = useTaskListModel();
+  // Long press on a task: multi-select within the matrix (Android back, a view switch or leaving the tab end it).
+  const selection = useTaskSelection();
   const nowMs = useMinute() * 60_000;
   const [scope, setScope] = usePersistentState<MatrixScope>('dayframe-matrix-scope', 'near', isMatrixScope);
   const [collapsedRaw, setCollapsedRaw] = usePersistentState<string>('dayframe-matrix-collapsed', 'q4', isCollapsedString);
@@ -124,6 +128,9 @@ export function EisenhowerView({
 
   useTaskShortcuts(cursor, {
     enabled: keyboardActive && !sheets.scheduling && !sheets.menu,
+    selecting: selection.selecting,
+    onToggleSelect: selection.toggle,
+    onStartSelect: selection.start,
     onSchedule: sheets.setScheduling,
     onOpenMenu: sheets.setMenu,
     onAddSubtask: handleAddSubtask,
@@ -144,10 +151,10 @@ export function EisenhowerView({
   }, [collapsed, persistCollapsed]);
 
   return (
-    <>
+    <TaskSelectionContext.Provider value={selection}>
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={{ paddingTop: space.xs, paddingBottom: FAB_CLEARANCE }}
+        contentContainerStyle={{ paddingTop: space.xs, paddingBottom: selection.selecting ? 180 : FAB_CLEARANCE }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
         <View style={styles.scopeRow}>
           <Chip
@@ -200,8 +207,9 @@ export function EisenhowerView({
           );
         })}
       </ScrollView>
+      <SelectionBatchBar selection={selection} inView={flatTasks} />
       <TaskListSheets sheets={sheets} />
-    </>
+    </TaskSelectionContext.Provider>
   );
 }
 

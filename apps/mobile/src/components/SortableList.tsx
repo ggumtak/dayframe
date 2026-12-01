@@ -1,15 +1,67 @@
-import { createContext, type ReactNode, type RefObject, useCallback, useContext, useEffect, useRef } from 'react';
-import { type LayoutChangeEvent, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import {
+  createContext, type ReactNode, type RefObject, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore,
+} from 'react';
+import { type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { type SharedValue, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 
 import { haptic } from '@/lib/haptics';
 import { elevation, useTheme } from '@/theme';
 
-export const SortScrollContext = createContext<{
+import {
+  classifyRelease, HOLD_DELAY_MS, isPressBlocked, moveItem, type PressGuardState, settleDistance, slotFor, travelOf,
+} from './sortableLogic';
+
+/**
+ * The scroll view a sortable list lives in, so a held row can scroll it near the edges and lock it while dragging.
+ * `setScrollEnabled` must reach the host ScrollView's `scrollEnabled` prop: on Android the ScrollView otherwise keeps
+ * competing for the finger that is moving a row. Hosts get all of this from `useSortScroll`.
+ */
+export interface SortScroll {
   ref: RefObject<ScrollViewInstance | null>;
   metrics: RefObject<{ y: number; max: number }>;
-} | null>(null);
+  setScrollEnabled?: (enabled: boolean) => void;
+}
+
+export const SortScrollContext = createContext<SortScroll | null>(null);
+
+/**
+ * Everything a screen needs to host sortable lists in its ScrollView:
+ * `<SortScrollContext.Provider value={context}><ScrollView ref={ref} scrollEnabled={scrollEnabled}
+ * onScroll={onScroll} scrollEventThrottle={16} …>`.
+ */
+export function useSortScroll(ref?: RefObject<ScrollViewInstance | null>) {
+  const ownRef = useRef<ScrollViewInstance>(null);
+  const scrollRef = ref ?? ownRef;
+  const metrics = useRef({ y: 0, max: 0 });
+  const [scrollEnabled, setScrollEnabled] = useState(true);
+  const context = useMemo<SortScroll>(() => ({ ref: scrollRef, metrics, setScrollEnabled }), [scrollRef]);
+  const onScroll = useCallback(({ nativeEvent: e }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    metrics.current = { y: e.contentOffset.y, max: Math.max(0, e.contentSize.height - e.layoutMeasurement.height) };
+  }, []);
+  return { ref: scrollRef, metrics, context, scrollEnabled, onScroll };
+}
+
+/** What a row's content (TaskRow) can ask of the sortable list around it. */
+export interface SortableRowState {
+  /** A row of this list is being held or dragged: horizontal swipes should stay off. */
+  subscribe: (listener: () => void) => () => void;
+  isDragging: () => boolean;
+  /** True while a row is held and for a moment after release, so that release never counts as a tap. */
+  pressBlocked: () => boolean;
+}
+
+export const SortableRowContext = createContext<SortableRowState | null>(null);
+
+const noSubscribe = () => () => {};
+const notDragging = () => false;
+
+/** Whether the list around this row is mid-drag, and its tap guard. Outside a sortable list: never dragging, never blocked. */
+export function useSortableRow(): { dragging: boolean; pressBlocked: () => boolean } {
+  const state = useContext(SortableRowContext);
+  const dragging = useSyncExternalStore(state?.subscribe ?? noSubscribe, state?.isDragging ?? notDragging, state?.isDragging ?? notDragging);
+  return { dragging, pressBlocked: state?.pressBlocked ?? notDragging };
+}
 
 interface Drag {
   /** Index being dragged, or -1 when idle. */
@@ -20,71 +72,89 @@ interface Drag {
   heights: SharedValue<number[]>;
 }
 
-function SortableRow({ index, count, drag, enabled, onCancelDrop, onScheduleDrop, onHold, children }: {
-  index: number; count: number; drag: Drag; enabled: boolean;
+interface Guard {
+  state: PressGuardState;
+  begin: (index: number) => void;
+  end: () => void;
+}
+
+function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onScheduleDrop, onHold, detail, children }: {
+  index: number; count: number; drag: Drag; guard: Guard; enabled: boolean;
+  /** Moves with the row but sits outside its long-press detector (a task's inline subtasks). */
+  detail?: ReactNode;
   onCancelDrop: () => void;
   onScheduleDrop: (from: number, to: number) => void;
-  /** A long press released without moving: the row is not dragged, so it can offer a menu instead. */
+  /** A long press released without moving: the row is not dragged, so the list can enter selection instead. */
   onHold?: () => void; children: ReactNode;
 }) {
   const { colors, isDark } = useTheme();
   const { active, target, offset, heights } = drag;
   const scroll = useContext(SortScrollContext);
   const edgeTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pointer = useRef({ held: false, y: 0, translation: 0, startScroll: 0 });
+  const pointer = useRef({ held: false, y: 0, translation: 0, startScroll: 0, maxTravel: 0 });
+  const scrollLocked = useRef(false);
+
   const stopEdgeScroll = useCallback(() => {
     pointer.current.held = false;
     if (edgeTimer.current !== null) clearInterval(edgeTimer.current);
     edgeTimer.current = null;
   }, []);
-  useEffect(() => stopEdgeScroll, [stopEdgeScroll]);
 
-  const slotFor = (translation: number) => {
-    // Walk outward from the row's own slot, crossing a neighbour once past its midpoint.
-    const sizes = heights.get();
-    let slot = index;
-    let travelled = 0;
-    if (translation > 0) {
-      while (slot < count - 1 && translation > travelled + (sizes[slot + 1] ?? 0) / 2) travelled += sizes[++slot] ?? 0;
-    } else {
-      while (slot > 0 && -translation > travelled + (sizes[slot - 1] ?? 0) / 2) travelled += sizes[--slot] ?? 0;
-    }
-    return slot;
-  };
+  const lockScroll = useCallback(() => {
+    if (scrollLocked.current) return;
+    scrollLocked.current = true;
+    scroll?.setScrollEnabled?.(false);
+  }, [scroll]);
 
-  /** How far the dragged row travels to rest in `slot`. */
-  const settle = (slot: number) => {
-    const sizes = heights.get();
-    let distance = 0;
-    for (let i = index + 1; i <= slot; i++) distance += sizes[i] ?? 0;
-    for (let i = slot; i < index; i++) distance -= sizes[i] ?? 0;
-    return distance;
-  };
+  const unlockScroll = useCallback(() => {
+    if (!scrollLocked.current) return;
+    scrollLocked.current = false;
+    scroll?.setScrollEnabled?.(true);
+  }, [scroll]);
+
+  // A row that goes away mid-gesture (the list switched to selection, the task was deleted) must not leave the
+  // screen unable to scroll or the list believing a row is still held.
+  useEffect(() => () => {
+    stopEdgeScroll();
+    unlockScroll();
+    if (guard.state.activeIndex === index) guard.end();
+  }, [guard, index, stopEdgeScroll, unlockScroll]);
 
   const moveRow = (distance: number) => {
     offset.set(distance);
-    const slot = slotFor(distance);
+    const slot = slotFor(heights.get(), index, count, distance);
     if (slot !== target.get()) {
       haptic.tap();
       target.set(slot);
     }
   };
 
+  const resetRow = (duration: number) => {
+    offset.set(withTiming(0, { duration }));
+    active.set(-1);
+    target.set(-1);
+  };
+
   // Gesture builder methods register these handlers. Their refs are read only during touch events.
+  // `runOnJS(true)`: every callback runs on the JS thread, so it may touch React state and refs directly.
   /* eslint-disable react-hooks/refs */
   const pan = Gesture.Pan()
     .enabled(enabled)
-    .activateAfterLongPress(280)
+    // Pan with a long-press activation fails if the finger moves past the touch slop first (then the ScrollView or the
+    // row's swipe takes the touch); once active it resets its translation, so `translation*` count from the pick-up.
+    .activateAfterLongPress(HOLD_DELAY_MS)
     .runOnJS(true)
-    .onStart(event => {
+    .onStart((event) => {
       onCancelDrop();
       haptic.medium();
+      guard.begin(index);
+      lockScroll();
       offset.set(0);
       target.set(index);
       active.set(index);
       stopEdgeScroll();
+      pointer.current = { held: true, y: event.absoluteY, translation: 0, startScroll: scroll?.metrics.current.y ?? 0, maxTravel: 0 };
       if (!scroll?.ref.current) return;
-      pointer.current = { held: true, y: event.absoluteY, translation: 0, startScroll: scroll.metrics.current.y };
       scroll.ref.current.measureInWindow((_x, top, _width, height) => {
         if (!pointer.current.held || active.get() !== index || height <= 0) return;
         edgeTimer.current = setInterval(() => {
@@ -96,6 +166,7 @@ function SortableRow({ index, count, drag, enabled, onCancelDrop, onScheduleDrop
           const next = Math.max(0, Math.min(metrics.max, metrics.y + delta));
           if (next === metrics.y) return;
           metrics.y = next;
+          // Programmatic scrolling still works while `scrollEnabled` is false; only the finger is ignored.
           scroll.ref.current?.scrollTo({ y: next, animated: false });
           moveRow(translation + next - startScroll);
         }, 32);
@@ -105,34 +176,50 @@ function SortableRow({ index, count, drag, enabled, onCancelDrop, onScheduleDrop
       if (active.get() !== index) return;
       pointer.current.y = event.absoluteY;
       pointer.current.translation = event.translationY;
+      pointer.current.maxTravel = Math.max(pointer.current.maxTravel, travelOf(event.translationX, event.translationY));
       moveRow(event.translationY + (scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0));
     })
-    .onEnd((event) => {
+    .onEnd((event, success) => {
       stopEdgeScroll();
-      if (active.get() !== index) return;
+      unlockScroll();
+      if (active.get() !== index) {
+        guard.end();
+        return;
+      }
       onCancelDrop();
-      if (onHold && Math.abs(event.translationY) < 8 && Math.abs(event.translationX) < 8) {
-        offset.set(withTiming(0, { duration: 120 }));
-        active.set(-1);
-        target.set(-1);
-        onHold();
+      const outcome = classifyRelease({
+        success,
+        maxTravel: Math.max(pointer.current.maxTravel, travelOf(event.translationX, event.translationY)),
+        translationX: event.translationX,
+        translationY: event.translationY,
+        canHold: !!onHold,
+      });
+      guard.end();
+      if (outcome === 'hold') {
+        resetRow(120);
+        haptic.tap();
+        onHold?.();
+        return;
+      }
+      if (outcome === 'cancel') {
+        resetRow(140);
         return;
       }
       const slot = target.get();
-      offset.set(withTiming(settle(slot), { duration: 140 }));
+      offset.set(withTiming(settleDistance(heights.get(), index, slot), { duration: 140 }));
       // Commit after the row has slid into its slot, so the list re-renders in place.
       onScheduleDrop(index, slot);
     })
     .onFinalize((_event, success) => {
+      // Always runs last (ended, cancelled or never activated): nothing may stay locked.
       stopEdgeScroll();
+      unlockScroll();
+      if (guard.state.activeIndex === index) guard.end();
       if (!success && active.get() === index) {
         onCancelDrop();
-        offset.set(withTiming(0, { duration: 140 }));
-        active.set(-1);
-        target.set(-1);
+        resetRow(140);
       }
     });
-
   /* eslint-enable react-hooks/refs */
 
   const style = useAnimatedStyle(() => {
@@ -186,17 +273,30 @@ function SortableRow({ index, count, drag, enabled, onCancelDrop, onScheduleDrop
   };
 
   return (
-    <GestureDetector gesture={pan}>
-      <Animated.View onLayout={measure} style={[style, lifted]}>{children}</Animated.View>
-    </GestureDetector>
+    <Animated.View onLayout={measure} style={[style, lifted]}>
+      <GestureDetector gesture={pan}>
+        <View collapsable={false}>{children}</View>
+      </GestureDetector>
+      {detail}
+    </Animated.View>
   );
 }
 
-/** A vertical list whose rows can be picked up with a long press and dropped in a new order. */
-export function SortableList<T>({ items, keyOf, renderItem, onReorder, onHold, enabled = true }: {
+/**
+ * A vertical list whose rows can be picked up with a long press and dropped in a new order. A long press released
+ * in place calls `onHold` instead (the task lists enter multi-select with it). Rows read the tap guard and the
+ * drag state through `useSortableRow`.
+ */
+export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReorder, onHold, enabled = true }: {
   items: T[];
   keyOf: (item: T) => string;
+  /** The part of the row a long press picks up. */
   renderItem: (item: T, index: number) => ReactNode;
+  /**
+   * Drawn under the row and dragged with it, but a long press on it does not pick the row up (inline subtasks: their
+   * own long press opens their menu, never the parent's hold).
+   */
+  renderDetail?: (item: T, index: number) => ReactNode;
   onReorder: (items: T[], moved: T) => void;
   /** Long press and release in place; long press and move still drags. */
   onHold?: (item: T) => void;
@@ -210,6 +310,35 @@ export function SortableList<T>({ items, keyOf, renderItem, onReorder, onHold, e
   const order = items.map(keyOf).join('|');
   const dropTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latest = useRef({ items, onReorder });
+
+  // The tap guard and drag flag live outside React state, so holding a row re-renders only the rows that listen.
+  const [{ guard, rowState }] = useState(() => {
+    const listeners = new Set<() => void>();
+    const state: PressGuardState = { activeIndex: -1, endedAt: 0 };
+    const notify = () => listeners.forEach((listener) => listener());
+    const guard: Guard = {
+      state,
+      begin: (index) => {
+        state.activeIndex = index;
+        notify();
+      },
+      end: () => {
+        if (state.activeIndex === -1 && state.endedAt > 0) return;
+        state.activeIndex = -1;
+        state.endedAt = Date.now();
+        notify();
+      },
+    };
+    const rowState: SortableRowState = {
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+      isDragging: () => state.activeIndex !== -1,
+      pressBlocked: () => isPressBlocked(state, Date.now()),
+    };
+    return { guard, rowState };
+  });
 
   useEffect(() => {
     latest.current = { items, onReorder };
@@ -245,33 +374,28 @@ export function SortableList<T>({ items, keyOf, renderItem, onReorder, onHold, e
     dropTimer.current = setTimeout(() => {
       dropTimer.current = null;
       const { items: currentItems, onReorder: reorder } = latest.current;
-      if (from === to || !currentItems[from] || to < 0 || to >= currentItems.length) {
-        active.set(-1);
-        target.set(-1);
-        offset.set(0);
-        return;
-      }
-      const next = currentItems.slice();
-      const [moved] = next.splice(from, 1);
-      next.splice(to, 0, moved);
+      const next = moveItem(currentItems, from, to);
       // Reset drag state cleanly even if the caller rejects or no-ops the reorder.
       active.set(-1);
       target.set(-1);
       offset.set(0);
-      reorder(next, moved);
+      if (next === currentItems) return;
+      reorder(next.slice(), currentItems[from]);
     }, 150);
   }, [active, cancelDrop, offset, target]);
 
   return (
-    <View>
-      {items.map((item, index) => (
-        <SortableRow
-          key={keyOf(item)} index={index} count={items.length} drag={drag} enabled={enabled}
-          onCancelDrop={cancelDrop} onScheduleDrop={scheduleDrop}
-          onHold={onHold ? () => onHold(item) : undefined}>
-          {renderItem(item, index)}
-        </SortableRow>
-      ))}
-    </View>
+    <SortableRowContext.Provider value={rowState}>
+      <View>
+        {items.map((item, index) => (
+          <SortableRow
+            key={keyOf(item)} index={index} count={items.length} drag={drag} guard={guard} enabled={enabled}
+            onCancelDrop={cancelDrop} onScheduleDrop={scheduleDrop}
+            onHold={onHold ? () => onHold(item) : undefined} detail={renderDetail?.(item, index)}>
+            {renderItem(item, index)}
+          </SortableRow>
+        ))}
+      </View>
+    </SortableRowContext.Provider>
   );
 }

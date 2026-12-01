@@ -1,8 +1,8 @@
 import { router } from 'expo-router';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { AppState, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
-import { Button, Card, Chip, Divider, Header, IconButton, Screen, Segmented, Sheet, Txt } from '@/components/ui';
+import { AppSwitch, Button, Card, Chip, Divider, Header, IconButton, Screen, Segmented, Sheet, Txt } from '@/components/ui';
 import { useNewTaskDate } from '@/data/session';
 import { useProjects } from '@/data/tasks';
 import { dnd } from '@/features/focusDnd/native';
@@ -543,7 +543,6 @@ function ToggleRow({ label, value, onValueChange }: {
   value: boolean;
   onValueChange: (next: boolean) => void;
 }) {
-  const { colors } = useTheme();
   return (
     <Pressable
       accessibilityRole="switch"
@@ -555,12 +554,7 @@ function ToggleRow({ label, value, onValueChange }: {
       }}
       style={styles.toggleRow}>
       <Txt variant="body" style={{ flex: 1 }}>{label}</Txt>
-      <Switch
-        accessibilityLabel={label}
-        value={value}
-        onValueChange={onValueChange}
-        trackColor={{ true: colors.accent, false: colors.control }}
-        thumbColor={colors.onAccent} />
+      <AppSwitch label={label} value={value} onValueChange={onValueChange} />
     </Pressable>
   );
 }

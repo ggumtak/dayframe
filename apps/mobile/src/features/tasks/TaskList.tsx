@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
-import { memo, useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, type TextInputInstance, type TextStyle, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
 
@@ -19,8 +19,13 @@ import { radius, space, type, useTheme } from '@/theme';
 
 import { useDailyFocus } from './mitStore';
 import { ScheduleSheet } from './ScheduleSheet';
+import { SubtaskMenu } from './SubtaskMenu';
 import { TaskMenu } from './TaskMenu';
+import { positionsFor } from './taskOrdering';
 import { useTaskFlow } from './useTaskFlow';
+import { TaskSelectionContext } from './useTaskSelection';
+
+export { positionsFor };
 
 // Persist expanded subtask parent IDs across view switches (e.g. Today 목록 ↔ 타임라인).
 let expandedSnapshot = new Set<string>();
@@ -40,25 +45,6 @@ function subscribeExpanded(listener: () => void) {
 }
 
 const getExpandedSnapshot = () => expandedSnapshot;
-
-/** Positions that put `ordered` in sequence, touching as few tasks as possible. */
-export function positionsFor(ordered: Task[], moved: Task): { id: string; position: number }[] {
-  const index = ordered.findIndex((task) => task.id === moved.id);
-  const others = ordered.filter((task) => task.id !== moved.id);
-  const increasing = others.every((task, at) => at === 0 || others[at - 1].position < task.position);
-  const before = ordered[index - 1]?.position;
-  const after = ordered[index + 1]?.position;
-  if (increasing && (before !== undefined || after !== undefined)) {
-    const low = before ?? after! - 2048;
-    const high = after ?? before! + 2048;
-    const middle = Math.floor((low + high) / 2);
-    if (middle > low && middle < high) return [{ id: moved.id, position: middle }];
-  }
-  return ordered
-    .map((task, at) => ({ id: task.id, position: (at + 1) * 1024, previous: task.position }))
-    .filter((item) => item.position !== item.previous)
-    .map(({ id, position }) => ({ id, position }));
-}
 
 /** Everything the rows of a task list share: lookups, row callbacks and the inline-subtask state. */
 export interface TaskListModel {
@@ -82,7 +68,7 @@ export interface TaskListModel {
   setMenu: (task: Task | null) => void;
 }
 
-/** Which task the date sheet or the long-press menu is open for. */
+/** Which task the date sheet or the menu (TaskMenu, or SubtaskMenu for a subtask) is open for. */
 export interface TaskListSheetState {
   scheduling: Task | null;
   menu: Task | null;
@@ -139,14 +125,22 @@ export function useTaskListModel(): { model: TaskListModel; sheets: TaskListShee
   return { model, sheets };
 }
 
-/** The date sheet, long-press menu and AI로 쪼개기 for lists driven by `useTaskListModel`; renders nothing while all are closed. */
+/**
+ * The date sheet, the task menu and AI로 쪼개기 for lists driven by `useTaskListModel`; renders nothing while all are
+ * closed. A subtask's menu is always `SubtaskMenu` (UX law 3), whoever asked for it (a row, the keyboard).
+ */
 export function TaskListSheets({ sheets, onStartSelect }: { sheets: TaskListSheetState; onStartSelect?: (task: Task) => void }) {
   const { scheduling, menu, setScheduling, setMenu, reschedule } = sheets;
   const [breakdown, setBreakdown] = useState<Task | null>(null);
+  const selection = useContext(TaskSelectionContext);
+  const startSelect = onStartSelect ?? selection?.start;
+  const subtaskMenu = menu?.parent_task_id ? menu : null;
+  const taskMenu = menu && !menu.parent_task_id ? menu : null;
   return (
     <>
       <ScheduleSheet task={scheduling} onClose={() => setScheduling(null)} onPick={reschedule} />
-      <TaskMenu task={menu} onClose={() => setMenu(null)} onSchedule={setScheduling} onStartSelect={onStartSelect} onBreakdown={setBreakdown} />
+      <TaskMenu task={taskMenu} onClose={() => setMenu(null)} onSchedule={setScheduling} onStartSelect={startSelect} onBreakdown={setBreakdown} />
+      <SubtaskMenu task={subtaskMenu} onClose={() => setMenu(null)} />
       {breakdown ? <AiBreakdownSheet task={breakdown} visible onClose={() => setBreakdown(null)} /> : null}
     </>
   );
@@ -220,9 +214,13 @@ export interface TaskRowsProps {
   /** Long-press rows to drag them into a new order (for lists sorted by position). */
   sortable?: boolean;
   onOrderChange?: (tasks: Task[]) => void;
-  /** When provided, the list enters multi-select mode for batch editing. */
+  /**
+   * Multi-select. Left out, the rows use the screen's `TaskSelectionContext` (if any). `onStartSelect` is the long
+   * press (or a hold released in place on a sortable list): selection mode with that task selected.
+   */
   selectedIds?: Set<string> | null;
   onToggleSelect?: (task: Task) => void;
+  onStartSelect?: (task: Task) => void;
   /** Rows sit on a card (`colors.surface`) rather than on the page background. */
   onSurface?: boolean;
   /** Task currently highlighted by keyboard navigation. */
@@ -233,9 +231,14 @@ export interface TaskRowsProps {
 
 /** The rows of a task list without its sheets; see `useTaskListModel`. */
 export const TaskRows = memo(function TaskRows({
-  model, tasks, hideDate, hideProject, sortable, onOrderChange, selectedIds, onToggleSelect, onSurface, focusedTaskId, variant,
+  model, tasks, hideDate, hideProject, sortable, onOrderChange, selectedIds: selectedProp, onToggleSelect: toggleProp,
+  onStartSelect: startProp, onSurface, focusedTaskId, variant,
 }: TaskRowsProps) {
   const { colors, taskTitleFace } = useTheme();
+  const selection = useContext(TaskSelectionContext);
+  const selectedIds = selectedProp !== undefined ? selectedProp : selection?.selectedIds ?? null;
+  const onToggleSelect = toggleProp ?? selection?.toggle;
+  const onStartSelect = startProp ?? selection?.start;
   const {
     children, completedChildren, progress, projectNames, expanded, isMit, isEvening,
     open, toggleSubtasks, addSubtask, createSubtask, complete, postpone, remove, reopen, reorder, setScheduling, setMenu,
@@ -255,86 +258,112 @@ export const TaskRows = memo(function TaskRows({
     });
   }, []);
 
-  const renderTask = (task: Task, isLastRow: boolean, nested = false) => {
+  // A long press: a subtask gets its own menu (never the parent's, never a delete); a task enters selection. Without a
+  // selection on this screen the task menu is the fallback.
+  const hold = useCallback((task: Task) => {
+    if (task.parent_task_id || !onStartSelect) setMenu(task);
+    else onStartSelect(task);
+  }, [onStartSelect, setMenu]);
+
+  const isExpandedRow = (task: Task) => {
+    const hasAnySubtasks = (children.get(task.id)?.length ?? 0) + (completedChildren.get(task.id)?.length ?? 0) > 0;
+    return !selecting && expanded.has(task.id) && hasAnySubtasks;
+  };
+
+  /** The row itself; in a sortable list this is the part a long press picks up. */
+  const renderRow = (task: Task, isLastRow: boolean, nested = false) => {
+    const doneSubtasks = completedChildren.get(task.id) ?? [];
+    const hasAnySubtasks = (children.get(task.id)?.length ?? 0) + doneSubtasks.length > 0;
+    const isExpanded = !nested && isExpandedRow(task);
+    const projectId = hideProject ? null : task.project_id;
+    return (
+      <TaskRow
+        task={task} hideDate={hideDate} isLast={isLastRow && !isExpanded}
+        isMit={!nested && isMit ? isMit(task.id) : false}
+        isEvening={!nested && isEvening ? isEvening(task.id) : false}
+        projectName={projectId ? projectNames.get(projectId) : undefined}
+        subtaskProgress={progress.get(task.id)}
+        subtasksExpanded={isExpanded} onToggleSubtasks={!nested && !selecting && hasAnySubtasks ? toggleSubtasks : undefined}
+        selectable={selecting && !nested} selected={selecting ? selectedIds.has(task.id) : false}
+        onToggleSelect={onToggleSelect}
+        // An inline subtask opens its menu on a tap too (rename, split off, details, delete).
+        onPress={nested ? setMenu : open} onComplete={complete} onSchedule={setScheduling} onPostpone={postpone} onDelete={remove}
+        onLongPress={allowSort && !nested ? undefined : hold}
+        isSubtask={nested || !!task.parent_task_id}
+        swipeEnabled={!selecting} onSurface={onSurface} focused={focusedTaskId === task.id} variant={variant} />
+    );
+  };
+
+  /** A row's inline subtasks (when expanded): dragged with the row, but outside its long-press detector. */
+  const renderSubtasks = (task: Task, isLastRow: boolean) => {
+    if (!isExpandedRow(task)) return null;
     const openSubtasks = children.get(task.id) ?? [];
     const doneSubtasks = completedChildren.get(task.id) ?? [];
-    const subProgress = progress.get(task.id);
-    const hasAnySubtasks = openSubtasks.length + doneSubtasks.length > 0;
-    const isExpanded = !nested && !selecting && expanded.has(task.id) && hasAnySubtasks;
-    const projectId = hideProject ? null : task.project_id;
     const collapseDone = doneSubtasks.length > 2 && !expandedDone.has(task.id);
     return (
-      <View>
-        <TaskRow
-          task={task} hideDate={hideDate} isLast={isLastRow && !isExpanded}
-          isMit={!nested && isMit ? isMit(task.id) : false}
-          isEvening={!nested && isEvening ? isEvening(task.id) : false}
-          projectName={projectId ? projectNames.get(projectId) : undefined}
-          subtaskProgress={subProgress}
-          subtasksExpanded={isExpanded} onToggleSubtasks={!nested && !selecting && hasAnySubtasks ? toggleSubtasks : undefined}
-          selectable={selecting && !nested} selected={selecting ? selectedIds.has(task.id) : false}
-          onToggleSelect={onToggleSelect}
-          onPress={open} onComplete={complete} onSchedule={setScheduling} onPostpone={postpone} onDelete={remove}
-          onLongPress={allowSort && !nested ? undefined : setMenu} holdHandled={allowSort && !nested}
-          swipeEnabled={!selecting} onSurface={onSurface} focused={focusedTaskId === task.id} variant={variant} />
-        {isExpanded ? (
-          <View style={{ marginLeft: 28, borderLeftWidth: 1.5, borderLeftColor: colors.border }}>
-            {openSubtasks.map((child) => (
-              <View key={child.id}>{renderTask(child, false, true)}</View>
-            ))}
-            {collapseDone ? (
+      <View style={{ marginLeft: 28, borderLeftWidth: 1.5, borderLeftColor: colors.border }}>
+        {openSubtasks.map((child) => (
+          <View key={child.id}>{renderRow(child, false, true)}</View>
+        ))}
+        {collapseDone ? (
+          <Pressable
+            accessibilityRole="button" accessibilityLabel={`완료한 하위 작업 ${doneSubtasks.length}개 보기`}
+            onPress={() => toggleDoneSubtasks(task.id)}
+            style={({ pressed }) => [styles.doneToggleRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
+            <Feather name="chevron-down" size={14} color={colors.textFaint} />
+            <Text style={[type.metaStrong as TextStyle, { color: colors.textMuted }]}>완료 {doneSubtasks.length}개 보기</Text>
+          </Pressable>
+        ) : (
+          <>
+            {doneSubtasks.map((child) => (
               <Pressable
-                accessibilityRole="button" accessibilityLabel={`완료한 하위 작업 ${doneSubtasks.length}개 보기`}
+                key={child.id} accessibilityRole="button" accessibilityLabel={child.title + ' 완료 해제'}
+                onPress={() => {
+                  haptic.tap();
+                  reopen(child);
+                }}
+                style={({ pressed }) => [styles.doneSubRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
+                <Checkbox checked done size={19} onPress={() => reopen(child)} label={child.title + ' 완료 해제'} />
+                <Text numberOfLines={1} style={[type.taskTitle as TextStyle, taskTitleFace, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
+                  {child.title}
+                </Text>
+              </Pressable>
+            ))}
+            {doneSubtasks.length > 2 ? (
+              <Pressable
+                accessibilityRole="button" accessibilityLabel="완료한 하위 작업 접기"
                 onPress={() => toggleDoneSubtasks(task.id)}
                 style={({ pressed }) => [styles.doneToggleRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-                <Feather name="chevron-down" size={14} color={colors.textFaint} />
-                <Text style={[type.metaStrong as TextStyle, { color: colors.textMuted }]}>완료 {doneSubtasks.length}개 보기</Text>
+                <Feather name="chevron-up" size={14} color={colors.textFaint} />
+                <Text style={[type.metaStrong as TextStyle, { color: colors.textMuted }]}>완료 {doneSubtasks.length}개 접기</Text>
               </Pressable>
-            ) : (
-              <>
-                {doneSubtasks.map((child) => (
-                  <Pressable
-                    key={child.id} accessibilityRole="button" accessibilityLabel={child.title + ' 완료 해제'}
-                    onPress={() => {
-                      haptic.tap();
-                      reopen(child);
-                    }}
-                    style={({ pressed }) => [styles.doneSubRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-                    <Checkbox checked done size={19} onPress={() => reopen(child)} label={child.title + ' 완료 해제'} />
-                    <Text numberOfLines={1} style={[type.taskTitle as TextStyle, taskTitleFace, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
-                      {child.title}
-                    </Text>
-                  </Pressable>
-                ))}
-                {doneSubtasks.length > 2 ? (
-                  <Pressable
-                    accessibilityRole="button" accessibilityLabel="완료한 하위 작업 접기"
-                    onPress={() => toggleDoneSubtasks(task.id)}
-                    style={({ pressed }) => [styles.doneToggleRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-                    <Feather name="chevron-up" size={14} color={colors.textFaint} />
-                    <Text style={[type.metaStrong as TextStyle, { color: colors.textMuted }]}>완료 {doneSubtasks.length}개 접기</Text>
-                  </Pressable>
-                ) : null}
-              </>
-            )}
-            <InlineSubtaskAdd
-              parentTask={task}
-              openSubtasks={openSubtasks}
-              onSubmit={createSubtask}
-              onFallbackModal={addSubtask}
-              isLast={isLastRow} />
-          </View>
-        ) : null}
+            ) : null}
+          </>
+        )}
+        <InlineSubtaskAdd
+          parentTask={task}
+          openSubtasks={openSubtasks}
+          onSubmit={createSubtask}
+          onFallbackModal={addSubtask}
+          isLast={isLastRow} />
       </View>
     );
   };
+
+  const renderTask = (task: Task, isLastRow: boolean) => (
+    <View>
+      {renderRow(task, isLastRow)}
+      {renderSubtasks(task, isLastRow)}
+    </View>
+  );
 
   if (allowSort) {
     return (
       <SortableList
         items={tasks} keyOf={(task) => task.id}
-        renderItem={(task, index) => renderTask(task, index === tasks.length - 1)}
-        onReorder={onOrderChange ?? ((ordered, moved) => reorder(positionsFor(ordered, moved)))} onHold={setMenu} />
+        renderItem={(task, index) => renderRow(task, index === tasks.length - 1)}
+        renderDetail={(task, index) => renderSubtasks(task, index === tasks.length - 1)}
+        onReorder={onOrderChange ?? ((ordered, moved) => reorder(positionsFor(ordered, moved)))} onHold={hold} />
     );
   }
   return (
@@ -352,7 +381,10 @@ export const TaskRows = memo(function TaskRows({
   );
 });
 
-/** Task rows with their gestures wired up: tap to open, swipe to complete, reschedule or delete, plus multi-select. */
+/**
+ * Task rows with their gestures wired up: tap to open, swipe to complete (left to right) or reveal buttons (right to
+ * left), long press for multi-select (a subtask: its menu), long press and move to reorder where sortable.
+ */
 export const TaskList = memo(function TaskList({
   tasks, hideDate, hideProject, sortable, selectedIds, onToggleSelect, onStartSelect, focusedTaskId,
 }: {
@@ -370,7 +402,7 @@ export const TaskList = memo(function TaskList({
     <View>
       <TaskRows
         model={model} tasks={tasks} hideDate={hideDate} hideProject={hideProject} sortable={sortable}
-        selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} />
+        selectedIds={selectedIds} onToggleSelect={onToggleSelect} onStartSelect={onStartSelect} focusedTaskId={focusedTaskId} />
       <TaskListSheets sheets={sheets} onStartSelect={onStartSelect} />
     </View>
   );

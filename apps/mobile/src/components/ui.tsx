@@ -1,8 +1,9 @@
 import Feather from '@expo/vector-icons/Feather';
+import { router } from 'expo-router';
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, type PressableProps, type StyleProp, StyleSheet, Text, type TextProps, type TextStyle,
-  View, type ViewStyle,
+  ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, type PressableProps, type StyleProp, StyleSheet, Switch, Text, type TextProps,
+  type TextStyle, View, type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
@@ -505,6 +506,63 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
   );
 }
 
+/**
+ * Leaves a pushed screen: back when there is somewhere to go back to, otherwise (opened from a link, a widget or a
+ * notification with nothing under it) to 오늘.
+ */
+export function safeBack(): void {
+  if (router.canGoBack()) router.back();
+  else router.replace('/');
+}
+
+/**
+ * The multi-select mark: a rounded square, so it never reads as the round completion `Checkbox`. Selected is an accent
+ * outline with an accent check on the row's `accentSoft`; unselected is a `control` outline. With `onPress` it is its own
+ * checkbox control; without, it only draws (the row is the control).
+ */
+export function SelectBox({ selected, size = 22, onPress, label }: {
+  selected: boolean; size?: number; onPress?: () => void; label?: string;
+}) {
+  const { colors } = useTheme();
+  const box = (
+    <View
+      style={[
+        styles.selectBox,
+        { width: size, height: size, borderRadius: Math.round(size * 0.27), borderColor: selected ? colors.accent : colors.control },
+      ]}>
+      {selected ? <Feather name="check" size={Math.round(size * 0.64)} color={colors.accentText} /> : null}
+    </View>
+  );
+  if (!onPress) return box;
+  return (
+    <Pressable
+      accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked: selected }} hitSlop={10}
+      onPress={() => {
+        haptic.tap();
+        onPress();
+      }}>
+      {box}
+    </Pressable>
+  );
+}
+
+/**
+ * The app's on/off switch. The thumb is light on the `control` track when off in both themes (a dark thumb on the dark
+ * track disappeared at night) and `onAccent` on the accent track when on.
+ */
+export function AppSwitch({ value, onValueChange, label, disabled }: {
+  value: boolean; onValueChange: (value: boolean) => void; label?: string; disabled?: boolean;
+}) {
+  const { colors, isDark } = useTheme();
+  return (
+    <Switch
+      accessibilityLabel={label} value={value} onValueChange={onValueChange} disabled={disabled}
+      trackColor={{ false: colors.control, true: colors.accent }}
+      thumbColor={value ? colors.onAccent : isDark ? colors.text : colors.surfaceElevated}
+      ios_backgroundColor={colors.control} />
+  );
+}
+
 /** A full-width row for sheets and settings lists. */
 export function Row({ icon, leading, label, detail, onPress, tone = 'default', trailing }: {
   icon?: IconName; leading?: ReactNode; label: string; detail?: string; onPress?: () => void; tone?: 'default' | 'danger'; trailing?: ReactNode;
@@ -562,4 +620,5 @@ const styles = StyleSheet.create({
   handleArea: { paddingTop: 2 },
   grabber: { alignSelf: 'center', width: 28, height: 4, borderRadius: 2, marginBottom: space.md },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52 },
+  selectBox: { borderWidth: 1.8, alignItems: 'center', justifyContent: 'center' },
 });

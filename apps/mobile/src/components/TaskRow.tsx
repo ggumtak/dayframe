@@ -19,12 +19,20 @@ import type { SubtaskProgress } from '@/lib/smart';
 import { fontFamily, priorityMarkStyle, space, type, useTheme } from '@/theme';
 
 import { Checkbox } from './Checkbox';
+import { useSortableRow } from './SortableList';
+import { SelectBox } from './ui';
 
 type AnySwipeAction = SwipeActionKind | SwipeRightSecondary;
 type SwipeIconName = 'check' | 'sunrise' | 'clock' | 'play' | 'trash-2';
 
 const LEFT_THRESHOLD = 72;
 const RIGHT_THRESHOLD = 40;
+/**
+ * Horizontal travel (dp) before a swipe starts (ReanimatedSwipeable `dragOffsetFromLeft/Right` = Pan `activeOffsetX`).
+ * Wide enough that a vertical scroll, which the ScrollView claims after its ~8dp touch slop, never turns into a swipe.
+ * RNGH 3's ReanimatedSwipeable has no `failOffsetY` prop; the wide offset plays that part.
+ */
+const SWIPE_ACTIVE_OFFSET = 20;
 
 const DENSITY_METRICS: Record<Density, { paddingVertical: number; minHeight: number; checkTop: number }> = {
   compact: { paddingVertical: 7, minHeight: 40, checkTop: 7 },
@@ -59,11 +67,16 @@ export interface TaskRowProps {
   onPostpone?: (task: Task) => void;
   onFocus?: (task: Task) => void;
   onDelete?: (task: Task) => void;
-  /** Long press: the quick menu. */
+  /**
+   * Long press (and the finger still down): multi-select for a task, `SubtaskMenu` for a subtask. Leave it out where the
+   * row sits in a `SortableList`, which turns a hold into its own `onHold` (and a long press plus move into a drag).
+   */
   onLongPress?: (task: Task) => void;
-  /** The list handles long presses itself (drag or menu), so releasing one must not count as a tap. */
-  holdHandled?: boolean;
   swipeEnabled?: boolean;
+  /**
+   * A subtask (defaults to `!!task.parent_task_id`): right-to-left reveals only [삭제], left-to-right always completes.
+   */
+  isSubtask?: boolean;
   /** The row sits on a card, so its resting background is `colors.surface` instead of the page's. */
   onSurface?: boolean;
   /** Highlighted by keyboard list navigation. */
@@ -133,8 +146,8 @@ function SwipeSide({ translation, side, threshold, style, children }: {
 export const TaskRow = memo(function TaskRow({
   task, projectName, subtaskProgress, subtasksExpanded, onToggleSubtasks, hideDate,
   isLast, isMit, isEvening, selectable, selected, onToggleSelect,
-  onPress, onComplete, onSchedule, onPostpone, onFocus, onDelete, onLongPress, holdHandled, swipeEnabled = true, onSurface, focused,
-  variant = 'default',
+  onPress, onComplete, onSchedule, onPostpone, onFocus, onDelete, onLongPress, swipeEnabled = true, onSurface, focused,
+  variant = 'default', isSubtask = !!task.parent_task_id,
 }: TaskRowProps) {
   const { colors, taskTitleFace } = useTheme();
   const prefs = usePersonalPrefs();
@@ -148,6 +161,20 @@ export const TaskRow = memo(function TaskRow({
   /** The completion a pending `finishTimer` will run, so unmounting early (a view switch right after a tick) still runs it. */
   const pendingComplete = useRef<(() => void) | null>(null);
   const settleOpacity = useSharedValue(1);
+  // Inside a SortableList: no swiping while a row of it is held, and the release of a hold or drag is not a tap.
+  const sortable = useSortableRow();
+  /**
+   * Set when this touch's long press fired. React Native's Pressability reads `onLongPress` again at release, and the
+   * long press itself re-renders the row as selectable without one, so the release would otherwise count as a tap and
+   * deselect the task that was just selected.
+   */
+  const longPressed = useRef(false);
+
+  // Entering selection (or a drag starting) with the row swiped open puts it back first.
+  const swipeOff = !swipeEnabled || !!selectable || sortable.dragging;
+  useEffect(() => {
+    if (swipeOff) swipe.current?.close();
+  }, [swipeOff]);
 
   const clearTimers = useCallback(() => {
     if (finishTimer.current) {
@@ -351,7 +378,15 @@ export const TaskRow = memo(function TaskRow({
         accessibilityState={selectable ? { checked: !!selected } : undefined}
         accessibilityLabel={taskA11yLabel(task.title, task.priority)}
         accessibilityHint={selectable ? '눌러서 선택 또는 해제' : '눌러서 자세히 보기'}
+        onPressIn={() => {
+          longPressed.current = false;
+        }}
         onPress={() => {
+          if (longPressed.current) {
+            longPressed.current = false;
+            return;
+          }
+          if (sortable.pressBlocked()) return;
           if (selectable && onToggleSelect) {
             haptic.tap();
             onToggleSelect(task);
@@ -360,9 +395,10 @@ export const TaskRow = memo(function TaskRow({
           onPress(task);
         }}
         onLongPress={!selectable && onLongPress ? () => {
+          longPressed.current = true;
           haptic.medium();
           onLongPress(task);
-        } : !selectable && holdHandled ? () => {} : undefined}
+        } : undefined}
         delayLongPress={350}
         style={({ pressed }) => [
           styles.row,
@@ -372,17 +408,13 @@ export const TaskRow = memo(function TaskRow({
         {focused ? <View pointerEvents="none" style={[styles.focusBar, { backgroundColor: colors.accent }]} /> : null}
         <View style={[styles.check, { paddingTop: today ? 0 : metrics.checkTop }]}>
           {selectable ? (
-            <View
-              style={[
-                styles.selectBox,
-                {
-                  borderColor: selected ? colors.accent : colors.control,
-                },
-              ]}>
-              {selected ? <Feather name="check" size={14} color={colors.accentText} /> : null}
-            </View>
+            <SelectBox selected={!!selected} />
           ) : (
-            <Checkbox checked={checked} onPress={finish} label={task.title + ' 완료'} />
+            <Checkbox
+              checked={checked} label={task.title + ' 완료'}
+              onPress={() => {
+                if (!sortable.pressBlocked()) finish();
+              }} />
           )}
         </View>
         {today ? todayBody : (
@@ -460,15 +492,20 @@ export const TaskRow = memo(function TaskRow({
     </Animated.View>
   );
 
-  const leftAction = swipeVisual(prefs.swipeLeft);
-  const rightPrimary = swipeVisual(prefs.swipeRightPrimary);
-  const rightSecondary = prefs.swipeRightSecondary !== prefs.swipeRightPrimary ? swipeVisual(prefs.swipeRightSecondary) : null;
+  // Left-to-right runs at once (undo in its toast); right-to-left only reveals buttons, which act on a second tap.
+  // A subtask: complete one way, [삭제] the other.
+  const leftAction = isSubtask ? swipeVisual('complete') : swipeVisual(prefs.swipeLeft);
+  const rightPrimary = isSubtask ? swipeVisual('delete') : swipeVisual(prefs.swipeRightPrimary);
+  const rightSecondary = !isSubtask && prefs.swipeRightSecondary !== prefs.swipeRightPrimary ? swipeVisual(prefs.swipeRightSecondary) : null;
   const rightActions = [rightPrimary, rightSecondary].filter((item): item is NonNullable<typeof item> => item !== null);
 
-  if (!swipeEnabled || selectable || (!leftAction && rightActions.length === 0)) return row;
+  if (!leftAction && rightActions.length === 0) return row;
+  // The Swipeable stays mounted when swiping is off (selection mode, a held row) so the row is not remounted mid-touch.
   return (
     <Swipeable
       ref={swipe} friction={1.6} overshootFriction={8} leftThreshold={LEFT_THRESHOLD} rightThreshold={RIGHT_THRESHOLD}
+      enabled={!swipeOff}
+      dragOffsetFromLeft={SWIPE_ACTIVE_OFFSET} dragOffsetFromRight={-SWIPE_ACTIVE_OFFSET}
       renderLeftActions={leftAction ? (_progress, translation) => (
         <SwipeSide translation={translation} side="left" threshold={LEFT_THRESHOLD} style={[styles.complete, { backgroundColor: leftAction.color }]}>
           <SwipeIconMotion translation={translation} side="left" threshold={LEFT_THRESHOLD}>
@@ -504,9 +541,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', paddingLeft: space.lg },
   focusBar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3 },
   check: { paddingTop: 11, paddingRight: space.md },
-  selectBox: {
-    width: 22, height: 22, borderRadius: 6, borderWidth: 1.8, alignItems: 'center', justifyContent: 'center',
-  },
   body: { flex: 1, gap: 3, paddingVertical: 11, paddingRight: space.lg, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 46 },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 5 },
   titleText: { flex: 1 },

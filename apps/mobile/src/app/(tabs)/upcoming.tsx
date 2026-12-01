@@ -18,9 +18,11 @@ import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
+import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { TaskSelectionContext, useTaskSelection, useTaskSelectionContext } from '@/features/tasks/useTaskSelection';
 import { useMinute } from '@/lib/clock';
 import {
   deviceTimeZone, dueDate, formatDate, formatTime, logicalToday, Temporal, weekdayName, weekStart,
@@ -61,12 +63,21 @@ export default function Upcoming() {
   const { tasks, roots, isLoading, refetch } = useTaskIndex();
   const { progress: subtaskProgress } = useSubtaskProgress();
   const { model, sheets } = useTaskListModel();
+  // Long press on a task: multi-select (week and month lists); Android back and leaving the tab end it.
+  const selection = useTaskSelection();
+  const { selecting } = selection;
   const [refreshing, setRefreshing] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const [weekOffset, setWeekOffset] = useState(0);
   const [showPlanDay, setShowPlanDay] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [view, setView] = usePersistentState<UpcomingView>('dayframe-upcoming-view', 'week', isUpcomingView);
+  const [view, setStoredView] = usePersistentState<UpcomingView>('dayframe-upcoming-view', 'week', isUpcomingView);
+  const clearSelection = selection.clear;
+  // A selection belongs to the list it was made in.
+  const setView = useCallback((next: UpcomingView) => {
+    clearSelection();
+    setStoredView(next);
+  }, [clearSelection, setStoredView]);
   const [monthDay, setMonthDay] = useState<string | null>(null);
   // The calendar's shown month ("YYYY-MM") once the person moves it or picks one in the year view; until then it
   // follows the selected day, or this month.
@@ -320,6 +331,9 @@ export default function Upcoming() {
 
   useTaskShortcuts(weekCursor, {
     enabled: isFocused && view === 'week' && !anySheetOpen,
+    selecting,
+    onToggleSelect: selection.toggle,
+    onStartSelect: selection.start,
     onSchedule: sheets.setScheduling,
     onOpenMenu: sheets.setMenu,
     onToggleSubtasks: model.toggleSubtasks,
@@ -371,7 +385,7 @@ export default function Upcoming() {
   );
 
   return (
-    <Screen>
+    <TaskSelectionContext.Provider value={selection}><Screen>
       <Header
         title="예정"
         right={<IconButton name="more-horizontal" label="더 보기" onPress={() => setMenuOpen(true)} color={colors.textMuted} />} />
@@ -481,7 +495,7 @@ export default function Upcoming() {
           {isLoading ? <Loading /> : (
             <ScrollView
               ref={listScroll}
-              contentContainerStyle={{ paddingBottom: FAB_CLEARANCE, flexGrow: 1 }}
+              contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
               refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
               {weekOffset === 0 && !selected && overdue.length > 0 ? (
                 <View>
@@ -522,6 +536,7 @@ export default function Upcoming() {
               })}
             </ScrollView>
           )}
+          <SelectionBatchBar selection={selection} inView={weekVisibleTasks} />
         </>
       )}
 
@@ -543,7 +558,7 @@ export default function Upcoming() {
       <PlanDaySheet
         visible={showPlanDay} onClose={() => setShowPlanDay(false)}
         overdue={overdue} allOpen={tasks} openRoots={roots} subtaskProgress={subtaskProgress} />
-    </Screen>
+    </Screen></TaskSelectionContext.Provider>
   );
 }
 
@@ -634,6 +649,7 @@ function MonthView({
   onOpenMenu: (task: Task) => void;
 }) {
   const { colors } = useTheme();
+  const selection = useTaskSelectionContext();
   const picked = useMemo(() => (selected ? Temporal.PlainDate.from(selected) : null), [selected]);
   const month = useMemo(() => Temporal.PlainYearMonth.from(monthKey), [monthKey]);
   const days = useMemo(() => {
@@ -741,6 +757,9 @@ function MonthView({
 
   useTaskShortcuts(cursor, {
     enabled: keyboardActive,
+    selecting: !!selection?.selecting,
+    onToggleSelect: selection?.toggle,
+    onStartSelect: selection?.start,
     onSchedule,
     onOpenMenu,
     onToggleSubtasks: model.toggleSubtasks,
@@ -752,9 +771,10 @@ function MonthView({
   const title = (date: Temporal.PlainDate) => dayTitle(date, now);
 
   return (
+    <>
     <ScrollView
       ref={scrollRef}
-      contentContainerStyle={{ paddingBottom: FAB_CLEARANCE, flexGrow: 1 }}
+      contentContainerStyle={{ paddingBottom: selection?.selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
       <View style={{ paddingHorizontal: space.md }}>
         <MonthCalendar
@@ -802,6 +822,8 @@ function MonthView({
         );
       })}
     </ScrollView>
+    {selection ? <SelectionBatchBar selection={selection} inView={monthVisibleTasks} /> : null}
+    </>
   );
 }
 

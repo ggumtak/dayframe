@@ -1,11 +1,11 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, KeyboardAvoidingView, RefreshControl, type ScrollViewInstance, Share, StyleSheet, View,
+  KeyboardAvoidingView, RefreshControl, type ScrollViewInstance, Share, StyleSheet, View,
 } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 
-import { SortScrollContext } from '@/components/SortableList';
+import { SortScrollContext, useSortScroll } from '@/components/SortableList';
 import { Button, EmptyState, Loading, Screen, Txt } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
 import { useHabitDetails, useHabits } from '@/data/habits';
@@ -24,7 +24,7 @@ import {
 } from '@/features/keyboard';
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
-import { BatchBar } from '@/features/tasks/BatchBar';
+import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { groupDoneToday } from '@/features/tasks/doneGrouping';
 import { DoneToday } from '@/features/tasks/DoneToday';
 import { EisenhowerView } from '@/features/tasks/EisenhowerView';
@@ -46,6 +46,7 @@ import {
 } from '@/features/tasks/todayList';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { NowBlock } from '@/features/today/NowBlock';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import {
@@ -124,11 +125,12 @@ export default function Today() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [planInitialTab, setPlanInitialTab] = useState<'overdue' | 'suggest' | undefined>(undefined);
-  const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null);
+  const selection = useTaskSelection();
+  const { selectedIds } = selection;
   const [refreshing, setRefreshing] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
-  const scrollMetrics = useRef({ y: 0, max: 0 });
-  const sortScroll = useMemo(() => ({ ref: scrollRef, metrics: scrollMetrics }), []);
+  // Sortable rows lock this ScrollView while one is held (Android would otherwise take the finger for scrolling).
+  const { metrics: scrollMetrics, context: sortScroll, scrollEnabled, onScroll } = useSortScroll(scrollRef);
   useTabScrollTop('index', scrollRef);
   const { data: projects } = useProjects();
 
@@ -175,18 +177,8 @@ export default function Today() {
   const dailyFocus = useDailyFocus(todayIso);
   useScreenDefaults({ dueToday: true });
 
-  const selecting = selectedIds !== null;
-
-  // Selection mode: Android back clears the selection first, and leaving the tab clears it (B4).
-  useFocusEffect(useCallback(() => {
-    if (!selecting) return undefined;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      setSelectedIds(null);
-      return true;
-    });
-    return () => back.remove();
-  }, [selecting]));
-  useFocusEffect(useCallback(() => () => setSelectedIds(null), []));
+  // Selection mode: Android back clears the selection first, and leaving the tab clears it (useTaskSelection).
+  const { selecting } = selection;
 
   const smartNowMs = sort === 'smart' ? minute * 60_000 : 0;
   const savedOrder = todayOrder.useValue();
@@ -290,23 +282,7 @@ export default function Today() {
   const doneTopLevel = useMemo(() => groupDoneToday(done), [done]);
   const progress = dayProgress(remaining + listHabits.length - listHabitsDone, doneTopLevel.length + listHabitsDone);
 
-  const selectedTasks = useMemo(
-    () => (selectedIds ? allVisibleToday.filter((t) => selectedIds.has(t.id)) : []),
-    [selectedIds, allVisibleToday],
-  );
-
-  const toggleSelect = useCallback((task: Task) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev ?? []);
-      if (next.has(task.id)) next.delete(task.id);
-      else next.add(task.id);
-      return next;
-    });
-  }, []);
-
-  const startSelect = useCallback((task: Task) => {
-    setSelectedIds(new Set([task.id]));
-  }, []);
+  const { toggle: toggleSelect, start: startSelect, clear: clearSelection } = selection;
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -360,9 +336,9 @@ export default function Today() {
   }, [quickAdd]);
 
   const switchView = useCallback((next: TodayView) => {
-    setSelectedIds(null);
+    clearSelection();
     setView(next);
-  }, [setView]);
+  }, [setView, clearSelection]);
 
   const handleTodayKey = useCallback((event: HardwareKeyEvent): boolean => {
     if (event.editing || event.modal) return false;
@@ -495,9 +471,8 @@ export default function Today() {
       <ScrollView
         ref={scrollRef}
         scrollEventThrottle={16}
-        onScroll={({ nativeEvent: e }) => {
-          scrollMetrics.current = { y: e.contentOffset.y, max: Math.max(0, e.contentSize.height - e.layoutMeasurement.height) };
-        }}
+        scrollEnabled={scrollEnabled}
+        onScroll={onScroll}
         onContentSizeChange={(_w, h) => scrollRef.current?.measureInWindow((_x, _y, _width, height) => {
           scrollMetrics.current.max = Math.max(0, h - height);
         })}
@@ -556,7 +531,7 @@ export default function Today() {
   );
 
   return (
-    <Screen maxWidth={twoPane ? PANE_FRAME_MAX : undefined}>
+    <TaskSelectionContext.Provider value={selection}><Screen maxWidth={twoPane ? PANE_FRAME_MAX : undefined}>
       <TodayHeader date={date} progress={progress} onMore={openMenu} onAi={openAssistant} moreActive={selecting}
         dayKind={dayKind} onToggleDayKind={toggleDayKind} />
       <UpdateBanner />
@@ -575,18 +550,7 @@ export default function Today() {
             </>
           )}
 
-          {selectedIds ? (
-            <BatchBar
-              selected={selectedTasks}
-              totalCount={visibleListTasks.length}
-              onSelectAll={() => {
-                haptic.tap();
-                setSelectedIds((prev) => (
-                  prev && prev.size === visibleListTasks.length ? new Set() : new Set(visibleListTasks.map((t) => t.id))
-                ));
-              }}
-              onCancel={() => setSelectedIds(null)} />
-          ) : null}
+          <SelectionBatchBar selection={selection} inView={visibleListTasks} />
         </View>
         {twoPane ? (
           <View style={[styles.side, { borderLeftColor: colors.border }]}>
@@ -613,13 +577,14 @@ export default function Today() {
           onDefer={nowHour >= 18 && remaining > 0 ? deferRemainingToTomorrow : undefined}
           onSelect={mainView === 'list' && (selecting || allVisibleToday.length > 1) ? () => {
             haptic.tap();
-            setSelectedIds((prev) => (prev ? null : new Set()));
+            if (selecting) clearSelection();
+            else selection.enter();
           } : undefined}
           selecting={selecting}
           onShare={shareToday}
           onSettings={() => router.push('/settings')} />
       ) : null}
-    </Screen>
+    </Screen></TaskSelectionContext.Provider>
   );
 }
 

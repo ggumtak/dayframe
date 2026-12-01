@@ -2,13 +2,15 @@ import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Switch, Text, TextInput,
+  KeyboardAvoidingView, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput,
   type TextInputInstance, type TextStyle, View,
 } from 'react-native';
 
 import { Checkbox } from '@/components/Checkbox';
 import { EmptySearch } from '@/components/art';
-import { Button, Chip, EMPTY_ART, EmptyState, Icon, IconButton, type IconName, Row, Screen, SectionTitle, Sheet, Txt } from '@/components/ui';
+import {
+  AppSwitch, Button, Chip, EMPTY_ART, EmptyState, Icon, IconButton, type IconName, Row, Screen, SectionTitle, Sheet, Txt,
+} from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import {
@@ -20,7 +22,9 @@ import { listColor } from '@/features/tasks/listColors';
 import { priorityOption } from '@/features/tasks/priority';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { saveFilter } from '@/features/tasks/savedFilters';
+import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
+import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { useMinute } from '@/lib/clock';
 import { deviceTimeZone, formatDate, formatTime, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -78,6 +82,8 @@ export default function Search() {
   const taskActions = useTaskActions();
   const tagNames = useTagNames();
   const { model, sheets } = useTaskListModel();
+  // Long press on a result: multi-select. Android back ends it before it leaves the screen.
+  const selection = useTaskSelection();
 
   const [query, setQuery] = useState('');
   const [quickFilters, setQuickFilters] = useState<Set<QuickFilterKey>>(() => new Set());
@@ -272,6 +278,9 @@ export default function Search() {
   useTaskShortcuts(cursor, {
     enabled: shortcutsEnabled,
     priority: KEY_PRIORITY.screen,
+    selecting: selection.selecting,
+    onToggleSelect: selection.toggle,
+    onStartSelect: selection.start,
     onSchedule: sheets.setScheduling,
     onOpenMenu: sheets.setMenu,
     onToggleSubtasks: model.toggleSubtasks,
@@ -350,7 +359,7 @@ export default function Search() {
   const inspectedTags = inspectingDone ? (tagNames.get(inspectingDone.id) ?? []) : [];
 
   return (
-    <Screen>
+    <TaskSelectionContext.Provider value={selection}><Screen>
       <View style={styles.bar}>
         <IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />
         <View style={[styles.field, { backgroundColor: colors.surfaceMuted }]}>
@@ -410,7 +419,9 @@ export default function Search() {
       ) : null}
 
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: space.xxl * 2, flexGrow: 1 }}>
+        <ScrollView
+          ref={scrollRef} keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: selection.selecting ? 180 : space.xxl * 2, flexGrow: 1 }}>
           {!active ? (
             <View style={{ padding: space.lg, gap: space.lg }}>
               {recent.length > 0 ? (
@@ -613,10 +624,7 @@ export default function Search() {
           <Row
             icon="bookmark" label="목록에 고정"
             trailing={(
-              <Switch
-                value={viewPinned} onValueChange={setViewPinned}
-                trackColor={{ false: colors.border, true: colors.accent }}
-                thumbColor={colors.surface} />
+              <AppSwitch value={viewPinned} onValueChange={setViewPinned} />
             )} />
           <View style={{ flexDirection: 'row', gap: space.sm }}>
             <Button label="취소" kind="secondary" onPress={() => setSavingView(false)} style={{ flex: 1 }} />
@@ -719,8 +727,9 @@ export default function Search() {
         </View>
       </Sheet>
 
+      <SelectionBatchBar selection={selection} inView={results} />
       <TaskListSheets sheets={sheets} />
-    </Screen>
+    </Screen></TaskSelectionContext.Provider>
   );
 }
 

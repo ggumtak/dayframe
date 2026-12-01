@@ -1,15 +1,13 @@
-import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Chip, Divider, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
-import { useProjects, useSections, useSubtaskProgress, useTagNames, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { useProjects, useSections, useTaskActions, useTaskIndex } from '@/data/tasks';
 import { useStartTaskFocus } from '@/features/focus/runtime';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
-import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { describeRecurrence, deviceTimeZone, formatDue, formatDurationMinutes, logicalToday } from '@/lib/dates';
+import { describeRecurrence, formatDue, formatDurationMinutes, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import type { Priority, Task } from '@/lib/shared';
@@ -17,10 +15,10 @@ import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
 import { listColor } from './listColors';
-import { useDailyFocus } from './mitStore';
 import { priorityA11y, priorityOption } from './priority';
 import { useProjectMetaMap } from './projectMeta';
-import { toMarkdownChecklist, useTaskFlow } from './useTaskFlow';
+import { type TaskMoreAction, type TaskMoreKey, useTaskMoreActions } from './useTaskMoreActions';
+import { useTaskFlow } from './useTaskFlow';
 
 /** A neutral quick action: no action here outranks the others, so none takes a colour. */
 function Action({ icon, label, accessibilityLabel, onPress }: {
@@ -38,8 +36,9 @@ function Action({ icon, label, accessibilityLabel, onPress }: {
 }
 
 /**
- * What a long press on a task offers: the common changes in one sheet, without opening the task.
- * `onSchedule` opens the full date picker the list already has.
+ * The common changes for one task in one sheet, without opening it: opened by the keyboard (`m`) and by 지금's ⋯. A long
+ * press on a row no longer opens it (it enters multi-select; the BatchBar's ⋯ offers the same secondary actions), and a
+ * subtask never gets it (`TaskListSheets` shows `SubtaskMenu` instead). `onSchedule` opens the list's full date picker.
  */
 export function TaskMenu({
   task, onClose, onSchedule, onStartSelect, onBreakdown,
@@ -67,20 +66,22 @@ function TaskMenuContent({
   const flow = useTaskFlow();
   const startTaskFocus = useStartTaskFocus();
   const actions = useTaskActions();
-  const { byId, children } = useTaskIndex();
+  const { byId } = useTaskIndex();
   const task = byId.get(opened.id) ?? opened;
-  const { completedChildren } = useSubtaskProgress();
   const { data: projects } = useProjects();
   const { data: sections } = useSections();
-  const tagNames = useTagNames();
-  const quickAdd = useQuickAdd();
   const [movingProject, setMovingProject] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-
-  const logicalDate = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
-  const dailyFocus = useDailyFocus(logicalDate);
-  const isMit = dailyFocus.isMit(task.id);
-  const isEvening = dailyFocus.isEvening(task.id);
+  const more = useTaskMoreActions(task, { close: onClose, onBreakdown });
+  const action = (key: TaskMoreKey): TaskMoreAction | undefined => more.find((item) => item.key === key);
+  const moreRow = (key: TaskMoreKey) => {
+    const item = action(key);
+    return item ? (
+      <Row
+        key={key} icon={item.icon} label={item.label} onPress={item.run}
+        trailing={item.active ? <Icon name="check" size={18} color={colors.accentText} /> : undefined} />
+    ) : null;
+  };
 
   const now = logicalToday(task.timezone, prefs.dayStartHour);
   const due = formatDue(task, prefs.timeFormat);
@@ -88,40 +89,12 @@ function TaskMenuContent({
   const durationLabel = task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;
   const projectName = task.project_id ? projects?.find((item) => item.id === task.project_id)?.name : undefined;
   const projectSections = task.project_id ? (sections ?? []).filter((section) => section.project_id === task.project_id) : [];
-  const openSubs = children.get(task.id) ?? [];
-  const doneSubs = completedChildren.get(task.id) ?? [];
   const run = (action: () => void) => {
     onClose();
     action();
   };
 
   const openFocus = () => run(() => startTaskFocus(task));
-
-  const toggleMit = () => {
-    const result = dailyFocus.toggleMit(task.id);
-    if (result.full) {
-      haptic.warning();
-      showToast('오늘의 핵심은 최대 3개까지 고정할 수 있습니다.');
-      return;
-    }
-    haptic.tap();
-    showToast(isMit ? '오늘의 핵심에서 해제했습니다.' : '오늘의 핵심으로 고정했습니다.');
-  };
-
-  const toggleEvening = () => {
-    dailyFocus.toggleEvening(task.id);
-    haptic.tap();
-    showToast(isEvening ? '오늘 저녁에서 해제했습니다.' : '오늘 저녁으로 옮겼습니다.');
-  };
-
-  const copyTask = () => run(() => {
-    const payload = openSubs.length + doneSubs.length > 0
-      ? toMarkdownChecklist(task, openSubs, doneSubs)
-      : task.title;
-    void Clipboard.setStringAsync(payload)
-      .then(() => showToast(openSubs.length + doneSubs.length > 0 ? '체크리스트를 복사했습니다.' : '제목을 복사했습니다.'))
-      .catch(() => {});
-  });
 
   useKeyHandler(
     (event) => {
@@ -159,7 +132,7 @@ function TaskMenuContent({
         return true;
       }
       if (matchesCombo(event, 'u') && !task.parent_task_id) {
-        run(() => quickAdd.open({ parentTaskId: task.id }));
+        action('addSubtask')?.run();
         return true;
       }
       if (matchesCombo(event, 'f')) {
@@ -167,7 +140,7 @@ function TaskMenuContent({
         return true;
       }
       if (matchesCombo(event, 'c')) {
-        copyTask();
+        action('copy')?.run();
         return true;
       }
       if (matchesCombo(event, 'enter') || matchesCombo(event, 'o')) {
@@ -224,13 +197,7 @@ function TaskMenuContent({
 
       <ScrollView style={{ maxHeight: 420, marginTop: space.sm }}>
         <Row icon="check" label="완료" onPress={() => run(() => flow.complete(task))} />
-        {!task.parent_task_id ? (
-          <Row
-            icon="star"
-            label={isMit ? '오늘의 핵심 해제' : '오늘의 핵심 고정'}
-            trailing={isMit ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-            onPress={toggleMit} />
-        ) : null}
+        {moreRow('mit')}
         {!task.parent_task_id && projects?.length ? (
           <>
             <Row
@@ -279,9 +246,7 @@ function TaskMenuContent({
             ) : null}
           </>
         ) : null}
-        {task.parent_task_id ? null : (
-          <Row icon="corner-down-right" label="하위 작업 추가" onPress={() => run(() => quickAdd.open({ parentTaskId: task.id }))} />
-        )}
+        {moreRow('addSubtask')}
         <Row icon="maximize-2" label="자세히 보기" onPress={() => run(() => router.push({ pathname: '/task/[id]', params: { id: task.id } }))} />
 
         <Row
@@ -312,34 +277,15 @@ function TaskMenuContent({
                 );
               })}
             </View>
-            {!task.parent_task_id ? (
-              <Row
-                icon="moon"
-                label={isEvening ? '오늘 저녁 해제' : '오늘 저녁으로'}
-                trailing={isEvening ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-                onPress={toggleEvening} />
-            ) : null}
-            {task.recurrence_rule ? (
-              <Row
-                icon="skip-forward"
-                label="이번 반복 건너뛰기"
-                onPress={() => run(() => flow.skipOccurrence(task))} />
-            ) : null}
+            {moreRow('evening')}
+            {moreRow('skip')}
             {onStartSelect && !task.parent_task_id ? (
               <Row icon="check-square" label="여러 개 선택" onPress={() => run(() => onStartSelect(task))} />
             ) : null}
-            {onBreakdown && !task.parent_task_id ? (
-              <Row icon="layers" label="AI로 쪼개기" onPress={() => run(() => onBreakdown(task))} />
-            ) : null}
-            {doneSubs.length > 0 ? (
-              <Row
-                icon="rotate-ccw" label="하위 작업 체크 초기화"
-                onPress={() => run(() => flow.resetChecklist(doneSubs))} />
-            ) : null}
-            <Row
-              icon="copy" label="할 일 복제"
-              onPress={() => run(() => flow.duplicate(task, { openSubtasks: openSubs, completedSubtasks: doneSubs, tagNames: tagNames.get(task.id) }))} />
-            <Row icon="clipboard" label={openSubs.length + doneSubs.length > 0 ? '체크리스트 복사' : '제목 복사'} onPress={copyTask} />
+            {moreRow('breakdown')}
+            {moreRow('resetChecklist')}
+            {moreRow('duplicate')}
+            {moreRow('copy')}
           </View>
         ) : null}
 

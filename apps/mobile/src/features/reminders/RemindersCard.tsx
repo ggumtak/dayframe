@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, Platform, Pressable, Switch, View } from 'react-native';
+import { AppState, Platform, Pressable, View } from 'react-native';
 
-import { Button, Card, Chip, Icon, Txt } from '@/components/ui';
+import { AppSwitch, Button, Card, Chip, Icon, Txt } from '@/components/ui';
 import { radius, space, useTheme } from '@/theme';
 
 import { openNotificationSettings, type PermissionState, reminderPermission, requestReminderPermission } from './notify';
@@ -58,9 +58,7 @@ export function RemindersCard() {
     <Card style={{ gap: space.md }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
         <Txt variant="bodyStrong" style={{ flex: 1 }}>할 일 알림</Txt>
-        <Switch
-          accessibilityLabel="할 일 알림" value={settings.enabled} onValueChange={(enabled) => setReminderSettings({ enabled })}
-          trackColor={{ true: colors.accent, false: colors.control }} thumbColor={colors.onAccent} />
+        <AppSwitch label="할 일 알림" value={settings.enabled} onValueChange={(enabled) => setReminderSettings({ enabled })} />
       </View>
 
       {(settings.enabled || hasHabitAlerts) && permission !== 'granted' ? (
