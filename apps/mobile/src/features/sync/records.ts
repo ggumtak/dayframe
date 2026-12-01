@@ -10,6 +10,7 @@ export const recordKeys = [
   'dayframe-dismissed-completions-v1', 'dayframe-daily-focus-v1', 'dayframe-today-folded', 'dayframe-today-order-v1',
   'dayframe-focus-guard-v1', 'dayframe-focus-meta-v1', 'dayframe-focus-session-mod', 'dayframe-focus-rest-v1',
   'dayframe-onboarding-dismissed-v1', 'dayframe-last-tab-v1', 'dayframe-habit-order-v1', 'dayframe-task-links-v1',
+  'dayframe-day-type-v1',
 ];
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Obj = { [key: string]: Json };

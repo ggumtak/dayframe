@@ -5,7 +5,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text
 import { type DayMark, MonthCalendar } from '@/components/MonthCalendar';
 import { Button, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, Sheet, Txt } from '@/components/ui';
 import { useHabitActions, useHabitLogs, useHabits, useHabitStats } from '@/data/habits';
-import { StartCondition } from '@/features/habits/StartCondition';
+import { HabitDaysPicker, StartCondition } from '@/features/habits/StartCondition';
 import { habitLook, startDateLabel } from '@/features/habits/display';
 import { logsByDate } from '@/features/habits/goal';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
@@ -325,6 +325,9 @@ export default function HabitDetail() {
             <StartCondition id={habit.id} time={habitMeta[habit.id]?.timeOfDay ?? 'anytime'}
               after={habitMeta[habit.id]?.after}
               onChange={(timeOfDay, after) => setHabitMeta(habit.id, { timeOfDay, after })} />
+          ) : null}
+          {!habit.archived_at ? (
+            <HabitDaysPicker value={habitMeta[habit.id]?.days} onChange={(days) => setHabitMeta(habit.id, { days })} />
           ) : null}
 
           {Platform.OS !== 'web' && !habit.archived_at ? (

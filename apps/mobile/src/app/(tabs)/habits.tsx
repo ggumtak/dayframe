@@ -18,6 +18,8 @@ import { QuickHabitsStrip } from '@/features/rpg/QuickHabitsStrip';
 import { rewardHabitCheckIn, undoRpgReward } from '@/features/rpg/store';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
+import { habitApplies } from '@/features/dayType/model';
+import { useDayKind } from '@/features/dayType/store';
 import { deviceTimeZone, logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
@@ -56,7 +58,15 @@ export default function Habits() {
   useTabScrollTop('habits', scrollRef);
   // Re-renders the cards when the date rolls over, so a check-in always lands on the current day.
   useMinute();
-  const habits = useMemo(() => (data ?? []).filter((habit) => !habit.archived_at), [data]);
+  // 출근 / 쉬는 날 (set on 오늘): habits of the other kind of day are listed apart and stay out of the routines.
+  const dayKind = useDayKind(logicalToday(deviceTimeZone(), prefs.dayStartHour).toString());
+  const { habits, resting } = useMemo(() => {
+    const active = (data ?? []).filter((habit) => !habit.archived_at);
+    return {
+      habits: active.filter((habit) => habitApplies(habitMeta[habit.id]?.days, dayKind)),
+      resting: active.filter((habit) => !habitApplies(habitMeta[habit.id]?.days, dayKind)),
+    };
+  }, [data, habitMeta, dayKind]);
   const archived = useMemo(() => (data ?? []).filter((habit) => !!habit.archived_at), [data]);
   const details = useHabitDetails(habits);
 
@@ -375,6 +385,19 @@ export default function Habits() {
               title="습관 없음"
               action={<Button label="습관 갤러리" kind="ghost" onPress={() => router.push('/routines')} />} />
           )}
+          {resting.length ? (
+            <View style={{ gap: space.xs }}>
+              <Txt variant="smallStrong" tone="muted" accessibilityRole="header" style={{ paddingVertical: space.xs }}>
+                {dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관'} {resting.length}
+              </Txt>
+              {resting.map((habit) => (
+                <Row
+                  key={habit.id} icon={dayKind === 'work' ? 'coffee' : 'briefcase'} label={habit.name}
+                  trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                  onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
+              ))}
+            </View>
+          ) : null}
           {archived.length ? (
             <View style={{ gap: space.xs }}>
               <Pressable

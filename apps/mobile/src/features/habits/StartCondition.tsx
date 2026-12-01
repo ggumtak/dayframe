@@ -6,7 +6,7 @@ import { useHabits } from '@/data/habits';
 import { space } from '@/theme';
 
 import { canFollow, WAKE } from './chain';
-import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from './habitMeta';
+import { HABIT_TIME_GROUPS, type HabitMeta, type HabitTimeOfDay, useHabitMetaMap } from './habitMeta';
 
 export function StartCondition({ id, time, after, onChange }: {
   id?: string; time: HabitTimeOfDay; after?: string;
@@ -36,5 +36,20 @@ export function StartCondition({ id, time, after, onChange }: {
       </ScrollView>
       <Button label="닫기" kind="ghost" onPress={() => setPicking(false)} />
     </Sheet>
+  </View>;
+}
+
+const DAY_CHOICES: { value: HabitMeta['days']; label: string }[] = [
+  { value: undefined, label: '매일' }, { value: 'work', label: '출근하는 날' }, { value: 'rest', label: '쉬는 날' },
+];
+
+/** Which days the habit shows up on. 오늘 has the switch that says what today is. */
+export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days']; onChange: (days: HabitMeta['days']) => void }) {
+  return <View style={{ gap: space.sm }}>
+    <Txt variant="eyebrow" tone="muted" accessibilityRole="header">나오는 날</Txt>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+      {DAY_CHOICES.map(choice => <Chip key={choice.label} label={choice.label} selected={value === choice.value}
+        onPress={() => onChange(choice.value)} />)}
+    </View>
   </View>;
 }

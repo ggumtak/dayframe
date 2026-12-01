@@ -13,6 +13,8 @@ export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
 export interface HabitMeta {
   timeOfDay?: HabitTimeOfDay;
   after?: string;
+  /** The days it belongs to: work days only, days off only, or (absent) every day. */
+  days?: 'work' | 'rest';
   emoji?: string;
   color?: string;
   quote?: string;
