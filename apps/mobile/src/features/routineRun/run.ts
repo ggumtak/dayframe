@@ -88,7 +88,7 @@ export function planHabits(): PlanHabit[] {
     const info = meta[habit.id];
     return {
       id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes,
-      open: habit.start_date <= date && habitApplies(info?.days, getDayKind(date)) && !dayMet(habit, log)
+      open: habit.start_date <= date && habitApplies(info, getDayKind(date)) && !dayMet(habit, log)
         && (!log || log.status === 'completed'),
     };
   });

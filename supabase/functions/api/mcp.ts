@@ -1,5 +1,6 @@
 import { Temporal } from "@js-temporal/polyfill";
 import type { Habit, HabitLog, HabitStats, Page, Project, Tag, Task, TaskCompletion, TaskTag, User } from "../../../packages/shared/types.ts";
+import { DAY_KINDS, type DayKind, dayFields, dayKindOn, habitApplies, type HabitDayFields, habitKinds } from "./dayKind.ts";
 import type { SupabaseConfig } from "./http.ts";
 import { parseTask } from "./parser.ts";
 import { instantOn, InvalidSchedule } from "./schedule.ts";
@@ -17,7 +18,12 @@ const INSTRUCTIONS = "Dayframe is the user's one and only to-do list, schedule a
   + "\"내일 3시에 치과 넣어 줘\", \"오늘 뭐 해야 돼?\", \"이거 끝냈어\", \"다음 주로 미뤄 줘\", \"운동했어\" or \"물 마셨어\" all mean this app. "
   + "In Dayframe a user's list of tasks is called 목록 (a project in the API). Dates and times are in the user's own time zone. "
   + "Call list_tasks or list_habits to get IDs before changing anything. add_task takes the user's words as they are, "
-  + "in Korean or English, for example \"내일 저녁 7시 운동 매주 월수금 #건강 @외출 p1\". Deleting cannot be undone.";
+  + "in Korean or English, for example \"내일 저녁 7시 운동 매주 월수금 #건강 @외출 p1\". Deleting cannot be undone. "
+  + "A routine (루틴, 하루 일과, \"출근하는 날에는 …\", \"쉬는 날에는 …\") is a set of habits, never a task: add each step with add_habit, "
+  + "in the order of the day. The user's Today screen shows the habits of the kind of day it is: work (주간 근무, an ordinary day at work), "
+  + "duty (24시간 근무, 당직) or rest (쉬는 날, 비번); pass days on add_habit so each kind of day shows only its own steps, and use one habit "
+  + "naming several kinds for a step they share. A task without a date, and every subtask, appears only in the 목록 list and never on Today, "
+  + "so do not store a routine or anything meant for today that way. set_day_type says which kind of day a date is.";
 
 type Json = Record<string, unknown>;
 type Api = (request: Request) => Promise<Response>;
@@ -109,6 +115,10 @@ async function openSession(config: SupabaseConfig, userId: string): Promise<stri
 }
 
 interface Context {
+  /** One of the account's private records, the app's own synced settings; null when it was never written. */
+  record<T>(key: RecordKey): Promise<T | null>;
+  /** Rewrites one record from its current value, again when the app saved it in between. */
+  editRecord<T>(key: RecordKey, edit: (current: T | null) => T): Promise<T>;
   call<T>(method: string, path: string, body?: Json): Promise<T>;
   all<T>(path: string): Promise<T[]>;
   timezone(): Promise<string>;
@@ -116,8 +126,31 @@ interface Context {
   me(): Promise<User>;
 }
 
+/** The records the assistant may read and write: how habits are shown, never the diary or anything else. */
+type RecordKey = "dayframe-habit-meta-v1" | "dayframe-day-type-v1" | "dayframe-habit-order-v1";
+
 function context(config: SupabaseConfig, userId: string, api: Api): Context {
   let profile: Promise<User> | undefined;
+  // Read and written as the owner, like the app does: row-level security keeps it to their own rows. Every
+  // write moves the revision on by one, which is how the app's devices learn that the record changed.
+  const records = async (method: string, query: string, body?: Json): Promise<Response> => {
+    const send = async (fresh: boolean) => (config.fetch ?? fetch)(new URL("/rest/v1/dayframe_account_records" + query, config.url), {
+      method,
+      headers: {
+        apikey: config.key, Authorization: "Bearer " + await ownerToken(config, userId, fresh),
+        ...(body ? { "Content-Type": "application/json", Prefer: "return=representation" } : {}),
+      },
+      body: body && JSON.stringify(body), signal: AbortSignal.timeout(15_000),
+    });
+    const response = await send(false);
+    return response.status === 401 ? send(true) : response;
+  };
+  const readRecord = async (key: RecordKey): Promise<{ revision: number; payload: unknown }> => {
+    const response = await records("GET", "?select=revision,payload&record_key=eq." + key);
+    if (!response.ok) throw new Error("Record read failed: " + response.status);
+    const rows = await response.json() as Array<{ revision: number; payload: unknown }>;
+    return rows[0] ?? { revision: 0, payload: null };
+  };
   const send = async (method: string, path: string, body: Json | undefined, fresh: boolean) => api(new Request(
     "https://dayframe.internal/api/v1/" + path, {
       method,
@@ -125,6 +158,22 @@ function context(config: SupabaseConfig, userId: string, api: Api): Context {
       body: body && JSON.stringify(body),
     }));
   const self: Context = {
+    async record<T>(key: RecordKey) {
+      return (await readRecord(key)).payload as T | null;
+    },
+    async editRecord<T>(key: RecordKey, edit: (current: T | null) => T) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const { revision, payload } = await readRecord(key);
+        const next = edit(payload as T | null);
+        const response = revision === 0
+          ? await records("POST", "", { user_id: userId, record_key: key, revision: 1, payload: next as Json })
+          : await records("PATCH", "?record_key=eq." + key + "&revision=eq." + revision, { revision: revision + 1, payload: next as Json });
+        // No row back means the app saved the record first: read it again and redo the change on top.
+        if (response.ok && (await response.json() as unknown[]).length === 1) return next;
+        if (!response.ok && response.status !== 409) throw new Error("Record write failed: " + response.status);
+      }
+      throw new ToolFailure("Dayframe is saving something else right now; try again in a moment");
+    },
     async call<T>(method: string, path: string, body?: Json) {
       // Every path is built from validated IDs; this keeps a missed check from reaching another route.
       if (!/^[a-z-]+(?:\/[A-Za-z0-9-]+)*(?:\?[a-z_]+=[A-Za-z0-9-]+(?:&[a-z_]+=[A-Za-z0-9-]+)*)?$/.test(path)) throw new ToolFailure("Invalid reference");
@@ -174,6 +223,48 @@ const identifier = (value: unknown, field: string): string => {
   if (typeof value !== "string" || !/^[0-9a-f-]{36}$/i.test(value)) throw new ToolFailure(field + " must be an ID returned by a list tool");
   return value.toLowerCase();
 };
+
+type HabitLook = HabitDayFields & { timeOfDay?: string; minutes?: number } & Json;
+type HabitLooks = Record<string, HabitLook | undefined>;
+const TIMES_OF_DAY = ["morning", "afternoon", "evening"];
+
+/** `days` as an assistant gives it: a list of work, duty and rest. Undefined when left out; all three or none means every day. */
+function dayKinds(value: unknown): DayKind[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((kind) => !DAY_KINDS.includes(kind))) {
+    throw new ToolFailure("days must be a list of work, duty and rest; leave it empty for every day");
+  }
+  return DAY_KINDS.filter((kind) => value.includes(kind));
+}
+
+/** The part of a habit's look that the arguments change; a key set to undefined is taken away. */
+function lookPatch(args: Json): Record<string, unknown> | null {
+  const patch: Record<string, unknown> = {};
+  const kinds = dayKinds(args.days);
+  if (kinds) Object.assign(patch, dayFields(kinds));
+  if (args.time_of_day !== undefined) {
+    if (args.time_of_day !== "any" && !TIMES_OF_DAY.includes(args.time_of_day as string)) {
+      throw new ToolFailure("time_of_day must be morning, afternoon, evening or any");
+    }
+    patch.timeOfDay = args.time_of_day === "any" ? undefined : args.time_of_day;
+  }
+  if (args.minutes !== undefined) {
+    if (typeof args.minutes !== "number" || args.minutes < 0 || args.minutes > 1440) throw new ToolFailure("minutes must be 0–1440");
+    patch.minutes = Math.floor(args.minutes) || undefined;
+  }
+  return Object.keys(patch).length ? patch : null;
+}
+
+function withLook(looks: HabitLooks | null, habitId: string, patch: Record<string, unknown>): HabitLooks {
+  const look: Record<string, unknown> = { ...looks?.[habitId], ...patch };
+  for (const key of Object.keys(look)) if (look[key] === undefined) delete look[key];
+  return { ...looks, [habitId]: look as HabitLook };
+}
+
+const lookOf = (look: HabitLook | undefined) => ({
+  days: habitKinds(look) ?? "every day",
+  ...(look?.timeOfDay ? { time_of_day: look.timeOfDay } : {}), ...(look?.minutes ? { minutes: look.minutes } : {}),
+});
 
 function localDue(task: Pick<Task, "due_at" | "all_day" | "timezone">): string | null {
   if (!task.due_at) return null;
@@ -270,6 +361,14 @@ interface Tool {
 const object = (properties: Json = {}, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
 const taskId = { type: "string", description: "Task ID from list_tasks" };
 const habitId = { type: "string", description: "Habit ID from list_habits" };
+const habitLook = {
+  days: {
+    type: "array", items: { type: "string", enum: ["work", "duty", "rest"] },
+    description: "The kinds of day the habit shows on Today: work (주간 근무), duty (24시간 근무, 당직), rest (쉬는 날). Any day at work is [\"work\", \"duty\"]. Empty or left out: every day.",
+  },
+  time_of_day: { type: "string", enum: ["morning", "afternoon", "evening", "any"], description: "Where in the day it belongs" },
+  minutes: { type: "integer", minimum: 0, maximum: 1440, description: "How long one sitting takes; 0 for no set length" },
+};
 const read = { readOnlyHint: true, openWorldHint: false } as const;
 const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
 const destroy = { readOnlyHint: false, destructiveHint: true, openWorldHint: false } as const;
@@ -437,11 +536,22 @@ export const tools: Tool[] = [
   },
   {
     name: "list_habits", title: "List habits", annotations: read,
-    description: "Lists the user's habits (습관, 루틴) with today's progress and the current streak.",
+    description: "Lists the user's habits (습관, 루틴) in the order Today shows them, with today's progress, the current streak, the kinds of day each belongs to "
+      + "and whether it shows today. day_type is the kind of day today is (work 주간 근무, duty 24시간 근무, rest 쉬는 날).",
     inputSchema: object(),
     async run(api) {
-      const habits = (await api.all<Habit>("habits")).filter((habit) => !habit.archived_at);
+      const [every, looks, dayType, order, timezone] = await Promise.all([
+        api.all<Habit>("habits"), api.record<HabitLooks>("dayframe-habit-meta-v1"),
+        api.record<{ kinds?: Record<string, DayKind> }>("dayframe-day-type-v1"), api.record<string[]>("dayframe-habit-order-v1"), api.timezone(),
+      ]);
+      const rank = new Map((Array.isArray(order) ? order : []).map((id, index) => [id, index]));
+      // As the app lists them: the order the user (or add_habit) set, then any other habit, newest first.
+      const habits = every.filter((habit) => !habit.archived_at)
+        .map((habit, index) => ({ habit, index, rank: rank.get(habit.id) ?? rank.size }))
+        .sort((a, b) => a.rank - b.rank || a.index - b.index).map((entry) => entry.habit);
+      const kindToday = dayKindOn(Temporal.Now.plainDateISO(timezone).toString(), dayType?.kinds ?? {});
       return {
+        day_type: kindToday,
         habits: await Promise.all(habits.map(async (habit) => {
           const today = Temporal.Now.plainDateISO(habit.timezone).toString();
           const [logs, stats] = await Promise.all([
@@ -450,6 +560,7 @@ export const tools: Tool[] = [
           const log = logs.items.find((item) => item.log_date === today);
           return {
             id: habit.id, name: habit.name, cadence: habit.cadence, target: habit.target_count, today,
+            ...lookOf(looks?.[habit.id]), shows_today: habitApplies(looks?.[habit.id], kindToday),
             today_status: log?.status ?? "not logged", today_count: log?.count ?? 0,
             period_count: stats.current_period_count, streak: stats.current_streak, longest_streak: stats.longest_streak,
           };
@@ -459,16 +570,65 @@ export const tools: Tool[] = [
   },
   {
     name: "add_habit", title: "Add a habit", annotations: write,
-    description: "Creates a habit. cadence is daily (target_count times a day) or weekly (target_count days a week). These cannot be changed later.",
+    description: "Creates a habit, which shows on the user's Today screen every day it belongs to. This is how a routine (루틴, 하루 일과) is stored: one habit per step, "
+      + "added in the order of the day, with days saying which kinds of day it is for (\"출근하는 날 루틴\" is days [\"work\", \"duty\"], \"쉬는 날 루틴\" is [\"rest\"]). "
+      + "cadence is daily (target_count times a day, so \"뽀모도로 3세트\" is target_count 3) or weekly (target_count days a week). cadence and target_count cannot be changed later.",
     inputSchema: object({
       name: { type: "string" }, cadence: { type: "string", enum: ["daily", "weekly"] }, target_count: { type: "integer", minimum: 1, maximum: 100 },
+      ...habitLook,
     }, ["name"]),
     async run(api, args) {
+      // Checked before anything is created, so a bad value does not leave a habit behind without its days.
+      const patch = lookPatch(args);
+      const before = await api.all<Habit>("habits");
       const habit = await api.call<Habit>("POST", "habits", {
         name: text(args.name, "name", 120), cadence: cadence(args.cadence), timezone: await api.timezone(),
         ...(typeof args.target_count === "number" ? { target_count: Math.floor(args.target_count) } : {}),
       });
-      return { added: { id: habit.id, name: habit.name, cadence: habit.cadence, target: habit.target_count } };
+      // Placed last, so the steps of a routine stay in the order they were added. Without an order of their own
+      // the app lists habits newest first, which is the order the earlier ones are pinned in here.
+      await api.editRecord<string[]>("dayframe-habit-order-v1", (current) => {
+        const known = Array.isArray(current) ? current.filter((id) => typeof id === "string" && id !== habit.id) : [];
+        const placed = new Set(known);
+        return [...known, ...before.map((item) => item.id).filter((id) => !placed.has(id)), habit.id];
+      });
+      const looks = patch ? await api.editRecord<HabitLooks>("dayframe-habit-meta-v1", (current) => withLook(current, habit.id, patch)) : null;
+      return { added: { id: habit.id, name: habit.name, cadence: habit.cadence, target: habit.target_count, ...lookOf(looks?.[habit.id]) } };
+    },
+  },
+  {
+    name: "update_habit", title: "Change a habit", annotations: { ...write, idempotentHint: true },
+    description: "Renames a habit or changes the kinds of day it shows on (\"이건 쉬는 날에만\", \"출근하는 날에만 나오게\"), its time of day or its length. Only the fields given change.",
+    inputSchema: object({ habit_id: habitId, name: { type: "string" }, ...habitLook }, ["habit_id"]),
+    async run(api, args) {
+      const id = identifier(args.habit_id, "habit_id");
+      const patch = lookPatch(args);
+      const name = args.name === undefined ? null : text(args.name, "name", 120);
+      if (!patch && !name) throw new ToolFailure("Nothing to change: pass at least one field besides habit_id");
+      let habit = await api.call<Habit>("GET", "habits/" + id);
+      if (name) habit = await api.call<Habit>("PATCH", "habits/" + id, { name });
+      const looks = patch ? await api.editRecord<HabitLooks>("dayframe-habit-meta-v1", (current) => withLook(current, id, patch))
+        : await api.record<HabitLooks>("dayframe-habit-meta-v1");
+      return { updated: { id, name: habit.name, cadence: habit.cadence, target: habit.target_count, ...lookOf(looks?.[id]) } };
+    },
+  },
+  {
+    name: "set_day_type", title: "Set the kind of day", annotations: { ...write, idempotentHint: true },
+    description: "Says which kind of day a date is (\"오늘 24시간 근무야\", \"내일 쉬는 날이야\", \"오늘 출근해\"): work (주간 근무), duty (24시간 근무, 당직) or rest (쉬는 날). "
+      + "Today then shows that day's habits. Until set, Monday to Friday are work, weekends rest, and the day after a duty day is rest. date is YYYY-MM-DD and defaults to today.",
+    inputSchema: object({ type: { type: "string", enum: ["work", "duty", "rest"] }, date: { type: "string", description: "YYYY-MM-DD" } }, ["type"]),
+    async run(api, args) {
+      if (!DAY_KINDS.includes(args.type as DayKind)) throw new ToolFailure("type must be work, duty or rest");
+      if (args.date !== undefined && (typeof args.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(args.date))) {
+        throw new ToolFailure("date must be YYYY-MM-DD");
+      }
+      const date = Temporal.PlainDate.from(args.date ?? Temporal.Now.plainDateISO(await api.timezone()), { overflow: "reject" }).toString();
+      await api.editRecord<{ kinds?: Record<string, DayKind>; auto?: string[] }>("dayframe-day-type-v1", (current) => {
+        // The app keeps the last sixty days it was told about; the same here.
+        const kept = Object.entries(current?.kinds ?? {}).filter(([day]) => day !== date).sort(([a], [b]) => a.localeCompare(b)).slice(-59);
+        return { auto: [], ...current, kinds: { ...Object.fromEntries(kept), [date]: args.type as DayKind } };
+      });
+      return { date, day_type: args.type };
     },
   },
   {
@@ -506,8 +666,14 @@ export const tools: Tool[] = [
     async run(api, args) {
       const id = identifier(args.habit_id, "habit_id");
       const habit = await api.call<Habit>("GET", "habits/" + id);
-      if (args.mode === "delete") await api.call("DELETE", "habits/" + id);
-      else if (args.mode === "archive") await api.call("PATCH", "habits/" + id, { archive: true });
+      if (args.mode === "delete") {
+        await api.call("DELETE", "habits/" + id);
+        // What the app remembered about it goes too; a failure here leaves only an unused entry behind.
+        await api.editRecord<HabitLooks>("dayframe-habit-meta-v1", (current) => {
+          const { [id]: _gone, ...rest } = current ?? {};
+          return rest;
+        }).catch(() => {});
+      } else if (args.mode === "archive") await api.call("PATCH", "habits/" + id, { archive: true });
       else throw new ToolFailure("mode must be archive or delete");
       return { [args.mode === "delete" ? "deleted" : "archived"]: habit.name };
     },

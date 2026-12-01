@@ -8,7 +8,7 @@ export interface PlanHabit {
   app?: string;
   /** Its length in minutes; absent means it lasts until the owner marks it done. */
   minutes?: number;
-  /** False when it is not for today (출근 / 쉬는 날) or is already done today. */
+  /** False when it is not for today (주간 근무 / 24시간 근무 / 쉬는 날) or is already done today. */
   open: boolean;
 }
 

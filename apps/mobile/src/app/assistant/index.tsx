@@ -55,6 +55,10 @@ export default function AssistantHub() {
 
   useKeyHandler(
     (event) => {
+      if (matchesCombo(event, 'mod+enter')) {
+        if (!event.repeat) submitPrompt();
+        return true;
+      }
       if (event.editing) return false;
       if (!event.ctrl && !event.alt && !event.meta && !event.shift && ['1', '2', '3', '4', '5'].includes(event.key)) {
         const route = SHORTCUT_ROUTES[Number(event.key) - 1];
@@ -102,15 +106,15 @@ export default function AssistantHub() {
 
       {hasKey ? (
         <View style={[styles.promptBar, { backgroundColor: colors.surfaceMuted }]}>
-          <AiIcon size={18} color={colors.accentText} />
+          <View style={styles.promptIcon}><AiIcon size={18} color={colors.accentText} /></View>
           <TextInput
             value={prompt}
             onChangeText={setPrompt}
             placeholder="무엇을 도와드릴까요?"
             placeholderTextColor={colors.textFaint}
             accessibilityLabel="무엇을 도와드릴까요?"
-            returnKeyType="send"
-            onSubmitEditing={submitPrompt}
+            multiline
+            submitBehavior="newline"
             style={[styles.promptInput, { color: colors.text, fontFamily }]}
           />
           <Pressable
@@ -152,7 +156,7 @@ const styles = StyleSheet.create({
   },
   promptBar: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     gap: space.sm,
     borderRadius: radius.lg,
     paddingLeft: space.md,
@@ -160,10 +164,14 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     minHeight: 52,
   },
+  promptIcon: { height: 36, justifyContent: 'center' },
   promptInput: {
     flex: 1,
     fontSize: 15,
+    minHeight: 36,
+    maxHeight: 160,
     paddingVertical: 6,
+    textAlignVertical: 'center',
   },
   sendBtn: {
     width: 36,

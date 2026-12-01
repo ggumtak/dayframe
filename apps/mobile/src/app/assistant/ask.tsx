@@ -14,6 +14,9 @@ import { COMMAND_SYSTEM, type CommandHabitInput, type CommandTaskInput, commandU
 import { type CommandAction, type CommandActionKind, type CommandReply, commandSchema } from '@/features/ai/schemas';
 import { nowContext, parseHHMM, parseIsoDate } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
+import { dayFields, habitDaysLabel } from '@/features/dayType/model';
+import { deleteHabitMeta, setHabitMeta } from '@/features/habits/habitMeta';
+import { habitOrder } from '@/features/habits/habitOrder';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
 import { leadLabel } from '@/features/reminders/lead';
 import { type ReminderOverrides, setHabitReminder, setTaskReminder, useReminderOverrides } from '@/features/reminders/overrides';
@@ -176,9 +179,10 @@ function describeAction(
     const reminder = action.habitReminderTime && action.habitReminderTime !== 'off'
       ? `${formatClock(action.habitReminderTime, timeFormat)} 알림`
       : null;
+    const days = action.habitDays ? habitDaysLabel(dayFields(action.habitDays)) : null;
     return {
       title: action.title ?? '새 습관',
-      detail: [cadence, reminder].filter(Boolean).join(' · '),
+      detail: [cadence, days, reminder].filter(Boolean).join(' · '),
       priority: null,
       subtasks: [],
       danger: false,
@@ -333,6 +337,7 @@ export default function AskAssistant() {
     const applied: string[] = [];
     const placed = new Map<string, number>();
     const undoSteps: (() => void)[] = [];
+    const newHabitIds: string[] = [];
     let appliedCount = 0;
     let allUndoable = true;
 
@@ -493,9 +498,15 @@ export default function AskAssistant() {
         if (action.habitReminderTime && action.habitReminderTime !== 'off') {
           setHabitReminder(habitId, action.habitReminderTime);
         }
+        // The kinds of day it shows on, so a routine for 출근 or 쉬는 날 lands on 오늘 on those days only.
+        if (action.habitDays || action.habitTimeOfDay) {
+          setHabitMeta(habitId, { ...dayFields(action.habitDays ?? undefined), timeOfDay: action.habitTimeOfDay ?? undefined });
+        }
+        newHabitIds.push(habitId);
         undoSteps.push(() => {
           habitActions.remove(habitId);
           setHabitReminder(habitId, null);
+          deleteHabitMeta(habitId);
         });
         appliedCount += 1;
       } else if (action.kind === 'set_habit_reminder' && action.habitId && action.habitReminderTime) {
@@ -516,6 +527,12 @@ export default function AskAssistant() {
     if (appliedCount === 0) {
       showToast('적용할 수 있는 항목이 없습니다.');
       return;
+    }
+    if (newHabitIds.length) {
+      // Placed after the habits already there, in the order given, so a routine keeps the order of its day.
+      const previousOrder = habitOrder.get();
+      habitOrder.set([...(allHabits ?? []).map((habit) => habit.id), ...newHabitIds]);
+      undoSteps.push(() => habitOrder.set(previousOrder));
     }
 
     haptic.success();

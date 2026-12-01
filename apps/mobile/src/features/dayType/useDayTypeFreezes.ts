@@ -24,7 +24,7 @@ export function useDayTypeFreezes(habits: Habit[], details: ReturnType<typeof us
     const today = Temporal.PlainDate.from(todayIso);
     const dates = Array.from({ length: LOOK_BACK_DAYS }, (_, back) => today.subtract({ days: back }).toString());
     const plan = freezePlan(
-      habits.map((habit) => ({ id: habit.id, cadence: habit.cadence, start_date: habit.start_date, days: meta[habit.id]?.days })),
+      habits.map((habit) => ({ id: habit.id, cadence: habit.cadence, start_date: habit.start_date, days: meta[habit.id] })),
       dates, (date) => dayKindOn(date, state.kinds),
       (id, date) => details.get(id)?.logs.find((log) => log.log_date === date)?.status,
       new Set(state.auto),

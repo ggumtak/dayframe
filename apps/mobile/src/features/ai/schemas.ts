@@ -227,6 +227,9 @@ export interface CommandAction {
   habitTarget: number | null;
   /** Normalized 24-hour HH:MM, 'off', or null. */
   habitReminderTime: string | 'off' | null;
+  /** The kinds of day a new habit shows on (주간 근무 / 24시간 근무 / 쉬는 날); null for every day. */
+  habitDays: ('work' | 'duty' | 'rest')[] | null;
+  habitTimeOfDay: 'morning' | 'afternoon' | 'evening' | null;
 }
 
 export interface CommandReply {
@@ -242,8 +245,11 @@ export interface CommandContext {
   today: Temporal.PlainDate;
 }
 
-export const MAX_COMMAND_ACTIONS = 20;
+/** Room for a whole day's routine given in one message. */
+export const MAX_COMMAND_ACTIONS = 40;
 const MAX_REMINDER_MINUTES = 43_200;
+
+const HABIT_DAY_KINDS = ['work', 'duty', 'rest'] as const;
 
 const COMMAND_KINDS: readonly CommandActionKind[] = [
   'add_task', 'update_task', 'complete_task', 'delete_task', 'add_habit', 'set_habit_reminder',
@@ -327,6 +333,10 @@ export function commandSchema({ listNames, taskIds, habitIds, today }: CommandCo
       habit_cadence: nullable({ type: 'string', enum: ['daily', 'weekly'] }),
       habit_target: nullable(int('Target count per period: 1..20 for daily, 1..7 for weekly.')),
       habit_reminder_time: nullable(str('24-hour HH:MM for habit alert, or "off" to turn off.')),
+      // Plain (never null) so the schema gains no more union types: [] and "any" stand for "not set".
+      habit_days: { type: 'array', items: { type: 'string', enum: [...HABIT_DAY_KINDS] },
+        description: 'add_habit only: the kinds of day the habit shows on. [] for every day (and for every other action).' },
+      habit_time_of_day: { type: 'string', enum: ['any', 'morning', 'afternoon', 'evening'] },
     })),
   });
 
@@ -363,6 +373,8 @@ export function parseCommandReply(raw: unknown, { listNames, taskIds, habitIds, 
       habitCadence: null,
       habitTarget: null,
       habitReminderTime: null,
+      habitDays: null,
+      habitTimeOfDay: null,
     };
 
     if (kind === 'add_task') {
@@ -425,12 +437,17 @@ export function parseCommandReply(raw: unknown, { listNames, taskIds, habitIds, 
       const maxTarget = habitCadence === 'weekly' ? 7 : 20;
       const habitTarget = wholeIn(item.habit_target, 1, maxTarget);
       const habitReminderTime = parseHabitReminder(item.habit_reminder_time, false);
+      const days = Array.isArray(item.habit_days)
+        ? HABIT_DAY_KINDS.filter((kind) => (item.habit_days as unknown[]).includes(kind)) : [];
+      const time = item.habit_time_of_day;
       actions.push({
         ...base,
         title,
         habitCadence,
         habitTarget,
         habitReminderTime,
+        habitDays: days.length && days.length < HABIT_DAY_KINDS.length ? days : null,
+        habitTimeOfDay: time === 'morning' || time === 'afternoon' || time === 'evening' ? time : null,
       });
     } else if (kind === 'set_habit_reminder') {
       const habitId = typeof item.habit_id === 'string' && validHabits.has(item.habit_id) ? item.habit_id : null;

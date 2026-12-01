@@ -9,10 +9,17 @@ const defaultOwner = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const token = "A".repeat(43);
 const taskId = "33333333-3333-4333-8333-333333333333";
 const projectId = "11111111-1111-4111-8111-111111111111";
+const newHabitId = "55555555-5555-4555-8555-555555555555";
 
 /** A stand-in for Supabase Auth and PostgREST that records every data request the tools make. */
-async function backend(options: { tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none" } = {}) {
+async function backend(options: {
+  tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none";
+  /** The account's private records by key, and how many writes lose to the app saving first. */
+  records?: Record<string, unknown>; lostWrites?: number;
+} = {}) {
   const owner = options.owner ?? defaultOwner;
+  const records = new Map(Object.entries(options.records ?? {}).map(([key, payload]) => [key, { revision: 3, payload }]));
+  let lostWrites = options.lostWrites ?? 0;
   const hash = await hashToken(token);
   const calls: Array<{ method: string; path: string; query: URLSearchParams; body?: Record<string, unknown>; bearer: string }> = [];
   let links = 0;
@@ -39,6 +46,29 @@ async function backend(options: { tasks?: object[]; habits?: object[]; logs?: ob
     if (path === "/auth/v1/user") return bearer === "owner-session" ? Response.json({ id: owner }) : Response.json({}, { status: 401 });
     assert.equal(bearer, "owner-session", "data requests must run as the connection's owner, never as the service role");
     calls.push({ method, path, query: url.searchParams, body, bearer });
+    if (path === "/rest/v1/dayframe_account_records") {
+      assert.equal(headers.get("apikey"), "anon-key");
+      const key = (url.searchParams.get("record_key") ?? "eq." + body?.record_key).slice(3);
+      const row = records.get(key);
+      if (method === "GET") return Response.json(row ? [row] : []);
+      if (lostWrites > 0) {
+        // The app saved the record a moment earlier: nothing matches the revision that was read.
+        lostWrites--;
+        records.set(key, { revision: (row?.revision ?? 0) + 1, payload: row?.payload ?? {} });
+        return method === "POST" ? Response.json({}, { status: 409 }) : Response.json([]);
+      }
+      if (method === "POST") {
+        if (row) return Response.json({}, { status: 409 });
+        assert.deepEqual([body.user_id, body.revision], [owner, 1]);
+        records.set(key, { revision: 1, payload: body.payload });
+        return Response.json([body], { status: 201 });
+      }
+      if (!row || url.searchParams.get("revision") !== "eq." + row.revision) return Response.json([]);
+      assert.equal(body.revision, row.revision + 1);
+      records.set(key, { revision: body.revision, payload: body.payload });
+      return Response.json([body]);
+    }
+    if (path === "/rest/v1/habits" && method === "POST") return Response.json([{ id: newHabitId, target_count: 1, archived_at: null, ...body }]);
     if (path === "/rest/v1/users") return Response.json([{ id: owner, timezone: "Asia/Seoul", new_task_date: options.newTaskDate ?? "today" }]);
     if (path === "/rest/v1/projects") return Response.json(method === "POST" ? [{ id: projectId, ...body }] : []);
     if (path === "/rest/v1/tasks" && method === "POST") {
@@ -47,6 +77,7 @@ async function backend(options: { tasks?: object[]; habits?: object[]; logs?: ob
     if (path === "/rest/v1/tasks" && method === "DELETE") return new Response(null, { status: 204 });
     if (path === "/rest/v1/tasks") return Response.json(options.tasks ?? []);
     if (path === "/rest/v1/habits") return Response.json(options.habits ?? []);
+    if (path === "/rest/v1/rpc/habit_stats") return Response.json([{ current_period_count: 0, current_streak: 0, longest_streak: 0 }]);
     if (path === "/rest/v1/habit_logs" && method === "POST") return Response.json([body]);
     if (path === "/rest/v1/habit_logs") return Response.json(options.logs ?? []);
     return Response.json([]);
@@ -64,7 +95,7 @@ async function backend(options: { tasks?: object[]; habits?: object[]; logs?: ob
     const { body } = await rpc("tools/call", { name, arguments: args });
     return { isError: body.result.isError === true, text: body.result.content[0].text as string };
   };
-  return { handler, calls, rpc, call, links: () => links };
+  return { handler, calls, rpc, call, links: () => links, record: (key: string) => records.get(key) };
 }
 
 test("a connection URL is the only credential and unknown ones are refused without a sign-in challenge", async () => {
@@ -317,4 +348,79 @@ test("log_habit without a count adds one to the day's total instead of resetting
   const skipped = await backend({ habits: [habit], logs: [{ habit_id: habitId, log_date: today, status: "skipped", count: 0 }] });
   await skipped.call("log_habit", { habit_id: habitId });
   assert.deepEqual([...sent(fresh.calls), ...sent(full.calls), ...sent(skipped.calls)], [1, 100, 1]);
+});
+
+test("a routine is stored as habits that say which kinds of day they belong to", async () => {
+  const older = "44444444-4444-4444-8444-444444444444";
+  const habit = { id: older, name: "명상", cadence: "daily", target_count: 1, timezone: "Asia/Seoul", archived_at: null };
+  const { call, record } = await backend({ habits: [habit], records: { "dayframe-habit-meta-v1": { [older]: { emoji: "🧘", days: "rest" } } } });
+
+  const added = JSON.parse((await call("add_habit", { name: "발성 연습", days: ["duty", "work"], time_of_day: "morning", minutes: 25 })).text).added;
+  assert.deepEqual([added.days, added.time_of_day, added.minutes], [["work", "duty"], "morning", 25]);
+  // Any day at work is what versions before 24시간 근무 called "work"; the other habit's own look is untouched.
+  assert.deepEqual(record("dayframe-habit-meta-v1"), { revision: 4, payload: {
+    [older]: { emoji: "🧘", days: "rest" }, [newHabitId]: { days: "work", timeOfDay: "morning", minutes: 25 },
+  } });
+  // New habits go last, after the ones already there, so the steps of a routine keep the order they were added in.
+  assert.deepEqual(record("dayframe-habit-order-v1"), { revision: 1, payload: [older, newHabitId] });
+
+  // A mix the old field cannot say keeps the exact set next to its nearest old answer.
+  const mixed = JSON.parse((await call("update_habit", { habit_id: older, days: ["work", "rest"] })).text).updated;
+  assert.deepEqual(mixed.days, ["work", "rest"]);
+  assert.deepEqual((record("dayframe-habit-meta-v1")!.payload as Record<string, unknown>)[older], { emoji: "🧘", kinds: ["work", "rest"] });
+  const single = await call("update_habit", { habit_id: older, days: ["duty"], time_of_day: "any" });
+  assert.deepEqual(JSON.parse(single.text).updated.days, ["duty"]);
+  assert.deepEqual((record("dayframe-habit-meta-v1")!.payload as Record<string, unknown>)[older], { emoji: "🧘", days: "work", kinds: ["duty"] });
+  // All three kinds, or none, is every day.
+  assert.equal(JSON.parse((await call("update_habit", { habit_id: older, days: ["work", "duty", "rest"] })).text).updated.days, "every day");
+  assert.deepEqual((record("dayframe-habit-meta-v1")!.payload as Record<string, unknown>)[older], { emoji: "🧘" });
+
+  // A bad value is refused before anything is created.
+  const refused = await backend();
+  assert.equal((await refused.call("add_habit", { name: "운동", days: ["holiday"] })).isError, true);
+  assert.equal((await refused.call("update_habit", { habit_id: older })).isError, true);
+  assert.equal(refused.calls.filter((item) => item.method !== "GET").length, 0);
+});
+
+test("a record the app saved in between is read again instead of overwritten", async () => {
+  const { call, record } = await backend({ lostWrites: 2, records: { "dayframe-habit-order-v1": ["a"] } });
+  assert.equal((await call("add_habit", { name: "안키", days: ["rest"] })).isError, false);
+  assert.deepEqual(record("dayframe-habit-order-v1")!.payload, ["a", newHabitId]);
+  assert.deepEqual(record("dayframe-habit-meta-v1")!.payload, { [newHabitId]: { days: "rest" } });
+  const busy = await backend({ lostWrites: 9 });
+  const failed = await busy.call("set_day_type", { type: "rest" });
+  assert.deepEqual([failed.isError, /try again/.test(failed.text)], [true, true]);
+});
+
+test("the kind of day decides which habits show today", async () => {
+  const today = Temporal.Now.plainDateISO("Asia/Seoul");
+  const [dutyOnly, restOnly, daily] = ["44444444-4444-4444-8444-444444444441", "44444444-4444-4444-8444-444444444442", "44444444-4444-4444-8444-444444444443"];
+  const habit = (id: string, name: string) => ({ id, name, cadence: "daily", target_count: 1, timezone: "Asia/Seoul", archived_at: null });
+  const { call, record } = await backend({
+    habits: [habit(daily, "아침 안키"), habit(restOnly, "빨래"), habit(dutyOnly, "명상")],
+    records: {
+      "dayframe-habit-meta-v1": { [dutyOnly]: { days: "work", kinds: ["duty"] }, [restOnly]: { days: "rest" } },
+      "dayframe-habit-order-v1": [dutyOnly, daily],
+      "dayframe-day-type-v1": { kinds: { "2020-01-01": "work" }, auto: ["x|2020-01-01"] },
+    },
+  });
+  assert.equal(JSON.parse((await call("set_day_type", { type: "duty" })).text).date, today.toString());
+  assert.deepEqual(record("dayframe-day-type-v1")!.payload,
+    { kinds: { "2020-01-01": "work", [today.toString()]: "duty" }, auto: ["x|2020-01-01"] });
+  const listed = JSON.parse((await call("list_habits")).text);
+  assert.equal(listed.day_type, "duty");
+  // In the user's own order, then the rest as the app lists them.
+  assert.deepEqual(listed.habits.map((item: { name: string; shows_today: boolean; days: unknown }) => [item.name, item.shows_today, item.days]),
+    [["명상", true, ["duty"]], ["아침 안키", true, "every day"], ["빨래", false, ["rest"]]]);
+
+  // The day after a 24시간 근무 is a day off unless the user says otherwise.
+  const tomorrow = today.add({ days: 1 }).toString();
+  assert.equal((await call("set_day_type", { type: "holiday" })).isError, true);
+  assert.equal((await call("set_day_type", { type: "rest", date: "2026-02-30" })).isError, true);
+  await call("set_day_type", { type: "work", date: tomorrow });
+  assert.equal((record("dayframe-day-type-v1")!.payload as { kinds: Record<string, string> }).kinds[tomorrow], "work");
+
+  // Deleting a habit takes what the app remembered about it along.
+  await call("remove_habit", { habit_id: restOnly, mode: "delete" });
+  assert.deepEqual(Object.keys(record("dayframe-habit-meta-v1")!.payload as object), [dutyOnly]);
 });

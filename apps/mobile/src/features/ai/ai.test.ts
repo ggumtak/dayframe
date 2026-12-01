@@ -368,7 +368,8 @@ test('parseCommandReply validates all 6 action kinds, normalizes fields, and dro
       { kind: 'delete_task', task_id: 't3' },
       { kind: 'delete_task', task_id: 'ghost' },
       // add_habit valid + empty title
-      { kind: 'add_habit', title: '물 마시기', habit_cadence: 'daily', habit_target: 8, habit_reminder_time: '8:05' },
+      { kind: 'add_habit', title: '물 마시기', habit_cadence: 'daily', habit_target: 8, habit_reminder_time: '8:05',
+        habit_days: ['duty', 'work', 'holiday'], habit_time_of_day: 'morning' },
       { kind: 'add_habit', title: '', habit_cadence: 'weekly', habit_target: 3 },
       // set_habit_reminder valid (off) + invalid id + invalid time
       { kind: 'set_habit_reminder', habit_id: 'h1', habit_reminder_time: 'off' },
@@ -386,17 +387,17 @@ test('parseCommandReply validates all 6 action kinds, normalizes fields, and dro
   assert.deepEqual(parsed.actions[0], {
     kind: 'add_task', taskId: null, habitId: null, title: '치과 예약', date: '2026-11-24', minutes: 900,
     durationMinutes: 60, priority: 2, list: '개인', notes: '보험증 챙기기', subtasks: ['접수'],
-    reminderMinutes: 30, habitCadence: null, habitTarget: null, habitReminderTime: null,
+    reminderMinutes: 30, habitCadence: null, habitTarget: null, habitReminderTime: null, habitDays: null, habitTimeOfDay: null,
   });
   assert.deepEqual(parsed.actions[1], {
     kind: 'update_task', taskId: 't1', habitId: null, title: null, date: 'clear', minutes: null,
     durationMinutes: 'clear', priority: null, list: 'inbox', notes: null, subtasks: [],
-    reminderMinutes: 'off', habitCadence: null, habitTarget: null, habitReminderTime: null,
+    reminderMinutes: 'off', habitCadence: null, habitTarget: null, habitReminderTime: null, habitDays: null, habitTimeOfDay: null,
   });
   assert.deepEqual(parsed.actions[2], {
     kind: 'update_task', taskId: 't2', habitId: null, title: null, date: null, minutes: 'clear',
     durationMinutes: null, priority: null, list: null, notes: null, subtasks: [],
-    reminderMinutes: 0, habitCadence: null, habitTarget: null, habitReminderTime: null,
+    reminderMinutes: 0, habitCadence: null, habitTarget: null, habitReminderTime: null, habitDays: null, habitTimeOfDay: null,
   });
   assert.equal(parsed.actions[3].kind, 'complete_task');
   assert.equal(parsed.actions[3].taskId, 't2');
@@ -405,12 +406,12 @@ test('parseCommandReply validates all 6 action kinds, normalizes fields, and dro
   assert.deepEqual(parsed.actions[5], {
     kind: 'add_habit', taskId: null, habitId: null, title: '물 마시기', date: null, minutes: null,
     durationMinutes: null, priority: null, list: null, notes: null, subtasks: [],
-    reminderMinutes: null, habitCadence: 'daily', habitTarget: 8, habitReminderTime: '08:05',
+    reminderMinutes: null, habitCadence: 'daily', habitTarget: 8, habitReminderTime: '08:05', habitDays: ['work', 'duty'], habitTimeOfDay: 'morning',
   });
   assert.deepEqual(parsed.actions[6], {
     kind: 'set_habit_reminder', taskId: null, habitId: 'h1', title: null, date: null, minutes: null,
     durationMinutes: null, priority: null, list: null, notes: null, subtasks: [],
-    reminderMinutes: null, habitCadence: null, habitTarget: null, habitReminderTime: 'off',
+    reminderMinutes: null, habitCadence: null, habitTarget: null, habitReminderTime: 'off', habitDays: null, habitTimeOfDay: null,
   });
 
   // Pure question reply with no actions is valid
@@ -430,12 +431,12 @@ test('parseCommandReply validates all 6 action kinds, normalizes fields, and dro
   assert.equal(parseCommandReply({ reply: 'hi' }, ctx), null);
   assert.equal(parseCommandReply({ reply: '', actions: [] }, ctx), null);
 
-  // Caps at 20 actions
+  // Caps at 40 actions: room for a whole day's routine given in one message
   const many = parseCommandReply({
     reply: '많이 추가합니다.',
-    actions: Array.from({ length: 25 }, (_, i) => ({ kind: 'add_task', title: `할 일 ${i}` })),
+    actions: Array.from({ length: 45 }, (_, i) => ({ kind: 'add_task', title: `할 일 ${i}` })),
   }, ctx);
-  assert.equal(many!.actions.length, 20);
+  assert.equal(many!.actions.length, 40);
 });
 
 // ---------------------------------------------------------------------------------------------- prompts

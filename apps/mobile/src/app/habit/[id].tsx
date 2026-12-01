@@ -12,6 +12,7 @@ import { logsByDate } from '@/features/habits/goal';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
+import { dayFields, habitKinds } from '@/features/dayType/model';
 import { deleteHabitMeta, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { Heatmap, heatmapWidth } from '@/features/habits/Heatmap';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
@@ -328,7 +329,7 @@ export default function HabitDetail() {
               onChange={(timeOfDay, after) => setHabitMeta(habit.id, { timeOfDay, after })} />
           ) : null}
           {!habit.archived_at ? (
-            <HabitDaysPicker value={habitMeta[habit.id]?.days} onChange={(days) => setHabitMeta(habit.id, { days })} />
+            <HabitDaysPicker value={habitKinds(habitMeta[habit.id])} onChange={(kinds) => setHabitMeta(habit.id, dayFields(kinds))} />
           ) : null}
           {!habit.archived_at ? (
             <RoutineRunSetup value={habitMeta[habit.id] ?? {}} onChange={({ app, appLabel, minutes }) => setHabitMeta(habit.id, { app, appLabel, minutes })} />
