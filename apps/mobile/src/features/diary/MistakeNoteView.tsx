@@ -85,7 +85,9 @@ function AutoSaveField({
   leadingIcon,
   onSave,
   registerFlusher,
+  autoFocus,
 }: {
+  autoFocus?: boolean;
   value: string;
   placeholder: string;
   accessibilityLabel: string;
@@ -155,6 +157,7 @@ function AutoSaveField({
         maxLength={maxLength}
         onChangeText={handleChange}
         onBlur={flush}
+        autoFocus={autoFocus}
         multiline
         scrollEnabled={false}
         placeholder={placeholder}
@@ -217,6 +220,7 @@ export function MistakeNoteView({
   const resetComposer = composer.replaceText;
   const [composerOpenOnReview, setComposerOpenOnReview] = useState(false);
   const [expandedRawIds, setExpandedRawIds] = useState<Set<string>>(() => new Set());
+  const [openFixIds, setOpenFixIds] = useState<ReadonlySet<string>>(() => new Set());
   const [menuEntry, setMenuEntry] = useState<MistakeEntry | null>(null);
   const [editingEntry, setEditingEntry] = useState<MistakeEntry | null>(null);
   const editDraft = useRef('');
@@ -541,8 +545,10 @@ export function MistakeNoteView({
               const hasDifferentRaw = !!entry.aiSummary && entry.aiSummary.trim() !== entry.rawText.trim();
               const rawExpanded = expandedRawIds.has(entry.id);
               const metaParts = [dayMeta, entry.aiCategory].filter(Boolean).join(' · ');
-              const prevRepeated = idx > 0 && weekEntries[idx - 1].aiRepeated;
-              const showDivider = idx > 0 && !entry.aiRepeated && !prevRepeated;
+              const showDivider = idx > 0;
+              const hasDetails = hasDifferentRaw || (entry.aiRepeated && !!entry.aiRepeatNote);
+              // An empty plan stays a small link until asked for, so a week's mistakes fit on one screen.
+              const showFix = !!entry.fixPlan.trim() || openFixIds.has(entry.id);
 
               return (
                 <View key={entry.id}>
@@ -550,10 +556,7 @@ export function MistakeNoteView({
                   <View
                     style={[
                       styles.entryRow,
-                      entry.aiRepeated && [
-                        styles.repeatedEntryCard,
-                        { backgroundColor: colors.hpSoft, borderLeftColor: colors.danger },
-                      ],
+                      entry.aiRepeated && [styles.repeatedEntry, { borderLeftColor: colors.danger }],
                     ]}>
                     <View style={styles.entryHeaderRow}>
                       <View style={styles.checkboxWrap}>
@@ -596,32 +599,41 @@ export function MistakeNoteView({
                     <View style={styles.entryBody}>
                       <View style={styles.entryMetaLine}>
                         {entry.aiRepeated ? (
-                          <View style={[styles.repeatBadge, { backgroundColor: colors.danger }]}>
-                            <Icon name="repeat" size={11} color={colors.onDanger} />
-                            <Txt variant="caption" style={[styles.repeatBadgeText, { color: colors.onDanger }]}>
-                              반복 실수
-                            </Txt>
+                          <View style={styles.repeatMark} accessible accessibilityLabel="반복 실수">
+                            <Icon name="repeat" size={11} color={colors.danger} />
+                            <Txt variant="caption" tone="danger" style={styles.repeatMarkText}>반복</Txt>
                           </View>
                         ) : null}
                         <Txt variant="meta" tone="faint" tabular numberOfLines={1} style={{ flexShrink: 1 }}>
                           {metaParts}
                           {entry.aiStatus === 'pending' && !entry.aiSummary ? ' · 정리 대기' : ''}
                         </Txt>
-                        {hasDifferentRaw ? (
+                        {hasDetails ? (
                           <Pressable
                             accessibilityRole="button"
-                            accessibilityLabel={rawExpanded ? '원문 접기' : '원문 보기'}
+                            accessibilityLabel={rawExpanded ? '자세히 접기' : '자세히 보기'}
                             accessibilityState={{ expanded: rawExpanded }}
                             hitSlop={6}
                             onPress={() => toggleRawPreview(entry.id)}
                             style={styles.rawToggle}>
-                            <Txt variant="caption" tone="faint">원문</Txt>
+                            <Txt variant="caption" tone="faint">자세히</Txt>
                             <Icon name={rawExpanded ? 'chevron-up' : 'chevron-down'} size={12} color={colors.textFaint} />
+                          </Pressable>
+                        ) : null}
+                        {!showFix ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`${num}번 실수 개선 방법 적기`}
+                            hitSlop={6}
+                            onPress={() => setOpenFixIds((open) => new Set(open).add(entry.id))}
+                            style={styles.rawToggle}>
+                            <Icon name="corner-down-right" size={12} color={colors.accentText} />
+                            <Txt variant="caption" tone="accent">개선 방법</Txt>
                           </Pressable>
                         ) : null}
                       </View>
 
-                      {entry.aiRepeated && entry.aiRepeatNote ? (
+                      {rawExpanded && entry.aiRepeated && entry.aiRepeatNote ? (
                         <View style={styles.repeatNoteRow}>
                           <Icon name="alert-circle" size={13} color={colors.danger} />
                           <Txt variant="small" tone="danger" style={{ flex: 1, fontWeight: '500' }}>
@@ -634,8 +646,9 @@ export function MistakeNoteView({
                         <Txt variant="small" tone="faint" style={styles.rawText}>{entry.rawText}</Txt>
                       ) : null}
 
-                      <AutoSaveField
+                      {showFix ? <AutoSaveField
                         key={`fix-${entry.id}`}
+                        autoFocus={!entry.fixPlan.trim()}
                         value={entry.fixPlan}
                         placeholder="다음엔 어떻게 고쳐나갈까요?"
                         accessibilityLabel={`${num}번 실수 개선 방법`}
@@ -643,7 +656,7 @@ export function MistakeNoteView({
                         leadingIcon="corner-down-right"
                         onSave={(next) => saveMistakeFixPlan(entry.id, next)}
                         registerFlusher={registerFlusher}
-                      />
+                      /> : null}
                     </View>
                   </View>
                 </View>
@@ -834,10 +847,11 @@ const styles = StyleSheet.create({
     fontFamily,
     fontSize: 15,
     lineHeight: 22,
-    minHeight: 88,
+    // One line while empty; it grows with what is written (scrollEnabled is off).
+    minHeight: 48,
     borderRadius: radius.md,
     paddingHorizontal: space.md,
-    paddingVertical: space.md,
+    paddingVertical: space.sm + 2,
   },
   composerActions: {
     flexDirection: 'row',
@@ -893,14 +907,12 @@ const styles = StyleSheet.create({
     gap: space.sm,
   },
   entryRow: {
-    paddingVertical: space.md,
-    gap: space.xs,
+    paddingVertical: space.sm,
+    gap: 2,
   },
-  repeatedEntryCard: {
-    borderLeftWidth: 3,
-    borderRadius: radius.md,
-    paddingHorizontal: space.md,
-    marginVertical: 4,
+  repeatedEntry: {
+    borderLeftWidth: 2,
+    paddingLeft: space.sm,
   },
   entryHeaderRow: {
     flexDirection: 'row',
@@ -926,20 +938,17 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 6,
   },
-  repeatBadge: {
+  repeatMark: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    borderRadius: radius.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    gap: 3,
   },
-  repeatBadgeText: {
+  repeatMarkText: {
     fontWeight: '700',
   },
   entryBody: {
     paddingLeft: 32,
-    gap: space.sm,
+    gap: space.xs,
   },
   entrySummary: {
     lineHeight: 23,
@@ -967,7 +976,7 @@ const styles = StyleSheet.create({
     gap: space.sm,
     borderRadius: radius.md,
     paddingHorizontal: space.md,
-    paddingVertical: space.sm,
+    paddingVertical: 6,
   },
   fixIconWrap: {
     marginTop: 3,
