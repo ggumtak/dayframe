@@ -18,7 +18,8 @@ export type StartupTab = (typeof STARTUP_TABS)[number];
 export const TODAY_BADGE_MODES = ['all', 'overdue', 'off'] as const;
 export type TodayBadgeMode = (typeof TODAY_BADGE_MODES)[number];
 
-export const TODAY_HABITS_POSITIONS = ['top', 'bottom', 'hidden'] as const;
+/** `top` and `bottom` draw the habits as a row of circles; `list` puts them in the task list as rows to tick. */
+export const TODAY_HABITS_POSITIONS = ['top', 'bottom', 'list', 'hidden'] as const;
 export type TodayHabitsPosition = (typeof TODAY_HABITS_POSITIONS)[number];
 
 export const START_OF_WEEK_OPTIONS = ['monday', 'sunday'] as const;

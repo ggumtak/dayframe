@@ -64,7 +64,8 @@ Edit `shots.mjs`. Each entry is `{ name, path, steps? }`:
 ] },
 ```
 
-`drag` (`text` or `label`, `dx`, optional `dy`, `steps`, `release`) is a touch drag sent through CDP, so releasing it
+`drag` (`text` or `label`, `dx`, optional `dy`, `steps`, `release`, `hold` in ms before moving, for rows picked up by a
+long press) is a touch drag sent through CDP, so releasing it
 does not also count as a tap the way a mouse release does on web. After every step the harness waits for the network
 and entrance animations unless the step has `noSettle`; `snap` saves `<name>-<snap>.png` there and then.
 `swipe-shots.mjs` uses these for the task-row swipe states and tab changes.

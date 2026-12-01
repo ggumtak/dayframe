@@ -4,7 +4,9 @@ import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday } from '@/lib/dates';
-import type { Habit, HabitLog } from '@/lib/shared';
+import { followersOf } from '@/features/tasks/taskChain';
+import { taskLinks } from '@/features/tasks/taskLinks';
+import type { Habit, HabitLog, Task } from '@/lib/shared';
 
 import { dayMet } from './goal';
 import { getHabitMetaMap } from './habitMeta';
@@ -19,5 +21,7 @@ export function openChain(after: string): boolean {
     return h.start_date <= date && (!log || (log.status === 'completed' && !dayMet(h, log)));
   });
   if (hasNext) router.navigate({ pathname: '/habits', params: { after, chainRun: String(Date.now()) } });
+  // A task set to start after this habit shows as the 지금 task on 오늘, so that is where the owner is taken.
+  else if (followersOf(after, (queryClient.getQueryData<Task[]>(keys.tasks) ?? []).map(t => t.id), taskLinks.get()).length) router.navigate('/');
   return hasNext;
 }

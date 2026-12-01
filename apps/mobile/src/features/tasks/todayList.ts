@@ -1,6 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 
 import type { Priority, Task } from '../../lib/shared.ts';
+import type { ChainStatus } from './taskChain.ts';
 
 // Pure derivations for the Today tab (no React Native), so they can be tested with node:test.
 
@@ -247,27 +248,36 @@ export function partitionDailyFocus(
 }
 
 /**
- * The one task the 지금 block offers: the timed task happening now, else the first pinned MIT, else the next timed
- * task today, else the first task of `ordered` (the list as displayed). Null when there is nothing open today.
+ * The one task the 지금 block offers: the timed task happening now, else a task whose start condition was just met
+ * ("명상하기 완료 후"), else the first pinned MIT, else the next timed task today, else the first task of `ordered`
+ * (the list as displayed). A task still waiting for what it follows is never offered. Null when there is nothing
+ * open today, or everything open is waiting.
  */
 export function pickNowTask(
   due: readonly Task[],
   mitTasks: readonly Task[],
   nowMinutes: number,
   ordered: readonly Task[] = [],
+  chain: ReadonlyMap<string, ChainStatus> = NO_CHAIN,
 ): Task | null {
+  const free = (task: Task) => chain.get(task.id) !== 'waiting';
   const timed: { task: Task; start: number }[] = [];
   for (const task of due) {
     const { minutes } = dueParts(task);
-    if (minutes !== null) timed.push({ task, start: minutes });
+    if (minutes !== null && free(task)) timed.push({ task, start: minutes });
   }
   timed.sort((a, b) => a.start - b.start);
   const active = timed.find(({ task, start }) => start <= nowMinutes && nowMinutes < start + (task.duration_minutes ?? 30));
   if (active) return active.task;
-  if (mitTasks.length > 0) return mitTasks[0];
+  const ready = ordered.find((task) => chain.get(task.id) === 'ready') ?? due.find((task) => chain.get(task.id) === 'ready');
+  if (ready) return ready;
+  const mit = mitTasks.find(free);
+  if (mit) return mit;
   const upcoming = timed.find(({ start }) => start >= nowMinutes);
-  return upcoming?.task ?? ordered[0] ?? null;
+  return upcoming?.task ?? ordered.find(free) ?? null;
 }
+
+const NO_CHAIN: ReadonlyMap<string, ChainStatus> = new Map();
 
 /** `tasks` without `task` (same array back when it is not there, so memoised rows keep their props). */
 export function withoutTask(tasks: Task[], task: Task | null): Task[] {

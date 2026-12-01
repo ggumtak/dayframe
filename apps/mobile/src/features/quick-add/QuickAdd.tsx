@@ -22,6 +22,9 @@ import { setTaskReminder } from '@/features/reminders/overrides';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { priorityA11y, priorityLabel, priorityMark, priorityOption } from '@/features/tasks/priority';
+import { useStartChoices } from '@/features/tasks/StartAfter';
+import type { TaskLink } from '@/features/tasks/taskChain';
+import { setTaskLink } from '@/features/tasks/taskLinks';
 import { TemplatesSheet } from '@/features/tasks/TemplatesSheet';
 import {
   describeRecurrence, deviceTimeZone, dueBucket, dueDate, formatDue, formatDurationMinutes, instantFor, logicalToday,
@@ -74,7 +77,7 @@ interface QuickAddValue {
 const QuickAddContext = createContext<QuickAddValue>({ open: () => {}, setScreenDefaults: () => {}, setFabHidden: () => {}, fabHidden: false });
 export const useQuickAdd = () => useContext(QuickAddContext);
 
-type OpenPane = null | 'calendar' | 'project' | 'tag' | 'priority' | 'reminder' | 'more';
+type OpenPane = null | 'calendar' | 'project' | 'tag' | 'priority' | 'reminder' | 'after' | 'more';
 
 const priorities: Priority[] = [1, 2, 3, 4];
 
@@ -232,6 +235,10 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const [calendarMonth, setCalendarMonth] = useState<Temporal.PlainYearMonth | null>(null);
   const [chosenSectionId, setChosenSectionId] = useState<string | null | undefined>(defaults.sectionId);
   const [reminderChoice, setReminderChoice] = useState<TaskReminder | undefined>(undefined);
+  // "명상하기 완료 후": the task or habit this one starts after, saved beside the task once it is created.
+  const [afterChoice, setAfterChoice] = useState<TaskLink | undefined>(undefined);
+  const startChoices = useStartChoices();
+  const afterName = afterChoice ? startChoices.find((choice) => choice.link.id === afterChoice.id)?.name : undefined;
   const [undated, setUndated] = useState(false);
   const [clearedDefaultProject, setClearedDefaultProject] = useState(false);
   const [keepOpenOverride, setKeepOpenOverride] = useState<boolean | null>(defaults.initialKeepOpen ?? null);
@@ -412,6 +419,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     if (lineReminder !== undefined && !overrideParentId) {
       setTaskReminder(id, lineReminder);
     }
+    if (afterChoice && !targetParentId) setTaskLink(id, afterChoice);
     return id;
   };
 
@@ -426,6 +434,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     closePane();
     setSuggestionIndex(0);
     setReminderChoice(undefined);
+    setAfterChoice(undefined);
     if (!isKeepOpenOn) {
       setUndated(false);
       setClearedDefaultProject(false);
@@ -518,6 +527,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     if (savedReminder !== undefined) {
       setTaskReminder(createdId, savedReminder);
     }
+    if (afterChoice && !parent) setTaskLink(createdId, afterChoice);
     afterSubmit([createdId], title, 1, isKeepOpenOn ? undefined : `‘${title}’${josa(title, '을/를')} 추가했습니다.`);
   };
 
@@ -582,7 +592,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
   const togglePane = (pane: Exclude<OpenPane, null | 'calendar'>) => {
     haptic.tap();
-    if (pane !== 'reminder') setPlainText(false);
+    if (pane !== 'reminder' && pane !== 'after') setPlainText(false);
     setCalendarCursor(null);
     setCalendarMonth(null);
     setOpenPane((cur) => (cur === pane ? null : pane));
@@ -839,7 +849,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const effectiveReminder = normalizeReminderForMode(reminderChoice, isTimedDraft);
   const reminderChipLabel = formatReminderChip(reminderChoice, isTimedDraft);
   const hasChips = !!draft && (due || durationLabel || repeat || draft.project || draft.tags.length > 0 || draft.priority < 4 || reminderChipLabel);
-  const showParsedPills = (checklistMode || !isMultiLine) && (hasChips || defaultProjectName || reminderChipLabel || (defaultsToToday && !due));
+  const showParsedPills = (checklistMode || !isMultiLine) && (hasChips || defaultProjectName || reminderChipLabel || afterName || (defaultsToToday && !due));
   const canSend = (plainText ? !!text.trim() : !!parsed) || isMultiLine;
   const nextMonday = todayDate.add({ days: 8 - todayDate.dayOfWeek });
   const hasRawTokens = tokens.length > 0 || plainText;
@@ -1155,6 +1165,26 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           </ScrollView>
         ) : null}
 
+        {openPane === 'after' ? (
+          <ScrollView
+            horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always"
+            contentContainerStyle={{ gap: 6, paddingTop: space.sm }}>
+            {startChoices.map((choice) => (
+              <Chip
+                key={choice.link.kind + choice.link.id}
+                icon={choice.link.kind === 'habit' ? 'repeat' : 'check-circle'}
+                label={choice.name + ' 완료 후'}
+                selected={afterChoice?.id === choice.link.id}
+                onPress={() => {
+                  setAfterChoice(afterChoice?.id === choice.link.id ? undefined : choice.link);
+                  setOpenPane(null);
+                  input.current?.focus();
+                }} />
+            ))}
+            {startChoices.length ? null : <Txt variant="small" tone="muted">연결할 습관이나 오늘 할 일이 아직 없어요.</Txt>}
+          </ScrollView>
+        ) : null}
+
         {openPane === 'more' ? (
           <View style={[styles.paneBox, { backgroundColor: colors.surfaceMuted }]}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6 }}>
@@ -1163,6 +1193,13 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 label="태그"
                 selected={!!draft?.tags.length}
                 onPress={() => togglePane('tag')} />
+              {!parent ? (
+                <Chip
+                  icon="link"
+                  label="시작 조건"
+                  selected={!!afterChoice}
+                  onPress={() => togglePane('after')} />
+              ) : null}
               {!parent ? (
                 <Chip
                   icon="check-square"
@@ -1245,6 +1282,19 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   active={openPane === 'reminder'}
                   onEdit={() => togglePane('reminder')}
                   onClear={() => setReminderChoice(undefined)} />
+              </Animated.View>
+            ) : null}
+
+            {afterName ? (
+              <Animated.View entering={ZoomIn.duration(140)}>
+                <EditablePill
+                  icon="link"
+                  label={afterName + ' 완료 후'}
+                  active={openPane === 'after'}
+                  editLabel="시작 조건 수정"
+                  clearLabel="시작 조건 지우기"
+                  onEdit={() => togglePane('after')}
+                  onClear={() => setAfterChoice(undefined)} />
               </Animated.View>
             ) : null}
 

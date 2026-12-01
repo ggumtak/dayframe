@@ -46,6 +46,7 @@ function summarizePersonalPrefs(prefs: PersonalPrefs): string | undefined {
     parts.push('스와이프');
   }
   if (prefs.todayHabitsPosition === 'top') parts.push('습관 상단');
+  else if (prefs.todayHabitsPosition === 'list') parts.push('습관 목록');
   else if (prefs.todayHabitsPosition === 'hidden') parts.push('습관 숨김');
   if (!prefs.singleKeyShortcuts) parts.push('단일 키 끔');
   return parts.length > 0 ? parts.slice(0, 2).join(' · ') : undefined;

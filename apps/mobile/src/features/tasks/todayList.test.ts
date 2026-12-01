@@ -218,6 +218,20 @@ test('pickNowTask prefers the task happening now, then a pinned MIT, then the ne
   assert.equal(pickNowTask([], [], 720), null);
 });
 
+test('pickNowTask skips a task still waiting for what it follows and offers one whose turn has come', () => {
+  const later = makeTask('later', { due_at: '2026-11-23T05:00:00Z' }); // 14:00
+  const japanese = makeTask('japanese', { due_at: '2026-11-22T15:00:00Z', all_day: true });
+  const mit = makeTask('mit', { due_at: '2026-11-22T15:00:00Z', all_day: true });
+  const waiting = new Map([['japanese', 'waiting' as const]]);
+  const ready = new Map([['japanese', 'ready' as const]]);
+
+  assert.equal(pickNowTask([japanese, later], [], 720, [japanese, later], waiting)?.id, 'later');
+  assert.equal(pickNowTask([japanese], [japanese], 720, [japanese], waiting), null);
+  // Its turn beats a pinned MIT, but not a timed task that is happening right now.
+  assert.equal(pickNowTask([japanese, later], [mit], 720, [mit, japanese, later], ready)?.id, 'japanese');
+  assert.equal(pickNowTask([japanese, later], [mit], 14 * 60 + 10, [mit, japanese, later], ready)?.id, 'later');
+});
+
 test('withoutTask keeps the same array when the task is absent, and dayProgress hides an empty day', () => {
   const a = makeTask('a');
   const b = makeTask('b');

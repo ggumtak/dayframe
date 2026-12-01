@@ -71,14 +71,17 @@ function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress }: {
 }
 
 /**
- * Today's habits in 오늘: one row of circles under a "습관" eyebrow, scrolling sideways when they overflow. A tap checks
- * in exactly as the habit card does (with 실행 취소). Nothing when there are no habits.
+ * Today's habits in 오늘: one row of circles under a "습관" eyebrow, scrolling sideways when they overflow, or with
+ * `asList` one row per habit that reads as part of the task list. A tap checks in exactly as the habit card does
+ * (with 실행 취소). Nothing when there are no habits.
  */
-export function TodayHabits({ habits, details, dates }: {
+export function TodayHabits({ habits, details, dates, asList = false }: {
   habits: Habit[];
   details: ReturnType<typeof useHabitDetails>;
   dates: ReadonlyMap<string, string>;
+  asList?: boolean;
 }) {
+  const { colors } = useTheme();
   const habitMeta = useHabitMetaMap();
   const actions = useHabitActions();
   const [adjusting, setAdjusting] = useState<{ habit: Habit; date: string; todayLog?: HabitLog } | null>(null);
@@ -120,15 +123,33 @@ export function TodayHabits({ habits, details, dates }: {
         actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
       });
     };
+    if (asList) {
+      const count = weekly ? `주 ${Math.min(progress, habit.target_count)}/${habit.target_count}회`
+        : isMultiDaily ? `${todayCount}/${habit.target_count}회` : '매일';
+      return (
+        <Pressable
+          key={habit.id} accessibilityRole="checkbox" accessibilityLabel={checkInLabel(habit, settled, weekly && progress >= habit.target_count)}
+          accessibilityState={{ checked: settled ? true : todayCount > 0 ? 'mixed' : false }}
+          onPress={onPress}
+          style={({ pressed }) => [styles.listRow, { opacity: pressed ? 0.65 : 1, borderBottomColor: colors.border }]}>
+          <Icon name={settled ? 'check-circle' : 'circle'} size={21} color={settled ? colors.accent : colors.control} />
+          <Txt variant="body" tone={settled ? 'muted' : undefined} numberOfLines={1}
+            style={{ flex: 1, textDecorationLine: settled ? 'line-through' : 'none' }}>{habit.name}</Txt>
+          <Txt variant="caption" tone="muted" tabular>{count}</Txt>
+        </Pressable>
+      );
+    }
     return <HabitCircle key={habit.id} habit={habit} emoji={habitMeta[habit.id]?.emoji}
       ratio={todayCount / dayTarget(habit)} settled={settled} weeklyGoalMet={weekly && progress >= habit.target_count}
       onPress={onPress} />;
   });
 
   return (
-    <View style={styles.block}>
-      <Txt variant="eyebrow" tone="faint" accessibilityRole="header" style={styles.eyebrow}>습관</Txt>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>{rows}</ScrollView>
+    <View style={asList ? undefined : styles.block}>
+      {asList ? rows : <>
+        <Txt variant="eyebrow" tone="faint" accessibilityRole="header" style={styles.eyebrow}>습관</Txt>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>{rows}</ScrollView>
+      </>}
       <HabitAdjustSheet
         visible={!!adjusting}
         onClose={() => setAdjusting(null)}
@@ -144,6 +165,10 @@ const styles = StyleSheet.create({
   block: { paddingTop: space.xl },
   eyebrow: { paddingHorizontal: space.lg, paddingBottom: space.md },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingHorizontal: space.lg },
+  listRow: {
+    minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   habitName: { textAlign: 'center' },
   habit: { width: 78, gap: space.xs, alignItems: 'center' },
   circle: { width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center' },

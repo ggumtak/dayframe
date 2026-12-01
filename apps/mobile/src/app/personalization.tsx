@@ -32,6 +32,13 @@ const DAY_START_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 5, label: '새벽 5시' },
 ];
 
+const TODAY_HABITS_OPTIONS: readonly { value: TodayHabitsPosition; label: string }[] = [
+  { value: 'top', label: '동그라미 · 위' },
+  { value: 'bottom', label: '동그라미 · 아래' },
+  { value: 'list', label: '할 일 목록' },
+  { value: 'hidden', label: '숨김' },
+];
+
 const SWIPE_LEFT_OPTIONS: readonly { value: SwipeAction; label: string }[] = [
   { value: 'complete', label: '완료' },
   { value: 'tomorrow', label: '내일로' },
@@ -254,15 +261,17 @@ export default function Personalization() {
         <Group title="오늘 화면">
           <Card style={styles.card}>
             <View style={styles.block}>
-              <Txt variant="body">습관 위치</Txt>
-              <Segmented<TodayHabitsPosition>
-                value={prefs.todayHabitsPosition}
-                onChange={(todayHabitsPosition) => setPersonalPrefs({ todayHabitsPosition })}
-                options={[
-                  { value: 'top', label: '상단' },
-                  { value: 'bottom', label: '하단' },
-                  { value: 'hidden', label: '숨김' },
-                ]} />
+              <Txt variant="body">습관 표시</Txt>
+              <View style={styles.chips}>
+                {TODAY_HABITS_OPTIONS.map((option) => (
+                  <Chip
+                    key={option.value}
+                    label={option.label}
+                    selected={prefs.todayHabitsPosition === option.value}
+                    onPress={() => setPersonalPrefs({ todayHabitsPosition: option.value })} />
+                ))}
+              </View>
+              <Txt variant="small" tone="muted">동그라미는 한 줄에 모아서, 할 일 목록은 할 일 아래에 한 줄씩 보여요.</Txt>
             </View>
           </Card>
         </Group>

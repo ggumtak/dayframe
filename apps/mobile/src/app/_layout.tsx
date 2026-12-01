@@ -71,6 +71,7 @@ function Routes({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="search" options={{ animation: 'fade' }} />
         <Stack.Screen name="completed" />
         <Stack.Screen name="routines" />
+        <Stack.Screen name="habit-order" />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="sign-in" />

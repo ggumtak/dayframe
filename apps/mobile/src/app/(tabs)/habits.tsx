@@ -413,6 +413,7 @@ export default function Habits() {
         <Row icon="plus" label="습관 추가" onPress={() => fromMenu(() => router.push('/habit/new'))} />
         <Row icon="grid" label="한눈에 보기" onPress={() => fromMenu(() => router.push('/habit/overview'))} />
         <Row icon="star" label="습관 갤러리" onPress={() => fromMenu(() => router.push('/routines'))} />
+        {habits.length > 1 ? <Row icon="menu" label="순서 바꾸기" onPress={() => fromMenu(() => router.push('/habit-order'))} /> : null}
         {routineGroups.length ? <Divider /> : null}
         {routineGroups.map((group) => (
           <Row

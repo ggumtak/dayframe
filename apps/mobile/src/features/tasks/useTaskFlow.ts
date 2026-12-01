@@ -10,6 +10,9 @@ import { josa } from '@/lib/josa';
 import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
+import { followersOf } from './taskChain';
+import { taskLinks } from './taskLinks';
+
 /** Formats minutes past midnight as `HH:MM:00` for `recurrence_local_time`. */
 export function localTimeString(minutes: number): string {
   return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0') + ':00';
@@ -92,7 +95,11 @@ export function useTaskFlow() {
       : completedChildren.length > 0
         ? (when ? `다음 일정: ${when} · 하위 작업 ${completedChildren.length}개 초기화` : `완료했습니다. 하위 작업 ${completedChildren.length}개를 초기화했습니다.`)
         : (when ? `다음 일정: ${when}` : '완료했습니다. 다음 일정으로 넘어갑니다.');
-    showToast(message, {
+    // A task set to start after this one is named, so finishing one hands over to the next.
+    const gone = new Set([task.id, ...openDescendants.map((child) => child.id)]);
+    const followerId = followersOf(task.id, openTasks.filter((item) => !gone.has(item.id)).map((item) => item.id), taskLinks.get())[0];
+    const follower = followerId ? openTasks.find((item) => item.id === followerId) : undefined;
+    showToast(follower ? `완료했습니다. 다음: ${follower.title}` : message, {
       actionLabel: '실행 취소',
       onAction: () => {
         undoRpgReward(rpgUndoToken);

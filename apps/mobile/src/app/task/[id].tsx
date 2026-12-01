@@ -15,6 +15,8 @@ import { reminderSummary } from '@/features/reminders/lead';
 import { TaskReminderPicker } from '@/features/reminders/ReminderChips';
 import { useReminderOverrides } from '@/features/reminders/overrides';
 import { useReminderSettings } from '@/features/reminders/settings';
+import { StartAfterSheet, useStartLabel } from '@/features/tasks/StartAfter';
+import { setTaskLink, taskLinks } from '@/features/tasks/taskLinks';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useDailyFocus } from '@/features/tasks/mitStore';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
@@ -121,7 +123,7 @@ function CompletedTask({ task }: { task: Task }) {
   );
 }
 
-type ModalKind = null | 'schedule' | 'duration' | 'repeat' | 'reminder' | 'priority' | 'project' | 'tags' | 'more' | 'breakdown';
+type ModalKind = null | 'schedule' | 'duration' | 'repeat' | 'reminder' | 'after' | 'priority' | 'project' | 'tags' | 'more' | 'breakdown';
 
 const durationPresets = [15, 30, 45, 60, 90, 120, 180] as const;
 
@@ -267,6 +269,8 @@ function TaskEditor({ task }: { task: Task }) {
   const totalSubtasks = subtasks.length + completedSubtasks.length;
   const progressRatio = totalSubtasks > 0 ? completedSubtasks.length / totalSubtasks : 0;
   const isMit = dailyFocus.isMit(task.id);
+  const startLink = taskLinks.useValue()[task.id];
+  const startLabel = useStartLabel(startLink);
   const noteLinks = useMemo(() => extractUrls(notes), [notes]);
 
   const attachedIds = new Set((links ?? []).filter((link) => link.task_id === task.id).map((link) => link.tag_id));
@@ -786,6 +790,9 @@ function TaskEditor({ task }: { task: Task }) {
                   tone={reminderOff ? undefined : 'set'}
                   onPress={() => setSheet('reminder')} />
               ) : null}
+              {!parent && startLabel ? (
+                <Chip icon="link" label={startLabel} tone="set" onPress={() => setSheet('after')} />
+              ) : null}
               {attachedTags.map((tag) => (
                 <Chip key={tag.id} label={'#' + tag.name} tone="set" onPress={() => setSheet('tags')} />
               ))}
@@ -806,6 +813,14 @@ function TaskEditor({ task }: { task: Task }) {
                     detail={isMit ? '고정됨' : '꺼짐'}
                     trailing={isMit ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
                     onPress={handleToggleMit} />
+                ) : null}
+                {!parent ? (
+                  <Row
+                    icon="link"
+                    label="시작 조건"
+                    detail={startLabel ?? '없음'}
+                    trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                    onPress={() => setSheet('after')} />
                 ) : null}
                 <Row
                   icon="clock"
@@ -998,6 +1013,10 @@ function TaskEditor({ task }: { task: Task }) {
           taskId={task.id} allDay={task.all_day} dueAt={task.due_at} timezone={task.timezone}
           repeats={!!task.recurrence_rule} onPicked={() => setSheet(null)} />
       </Sheet>
+
+      <StartAfterSheet
+        visible={sheet === 'after'} taskId={task.id} value={startLink}
+        onChange={(link) => setTaskLink(task.id, link)} onClose={() => setSheet(null)} />
 
       <Sheet visible={sheet === 'priority'} onClose={() => setSheet(null)} title="우선순위">
         {priorities.map((item) => {
