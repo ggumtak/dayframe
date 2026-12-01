@@ -25,7 +25,7 @@ import { loadReminderSettings } from './settings';
  * The Android notification accent (small icon and action text). A native setting the theme cannot reach, so it is the
  * palette's gold, for task and habit alerts alike.
  */
-const NOTIFICATION_COLOR = '#6133B4';
+const NOTIFICATION_COLOR = '#8A6A1E';
 
 const CHANNEL = 'task-reminders';
 const CATEGORY = 'task-actions';

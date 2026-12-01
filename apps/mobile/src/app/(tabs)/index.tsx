@@ -46,7 +46,6 @@ import {
 } from '@/features/tasks/todayList';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
-import { QuickHabitsStrip } from '@/features/rpg/QuickHabitsStrip';
 import { NowBlock } from '@/features/today/NowBlock';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import {
@@ -511,7 +510,6 @@ export default function Today() {
             action={<Button label="다시 시도" kind="secondary" onPress={refresh} />} />
         ) : (
           <>
-            {!selecting ? <QuickHabitsStrip /> : null}
             {top}
             {habitsPosition === 'top' ? <TodayHabits habits={activeHabits} details={habitDetails} dates={habitDates} /> : null}
             {!selecting && !grouped && (flatList.length > 0 || showListHabits) ? (

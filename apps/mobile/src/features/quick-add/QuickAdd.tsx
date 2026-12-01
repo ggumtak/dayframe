@@ -1593,7 +1593,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   }), [fabHidden]);
   const close = useCallback(() => setActive(null), []);
 
-  const showButton = segments[0] === '(tabs)' && segments[1] !== 'diary' && segments[1] !== 'rpg' && !fabHidden;
+  const showButton = segments[0] === '(tabs)' && segments[1] !== 'diary' && !fabHidden;
   const onHabits = showButton && segments[1] === 'habits';
   const quiet = showButton && segments[1] === 'focus';
   const { isActive: focusActive } = useFocusStatus();

@@ -6,7 +6,6 @@ import { Button, Card, Chip, Divider, Icon, IconButton, ProgressBar, Txt } from 
 import { guard } from '@/features/focusGuard/settings';
 import { useHabitActions } from '@/data/habits';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
-import { rewardHabitCheckIn, undoRpgReward } from '@/features/rpg/store';
 import { formatDuration } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
@@ -185,12 +184,10 @@ function RoutineRunnerBody({
       const targetCount = habit.cadence === 'weekly' ? 1 : Math.max(todayCount + 1, habit.target_count);
       haptic.success();
       actions.setLog({ habitId: habit.id, date, status: 'completed', count: targetCount }, false);
-      const rpgToken = rewardHabitCheckIn(habit, { todayIso: date, step: targetCount });
       showToast(checkInMessage(habit, current.progress, targetCount), {
         actionLabel: '실행 취소',
         onAction: () => {
           haptic.light();
-          undoRpgReward(rpgToken);
           actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
         },
       });
@@ -236,14 +233,12 @@ function RoutineRunnerBody({
     if (reaches) haptic.success();
     else haptic.light();
     actions.setLog({ habitId: habit.id, date, status: 'completed', count: nextCount }, false);
-    const rpgToken = rewardHabitCheckIn(habit, { todayIso: date, step: nextCount });
     showToast(
       reaches ? `‘${habit.name}’ 오늘 목표를 달성했습니다!` : `‘${habit.name}’ ${nextCount}/${habit.target_count}회 기록했습니다.`,
       {
         actionLabel: '실행 취소',
         onAction: () => {
           haptic.light();
-          undoRpgReward(rpgToken);
           actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
         },
       },

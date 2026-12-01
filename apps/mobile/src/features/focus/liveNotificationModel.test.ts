@@ -4,7 +4,7 @@ import test from 'node:test';
 import { buildFocusLivePayload, liveNotificationSyncKey } from './liveNotificationModel.ts';
 
 const START = Date.parse('2026-11-30T10:00:00.000Z');
-const ACCENT = '#6133B4';
+const ACCENT = '#8A6A1E';
 
 test('buildFocusLivePayload builds countdown Pomodoro notification with exact target end and progress', () => {
   const spec = buildFocusLivePayload({

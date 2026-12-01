@@ -5,7 +5,6 @@ import { queryClient } from '@/data/client';
 import { useHabitActions } from '@/data/habits';
 import { keys } from '@/data/keys';
 import { dayMet } from '@/features/habits/goal';
-import { rewardHabitCheckIn } from '@/features/rpg/store';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { api } from '@/lib/api';
 import { logicalToday, Temporal } from '@/lib/dates';
@@ -55,7 +54,6 @@ export function useRoutineReconcile(): void {
           if (!dayMet(habit, log)) {
             const count = (log?.status === 'completed' ? log.count : 0) + 1;
             tools.current.habitActions.setLog({ habitId: habit.id, date, status: 'completed', count }, false);
-            rewardHabitCheckIn(habit, { todayIso: date, step: count });
           }
           const seconds = Math.round((step.endedAt - step.startedAt) / 1000);
           if (seconds >= MIN_FOCUS_SECONDS) {

@@ -18,8 +18,6 @@ function tabRoute(name: TabName): Href {
   switch (name) {
     case 'index':
       return '/';
-    case 'rpg':
-      return '/rpg';
     case 'inbox':
       return '/inbox';
     case 'upcoming':
@@ -57,7 +55,7 @@ export function GlobalShortcuts() {
   const handleKey = useCallback(
     (event: HardwareKeyEvent): boolean => {
       const digit =
-        event.key.length === 1 && event.key >= '1' && event.key <= '7' ? Number(event.key) : 0;
+        event.key.length === 1 && event.key >= '1' && event.key <= '6' ? Number(event.key) : 0;
 
       // Always active, including while editing inside a text input.
       if (matchesCombo(event, 'mod+k')) {

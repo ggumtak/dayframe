@@ -5,11 +5,10 @@ import '@/data/habits';
 import '@/data/tasks';
 
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
-import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -27,19 +26,17 @@ import { FocusRuntimeProvider } from '@/features/focus/runtime';
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
 import { QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
-import { RewardBurstOverlay } from '@/features/rpg/RewardBurstOverlay';
-import { RpgDailySync } from '@/features/rpg/RpgDailySync';
-import { preloadRpgStore } from '@/features/rpg/store';
+import { purgeRetiredRecords } from '@/features/sync/purgeRetired';
 import { UpdateProvider } from '@/features/update/useUpdate';
 import { isConfigured } from '@/lib/env';
 import { LayoutProvider, TopChromeInsetContext, useLayout } from '@/lib/layoutContext';
 import { keepPhonesPortrait } from '@/lib/orientation';
 import { runSelfCheck } from '@/lib/selfCheck';
-import { fontExtraLight, ThemeProvider, useTheme } from '@/theme';
+import { ThemeProvider, useTheme } from '@/theme';
 
 installGlobalErrorHandlers();
 preloadDiaryStores();
-preloadRpgStore();
+purgeRetiredRecords();
 void SplashScreen.preventAutoHideAsync();
 keepPhonesPortrait();
 if (process.env.EXPO_PUBLIC_SELF_CHECK === '1') runSelfCheck();
@@ -98,9 +95,7 @@ function SignedInShell() {
         <Routes signedIn />
       </View>
       <BackgroundSync />
-      <RpgDailySync />
       <SignedInToast />
-      <RewardBurstOverlay />
       <GlobalShortcuts />
       <CommandPalette />
       <ShortcutHelpSheet />
@@ -113,44 +108,25 @@ function SignedInToast() {
   const segments = useSegments() as readonly string[];
   const { column } = useLayout();
   const inTabs = segments[0] === '(tabs)';
-  const noFabTab = inTabs && (segments[1] === 'diary' || segments[1] === 'rpg');
+  const onDiaryTab = inTabs && segments[1] === 'diary';
   // Lifts above BatchBar when multi-select hides the FAB, and leaves room for the FAB otherwise;
   // on a tablet it stays inside the centred column.
   return (
     <ToastHost
       bottomOffset={fabHidden ? TAB_BAR_HEIGHT + 92 : TAB_BAR_HEIGHT}
-      rightInset={column.inset + (fabHidden || noFabTab ? 0 : 70)}
+      rightInset={column.inset + (fabHidden || onDiaryTab ? 0 : 70)}
       leftInset={column.inset}
     />
   );
 }
 
-/** How long the splash waits for the ExtraLight task-title face before the app shows with the fallback face. */
-const FONT_WAIT_MS = 1500;
-
-/**
- * Loads the bundled Pretendard ExtraLight face (theme `fontExtraLight`, task titles) at runtime. Ready once the files load, fail to load
- * (text then falls back to the system face) or `FONT_WAIT_MS` passes, so a slow or broken font never holds the app.
- */
-function useTitleFont(): boolean {
-  const [loaded, error] = useFonts({
-    [fontExtraLight]: require('../../assets/fonts/Pretendard-ExtraLight.otf'),
-  });
-  const [timedOut, setTimedOut] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setTimedOut(true), FONT_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, []);
-  return loaded || !!error || timedOut;
-}
-
-function App({ fontsReady }: { fontsReady: boolean }) {
+function App() {
   const { colors, isDark } = useTheme();
   const { account, isLoading } = useSession();
 
   useEffect(() => {
-    if (!isLoading && fontsReady) void SplashScreen.hideAsync();
-  }, [isLoading, fontsReady]);
+    if (!isLoading) void SplashScreen.hideAsync();
+  }, [isLoading]);
 
   if (!isConfigured) {
     return (
@@ -161,7 +137,7 @@ function App({ fontsReady }: { fontsReady: boolean }) {
       </View>
     );
   }
-  if (isLoading || !fontsReady) return <View style={{ flex: 1, backgroundColor: colors.background }} />;
+  if (isLoading) return <View style={{ flex: 1, backgroundColor: colors.background }} />;
 
   const signedIn = !!account;
   const base = isDark ? DarkTheme : DefaultTheme;
@@ -193,7 +169,6 @@ function App({ fontsReady }: { fontsReady: boolean }) {
 export const ErrorBoundary = CrashScreen;
 
 export default function RootLayout() {
-  const fontsReady = useTitleFont();
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
@@ -203,7 +178,7 @@ export default function RootLayout() {
               client={queryClient} persistOptions={persistOptions}
               onSuccess={() => void resumeWrites()}>
               <SessionProvider>
-                <App fontsReady={fontsReady} />
+                <App />
               </SessionProvider>
             </PersistQueryClientProvider>
           </ThemeProvider>

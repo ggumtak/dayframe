@@ -16,7 +16,6 @@ import {
 import { checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { logsByDate } from '@/features/habits/goal';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { rewardFocusSession } from '@/features/rpg/store';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { cancelAlert, scheduleAlert, setQuietAlerts } from '@/lib/alerts';
 import { api } from '@/lib/api';
@@ -494,7 +493,6 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     actions,
     activeSessionPrefs,
     pomodoroRoundsToday,
-    nameOf,
     start,
     beginRest,
     finishToastOptions,
@@ -510,7 +508,6 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       actions,
       activeSessionPrefs,
       pomodoroRoundsToday,
-      nameOf,
       start,
       beginRest,
       finishToastOptions,
@@ -536,12 +533,6 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
           clearActiveSessionMeta(session.id);
           haptic.success();
           const runPrefs = state.activeSessionPrefs;
-          if (planned >= MIN_RECORD_SECONDS) {
-            rewardFocusSession(
-              Math.max(1, Math.round(planned / 60)),
-              state.nameOf(session) ?? modeLabel(runPrefs.mode),
-            );
-          }
           if (session.habit_id && openChain(session.habit_id)) {
             showToast('집중을 마쳤어요. 연결한 루틴을 시작해요.', state.finishToastOptions(session));
             return;
@@ -697,12 +688,6 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     actions.finish({ id: running.id, status: counts ? 'completed' : 'cancelled', ended_at: endedAt });
     setFocusSessionMod(EMPTY_SESSION_MOD);
     clearActiveSessionMeta(running.id);
-    if (counts) {
-      rewardFocusSession(
-        Math.max(1, Math.round(sessionNetSeconds / 60)),
-        nameOf(running) ?? modeLabel(activeMode),
-      );
-    }
     if (taskCompleted) return; // Keep the task's undo action and skip the break.
     if (counts) {
       showToast(
@@ -716,7 +701,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     } else if (status === 'completed') {
       showToast('1분 미만 집중은 기록되지 않습니다.');
     }
-  }, [actions, activeMod, activeMode, activeSessionPrefs, beginRest, finishToastOptions, isRunningStopwatch, nameOf, pomodoroRoundsToday, running]);
+  }, [actions, activeMod, activeSessionPrefs, beginRest, finishToastOptions, isRunningStopwatch, pomodoroRoundsToday, running]);
 
   const linkedTaskId = running ? running.task_id : rest?.taskId;
   const linkedSince = running ? running.started_at : rest?.sessionStartedAt;

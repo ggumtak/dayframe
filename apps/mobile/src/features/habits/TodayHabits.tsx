@@ -5,7 +5,6 @@ import Svg, { Circle } from 'react-native-svg';
 
 import { Icon, Txt } from '@/components/ui';
 import { periodProgress, useHabitActions, type useHabitDetails } from '@/data/habits';
-import { rewardHabitCheckIn, undoRpgReward } from '@/features/rpg/store';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { space, type, useTheme } from '@/theme';
@@ -114,12 +113,7 @@ export function TodayHabits({ habits, details, dates, asList = false }: {
       if (next.reaches) haptic.success();
       else haptic.light();
       actions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
-      const streak = details.get(habit.id)?.stats?.current_streak ?? 0;
-      const rpgToken = next.status === 'completed' && next.count > todayCount
-        ? rewardHabitCheckIn(habit, { streak, todayIso: date, step: next.count })
-        : null;
       showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
-        undoRpgReward(rpgToken);
         actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
       });
     };

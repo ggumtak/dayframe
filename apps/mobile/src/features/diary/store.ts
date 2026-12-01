@@ -1,5 +1,4 @@
 import { mistakeMemoKey } from '@/features/sync/records';
-import { rewardDiaryWrite, rewardMistakeReflect } from '@/features/rpg/store';
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 
@@ -85,7 +84,6 @@ export function saveDiaryContent(date: string, content: string, promptUsed?: str
     }
     return upsertDiaryEntry(prev, date, content, nowIso, promptUsed);
   });
-  if (content.trim().length >= 5) rewardDiaryWrite(date);
 }
 
 export function removeDiaryEntry(date: string): void {
@@ -107,7 +105,6 @@ export function createMistake(date: string, rawText: string): string {
   const id = uuid();
   const nowIso = new Date().toISOString();
   mistakeStore.set((prev) => addMistakeEntry(prev, { id, date, rawText, nowIso }));
-  if (rawText.trim().length >= 3) rewardMistakeReflect(date);
   return id;
 }
 
@@ -124,7 +121,6 @@ export function saveMistakeFixPlan(id: string, fixPlan: string): void {
 export function toggleMistakeDone(id: string): void {
   const nowIso = new Date().toISOString();
   mistakeStore.set((prev) => toggleMistakeReviewed(prev, id, nowIso));
-  rewardMistakeReflect();
 }
 
 export function removeMistake(id: string): void {

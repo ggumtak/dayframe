@@ -470,7 +470,7 @@ export function MistakeNoteView({
             <Txt variant="meta" tone="faint" tabular>{weekEntries.length}</Txt>
           ) : null}
           {repeatedCount > 0 ? (
-            <View style={[styles.headerRepeatPill, { backgroundColor: colors.hpSoft }]}>
+            <View style={[styles.headerRepeatPill, { backgroundColor: colors.dangerSoft }]}>
               <Icon name="repeat" size={11} color={colors.danger} />
               <Txt variant="caption" tone="danger" tabular style={{ fontWeight: '700' }}>반복 {repeatedCount}</Txt>
             </View>
@@ -552,7 +552,7 @@ export function MistakeNoteView({
                       styles.entryRow,
                       entry.aiRepeated && [
                         styles.repeatedEntryCard,
-                        { backgroundColor: colors.hpSoft, borderLeftColor: colors.danger },
+                        { backgroundColor: colors.dangerSoft, borderLeftColor: colors.danger },
                       ],
                     ]}>
                     <View style={styles.entryHeaderRow}>

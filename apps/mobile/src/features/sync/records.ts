@@ -4,7 +4,7 @@ export const diaryKey = 'dayframe-diary-entries-v1';
 export const mistakeMemoKey = 'dayframe-mistake-memo-v1';
 export const askChatKey = 'dayframe-ask-chat-v1';
 export const recordKeys = [
-  diaryKey, mistakeMemoKey, askChatKey, 'dayframe-mistake-notes-v1', 'dayframe-rpg-state-v2', 'dayframe-habit-meta-v1',
+  diaryKey, mistakeMemoKey, askChatKey, 'dayframe-mistake-notes-v1', 'dayframe-habit-meta-v1',
   'dayframe-project-meta-v1', 'dayframe-checklist-templates', 'dayframe-reminder-overrides',
   'dayframe-recent-searches-v1', 'dayframe-ai-review-v1', 'dayframe-saved-filters-v1',
   'dayframe-dismissed-completions-v1', 'dayframe-daily-focus-v1', 'dayframe-today-folded', 'dayframe-today-order-v1',
@@ -12,6 +12,17 @@ export const recordKeys = [
   'dayframe-onboarding-dismissed-v1', 'dayframe-last-tab-v1', 'dayframe-habit-order-v1', 'dayframe-task-links-v1',
   'dayframe-day-type-v1', 'dayframe-routine-apps-v1', 'dayframe-insights-v1', 'dayframe-break-ideas-v1',
 ];
+/**
+ * Rows of the retired quest (RPG) feature. Never synced or backed up again; their local copies (and the parts and
+ * per-account shadows of the synced one) are removed once at start-up. The server's own row is simply ignored.
+ */
+export const retiredRecordKeys: readonly string[] = ['dayframe-rpg-state-v1', 'dayframe-rpg-state-v2'];
+
+/** A local storage key that only holds retired data: the row itself, its chunked parts or another account's shadow. */
+export function isRetiredStorageKey(key: string): boolean {
+  return retiredRecordKeys.some((retired) =>
+    key === retired || key.startsWith('record-parts/' + retired + '/') || (key.startsWith('account-sync/local/') && key.endsWith('/' + retired)));
+}
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Obj = { [key: string]: Json };
 const obj = (x: Json | undefined): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -85,12 +96,6 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
     if (versions.size) merged.otherTexts = [...versions];
     else delete merged.otherTexts;
     return merged;
-  }
-  // XP, currencies, inventory and undo history describe one consistent game save.
-  // On a first import keep the more advanced game. Subsequent conflicting whole-game edits
-  // use one complete save, never a blend of two inventories or a duplicate reward.
-  if (key === 'dayframe-rpg-state-v2' && obj(local) && obj(remote)) {
-    return Number(remote.totalActions) > Number(local.totalActions) ? remote : local;
   }
   if ((key === 'dayframe-daily-focus-v1' || key === 'dayframe-today-folded') && obj(local) && obj(remote)
     && typeof local.date === 'string' && typeof remote.date === 'string' && local.date !== remote.date) {

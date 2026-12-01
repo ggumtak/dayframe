@@ -19,22 +19,17 @@ export const radius = { sm: 8, md: 10, lg: 14, xl: 20, sheet: 24, pill: 999 } as
  */
 export const fontFamily = Platform.OS === 'android' ? 'Pretendard' : undefined;
 /**
- * The night-mode task-title face (DESIGN.md rule 20): Pretendard ExtraLight, subset to KS X 1001 Hangul + ASCII and loaded at
- * start by src/app/_layout.tsx (expo-font `useFonts`) under this family name, on every platform. The family is one
- * weight, so its styles keep `fontWeight: 'normal'`; until the file loads (or if it fails) text falls back to the
- * system face. (The native Pretendard family registered in app.config.ts carries 400–800 only.)
- */
-export const fontExtraLight = 'Pretendard-ExtraLight';
-/**
- * The sans family by name, for a span inside an ExtraLight title that must not inherit it (the bold `!!!` mark):
+ * The sans family by name, for a span inside a title that must not inherit the title's weight (the bold `!!!` mark):
  * Pretendard on Android, the system stack elsewhere ('System' is mapped by React Native and react-native-web).
  */
 export const fontSans = fontFamily ?? 'System';
 const androidFontFix = Platform.OS === 'android' ? ({ includeFontPadding: false } as const) : ({} as const);
-/** Paper needs fuller strokes on small Hangul. Night uses the bundled ExtraLight face. */
-const paperTitleFace = { fontFamily, fontWeight: '500' } as const;
-const nightTitleFace = { fontFamily: fontExtraLight, fontWeight: 'normal' } as const;
-/** The `!!!` / `!!` / `!` before an ExtraLight title: bold sans, never the title's face (DESIGN.md rule 6). */
+/**
+ * Task titles in both modes: Pretendard Medium, full strokes that keep small Hangul legible on paper and at night alike
+ * (the native family in app.config.ts carries 400–800, so nothing loads at start).
+ */
+const titleFace = { fontFamily, fontWeight: '500' } as const;
+/** The `!!!` / `!!` / `!` before a title: bold sans, never the title's face. */
 export const priorityMarkStyle = { fontFamily: fontSans, fontWeight: '700' } as const;
 
 export const type = {
@@ -78,7 +73,7 @@ interface ThemeValue {
 }
 
 const ThemeContext = createContext<ThemeValue>({
-  taskTitleFace: nightTitleFace, colors: colorsFor(true, DEFAULT_ACCENT), isDark: true, mode: DEFAULT_MODE, setMode: () => {}, accent: DEFAULT_ACCENT, setAccent: () => {},
+  taskTitleFace: titleFace, colors: colorsFor(true, DEFAULT_ACCENT), isDark: true, mode: DEFAULT_MODE, setMode: () => {}, accent: DEFAULT_ACCENT, setAccent: () => {},
 });
 const STORAGE_KEY = 'dayframe-theme';
 const ACCENT_KEY = 'dayframe-accent';
@@ -91,7 +86,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const setAccent = useCallback((value: AccentId) => { void writePreference(ACCENT_KEY, value).catch(() => {}); }, []);
   const value = useMemo<ThemeValue>(() => {
     const isDark = mode === 'system' ? system === 'dark' : mode === 'dark';
-    return { colors: colorsFor(isDark, accent), taskTitleFace: isDark ? nightTitleFace : paperTitleFace, isDark, mode, setMode, accent, setAccent };
+    return { colors: colorsFor(isDark, accent), taskTitleFace: titleFace, isDark, mode, setMode, accent, setAccent };
   }, [mode, accent, system, setMode, setAccent]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

@@ -13,7 +13,6 @@ import { radius, space, useTheme } from '@/theme';
 
 const STARTUP_TAB_OPTIONS: readonly { value: StartupTab; label: string; icon: IconName }[] = [
   { value: 'index', label: TAB_LABELS.index, icon: TAB_ICONS.index },
-  { value: 'rpg', label: TAB_LABELS.rpg, icon: TAB_ICONS.rpg },
   { value: 'inbox', label: TAB_LABELS.inbox, icon: TAB_ICONS.inbox },
   { value: 'upcoming', label: TAB_LABELS.upcoming, icon: TAB_ICONS.upcoming },
   { value: 'habits', label: TAB_LABELS.habits, icon: TAB_ICONS.habits },

@@ -12,7 +12,7 @@ export type SwipeAction = (typeof SWIPE_ACTIONS)[number];
 export const SWIPE_RIGHT_SECONDARIES = ['delete', 'schedule', 'tomorrow', 'focus', 'none'] as const;
 export type SwipeRightSecondary = (typeof SWIPE_RIGHT_SECONDARIES)[number];
 
-export const STARTUP_TABS = ['index', 'rpg', 'inbox', 'upcoming', 'habits', 'focus', 'diary', 'last'] as const;
+export const STARTUP_TABS = ['index', 'inbox', 'upcoming', 'habits', 'focus', 'diary', 'last'] as const;
 export type StartupTab = (typeof STARTUP_TABS)[number];
 
 export const TODAY_BADGE_MODES = ['all', 'overdue', 'off'] as const;

@@ -91,6 +91,13 @@ test('invalid enum, boolean, and project id fields fall back safely', () => {
   assert.deepEqual(parsed, DEFAULT_PERSONAL_PREFS);
 });
 
+test('a start-up tab saved as the retired 퀘스트 tab falls back to 오늘, keeping the other prefs', () => {
+  const parsed = normalizePersonalPrefs({ startupTab: 'rpg', dayStartHour: 3 });
+  assert.equal(parsed.startupTab, 'index');
+  assert.equal(parsed.dayStartHour, 3);
+  assert.equal(parsePersonalPrefs(JSON.stringify({ startupTab: 'rpg' })).startupTab, 'index');
+});
+
 test('quickAddPresets trims, deduplicates, caps length, and allows explicit empty array', () => {
   assert.deepEqual(normalizePersonalPrefs({ quickAddPresets: [] }).quickAddPresets, []);
   assert.deepEqual(

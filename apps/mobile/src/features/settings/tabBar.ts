@@ -1,13 +1,13 @@
 /**
  * Which tabs sit in the bottom bar and in what order. 오늘 (`index`) is always first and always shown;
- * the other four can be reordered or hidden. Hidden tabs keep their screens and are opened from 설정.
+ * the other five can be reordered or hidden. Hidden tabs keep their screens and are opened from 설정.
  * Kept free of React Native so it can be tested.
  */
 
 import type { IconName } from '@/components/ui';
 
 export const FIXED_TAB = 'index';
-export const MOVABLE_TABS = ['rpg', 'inbox', 'upcoming', 'habits', 'focus', 'diary'] as const;
+export const MOVABLE_TABS = ['inbox', 'upcoming', 'habits', 'focus', 'diary'] as const;
 
 export type MovableTab = (typeof MOVABLE_TABS)[number];
 export type TabName = typeof FIXED_TAB | MovableTab;
@@ -20,17 +20,22 @@ export interface TabBarConfig {
 }
 
 export const TAB_LABELS: Record<TabName, string> = {
-  index: '오늘', rpg: '퀘스트', inbox: '목록', upcoming: '예정', habits: '습관', focus: '집중', diary: '일기',
+  index: '오늘', inbox: '목록', upcoming: '예정', habits: '습관', focus: '집중', diary: '일기',
 };
 
 export const TAB_ICONS: Record<TabName, IconName> = {
-  index: 'sun', rpg: 'shield', inbox: 'list', upcoming: 'calendar', habits: 'repeat', focus: 'clock', diary: 'book-open',
+  index: 'sun', inbox: 'list', upcoming: 'calendar', habits: 'repeat', focus: 'clock', diary: 'book-open',
 };
 
 export const DEFAULT_TAB_BAR: TabBarConfig = { order: [...MOVABLE_TABS], hidden: [] };
 
 export function isMovableTab(value: unknown): value is MovableTab {
   return typeof value === 'string' && (MOVABLE_TABS as readonly string[]).includes(value);
+}
+
+/** Any tab in the bar, 오늘 included (a stored last tab, for one). A tab from an earlier version is not one. */
+export function isTabName(value: unknown): value is TabName {
+  return value === FIXED_TAB || isMovableTab(value);
 }
 
 /** Known tab names from an untrusted list, each once, in the order given. */

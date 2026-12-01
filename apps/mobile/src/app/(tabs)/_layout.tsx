@@ -15,25 +15,18 @@ import { useProfile } from '@/data/session';
 import { useTasks } from '@/data/tasks';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { TAB_BAR_HEIGHT } from '@/features/quick-add/QuickAdd';
-import { claimableNotificationsCount } from '@/features/rpg/engine';
-import { useRpgState } from '@/features/rpg/store';
 import { parsePersonalPrefs } from '@/features/settings/prefs';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
-import { TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
+import { isTabName, TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { useMinute } from '@/lib/clock';
-import { deviceTimeZone, dueDate, logicalToday, Temporal } from '@/lib/dates';
+import { dueDate, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { emitTabReselect } from '@/lib/tabScroll';
 import { useMotion, useTheme } from '@/theme';
 
 const PERSONAL_PREFS_KEY = 'dayframe-personal-prefs-v1';
 const LAST_TAB_KEY = 'dayframe-last-tab-v1';
-const VALID_TABS: readonly TabName[] = ['index', 'rpg', 'inbox', 'upcoming', 'habits', 'focus', 'diary'];
-
-function isTabName(value: unknown): value is TabName {
-  return typeof value === 'string' && (VALID_TABS as readonly string[]).includes(value);
-}
 
 /**
  * A small red dot on the 오늘 icon while anything is overdue (DESIGN.md rule 21: a dot, never a number). Hidden when
@@ -98,21 +91,6 @@ const FocusRunningDot = memo(function FocusRunningDot() {
       ]}
     />
   );
-});
-
-/** Gold notification dot on the 퀘스트 tab whenever a login reward, chest, pet adventure, or achievement is ready. */
-const RpgBadge = memo(function RpgBadge() {
-  const { colors } = useTheme();
-  const rpg = useRpgState();
-  const { dayStartHour } = usePersonalPrefs();
-  const minute = useMinute();
-  const hasClaimable = useMemo(() => {
-    const nowInstant = Temporal.Instant.fromEpochMilliseconds(minute * 60_000);
-    const todayIso = logicalToday(deviceTimeZone(), dayStartHour, nowInstant).toString();
-    return claimableNotificationsCount(rpg, todayIso, minute * 60_000) > 0;
-  }, [rpg, dayStartHour, minute]);
-  if (!hasClaimable) return null;
-  return <View pointerEvents="none" style={[styles.overdueDot, { backgroundColor: colors.gold }]} />;
 });
 
 function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProps) {
@@ -231,7 +209,6 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
                   <View>
                     <Icon name={TAB_ICONS[route.name as TabName] ?? 'circle'} size={20} color={focused ? colors.accentText : colors.textFaint} />
                     {route.name === 'index' ? <TodayBadge /> : null}
-                    {route.name === 'rpg' ? <RpgBadge /> : null}
                     {route.name === 'focus' ? <FocusRunningDot /> : null}
                   </View>
                   <Txt
@@ -257,7 +234,6 @@ export default function TabsLayout() {
   return (
     <Tabs screenOptions={{ headerShown: false }} tabBar={(props) => <TabBar {...props} />}>
       <Tabs.Screen name="index" options={{ title: TAB_LABELS.index }} />
-      <Tabs.Screen name="rpg" options={{ title: TAB_LABELS.rpg }} />
       <Tabs.Screen name="inbox" options={{ title: TAB_LABELS.inbox }} />
       <Tabs.Screen name="upcoming" options={{ title: TAB_LABELS.upcoming }} />
       <Tabs.Screen name="habits" options={{ title: TAB_LABELS.habits }} />
