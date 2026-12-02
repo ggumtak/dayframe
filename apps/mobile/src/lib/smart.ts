@@ -120,7 +120,7 @@ export function isStaleTask(task: Task, nowMs = Date.now(), staleDays = 14): boo
 }
 
 /**
- * Classifies a task into TickTick-style Eisenhower Matrix quadrants:
+ * Classifies a task into Eisenhower Matrix quadrants:
  * - Q1 (Urgent & Important): P1/P2 and due today or overdue
  * - Q2 (Important, Not Urgent): P1/P2 and upcoming or unscheduled
  * - Q3 (Urgent, Less Important): P3/P4 and due today or overdue
@@ -214,7 +214,7 @@ export function planBalancedReschedule(
     loads.set(chosenKey, (loads.get(chosenKey) ?? 0) + 1);
     const offset = referenceToday.until(bestDay).days;
     const reason = task.priority === 1
-      ? '우선순위 가장 높음'
+      ? '우선순위 높음'
       : offset === 0
         ? '오늘 일정에 여유 있음'
         : offset === 1
@@ -263,10 +263,10 @@ export function suggestForToday(
       reason = `진행 중 (${progress!.completed}/${progress!.total})`;
     } else if (task.priority === 1) {
       score += 85;
-      reason = '우선순위 가장 높음';
+      reason = '우선순위 높음';
     } else if (task.priority === 2) {
       score += 65;
-      reason = '우선순위 높음';
+      reason = '우선순위 중간';
     } else if (tomorrow) {
       score += 50;
       reason = '내일 할 일 · 미리 끝내기';
@@ -275,7 +275,7 @@ export function suggestForToday(
       reason = '오래 미뤄 둔 할 일';
     } else if (!task.due_at && task.priority === 3) {
       score += 32;
-      reason = '우선순위 보통 · 날짜 없음';
+      reason = '우선순위 낮음 · 날짜 없음';
     } else if (!task.due_at) {
       score += 18;
       reason = '날짜 없음';

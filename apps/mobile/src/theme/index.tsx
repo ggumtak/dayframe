@@ -8,6 +8,7 @@ import { type Colors, colorsFor } from './tokens';
 
 export { ACCENTS, type AccentId, type AccentPalette, DEFAULT_MODE, type ThemeMode } from '@/features/settings/palettes';
 export { type MotionConfig, SPRING_GENTLE, SPRING_SNAPPY, TIMING_FAST, TIMING_SHEET, useMotion } from './motion';
+export { priorityTone, type PriorityLevel, type PriorityTone, quadrantTone } from './tokens';
 export type { Colors } from './tokens';
 
 
@@ -25,7 +26,7 @@ export const fontFamily = Platform.OS === 'android' ? 'Pretendard' : undefined;
 export const fontSans = fontFamily ?? 'System';
 const androidFontFix = Platform.OS === 'android' ? ({ includeFontPadding: false } as const) : ({} as const);
 /**
- * Task titles in both modes: Pretendard Medium, full strokes that keep small Hangul legible on paper and at night alike
+ * Task titles in both modes: Pretendard Medium, full strokes that keep small Hangul legible in the light and the dark mode alike
  * (the native family in app.config.ts carries 400–800, so nothing loads at start).
  */
 const titleFace = { fontFamily, fontWeight: '500' } as const;

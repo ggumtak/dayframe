@@ -22,10 +22,11 @@ import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import type { FocusSession, Task, TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { elevation, priorityMarkStyle, radius, space, type, useTheme } from '@/theme';
+import { elevation, priorityMarkStyle, priorityTone, radius, space, type, useTheme } from '@/theme';
 
 import { OverdueBar } from './OverdueBar';
 import { priorityMark } from './priority';
+import { PriorityPicker } from './PriorityPicker';
 import {
   assignRowTracks,
   BASE_HOUR_HEIGHT,
@@ -207,11 +208,12 @@ function HorizontalTaskBar({
   const showTime = isFirst && widthPct >= 62;
   const compactBar = widthPct < 28;
 
-  const edgeColor = completed
-    ? colors.border
-    : isPastDue
-      ? colors.danger
-      : colors.accent;
+  // The block wears its priority: a 3px edge and a faint wash in the priority colour. 없음 stays neutral (the grey
+  // `control` edge on `surfaceMuted`), like its checkbox: with the blue accent an accent block would read as 낮음. A
+  // time already past shows in its red time label, not the edge, so red on the edge always means 높음.
+  const tone = priorityTone(colors, task.priority);
+  const edgeColor = completed ? colors.border : tone.mark;
+  const wash = completed ? colors.surface : task.priority < 4 ? tone.soft : colors.surfaceMuted;
 
   return (
     <GestureDetector gesture={pan}>
@@ -242,7 +244,7 @@ function HorizontalTaskBar({
             styles.barInner,
             compactBar && styles.barInnerCompact,
             {
-              backgroundColor: completed ? colors.surface : colors.surfaceMuted,
+              backgroundColor: wash,
               borderColor: colors.border,
               borderLeftWidth: isFirst ? 3 : StyleSheet.hairlineWidth,
               borderLeftColor: isFirst ? edgeColor : colors.border,
@@ -258,6 +260,7 @@ function HorizontalTaskBar({
               checked={!!completed}
               done={!!completed}
               size={16}
+              priority={task.priority}
               onPress={() => {
                 if (completed) {
                   if (undoable) onUncomplete(task, occurrenceDueAt ?? null);
@@ -279,7 +282,7 @@ function HorizontalTaskBar({
               taskTitleFace,
               completed && styles.struck,
             ]}>
-            {isFirst && !completed && mark ? <Text style={styles.mark}>{mark + ' '}</Text> : null}
+            {isFirst && !completed && mark ? <Text style={[styles.mark, { color: tone.text }]}>{mark + ' '}</Text> : null}
             {isFirst ? task.title : `${task.title} (이어짐)`}
           </Text>
           {showTime ? (
@@ -628,8 +631,11 @@ export function Timeline({
                 key={task.id} accessibilityRole="button" accessibilityLabel={task.title}
                 onPress={() => router.push({ pathname: '/task/[id]', params: { id: task.id } })}
                 style={[styles.allDayItem, { backgroundColor: colors.surfaceMuted }]}>
-                <Checkbox checked={false} size={18} onPress={() => onComplete(task)} label={task.title + ' 완료'} />
-                <Text numberOfLines={1} style={[type.small as TextStyle, taskTitleFace, { color: colors.text, flex: 1 }]}>{task.title}</Text>
+                <Checkbox checked={false} size={18} priority={task.priority} onPress={() => onComplete(task)} label={task.title + ' 완료'} />
+                <Text numberOfLines={1} style={[type.small as TextStyle, taskTitleFace, { color: colors.text, flex: 1 }]}>
+                  {task.priority < 4 ? <Text style={[styles.mark, { color: priorityTone(colors, task.priority).text }]}>{priorityMark(task.priority) + ' '}</Text> : null}
+                  {task.title}
+                </Text>
                 {task.duration_minutes ? (
                   <Txt variant="caption" tone="faint" tabular>{formatDurationMinutes(task.duration_minutes)}</Txt>
                 ) : null}
@@ -930,6 +936,16 @@ export function Timeline({
                     onPress={() => setPickedDuration(mins)} />
                 ))}
               </View>
+            </View>
+
+            <View style={{ gap: 6 }}>
+              <Txt variant="caption" tone="muted">우선순위</Txt>
+              <PriorityPicker
+                value={pickedTask.priority}
+                onChange={(priority) => {
+                  haptic.tap();
+                  flow.update(pickedTask.id, { priority });
+                }} />
             </View>
 
             <View>

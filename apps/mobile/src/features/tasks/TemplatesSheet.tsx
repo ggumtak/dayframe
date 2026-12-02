@@ -27,7 +27,7 @@ const DUE_CHOICES: { value: DueChoice; label: string; icon: 'sun' | 'sunrise' | 
   { value: 'none', label: '날짜 없음', icon: 'slash' },
 ];
 
-/** Reusable checklist templates sheet with interactive pre-apply preview (Apple Reminders / Todoist / TickTick templates). */
+/** Reusable checklist templates sheet with an interactive pre-apply preview. */
 export function TemplatesSheet({
   visible, onClose, projectId, sectionId, dueToday,
 }: {

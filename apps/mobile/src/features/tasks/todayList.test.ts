@@ -133,9 +133,9 @@ test('groupByTimeOfDay and groupByPriority bucket Today tasks cleanly', () => {
 
   const byPrio = groupByPriority([late], [am, pm, eve, allDay]);
   assert.deepEqual(byPrio.map((g) => [g.title, g.overdue.map((t) => t.id), g.due.map((t) => t.id)]), [
-    ['!!! 가장 높음', [], ['am', 'all']],
-    ['!! 높음', ['late'], []],
-    ['! 보통', [], ['pm']],
+    ['!!! 높음', [], ['am', 'all']],
+    ['!! 중간', ['late'], []],
+    ['! 낮음', [], ['pm']],
     ['우선순위 없음', [], ['eve']],
   ]);
 });

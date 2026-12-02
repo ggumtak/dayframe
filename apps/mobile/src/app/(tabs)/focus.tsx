@@ -575,7 +575,7 @@ export default function Focus() {
           <Card style={{ alignSelf: 'stretch', gap: space.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
               <Checkbox
-                checked={false} size={20}
+                checked={false} size={20} priority={linkedTask.priority}
                 onPress={() => {
                   flow.complete(linkedTask);
                   if (target?.kind === 'task' && target.id === linkedTask.id) setTarget(null);
@@ -597,7 +597,7 @@ export default function Focus() {
                 {linkedOpenSubs.map((sub) => (
                   <View key={sub.id} style={styles.focusSubRow}>
                     <Checkbox
-                      checked={false} size={18}
+                      checked={false} size={18} priority={sub.priority}
                       onPress={() => flow.complete(sub)} label={sub.title + ' 완료'} />
                     <Txt variant="small" numberOfLines={2} style={{ flex: 1 }}>{sub.title}</Txt>
                   </View>
@@ -605,7 +605,7 @@ export default function Focus() {
                 {linkedDoneSubs.map((sub) => (
                   <View key={sub.id} style={styles.focusSubRow}>
                     <Checkbox
-                      checked done size={18}
+                      checked done size={18} priority={sub.priority}
                       onPress={() => flow.reopen(sub)} label={sub.title + ' 완료 취소'} />
                     <Text numberOfLines={1} style={[type.small as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
                       {sub.title}

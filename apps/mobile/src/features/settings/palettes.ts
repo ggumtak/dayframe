@@ -1,23 +1,20 @@
 /**
- * Accent palettes the person can choose in 외관. Only the accent family changes; every neutral and the danger
- * red stay the same in every palette (src/theme/tokens.ts). Kept free of React Native so it can be tested.
+ * Accent palettes the person can choose in 테마 및 화면. Only the accent family changes; every neutral, the danger red
+ * and the four priority colours stay the same in every palette (src/theme/tokens.ts). Kept free of React Native so it
+ * can be tested.
  *
- * - `accent` fills the one primary button, the FAB, checked boxes and progress data (habit cells and rings).
- *   Text on it is `onAccent` (src/theme/tokens.ts) at 4.5:1 or more in both modes.
+ * - `accent` fills the one primary button, the FAB, checked boxes, the focus ring and progress data (habit cells and
+ *   rings). Text on it is `onAccent` (src/theme/tokens.ts) at 4.5:1 or more in both modes.
  * - `accentText` is the accent as text and icons on the page: links, the selected tab, a selected chip's label and
- *   the small `eyebrow` names ("지금", weekdays). It is a touch deeper than the fill on paper and a touch lighter at
- *   night, so it reads as text.
+ *   the small `eyebrow` names ("지금", weekdays). It is a touch deeper than the fill in the light mode and a touch
+ *   lighter in the dark mode, so it reads as text.
  * - `accentSoft` is the background of a selected chip or row, and nothing else.
  *
- * Every accent is muted (low OKLCH chroma) so it sits in the 숲 밤 / 종이 look like a thin line of ink, not a signal
- * light. At night (밤) the fill is light with the page green as ink on it; on paper (종이) the fill is deep with
- * ivory on it. 골드 is the reference and the default; 세이지, 블루 and 모노 follow the same rules.
- *
- * 바이올렛 (`royal`) is kept from an earlier look so a stored choice still reads back as itself. It is the one
- * saturated accent; it meets every contrast rule but not the muted-chroma one.
+ * 블루 is the default. Each accent is one clear hue in both modes: a deep fill with white on it in the light mode, a
+ * light fill with the canvas colour on it in the dark mode. 모노 is the neutral ink itself.
  */
 
-export type AccentId = 'gold' | 'sage' | 'steel' | 'ivory' | 'royal';
+export type AccentId = 'blue' | 'indigo' | 'teal' | 'amber' | 'mono';
 
 export interface AccentColors {
   accent: string;
@@ -32,56 +29,59 @@ export interface AccentPalette {
   dark: AccentColors;
 }
 
-export const DEFAULT_ACCENT: AccentId = 'gold';
+export const DEFAULT_ACCENT: AccentId = 'blue';
 
-/** Names for the light/dark/system choice, shared by 외관 and the 설정 row that summarises it. */
+/** Names for the light/dark/system choice, shared by 테마 및 화면 and the 설정 row that summarises it. */
 export const MODE_LABELS = { system: '시스템', light: '라이트', dark: '다크' } as const;
 
 export type ThemeMode = keyof typeof MODE_LABELS;
 
-/** 밤 is the reference look (DESIGN.md), so a phone with nothing stored starts dark whatever the system says. */
-export const DEFAULT_MODE: ThemeMode = 'dark';
+/**
+ * With nothing stored the app follows the phone's light/dark setting, like the native splash screen does, so the first
+ * paint never flashes the other mode. A light or dark choice someone made is stored and kept.
+ */
+export const DEFAULT_MODE: ThemeMode = 'system';
 
-/** Reads a stored light/dark/system choice; nothing stored (or anything unknown) is the dark default. */
+/** Reads a stored light/dark/system choice; nothing stored (or anything unknown) is the system default. */
 export function parseThemeMode(stored: string | null | undefined): ThemeMode {
   return stored === 'light' || stored === 'dark' || stored === 'system' ? stored : DEFAULT_MODE;
 }
 
 export const ACCENTS: readonly AccentPalette[] = [
   {
-    id: 'gold', label: '골드',
-    light: { accent: '#8A6A1E', accentText: '#7D5F17', accentSoft: '#F0E7D0' },
-    dark: { accent: '#D2B676', accentText: '#D9C089', accentSoft: '#203A31' },
+    id: 'blue', label: '블루',
+    light: { accent: '#3B66F0', accentText: '#2B53D6', accentSoft: '#EBF0FF' },
+    dark: { accent: '#638CFF', accentText: '#82A4FF', accentSoft: '#1D2947' },
   },
   {
-    id: 'sage', label: '세이지',
-    light: { accent: '#4B694F', accentText: '#436147', accentSoft: '#E2EDE0' },
-    dark: { accent: '#A3C5A7', accentText: '#B2D1B5', accentSoft: '#22392C' },
+    id: 'indigo', label: '인디고',
+    light: { accent: '#5850EC', accentText: '#463CD6', accentSoft: '#EEEDFD' },
+    dark: { accent: '#8780FF', accentText: '#A39EFF', accentSoft: '#25224A' },
   },
   {
-    id: 'steel', label: '블루',
-    light: { accent: '#466175', accentText: '#3E596C', accentSoft: '#E0E9F0' },
-    dark: { accent: '#A4BFD2', accentText: '#B6CEE0', accentSoft: '#20373C' },
+    id: 'teal', label: '민트',
+    light: { accent: '#107E77', accentText: '#0C6B65', accentSoft: '#E2F4F2' },
+    dark: { accent: '#4CD3C6', accentText: '#72E0D5', accentSoft: '#163333' },
   },
   {
-    // Monochrome: deep-green ink on paper, ivory at night.
-    id: 'ivory', label: '모노',
-    light: { accent: '#223B33', accentText: '#223B33', accentSoft: '#DDEADF' },
-    dark: { accent: '#E6DFCC', accentText: '#F7F0DB', accentSoft: '#283D36' },
+    // The light fill is a step deeper than first drawn (#B5670B) so white on it reaches 4.5:1.
+    id: 'amber', label: '앰버',
+    light: { accent: '#AE6100', accentText: '#965307', accentSoft: '#FBF0DF' },
+    dark: { accent: '#F4B844', accentText: '#F8CA6E', accentSoft: '#362A16' },
   },
   {
-    // Kept from an earlier look (see above); last, never the default.
-    id: 'royal', label: '바이올렛',
-    light: { accent: '#6133B4', accentText: '#4F249E', accentSoft: '#EAE2FA' },
-    dark: { accent: '#B894FF', accentText: '#CEB4FF', accentSoft: '#2E2152' },
+    // Monochrome: near-black ink in the light mode, near-white in the dark mode.
+    id: 'mono', label: '모노',
+    light: { accent: '#2C313C', accentText: '#1F232C', accentSoft: '#E8EAEF' },
+    dark: { accent: '#D7DCE6', accentText: '#ECEFF5', accentSoft: '#2A2D36' },
   },
 ];
 
 /**
- * Accents earlier versions offered (파랑, 청록, 보라, 슬레이트, and before them 초록, 주황, 분홍). They belonged to the
- * old cool look; a stored choice of any of them reads back as 골드.
+ * Accents earlier versions offered. The 골드/세이지/블루(steel)/모노(ivory)/바이올렛 set of the paper-and-forest look, and
+ * before it 보라, 슬레이트, 초록, 주황, 분홍: a stored choice of any of them reads back as 블루.
  */
-export const RETIRED_ACCENTS: readonly string[] = ['blue', 'teal', 'purple', 'slate', 'green', 'orange', 'pink'];
+export const RETIRED_ACCENTS: readonly string[] = ['gold', 'sage', 'steel', 'ivory', 'royal', 'purple', 'slate', 'green', 'orange', 'pink'];
 
 const byId = new Map(ACCENTS.map((palette) => [palette.id, palette]));
 

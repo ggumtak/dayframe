@@ -21,7 +21,8 @@ import { DAY_MINUTES, leadLabel, type TaskReminder } from '@/features/reminders/
 import { setTaskReminder } from '@/features/reminders/overrides';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
-import { priorityA11y, priorityLabel, priorityMark, priorityOption } from '@/features/tasks/priority';
+import { priorityOption } from '@/features/tasks/priority';
+import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { addInsight } from '@/features/insights/store';
 import { useStartChoices } from '@/features/tasks/StartAfter';
 import type { TaskLink } from '@/features/tasks/taskChain';
@@ -79,8 +80,6 @@ const QuickAddContext = createContext<QuickAddValue>({ open: () => {}, setScreen
 export const useQuickAdd = () => useContext(QuickAddContext);
 
 type OpenPane = null | 'calendar' | 'project' | 'tag' | 'priority' | 'reminder' | 'after' | 'more';
-
-const priorities: Priority[] = [1, 2, 3, 4];
 
 const quickTimePresets = [
   { label: '오전 9시', word: '오전 9시' },
@@ -1127,23 +1126,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         ) : null}
 
         {openPane === 'priority' ? (
-          <View style={{ flexDirection: 'row', gap: 6, marginTop: space.sm }}>
-            {priorities.map((priority) => {
-              const active = (draft?.priority ?? 4) === priority;
-              return (
-                <Pressable
-                  key={priority} accessibilityRole="button" accessibilityLabel={priorityA11y(priority)} accessibilityState={{ selected: active }}
-                  onPress={() => pickPriority(priority)}
-                  style={({ pressed }) => [styles.presetChip, {
-                    flex: 1, justifyContent: 'center', borderColor: active ? colors.accent : colors.border,
-                    backgroundColor: active ? colors.accentSoft : 'transparent', opacity: pressed ? 0.6 : 1,
-                  }]}>
-                  <Txt variant="smallStrong" numberOfLines={1} style={{ color: active ? colors.accentText : colors.textMuted }}>
-                    {priority < 4 ? priorityMark(priority) : priorityLabel(priority)}
-                  </Txt>
-                </Pressable>
-              );
-            })}
+          <View style={{ marginTop: space.sm }}>
+            <PriorityPicker value={draft?.priority ?? 4} onChange={pickPriority} />
           </View>
         ) : null}
 

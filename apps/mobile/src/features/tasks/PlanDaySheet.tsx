@@ -14,9 +14,9 @@ import { josa } from '@/lib/josa';
 import { nextOccurrence, type Task, type TaskPatch } from '@/lib/shared';
 import { planBalancedReschedule, type SubtaskProgress, suggestForToday } from '@/lib/smart';
 import { showToast } from '@/lib/toast';
-import { priorityMarkStyle, radius, space, useTheme } from '@/theme';
+import { radius, space, useTheme } from '@/theme';
 
-import { priorityMark } from './priority';
+import { PriorityMark } from './PriorityMark';
 import { planAutoTimeSlots } from './todayList';
 import { useTaskFlow } from './useTaskFlow';
 
@@ -279,7 +279,7 @@ export function PlanDaySheet({
                   ]}>
                   <View style={styles.itemHeader}>
                     <Txt variant="taskTitle" numberOfLines={1} style={{ flex: 1 }}>
-                      {task.priority < 4 ? <Txt variant="taskTitle" style={priorityMarkStyle}>{priorityMark(task.priority) + ' '}</Txt> : null}
+                      <PriorityMark priority={task.priority} />
                       {task.title}
                     </Txt>
                     <Txt variant="smallStrong" tone="muted">
@@ -371,7 +371,7 @@ export function PlanDaySheet({
                       ]}>
                       <View style={{ flex: 1, gap: 3 }}>
                         <Txt variant="taskTitle" numberOfLines={1}>
-                          {task.priority < 4 ? <Txt variant="taskTitle" style={priorityMarkStyle}>{priorityMark(task.priority) + ' '}</Txt> : null}
+                          <PriorityMark priority={task.priority} />
                           {task.title}
                         </Txt>
                         {hasMeta ? (

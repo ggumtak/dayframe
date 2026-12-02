@@ -55,7 +55,7 @@ const filterLabels: Record<QuickFilterKey, string> = {
   overdue: '기한 지남',
   today: '오늘',
   week: '이번 주',
-  p1: '가장 높음',
+  p1: '우선순위 높음',
   repeating: '반복',
   checklist: '체크리스트',
   stale: '미룬 일',
@@ -550,7 +550,7 @@ export default function Search() {
                     return (
                       <View key={task.id} style={styles.completedRow}>
                         <Checkbox
-                          checked done size={20}
+                          checked done size={20} priority={task.priority}
                           onPress={() => {
                             haptic.tap();
                             taskActions.reopen(task);

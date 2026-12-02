@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { ACCENTS } from '../features/settings/palettes.ts';
 
 import { contrastRatio, mixHex, relativeLuminance, toOklch } from './color.ts';
-import { BASES, colorsFor } from './tokens.ts';
+import { BASES, colorsFor, priorityTone, quadrantTone } from './tokens.ts';
 
 const ratio = (a: string, b: string) => contrastRatio(a, b);
 
@@ -45,7 +45,7 @@ for (const palette of ACCENTS) {
 
 for (const dark of [false, true]) {
   const mode = dark ? 'dark' : 'light';
-  const c = colorsFor(dark, 'gold');
+  const c = colorsFor(dark, 'blue');
   const pages = [c.background, c.surface, c.surfaceElevated, c.surfaceMuted];
 
   test(`${mode}: text levels — text and textMuted reach 4.5:1, textFaint and controls 3:1, on every page tone`, () => {
@@ -102,9 +102,9 @@ test('light task titles, secondary text and small labels remain readable on ever
   }
 });
 
-test('dark mode is tuned on its own: desaturated red, ivory text, no pure black or white anywhere', () => {
-  const light = colorsFor(false, 'gold');
-  const dark = colorsFor(true, 'gold');
+test('dark mode is tuned on its own: desaturated red, off-white text, no pure black or white anywhere', () => {
+  const light = colorsFor(false, 'blue');
+  const dark = colorsFor(true, 'blue');
   assert.ok(toOklch(dark.danger).c < toOklch(light.danger).c * 0.85);
   for (const key of ['text', 'textMuted', 'textFaint', 'onAccent', 'surfaceElevated'] as const) {
     assert.notEqual(dark[key].toUpperCase(), '#FFFFFF');
@@ -117,52 +117,125 @@ test('dark mode is tuned on its own: desaturated red, ivory text, no pure black 
   }
   assert.ok(relativeLuminance(dark.surfaceElevated) > relativeLuminance(dark.surface), 'surfaceElevated lifts above dark surface');
   assert.ok(relativeLuminance(dark.surface) > relativeLuminance(dark.background), 'cards lift above the dark page');
-  // Paper: the page is a shade deeper than the cards and sheets on it.
+  // Light: the canvas is a shade deeper than the cards and sheets on it.
   assert.ok(relativeLuminance(light.surfaceElevated) > relativeLuminance(light.surface));
   assert.ok(relativeLuminance(light.surface) > relativeLuminance(light.background));
 });
 
-test('the default look is 밤 with 골드: a deep green page, ivory ink and a gold accent', () => {
-  const c = colorsFor(true, 'gold');
-  const page = toOklch(c.background);
-  assert.ok(page.l < 0.3 && page.h > 160 && page.h < 190, `page ${c.background}`);
-  const ink = toOklch(c.text);
-  assert.ok(ink.l > 0.9 && ink.h > 80 && ink.h < 100, `ink ${c.text}`);
-  const gold = toOklch(c.accent);
-  assert.ok(gold.h > 75 && gold.h < 95 && gold.c > 0.05, `accent ${c.accent}`);
+test('the default look is a neutral grey canvas with a blue accent', () => {
+  for (const dark of [false, true]) {
+    const c = colorsFor(dark, 'blue');
+    const page = toOklch(c.background);
+    assert.ok(dark ? page.l < 0.25 : page.l > 0.94, `page ${c.background}`);
+    assert.ok(page.c < 0.012, `page ${c.background} chroma ${page.c.toFixed(3)} (a neutral, not a tint)`);
+    const blue = toOklch(c.accent);
+    assert.ok(blue.h > 255 && blue.h < 275 && blue.c > 0.15, `accent ${c.accent}`);
+  }
 });
 
-test('one neutral temperature: every neutral is a faint green or the ivory of paper and ink', () => {
-  // Two families, both low chroma: green (OKLCH hue 125–185°) and ivory (hue 80–95°). Paper is ivory with green ink;
-  // night is green with ivory ink. No cool blue-grey and no plain grey.
-  const green = (hex: string) => {
-    const { c, h } = toOklch(hex);
-    assert.ok(c < 0.04, `${hex} chroma ${c.toFixed(3)}`);
-    assert.ok(c > 0.012, `${hex} chroma ${c.toFixed(3)} (a tint, not a plain grey)`);
-    assert.ok(h > 125 && h < 185, `${hex} hue ${h.toFixed(0)} (green)`);
-  };
-  const ivory = (hex: string) => {
+test('one neutral temperature: every neutral is a faintly cool grey, with no green, cream or gold left', () => {
+  // Low chroma, and where there is any tint at all it is cool (OKLCH hue 255–295°).
+  const cool = (hex: string) => {
     const { c, h } = toOklch(hex);
     assert.ok(c < 0.035, `${hex} chroma ${c.toFixed(3)}`);
-    assert.ok(c > 0.008, `${hex} chroma ${c.toFixed(3)} (a tint, not a plain white)`);
-    assert.ok(h > 80 && h < 95, `${hex} hue ${h.toFixed(0)} (ivory)`);
+    if (c > 0.004) assert.ok(h > 255 && h < 295, `${hex} hue ${h.toFixed(0)} (cool grey)`);
   };
-  const light = BASES.light;
-  for (const hex of [light.background, light.surface, light.surfaceElevated, light.surfaceMuted, light.border, light.onAccent]) ivory(hex);
-  for (const hex of [light.text, light.textMuted, light.textFaint, light.control]) green(hex);
-  const dark = BASES.dark;
-  for (const hex of [dark.background, dark.surface, dark.surfaceElevated, dark.surfaceMuted, dark.border, dark.control]) green(hex);
-  for (const hex of [dark.textMuted, dark.textFaint, dark.onAccent]) green(hex);
-  ivory(dark.text);
+  for (const base of [BASES.light, BASES.dark]) {
+    for (const key of ['background', 'surface', 'surfaceElevated', 'surfaceMuted', 'border', 'control', 'text', 'textMuted', 'textFaint', 'onAccent', 'shadow'] as const) {
+      cool(base[key]);
+    }
+  }
+});
+
+for (const dark of [false, true]) {
+  const mode = dark ? 'dark' : 'light';
+  const c = colorsFor(dark, 'blue');
+  const pages = [c.background, c.surface, c.surfaceElevated, c.surfaceMuted];
+  // A task row can be selected (accentSoft) under any accent.
+  const selected = ACCENTS.map((palette) => colorsFor(dark, palette.id).accentSoft);
+  const levels = [
+    { name: 'high', ...priorityTone(c, 1) },
+    { name: 'medium', ...priorityTone(c, 2) },
+    { name: 'low', ...priorityTone(c, 3) },
+    { name: 'q4', ...quadrantTone(c, 'q4'), fill: c.priorityQ4 },
+  ];
+
+  test(`${mode}: priority outlines and flags reach 3:1 on every page tone, their own wash and a selected row`, () => {
+    for (const level of levels) {
+      for (const page of [...pages, level.soft, ...selected]) {
+        assert.ok(ratio(level.mark, page) >= 3, `${level.name} ${level.mark} on ${page}: ${ratio(level.mark, page).toFixed(2)}`);
+      }
+    }
+  });
+
+  test(`${mode}: priority marks and labels (!!!, 높음) reach 4.5:1 on every page tone, their own wash and a selected row`, () => {
+    for (const level of levels) {
+      for (const page of [...pages, level.soft, ...selected]) {
+        assert.ok(ratio(level.text, page) >= 4.5, `${level.name} ${level.text} on ${page}: ${ratio(level.text, page).toFixed(2)}`);
+      }
+    }
+  });
+
+  test(`${mode}: the check on a filled priority box reaches 3:1`, () => {
+    for (const level of levels) {
+      assert.ok(ratio(c.onAccent, level.fill) >= 3, `${level.name} ${c.onAccent} on ${level.fill}: ${ratio(c.onAccent, level.fill).toFixed(2)}`);
+    }
+  });
+
+  test(`${mode}: titles and meta stay readable on a priority wash (a selected option, a matrix quadrant)`, () => {
+    for (const level of levels) {
+      assert.ok(ratio(c.text, level.soft) >= 11, `text on ${level.soft}: ${ratio(c.text, level.soft).toFixed(2)}`);
+      assert.ok(ratio(c.textMuted, level.soft) >= 4.5, `textMuted on ${level.soft}: ${ratio(c.textMuted, level.soft).toFixed(2)}`);
+      assert.ok(ratio(c.textFaint, level.soft) >= 3, `textFaint on ${level.soft}: ${ratio(c.textFaint, level.soft).toFixed(2)}`);
+      assert.ok(ratio(c.control, level.soft) >= 3, `control on ${level.soft}: ${ratio(c.control, level.soft).toFixed(2)}`);
+    }
+  });
+
+  test(`${mode}: the priority washes are quiet, in their own hue, and close to the page`, () => {
+    for (const level of levels) {
+      const wash = toOklch(level.soft);
+      assert.ok(wash.c < 0.07, `${level.name} ${level.soft} chroma ${wash.c.toFixed(3)}`);
+      const hue = toOklch(level.mark).h;
+      const apart = Math.min(Math.abs(wash.h - hue), 360 - Math.abs(wash.h - hue));
+      assert.ok(apart < 25, `${level.name} ${level.soft} hue ${wash.h.toFixed(0)} vs ${hue.toFixed(0)}`);
+      assert.ok(ratio(level.soft, c.surface) < 1.35, `${level.name} ${level.soft} stays a wash`);
+    }
+  });
+
+  test(`${mode}: the four priority colours are told apart at a glance`, () => {
+    const hues = levels.map((level) => toOklch(level.mark).h);
+    for (let i = 0; i < hues.length; i++) {
+      for (let j = i + 1; j < hues.length; j++) {
+        const apart = Math.min(Math.abs(hues[i] - hues[j]), 360 - Math.abs(hues[i] - hues[j]));
+        assert.ok(apart > 35, `${levels[i].name} vs ${levels[j].name}: ${apart.toFixed(0)}°`);
+      }
+    }
+    for (const level of levels) assert.ok(toOklch(level.mark).c > 0.1, `${level.name} is a colour`);
+    // 없음 is the neutral control outline with nothing inside, and fills with the accent when checked.
+    const none = priorityTone(c, 4);
+    assert.deepEqual(none, { mark: c.control, text: c.textMuted, soft: 'transparent', fill: c.accent });
+    assert.ok(toOklch(none.mark).c < 0.035);
+  });
+}
+
+test('the matrix quadrants wear the priority colours: 먼저 high, 계획 medium, 오늘 low, 나중에 its own green', () => {
+  for (const dark of [false, true]) {
+    const c = colorsFor(dark, 'blue');
+    assert.equal(quadrantTone(c, 'q1').mark, c.priorityHigh);
+    assert.equal(quadrantTone(c, 'q2').mark, c.priorityMedium);
+    assert.equal(quadrantTone(c, 'q3').mark, c.priorityLow);
+    assert.equal(quadrantTone(c, 'q4').mark, c.priorityQ4);
+    assert.equal(quadrantTone(c, 'q4').soft, c.priorityQ4Soft);
+  }
 });
 
 test('mixHex blends and is opaque', () => {
   assert.equal(mixHex('#000000', '#FFFFFF', 0.5), '#808080');
-  assert.equal(mixHex('#FFFFFF', '#8A6A1E', 0), '#FFFFFF');
-  assert.equal(mixHex('#FFFFFF', '#8A6A1E', 1), '#8A6A1E');
+  assert.equal(mixHex('#FFFFFF', '#3B66F0', 0), '#FFFFFF');
+  assert.equal(mixHex('#FFFFFF', '#3B66F0', 1), '#3B66F0');
 });
 
 test('the same mode and accent give the same frozen colours object', () => {
-  assert.equal(colorsFor(true, 'sage'), colorsFor(true, 'sage'));
-  assert.ok(Object.isFrozen(colorsFor(false, 'gold')));
+  assert.equal(colorsFor(true, 'teal'), colorsFor(true, 'teal'));
+  assert.ok(Object.isFrozen(colorsFor(false, 'blue')));
 });

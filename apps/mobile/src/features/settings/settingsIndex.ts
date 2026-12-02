@@ -68,7 +68,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'account', label: '로그아웃', keywords: ['sign out', 'logout', '계정 전환'] },
 
   { screen: 'appearance', label: '화면 모드', keywords: ['다크 모드', '라이트 모드', '시스템', '밤', '어둡게', 'dark', 'light'] },
-  { screen: 'appearance', label: '강조색', keywords: ['색상', '포인트 색', '골드', '세이지', '블루', '모노', '바이올렛', 'accent', 'color'] },
+  { screen: 'appearance', label: '강조색', keywords: ['색상', '포인트 색', '블루', '인디고', '민트', '앰버', '모노', 'accent', 'color'] },
   { screen: 'appearance', label: '목록 밀도', keywords: ['표시 밀도', '컴팩트', '여유롭게', '간격', 'density'] },
 
   { screen: 'tabBar', label: '탭 표시 · 숨김', keywords: ['숨긴 탭', '탭 숨기기', '하단 메뉴'] },

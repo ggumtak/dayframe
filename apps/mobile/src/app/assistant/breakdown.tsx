@@ -8,7 +8,7 @@ import { BreakdownPanel } from '@/features/ai/Breakdown';
 import { AiScreen, KeyGate } from '@/features/ai/components';
 import { formatDue } from '@/lib/dates';
 import type { Task } from '@/lib/shared';
-import { priorityMark } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { space, useTheme } from '@/theme';
 
 function Picker({ tasks, subtasks }: { tasks: Task[]; subtasks: Map<string, Task[]> }) {
@@ -28,7 +28,7 @@ function Picker({ tasks, subtasks }: { tasks: Task[]; subtasks: Map<string, Task
             style={({ pressed }) => [styles.pick, { borderBottomColor: colors.border }, pressed && { opacity: 0.6 }]}>
             <View style={{ flex: 1 }}>
               <Txt variant="body" numberOfLines={2}>
-                {task.priority < 4 ? <Txt style={{ fontWeight: '700' }}>{priorityMark(task.priority) + ' '}</Txt> : null}
+                <PriorityMark priority={task.priority} />
                 {task.title}
               </Txt>
               {due || subs ? (

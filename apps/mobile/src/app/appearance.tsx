@@ -6,6 +6,7 @@ import { Card, Chip, Divider, Header, Icon, IconButton, safeBack, Screen, Segmen
 import { useScreenContext } from '@/features/keyboard';
 import { accentPalette, MODE_LABELS } from '@/features/settings/palettes';
 import type { Density } from '@/features/settings/prefs';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { redrawWidgets } from '@/features/widget/render';
 import { haptic } from '@/lib/haptics';
@@ -113,20 +114,20 @@ function Preview({ density }: { density: Density }) {
     <Card style={{ gap: space.md }}>
       <View>
         <View style={[styles.previewRow, { paddingVertical: metrics.paddingVertical, minHeight: metrics.minHeight }]}>
-          <Checkbox checked={done} label="미리보기 할 일 완료" onPress={() => setDone((value) => !value)} />
+          <Checkbox checked={done} priority={1} label="미리보기 할 일 완료" onPress={() => setDone((value) => !value)} />
           <View style={{ flex: 1, gap: metrics.gap }}>
             <Txt variant="taskTitle" tone={done ? 'faint' : 'default'} style={done ? { textDecorationLine: 'line-through' } : undefined}>
-              장보기 목록 정리하기
+              <PriorityMark priority={1} muted={done} />장보기 목록 정리하기
             </Txt>
             <Txt variant="small" tone="muted">오후 6:00</Txt>
           </View>
         </View>
         <Divider inset={34} />
         <View style={[styles.previewRow, { paddingVertical: metrics.paddingVertical, minHeight: metrics.minHeight }]}>
-          <Checkbox checked={doneSecond} label="두 번째 미리보기 할 일 완료" onPress={() => setDoneSecond((value) => !value)} />
+          <Checkbox checked={doneSecond} priority={3} label="두 번째 미리보기 할 일 완료" onPress={() => setDoneSecond((value) => !value)} />
           <View style={{ flex: 1, gap: metrics.gap }}>
             <Txt variant="taskTitle" tone={doneSecond ? 'faint' : 'default'} style={doneSecond ? { textDecorationLine: 'line-through' } : undefined}>
-              주간 회고 작성하기
+              <PriorityMark priority={3} muted={doneSecond} />주간 회고 작성하기
             </Txt>
             <Txt variant="small" tone="muted">오후 9:00</Txt>
           </View>

@@ -26,6 +26,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useDailyFocus } from '@/features/tasks/mitStore';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { priorityA11y, priorityLabel, priorityMark } from '@/features/tasks/priority';
+import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { RepeatSheet, repeatPatch } from '@/features/tasks/RepeatSheet';
 import { ScheduleSheet } from '@/features/tasks/ScheduleSheet';
 import { SubtaskMenu, usePromoteSubtask } from '@/features/tasks/SubtaskMenu';
@@ -39,9 +40,7 @@ import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { analyzeTask, type Priority, type RecurrenceMode, type Task, type TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { radius, space, type, useTheme } from '@/theme';
-
-const priorities: { value: Priority; label: string }[] = ([1, 2, 3, 4] as Priority[]).map((value) => ({ value, label: priorityLabel(value) }));
+import { priorityTone, radius, space, type, useTheme } from '@/theme';
 
 function extractUrls(raw: string): string[] {
   const matches = raw.match(/https?:\/\/[^\s<>()"']+/gi);
@@ -101,7 +100,7 @@ function CompletedTask({ task }: { task: Task }) {
           <View style={styles.titleRow}>
             <View style={{ paddingTop: 4 }}>
               <Checkbox
-                checked done size={24} label={task.title + ' 완료 취소'}
+                checked done size={24} priority={task.priority} label={task.title + ' 완료 취소'}
                 onPress={() => {
                   haptic.tap();
                   flow.reopen(task);
@@ -197,7 +196,7 @@ function InlineSubtaskRow({
       onSwipeRight={handleCheck} rightLabel="완료" rightIcon="check">
       <View style={[styles.subRow, { backgroundColor: colors.background }]}>
         <Checkbox
-          checked={checked} size={20} label={sub.title + ' 완료'}
+          checked={checked} size={20} priority={sub.priority} label={sub.title + ' 완료'}
           onPress={() => {
             if (!pressBlocked()) handleCheck();
           }} />
@@ -770,7 +769,7 @@ function TaskEditor({ task }: { task: Task }) {
           <View style={styles.hero}>
             <View style={styles.titleRow}>
               <View style={{ paddingTop: 4 }}>
-                <Checkbox checked={done} size={24} onPress={complete} label="완료" />
+                <Checkbox checked={done} size={24} priority={task.priority} onPress={complete} label="완료" />
               </View>
               <TextInput
                 ref={titleInput}
@@ -824,9 +823,10 @@ function TaskEditor({ task }: { task: Task }) {
               ) : null}
               {!parent || task.priority < 4 ? (
                 <Chip
-                  icon={task.priority < 4 ? undefined : 'flag'}
+                  icon="flag"
+                  color={task.priority < 4 ? priorityTone(colors, task.priority).mark : undefined}
                   label={task.priority < 4 ? `${priorityMark(task.priority)} ${priorityLabel(task.priority)}` : '우선순위'}
-                  selected={task.priority < 4}
+                  tone={task.priority < 4 ? 'set' : undefined}
                   accessibilityLabel={priorityA11y(task.priority)}
                   onPress={() => setSheet('priority')} />
               ) : null}
@@ -1036,7 +1036,7 @@ function TaskEditor({ task }: { task: Task }) {
               {showCompletedSubs ? completedSubtasks.map((sub) => (
                 <View key={sub.id} style={styles.completedSubRow}>
                   <Checkbox
-                    checked done size={20}
+                    checked done size={20} priority={sub.priority}
                     onPress={() => {
                       haptic.tap();
                       flow.reopen(sub);
@@ -1110,23 +1110,13 @@ function TaskEditor({ task }: { task: Task }) {
         onChange={(link) => setTaskLink(task.id, link)} onClose={() => setSheet(null)} />
 
       <Sheet visible={sheet === 'priority'} onClose={() => setSheet(null)} title="우선순위">
-        {priorities.map((item) => {
-          const active = task.priority === item.value;
-          return (
-            <Pressable
-              key={item.value} accessibilityRole="button" accessibilityLabel={item.label}
-              onPress={() => {
-                haptic.tap();
-                flow.update(task.id, { priority: item.value });
-                setSheet(null);
-              }}
-              style={({ pressed }) => [styles.sheetRow, { opacity: pressed ? 0.6 : 1 }]}>
-              <Txt style={styles.markCell}>{priorityMark(item.value)}</Txt>
-              <Txt style={{ flex: 1 }}>{item.label}</Txt>
-              {active ? <Icon name="check" size={18} color={colors.accentText} /> : null}
-            </Pressable>
-          );
-        })}
+        <PriorityPicker
+          layout="list" value={task.priority}
+          onChange={(priority) => {
+            haptic.tap();
+            flow.update(task.id, { priority });
+            setSheet(null);
+          }} />
       </Sheet>
 
       <Sheet visible={sheet === 'project'} onClose={() => setSheet(null)} title="목록 · 섹션">
@@ -1224,7 +1214,6 @@ function TaskEditor({ task }: { task: Task }) {
 const styles = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.sm, minHeight: 48, gap: 2 },
   crumb: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: space.sm, paddingVertical: 6, maxWidth: 200 },
-  markCell: { width: 28, fontWeight: '700' },
   hero: { paddingHorizontal: space.lg, paddingTop: space.xs, gap: 6 },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
   notes: { paddingLeft: 36, paddingVertical: 2, minHeight: 28, textAlignVertical: 'top' },
@@ -1283,6 +1272,5 @@ const styles = StyleSheet.create({
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 10, paddingRight: space.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  sheetRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48 },
   tagInput: { minHeight: 46, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.md },
 });

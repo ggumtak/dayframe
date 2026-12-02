@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Checkbox } from '@/components/Checkbox';
 import { EmptyDone, EmptySearch, OfflineArt } from '@/components/art';
-import { Button, Chip, EMPTY_ART, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionTitle, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, EMPTY_ART, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionTitle, SelectBox, Sheet, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import {
@@ -463,21 +463,7 @@ export default function Completed() {
                           { backgroundColor: selected || focused ? colors.accentSoft : colors.background },
                         ]}>
                         {selecting ? (
-                          <Pressable
-                            accessibilityRole="checkbox"
-                            accessibilityState={{ checked: selected }}
-                            accessibilityLabel={task.title + ' 선택'}
-                            hitSlop={8}
-                            onPress={() => toggleSelect(entry.entryId)}
-                            style={[
-                              styles.selectBox,
-                              {
-                                borderColor: selected ? colors.accent : colors.control,
-                                backgroundColor: selected ? colors.accent : 'transparent',
-                              },
-                            ]}>
-                            {selected ? <Icon name="check" size={13} color={colors.onAccent} /> : null}
-                          </Pressable>
+                          <SelectBox selected={selected} label={task.title + ' 선택'} onPress={() => toggleSelect(entry.entryId)} />
                         ) : entry.isRecurring ? (
                           <View
                             accessibilityLabel={task.title + ' 반복 완료 기록'}
@@ -485,7 +471,7 @@ export default function Completed() {
                             <Icon name="repeat" size={12} color={colors.textMuted} />
                           </View>
                         ) : (
-                          <Checkbox checked done onPress={() => reopen(task)} label={task.title + ' 완료 취소'} />
+                          <Checkbox checked done priority={task.priority} onPress={() => reopen(task)} label={task.title + ' 완료 취소'} />
                         )}
                         <View style={[styles.body, { borderBottomColor: colors.border }]}>
                           <Pressable
@@ -690,11 +676,9 @@ const styles = StyleSheet.create({
   headerTextBtn: { paddingVertical: 6, paddingHorizontal: 4 },
   searchField: { flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.md, paddingLeft: space.md, paddingRight: space.xs },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingLeft: space.lg, paddingTop: 12 },
-  selectBox: {
-    width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', marginTop: 1,
-  },
+  // The same rounded square as the task checkbox (the round mark is multi-select).
   recurringMark: {
-    width: 22, height: 22, borderRadius: 11, borderWidth: 1, alignItems: 'center', justifyContent: 'center', marginTop: 1,
+    width: 20, height: 20, borderRadius: 5, borderWidth: 1, alignItems: 'center', justifyContent: 'center', marginTop: 1,
   },
   body: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingBottom: 12, paddingRight: space.lg,

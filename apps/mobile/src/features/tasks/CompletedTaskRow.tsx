@@ -78,7 +78,7 @@ export const CompletedTaskRow = memo(function CompletedTaskRow({
           ) : (
             <View style={{ opacity: undoable ? 1 : 0.5 }}>
               <Checkbox
-                checked done size={nested ? 18 : 22} label={task.title + ' 완료 취소'}
+                checked done size={nested ? 18 : 20} priority={task.priority} label={task.title + ' 완료 취소'}
                 onPress={() => {
                   if (canReopen) onReopen(entry);
                 }} />
@@ -179,8 +179,9 @@ export function useCompletedEntryActions() {
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', paddingLeft: space.lg },
   nested: { paddingLeft: space.lg + 28 },
-  lead: { paddingTop: 12, paddingRight: space.md },
-  recurringMark: { width: 22, height: 22, borderRadius: 11, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  // A 22dp slot: the square check and the round select mark swap without moving the title.
+  lead: { paddingTop: 12, paddingRight: space.md, width: 22 + space.md, alignItems: 'center' },
+  recurringMark: { width: 20, height: 20, borderRadius: 5, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   body: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 46, paddingVertical: 11, paddingRight: space.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,

@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useRef } from 'react';
-import { Pressable, RefreshControl, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { BackHandler, Pressable, RefreshControl, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 
 import { QuadrantIcon } from '@/components/QuadrantIcon';
-import { Chip, Icon, Txt } from '@/components/ui';
+import { Chip, Icon, IconButton, Txt } from '@/components/ui';
 import { type HardwareKeyEvent, matchesCombo, useListCursor, useTaskShortcuts } from '@/features/keyboard';
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -16,16 +17,14 @@ import { haptic } from '@/lib/haptics';
 import { usePersistentState } from '@/lib/persist';
 import type { Task } from '@/lib/shared';
 import { bySmartRank, classifyEisenhower, type EisenhowerQuadrant, type SubtaskProgress } from '@/lib/smart';
-import { space, useTheme } from '@/theme';
+import { quadrantTone, radius, space, useTheme } from '@/theme';
 
 type MatrixScope = 'near' | 'all';
 const isMatrixScope = (value: string): value is MatrixScope => value === 'near' || value === 'all';
 const QUADRANT_KEYS: readonly EisenhowerQuadrant[] = ['q1', 'q2', 'q3', 'q4'];
-const isQuadrantKey = (value: string): value is EisenhowerQuadrant =>
-  value === 'q1' || value === 'q2' || value === 'q3' || value === 'q4';
-const isCollapsedString = (value: string): value is string =>
-  value === '' || value.split(',').every(isQuadrantKey);
 const taskId = (task: Task) => task.id;
+/** Rows a quadrant card shows in the 2×2 grid; the rest are one tap away in the enlarged quadrant. */
+const CARD_ROWS = 4;
 
 interface QuadrantMeta {
   key: EisenhowerQuadrant;
@@ -44,7 +43,12 @@ const QUADRANTS: QuadrantMeta[] = [
   { key: 'q4', title: '나중에', a11y: '나중에', quickAddText: '' },
 ];
 
-/** TickTick-style Eisenhower Matrix grouping every open root task into 4 actionable quadrants. */
+/**
+ * The Eisenhower matrix: every open root task in 4 quadrants, drawn as a 2×2 grid of cards in the priority colours
+ * (먼저 = 높음 red, 계획 = 중간 amber, 오늘 = 낮음 blue, 나중에 = its own green; src/theme/tokens.ts `quadrantTone`). A card
+ * shows its first rows; its header opens the quadrant on its own, full width, with a back button (Android back and Esc
+ * too). Rows keep everything a task row does: tap, check, swipe, long press into multi-select with the batch bar.
+ */
 export function EisenhowerView({
   roots, subtaskProgress, refreshing, onRefresh, keyboardActive = false,
 }: {
@@ -62,13 +66,9 @@ export function EisenhowerView({
   const selection = useTaskSelection();
   const nowMs = useMinute() * 60_000;
   const [scope, setScope] = usePersistentState<MatrixScope>('dayframe-matrix-scope', 'near', isMatrixScope);
-  const [collapsedRaw, setCollapsedRaw] = usePersistentState<string>('dayframe-matrix-collapsed', 'q4', isCollapsedString);
+  // The quadrant opened on its own, or null for the grid. Not persisted: the matrix always opens as the grid.
+  const [enlarged, setEnlarged] = useState<EisenhowerQuadrant | null>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
-
-  const collapsed = useMemo(
-    () => new Set<EisenhowerQuadrant>(collapsedRaw ? collapsedRaw.split(',').filter(isQuadrantKey) : []),
-    [collapsedRaw],
-  );
 
   const effectiveNowMs = useMemo(() => {
     const shift = Math.max(0, Math.min(5, Math.round(dayStartHour)));
@@ -99,10 +99,31 @@ export function EisenhowerView({
     return map;
   }, [scopedRoots, subtaskProgress, nowMs, effectiveNowMs]);
 
+  // The rows on screen, in reading order, for the keyboard cursor and the batch bar's 전체 선택.
   const flatTasks = useMemo(
-    () => QUADRANTS.flatMap((q) => (collapsed.has(q.key) ? [] : grouped[q.key])),
-    [collapsed, grouped],
+    () => (enlarged ? grouped[enlarged] : QUADRANTS.flatMap((q) => grouped[q.key].slice(0, CARD_ROWS))),
+    [enlarged, grouped],
   );
+
+  const enlarge = useCallback((key: EisenhowerQuadrant) => {
+    haptic.tap();
+    setEnlarged(key);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, []);
+  const backToGrid = useCallback(() => {
+    haptic.tap();
+    setEnlarged(null);
+  }, []);
+
+  // Android back leaves the enlarged quadrant first (a selection, registered later, is cleared before it).
+  useFocusEffect(useCallback(() => {
+    if (!enlarged) return undefined;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setEnlarged(null);
+      return true;
+    });
+    return () => back.remove();
+  }, [enlarged]));
 
   const cursor = useListCursor(flatTasks, taskId, {
     enabled: keyboardActive,
@@ -113,9 +134,16 @@ export function EisenhowerView({
   const handleAddSubtask = useCallback((task: Task) => {
     quickAdd.open({ parentTaskId: task.id });
   }, [quickAdd]);
+  const addTo = useCallback((meta: QuadrantMeta) => {
+    quickAdd.open({ initialText: meta.quickAddText, dueToday: meta.dueToday });
+  }, [quickAdd]);
 
   const handleBeforeKey = useCallback((event: HardwareKeyEvent): boolean => {
     if (event.editing || event.modal) return false;
+    if (enlarged && !selection.selecting && matchesCombo(event, 'escape')) {
+      if (!event.repeat) setEnlarged(null);
+      return true;
+    }
     if (matchesCombo(event, 'shift+a')) {
       if (!event.repeat) {
         haptic.tap();
@@ -124,7 +152,7 @@ export function EisenhowerView({
       return true;
     }
     return false;
-  }, [scope, setScope]);
+  }, [enlarged, scope, selection.selecting, setScope]);
 
   useTaskShortcuts(cursor, {
     enabled: keyboardActive && !sheets.scheduling && !sheets.menu,
@@ -136,19 +164,6 @@ export function EisenhowerView({
     onAddSubtask: handleAddSubtask,
     onBefore: handleBeforeKey,
   });
-
-  const persistCollapsed = useCallback((next: Set<EisenhowerQuadrant>) => {
-    const serialized = QUADRANT_KEYS.filter((k) => next.has(k)).join(',');
-    setCollapsedRaw(serialized);
-  }, [setCollapsedRaw]);
-
-  const toggle = useCallback((key: EisenhowerQuadrant) => {
-    haptic.tap();
-    const next = new Set(collapsed);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    persistCollapsed(next);
-  }, [collapsed, persistCollapsed]);
 
   return (
     <TaskSelectionContext.Provider value={selection}>
@@ -165,47 +180,71 @@ export function EisenhowerView({
             onPress={() => setScope('all')} />
         </View>
 
-        {QUADRANTS.map((meta, index) => {
+        {enlarged ? (() => {
+          const meta = QUADRANTS.find((q) => q.key === enlarged)!;
+          const tone = quadrantTone(colors, meta.key);
           const items = grouped[meta.key];
-          const empty = items.length === 0;
-          const isCollapsed = collapsed.has(meta.key);
-          const add = (
-            <Pressable
-              accessibilityRole="button" accessibilityLabel={meta.title + '에 할 일 추가'} hitSlop={10}
-              onPress={() => quickAdd.open({ initialText: meta.quickAddText, dueToday: meta.dueToday })}
-              style={({ pressed }) => [styles.addBtn, { opacity: pressed ? 0.6 : 1 }]}>
-              <Icon name="plus" size={17} color={colors.textMuted} />
-            </Pressable>
-          );
           return (
-            // The quadrant's place in the order is its meaning, so every quadrant looks the same: a heading, then rows.
-            // An empty quadrant is one quiet row: dimmed mark and name, no count, nothing to fold.
-            <View key={meta.key} style={index > 0 ? styles.section : undefined}>
-              <View style={[styles.head, { borderBottomColor: colors.border }]}>
-                {empty ? (
-                  <View style={styles.headMain} accessible accessibilityRole="header" accessibilityLabel={`${meta.a11y} 0개`}>
-                    <QuadrantIcon quadrant={meta.key} dim />
-                    <Txt variant="bodyStrong" tone="faint" style={styles.headTitle}>{meta.title}</Txt>
-                  </View>
-                ) : (
-                  <Pressable
-                    accessibilityRole="button" accessibilityLabel={`${meta.a11y} ${items.length}개 ${isCollapsed ? '펼치기' : '접기'}`}
-                    accessibilityState={{ expanded: !isCollapsed }}
-                    onPress={() => toggle(meta.key)}
-                    style={styles.headMain}>
-                    <QuadrantIcon quadrant={meta.key} />
-                    <Txt variant="bodyStrong" style={styles.headTitle}>{meta.title}</Txt>
-                    <Txt variant="small" tone="faint" tabular>{items.length}</Txt>
-                    <View style={{ flex: 1 }} />
-                    <Icon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={16} color={colors.textFaint} />
-                  </Pressable>
-                )}
-                {add}
+            <View style={[styles.enlarged, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <View style={[styles.cardHead, { backgroundColor: tone.soft }]}>
+                <IconButton name="arrow-left" label="매트릭스로 돌아가기" size={20} color={tone.text} onPress={backToGrid} />
+                <View style={styles.cardTitle} accessible accessibilityRole="header" accessibilityLabel={`${meta.a11y} ${items.length}개`}>
+                  <QuadrantIcon quadrant={meta.key} color={tone.mark} />
+                  <Txt variant="bodyStrong" style={[styles.headTitle, { color: tone.text }]}>{meta.title}</Txt>
+                  <Txt variant="small" tone="muted" tabular>{items.length}</Txt>
+                </View>
+                <AddButton meta={meta} color={tone.text} onAdd={addTo} />
               </View>
-              {!isCollapsed && !empty ? <TaskRows model={model} tasks={items} focusedTaskId={cursor.focusedId} /> : null}
+              {items.length ? (
+                <TaskRows model={model} tasks={items} focusedTaskId={cursor.focusedId} onSurface />
+              ) : (
+                <Txt variant="small" tone="faint" style={styles.empty}>할 일 없음</Txt>
+              )}
             </View>
           );
-        })}
+        })() : (
+          <View style={styles.grid}>
+            {[QUADRANTS.slice(0, 2), QUADRANTS.slice(2)].map((pair) => (
+              <View key={pair[0].key} style={styles.gridRow}>
+                {pair.map((meta) => {
+                  const tone = quadrantTone(colors, meta.key);
+                  const items = grouped[meta.key];
+                  const shown = items.slice(0, CARD_ROWS);
+                  const more = items.length - shown.length;
+                  return (
+                    <View key={meta.key} style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                      <View style={[styles.cardHead, { backgroundColor: tone.soft }]}>
+                        <Pressable
+                          accessibilityRole="button" accessibilityLabel={`${meta.a11y} ${items.length}개, 크게 보기`}
+                          onPress={() => enlarge(meta.key)}
+                          style={({ pressed }) => [styles.cardTitle, styles.cardTitlePad, { opacity: pressed ? 0.6 : 1 }]}>
+                          <QuadrantIcon quadrant={meta.key} size={16} color={tone.mark} />
+                          <Txt variant="bodyStrong" numberOfLines={1} style={[styles.headTitle, { color: tone.text, flexShrink: 1 }]}>{meta.title}</Txt>
+                          <Txt variant="small" tone="muted" tabular>{items.length}</Txt>
+                        </Pressable>
+                        <AddButton meta={meta} color={tone.text} onAdd={addTo} />
+                      </View>
+                      {shown.length ? (
+                        <TaskRows model={model} tasks={shown} focusedTaskId={cursor.focusedId} onSurface hideProject />
+                      ) : (
+                        <Txt variant="small" tone="faint" style={styles.empty}>할 일 없음</Txt>
+                      )}
+                      {more > 0 ? (
+                        <Pressable
+                          accessibilityRole="button" accessibilityLabel={`${meta.a11y} 나머지 ${more}개 보기`}
+                          onPress={() => enlarge(meta.key)}
+                          style={({ pressed }) => [styles.more, { borderTopColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
+                          <Txt variant="smallStrong" style={{ color: tone.text }} tabular>{`+${more}개 더`}</Txt>
+                          <Icon name="chevron-right" size={14} color={tone.text} />
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </View>
+            ))}
+          </View>
+        )}
       </ScrollView>
       <SelectionBatchBar selection={selection} inView={flatTasks} />
       <TaskListSheets sheets={sheets} />
@@ -213,14 +252,30 @@ export function EisenhowerView({
   );
 }
 
+function AddButton({ meta, color, onAdd }: { meta: QuadrantMeta; color: string; onAdd: (meta: QuadrantMeta) => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button" accessibilityLabel={meta.title + '에 할 일 추가'} hitSlop={10}
+      onPress={() => onAdd(meta)}
+      style={({ pressed }) => [styles.addBtn, { opacity: pressed ? 0.6 : 1 }]}>
+      <Icon name="plus" size={17} color={color} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  scopeRow: { flexDirection: 'row', gap: space.sm, paddingHorizontal: space.lg, paddingBottom: space.xs },
-  head: {
-    flexDirection: 'row', alignItems: 'center', gap: space.sm, borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingLeft: space.lg, paddingRight: space.sm, minHeight: 44,
-  },
-  section: { marginTop: space.sm },
-  headMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44 },
+  scopeRow: { flexDirection: 'row', gap: space.sm, paddingHorizontal: space.lg, paddingBottom: space.sm },
+  grid: { paddingHorizontal: space.md, gap: space.sm },
+  gridRow: { flexDirection: 'row', gap: space.sm },
+  card: { flex: 1, minWidth: 0, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  enlarged: { marginHorizontal: space.md, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, paddingRight: 4 },
+  cardTitle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
+  cardTitlePad: { paddingLeft: space.md },
   headTitle: { fontWeight: '700' },
   addBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  empty: { paddingHorizontal: space.md, paddingVertical: space.lg, textAlign: 'center' },
+  more: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 40, borderTopWidth: StyleSheet.hairlineWidth,
+  },
 });

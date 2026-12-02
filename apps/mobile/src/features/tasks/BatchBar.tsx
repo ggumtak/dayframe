@@ -20,7 +20,8 @@ import { showToast } from '@/lib/toast';
 import { elevation, radius, space, useTheme } from '@/theme';
 
 import { changesAny, deletePlan, type FieldSnapshot, resolveSelected, snapshotFields } from './batchUndo';
-import { priorityLabel, priorityMark } from './priority';
+import { priorityLabel } from './priority';
+import { PriorityPicker } from './PriorityPicker';
 import { ScheduleSheet } from './ScheduleSheet';
 import { type TaskMoreAction, useTaskMoreActions } from './useTaskMoreActions';
 import { schedulePatch, useTaskFlow } from './useTaskFlow';
@@ -459,15 +460,7 @@ export function BatchBar({
       </Sheet>
 
       <Sheet visible={sheet === 'priority'} onClose={() => setSheet(null)} title={single ? '우선순위' : `할 일 ${count}개 우선순위 변경`}>
-        {([1, 2, 3, 4] as Priority[]).map((p) => (
-          <Row
-            key={p} icon="flag"
-            label={priorityLabel(p)}
-            trailing={single?.priority === p
-              ? <Icon name="check" size={18} color={colors.accentText} />
-              : p < 4 ? <Txt style={{ fontWeight: '700' }}>{priorityMark(p)}</Txt> : undefined}
-            onPress={() => batchPriority(p)} />
-        ))}
+        <PriorityPicker layout="list" value={single?.priority ?? null} onChange={batchPriority} />
       </Sheet>
 
       <Sheet visible={sheet === 'move'} onClose={() => setSheet(null)} title={single ? '옮길 목록' : `옮길 목록 선택 (${movable.length}개)`}>

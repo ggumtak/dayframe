@@ -16,7 +16,7 @@ import { dueBucket, dueMinutes, formatDue, formatTime, isPastDue } from '@/lib/d
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
-import { fontFamily, priorityMarkStyle, space, type, useTheme } from '@/theme';
+import { fontFamily, priorityMarkStyle, priorityTone, space, type, useTheme } from '@/theme';
 
 import { Checkbox } from './Checkbox';
 import { useSortableRow } from './SortableList';
@@ -323,6 +323,8 @@ export const TaskRow = memo(function TaskRow({
     meta.push({ key: 'subtasks', text: subtaskLabel, color: colors.textFaint, tabular: true });
   }
   const mark = priorityMark(task.priority);
+  // The mark wears the priority's colour until the task is checked, then fades with the title.
+  const markColor = checked ? null : { color: priorityTone(colors, task.priority).text };
   const subtaskTone = subtasksExpanded ? colors.textMuted : colors.textFaint;
   const today = variant === 'today';
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
@@ -347,7 +349,7 @@ export const TaskRow = memo(function TaskRow({
           { color: checked ? colors.textFaint : colors.text },
           checked && { textDecorationLine: 'line-through' },
         ]}>
-        {mark ? <Text style={styles.mark}>{mark + ' '}</Text> : null}
+        {mark ? <Text style={[styles.mark, markColor]}>{mark + ' '}</Text> : null}
         {task.title}
       </Text>
       {isNow || isMit || isEvening ? (
@@ -421,15 +423,18 @@ export const TaskRow = memo(function TaskRow({
         ]}>
         {focused ? <View pointerEvents="none" style={[styles.focusBar, { backgroundColor: colors.accent }]} /> : null}
         <View style={[styles.check, { paddingTop: today ? 0 : metrics.checkTop }]}>
-          {selectable ? (
-            <SelectBox selected={!!selected} />
-          ) : (
-            <Checkbox
-              checked={checked} label={task.title + ' 완료'}
-              onPress={() => {
-                if (!sortable.pressBlocked()) finish();
-              }} />
-          )}
+          {/* One 22dp slot, so swapping the square check for the round select mark never shifts the title. */}
+          <View style={styles.checkSlot}>
+            {selectable ? (
+              <SelectBox selected={!!selected} />
+            ) : (
+              <Checkbox
+                checked={checked} priority={task.priority} label={task.title + ' 완료'}
+                onPress={() => {
+                  if (!sortable.pressBlocked()) finish();
+                }} />
+            )}
+          </View>
         </View>
         {today ? todayBody : (
         <View
@@ -451,7 +456,7 @@ export const TaskRow = memo(function TaskRow({
                 { color: checked ? colors.textFaint : colors.text },
                 checked && { textDecorationLine: 'line-through' },
               ]}>
-              {mark ? <Text style={styles.mark}>{mark + ' '}</Text> : null}
+              {mark ? <Text style={[styles.mark, markColor]}>{mark + ' '}</Text> : null}
               {task.title}
             </Text>
             {isMit || isEvening ? (
@@ -555,6 +560,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', paddingLeft: space.lg },
   focusBar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3 },
   check: { paddingTop: 11, paddingRight: space.md },
+  checkSlot: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center' },
   body: { flex: 1, gap: 3, paddingVertical: 11, paddingRight: space.lg, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 46 },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 5 },
   titleText: { flex: 1 },

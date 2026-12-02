@@ -15,7 +15,7 @@ import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
 import { listColor } from './listColors';
-import { priorityA11y, priorityOption } from './priority';
+import { PriorityPicker } from './PriorityPicker';
 import { useProjectMetaMap } from './projectMeta';
 import { type TaskMoreAction, type TaskMoreKey, useTaskMoreActions } from './useTaskMoreActions';
 import { useTaskFlow } from './useTaskFlow';
@@ -174,25 +174,12 @@ function TaskMenuContent({
       </View>
 
       <View style={styles.priorities}>
-        {([1, 2, 3, 4] as Priority[]).map((priority) => {
-          const active = task.priority === priority;
-          return (
-            <Pressable
-              key={priority} accessibilityRole="button" accessibilityLabel={priorityA11y(priority)} accessibilityState={{ selected: active }}
-              onPress={() => {
-                haptic.tap();
-                actions.update(task.id, { priority });
-              }}
-              style={[styles.priority, { borderColor: active ? colors.accent : colors.border, backgroundColor: active ? colors.accentSoft : 'transparent' }]}>
-              {active ? <Icon name="check" size={11} color={colors.accentText} /> : null}
-              <Txt
-                variant="caption" numberOfLines={1} maxFontSizeMultiplier={1.25}
-                style={{ color: active ? colors.accentText : colors.textMuted, fontWeight: active ? '700' : '600', flexShrink: 1 }}>
-                {priorityOption(priority)}
-              </Txt>
-            </Pressable>
-          );
-        })}
+        <PriorityPicker
+          value={task.priority}
+          onChange={(priority) => {
+            haptic.tap();
+            actions.update(task.id, { priority });
+          }} />
       </View>
 
       <ScrollView style={{ maxHeight: 420, marginTop: space.sm }}>
@@ -299,12 +286,7 @@ function TaskMenuContent({
 const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: space.sm },
   action: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4, height: 64, borderRadius: radius.md },
-  priorities: { flexDirection: 'row', gap: space.sm, marginTop: space.md },
-  // Four across on a 360dp screen: "가장 높음" at caption size with an active checkmark fits in a quarter of the row.
-  priority: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, height: 38, paddingHorizontal: 3,
-    borderRadius: radius.md, borderWidth: 1,
-  },
+  priorities: { marginTop: space.md },
   moreGroup: { paddingLeft: space.sm, paddingBottom: space.xs },
   durations: { flexDirection: 'row', gap: 6, marginBottom: space.xs },
 });

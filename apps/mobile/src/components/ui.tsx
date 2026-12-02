@@ -528,9 +528,9 @@ export function safeBack(): void {
 }
 
 /**
- * The multi-select mark: a rounded square, so it never reads as the round completion `Checkbox`. Selected is an accent
- * outline with an accent check on the row's `accentSoft`; unselected is a `control` outline. With `onPress` it is its own
- * checkbox control; without, it only draws (the row is the control).
+ * The multi-select mark: a circle, so it never reads as the rounded-square task `Checkbox` next to it. Selected is a
+ * filled accent disc with an `onAccent` check; unselected is a thin `control` ring. With `onPress` it is its own checkbox
+ * control; without, it only draws (the row is the control).
  */
 export function SelectBox({ selected, size = 22, onPress, label }: {
   selected: boolean; size?: number; onPress?: () => void; label?: string;
@@ -540,9 +540,12 @@ export function SelectBox({ selected, size = 22, onPress, label }: {
     <View
       style={[
         styles.selectBox,
-        { width: size, height: size, borderRadius: Math.round(size * 0.27), borderColor: selected ? colors.accent : colors.control },
+        {
+          width: size, height: size, borderRadius: size / 2,
+          borderColor: selected ? colors.accent : colors.control, backgroundColor: selected ? colors.accent : 'transparent',
+        },
       ]}>
-      {selected ? <Feather name="check" size={Math.round(size * 0.64)} color={colors.accentText} /> : null}
+      {selected ? <Feather name="check" size={Math.round(size * 0.64)} color={colors.onAccent} /> : null}
     </View>
   );
   if (!onPress) return box;
@@ -634,5 +637,5 @@ const styles = StyleSheet.create({
   handleArea: { paddingTop: 2 },
   grabber: { alignSelf: 'center', width: 28, height: 4, borderRadius: 2, marginBottom: space.md },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52 },
-  selectBox: { borderWidth: 1.8, alignItems: 'center', justifyContent: 'center' },
+  selectBox: { borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
 });

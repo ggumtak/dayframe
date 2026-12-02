@@ -1,28 +1,62 @@
 # Dayframe Core UX/UI Design System
 
-Look: **숲 밤 / 종이** — a paper diary at night. Deep forest-green page with ivory ink (밤, dark, the default) or ivory
-paper with deep-green ink (종이, light), one thin gold accent, and red only for what is late or destructive. Calm first:
-structure (position, spacing, size, weight, ink level) carries hierarchy; colour is a signal, not decoration. One user,
-the owner: nothing on screen exists to explain the app to a stranger. Tokens: `apps/mobile/src/theme/tokens.ts`.
+Look: **neutral and clear** — pale grey canvas with near-white cards (light) or cool charcoal with lifted cards (dark),
+near-black / off-white ink, one accent (블루 by default), and a fixed set of semantic colours: the four priority colours
+and red for what is late or destructive. Calm first: structure (position, spacing, size, weight, ink level) carries
+hierarchy; colour is a signal, not decoration. One user, the owner: nothing on screen exists to explain the app to a
+stranger. Tokens: `apps/mobile/src/theme/tokens.ts`.
 
 ## Palette (팔레트)
 
-| Role | Token | 종이 (light) | 밤 (dark, default) |
+| Role | Token | Light | Dark |
 |---|---|---|---|
-| Page | `background` | `#F5F0E4` | `#0E201C` |
-| Card / sheet, toast | `surface` / `surfaceElevated` | `#FAF6EC` / `#FFFCF4` | `#132823` / `#18302A` |
-| Neutral fill (inputs, secondary buttons, empty cells) | `surfaceMuted` | `#EAE3D3` | `#1D3730` |
-| Hairline | `border` | `#DDD5C3` | `#26413A` |
-| Titles, task titles, `!!!` | `text` | `#14251F` | `#F4EEDF` |
-| Meta, group headings | `textMuted` | `#3B4B43` | `#A8BAB2` |
-| Counts, completed, placeholders | `textFaint` | `#56655C` | `#7D958D` |
-| Overdue, destructive | `danger` | `#B1402E` | `#EBA08C` |
-| Faint red wash (a repeated mistake) | `dangerSoft` | `#F6E2DD` | `#351F1C` |
+| Canvas | `background` | `#F3F4F6` | `#121316` |
+| Section / list card, tab bar | `surface` | `#FDFDFE` | `#1C1D22` |
+| Drawer, sheet, modal, toast | `surfaceElevated` | `#FEFEFF` | `#25272E` |
+| Inputs, search bar, secondary buttons, pressed | `surfaceMuted` | `#EBEDF2` | `#2C2F38` |
+| Hairline | `border` | `#E2E5EC` | `#323540` |
+| No-priority checkbox outline, switch off | `control` | `#707786` | `#858B99` |
+| Titles, task titles | `text` | `#181A20` | `#F2F4F8` |
+| Meta, icons, group headings | `textMuted` | `#464C5C` | `#A6ADBC` |
+| Completed, counts, placeholders | `textFaint` | `#616879` | `#7E8594` |
+| On an accent / danger fill | `onAccent` / `onDanger` | `#FEFEFF` | `#121316` |
+| Overdue, destructive | `danger` | `#CB292C` | `#F67472` |
+| Faint red wash | `dangerSoft` | `#FDECEC` | `#351E22` |
 
-Accent (외관 → 강조색, `palettes.ts`): **골드** (`gold`, default: `#8A6A1E` / `#D2B676`), 세이지, 블루 (`steel`), 모노
-(`ivory`), 바이올렛 (`royal`, kept so an earlier choice reads back as itself). Each gives `accent` (fills, checked, progress),
-`accentText` (links, selected, eyebrows), `accentSoft` (selected chip or row only) and `accentRamp` (22 / 50 / 100 %).
-Theme mode defaults to 다크. Task titles use Pretendard Medium in both modes.
+Theme mode defaults to **시스템** (follows the phone, like the splash screen, so the first paint never flashes the other
+mode); a stored 라이트 or 다크 choice is kept. Task titles use Pretendard Medium in both modes.
+
+Accent (테마 및 화면 → 강조색, `palettes.ts`): **블루** (`blue`, default: `#3B66F0` / `#638CFF`), 인디고, 민트 (`teal`),
+앰버, 모노. Each gives `accent` (the one filled button, FAB, focus ring, progress, a checked no-priority box), `accentText`
+(links, selected, eyebrows), `accentSoft` (selected chip or row only) and `accentRamp` (22 / 50 / 100 %). Earlier accent
+ids (`gold`, `sage`, `steel`, `ivory`, `royal` and older) are in `RETIRED_ACCENTS` and read back as 블루.
+
+## Priority (우선순위 4색)
+
+Every place that shows a priority uses the same four colours (`priorityTone` / `quadrantTone` in `tokens.ts`):
+
+| Priority | Mark | Outline · flag (`priorityX`) | Mark · label (`priorityXText`) | Wash (`priorityXSoft`) |
+|---|---|---|---|---|
+| 1 높음 | `!!!` | red `#D62828` / `#FF5C63` | `#C92424` / `#FF757B` | `#FDECEE` / `#381E22` |
+| 2 중간 | `!!` | amber `#C07302` / `#FFB830` | `#9B5903` / `#FFC554` | `#FEF5E4` / `#362A16` |
+| 3 낮음 | `!` | blue `#3B66F0` / `#5C85FF` | `#2B53D6` / `#7DA0FF` | `#EBF0FF` / `#1D2947` |
+| 4 없음 | — | `control` | `textMuted` | none |
+| Matrix 나중에 | — | green `#1F8A56` / `#48C78E` (`priorityQ4`) | `#097747` / `#5DD39E` | `#E6F5ED` / `#183329` |
+
+- **Task checkbox** (`Checkbox`): a rounded square (20 dp, radius 5, 1.8 outline) in the task's priority colour with its
+  wash inside; 없음 is the neutral `control` outline, empty. Checking fills it with that colour (없음: the accent) and a
+  check; a settled completed item is a quiet grey (`textFaint`) square. Tasks and subtasks only — habit rings stay round.
+- **Multi-select mark** (`SelectBox`): a circle — a thin `control` ring, or a filled accent disc with a check — so it is
+  never confused with the square checkbox beside it.
+- **Mark**: `!!!` / `!!` / `!` before the title in `priorityXText` (`PriorityMark`); its length is still the signal, so it
+  survives greyscale and colour-blindness. Screen readers hear `우선순위 높음`.
+- **Pickers**: one component (`PriorityPicker`): flag in the priority colour + `높음 · 중간 · 낮음 · 없음`, always in that
+  order — task detail, quick add, BatchBar, task menu, triage, the timeline sheet, AI 정리.
+- **Eisenhower matrix**: a 2×2 grid of cards whose header wears the quadrant colour (먼저 = 높음, 계획 = 중간, 오늘 = 낮음,
+  나중에 = green); the header opens the quadrant on its own, with a back button (Android back and Esc too).
+- **Timeline blocks**: a 3 px left edge and a faint wash in the priority colour (없음: the grey `control` edge on
+  `surfaceMuted`, so it never reads as 낮음 under the blue accent).
+- Priority colours are semantic marks, not buttons: they never count as a filled button.
 
 ## Five UX laws (5대 불변 법칙)
 
@@ -38,14 +72,16 @@ Theme mode defaults to 다크. Task titles use Pretendard Medium in both modes.
 
 ## Rules (규칙)
 
-- **At most two hues per screen**: the accent, plus red only when something is overdue or destructive.
+- **Colour budget per screen**: neutral surfaces + one accent + semantic colours only (the four priority colours and the
+  danger red). No other hue, and no colour used as decoration.
 - **One filled button per screen** — the FAB or one primary button; everything else secondary, ghost or outlined.
-- **Status colour only as small marks** (icon, short text, dot, thin line), never a band; `dangerSoft` is the one wash.
-- **Priority is `!!!` / `!!` / `!`** before the title (bold, text colour), never a colour: the checkbox ring stays the
-  neutral `control`, and a row's 3 px left bar appears only for keyboard focus (`accent`).
-- **Contrast**: text ≥ 4.5:1, icons and controls ≥ 3:1 on their real background, WCAG AA (`tokens.test.ts`).
-- **Shared parts**: completion = round `Checkbox`; multi-select = rounded-square `SelectBox`; switches = `AppSwitch`;
-  back = `safeBack()`.
+- **Status colour only as small marks** (icon, short text, dot, thin line, outline), never a band; the `*Soft` washes are
+  the only tinted backgrounds (a selected option, a checkbox inside, a matrix header, a timeline block).
+- A row's 3 px left bar appears only for keyboard focus (`accent`).
+- **Contrast**: text ≥ 4.5:1, icons and controls ≥ 3:1 on their real background, WCAG AA (`tokens.test.ts`, which covers
+  every priority token on every page tone, its own wash and a selected row).
+- **Shared parts**: completion = rounded-square `Checkbox` (with `priority`); multi-select = round `SelectBox`; priority =
+  `PriorityPicker` / `PriorityMark`; switches = `AppSwitch`; back = `safeBack()`.
 
 ## Vocabulary (용어)
 

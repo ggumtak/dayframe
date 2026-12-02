@@ -25,7 +25,8 @@ import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { LIST_COLORS, listColor, listColorEntry } from '@/features/tasks/listColors';
-import { priorityMark } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
+import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { deleteProjectMeta, patchProjectMeta, PROJECT_COLORS, PROJECT_ICONS, setProjectMeta, useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { deleteSavedFilter, pinnedSavedFilters, type SavedFilter, toggleSavedFilterPin, useSavedFilters } from '@/features/tasks/savedFilters';
 import { positionsFor, TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
@@ -40,7 +41,7 @@ import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { usePersistentState } from '@/lib/persist';
 import { applyQuickFilters, searchTasks } from '@/lib/search';
-import type { Priority, Project, Section, Task } from '@/lib/shared';
+import type { Project, Section, Task } from '@/lib/shared';
 import { bySmartRank } from '@/lib/smart';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
@@ -68,7 +69,6 @@ const filterOptions: { value: ListFilter; label: string }[] = [
   { value: 'checklist', label: '하위 작업' },
 ];
 const FILTER_ORDER: readonly ListFilter[] = ['all', 'due', 'undated', 'priority', 'checklist'];
-const PRIORITIES: readonly Priority[] = [1, 2, 3, 4];
 const taskIdOf = (task: Task) => task.id;
 
 type DoneWindow = 'today' | '3' | '7' | '30' | 'all';
@@ -976,7 +976,7 @@ export default function Inbox() {
               {completedExpanded ? completedInScope.map((task) => (
                 <View key={task.id} style={styles.completedRow}>
                   <Checkbox
-                    checked done size={20}
+                    checked done size={20} priority={task.priority}
                     onPress={() => {
                       haptic.tap();
                       taskActions.reopen(task);
@@ -1092,7 +1092,7 @@ export default function Inbox() {
 
             <View style={[styles.triageCard, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
               <Txt variant="bodyStrong" numberOfLines={2}>
-                {triageTask.priority < 4 ? priorityMark(triageTask.priority) + ' ' : ''}{triageTask.title}
+                <PriorityMark priority={triageTask.priority} />{triageTask.title}
               </Txt>
               {triageTask.notes?.trim() ? (
                 <Txt variant="small" tone="muted" numberOfLines={2}>{triageTask.notes.trim()}</Txt>
@@ -1148,15 +1148,12 @@ export default function Inbox() {
 
             <View style={{ gap: 6 }}>
               <Txt variant="caption" tone="muted">우선순위</Txt>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                {PRIORITIES.map((p) => (
-                  <Chip
-                    key={p}
-                    label={p < 4 ? priorityMark(p) : '없음'}
-                    selected={triageTask.priority === p}
-                    onPress={() => taskActions.update(triageTask.id, { priority: p })} />
-                ))}
-              </View>
+              <PriorityPicker
+                value={triageTask.priority}
+                onChange={(priority) => {
+                  haptic.tap();
+                  taskActions.update(triageTask.id, { priority });
+                }} />
             </View>
 
             <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.xs }}>

@@ -326,7 +326,7 @@ export const TaskRows = memo(function TaskRows({
                   reopen(child);
                 }}
                 style={({ pressed }) => [styles.doneSubRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-                <Checkbox checked done size={19} onPress={() => reopen(child)} label={child.title + ' 완료 해제'} />
+                <Checkbox checked done size={18} priority={child.priority} onPress={() => reopen(child)} label={child.title + ' 완료 해제'} />
                 <Text numberOfLines={1} style={[type.taskTitle as TextStyle, taskTitleFace, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
                   {child.title}
                 </Text>

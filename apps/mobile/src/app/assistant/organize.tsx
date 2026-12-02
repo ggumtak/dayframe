@@ -16,17 +16,12 @@ import { PRIORITY_LABEL } from '@/features/ai/labels';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
 import { deviceTimeZone, formatDate, formatDurationMinutes, formatTime, instantFor, Temporal, today } from '@/lib/dates';
+import { haptic } from '@/lib/haptics';
 import type { Priority } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { priorityMark } from '@/features/tasks/priority';
-import { fontFamily, radius, space, useTheme } from '@/theme';
-
-const PRIORITY_OPTIONS: readonly { value: Priority; label: string }[] = [
-  { value: 4, label: '없음' },
-  { value: 3, label: '! 보통' },
-  { value: 2, label: '!! 높음' },
-  { value: 1, label: '!!! 가장 높음' },
-];
+import { PriorityMark } from '@/features/tasks/PriorityMark';
+import { PriorityPicker } from '@/features/tasks/PriorityPicker';
+import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
 const DURATION_PRESETS: readonly number[] = [15, 30, 45, 60, 90, 120];
 
@@ -53,7 +48,7 @@ function DraftRow({ draft, now, onToggle, onEdit }: { draft: Draft; now: Tempora
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.sm, rowGap: 2 }}>
           {draft.priority < 4 ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-              <Txt variant="caption" style={{ fontWeight: '700' }}>{priorityMark(draft.priority)}</Txt>
+              <PriorityMark priority={draft.priority} trailingSpace={false} style={type.caption} />
               <Txt variant="caption" tone="muted">{PRIORITY_LABEL[draft.priority]}</Txt>
             </View>
           ) : null}
@@ -123,11 +118,12 @@ function EditSheetForm({ draft, lists, now, onClose, onSave }: {
           style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text, fontFamily, borderColor: timeBad ? colors.danger : 'transparent' }]} />
         {timeBad ? <Txt variant="small" tone="danger">시간 형식이 올바르지 않습니다. 19:00처럼 입력해 주세요.</Txt> : null}
         <Txt variant="smallStrong" tone="muted">우선순위</Txt>
-        <View style={styles.chips}>
-          {PRIORITY_OPTIONS.map((option) => (
-            <Chip key={option.value} label={option.label} selected={priority === option.value} onPress={() => setPriority(option.value)} />
-          ))}
-        </View>
+        <PriorityPicker
+          value={priority}
+          onChange={(next) => {
+            haptic.tap();
+            setPriority(next);
+          }} />
         <Txt variant="smallStrong" tone="muted">소요 시간</Txt>
         <View style={styles.chips}>
           <Chip label="없음" selected={durationMinutes === null} onPress={() => setDurationMinutes(null)} />

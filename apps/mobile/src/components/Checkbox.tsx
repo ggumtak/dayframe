@@ -4,18 +4,20 @@ import { Pressable } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 
 import { haptic } from '@/lib/haptics';
-import { SPRING_SNAPPY, useMotion, useTheme } from '@/theme';
+import { type PriorityLevel, priorityTone, SPRING_SNAPPY, useMotion, useTheme } from '@/theme';
 
-/** The empty ring: a thin line of `control` ink, like a pencil circle on paper. */
-const RING_WIDTH = 1.25;
+/** The outline: firm enough to carry the priority colour at 20dp. */
+const BORDER_WIDTH = 1.8;
 
 /**
- * A round check that fills with a small bounce, so finishing something feels like something. The empty ring is the
- * neutral `control` colour for every task (priority is the `!!!` mark, not a colour); it fills with the accent only
- * while checking. `done` draws a completed item that has settled: a quiet grey disc.
+ * A task's check: a rounded square in the task's priority colour (DESIGN.md "우선순위 4색"). Unchecked, the outline is the
+ * priority colour with its faint wash inside (no priority: the neutral `control` outline, empty). Checking fills it with
+ * that colour (no priority: the accent) with a small bounce, so finishing something feels like something. `done` draws a
+ * completed item that has settled: a quiet grey square with a check. The multi-select mark is round (`SelectBox`), so the
+ * two never look alike.
  */
-export function Checkbox({ checked, done, size = 22, onPress, label }: {
-  checked: boolean; done?: boolean; size?: number; onPress: () => void; label: string;
+export function Checkbox({ checked, done, size = 20, priority = 4, onPress, label }: {
+  checked: boolean; done?: boolean; size?: number; priority?: PriorityLevel; onPress: () => void; label: string;
 }) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
@@ -39,7 +41,9 @@ export function Checkbox({ checked, done, size = 22, onPress, label }: {
 
   const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
   const checkAnimated = useAnimatedStyle(() => ({ transform: [{ scale: checkScale.value }] }));
-  const fill = done ? colors.textFaint : colors.accent;
+  const tone = priorityTone(colors, priority);
+  const fill = done ? colors.textFaint : tone.fill;
+  const borderWidth = size < 18 ? 1.5 : BORDER_WIDTH;
 
   return (
     <Pressable
@@ -60,12 +64,13 @@ export function Checkbox({ checked, done, size = 22, onPress, label }: {
       }}>
       <Animated.View
         style={[{
-          width: size, height: size, borderRadius: size / 2, borderWidth: RING_WIDTH, borderColor: checked ? fill : colors.control,
-          backgroundColor: checked ? fill : 'transparent', alignItems: 'center', justifyContent: 'center',
+          width: size, height: size, borderRadius: Math.round(size * 0.25), borderWidth,
+          borderColor: checked ? fill : tone.mark,
+          backgroundColor: checked ? fill : tone.soft, alignItems: 'center', justifyContent: 'center',
         }, animated]}>
         {checked ? (
           <Animated.View style={checkAnimated}>
-            <Feather name="check" size={size * 0.62} color={done ? colors.surface : colors.onAccent} />
+            <Feather name="check" size={Math.round(size * 0.7)} color={done ? colors.surface : colors.onAccent} />
           </Animated.View>
         ) : null}
       </Animated.View>

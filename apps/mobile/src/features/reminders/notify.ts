@@ -5,6 +5,7 @@ import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notificat
 
 import { nextCheckIn } from '@/features/habits/checkIn';
 import { dayMet, periodProgress } from '@/features/habits/goal';
+import { accentPalette, DEFAULT_ACCENT } from '@/features/settings/palettes';
 import { widgetHabitChanged, widgetTaskChanged } from '@/features/widget/render';
 import { api } from '@/lib/api';
 import { describeRecurrence, deviceTimeZone, formatDate, formatTime, logicalToday, Temporal } from '@/lib/dates';
@@ -23,9 +24,9 @@ import { loadReminderSettings } from './settings';
 
 /**
  * The Android notification accent (small icon and action text). A native setting the theme cannot reach, so it is the
- * palette's gold, for task and habit alerts alike.
+ * default accent's light fill (블루, src/features/settings/palettes.ts), for task and habit alerts alike.
  */
-const NOTIFICATION_COLOR = '#8A6A1E';
+const NOTIFICATION_COLOR = accentPalette(DEFAULT_ACCENT).light.accent;
 
 const CHANNEL = 'task-reminders';
 const CATEGORY = 'task-actions';

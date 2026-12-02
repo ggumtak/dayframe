@@ -152,9 +152,9 @@ export function groupByTimeOfDay(overdue: readonly Task[], due: readonly Task[])
 }
 
 const prioritySpecs: { priority: Priority; key: string; title: string; quickAddText?: string }[] = [
-  { priority: 1, key: 'prio-1', title: '!!! 가장 높음', quickAddText: '!!! ' },
-  { priority: 2, key: 'prio-2', title: '!! 높음', quickAddText: '!! ' },
-  { priority: 3, key: 'prio-3', title: '! 보통', quickAddText: '! ' },
+  { priority: 1, key: 'prio-1', title: '!!! 높음', quickAddText: '!!! ' },
+  { priority: 2, key: 'prio-2', title: '!! 중간', quickAddText: '!! ' },
+  { priority: 3, key: 'prio-3', title: '! 낮음', quickAddText: '! ' },
   { priority: 4, key: 'prio-4', title: '우선순위 없음' },
 ];
 

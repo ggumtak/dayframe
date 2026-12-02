@@ -17,7 +17,7 @@ import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { deviceTimeZone, formatDurationMinutes, formatTime, instantFor, Temporal } from '@/lib/dates';
 import type { TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { priorityMark } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { radius, space, useTheme } from '@/theme';
 
 /** 하루 계획: today's open tasks laid out from now to the end of the day; "적용" sets their times, with one undo. */
@@ -128,7 +128,7 @@ export default function Plan() {
               </View>
               <View style={{ flex: 1, gap: 2 }}>
                 <Txt variant="body" numberOfLines={2}>
-                  {block.candidate.priority < 4 ? <Txt style={styles.mark}>{priorityMark(block.candidate.priority) + ' '}</Txt> : null}
+                  <PriorityMark priority={block.candidate.priority} />
                   {block.candidate.title}
                 </Txt>
                 {block.fixed ? <Txt variant="caption" tone="muted">기존 시간 유지</Txt>
@@ -170,7 +170,7 @@ export default function Plan() {
           {candidates.map((candidate) => (
             <View key={candidate.id} style={styles.candidate}>
               <Txt variant="small" style={{ flex: 1 }} numberOfLines={1}>
-                {candidate.priority < 4 ? <Txt variant="small" style={styles.mark}>{priorityMark(candidate.priority) + ' '}</Txt> : null}
+                <PriorityMark priority={candidate.priority} />
                 {candidate.title}
               </Txt>
               <Txt variant="caption" tone={candidate.overdue ? 'danger' : 'faint'}>
@@ -192,7 +192,6 @@ export default function Plan() {
 
 const styles = StyleSheet.create({
   block: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, borderBottomWidth: StyleSheet.hairlineWidth },
-  mark: { fontWeight: '700' },
   left: { flexDirection: 'row', gap: space.sm, alignItems: 'flex-start', padding: space.md, borderRadius: radius.md },
   candidate: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 28 },
 });
