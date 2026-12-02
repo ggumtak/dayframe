@@ -62,9 +62,14 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 
 - **App bar** (`Header` in `components/ui.tsx`): every tab and pushed screen opens with one 52 dp line — the title in
   20 px bold (`type.appBar`), optionally a quiet sub-label right after it and one accessory, then at most three 40 dp icons
-  on the right with 설정 always last on a tab. 오늘 · 목록 · 예정 start with ☰ (opens the drawer); pushed screens start
-  with a back arrow. 오늘: `☰ 오늘 12월 2일 수 [출근]` · AI · ⋯ · 설정, and a 2 dp line under the bar for the share of
-  today already done. 습관 keeps its 출근 / 쉬는 날 chip next to the title. No two-line date headers.
+  on the right with 설정 always last on a tab. 할 일 · 목록 · 예정 start with ☰ (opens the drawer); pushed screens start
+  with a back arrow. 할 일: `☰ 할 일 12월 2일 수 [오늘] [출근]` · AI · ⋯ · 설정 (the date opens a date picker; `오늘`
+  shows only on another day; the chip is that day's 출근 / 쉬는 날, a tap sets that date with 실행 취소, a long press opens
+  the calendar of days), a 2 dp line under the bar for the share of that day already done, then the week date strip
+  (weekday · date; today in the accent, the day shown on `accentSoft`, a dot for days with open tasks). A sideways swipe on
+  the bar or the strip moves one day (right to left: the next); the rows below keep their own swipes. ← / → and T do the
+  same from a keyboard. 습관 lists `전체 · 출근하는 날 · 쉬는 날` as a view filter that never changes a day. No two-line
+  date headers.
 - **Canvas and cards**: content sits on `background` in cards (`SectionCard`: `surface`, 12 dp radius (`radius.card`),
   hairline border, 12 dp from the screen edges (`CARD_INSET`), 8 dp apart (`CARD_GAP`)). A card's optional header line
   is inside it (eyebrow title, count, an action on the right); rows run edge to edge inside and keep their own inset
@@ -72,10 +77,13 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   Cards never clip (`overflow` visible): a row lifted for dragging keeps its shadow, and swipe actions stay inside the
   row. 10 dp of padding above the first row and below the last keeps square rows clear of the corners. Inside a card,
   rows paint `surface` at rest (`useRowBackground` / `useOnCard`).
-- **오늘**: (when open) routine bar · 지난 일 card (a 34 dp header: `지난 일 N` with 일정 분산 · 오늘로, folds; a late date
+- **할 일** (route `index`, one day at a time, today on every start and after the day rolls over): (today, when open)
+  routine bar · (today only) 지난 일 card (a 34 dp header: `지난 일 N` with 일정 분산 · 오늘로, folds; a late date
   there drops its weekday, `11월 30일`, so titles keep one line) · the one
-  sortable 오늘 list card (no heading; habits shown as list rows are rows of it, in the same drag order) · 습관 card (above or below, by setting) ·
-  완료 card. Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
+  sortable list card (no heading; habits shown as list rows are rows of it, in the same drag order) · 습관 card (above or
+  below, by setting) · 완료 card (what was completed that day). A day ahead shows its habits faint and not checkable; a
+  past day checks them in for that date. 출근 / 쉬는 날 of any date = what was set for it, else the usual week (설정 → 할 일 ·
+  시간 기준 → 출근하는 요일), else 월–금 출근 (`dayKindOn`). Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
   목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow
   the same canvas and cards; 습관 puts its week and its habits in cards; 집중 and 일기 keep their layout.
 - **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · ⋯) → meta line (checkbox ·
@@ -85,9 +93,9 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   progress line, rows with a small checkbox, inline rename, ≡ grip and ⋯; add field; 완료한 작업 fold) → bottom toolbar
   (`@ 태그` · 소요 시간 · 시작 조건 · 집중), which sits on the keyboard when it is up and above the navigation bar when
   it is not. ⋯ holds 오늘의 핵심, 복제, AI로 쪼개기, 체크리스트 복사 · 템플릿, 체크 모두 해제 and 삭제.
-- **Drawer** (`components/AppDrawer.tsx`): ☰ on 오늘 · 목록 · 예정 (and the command palette) slides it in from the
+- **Drawer** (`components/AppDrawer.tsx`): ☰ on 할 일 · 목록 · 예정 (and the command palette) slides it in from the
   left over the scrim, 84 % of the width up to 320 dp, on `surfaceElevated` with a lift. Top: account (→ 계정) · 검색 ·
-  설정. Then the smart lists (오늘 n · 다음 7일 · 미분류 n · 전체 n · 매트릭스 · 완료한 일), 목록 (each list's own icon in its
+  설정. Then the smart lists (할 일 n · 다음 7일 · 미분류 n · 전체 n · 매트릭스 · 완료한 일), 목록 (each list's own icon in its
   colour, open count; `새 목록 추가`), 태그 (`@이름`, 관리 → `TagManageSheet`, delete asks first) and 저장된 필터. The row
   for the screen in front is marked with `accentSoft`. Counts come from the cached queries the screens use. It closes on
   the scrim, a swipe left on the panel, Android back, Esc and after every tap; there is no edge swipe to open it (the
@@ -97,9 +105,10 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 ## Five UX laws (5대 불변 법칙)
 
 1. **Long press never deletes.** Long press = select, drag to reorder, or a context sheet. Nothing else.
-2. **Sortable task lists** (오늘, 목록 in 직접 정렬): hold and drag to reorder; release in place to enter multi-select
-   with that row selected and the BatchBar shown. On 오늘 the habit rows (습관 표시 = 할 일 목록) drag among the tasks
-   like any row; a habit held and released in place opens its adjust sheet. A drop switches 오늘 to 직접 정렬. Unsortable lists (예정, matrix, search, 완료한 일): long press = select.
+2. **Sortable task lists** (할 일, 목록 in 직접 정렬): hold and drag to reorder; release in place to enter multi-select
+   with that row selected and the BatchBar shown. On 할 일 the habit rows (습관 표시 = 할 일 목록) drag among the tasks
+   like any row; a habit held and released in place opens its adjust sheet. A drop switches 할 일 to 직접 정렬 (one order
+   for every day: rows not on the day shown are skipped). Unsortable lists (예정, matrix, search, 완료한 일): long press = select.
 3. **A subtask is never deleted or given the parent's `TaskMenu` by a long press.** It opens `SubtaskMenu`: 이름 수정,
    상위 할 일로 분리, 세부 설정 열기, divider, 삭제 (danger, with undo).
 4. **Swipe**: left→right = the positive action at once (complete by default, with undo); right→left only reveals buttons
@@ -125,7 +134,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 
 ## Vocabulary (용어)
 
-`완료한 일` · `직접 정렬` · `우선순위순` · `오늘 정리` (local plan) · `AI 하루 계획` · `AI 비서` (hub) · `AI 비서 설정`
+`할 일` (the first tab; 오늘 is a day, not the tab) · `출근하는 날` / `쉬는 날` · `완료한 일` · `직접 정렬` · `우선순위순` · `오늘 정리` (local plan) · `AI 하루 계획` · `AI 비서` (hub) · `AI 비서 설정`
 (key, model) · `외부 AI 연동 (MCP)` · `연속 추가` · `AI로 다시 정리` · `#목록` · `@태그` · brand `Dayframe`.
 
 ## Locked in code (코드로 잠금)

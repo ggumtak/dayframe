@@ -60,10 +60,12 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
   },
   {
     id: 'today',
-    title: '오늘 화면',
+    title: '할 일 화면',
     context: 'today',
     items: [
       { keys: ['Tab', '[', ']'], label: '보기 전환', detail: '목록·타임라인·매트릭스' },
+      { keys: ['←', '→'], label: '날짜 이동' },
+      { keys: ['T'], label: '오늘로 돌아가기' },
       { keys: ['P'], label: '오늘 정리' },
       { keys: ['Shift+T'], label: '기한 지난 일 모두 오늘로' },
       { keys: ['Shift+O'], label: '보기 옵션' },

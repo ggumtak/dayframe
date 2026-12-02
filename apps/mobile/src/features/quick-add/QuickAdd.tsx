@@ -30,7 +30,7 @@ import { setTaskLink } from '@/features/tasks/taskLinks';
 import { TemplatesSheet } from '@/features/tasks/TemplatesSheet';
 import {
   describeRecurrence, deviceTimeZone, dueBucket, dueDate, formatDue, formatDurationMinutes, instantFor, logicalToday,
-  type PlainDate, type Temporal,
+  type PlainDate, Temporal,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
@@ -61,6 +61,8 @@ export interface QuickAddDefaults {
   sectionId?: string | null;
   /** Date new tasks get when no date is typed. */
   dueToday?: boolean;
+  /** With `dueToday`: that date instead of today (할 일 showing another day), as `YYYY-MM-DD`. */
+  dueDate?: string;
   /** Text to start from, such as a time picked on the timeline. */
   initialText?: string;
   /** Opens directly in multi-line checklist capture mode when `'checklist'`. */
@@ -282,7 +284,16 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const draft = plainText ? undefined : analysis?.task;
   const draftProject = draft?.project;
   const todayDate = useMemo(() => logicalToday(timezone, personalPrefs.dayStartHour), [timezone, personalPrefs.dayStartHour]);
-  const draftPlainDate = draft?.due_at ? dueDate({ due_at: draft.due_at, timezone }) : (defaultsToToday && !undated ? todayDate : null);
+  // The date a task gets when none is typed: the day the screen shows (할 일 on another day), else today.
+  const defaultDate = useMemo(() => {
+    try {
+      return defaults.dueDate ? Temporal.PlainDate.from(defaults.dueDate) : todayDate;
+    } catch {
+      return todayDate;
+    }
+  }, [defaults.dueDate, todayDate]);
+  const defaultLabel = datePhrase(defaultDate, todayDate);
+  const draftPlainDate = draft?.due_at ? dueDate({ due_at: draft.due_at, timezone }) : (defaultsToToday && !undated ? defaultDate : null);
 
   useEffect(() => {
     const length = defaults.initialText?.length ?? 0;
@@ -385,7 +396,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       }
     }
     const fallbackToday = !parsedLine?.due_at && !targetParentId && defaultsToToday && !undated;
-    const due_at = fallbackToday ? instantFor(todayDate, null, timezone) : parsedLine?.due_at ?? null;
+    const due_at = fallbackToday ? instantFor(defaultDate, null, timezone) : parsedLine?.due_at ?? null;
     const lineAllDay = fallbackToday ? true : (parsedLine?.all_day ?? true);
     const lineTimed = !!due_at && !lineAllDay;
     const matchedProj = parsedLine?.project ? projects?.find((p) => p.name.toLowerCase() === parsedLine!.project!.toLowerCase()) : undefined;
@@ -493,7 +504,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
     const title = plainTitle || parsed!.title;
     const fallbackToday = !(parsed?.due_at) && defaultsToToday && !undated;
-    const due_at = fallbackToday ? instantFor(todayDate, null, timezone) : parsed?.due_at ?? null;
+    const due_at = fallbackToday ? instantFor(defaultDate, null, timezone) : parsed?.due_at ?? null;
     const allDay = fallbackToday ? true : (parsed?.all_day ?? true);
     const isTimed = !!due_at && !allDay;
     const matchedProj = parsed?.project ? projects?.find((p) => p.name.toLowerCase() === parsed.project!.toLowerCase()) : undefined;
@@ -853,9 +864,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const hasRawTokens = tokens.length > 0 || plainText;
   const presetItems = useMemo(
     () => personalPrefs.quickAddPresets
-      .filter((label) => !(defaultsToToday && !undated && label.trim() === '오늘'))
+      .filter((label) => !(defaultsToToday && !undated && label.trim() === defaultLabel))
       .map((label) => ({ label, icon: presetIconFor(label, timezone) })),
-    [personalPrefs.quickAddPresets, timezone, defaultsToToday, undated],
+    [personalPrefs.quickAddPresets, timezone, defaultsToToday, undated, defaultLabel],
   );
 
   const keyboardHint = openPane === 'calendar'
@@ -1242,10 +1253,10 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             ) : defaultsToToday ? (
               <EditablePill
                 icon={undated ? 'slash' : 'calendar'}
-                label={undated ? '날짜 없음' : '오늘'}
+                label={undated ? '날짜 없음' : defaultLabel}
                 active={openPane === 'calendar'}
-                editLabel={undated ? '날짜 선택' : '오늘 일정 변경'}
-                clearLabel="오늘 기본 일정 해제"
+                editLabel={undated ? '날짜 선택' : `${defaultLabel} 일정 변경`}
+                clearLabel={`${defaultLabel} 기본 일정 해제`}
                 onEdit={toggleCalendarPane}
                 onClear={undated ? undefined : () => {
                   setUndated(true);

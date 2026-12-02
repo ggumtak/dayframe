@@ -20,7 +20,7 @@ export interface TabBarConfig {
 }
 
 export const TAB_LABELS: Record<TabName, string> = {
-  index: '오늘', inbox: '목록', upcoming: '예정', habits: '습관', focus: '집중', diary: '일기',
+  index: '할 일', inbox: '목록', upcoming: '예정', habits: '습관', focus: '집중', diary: '일기',
 };
 
 export const TAB_ICONS: Record<TabName, IconName> = {

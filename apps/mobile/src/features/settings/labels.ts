@@ -34,7 +34,7 @@ export const TODAY_BADGE_OPTIONS: Options<TodayBadgeMode> = [
 export const DENSITY_LABELS: Record<Density, string> = { compact: '컴팩트', default: '기본', comfortable: '여유롭게' };
 
 export const STARTUP_LABELS: Record<StartupTab, string> = {
-  index: '오늘',
+  index: '할 일',
   inbox: '목록',
   upcoming: '예정',
   habits: '습관',

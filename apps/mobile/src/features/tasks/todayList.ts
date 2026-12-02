@@ -54,11 +54,17 @@ function dueParts(task: Task): { date: Temporal.PlainDate | null; minutes: numbe
   return parts;
 }
 
+/**
+ * The tasks of one day of 할 일: `due`, those dated that day, and `overdue`, those dated before it (only for today:
+ * another day has no 지난 일). `dayOffset` is the day shown, in days from today (0 today, 1 tomorrow, -1 yesterday),
+ * counted in each task's own time zone from its logical today (`dayStartHour`).
+ */
 export function splitToday(
   tasks: readonly Task[],
   compare: (a: Task, b: Task) => number,
   nowMs: number,
   dayStartHour = 0,
+  dayOffset = 0,
 ): { overdue: Task[]; due: Task[] } {
   const now = Temporal.Instant.fromEpochMilliseconds(nowMs);
   const shift = Math.max(0, Math.min(5, Math.round(dayStartHour)));
@@ -71,14 +77,14 @@ export function splitToday(
     let todayDate = todayByZone.get(task.timezone);
     if (!todayDate) {
       try {
-        todayDate = effectiveNow.toZonedDateTimeISO(task.timezone).toPlainDate();
+        todayDate = effectiveNow.toZonedDateTimeISO(task.timezone).toPlainDate().add({ days: dayOffset });
       } catch {
         continue;
       }
       todayByZone.set(task.timezone, todayDate);
     }
     const order = Temporal.PlainDate.compare(date, todayDate);
-    if (order < 0) buckets.set(task.id, 'overdue');
+    if (order < 0 && dayOffset === 0) buckets.set(task.id, 'overdue');
     else if (order === 0) buckets.set(task.id, 'today');
   }
   const overdue: Task[] = [];
@@ -335,8 +341,9 @@ export function deriveToday(
   tasks: readonly Task[], compare: (a: Task, b: Task) => number, projectIds: readonly string[], nowMs: number,
   grouping: TodayGrouping = 'project',
   dayStartHour = 0,
+  dayOffset = 0,
 ): TodayData {
-  const { overdue, due } = splitToday(tasks, compare, nowMs, dayStartHour);
+  const { overdue, due } = splitToday(tasks, compare, nowMs, dayStartHour, dayOffset);
   const groups = buildTodayGroups(overdue, due, projectIds, grouping);
   return { overdue, due, groups };
 }
@@ -417,4 +424,13 @@ export function buildShareText({ date, overdue, due, doneTitles, projectName, ti
     for (const title of doneTitles) lines.push('☑ ' + title);
   }
   return lines.join('\n');
+}
+
+/** The day 할 일 shows, as a word for its chip, toasts and screen reader: 오늘, 내일, 모레, 어제, or 12월 5일. */
+export function dayWord(day: { month: number; day: number }, offset: number): string {
+  if (offset === 0) return '오늘';
+  if (offset === 1) return '내일';
+  if (offset === 2) return '모레';
+  if (offset === -1) return '어제';
+  return `${day.month}월 ${day.day}일`;
 }

@@ -31,7 +31,7 @@ const LAST_TAB_KEY = 'dayframe-last-tab-v1';
 
 /**
  * A small red dot on the 오늘 icon while anything is overdue (DESIGN.md rule 21: a dot, never a number). Hidden when
- * 설정 → 오늘 · 시간 기준 → 오늘 탭 빨간 점 is 끄기 (`todayBadgeVisible`). Alone follows the task list and the clock
+ * 설정 → 할 일 · 시간 기준 → 할 일 탭 빨간 점 is 끄기 (`todayBadgeVisible`). Alone follows the task list and the clock
  * so the bar around it does not re-render every minute.
  */
 const TodayBadge = memo(function TodayBadge() {

@@ -16,8 +16,10 @@ export type TodayListEntry = TodayEntry<Task, Habit>;
  * shows the tasks alone (`TaskRows`).
  */
 export const TodayList = memo(function TodayList({
-  entries, model, habitDetails, habitDates, onReorder, onStartSelect, onHoldHabit, nowTaskId, focusedTaskId,
+  entries, model, habitDetails, habitDates, onReorder, onStartSelect, onHoldHabit, nowTaskId, focusedTaskId, habitsReadOnly = false,
 }: {
+  /** A day ahead: habit rows are shown, not checked in (they still move in the order). */
+  habitsReadOnly?: boolean;
   entries: TodayListEntry[];
   model: TaskListModel;
   habitDetails: ReturnType<typeof useHabitDetails>;
@@ -31,7 +33,7 @@ export const TodayList = memo(function TodayList({
   focusedTaskId?: string | null;
 }) {
   const habits = entries.flatMap((entry) => (entry.kind === 'habit' ? [entry.habit] : []));
-  const { days, sheet } = useHabitDays(habits, habitDetails, habitDates);
+  const { days, sheet } = useHabitDays(habits, habitDetails, habitDates, habitsReadOnly);
   const { renderRow, renderSubtasks, hold } = useTaskRowRenderers({
     model, selectedIds: null, onStartSelect, variant: 'today', nowTaskId, focusedTaskId, inSortable: true,
   });

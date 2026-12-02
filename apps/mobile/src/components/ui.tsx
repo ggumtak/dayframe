@@ -77,8 +77,11 @@ export function Screen({ children, style, maxWidth }: { children: ReactNode; sty
  * 40 dp icons on the right with 설정 last. `menu` puts the ☰ button that opens the left drawer first; `left` is a back
  * arrow or close button instead. `subtitle` is drawn as the same faint sub-label.
  */
-export function Header({ title, subtitle, left, right, menu, accessory, titleLabel }: {
+export function Header({ title, subtitle, left, right, menu, accessory, titleLabel, onSubtitlePress, subtitleLabel }: {
   title: string; subtitle?: string; left?: ReactNode; right?: ReactNode;
+  /** Makes the sub-label a button (할 일's date opens the date picker); `subtitleLabel` is what a screen reader says. */
+  onSubtitlePress?: () => void;
+  subtitleLabel?: string;
   /** The ☰ button on the left (오늘 · 목록 · 예정). */
   menu?: boolean;
   accessory?: ReactNode;
@@ -97,7 +100,13 @@ export function Header({ title, subtitle, left, right, menu, accessory, titleLab
           style={[styles.headerTitleText, Array.from(title).length <= 6 && styles.headerTitleFixed]}>
           {title}
         </Txt>
-        {subtitle ? <Txt variant="small" tone="muted" numberOfLines={1} style={styles.headerSub}>{subtitle}</Txt> : null}
+        {subtitle && onSubtitlePress ? (
+          <Pressable
+            accessibilityRole="button" accessibilityLabel={subtitleLabel} hitSlop={8} onPress={onSubtitlePress}
+            style={({ pressed }) => [styles.headerSubButton, pressed && { backgroundColor: colors.surfaceMuted }]}>
+            <Txt variant="small" tone="muted" numberOfLines={1}>{subtitle}</Txt>
+          </Pressable>
+        ) : subtitle ? <Txt variant="small" tone="muted" numberOfLines={1} style={styles.headerSub}>{subtitle}</Txt> : null}
         {accessory}
       </View>
       {right}
@@ -692,6 +701,7 @@ const styles = StyleSheet.create({
   headerTitleText: { flexShrink: 1 },
   headerTitleFixed: { flexShrink: 0 },
   headerSub: { flexShrink: 1 },
+  headerSubButton: { flexShrink: 1, borderRadius: radius.sm, paddingHorizontal: 4, paddingVertical: 2, marginHorizontal: -4 },
   iconButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   pressScale: { transform: [{ scale: 0.97 }] },
   pressScaleSm: { transform: [{ scale: 0.95 }] },

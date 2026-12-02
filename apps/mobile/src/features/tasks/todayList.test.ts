@@ -56,6 +56,22 @@ test('splitToday buckets by the task time zone, sorts, and drops subtasks whose 
   assert.deepEqual(due.map((task) => task.id), ['ny', 'today-am', 'orphan', 'today-pm']);
 });
 
+test('splitToday for another day: tasks dated that day, no 지난 일, each in its own zone', () => {
+  const late = makeTask('late', { due_at: '2026-11-21T15:00:00Z', all_day: true }); // 11-22 KST
+  const today = makeTask('today', { due_at: '2026-11-23T00:00:00Z' }); // 11-23 KST
+  const tomorrow = makeTask('tomorrow', { due_at: '2026-11-24T01:00:00Z' }); // 11-24 KST
+  const yearEnd = makeTask('year-end', { due_at: '2026-12-31T03:00:00Z' });
+  const all = [late, today, tomorrow, yearEnd];
+  // Tomorrow: only what is dated tomorrow; nothing is overdue on another day.
+  assert.deepEqual(splitToday(all, byDue, nowMs, 0, 1), { overdue: [], due: [tomorrow] });
+  // Yesterday: an open task dated yesterday is that day's, not 지난 일.
+  assert.deepEqual(splitToday(all, byDue, nowMs, 0, -1), { overdue: [], due: [late] });
+  // Across a month and a year end.
+  assert.deepEqual(splitToday(all, byDue, nowMs, 0, 38).due.map((task) => task.id), ['year-end']);
+  // Today is unchanged by the parameter.
+  assert.deepEqual(splitToday(all, byDue, nowMs, 0, 0), splitToday(all, byDue, nowMs));
+});
+
 test('groupByProject puts 미분류 first, then projects in their order, overdue before today inside each', () => {
   const a = (id: string, project: string | null) => makeTask(id, { project_id: project });
   const overdue = [a('o-work', 'work'), a('o-inbox', null)];

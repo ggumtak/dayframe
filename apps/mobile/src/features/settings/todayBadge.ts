@@ -6,7 +6,7 @@ import type { TodayBadgeMode } from './prefs.ts';
 
 /**
  * Whether the 오늘 tab shows its small red dot (DESIGN.md: a dot, never a number): only while a task is past its day,
- * counted from `dayStartHour` in the task's own zone, and never when 설정 → 오늘 · 시간 기준 turned it off.
+ * counted from `dayStartHour` in the task's own zone, and never when 설정 → 할 일 · 시간 기준 turned it off.
  */
 export function todayBadgeVisible(
   mode: TodayBadgeMode, tasks: readonly Pick<Task, 'due_at' | 'timezone'>[], dayStartHour: number, now: Temporal.Instant,

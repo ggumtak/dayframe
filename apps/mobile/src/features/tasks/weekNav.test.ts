@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
+import { dayWord } from './todayList.ts';
 import { startOfWeekOf, weekDays, weekOffsetOf, weekRangeLabel } from './weekNav.ts';
 
 const d = (value: string) => Temporal.PlainDate.from(value);
@@ -65,4 +66,22 @@ test('the range label names a year only when it differs', () => {
   assert.equal(weekRangeLabel(weekDays(today, 'monday', 4), today), '12월 28일 ~ 2027년 1월 3일');
   assert.equal(weekRangeLabel(weekDays(today, 'monday', 5), today), '2027년 1월 4일 ~ 1월 10일');
   assert.equal(weekRangeLabel(weekDays(d('2027-01-05'), 'monday', -1), d('2027-01-05')), '2026년 12월 28일 ~ 2027년 1월 3일');
+});
+
+test('할 일\'s date strip shows the week of the selected day and pages as the day crosses a week end', () => {
+  const strip = (iso: string, start: 'monday' | 'sunday') => weekDays(Temporal.PlainDate.from(iso), start, 0).map(String);
+  // Sunday 2026-12-06: the last day of a Monday week, the first of a Sunday week.
+  assert.deepEqual(strip('2026-12-06', 'monday')[0], '2026-11-30');
+  assert.deepEqual(strip('2026-12-06', 'sunday')[0], '2026-12-06');
+  // One day on from there: a Monday week turns the page, a Sunday week does not.
+  assert.equal(strip('2026-12-07', 'monday')[0], '2026-12-07');
+  assert.equal(strip('2026-12-07', 'sunday')[0], '2026-12-06');
+  // Across the year end the strip is seven consecutive dates.
+  assert.deepEqual(strip('2027-01-01', 'monday'), ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03']);
+  assert.deepEqual(strip('2026-12-31', 'sunday'), ['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02']);
+});
+
+test('the day word for 할 일: 오늘, 내일, 모레, 어제, else the date', () => {
+  const day = Temporal.PlainDate.from('2026-12-05');
+  assert.deepEqual([0, 1, 2, -1, 3, -2].map((offset) => dayWord(day, offset)), ['오늘', '내일', '모레', '어제', '12월 5일', '12월 5일']);
 });

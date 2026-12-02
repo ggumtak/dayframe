@@ -64,7 +64,7 @@ const TAB_ROUTES: Record<TabName, Href> = {
 };
 
 const TAB_KEYWORDS: Record<TabName, readonly string[]> = {
-  index: ['today', '홈', '오늘 할 일'],
+  index: ['today', '홈', '오늘', '오늘 할 일', '할 일'],
   inbox: ['inbox', '프로젝트', '할 일 목록'],
   upcoming: ['upcoming', '달력', '일정', '캘린더'],
   habits: ['habits', '루틴'],
