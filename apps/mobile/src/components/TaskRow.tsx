@@ -20,7 +20,7 @@ import { fontFamily, priorityMarkStyle, priorityTone, space, type, useTheme } fr
 
 import { Checkbox } from './Checkbox';
 import { useSortableRow } from './SortableList';
-import { SelectBox } from './ui';
+import { SelectBox, useOnCard } from './ui';
 
 type AnySwipeAction = SwipeActionKind | SwipeRightSecondary;
 type SwipeIconName = 'check' | 'sunrise' | 'clock' | 'play' | 'trash-2';
@@ -79,7 +79,7 @@ export interface TaskRowProps {
    * A subtask (defaults to `!!task.parent_task_id`): right-to-left reveals only [삭제], left-to-right always completes.
    */
   isSubtask?: boolean;
-  /** The row sits on a card, so its resting background is `colors.surface` instead of the page's. */
+  /** The row sits on a card, so its resting background is `colors.surface` (automatic inside `SectionCard`). */
   onSurface?: boolean;
   /** Highlighted by keyboard list navigation. */
   focused?: boolean;
@@ -152,6 +152,7 @@ export const TaskRow = memo(function TaskRow({
   variant = 'default', isSubtask = !!task.parent_task_id,
 }: TaskRowProps) {
   const { colors, taskTitleFace } = useTheme();
+  const onCard = useOnCard() || !!onSurface;
   const prefs = usePersonalPrefs();
   const startTaskFocus = useStartTaskFocus();
   const metrics = DENSITY_METRICS[prefs.density];
@@ -419,7 +420,7 @@ export const TaskRow = memo(function TaskRow({
         style={({ pressed }) => [
           styles.row,
           today && styles.todayRow,
-          { backgroundColor: selected ? colors.accentSoft : pressed ? colors.surfaceMuted : focused ? colors.accentSoft : onSurface ? colors.surface : colors.background },
+          { backgroundColor: selected ? colors.accentSoft : pressed ? colors.surfaceMuted : focused ? colors.accentSoft : onCard ? colors.surface : colors.background },
         ]}>
         {focused ? <View pointerEvents="none" style={[styles.focusBar, { backgroundColor: colors.accent }]} /> : null}
         <View style={[styles.check, { paddingTop: today ? 0 : metrics.checkTop }]}>
@@ -576,7 +577,7 @@ const styles = StyleSheet.create({
   actionLabel: { fontFamily, fontSize: 12, fontWeight: '600' },
   mark: priorityMarkStyle,
   todayRow: { alignItems: 'center' },
-  todayBody: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48, paddingVertical: 12 },
+  todayBody: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44, paddingVertical: 11 },
   todayTrail: { flexShrink: 0, maxWidth: 140, textAlign: 'right' },
   todayBadges: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },
   nowBadge: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6 },

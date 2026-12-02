@@ -1,12 +1,12 @@
-import { router } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView, RefreshControl, type ScrollViewInstance, Share, StyleSheet, View,
 } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 
 import { SortScrollContext, useSortScroll } from '@/components/SortableList';
-import { Button, EmptyState, Loading, Screen, Txt } from '@/components/ui';
+import { Button, EmptyState, Loading, Screen, SectionCard, Txt } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
 import { useHabitDetails, useHabits } from '@/data/habits';
 import { byPosition, byPriority, bySchedule, useDoneToday, useProjects, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
@@ -62,7 +62,7 @@ import type { Habit, Task, TaskPatch } from '@/lib/shared';
 import { bySmartRank } from '@/lib/smart';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
-import { space, useTheme } from '@/theme';
+import { CARD_GAP, space, useTheme } from '@/theme';
 
 const taskId = (task: Task) => task.id;
 
@@ -311,6 +311,18 @@ export default function Today() {
     setView(next);
   }, [setView, clearSelection]);
 
+  // The drawer's 매트릭스 opens this tab on the matrix (`view`); `at` differs on every tap. Applied while rendering (as
+  // 예정 does with its links), then cleared.
+  const params = useLocalSearchParams<{ view?: string; at?: string }>();
+  const [appliedLink, setAppliedLink] = useState('');
+  if (params.at && params.at !== appliedLink) {
+    setAppliedLink(params.at);
+    if (params.view && isTodayView(params.view)) switchView(params.view);
+  }
+  useEffect(() => {
+    if (params.at && params.at === appliedLink) router.setParams({ view: undefined, at: undefined });
+  }, [params.at, appliedLink]);
+
   const handleTodayKey = useCallback((event: HardwareKeyEvent): boolean => {
     if (event.editing || event.modal) return false;
 
@@ -400,30 +412,30 @@ export default function Today() {
 
   const habitsPosition = hasHabits && !selecting ? prefs.todayHabitsPosition : 'hidden';
 
-  // 지난 일: above the list (scrolling with it) and above the timeline and the matrix.
+  // 지난 일: a card above the list (scrolling with it) and above the timeline and the matrix.
   const showOverdueRow = overdue.length > 0;
-  const top = (
-    <>
-      {showOverdueRow ? (
-        mainView === 'list' ? <>
+  const top = showOverdueRow ? (
+    mainView === 'list' ? (
+      <SectionCard
+        header={(
           <OverdueBar count={overdue.length} open={selecting || overdueOpen}
             onToggle={selecting ? undefined : () => toggleTodayGroupFold('overdue-rows', todayIso)}
             onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue} />
-          {selecting || overdueOpen ? <TaskRows model={listModel} onOrderChange={reorderToday} tasks={overdue} variant="today"
-            selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} /> : null}
-        </> : <OverdueBar count={overdue.length} onOpen={() => openPlanning('overdue')} openLabel={`지난 일 ${overdue.length}개 정리`} separator />
-      ) : null}
-    </>
-  );
+        )}>
+        {selecting || overdueOpen ? <TaskRows model={listModel} onOrderChange={reorderToday} tasks={overdue} variant="today"
+          selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} /> : null}
+      </SectionCard>
+    ) : (
+      <SectionCard style={styles.overdueAbove}
+        header={<OverdueBar count={overdue.length} onOpen={() => openPlanning('overdue')} openLabel={`지난 일 ${overdue.length}개 정리`} />} />
+    )
+  ) : null;
 
   const listCount = grouped
     ? mitList.length + displayGroups.length + eveningTasks.length
     : todayList.length;
   const showListHabits = !selecting && listHabits.length > 0;
   const emptyLine = listCount > 0 || showListHabits ? null : overdue.length > 0 ? null : done.length > 0 ? '모두 끝냈습니다' : '오늘 할 일 없음';
-  // The list starts right under the header; it gets its name only to set it apart from what sits above it.
-  const showListHeader = !selecting && !grouped && (todayList.length > 0 || showListHabits)
-    && ((showOverdueRow && mainView === 'list') || habitsPosition === 'top');
 
   const timeline = (
     <Timeline
@@ -453,47 +465,51 @@ export default function Today() {
             icon="cloud-off" title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
             action={<Button label="다시 시도" kind="secondary" onPress={refresh} />} />
         ) : (
-          <>
+          // Cards on the canvas: 지난 일 · (habits above) · 오늘 할 일 (one sortable list) · (habits below) · 완료.
+          <View style={styles.cards}>
             {top}
             {habitsPosition === 'top' ? <TodayHabits habits={activeHabits} details={habitDetails} dates={habitDates} /> : null}
-            {showListHeader ? (
-              <View style={styles.sectionHeader}>
-                <Txt variant="eyebrow" tone="muted" accessibilityRole="header">오늘 할 일</Txt>
-                <Txt variant="caption" tone="faint" tabular>{todayList.length + (showListHabits ? listHabits.length : 0)}</Txt>
-              </View>
-            ) : null}
-            {emptyLine ? (
-              <Txt variant="body" tone="muted" style={styles.emptyLine}>{emptyLine}</Txt>
-            ) : grouped ? (
+            {grouped && !emptyLine ? (
               <>
                 {mitList.length ? (
-                  <TaskRows
-                    model={listModel} onOrderChange={reorderToday} tasks={mitList} variant="today" nowTaskId={nowTaskId}
-                    selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
+                  <SectionCard>
+                    <TaskRows
+                      model={listModel} onOrderChange={reorderToday} tasks={mitList} variant="today" nowTaskId={nowTaskId}
+                      selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
+                  </SectionCard>
                 ) : null}
                 {displayGroups.length ? (
                   <TodayGroups
                     groups={displayGroups} model={listModel} selectedIds={selectedIds} onToggleSelect={toggleSelect} onStartSelect={startSelect}
                     focusedTaskId={cursor.focusedId} todayIso={todayIso} onOrderChange={reorderToday} nowTaskId={nowTaskId} />
                 ) : null}
+                {eveningTasks.length ? (
+                  <SectionCard title="저녁" titleTone="faint">
+                    <TaskRows
+                      model={listModel} onOrderChange={reorderToday} tasks={eveningTasks} variant="today" nowTaskId={nowTaskId}
+                      selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
+                  </SectionCard>
+                ) : null}
+                {showListHabits ? (
+                  <SectionCard><TodayHabits habits={listHabits} details={habitDetails} dates={habitDates} asList /></SectionCard>
+                ) : null}
               </>
-            ) : todayList.length ? (
-              <TaskRows
-                model={listModel} onOrderChange={reorderToday} tasks={todayList} variant="today" nowTaskId={nowTaskId}
-                selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
-            ) : null}
-            {grouped && !emptyLine && eveningTasks.length ? (
-              <>
-                <Txt variant="eyebrow" tone="faint" accessibilityRole="header" style={styles.evening}>저녁</Txt>
-                <TaskRows
-                  model={listModel} onOrderChange={reorderToday} tasks={eveningTasks} variant="today" nowTaskId={nowTaskId}
-                  selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
-              </>
-            ) : null}
-            {showListHabits ? <TodayHabits habits={listHabits} details={habitDetails} dates={habitDates} asList /> : null}
+            ) : !emptyLine && !todayList.length && !showListHabits ? null : (
+              // No heading: the card itself sets the list apart from 지난 일 and the habits around it.
+              <SectionCard>
+                {emptyLine ? (
+                  <Txt variant="body" tone="muted" style={styles.emptyLine}>{emptyLine}</Txt>
+                ) : todayList.length ? (
+                  <TaskRows
+                    model={listModel} onOrderChange={reorderToday} tasks={todayList} variant="today" nowTaskId={nowTaskId}
+                    selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
+                ) : null}
+                {showListHabits ? <TodayHabits habits={listHabits} details={habitDetails} dates={habitDates} asList /> : null}
+              </SectionCard>
+            )}
             {habitsPosition === 'bottom' ? <TodayHabits habits={activeHabits} details={habitDetails} dates={habitDates} /> : null}
             {!selecting ? <DoneToday items={done} /> : null}
-          </>
+          </View>
         )}
       </ScrollView>
     </KeyboardAvoidingView></SortScrollContext.Provider></TaskWaitContext.Provider>
@@ -559,14 +575,7 @@ const styles = StyleSheet.create({
   single: { flex: 1 },
   panes: { flex: 1, flexDirection: 'row' },
   side: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth },
-  emptyLine: { textAlign: 'center', paddingHorizontal: space.xl, paddingVertical: space.xxl * 1.5 },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: space.lg,
-    paddingTop: space.md,
-    paddingBottom: space.xs,
-  },
-  evening: { paddingHorizontal: space.lg, paddingTop: space.xl, paddingBottom: space.xs },
+  cards: { gap: CARD_GAP, paddingTop: 2 },
+  overdueAbove: { marginBottom: CARD_GAP },
+  emptyLine: { textAlign: 'center', paddingHorizontal: space.xl, paddingVertical: space.xxl },
 });

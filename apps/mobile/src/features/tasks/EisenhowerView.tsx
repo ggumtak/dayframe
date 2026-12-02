@@ -17,7 +17,7 @@ import { haptic } from '@/lib/haptics';
 import { usePersistentState } from '@/lib/persist';
 import type { Task } from '@/lib/shared';
 import { bySmartRank, classifyEisenhower, type EisenhowerQuadrant, type SubtaskProgress } from '@/lib/smart';
-import { quadrantTone, radius, space, useTheme } from '@/theme';
+import { CARD_GAP, CARD_INSET, quadrantTone, radius, space, useTheme } from '@/theme';
 
 type MatrixScope = 'near' | 'all';
 const isMatrixScope = (value: string): value is MatrixScope => value === 'near' || value === 'all';
@@ -265,10 +265,10 @@ function AddButton({ meta, color, onAdd }: { meta: QuadrantMeta; color: string; 
 
 const styles = StyleSheet.create({
   scopeRow: { flexDirection: 'row', gap: space.sm, paddingHorizontal: space.lg, paddingBottom: space.sm },
-  grid: { paddingHorizontal: space.md, gap: space.sm },
-  gridRow: { flexDirection: 'row', gap: space.sm },
-  card: { flex: 1, minWidth: 0, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
-  enlarged: { marginHorizontal: space.md, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  grid: { paddingHorizontal: CARD_INSET, gap: CARD_GAP },
+  gridRow: { flexDirection: 'row', gap: CARD_GAP },
+  card: { flex: 1, minWidth: 0, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  enlarged: { marginHorizontal: CARD_INSET, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   cardHead: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, paddingRight: 4 },
   cardTitle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
   cardTitlePad: { paddingLeft: space.md },

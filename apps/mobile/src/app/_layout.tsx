@@ -13,6 +13,7 @@ import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { AppDrawer } from '@/components/AppDrawer';
 import { ToastHost } from '@/components/ToastHost';
 import { EmptyState } from '@/components/ui';
 import { persistOptions, queryClient, resumeWrites } from '@/data/client';
@@ -101,6 +102,7 @@ function SignedInShell() {
       <View style={{ flex: 1 }}>
         <Routes signedIn />
       </View>
+      <AppDrawer />
       <BackgroundSync />
       <SignedInToast />
       <GlobalShortcuts />

@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig } from 'react-native-reanimated';
 
-import { Icon, Txt } from '@/components/ui';
+import { Icon, SectionCard, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { type DoneToday as Done, useTaskActions } from '@/data/tasks';
@@ -134,7 +134,7 @@ export function DoneToday({ items }: { items: Done[] }) {
   };
 
   return (
-    <View>
+    <SectionCard>
       <View style={styles.foldRow}>
         <Pressable
           accessibilityRole="button" accessibilityLabel={`오늘 완료한 일 ${rows.length}개 ${open ? '접기' : '펼치기'}`}
@@ -258,13 +258,13 @@ export function DoneToday({ items }: { items: Done[] }) {
       <CompletedInspectSheet
         entry={inspecting} onClose={() => setInspecting(null)}
         onReopen={(entry) => reopen(entry)} onDelete={(entry) => removeEntries([entry])} />
-    </View>
+    </SectionCard>
   );
 }
 
 const styles = StyleSheet.create({
-  foldRow: { flexDirection: 'row', alignItems: 'center', paddingRight: space.lg, marginTop: space.sm, minHeight: 44 },
-  fold: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: space.lg, paddingRight: space.sm, minHeight: 44 },
+  foldRow: { flexDirection: 'row', alignItems: 'center', paddingRight: space.lg, minHeight: 40 },
+  fold: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: space.lg, paddingRight: space.sm, minHeight: 40 },
   selectActions: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   foldBtn: { paddingHorizontal: 4, paddingVertical: 6 },
   strong: { fontWeight: '700' },

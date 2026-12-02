@@ -1,18 +1,18 @@
 import { memo, useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { Icon, Txt } from '@/components/ui';
+import { Icon, SectionCard, Txt } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
-import { space, useTheme } from '@/theme';
+import { CARD_GAP, space, useTheme } from '@/theme';
 
 import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel } from './TaskList';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from './todayFold';
 import type { TodayGroup } from './todayList';
 
 /**
- * One group of 오늘 when a grouping is picked in the 오늘 menu: a small eyebrow name that folds the group (a red dot
- * when folded rows include overdue ones), then the rows. No icon, count or "+" (DESIGN.md rules 7, 13, 17).
+ * One group of 오늘 when a grouping is picked in the 오늘 menu, as its own card: a small eyebrow name that folds the group
+ * (a red dot when folded rows include overdue ones), then the rows. No icon, count or "+".
  */
 const GroupSection = memo(function GroupSection({
   group, model, folded, selectedIds, onToggleSelect, focusedTaskId, todayIso, onOrderChange, nowTaskId,
@@ -34,33 +34,36 @@ const GroupSection = memo(function GroupSection({
   // One run of rows (overdue first) so the hairlines between them stay continuous; the 오늘 row shows the date itself.
   const rows = useMemo(() => [...group.overdue, ...group.due], [group.overdue, group.due]);
 
+  const header = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={
+        `${name} ${count}개` + (hiddenOverdue > 0 ? `, 기한 지남 ${hiddenOverdue}개` : '') + ` ${folded ? '펼치기' : '접기'}`
+      }
+      accessibilityState={{ expanded: !folded }}
+      onPress={() => {
+        haptic.tap();
+        toggleTodayGroupFold(group.key, todayIso);
+      }}
+      style={({ pressed }) => [styles.header, { opacity: pressed ? 0.6 : 1 }]}>
+      <Txt
+        variant="eyebrow" tone={group.danger ? 'danger' : 'faint'}
+        numberOfLines={1} style={{ flexShrink: 1 }} accessibilityRole="header">
+        {name}
+      </Txt>
+      {hiddenOverdue > 0 ? <View style={[styles.overdueDot, { backgroundColor: colors.danger }]} /> : null}
+      <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={13} color={colors.textFaint} />
+    </Pressable>
+  );
+
   return (
-    <View style={styles.section}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={
-          `${name} ${count}개` + (hiddenOverdue > 0 ? `, 기한 지남 ${hiddenOverdue}개` : '') + ` ${folded ? '펼치기' : '접기'}`
-        }
-        accessibilityState={{ expanded: !folded }}
-        onPress={() => {
-          haptic.tap();
-          toggleTodayGroupFold(group.key, todayIso);
-        }}
-        style={({ pressed }) => [styles.header, { opacity: pressed ? 0.6 : 1 }]}>
-        <Txt
-          variant="eyebrow" tone={group.danger ? 'danger' : 'faint'}
-          numberOfLines={1} style={{ flexShrink: 1 }} accessibilityRole="header">
-          {name}
-        </Txt>
-        {hiddenOverdue > 0 ? <View style={[styles.overdueDot, { backgroundColor: colors.danger }]} /> : null}
-        <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={13} color={colors.textFaint} />
-      </Pressable>
+    <SectionCard header={header}>
       {folded ? null : (
         <TaskRows
           model={model} tasks={rows} hideProject={!!group.hideProject} onOrderChange={onOrderChange} variant="today"
           selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} nowTaskId={nowTaskId} />
       )}
-    </View>
+    </SectionCard>
   );
 });
 
@@ -117,8 +120,7 @@ export const TodayGroups = memo(function TodayGroups(props: TodayGroupsProps) {
 });
 
 const styles = StyleSheet.create({
-  list: { paddingTop: space.xs },
-  section: { marginTop: space.sm },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingTop: space.md, minHeight: 36 },
+  list: { gap: CARD_GAP },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 38 },
   overdueDot: { width: 6, height: 6, borderRadius: 3 },
 });

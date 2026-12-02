@@ -1,5 +1,5 @@
 import { onRecordChange, recordStorage } from '@/features/sync/storage';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput,
@@ -9,12 +9,12 @@ import {
 import { Checkbox } from '@/components/Checkbox';
 import { EmptySearch } from '@/components/art';
 import {
-  AppSwitch, Button, Chip, EMPTY_ART, EmptyState, Icon, IconButton, type IconName, Row, Screen, SectionTitle, Sheet, Txt,
+  AppSwitch, Button, Card, Chip, EMPTY_ART, EmptyState, Icon, IconButton, type IconName, Row, Screen, SectionCard, Sheet, Txt,
 } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import {
-  bySchedule, useCompletedTasks, useProjects, useSubtaskProgress, useTagActions, useTagNames, useTags, useTaskActions, useTaskIndex,
+  bySchedule, useCompletedTasks, useProjects, useSubtaskProgress, useTagNames, useTags, useTaskActions, useTaskIndex,
 } from '@/data/tasks';
 import { KEY_PRIORITY, matchesCombo, useInputCapture, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -23,6 +23,7 @@ import { priorityOption } from '@/features/tasks/priority';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { saveFilter } from '@/features/tasks/savedFilters';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
+import { TagManageSheet } from '@/features/tasks/TagManageSheet';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { useMinute } from '@/lib/clock';
@@ -32,7 +33,7 @@ import { josa } from '@/lib/josa';
 import { applyQuickFilters, matchesQuickFilter, type QuickFilterKey, searchTasks } from '@/lib/search';
 import type { Tag, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { fontFamily, radius, space, type, useTheme } from '@/theme';
+import { CARD_GAP, CARD_INSET, fontFamily, radius, space, type, useTheme } from '@/theme';
 
 const RECENT_KEY = 'dayframe-recent-searches-v1';
 const MAX_RECENT = 10;
@@ -78,20 +79,19 @@ export default function Search() {
   const { data: projects } = useProjects();
   const projectMeta = useProjectMetaMap();
   const { data: tags } = useTags();
-  const tagActions = useTagActions();
   const taskActions = useTaskActions();
   const tagNames = useTagNames();
   const { model, sheets } = useTaskListModel();
   // Long press on a result: multi-select. Android back ends it before it leaves the screen.
   const selection = useTaskSelection();
 
-  const [query, setQuery] = useState('');
+  // The drawer's tags open this screen on `@tag` (`q`).
+  const params = useLocalSearchParams<{ q?: string }>();
+  const [query, setQuery] = useState(() => (typeof params.q === 'string' ? params.q : ''));
   const [quickFilters, setQuickFilters] = useState<Set<QuickFilterKey>>(() => new Set());
   const [includeCompleted, setIncludeCompleted] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   const [managingTag, setManagingTag] = useState<Tag | null>(null);
-  const [renamingTag, setRenamingTag] = useState<Tag | null>(null);
-  const [tagInput, setTagInput] = useState('');
   const [inspectingDone, setInspectingDone] = useState<Task | null>(null);
 
   const [savingView, setSavingView] = useState(false);
@@ -252,21 +252,7 @@ export default function Search() {
     showToast(viewPinned ? `‘${trimmed}’ 필터를 목록 탭에 고정했습니다.` : `‘${trimmed}’ 필터를 저장했습니다.`);
   };
 
-  const saveTagRename = () => {
-    const trimmed = tagInput.trim().replace(/^@/, '');
-    if (!trimmed || !renamingTag) return;
-    const duplicate = (tags ?? []).some((item) => item.id !== renamingTag.id && item.name.toLowerCase() === trimmed.toLowerCase());
-    if (duplicate) {
-      showToast('같은 이름의 태그가 이미 있습니다.', { tone: 'error' });
-      return;
-    }
-    haptic.success();
-    tagActions.rename(renamingTag.id, trimmed);
-    showToast(`태그 이름을 @${trimmed}${josa(trimmed, '으로/로')} 바꿨습니다.`);
-    setRenamingTag(null);
-  };
-
-  const anySheetOpen = !!managingTag || !!renamingTag || !!sheets.scheduling || !!sheets.menu || savingView || !!inspectingDone;
+  const anySheetOpen = !!managingTag || !!sheets.scheduling || !!sheets.menu || savingView || !!inspectingDone;
   const shortcutsEnabled = isFocused && !anySheetOpen;
   useInputCapture({ arrows: true, enabled: shortcutsEnabled && results.length > 0 });
   const cursor = useListCursor(results, taskId, {
@@ -374,7 +360,7 @@ export default function Search() {
                 router.push({ pathname: '/task/[id]', params: { id: cursor.focusedItem.id } });
               }
             }}
-            autoFocus
+            autoFocus={!params.q}
             placeholder={filterList.length > 0 ? `${activeTitle} 검색` : '검색'}
             accessibilityLabel="검색어"
             placeholderTextColor={colors.textFaint} returnKeyType="search" autoCorrect={false}
@@ -423,9 +409,9 @@ export default function Search() {
           ref={scrollRef} keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: selection.selecting ? 180 : space.xxl * 2, flexGrow: 1 }}>
           {!active ? (
-            <View style={{ padding: space.lg, gap: space.lg }}>
+            <View style={styles.cards}>
               {recent.length > 0 ? (
-                <View style={{ gap: space.sm }}>
+                <Card style={styles.group}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                     <Txt variant="section" tone="muted">최근 검색</Txt>
                     <Pressable hitSlop={8} onPress={clearRecent}>
@@ -454,10 +440,10 @@ export default function Search() {
                       </View>
                     ))}
                   </View>
-                </View>
+                </Card>
               ) : null}
 
-              <View style={{ gap: space.sm }}>
+              <Card style={styles.group}>
                 <Txt variant="section" tone="muted">필터</Txt>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
                   {filterMeta.map((item) => {
@@ -473,10 +459,10 @@ export default function Search() {
                     );
                   })}
                 </View>
-              </View>
+              </Card>
 
               {projects?.length ? (
-                <View style={{ gap: space.sm }}>
+                <Card style={styles.group}>
                   <Txt variant="section" tone="muted">목록</Txt>
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
                     {projects.map((project) => {
@@ -496,11 +482,11 @@ export default function Search() {
                       );
                     })}
                   </View>
-                </View>
+                </Card>
               ) : null}
 
               {tags?.length ? (
-                <View style={{ gap: space.sm }}>
+                <Card style={styles.group}>
                   <Txt variant="section" tone="muted">태그</Txt>
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
                     {tags.map((tag) => (
@@ -521,29 +507,27 @@ export default function Search() {
                       </Pressable>
                     ))}
                   </View>
-                </View>
+                </Card>
               ) : null}
 
               <Pressable
                 accessibilityRole="button" accessibilityLabel="완료한 일 보기" onPress={() => router.push('/completed')}
-                style={({ pressed }) => [styles.link, { borderColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
+                style={({ pressed }) => [styles.link, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
                 <Icon name="check-circle" size={18} color={colors.textMuted} />
                 <Txt style={{ flex: 1 }}>완료 기록</Txt>
                 <Icon name="chevron-right" size={18} color={colors.textFaint} />
               </Pressable>
             </View>
           ) : results.length > 0 || completedResults.length > 0 ? (
-            <>
+            <View style={[styles.cards, { padding: 0, paddingTop: 2 }]}>
               {results.length > 0 ? (
-                <>
-                  <SectionTitle title={activeTitle} />
+                <SectionCard title={activeTitle} count={results.length}>
                   <TaskRows model={searchModel} tasks={results} focusedTaskId={cursor.focusedId} />
-                </>
+                </SectionCard>
               ) : null}
               {completedResults.length > 0 ? (
-                <>
-                  <SectionTitle title="완료한 일" />
-                  {completedResults.map((task) => {
+                <SectionCard title="완료한 일" count={completedResults.length}>
+                  {completedResults.map((task, index) => {
                     const doneDay = task.completed_at
                       ? formatDate(Temporal.Instant.from(task.completed_at).toZonedDateTimeISO(zone).toPlainDate(), nowDate)
                       : '';
@@ -564,7 +548,11 @@ export default function Search() {
                             if (query.trim()) recordRecent(query);
                             setInspectingDone(task);
                           }}
-                          style={({ pressed }) => [styles.completedBody, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
+                          style={({ pressed }) => [
+                            styles.completedBody,
+                            { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 },
+                            index === completedResults.length - 1 && { borderBottomWidth: 0 },
+                          ]}>
                           <Text numberOfLines={1} style={[type.taskTitle as TextStyle, taskTitleFace, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
                             {task.title}
                           </Text>
@@ -573,9 +561,9 @@ export default function Search() {
                       </View>
                     );
                   })}
-                </>
+                </SectionCard>
               ) : null}
-            </>
+            </View>
           ) : (
             <EmptyState
               icon="search" art={<EmptySearch size={EMPTY_ART} />}
@@ -693,39 +681,7 @@ export default function Search() {
         ) : null}
       </Sheet>
 
-      <Sheet visible={!!managingTag} onClose={() => setManagingTag(null)} title={managingTag ? '@' + managingTag.name : ''}>
-        <Row
-          icon="edit-2" label="이름 변경"
-          onPress={() => {
-            if (!managingTag) return;
-            setTagInput(managingTag.name);
-            setRenamingTag(managingTag);
-            setManagingTag(null);
-          }} />
-        <Row
-          icon="trash-2" label="태그 삭제" tone="danger"
-          onPress={() => {
-            if (!managingTag) return;
-            const removed = managingTag.name;
-            tagActions.remove(managingTag.id);
-            setManagingTag(null);
-            showToast(`@${removed} 태그를 삭제했습니다.`);
-          }} />
-      </Sheet>
-
-      <Sheet visible={!!renamingTag} onClose={() => setRenamingTag(null)} title="태그 이름">
-        <View style={{ gap: space.md }}>
-          <TextInput
-            value={tagInput} onChangeText={setTagInput} autoFocus maxLength={120}
-            placeholder="태그 이름" placeholderTextColor={colors.textFaint}
-            returnKeyType="done" onSubmitEditing={saveTagRename} accessibilityLabel="새 태그 이름"
-            style={[type.body, styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text }]} />
-          <View style={{ flexDirection: 'row', gap: space.sm }}>
-            <Button label="취소" kind="secondary" onPress={() => setRenamingTag(null)} style={{ flex: 1 }} />
-            <Button label="저장" disabled={!tagInput.trim()} onPress={saveTagRename} style={{ flex: 1 }} />
-          </View>
-        </View>
-      </Sheet>
+      <TagManageSheet visible={!!managingTag} tag={managingTag} onClose={() => setManagingTag(null)} />
 
       <SelectionBatchBar selection={selection} inView={results} />
       <TaskListSheets sheets={sheets} />
@@ -744,7 +700,9 @@ const styles = StyleSheet.create({
   tagChip: {
     flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, minHeight: 32, borderRadius: radius.sm, borderWidth: 1,
   },
-  link: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg, borderWidth: 1, borderRadius: radius.lg },
+  cards: { padding: CARD_INSET, paddingTop: 2, gap: CARD_GAP },
+  group: { gap: space.sm, padding: space.md },
+  link: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.card },
   input: { minHeight: 48, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.md },
   iconGrid: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   iconPick: {

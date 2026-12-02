@@ -11,7 +11,7 @@ stranger. Tokens: `apps/mobile/src/theme/tokens.ts`.
 | Role | Token | Light | Dark |
 |---|---|---|---|
 | Canvas | `background` | `#F3F4F6` | `#121316` |
-| Section / list card, tab bar | `surface` | `#FDFDFE` | `#1C1D22` |
+| Section / list card, tab bar, task toolbar | `surface` | `#FDFDFE` | `#1C1D22` |
 | Drawer, sheet, modal, toast | `surfaceElevated` | `#FEFEFF` | `#25272E` |
 | Inputs, search bar, secondary buttons, pressed | `surfaceMuted` | `#EBEDF2` | `#2C2F38` |
 | Hairline | `border` | `#E2E5EC` | `#323540` |
@@ -24,7 +24,7 @@ stranger. Tokens: `apps/mobile/src/theme/tokens.ts`.
 | Faint red wash | `dangerSoft` | `#FDECEC` | `#351E22` |
 
 Theme mode defaults to **시스템** (follows the phone, like the splash screen, so the first paint never flashes the other
-mode); a stored 라이트 or 다크 choice is kept. Task titles use Pretendard Medium in both modes.
+mode); a stored 라이트 or 다크 choice is kept. Task titles use Pretendard Medium 15.5 / 22 in both modes (`type.taskTitle`).
 
 Accent (테마 및 화면 → 강조색, `palettes.ts`): **블루** (`blue`, default: `#3B66F0` / `#638CFF`), 인디고, 민트 (`teal`),
 앰버, 모노. Each gives `accent` (the one filled button, FAB, focus ring, progress, a checked no-priority box), `accentText`
@@ -58,6 +58,41 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   `surfaceMuted`, so it never reads as 낮음 under the blue accent).
 - Priority colours are semantic marks, not buttons: they never count as a filled button.
 
+## Layout: app bars, cards, drawer (화면 구조)
+
+- **App bar** (`Header` in `components/ui.tsx`): every tab and pushed screen opens with one 52 dp line — the title in
+  20 px bold (`type.appBar`), optionally a quiet sub-label right after it and one accessory, then at most three 40 dp icons
+  on the right with 설정 always last on a tab. 오늘 · 목록 · 예정 start with ☰ (opens the drawer); pushed screens start
+  with a back arrow. 오늘: `☰ 오늘 12월 2일 수 [출근]` · AI · ⋯ · 설정, and a 2 dp line under the bar for the share of
+  today already done. 습관 keeps its 출근 / 쉬는 날 chip next to the title. No two-line date headers.
+- **Canvas and cards**: content sits on `background` in cards (`SectionCard`: `surface`, 12 dp radius (`radius.card`),
+  hairline border, 12 dp from the screen edges (`CARD_INSET`), 8 dp apart (`CARD_GAP`)). A card's optional header line
+  is inside it (eyebrow title, count, an action on the right); rows run edge to edge inside and keep their own inset
+  hairlines, none under the last row. Padded blocks (settings groups, search filters, the habit week) use `Card`.
+  Cards never clip (`overflow` visible): a row lifted for dragging keeps its shadow, and swipe actions stay inside the
+  row. 10 dp of padding above the first row and below the last keeps square rows clear of the corners. Inside a card,
+  rows paint `surface` at rest (`useRowBackground` / `useOnCard`).
+- **오늘**: (when open) routine bar · 지난 일 card (header: `지난 일 N` with 일정 분산 · 오늘로, folds) · the one
+  sortable 오늘 list card (no heading; habits shown as list rows join it) · 습관 card (above or below, by setting) ·
+  완료 card. Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
+  목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow
+  the same canvas and cards; 습관 puts its week and its habits in cards; 집중 and 일기 keep their layout.
+- **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · ⋯) → meta line (checkbox ·
+  one `날짜 · 시간 · 반복` button that opens the date sheet, which also holds duration, alert and repeat · the priority
+  flag on the right, opening the four-colour picker) → title (20 px bold) and note, link chips, then chips only for what
+  is set beyond those (상위 할 일로 분리 for a subtask, 핵심, an own alert, @tags) → 하위 작업 card (`하위 작업 2/5`, a 3 dp
+  progress line, rows with a small checkbox, inline rename, ≡ grip and ⋯; add field; 완료한 작업 fold) → bottom toolbar
+  (`@ 태그` · 소요 시간 · 시작 조건 · 집중), which sits on the keyboard when it is up and above the navigation bar when
+  it is not. ⋯ holds 오늘의 핵심, 복제, AI로 쪼개기, 체크리스트 복사 · 템플릿, 체크 모두 해제 and 삭제.
+- **Drawer** (`components/AppDrawer.tsx`): ☰ on 오늘 · 목록 · 예정 (and the command palette) slides it in from the
+  left over the scrim, 84 % of the width up to 320 dp, on `surfaceElevated` with a lift. Top: account (→ 계정) · 검색 ·
+  설정. Then the smart lists (오늘 n · 다음 7일 · 미분류 n · 전체 n · 매트릭스 · 완료한 일), 목록 (each list's own icon in its
+  colour, open count; `새 목록 추가`), 태그 (`@이름`, 관리 → `TagManageSheet`, delete asks first) and 저장된 필터. The row
+  for the screen in front is marked with `accentSoft`. Counts come from the cached queries the screens use. It closes on
+  the scrim, a swipe left on the panel, Android back, Esc and after every tap; there is no edge swipe to open it (the
+  left edge belongs to row swipes and the system back gesture). Lists open through 목록's own route params, so they work
+  even when the 목록 tab is hidden.
+
 ## Five UX laws (5대 불변 법칙)
 
 1. **Long press never deletes.** Long press = select, drag to reorder, or a context sheet. Nothing else.
@@ -81,7 +116,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **Contrast**: text ≥ 4.5:1, icons and controls ≥ 3:1 on their real background, WCAG AA (`tokens.test.ts`, which covers
   every priority token on every page tone, its own wash and a selected row).
 - **Shared parts**: completion = rounded-square `Checkbox` (with `priority`); multi-select = round `SelectBox`; priority =
-  `PriorityPicker` / `PriorityMark`; switches = `AppSwitch`; back = `safeBack()`.
+  `PriorityPicker` / `PriorityMark`; switches = `AppSwitch`; back = `safeBack()`; app bar = `Header`; cards =
+  `SectionCard` / `Card`; tag rename and delete = `TagManageSheet`.
 
 ## Vocabulary (용어)
 

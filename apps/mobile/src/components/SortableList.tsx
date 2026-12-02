@@ -53,6 +53,23 @@ export interface SortableRowState {
 
 export const SortableRowContext = createContext<SortableRowState | null>(null);
 
+/** The immediate-drag gesture of the row around a `SortableHandle`. */
+const SortableHandleContext = createContext<ReturnType<typeof Gesture.Pan> | null>(null);
+
+/**
+ * A grip (≡) inside a sortable row: moving a finger on it picks the row up at once, without the long press. Outside a
+ * sortable list (or while the list is off) it only draws its child.
+ */
+export function SortableHandle({ children }: { children: ReactNode }) {
+  const gesture = useContext(SortableHandleContext);
+  if (!gesture) return <>{children}</>;
+  return (
+    <GestureDetector gesture={gesture}>
+      <View collapsable={false}>{children}</View>
+    </GestureDetector>
+  );
+}
+
 const noSubscribe = () => () => {};
 const notDragging = () => false;
 
@@ -93,6 +110,8 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
   const edgeTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const pointer = useRef({ held: false, y: 0, translation: 0, startScroll: 0, maxTravel: 0 });
   const scrollLocked = useRef(false);
+  /** Which of the row's two pick-up gestures holds it now. */
+  const owner = useRef<'hold' | 'handle' | null>(null);
 
   const stopEdgeScroll = useCallback(() => {
     pointer.current.held = false;
@@ -137,89 +156,102 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
 
   // Gesture builder methods register these handlers. Their refs are read only during touch events.
   // `runOnJS(true)`: every callback runs on the JS thread, so it may touch React state and refs directly.
+  // Two ways to pick a row up, with the same handlers: a long press anywhere on the row (a hold released in place is
+  // `onHold`), and an immediate drag from its `SortableHandle` (a release in place does nothing).
   /* eslint-disable react-hooks/refs */
-  const pan = Gesture.Pan()
-    .enabled(enabled)
+  const buildPan = (viaHandle: boolean) => {
+    const kind = viaHandle ? 'handle' : 'hold';
+    // Only the gesture that picked the row up may move or release it (the other one is cancelled when it starts).
+    const mine = () => owner.current === kind;
+    const base = Gesture.Pan().enabled(enabled);
     // Pan with a long-press activation fails if the finger moves past the touch slop first (then the ScrollView or the
     // row's swipe takes the touch); once active it resets its translation, so `translation*` count from the pick-up.
-    .activateAfterLongPress(HOLD_DELAY_MS)
-    .runOnJS(true)
-    .onStart((event) => {
-      onCancelDrop();
-      haptic.medium();
-      guard.begin(index);
-      lockScroll();
-      offset.set(0);
-      target.set(index);
-      active.set(index);
-      stopEdgeScroll();
-      pointer.current = { held: true, y: event.absoluteY, translation: 0, startScroll: scroll?.metrics.current.y ?? 0, maxTravel: 0 };
-      if (!scroll?.ref.current) return;
-      scroll.ref.current.measureInWindow((_x, top, _width, height) => {
-        if (!pointer.current.held || active.get() !== index || height <= 0) return;
-        edgeTimer.current = setInterval(() => {
-          const { y, translation, startScroll } = pointer.current;
-          const margin = 48;
-          const delta = y < top + margin ? -10 : y > top + height - margin ? 10 : 0;
-          if (!delta || !translation || active.get() !== index) return;
-          const metrics = scroll.metrics.current;
-          const next = Math.max(0, Math.min(metrics.max, metrics.y + delta));
-          if (next === metrics.y) return;
-          metrics.y = next;
-          // Programmatic scrolling still works while `scrollEnabled` is false; only the finger is ignored.
-          scroll.ref.current?.scrollTo({ y: next, animated: false });
-          moveRow(translation + next - startScroll);
-        }, 32);
-      });
-    })
-    .onUpdate((event) => {
-      if (active.get() !== index) return;
-      pointer.current.y = event.absoluteY;
-      pointer.current.translation = event.translationY;
-      pointer.current.maxTravel = Math.max(pointer.current.maxTravel, travelOf(event.translationX, event.translationY));
-      moveRow(event.translationY + (scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0));
-    })
-    .onEnd((event, success) => {
-      stopEdgeScroll();
-      unlockScroll();
-      if (active.get() !== index) {
-        guard.end();
-        return;
-      }
-      onCancelDrop();
-      const outcome = classifyRelease({
-        success,
-        maxTravel: Math.max(pointer.current.maxTravel, travelOf(event.translationX, event.translationY)),
-        translationX: event.translationX,
-        translationY: event.translationY,
-        canHold: !!onHold,
-      });
-      guard.end();
-      if (outcome === 'hold') {
-        resetRow(120);
-        haptic.tap();
-        onHold?.();
-        return;
-      }
-      if (outcome === 'cancel') {
-        resetRow(140);
-        return;
-      }
-      const slot = target.get();
-      offset.set(withTiming(settleDistance(heights.get(), index, slot), { duration: 140 }));
-      // Commit after the row has slid into its slot, so the list re-renders in place.
-      onScheduleDrop(index, slot);
-    })
-    .onFinalize((_event, success) => {
-      // Always runs last (ended, cancelled or never activated): nothing may stay locked.
-      stopEdgeScroll();
-      unlockScroll();
-      if (guard.state.activeIndex === index) guard.end();
-      if (!success && active.get() === index) {
+    const started = viaHandle ? base.activeOffsetY([-4, 4]).failOffsetX([-16, 16]) : base.activateAfterLongPress(HOLD_DELAY_MS);
+    return started
+      .runOnJS(true)
+      .onStart((event) => {
+        owner.current = kind;
         onCancelDrop();
-        resetRow(140);
-      }
-    });
+        haptic.medium();
+        guard.begin(index);
+        lockScroll();
+        offset.set(0);
+        target.set(index);
+        active.set(index);
+        stopEdgeScroll();
+        pointer.current = { held: true, y: event.absoluteY, translation: 0, startScroll: scroll?.metrics.current.y ?? 0, maxTravel: 0 };
+        if (!scroll?.ref.current) return;
+        scroll.ref.current.measureInWindow((_x, top, _width, height) => {
+          if (!pointer.current.held || active.get() !== index || height <= 0) return;
+          edgeTimer.current = setInterval(() => {
+            const { y, translation, startScroll } = pointer.current;
+            const margin = 48;
+            const delta = y < top + margin ? -10 : y > top + height - margin ? 10 : 0;
+            if (!delta || !translation || active.get() !== index) return;
+            const metrics = scroll.metrics.current;
+            const next = Math.max(0, Math.min(metrics.max, metrics.y + delta));
+            if (next === metrics.y) return;
+            metrics.y = next;
+            // Programmatic scrolling still works while `scrollEnabled` is false; only the finger is ignored.
+            scroll.ref.current?.scrollTo({ y: next, animated: false });
+            moveRow(translation + next - startScroll);
+          }, 32);
+        });
+      })
+      .onUpdate((event) => {
+        if (!mine() || active.get() !== index) return;
+        pointer.current.y = event.absoluteY;
+        pointer.current.translation = event.translationY;
+        pointer.current.maxTravel = Math.max(pointer.current.maxTravel, travelOf(event.translationX, event.translationY));
+        moveRow(event.translationY + (scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0));
+      })
+      .onEnd((event, success) => {
+        if (!mine()) return;
+        stopEdgeScroll();
+        unlockScroll();
+        if (active.get() !== index) {
+          guard.end();
+          return;
+        }
+        onCancelDrop();
+        const outcome = classifyRelease({
+          success,
+          maxTravel: Math.max(pointer.current.maxTravel, travelOf(event.translationX, event.translationY)),
+          translationX: event.translationX,
+          translationY: event.translationY,
+          canHold: !viaHandle && !!onHold,
+        });
+        guard.end();
+        if (outcome === 'hold') {
+          resetRow(120);
+          haptic.tap();
+          onHold?.();
+          return;
+        }
+        if (outcome === 'cancel') {
+          resetRow(140);
+          return;
+        }
+        const slot = target.get();
+        offset.set(withTiming(settleDistance(heights.get(), index, slot), { duration: 140 }));
+        // Commit after the row has slid into its slot, so the list re-renders in place.
+        onScheduleDrop(index, slot);
+      })
+      .onFinalize((_event, success) => {
+        if (!mine()) return;
+        owner.current = null;
+        // Always runs last for the gesture that held the row (ended or cancelled): nothing may stay locked.
+        stopEdgeScroll();
+        unlockScroll();
+        if (guard.state.activeIndex === index) guard.end();
+        if (!success && active.get() === index) {
+          onCancelDrop();
+          resetRow(140);
+        }
+      });
+  };
+  const pan = buildPan(false);
+  const handlePan = buildPan(true);
   /* eslint-enable react-hooks/refs */
 
   const style = useAnimatedStyle(() => {
@@ -274,9 +306,11 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
 
   return (
     <Animated.View onLayout={measure} style={[style, lifted]}>
-      <GestureDetector gesture={pan}>
-        <View collapsable={false}>{children}</View>
-      </GestureDetector>
+      <SortableHandleContext.Provider value={handlePan}>
+        <GestureDetector gesture={pan}>
+          <View collapsable={false}>{children}</View>
+        </GestureDetector>
+      </SortableHandleContext.Provider>
       {detail}
     </Animated.View>
   );

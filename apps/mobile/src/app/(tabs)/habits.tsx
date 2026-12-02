@@ -2,7 +2,9 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
-import { Button, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, Sheet, Txt } from '@/components/ui';
+import {
+  Button, Card, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, Sheet, Txt,
+} from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { dayMet, logsByDate, periodProgress } from '@/features/habits/goal';
@@ -22,7 +24,7 @@ import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
-import { radius, space, useTheme } from '@/theme';
+import { CARD_INSET, radius, space, useTheme } from '@/theme';
 
 const NO_LOGS: HabitLog[] = [];
 const habitId = (habit: Habit) => habit.id;
@@ -248,9 +250,9 @@ export default function Habits() {
     <Screen>
       <Header
         title="습관"
+        accessory={<DayKindChip kind={dayKind} onToggle={toggleDayKind} />}
         right={(
           <View style={styles.headerActions}>
-            <DayKindChip kind={dayKind} onToggle={toggleDayKind} />
             <IconButton name="more-horizontal" label="습관 메뉴" onPress={() => setMenuOpen(true)} color={colors.textMuted} />
             <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
           </View>
@@ -258,11 +260,11 @@ export default function Habits() {
       {isLoading ? <Loading /> : (
         <ScrollView
           ref={scrollRef}
-          contentContainerStyle={{ padding: space.lg, paddingBottom: FAB_CLEARANCE, gap: space.lg, flexGrow: 1 }}
+          contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, paddingBottom: FAB_CLEARANCE, gap: space.md, flexGrow: 1 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
           {habits.length ? (
             <>
-              <View style={[styles.weekStrip, { borderBottomColor: colors.border }]}>
+              <Card style={styles.weekStrip}>
                 <View style={styles.weekHead}>
                   <Txt variant="eyebrow" tone="muted" accessibilityRole="header">이번 주</Txt>
                   <Txt variant="smallStrong" tone="muted" tabular>{weeklyPct}%</Txt>
@@ -361,19 +363,17 @@ export default function Habits() {
                     )}
                   </View>
                 ) : null}
-              </View>
+              </Card>
 
               {groupedHabits.map((group) => (
-                <View key={group.key}>
-                  {hasTimeGroups ? (
-                    <Txt variant="eyebrow" tone="faint" accessibilityRole="header" style={styles.groupHead}>{group.label}</Txt>
-                  ) : null}
-                  {group.items.map((habit) => (
+                <SectionCard key={group.key} flush title={hasTimeGroups ? group.label : undefined} titleTone="faint">
+                  {group.items.map((habit, index) => (
                     <HabitCard
                       key={habit.id} habit={habit} logs={details.get(habit.id)?.logs ?? NO_LOGS} stats={details.get(habit.id)?.stats}
-                      meta={habitMeta[habit.id]} date={habitDateFor(habit)} focused={cursor.focusedId === habit.id} />
+                      meta={habitMeta[habit.id]} date={habitDateFor(habit)} focused={cursor.focusedId === habit.id}
+                      isLast={index === group.items.length - 1} />
                   ))}
-                </View>
+                </SectionCard>
               ))}
             </>
           ) : (
@@ -474,11 +474,7 @@ export default function Habits() {
 const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   menuHead: { paddingTop: space.md, paddingBottom: space.xs },
-  weekStrip: {
-    gap: space.sm,
-    paddingBottom: space.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
+  weekStrip: { gap: space.sm, paddingVertical: space.md },
   weekHead: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -490,5 +486,4 @@ const styles = StyleSheet.create({
   barFill: { width: 18, borderRadius: 5 },
   selectedDayHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   dayChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  groupHead: { paddingTop: space.md, paddingBottom: space.xs },
 });

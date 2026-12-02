@@ -6,7 +6,7 @@ import {
   AppSwitch, Button, Card, Chip, Header, Icon, type IconName, IconButton, safeBack, Screen, Sheet, Txt,
 } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
-import { space, useTheme } from '@/theme';
+import { CARD_INSET, space, useTheme } from '@/theme';
 
 /** A pushed settings screen: title with a back arrow, and its groups in a scroll view. */
 export function SettingsPage({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
@@ -15,7 +15,7 @@ export function SettingsPage({ title, children, right }: { title: string; childr
       <Header title={title} left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} right={right} />
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}>
+        contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, gap: space.lg, paddingBottom: space.xxl * 2 }}>
         {children}
       </ScrollView>
     </Screen>
@@ -26,9 +26,9 @@ export function SettingsPage({ title, children, right }: { title: string; childr
 export function SettingsGroup({ title, children, note, list }: { title?: string; children: ReactNode; note?: string; list?: boolean }) {
   return (
     <View style={{ gap: space.sm }}>
-      {title ? <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt> : null}
+      {title ? <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={styles.groupTitle}>{title}</Txt> : null}
       <Card style={list ? styles.listCard : styles.card}>{children}</Card>
-      {note ? <Txt variant="small" tone="muted">{note}</Txt> : null}
+      {note ? <Txt variant="small" tone="muted" style={styles.groupTitle}>{note}</Txt> : null}
     </View>
   );
 }
@@ -163,6 +163,7 @@ export function ResetDefaults({ screen, items, isDefault, onReset }: {
 }
 
 const styles = StyleSheet.create({
+  groupTitle: { paddingHorizontal: space.xs },
   card: { paddingVertical: space.md, gap: space.md },
   listCard: { paddingVertical: space.xs },
   block: { gap: space.sm },

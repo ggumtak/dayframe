@@ -2,7 +2,7 @@ import { memo, type ReactNode, useCallback, useRef } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Checkbox } from '@/components/Checkbox';
-import { Icon, SelectBox, Txt } from '@/components/ui';
+import { Icon, SelectBox, Txt, useRowBackground } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { hideTasks, unhideTasks, useTaskActions, withDescendants } from '@/data/tasks';
@@ -52,6 +52,7 @@ export const CompletedTaskRow = memo(function CompletedTaskRow({
   onDelete: (entry: CompletedEntry) => void;
 }) {
   const { colors } = useTheme();
+  const resting = useRowBackground();
   const { task, isRecurring } = entry;
   const canReopen = !!onReopen && (!isRecurring || !!reopensOccurrence) && undoable;
   // The long press re-renders the row as selectable without `onLongPress`; this keeps its release from toggling it off.
@@ -64,7 +65,7 @@ export const CompletedTaskRow = memo(function CompletedTaskRow({
       <View
         style={[
           styles.row, nested && styles.nested,
-          { backgroundColor: selected || focused ? colors.accentSoft : colors.background },
+          { backgroundColor: selected || focused ? colors.accentSoft : resting },
         ]}>
         <View style={styles.lead}>
           {selecting ? (

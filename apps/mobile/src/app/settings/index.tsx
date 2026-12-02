@@ -13,7 +13,7 @@ import { useSettingsSummaries } from '@/features/settings/useSettingsSummaries';
 import { useOtaPending } from '@/features/update/ota';
 import { useUpdate } from '@/features/update/useUpdate';
 import { deviceTimeZone } from '@/lib/dates';
-import { radius, space, type, useTheme } from '@/theme';
+import { CARD_INSET, radius, space, type, useTheme } from '@/theme';
 
 const ANDROID = Platform.OS === 'android';
 
@@ -139,21 +139,21 @@ function ProfileCard() {
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={{ gap: space.sm }}>
-      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
+      <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ paddingHorizontal: space.xs }}>{title}</Txt>
       <Card style={styles.list}>{children}</Card>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  searchWrap: { paddingHorizontal: space.lg, paddingBottom: space.sm },
+  searchWrap: { paddingHorizontal: CARD_INSET, paddingBottom: space.sm },
   search: { flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.md, paddingLeft: space.md, paddingRight: space.xs, height: 44 },
   searchInput: { flex: 1, paddingVertical: 0 },
   clear: { width: 32, height: 32 },
-  content: { padding: space.lg, paddingTop: space.sm, gap: space.lg, paddingBottom: space.xxl * 2 },
+  content: { padding: CARD_INSET, paddingTop: space.xs, gap: space.lg, paddingBottom: space.xxl * 2 },
   list: { paddingVertical: space.xs },
   profile: {
-    flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth,
   },
   avatar: { width: 44, height: 44, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 4 },

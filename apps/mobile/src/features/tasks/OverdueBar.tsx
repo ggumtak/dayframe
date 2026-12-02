@@ -1,12 +1,12 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useDerivedValue, withTiming } from 'react-native-reanimated';
 
-import { Icon, Txt } from '@/components/ui';
+import { Icon, Txt, useOnCard } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
 import { space, useMotion, useTheme } from '@/theme';
 
 /**
- * The one look for overdue tasks above a day's list (오늘, Timeline, Upcoming): a box-less 44 px row, "지난 일 N" in red
+ * The one look for overdue tasks above a day's list (오늘, Timeline, Upcoming), usually the header line of its card: a 44 px row, "지난 일 N" in red
  * and nothing else coloured. With `onOpen` the whole row is one button with a chevron (오늘: it opens 하루 계획, which
  * offers 모두 오늘로 and spreading). Without it, the row keeps two text actions on the right, and with
  * `open`/`onToggle` the label folds the overdue rows below it.
@@ -32,6 +32,7 @@ export function OverdueBar({
 }) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
+  const onCard = useOnCard();
   const foldable = !onOpen && open !== undefined && !!onToggle;
   const turn = useDerivedValue(() => withTiming(open ? 1 : 0, { duration: reduced ? 0 : 180 }));
   const arrow = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value * 180}deg` }] }));
@@ -52,7 +53,7 @@ export function OverdueBar({
           haptic.tap();
           onOpen();
         }}
-        style={({ pressed }) => [styles.row, styles.openRow, edge, { opacity: pressed ? 0.6 : 1 }]}>
+        style={({ pressed }) => [styles.row, onCard ? styles.cardRow : styles.openRow, edge, { opacity: pressed ? 0.6 : 1 }]}>
         <Txt variant="body" tone="danger" tabular style={{ flex: 1 }}>지난 일 {count}</Txt>
         <Icon name="chevron-right" size={16} color={colors.textFaint} />
       </Pressable>
@@ -60,7 +61,7 @@ export function OverdueBar({
   }
 
   return (
-    <View style={[styles.row, edge]}>
+    <View style={[styles.row, onCard && styles.cardRow, edge]}>
       {foldable ? (
         <Pressable
           accessibilityRole="button" accessibilityLabel={`기한 지난 할 일 ${count}개 ${open ? '접기' : '펼치기'}`}
@@ -100,7 +101,9 @@ export function OverdueBar({
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: space.lg, minHeight: 44, paddingHorizontal: space.lg },
-  label: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
-  // Inset like the 지금 block above it, so their hairlines line up.
+  label: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40 },
+  // The header line of its card: a little shorter than a row.
+  cardRow: { minHeight: 40 },
+  // On the canvas (no card around it): inset like the list below it, so their hairlines line up.
   openRow: { marginHorizontal: space.lg, paddingHorizontal: 0 },
 });

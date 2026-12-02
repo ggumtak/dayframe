@@ -24,6 +24,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AiIcon } from '@/components/AiIcon';
 import { Icon, IconButton, type IconName, Txt } from '@/components/ui';
 import { useProjects, useTagNames, useTaskIndex } from '@/data/tasks';
+import { openDrawer } from '@/features/drawer/store';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { DENSITIES, type Density } from '@/features/settings/prefs';
@@ -358,6 +359,14 @@ function CommandPaletteOverlay() {
 
     return [
       ...tabItems,
+      {
+        id: 'nav:drawer',
+        group: 'navigate',
+        icon: 'menu',
+        label: '메뉴: 목록 · 태그 · 필터',
+        keywords: ['drawer', 'sidebar', 'menu', '사이드', '서랍', '목록', '태그', '필터'],
+        run: () => openDrawer(),
+      },
       {
         id: 'nav:completed',
         group: 'navigate',

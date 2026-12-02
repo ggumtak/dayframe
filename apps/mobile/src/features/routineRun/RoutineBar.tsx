@@ -11,7 +11,7 @@ import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, formatDuration, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { radius, space, useTheme } from '@/theme';
+import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
 
 import guard from '../../../modules/focus-app-guard';
 import { type PlanHabit, routineBarChoices, stepLengthLabel, WAKE_ANCHOR } from './plan';
@@ -146,8 +146,8 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
 const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44,
-    marginHorizontal: space.lg, marginTop: space.sm, paddingHorizontal: space.md, paddingVertical: 6,
-    borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth,
+    marginHorizontal: CARD_INSET, marginBottom: CARD_GAP, paddingHorizontal: space.md, paddingVertical: 6,
+    borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth,
   },
   text: { flex: 1 },
   action: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill },

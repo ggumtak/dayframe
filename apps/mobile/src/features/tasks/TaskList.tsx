@@ -7,6 +7,7 @@ import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, LinearTransition } fr
 import { Checkbox } from '@/components/Checkbox';
 import { SortableList } from '@/components/SortableList';
 import { TaskRow } from '@/components/TaskRow';
+import { useRowBackground } from '@/components/ui';
 import { nextPosition, useProjects, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { AiBreakdownSheet } from '@/features/ai';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
@@ -248,7 +249,8 @@ export const TaskRows = memo(function TaskRows({
   const [expandedDone, setExpandedDone] = useState<Set<string>>(() => new Set());
   const selecting = selectedIds !== null && selectedIds !== undefined;
   const allowSort = (!!sortable || !!onOrderChange) && tasks.length > 1 && !selecting;
-  const rowBackground = onSurface ? colors.surface : colors.background;
+  const restingBackground = useRowBackground();
+  const rowBackground = onSurface ? colors.surface : restingBackground;
 
   const toggleDoneSubtasks = useCallback((parentId: string) => {
     haptic.tap();

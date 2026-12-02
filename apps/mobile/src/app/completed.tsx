@@ -8,7 +8,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Checkbox } from '@/components/Checkbox';
 import { EmptyDone, EmptySearch, OfflineArt } from '@/components/art';
-import { Button, Chip, EMPTY_ART, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionTitle, SelectBox, Sheet, Txt } from '@/components/ui';
+import {
+  Button, Chip, EMPTY_ART, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, SelectBox, Sheet, Txt,
+} from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import {
@@ -32,7 +34,7 @@ import { josa } from '@/lib/josa';
 import { searchTasks } from '@/lib/search';
 import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { fontFamily, radius, space, useTheme } from '@/theme';
+import { CARD_GAP, CARD_INSET, fontFamily, radius, space, useTheme } from '@/theme';
 
 const PAGE = 60;
 const RECURRING_LOOKBACK_DAYS = 90;
@@ -391,7 +393,7 @@ export default function Completed() {
         <>
           {allEntries.length > 0 ? (
             <View style={{ gap: space.sm, paddingBottom: space.sm }}>
-              <View style={{ paddingHorizontal: space.lg }}>
+              <View style={{ paddingHorizontal: CARD_INSET }}>
                 <View style={[styles.searchField, { backgroundColor: colors.surfaceMuted }]}>
                   <Icon name="search" size={16} color={colors.textMuted} />
                   <TextInput
@@ -404,7 +406,7 @@ export default function Completed() {
               </View>
               <ScrollView
                 horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ paddingHorizontal: space.lg, gap: 6 }}>
+                contentContainerStyle={{ paddingHorizontal: CARD_INSET, gap: 6 }}>
                 <Chip label="전체" selected={period === 'all'} onPress={() => setPeriod('all')} />
                 <Chip label="이번 주" selected={period === 'week'} onPress={() => setPeriod('week')} />
                 <Chip label="이번 달" selected={period === 'month'} onPress={() => setPeriod('month')} />
@@ -441,10 +443,9 @@ export default function Completed() {
                       setHideSubtasks(true);
                     }} />
                 ) : undefined} />
-            ) : days.map(([day, entries]) => (
-              <View key={day}>
-                <SectionTitle title={formatDate(Temporal.PlainDate.from(day), now)} />
-                {entries.map((entry) => {
+            ) : <View style={styles.cards}>{days.map(([day, entries]) => (
+              <SectionCard key={day} title={formatDate(Temporal.PlainDate.from(day), now)} count={entries.length}>
+                {entries.map((entry, index) => {
                   const { task } = entry;
                   const at = Temporal.Instant.from(entry.completedAt).toZonedDateTimeISO(zone);
                   const project = task.project_id ? names.get(task.project_id) : undefined;
@@ -460,7 +461,7 @@ export default function Completed() {
                       <View
                         style={[
                           styles.row,
-                          { backgroundColor: selected || focused ? colors.accentSoft : colors.background },
+                          { backgroundColor: selected || focused ? colors.accentSoft : colors.surface },
                         ]}>
                         {selecting ? (
                           <SelectBox selected={selected} label={task.title + ' 선택'} onPress={() => toggleSelect(entry.entryId)} />
@@ -473,7 +474,7 @@ export default function Completed() {
                         ) : (
                           <Checkbox checked done priority={task.priority} onPress={() => reopen(task)} label={task.title + ' 완료 취소'} />
                         )}
-                        <View style={[styles.body, { borderBottomColor: colors.border }]}>
+                        <View style={[styles.body, { borderBottomColor: colors.border }, index === entries.length - 1 && { borderBottomWidth: 0 }]}>
                           <Pressable
                             accessibilityRole="button"
                             accessibilityLabel={selecting ? task.title + ' 선택' : task.title + ' 완료 상세 보기'}
@@ -504,8 +505,8 @@ export default function Completed() {
                     </SwipeDeleteRow>
                   );
                 })}
-              </View>
-            ))}
+              </SectionCard>
+            ))}</View>}
             {total > shown ? (
               <Pressable accessibilityRole="button" onPress={() => setShown((count) => count + PAGE)} style={{ padding: space.lg, alignItems: 'center' }}>
                 <Txt variant="smallStrong" tone="accent">더 보기</Txt>
@@ -672,6 +673,7 @@ export default function Completed() {
 }
 
 const styles = StyleSheet.create({
+  cards: { gap: CARD_GAP, paddingTop: 2 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingRight: space.xs },
   headerTextBtn: { paddingVertical: 6, paddingHorizontal: 4 },
   searchField: { flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.md, paddingLeft: space.md, paddingRight: space.xs },

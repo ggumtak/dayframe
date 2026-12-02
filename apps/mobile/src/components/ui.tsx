@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
-import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ComponentProps, createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, type PressableProps, type StyleProp, StyleSheet, Switch, Text, type TextProps,
   type TextStyle, View, type ViewStyle,
@@ -12,12 +12,15 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ToastHost } from '@/components/ToastHost';
+import { openDrawer } from '@/features/drawer/store';
 import { useKeyHandler } from '@/features/keyboard/manager';
 import { matchesCombo } from '@/features/keyboard/normalize';
 import { KEY_PRIORITY } from '@/features/keyboard/types';
 import { haptic } from '@/lib/haptics';
 import { useLayout, useTopChromeHandlesSafeArea } from '@/lib/layoutContext';
-import { radius, space, SPRING_GENTLE, TIMING_FAST, TIMING_SHEET, type, useMotion, useTheme } from '@/theme';
+import {
+  APP_BAR_HEIGHT, CARD_INSET, elevation, radius, space, SPRING_GENTLE, TIMING_FAST, TIMING_SHEET, type, useMotion, useTheme,
+} from '@/theme';
 
 export type IconName = ComponentProps<typeof Feather>['name'];
 
@@ -28,6 +31,8 @@ const CHIP_HIT_SLOP = { top: 6, bottom: 6, left: 2, right: 2 } as const;
 const SKELETON_TITLE_WIDTHS = ['68%', '54%', '76%', '62%', '48%', '70%'] as const;
 const SKELETON_META_WIDTHS = ['34%', '26%', '40%', '30%', '24%', '36%'] as const;
 const DEFAULT_SHEET_HEIGHT = 360;
+/** Room above and below the rows of a SectionCard: square rows then stay inside its 12 dp corners. */
+const CORNER_CLEARANCE = 10;
 
 export function Txt({ variant = 'body', tone = 'default', tabular, style, ...props }: TextProps & {
   variant?: Variant; tone?: Tone; tabular?: boolean;
@@ -65,17 +70,32 @@ export function Screen({ children, style, maxWidth }: { children: ReactNode; sty
 }
 
 /**
- * A screen's title in the light display face, with an optional back arrow on the left and at most one icon on the right
- * (DESIGN.md rule 18). `subtitle` is on its way out (rule 14: no subtitle under a screen title); while callers still
- * pass one it is drawn as quiet faint meta.
+ * The one-line app bar every tab and pushed screen opens with (DESIGN.md → Headers): 52 dp, the title in 20 px bold, an
+ * optional quiet sub-label right after it (오늘's date), an `accessory` after that (출근 / 쉬는 날), and at most three
+ * 40 dp icons on the right with 설정 last. `menu` puts the ☰ button that opens the left drawer first; `left` is a back
+ * arrow or close button instead. `subtitle` is drawn as the same faint sub-label.
  */
-export function Header({ title, subtitle, left, right }: { title: string; subtitle?: string; left?: ReactNode; right?: ReactNode }) {
+export function Header({ title, subtitle, left, right, menu, accessory, titleLabel }: {
+  title: string; subtitle?: string; left?: ReactNode; right?: ReactNode;
+  /** The ☰ button on the left (오늘 · 목록 · 예정). */
+  menu?: boolean;
+  accessory?: ReactNode;
+  /** What a screen reader says for the title when the visible words are short ("오늘, 12월 2일 수요일"). */
+  titleLabel?: string;
+}) {
+  const { colors } = useTheme();
+  const lead = menu ? <IconButton name="menu" label="메뉴 열기" onPress={openDrawer} color={colors.text} /> : left;
   return (
-    <View style={styles.header}>
-      {left}
-      <View style={{ flex: 1 }}>
-        <Txt variant="title" numberOfLines={1} accessibilityRole="header">{title}</Txt>
-        {subtitle ? <Txt variant="meta" tone="faint" style={{ marginTop: 2 }}>{subtitle}</Txt> : null}
+    <View style={[styles.header, { paddingLeft: lead ? space.xs : space.lg }]}>
+      {lead}
+      <View style={styles.headerTitle}>
+        <Txt
+          variant="appBar" numberOfLines={1} accessibilityRole="header" accessibilityLabel={titleLabel}
+          style={styles.headerTitleText}>
+          {title}
+        </Txt>
+        {subtitle ? <Txt variant="small" tone="muted" numberOfLines={1} style={styles.headerSub}>{subtitle}</Txt> : null}
+        {accessory}
       </View>
       {right}
     </View>
@@ -242,12 +262,71 @@ export function FoldHeader({ title, titleTone, count, detail, detailTone = 'mute
   );
 }
 
+/** Whether the content being drawn sits on a card (`colors.surface`) rather than on the page canvas. */
+const OnCardContext = createContext(false);
+
+/** True inside a `SectionCard` or `Card`: rows paint their resting background in `colors.surface` there. */
+export function useOnCard(): boolean {
+  return useContext(OnCardContext);
+}
+
+/** The resting background for a row: the card's surface on a card, the canvas elsewhere. */
+export function useRowBackground(): string {
+  const { colors } = useTheme();
+  return useContext(OnCardContext) ? colors.surface : colors.background;
+}
+
+/**
+ * A padded card for blocks of content (settings groups, a summary); rows that run edge to edge use `SectionCard`.
+ */
 export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   const { colors } = useTheme();
   return (
-    <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }, style]}>
-      {children}
-    </View>
+    <OnCardContext.Provider value>
+      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }, style]}>
+        {children}
+      </View>
+    </OnCardContext.Provider>
+  );
+}
+
+/**
+ * Content on the canvas (DESIGN.md → Cards): a `surface` card with a 12 dp radius, 12 dp from the screen edges, holding
+ * rows edge to edge. An optional compact header line inside the top (`title`, a count, an action on the right).
+ * It never clips its children (`overflow` stays visible), so a row lifted for dragging keeps its shadow and a row's
+ * swipe actions stay inside the row. Instead, 10 dp of padding above the first row and below the last keeps the square
+ * rows (and their pressed, selected and swipe colours) clear of the rounded corners.
+ */
+export function SectionCard({ children, style, title, titleTone, count, action, header, flush }: {
+  children?: ReactNode; style?: StyleProp<ViewStyle>;
+  title?: string; titleTone?: Tone; count?: number | string; action?: ReactNode;
+  /** A custom first line instead of `title` (a fold button, the overdue bar). */
+  header?: ReactNode;
+  /** Edge to edge with the screen (a pane that is already inset). */
+  flush?: boolean;
+}) {
+  const { colors } = useTheme();
+  return (
+    <OnCardContext.Provider value>
+      <View
+        style={[
+          styles.sectionCard,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+          (header || title) ? styles.sectionCardHeaded : null,
+          flush && { marginHorizontal: 0 },
+          style,
+        ]}>
+        {header ?? (title ? (
+          <View style={styles.cardHeader}>
+            <Txt variant="eyebrow" tone={sectionTone(titleTone)} accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1 }}>{title}</Txt>
+            {count ? <Txt variant="meta" tone="faint" tabular>{count}</Txt> : null}
+            <View style={{ flex: 1 }} />
+            {action}
+          </View>
+        ) : null)}
+        {children}
+      </View>
+    </OnCardContext.Provider>
   );
 }
 
@@ -498,7 +577,8 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
             style={[
               styles.sheet,
               { backgroundColor: colors.surfaceElevated, paddingBottom: insets.bottom + space.lg, maxHeight: sheet.maxHeight },
-              isDark && { borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+              // Light sheets are nearly the colour of the cards under them: a soft lift sets them apart.
+              isDark ? { borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border } : elevation(colors, 2),
               sheet.maxWidth === undefined ? null : { maxWidth: sheet.maxWidth, width: '100%', alignSelf: 'center' },
               sheetMotion,
             ]}>
@@ -601,7 +681,10 @@ export function Row({ icon, leading, label, detail, onPress, tone = 'default', t
 const styles = StyleSheet.create({
   column: { flex: 1, width: '100%', alignSelf: 'center' },
   tabular: { fontVariant: ['tabular-nums'] },
-  header: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.sm },
+  header: { flexDirection: 'row', alignItems: 'center', gap: space.xs, height: APP_BAR_HEIGHT, paddingRight: space.sm },
+  headerTitle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },
+  headerTitleText: { flexShrink: 1 },
+  headerSub: { flexShrink: 1 },
   iconButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   pressScale: { transform: [{ scale: 0.97 }] },
   pressScaleSm: { transform: [{ scale: 0.95 }] },
@@ -614,7 +697,13 @@ const styles = StyleSheet.create({
   },
   section: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingTop: space.xl, paddingBottom: 6, minHeight: 50 },
   fold: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 48, marginTop: space.md },
-  card: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, padding: space.lg },
+  card: { borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, padding: space.lg },
+  sectionCard: {
+    marginHorizontal: CARD_INSET, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, paddingVertical: CORNER_CLEARANCE,
+  },
+  // A header line (no background of its own) fills the top corners, so it needs less room above it.
+  sectionCardHeaded: { paddingTop: 4 },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 38 },
   divider: { height: StyleSheet.hairlineWidth },
   skeletonList: { paddingTop: space.xs },
   skeletonRow: { flexDirection: 'row', alignItems: 'flex-start', paddingLeft: space.lg },

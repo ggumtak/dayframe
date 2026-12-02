@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
-import { Button, Divider, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
+import { Button, Divider, Icon, IconButton, Row, Sheet, Txt, useOnCard } from '@/components/ui';
 import { useHabitActions } from '@/data/habits';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -278,10 +278,13 @@ function CheckIn({ progress, target, done, onPress, onLongPress, label }: {
  * `date` (today in the habit's time zone, passed by the screen) rolls over, so a check-in always lands on
  * the current day.
  */
-export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, date, focused }: {
+export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, date, focused, isLast }: {
   habit: Habit; logs: HabitLog[]; stats?: HabitStats; meta?: HabitMeta; date?: string; focused?: boolean;
+  /** The last of its card: no hairline under it. */
+  isLast?: boolean;
 }) {
   const { colors } = useTheme();
+  const onCard = useOnCard();
   const prefs = usePersonalPrefs();
   const actions = useHabitActions();
   const [menu, setMenu] = useState(false);
@@ -325,7 +328,11 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
       <Pressable
         accessibilityRole="button" accessibilityLabel={habit.name + ' 자세히 보기'}
         onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })}>
-        <View style={[styles.card, { borderBottomColor: colors.border }, focused && { backgroundColor: colors.surfaceMuted }]}>
+        <View
+          style={[
+            styles.card, { borderBottomColor: colors.border }, onCard && styles.onCard, isLast && { borderBottomWidth: 0 },
+            focused && { backgroundColor: colors.surfaceMuted },
+          ]}>
           <View style={{ flex: 1, gap: space.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
               {look.emoji ? (
@@ -417,6 +424,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.lg, paddingVertical: space.md, paddingHorizontal: space.xs,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  // Inside the 습관 card: the card's own inset instead of the page's.
+  onCard: { paddingHorizontal: space.lg },
   emoji: { fontSize: 17, lineHeight: 22 },
   todayLabel: { fontWeight: '700' },
   dot: { width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },

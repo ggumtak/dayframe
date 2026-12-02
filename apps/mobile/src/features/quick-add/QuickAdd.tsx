@@ -12,6 +12,7 @@ import { MonthCalendar } from '@/components/MonthCalendar';
 import { Chip, Icon, IconButton, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { useNewTaskDate } from '@/data/session';
 import { nextPosition, useProjects, useSections, useSubtaskProgress, useTags, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { useDrawerOpen } from '@/features/drawer/store';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { MINI_BAR_HEIGHT, useFocusStatus } from '@/features/focus/runtime';
 import {
@@ -1577,7 +1578,9 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   }), [fabHidden]);
   const close = useCallback(() => setActive(null), []);
 
-  const showButton = segments[0] === '(tabs)' && segments[1] !== 'diary' && !fabHidden;
+  // The drawer covers the screen; the button would float above its scrim.
+  const drawerOpen = useDrawerOpen();
+  const showButton = segments[0] === '(tabs)' && segments[1] !== 'diary' && !fabHidden && !drawerOpen;
   const onHabits = showButton && segments[1] === 'habits';
   const quiet = showButton && segments[1] === 'focus';
   const { isActive: focusActive } = useFocusStatus();
