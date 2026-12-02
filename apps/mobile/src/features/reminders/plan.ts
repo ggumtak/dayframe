@@ -103,11 +103,14 @@ export interface HabitReminderInput {
   doneThrough: string | null;
   /** The owner's day boundary (0–5 h past midnight): dates here are logical days, as in the app. */
   dayStartHour?: number;
+  /** Logical days the habit is not for (요일 지정, 출근 / 쉬는 날; habits/schedule.ts): no alert on those. */
+  offDates?: readonly string[];
 }
 export interface PlannedHabitReminder { id: string; habitId: string; date: string; at: number }
 
 /**
- * A habit's alert for each of the coming logical days at its chosen time, skipping the days a met goal already covers.
+ * A habit's alert for each of the coming logical days at its chosen time, skipping the days a met goal already covers
+ * and the days the habit is not for.
  * With a day boundary past midnight, a time before it (01:30 with the day starting at 03:00) rings on the next
  * calendar date but belongs to the day before, the same day the app shows at that hour.
  */
@@ -122,6 +125,7 @@ export function planHabitReminders(habits: HabitReminderInput[], now: number, da
     for (let offset = 0; offset < days; offset++) {
       const date = today.add({ days: offset });
       if (habit.doneThrough && Temporal.PlainDate.compare(date, Temporal.PlainDate.from(habit.doneThrough)) <= 0) continue;
+      if (habit.offDates?.includes(date.toString())) continue;
       const calendarDate = hour < dayStart ? date.add({ days: 1 }) : date;
       const at = calendarDate.toZonedDateTime({ timeZone: habit.timezone, plainTime: { hour, minute: Number(match[2]) } }).epochMilliseconds;
       if (at <= now) continue;

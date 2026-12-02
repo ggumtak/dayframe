@@ -12,8 +12,9 @@ const LOOK_BACK_DAYS = 7;
 
 /**
  * Keeps streaks whole across the days a habit sits out: a work-day habit on a day off (and the other way
- * round) gets a frozen mark for that day, for today and the week before, and today's mark is taken back if
- * the owner switches the day. Runs wherever today's habits are on screen.
+ * round), or a day that is not one of its weekdays, gets a frozen mark for that day, for today and the week before,
+ * and today's mark is taken back if the owner switches the day or its weekdays. Runs wherever today's habits are on
+ * screen.
  */
 export function useDayTypeFreezes(habits: Habit[], details: ReturnType<typeof useHabitDetails>, todayIso: string): void {
   const meta = useHabitMetaMap();
@@ -24,7 +25,9 @@ export function useDayTypeFreezes(habits: Habit[], details: ReturnType<typeof us
     const today = Temporal.PlainDate.from(todayIso);
     const dates = Array.from({ length: LOOK_BACK_DAYS }, (_, back) => today.subtract({ days: back }).toString());
     const plan = freezePlan(
-      habits.map((habit) => ({ id: habit.id, cadence: habit.cadence, start_date: habit.start_date, days: meta[habit.id]?.days })),
+      habits.map((habit) => ({
+        id: habit.id, cadence: habit.cadence, start_date: habit.start_date, days: meta[habit.id]?.days, weekdays: meta[habit.id]?.weekdays,
+      })),
       dates, (date) => dayKindOn(date, state.kinds),
       (id, date) => details.get(id)?.logs.find((log) => log.log_date === date)?.status,
       new Set(state.auto),

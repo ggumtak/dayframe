@@ -42,6 +42,12 @@ const SMALL = { width: 360, height: 760 };
 const skip = (label) => [{ hold: { label } }, { wait: 700 }, { click: { text: '건너뛰기' } }, { wait: 700 }];
 const weekday = today.dayOfWeek; // 1 = 월 … 7 = 일
 const otherDays = [1, 2, 3, 4, 5, 6, 7].filter((day) => day !== weekday).slice(0, 2);
+const stretching = '00000000-0000-4000-8005-000000000002';
+const onToday = {
+  [ids.weeklyHabit]: { emoji: '🛏️', weekdays: [weekday] },
+  [stretching]: { weekdays: [otherDays[0], weekday] },
+};
+const offToday = { [ids.weeklyHabit]: { emoji: '🛏️', weekdays: otherDays } };
 
 export default [
   { name: 'today-list', path: '/', storage: storage() },
@@ -55,10 +61,12 @@ export default [
   { name: 'routine-paused-360', path: '/', storage: storage(), viewport: SMALL, initScript: routine(true) },
   { name: 'routine-running-360', path: '/', storage: storage(), viewport: SMALL, initScript: routine(false) },
   { name: 'routine-paused-412', path: '/', storage: storage(), initScript: routine(true) },
-  // 요일 지정: the weekly habit set to today's weekday shows; set to two other days, it is off today.
-  { name: 'today-weekday-on', path: '/', storage: storage({ [ids.weeklyHabit]: { emoji: '🛏️', weekdays: [weekday] } }), viewport: SMALL },
-  { name: 'today-weekday-off', path: '/', storage: storage({ [ids.weeklyHabit]: { emoji: '🛏️', weekdays: otherDays } }), viewport: SMALL },
-  { name: 'habits-weekday-off', path: '/habits', storage: storage({ [ids.weeklyHabit]: { emoji: '🛏️', weekdays: otherDays } }), steps: [{ scroll: 1400 }, { wait: 300 }] },
+  // 요일 지정: the weekly habit set to today's weekday shows (with its days in the meta), and a daily one set to today and
+  // another day; set to two other days, the weekly one is off today and listed apart on 습관.
+  { name: 'today-weekday-on', path: '/', storage: storage(onToday), viewport: SMALL, steps: [{ scroll: 600 }, { wait: 300 }] },
+  { name: 'today-weekday-off', path: '/', storage: storage(offToday), viewport: SMALL, steps: [{ scroll: 600 }, { wait: 300 }] },
+  { name: 'habits-weekday-on', path: '/habits', storage: storage(onToday), viewport: SMALL },
+  { name: 'habits-weekday-off', path: '/habits', storage: storage(offToday), steps: [{ scroll: 1400 }, { wait: 300 }] },
   { name: 'habit-new-weekdays', path: '/habit/new', viewport: SMALL, steps: [{ scroll: 500 }, { wait: 300 }] },
   { name: 'habit-edit-weekdays', path: '/habit/' + ids.weeklyHabit, storage: storage({ [ids.weeklyHabit]: { emoji: '🛏️', weekdays: otherDays } }), viewport: SMALL, steps: [{ scroll: 700 }, { wait: 300 }] },
 ];

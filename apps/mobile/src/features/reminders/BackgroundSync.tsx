@@ -6,10 +6,10 @@ import { queryClient } from '@/data/client';
 import { useFocusSessions } from '@/data/focus';
 import { keys } from '@/data/keys';
 import { periodProgress, useHabits } from '@/data/habits';
-import { dayKindOn } from '@/features/dayType/model';
+import { type DayKind, dayKindOn } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
-import { type HabitDayStatus, habitDayStatus, showsToday } from '@/features/habits/schedule';
+import { type HabitDayStatus, habitDayStatus, type HabitSchedule, scheduledOn, showsToday } from '@/features/habits/schedule';
 import { useDoneToday, useProjects, useSubtaskProgress, useTaskIndex, useTasks } from '@/data/tasks';
 import { type FocusSessionMod, STOPWATCH_MAX_SECONDS, useFocusSessionMod } from '@/features/focus/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -25,7 +25,14 @@ import { type HabitReminderInfo, listenForReminders, requestReminderPermission, 
 import { useReminderOverrides } from './overrides';
 import { useReminderSettings } from './settings';
 
-type AlertHabit = WidgetHabit & { status: HabitDayStatus };
+type AlertHabit = WidgetHabit & { status: HabitDayStatus; offDates: string[] };
+
+/** The coming logical days (today and the week after, as far as alerts are planned) a habit is not for. */
+function offDates(habit: Habit, schedule: HabitSchedule | undefined, today: string, kinds: Record<string, DayKind>): string[] {
+  const first = Temporal.PlainDate.from(today);
+  return Array.from({ length: 8 }, (_, offset) => first.add({ days: offset }).toString())
+    .filter((date) => !scheduledOn(habit, schedule, date, dayKindOn(date, kinds)));
+}
 
 // The widget counts by the same logical day as the app (a day that starts at `dayStartHour`).
 function habitFigures(habit: Habit, logs: HabitLog[], dayStartHour: number): WidgetHabit {
@@ -88,9 +95,12 @@ export function BackgroundSync() {
     const logs = habitLogs[index].data!;
     const figures = habitFigures(habit, logs, dayStartHour);
     const log = logs.find((item) => item.log_date === figures.date);
-    return { ...figures, status: habitDayStatus(habit, habitMeta[habit.id], log, figures.date, dayKindOn(figures.date, kinds)) };
+    return {
+      ...figures, status: habitDayStatus(habit, habitMeta[habit.id], log, figures.date, dayKindOn(figures.date, kinds)),
+      offDates: offDates(habit, habitMeta[habit.id], figures.date, kinds),
+    };
   }) : undefined;
-  const widgetHabits = alertHabits?.filter((habit) => showsToday(habit.status)).map(({ status: _status, ...figures }) => figures);
+  const widgetHabits = alertHabits?.filter((habit) => showsToday(habit.status)).map(({ status: _status, offDates: _off, ...figures }) => figures);
   const widgetFocus = sessions ? focusFigures(sessions, dayStartHour, focusMod) : undefined;
   const todayKey = logicalToday(deviceTimeZone(), dayStartHour).toString();
   const doneToday: WidgetDoneToday = { date: todayKey, count: doneTodayItems.length };
@@ -147,7 +157,7 @@ export function BackgroundSync() {
           // A habit skipped or rested today has no alert left today; a met goal covers its day or its week.
           doneThrough: met ? (weekly ? weekStart(day).add({ days: 6 }).toString() : habit.date)
             : habit.status === 'excused' ? habit.date : null,
-          dayStartHour: dayStart,
+          dayStartHour: dayStart, offDates: habit.offDates,
           progress: (weekly ? '이번 주 ' : '오늘 ') + habit.progress + '/' + habit.target_count + '회 · 눌러서 기록',
         }];
       });

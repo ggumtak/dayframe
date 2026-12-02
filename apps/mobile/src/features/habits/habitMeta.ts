@@ -15,6 +15,8 @@ export interface HabitMeta {
   after?: string;
   /** The days it belongs to: work days only, days off only, or (absent) every day. */
   days?: 'work' | 'rest';
+  /** 요일 지정: ISO weekdays 1 (월) to 7 (일) it belongs to; absent means every weekday (dayType/model normalizeWeekdays). */
+  weekdays?: number[];
   /** Routine runs: the app to open (package and the name it was picked under) and its length in minutes. */
   app?: string;
   appLabel?: string;

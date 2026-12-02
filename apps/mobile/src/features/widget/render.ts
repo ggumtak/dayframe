@@ -339,7 +339,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
         }
       };
       const [habitMeta, dayType, habitIds] = await Promise.all([
-        stored<Record<string, { days?: 'work' | 'rest' } | undefined>>('dayframe-habit-meta-v1', {}),
+        stored<Record<string, { days?: 'work' | 'rest'; weekdays?: number[] } | undefined>>('dayframe-habit-meta-v1', {}),
         stored<{ kinds?: Record<string, 'work' | 'rest'> }>('dayframe-day-type-v1', {}),
         stored<string[]>('dayframe-habit-order-v1', []),
       ]);
@@ -348,7 +348,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
       const activeHabits = orderByIds(everyHabit.filter((h) => habitApplies(habitMeta[h.id]?.days, kindOn(h))),
         Array.isArray(habitIds) ? habitIds : []);
       const logsList = await timeout(Promise.all(activeHabits.map((h) => api.habitLogs(h.id).catch(() => []))));
-      // A habit skipped or rested today is off 오늘's list, and off the widget too (schedule.ts).
+      // A habit skipped or rested today, or not set for today's weekday, is off 오늘's list and the widget (schedule.ts).
       freshHabits = activeHabits.flatMap((habit, idx) => {
         const d = logicalToday(habit.timezone, prefs.dayStartHour).toString();
         const logs = logsList[idx];

@@ -77,6 +77,13 @@ test('habit alerts come daily at their time, support snooze IDs, and skip today 
   assert.equal(planHabitReminders([{ ...habit, time: 'soon' }], now).length, 0);
 });
 
+test('habit alerts stay quiet on the days the habit is not for (요일 지정, 출근 / 쉬는 날)', () => {
+  const habit = { id: '33333333-3333-4333-8333-333333333333', time: '21:00', timezone: 'Asia/Seoul', doneThrough: null };
+  assert.deepEqual(planHabitReminders([{ ...habit, offDates: ['2026-11-22'] }], now, 3).map((item) => item.date), ['2026-11-21', '2026-11-23']);
+  // A habit skipped today: today is covered (doneThrough), the next days ring as usual.
+  assert.deepEqual(planHabitReminders([{ ...habit, doneThrough: '2026-11-21', offDates: ['2026-11-23'] }], now, 3).map((item) => item.date), ['2026-11-22']);
+});
+
 test('habit alerts follow the logical day when the day starts after midnight', () => {
   const habit = { id: '33333333-3333-4333-8333-333333333333', time: '01:30', timezone: 'Asia/Seoul', doneThrough: null, dayStartHour: 3 };
   // 00:30 KST on 11-22 still belongs to 11-21: its 01:30 alert is in an hour and covers 11-21.

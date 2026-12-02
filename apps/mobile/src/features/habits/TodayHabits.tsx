@@ -5,6 +5,7 @@ import Svg, { Circle } from 'react-native-svg';
 
 import { Icon, SectionCard, Txt, useRowBackground } from '@/components/ui';
 import { periodProgress, useHabitActions, type useHabitDetails } from '@/data/habits';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { space, type, useTheme } from '@/theme';
@@ -13,6 +14,7 @@ import { checkInLabel, checkInMessage, nextCheckIn } from './checkIn';
 import { dayMet, dayTarget } from './goal';
 import { HabitAdjustSheet, showHabitUndoToast } from './HabitCard';
 import { useHabitMetaMap } from './habitMeta';
+import { weekdaysLabel } from './schedule';
 
 const SIZE = 40;
 const STROKE = 1.5;
@@ -87,6 +89,7 @@ export function TodayHabits({ habits, details, dates, asList = false, afterTasks
   const { colors, taskTitleFace } = useTheme();
   const rowBackground = useRowBackground();
   const habitMeta = useHabitMetaMap();
+  const { startOfWeek } = usePersonalPrefs();
   const actions = useHabitActions();
   const [adjusting, setAdjusting] = useState<{ habit: Habit; date: string; todayLog?: HabitLog } | null>(null);
 
@@ -128,8 +131,11 @@ export function TodayHabits({ habits, details, dates, asList = false, afterTasks
       });
     };
     if (asList) {
-      const count = weekly ? `주 ${Math.min(progress, habit.target_count)}/${habit.target_count}회`
-        : isMultiDaily ? `${todayCount}/${habit.target_count}회` : '매일';
+      // 요일 지정 shows in front (월·화 · 주 0/1회); a daily habit set to some weekdays reads 월·수·금, not 매일.
+      const days = weekdaysLabel(habitMeta[habit.id]?.weekdays, startOfWeek);
+      const goal = weekly ? `주 ${Math.min(progress, habit.target_count)}/${habit.target_count}회`
+        : isMultiDaily ? `${todayCount}/${habit.target_count}회` : '';
+      const count = [days, goal].filter(Boolean).join(' · ') || '매일';
       // Laid out like a task row of 오늘 (TaskRow, variant today): 22 dp mark slot, 44 dp, inset hairline under the
       // title, the title in the task face and a done title in the faint grey. The mark stays a ring (DESIGN.md).
       return (

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { Habit, HabitLog } from '@/lib/shared';
+import { freezePlan } from '../dayType/model.ts';
 import { periodProgress } from './goal.ts';
-import { habitDayStatus, scheduledOn, showsToday } from './schedule.ts';
+import { habitDayStatus, scheduledOn, showsToday, weekdayOrder, weekdaysLabel } from './schedule.ts';
 
 const WED = '2026-12-02';
 
@@ -74,4 +75,63 @@ test('undoing a skip puts back what was there, and the habit returns to the list
   // A partial daily count that was skipped and then restored is open again with its count.
   const water = habit('daily', 8);
   assert.equal(habitDayStatus(water, undefined, log(WED, 'completed', 3), WED, 'rest'), 'open');
+});
+
+// 2026-11-30 is a Monday; WED (2026-12-02) is a Wednesday.
+const MON = '2026-11-30';
+const TUE = '2026-12-01';
+const MON_TUE = { weekdays: [1, 2] };
+
+test('a habit set to some weekdays is on the list only on those days, for either cadence', () => {
+  for (const item of [habit('daily'), habit('weekly', 1)]) {
+    assert.equal(habitDayStatus(item, MON_TUE, undefined, MON, 'work'), 'open');
+    assert.equal(habitDayStatus(item, MON_TUE, undefined, TUE, 'work'), 'open');
+    assert.equal(habitDayStatus(item, MON_TUE, undefined, WED, 'work'), 'off');
+    // Off even with a check-in that day (made from 습관): it never reads as done or to do on a day it is not set for.
+    assert.equal(habitDayStatus(item, MON_TUE, log(WED), WED, 'work'), 'off');
+  }
+  // No weekdays, an empty list or all seven: every day.
+  for (const schedule of [undefined, {}, { weekdays: [] }, { weekdays: [1, 2, 3, 4, 5, 6, 7] }]) {
+    assert.equal(scheduledOn(habit('daily'), schedule, WED, 'work'), true);
+  }
+});
+
+test('weekdays and 출근 / 쉬는 날 must both hold, and a skip still excuses a scheduled day', () => {
+  const schedule = { days: 'rest' as const, weekdays: [3, 6] };
+  assert.equal(habitDayStatus(habit('daily'), schedule, undefined, WED, 'rest'), 'open');
+  assert.equal(habitDayStatus(habit('daily'), schedule, undefined, WED, 'work'), 'off');
+  assert.equal(habitDayStatus(habit('daily'), schedule, undefined, TUE, 'rest'), 'off');
+  assert.equal(habitDayStatus(habit('weekly', 1), schedule, log(WED, 'skipped'), WED, 'rest'), 'excused');
+});
+
+test('a check-in on a day the habit is not set for still counts toward its week', () => {
+  const laundry = habit('weekly', 1);
+  const logs = [log(WED)];
+  assert.equal(habitDayStatus(laundry, MON_TUE, onDay(logs, WED), WED, 'work'), 'off');
+  assert.equal(periodProgress(laundry, logs, WED), 1);
+});
+
+test('a daily habit is frozen on the weekdays it is not set for, so its streak counts scheduled days only', () => {
+  const habits = [
+    { id: 'run', cadence: 'daily' as const, start_date: '2026-11-01', days: undefined, weekdays: [1, 3, 5] },
+    { id: 'laundry', cadence: 'weekly' as const, start_date: '2026-11-01', days: undefined, weekdays: [1, 2] },
+  ];
+  const plan = freezePlan(habits, [MON, TUE, WED], () => 'work', () => undefined, new Set());
+  // Weekly habits count by the week and are never frozen.
+  assert.deepEqual(plan.freeze, [{ habitId: 'run', date: TUE }]);
+  // Adding Tuesday back releases the mark made for it today.
+  const again = freezePlan([{ ...habits[0], weekdays: [1, 2, 3, 5] }], [TUE], () => 'work',
+    (_id, date) => (date === TUE ? 'frozen' : undefined), new Set(['run|' + TUE]));
+  assert.deepEqual(again.release, [{ habitId: 'run', date: TUE }]);
+});
+
+test('weekday labels stay short and follow the start of the week', () => {
+  assert.equal(weekdaysLabel(undefined), '');
+  assert.equal(weekdaysLabel([2, 1]), '월·화');
+  assert.equal(weekdaysLabel([1, 2, 3, 4, 5]), '평일');
+  assert.equal(weekdaysLabel([6, 7]), '주말');
+  assert.equal(weekdaysLabel([7, 3], 'sunday'), '일·수');
+  assert.equal(weekdaysLabel([7, 3], 'monday'), '수·일');
+  assert.equal(weekdaysLabel([1, 2, 3, 4]), '주 4일');
+  assert.deepEqual(weekdayOrder('sunday'), [7, 1, 2, 3, 4, 5, 6]);
 });

@@ -7,7 +7,7 @@ import { useHabitActions } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
 import { type HabitMeta, type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
-import { HabitDaysPicker, StartCondition } from '@/features/habits/StartCondition';
+import { HabitDaysPicker, HabitWeekdaysPicker, StartCondition } from '@/features/habits/StartCondition';
 import { HabitReminderTimeChips, saveHabitReminder } from '@/features/reminders/ReminderChips';
 import { RoutineRunSetup } from '@/features/routineRun/RoutineRunSetup';
 import { isHabitColor } from '@/features/habits/palette';
@@ -44,6 +44,7 @@ export default function NewHabit() {
   });
   const [after, setAfter] = useState<string>();
   const [days, setDays] = useState<'work' | 'rest'>();
+  const [weekdays, setWeekdays] = useState<number[]>();
   const [run, setRun] = useState<Pick<HabitMeta, 'app' | 'appLabel' | 'minutes'>>({});
   const [look, setLook] = useState<HabitLook>(() => {
     const color = one(params.color);
@@ -61,7 +62,7 @@ export default function NewHabit() {
     if (!ready) return;
     const id = actions.create({ name: name.trim(), cadence, target_count: Math.min(target, max), timezone: deviceTimeZone() });
     const meta = {
-      after, days, app: run.app, appLabel: run.appLabel, minutes: run.minutes, timeOfDay: timeOfDay !== 'anytime' ? timeOfDay : undefined, emoji: look.emoji, color: look.color, quote: quote.trim() || undefined,
+      after, days, weekdays, app: run.app, appLabel: run.appLabel, minutes: run.minutes, timeOfDay: timeOfDay !== 'anytime' ? timeOfDay : undefined, emoji: look.emoji, color: look.color, quote: quote.trim() || undefined,
     };
     if (Object.values(meta).some(Boolean)) setHabitMeta(id, meta);
     if (reminder) saveHabitReminder(id, reminder);
@@ -162,6 +163,8 @@ export default function NewHabit() {
           }} />
 
           <HabitDaysPicker value={days} onChange={setDays} />
+
+          <HabitWeekdaysPicker value={weekdays} onChange={setWeekdays} />
 
           <RoutineRunSetup value={run} onChange={setRun} />
 

@@ -11,14 +11,14 @@ import { logsByDate, periodProgress } from '@/features/habits/goal';
 import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habits/HabitCard';
 import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
-import { habitDayStatus } from '@/features/habits/schedule';
+import { habitDayStatus, weekdaysLabel } from '@/features/habits/schedule';
 import { routineSteps, WAKE } from '@/features/habits/chain';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
-import { habitApplies } from '@/features/dayType/model';
+import { habitApplies, onWeekday } from '@/features/dayType/model';
 import { DayKindChip, useDayKindToggle } from '@/features/dayType/DayKindChip';
 import { deviceTimeZone, logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -60,13 +60,16 @@ export default function Habits() {
   useMinute();
   // 출근 / 쉬는 날 (set on 오늘): habits of the other kind of day are listed apart and stay out of the routines.
   const [dayKind, toggleDayKind] = useDayKindToggle(logicalToday(deviceTimeZone(), prefs.dayStartHour).toString());
+  // 요일 지정 likewise: a habit set to other weekdays is listed apart today (schedule.ts).
+  const todayKey = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
   const { habits, resting } = useMemo(() => {
     const active = (data ?? []).filter((habit) => !habit.archived_at);
-    return {
-      habits: active.filter((habit) => habitApplies(habitMeta[habit.id]?.days, dayKind)),
-      resting: active.filter((habit) => !habitApplies(habitMeta[habit.id]?.days, dayKind)),
-    };
-  }, [data, habitMeta, dayKind]);
+    const forToday = (habit: Habit) => habitApplies(habitMeta[habit.id]?.days, dayKind) && onWeekday(habitMeta[habit.id]?.weekdays, todayKey);
+    return { habits: active.filter(forToday), resting: active.filter((habit) => !forToday(habit)) };
+  }, [data, habitMeta, dayKind, todayKey]);
+  // Off today only for its weekdays (not for 출근 / 쉬는 날): the section is then 오늘 아닌 습관.
+  const offByWeekday = (habit: Habit) => habitApplies(habitMeta[habit.id]?.days, dayKind);
+  const restingTitle = resting.some(offByWeekday) ? '오늘 아닌 습관' : dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관';
   const archived = useMemo(() => (data ?? []).filter((habit) => !!habit.archived_at), [data]);
   const details = useHabitDetails(habits);
 
@@ -384,11 +387,12 @@ export default function Habits() {
               action={<Button label="습관 갤러리" kind="ghost" onPress={() => router.push('/routines')} />} />
           )}
           {resting.length ? (
-            <SectionCard flush title={dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관'} titleTone="faint" count={resting.length}>
+            <SectionCard flush title={restingTitle} titleTone="faint" count={resting.length}>
               <View style={styles.cardRows}>
                 {resting.map((habit) => (
                   <Row
-                    key={habit.id} icon={dayKind === 'work' ? 'coffee' : 'briefcase'} label={habit.name}
+                    key={habit.id} icon={offByWeekday(habit) ? 'calendar' : dayKind === 'work' ? 'coffee' : 'briefcase'} label={habit.name}
+                    detail={weekdaysLabel(habitMeta[habit.id]?.weekdays, prefs.startOfWeek) || undefined}
                     trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
                     onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
                 ))}

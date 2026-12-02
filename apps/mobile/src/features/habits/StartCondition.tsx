@@ -1,12 +1,16 @@
 import { useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Button, Chip, Row, Sheet, Txt } from '@/components/ui';
 import { useHabits } from '@/data/habits';
-import { space } from '@/theme';
+import { normalizeWeekdays } from '@/features/dayType/model';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { haptic } from '@/lib/haptics';
+import { radius, space, useTheme } from '@/theme';
 
 import { canFollow, WAKE } from './chain';
 import { HABIT_TIME_GROUPS, type HabitMeta, type HabitTimeOfDay, useHabitMetaMap } from './habitMeta';
+import { weekdayOrder, weekdayShortName } from './schedule';
 
 export function StartCondition({ id, time, after, onChange }: {
   id?: string; time: HabitTimeOfDay; after?: string;
@@ -40,7 +44,8 @@ export function StartCondition({ id, time, after, onChange }: {
 }
 
 const DAY_CHOICES: { value: HabitMeta['days']; label: string }[] = [
-  { value: undefined, label: '매일' }, { value: 'work', label: '출근하는 날' }, { value: 'rest', label: '쉬는 날' },
+  // '모든 날' (not 매일): with 요일 지정 below, a habit for 월·화 may still be for both kinds of day.
+  { value: undefined, label: '모든 날' }, { value: 'work', label: '출근하는 날' }, { value: 'rest', label: '쉬는 날' },
 ];
 
 /** Which days the habit shows up on. 오늘 has the switch that says what today is. */
@@ -53,3 +58,46 @@ export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days'];
     </View>
   </View>;
 }
+
+/**
+ * 요일 지정: seven day toggles in the owner's week order; none chosen (모든 요일) means every day. Works for daily and
+ * weekly habits alike: on other days the habit is off 오늘 and its alert stays quiet.
+ */
+export function HabitWeekdaysPicker({ value, onChange }: { value: HabitMeta['weekdays']; onChange: (weekdays: HabitMeta['weekdays']) => void }) {
+  const { colors } = useTheme();
+  const { startOfWeek } = usePersonalPrefs();
+  const chosen = normalizeWeekdays(value);
+  const toggle = (day: number) => {
+    haptic.tap();
+    const current = chosen ?? [];
+    onChange(normalizeWeekdays(current.includes(day) ? current.filter((item) => item !== day) : [...current, day]));
+  };
+  return <View style={{ gap: space.sm }}>
+    <View style={styles.weekdayHead}>
+      <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ flex: 1 }}>요일</Txt>
+      <Chip label="모든 요일" selected={!chosen} onPress={() => onChange(undefined)} />
+    </View>
+    <View style={styles.weekdays}>
+      {weekdayOrder(startOfWeek).map((day) => {
+        const on = !!chosen?.includes(day);
+        return (
+          <Pressable
+            key={day} accessibilityRole="checkbox" accessibilityLabel={weekdayShortName(day) + '요일'} accessibilityState={{ checked: on }}
+            hitSlop={4} onPress={() => toggle(day)}
+            style={({ pressed }) => [styles.weekday, {
+              borderColor: on ? colors.accent : colors.border,
+              backgroundColor: on ? colors.accentSoft : pressed ? colors.surfaceMuted : colors.surface,
+            }]}>
+            <Txt variant="smallStrong" style={{ color: on ? colors.accentText : colors.textMuted }}>{weekdayShortName(day)}</Txt>
+          </Pressable>
+        );
+      })}
+    </View>
+  </View>;
+}
+
+const styles = StyleSheet.create({
+  weekdayHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  weekdays: { flexDirection: 'row', gap: 6 },
+  weekday: { flex: 1, height: 36, borderRadius: radius.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+});
