@@ -10,14 +10,25 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { accentPalette, DEFAULT_ACCENT } from '../src/features/settings/palettes.ts';
+import { BASES } from '../src/theme/tokens.ts';
+
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'assets/widgets');
 const font = (weight, file) => `@font-face { font-family: Pretendard; font-weight: ${weight}; src: url("${pathToFileURL(join(root, 'assets/fonts', file))}"); }`;
 
-// The 타임페이지 light palette of widgets.tsx (DESIGN.md: <= 2 hues, neutral rings, red only for overdue).
+// The light palette widgets.tsx draws with, read from the app's own tokens: a card, neutral rows, the accent only for
+// the add button and progress, the priority colours on the checkboxes, red only overdue (DESIGN.md).
+const base = BASES.light;
+const accent = accentPalette(DEFAULT_ACCENT).light;
 const c = {
-  background: '#F5F0E4', text: '#1A2D27', muted: '#56655E', faint: '#7C877F', control: '#7C877F',
-  accent: '#8A6A1E', onAccent: '#FFFCF4', danger: '#B2412F', border: '#DDD5C3', track: '#FAF6EC',
+  background: base.surface, text: base.text, muted: base.textMuted, faint: base.textFaint, control: base.control,
+  accent: accent.accent, onAccent: base.onAccent, danger: base.danger, border: base.border, track: base.surfaceMuted,
+  priority: {
+    1: { mark: base.priorityHigh, soft: base.priorityHighSoft },
+    2: { mark: base.priorityMedium, soft: base.priorityMediumSoft },
+    3: { mark: base.priorityLow, soft: base.priorityLowSoft },
+  },
 };
 
 const css = `
@@ -42,7 +53,6 @@ html, body { background: transparent; font-family: Pretendard, sans-serif; color
 .row .name { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .meta { font-size: 11px; color: ${c.faint}; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .when { font-size: 12px; color: ${c.muted}; margin-left: 8px; white-space: nowrap; }
-.ring { width: 18px; height: 18px; border-radius: 9px; border: 2px solid ${c.control}; }
 .day { font-size: 11px; font-weight: 700; color: ${c.muted}; padding: 8px 16px 2px; }
 `;
 
@@ -51,8 +61,14 @@ const header = (title, sub, add, ratio = null) =>
   `<div class="header-wrap"><div class="header"><div style="flex:1"><div class="title">${title}</div><div class="sub">${sub}</div></div>`
   + `<div class="refresh">${refreshSvg}</div>${add ? '<div class="plus"></div>' : ''}</div>`
   + (ratio !== null ? `<div class="bar-track"><div class="bar-fill" style="width:${Math.round(ratio * 100)}%"></div></div>` : '') + `</div>`;
-const task = (name, when, meta = '', late = false) =>
-  `<div class="row"><div class="mark"><div class="ring" style="${late ? 'border-color:' + c.danger : ''}"></div></div><div class="body"><div style="flex:1;min-width:0"><div class="name">${name}</div>`
+// widgets.tsx's taskBox: the app's rounded square, outlined in the priority colour with its wash inside.
+const box = (priority) => {
+  const tone = c.priority[priority];
+  return `<svg width="24" height="24" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="${tone ? tone.soft : 'none'}" stroke="${tone ? tone.mark : c.control}" stroke-width="2"/></svg>`;
+};
+const marks = { 1: '!!! ', 2: '!! ', 3: '! ' };
+const task = (name, when, meta = '', late = false, priority = 4) =>
+  `<div class="row"><div class="mark">${box(priority)}</div><div class="body"><div style="flex:1;min-width:0"><div class="name" style="${priority <= 2 ? 'font-weight:600' : ''}">${marks[priority] ?? ''}${name}</div>`
   + (meta ? `<div class="meta">${meta}</div>` : '') + `</div>`
   + (when ? `<div class="when" style="${late ? 'color:' + c.danger + ';font-weight:600' : ''}">${when}</div>` : '') + '</div></div>';
 const progress = (ratio) => {
@@ -80,7 +96,7 @@ function calendar() {
       const today = day === 23;
       return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center">`
         + `<div style="width:26px;height:26px;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:13px;`
-        + `font-weight:${today || dots.has(day) ? 700 : 400};background:${today ? c.text : 'transparent'};color:${today ? c.background : c.text}">${day}</div>`
+        + `font-weight:${today || dots.has(day) ? 700 : 400};background:${today ? c.accent : 'transparent'};color:${today ? c.onAccent : c.text}">${day}</div>`
         + `<div style="width:4px;height:4px;border-radius:2px;margin-top:1px;background:${dots.has(day) ? c.muted : 'transparent'}"></div></div>`;
     }).join('') + '</div>');
   }
@@ -100,12 +116,12 @@ const quickIcon = (body) =>
 
 const widgets = [
   { name: 'today', width: 340, height: 214, body: header('오늘', '11월 23일 (월) · 오늘 2/4 완료', true, 0.5)
-    + task('!!! 분기 보고서 제출', '어제', '#업무 · 2/3', true)
-    + task('!! 팀 회의 준비', '오후 2:00', '#업무')
-    + task('장보기', '오후 7:00', '#개인') },
+    + task('분기 보고서 제출', '어제', '#업무 · 2/3', true, 1)
+    + task('팀 회의 준비', '오후 2:00', '#업무', false, 2)
+    + task('장보기', '오후 7:00', '#개인', false, 3) },
   { name: 'upcoming', width: 340, height: 204, body: header('예정', '앞으로 7일 · 2개', true)
     + '<div class="day" style="padding-top:2px">내일 · 11월 24일 · 1</div>' + task('치과 예약', '오전 10:00', '#개인')
-    + '<div class="day">수요일 · 11월 25일 · 1</div>' + task('!! 분기 계획 초안', '', '#업무') },
+    + '<div class="day">수요일 · 11월 25일 · 1</div>' + task('분기 계획 초안', '', '#업무', false, 2) },
   { name: 'habits', width: 340, height: 214, body: header('습관', '오늘 1/3 달성', true, 1 / 3)
     + habit('물 2L 마시기', '2/4', 0.5) + habit('책 20분 읽기', '0/1', 0) + habit('30분 걷기', '달성 · 1/1', 1) },
   { name: 'calendar', width: 340, height: 340, body: calendar() },
