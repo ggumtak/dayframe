@@ -358,7 +358,7 @@ export default function Search() {
             placeholder={filterList.length > 0 ? `${activeTitle} 검색` : '검색'}
             accessibilityLabel="검색어"
             placeholderTextColor={colors.textFaint} returnKeyType="search" autoCorrect={false}
-            style={[{ fontFamily, flex: 1, color: colors.text, fontSize: 15, paddingVertical: 10 }, Platform.select({ web: { outlineStyle: 'none' } as object, default: {} })]} />
+            style={[{ fontFamily, flex: 1, minWidth: 0, color: colors.text, fontSize: 15, paddingVertical: 10 }, Platform.select({ web: { outlineStyle: 'none' } as object, default: {} })]} />
           {active ? (
             <IconButton
               name="x" label="지우기" size={18} color={colors.textMuted}
@@ -600,7 +600,7 @@ export default function Search() {
 
 const styles = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingHorizontal: space.sm, paddingVertical: space.sm },
-  field: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.md, paddingLeft: space.md },
+  field: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.md, paddingLeft: space.md },
   recentChip: {
     flexDirection: 'row', alignItems: 'center', borderRadius: radius.sm, borderWidth: 1, minHeight: 34, paddingLeft: 10, paddingRight: 4,
   },

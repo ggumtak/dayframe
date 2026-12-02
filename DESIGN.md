@@ -118,7 +118,9 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   every priority token on every page tone, its own wash and a selected row).
 - **Shared parts**: completion = rounded-square `Checkbox` (with `priority`); multi-select = round `SelectBox`; priority =
   `PriorityPicker` / `PriorityMark`; switches = `AppSwitch`; back = `safeBack()`; app bar = `Header`; cards =
-  `SectionCard` / `Card`; tag rename and delete = `TagManageSheet`.
+  `SectionCard` / `Card`; tag rename and delete = `TagManageSheet`; a delete that cannot be undone = `ConfirmSheet`;
+  finished tasks (오늘's 완료, 완료한 일, 목록's 완료, 검색's 완료한 일) = `CompletedTaskRow` + `CompletedInspectSheet`
+  (`CompletedEntriesCard` for a list card), so they behave the same in all four places.
 
 ## Vocabulary (용어)
 
