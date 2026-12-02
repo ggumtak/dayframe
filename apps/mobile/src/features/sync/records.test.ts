@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { diaryKey, type Json, mergeRecord, pack, same, unpack } from './records.ts';
+import { diaryKey, isRetiredStorageKey, type Json, mergeRecord, pack, recordKeys, retiredRecordKeys, same, unpack } from './records.ts';
 
 const date = '2026-11-30';
 const key = diaryKey + '/' + date;
@@ -30,4 +30,16 @@ test('receiving a remote version while an acknowledged write is in flight keeps 
   const sent: Json = entry('upload');
   assert.deepEqual(mergeRecord(key,sent,entry('still typing'),sent),entry('still typing'));
   assert.deepEqual(mergeRecord(key,sent,entry('phone'),entry('tablet')), { ...entry('phone'), otherTexts:['tablet'] });
+});
+test('the retired quest rows are no longer synced, and only their local copies count as retired', () => {
+  for (const retired of retiredRecordKeys) assert.equal(recordKeys.includes(retired), false);
+  assert.equal(isRetiredStorageKey('dayframe-rpg-state-v1'), true);
+  assert.equal(isRetiredStorageKey('dayframe-rpg-state-v2'), true);
+  assert.equal(isRetiredStorageKey('record-parts/dayframe-rpg-state-v2/0'), true);
+  assert.equal(isRetiredStorageKey('account-sync/local/user-1/dayframe-rpg-state-v2'), true);
+  // The server's base row stays, so the next exchange does not download it again.
+  assert.equal(isRetiredStorageKey('account-sync/base/user-1/dayframe-rpg-state-v2'), false);
+  for (const kept of [...recordKeys, 'dayframe-theme', 'record-parts/' + diaryKey + '/0', 'account-sync/mirror-owner']) {
+    assert.equal(isRetiredStorageKey(kept), false, kept);
+  }
 });

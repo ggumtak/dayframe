@@ -16,15 +16,23 @@ import { dueBucket, dueMinutes, formatDue, formatTime, isPastDue } from '@/lib/d
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
-import { fontFamily, priorityMarkStyle, space, type, useTheme } from '@/theme';
+import { fontFamily, priorityMarkStyle, priorityTone, space, type, useTheme } from '@/theme';
 
 import { Checkbox } from './Checkbox';
+import { useSortableRow } from './SortableList';
+import { SelectBox, useOnCard } from './ui';
 
 type AnySwipeAction = SwipeActionKind | SwipeRightSecondary;
 type SwipeIconName = 'check' | 'sunrise' | 'clock' | 'play' | 'trash-2';
 
 const LEFT_THRESHOLD = 72;
 const RIGHT_THRESHOLD = 40;
+/**
+ * Horizontal travel (dp) before a swipe starts (ReanimatedSwipeable `dragOffsetFromLeft/Right` = Pan `activeOffsetX`).
+ * Wide enough that a vertical scroll, which the ScrollView claims after its ~8dp touch slop, never turns into a swipe.
+ * RNGH 3's ReanimatedSwipeable has no `failOffsetY` prop; the wide offset plays that part.
+ */
+const SWIPE_ACTIVE_OFFSET = 20;
 
 const DENSITY_METRICS: Record<Density, { paddingVertical: number; minHeight: number; checkTop: number }> = {
   compact: { paddingVertical: 7, minHeight: 40, checkTop: 7 },
@@ -49,6 +57,8 @@ export interface TaskRowProps {
   isMit?: boolean;
   /** Marked for "오늘 저녁". */
   isEvening?: boolean;
+  /** 오늘's 지금 task (the one to do now): a quiet `지금` badge on the row. */
+  isNow?: boolean;
   /** Selection mode for batch operations. */
   selectable?: boolean;
   selected?: boolean;
@@ -59,12 +69,17 @@ export interface TaskRowProps {
   onPostpone?: (task: Task) => void;
   onFocus?: (task: Task) => void;
   onDelete?: (task: Task) => void;
-  /** Long press: the quick menu. */
+  /**
+   * Long press (and the finger still down): multi-select for a task, `SubtaskMenu` for a subtask. Leave it out where the
+   * row sits in a `SortableList`, which turns a hold into its own `onHold` (and a long press plus move into a drag).
+   */
   onLongPress?: (task: Task) => void;
-  /** The list handles long presses itself (drag or menu), so releasing one must not count as a tap. */
-  holdHandled?: boolean;
   swipeEnabled?: boolean;
-  /** The row sits on a card, so its resting background is `colors.surface` instead of the page's. */
+  /**
+   * A subtask (defaults to `!!task.parent_task_id`): right-to-left reveals only [삭제], left-to-right always completes.
+   */
+  isSubtask?: boolean;
+  /** The row sits on a card, so its resting background is `colors.surface` (automatic inside `SectionCard`). */
   onSurface?: boolean;
   /** Highlighted by keyboard list navigation. */
   focused?: boolean;
@@ -74,6 +89,9 @@ export interface TaskRowProps {
    */
   variant?: 'default' | 'today';
 }
+
+/** 지난 일 on 오늘: "11월 30일" without "(월)", so the title keeps its one line beside it. */
+const withoutWeekday = (due: string) => due.replace(/ \([월화수목금토일]\)/, '');
 
 function triggerThresholdHaptic() {
   haptic.tap();
@@ -132,11 +150,12 @@ function SwipeSide({ translation, side, threshold, style, children }: {
 
 export const TaskRow = memo(function TaskRow({
   task, projectName, subtaskProgress, subtasksExpanded, onToggleSubtasks, hideDate,
-  isLast, isMit, isEvening, selectable, selected, onToggleSelect,
-  onPress, onComplete, onSchedule, onPostpone, onFocus, onDelete, onLongPress, holdHandled, swipeEnabled = true, onSurface, focused,
-  variant = 'default',
+  isLast, isMit, isEvening, isNow, selectable, selected, onToggleSelect,
+  onPress, onComplete, onSchedule, onPostpone, onFocus, onDelete, onLongPress, swipeEnabled = true, onSurface, focused,
+  variant = 'default', isSubtask = !!task.parent_task_id,
 }: TaskRowProps) {
   const { colors, taskTitleFace } = useTheme();
+  const onCard = useOnCard() || !!onSurface;
   const prefs = usePersonalPrefs();
   const startTaskFocus = useStartTaskFocus();
   const metrics = DENSITY_METRICS[prefs.density];
@@ -148,6 +167,20 @@ export const TaskRow = memo(function TaskRow({
   /** The completion a pending `finishTimer` will run, so unmounting early (a view switch right after a tick) still runs it. */
   const pendingComplete = useRef<(() => void) | null>(null);
   const settleOpacity = useSharedValue(1);
+  // Inside a SortableList: no swiping while a row of it is held, and the release of a hold or drag is not a tap.
+  const sortable = useSortableRow();
+  /**
+   * Set when this touch's long press fired. React Native's Pressability reads `onLongPress` again at release, and the
+   * long press itself re-renders the row as selectable without one, so the release would otherwise count as a tap and
+   * deselect the task that was just selected.
+   */
+  const longPressed = useRef(false);
+
+  // Entering selection (or a drag starting) with the row swiped open puts it back first.
+  const swipeOff = !swipeEnabled || !!selectable || sortable.dragging;
+  useEffect(() => {
+    if (swipeOff) swipe.current?.close();
+  }, [swipeOff]);
 
   const clearTimers = useCallback(() => {
     if (finishTimer.current) {
@@ -294,11 +327,13 @@ export const TaskRow = memo(function TaskRow({
     meta.push({ key: 'subtasks', text: subtaskLabel, color: colors.textFaint, tabular: true });
   }
   const mark = priorityMark(task.priority);
+  // The mark wears the priority's colour until the task is checked, then fades with the title.
+  const markColor = checked ? null : { color: priorityTone(colors, task.priority).text };
   const subtaskTone = subtasksExpanded ? colors.textMuted : colors.textFaint;
   const today = variant === 'today';
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
   const todayTrail = !today ? null : waitLabel ? { text: waitLabel, color: colors.textFaint } : bucket === 'overdue' && due
-    ? { text: due, color: colors.danger }
+    ? { text: withoutWeekday(due), color: colors.danger }
     : bucket === 'today' && minutes !== null
       ? { text: formatTime(minutes, prefs.timeFormat), color: colors.textMuted }
       : bucket === 'upcoming' && due ? { text: due, color: colors.textMuted } : null;
@@ -318,9 +353,20 @@ export const TaskRow = memo(function TaskRow({
           { color: checked ? colors.textFaint : colors.text },
           checked && { textDecorationLine: 'line-through' },
         ]}>
-        {mark ? <Text style={styles.mark}>{mark + ' '}</Text> : null}
+        {mark ? <Text style={[styles.mark, markColor]}>{mark + ' '}</Text> : null}
         {task.title}
       </Text>
+      {isNow || isMit || isEvening ? (
+        <View style={styles.todayBadges}>
+          {isNow ? (
+            <View style={[styles.nowBadge, { backgroundColor: colors.accentSoft }]}>
+              <Text style={[type.meta as TextStyle, styles.nowText, { color: colors.accentText }]}>지금</Text>
+            </View>
+          ) : null}
+          {isMit ? <Feather name="star" size={13} color={colors.accentText} /> : null}
+          {isEvening ? <Feather name="moon" size={13} color={colors.textMuted} /> : null}
+        </View>
+      ) : null}
       {subtaskCount ? (
         <Pressable
           accessibilityRole="button"
@@ -349,9 +395,18 @@ export const TaskRow = memo(function TaskRow({
       <Pressable
         accessibilityRole={selectable ? 'checkbox' : 'button'}
         accessibilityState={selectable ? { checked: !!selected } : undefined}
-        accessibilityLabel={taskA11yLabel(task.title, task.priority)}
+        accessibilityLabel={taskA11yLabel(task.title, task.priority)
+          + (isNow ? ', 지금 할 일' : '') + (isMit ? ', 오늘의 핵심' : '') + (isEvening ? ', 오늘 저녁' : '')}
         accessibilityHint={selectable ? '눌러서 선택 또는 해제' : '눌러서 자세히 보기'}
+        onPressIn={() => {
+          longPressed.current = false;
+        }}
         onPress={() => {
+          if (longPressed.current) {
+            longPressed.current = false;
+            return;
+          }
+          if (sortable.pressBlocked()) return;
           if (selectable && onToggleSelect) {
             haptic.tap();
             onToggleSelect(task);
@@ -360,46 +415,30 @@ export const TaskRow = memo(function TaskRow({
           onPress(task);
         }}
         onLongPress={!selectable && onLongPress ? () => {
+          longPressed.current = true;
           haptic.medium();
           onLongPress(task);
-        } : !selectable && holdHandled ? () => {} : undefined}
+        } : undefined}
         delayLongPress={350}
         style={({ pressed }) => [
           styles.row,
           today && styles.todayRow,
-          { backgroundColor: selected ? colors.accentSoft : pressed ? colors.surfaceMuted : focused ? colors.accentSoft : onSurface ? colors.surface : colors.background },
+          { backgroundColor: selected ? colors.accentSoft : pressed ? colors.surfaceMuted : focused ? colors.accentSoft : onCard ? colors.surface : colors.background },
         ]}>
-        <View
-          pointerEvents="none"
-          style={[
-            styles.focusBar,
-            {
-              backgroundColor: focused
-                ? colors.accent
-                : late
-                  ? colors.hp
-                  : task.priority === 1
-                    ? colors.gold
-                    : task.priority === 2
-                      ? colors.xp
-                      : colors.accentSoft,
-            },
-          ]}
-        />
+        {focused ? <View pointerEvents="none" style={[styles.focusBar, { backgroundColor: colors.accent }]} /> : null}
         <View style={[styles.check, { paddingTop: today ? 0 : metrics.checkTop }]}>
-          {selectable ? (
-            <View
-              style={[
-                styles.selectBox,
-                {
-                  borderColor: selected ? colors.accent : colors.control,
-                },
-              ]}>
-              {selected ? <Feather name="check" size={14} color={colors.accentText} /> : null}
-            </View>
-          ) : (
-            <Checkbox checked={checked} onPress={finish} label={task.title + ' 완료'} />
-          )}
+          {/* One 22dp slot, so swapping the square check for the round select mark never shifts the title. */}
+          <View style={styles.checkSlot}>
+            {selectable ? (
+              <SelectBox selected={!!selected} />
+            ) : (
+              <Checkbox
+                checked={checked} priority={task.priority} label={task.title + ' 완료'}
+                onPress={() => {
+                  if (!sortable.pressBlocked()) finish();
+                }} />
+            )}
+          </View>
         </View>
         {today ? todayBody : (
         <View
@@ -421,7 +460,7 @@ export const TaskRow = memo(function TaskRow({
                 { color: checked ? colors.textFaint : colors.text },
                 checked && { textDecorationLine: 'line-through' },
               ]}>
-              {mark ? <Text style={styles.mark}>{mark + ' '}</Text> : null}
+              {mark ? <Text style={[styles.mark, markColor]}>{mark + ' '}</Text> : null}
               {task.title}
             </Text>
             {isMit || isEvening ? (
@@ -476,15 +515,20 @@ export const TaskRow = memo(function TaskRow({
     </Animated.View>
   );
 
-  const leftAction = swipeVisual(prefs.swipeLeft);
-  const rightPrimary = swipeVisual(prefs.swipeRightPrimary);
-  const rightSecondary = prefs.swipeRightSecondary !== prefs.swipeRightPrimary ? swipeVisual(prefs.swipeRightSecondary) : null;
+  // Left-to-right runs at once (undo in its toast); right-to-left only reveals buttons, which act on a second tap.
+  // A subtask: complete one way, [삭제] the other.
+  const leftAction = isSubtask ? swipeVisual('complete') : swipeVisual(prefs.swipeLeft);
+  const rightPrimary = isSubtask ? swipeVisual('delete') : swipeVisual(prefs.swipeRightPrimary);
+  const rightSecondary = !isSubtask && prefs.swipeRightSecondary !== prefs.swipeRightPrimary ? swipeVisual(prefs.swipeRightSecondary) : null;
   const rightActions = [rightPrimary, rightSecondary].filter((item): item is NonNullable<typeof item> => item !== null);
 
-  if (!swipeEnabled || selectable || (!leftAction && rightActions.length === 0)) return row;
+  if (!leftAction && rightActions.length === 0) return row;
+  // The Swipeable stays mounted when swiping is off (selection mode, a held row) so the row is not remounted mid-touch.
   return (
     <Swipeable
       ref={swipe} friction={1.6} overshootFriction={8} leftThreshold={LEFT_THRESHOLD} rightThreshold={RIGHT_THRESHOLD}
+      enabled={!swipeOff}
+      dragOffsetFromLeft={SWIPE_ACTIVE_OFFSET} dragOffsetFromRight={-SWIPE_ACTIVE_OFFSET}
       renderLeftActions={leftAction ? (_progress, translation) => (
         <SwipeSide translation={translation} side="left" threshold={LEFT_THRESHOLD} style={[styles.complete, { backgroundColor: leftAction.color }]}>
           <SwipeIconMotion translation={translation} side="left" threshold={LEFT_THRESHOLD}>
@@ -520,9 +564,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', paddingLeft: space.lg },
   focusBar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3 },
   check: { paddingTop: 11, paddingRight: space.md },
-  selectBox: {
-    width: 22, height: 22, borderRadius: 6, borderWidth: 1.8, alignItems: 'center', justifyContent: 'center',
-  },
+  checkSlot: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center' },
   body: { flex: 1, gap: 3, paddingVertical: 11, paddingRight: space.lg, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 46 },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 5 },
   titleText: { flex: 1 },
@@ -538,6 +580,9 @@ const styles = StyleSheet.create({
   actionLabel: { fontFamily, fontSize: 12, fontWeight: '600' },
   mark: priorityMarkStyle,
   todayRow: { alignItems: 'center' },
-  todayBody: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48, paddingVertical: 12 },
+  todayBody: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, paddingVertical: 11 },
   todayTrail: { flexShrink: 0, maxWidth: 140, textAlign: 'right' },
+  todayBadges: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },
+  nowBadge: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6 },
+  nowText: { fontWeight: '700' },
 });

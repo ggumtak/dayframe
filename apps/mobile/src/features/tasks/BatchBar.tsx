@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react';
+import { router } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
-import { Button, Chip, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
+import { Chip, Divider, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { hideTasks, unhideTasks, useProjects, useSections, useTaskActions, withDescendants } from '@/data/tasks';
+import { hideTasks, unhideTasks, useProjects, useSections, useTaskActions, useTaskIndex, withDescendants } from '@/data/tasks';
+import { AiBreakdownSheet } from '@/features/ai';
+import { useStartTaskFocus } from '@/features/focus/runtime';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
@@ -16,10 +19,15 @@ import type { Priority, Task, TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { elevation, radius, space, useTheme } from '@/theme';
 
-import { priorityLabel, priorityMark } from './priority';
+import { changesAny, deletePlan, type FieldSnapshot, resolveSelected, snapshotFields } from './batchUndo';
+import { priorityLabel } from './priority';
+import { PriorityPicker } from './PriorityPicker';
+import { ScheduleSheet } from './ScheduleSheet';
+import { type TaskMoreAction, useTaskMoreActions } from './useTaskMoreActions';
 import { schedulePatch, useTaskFlow } from './useTaskFlow';
+import type { TaskSelection } from './useTaskSelection';
 
-type SheetKind = null | 'schedule' | 'duration' | 'priority' | 'move' | 'delete';
+type SheetKind = null | 'schedule' | 'duration' | 'priority' | 'move' | 'more';
 
 const batchDurationChoices: { minutes: number | null; label: string }[] = [
   { minutes: 15, label: '15분' },
@@ -28,26 +36,41 @@ const batchDurationChoices: { minutes: number | null; label: string }[] = [
   { minutes: null, label: '지우기' },
 ];
 
-function BatchButton({ icon, label, accessibilityLabel, color, onPress }: {
-  icon: IconName; label: string; accessibilityLabel?: string; color?: string; onPress: () => void;
+function BatchButton({ icon, label, accessibilityLabel, color, disabled, onPress }: {
+  icon: IconName; label: string; accessibilityLabel?: string; color?: string; disabled?: boolean; onPress: () => void;
 }) {
   const { colors } = useTheme();
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} onPress={onPress}
-      style={({ pressed }) => [styles.btn, { opacity: pressed ? 0.6 : 1 }]}>
+      accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled} onPress={onPress}
+      style={({ pressed }) => [styles.btn, { opacity: disabled ? 0.4 : pressed ? 0.6 : 1 }]}>
       <Icon name={icon} size={18} color={color ?? colors.textMuted} />
       <Txt variant="caption" numberOfLines={1} style={{ color: color ?? colors.text }}>{label}</Txt>
     </Pressable>
   );
 }
 
-/** Floating bar for applying bulk actions (complete, reschedule, duration, priority, move, delete) to selected tasks. */
+/** Puts every task in `snapshot` back as it was (the undo of a batch field change). */
+function restore(update: (id: string, patch: TaskPatch) => void, snapshot: readonly FieldSnapshot[]) {
+  for (const entry of snapshot) update(entry.id, entry.patch);
+}
+
+/**
+ * The bottom bar of multi-select. Two layouts by count:
+ * - one task: 집중 · 일정 (the full date sheet) · 우선순위 · 이동 · ⋯ (TaskMenu's secondary actions: 완료, 소요 시간,
+ *   오늘의 핵심, 오늘 저녁, 하위 작업 추가, AI로 쪼개기, 반복 건너뛰기, 체크 초기화, 복제, 복사, 자세히 보기) · 삭제
+ * - none or several: 완료 · 일정 · 소요 · 우선순위 · 이동 · 삭제
+ * Every change has an undo in its toast; delete hides at once and deletes when the toast goes. Each action ends the
+ * selection. Above the buttons: "N개 선택됨" · 전체 선택/선택 해제 · 닫기.
+ */
 export function BatchBar({
-  selected, totalCount, onSelectAll, onCancel,
+  selected, totalCount, allSelected, onSelectAll, onCancel,
 }: {
   selected: Task[];
   totalCount: number;
+  /** Everything in view is selected (defaults to `selected.length === totalCount`). */
+  allSelected?: boolean;
   onSelectAll: () => void;
   onCancel: () => void;
 }) {
@@ -55,9 +78,12 @@ export function BatchBar({
   const { setFabHidden } = useQuickAdd();
   const flow = useTaskFlow();
   const actions = useTaskActions();
+  const startTaskFocus = useStartTaskFocus();
   const { data: projects } = useProjects();
   const { data: sections } = useSections();
   const [sheet, setSheet] = useState<SheetKind>(null);
+  const [scheduling, setScheduling] = useState<Task | null>(null);
+  const [breakdown, setBreakdown] = useState<Task | null>(null);
 
   useEffect(() => {
     setFabHidden(true);
@@ -65,16 +91,30 @@ export function BatchBar({
   }, [setFabHidden]);
 
   const count = selected.length;
+  const single = count === 1 ? selected[0] : null;
+  const everything = allSelected ?? (count > 0 && count === totalCount);
+  const movable = selected.filter((task) => !task.parent_task_id);
   const now = logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour);
   const tomorrow = now.add({ days: 1 });
   const isWeekendToday = now.dayOfWeek >= 6;
   const weekend = now.add({ days: (6 - now.dayOfWeek + 7) % 7 || 7 });
   const weekendLabel = `${isWeekendToday ? '다음 주말' : '이번 주말'} · ${weekdayName(weekend)}`;
   const monday = now.add({ days: 8 - now.dayOfWeek });
+  /** "할 일 3개" or, for one task, its quoted title. */
+  const subject = single ? `‘${single.title}’` : `할 일 ${count}개`;
+
+  const closeSheet = useCallback(() => setSheet(null), []);
+  const more = useTaskMoreActions(single, { close: closeSheet, onBreakdown: setBreakdown });
 
   const batchComplete = () => {
     if (!count) return;
     haptic.success();
+    if (single) {
+      // One task: the full completion (its open subtasks too, the next repeat, the toast naming what comes next).
+      flow.complete(single);
+      onCancel();
+      return;
+    }
     const snapshot = [...selected];
     const completedCache = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
     for (const task of snapshot) {
@@ -157,22 +197,15 @@ export function BatchBar({
   const batchDuration = (minutes: number | null) => {
     if (!count) return;
     haptic.tap();
-    const snapshot = selected.map((task) => ({ id: task.id, duration_minutes: task.duration_minutes }));
+    const snapshot = snapshotFields(selected, ['duration_minutes']);
     for (const task of selected) actions.update(task.id, { duration_minutes: minutes });
     setSheet(null);
     const label = minutes ? formatDurationMinutes(minutes) : null;
     showToast(
       label
-        ? `할 일 ${count}개의 소요 시간을 ${label}${josa(label, '으로/로')} 설정했습니다.`
-        : `할 일 ${count}개의 소요 시간을 지웠습니다.`,
-      {
-        actionLabel: '실행 취소',
-        onAction: () => {
-          for (const entry of snapshot) {
-            actions.update(entry.id, { duration_minutes: entry.duration_minutes });
-          }
-        },
-      },
+        ? `${subject}의 소요 시간을 ${label}${josa(label, '으로/로')} 설정했습니다.`
+        : `${subject}의 소요 시간을 지웠습니다.`,
+      { actionLabel: '실행 취소', onAction: () => restore(actions.update, snapshot) },
     );
     onCancel();
   };
@@ -180,20 +213,30 @@ export function BatchBar({
   const batchPriority = (priority: Priority) => {
     if (!count) return;
     haptic.tap();
+    const snapshot = snapshotFields(selected, ['priority']);
     for (const task of selected) actions.update(task.id, { priority });
     setSheet(null);
-    showToast(`할 일 ${count}개의 우선순위를 ‘${priorityLabel(priority)}’으로 바꿨습니다.`);
+    if (changesAny(snapshot, { priority })) {
+      showToast(`${subject}의 우선순위를 ‘${priorityLabel(priority)}’으로 바꿨습니다.`, {
+        actionLabel: '실행 취소',
+        onAction: () => restore(actions.update, snapshot),
+      });
+    }
     onCancel();
   };
 
   const batchMove = (projectId: string | null, sectionId: string | null, label: string) => {
-    if (!count) return;
+    if (!movable.length) return;
     haptic.success();
-    for (const task of selected) {
-      if (!task.parent_task_id) actions.update(task.id, { project_id: projectId, section_id: sectionId });
-    }
+    // A subtask stays under its parent (it has no list of its own), so only top-level tasks move.
+    const snapshot = snapshotFields(movable, ['project_id', 'section_id']);
+    for (const task of movable) actions.update(task.id, { project_id: projectId, section_id: sectionId });
     setSheet(null);
-    showToast(`할 일 ${count}개를 ${label}${josa(label, '으로/로')} 옮겼습니다.`);
+    const what = single ? subject : `할 일 ${movable.length}개`;
+    showToast(`${what}${josa(what, '을/를')} ${label}${josa(label, '으로/로')} 옮겼습니다.`, {
+      actionLabel: '실행 취소',
+      onAction: () => restore(actions.update, snapshot),
+    });
     onCancel();
   };
 
@@ -201,24 +244,44 @@ export function BatchBar({
     if (!count) return;
     haptic.warning();
     const allOpen = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
-    const selectedSet = new Set(selected.map((task) => task.id));
-    const rootIds = selected
-      .filter((task) => !task.parent_task_id || !selectedSet.has(task.parent_task_id))
-      .map((task) => task.id);
-    const hiddenSet = new Set<string>();
-    for (const id of rootIds) {
-      for (const descendantId of withDescendants(allOpen, id)) hiddenSet.add(descendantId);
-    }
-    const hiddenIds = [...hiddenSet];
+    const { rootIds, hiddenIds } = deletePlan(selected, (id) => withDescendants(allOpen, id));
     hideTasks(hiddenIds);
     setSheet(null);
-    showToast(`${count}개 삭제했습니다.`, {
-      actionLabel: '실행 취소',
-      onAction: () => unhideTasks(hiddenIds),
-      onDismiss: () => {
-        for (const id of rootIds) actions.remove(id);
+    const nested = hiddenIds.length - rootIds.length;
+    showToast(
+      single
+        ? (nested > 0 ? `하위 작업 ${nested}개와 함께 삭제했습니다.` : '삭제했습니다.')
+        : `${count}개 삭제했습니다.`,
+      {
+        actionLabel: '실행 취소',
+        onAction: () => unhideTasks(hiddenIds),
+        onDismiss: () => {
+          for (const id of rootIds) actions.remove(id);
+        },
       },
-    });
+    );
+    onCancel();
+  };
+
+  const focus = () => {
+    if (!single) return;
+    haptic.tap();
+    startTaskFocus(single);
+    onCancel();
+  };
+
+  const openDetail = () => {
+    if (!single) return;
+    setSheet(null);
+    onCancel();
+    router.push({ pathname: '/task/[id]', params: { id: single.id } });
+  };
+
+  const runMore = (item: TaskMoreAction) => {
+    item.run();
+    // AI로 쪼개기 opens its sheet here, so the selection (and this bar) stays until that sheet closes.
+    if (item.key === 'breakdown') return;
+    setSheet(null);
     onCancel();
   };
 
@@ -239,7 +302,8 @@ export function BatchBar({
           return true;
         }
         if (matchesCombo(event, 's')) {
-          setSheet('schedule');
+          if (single) setScheduling(single);
+          else setSheet('schedule');
           return true;
         }
         if (matchesCombo(event, 'd')) {
@@ -251,17 +315,25 @@ export function BatchBar({
           return true;
         }
         if (matchesCombo(event, 'm')) {
-          setSheet('move');
+          if (movable.length) setSheet('move');
+          return true;
+        }
+        if (single && matchesCombo(event, 'f')) {
+          focus();
+          return true;
+        }
+        if (single && matchesCombo(event, '.')) {
+          setSheet('more');
           return true;
         }
         if (matchesCombo(event, 'delete') || matchesCombo(event, 'backspace')) {
-          setSheet('delete');
+          batchDelete();
           return true;
         }
       }
       return false;
     },
-    { priority: KEY_PRIORITY.screen + 10, enabled: sheet === null },
+    { priority: KEY_PRIORITY.screen + 10, enabled: sheet === null && !scheduling && !breakdown },
   );
 
   useKeyHandler(
@@ -320,11 +392,6 @@ export function BatchBar({
           batchReschedule(null);
           return true;
         }
-      } else if (sheet === 'delete') {
-        if (matchesCombo(event, 'enter')) {
-          batchDelete();
-          return true;
-        }
       }
 
       return true;
@@ -338,20 +405,33 @@ export function BatchBar({
         <View style={styles.topRow}>
           <Txt variant="smallStrong" tabular>{count}개 선택됨</Txt>
           <View style={{ flex: 1 }} />
-          <Pressable hitSlop={8} onPress={onSelectAll}>
-            <Txt variant="smallStrong" tone="muted">{count === totalCount ? '선택 해제' : '전체 선택'}</Txt>
+          <Pressable accessibilityRole="button" hitSlop={8} onPress={onSelectAll}>
+            <Txt variant="smallStrong" tone="muted">{everything ? '선택 해제' : '전체 선택'}</Txt>
           </Pressable>
-          <Pressable hitSlop={8} onPress={onCancel} style={{ marginLeft: space.md }}>
+          <Pressable accessibilityRole="button" hitSlop={8} onPress={onCancel} style={{ marginLeft: space.md }}>
             <Txt variant="smallStrong">닫기</Txt>
           </Pressable>
         </View>
         <View style={[styles.actions, { borderTopColor: colors.border, opacity: count ? 1 : 0.45 }]} pointerEvents={count ? 'auto' : 'none'}>
-          <BatchButton icon="check-circle" label="완료" onPress={batchComplete} />
-          <BatchButton icon="calendar" label="일정" onPress={() => setSheet('schedule')} />
-          <BatchButton icon="clock" label="소요" accessibilityLabel="소요 시간" onPress={() => setSheet('duration')} />
-          <BatchButton icon="flag" label="우선순위" onPress={() => setSheet('priority')} />
-          <BatchButton icon="folder" label="이동" onPress={() => setSheet('move')} />
-          <BatchButton icon="trash-2" label="삭제" color={colors.danger} onPress={() => setSheet('delete')} />
+          {single ? (
+            <>
+              <BatchButton icon="play" label="집중" accessibilityLabel="집중 시작" onPress={focus} />
+              <BatchButton icon="calendar" label="일정" accessibilityLabel="날짜·시간" onPress={() => setScheduling(single)} />
+              <BatchButton icon="flag" label="우선순위" onPress={() => setSheet('priority')} />
+              <BatchButton icon="folder" label="이동" disabled={!movable.length} onPress={() => setSheet('move')} />
+              <BatchButton icon="more-horizontal" label="더보기" accessibilityLabel="더 많은 작업" onPress={() => setSheet('more')} />
+              <BatchButton icon="trash-2" label="삭제" color={colors.danger} onPress={batchDelete} />
+            </>
+          ) : (
+            <>
+              <BatchButton icon="check-circle" label="완료" onPress={batchComplete} />
+              <BatchButton icon="calendar" label="일정" onPress={() => setSheet('schedule')} />
+              <BatchButton icon="clock" label="소요" accessibilityLabel="소요 시간" onPress={() => setSheet('duration')} />
+              <BatchButton icon="flag" label="우선순위" onPress={() => setSheet('priority')} />
+              <BatchButton icon="folder" label="이동" disabled={count > 0 && !movable.length} onPress={() => setSheet('move')} />
+              <BatchButton icon="trash-2" label="삭제" color={colors.danger} onPress={batchDelete} />
+            </>
+          )}
         </View>
       </View>
 
@@ -366,7 +446,7 @@ export function BatchBar({
         <MonthCalendar initial={now} today={now} onSelect={batchReschedule} />
       </Sheet>
 
-      <Sheet visible={sheet === 'duration'} onClose={() => setSheet(null)} title={`할 일 ${count}개 소요 시간 변경`}>
+      <Sheet visible={sheet === 'duration'} onClose={() => setSheet(null)} title={single ? '소요 시간' : `할 일 ${count}개 소요 시간 변경`}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
           {batchDurationChoices.map((choice) => (
             <Chip
@@ -379,17 +459,11 @@ export function BatchBar({
         </View>
       </Sheet>
 
-      <Sheet visible={sheet === 'priority'} onClose={() => setSheet(null)} title={`할 일 ${count}개 우선순위 변경`}>
-        {([1, 2, 3, 4] as Priority[]).map((p) => (
-          <Row
-            key={p} icon="flag"
-            label={priorityLabel(p)}
-            trailing={p < 4 ? <Txt style={{ fontWeight: '700' }}>{priorityMark(p)}</Txt> : undefined}
-            onPress={() => batchPriority(p)} />
-        ))}
+      <Sheet visible={sheet === 'priority'} onClose={() => setSheet(null)} title={single ? '우선순위' : `할 일 ${count}개 우선순위 변경`}>
+        <PriorityPicker layout="list" value={single?.priority ?? null} onChange={batchPriority} />
       </Sheet>
 
-      <Sheet visible={sheet === 'move'} onClose={() => setSheet(null)} title={`옮길 목록 선택 (${count}개)`}>
+      <Sheet visible={sheet === 'move'} onClose={() => setSheet(null)} title={single ? '옮길 목록' : `옮길 목록 선택 (${movable.length}개)`}>
         <ScrollView style={{ maxHeight: 380 }}>
           <Row icon="inbox" label="미분류" onPress={() => batchMove(null, null, '미분류')} />
           {(projects ?? []).map((project) => {
@@ -410,14 +484,63 @@ export function BatchBar({
         </ScrollView>
       </Sheet>
 
-      <Sheet visible={sheet === 'delete'} onClose={() => setSheet(null)} title={`${count}개를 삭제할까요?`}>
-        <Txt tone="muted" style={{ marginBottom: space.lg }}>실행 취소로 되돌릴 수 있습니다.</Txt>
-        <View style={{ gap: space.sm }}>
-          <Button label={`${count}개 삭제`} kind="danger" onPress={batchDelete} />
-          <Button label="취소" kind="secondary" onPress={() => setSheet(null)} />
-        </View>
+      <Sheet visible={sheet === 'more' && !!single} onClose={() => setSheet(null)}>
+        {single ? (
+          <>
+            <Txt variant="heading" numberOfLines={2} style={{ marginBottom: space.sm }}>{single.title}</Txt>
+            <ScrollView style={{ maxHeight: 460 }}>
+              <Row icon="check" label="완료" onPress={batchComplete} />
+              <Row icon="maximize-2" label="자세히 보기" onPress={openDetail} />
+              <Row
+                icon="clock" label="소요 시간"
+                detail={single.duration_minutes ? formatDurationMinutes(single.duration_minutes) : '없음'}
+                onPress={() => setSheet('duration')} />
+              <Divider style={{ marginVertical: space.xs }} />
+              {more.map((item) => (
+                <Row
+                  key={item.key} icon={item.icon} label={item.label} onPress={() => runMore(item)}
+                  trailing={item.active ? <Icon name="check" size={18} color={colors.accentText} /> : undefined} />
+              ))}
+            </ScrollView>
+          </>
+        ) : null}
       </Sheet>
+
+      <ScheduleSheet
+        task={scheduling}
+        onClose={() => {
+          // The full date sheet applies its own changes (with undo) and then closes: the selection has done its job.
+          setScheduling(null);
+          onCancel();
+        }}
+        onPick={flow.reschedule} />
+
+      {breakdown ? (
+        <AiBreakdownSheet
+          task={breakdown} visible
+          onClose={() => {
+            setBreakdown(null);
+            onCancel();
+          }} />
+      ) : null}
     </>
+  );
+}
+
+/**
+ * The BatchBar for a screen's `useTaskSelection`: resolves the selected ids to open tasks (gone ones drop out) and
+ * toggles "전체 선택" over `inView`, the tasks the screen currently shows. Renders nothing outside selection mode.
+ */
+export function SelectionBatchBar({ selection, inView }: { selection: TaskSelection; inView: readonly Task[] }) {
+  const { byId } = useTaskIndex();
+  const { selectedIds, toggleAll, clear } = selection;
+  if (!selectedIds) return null;
+  const selected = resolveSelected(selectedIds, byId);
+  const allSelected = inView.length > 0 && inView.every((task) => selectedIds.has(task.id));
+  return (
+    <BatchBar
+      selected={selected} totalCount={inView.length} allSelected={allSelected}
+      onSelectAll={() => toggleAll(inView)} onCancel={clear} />
   );
 }
 

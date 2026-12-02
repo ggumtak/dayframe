@@ -5,23 +5,35 @@ import type { StartOfWeek } from '../settings/prefs';
 import type { TodayWidgetItem, UpcomingRow, WidgetRow } from './items';
 import { ACTIONS } from './names';
 import { priorityMark } from '../tasks/priority';
+import { BASES, type BaseColors } from '../../theme/tokens';
 
 
 type Hex = `#${string}`;
 interface Palette {
   background: Hex; text: Hex; muted: Hex; faint: Hex; control: Hex; accent: Hex; accentText: Hex; onAccent: Hex; danger: Hex;
   border: Hex; track: Hex;
+  /** Checkbox outline and wash for 높음, 중간, 낮음 (index 0–2); 없음 is `control` with no wash. */
+  priority: readonly [{ mark: Hex; soft: Hex }, { mark: Hex; soft: Hex }, { mark: Hex; soft: Hex }];
 }
 
-// Mirrored from src/theme/tokens.ts (Habitica RPG palette) for native Android home-screen widgets.
-const light: Palette = {
-  background: '#F3F0FA', text: '#19122E', muted: '#423763', faint: '#5A4F7C', control: '#695D89', accent: '#6133B4', accentText: '#4F249E',
-  onAccent: '#FEFDFF', danger: '#B82537', border: '#D5CCE8', track: '#FAF8FF',
-};
-const dark: Palette = {
-  background: '#130F21', text: '#F6F3FF', muted: '#C3B9E0', faint: '#A196C4', control: '#968AC0', accent: '#B894FF', accentText: '#CEB4FF',
-  onAccent: '#130F21', danger: '#FF8A90', border: '#3F3468', track: '#1C1630',
-};
+// The app's own tokens (src/theme/tokens.ts), read here because widgets are drawn natively, outside the theme. The same
+// budget as the app: a card on the home screen, neutral rows, the accent only for the add button and progress, the
+// priority colours on the checkboxes, red only overdue.
+function widgetPalette(base: BaseColors): Omit<Palette, 'accent' | 'accentText'> {
+  const hex = (value: string) => value as Hex;
+  return {
+    background: hex(base.surface), text: hex(base.text), muted: hex(base.textMuted), faint: hex(base.textFaint),
+    control: hex(base.control), onAccent: hex(base.onAccent), danger: hex(base.danger), border: hex(base.border),
+    track: hex(base.surfaceMuted),
+    priority: [
+      { mark: hex(base.priorityHigh), soft: hex(base.priorityHighSoft) },
+      { mark: hex(base.priorityMedium), soft: hex(base.priorityMediumSoft) },
+      { mark: hex(base.priorityLow), soft: hex(base.priorityLowSoft) },
+    ],
+  };
+}
+const light = widgetPalette(BASES.light);
+const dark = widgetPalette(BASES.dark);
 
 function palettesFor(accent: AccentId = DEFAULT_ACCENT): { light: Palette; dark: Palette } {
   const chosen = accentPalette(accent);
@@ -39,7 +51,11 @@ const both = <P extends { accent?: AccentId }>(Widget: (props: P & { palette: Pa
 
 const svg = (body: string, size = 24) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${body}</svg>`;
-const ring = (color: string) => svg(`<circle cx="12" cy="12" r="9" fill="none" stroke="${color}" stroke-width="2"/>`);
+/** A task's checkbox: the app's rounded square, outlined in the priority colour with its wash inside. */
+const taskBox = (priority: number, palette: Palette) => {
+  const tone = priority >= 1 && priority <= 3 ? palette.priority[priority - 1] : null;
+  return svg(`<rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="${tone ? tone.soft : 'none'}" stroke="${tone ? tone.mark : palette.control}" stroke-width="2"/>`);
+};
 const repeatRing = (color: string) =>
   svg(`<circle cx="12" cy="12" r="8.5" fill="none" stroke="${color}" stroke-width="1.6" stroke-dasharray="3 2.5"/>`
     + `<path d="M9.5 12a2.5 2.5 0 0 1 4.3-1.7M14.5 12a2.5 2.5 0 0 1-4.3 1.7" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round"/>`);
@@ -172,7 +188,7 @@ function TaskLine({ row, palette, allowPostpone = false }: { row: WidgetRow; pal
       style={{ width: 'match_parent', flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: allowPostpone && completable ? 10 : 16, height: row.meta ? 50 : 44 }}>
       {completable ? (
         <SvgWidget
-          svg={ring(row.overdue ? palette.danger : palette.control)} clickAction={ACTIONS.complete}
+          svg={taskBox(row.priority, palette)} clickAction={ACTIONS.complete}
           clickActionData={{ id: rawTaskId, occurrence: row.occurrence }} accessibilityLabel={row.title + ' 완료'}
           style={{ height: 44, width: 40, paddingHorizontal: 8, paddingVertical: 10 }} />
       ) : (
@@ -514,7 +530,7 @@ function CalendarAgendaRow({ row, palette }: { row: WidgetRow; palette: Palette 
     <FlexWidget style={{ width: 'match_parent', height: 26, flexDirection: 'row', alignItems: 'center' }}>
       {completable ? (
         <SvgWidget
-          svg={ring(row.overdue ? palette.danger : palette.control)}
+          svg={taskBox(row.priority, palette)}
           clickAction={ACTIONS.complete}
           clickActionData={{ id: rawTaskId, occurrence: row.occurrence }}
           accessibilityLabel={row.title + ' 완료'}

@@ -46,7 +46,8 @@ export function AiIconButton({ onPress }: { onPress: () => void }) {
 }
 
 const styles = StyleSheet.create({
-  button: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  portrait: { width: 40, height: 40 },
+  // As big as the header's other icon buttons (40), so the row of actions lines up.
+  button: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  portrait: { width: 34, height: 34 },
   pressScale: { transform: [{ scale: 0.94 }] },
 });

@@ -1,9 +1,10 @@
-import { router } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { Button, Card, Chip, Header, Icon, type IconName, IconButton, Screen, Txt } from '@/components/ui';
-import type { StartupTab } from '@/features/settings/prefs';
+import { Card, Chip, Header, Icon, type IconName, IconButton, safeBack, Screen, Txt } from '@/components/ui';
+import { useScreenContext } from '@/features/keyboard';
+import { groupDefaults, type StartupTab } from '@/features/settings/prefs';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
+import { ResetDefaults } from '@/features/settings/SettingsKit';
 import {
   DEFAULT_TAB_BAR, isDefaultTabBar, moveTab, setTabHidden, TAB_ICONS, TAB_LABELS, type MovableTab, visibleTabs,
 } from '@/features/settings/tabBar';
@@ -13,7 +14,6 @@ import { radius, space, useTheme } from '@/theme';
 
 const STARTUP_TAB_OPTIONS: readonly { value: StartupTab; label: string; icon: IconName }[] = [
   { value: 'index', label: TAB_LABELS.index, icon: TAB_ICONS.index },
-  { value: 'rpg', label: TAB_LABELS.rpg, icon: TAB_ICONS.rpg },
   { value: 'inbox', label: TAB_LABELS.inbox, icon: TAB_ICONS.inbox },
   { value: 'upcoming', label: TAB_LABELS.upcoming, icon: TAB_ICONS.upcoming },
   { value: 'habits', label: TAB_LABELS.habits, icon: TAB_ICONS.habits },
@@ -22,16 +22,17 @@ const STARTUP_TAB_OPTIONS: readonly { value: StartupTab; label: string; icon: Ic
   { value: 'last', label: '마지막 탭', icon: 'rotate-ccw' },
 ];
 
-/** 탭 바: which tabs sit in the bottom bar and in what order. 오늘 always comes first. */
+/** 탭 바 및 시작 화면: which tabs sit in the bottom bar and in what order (오늘 always first), and where the app opens. */
 export default function TabBarSettings() {
   const { colors } = useTheme();
   const config = useTabBarConfig();
   const personalPrefs = usePersonalPrefs();
   const last = config.order.length - 1;
+  useScreenContext('settings');
 
   return (
     <Screen>
-      <Header title="탭 바" left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />} />
+      <Header title="탭 바 및 시작 화면" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}>
         <BarPreview />
 
@@ -74,22 +75,32 @@ export default function TabBarSettings() {
           <Txt variant="section" tone="muted" accessibilityRole="header">시작 화면</Txt>
           <Card>
             <View style={styles.chipWrap}>
-              {STARTUP_TAB_OPTIONS.map((option) => (
-                <Chip
-                  key={option.value}
-                  icon={option.icon}
-                  label={option.label}
-                  selected={personalPrefs.startupTab === option.value}
-                  onPress={() => setPersonalPrefs({ startupTab: option.value })}
-                />
-              ))}
+              {STARTUP_TAB_OPTIONS.map((option) => {
+                const selected = personalPrefs.startupTab === option.value;
+                // A hidden tab cannot be where the app opens (one already chosen stays shown as chosen).
+                const hiddenTab = option.value !== 'last' && option.value !== 'index' && config.hidden.includes(option.value);
+                return (
+                  <Chip
+                    key={option.value}
+                    icon={option.icon}
+                    label={option.label}
+                    selected={selected}
+                    disabled={hiddenTab && !selected}
+                    onPress={() => setPersonalPrefs({ startupTab: option.value })}
+                  />
+                );
+              })}
             </View>
           </Card>
         </View>
 
-        <Button
-          label="기본값으로 되돌리기" kind="secondary" icon="rotate-ccw" disabled={isDefaultTabBar(config)}
-          onPress={() => setTabBarConfig(DEFAULT_TAB_BAR)} />
+        <ResetDefaults
+          screen="탭 바 및 시작 화면" items={['탭 구성', '탭 순서', '시작 화면']}
+          isDefault={isDefaultTabBar(config) && personalPrefs.startupTab === 'index'}
+          onReset={() => {
+            setTabBarConfig(DEFAULT_TAB_BAR);
+            setPersonalPrefs(groupDefaults('tabBar'));
+          }} />
       </ScrollView>
     </Screen>
   );
@@ -113,17 +124,22 @@ function MoveButton({ tab, label, direction, disabled }: { tab: MovableTab; labe
   );
 }
 
-/** The bar as it will look (icons only, the first one selected), drawn small, so a change is visible before going back. */
+/** The bar as it will look (icon and label, the first one selected, as in the real bar), so a change shows before going back. */
 function BarPreview() {
   const { colors } = useTheme();
   const tabs = visibleTabs(useTabBarConfig());
   return (
     <View
       accessible accessibilityLabel={`탭 바 미리보기: ${tabs.map((tab) => TAB_LABELS[tab]).join(', ')}`}
-      style={[styles.preview, { backgroundColor: colors.background, borderColor: colors.border }]}>
+      style={[styles.preview, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       {tabs.map((tab, index) => (
         <View key={tab} style={styles.previewTab}>
-          <Icon name={TAB_ICONS[tab]} size={22} color={index === 0 ? colors.accentText : colors.textFaint} />
+          <Icon name={TAB_ICONS[tab]} size={20} color={index === 0 ? colors.accentText : colors.textFaint} />
+          <Txt
+            variant="caption" tone={index === 0 ? 'accent' : 'faint'} numberOfLines={1}
+            style={[styles.previewLabel, index === 0 && { fontWeight: '700' }]}>
+            {TAB_LABELS[tab]}
+          </Txt>
         </View>
       ))}
     </View>
@@ -139,5 +155,6 @@ const styles = StyleSheet.create({
   preview: {
     flexDirection: 'row', justifyContent: 'center', alignItems: 'center', height: 58, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth,
   },
-  previewTab: { flex: 1, maxWidth: 112, alignItems: 'center' },
+  previewTab: { flex: 1, maxWidth: 112, alignItems: 'center', gap: 2 },
+  previewLabel: { fontSize: 10, lineHeight: 12 },
 });

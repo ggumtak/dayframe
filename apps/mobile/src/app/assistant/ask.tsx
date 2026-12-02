@@ -1,8 +1,8 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
 
-import { Button, Chip, Txt } from '@/components/ui';
+import { Button, Chip, safeBack, Txt } from '@/components/ui';
 import { useHabitActions, useHabits } from '@/data/habits';
 import { nextPosition, useProjects, useTaskActions, useTasks } from '@/data/tasks';
 import { appendChat, askChat } from '@/features/ai/askChat';
@@ -19,13 +19,13 @@ import { leadLabel } from '@/features/reminders/lead';
 import { type ReminderOverrides, setHabitReminder, setTaskReminder, useReminderOverrides } from '@/features/reminders/overrides';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { priorityMark } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { schedulePatch } from '@/features/tasks/useTaskFlow';
 import { deviceTimeZone, dueDate, dueMinutes, formatDate, formatDurationMinutes, formatTime, instantFor, Temporal, today } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, Task, TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { fontFamily, radius, space, useTheme } from '@/theme';
+import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
 const MAX_CONTEXT_TASKS = 80;
 
@@ -234,7 +234,7 @@ function ActionPreviewRow({
           <View style={styles.metaLine}>
             {summary.priority ? (
               <View style={styles.priorityMeta}>
-                <Txt variant="caption" style={{ fontWeight: '700' }}>{priorityMark(summary.priority)}</Txt>
+                <PriorityMark priority={summary.priority} trailingSpace={false} style={type.caption} />
                 <Txt variant="caption" tone="muted">{PRIORITY_LABEL[summary.priority]}</Txt>
               </View>
             ) : null}
@@ -599,7 +599,7 @@ export default function AskAssistant() {
         return true;
       }
       if (!event.editing && matchesCombo(event, 'escape')) {
-        if (!event.repeat) router.back();
+        if (!event.repeat) safeBack();
         return true;
       }
       return false;

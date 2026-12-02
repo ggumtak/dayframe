@@ -5,7 +5,6 @@ import { queryClient } from '@/data/client';
 import { useHabitActions } from '@/data/habits';
 import { keys } from '@/data/keys';
 import { dayMet } from '@/features/habits/goal';
-import { rewardHabitCheckIn } from '@/features/rpg/store';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { api } from '@/lib/api';
 import { logicalToday, Temporal } from '@/lib/dates';
@@ -15,7 +14,7 @@ import { showToast } from '@/lib/toast';
 
 import guard from '../../../modules/focus-app-guard';
 import { parseDone } from './plan';
-import { refreshRun } from './run';
+import { followAllowedApps, refreshRun } from './run';
 
 /** A stretch shorter than this is not kept as focus time, as with the focus timer. */
 const MIN_FOCUS_SECONDS = 60;
@@ -34,6 +33,8 @@ export function useRoutineReconcile(): void {
 
   useEffect(() => {
     if (!guard?.routineDrain) return undefined;
+    // From app start: a run that is already going (or starts before the list has loaded) gets the 허용 앱 list.
+    followAllowedApps();
     let busy = false;
     const reconcile = async () => {
       if (busy) return;
@@ -55,7 +56,6 @@ export function useRoutineReconcile(): void {
           if (!dayMet(habit, log)) {
             const count = (log?.status === 'completed' ? log.count : 0) + 1;
             tools.current.habitActions.setLog({ habitId: habit.id, date, status: 'completed', count }, false);
-            rewardHabitCheckIn(habit, { todayIso: date, step: count });
           }
           const seconds = Math.round((step.endedAt - step.startedAt) / 1000);
           if (seconds >= MIN_FOCUS_SECONDS) {

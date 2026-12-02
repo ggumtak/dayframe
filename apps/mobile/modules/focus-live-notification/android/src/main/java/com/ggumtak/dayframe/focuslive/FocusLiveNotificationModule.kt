@@ -25,7 +25,8 @@ class FocusLivePayload : Record {
   @Field var progress: Int = 0
   @Field var progressMax: Int = 1000
   @Field var canExtend: Boolean = false
-  @Field var accentColor: String = "#6133B4"
+  /** The theme's accent; empty falls back to the default 블루 in res/values/colors.xml. */
+  @Field var accentColor: String = ""
 
   internal fun toState() = LiveState(
     phase = phase, isCountdown = isCountdown, targetEpochMs = targetEpochMs.toLong(), pausedText = pausedText,

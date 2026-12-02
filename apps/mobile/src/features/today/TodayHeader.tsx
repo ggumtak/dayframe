@@ -1,13 +1,17 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { AiIconButton } from '@/components/AiIcon';
-import { Icon, IconButton, Txt } from '@/components/ui';
+import { Header, IconButton } from '@/components/ui';
+import { DayKindChip } from '@/features/dayType/DayKindChip';
 import type { DayKind } from '@/features/dayType/model';
 import { type Temporal, weekdayName } from '@/lib/dates';
-import { space, useTheme } from '@/theme';
+import { CARD_INSET, useTheme } from '@/theme';
 
-/** The date, Today actions and the share of today's work already done. */
-export function TodayHeader({ date, progress, onMore, onAi, moreActive, dayKind, onToggleDayKind }: {
+/**
+ * 오늘's one-line app bar: ☰ · 오늘 · the date as a small sub-label · 출근 / 쉬는 날, then AI 비서 · 더 보기 · 설정 (settings
+ * always last). Under it a 2 dp line shows the share of today's work already done.
+ */
+export function TodayHeader({ date, progress, onMore, onAi, onSettings, moreActive, dayKind, onToggleDayKind }: {
   date: Temporal.PlainDate;
   /** Whether today is a work day or a day off; a tap on its chip switches it. */
   dayKind: DayKind;
@@ -16,51 +20,40 @@ export function TodayHeader({ date, progress, onMore, onAi, moreActive, dayKind,
   progress: number | null;
   onMore: () => void;
   onAi: () => void;
+  onSettings: () => void;
   /** Tints the button while the menu holds a non-default state (selection mode). */
   moreActive?: boolean;
 }) {
   const { colors } = useTheme();
+  const weekday = weekdayName(date);
   return (
     <View>
-      <View style={styles.row}>
-        <View style={{ flex: 1 }}>
-          <View style={styles.dayLine}>
-            <Txt variant="eyebrow" tone="accent">{weekdayName(date)}요일</Txt>
-            <Pressable
-              accessibilityRole="switch" accessibilityState={{ checked: dayKind === 'work' }}
-              accessibilityLabel={dayKind === 'work' ? '오늘은 출근하는 날' : '오늘은 쉬는 날'}
-              hitSlop={8} onPress={onToggleDayKind}
-              style={({ pressed }) => [styles.dayKind, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.6 : 1 }]}>
-              <Icon name={dayKind === 'work' ? 'briefcase' : 'coffee'} size={12} color={colors.textMuted} />
-              <Txt variant="caption" tone="muted" style={{ fontWeight: '700' }}>{dayKind === 'work' ? '출근' : '쉬는 날'}</Txt>
-            </Pressable>
+      <Header
+        menu title="오늘" subtitle={`${date.month}월 ${date.day}일 ${weekday}`}
+        titleLabel={`오늘, ${date.month}월 ${date.day}일 ${weekday}요일`}
+        accessory={<DayKindChip kind={dayKind} onToggle={onToggleDayKind} />}
+        right={(
+          <View style={styles.actions}>
+            <AiIconButton onPress={onAi} />
+            <IconButton
+              name="more-horizontal" label="더 보기" onPress={onMore}
+              color={moreActive ? colors.accentText : colors.textMuted} />
+            <IconButton name="settings" label="설정" onPress={onSettings} color={colors.textMuted} />
           </View>
-          <Txt variant="display" accessibilityRole="header" numberOfLines={1} style={styles.date}>
-            {date.month}월 {date.day}일
-          </Txt>
-        </View>
-        <IconButton
-          name="more-horizontal" label="더 보기" onPress={onMore}
-          color={moreActive ? colors.accentText : colors.textMuted} />
-        <AiIconButton onPress={onAi} />
+        )} />
+      <View
+        accessibilityRole="progressbar" accessibilityLabel="오늘 진행"
+        accessibilityValue={{ min: 0, max: 100, now: Math.round((progress ?? 0) * 100) }}
+        style={[styles.line, { backgroundColor: progress === null ? 'transparent' : colors.border }]}>
+        {progress === null ? null : <View style={[styles.lineFill, { width: `${progress * 100}%`, backgroundColor: colors.accent }]} />}
       </View>
-      {progress === null ? null : (
-        <View
-          accessibilityRole="progressbar" accessibilityLabel="오늘 진행"
-          accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}
-          style={[styles.line, { backgroundColor: colors.border }]}>
-          <View style={[styles.lineFill, { width: `${progress * 100}%`, backgroundColor: colors.accent }]} />
-        </View>
-      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  dayLine: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  dayKind: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, height: 22, borderRadius: 11 },
-  row: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.sm },
-  date: { marginTop: space.xs },
-  line: { height: 1, marginHorizontal: space.lg, marginTop: space.md },
-  lineFill: { height: 1 },
+  actions: { flexDirection: 'row', alignItems: 'center' },
+  // Always 2 dp tall, so the list below does not jump when the first task of the day appears or the last is done.
+  line: { height: 2, borderRadius: 1, marginHorizontal: CARD_INSET + 4, marginBottom: 4, overflow: 'hidden' },
+  lineFill: { height: 2 },
 });

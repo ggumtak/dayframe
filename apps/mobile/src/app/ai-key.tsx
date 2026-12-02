@@ -5,7 +5,7 @@ import { Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { AiIcon } from '@/components/AiIcon';
 import { Button, Card, Icon, IconButton, Sheet, Txt } from '@/components/ui';
 import { type CheckResult, checkConnection } from '@/features/ai/client';
-import { AiScreen, ErrorDetail } from '@/features/ai/components';
+import { AiScreen, ErrorDetail, TimeStepper } from '@/features/ai/components';
 import { AI_ERROR_TEXT } from '@/features/ai/errors';
 import { deleteKey, saveKey, useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_MODELS, cleanKey, looksLikeKey, PRICING } from '@/features/ai/models';
@@ -108,7 +108,7 @@ function CheckLine({ result }: { result: CheckResult }) {
   );
 }
 
-/** AI 비서 설정: the owner's Anthropic key, the model, and concise privacy/billing facts. */
+/** AI 비서 설정: the owner's Anthropic key, the model, the hours AI 하루 계획 plans within, and privacy/billing facts. */
 export default function AiKeySettings() {
   const { colors } = useTheme();
   const { ready, hasKey, masked } = useAiKeyStatus();
@@ -216,7 +216,12 @@ export default function AiKeySettings() {
         </Card>
       </Section>
 
-      <Card style={{ paddingVertical: space.xs, marginTop: space.sm }}>
+      <Section title="AI 하루 계획 활동 시간">
+        <TimeStepper label="시작 시간" value={prefs.dayStart} min={0} max={prefs.dayEnd - 60} onChange={(dayStart) => setAiPrefs({ dayStart })} />
+        <TimeStepper label="종료 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
+      </Section>
+
+      <Card style={{ paddingVertical: space.xs, marginTop: space.lg }}>
         <View style={styles.infoRow}>
           <Icon name="lock" size={16} color={colors.textMuted} />
           <Txt variant="small" style={{ flex: 1 }}>기기 암호화 저장</Txt>

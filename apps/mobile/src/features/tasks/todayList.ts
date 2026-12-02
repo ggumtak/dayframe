@@ -152,9 +152,9 @@ export function groupByTimeOfDay(overdue: readonly Task[], due: readonly Task[])
 }
 
 const prioritySpecs: { priority: Priority; key: string; title: string; quickAddText?: string }[] = [
-  { priority: 1, key: 'prio-1', title: '!!! 가장 높음', quickAddText: '!!! ' },
-  { priority: 2, key: 'prio-2', title: '!! 높음', quickAddText: '!! ' },
-  { priority: 3, key: 'prio-3', title: '! 보통', quickAddText: '! ' },
+  { priority: 1, key: 'prio-1', title: '!!! 높음', quickAddText: '!!! ' },
+  { priority: 2, key: 'prio-2', title: '!! 중간', quickAddText: '!! ' },
+  { priority: 3, key: 'prio-3', title: '! 낮음', quickAddText: '! ' },
   { priority: 4, key: 'prio-4', title: '우선순위 없음' },
 ];
 
@@ -248,7 +248,7 @@ export function partitionDailyFocus(
 }
 
 /**
- * The one task the 지금 block offers: the timed task happening now, else a task whose start condition was just met
+ * The one task 오늘 marks 지금 (a badge on its row): the timed task happening now, else a task whose start condition was just met
  * ("명상하기 완료 후"), else the first pinned MIT, else the next timed task today, else the first task of `ordered`
  * (the list as displayed). A task still waiting for what it follows is never offered. Null when there is nothing
  * open today, or everything open is waiting.
@@ -278,12 +278,6 @@ export function pickNowTask(
 }
 
 const NO_CHAIN: ReadonlyMap<string, ChainStatus> = new Map();
-
-/** `tasks` without `task` (same array back when it is not there, so memoised rows keep their props). */
-export function withoutTask(tasks: Task[], task: Task | null): Task[] {
-  if (!task || !tasks.some((item) => item.id === task.id)) return tasks;
-  return tasks.filter((item) => item.id !== task.id);
-}
 
 /** Share of today's tasks already done, for the hairline under the date; null when there is nothing today. */
 export function dayProgress(open: number, done: number): number | null {

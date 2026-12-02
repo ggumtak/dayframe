@@ -1,11 +1,143 @@
-# Dayframe Quest Design (Habitica RPG × Pet Evolution × Boss Raid)
+# Dayframe Core UX/UI Design System
 
-Look: **Habitica-inspired Retro-Modern RPG** — royal purple Hero HUD (`#432874` / `#392066`), pixel-art avatar + mount + companion pet, vibrant HP (red), XP (amber gold), MP (sky blue), Gold, Gems, Combo, and Boss bars over Arcane Midnight (`#130F21`, default dark) or Crisp Lavender (`#F3F0FA`, light).
+Look: **neutral and clear** — pale grey canvas with near-white cards (light) or cool charcoal with lifted cards (dark),
+near-black / off-white ink, one accent (블루 by default), and a fixed set of semantic colours: the four priority colours
+and red for what is late or destructive. Calm first: structure (position, spacing, size, weight, ink level) carries
+hierarchy; colour is a signal, not decoration. One user, the owner: nothing on screen exists to explain the app to a
+stranger. Tokens: `apps/mobile/src/theme/tokens.ts`.
 
-## Core Principles
+## Palette (팔레트)
 
-1. **Immediate Gratification (Short-Cycle Dopamine)**: Every completed task, habit check-in, focus session, thought diary entry, mistake reflection, or `+` quick habit triggers instant visual & haptic bursts (`+XP`, `+Gold`, `COMBO`, `CRITICAL`, Boss damage, random Egg/Potion/Food drops, Daily Treasure Chests).
-2. **Long-Term Retention without Burnout**: 48 collectible pets & legendary mounts (8 species × 6 hatching potions, 4 growth stages), Finch-style pet adventures accelerated by completing tasks, 10+ progressive raid bosses, 4 RPG classes with 8 active skills, equipment upgrades that visibly dress the pixel avatar, custom real-life rewards, lucky gacha with pity, mastery tiers, achievements, and fair HP tension (capped daily boss retaliation, streak shields, Inn Rest mode, and tavern revival that never wipes levels or gear).
-3. **Zero Feature Loss**: All existing Dayframe workflows — Today (List / Timeline / Eisenhower Matrix / Plan Day), Inbox & Projects, Upcoming Calendar (Week / Month / Year), Habits & Heatmaps & Routines, Focus Pomodoro, Thought Diary + AI Topic Suggestions + Carnegie Mistake Note, AI Assistant Hub, Offline Sync, Backup, Widgets, and In-App Updates — remain intact and directly fuel the RPG loop.
-4. **Token Discipline & Contrast**: Every UI colour comes from `useTheme().colors` (`src/theme/tokens.ts`); pixel-art sprite palettes live exclusively in `src/features/rpg/sprites.ts` (allow-listed in `src/theme/colorBudget.ts`). All text & RPG HUD contrasts meet WCAG AA (`tokens.test.ts`).
-5. **Clean Copy**: No visible gesture hints on screen (`copyBudget.test.ts`).
+| Role | Token | Light | Dark |
+|---|---|---|---|
+| Canvas | `background` | `#F3F4F6` | `#121316` |
+| Section / list card, tab bar, task toolbar | `surface` | `#FDFDFE` | `#1C1D22` |
+| Drawer, sheet, modal, toast | `surfaceElevated` | `#FEFEFF` | `#25272E` |
+| Inputs, search bar, secondary buttons, pressed | `surfaceMuted` | `#EBEDF2` | `#2C2F38` |
+| Hairline | `border` | `#E2E5EC` | `#323540` |
+| No-priority checkbox outline, switch off | `control` | `#707786` | `#858B99` |
+| Titles, task titles | `text` | `#181A20` | `#F2F4F8` |
+| Meta, icons, group headings | `textMuted` | `#464C5C` | `#A6ADBC` |
+| Completed, counts, placeholders | `textFaint` | `#616879` | `#7E8594` |
+| On an accent / danger fill | `onAccent` / `onDanger` | `#FEFEFF` | `#121316` |
+| Overdue, destructive | `danger` | `#CB292C` | `#F67472` |
+| Faint red wash | `dangerSoft` | `#FDECEC` | `#351E22` |
+
+Theme mode defaults to **시스템** (follows the phone, like the splash screen, so the first paint never flashes the other
+mode); a stored 라이트 or 다크 choice is kept. Task titles use Pretendard Medium 15.5 / 22 in both modes (`type.taskTitle`).
+
+Accent (테마 및 화면 → 강조색, `palettes.ts`): **블루** (`blue`, default: `#3B66F0` / `#638CFF`), 인디고, 민트 (`teal`),
+앰버, 모노. Each gives `accent` (the one filled button, FAB, focus ring, progress, a checked no-priority box), `accentText`
+(links, selected, eyebrows), `accentSoft` (selected chip or row only) and `accentRamp` (22 / 50 / 100 %). Earlier accent
+ids (`gold`, `sage`, `steel`, `ivory`, `royal` and older) are in `RETIRED_ACCENTS` and read back as 블루.
+
+## Priority (우선순위 4색)
+
+Every place that shows a priority uses the same four colours (`priorityTone` / `quadrantTone` in `tokens.ts`):
+
+| Priority | Mark | Outline · flag (`priorityX`) | Mark · label (`priorityXText`) | Wash (`priorityXSoft`) |
+|---|---|---|---|---|
+| 1 높음 | `!!!` | red `#D62828` / `#FF5C63` | `#C92424` / `#FF757B` | `#FDECEE` / `#381E22` |
+| 2 중간 | `!!` | amber `#C07302` / `#FFB830` | `#9B5903` / `#FFC554` | `#FEF5E4` / `#362A16` |
+| 3 낮음 | `!` | blue `#3B66F0` / `#5C85FF` | `#2B53D6` / `#7DA0FF` | `#EBF0FF` / `#1D2947` |
+| 4 없음 | — | `control` | `textMuted` | none |
+| Matrix 나중에 | — | green `#1F8A56` / `#48C78E` (`priorityQ4`) | `#097747` / `#5DD39E` | `#E6F5ED` / `#183329` |
+
+- **Task checkbox** (`Checkbox`): a rounded square (20 dp, radius 5, 1.8 outline) in the task's priority colour with its
+  wash inside; 없음 is the neutral `control` outline, empty. Checking fills it with that colour (없음: the accent) and a
+  check; a settled completed item is a quiet grey (`textFaint`) square. Tasks and subtasks only — habit rings stay round.
+- **Multi-select mark** (`SelectBox`): a circle — a thin `control` ring, or a filled accent disc with a check — so it is
+  never confused with the square checkbox beside it.
+- **Mark**: `!!!` / `!!` / `!` before the title in `priorityXText` (`PriorityMark`); its length is still the signal, so it
+  survives greyscale and colour-blindness. Screen readers hear `우선순위 높음`.
+- **Pickers**: one component (`PriorityPicker`): flag in the priority colour + `높음 · 중간 · 낮음 · 없음`, always in that
+  order — task detail, quick add, BatchBar, task menu, triage, the timeline sheet, AI 정리.
+- **Eisenhower matrix**: a 2×2 grid of cards whose header wears the quadrant colour (먼저 = 높음, 계획 = 중간, 오늘 = 낮음,
+  나중에 = green); the header opens the quadrant on its own, with a back button (Android back and Esc too).
+- **Timeline blocks**: a 3 px left edge and a faint wash in the priority colour (없음: the grey `control` edge on
+  `surfaceMuted`, so it never reads as 낮음 under the blue accent).
+- Priority colours are semantic marks, not buttons: they never count as a filled button.
+
+## Layout: app bars, cards, drawer (화면 구조)
+
+- **App bar** (`Header` in `components/ui.tsx`): every tab and pushed screen opens with one 52 dp line — the title in
+  20 px bold (`type.appBar`), optionally a quiet sub-label right after it and one accessory, then at most three 40 dp icons
+  on the right with 설정 always last on a tab. 오늘 · 목록 · 예정 start with ☰ (opens the drawer); pushed screens start
+  with a back arrow. 오늘: `☰ 오늘 12월 2일 수 [출근]` · AI · ⋯ · 설정, and a 2 dp line under the bar for the share of
+  today already done. 습관 keeps its 출근 / 쉬는 날 chip next to the title. No two-line date headers.
+- **Canvas and cards**: content sits on `background` in cards (`SectionCard`: `surface`, 12 dp radius (`radius.card`),
+  hairline border, 12 dp from the screen edges (`CARD_INSET`), 8 dp apart (`CARD_GAP`)). A card's optional header line
+  is inside it (eyebrow title, count, an action on the right); rows run edge to edge inside and keep their own inset
+  hairlines, none under the last row. Padded blocks (settings groups, search filters, the habit week) use `Card`.
+  Cards never clip (`overflow` visible): a row lifted for dragging keeps its shadow, and swipe actions stay inside the
+  row. 10 dp of padding above the first row and below the last keeps square rows clear of the corners. Inside a card,
+  rows paint `surface` at rest (`useRowBackground` / `useOnCard`).
+- **오늘**: (when open) routine bar · 지난 일 card (a 34 dp header: `지난 일 N` with 일정 분산 · 오늘로, folds; a late date
+  there drops its weekday, `11월 30일`, so titles keep one line) · the one
+  sortable 오늘 list card (no heading; habits shown as list rows join it) · 습관 card (above or below, by setting) ·
+  완료 card. Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
+  목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow
+  the same canvas and cards; 습관 puts its week and its habits in cards; 집중 and 일기 keep their layout.
+- **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · ⋯) → meta line (checkbox ·
+  one `날짜 · 시간 · 반복` button that opens the date sheet, which also holds duration, alert and repeat · the priority
+  flag on the right, opening the four-colour picker) → title (20 px bold) and note, link chips, then chips only for what
+  is set beyond those (상위 할 일로 분리 for a subtask, 핵심, an own alert, @tags) → 하위 작업 card (`하위 작업 2/5`, a 3 dp
+  progress line, rows with a small checkbox, inline rename, ≡ grip and ⋯; add field; 완료한 작업 fold) → bottom toolbar
+  (`@ 태그` · 소요 시간 · 시작 조건 · 집중), which sits on the keyboard when it is up and above the navigation bar when
+  it is not. ⋯ holds 오늘의 핵심, 복제, AI로 쪼개기, 체크리스트 복사 · 템플릿, 체크 모두 해제 and 삭제.
+- **Drawer** (`components/AppDrawer.tsx`): ☰ on 오늘 · 목록 · 예정 (and the command palette) slides it in from the
+  left over the scrim, 84 % of the width up to 320 dp, on `surfaceElevated` with a lift. Top: account (→ 계정) · 검색 ·
+  설정. Then the smart lists (오늘 n · 다음 7일 · 미분류 n · 전체 n · 매트릭스 · 완료한 일), 목록 (each list's own icon in its
+  colour, open count; `새 목록 추가`), 태그 (`@이름`, 관리 → `TagManageSheet`, delete asks first) and 저장된 필터. The row
+  for the screen in front is marked with `accentSoft`. Counts come from the cached queries the screens use. It closes on
+  the scrim, a swipe left on the panel, Android back, Esc and after every tap; there is no edge swipe to open it (the
+  left edge belongs to row swipes and the system back gesture). Lists open through 목록's own route params, so they work
+  even when the 목록 tab is hidden.
+
+## Five UX laws (5대 불변 법칙)
+
+1. **Long press never deletes.** Long press = select, drag to reorder, or a context sheet. Nothing else.
+2. **Sortable task lists** (오늘, 목록 in 직접 정렬): hold and drag to reorder; release in place to enter multi-select
+   with that row selected and the BatchBar shown. Unsortable lists (예정, matrix, search, 완료한 일): long press = select.
+3. **A subtask is never deleted or given the parent's `TaskMenu` by a long press.** It opens `SubtaskMenu`: 이름 수정,
+   상위 할 일로 분리, 세부 설정 열기, divider, 삭제 (danger, with undo).
+4. **Swipe**: left→right = the positive action at once (complete by default, with undo); right→left only reveals buttons
+   and a second tap runs one — a swipe alone never deletes. A subtask's right→left shows `[삭제]` only.
+5. **Every delete has a safety net.** Soft-deletable items vanish at once with a `실행 취소` toast; permanent or
+   container deletes (목록, 섹션, 태그, 저장 필터, 습관, 집중 기록, 일기, 실수노트) ask in a confirm sheet (or offer undo).
+
+## Rules (규칙)
+
+- **Colour budget per screen**: neutral surfaces + one accent + semantic colours only (the four priority colours and the
+  danger red). No other hue, and no colour used as decoration.
+- **One filled button per screen** — the FAB or one primary button; everything else secondary, ghost or outlined.
+- **Status colour only as small marks** (icon, short text, dot, thin line, outline), never a band; the `*Soft` washes are
+  the only tinted backgrounds (a selected option, a checkbox inside, a matrix header, a timeline block).
+- A row's 3 px left bar appears only for keyboard focus (`accent`).
+- **Contrast**: text ≥ 4.5:1, icons and controls ≥ 3:1 on their real background, WCAG AA (`tokens.test.ts`, which covers
+  every priority token on every page tone, its own wash and a selected row).
+- **Shared parts**: completion = rounded-square `Checkbox` (with `priority`); multi-select = round `SelectBox`; priority =
+  `PriorityPicker` / `PriorityMark`; switches = `AppSwitch`; back = `safeBack()`; app bar = `Header`; cards =
+  `SectionCard` / `Card`; tag rename and delete = `TagManageSheet`; a delete that cannot be undone = `ConfirmSheet`;
+  finished tasks (오늘's 완료, 완료한 일, 목록's 완료, 검색's 완료한 일) = `CompletedTaskRow` + `CompletedInspectSheet`
+  (`CompletedEntriesCard` for a list card), so they behave the same in all four places.
+
+## Vocabulary (용어)
+
+`완료한 일` · `직접 정렬` · `우선순위순` · `오늘 정리` (local plan) · `AI 하루 계획` · `AI 비서` (hub) · `AI 비서 설정`
+(key, model) · `외부 AI 연동 (MCP)` · `연속 추가` · `AI로 다시 정리` · `#목록` · `@태그` · brand `Dayframe`.
+
+## Locked in code (코드로 잠금)
+
+- **Token discipline**: colours come only from `useTheme().colors`. Hex, `rgb()`, `hsl()`, alpha suffixes or named
+  colours anywhere else in `apps/mobile/src` fail `npm test` (`colorBudget.test.ts`, allow-list in `colorBudget.ts`).
+  A new role gets a token for both modes in `tokens.ts` and a contrast assertion in `tokens.test.ts` first.
+- **Native copies**: what Android draws outside React copies the tokens and must change with them: the splash and
+  notification colour (`app.config.ts`), the focus notification and the timer pill over other apps
+  (`modules/focus-live-notification/.../res/values(-night)/colors.xml`), the widget quick-add window
+  (`QuickAddOverlayActivity.buildPalette`), the app-block screen (`BlockOverlay`), and the widget picker previews
+  (`scripts/widget-previews.mjs` reads `tokens.ts`; re-run it). The launcher icon keeps its own artwork colours.
+- **Clean copy**: no gesture hints on screen (`길게 눌러`, `눌러서`, `밀어 `, `끌어서`) — `copyBudget.test.ts`. No sentence
+  explaining how a screen works; one-line empty states, errors, confirmations and setting descriptions only.
+- Before reporting UI work: run the preview harness (`apps/mobile/scripts/preview/README.md`) light and `--dark` and
+  look at the shots.

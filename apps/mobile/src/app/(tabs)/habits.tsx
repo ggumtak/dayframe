@@ -2,7 +2,9 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
-import { Button, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, Sheet, Txt } from '@/components/ui';
+import {
+  Button, Card, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, Sheet, Txt,
+} from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { dayMet, logsByDate, periodProgress } from '@/features/habits/goal';
@@ -10,22 +12,19 @@ import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habi
 import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
 import { routineSteps, WAKE } from '@/features/habits/chain';
-import { WakeRoutineButton } from '@/features/habits/WakeRoutineButton';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
-import { QuickHabitsStrip } from '@/features/rpg/QuickHabitsStrip';
-import { rewardHabitCheckIn, undoRpgReward } from '@/features/rpg/store';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
 import { habitApplies } from '@/features/dayType/model';
-import { useDayKind } from '@/features/dayType/store';
+import { DayKindChip, useDayKindToggle } from '@/features/dayType/DayKindChip';
 import { deviceTimeZone, logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
-import { radius, space, useTheme } from '@/theme';
+import { CARD_INSET, radius, space, useTheme } from '@/theme';
 
 const NO_LOGS: HabitLog[] = [];
 const habitId = (habit: Habit) => habit.id;
@@ -59,7 +58,7 @@ export default function Habits() {
   // Re-renders the cards when the date rolls over, so a check-in always lands on the current day.
   useMinute();
   // 출근 / 쉬는 날 (set on 오늘): habits of the other kind of day are listed apart and stay out of the routines.
-  const dayKind = useDayKind(logicalToday(deviceTimeZone(), prefs.dayStartHour).toString());
+  const [dayKind, toggleDayKind] = useDayKindToggle(logicalToday(deviceTimeZone(), prefs.dayStartHour).toString());
   const { habits, resting } = useMemo(() => {
     const active = (data ?? []).filter((habit) => !habit.archived_at);
     return {
@@ -124,6 +123,8 @@ export default function Habits() {
     const roots = group.items.filter(h => !habitMeta[h.id]?.after || (habitMeta[h.id]?.after !== WAKE && !habits.some(p => p.id === habitMeta[h.id]?.after)));
     return roots.some(h => !isSettledToday(h)) && (roots.length >= 2 || roots.some(h => habits.some(child => habitMeta[child.id]?.after === h.id)));
   });
+  // The 기상 루틴 (habits chained after waking up) starts from the menu as well as from 오늘's routine bar.
+  const hasWakeRoutine = habits.some((habit) => habitMeta[habit.id]?.after === WAKE);
   const fromMenu = (action: () => void) => {
     setMenuOpen(false);
     action();
@@ -207,12 +208,7 @@ export default function Habits() {
             if (next.reaches) haptic.success();
             else haptic.light();
             habitActions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
-            const streak = details.get(habit.id)?.stats?.current_streak ?? 0;
-            const rpgToken = next.status === 'completed' && next.count > todayCount
-              ? rewardHabitCheckIn(habit, { streak, todayIso: date, step: next.count })
-              : null;
             showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
-              undoRpgReward(rpgToken);
               habitActions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
             });
           }
@@ -254,19 +250,21 @@ export default function Habits() {
     <Screen>
       <Header
         title="습관"
-        right={<IconButton name="more-horizontal" label="습관 메뉴" onPress={() => setMenuOpen(true)} color={colors.textMuted} />} />
+        accessory={<DayKindChip kind={dayKind} onToggle={toggleDayKind} />}
+        right={(
+          <View style={styles.headerActions}>
+            <IconButton name="more-horizontal" label="습관 메뉴" onPress={() => setMenuOpen(true)} color={colors.textMuted} />
+            <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
+          </View>
+        )} />
       {isLoading ? <Loading /> : (
         <ScrollView
           ref={scrollRef}
-          contentContainerStyle={{ padding: space.lg, paddingBottom: FAB_CLEARANCE, gap: space.lg, flexGrow: 1 }}
+          contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, paddingBottom: FAB_CLEARANCE, gap: space.md, flexGrow: 1 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
-          <View style={{ marginHorizontal: -space.lg }}>
-            <QuickHabitsStrip />
-          </View>
-          <WakeRoutineButton habits={habits} />
           {habits.length ? (
             <>
-              <View style={[styles.weekStrip, { borderBottomColor: colors.border }]}>
+              <Card style={styles.weekStrip}>
                 <View style={styles.weekHead}>
                   <Txt variant="eyebrow" tone="muted" accessibilityRole="header">이번 주</Txt>
                   <Txt variant="smallStrong" tone="muted" tabular>{weeklyPct}%</Txt>
@@ -365,19 +363,17 @@ export default function Habits() {
                     )}
                   </View>
                 ) : null}
-              </View>
+              </Card>
 
               {groupedHabits.map((group) => (
-                <View key={group.key}>
-                  {hasTimeGroups ? (
-                    <Txt variant="eyebrow" tone="faint" accessibilityRole="header" style={styles.groupHead}>{group.label}</Txt>
-                  ) : null}
-                  {group.items.map((habit) => (
+                <SectionCard key={group.key} flush title={hasTimeGroups ? group.label : undefined} titleTone="faint">
+                  {group.items.map((habit, index) => (
                     <HabitCard
                       key={habit.id} habit={habit} logs={details.get(habit.id)?.logs ?? NO_LOGS} stats={details.get(habit.id)?.stats}
-                      meta={habitMeta[habit.id]} date={habitDateFor(habit)} focused={cursor.focusedId === habit.id} />
+                      meta={habitMeta[habit.id]} date={habitDateFor(habit)} focused={cursor.focusedId === habit.id}
+                      isLast={index === group.items.length - 1} />
                   ))}
-                </View>
+                </SectionCard>
               ))}
             </>
           ) : (
@@ -386,30 +382,33 @@ export default function Habits() {
               action={<Button label="습관 갤러리" kind="ghost" onPress={() => router.push('/routines')} />} />
           )}
           {resting.length ? (
-            <View style={{ gap: space.xs }}>
-              <Txt variant="smallStrong" tone="muted" accessibilityRole="header" style={{ paddingVertical: space.xs }}>
-                {dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관'} {resting.length}
-              </Txt>
-              {resting.map((habit) => (
-                <Row
-                  key={habit.id} icon={dayKind === 'work' ? 'coffee' : 'briefcase'} label={habit.name}
-                  trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
-                  onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
-              ))}
-            </View>
+            <SectionCard flush title={dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관'} titleTone="faint" count={resting.length}>
+              <View style={styles.cardRows}>
+                {resting.map((habit) => (
+                  <Row
+                    key={habit.id} icon={dayKind === 'work' ? 'coffee' : 'briefcase'} label={habit.name}
+                    trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                    onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
+                ))}
+              </View>
+            </SectionCard>
           ) : null}
           {archived.length ? (
-            <View style={{ gap: space.xs }}>
-              <Pressable
-                accessibilityRole="button" accessibilityLabel={`보관한 습관 ${archived.length}개 ${showArchived ? '접기' : '펼치기'}`}
-                onPress={() => setShowArchived((open) => !open)}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: space.xs, opacity: pressed ? 0.6 : 1 })}>
-                <Icon name="archive" size={14} color={colors.textMuted} />
-                <Txt variant="smallStrong" tone="muted" tabular>보관 {archived.length}</Txt>
-                <Icon name={showArchived ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textFaint} />
-              </Pressable>
+            <SectionCard
+              flush
+              header={(
+                <Pressable
+                  accessibilityRole="button" accessibilityLabel={`보관한 습관 ${archived.length}개 ${showArchived ? '접기' : '펼치기'}`}
+                  accessibilityState={{ expanded: showArchived }}
+                  onPress={() => setShowArchived((open) => !open)}
+                  style={({ pressed }) => [styles.foldHead, { opacity: pressed ? 0.6 : 1 }]}>
+                  <Icon name="archive" size={14} color={colors.textMuted} />
+                  <Txt variant="smallStrong" tone="muted" tabular>보관 {archived.length}</Txt>
+                  <Icon name={showArchived ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textFaint} />
+                </Pressable>
+              )}>
               {showArchived ? (
-                <View>
+                <View style={styles.cardRows}>
                   {archived.map((habit) => (
                     <Row
                       key={habit.id} icon="archive" label={habit.name}
@@ -419,7 +418,7 @@ export default function Habits() {
                   ))}
                 </View>
               ) : null}
-            </View>
+            </SectionCard>
           ) : null}
         </ScrollView>
       )}
@@ -433,15 +432,28 @@ export default function Habits() {
       />
 
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
-        <Row icon="plus" label="습관 추가" onPress={() => fromMenu(() => router.push('/habit/new'))} />
         <Row icon="grid" label="한눈에 보기" onPress={() => fromMenu(() => router.push('/habit/overview'))} />
         <Row icon="star" label="습관 갤러리" onPress={() => fromMenu(() => router.push('/routines'))} />
         {habits.length > 1 ? <Row icon="menu" label="순서 바꾸기" onPress={() => fromMenu(() => router.push('/habit-order'))} /> : null}
-        {routineGroups.length ? <Divider /> : null}
+        {hasWakeRoutine || routineGroups.length ? (
+          <>
+            <Divider />
+            <Txt variant="eyebrow" tone="muted" style={styles.menuHead}>루틴 실행</Txt>
+          </>
+        ) : null}
+        {hasWakeRoutine ? (
+          <Row
+            leading={<Icon name="sunrise" size={20} color={colors.accentText} />}
+            label="기상 루틴"
+            onPress={() => fromMenu(() => {
+              haptic.tap();
+              router.navigate({ pathname: '/habits', params: { after: WAKE, chainRun: String(Date.now()) } });
+            })} />
+        ) : null}
         {routineGroups.map((group) => (
           <Row
             key={group.key}
-            leading={<Icon name="play" size={18} color={colors.accentText} />}
+            leading={<Icon name="play" size={20} color={colors.accentText} />}
             label={ROUTINE_TITLES[group.key]}
             onPress={() => fromMenu(() => {
               haptic.tap();
@@ -463,11 +475,11 @@ export default function Habits() {
 }
 
 const styles = StyleSheet.create({
-  weekStrip: {
-    gap: space.sm,
-    paddingBottom: space.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  menuHead: { paddingTop: space.md, paddingBottom: space.xs },
+  cardRows: { paddingHorizontal: space.lg },
+  foldHead: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 40 },
+  weekStrip: { gap: space.sm, paddingVertical: space.md },
   weekHead: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -479,5 +491,4 @@ const styles = StyleSheet.create({
   barFill: { width: 18, borderRadius: 5 },
   selectedDayHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   dayChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  groupHead: { paddingTop: space.md, paddingBottom: space.xs },
 });

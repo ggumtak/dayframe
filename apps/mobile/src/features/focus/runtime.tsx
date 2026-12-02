@@ -16,7 +16,6 @@ import {
 import { checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { logsByDate } from '@/features/habits/goal';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { rewardFocusSession } from '@/features/rpg/store';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { cancelAlert, scheduleAlert, setQuietAlerts } from '@/lib/alerts';
 import { api } from '@/lib/api';
@@ -33,8 +32,8 @@ import { radius, space, useMotion, useTheme } from '@/theme';
 import { completedFocusEnd, MIN_RECORD_SECONDS } from './model';
 import { openChain } from '@/features/habits/openChain';
 import { chimeTimes } from '@/features/focus/chimes';
-import { dndDeadline } from '@/features/focusDnd/deadline';
 import { dnd } from '@/features/focusDnd/native';
+import { quietDeadline } from '@/features/focusGuard/quietDeadline';
 import { guardDeadline } from '@/features/focusGuard/deadline';
 import { guard, guardSettings } from '@/features/focusGuard/settings';
 
@@ -314,13 +313,21 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   }, [sessionsLoaded, until]);
   useEffect(() => () => guard?.setFocusUntil(0), []);
 
-  // Do Not Disturb follows the focus stretch itself; Android ends it on time even if this timer is asleep.
-  const quietUntil = useMemo(() => dndDeadline(personalPrefs.focusDnd, running, activeMod, isRunningStopwatch),
-    [personalPrefs.focusDnd, running, activeMod, isRunningStopwatch]);
+  // The focus-only Do Not Disturb of earlier versions is no longer driven from here; anything it had turned on ends
+  // at the deadline it was given (its own alarm). Do Not Disturb now belongs to the one controller for focus and runs.
   useEffect(() => {
-    if (sessionsLoaded || quietUntil > 0) dnd?.setUntil(quietUntil);
+    guard?.setQuietMode?.(personalPrefs.focusQuiet);
+  }, [personalPrefs.focusQuiet]);
+  // 집중 · 루틴 중 알림 follows the focus stretch (every mode), or with 휴식 · 일시정지 중에도 숨기기 the whole session.
+  // Android keeps the deadline, so notifications are never left quiet because this timer is asleep.
+  const quietUntil = useMemo(() => quietDeadline(personalPrefs.focusQuiet !== 'off', personalPrefs.focusQuietBreaks, running,
+    activeMod, isRunningStopwatch, nextBreak(activeSessionPrefs, pomodoroRoundsToday), rest),
+  [personalPrefs.focusQuiet, personalPrefs.focusQuietBreaks, running, activeMod, isRunningStopwatch, activeSessionPrefs,
+    pomodoroRoundsToday, rest]);
+  useEffect(() => {
+    if (sessionsLoaded || quietUntil > 0) guard?.setFocusQuietUntil?.(quietUntil);
   }, [sessionsLoaded, quietUntil]);
-  useEffect(() => () => dnd?.setUntil(0), []);
+  useEffect(() => () => guard?.setFocusQuietUntil?.(0), []);
 
   // The soft chime with earphones (personalisation > 집중 > 전환음), kept by Android so it is on time while asleep.
   useEffect(() => {
@@ -437,17 +444,22 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       ...(useTarget?.kind === 'task' ? { task_id: useTarget.id } : useTarget?.kind === 'habit' ? { habit_id: useTarget.id } : {}),
     });
     setNow(Date.now());
-    // Without the phone's permission the switch does nothing, so say so once instead of failing silently.
-    if (personalPrefs.focusDnd && dnd && !dndAccessAsked && !dnd.hasAccess()) {
+    // Without the phone's permission the setting does nothing, so say so once instead of failing silently.
+    const quiet = personalPrefs.focusQuiet;
+    const listening = guard?.listenerEnabled?.() ?? false;
+    if (quiet !== 'off' && guard?.openListenerSettings && !dndAccessAsked && !listening && !(quiet === 'dnd' && dnd?.hasAccess())) {
       dndAccessAsked = true;
-      showToast('방해금지 권한을 허용하면 집중 중에 자동으로 켜져요.', {
+      showToast(quiet === 'dnd' ? '방해금지 권한을 허용하면 집중 중에 자동으로 켜져요.' : '알림 접근을 허용하면 집중 중에 다른 앱 알림을 숨겨요.', {
         actionLabel: '허용',
         onAction: () => {
-          try { dnd?.openAccessSettings(); } catch { /* The same button is in 맞춤 설정. */ }
+          try {
+            if (quiet === 'dnd') dnd?.openAccessSettings();
+            else guard?.openListenerSettings?.();
+          } catch { /* The same button is in 집중 설정. */ }
         },
       });
     }
-  }, [actions, durationOverride, endRest, personalPrefs.focusDnd, pomodoroRoundsToday, prefs, scheduleRunningAlert, target]);
+  }, [actions, durationOverride, endRest, personalPrefs.focusQuiet, pomodoroRoundsToday, prefs, scheduleRunningAlert, target]);
 
   /** Starts the break earned by a round that ended at `from` (the round's own end, not when the app noticed it). */
   const beginRest = useCallback((runPrefs: FocusPrefs, roundsBefore: number, from: number, session: FocusSession) => {
@@ -494,7 +506,6 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     actions,
     activeSessionPrefs,
     pomodoroRoundsToday,
-    nameOf,
     start,
     beginRest,
     finishToastOptions,
@@ -510,7 +521,6 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       actions,
       activeSessionPrefs,
       pomodoroRoundsToday,
-      nameOf,
       start,
       beginRest,
       finishToastOptions,
@@ -536,12 +546,6 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
           clearActiveSessionMeta(session.id);
           haptic.success();
           const runPrefs = state.activeSessionPrefs;
-          if (planned >= MIN_RECORD_SECONDS) {
-            rewardFocusSession(
-              Math.max(1, Math.round(planned / 60)),
-              state.nameOf(session) ?? modeLabel(runPrefs.mode),
-            );
-          }
           if (session.habit_id && openChain(session.habit_id)) {
             showToast('집중을 마쳤어요. 연결한 루틴을 시작해요.', state.finishToastOptions(session));
             return;
@@ -697,12 +701,6 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     actions.finish({ id: running.id, status: counts ? 'completed' : 'cancelled', ended_at: endedAt });
     setFocusSessionMod(EMPTY_SESSION_MOD);
     clearActiveSessionMeta(running.id);
-    if (counts) {
-      rewardFocusSession(
-        Math.max(1, Math.round(sessionNetSeconds / 60)),
-        nameOf(running) ?? modeLabel(activeMode),
-      );
-    }
     if (taskCompleted) return; // Keep the task's undo action and skip the break.
     if (counts) {
       showToast(
@@ -716,7 +714,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     } else if (status === 'completed') {
       showToast('1분 미만 집중은 기록되지 않습니다.');
     }
-  }, [actions, activeMod, activeMode, activeSessionPrefs, beginRest, finishToastOptions, isRunningStopwatch, nameOf, pomodoroRoundsToday, running]);
+  }, [actions, activeMod, activeSessionPrefs, beginRest, finishToastOptions, isRunningStopwatch, pomodoroRoundsToday, running]);
 
   const linkedTaskId = running ? running.task_id : rest?.taskId;
   const linkedSince = running ? running.started_at : rest?.sessionStartedAt;

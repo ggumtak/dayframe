@@ -5,7 +5,6 @@ import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { habitOrder, orderByIds } from '@/features/habits/habitOrder';
 import { openChain } from '@/features/habits/openChain';
 import { dayTarget, periodProgress, periodStart } from '@/features/habits/goal';
-import { revertHabitCheckIn } from '@/features/rpg/store';
 import { api, ApiFailure } from '@/lib/api';
 import { logicalToday, today } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
@@ -156,9 +155,6 @@ export function useHabitActions() {
       const prevLog = before.find((log) => log.log_date === vars.date);
       const prevCompleted = prevLog?.status === 'completed' ? prevLog.count : 0;
       const nextCompleted = vars.status === 'completed' ? vars.count : 0;
-      if (nextCompleted < prevCompleted) {
-        revertHabitCheckIn(vars.habitId, vars.date, nextCompleted);
-      }
       setLog(vars);
       if (continueChain && nextCompleted > prevCompleted) {
         const habit = queryClient.getQueryData<Habit[]>(keys.habits)?.find(h => h.id === vars.habitId);

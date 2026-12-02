@@ -57,12 +57,13 @@ function ChipGroup<T extends string>({ title, options, value, labels, icons, onC
 }
 
 /**
- * Secondary actions in the 오늘 overflow menu (DESIGN.md rule 18): 보기, 검색, 하루 계획,
- * 남은 일 내일로 (evenings), 그룹·정렬 (folded), 여러 개 선택, 오늘 공유, 설정. Each action closes the sheet first.
+ * Secondary actions in the 오늘 overflow menu (DESIGN.md rule 18): 보기, 검색, 오늘 정리,
+ * 남은 일 내일로 (evenings), 그룹·정렬 (folded), 여러 개 선택, 오늘 공유. 설정 is the header's own icon. Each action
+ * closes the sheet first.
  */
 export function TodayMenu({
   visible, onClose, view, views, onView, grouping, onGrouping, sort, onSort, habitsPosition, onHabitsPosition, hasHabits,
-  onSearch, onPlan, onDefer, onSelect, selecting, onShare, onSettings,
+  onSearch, onPlan, onDefer, onSelect, selecting, onShare,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -84,7 +85,6 @@ export function TodayMenu({
   onSelect?: () => void;
   selecting: boolean;
   onShare: () => void;
-  onSettings: () => void;
 }) {
   const { colors } = useTheme();
   const [arrangeOpen, setArrangeOpen] = useState(false);
@@ -111,7 +111,7 @@ export function TodayMenu({
             options={views.map((value) => ({ value, ...viewLabels[value] }))} />
         </View>
         <Row icon="search" label="검색" onPress={run(onSearch)} />
-        <Row icon="compass" label="하루 계획" onPress={run(onPlan)} />
+        <Row icon="compass" label="오늘 정리" onPress={run(onPlan)} />
         {onDefer ? <Row icon="moon" label="남은 일 내일로" onPress={run(onDefer)} /> : null}
         {view === 'list' ? (
           <>
@@ -141,7 +141,6 @@ export function TodayMenu({
         ) : null}
         {onSelect ? <Row icon="check-square" label={selecting ? '선택 취소' : '여러 개 선택'} onPress={run(onSelect)} /> : null}
         <Row icon="share-2" label="오늘 공유" onPress={run(onShare)} />
-        <Row icon="settings" label="설정" onPress={run(onSettings)} />
       </ScrollView>
     </Sheet>
   );

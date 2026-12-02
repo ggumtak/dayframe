@@ -11,30 +11,25 @@ import { useMinute } from '@/lib/clock';
 import { deviceTimeZone, dueDate, dueMinutes, formatDate, formatDurationMinutes, formatTime, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
-import { nextOccurrence, type Task, type TaskPatch } from '@/lib/shared';
+import { nextOccurrence, type Task } from '@/lib/shared';
 import { planBalancedReschedule, type SubtaskProgress, suggestForToday } from '@/lib/smart';
 import { showToast } from '@/lib/toast';
-import { priorityMarkStyle, radius, space, useTheme } from '@/theme';
+import { radius, space, useTheme } from '@/theme';
 
-import { priorityMark } from './priority';
+import { PriorityMark } from './PriorityMark';
 import { planAutoTimeSlots } from './todayList';
 import { useTaskFlow } from './useTaskFlow';
 
 const itemTaskId = (item: { task: Task }) => item.task.id;
 
-function snapshotSchedule(task: Task): TaskPatch {
-  return {
-    due_at: task.due_at,
-    all_day: task.all_day,
-    recurrence_rule: task.recurrence_rule,
-    recurrence_mode: task.recurrence_mode,
-    recurrence_local_time: task.recurrence_local_time,
-  };
-}
+const runAll = (undos: (() => void)[]) => () => {
+  for (const undo of undos) undo();
+};
 
 /**
- * Daily planning ritual combining Todoist Smart Schedule (load-balanced overdue redistribution),
- * Any.do Plan My Day (1-tap overdue triage), and Microsoft To Do "My Day" suggestions.
+ * 오늘 정리, the local daily planner: spreads 지난 일 over the coming days without overloading any of them, triages
+ * each one in a tap, and suggests what to take on today. Every move is one toast with one undo, and the undo moves a
+ * repeating task's occurrence back without touching its series.
  */
 export function PlanDaySheet({
   visible, onClose, overdue, allOpen, openRoots, subtaskProgress, initialTab,
@@ -98,68 +93,53 @@ export function PlanDaySheet({
   }, [openRoots, now, nowMinutes]);
 
   const rescheduleWithUndo = (task: Task, targetDate: PlainDate, label: string) => {
-    const previousPatch = snapshotSchedule(task);
     haptic.tap();
-    flow.reschedule(task, targetDate);
+    const undo = flow.reschedule(task, targetDate, undefined, { silent: true });
     showToast(`‘${task.title}’${josa(task.title, '을/를')} ${label}${josa(label, '으로/로')} 옮겼습니다.`, {
       actionLabel: '실행 취소',
-      onAction: () => flow.update(task.id, previousPatch),
+      onAction: undo,
     });
   };
 
   const applyBalanced = () => {
     if (!proposals.length) return;
-    const snapshots = proposals.map((item) => ({ id: item.task.id, patch: snapshotSchedule(item.task) }));
     haptic.success();
-    for (const item of proposals) {
-      flow.reschedule(item.task, item.targetDate);
-    }
+    const undos = proposals.map((item) => flow.reschedule(item.task, item.targetDate, undefined, { silent: true }));
     showToast(`기한이 지난 할 일 ${proposals.length}개를 여러 날에 나누어 옮겼습니다.`, {
       actionLabel: '실행 취소',
-      onAction: () => {
-        for (const snap of snapshots) flow.update(snap.id, snap.patch);
-      },
+      onAction: runAll(undos),
     });
     onClose();
   };
 
   const applyAllToday = () => {
     if (!overdue.length) return;
-    const snapshots = overdue.map((task) => ({ id: task.id, patch: snapshotSchedule(task) }));
     haptic.success();
-    flow.rescheduleOverdue();
+    const undo = flow.moveOverdueToday(overdue);
     showToast(`기한이 지난 할 일 ${overdue.length}개를 모두 오늘로 옮겼습니다.`, {
       actionLabel: '실행 취소',
-      onAction: () => {
-        for (const snap of snapshots) flow.update(snap.id, snap.patch);
-      },
+      onAction: undo,
     });
     onClose();
   };
 
   const applyAutoSlots = () => {
     if (!autoSlotPlan.length) return;
-    const snapshots = autoSlotPlan.map((item) => ({ id: item.task.id, patch: snapshotSchedule(item.task) }));
     haptic.success();
-    for (const item of autoSlotPlan) {
-      flow.reschedule(item.task, now, item.minutes);
-    }
+    const undos = autoSlotPlan.map((item) => flow.reschedule(item.task, now, item.minutes, { silent: true }));
     showToast(`오늘 할 일 ${autoSlotPlan.length}개를 빈 시간에 배치했습니다.`, {
       actionLabel: '실행 취소',
-      onAction: () => {
-        for (const snap of snapshots) flow.update(snap.id, snap.patch);
-      },
+      onAction: runAll(undos),
     });
     onClose();
   };
 
   const addSuggestionToToday = (task: Task) => {
-    const previousPatch = snapshotSchedule(task);
     haptic.success();
-    flow.reschedule(task, now);
+    const undo = flow.reschedule(task, now, undefined, { silent: true });
     showToast(`‘${task.title}’${josa(task.title, '을/를')} 오늘로 옮겼습니다.`, {
       actionLabel: '실행 취소',
-      onAction: () => flow.update(task.id, previousPatch),
+      onAction: undo,
     });
   };
 
@@ -237,7 +217,7 @@ export function PlanDaySheet({
   );
 
   return (
-    <Sheet visible={visible} onClose={onClose} title="하루 계획">
+    <Sheet visible={visible} onClose={onClose} title="오늘 정리">
       {overdue.length > 0 ? (
         <View style={{ marginBottom: space.md }}>
           <Segmented<'overdue' | 'suggest'>
@@ -279,7 +259,7 @@ export function PlanDaySheet({
                   ]}>
                   <View style={styles.itemHeader}>
                     <Txt variant="taskTitle" numberOfLines={1} style={{ flex: 1 }}>
-                      {task.priority < 4 ? <Txt variant="taskTitle" style={priorityMarkStyle}>{priorityMark(task.priority) + ' '}</Txt> : null}
+                      <PriorityMark priority={task.priority} />
                       {task.title}
                     </Txt>
                     <Txt variant="smallStrong" tone="muted">
@@ -371,7 +351,7 @@ export function PlanDaySheet({
                       ]}>
                       <View style={{ flex: 1, gap: 3 }}>
                         <Txt variant="taskTitle" numberOfLines={1}>
-                          {task.priority < 4 ? <Txt variant="taskTitle" style={priorityMarkStyle}>{priorityMark(task.priority) + ' '}</Txt> : null}
+                          <PriorityMark priority={task.priority} />
                           {task.title}
                         </Txt>
                         {hasMeta ? (

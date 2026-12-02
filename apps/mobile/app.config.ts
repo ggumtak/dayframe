@@ -34,13 +34,16 @@ const config: ExpoConfig = {
   icon: './assets/images/icon.png',
   scheme: 'dayframe',
   userInterfaceStyle: 'automatic',
+  // Android's colorPrimary (otherwise Expo's default navy): the default 블루 accent (src/features/settings/palettes.ts).
+  primaryColor: '#3B66F0',
   // Android is the only shipped target; the web build exists for development.
   platforms: ['android', 'web'],
   android: {
     package: 'com.ggumtak.dayframe',
     versionCode,
     adaptiveIcon: {
-      backgroundColor: '#432874',
+      // The icon artwork's own background (scripts/icon/checklist.mjs), under the background image.
+      backgroundColor: '#0E201C',
       backgroundImage: './assets/images/android-icon-background.png',
       foregroundImage: './assets/images/android-icon-foreground.png',
       monochromeImage: './assets/images/android-icon-monochrome.png',
@@ -82,13 +85,15 @@ const config: ExpoConfig = {
         packagingOptions: { exclude: ['/org/apache/commons/codec/language/bm/**'] },
       },
     }],
+    // The splash is the canvas (`background` in src/theme/tokens.ts) of each mode. The theme follows the phone by
+    // default, so the first frame the app paints is the same colour and nothing flashes on launch.
     ['expo-splash-screen', {
-      backgroundColor: '#F3F0FA',
+      backgroundColor: '#F3F4F6',
       image: './assets/images/splash-icon.png',
       imageWidth: 96,
       // No dark image: the logo is the same, and Android falls back to the light drawables at night
       // instead of shipping a second copy at every density.
-      dark: { backgroundColor: '#130F21' },
+      dark: { backgroundColor: '#121316' },
     }],
     // The UI is Korean only, so the APK keeps only Korean translations of library strings (AndroidX, Material,
     // React Native) next to the default (English) ones: about 0.7 MB less resources.arsc than all 85 languages.
@@ -108,7 +113,8 @@ const config: ExpoConfig = {
       },
     }],
     // The status-bar icon is drawn from the PNG's alpha: a white mark on transparency (scripts/notification-icon.mjs).
-    ['expo-notifications', { icon: './assets/images/notification-icon.png', color: '#6133B4' }],
+    // color: the default 블루 accent (src/features/settings/palettes.ts), as reminders use (features/reminders/notify.ts).
+    ['expo-notifications', { icon: './assets/images/notification-icon.png', color: '#3B66F0' }],
     // Keeps the AI 비서 key (Android Keystore) out of Android Auto Backup, where it could not be decrypted anyway.
     'expo-secure-store',
     // previewImage is what the home screen's widget picker shows; redraw with scripts/widget-previews.mjs.

@@ -1,10 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  The focus timer notification's colours (Android before 16, where the timer is drawn with these layouts), light mode.
+  They copy src/theme/tokens.ts (light) and the default 블루 accent of src/features/settings/palettes.ts, because a
+  notification is drawn outside React and the theme. values-night/colors.xml holds the dark mode. Change them together.
+-->
 <resources>
-    <color name="dayframe_focus_text">#19122E</color>
-    <color name="dayframe_focus_muted">#5A4F7C</color>
-    <color name="dayframe_focus_timer">#432874</color>
-    <color name="dayframe_focus_timer_break">#0D8577</color>
-    <color name="dayframe_focus_timer_paused">#5F5678</color>
-    <color name="dayframe_focus_badge_text">#FEFDFF</color>
-    <color name="dayframe_focus_track">#E6E0F4</color>
+    <!-- text, textMuted -->
+    <color name="dayframe_focus_text">#181A20</color>
+    <color name="dayframe_focus_muted">#464C5C</color>
+    <!-- The clock: ink while focusing, accentText on a break, textMuted while paused. -->
+    <color name="dayframe_focus_timer">#181A20</color>
+    <color name="dayframe_focus_timer_break">#2B53D6</color>
+    <color name="dayframe_focus_timer_paused">#464C5C</color>
+    <!-- The phase badge: accent (focus, break) or textFaint (paused), with onAccent on it. -->
+    <color name="dayframe_focus_accent">#3B66F0</color>
+    <color name="dayframe_focus_badge_paused">#616879</color>
+    <color name="dayframe_focus_badge_text">#FEFEFF</color>
+    <!-- The timer pill over other apps (FocusOverlay): surfaceElevated with a border hairline. -->
+    <color name="dayframe_focus_pill">#FEFEFF</color>
+    <color name="dayframe_focus_pill_border">#E2E5EC</color>
+    <!-- surfaceMuted: the empty part of the progress line and of the pill's ring. -->
+    <color name="dayframe_focus_track">#EBEDF2</color>
 </resources>

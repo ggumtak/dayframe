@@ -37,9 +37,10 @@ const dataUrl = (svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
 // A status bar draws the icon's alpha in one colour; a CSS mask does the same here.
 function previewHtml(pngUrl) {
   const bars = [
-    { name: 'dark status bar', bg: '#0E201C', ink: '#EFE9DA' },
-    { name: 'light status bar', bg: '#F5F0E4', ink: '#1A2D27' },
-    { name: 'shade (plugin color)', bg: '#F5F0E4', ink: '#8A6A1E' },
+    // The app's canvas and ink in each mode, and the plugin colour of app.config.ts (src/theme/tokens.ts).
+    { name: 'dark status bar', bg: '#121316', ink: '#F2F4F8' },
+    { name: 'light status bar', bg: '#F3F4F6', ink: '#181A20' },
+    { name: 'shade (plugin color)', bg: '#F3F4F6', ink: '#3B66F0' },
   ];
   const cell = (ink, px) => `<div style="width:${px}px;height:${px}px;background:${ink};-webkit-mask:url(${pngUrl}) center/contain no-repeat"></div>`;
   const rows = bars.map(({ name, bg, ink }) => `

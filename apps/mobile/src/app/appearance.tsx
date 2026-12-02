@@ -1,11 +1,12 @@
-import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Checkbox } from '@/components/Checkbox';
-import { Button, Card, Chip, Divider, Header, Icon, IconButton, Row, Screen, Segmented, Txt } from '@/components/ui';
+import { Card, Chip, Divider, Header, Icon, IconButton, safeBack, Screen, Segmented, Txt } from '@/components/ui';
+import { useScreenContext } from '@/features/keyboard';
 import { accentPalette, MODE_LABELS } from '@/features/settings/palettes';
 import type { Density } from '@/features/settings/prefs';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { redrawWidgets } from '@/features/widget/render';
 import { haptic } from '@/lib/haptics';
@@ -19,14 +20,15 @@ const DENSITY_METRICS: Record<Density, { paddingVertical: number; gap: number; m
   comfortable: { paddingVertical: 14, gap: 4, minHeight: 56 },
 };
 
-/** 외관: light or dark, accent colour and list density, with a live preview drawn by the real components. */
+/** 테마 및 화면: light or dark, accent colour and list density, with a live preview drawn by the real components. */
 export default function Appearance() {
   const { colors, isDark, mode, setMode, accent, setAccent } = useTheme();
   const prefs = usePersonalPrefs();
+  useScreenContext('settings');
 
   return (
     <Screen>
-      <Header title="외관" left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />} />
+      <Header title="테마 및 화면" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.xl, paddingBottom: space.xxl * 2 }}>
         <View style={styles.group}>
           <Heading title="화면 모드" />
@@ -77,7 +79,7 @@ export default function Appearance() {
         </View>
 
         <View style={styles.group}>
-          <Heading title="표시 밀도" />
+          <Heading title="목록 밀도" />
           <Segmented<Density>
             value={prefs.density}
             onChange={(density) => setPersonalPrefs({ density })}
@@ -93,16 +95,6 @@ export default function Appearance() {
           <Preview density={prefs.density} />
         </View>
 
-        <View>
-          <Divider />
-          <Row
-            icon="sliders"
-            label="맞춤 설정"
-            detail="스와이프 · 진동"
-            trailing={<Icon name="chevron-right" size={18} color={colors.textFaint} />}
-            onPress={() => router.push('/personalization')} />
-          <Divider />
-        </View>
       </ScrollView>
     </Screen>
   );
@@ -122,20 +114,20 @@ function Preview({ density }: { density: Density }) {
     <Card style={{ gap: space.md }}>
       <View>
         <View style={[styles.previewRow, { paddingVertical: metrics.paddingVertical, minHeight: metrics.minHeight }]}>
-          <Checkbox checked={done} label="미리보기 할 일 완료" onPress={() => setDone((value) => !value)} />
+          <Checkbox checked={done} priority={1} label="미리보기 할 일 완료" onPress={() => setDone((value) => !value)} />
           <View style={{ flex: 1, gap: metrics.gap }}>
             <Txt variant="taskTitle" tone={done ? 'faint' : 'default'} style={done ? { textDecorationLine: 'line-through' } : undefined}>
-              장보기 목록 정리하기
+              <PriorityMark priority={1} muted={done} />장보기 목록 정리하기
             </Txt>
             <Txt variant="small" tone="muted">오후 6:00</Txt>
           </View>
         </View>
         <Divider inset={34} />
         <View style={[styles.previewRow, { paddingVertical: metrics.paddingVertical, minHeight: metrics.minHeight }]}>
-          <Checkbox checked={doneSecond} label="두 번째 미리보기 할 일 완료" onPress={() => setDoneSecond((value) => !value)} />
+          <Checkbox checked={doneSecond} priority={3} label="두 번째 미리보기 할 일 완료" onPress={() => setDoneSecond((value) => !value)} />
           <View style={{ flex: 1, gap: metrics.gap }}>
             <Txt variant="taskTitle" tone={doneSecond ? 'faint' : 'default'} style={doneSecond ? { textDecorationLine: 'line-through' } : undefined}>
-              주간 회고 작성하기
+              <PriorityMark priority={3} muted={doneSecond} />주간 회고 작성하기
             </Txt>
             <Txt variant="small" tone="muted">오후 9:00</Txt>
           </View>
@@ -145,7 +137,6 @@ function Preview({ density }: { density: Density }) {
         <Chip label="집안일" icon="hash" selected />
         <Chip label="예정" icon="calendar" />
       </View>
-      <Button label="할 일 추가" icon="plus" onPress={() => {}} />
     </Card>
   );
 }

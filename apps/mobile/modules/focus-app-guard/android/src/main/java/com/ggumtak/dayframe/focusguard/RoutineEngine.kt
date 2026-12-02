@@ -26,6 +26,7 @@ internal object RoutineEngine {
   const val ACTION_STEP_END = "com.ggumtak.dayframe.focusguard.STEP_END"
   const val ACTION_DONE = "com.ggumtak.dayframe.focusguard.ROUTINE_DONE"
   const val ACTION_STOP = "com.ggumtak.dayframe.focusguard.ROUTINE_STOP"
+  const val ACTION_DISARM = "com.ggumtak.dayframe.focusguard.ROUTINE_DISARM"
   private const val LIVE_RECEIVER = "com.ggumtak.dayframe.focuslive.FocusLiveActionReceiver"
   private const val LIVE_SHOW = "com.ggumtak.dayframe.focuslive.ROUTINE_SHOW"
   private const val LIVE_DISMISS = "com.ggumtak.dayframe.focuslive.ROUTINE_DISMISS"
@@ -42,6 +43,8 @@ internal object RoutineEngine {
   @Volatile private var endsAt = 0L
   @Volatile private var allowed: Set<String> = emptySet()
   @Volatile private var launchable: Set<String> = emptySet()
+  /** The owner's 허용 앱 list, kept with or without a run (focus sessions let their notifications through too). */
+  @Volatile private var common: Set<String> = emptySet()
 
   private fun prefs(context: Context): SharedPreferences =
     context.getSharedPreferences("routine-run", Context.MODE_PRIVATE)
@@ -57,6 +60,7 @@ internal object RoutineEngine {
       endsAt = prefs.getLong("endsAt", 0L)
       allowed = prefs.getStringSet("allowed", emptySet()).orEmpty().toSet()
       launchable = prefs.getStringSet("launchable", emptySet()).orEmpty().toSet()
+      common = prefs.getStringSet("common", emptySet()).orEmpty().toSet()
       loaded = true
     }
   }
@@ -77,16 +81,35 @@ internal object RoutineEngine {
     return index < steps.size
   }
 
+  /**
+   * Whether the run still closes apps and hides notifications: until the routine's timer ends (plus grace for a late
+   * alarm), or for a few hours for one that waits for "완료". A run whose alarm was lost (force stop) or that was
+   * simply left open stops closing apps on its own; its routine stays on screen to be finished or ended.
+   */
+  fun isArmed(context: Context, now: Long = System.currentTimeMillis()): Boolean = now < armedUntil(context)
+
+  /** Until when the run in progress closes apps (0: no run). */
+  fun armedUntil(context: Context): Long =
+    if (isActive(context)) GuardRules.runArmedUntil(startedAt, endsAt) else 0L
+
+  /** The run as the window guard sees it (`armedUntil` 0: none). Only apps one can launch are ever closed. */
+  fun guard(context: Context): RunGuard = RunGuard(
+    armedUntil(context), allowed, current()?.app, launchable, current()?.name.orEmpty(), stepApps(), common,
+  )
+
   private fun current(): RoutineStep? = steps.getOrNull(index)
 
-  /** Whether opening `pkg` now should send the owner back home: only apps one can launch are ever closed. */
-  fun blocks(context: Context, pkg: String): Boolean {
-    if (!isActive(context)) return false
-    return pkg in launchable && !isAllowed(pkg)
+  /** The app of every routine of the run, each allowed for the whole run. */
+  fun stepApps(): Set<String> = steps.mapNotNullTo(mutableSetOf()) { it.app }
+
+  /** The owner's 허용 앱 list. */
+  fun common(context: Context): Set<String> {
+    load(context)
+    return common
   }
 
-  /** The common list, the routine's own app, and what must always work (phone, home, settings, alarms). */
-  fun isAllowed(pkg: String): Boolean = pkg in allowed || pkg == current()?.app
+  /** The common list, every routine app of the run, and what must always work (phone, home, settings, alarms). */
+  fun isAllowed(pkg: String): Boolean = pkg in allowed || pkg in stepApps()
 
   @Synchronized
   fun start(context: Context, stepsJson: String, common: List<String>) {
@@ -96,12 +119,34 @@ internal object RoutineEngine {
     if (parsed.isEmpty()) return
     steps = parsed
     index = 0
+    this.common = common.toSet()
     allowed = (common + alwaysAllowed(app)).toSet()
     launchable = launchablePackages(app)
     prefs(app).edit()
       .putString("steps", stepsJson).putStringSet("allowed", allowed).putStringSet("launchable", launchable)
+      .putStringSet("common", this.common)
       .apply()
     begin(app)
+  }
+
+  /**
+   * The 허용 앱 list changed, or finished loading (the app reads it from storage only after it starts). Kept with or
+   * without a run, for focus sessions' notifications; a run in progress follows it at once.
+   */
+  @Synchronized
+  fun setCommon(context: Context, list: List<String>) {
+    val app = context.applicationContext
+    load(app)
+    val next = list.toSet()
+    if (next != common) {
+      common = next
+      prefs(app).edit().putStringSet("common", next).apply()
+    }
+    if (!isActive(app)) return
+    val nextAllowed = (next + alwaysAllowed(app)).toSet()
+    if (nextAllowed == allowed) return
+    allowed = nextAllowed
+    prefs(app).edit().putStringSet("allowed", nextAllowed).apply()
   }
 
   /** The current routine is finished, by its timer or by the owner. Moves on, or ends the run after the last. */
@@ -135,7 +180,7 @@ internal object RoutineEngine {
     if (endsAt > 0) scheduleAlarm(context, endsAt)
     showNotification(context, step)
     FocusGuardService.refresh()
-    RoutineNotificationListener.sweep()
+    syncQuiet(context)
     step.app?.let { launch(context, it) }
     runCatching { onChange?.invoke() }
   }
@@ -149,6 +194,7 @@ internal object RoutineEngine {
     prefs(context).edit().remove("steps").remove("index").remove("startedAt").remove("endsAt").apply()
     context.sendBroadcast(Intent(LIVE_DISMISS).setComponent(ComponentName(context.packageName, LIVE_RECEIVER)))
     FocusGuardService.refresh()
+    syncQuiet(context)
     // Back to Dayframe after the last routine, which also lets it record what was done straight away.
     if (finished) launch(context, context.packageName)
     runCatching { onChange?.invoke() }
@@ -178,8 +224,12 @@ internal object RoutineEngine {
 
   /** After a restart the alarm is gone and nothing is in front any more, so the run is ended. */
   fun onBoot(context: Context) {
-    if (isActive(context)) stop(context)
+    if (isActive(context)) stop(context) else syncQuiet(context)
   }
+
+  /** Notifications follow the run: `QuietController` keeps them in line with every quiet stretch (runs and focus). */
+  fun syncQuiet(context: Context) = QuietController.sync(context)
+
 
   /** The alarm of a routine that was already left behind (stopped, finished by hand) must not end the next one. */
   fun onStepEnd(context: Context, forIndex: Int, forEndsAt: Long) {
@@ -233,7 +283,7 @@ internal object RoutineEngine {
   }.getOrDefault(emptySet())
 
   /** What a run never closes, so the phone stays a phone: Dayframe, home, calls, settings, the alarm clock. */
-  private fun alwaysAllowed(context: Context): Set<String> {
+  fun alwaysAllowed(context: Context): Set<String> {
     val pm = context.packageManager
     val result = mutableSetOf(
       context.packageName, "com.android.settings", "com.android.systemui", "com.android.phone", "com.android.server.telecom",

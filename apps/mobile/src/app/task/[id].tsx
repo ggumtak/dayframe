@@ -1,10 +1,19 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, type TextStyle, TextInput, type TextInputInstance, View } from 'react-native';
+import {
+  Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput,
+  type TextInputInstance, View,
+} from 'react-native';
+import { ScrollView as GestureScrollView } from 'react-native-gesture-handler';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Checkbox } from '@/components/Checkbox';
-import { Button, Chip, EmptyState, Icon, IconButton, Loading, ProgressBar, Row, Screen, Sheet, Txt } from '@/components/ui';
+import { SortableHandle, SortableList, SortScrollContext, useSortableRow, useSortScroll } from '@/components/SortableList';
+import {
+  Button, Chip, EmptyState, Icon, IconButton, type IconName, Loading, ProgressBar, Row, safeBack, Screen, SectionCard, Sheet, Txt,
+  useRowBackground,
+} from '@/components/ui';
 import {
   attachTagByName, nextPosition, useCompletedTasks, useProjects, useSections, useSubtaskProgress, useTags, useTaskIndex, useTaskTags,
 } from '@/data/tasks';
@@ -18,11 +27,16 @@ import { useReminderSettings } from '@/features/reminders/settings';
 import { StartAfterSheet, useStartLabel } from '@/features/tasks/StartAfter';
 import { setTaskLink, taskLinks } from '@/features/tasks/taskLinks';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { listColor } from '@/features/tasks/listColors';
 import { useDailyFocus } from '@/features/tasks/mitStore';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
-import { priorityA11y, priorityLabel, priorityMark } from '@/features/tasks/priority';
+import { priorityA11y, priorityMark } from '@/features/tasks/priority';
+import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { RepeatSheet, repeatPatch } from '@/features/tasks/RepeatSheet';
 import { ScheduleSheet } from '@/features/tasks/ScheduleSheet';
+import { SubtaskMenu, usePromoteSubtask } from '@/features/tasks/SubtaskMenu';
+import { SwipeDeleteRow } from '@/features/tasks/SwipeDeleteRow';
+import { positionsFor } from '@/features/tasks/taskOrdering';
 import { saveCustomTemplate } from '@/features/tasks/templates';
 import { toMarkdownChecklist, useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { errorMessage } from '@/lib/api';
@@ -31,9 +45,7 @@ import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { analyzeTask, type Priority, type RecurrenceMode, type Task, type TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { radius, space, type, useTheme } from '@/theme';
-
-const priorities: { value: Priority; label: string }[] = ([1, 2, 3, 4] as Priority[]).map((value) => ({ value, label: priorityLabel(value) }));
+import { CARD_INSET, priorityTone, radius, space, type, useTheme } from '@/theme';
 
 function extractUrls(raw: string): string[] {
   const matches = raw.match(/https?:\/\/[^\s<>()"']+/gi);
@@ -69,7 +81,7 @@ export default function TaskDetail() {
       <Screen>
         <EmptyState
           icon="check-circle" title="없어진 할 일입니다"
-          action={<Button label="돌아가기" kind="secondary" onPress={() => router.back()} />} />
+          action={<Button label="돌아가기" kind="secondary" onPress={safeBack} />} />
       </Screen>
     );
   }
@@ -86,14 +98,14 @@ function CompletedTask({ task }: { task: Task }) {
   return (
     <Screen>
       <View style={styles.bar}>
-        <IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />
+        <IconButton name="arrow-left" label="뒤로" onPress={safeBack} />
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: space.xxl * 2 }}>
-        <View style={styles.hero}>
-          <View style={styles.titleRow}>
+        <View style={styles.doneHero}>
+          <View style={styles.doneTitleRow}>
             <View style={{ paddingTop: 4 }}>
               <Checkbox
-                checked done size={24} label={task.title + ' 완료 취소'}
+                checked done size={24} priority={task.priority} label={task.title + ' 완료 취소'}
                 onPress={() => {
                   haptic.tap();
                   flow.reopen(task);
@@ -104,13 +116,13 @@ function CompletedTask({ task }: { task: Task }) {
             </Text>
           </View>
           {task.notes?.trim() ? (
-            <Txt variant="body" tone="muted" style={styles.notes}>{task.notes.trim()}</Txt>
+            <Txt variant="body" tone="muted" style={styles.doneNotes}>{task.notes.trim()}</Txt>
           ) : null}
           <Txt variant="caption" tone="faint" tabular style={{ paddingLeft: 36 }}>
             {[task.completed_at ? shortStamp(task.completed_at, task.timezone) + ' 완료' : null, due].filter(Boolean).join(' · ')}
           </Txt>
         </View>
-        <View style={{ paddingHorizontal: space.lg, paddingTop: space.xl }}>
+        <View style={styles.doneAction}>
           <Button
             label="다시 열기" kind="secondary" icon="rotate-ccw"
             onPress={() => {
@@ -126,12 +138,20 @@ function CompletedTask({ task }: { task: Task }) {
 type ModalKind = null | 'schedule' | 'duration' | 'repeat' | 'reminder' | 'after' | 'priority' | 'project' | 'tags' | 'more' | 'breakdown';
 
 const durationPresets = [15, 30, 45, 60, 90, 120, 180] as const;
+/** The browser's focus ring on the inline fields (web build only; native draws none). */
+const NO_WEB_OUTLINE = Platform.select({ web: { outlineStyle: 'none' } as object, default: {} });
 
 function shortStamp(iso: string, zone: string): string {
   const dt = Temporal.Instant.from(iso).toZonedDateTimeISO(zone);
   return `${dt.year}.${String(dt.month).padStart(2, '0')}.${String(dt.day).padStart(2, '0')}`;
 }
 
+/**
+ * One open subtask on its parent's screen: a tap renames it in place, ⋯ (or a long press) opens SubtaskMenu, the check
+ * or a left-to-right swipe completes it, right-to-left shows [삭제] (acting only on a tap). Never deleted by a long
+ * press. In the sortable list the long press belongs to the list (hold = menu, hold and move = reorder), so
+ * `onLongPress` is left out there.
+ */
 function InlineSubtaskRow({
   sub,
   timeFormat,
@@ -142,10 +162,14 @@ function InlineSubtaskRow({
   onCommitEdit,
   onComplete,
   onDelete,
-  onOpenDetail,
+  onMenu,
+  onLongPress,
+  showHandle,
 }: {
   sub: Task;
   timeFormat: '12h' | '24h';
+  /** The ≡ grip on the right: a finger moved on it picks the row up at once. */
+  showHandle?: boolean;
   editing: boolean;
   draftTitle: string;
   onStartEdit: () => void;
@@ -153,9 +177,12 @@ function InlineSubtaskRow({
   onCommitEdit: (focusNext: boolean) => void;
   onComplete: () => void;
   onDelete: () => void;
-  onOpenDetail: () => void;
+  onMenu: () => void;
+  onLongPress?: () => void;
 }) {
   const { colors, taskTitleFace } = useTheme();
+  const resting = useRowBackground();
+  const { dragging, pressBlocked } = useSortableRow();
   const [checked, setChecked] = useState(false);
   const subDue = formatDue(sub, timeFormat);
   const subDuration = sub.duration_minutes ? formatDurationMinutes(sub.duration_minutes) : null;
@@ -175,55 +202,84 @@ function InlineSubtaskRow({
   };
 
   return (
-    <View style={styles.subRow}>
-      <Checkbox checked={checked} size={20} onPress={handleCheck} label={sub.title + ' 완료'} />
-      <View style={[styles.subRowBody, { borderBottomColor: colors.border }]}>
-        {editing ? (
-          <TextInput
-            autoFocus
-            value={draftTitle}
-            onChangeText={onChangeDraft}
-            onBlur={() => onCommitEdit(false)}
-            onSubmitEditing={() => onCommitEdit(true)}
-            returnKeyType="next"
-            submitBehavior="submit"
-            maxLength={500}
-            accessibilityLabel={sub.title + ' 제목 수정'}
-            style={[type.taskTitle, taskTitleFace, styles.subInlineInput, { color: colors.text }]} />
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={sub.title + ' 인라인 편집'}
-            onPress={onStartEdit}
-            onLongPress={() => {
-              haptic.medium();
-              onDelete();
-            }}
-            style={({ pressed }) => [styles.subTitleTouch, { opacity: pressed ? 0.65 : 1 }]}>
-            <Txt variant="taskTitle" numberOfLines={3} style={checked ? { color: colors.textFaint, textDecorationLine: 'line-through' } : undefined}>
-              {sub.title}
-            </Txt>
-            {subMeta ? (
-              <Txt variant="caption" tone={subDue && isPastDue(sub) ? 'danger' : 'faint'} numberOfLines={1}>
-                {subMeta}
+    <SwipeDeleteRow
+      enabled={!editing && !dragging} label={sub.title + ' 삭제'} onDelete={onDelete}
+      onSwipeRight={handleCheck} rightLabel="완료" rightIcon="check">
+      <View style={[styles.subRow, { backgroundColor: resting }]}>
+        <Checkbox
+          checked={checked} size={18} priority={sub.priority} label={sub.title + ' 완료'}
+          onPress={() => {
+            if (!pressBlocked()) handleCheck();
+          }} />
+        <View style={[styles.subRowBody, { borderBottomColor: colors.border }]}>
+          {editing ? (
+            <TextInput
+              autoFocus
+              value={draftTitle}
+              onChangeText={onChangeDraft}
+              onBlur={() => onCommitEdit(false)}
+              onSubmitEditing={() => onCommitEdit(true)}
+              returnKeyType="next"
+              submitBehavior="submit"
+              maxLength={500}
+              accessibilityLabel={sub.title + ' 제목 수정'}
+              style={[type.taskTitle, taskTitleFace, styles.subInlineInput, { color: colors.text }]} />
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={sub.title + ' 이름 수정'}
+              onPress={() => {
+                if (!pressBlocked()) onStartEdit();
+              }}
+              onLongPress={onLongPress ? () => {
+                haptic.medium();
+                onLongPress();
+              } : undefined}
+              delayLongPress={350}
+              style={({ pressed }) => [styles.subTitleTouch, { opacity: pressed ? 0.65 : 1 }]}>
+              <Txt variant="taskTitle" numberOfLines={3} style={checked ? { color: colors.textFaint, textDecorationLine: 'line-through' } : undefined}>
+                {sub.title}
               </Txt>
-            ) : null}
-          </Pressable>
-        )}
-        <IconButton
-          name="chevron-right"
-          label="하위 작업 자세히 보기"
-          size={15}
-          color={colors.textFaint}
-          onPress={onOpenDetail}
-          style={{ width: 30, height: 30 }} />
+              {subMeta ? (
+                <Txt variant="caption" tone={subDue && isPastDue(sub) ? 'danger' : 'faint'} numberOfLines={1}>
+                  {subMeta}
+                </Txt>
+              ) : null}
+            </Pressable>
+          )}
+          {showHandle && !editing ? (
+            <SortableHandle>
+              <View accessibilityLabel={sub.title + ' 순서 바꾸기'} style={styles.handle}>
+                <Icon name="menu" size={16} color={colors.textFaint} />
+              </View>
+            </SortableHandle>
+          ) : null}
+          <IconButton
+            name="more-horizontal"
+            label={sub.title + ' 하위 작업 메뉴'}
+            size={17}
+            color={colors.textFaint}
+            onPress={onMenu}
+            style={{ width: 32, height: 32 }} />
+        </View>
       </View>
-    </View>
+    </SwipeDeleteRow>
   );
 }
 
 function TaskEditor({ task }: { task: Task }) {
-  const { colors, taskTitleFace } = useTheme();
+  const { colors, isDark, taskTitleFace } = useTheme();
+  const insets = useSafeAreaInsets();
+  // The toolbar sits on the keyboard while it is up; otherwise it keeps clear of the navigation bar.
+  const [keyboardUp, setKeyboardUp] = useState(false);
+  useEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', () => setKeyboardUp(true));
+    const hidden = Keyboard.addListener('keyboardDidHide', () => setKeyboardUp(false));
+    return () => {
+      shown.remove();
+      hidden.remove();
+    };
+  }, []);
   const isFocused = useScreenFocused();
   useScreenContext('task-detail', isFocused);
   const { blurActiveInput } = useKeyboard();
@@ -247,19 +303,24 @@ function TaskEditor({ task }: { task: Task }) {
   const [title, setTitle] = useState(task.title);
   const [notes, setNotes] = useState(task.notes ?? '');
   const [subtaskText, setSubtaskText] = useState('');
-  const [subtaskPlain, setSubtaskPlain] = useState(false);
+  // New subtasks are taken as typed; reading a date or priority out of the text is opt-in per entry (적용).
+  const [subtaskParse, setSubtaskParse] = useState(false);
+  const [subtaskMenu, setSubtaskMenu] = useState<Task | null>(null);
   const [editingSubId, setEditingSubId] = useState<string | null>(null);
   const [editingSubTitle, setEditingSubTitle] = useState('');
   // The subtask being edited and its draft, read by blur/submit handlers that may run after the next edit started.
   const editingSubRef = useRef<{ id: string; draft: string } | null>(null);
   const [newTag, setNewTag] = useState('');
   const [sheet, setSheet] = useState<ModalKind>(null);
-  const [optionsOpen, setOptionsOpen] = useState(false);
   const [showCompletedSubs, setShowCompletedSubs] = useState(true);
   const [done, setDone] = useState(false);
   const titleInput = useRef<TextInputInstance>(null);
   const notesInput = useRef<TextInputInstance>(null);
   const subtaskInput = useRef<TextInputInstance>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  // The subtask list is sortable: holding a row locks this ScrollView so the finger moves the row, not the page.
+  const { context: sortScroll, scrollEnabled, onScroll } = useSortScroll(scrollRef);
+  const promoteSubtask = usePromoteSubtask();
   // Prevents unmount auto-save from firing a stale PATCH after the user explicitly deleted or completed a one-off task.
   const skipSave = useRef(false);
 
@@ -281,10 +342,11 @@ function TaskEditor({ task }: { task: Task }) {
   const due = formatDue(task, personalPrefs.timeFormat);
   const repeat = describeRecurrence(task.recurrence_rule, task.recurrence_mode);
   const durationLabel = task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;
+  const late = !!due && isPastDue(task);
 
   const subtaskPreview = useMemo(() => {
     const raw = subtaskText.trim();
-    if (!raw || subtaskPlain || raw.includes('\n')) return null;
+    if (!raw || raw.includes('\n')) return null;
     try {
       const tz = deviceTimeZone();
       const { task: parsed, tokens } = analyzeTask({ text: raw, timezone: tz });
@@ -298,10 +360,12 @@ function TaskEditor({ task }: { task: Task }) {
     } catch {
       return null;
     }
-  }, [subtaskText, subtaskPlain, personalPrefs.timeFormat]);
+  }, [subtaskText, personalPrefs.timeFormat]);
 
   // Compact reminder summary for the metadata pill.
   const { label: reminderLabel, off: reminderOff } = reminderSummary(reminderOverrides.tasks[task.id], reminderSettings, task.all_day);
+  // An alert of its own (not the default) is worth a chip; the default one lives in the date sheet.
+  const showReminderChip = Platform.OS !== 'web' && !!task.due_at && reminderOverrides.tasks[task.id] !== undefined;
 
   const saveTitle = () => {
     if (skipSave.current) return;
@@ -361,18 +425,18 @@ function TaskEditor({ task }: { task: Task }) {
     if (raw.includes('\n')) {
       const lines = parseChecklistLines(raw);
       if (lines.length === 0) return;
-      lines.forEach((line, index) => createSubtaskLine(line, basePos + index * 1024, subtaskPlain));
+      lines.forEach((line, index) => createSubtaskLine(line, basePos + index * 1024, !subtaskParse));
       haptic.success();
       setSubtaskText('');
-      setSubtaskPlain(false);
+      setSubtaskParse(false);
       if (lines.length > 1) showToast(`하위 작업 ${lines.length}개를 추가했습니다.`);
       subtaskInput.current?.focus();
       return;
     }
-    createSubtaskLine(raw, basePos, subtaskPlain);
+    createSubtaskLine(raw, basePos, !subtaskParse);
     haptic.success();
     setSubtaskText('');
-    setSubtaskPlain(false);
+    setSubtaskParse(false);
     subtaskInput.current?.focus();
   };
 
@@ -381,20 +445,20 @@ function TaskEditor({ task }: { task: Task }) {
       const lines = parseChecklistLines(next);
       if (lines.length >= 2) {
         const basePos = nextPosition(subtasks);
-        lines.forEach((line, index) => createSubtaskLine(line, basePos + index * 1024, subtaskPlain));
+        lines.forEach((line, index) => createSubtaskLine(line, basePos + index * 1024, !subtaskParse));
         haptic.success();
         setSubtaskText('');
-        setSubtaskPlain(false);
+        setSubtaskParse(false);
         showToast(`하위 작업 ${lines.length}개를 추가했습니다.`);
         subtaskInput.current?.focus();
         return;
       }
       setSubtaskText(lines[0] ?? '');
-      if (!lines[0]) setSubtaskPlain(false);
+      if (!lines[0]) setSubtaskParse(false);
       return;
     }
     setSubtaskText(next);
-    if (!next) setSubtaskPlain(false);
+    if (!next) setSubtaskParse(false);
   };
 
   const saveSubDraft = (edit: { id: string; draft: string }) => {
@@ -427,6 +491,24 @@ function TaskEditor({ task }: { task: Task }) {
     if (focusNext) {
       setTimeout(() => subtaskInput.current?.focus(), 20);
     }
+  };
+
+  // While a subtask is being renamed, its list stays put (a long press in the field selects text).
+  const sortable = editingSubId === null;
+  const openSubtaskMenu = (sub: Task) => {
+    const edit = editingSubRef.current;
+    if (edit) commitInlineSubtaskEdit(byId.get(edit.id) ?? sub, false);
+    setSubtaskMenu(sub);
+  };
+
+  // 상위 할 일로 분리 for this subtask: what was typed lands first, the copy takes it along, and the screen closes (the
+  // original is hidden until the undo toast goes).
+  const splitOff = () => {
+    saveTitle();
+    saveNotes();
+    skipSave.current = true;
+    promoteSubtask({ ...task, title: title.trim() || task.title, notes: notes.trim() ? notes : null });
+    safeBack();
   };
 
   const handleToggleMit = () => {
@@ -483,7 +565,7 @@ function TaskEditor({ task }: { task: Task }) {
       flow.complete(task);
       if (!onScreen.current) return;
       if (task.recurrence_rule) setDone(false);
-      else router.back();
+      else safeBack();
     }, 240);
   };
 
@@ -531,7 +613,7 @@ function TaskEditor({ task }: { task: Task }) {
     skipSave.current = true;
     setSheet(null);
     flow.remove(task);
-    router.back();
+    safeBack();
   };
 
   useKeyHandler(
@@ -553,7 +635,7 @@ function TaskEditor({ task }: { task: Task }) {
           saveNotes();
           blurActiveInput();
         } else {
-          router.back();
+          safeBack();
         }
         return true;
       }
@@ -619,12 +701,12 @@ function TaskEditor({ task }: { task: Task }) {
         if (!event.repeat) {
           skipSave.current = true;
           flow.remove(task);
-          router.back();
+          safeBack();
         }
         return true;
       }
       if (matchesCombo(event, 'backspace')) {
-        if (!event.repeat) router.back();
+        if (!event.repeat) safeBack();
         return true;
       }
       return false;
@@ -686,22 +768,22 @@ function TaskEditor({ task }: { task: Task }) {
   return (
     <Screen>
       <View style={styles.bar}>
-        <IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />
+        <IconButton name="arrow-left" label="뒤로" onPress={safeBack} />
         {parent ? (
           <Pressable
             accessibilityRole="button" accessibilityLabel={'상위 할 일 ' + parent.title + ' 열기'}
             onPress={() => router.replace({ pathname: '/task/[id]', params: { id: parent.id } })}
             style={({ pressed }) => [styles.crumb, { opacity: pressed ? 0.6 : 1 }]}>
             <Icon name="corner-left-up" size={14} color={colors.textMuted} />
-            <Txt variant="smallStrong" tone="muted" numberOfLines={1}>{parent.title}</Txt>
+            <Txt variant="smallStrong" tone="muted" numberOfLines={1} style={styles.crumbText}>{parent.title}</Txt>
           </Pressable>
         ) : (
           <Pressable
             accessibilityRole="button" accessibilityLabel="목록·섹션 바꾸기"
             onPress={() => setSheet('project')}
             style={({ pressed }) => [styles.crumb, { opacity: pressed ? 0.6 : 1 }]}>
-            <Icon name={projectName ? (projMeta?.icon ?? 'hash') : 'inbox'} size={14} color={colors.textFaint} />
-            <Txt variant="smallStrong" tone="muted" numberOfLines={1}>
+            <Icon name={projectName ? (projMeta?.icon ?? 'hash') : 'inbox'} size={14} color={listColor(projMeta?.color, isDark) ?? colors.textFaint} />
+            <Txt variant="smallStrong" tone="muted" numberOfLines={1} style={styles.crumbText}>
               {projectName ? (sectionName ? `${projectName} · ${sectionName}` : projectName) : '미분류'}
             </Txt>
             <Icon name="chevron-down" size={13} color={colors.textFaint} />
@@ -711,26 +793,60 @@ function TaskEditor({ task }: { task: Task }) {
         <IconButton name="more-horizontal" label="더 보기" color={colors.textMuted} onPress={() => setSheet('more')} />
       </View>
 
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={{ paddingBottom: space.xxl * 2 }} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}><SortScrollContext.Provider value={sortScroll}>
+        <GestureScrollView
+          ref={scrollRef} scrollEnabled={scrollEnabled} onScroll={onScroll} scrollEventThrottle={16}
+          contentContainerStyle={{ paddingBottom: space.xl }} keyboardShouldPersistTaps="handled">
+          {/* Meta line: done · when (date, time, repeat; the sheet also holds duration and the alert) · priority flag. */}
+          <View style={styles.meta}>
+            <Checkbox checked={done} size={22} priority={task.priority} onPress={complete} label="완료" />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={due ? `일정 ${due}${repeat ? ', ' + repeat : ''} 바꾸기` : '날짜 · 시간 · 반복 정하기'}
+              onPress={() => {
+                haptic.tap();
+                setSheet('schedule');
+              }}
+              style={({ pressed }) => [
+                styles.when,
+                { backgroundColor: due && !late ? colors.accentSoft : colors.surfaceMuted, opacity: pressed ? 0.7 : 1 },
+              ]}>
+              <Icon name="calendar" size={14} color={late ? colors.danger : due ? colors.accentText : colors.textMuted} />
+              <Txt variant="smallStrong" tone={late ? 'danger' : due ? 'accent' : 'muted'} numberOfLines={1} style={styles.whenText}>
+                {due ?? '날짜 · 시간'}
+              </Txt>
+              {repeat ? (
+                <>
+                  <Icon name="repeat" size={12} color={due && !late ? colors.accentText : colors.textMuted} />
+                  <Txt variant="small" tone={due && !late ? 'accent' : 'muted'} numberOfLines={1} style={styles.whenRepeat}>{repeat}</Txt>
+                </>
+              ) : null}
+            </Pressable>
+            <View style={{ flex: 1 }} />
+            <Pressable
+              accessibilityRole="button" accessibilityLabel={priorityA11y(task.priority)} hitSlop={6}
+              onPress={() => {
+                haptic.tap();
+                setSheet('priority');
+              }}
+              style={({ pressed }) => [styles.flag, pressed && { backgroundColor: colors.surfaceMuted }]}>
+              <Icon name="flag" size={20} color={task.priority < 4 ? priorityTone(colors, task.priority).mark : colors.textFaint} />
+            </Pressable>
+          </View>
+
           <View style={styles.hero}>
-            <View style={styles.titleRow}>
-              <View style={{ paddingTop: 4 }}>
-                <Checkbox checked={done} size={24} onPress={complete} label="완료" />
-              </View>
-              <TextInput
-                ref={titleInput}
-                value={title} onChangeText={setTitle} onBlur={saveTitle} multiline submitBehavior="blurAndSubmit" maxLength={500}
-                accessibilityLabel="제목" placeholder="제목" placeholderTextColor={colors.textFaint}
-                style={[type.heading, taskTitleFace, { flex: 1, color: colors.text, padding: 0, textAlignVertical: 'top' }]} />
-            </View>
+            <TextInput
+              ref={titleInput}
+              value={title} onChangeText={setTitle} onBlur={saveTitle} multiline submitBehavior="blurAndSubmit" maxLength={500}
+              accessibilityLabel="제목" placeholder="제목" placeholderTextColor={colors.textFaint}
+              style={[type.heading, styles.title, { color: colors.text }, NO_WEB_OUTLINE]} />
             <TextInput
               ref={notesInput}
               value={notes} onChangeText={setNotes} onBlur={saveNotes} multiline maxLength={10000}
-              placeholder="메모 추가" placeholderTextColor={colors.textFaint} accessibilityLabel="메모"
-              style={[type.body, styles.notes, { color: colors.textMuted }]} />
+              placeholder="메모" placeholderTextColor={colors.textFaint} accessibilityLabel="메모"
+              style={[type.body, styles.notes, { color: colors.textMuted }, NO_WEB_OUTLINE]} />
             {noteLinks.length > 0 ? (
-              <View style={styles.noteLinks}>
+              <View style={styles.chipLine}>
                 {noteLinks.map((url) => (
                   <Pressable
                     key={url}
@@ -752,219 +868,180 @@ function TaskEditor({ task }: { task: Task }) {
                 ))}
               </View>
             ) : null}
-          </View>
-
-          <View style={[styles.pillsWrap, { borderBottomColor: colors.border }]}>
-            <View style={styles.pills}>
-              <Chip
-                icon="calendar"
-                label={due ?? '일정'}
-                selected={!!due && !isPastDue(task)}
-                tone={!due ? undefined : isPastDue(task) ? 'danger' : 'set'}
-                onPress={() => setSheet('schedule')} />
-              <Chip
-                icon={task.priority < 4 ? undefined : 'flag'}
-                label={task.priority < 4 ? `${priorityMark(task.priority)} ${priorityLabel(task.priority)}` : '우선순위'}
-                selected={task.priority < 4}
-                accessibilityLabel={priorityA11y(task.priority)}
-                onPress={() => setSheet('priority')} />
-              <Chip
-                icon="play"
-                label="집중"
-                accessibilityLabel="집중 시작"
-                tone="set"
-                onPress={() => openFocus(true)} />
-              {!parent && isMit ? (
-                <Chip icon="star" label="핵심" accessibilityLabel="오늘의 핵심 해제" selected onPress={handleToggleMit} />
-              ) : null}
-              {durationLabel ? (
-                <Chip icon="clock" label={durationLabel} tone="set" onPress={() => setSheet('duration')} />
-              ) : null}
-              {repeat ? (
-                <Chip icon="repeat" label={repeat} tone="set" onPress={() => setSheet('repeat')} />
-              ) : null}
-              {Platform.OS !== 'web' && task.due_at && reminderOverrides.tasks[task.id] !== undefined ? (
-                <Chip
-                  icon={reminderOff ? 'bell-off' : 'bell'}
-                  label={reminderLabel}
-                  tone={reminderOff ? undefined : 'set'}
-                  onPress={() => setSheet('reminder')} />
-              ) : null}
-              {!parent && startLabel ? (
-                <Chip icon="link" label={startLabel} tone="set" onPress={() => setSheet('after')} />
-              ) : null}
-              {attachedTags.map((tag) => (
-                <Chip key={tag.id} label={'#' + tag.name} tone="set" onPress={() => setSheet('tags')} />
-              ))}
-              <Chip
-                icon={optionsOpen ? 'chevron-up' : 'sliders'}
-                label={optionsOpen ? '접기' : '옵션'}
-                accessibilityLabel={optionsOpen ? '추가 옵션 접기' : '추가 옵션 보기'}
-                selected={optionsOpen}
-                onPress={() => setOptionsOpen((open) => !open)} />
-            </View>
-
-            {optionsOpen ? (
-              <View style={[styles.optionsCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                {!parent ? (
-                  <Row
-                    icon="star"
-                    label="오늘의 핵심"
-                    detail={isMit ? '고정됨' : '꺼짐'}
-                    trailing={isMit ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
-                    onPress={handleToggleMit} />
+            {/* What is set beyond the meta line and the toolbar: a subtask's way out, 핵심, an own alert, tags. */}
+            {parent || isMit || showReminderChip || attachedTags.length ? (
+              <View style={styles.chipLine}>
+                {parent ? <Chip icon="corner-left-up" label="상위 할 일로 분리" onPress={splitOff} /> : null}
+                {!parent && isMit ? (
+                  <Chip icon="star" label="핵심" accessibilityLabel="오늘의 핵심 해제" selected onPress={handleToggleMit} />
                 ) : null}
-                {!parent ? (
-                  <Row
-                    icon="link"
-                    label="시작 조건"
-                    detail={startLabel ?? '없음'}
-                    trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
-                    onPress={() => setSheet('after')} />
-                ) : null}
-                <Row
-                  icon="clock"
-                  label="소요 시간"
-                  detail={durationLabel ?? '없음'}
-                  trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
-                  onPress={() => setSheet('duration')} />
-                <Row
-                  icon="repeat"
-                  label="반복"
-                  detail={repeat ?? '없음'}
-                  trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
-                  onPress={() => setSheet('repeat')} />
-                {Platform.OS !== 'web' && task.due_at ? (
-                  <Row
-                    icon={reminderOff ? 'bell-off' : 'bell'}
-                    label="알림"
-                    detail={reminderLabel}
-                    trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                {showReminderChip ? (
+                  <Chip
+                    icon={reminderOff ? 'bell-off' : 'bell'} label={reminderLabel} tone={reminderOff ? undefined : 'set'}
                     onPress={() => setSheet('reminder')} />
                 ) : null}
-                <Row
-                  icon="tag"
-                  label="태그"
-                  detail={attachedTags.length ? attachedTags.map((t) => `#${t.name}`).join(' ') : '없음'}
-                  trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
-                  onPress={() => setSheet('tags')} />
+                {attachedTags.map((tag) => (
+                  <Chip key={tag.id} label={'@' + tag.name} tone="set" onPress={() => setSheet('tags')} />
+                ))}
               </View>
             ) : null}
           </View>
 
-          <View style={styles.subtaskHeader}>
-            <Txt variant="section" tone="muted">하위 작업</Txt>
-            {totalSubtasks > 0 ? (
-              <Txt variant="caption" tone="faint" tabular>
-                {completedSubtasks.length > 0 ? `${completedSubtasks.length}/${totalSubtasks}` : String(totalSubtasks)}
-              </Txt>
-            ) : null}
-            <View style={{ flex: 1 }} />
-            {completedSubtasks.length > 0 ? (
-              <Pressable
-                accessibilityRole="button" accessibilityLabel="완료한 하위 작업 체크 모두 해제" hitSlop={8}
-                onPress={() => {
-                  haptic.tap();
-                  flow.resetChecklist(completedSubtasks);
-                }}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 4, opacity: pressed ? 0.6 : 1 })}>
-                <Icon name="rotate-ccw" size={12} color={colors.accentText} />
-                <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>체크 해제</Txt>
-              </Pressable>
-            ) : null}
-          </View>
-
-          {totalSubtasks > 0 ? (
-            <View style={styles.progressWrap}>
-              <ProgressBar value={progressRatio} color={colors.accent} height={4} />
-            </View>
-          ) : null}
-
-          {subtasks.map((sub) => (
-            <InlineSubtaskRow
-              key={sub.id}
-              sub={sub}
-              timeFormat={personalPrefs.timeFormat}
-              editing={editingSubId === sub.id}
-              draftTitle={editingSubTitle}
-              onStartEdit={() => startInlineSubtaskEdit(sub)}
-              onChangeDraft={changeSubDraft}
-              onCommitEdit={(focusNext) => commitInlineSubtaskEdit(sub, focusNext)}
-              onComplete={() => flow.complete(sub)}
-              onDelete={() => flow.remove(sub)}
-              onOpenDetail={() => router.push({ pathname: '/task/[id]', params: { id: sub.id } })} />
-          ))}
-
-          <View style={[styles.inlineAdd, { borderBottomColor: colors.border }]}>
-            <Icon name="plus" size={18} color={colors.textMuted} />
-            <TextInput
-              ref={subtaskInput}
-              value={subtaskText}
-              onChangeText={handleSubtaskChange}
-              placeholder="하위 작업 추가"
-              placeholderTextColor={colors.textFaint}
-              multiline
-              returnKeyType="done"
-              submitBehavior="submit"
-              onSubmitEditing={addSubtask}
-              maxLength={2000}
-              accessibilityLabel="하위 작업 추가"
-              style={[type.body, { flex: 1, color: colors.text, paddingVertical: 12 }]} />
-            {subtaskText.trim() ? (
-              <Pressable
-                accessibilityRole="button" accessibilityLabel="하위 작업 저장" onPress={addSubtask} hitSlop={8}
-                style={({ pressed }) => [styles.inlineSend, { backgroundColor: colors.accent, opacity: pressed ? 0.7 : 1 }]}>
-                <Icon name="arrow-up" size={16} color={colors.onAccent} />
-              </Pressable>
-            ) : null}
-          </View>
-          {subtaskPreview ? (
-            <View style={[styles.subPreview, { backgroundColor: colors.surfaceMuted }]}>
-              <Txt variant="caption" numberOfLines={1} style={{ flex: 1 }}>
-                자동 인식 · {subtaskPreview.summary}
-              </Txt>
-              <Pressable hitSlop={8} onPress={() => setSubtaskPlain(true)}>
-                <Txt variant="caption" tone="muted" style={{ fontWeight: '600' }}>그대로 입력</Txt>
-              </Pressable>
-            </View>
-          ) : null}
-
-          {completedSubtasks.length > 0 ? (
-            <View style={{ marginTop: space.md }}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`완료한 하위 작업 ${completedSubtasks.length}개 ${showCompletedSubs ? '접기' : '펼치기'}`}
-                onPress={() => {
-                  haptic.tap();
-                  setShowCompletedSubs((open) => !open);
-                }}
-                style={({ pressed }) => [styles.completedToggle, { opacity: pressed ? 0.6 : 1 }]}>
-                <Icon name={showCompletedSubs ? 'chevron-down' : 'chevron-right'} size={15} color={colors.textFaint} />
-                <Txt variant="smallStrong" tone="muted" tabular>완료한 작업 {completedSubtasks.length}</Txt>
-              </Pressable>
-              {showCompletedSubs ? completedSubtasks.map((sub) => (
-                <View key={sub.id} style={styles.completedSubRow}>
-                  <Checkbox
-                    checked done size={20}
+          <SectionCard
+            style={styles.subCard}
+            header={(
+              <View style={styles.subtaskHeader}>
+                <Txt variant="section" tone="muted" accessibilityRole="header">하위 작업</Txt>
+                {totalSubtasks > 0 ? (
+                  <Txt variant="small" tone="faint" tabular>{`${completedSubtasks.length}/${totalSubtasks}`}</Txt>
+                ) : null}
+                <View style={{ flex: 1 }} />
+                {completedSubtasks.length > 0 ? (
+                  <Pressable
+                    accessibilityRole="button" accessibilityLabel="완료한 하위 작업 체크 모두 해제" hitSlop={8}
                     onPress={() => {
                       haptic.tap();
-                      flow.reopen(sub);
+                      flow.resetChecklist(completedSubtasks);
                     }}
-                    label={sub.title + ' 완료 취소'} />
-                  <View style={[styles.completedSubBody, { borderBottomColor: colors.border }]}>
-                    <Text numberOfLines={2} style={[type.taskTitle as TextStyle, taskTitleFace, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
-                      {sub.title}
-                    </Text>
-                    <IconButton
-                      name="trash-2" label={sub.title + ' 삭제'} size={15} color={colors.textFaint}
-                      onPress={() => flow.remove(sub)} style={{ width: 32, height: 32 }} />
-                  </View>
-                </View>
-              )) : null}
+                    style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 4, opacity: pressed ? 0.6 : 1 })}>
+                    <Icon name="rotate-ccw" size={12} color={colors.accentText} />
+                    <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>체크 해제</Txt>
+                  </Pressable>
+                ) : null}
+              </View>
+            )}>
+            {totalSubtasks > 0 ? (
+              <View style={styles.progressWrap}>
+                <ProgressBar value={progressRatio} color={colors.accent} height={3} />
+              </View>
+            ) : null}
+
+            {subtasks.length ? (
+              <SortableList
+                items={subtasks} keyOf={(sub) => sub.id} enabled={sortable}
+                onReorder={(ordered, moved) => flow.reorder(positionsFor(ordered, moved))}
+                onHold={openSubtaskMenu}
+                renderItem={(sub) => (
+                  <InlineSubtaskRow
+                    sub={sub}
+                    timeFormat={personalPrefs.timeFormat}
+                    editing={editingSubId === sub.id}
+                    draftTitle={editingSubTitle}
+                    showHandle={sortable && subtasks.length > 1}
+                    onStartEdit={() => startInlineSubtaskEdit(sub)}
+                    onChangeDraft={changeSubDraft}
+                    onCommitEdit={(focusNext) => commitInlineSubtaskEdit(sub, focusNext)}
+                    onComplete={() => flow.complete(sub)}
+                    onDelete={() => flow.remove(sub)}
+                    onMenu={() => openSubtaskMenu(sub)}
+                    onLongPress={sortable ? undefined : () => openSubtaskMenu(sub)} />
+                )} />
+            ) : null}
+
+            <View style={styles.inlineAdd}>
+              <Icon name="plus" size={18} color={colors.textMuted} />
+              <TextInput
+                ref={subtaskInput}
+                value={subtaskText}
+                onChangeText={handleSubtaskChange}
+                placeholder="하위 작업 추가"
+                placeholderTextColor={colors.textFaint}
+                multiline
+                returnKeyType="done"
+                submitBehavior="submit"
+                onSubmitEditing={addSubtask}
+                maxLength={2000}
+                accessibilityLabel="하위 작업 추가"
+                style={[type.body, { flex: 1, color: colors.text, paddingVertical: 11 }, NO_WEB_OUTLINE]} />
+              {subtaskText.trim() ? (
+                <Pressable
+                  accessibilityRole="button" accessibilityLabel="하위 작업 저장" onPress={addSubtask} hitSlop={8}
+                  style={({ pressed }) => [styles.inlineSend, { backgroundColor: colors.accent, opacity: pressed ? 0.7 : 1 }]}>
+                  <Icon name="arrow-up" size={16} color={colors.onAccent} />
+                </Pressable>
+              ) : null}
             </View>
-          ) : null}
-        </ScrollView>
-      </KeyboardAvoidingView>
+            {subtaskPreview ? (
+              <View style={[styles.subPreview, { backgroundColor: colors.surfaceMuted }]}>
+                <Txt variant="caption" tone={subtaskParse ? 'default' : 'muted'} numberOfLines={1} style={{ flex: 1 }}>
+                  {(subtaskParse ? '자동 인식 · ' : '날짜·우선순위 인식 가능 · ') + subtaskPreview.summary}
+                </Txt>
+                <Pressable
+                  accessibilityRole="button" accessibilityLabel={subtaskParse ? '입력한 그대로 추가' : '인식한 날짜와 우선순위 적용'}
+                  hitSlop={8} onPress={() => setSubtaskParse((on) => !on)}>
+                  <Txt variant="caption" tone={subtaskParse ? 'muted' : 'accent'} style={{ fontWeight: '600' }}>
+                    {subtaskParse ? '그대로 입력' : '적용'}
+                  </Txt>
+                </Pressable>
+              </View>
+            ) : null}
+
+            {completedSubtasks.length > 0 ? (
+              <View style={[styles.completedWrap, { borderTopColor: colors.border }]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`완료한 하위 작업 ${completedSubtasks.length}개 ${showCompletedSubs ? '접기' : '펼치기'}`}
+                  onPress={() => {
+                    haptic.tap();
+                    setShowCompletedSubs((open) => !open);
+                  }}
+                  style={({ pressed }) => [styles.completedToggle, { opacity: pressed ? 0.6 : 1 }]}>
+                  <Icon name={showCompletedSubs ? 'chevron-down' : 'chevron-right'} size={15} color={colors.textFaint} />
+                  <Txt variant="smallStrong" tone="muted" tabular>완료한 작업 {completedSubtasks.length}</Txt>
+                </Pressable>
+                {showCompletedSubs ? completedSubtasks.map((sub, index) => (
+                  <View key={sub.id} style={styles.completedSubRow}>
+                    <Checkbox
+                      checked done size={18} priority={sub.priority}
+                      onPress={() => {
+                        haptic.tap();
+                        flow.reopen(sub);
+                      }}
+                      label={sub.title + ' 완료 취소'} />
+                    <View
+                      style={[
+                        styles.completedSubBody,
+                        { borderBottomColor: colors.border },
+                        index === completedSubtasks.length - 1 && { borderBottomWidth: 0 },
+                      ]}>
+                      <Text numberOfLines={2} style={[type.taskTitle as TextStyle, taskTitleFace, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
+                        {sub.title}
+                      </Text>
+                      <IconButton
+                        name="trash-2" label={sub.title + ' 삭제'} size={15} color={colors.textFaint}
+                        onPress={() => flow.remove(sub)} style={{ width: 32, height: 32 }} />
+                    </View>
+                  </View>
+                )) : null}
+              </View>
+            ) : null}
+          </SectionCard>
+        </GestureScrollView>
+
+        {/* Bottom toolbar: rides on the keyboard when it is up, above the navigation bar when it is not. */}
+        <View
+          style={[
+            styles.toolbar,
+            { backgroundColor: colors.surface, borderTopColor: colors.border, paddingBottom: keyboardUp ? 0 : insets.bottom },
+          ]}>
+          <ToolbarButton
+            icon="at-sign" label={attachedTags.length ? `태그 ${attachedTags.length}` : '태그'} set={attachedTags.length > 0}
+            accessibilityLabel={attachedTags.length ? `태그 ${attachedTags.map((t) => '@' + t.name).join(' ')}` : '태그 달기'}
+            onPress={() => setSheet('tags')} />
+          <ToolbarButton
+            icon="clock" label={durationLabel ?? '소요 시간'} set={!!durationLabel}
+            accessibilityLabel={durationLabel ? `소요 시간 ${durationLabel}` : '소요 시간 정하기'}
+            onPress={() => setSheet('duration')} />
+          {parent ? null : (
+            <ToolbarButton
+              icon="link" label={startLabel ?? '시작 조건'} set={!!startLabel}
+              accessibilityLabel={startLabel ? `시작 조건 ${startLabel}` : '시작 조건 정하기'}
+              onPress={() => setSheet('after')} />
+          )}
+          <View style={{ flex: 1 }} />
+          <ToolbarButton icon="play" label="집중" accent accessibilityLabel="집중 시작" onPress={() => openFocus(true)} />
+        </View>
+      </SortScrollContext.Provider></KeyboardAvoidingView>
 
       <ScheduleSheet task={sheet === 'schedule' ? task : null} onClose={() => setSheet(null)} onPick={flow.reschedule} />
       <RepeatSheet
@@ -1019,23 +1096,13 @@ function TaskEditor({ task }: { task: Task }) {
         onChange={(link) => setTaskLink(task.id, link)} onClose={() => setSheet(null)} />
 
       <Sheet visible={sheet === 'priority'} onClose={() => setSheet(null)} title="우선순위">
-        {priorities.map((item) => {
-          const active = task.priority === item.value;
-          return (
-            <Pressable
-              key={item.value} accessibilityRole="button" accessibilityLabel={item.label}
-              onPress={() => {
-                haptic.tap();
-                flow.update(task.id, { priority: item.value });
-                setSheet(null);
-              }}
-              style={({ pressed }) => [styles.sheetRow, { opacity: pressed ? 0.6 : 1 }]}>
-              <Txt style={styles.markCell}>{priorityMark(item.value)}</Txt>
-              <Txt style={{ flex: 1 }}>{item.label}</Txt>
-              {active ? <Icon name="check" size={18} color={colors.accentText} /> : null}
-            </Pressable>
-          );
-        })}
+        <PriorityPicker
+          layout="list" value={task.priority}
+          onChange={(priority) => {
+            haptic.tap();
+            flow.update(task.id, { priority });
+            setSheet(null);
+          }} />
       </Sheet>
 
       <Sheet visible={sheet === 'project'} onClose={() => setSheet(null)} title="목록 · 섹션">
@@ -1101,6 +1168,15 @@ function TaskEditor({ task }: { task: Task }) {
       </Sheet>
 
       <Sheet visible={sheet === 'more'} onClose={() => setSheet(null)} title="더 보기">
+        {parent ? null : (
+          <Row
+            icon="star" label="오늘의 핵심" detail={isMit ? '고정됨' : undefined}
+            trailing={isMit ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
+            onPress={() => {
+              setSheet(null);
+              handleToggleMit();
+            }} />
+        )}
         <Row
           icon="copy" label="할 일 복제"
           onPress={duplicateTask} />
@@ -1125,72 +1201,86 @@ function TaskEditor({ task }: { task: Task }) {
           onPress={deleteTask} />
       </Sheet>
       {sheet === 'breakdown' ? <AiBreakdownSheet task={task} visible onClose={() => setSheet(null)} /> : null}
+      <SubtaskMenu task={subtaskMenu} onClose={() => setSubtaskMenu(null)} />
     </Screen>
   );
 }
 
+/** One item of the task screen's bottom toolbar: an icon and a short word, or the value once it is set. */
+function ToolbarButton({ icon, label, set, accent, accessibilityLabel, onPress }: {
+  icon: IconName; label: string; set?: boolean; accent?: boolean; accessibilityLabel: string; onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  const ink = accent ? colors.accentText : set ? colors.text : colors.textMuted;
+  return (
+    <Pressable
+      accessibilityRole="button" accessibilityLabel={accessibilityLabel}
+      onPress={() => {
+        haptic.tap();
+        onPress();
+      }}
+      style={({ pressed }) => [styles.toolButton, pressed && { backgroundColor: colors.surfaceMuted }]}>
+      <Icon name={icon} size={17} color={ink} />
+      <Txt variant="smallStrong" numberOfLines={1} style={[styles.toolLabel, { color: ink }]}>{label}</Txt>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.sm, minHeight: 48, gap: 2 },
-  crumb: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: space.sm, paddingVertical: 6, maxWidth: 200 },
-  markCell: { width: 28, fontWeight: '700' },
-  hero: { paddingHorizontal: space.lg, paddingTop: space.xs, gap: 6 },
-  titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
-  notes: { paddingLeft: 36, paddingVertical: 2, minHeight: 28, textAlignVertical: 'top' },
-  noteLinks: {
-    flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingLeft: 36, paddingTop: 2,
+  bar: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.xs, paddingRight: space.sm, height: 52, gap: 2 },
+  crumb: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: space.sm, paddingVertical: 6, flexShrink: 1, maxWidth: 260 },
+  crumbText: { flexShrink: 1 },
+  meta: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg, paddingRight: space.sm, minHeight: 44 },
+  when: {
+    flexDirection: 'row', alignItems: 'center', gap: 5, height: 32, paddingHorizontal: 10, borderRadius: radius.pill, flexShrink: 1,
   },
+  whenText: { flexShrink: 1 },
+  whenRepeat: { flexShrink: 2 },
+  flag: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  hero: { paddingHorizontal: space.lg, paddingTop: space.xs, paddingBottom: space.md, gap: space.xs },
+  title: { padding: 0, textAlignVertical: 'top' },
+  notes: { paddingVertical: 2, minHeight: 28, textAlignVertical: 'top' },
+  chipLine: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: space.xs },
   noteLinkPill: {
     flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, height: 28,
     borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth,
   },
-  pillsWrap: {
-    paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.md, gap: space.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  pills: {
-    flexDirection: 'row', flexWrap: 'wrap', gap: space.xs,
-  },
-  optionsCard: {
-    borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: space.md, paddingVertical: 2,
-  },
-  subtaskHeader: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: 6,
-  },
-  progressWrap: {
-    paddingHorizontal: space.lg, paddingBottom: space.sm,
-  },
-  subRow: {
-    flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg,
-  },
+  subCard: { marginTop: space.xs },
+  subtaskHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 38 },
+  progressWrap: { paddingHorizontal: space.lg, paddingBottom: space.xs },
+  subRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg },
   subRowBody: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingVertical: 10, paddingRight: space.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 46,
+    flex: 1, flexDirection: 'row', alignItems: 'center', gap: 2, paddingVertical: 8, paddingRight: space.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 44,
   },
-  subTitleTouch: {
-    flex: 1, gap: 2, justifyContent: 'center',
-  },
-  subInlineInput: {
-    flex: 1, paddingVertical: 0, paddingHorizontal: 0,
-  },
-  inlineAdd: {
-    flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, minHeight: 48,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
+  subTitleTouch: { flex: 1, gap: 2, justifyContent: 'center' },
+  subInlineInput: { flex: 1, paddingVertical: 0, paddingHorizontal: 0 },
+  handle: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  inlineAdd: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg, paddingRight: space.md, minHeight: 44 },
   inlineSend: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   subPreview: {
     flexDirection: 'row', alignItems: 'center', gap: space.sm,
-    marginHorizontal: space.lg, marginTop: 6, paddingHorizontal: space.md, paddingVertical: 6, borderRadius: radius.sm,
+    marginHorizontal: space.md, marginBottom: space.xs, paddingHorizontal: space.md, paddingVertical: 6, borderRadius: radius.sm,
   },
-  completedToggle: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingVertical: space.sm,
-  },
-  completedSubRow: {
-    flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg,
-  },
+  completedWrap: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: space.xs },
+  completedToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingVertical: space.sm },
+  completedSubRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg },
   completedSubBody: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 10, paddingRight: space.md,
+    flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 6, paddingRight: space.xs,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  sheetRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48 },
+  toolbar: {
+    flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 48, paddingHorizontal: space.xs,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  toolButton: {
+    flexDirection: 'row', alignItems: 'center', gap: 5, height: 40, paddingHorizontal: 10, borderRadius: radius.sm, flexShrink: 1,
+  },
+  toolLabel: { flexShrink: 1, maxWidth: 120 },
   tagInput: { minHeight: 46, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.md },
+  // The read-only screen of a completed one-off task.
+  doneHero: { paddingHorizontal: space.lg, paddingTop: space.xs, gap: 6 },
+  doneTitleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
+  doneNotes: { paddingLeft: 36, paddingVertical: 2 },
+  doneAction: { paddingHorizontal: CARD_INSET, paddingTop: space.xl },
 });

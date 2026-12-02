@@ -103,7 +103,7 @@ export function FocusLiveNotificationBridge() {
 
 /**
  * Clock-app-inspired top-left live timer pill rendered above non-Focus screens whenever a Pomodoro, Timer,
- * Stopwatch, or Rest break is active, styled in Dayframe's Habitica Royal Purple & Gold / Gem palette.
+ * Stopwatch, or Rest break is active: an elevated neutral pill with an accent progress ring.
  */
 export function FocusLiveTopBar() {
   const visible = useFocusTopBarVisible();
@@ -117,7 +117,7 @@ function FocusLiveTopBarInner() {
   const insets = useSafeAreaInsets();
   const { column } = useLayout();
   const {
-    running, isPaused, isRunningStopwatch, activeMode, rest, onBreak, targetName, shown, ratio, togglePause, endRest,
+    running, isPaused, activeMode, rest, onBreak, targetName, shown, ratio, togglePause, endRest,
   } = useFocusRuntime();
 
   const shouldPulse = !!running && !isPaused && !reduced;
@@ -151,47 +151,15 @@ function FocusLiveTopBarInner() {
   const clampedRatio = Math.max(0, Math.min(1, ratio));
   const strokeDashoffset = RING_CIRCUMFERENCE * (1 - clampedRatio);
 
-  // Palette harmony: Royal Purple + Gold for active focus, Gem Emerald for break, muted elevated for paused.
-  const pillBg = onBreak
-    ? colors.gemSoft
-    : isPaused
-      ? colors.surfaceElevated
-      : colors.rpgHeader;
-  const pillBorder = onBreak
-    ? colors.gem
-    : isPaused
-      ? colors.border
-      : colors.rpgHeaderBorder;
-  const timeColor = onBreak
-    ? colors.gem
-    : isPaused
-      ? colors.text
-      : colors.rpgHeaderText;
-  const labelColor = onBreak
-    ? colors.textMuted
-    : isPaused
-      ? colors.textMuted
-      : colors.rpgHeaderMuted;
-  const ringTrack = onBreak
-    ? colors.border
-    : isPaused
-      ? colors.surfaceMuted
-      : colors.rpgHeaderAlt;
-  const ringArc = onBreak
-    ? colors.gem
-    : isPaused
-      ? colors.textFaint
-      : colors.rpgHeaderGold;
-  const actionBg = onBreak
-    ? colors.surfaceElevated
-    : isPaused
-      ? colors.accent
-      : colors.rpgHeaderAlt;
-  const actionIconColor = onBreak
-    ? colors.gem
-    : isPaused
-      ? colors.onAccent
-      : colors.rpgHeaderText;
+  // A quiet elevated pill: the accent draws only the progress ring while focusing, and tints the pill during a break.
+  const pillBg = onBreak ? colors.accentSoft : colors.surfaceElevated;
+  const pillBorder = colors.border;
+  const timeColor = onBreak ? colors.accentText : isPaused ? colors.textMuted : colors.text;
+  const labelColor = colors.textMuted;
+  const ringTrack = onBreak ? colors.border : colors.surfaceMuted;
+  const ringArc = onBreak ? colors.accentText : isPaused ? colors.textFaint : colors.accent;
+  const actionBg = onBreak ? colors.surfaceElevated : colors.surfaceMuted;
+  const actionIconColor = colors.accentText;
 
   return (
     <View
@@ -249,7 +217,7 @@ function FocusLiveTopBarInner() {
               pointerEvents="none"
               style={[
                 styles.ringDot,
-                { backgroundColor: isRunningStopwatch ? colors.rpgHeaderMp : ringArc },
+                { backgroundColor: ringArc },
                 dotStyle,
               ]}
             />

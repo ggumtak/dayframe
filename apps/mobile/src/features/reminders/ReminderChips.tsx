@@ -95,7 +95,7 @@ function SettingsLine({ text }: { text: string }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
       <Txt variant="small" tone="muted">{text}</Txt>
-      <Pressable accessibilityRole="link" accessibilityLabel="알림 설정 열기" hitSlop={8} onPress={() => router.push('/settings')}>
+      <Pressable accessibilityRole="link" accessibilityLabel="알림 설정 열기" hitSlop={8} onPress={() => router.push('/settings/reminders')}>
         <Txt variant="smallStrong" tone="accent">설정</Txt>
       </Pressable>
     </View>
@@ -130,32 +130,34 @@ function LeadStepper({ unit, value, max, step, onChange }: {
 }
 
 const times = ['07:00', '09:00', '12:00', '18:00', '21:00', '22:00'];
-const timeLabel = (time: string) => {
+export const timeLabel = (time: string) => {
   const hour = Number(time.slice(0, 2));
   return (hour < 12 ? '오전 ' : '오후 ') + (hour % 12 || 12) + '시' + (time.endsWith(':00') ? '' : ' ' + Number(time.slice(3)) + '분');
 };
 
+/** The chips for a habit's daily nudge: 끄기 or one time of day (`HH:MM`). Android only, like every alert. */
+export function HabitReminderTimeChips({ value, onChange }: { value: string | null | undefined; onChange: (time: string | null) => void }) {
+  if (Platform.OS !== 'android') return null;
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+      <Chip icon="bell-off" label="끄기" selected={!value} onPress={() => onChange(null)} />
+      {times.map((time) => (
+        <Chip key={time} label={timeLabel(time)} selected={value === time} onPress={() => onChange(time)} />
+      ))}
+    </View>
+  );
+}
+
+/** Saves a habit's nudge; habit alerts work even with task alerts off, so choosing a time asks for permission itself. */
+export function saveHabitReminder(habitId: string, time: string | null): void {
+  setHabitReminder(habitId, time);
+  if (time) void requestReminderPermission(true);
+}
+
 /** A daily nudge for a habit at a chosen time; it skips a day once the habit is done. */
 export function HabitReminderChips({ habitId }: { habitId: string }) {
   const overrides = useReminderOverrides();
-  if (Platform.OS !== 'android') return null;
-  const own = overrides.habits[habitId];
-  return (
-    <View style={{ gap: space.sm }}>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-        <Chip icon="bell-off" label="끄기" selected={!own} onPress={() => setHabitReminder(habitId, null)} />
-        {times.map((time) => (
-          <Chip
-            key={time} label={timeLabel(time)} selected={own === time}
-            onPress={() => {
-              setHabitReminder(habitId, time);
-              // Habit alerts work even with task alerts off, so they ask for permission themselves.
-              void requestReminderPermission(true);
-            }} />
-        ))}
-      </View>
-    </View>
-  );
+  return <HabitReminderTimeChips value={overrides.habits[habitId]} onChange={(time) => saveHabitReminder(habitId, time)} />;
 }
 
 const styles = StyleSheet.create({

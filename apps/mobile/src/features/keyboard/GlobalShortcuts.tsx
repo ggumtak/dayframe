@@ -18,8 +18,6 @@ function tabRoute(name: TabName): Href {
   switch (name) {
     case 'index':
       return '/';
-    case 'rpg':
-      return '/rpg';
     case 'inbox':
       return '/inbox';
     case 'upcoming':
@@ -57,7 +55,7 @@ export function GlobalShortcuts() {
   const handleKey = useCallback(
     (event: HardwareKeyEvent): boolean => {
       const digit =
-        event.key.length === 1 && event.key >= '1' && event.key <= '7' ? Number(event.key) : 0;
+        event.key.length === 1 && event.key >= '1' && event.key <= '6' ? Number(event.key) : 0;
 
       // Always active, including while editing inside a text input.
       if (matchesCombo(event, 'mod+k')) {
@@ -75,6 +73,13 @@ export function GlobalShortcuts() {
       if (matchesCombo(event, 'mod+f')) {
         if (!event.repeat && segments[0] !== 'search') {
           router.push('/search');
+        }
+        return true;
+      }
+      // Settings by Ctrl/Cmd+, works whether or not single-key shortcuts are on.
+      if (matchesCombo(event, 'mod+,')) {
+        if (!event.repeat && segments[0] !== 'settings') {
+          router.push('/settings');
         }
         return true;
       }
@@ -109,7 +114,7 @@ export function GlobalShortcuts() {
         return true;
       }
 
-      // Single-key shortcuts respect the user's personalization setting.
+      // Single-key shortcuts respect 설정 → 키보드 단축키.
       if (!singleKeyShortcuts) {
         return false;
       }

@@ -1,12 +1,11 @@
-import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
-import { Button, EmptyState, Icon, IconButton, Loading, Txt } from '@/components/ui';
+import { Button, EmptyState, Icon, Loading, safeBack, Txt } from '@/components/ui';
 import { useTasks } from '@/data/tasks';
 import { runAi } from '@/features/ai/client';
-import { AiErrorView, AiLoading, AiScreen, KeyGate, NoteCard, Toggle, UsageLine } from '@/features/ai/components';
+import { AiErrorView, AiLoading, AiScreen, KeyGate, NoteCard, TimeStepper, Toggle, UsageLine } from '@/features/ai/components';
 import { blockChanges, type CheckedPlan, checkPlan, collectCandidates, planWindow } from '@/features/ai/plan';
 import { setAiPrefs, useAiPrefs } from '@/features/ai/prefs';
 import { PLAN_SYSTEM, planUser } from '@/features/ai/prompts';
@@ -17,22 +16,8 @@ import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { deviceTimeZone, formatDurationMinutes, formatTime, instantFor, Temporal } from '@/lib/dates';
 import type { TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { priorityMark } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { radius, space, useTheme } from '@/theme';
-
-const STEP = 30;
-
-function Stepper({ label, value, onChange, min, max }: { label: string; value: number; onChange: (next: number) => void; min: number; max: number }) {
-  const { colors } = useTheme();
-  return (
-    <View style={[styles.stepper, { backgroundColor: colors.surfaceMuted }]}>
-      <Txt variant="small" tone="muted" style={{ flex: 1 }}>{label}</Txt>
-      <IconButton name="minus" label={`${label} 30분 앞당기기`} size={16} onPress={() => onChange(Math.max(min, value - STEP))} />
-      <Txt variant="bodyStrong" style={{ minWidth: 78, textAlign: 'center' }}>{formatTime(value)}</Txt>
-      <IconButton name="plus" label={`${label} 30분 늦추기`} size={16} onPress={() => onChange(Math.min(max, value + STEP))} />
-    </View>
-  );
-}
 
 /** 하루 계획: today's open tasks laid out from now to the end of the day; "적용" sets their times, with one undo. */
 export default function Plan() {
@@ -100,7 +85,7 @@ export default function Plan() {
     showToast(`할 일 ${changing.length}개의 일정을 반영했습니다.`, {
       actionLabel: '실행 취소', onAction: () => undo.forEach((step) => step()),
     });
-    router.back();
+    safeBack();
   };
 
   const { state } = request;
@@ -142,7 +127,7 @@ export default function Plan() {
               </View>
               <View style={{ flex: 1, gap: 2 }}>
                 <Txt variant="body" numberOfLines={2}>
-                  {block.candidate.priority < 4 ? <Txt style={styles.mark}>{priorityMark(block.candidate.priority) + ' '}</Txt> : null}
+                  <PriorityMark priority={block.candidate.priority} />
                   {block.candidate.title}
                 </Txt>
                 {block.fixed ? <Txt variant="caption" tone="muted">기존 시간 유지</Txt>
@@ -173,8 +158,8 @@ export default function Plan() {
   } else {
     body = (
       <>
-        <Stepper label="시작 시간" value={prefs.dayStart} min={0} max={prefs.dayEnd - 60} onChange={(dayStart) => setAiPrefs({ dayStart })} />
-        <Stepper label="종료 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
+        <TimeStepper label="시작 시간" value={prefs.dayStart} min={0} max={prefs.dayEnd - 60} onChange={(dayStart) => setAiPrefs({ dayStart })} />
+        <TimeStepper label="종료 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
         {!span ? (
           <NoteCard icon="moon">오늘 남은 시간이 부족합니다. 종료 시간을 늦춰 보세요.</NoteCard>
         ) : (
@@ -184,7 +169,7 @@ export default function Plan() {
           {candidates.map((candidate) => (
             <View key={candidate.id} style={styles.candidate}>
               <Txt variant="small" style={{ flex: 1 }} numberOfLines={1}>
-                {candidate.priority < 4 ? <Txt variant="small" style={styles.mark}>{priorityMark(candidate.priority) + ' '}</Txt> : null}
+                <PriorityMark priority={candidate.priority} />
                 {candidate.title}
               </Txt>
               <Txt variant="caption" tone={candidate.overdue ? 'danger' : 'faint'}>
@@ -198,16 +183,14 @@ export default function Plan() {
   }
 
   return (
-    <AiScreen title="하루 계획" footer={footer}>
+    <AiScreen title="AI 하루 계획" footer={footer}>
       <KeyGate>{body}</KeyGate>
     </AiScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  stepper: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.md, paddingLeft: space.md, minHeight: 48 },
   block: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, borderBottomWidth: StyleSheet.hairlineWidth },
-  mark: { fontWeight: '700' },
   left: { flexDirection: 'row', gap: space.sm, alignItems: 'flex-start', padding: space.md, borderRadius: radius.md },
   candidate: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 28 },
 });

@@ -968,7 +968,7 @@ export function ThoughtDiaryView({
                   <Txt variant="small" tone="muted">{AI_ERROR_TEXT[promptState.kind].message}</Txt>
                   <View style={styles.promptActionRow}>
                     {KEY_PROBLEM_KINDS.has(promptState.kind) ? (
-                      <Chip label="AI 키 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
+                      <Chip label="AI 비서 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
                     ) : (
                       <Chip label="다시 시도" icon="refresh-cw" onPress={() => void requestAiPrompts()} />
                     )}
@@ -986,7 +986,7 @@ export function ThoughtDiaryView({
                       style={styles.closeTiny} />
                   </View>
                   <View style={styles.promptActionRow}>
-                    <Chip label="AI 키 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
+                    <Chip label="AI 비서 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
                     <Chip label="기본 주제 보기" icon="feather" onPress={showFallbackPrompts} />
                   </View>
                 </View>

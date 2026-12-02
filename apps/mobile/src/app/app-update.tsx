@@ -1,23 +1,29 @@
-import { router } from 'expo-router';
-import { Linking, ScrollView } from 'react-native';
+import { Linking } from 'react-native';
 
-import { Button, Header, IconButton, Screen } from '@/components/ui';
+import { Button, Divider } from '@/components/ui';
+import { useAbout } from '@/features/diagnostics/useAbout';
+import { useScreenContext } from '@/features/keyboard';
+import { InfoRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
 import { UpdateCard } from '@/features/update/UpdateCard';
 import { env } from '@/lib/env';
 import { showToast } from '@/lib/toast';
-import { space } from '@/theme';
 
+/** 앱 업데이트 및 정보: this install's version and running update, the update check, and the release history. */
 export default function AppUpdate() {
+  const about = useAbout();
+  useScreenContext('settings');
   return (
-    <Screen>
-      <Header title="앱 업데이트" left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />} />
-      <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.md }}>
-        <UpdateCard />
-        <Button label="업데이트 기록" kind="ghost" icon="external-link" onPress={() => {
-          void Linking.openURL('https://github.com/' + env.githubRepo + '/releases')
-            .catch(() => showToast('업데이트 기록을 열지 못했습니다.'));
-        }} />
-      </ScrollView>
-    </Screen>
+    <SettingsPage title="앱 업데이트 및 정보">
+      <UpdateCard />
+      <SettingsGroup title="이 앱" list>
+        <InfoRow icon="smartphone" label="버전" value={about.version} />
+        <Divider inset={32} />
+        <InfoRow icon="package" label="실행 중인 업데이트" value={about.update} />
+      </SettingsGroup>
+      <Button label="업데이트 기록" kind="ghost" icon="external-link" onPress={() => {
+        void Linking.openURL('https://github.com/' + env.githubRepo + '/releases')
+          .catch(() => showToast('업데이트 기록을 열지 못했습니다.'));
+      }} />
+    </SettingsPage>
   );
 }

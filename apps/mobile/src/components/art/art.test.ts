@@ -39,7 +39,7 @@ test('header text stays clearly readable on every backdrop colour, every accent,
 });
 
 test('every piece stays within the node budget and resolves every colour', () => {
-  const p = artPalette(sampleTheme('steel', true));
+  const p = artPalette(sampleTheme('blue', true));
   for (const [name, art] of [...Object.entries(ILLUSTRATIONS), ...Object.entries(BACKDROPS)]) {
     assert.ok(nodeCount(art) <= 60, `${name} has ${nodeCount(art)} nodes`);
     for (const node of svgNodes(art, p)) {
@@ -52,7 +52,7 @@ test('every piece stays within the node budget and resolves every colour', () =>
 });
 
 test('the preview SVG carries the same elements the app draws', () => {
-  const p = artPalette(sampleTheme('gold', false));
+  const p = artPalette(sampleTheme('blue', false));
   const svg = toSvgString(ILLUSTRATIONS.EmptyList, p);
   assert.equal((svg.match(/<(rect|circle|ellipse|path|line) /g) ?? []).length, ILLUSTRATIONS.EmptyList.shapes.length);
   assert.ok(svg.includes(`fill="${p.accent}"`));

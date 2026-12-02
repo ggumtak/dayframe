@@ -4,6 +4,7 @@ import { Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, T
 import Svg, { Circle } from 'react-native-svg';
 
 import { Checkbox } from '@/components/Checkbox';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Card, Chip, FoldHeader, Header, Icon, IconButton, ProgressBar, Row, Screen, Segmented, Sheet, Txt } from '@/components/ui';
 import { useDeleteFocus, useFocusSessions } from '@/data/focus';
 import { useHabits } from '@/data/habits';
@@ -14,7 +15,8 @@ import {
 import { MIN_RECORD_SECONDS } from '@/features/focus/model';
 import { useFocusRuntime } from '@/features/focus/runtime';
 import { BreakIdeasCard, BreakIdeasSheet } from '@/features/breakIdeas/BreakIdeas';
-import { RoutineRunEntry } from '@/features/routineRun/RoutineRunEntry';
+import { MinuteControl } from '@/features/focus/MinuteControl';
+import { RoutineBar } from '@/features/routineRun/RoutineBar';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -51,68 +53,6 @@ const sessionSeconds = (session: FocusSession) =>
 /** Stopped within a minute of starting: kept out of the lists so an accidental tap leaves no trace. */
 const isFalseStart = (session: FocusSession) => session.status === 'cancelled' && sessionSeconds(session) < MIN_RECORD_SECONDS;
 
-/** Stepper + direct number input for choosing minutes freely inside `min..max`. */
-function MinuteControl({
-  label, value, min, max, step, unit = '분', onChange,
-}: {
-  label: string; value: number; min: number; max: number; step: number; unit?: string; onChange: (next: number) => void;
-}) {
-  const { colors } = useTheme();
-  const [draft, setDraft] = useState(String(value));
-  const [focused, setFocused] = useState(false);
-
-  const commit = (raw: string) => {
-    const parsed = Number(raw.replace(/[^0-9]/g, ''));
-    const next = raw.trim() ? clampInt(parsed, min, max, value) : value;
-    onChange(next);
-    setDraft(String(next));
-  };
-
-  const bump = (delta: number) => {
-    haptic.tap();
-    const next = clampInt(value + delta, min, max, value);
-    onChange(next);
-    setDraft(String(next));
-  };
-
-  return (
-    <View style={styles.controlRow}>
-      <Txt variant="bodyStrong" style={{ flex: 1 }}>{label}</Txt>
-      <View style={styles.stepper}>
-        <IconButton
-          name="minus" label={`${label} ${step}${unit} 줄이기`} size={18}
-          onPress={() => bump(-step)} style={{ backgroundColor: colors.surfaceMuted, width: 36, height: 36 }} />
-        <View style={[styles.numBox, { borderColor: colors.border, backgroundColor: colors.surface }]}>
-          <TextInput
-            value={focused ? draft : String(value)}
-            onFocus={() => {
-              setFocused(true);
-              setDraft(String(value));
-            }}
-            onChangeText={(next) => {
-              const digits = next.replace(/[^0-9]/g, '');
-              setDraft(digits);
-              if (digits) {
-                const parsed = Number(digits);
-                if (parsed >= min && parsed <= max) onChange(parsed);
-              }
-            }}
-            onBlur={() => {
-              setFocused(false);
-              commit(draft);
-            }}
-            keyboardType="number-pad" returnKeyType="done" maxLength={3} accessibilityLabel={label}
-            style={[type.bodyStrong, { color: colors.text, textAlign: 'center', minWidth: 36, padding: 0 }]} />
-          <Txt variant="small" tone="muted">{unit}</Txt>
-        </View>
-        <IconButton
-          name="plus" label={`${label} ${step}${unit} 늘리기`} size={18}
-          onPress={() => bump(step)} style={{ backgroundColor: colors.surfaceMuted, width: 36, height: 36 }} />
-      </View>
-    </View>
-  );
-}
-
 export default function Focus() {
   const { colors } = useTheme();
   const isFocused = useScreenFocused();
@@ -139,9 +79,21 @@ export default function Focus() {
   const [pickerQuery, setPickerQuery] = useState('');
   const [configuring, setConfiguring] = useState(false);
   const [editingBreakIdeas, setEditingBreakIdeas] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  /** Closes the ⋯ menu, then does what its row says. */
+  const fromMenu = (action: () => void) => () => {
+    setMenuOpen(false);
+    action();
+  };
   const [confirmCancelSessionId, setConfirmCancelSessionId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pickedRecord, setPickedRecord] = useState<FocusSession | null>(null);
+  const [confirmRecordDelete, setConfirmRecordDelete] = useState<FocusSession | null>(null);
+  /**
+   * The linked task just checked off here: it stays on screen as done, with 다른 할 일 연결, instead of the tab
+   * jumping away.
+   */
+  const [doneLink, setDoneLink] = useState<{ task: Task } | null>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const pickerScrollRef = useRef<ScrollViewInstance>(null);
   useTabScrollTop('focus', scrollRef);
@@ -249,10 +201,9 @@ export default function Focus() {
     closePicking();
   };
 
-  const deletePickedRecord = () => {
-    if (!pickedRecord) return;
-    deleteFocus.mutate(pickedRecord.id);
-    setPickedRecord(null);
+  // A focus record is deleted on the server for good, so it is confirmed first rather than offered an undo.
+  const deleteRecord = (record: FocusSession) => {
+    deleteFocus.mutate(record.id);
     showToast('집중 기록을 삭제했습니다.');
   };
 
@@ -261,6 +212,35 @@ export default function Focus() {
   const linkedOpenSubs = linkedTask ? (children.get(linkedTask.id) ?? []) : [];
   const linkedDoneSubs = linkedTask ? (completedChildren.get(linkedTask.id) ?? []) : [];
   const linkedTotalSubs = linkedOpenSubs.length + linkedDoneSubs.length;
+
+  // Still open with the same due time: reopened (here, from the toast, or elsewhere), so no longer shown as done.
+  const doneOpen = doneLink ? byId.get(doneLink.task.id) : undefined;
+  const doneReopened = !!doneOpen && doneOpen.due_at === doneLink?.task.due_at;
+  // Linking something else, or a session for something else, ends the done state.
+  const linkedOther = !!doneLink && ((!!running && running.task_id !== doneLink.task.id) || (!!target && target.id !== doneLink.task.id));
+  const showDone = !!doneLink && !linkedTask && !linkedOther && !doneReopened;
+  const runningRef = useRef(running);
+  useEffect(() => {
+    runningRef.current = running;
+  });
+
+  /** Back to linked and ready to start, when the completion is taken back. */
+  const relink = (task: Task) => {
+    setDoneLink(null);
+    if (!runningRef.current) setTarget({ kind: 'task', id: task.id });
+  };
+
+  const completeLinked = (task: Task) => {
+    flow.complete(task, { onUndo: () => relink(task) });
+    // A running session for it is closed by the runtime (TaskFocusCompletion), which keeps this toast's undo.
+    if (!running && target?.kind === 'task' && target.id === task.id) setTarget(null);
+    setDoneLink({ task });
+  };
+
+  const reopenLinked = (task: Task) => {
+    flow.uncomplete(task, task.due_at);
+    relink(task);
+  };
 
   const rounds = prefs.roundsBeforeLongBreak;
   const round = pomodoroRoundsToday % rounds;
@@ -376,7 +356,7 @@ export default function Focus() {
       }
       return false;
     },
-    { priority: KEY_PRIORITY.screen, enabled: isFocused && !configuring && !picking && !pickedRecord && !confirmCancel },
+    { priority: KEY_PRIORITY.screen, enabled: isFocused && !configuring && !picking && !pickedRecord && !confirmCancel && !menuOpen },
   );
 
   useKeyHandler(
@@ -436,9 +416,10 @@ export default function Focus() {
         return true;
       }
       if (matchesCombo(event, 'delete') || matchesCombo(event, 'backspace')) {
-        if (!event.repeat) {
+        if (!event.repeat && pickedRecord) {
           haptic.warning();
-          deletePickedRecord();
+          setConfirmRecordDelete(pickedRecord);
+          setPickedRecord(null);
         }
         return true;
       }
@@ -469,11 +450,14 @@ export default function Focus() {
     <Screen>
       <Header
         title="집중"
-        right={canConfigure ? (
-          <IconButton name="sliders" label="시간 설정" onPress={() => setConfiguring(true)} color={colors.textMuted} />
-        ) : undefined} />
+        right={(
+          <View style={styles.headerActions}>
+            <IconButton name="more-horizontal" label="더 보기" onPress={() => { haptic.tap(); setMenuOpen(true); }} color={colors.textMuted} />
+            <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
+          </View>
+        )} />
       <ScrollView ref={scrollRef} contentContainerStyle={{ padding: space.lg, paddingBottom: FAB_CLEARANCE, gap: space.lg, alignItems: 'center' }}>
-        {running ? null : <View style={{ alignSelf: 'stretch', marginHorizontal: -space.lg, marginTop: -space.sm }}><RoutineRunEntry /></View>}
+        {running ? null : <View style={{ alignSelf: 'stretch', marginHorizontal: -space.lg, marginTop: -space.sm }}><RoutineBar wake={false} /></View>}
         {goalMinutes > 0 ? (
           <View
             accessibilityLabel={`오늘 집중 ${todayMinutes}분, 목표 ${goalMinutes}분`}
@@ -627,12 +611,8 @@ export default function Focus() {
           <Card style={{ alignSelf: 'stretch', gap: space.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
               <Checkbox
-                checked={false} size={20}
-                onPress={() => {
-                  flow.complete(linkedTask);
-                  if (target?.kind === 'task' && target.id === linkedTask.id) setTarget(null);
-                  router.navigate('/');
-                }} label={linkedTask.title + ' 완료'} />
+                checked={false} size={20} priority={linkedTask.priority}
+                onPress={() => completeLinked(linkedTask)} label={linkedTask.title + ' 완료'} />
               <Pressable accessibilityRole="button" accessibilityLabel={linkedTask.title + ' 자세히 보기'}
                 onPress={() => router.push({ pathname: '/task/[id]', params: { id: linkedTask.id } })}
                 style={{ flex: 1 }}>
@@ -649,7 +629,7 @@ export default function Focus() {
                 {linkedOpenSubs.map((sub) => (
                   <View key={sub.id} style={styles.focusSubRow}>
                     <Checkbox
-                      checked={false} size={18}
+                      checked={false} size={18} priority={sub.priority}
                       onPress={() => flow.complete(sub)} label={sub.title + ' 완료'} />
                     <Txt variant="small" numberOfLines={2} style={{ flex: 1 }}>{sub.title}</Txt>
                   </View>
@@ -657,7 +637,7 @@ export default function Focus() {
                 {linkedDoneSubs.map((sub) => (
                   <View key={sub.id} style={styles.focusSubRow}>
                     <Checkbox
-                      checked done size={18}
+                      checked done size={18} priority={sub.priority}
                       onPress={() => flow.reopen(sub)} label={sub.title + ' 완료 취소'} />
                     <Text numberOfLines={1} style={[type.small as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
                       {sub.title}
@@ -666,6 +646,20 @@ export default function Focus() {
                 ))}
               </View>
             ) : null}
+          </Card>
+        ) : showDone && doneLink ? (
+          <Card style={{ alignSelf: 'stretch', gap: space.sm }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+              <Checkbox
+                checked done size={20} priority={doneLink.task.priority}
+                onPress={() => reopenLinked(doneLink.task)} label={doneLink.task.title + ' 완료 취소'} />
+              <Text numberOfLines={1} style={[type.body as TextStyle, { flex: 1, color: colors.textFaint, textDecorationLine: 'line-through' }]}>
+                {doneLink.task.title}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row' }}>
+              <Chip icon="link" label="다른 할 일 연결" onPress={() => setPicking(true)} />
+            </View>
           </Card>
         ) : null}
 
@@ -740,20 +734,24 @@ export default function Focus() {
 
       <BreakIdeasSheet visible={editingBreakIdeas} onClose={() => setEditingBreakIdeas(false)} />
 
+      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
+        {canConfigure ? (
+          <Row
+            icon="clock" label="타이머 시간"
+            detail={prefs.mode === 'pomodoro' ? `${prefs.focusMinutes}분 · 휴식 ${prefs.shortBreakMinutes}분` : `${prefs.timerMinutes}분`}
+            onPress={fromMenu(() => setConfiguring(true))} />
+        ) : null}
+        {Platform.OS === 'android' ? (
+          <Row icon="shield" label="집중 차단" onPress={fromMenu(() => router.push('/focus-block'))} />
+        ) : null}
+        <Row icon="coffee" label="쉬는 시간에 할 것" onPress={fromMenu(() => setEditingBreakIdeas(true))} />
+        <Row icon="sliders" label="집중 설정" onPress={fromMenu(() => router.push('/settings/focus'))} />
+      </Sheet>
+
       <Sheet visible={configuring} onClose={() => setConfiguring(false)} title={prefs.mode === 'pomodoro' ? '뽀모도로 설정' : '타이머 설정'}>
         <View style={{ gap: space.md }}>
           {prefs.mode === 'pomodoro' ? (
             <>
-              {Platform.OS === 'android' ? (
-                <Button label="집중 앱 차단" icon="shield" kind="secondary" onPress={() => {
-                  setConfiguring(false);
-                  router.push('/focus-block');
-                }} />
-              ) : null}
-              <Button label="쉬는 시간에 할 것" icon="coffee" kind="secondary" onPress={() => {
-                setConfiguring(false);
-                setEditingBreakIdeas(true);
-              }} />
               <MinuteControl
                 label="집중 시간" value={prefs.focusMinutes} min={FOCUS_LIMITS.focus.min} max={FOCUS_LIMITS.focus.max} step={5}
                 onChange={(focusMinutes) => {
@@ -906,12 +904,22 @@ export default function Focus() {
               </Txt>
               <Button
                 label="이 기록 삭제" kind="danger" icon="trash-2"
-                onPress={deletePickedRecord} />
+                onPress={() => {
+                  setConfirmRecordDelete(pickedRecord);
+                  setPickedRecord(null);
+                }} />
               <Button label="닫기" kind="secondary" onPress={() => setPickedRecord(null)} />
             </View>
           );
         })() : null}
       </Sheet>
+
+      <ConfirmSheet
+        visible={!!confirmRecordDelete && !pickedRecord}
+        title="집중 기록을 삭제할까요?"
+        message="집중 합계에서도 빠지며 되돌릴 수 없습니다."
+        onConfirm={() => { if (confirmRecordDelete) deleteRecord(confirmRecordDelete); }}
+        onClose={() => setConfirmRecordDelete(null)} />
     </Screen>
   );
 }
@@ -927,11 +935,7 @@ const styles = StyleSheet.create({
   dialRow: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: space.xl },
   controlsSide: { flex: 1, alignItems: 'center', gap: space.lg },
   controlRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  stepper: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  numBox: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2,
-    borderWidth: 1, borderRadius: radius.md, paddingHorizontal: space.sm, height: 38, minWidth: 72,
-  },
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
   overrideNote: {
     flexDirection: 'row',
     alignItems: 'center',

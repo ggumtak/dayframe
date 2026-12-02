@@ -24,10 +24,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AiIcon } from '@/components/AiIcon';
 import { Icon, IconButton, type IconName, Txt } from '@/components/ui';
 import { useProjects, useTagNames, useTaskIndex } from '@/data/tasks';
+import { openDrawer } from '@/features/drawer/store';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { DENSITIES, type Density } from '@/features/settings/prefs';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
+import { availableScreens, screenKeywords } from '@/features/settings/settingsIndex';
 import { TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { priorityMark } from '@/features/tasks/priority';
@@ -59,12 +61,10 @@ const TAB_ROUTES: Record<TabName, Href> = {
   habits: '/habits',
   focus: '/focus',
   diary: '/diary',
-  rpg: '/rpg',
 };
 
 const TAB_KEYWORDS: Record<TabName, readonly string[]> = {
   index: ['today', '홈', '오늘 할 일'],
-  rpg: ['quest', 'rpg', '퀘스트', '펫', '보스', '상점', '뽑기', '가챠', '장비', '캐릭터'],
   inbox: ['inbox', '프로젝트', '할 일 목록'],
   upcoming: ['upcoming', '달력', '일정', '캘린더'],
   habits: ['habits', '루틴'],
@@ -85,6 +85,8 @@ interface PaletteItem {
   shortcut?: string;
   keywords?: readonly string[];
   keepKeyboard?: boolean;
+  /** Listed only once something is typed (the settings screens: a long list nobody scrolls through). */
+  searchOnly?: boolean;
   task?: Task;
   run: () => void;
 }
@@ -129,7 +131,7 @@ function scoreCommand(item: PaletteItem, rawQuery: string): number {
 }
 
 function filterAndRank(items: readonly PaletteItem[], query: string): PaletteItem[] {
-  if (!query.trim()) return [...items];
+  if (!query.trim()) return items.filter((item) => !item.searchOnly);
   const scored: { item: PaletteItem; score: number; order: number }[] = [];
   items.forEach((item, order) => {
     const score = scoreCommand(item, query);
@@ -244,7 +246,7 @@ function CommandPaletteOverlay() {
         icon: 'play-circle',
         label: '25분 집중 바로 시작',
         keywords: ['focus', '집중', '타이머', '뽀모도로', '25분', '시작'],
-        run: () => navigateTab('/focus?minutes=25&autostart=1' as Href),
+        run: () => navigateTab('/focus?duration=25&autostart=1' as Href),
       },
       {
         id: 'quick:search',
@@ -294,14 +296,6 @@ function CommandPaletteOverlay() {
           if (next) haptic.tap();
           showToast(next ? '진동 피드백을 켰습니다.' : '진동 피드백을 껐습니다.');
         },
-      },
-      {
-        id: 'quick:personalization',
-        group: 'quick',
-        icon: 'sliders',
-        label: '맞춤 설정 열기',
-        keywords: ['personalization', '맞춤', '야행성', '스와이프', '제스처', '설정'],
-        run: () => pushScreen('/personalization'),
       },
       {
         id: 'quick:ai-organize',
@@ -366,6 +360,14 @@ function CommandPaletteOverlay() {
     return [
       ...tabItems,
       {
+        id: 'nav:drawer',
+        group: 'navigate',
+        icon: 'menu',
+        label: '메뉴: 목록 · 태그 · 필터',
+        keywords: ['drawer', 'sidebar', 'menu', '사이드', '서랍', '목록', '태그', '필터'],
+        run: () => openDrawer(),
+      },
+      {
         id: 'nav:completed',
         group: 'navigate',
         icon: 'check-circle',
@@ -406,22 +408,17 @@ function CommandPaletteOverlay() {
         keywords: ['settings', '환경설정'],
         run: () => pushScreen('/settings'),
       },
-      {
-        id: 'nav:appearance',
+      // Every settings screen, found by the settings it holds (the same index as 설정's search bar).
+      ...availableScreens(Platform.OS === 'android').map((screen): PaletteItem => ({
+        id: `nav:settings:${screen.id}`,
         group: 'navigate',
-        icon: 'droplet',
-        label: '외관 설정',
-        keywords: ['appearance', 'theme', '테마', '다크 모드', '라이트 모드', '강조색', '외관', '밀도'],
-        run: () => pushScreen('/appearance'),
-      },
-      {
-        id: 'nav:tab-bar',
-        group: 'navigate',
-        icon: 'sidebar',
-        label: '탭 바 설정',
-        keywords: ['tab bar', '하단 탭', '탭 순서'],
-        run: () => pushScreen('/tab-bar'),
-      },
+        icon: screen.icon,
+        label: screen.title,
+        detail: '설정',
+        searchOnly: true,
+        keywords: screenKeywords(screen.id),
+        run: () => pushScreen(screen.route as Href),
+      })),
     ];
   }, [navigateTab, pushScreen, tabConfig]);
 

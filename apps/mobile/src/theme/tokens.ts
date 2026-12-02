@@ -1,124 +1,105 @@
-// The colour tokens for Dayframe Quest (Habitica RPG × Pet Evolution × Boss Raid).
-// Every UI colour comes from here; free of React Native so node:test checks every contrast pair.
+// The colour tokens: every colour the app draws comes from here (DESIGN.md at the repository root). Free of React
+// Native so node:test can check every pair for contrast.
+//
+// Look: neutral light grey (light) or cool charcoal (dark) surfaces, one accent (blue by default) and a small set of
+// semantic colours: the four priority colours (high red, medium amber, low blue, none grey; plus the matrix's fourth
+// quadrant green) and the overdue/destructive red. Every other colour is a low-chroma cool neutral (OKLCH hue
+// 255–290°); hierarchy comes from text, textMuted and textFaint plus size and weight, not from hue. Cards (`surface`)
+// sit on a slightly deeper canvas (`background`). The two modes are tuned separately, never inverted copies.
 
 import { type AccentColors, accentPalette, type AccentId } from '../features/settings/palettes.ts';
 
 import { mixHex } from './color.ts';
 
 const lightBase = {
-  // Habitica Crisp Day: soft lavender-parchment page with deep plum ink and iconic purple header.
-  background: '#F3F0FA',
-  surface: '#FAF8FF',
-  /** Elevated sheets, toasts and floating chrome. */
-  surfaceElevated: '#FEFDFF',
-  /** Inputs, neutral chips and secondary buttons, pressed rows, empty progress cells. */
-  surfaceMuted: '#E6E0F4',
-  /** Hairlines and dividers. */
-  border: '#D5CCE8',
-  /** Unchecked checkbox rings, switches off, input outlines: >= 3:1 on every page tone. */
-  control: '#695D89',
-  /** Titles, task titles, priority marks. */
-  text: '#19122E',
+  // Light: a pale grey canvas with near-white cards and near-black ink.
+  background: '#F3F4F6',
+  /** Section and list cards, the tab bar. */
+  surface: '#FDFDFE',
+  /** Drawers, bottom sheets, modals, toasts. */
+  surfaceElevated: '#FEFEFF',
+  /** Inputs, the search bar, neutral chips and secondary buttons, pressed rows, empty progress cells. */
+  surfaceMuted: '#EBEDF2',
+  /** Hairlines and dividers (decorative, exempt from 3:1). */
+  border: '#E2E5EC',
+  /** The no-priority checkbox outline, switches off, input outlines: 3:1 on every page tone. */
+  control: '#707786',
+  /** Titles, task titles. */
+  text: '#181A20',
   /** Meta: time, duration, repeat, group headings; icons next to body text. */
-  textMuted: '#423763',
-  /** Counts, tags, placeholders, timestamps, completed items. */
-  textFaint: '#5A4F7C',
-  /** Text and icons on an `accent` fill. */
-  onAccent: '#FEFDFF',
-  /** Overdue dates, bad habits, destructive actions. */
-  danger: '#B82537',
-  /** Text and icons on a `danger` fill. */
-  onDanger: '#FEFDFF',
-  overlay: 'rgba(20, 14, 38, 0.45)',
-  shadow: '#19122E',
+  textMuted: '#464C5C',
+  /** Counts, tags, placeholders, timestamps, completed items; icons next to meta text. */
+  textFaint: '#616879',
+  /** Text and icons on an `accent` fill, and the check on a filled priority checkbox. */
+  onAccent: '#FEFEFF',
+  /** Overdue dates and the overdue count, destructive labels. Small marks only, never a background. */
+  danger: '#CB292C',
+  /** Text and icons on a `danger` fill (the swipe-to-delete action, a confirm dialog's delete). */
+  onDanger: '#FEFEFF',
+  /** A faint red wash behind a warning row or pill (a repeated mistake); `danger` and `text` stay readable on it. */
+  dangerSoft: '#FDECEC',
+  overlay: 'rgba(18, 20, 26, 0.42)',
+  shadow: '#181A20',
 
-  // Habitica RPG HUD & gamification semantic tokens
-  rpgHeader: '#432874',
-  rpgHeaderAlt: '#5B34A2',
-  rpgHeaderBorder: '#7448C7',
-  rpgHeaderText: '#FEFDFF',
-  rpgHeaderMuted: '#DDD0F7',
-  rpgHeaderHp: '#FF7075',
-  rpgHeaderXp: '#FFC940',
-  rpgHeaderMp: '#64B8FF',
-  rpgHeaderGold: '#FFD654',
-  rpgHeaderGem: '#4BF0D1',
-  hp: '#D93848',
-  hpSoft: '#FCE4E7',
-  xp: '#B86A00',
-  xpSoft: '#FCF0D8',
-  mp: '#1A6FD1',
-  mpSoft: '#E2EFFD',
-  gold: '#A36500',
-  goldSoft: '#FBF0D4',
-  gem: '#0D8577',
-  gemSoft: '#DCF5F1',
-  combo: '#C84B08',
-  comboSoft: '#FEECE0',
-  success: '#148249',
-  successSoft: '#DEF5E9',
-  boss: '#B82058',
-  bossSoft: '#FCE3EC',
-  rarityCommon: '#5F5678',
-  rarityRare: '#1A6FD1',
-  rarityEpic: '#6E32D6',
-  rarityLegend: '#A36500',
+  // Priority (features/tasks/priority.ts): `priorityX` is the checkbox outline, the flag icon and a filled check (3:1
+  // on every page tone), `priorityXText` the `!!!`/`!!`/`!` mark and a picker's label (4.5:1), `priorityXSoft` the
+  // checkbox inside and a selected picker option or matrix quadrant behind them. No priority uses `control`/`textMuted`.
+  priorityHigh: '#D62828',
+  priorityHighText: '#C92424',
+  priorityHighSoft: '#FDECEE',
+  priorityMedium: '#C07302',
+  priorityMediumText: '#9B5903',
+  priorityMediumSoft: '#FEF5E4',
+  priorityLow: '#3B66F0',
+  priorityLowText: '#2B53D6',
+  priorityLowSoft: '#EBF0FF',
+  /** The Eisenhower matrix's fourth quadrant (나중에), which no priority maps to. */
+  priorityQ4: '#1F8A56',
+  priorityQ4Text: '#097747',
+  priorityQ4Soft: '#E6F5ED',
 };
 
 export type BaseColors = typeof lightBase;
 
 const darkBase: BaseColors = {
-  // Habitica Arcane Midnight Tavern (default): deep royal indigo-plum with warm starlight ink.
-  background: '#130F21',
-  surface: '#1C1630',
-  surfaceElevated: '#261E41',
-  surfaceMuted: '#2F264F',
-  border: '#3F3468',
-  control: '#968AC0',
-  text: '#F6F3FF',
-  textMuted: '#C3B9E0',
-  textFaint: '#A196C4',
-  onAccent: '#130F21',
-  danger: '#FF8A90',
-  onDanger: '#130F21',
-  overlay: 'rgba(8, 5, 16, 0.68)',
+  // Dark: a cool charcoal canvas with lifted cards and off-white ink.
+  background: '#121316',
+  surface: '#1C1D22',
+  surfaceElevated: '#25272E',
+  surfaceMuted: '#2C2F38',
+  border: '#323540',
+  control: '#858B99',
+  // Off-white, not #FFFFFF: pure white on a dark page halates.
+  text: '#F2F4F8',
+  textMuted: '#A6ADBC',
+  textFaint: '#7E8594',
+  // Accent fills are light in the dark mode, so the ink on them is the canvas.
+  onAccent: '#121316',
+  danger: '#F67472',
+  onDanger: '#121316',
+  dangerSoft: '#351E22',
+  overlay: 'rgba(6, 7, 10, 0.68)',
   shadow: '#000000',
 
-  // Habitica RPG HUD & gamification semantic tokens
-  rpgHeader: '#392066',
-  rpgHeaderAlt: '#4F2D8C',
-  rpgHeaderBorder: '#6940B3',
-  rpgHeaderText: '#FAF8FF',
-  rpgHeaderMuted: '#D6C8F7',
-  rpgHeaderHp: '#FF7075',
-  rpgHeaderXp: '#FFC940',
-  rpgHeaderMp: '#64B8FF',
-  rpgHeaderGold: '#FFD654',
-  rpgHeaderGem: '#4BF0D1',
-  hp: '#FF6B70',
-  hpSoft: '#3B1E2E',
-  xp: '#FFC238',
-  xpSoft: '#3A2D1C',
-  mp: '#5BB0FF',
-  mpSoft: '#1B2F4D',
-  gold: '#FFD44D',
-  goldSoft: '#3A2F18',
-  gem: '#40EBCA',
-  gemSoft: '#173738',
-  combo: '#FF9248',
-  comboSoft: '#3D241B',
-  success: '#4FE38E',
-  successSoft: '#19382B',
-  boss: '#FF6699',
-  bossSoft: '#3D1B30',
-  rarityCommon: '#B3AACF',
-  rarityRare: '#66BBFF',
-  rarityEpic: '#C78FFF',
-  rarityLegend: '#FFD44D',
+  priorityHigh: '#FF5C63',
+  priorityHighText: '#FF757B',
+  priorityHighSoft: '#381E22',
+  priorityMedium: '#FFB830',
+  priorityMediumText: '#FFC554',
+  priorityMediumSoft: '#362A16',
+  priorityLow: '#5C85FF',
+  priorityLowText: '#7DA0FF',
+  priorityLowSoft: '#1D2947',
+  priorityQ4: '#48C78E',
+  priorityQ4Text: '#5DD39E',
+  priorityQ4Soft: '#183329',
 };
 
 export interface Colors extends BaseColors, AccentColors {
-  /** Sequential progress ramp (habit cells, year view): light, medium and full accent over the surface. */
+  /**
+   * One sequential ramp for progress data (habit cells, the year view): light, medium and full accent over the
+   * surface. "Nothing" is `surfaceMuted`. Opaque, so cells keep their order in a greyscale screenshot.
+   */
   accentRamp: readonly [string, string, string];
 }
 
@@ -127,7 +108,7 @@ export function buildColors(isDark: boolean, accent: AccentColors): Colors {
   return {
     ...base,
     ...accent,
-    accentRamp: [mixHex(base.surface, accent.accent, 0.24), mixHex(base.surface, accent.accent, 0.52), accent.accent],
+    accentRamp: [mixHex(base.surface, accent.accent, 0.22), mixHex(base.surface, accent.accent, 0.5), accent.accent],
   };
 }
 
@@ -144,3 +125,33 @@ export function colorsFor(isDark: boolean, accent: AccentId): Colors {
 }
 
 export const BASES = { light: lightBase, dark: darkBase } as const;
+
+/** 1 높음, 2 중간, 3 낮음, 4 없음 (the task's own `priority`). */
+export type PriorityLevel = 1 | 2 | 3 | 4;
+
+export interface PriorityTone {
+  /** Checkbox outline, flag icon, a timeline block's edge. */
+  mark: string;
+  /** The `!!!` mark and a picker's label. */
+  text: string;
+  /** Inside an unchecked checkbox, behind a selected picker option; `transparent` for 없음. */
+  soft: string;
+  /** The fill at the moment a task is checked (없음 fills with the accent). */
+  fill: string;
+}
+
+/** The four priority colours, the same everywhere: checkbox, mark, pickers, matrix, timeline. */
+export function priorityTone(colors: Colors, priority: PriorityLevel): PriorityTone {
+  switch (priority) {
+    case 1: return { mark: colors.priorityHigh, text: colors.priorityHighText, soft: colors.priorityHighSoft, fill: colors.priorityHigh };
+    case 2: return { mark: colors.priorityMedium, text: colors.priorityMediumText, soft: colors.priorityMediumSoft, fill: colors.priorityMedium };
+    case 3: return { mark: colors.priorityLow, text: colors.priorityLowText, soft: colors.priorityLowSoft, fill: colors.priorityLow };
+    default: return { mark: colors.control, text: colors.textMuted, soft: 'transparent', fill: colors.accent };
+  }
+}
+
+/** The Eisenhower quadrants wear the priority colours: q1 high, q2 medium, q3 low, q4 its own green. */
+export function quadrantTone(colors: Colors, quadrant: 'q1' | 'q2' | 'q3' | 'q4'): Omit<PriorityTone, 'fill'> {
+  if (quadrant === 'q4') return { mark: colors.priorityQ4, text: colors.priorityQ4Text, soft: colors.priorityQ4Soft };
+  return priorityTone(colors, quadrant === 'q1' ? 1 : quadrant === 'q2' ? 2 : 3);
+}

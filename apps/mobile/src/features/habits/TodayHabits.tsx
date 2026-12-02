@@ -3,9 +3,8 @@ import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native'
 import { ScrollView } from 'react-native-gesture-handler';
 import Svg, { Circle } from 'react-native-svg';
 
-import { Icon, Txt } from '@/components/ui';
+import { Icon, SectionCard, Txt, useRowBackground } from '@/components/ui';
 import { periodProgress, useHabitActions, type useHabitDetails } from '@/data/habits';
-import { rewardHabitCheckIn, undoRpgReward } from '@/features/rpg/store';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { space, type, useTheme } from '@/theme';
@@ -24,16 +23,18 @@ const LENGTH = 2 * Math.PI * R;
  * One habit as a 40 px circle: its emoji (or first letter) inside a ring. A thin `control` ring while nothing is
  * logged, an arc for a partial day, and a check mark once today is complete.
  */
-function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress }: {
+function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress, onLongPress }: {
   habit: Habit; emoji?: string; ratio: number; settled: boolean; weeklyGoalMet: boolean; onPress: () => void;
+  onLongPress: () => void;
 }) {
   const { colors } = useTheme();
+  const ring = useRowBackground();
   const c = SIZE / 2;
   return (
     <Pressable
       accessibilityRole="checkbox" aria-checked={settled || (ratio > 0 ? 'mixed' : false)}
       accessibilityLabel={checkInLabel(habit, settled, weeklyGoalMet)}
-      hitSlop={4} onPress={onPress} onLongPress={() => {}}
+      hitSlop={4} onPress={onPress} onLongPress={onLongPress} delayLongPress={350}
       style={({ pressed }) => [styles.habit, { opacity: pressed ? 0.7 : 1 }]}>
       <View style={styles.circle}>
         <Svg width={SIZE} height={SIZE} style={StyleSheet.absoluteFill}>
@@ -59,7 +60,7 @@ function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress }: {
         )}
         {settled ? (
           <View pointerEvents="none" accessible={false}
-            style={[styles.check, { backgroundColor: colors.accent, borderColor: colors.background }]}>
+            style={[styles.check, { backgroundColor: colors.accent, borderColor: ring }]}>
             <Icon name="check" size={10} color={colors.onAccent} />
           </View>
         ) : null}
@@ -71,9 +72,9 @@ function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress }: {
 }
 
 /**
- * Today's habits in 오늘: one row of circles under a "습관" eyebrow, scrolling sideways when they overflow, or with
+ * Today's habits in 오늘: a "습관" card with one row of circles, scrolling sideways when they overflow, or with
  * `asList` one row per habit that reads as part of the task list. A tap checks in exactly as the habit card does
- * (with 실행 취소). Nothing when there are no habits.
+ * (with 실행 취소); a long press opens HabitAdjustSheet, as on the card. Nothing when there are no habits.
  */
 export function TodayHabits({ habits, details, dates, asList = false }: {
   habits: Habit[];
@@ -92,7 +93,7 @@ export function TodayHabits({ habits, details, dates, asList = false }: {
     ? (details.get(adjusting.habit.id)?.logs ?? []).find((log) => log.log_date === adjusting.date)
     : undefined;
 
-  const rows = habits.map((habit) => {
+  const rows = habits.map((habit, index) => {
     const date = dates.get(habit.timezone);
     if (!date) return null;
     const logs = details.get(habit.id)?.logs ?? [];
@@ -102,6 +103,11 @@ export function TodayHabits({ habits, details, dates, asList = false }: {
     const progress = weekly ? periodProgress(habit, logs, date) : todayCount;
     const settled = dayMet(habit, todayLog);
     const isMultiDaily = !weekly && habit.target_count > 1;
+    // A long press opens the same sheet as on the habit card: set today's count, skip, or undo a check-in.
+    const onLongPress = () => {
+      haptic.medium();
+      setAdjusting({ habit, date, todayLog });
+    };
     const onPress = () => {
       if (isMultiDaily && settled) {
         haptic.tap();
@@ -114,12 +120,7 @@ export function TodayHabits({ habits, details, dates, asList = false }: {
       if (next.reaches) haptic.success();
       else haptic.light();
       actions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
-      const streak = details.get(habit.id)?.stats?.current_streak ?? 0;
-      const rpgToken = next.status === 'completed' && next.count > todayCount
-        ? rewardHabitCheckIn(habit, { streak, todayIso: date, step: next.count })
-        : null;
       showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
-        undoRpgReward(rpgToken);
         actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
       });
     };
@@ -130,8 +131,12 @@ export function TodayHabits({ habits, details, dates, asList = false }: {
         <Pressable
           key={habit.id} accessibilityRole="checkbox" accessibilityLabel={checkInLabel(habit, settled, weekly && progress >= habit.target_count)}
           accessibilityState={{ checked: settled ? true : todayCount > 0 ? 'mixed' : false }}
-          onPress={onPress}
-          style={({ pressed }) => [styles.listRow, { opacity: pressed ? 0.65 : 1, borderBottomColor: colors.border }]}>
+          onPress={onPress} onLongPress={onLongPress} delayLongPress={350}
+          style={({ pressed }) => [
+            styles.listRow,
+            { opacity: pressed ? 0.65 : 1, borderBottomColor: colors.border },
+            index === habits.length - 1 && { borderBottomWidth: 0 },
+          ]}>
           <Icon name={settled ? 'check-circle' : 'circle'} size={21} color={settled ? colors.accent : colors.control} />
           <Txt variant="body" tone={settled ? 'muted' : undefined} numberOfLines={1}
             style={{ flex: 1, textDecorationLine: settled ? 'line-through' : 'none' }}>{habit.name}</Txt>
@@ -141,30 +146,31 @@ export function TodayHabits({ habits, details, dates, asList = false }: {
     }
     return <HabitCircle key={habit.id} habit={habit} emoji={habitMeta[habit.id]?.emoji}
       ratio={todayCount / dayTarget(habit)} settled={settled} weeklyGoalMet={weekly && progress >= habit.target_count}
-      onPress={onPress} />;
+      onPress={onPress} onLongPress={onLongPress} />;
   });
 
+  const sheet = (
+    <HabitAdjustSheet
+      visible={!!adjusting}
+      onClose={() => setAdjusting(null)}
+      habit={adjusting?.habit ?? null}
+      date={adjusting?.date ?? ''}
+      todayLog={adjustingLog}
+    />
+  );
+
+  // As list rows they belong to the card around them (오늘 할 일); as circles they are a card of their own.
+  if (asList) return <View>{rows}{sheet}</View>;
   return (
-    <View style={asList ? undefined : styles.block}>
-      {asList ? rows : <>
-        <Txt variant="eyebrow" tone="faint" accessibilityRole="header" style={styles.eyebrow}>습관</Txt>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>{rows}</ScrollView>
-      </>}
-      <HabitAdjustSheet
-        visible={!!adjusting}
-        onClose={() => setAdjusting(null)}
-        habit={adjusting?.habit ?? null}
-        date={adjusting?.date ?? ''}
-        todayLog={adjustingLog}
-      />
-    </View>
+    <SectionCard title="습관">
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>{rows}</ScrollView>
+      {sheet}
+    </SectionCard>
   );
 }
 
 const styles = StyleSheet.create({
-  block: { paddingTop: space.xl },
-  eyebrow: { paddingHorizontal: space.lg, paddingBottom: space.md },
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingHorizontal: space.lg },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingHorizontal: space.lg, paddingTop: 2, paddingBottom: space.sm },
   listRow: {
     minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,

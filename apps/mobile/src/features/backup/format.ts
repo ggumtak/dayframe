@@ -1,6 +1,7 @@
 import type {
   FocusSession, Habit, HabitLog, HabitLogInput, Project, Section, Tag, Task, TaskCompletion, TaskInput, TaskTag, User,
 } from '../../lib/shared.ts';
+import { retiredRecordKeys } from '../sync/records.ts';
 
 // The backup file and the rules for restoring it, free of React Native so they can be tested with node:test.
 
@@ -32,10 +33,11 @@ export interface BackupFile {
 }
 
 // Rows that belong to the session or to this install, never to a backup: the sign-in, the query cache (which also
-// holds queued writes), the owner check, the widget's snapshot and the log stores themselves.
+// holds queued writes), the owner check, the widget's snapshot and the log stores themselves. The retired quest rows
+// are neither written to a new backup nor restored from an old one.
 const DEVICE_EXCLUDED = new Set([
   'dayframe-query-cache', 'dayframe-account', 'dayframe-widget', 'dayframe-error-log', 'dayframe-last-sync',
-  'dayframe-backup-folder',
+  'dayframe-backup-folder', ...retiredRecordKeys,
 ]);
 
 /** AsyncStorage keys a backup carries. */

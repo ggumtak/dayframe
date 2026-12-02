@@ -6,7 +6,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import type { Task } from '../../lib/shared';
 import {
   buildShareText, createTodayReuser, dayProgress, deriveToday, groupByPriority, groupByProject, groupByTimeOfDay, INBOX_GROUP,
-  partitionDailyFocus, pickNowTask, planAutoTimeSlots, splitToday, withoutTask,
+  partitionDailyFocus, pickNowTask, planAutoTimeSlots, splitToday,
 } from './todayList.ts';
 
 const nowMs = Date.parse('2026-11-23T03:00:00Z'); // Monday 2026-11-23 12:00 KST
@@ -133,9 +133,9 @@ test('groupByTimeOfDay and groupByPriority bucket Today tasks cleanly', () => {
 
   const byPrio = groupByPriority([late], [am, pm, eve, allDay]);
   assert.deepEqual(byPrio.map((g) => [g.title, g.overdue.map((t) => t.id), g.due.map((t) => t.id)]), [
-    ['!!! 가장 높음', [], ['am', 'all']],
-    ['!! 높음', ['late'], []],
-    ['! 보통', [], ['pm']],
+    ['!!! 높음', [], ['am', 'all']],
+    ['!! 중간', ['late'], []],
+    ['! 낮음', [], ['pm']],
     ['우선순위 없음', [], ['eve']],
   ]);
 });
@@ -232,14 +232,7 @@ test('pickNowTask skips a task still waiting for what it follows and offers one 
   assert.equal(pickNowTask([japanese, later], [mit], 14 * 60 + 10, [mit, japanese, later], ready)?.id, 'later');
 });
 
-test('withoutTask keeps the same array when the task is absent, and dayProgress hides an empty day', () => {
-  const a = makeTask('a');
-  const b = makeTask('b');
-  const list = [a, b];
-  assert.equal(withoutTask(list, null), list);
-  assert.equal(withoutTask(list, makeTask('c')), list);
-  assert.deepEqual(withoutTask(list, a).map((task) => task.id), ['b']);
-
+test('dayProgress hides an empty day', () => {
   assert.equal(dayProgress(0, 0), null);
   assert.equal(dayProgress(3, 1), 0.25);
   assert.equal(dayProgress(0, 2), 1);

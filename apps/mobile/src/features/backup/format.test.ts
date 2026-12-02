@@ -37,6 +37,9 @@ test('device rows exclude the sign-in, the query cache and install-only rows', (
   assert.equal(isDeviceStoreKey('dayframe-query-cache'), false);
   assert.equal(isDeviceStoreKey('dayframe-error-log'), false);
   assert.equal(isDeviceStoreKey('other-app'), false);
+  // The retired quest rows: an old backup that still carries them restores everything else.
+  assert.equal(isDeviceStoreKey('dayframe-rpg-state-v1'), false);
+  assert.equal(isDeviceStoreKey('dayframe-rpg-state-v2'), false);
 });
 
 test('a built backup reads back the same', () => {

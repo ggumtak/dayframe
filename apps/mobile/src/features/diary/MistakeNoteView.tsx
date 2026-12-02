@@ -168,7 +168,7 @@ function AutoSaveField({
 
 function errorMessageFor(kind: AiErrorKind): string {
   if (kind === 'model_unavailable') {
-    return '현재 계정에서 Claude Sonnet 모델을 사용할 수 없습니다.';
+    return '지금 키로는 정리에 쓰는 AI 모델을 사용할 수 없습니다.';
   }
   return AI_ERROR_TEXT[kind].message;
 }
@@ -470,7 +470,7 @@ export function MistakeNoteView({
             <Txt variant="meta" tone="faint" tabular>{weekEntries.length}</Txt>
           ) : null}
           {repeatedCount > 0 ? (
-            <View style={[styles.headerRepeatPill, { backgroundColor: colors.hpSoft }]}>
+            <View style={[styles.headerRepeatPill, { backgroundColor: colors.dangerSoft }]}>
               <Icon name="repeat" size={11} color={colors.danger} />
               <Txt variant="caption" tone="danger" tabular style={{ fontWeight: '700' }}>반복 {repeatedCount}</Txt>
             </View>
@@ -479,10 +479,10 @@ export function MistakeNoteView({
           {organizer.running ? (
             <View style={styles.sonnetStatus}>
               <ActivityIndicator size="small" color={colors.accent} />
-              <Txt variant="caption" tone="accent">Sonnet 정리 중</Txt>
+              <Txt variant="caption" tone="accent">AI 정리 중</Txt>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Sonnet 정리 취소"
+                accessibilityLabel="AI 정리 취소"
                 hitSlop={6}
                 onPress={() => cancelWeekOrganization(selectedSaturdayIso)}>
                 <Icon name="x" size={13} color={colors.textFaint} />
@@ -491,13 +491,13 @@ export function MistakeNoteView({
           ) : weekEntries.length > 0 ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Claude Sonnet으로 정리"
+              accessibilityLabel={needsOrganize ? 'AI로 정리' : 'AI로 다시 정리'}
               hitSlop={8}
               onPress={handleManualOrganize}
               style={({ pressed }) => [styles.sonnetBtn, pressed && { opacity: 0.65 }]}>
               <AiIcon size={13} color={needsOrganize ? colors.accentText : colors.textFaint} />
               <Txt variant="caption" tone={needsOrganize ? 'accent' : 'faint'}>
-                {needsOrganize ? 'Sonnet 정리' : '다시 정리'}
+                {needsOrganize ? 'AI로 정리' : 'AI로 다시 정리'}
               </Txt>
             </Pressable>
           ) : null}
@@ -517,7 +517,7 @@ export function MistakeNoteView({
             <Txt variant="small" tone="muted">{errorMessageFor(organizer.errorKind)}</Txt>
             <View style={styles.errorActions}>
               {KEY_PROBLEM_KINDS.has(organizer.errorKind) && organizer.errorKind !== 'model_unavailable' ? (
-                <Chip label="AI 키 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
+                <Chip label="AI 비서 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
               ) : null}
               <Chip label="다시 시도" icon="refresh-cw" onPress={handleManualOrganize} />
             </View>
@@ -552,7 +552,7 @@ export function MistakeNoteView({
                       styles.entryRow,
                       entry.aiRepeated && [
                         styles.repeatedEntryCard,
-                        { backgroundColor: colors.hpSoft, borderLeftColor: colors.danger },
+                        { backgroundColor: colors.dangerSoft, borderLeftColor: colors.danger },
                       ],
                     ]}>
                     <View style={styles.entryHeaderRow}>
@@ -659,7 +659,7 @@ export function MistakeNoteView({
           </Txt>
           <Button
             kind="ghost"
-            leading={<AiIcon size={14} color={colors.accentText} />}
+            icon="clipboard"
             label="내가 쓴 개선 방법 옮기기"
             onPress={copyPlansToMemo}
           />

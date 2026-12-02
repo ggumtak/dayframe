@@ -32,7 +32,7 @@ test('the old red list colour is now a brown, so red keeps one meaning', () => {
 
 test('every list mark reaches 3:1 against the page in both modes', () => {
   for (const color of LIST_COLORS) {
-    for (const page of [BASES.light.background, BASES.light.surfaceMuted]) assert.ok(contrastRatio(color.light, page) >= 3, `${color.id} light`);
+    for (const page of [BASES.light.background, BASES.light.surface, BASES.light.surfaceMuted]) assert.ok(contrastRatio(color.light, page) >= 3, `${color.id} light`);
     for (const page of [BASES.dark.background, BASES.dark.surface, BASES.dark.surfaceMuted]) {
       assert.ok(contrastRatio(color.dark, page) >= 3, `${color.id} dark`);
     }

@@ -36,6 +36,27 @@ export function runSteps(startId: string, habits: readonly PlanHabit[]): RunStep
   return steps;
 }
 
+/** Where the 기상 루틴 starts: habits set to start "after waking" (`HabitMeta.after`). Same value as habits/chain `WAKE`. */
+export const WAKE_ANCHOR = 'wake';
+
+/**
+ * What 오늘's routine bar can offer. `wakeOpen`: how many habits of the 기상 루틴 (those starting after waking and
+ * their chains) are still open today. `startable`: the routines a run can start from, given only when runs are possible
+ * on this device (`appRuns`) and some habit has an app or a length set. Nothing to offer means no bar at all.
+ */
+export function routineBarChoices(
+  habits: readonly PlanHabit[], { wake = true, appRuns }: { wake?: boolean; appRuns: boolean },
+): { wakeOpen: number; startable: PlanHabit[] } {
+  const wakeIds = new Set<string>();
+  if (wake) {
+    for (const root of habits) {
+      if (root.after === WAKE_ANCHOR) for (const step of runSteps(root.id, habits)) wakeIds.add(step.id);
+    }
+  }
+  const configured = appRuns && habits.some((habit) => !!habit.app || !!habit.minutes);
+  return { wakeOpen: wakeIds.size, startable: configured ? habits.filter((habit) => habit.open) : [] };
+}
+
 /** "25분", "1시간 30분", or "직접 완료" for a routine without a set length. */
 export function stepLengthLabel(minutes: number | undefined): string {
   if (!minutes) return '직접 완료';

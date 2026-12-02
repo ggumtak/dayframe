@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
-import { Icon, type IconName, IconButton, Txt } from '@/components/ui';
+import { Icon, IconButton, type IconName, safeBack, Txt } from '@/components/ui';
 import { AiScreen } from '@/features/ai/components';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
@@ -12,7 +12,7 @@ import { fontFamily, radius, space, useTheme } from '@/theme';
 
 const TOOLS: readonly { icon: IconName; name: string; tag: string; route: string }[] = [
   { icon: 'edit-3', name: '메모 정리', tag: '메모 → 할 일', route: AI_ROUTES.organize },
-  { icon: 'clock', name: '하루 계획', tag: '시간 배치', route: AI_ROUTES.plan },
+  { icon: 'clock', name: 'AI 하루 계획', tag: '시간 배치', route: AI_ROUTES.plan },
   { icon: 'layers', name: '큰 일 쪼개기', tag: '단계 나누기', route: AI_ROUTES.breakdown },
   { icon: 'bar-chart-2', name: '주간 돌아보기', tag: '7일 요약', route: AI_ROUTES.review },
 ];
@@ -64,7 +64,7 @@ export default function AssistantHub() {
         }
       }
       if (matchesCombo(event, 'escape') || matchesCombo(event, 'backspace')) {
-        if (!event.repeat) router.back();
+        if (!event.repeat) safeBack();
         return true;
       }
       return false;

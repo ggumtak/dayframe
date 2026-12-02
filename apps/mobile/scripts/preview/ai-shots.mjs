@@ -38,8 +38,8 @@ export default [
     ...saveKey(), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리하기' } }, { wait: 400 },
     { click: { label: '치과 예약 전화하기 고치기' } }, { wait: 500 },
   ] },
-  { name: 'ai-plan-input', path: '/assistant', steps: [...saveKey(), { click: { label: '하루 계획' } }] },
-  { name: 'ai-plan-preview', path: '/assistant', steps: [...saveKey(), { click: { label: '하루 계획' } }, { click: { label: '계획 세우기' } }, { wait: 400 }] },
+  { name: 'ai-plan-input', path: '/assistant', steps: [...saveKey(), { click: { label: 'AI 하루 계획' } }] },
+  { name: 'ai-plan-preview', path: '/assistant', steps: [...saveKey(), { click: { label: 'AI 하루 계획' } }, { click: { label: '계획 세우기' } }, { wait: 400 }] },
   { name: 'ai-breakdown-pick', path: '/assistant', steps: [...saveKey(), { click: { label: '큰 일 쪼개기' } }] },
   { name: 'ai-breakdown-preview', path: '/assistant', steps: [
     ...saveKey(), { click: { label: '큰 일 쪼개기' } }, { click: { label: '분기 보고서 초안 제출 쪼개기' } }, { wait: 600 },
@@ -69,11 +69,12 @@ export default [
   // Entry points elsewhere in the app.
   { name: 'entry-settings', path: '/settings', steps: [{ scroll: 500 }] },
   { name: 'entry-today-options', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 500 }] },
-  { name: 'entry-plan-day-sheet', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '하루 계획' } }, { wait: 500 }] },
+  { name: 'entry-plan-day-sheet', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '오늘 정리' } }, { wait: 500 }] },
   { name: 'entry-task-menu', path: '/', steps: [{ hold: { text: '메일함 정리하고 답장하기' } }, { wait: 500 }, { scroll: 300 }] },
   { name: 'entry-task-menu-breakdown', path: '/assistant', steps: [
+    // A long press on 오늘 selects the row (DESIGN.md law 2); AI로 쪼개기 is under the BatchBar's 더보기.
     ...saveKey(), { click: { label: '뒤로' } }, { hold: { text: '메일함 정리하고 답장하기' } }, { wait: 500 },
-    { click: { label: 'AI로 쪼개기' } }, { wait: 800 },
+    { click: { label: '더 많은 작업' } }, { wait: 400 }, { click: { text: 'AI로 쪼개기' } }, { wait: 800 },
   ] },
   { name: 'entry-task-detail-more', path: '/task/' + ids.detailTask, steps: [{ click: { label: '더 보기' } }, { wait: 500 }] },
   { name: 'entry-task-detail-breakdown', path: '/task/' + ids.detailTask, steps: [

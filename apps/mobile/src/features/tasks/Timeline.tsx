@@ -7,6 +7,7 @@ import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handl
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
 import { Checkbox } from '@/components/Checkbox';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
 import { useDeleteFocus } from '@/data/focus';
 import { useHabits } from '@/data/habits';
@@ -20,12 +21,13 @@ import { useMinute } from '@/lib/clock';
 import { dueDate, dueMinutes, formatDurationMinutes, formatTime, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
-import type { FocusSession, Task, TaskPatch } from '@/lib/shared';
+import type { FocusSession, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { elevation, priorityMarkStyle, radius, space, type, useTheme } from '@/theme';
+import { elevation, priorityMarkStyle, priorityTone, radius, space, type, useTheme } from '@/theme';
 
 import { OverdueBar } from './OverdueBar';
 import { priorityMark } from './priority';
+import { PriorityPicker } from './PriorityPicker';
 import {
   assignRowTracks,
   BASE_HOUR_HEIGHT,
@@ -207,11 +209,12 @@ function HorizontalTaskBar({
   const showTime = isFirst && widthPct >= 62;
   const compactBar = widthPct < 28;
 
-  const edgeColor = completed
-    ? colors.border
-    : isPastDue
-      ? colors.danger
-      : colors.accent;
+  // The block wears its priority: a 3px edge and a faint wash in the priority colour. 없음 stays neutral (the grey
+  // `control` edge on `surfaceMuted`), like its checkbox: with the blue accent an accent block would read as 낮음. A
+  // time already past shows in its red time label, not the edge, so red on the edge always means 높음.
+  const tone = priorityTone(colors, task.priority);
+  const edgeColor = completed ? colors.border : tone.mark;
+  const wash = completed ? colors.surface : task.priority < 4 ? tone.soft : colors.surfaceMuted;
 
   return (
     <GestureDetector gesture={pan}>
@@ -242,7 +245,7 @@ function HorizontalTaskBar({
             styles.barInner,
             compactBar && styles.barInnerCompact,
             {
-              backgroundColor: completed ? colors.surface : colors.surfaceMuted,
+              backgroundColor: wash,
               borderColor: colors.border,
               borderLeftWidth: isFirst ? 3 : StyleSheet.hairlineWidth,
               borderLeftColor: isFirst ? edgeColor : colors.border,
@@ -258,6 +261,7 @@ function HorizontalTaskBar({
               checked={!!completed}
               done={!!completed}
               size={16}
+              priority={task.priority}
               onPress={() => {
                 if (completed) {
                   if (undoable) onUncomplete(task, occurrenceDueAt ?? null);
@@ -279,7 +283,7 @@ function HorizontalTaskBar({
               taskTitleFace,
               completed && styles.struck,
             ]}>
-            {isFirst && !completed && mark ? <Text style={styles.mark}>{mark + ' '}</Text> : null}
+            {isFirst && !completed && mark ? <Text style={[styles.mark, { color: tone.text }]}>{mark + ' '}</Text> : null}
             {isFirst ? task.title : `${task.title} (이어짐)`}
           </Text>
           {showTime ? (
@@ -334,6 +338,7 @@ export function Timeline({
   const [allDayExpanded, setAllDayExpanded] = useState(false);
   const [earlyExpanded, setEarlyExpanded] = useState(false);
   const [pickedFocus, setPickedFocus] = useState<FocusBlock | null>(null);
+  const [confirmFocusDelete, setConfirmFocusDelete] = useState<FocusBlock | null>(null);
   const [pickedTaskId, setPickedTaskId] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const selectedSlotRef = useRef<number | null>(null);
@@ -584,19 +589,12 @@ export function Timeline({
   const movePickedToAllDay = () => {
     if (!pickedTask) return;
     const target = pickedTask;
-    const prevPatch: TaskPatch = {
-      due_at: target.due_at,
-      all_day: target.all_day,
-      recurrence_rule: target.recurrence_rule,
-      recurrence_mode: target.recurrence_mode,
-      recurrence_local_time: target.recurrence_local_time,
-    };
     setPickedTaskId(null);
     haptic.tap();
-    flow.reschedule(target, logicalDay, null);
+    const undo = flow.reschedule(target, logicalDay, null, { silent: true });
     showToast(`‘${target.title}’${josa(target.title, '을/를')} 종일 할 일로 옮겼습니다.`, {
       actionLabel: '실행 취소',
-      onAction: () => flow.update(target.id, prevPatch),
+      onAction: undo,
     });
   };
 
@@ -628,8 +626,11 @@ export function Timeline({
                 key={task.id} accessibilityRole="button" accessibilityLabel={task.title}
                 onPress={() => router.push({ pathname: '/task/[id]', params: { id: task.id } })}
                 style={[styles.allDayItem, { backgroundColor: colors.surfaceMuted }]}>
-                <Checkbox checked={false} size={18} onPress={() => onComplete(task)} label={task.title + ' 완료'} />
-                <Text numberOfLines={1} style={[type.small as TextStyle, taskTitleFace, { color: colors.text, flex: 1 }]}>{task.title}</Text>
+                <Checkbox checked={false} size={18} priority={task.priority} onPress={() => onComplete(task)} label={task.title + ' 완료'} />
+                <Text numberOfLines={1} style={[type.small as TextStyle, taskTitleFace, { color: colors.text, flex: 1 }]}>
+                  {task.priority < 4 ? <Text style={[styles.mark, { color: priorityTone(colors, task.priority).text }]}>{priorityMark(task.priority) + ' '}</Text> : null}
+                  {task.title}
+                </Text>
                 {task.duration_minutes ? (
                   <Txt variant="caption" tone="faint" tabular>{formatDurationMinutes(task.duration_minutes)}</Txt>
                 ) : null}
@@ -891,9 +892,8 @@ export function Timeline({
             <Button
               label="이 기록 삭제" kind="danger" icon="trash-2"
               onPress={() => {
-                deleteFocus.mutate(pickedFocus.id);
+                setConfirmFocusDelete(pickedFocus);
                 setPickedFocus(null);
-                showToast('집중 기록을 삭제했습니다.');
               }} />
             <Button label="닫기" kind="secondary" onPress={() => setPickedFocus(null)} />
           </View>
@@ -932,6 +932,16 @@ export function Timeline({
               </View>
             </View>
 
+            <View style={{ gap: 6 }}>
+              <Txt variant="caption" tone="muted">우선순위</Txt>
+              <PriorityPicker
+                value={pickedTask.priority}
+                onChange={(priority) => {
+                  haptic.tap();
+                  flow.update(pickedTask.id, { priority });
+                }} />
+            </View>
+
             <View>
               <Row icon="play" label="집중 시작" detail={formatDurationMinutes(pickedDuration)} onPress={startFocusForPicked} />
               <Row
@@ -949,10 +959,29 @@ export function Timeline({
                   setPickedTaskId(null);
                   router.push({ pathname: '/task/[id]', params: { id } });
                 }} />
+              <Row
+                icon="trash-2" label="삭제" tone="danger"
+                onPress={() => {
+                  const target = pickedTask;
+                  setPickedTaskId(null);
+                  flow.remove(target);
+                }} />
             </View>
           </View>
         ) : null}
       </Sheet>
+
+      {/* A focus record is deleted on the server for good, so it asks first. */}
+      <ConfirmSheet
+        visible={!!confirmFocusDelete && !pickedFocus}
+        title="집중 기록을 삭제할까요?"
+        message="집중 합계에서도 빠지며 되돌릴 수 없습니다."
+        onConfirm={() => {
+          if (!confirmFocusDelete) return;
+          deleteFocus.mutate(confirmFocusDelete.id);
+          showToast('집중 기록을 삭제했습니다.');
+        }}
+        onClose={() => setConfirmFocusDelete(null)} />
     </View>
   );
 }

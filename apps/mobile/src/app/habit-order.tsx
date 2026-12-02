@@ -1,10 +1,9 @@
-import { router } from 'expo-router';
-import { useMemo, useRef } from 'react';
-import { type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { useMemo } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 
-import { SortableList, SortScrollContext } from '@/components/SortableList';
-import { Header, Icon, IconButton, Loading, Screen, Txt } from '@/components/ui';
+import { SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
+import { Header, Icon, IconButton, Loading, safeBack, Screen, Txt } from '@/components/ui';
 import { useHabits } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { habitOrder } from '@/features/habits/habitOrder';
@@ -19,9 +18,8 @@ export default function HabitOrder() {
   const { data, isLoading } = useHabits();
   const meta = useHabitMetaMap();
   const habits = useMemo(() => (data ?? []).filter((habit) => !habit.archived_at), [data]);
-  const scrollRef = useRef<ScrollViewInstance>(null);
-  const metrics = useRef({ y: 0, max: 0 });
-  const sortScroll = useMemo(() => ({ ref: scrollRef, metrics }), []);
+  // A held habit locks the ScrollView while it moves (Android would otherwise scroll instead) and scrolls it near the edges.
+  const { ref: scrollRef, context: sortScroll, scrollEnabled, onScroll } = useSortScroll();
 
   const reorder = (ordered: Habit[]) => {
     haptic.light();
@@ -32,15 +30,14 @@ export default function HabitOrder() {
 
   return (
     <Screen>
-      <Header title="습관 순서" left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />} />
+      <Header title="습관 순서" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       {isLoading ? <Loading /> : (
         <SortScrollContext.Provider value={sortScroll}>
           <ScrollView
             ref={scrollRef}
             scrollEventThrottle={16}
-            onScroll={({ nativeEvent: e }) => {
-              metrics.current = { y: e.contentOffset.y, max: Math.max(0, e.contentSize.height - e.layoutMeasurement.height) };
-            }}
+            scrollEnabled={scrollEnabled}
+            onScroll={onScroll}
             contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.xxl }}>
             {habits.length ? (
               <SortableList

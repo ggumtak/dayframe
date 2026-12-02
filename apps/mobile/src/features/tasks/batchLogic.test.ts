@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import type { Task } from '../../lib/shared.ts';
+import {
+  changesAny, deletePlan, isStartRelease, resolveSelected, snapshotFields, START_TAP_GUARD_MS, toggleSelectAll, toggleSelected,
+} from './batchUndo.ts';
+import { completedDeletePlan, completedDeleteMessage, completedEntryKey } from './completedEntries.ts';
+import { promotedSubtaskInput, rootSiblingsIn } from './subtaskPromotion.ts';
+
+function makeTask(id: string, extra: Partial<Task> = {}): Task {
+  return {
+    id, user_id: 'u', created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z',
+    project_id: null, section_id: null, parent_task_id: null, title: id, notes: null, priority: 4, position: 1024,
+    due_at: null, all_day: false, timezone: 'Asia/Seoul', recurrence_rule: null, recurrence_mode: 'schedule',
+    recurrence_anchor_at: null, recurrence_local_time: null, occurrence_at: null, duration_minutes: null,
+    completed_at: null, ...extra,
+  };
+}
+
+/** Descendants (including the task itself) in a tiny tree. */
+function familyOf(tasks: Task[]) {
+  return (id: string) => {
+    const ids = new Set([id]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const task of tasks) {
+        if (task.parent_task_id && ids.has(task.parent_task_id) && !ids.has(task.id)) {
+          ids.add(task.id);
+          grew = true;
+        }
+      }
+    }
+    return ids;
+  };
+}
+
+test('a priority snapshot undoes to each task’s own previous value', () => {
+  const tasks = [makeTask('a', { priority: 1 }), makeTask('b', { priority: 3 })];
+  const snapshot = snapshotFields(tasks, ['priority']);
+  assert.deepEqual(snapshot, [{ id: 'a', patch: { priority: 1 } }, { id: 'b', patch: { priority: 3 } }]);
+  assert.equal(changesAny(snapshot, { priority: 1 }), true);
+  assert.equal(changesAny(snapshotFields([tasks[0]], ['priority']), { priority: 1 }), false);
+});
+
+test('a move snapshot keeps list and section and skips subtasks the move skipped', () => {
+  const tasks = [
+    makeTask('root', { project_id: 'p1', section_id: 's1' }),
+    makeTask('sub', { parent_task_id: 'root' }),
+    makeTask('loose'),
+  ];
+  const snapshot = snapshotFields(tasks, ['project_id', 'section_id'], (task) => !task.parent_task_id);
+  assert.deepEqual(snapshot, [
+    { id: 'root', patch: { project_id: 'p1', section_id: 's1' } },
+    { id: 'loose', patch: { project_id: null, section_id: null } },
+  ]);
+  assert.equal(changesAny(snapshot, { project_id: null, section_id: null }), true);
+});
+
+test('selection toggles one id and select-all flips between all and none', () => {
+  assert.deepEqual([...toggleSelected(null, 'a')], ['a']);
+  assert.deepEqual([...toggleSelected(new Set(['a', 'b']), 'a')], ['b']);
+  assert.deepEqual([...toggleSelectAll(new Set(['a']), ['a', 'b'])], ['a', 'b']);
+  assert.deepEqual([...toggleSelectAll(new Set(['a', 'b']), ['a', 'b'])], []);
+  // Something selected outside the view does not count as "all".
+  assert.deepEqual([...toggleSelectAll(new Set(['x']), ['a'])], ['a']);
+  assert.deepEqual([...toggleSelectAll(new Set(), [])], []);
+});
+
+test('the release of the long press that started selection does not deselect the task', () => {
+  const started = { id: 'a', at: 10_000 };
+  assert.equal(isStartRelease(started, 'a', 10_000 + 50), true);
+  assert.equal(isStartRelease(started, 'b', 10_000 + 50), false);
+  assert.equal(isStartRelease(started, 'a', 10_000 + START_TAP_GUARD_MS), false);
+  assert.equal(isStartRelease(null, 'a', 10_000), false);
+});
+
+test('resolveSelected drops tasks that are gone', () => {
+  const byId = new Map([['a', makeTask('a')], ['c', makeTask('c')]]);
+  assert.deepEqual(resolveSelected(new Set(['a', 'b', 'c']), byId).map((task) => task.id), ['a', 'c']);
+});
+
+test('a batch delete removes each tree once and hides everything under it', () => {
+  const tasks = [
+    makeTask('a'), makeTask('a1', { parent_task_id: 'a' }), makeTask('a11', { parent_task_id: 'a1' }),
+    makeTask('b'), makeTask('b1', { parent_task_id: 'b' }),
+  ];
+  const plan = deletePlan([tasks[0], tasks[2], tasks[4]], familyOf(tasks));
+  // a11 is under a (two levels down), so it goes with a; b1 is selected alone.
+  assert.deepEqual(plan.rootIds, ['a', 'b1']);
+  assert.deepEqual(new Set(plan.hiddenIds), new Set(['a', 'a1', 'a11', 'b1']));
+});
+
+test('promoting a subtask keeps its fields and takes the parent’s list, placed last', () => {
+  const parent = makeTask('parent', { project_id: 'work', section_id: 'week' });
+  const sub = makeTask('sub', {
+    parent_task_id: 'parent', priority: 2, notes: '메모', due_at: '2026-12-02T01:00:00Z', all_day: false,
+    duration_minutes: 30, recurrence_rule: 'FREQ=WEEKLY', recurrence_mode: 'completion', recurrence_local_time: '10:00:00',
+  });
+  const siblings = rootSiblingsIn([parent, sub, makeTask('other', { project_id: 'work', position: 5000 })], 'work');
+  assert.deepEqual(siblings.map((task) => task.id), ['parent', 'other']);
+  const input = promotedSubtaskInput(sub, parent, siblings);
+  assert.deepEqual(input, {
+    title: 'sub', notes: '메모', priority: 2, timezone: 'Asia/Seoul', position: 5000 + 1024,
+    project_id: 'work', section_id: 'week',
+    due_at: '2026-12-02T01:00:00Z', all_day: false,
+    recurrence_rule: 'FREQ=WEEKLY', recurrence_mode: 'completion', recurrence_local_time: '10:00:00',
+    duration_minutes: 30,
+  });
+  assert.equal('parent_task_id' in input, false);
+});
+
+test('promoting under a parent in 미분류, or whose parent is gone, lands in 미분류 without a section', () => {
+  const sub = makeTask('sub', { parent_task_id: 'parent' });
+  assert.deepEqual(
+    { ...promotedSubtaskInput(sub, makeTask('parent'), []) },
+    { title: 'sub', notes: null, priority: 4, timezone: 'Asia/Seoul', position: 1024, project_id: null, section_id: null },
+  );
+  assert.equal(promotedSubtaskInput(sub, undefined, []).project_id, null);
+  // A section without a list cannot exist; it is dropped.
+  assert.equal(promotedSubtaskInput(sub, { project_id: null, section_id: 'stray' }, []).section_id, null);
+});
+
+test('deleting completed entries hides one-off trees and dismisses repeat occurrences', () => {
+  const tasks = [makeTask('done'), makeTask('done-sub', { parent_task_id: 'done' }), makeTask('repeat', { recurrence_rule: 'FREQ=DAILY' })];
+  const plan = completedDeletePlan([
+    { task: tasks[0], completedAt: '2026-12-01T01:00:00Z', isRecurring: false },
+    { task: tasks[0], completedAt: '2026-12-01T01:00:00Z', isRecurring: false },
+    { task: tasks[2], completedAt: '2026-11-30T01:00:00Z', isRecurring: true },
+  ], familyOf(tasks));
+  assert.deepEqual(plan.rootIds, ['done']);
+  assert.deepEqual(new Set(plan.hiddenIds), new Set(['done', 'done-sub']));
+  assert.deepEqual(plan.dismissKeys, ['repeat|2026-11-30T01:00:00Z']);
+  assert.equal(completedEntryKey('repeat', '2026-11-30T01:00:00Z'), plan.dismissKeys[0]);
+  assert.equal(completedDeleteMessage(1), '완료 기록을 삭제했습니다.');
+  assert.equal(completedDeleteMessage(3), '완료 기록 3개를 삭제했습니다.');
+});

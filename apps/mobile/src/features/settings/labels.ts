@@ -1,0 +1,92 @@
+/** The words each setting's values are shown with, shared by its screen and the 설정 hub's one-line summaries. */
+import type {
+  Density, FocusQuiet, FocusSound, StartOfWeek, StartupTab, SwipeAction, SwipeRightSecondary, TimeFormat, TodayBadgeMode, TodayHabitsPosition,
+} from './prefs.ts';
+
+type Options<T> = readonly { value: T; label: string }[];
+
+export const labelOf = <T>(options: Options<T>, value: T): string => options.find((option) => option.value === value)?.label ?? '';
+
+export const DAY_START_OPTIONS: Options<number> = [
+  { value: 0, label: '자정' },
+  { value: 1, label: '새벽 1시' },
+  { value: 2, label: '새벽 2시' },
+  { value: 3, label: '새벽 3시' },
+  { value: 4, label: '새벽 4시' },
+  { value: 5, label: '새벽 5시' },
+];
+
+export const START_OF_WEEK_LABELS: Record<StartOfWeek, string> = { monday: '월요일', sunday: '일요일' };
+export const TIME_FORMAT_LABELS: Record<TimeFormat, string> = { '12h': '12시간', '24h': '24시간' };
+
+export const TODAY_HABITS_OPTIONS: Options<TodayHabitsPosition> = [
+  { value: 'top', label: '동그라미 · 위' },
+  { value: 'bottom', label: '동그라미 · 아래' },
+  { value: 'list', label: '할 일 목록' },
+  { value: 'hidden', label: '숨김' },
+];
+
+export const TODAY_BADGE_OPTIONS: Options<TodayBadgeMode> = [
+  { value: 'overdue', label: '지난 일 있을 때' },
+  { value: 'off', label: '끄기' },
+];
+
+export const DENSITY_LABELS: Record<Density, string> = { compact: '컴팩트', default: '기본', comfortable: '여유롭게' };
+
+export const STARTUP_LABELS: Record<StartupTab, string> = {
+  index: '오늘',
+  inbox: '목록',
+  upcoming: '예정',
+  habits: '습관',
+  focus: '집중',
+  diary: '일기',
+  last: '마지막 탭',
+};
+
+/** The action a swipe to the right runs at once (`swipeLeft`: the side it uncovers). */
+export const SWIPE_RIGHT_OPTIONS: Options<SwipeAction> = [
+  { value: 'complete', label: '완료' },
+  { value: 'tomorrow', label: '내일로' },
+  { value: 'schedule', label: '일정 변경' },
+  { value: 'focus', label: '집중 시작' },
+  { value: 'none', label: '끄기' },
+];
+
+/** The first button a swipe to the left uncovers (`swipeRightPrimary`). */
+export const SWIPE_BUTTON_1_OPTIONS: Options<SwipeAction> = [
+  { value: 'schedule', label: '일정 변경' },
+  { value: 'tomorrow', label: '내일로' },
+  { value: 'focus', label: '집중 시작' },
+  { value: 'complete', label: '완료' },
+  { value: 'none', label: '끄기' },
+];
+
+/** The second button (`swipeRightSecondary`). */
+export const SWIPE_BUTTON_2_OPTIONS: Options<SwipeRightSecondary> = [
+  { value: 'delete', label: '삭제' },
+  { value: 'tomorrow', label: '내일로' },
+  { value: 'schedule', label: '일정 변경' },
+  { value: 'focus', label: '집중 시작' },
+  { value: 'none', label: '끄기' },
+];
+
+export const FOCUS_GOAL_OPTIONS: Options<number> = [
+  { value: 0, label: '끄기' },
+  { value: 30, label: '30분' },
+  { value: 60, label: '60분' },
+  { value: 90, label: '90분' },
+  { value: 120, label: '120분' },
+  { value: 180, label: '180분' },
+];
+
+export const FOCUS_QUIET_OPTIONS: Options<FocusQuiet> = [
+  { value: 'hide', label: '허용하지 않은 앱만 숨기기' },
+  { value: 'dnd', label: '방해금지 켜기' },
+  { value: 'off', label: '끄기' },
+];
+
+export const FOCUS_SOUND_OPTIONS: Options<FocusSound> = [
+  { value: 'earphones', label: '이어폰일 때만 작게' },
+  { value: 'alert', label: '알림 소리' },
+  { value: 'off', label: '끄기' },
+];

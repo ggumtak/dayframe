@@ -12,16 +12,17 @@ import { MonthCalendar } from '@/components/MonthCalendar';
 import { Chip, Icon, IconButton, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { useNewTaskDate } from '@/data/session';
 import { nextPosition, useProjects, useSections, useSubtaskProgress, useTags, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { useDrawerOpen } from '@/features/drawer/store';
 import { AI_ROUTES } from '@/features/ai/routes';
-import { MINI_BAR_HEIGHT, useFocusStatus } from '@/features/focus/runtime';
 import {
   KEY_PRIORITY, matchesCombo, moveCursor, useInputCapture, useKeyboard, useKeyHandler, useScreenContext,
 } from '@/features/keyboard';
 import { DAY_MINUTES, leadLabel, type TaskReminder } from '@/features/reminders/lead';
 import { setTaskReminder } from '@/features/reminders/overrides';
-import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
-import { priorityA11y, priorityLabel, priorityMark, priorityOption } from '@/features/tasks/priority';
+import { priorityOption } from '@/features/tasks/priority';
+import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { addInsight } from '@/features/insights/store';
 import { useStartChoices } from '@/features/tasks/StartAfter';
 import type { TaskLink } from '@/features/tasks/taskChain';
@@ -79,8 +80,6 @@ const QuickAddContext = createContext<QuickAddValue>({ open: () => {}, setScreen
 export const useQuickAdd = () => useContext(QuickAddContext);
 
 type OpenPane = null | 'calendar' | 'project' | 'tag' | 'priority' | 'reminder' | 'after' | 'more';
-
-const priorities: Priority[] = [1, 2, 3, 4];
 
 const quickTimePresets = [
   { label: '오전 9시', word: '오전 9시' },
@@ -329,10 +328,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const toggleKeepOpen = () => {
     const next = !isKeepOpenOn;
     haptic.tap();
+    // Only for this sheet: the default lives in 설정 → 빠른 추가 · 제스처 and is never overwritten here.
     setKeepOpenOverride(next);
-    if (defaults.initialKeepOpen === undefined) {
-      setPersonalPrefs({ quickAddKeepOpen: next });
-    }
   };
 
   // Resolve the effective project (typed #project match or default screen/personal project) so sections can be chosen inline.
@@ -815,7 +812,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     if (matchesCombo(event, 'alt+k')) {
       const next = !isKeepOpenOn;
       toggleKeepOpen();
-      showToast(next ? '계속 추가 모드를 켰습니다.' : '계속 추가 모드를 껐습니다.');
+      showToast(next ? '연속 추가를 켰습니다.' : '연속 추가를 껐습니다.');
       return true;
     }
     if (matchesCombo(event, 'alt+t')) {
@@ -1127,23 +1124,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         ) : null}
 
         {openPane === 'priority' ? (
-          <View style={{ flexDirection: 'row', gap: 6, marginTop: space.sm }}>
-            {priorities.map((priority) => {
-              const active = (draft?.priority ?? 4) === priority;
-              return (
-                <Pressable
-                  key={priority} accessibilityRole="button" accessibilityLabel={priorityA11y(priority)} accessibilityState={{ selected: active }}
-                  onPress={() => pickPriority(priority)}
-                  style={({ pressed }) => [styles.presetChip, {
-                    flex: 1, justifyContent: 'center', borderColor: active ? colors.accent : colors.border,
-                    backgroundColor: active ? colors.accentSoft : 'transparent', opacity: pressed ? 0.6 : 1,
-                  }]}>
-                  <Txt variant="smallStrong" numberOfLines={1} style={{ color: active ? colors.accentText : colors.textMuted }}>
-                    {priority < 4 ? priorityMark(priority) : priorityLabel(priority)}
-                  </Txt>
-                </Pressable>
-              );
-            })}
+          <View style={{ marginTop: space.sm }}>
+            <PriorityPicker value={draft?.priority ?? 4} onChange={pickPriority} />
           </View>
         ) : null}
 
@@ -1491,7 +1473,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             <Pressable
               accessibilityRole="switch"
               accessibilityState={{ checked: isKeepOpenOn }}
-              accessibilityLabel="계속 추가 모드"
+              accessibilityLabel="연속 추가"
               onPress={toggleKeepOpen}
               style={({ pressed }) => [
                 styles.keepToggle,
@@ -1502,7 +1484,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 },
               ]}>
               <Icon name="plus" size={14} color={isKeepOpenOn ? colors.accentText : colors.textMuted} />
-              <Txt variant="caption" tone={isKeepOpenOn ? 'accent' : 'muted'} style={{ fontWeight: '600' }}>계속</Txt>
+              <Txt variant="caption" tone={isKeepOpenOn ? 'accent' : 'muted'} style={{ fontWeight: '600' }}>연속</Txt>
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -1593,11 +1575,11 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   }), [fabHidden]);
   const close = useCallback(() => setActive(null), []);
 
-  const showButton = segments[0] === '(tabs)' && segments[1] !== 'diary' && segments[1] !== 'rpg' && !fabHidden;
+  // The drawer covers the screen; the button would float above its scrim.
+  const drawerOpen = useDrawerOpen();
+  const showButton = segments[0] === '(tabs)' && segments[1] !== 'diary' && !fabHidden && !drawerOpen;
   const onHabits = showButton && segments[1] === 'habits';
   const quiet = showButton && segments[1] === 'focus';
-  const { isActive: focusActive } = useFocusStatus();
-  const miniBarOffset = focusActive && !quiet ? MINI_BAR_HEIGHT : 0;
   const onToday = segments[0] === '(tabs)' && (segments[1] === undefined || segments[1] === 'index');
   const paneFrame = twoPane && onToday ? twoPane : null;
   const fabRight = space.lg + (paneFrame ? paneFrame.inset + paneFrame.sideWidth : column.inset);
@@ -1618,7 +1600,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
         <QuickAddFab
           label={onHabits ? '습관 추가' : '할 일 빠른 추가'}
           quiet={quiet}
-          bottom={insets.bottom + TAB_BAR_HEIGHT + miniBarOffset + FAB_MARGIN}
+          bottom={insets.bottom + TAB_BAR_HEIGHT + FAB_MARGIN}
           right={fabRight}
           onPress={() => {
             haptic.light();
