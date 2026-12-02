@@ -74,7 +74,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     items: [
       { keys: ['[', ']'], label: '목록 전환' },
       { keys: ['Shift+[', 'Shift+]'], label: '필터 전환' },
-      { keys: ['Alt+↑', 'Alt+↓'], label: '수동 순서 이동' },
+      { keys: ['Alt+↑', 'Alt+↓'], label: '직접 정렬 순서 이동' },
       { keys: ['Shift+P'], label: '새 목록 만들기' },
       { keys: ['Shift+B'], label: '체크리스트 템플릿' },
       { keys: ['Shift+O'], label: '정렬 기준' },

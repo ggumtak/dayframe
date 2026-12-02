@@ -2,34 +2,31 @@ import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput,
-  type TextInputInstance, type TextStyle, View,
+  KeyboardAvoidingView, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput,
+  type TextInputInstance, View,
 } from 'react-native';
 
-import { Checkbox } from '@/components/Checkbox';
 import { EmptySearch } from '@/components/art';
 import {
   AppSwitch, Button, Card, Chip, EMPTY_ART, EmptyState, Icon, IconButton, type IconName, Row, Screen, SectionCard, Sheet, Txt,
 } from '@/components/ui';
-import { queryClient } from '@/data/client';
-import { keys } from '@/data/keys';
 import {
-  bySchedule, useCompletedTasks, useProjects, useSubtaskProgress, useTagNames, useTags, useTaskActions, useTaskIndex,
+  bySchedule, useCompletedTasks, useProjects, useSubtaskProgress, useTagNames, useTags, useTaskIndex,
 } from '@/data/tasks';
 import { KEY_PRIORITY, matchesCombo, useInputCapture, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { listColor } from '@/features/tasks/listColors';
-import { priorityOption } from '@/features/tasks/priority';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { saveFilter } from '@/features/tasks/savedFilters';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { TagManageSheet } from '@/features/tasks/TagManageSheet';
+import { CompletedEntriesCard } from '@/features/tasks/CompletedEntriesCard';
+import { type CompletedEntry, completedEntryKey } from '@/features/tasks/CompletedTaskRow';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { useMinute } from '@/lib/clock';
-import { deviceTimeZone, formatDate, formatTime, logicalToday, Temporal } from '@/lib/dates';
+import { deviceTimeZone, formatDate, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { josa } from '@/lib/josa';
 import { applyQuickFilters, matchesQuickFilter, type QuickFilterKey, searchTasks } from '@/lib/search';
 import type { Tag, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
@@ -69,7 +66,7 @@ const filterLabels: Record<QuickFilterKey, string> = {
  * recent searches, and inspectable completed-task results.
  */
 export default function Search() {
-  const { colors, isDark, taskTitleFace } = useTheme();
+  const { colors, isDark } = useTheme();
   const isFocused = useScreenFocused();
   useScreenContext('search', isFocused);
   const prefs = usePersonalPrefs();
@@ -79,7 +76,6 @@ export default function Search() {
   const { data: projects } = useProjects();
   const projectMeta = useProjectMetaMap();
   const { data: tags } = useTags();
-  const taskActions = useTaskActions();
   const tagNames = useTagNames();
   const { model, sheets } = useTaskListModel();
   // Long press on a result: multi-select. Android back ends it before it leaves the screen.
@@ -92,7 +88,6 @@ export default function Search() {
   const [includeCompleted, setIncludeCompleted] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   const [managingTag, setManagingTag] = useState<Tag | null>(null);
-  const [inspectingDone, setInspectingDone] = useState<Task | null>(null);
 
   const [savingView, setSavingView] = useState(false);
   const [viewName, setViewName] = useState('');
@@ -187,6 +182,12 @@ export default function Search() {
       .sort((a, b) => Date.parse(b.completed_at ?? '') - Date.parse(a.completed_at ?? ''))
       .slice(0, 30);
   }, [includeCompleted, active, quickFilters, completedAll, filterCtx, query, searchCtx]);
+  const completedEntries = useMemo<CompletedEntry[]>(() => completedResults.flatMap((task) => (task.completed_at ? [{
+    key: completedEntryKey(task.id, task.completed_at), task, completedAt: task.completed_at, isRecurring: false,
+  }] : [])), [completedResults]);
+  const completedMeta = useCallback((entry: CompletedEntry) => (
+    formatDate(Temporal.Instant.from(entry.completedAt).toZonedDateTimeISO(zone).toPlainDate(), nowDate)
+  ), [zone, nowDate]);
 
   const counts = useMemo(() => {
     const map: Record<QuickFilterKey, number> = {
@@ -252,7 +253,7 @@ export default function Search() {
     showToast(viewPinned ? `‘${trimmed}’ 필터를 목록 탭에 고정했습니다.` : `‘${trimmed}’ 필터를 저장했습니다.`);
   };
 
-  const anySheetOpen = !!managingTag || !!sheets.scheduling || !!sheets.menu || savingView || !!inspectingDone;
+  const anySheetOpen = !!managingTag || !!sheets.scheduling || !!sheets.menu || savingView;
   const shortcutsEnabled = isFocused && !anySheetOpen;
   useInputCapture({ arrows: true, enabled: shortcutsEnabled && results.length > 0 });
   const cursor = useListCursor(results, taskId, {
@@ -336,13 +337,6 @@ export default function Search() {
       return false;
     },
   });
-
-  const inspectedAt = inspectingDone?.completed_at
-    ? Temporal.Instant.from(inspectingDone.completed_at).toZonedDateTimeISO(zone)
-    : null;
-  const inspectedProject = inspectingDone?.project_id ? projects?.find((p) => p.id === inspectingDone.project_id) ?? null : null;
-  const inspectedMeta = inspectedProject ? projectMeta[inspectedProject.id] : undefined;
-  const inspectedTags = inspectingDone ? (tagNames.get(inspectingDone.id) ?? []) : [];
 
   return (
     <TaskSelectionContext.Provider value={selection}><Screen>
@@ -525,43 +519,18 @@ export default function Search() {
                   <TaskRows model={searchModel} tasks={results} focusedTaskId={cursor.focusedId} />
                 </SectionCard>
               ) : null}
-              {completedResults.length > 0 ? (
-                <SectionCard title="완료한 일" count={completedResults.length}>
-                  {completedResults.map((task, index) => {
-                    const doneDay = task.completed_at
-                      ? formatDate(Temporal.Instant.from(task.completed_at).toZonedDateTimeISO(zone).toPlainDate(), nowDate)
-                      : '';
-                    return (
-                      <View key={task.id} style={styles.completedRow}>
-                        <Checkbox
-                          checked done size={20} priority={task.priority}
-                          onPress={() => {
-                            haptic.tap();
-                            taskActions.reopen(task);
-                            showToast(`‘${task.title}’${josa(task.title, '을/를')} 할 일로 되돌렸습니다.`);
-                          }}
-                          label={task.title + ' 완료 취소'} />
-                        <Pressable
-                          accessibilityRole="button" accessibilityLabel={`${task.title} 완료 상세 보기`}
-                          onPress={() => {
-                            haptic.tap();
-                            if (query.trim()) recordRecent(query);
-                            setInspectingDone(task);
-                          }}
-                          style={({ pressed }) => [
-                            styles.completedBody,
-                            { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 },
-                            index === completedResults.length - 1 && { borderBottomWidth: 0 },
-                          ]}>
-                          <Text numberOfLines={1} style={[type.taskTitle as TextStyle, taskTitleFace, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
-                            {task.title}
-                          </Text>
-                          <Txt variant="caption" tone="faint" tabular>{doneDay}</Txt>
-                        </Pressable>
-                      </View>
-                    );
-                  })}
-                </SectionCard>
+              {completedEntries.length > 0 ? (
+                <CompletedEntriesCard
+                  entries={completedEntries} metaOf={completedMeta}
+                  header={(
+                    <View style={styles.doneTitle}>
+                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">완료한 일</Txt>
+                      <Txt variant="small" tone="faint" tabular>{completedEntries.length}</Txt>
+                    </View>
+                  )}
+                  onInspect={() => {
+                    if (query.trim()) recordRecent(query);
+                  }} />
               ) : null}
             </View>
           ) : (
@@ -621,66 +590,6 @@ export default function Search() {
         </View>
       </Sheet>
 
-      <Sheet visible={!!inspectingDone} onClose={() => setInspectingDone(null)} title="완료 기록">
-        {inspectingDone ? (
-          <View style={{ gap: space.md }}>
-            <Txt variant="bodyStrong">{inspectingDone.title}</Txt>
-            <View style={{ gap: 6 }}>
-              {inspectedAt ? (
-                <View style={styles.detailMetaRow}>
-                  <Icon name="check-circle" size={15} color={colors.textFaint} />
-                  <Txt variant="small" tone="muted" tabular>
-                    {formatDate(inspectedAt.toPlainDate(), nowDate)} {formatTime(inspectedAt.hour * 60 + inspectedAt.minute, prefs.timeFormat)}
-                  </Txt>
-                </View>
-              ) : null}
-              <View style={styles.detailMetaRow}>
-                <Icon
-                  name={inspectedProject ? (inspectedMeta?.icon ?? 'hash') : 'inbox'} size={15}
-                  color={inspectedProject ? (listColor(inspectedMeta?.color, isDark) ?? colors.textFaint) : colors.textFaint} />
-                <Txt variant="small" tone="muted">{inspectedProject ? inspectedProject.name : '미분류'}</Txt>
-              </View>
-              {inspectingDone.priority < 4 ? (
-                <View style={styles.detailMetaRow}>
-                  <Icon name="flag" size={15} color={colors.textFaint} />
-                  <Txt variant="small" tone="muted">{priorityOption(inspectingDone.priority)}</Txt>
-                </View>
-              ) : null}
-              {inspectedTags.length > 0 ? (
-                <View style={styles.detailMetaRow}>
-                  <Icon name="tag" size={15} color={colors.textFaint} />
-                  <Txt variant="small" tone="muted">{inspectedTags.map((t) => '@' + t).join('  ')}</Txt>
-                </View>
-              ) : null}
-            </View>
-            {inspectingDone.notes?.trim() ? (
-              <View style={[styles.notesBox, { backgroundColor: colors.surfaceMuted }]}>
-                <Txt variant="small" tone="muted">{inspectingDone.notes.trim()}</Txt>
-              </View>
-            ) : null}
-            <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.xs }}>
-              <Button
-                label="다시 열기" kind="secondary" icon="rotate-ccw" style={{ flex: 1 }}
-                onPress={() => {
-                  const target = inspectingDone;
-                  setInspectingDone(null);
-                  taskActions.reopen(target);
-                  showToast(`‘${target.title}’${josa(target.title, '을/를')} 할 일로 되돌렸습니다.`);
-                }} />
-              <Button
-                label="삭제" kind="danger" icon="trash-2" style={{ flex: 1 }}
-                onPress={() => {
-                  const target = inspectingDone;
-                  setInspectingDone(null);
-                  queryClient.setQueryData<Task[]>(keys.completedTasks, (list) => list?.filter((item) => item.id !== target.id));
-                  taskActions.remove(target.id);
-                  showToast('완료 기록을 삭제했습니다.');
-                }} />
-            </View>
-          </View>
-        ) : null}
-      </Sheet>
-
       <TagManageSheet visible={!!managingTag} tag={managingTag} onClose={() => setManagingTag(null)} />
 
       <SelectionBatchBar selection={selection} inView={results} />
@@ -708,11 +617,5 @@ const styles = StyleSheet.create({
   iconPick: {
     width: 38, height: 38, borderRadius: radius.md, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center',
   },
-  detailMetaRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  notesBox: { borderRadius: radius.md, padding: space.md },
-  completedRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg },
-  completedBody: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 11, paddingRight: space.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
+  doneTitle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: space.lg },
 });

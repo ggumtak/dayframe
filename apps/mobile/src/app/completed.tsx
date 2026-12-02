@@ -1,39 +1,27 @@
 import { useQuery } from '@tanstack/react-query';
-import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BackHandler, Platform, Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Checkbox } from '@/components/Checkbox';
 import { EmptyDone, EmptySearch, OfflineArt } from '@/components/art';
 import {
-  Button, Chip, EMPTY_ART, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, SelectBox, Sheet, Txt,
+  Button, Chip, EMPTY_ART, EmptyState, Header, Icon, IconButton, Loading, Row, safeBack, Screen, SectionCard, Sheet, Txt,
 } from '@/components/ui';
-import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import {
-  hideTasks, unhideTasks, useCompletedTasks, useProjects, useTagNames, useTaskActions, useTaskIndex, withDescendants,
-} from '@/data/tasks';
+import { useCompletedTasks, useProjects, useTagNames, useTaskIndex } from '@/data/tasks';
 import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import {
-  completionDismissKey, dismissCompletions, restoreDismissedCompletions, useDismissedCompletions,
-} from '@/features/tasks/dismissedCompletions';
+import { completionDismissKey, useDismissedCompletions } from '@/features/tasks/dismissedCompletions';
 import { listColor } from '@/features/tasks/listColors';
-import { priorityOption } from '@/features/tasks/priority';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
-import { SwipeDeleteRow } from '@/features/tasks/SwipeDeleteRow';
+import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
+import { type CompletedEntry, CompletedTaskRow, useCompletedEntryActions } from '@/features/tasks/CompletedTaskRow';
 import { api } from '@/lib/api';
-import {
-  describeRecurrence, deviceTimeZone, formatDate, formatTime, logicalToday, sameInstant, Temporal, weekStart,
-} from '@/lib/dates';
+import { deviceTimeZone, formatDate, formatTime, logicalToday, sameInstant, Temporal, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { josa } from '@/lib/josa';
 import { searchTasks } from '@/lib/search';
-import type { Task } from '@/lib/shared';
-import { showToast } from '@/lib/toast';
 import { CARD_GAP, CARD_INSET, fontFamily, radius, space, useTheme } from '@/theme';
 
 const PAGE = 60;
@@ -42,16 +30,14 @@ const RECURRING_LOOKBACK_DAYS = 90;
 type PeriodFilter = 'all' | 'week' | 'month';
 type ProjectFilter = 'all' | 'inbox' | string;
 
-interface LogbookEntry {
-  entryId: string;
-  task: Task;
-  completedAt: string;
-  isRecurring: boolean;
-}
+type LogbookEntry = CompletedEntry;
 
-const entryIdOf = (entry: LogbookEntry) => entry.entryId;
+const entryIdOf = (entry: LogbookEntry) => entry.key;
 
-/** Finished tasks (including recent recurring completions), newest first, with swipe/long-press/multi-select deletion. */
+/**
+ * 완료한 일: finished tasks (and recent repeat occurrences), newest first, by day, on the shared 완료한 일 rows: tap shows
+ * the record, a long press or 선택 selects (Android back ends it), swipes reopen or reveal [삭제], every delete has an undo.
+ */
 export default function Completed() {
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
@@ -77,7 +63,7 @@ export default function Completed() {
   const { data: projects } = useProjects();
   const projectMeta = useProjectMetaMap();
   const tagNames = useTagNames();
-  const actions = useTaskActions();
+  const completed = useCompletedEntryActions();
   const [shown, setShown] = useState(PAGE);
   const [search, setSearch] = useState('');
   const [period, setPeriod] = useState<PeriodFilter>('all');
@@ -121,7 +107,7 @@ export default function Completed() {
     const entries: LogbookEntry[] = [];
     for (const task of query.data ?? []) {
       if (!task.completed_at) continue;
-      entries.push({ entryId: task.id, task, completedAt: task.completed_at, isRecurring: false });
+      entries.push({ key: task.id, task, completedAt: task.completed_at, isRecurring: false });
     }
     const seenRecurring = new Set<string>();
     for (const completion of completionsQuery.data ?? []) {
@@ -133,7 +119,7 @@ export default function Completed() {
       if (dismissedCompletions.has(dedupeKey) || seenRecurring.has(dedupeKey)) continue;
       seenRecurring.add(dedupeKey);
       entries.push({
-        entryId: `rec-${dedupeKey}`,
+        key: `rec-${dedupeKey}`,
         task: completion.task,
         completedAt: completion.completed_at,
         isRecurring: true,
@@ -195,7 +181,7 @@ export default function Completed() {
   const shownEntries = useMemo(() => days.flatMap(([, entries]) => entries), [days]);
 
   const selectedEntries = useMemo(
-    () => (selecting ? filtered.filter((entry) => selectedIds.has(entry.entryId)) : []),
+    () => (selecting ? filtered.filter((entry) => selectedIds.has(entry.key)) : []),
     [filtered, selectedIds, selecting],
   );
   const allSelected = selecting && filtered.length > 0 && selectedEntries.length === filtered.length;
@@ -220,50 +206,6 @@ export default function Completed() {
     });
   };
 
-  const reopen = (task: Task) => {
-    actions.reopen(task);
-    showToast(`‘${task.title}’${josa(task.title, '을/를')} 할 일로 되돌렸습니다.`);
-  };
-
-  const deleteEntries = (targets: LogbookEntry[]) => {
-    if (!targets.length) return;
-    const oneOffRootIds: string[] = [];
-    const oneOffHideIds = new Set<string>();
-    const recurringKeys: string[] = [];
-    const pool = [
-      ...(queryClient.getQueryData<Task[]>(keys.tasks) ?? []),
-      ...(queryClient.getQueryData<Task[]>(keys.completedTasks) ?? []),
-    ];
-
-    for (const entry of targets) {
-      if (entry.isRecurring) {
-        recurringKeys.push(completionDismissKey(entry.task.id, entry.completedAt));
-      } else {
-        oneOffRootIds.push(entry.task.id);
-        for (const id of withDescendants(pool, entry.task.id)) oneOffHideIds.add(id);
-      }
-    }
-
-    const hideList = [...oneOffHideIds];
-    if (hideList.length) hideTasks(hideList);
-    if (recurringKeys.length) dismissCompletions(recurringKeys);
-
-    const label = targets.length === 1
-      ? '완료 기록을 삭제했습니다.'
-      : `완료 기록 ${targets.length}개를 삭제했습니다.`;
-
-    showToast(label, {
-      actionLabel: '실행 취소',
-      onAction: () => {
-        if (hideList.length) unhideTasks(hideList);
-        if (recurringKeys.length) restoreDismissedCompletions(recurringKeys);
-      },
-      onDismiss: () => {
-        for (const id of oneOffRootIds) actions.remove(id);
-      },
-    });
-  };
-
   const refreshAll = async () => {
     await Promise.all([query.refetch(), completionsQuery.refetch()]);
   };
@@ -285,7 +227,7 @@ export default function Completed() {
         } else if (search) {
           setSearch('');
         } else {
-          router.back();
+          safeBack();
         }
         return true;
       }
@@ -312,39 +254,26 @@ export default function Completed() {
       }
       if (matchesCombo(event, 'space') || matchesCombo(event, 'x')) {
         if (cursor.focusedItem && !cursor.focusedItem.isRecurring) {
-          if (!event.repeat) reopen(cursor.focusedItem.task);
+          if (!event.repeat) completed.reopen(cursor.focusedItem);
           return true;
         }
         return false;
       }
       if (matchesCombo(event, 'delete')) {
         if (cursor.focusedItem) {
-          if (!event.repeat) deleteEntries([cursor.focusedItem]);
+          if (!event.repeat) completed.remove([cursor.focusedItem]);
           return true;
         }
         return false;
       }
       if (matchesCombo(event, 'backspace')) {
-        if (!event.repeat) router.back();
+        if (!event.repeat) safeBack();
         return true;
       }
       return false;
     },
     { priority: KEY_PRIORITY.screen, enabled: isFocused && !anySheetOpen },
   );
-
-  const inspectedAt = inspecting
-    ? Temporal.Instant.from(inspecting.completedAt).toZonedDateTimeISO(zone)
-    : null;
-  const inspectedProject = inspecting?.task.project_id
-    ? projects?.find((p) => p.id === inspecting.task.project_id) ?? null
-    : null;
-  const inspectedMeta = inspectedProject ? projectMeta[inspectedProject.id] : undefined;
-  const inspectedTags = inspecting ? (tagNames.get(inspecting.task.id) ?? []) : [];
-  const inspectedParent = inspecting ? parentTitles.get(inspecting.task.id) : undefined;
-  const inspectedRepeat = inspecting?.isRecurring
-    ? describeRecurrence(inspecting.task.recurrence_rule, inspecting.task.recurrence_mode)
-    : null;
 
   return (
     <Screen>
@@ -353,7 +282,7 @@ export default function Completed() {
         left={selecting ? (
           <IconButton name="x" label="선택 취소" onPress={() => setSelectedIds(null)} />
         ) : (
-          <IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />
+          <IconButton name="arrow-left" label="뒤로" onPress={() => safeBack()} />
         )}
         right={selecting ? (
           <View style={styles.headerActions}>
@@ -363,7 +292,7 @@ export default function Completed() {
               hitSlop={8}
               onPress={() => {
                 haptic.tap();
-                setSelectedIds(allSelected ? new Set() : new Set(filtered.map((entry) => entry.entryId)));
+                setSelectedIds(allSelected ? new Set() : new Set(filtered.map((entry) => entry.key)));
               }}
               style={({ pressed }) => [styles.headerTextBtn, { opacity: pressed ? 0.6 : 1 }]}>
               <Txt variant="smallStrong" tone="accent">{allSelected ? '전체 해제' : '전체 선택'}</Txt>
@@ -450,59 +379,18 @@ export default function Completed() {
                   const at = Temporal.Instant.from(entry.completedAt).toZonedDateTimeISO(zone);
                   const project = task.project_id ? names.get(task.project_id) : undefined;
                   const parentTitle = parentTitles.get(task.id);
-                  const focused = !selecting && cursor.isFocused(entry.entryId);
-                  const selected = selecting && selectedIds.has(entry.entryId);
                   return (
-                    <SwipeDeleteRow
-                      key={entry.entryId}
-                      enabled={!selecting}
-                      label={task.title + ' 삭제'}
-                      onDelete={() => deleteEntries([entry])}>
-                      <View
-                        style={[
-                          styles.row,
-                          { backgroundColor: selected || focused ? colors.accentSoft : colors.surface },
-                        ]}>
-                        {selecting ? (
-                          <SelectBox selected={selected} label={task.title + ' 선택'} onPress={() => toggleSelect(entry.entryId)} />
-                        ) : entry.isRecurring ? (
-                          <View
-                            accessibilityLabel={task.title + ' 반복 완료 기록'}
-                            style={[styles.recurringMark, { borderColor: colors.border, backgroundColor: colors.surfaceMuted }]}>
-                            <Icon name="repeat" size={12} color={colors.textMuted} />
-                          </View>
-                        ) : (
-                          <Checkbox checked done priority={task.priority} onPress={() => reopen(task)} label={task.title + ' 완료 취소'} />
-                        )}
-                        <View style={[styles.body, { borderBottomColor: colors.border }, index === entries.length - 1 && { borderBottomWidth: 0 }]}>
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={selecting ? task.title + ' 선택' : task.title + ' 완료 상세 보기'}
-                            onPress={() => {
-                              if (selecting) {
-                                toggleSelect(entry.entryId);
-                                return;
-                              }
-                              haptic.tap();
-                              setInspecting(entry);
-                            }}
-                            onLongPress={!selecting ? () => {
-                              haptic.warning();
-                              deleteEntries([entry]);
-                            } : undefined}
-                            delayLongPress={350}
-                            style={({ pressed }) => ({ flex: 1, gap: 2, opacity: pressed ? 0.6 : 1 })}>
-                            <Txt variant="taskTitle" tone="muted" numberOfLines={2}>{task.title}</Txt>
-                            <View style={styles.metaRow}>
-                              <Txt variant="small" tone="faint" tabular numberOfLines={1} style={{ flexShrink: 1 }}>
-                                {formatTime(at.hour * 60 + at.minute, prefs.timeFormat)
-                                  + (parentTitle ? ' · ' + parentTitle : project ? ' · #' + project : '')}
-                              </Txt>
-                            </View>
-                          </Pressable>
-                        </View>
-                      </View>
-                    </SwipeDeleteRow>
+                    <CompletedTaskRow
+                      key={entry.key} entry={entry} last={index === entries.length - 1}
+                      meta={formatTime(at.hour * 60 + at.minute, prefs.timeFormat)
+                        + (parentTitle ? ' · ' + parentTitle : project ? ' · #' + project : '')}
+                      selecting={selecting} selected={selecting && selectedIds.has(entry.key)}
+                      focused={!selecting && cursor.isFocused(entry.key)}
+                      onPress={setInspecting}
+                      onToggleSelect={(target) => toggleSelect(target.key)}
+                      onStartSelect={(target) => setSelectedIds(new Set([target.key]))}
+                      onReopen={completed.reopen}
+                      onDelete={(target) => completed.remove([target])} />
                   );
                 })}
               </SectionCard>
@@ -534,7 +422,7 @@ export default function Completed() {
                   haptic.warning();
                   const targets = [...selectedEntries];
                   setSelectedIds(null);
-                  deleteEntries(targets);
+                  completed.remove(targets);
                 }}
                 style={styles.selectDeleteBtn}
               />
@@ -579,95 +467,9 @@ export default function Completed() {
         </ScrollView>
       </Sheet>
 
-      <Sheet visible={!!inspecting} onClose={() => setInspecting(null)} title={inspecting?.isRecurring ? '반복 기록' : '완료 기록'}>
-        {inspecting ? (
-          <View style={{ gap: space.md }}>
-            <Txt variant="bodyStrong">{inspecting.task.title}</Txt>
-            <View style={{ gap: 6 }}>
-              {inspectedAt ? (
-                <View style={styles.detailMetaRow}>
-                  <Icon name={inspecting.isRecurring ? 'repeat' : 'check-circle'} size={15} color={colors.textFaint} />
-                  <Txt variant="small" tone="muted" tabular>
-                    {formatDate(inspectedAt.toPlainDate(), now)} {formatTime(inspectedAt.hour * 60 + inspectedAt.minute, prefs.timeFormat)}
-                  </Txt>
-                </View>
-              ) : null}
-              <View style={styles.detailMetaRow}>
-                <Icon
-                  name={inspectedProject ? (inspectedMeta?.icon ?? 'hash') : 'inbox'} size={15}
-                  color={inspectedProject ? (listColor(inspectedMeta?.color, isDark) ?? colors.textFaint) : colors.textFaint} />
-                <Txt variant="small" tone="muted">{inspectedProject ? inspectedProject.name : '미분류'}</Txt>
-              </View>
-              {inspectedRepeat ? (
-                <View style={styles.detailMetaRow}>
-                  <Icon name="repeat" size={15} color={colors.textFaint} />
-                  <Txt variant="small" tone="muted">{inspectedRepeat}</Txt>
-                </View>
-              ) : null}
-              {inspecting.task.priority < 4 ? (
-                <View style={styles.detailMetaRow}>
-                  <Icon name="flag" size={15} color={colors.textFaint} />
-                  <Txt variant="small" tone="muted">{priorityOption(inspecting.task.priority)}</Txt>
-                </View>
-              ) : null}
-              {inspectedParent ? (
-                <View style={styles.detailMetaRow}>
-                  <Icon name="corner-down-right" size={15} color={colors.textFaint} />
-                  <Txt variant="small" tone="muted" numberOfLines={1}>{inspectedParent}</Txt>
-                </View>
-              ) : null}
-              {inspectedTags.length > 0 ? (
-                <View style={styles.detailMetaRow}>
-                  <Icon name="tag" size={15} color={colors.textFaint} />
-                  <Txt variant="small" tone="muted">{inspectedTags.map((t) => '@' + t).join('  ')}</Txt>
-                </View>
-              ) : null}
-            </View>
-            {inspecting.task.notes?.trim() ? (
-              <View style={[styles.notesBox, { backgroundColor: colors.surfaceMuted }]}>
-                <Txt variant="small" tone="muted">{inspecting.task.notes.trim()}</Txt>
-              </View>
-            ) : null}
-            {!inspecting.isRecurring ? (
-              <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.xs }}>
-                <Button
-                  label="다시 열기" kind="secondary" icon="rotate-ccw" style={{ flex: 1 }}
-                  onPress={() => {
-                    const target = inspecting.task;
-                    setInspecting(null);
-                    reopen(target);
-                  }} />
-                <Button
-                  label="삭제" kind="danger" icon="trash-2" style={{ flex: 1 }}
-                  onPress={() => {
-                    const target = inspecting;
-                    setInspecting(null);
-                    deleteEntries([target]);
-                  }} />
-              </View>
-            ) : (
-              <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.xs }}>
-                {openById.has(inspecting.task.id) ? (
-                  <Button
-                    label="할 일 열기" kind="secondary" icon="external-link" style={{ flex: 1 }}
-                    onPress={() => {
-                      const id = inspecting.task.id;
-                      setInspecting(null);
-                      router.push({ pathname: '/task/[id]', params: { id } });
-                    }} />
-                ) : null}
-                <Button
-                  label="삭제" kind="danger" icon="trash-2" style={{ flex: 1 }}
-                  onPress={() => {
-                    const target = inspecting;
-                    setInspecting(null);
-                    deleteEntries([target]);
-                  }} />
-              </View>
-            )}
-          </View>
-        ) : null}
-      </Sheet>
+      <CompletedInspectSheet
+        entry={inspecting} onClose={() => setInspecting(null)}
+        onReopen={completed.reopen} onDelete={(entry) => completed.remove([entry])} />
     </Screen>
   );
 }
@@ -677,21 +479,9 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingRight: space.xs },
   headerTextBtn: { paddingVertical: 6, paddingHorizontal: 4 },
   searchField: { flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.md, paddingLeft: space.md, paddingRight: space.xs },
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingLeft: space.lg, paddingTop: 12 },
-  // The same rounded square as the task checkbox (the round mark is multi-select).
-  recurringMark: {
-    width: 20, height: 20, borderRadius: 5, borderWidth: 1, alignItems: 'center', justifyContent: 'center', marginTop: 1,
-  },
-  body: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingBottom: 12, paddingRight: space.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   selectBar: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: space.lg, paddingTop: space.md, borderTopWidth: StyleSheet.hairlineWidth,
   },
   selectDeleteBtn: { minHeight: 42, paddingHorizontal: space.lg },
-  detailMetaRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  notesBox: { borderRadius: radius.md, padding: space.md },
 });

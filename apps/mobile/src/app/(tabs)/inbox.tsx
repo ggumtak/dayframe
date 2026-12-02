@@ -1,13 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Pressable, RefreshControl, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput, View,
+  Pressable, RefreshControl, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, View,
 } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import Svg, { Circle } from 'react-native-svg';
 
-import { Checkbox } from '@/components/Checkbox';
 import { EmptyList } from '@/components/art';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import {
   AppSwitch, Button, Chip, Divider, EMPTY_ART, EmptyState, Header, Icon, IconButton, type IconName, Loading, ProgressBar, Row, Screen,
   SectionCard, Sheet, Txt,
@@ -30,6 +30,9 @@ import { LIST_COLORS, listColor, listColorEntry } from '@/features/tasks/listCol
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { deleteProjectMeta, patchProjectMeta, PROJECT_COLORS, PROJECT_ICONS, setProjectMeta, useProjectMetaMap } from '@/features/tasks/projectMeta';
+import { CompletedEntriesCard } from '@/features/tasks/CompletedEntriesCard';
+import { type CompletedEntry, completedEntryKey } from '@/features/tasks/CompletedTaskRow';
+import { TagManageSheet } from '@/features/tasks/TagManageSheet';
 import { deleteSavedFilter, pinnedSavedFilters, type SavedFilter, toggleSavedFilterPin, useSavedFilters } from '@/features/tasks/savedFilters';
 import { positionsFor, TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { TemplatesSheet } from '@/features/tasks/TemplatesSheet';
@@ -56,10 +59,10 @@ type ListFilter = 'all' | 'due' | 'undated' | 'priority' | 'checklist';
 const VIEW_PREFIX = 'view:';
 
 const sortLabels: Record<SortMode, string> = {
-  manual: '내 순서',
+  manual: '직접 정렬',
   smart: '추천순',
   schedule: '일정순',
-  priority: '우선순위',
+  priority: '우선순위순',
   title: '이름순',
 };
 
@@ -151,6 +154,9 @@ export default function Inbox() {
   const [sectionEditor, setSectionEditor] = useState<{ mode: 'create' } | { mode: 'rename'; section: Section } | null>(null);
   const [sectionName, setSectionName] = useState('');
   const [managingSection, setManagingSection] = useState<Section | null>(null);
+  const [confirmSectionDelete, setConfirmSectionDelete] = useState<Section | null>(null);
+  const [confirmFilterDelete, setConfirmFilterDelete] = useState<SavedFilter | null>(null);
+  const [managingTags, setManagingTags] = useState(false);
 
   // Pinned projects sort first in the chip strip and "All" grouping; within each group, follow server position.
   const orderedProjects = useMemo(() => orderProjects(projects ?? [], projectMeta), [projects, projectMeta]);
@@ -303,6 +309,15 @@ export default function Inbox() {
   ]);
   const doneWindowLabel = isChecklistProject ? '전체' : (doneWindows.find((item) => item.value === doneWindow)?.short ?? '');
   const completedExpanded = isChecklistProject ? !checklistDoneCollapsed : showCompleted;
+  const completedEntries = useMemo<CompletedEntry[]>(() => completedInScope.flatMap((task) => (task.completed_at ? [{
+    key: completedEntryKey(task.id, task.completed_at), task, completedAt: task.completed_at, isRecurring: false,
+  }] : [])), [completedInScope]);
+  // When it was done, and outside a single list which list it was on.
+  const completedMeta = useCallback((entry: CompletedEntry) => {
+    const day = formatDate(Temporal.Instant.from(entry.completedAt).toZonedDateTimeISO(zone).toPlainDate(), nowDate);
+    const list = !selected && entry.task.project_id ? projectNames.get(entry.task.project_id) : undefined;
+    return list ? `${day} · #${list}` : day;
+  }, [zone, nowDate, selected, projectNames]);
 
   const projectProgress = useMemo(() => {
     if (!selected || selectedMeta?.showProgress === false) return null;
@@ -863,7 +878,7 @@ export default function Inbox() {
               {unsectionedTasks.length > 0 ? (
                 <SectionCard>
                   <TaskRows
-                    key={effectiveScope} model={model} tasks={unsectionedTasks} sortable={canSortManually}
+                    key={effectiveScope} model={model} tasks={unsectionedTasks} sortable={canSortManually} hideProject
                     selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                 </SectionCard>
               ) : null}
@@ -894,7 +909,7 @@ export default function Inbox() {
                     {!collapsed ? (
                       sectionTasks.length > 0 ? (
                         <TaskRows
-                          model={model} tasks={sectionTasks} sortable={canSortManually}
+                          model={model} tasks={sectionTasks} sortable={canSortManually} hideProject
                           selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                       ) : (
                         <Pressable
@@ -919,7 +934,7 @@ export default function Inbox() {
             <>
               <SectionCard>
                 <TaskRows
-                  key={effectiveScope + '-' + listFilter} model={model} tasks={tasks} sortable={canSortManually}
+                  key={effectiveScope + '-' + listFilter} model={model} tasks={tasks} sortable={canSortManually} hideProject={!!selected}
                   selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
               </SectionCard>
               {selected ? (
@@ -962,49 +977,34 @@ export default function Inbox() {
             </View>
           ) : null}
 
-          {!selectedIds && completedInScope.length > 0 ? (
-            <SectionCard>
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          {!selectedIds && completedEntries.length > 0 ? (
+            <CompletedEntriesCard
+              entries={completedEntries} open={completedExpanded} metaOf={completedMeta}
+              header={(
                 <Pressable
-                  accessibilityRole="button" accessibilityLabel={`완료한 할 일 ${completedInScope.length}개 ${completedExpanded ? '접기' : '펼치기'}`}
+                  accessibilityRole="button" accessibilityLabel={`완료한 할 일 ${completedEntries.length}개 ${completedExpanded ? '접기' : '펼치기'}`}
+                  accessibilityState={{ expanded: completedExpanded }}
                   onPress={() => {
+                    haptic.tap();
                     if (isChecklistProject) setChecklistDoneCollapsed((c) => !c);
                     else setShowCompleted((open) => !open);
                   }}
                   style={({ pressed }) => [styles.completedToggle, { flex: 1, opacity: pressed ? 0.6 : 1 }]}>
                   <Icon name={completedExpanded ? 'chevron-down' : 'chevron-right'} size={15} color={colors.textFaint} />
-                  <Txt variant="smallStrong" tone="muted" tabular>완료 {completedInScope.length}</Txt>
+                  <Txt variant="smallStrong" tone="muted" tabular>완료 {completedEntries.length}</Txt>
                 </Pressable>
-                {!isChecklistProject && !activeSavedFilter ? (
-                  <Pressable
-                    accessibilityRole="button" accessibilityLabel={`완료한 할 일 표시 기간 ${doneWindowLabel}, 눌러서 변경`} hitSlop={10}
-                    onPress={() => {
-                      haptic.tap();
-                      setPickingDoneWindow(true);
-                    }}
-                    style={({ pressed }) => ({ paddingHorizontal: space.lg, paddingVertical: space.sm, opacity: pressed ? 0.5 : 1 })}>
-                    <Txt variant="caption" tone="faint">{doneWindowLabel}</Txt>
-                  </Pressable>
-                ) : null}
-              </View>
-              {completedExpanded ? completedInScope.map((task) => (
-                <View key={task.id} style={styles.completedRow}>
-                  <Checkbox
-                    checked done size={20} priority={task.priority}
-                    onPress={() => {
-                      haptic.tap();
-                      taskActions.reopen(task);
-                      showToast(`‘${task.title}’의 완료를 취소했습니다.`);
-                    }}
-                    label={task.title + ' 완료 취소'} />
-                  <View style={[styles.completedBody, { borderBottomColor: colors.border }]}>
-                    <Text numberOfLines={1} style={[type.body as TextStyle, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
-                      {task.title}
-                    </Text>
-                  </View>
-                </View>
-              )) : null}
-            </SectionCard>
+              )}
+              headerRight={!isChecklistProject && !activeSavedFilter ? (
+                <Pressable
+                  accessibilityRole="button" accessibilityLabel={`완료한 할 일 표시 기간 ${doneWindowLabel}`} hitSlop={10}
+                  onPress={() => {
+                    haptic.tap();
+                    setPickingDoneWindow(true);
+                  }}
+                  style={({ pressed }) => ({ paddingVertical: space.sm, opacity: pressed ? 0.5 : 1 })}>
+                  <Txt variant="caption" tone="faint">{doneWindowLabel}</Txt>
+                </Pressable>
+              ) : undefined} />
           ) : null}
           </View>
         </ScrollView>
@@ -1050,6 +1050,12 @@ export default function Inbox() {
           onPress={() => {
             setListMenu(false);
             setShowTemplates(true);
+          }} />
+        <Row
+          icon="tag" label="태그 관리"
+          onPress={() => {
+            setListMenu(false);
+            setManagingTags(true);
           }} />
         {selected ? (
           <Row
@@ -1320,11 +1326,8 @@ export default function Inbox() {
             <Row
               icon="trash-2" label="필터 삭제" tone="danger"
               onPress={() => {
-                const target = activeSavedFilter;
                 setSavedViewMenu(false);
-                selectScope('inbox');
-                deleteSavedFilter(target.id);
-                showToast(`‘${target.name}’ 필터를 삭제했습니다.`);
+                setConfirmFilterDelete(activeSavedFilter);
               }} />
           </>
         ) : null}
@@ -1366,12 +1369,36 @@ export default function Inbox() {
           icon="trash-2" label="섹션 삭제" tone="danger"
           onPress={() => {
             if (!managingSection) return;
-            const removed = managingSection.name;
-            sectionActions.remove(managingSection.id);
+            setConfirmSectionDelete(managingSection);
             setManagingSection(null);
-            showToast(`‘${removed}’ 섹션을 삭제했습니다.`);
           }} />
       </Sheet>
+
+      {/* A section is deleted on the server for good (its tasks stay in the list); a saved filter is gone for good too. */}
+      <ConfirmSheet
+        visible={!!confirmSectionDelete && !managingSection}
+        title={`‘${confirmSectionDelete?.name ?? ''}’ 섹션을 삭제할까요?`}
+        message="섹션의 할 일은 목록에 그대로 남습니다. 섹션은 되돌릴 수 없습니다."
+        onConfirm={() => {
+          if (!confirmSectionDelete) return;
+          haptic.warning();
+          sectionActions.remove(confirmSectionDelete.id);
+          showToast(`‘${confirmSectionDelete.name}’ 섹션을 삭제했습니다.`);
+        }}
+        onClose={() => setConfirmSectionDelete(null)} />
+      <ConfirmSheet
+        visible={!!confirmFilterDelete && !savedViewMenu}
+        title={`‘${confirmFilterDelete?.name ?? ''}’ 필터를 삭제할까요?`}
+        message="할 일은 그대로 남고, 저장한 필터만 사라집니다."
+        onConfirm={() => {
+          if (!confirmFilterDelete) return;
+          haptic.warning();
+          if (activeSavedFilter?.id === confirmFilterDelete.id) selectScope('inbox');
+          deleteSavedFilter(confirmFilterDelete.id);
+          showToast(`‘${confirmFilterDelete.name}’ 필터를 삭제했습니다.`);
+        }}
+        onClose={() => setConfirmFilterDelete(null)} />
+      <TagManageSheet visible={managingTags} onClose={() => setManagingTags(false)} />
 
       <Sheet visible={!!sectionEditor} onClose={() => setSectionEditor(null)} title={sectionEditor?.mode === 'rename' ? '섹션 이름' : '새 섹션'}>
         <View style={{ gap: space.md }}>
@@ -1542,11 +1569,5 @@ const styles = StyleSheet.create({
   },
   completedToggle: {
     flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingVertical: space.sm,
-  },
-  completedRow: {
-    flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg,
-  },
-  completedBody: {
-    flex: 1, paddingVertical: 11, paddingRight: space.lg, borderBottomWidth: StyleSheet.hairlineWidth,
   },
 });
