@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -65,7 +66,8 @@ internal object WordDeletionSelfCheck {
     fun set(text: String, start: Int, end: Int = start, composeFrom: Int = -1) = onMain {
       field.setText(text)
       field.setSelection(start, end)
-      if (composeFrom >= 0) BaseInputConnection.setComposingSpans(field.text, composeFrom, text.length)
+      // As an IME does: through the field's own InputConnection (public API), which marks the region as composing.
+      if (composeFrom >= 0) field.onCreateInputConnection(EditorInfo())?.setComposingRegion(composeFrom, text.length)
     }
     fun state(): String = onMain {
       val text = field.text.toString()
@@ -118,6 +120,9 @@ internal object WordDeletionSelfCheck {
     expect("selection", "오|Dayframe으로")
     // Hangul still being composed is committed and goes with its word.
     set("일기 안녕하세요", 8, composeFrom = 7)
+    val composed = onMain { BaseInputConnection.getComposingSpanStart(field.text) }
+    // Any region inside 안녕하세요 will do (an IME may widen it to the whole word); none means the step tests nothing.
+    if (composed !in 3..7) failures += "composing region not set (start=$composed)"
     press(KeyEvent.KEYCODE_DEL, CTRL)
     expect("composing", "일기 |")
     if (onMain { BaseInputConnection.getComposingSpanStart(field.text) } >= 0) failures += "composing span left"
