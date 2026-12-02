@@ -93,11 +93,12 @@ drag_expect() { # run, pattern that must appear, pattern that must not, descript
 has_motionevent=0
 adb shell input 2>&1 | grep -q "motionevent" && has_motionevent=1
 echo "--- Drag check (input motionevent available: $has_motionevent)"
-# Holds the finger down at $1,$2 with a small jitter, waits past the long press, moves to $3,$4 in steps, lifts.
+# Holds the finger down at $1,$2 with a jitter of 9 px (past the 8 dp touch slop at the emulator's density 1, inside the
+# 12 dp hold tolerance), waits past the long press, moves to $3,$4 in steps, lifts.
 long_drag() {
   local x=$1 y=$2 tx=$3 ty=$4 cmd step
   if (( has_motionevent )); then
-    cmd="input motionevent DOWN $x $y; input motionevent MOVE $(( x + 5 )) $(( y + 4 )); input motionevent MOVE $(( x + 2 )) $(( y + 1 )); sleep 0.6"
+    cmd="input motionevent DOWN $x $y; input motionevent MOVE $(( x + 7 )) $(( y + 6 )); input motionevent MOVE $(( x + 2 )) $(( y + 1 )); sleep 0.6"
     for step in 1 2 3 4 5 6; do
       cmd+="; input motionevent MOVE $(( x + (tx - x) * step / 6 )) $(( y + (ty - y) * step / 6 ))"
     done
