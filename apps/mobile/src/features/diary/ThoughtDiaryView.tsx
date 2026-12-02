@@ -37,9 +37,12 @@ import { fontFamily, radius, space, type, useTheme } from '@/theme';
 import {
   applyDiaryQuickInsert,
   buildChronologicalDiaryDates,
+  caretComfortScrollTarget,
+  caretOnLastLine,
   daysBetweenDates,
   diaryAnchorMinHeight,
   diaryDatesSet,
+  diaryEndRoom,
   type DiaryQuickInsertKind,
   formatCurrentHHMM,
   formatDiaryDateStamp,
@@ -77,6 +80,8 @@ interface DayBlockHandle {
   getDraft: () => string;
   insertPrompt: (prompt: string) => void;
   quickInsert: (kind: DiaryQuickInsertKind, hhmm: string) => void;
+  /** The focused editor and the bottom of its caret's line inside it, while the caret is on the last line. */
+  caretLine: () => { input: TextInputInstance; bottom: number } | null;
 }
 
 export interface ThoughtDiaryActions {
@@ -111,6 +116,8 @@ interface DiaryDayBlockProps {
   viewportHeight?: number;
   onFocusDay: (iso: string) => void;
   registerHandle: (iso: string, handle: DayBlockHandle | null) => void;
+  /** The text or caret of an editor changed (see `caretComfortScrollTarget`). */
+  onCaretMove: () => void;
 }
 
 /**
@@ -129,6 +136,8 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
   // while keeping yesterday immediately above when scrolling up. `viewportHeight` is the keyboard-free height
   // (`keyboardFreeListHeight`), so the content keeps its height while the keyboard comes and goes.
   const blockMinHeight = viewportHeight ? diaryAnchorMinHeight(viewportHeight, space.lg) : undefined;
+  // Scroll-past-end room inside the bottom block's editor, so its last line can rise to the comfort line.
+  const endRoom = viewportHeight ? diaryEndRoom(viewportHeight) : 0;
 
   return (
     <View style={[isToday ? styles.todayBlock : styles.dayBlock, blockMinHeight ? { minHeight: blockMinHeight } : undefined]}>
@@ -158,16 +167,18 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
           <Txt selectable>{text}</Txt>
         </View>)}</ScrollView>
       </Sheet>}
-      <DiaryEditor {...props} inputRef={inputRef} blockMinHeight={blockMinHeight} />
+      <DiaryEditor {...props} inputRef={inputRef} blockMinHeight={blockMinHeight} endRoom={endRoom} />
     </View>
   );
 });
 
 function DiaryEditor({
-  dateIso, dividerLabel, isToday, isActive, storedContent, onFocusDay, registerHandle, inputRef, blockMinHeight,
+  dateIso, dividerLabel, isToday, isActive, storedContent, onFocusDay, registerHandle, onCaretMove, inputRef,
+  blockMinHeight, endRoom,
 }: Omit<DiaryDayBlockProps, 'viewportHeight'> & {
   inputRef: React.RefObject<TextInputInstance | null>;
   blockMinHeight?: number;
+  endRoom: number;
 }) {
   const { colors } = useTheme();
   const { inputProps, typedText, replaceText } = useWritingInput(storedContent);
@@ -177,6 +188,9 @@ function DiaryEditor({
   const dirtyRef = useRef(false);
   const pendingPromptRef = useRef<string | null | undefined>(undefined);
   const selectionRef = useRef<{ start: number; end: number } | null>(null);
+  // Height of the text inside the editor, paddings included (Android: compound paddings + text layout height).
+  const textHeightRef = useRef(0);
+  const bottomPadding = space.xs + endRoom;
 
   const minHeight = blockMinHeight
     ? Math.max(140, blockMinHeight - 60)
@@ -303,12 +317,19 @@ function DiaryEditor({
       getDraft: () => draftRef.current,
       insertPrompt,
       quickInsert,
+      caretLine: () => {
+        const input = inputRef.current;
+        if (!input?.isFocused() || textHeightRef.current <= 0) return null;
+        const end = selectionRef.current?.end ?? draftRef.current.length;
+        if (!caretOnLastLine(draftRef.current, end)) return null;
+        return { input, bottom: textHeightRef.current - bottomPadding };
+      },
     });
     return () => {
       flush();
       registerHandle(dateIso, null);
     };
-  }, [dateIso, discard, flush, insertPrompt, quickInsert, registerHandle, inputRef]);
+  }, [bottomPadding, dateIso, discard, flush, insertPrompt, quickInsert, registerHandle, inputRef]);
 
   const placeholder = isToday
     ? '지금 떠오른 생각이나 고민을 편하게 적어보세요'
@@ -323,6 +344,11 @@ function DiaryEditor({
       onChangeText={handleChangeText}
       onSelectionChange={(e) => {
         selectionRef.current = e.nativeEvent.selection;
+        onCaretMove();
+      }}
+      onContentSizeChange={(e) => {
+        textHeightRef.current = e.nativeEvent.contentSize.height;
+        onCaretMove();
       }}
       onFocus={() => onFocusDay(dateIso)}
       onBlur={flush}
@@ -341,7 +367,7 @@ function DiaryEditor({
       accessibilityLabel={isToday ? '생각일기 본문' : `${dividerLabel} 일기 본문`}
       style={[
         styles.editor,
-        { minHeight, color: colors.text },
+        { minHeight, paddingBottom: bottomPadding, color: colors.text },
       ]}
     />
   );
@@ -413,6 +439,7 @@ export function ThoughtDiaryView({
   const contentHeightRef = useRef(0);
   const webPrependPrevHeightRef = useRef<number | null>(null);
   const loadingOlderRef = useRef(false);
+  const comfortFrameRef = useRef<number | null>(null);
 
   const streamBottomDate = useMemo(
     () => (streamBottomIso ? (parsePlainDate(streamBottomIso) ?? today) : today),
@@ -461,14 +488,49 @@ export function ThoughtDiaryView({
     return () => clearTimeout(timer);
   }, [listHeight, markInitialPositioned, scrollToBottomExact, streamBottomIso]);
 
+  // Typing on the last line of an entry keeps that line no lower than the comfort line (`caretComfortScrollTarget`):
+  // a short smooth scroll per new line, nothing while the line is higher or the caret is in earlier text. Measured a
+  // frame later, once the editor's new height and any scroll Android did for the caret have reached JS.
+  // `measureLayout` against the ScrollView is in content coordinates (Fabric leaves the scroll offset out of it).
+  const ensureCaretComfort = useCallback(() => {
+    if (Platform.OS === 'web') return;
+    if (comfortFrameRef.current !== null) cancelAnimationFrame(comfortFrameRef.current);
+    comfortFrameRef.current = requestAnimationFrame(() => {
+      comfortFrameRef.current = null;
+      // The focused editor is the active day's (`onFocusDay`); `caretLine` is null for any other.
+      const caret = handlesRef.current.get(activeDateRef.current)?.caretLine();
+      const scrollNode = listRef.current?.getNativeScrollRef();
+      if (!caret || !scrollNode) return;
+      caret.input.measureLayout(scrollNode, (_x, y) => {
+        const target = caretComfortScrollTarget({
+          caretBottom: y + caret.bottom,
+          scrollOffset: scrollOffsetRef.current,
+          viewportHeight: listHeightRef.current,
+          contentHeight: contentHeightRef.current,
+        });
+        if (target === null) return;
+        userScrolledRef.current = true;
+        scrollOffsetRef.current = target;
+        listRef.current?.scrollToOffset({ offset: target, animated: true });
+      }, () => {});
+    });
+  }, [listRef]);
+
+  useEffect(() => () => {
+    if (comfortFrameRef.current !== null) cancelAnimationFrame(comfortFrameRef.current);
+  }, []);
+
   // `listHeightRef` is the list's real height right now (scroll arithmetic); `listHeight` keeps the keyboard-free one.
   const handleContainerLayout = useCallback((e: { nativeEvent: { layout: { height: number } } }) => {
     const h = Math.round(e.nativeEvent.layout.height);
     if (h <= 0) return;
+    const shrank = listHeightRef.current > 0 && h < listHeightRef.current - 2;
     listHeightRef.current = h;
     const keyboardVisible = Keyboard.isVisible();
     setListHeight((prev) => keyboardFreeListHeight(prev, h, keyboardVisible));
-  }, []);
+    // The soft keyboard took part of the list: bring the line being written back up to the comfort line.
+    if (shrank) ensureCaretComfort();
+  }, [ensureCaretComfort]);
 
   const registerHandle = useCallback((iso: string, handle: DayBlockHandle | null) => {
     if (handle) handlesRef.current.set(iso, handle);
@@ -712,10 +774,8 @@ export function ThoughtDiaryView({
     const targetIso = activeDateRef.current;
     const mounted = handlesRef.current.get(targetIso);
     if (mounted) {
+      // The editor's caret and height change follow, and the comfort scroll keeps the insertion in view.
       mounted.quickInsert(kind, currentHHMM);
-      if (targetIso === streamBottomDateIso) {
-        setTimeout(() => scrollToBottomExact(true), 40);
-      }
       return;
     }
     const existing = getDiaryMap()[targetIso]?.content ?? '';
@@ -727,7 +787,7 @@ export function ThoughtDiaryView({
     );
     saveDiaryContent(targetIso, nextText);
     jumpToDate(targetIso, true);
-  }, [currentHHMM, jumpToDate, scrollToBottomExact, streamBottomDateIso]);
+  }, [currentHHMM, jumpToDate]);
 
   // Expose actions to parent screen (header menu copy/delete, tab re-tap, keyboard shortcut `t`).
   useEffect(() => {
@@ -870,9 +930,10 @@ export function ThoughtDiaryView({
         viewportHeight={isBottomAnchor ? listHeight : undefined}
         onFocusDay={handleFocusDay}
         registerHandle={registerHandle}
+        onCaretMove={ensureCaretComfort}
       />
     );
-  }, [activeDateIso, diaryMap, handleFocusDay, listHeight, registerHandle, streamBottomDateIso, today, todayIso]);
+  }, [activeDateIso, diaryMap, ensureCaretComfort, handleFocusDay, listHeight, registerHandle, streamBottomDateIso, today, todayIso]);
 
   const headerDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
   const dateStamp = formatDiaryDateStamp(headerDate);

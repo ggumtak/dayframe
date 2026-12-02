@@ -876,3 +876,48 @@ export function keyboardFreeListHeight(previous: number, measured: number, keybo
   const next = keyboardVisible && previous > 0 ? Math.max(previous, measured) : measured;
   return Math.abs(next - previous) > 2 ? next : previous;
 }
+
+// ---------------------------------------------------------------------------
+// 생각일기 caret comfort ("typewriter" scrolling, scrolloff style)
+// ---------------------------------------------------------------------------
+
+/**
+ * While typing on the last line of an entry, that line is kept no lower than this share of the visible list (from
+ * its top). The list is already above the quick-insert bar and the soft keyboard, so this is between the middle and a
+ * little below it of the space the owner writes in. Like Vim's `scrolloff` (and Ulysses' variable typewriter
+ * position) it only ever pulls a line that went lower back up: a short entry, or a caret above the line, never moves.
+ */
+export const CARET_COMFORT_LINE = 0.6;
+
+/**
+ * Room below the end of the bottom block's text (scroll-past-end), so its last line can be scrolled up to the
+ * comfort line. Taken from the keyboard-free list height, so it does not change when the keyboard comes or goes.
+ */
+export function diaryEndRoom(keyboardFreeHeight: number): number {
+  return keyboardFreeHeight > 0 ? Math.round((1 - CARET_COMFORT_LINE) * keyboardFreeHeight) : 0;
+}
+
+/** True when nothing after the caret starts a new line, so the caret sits on the entry's last line. */
+export function caretOnLastLine(text: string, selectionEnd: number): boolean {
+  return selectionEnd >= 0 && !text.slice(selectionEnd).includes('\n');
+}
+
+/**
+ * Where to scroll so the caret's line rests on the comfort line, or null to leave the list alone: when that line is
+ * at or above the comfort line (short entry, caret moved up), or when the move would be backwards. All values are in
+ * list content coordinates; `viewportHeight` is the list's visible height right now (soft keyboard included).
+ */
+export function caretComfortScrollTarget({ caretBottom, scrollOffset, viewportHeight, contentHeight }: {
+  caretBottom: number;
+  scrollOffset: number;
+  viewportHeight: number;
+  contentHeight: number;
+}): number | null {
+  if (!(viewportHeight > 0) || !Number.isFinite(caretBottom)) return null;
+  const comfort = viewportHeight * CARET_COMFORT_LINE;
+  if (caretBottom - scrollOffset <= comfort + 2) return null;
+  let target = caretBottom - comfort;
+  if (contentHeight > 0) target = Math.min(target, Math.max(0, contentHeight - viewportHeight));
+  target = Math.round(target);
+  return target > scrollOffset + 2 ? target : null;
+}
