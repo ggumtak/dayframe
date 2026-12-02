@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { Icon, Row, Sheet, Txt } from '@/components/ui';
+import { Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { useHabitDetails, useHabits } from '@/data/habits';
 import { useDayKind } from '@/features/dayType/store';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
@@ -43,6 +43,25 @@ const startWakeRoutine = () => {
   router.navigate({ pathname: '/habits', params: { after: WAKE_ANCHOR, chainRun: String(Date.now()) } });
 };
 
+/** A compact icon-and-label action of the running routine; `accent` is outlined in the accent, never filled. */
+function RunAction({ icon, label, a11y, accent = false, onPress }: {
+  icon: IconName; label: string; a11y: string; accent?: boolean; onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  const tint = accent ? colors.accentText : colors.textMuted;
+  return (
+    <Pressable
+      accessibilityRole="button" accessibilityLabel={a11y} hitSlop={6} onPress={onPress}
+      style={({ pressed }) => [
+        styles.action,
+        { borderColor: accent ? colors.accent : 'transparent', backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
+      ]}>
+      <Icon name={icon} size={13} color={tint} />
+      <Txt variant="smallStrong" style={{ color: tint }}>{label}</Txt>
+    </Pressable>
+  );
+}
+
 /**
  * One compact line for routines (오늘, 집중), shown only when there is one to run today: the 기상 루틴 while any of it
  * is open (`wake`), and app-linked routine runs where the device has the routine engine. While a run is going it shows
@@ -60,40 +79,33 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
   if (run.active) {
     const timed = run.endsAt > 0;
     const paused = run.pausedAt > 0;
+    // Two lines: the routine and its clock, then where the run stands and its actions, so neither the name nor the
+    // status is cut to a few letters at 360 dp. 완료 is outlined: the FAB stays the screen's one filled button.
     return (
-      <View style={[styles.bar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Icon name={paused ? 'pause-circle' : 'play-circle'} size={16} color={paused ? colors.textMuted : colors.accentText} />
-        <View style={styles.text}>
-          <Txt variant="smallStrong" numberOfLines={1}>{run.name}</Txt>
-          <Txt variant="meta" tone="muted" numberOfLines={1} tabular>
-            {(paused ? '일시정지 · ' : '') + `루틴 ${run.index + 1}/${run.total}` + (run.next ? ` · 다음 ${run.next}` : '')}
+      <View style={[styles.bar, styles.runBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <View style={styles.line}>
+          <Icon name={paused ? 'pause-circle' : 'play-circle'} size={16} color={paused ? colors.textMuted : colors.accentText} />
+          <Txt variant="smallStrong" numberOfLines={1} style={styles.text}>{run.name}</Txt>
+          <Txt
+            variant="smallStrong" tone={paused ? 'muted' : 'default'} tabular
+            accessibilityLabel={(paused ? '일시정지, ' : '') + (timed ? `${formatDuration(clock)} 남음` : `${formatDuration(clock)} 지남`)}>
+            {formatDuration(clock)}
           </Txt>
         </View>
-        <Txt
-          variant="smallStrong" tone="muted" tabular
-          accessibilityLabel={(paused ? '일시정지, ' : '') + (timed ? `${formatDuration(clock)} 남음` : `${formatDuration(clock)} 지남`)}>
-          {formatDuration(clock)}
+        <Txt variant="meta" tone="muted" numberOfLines={1} tabular style={styles.status}>
+          {(paused ? '일시정지 · ' : '') + `루틴 ${run.index + 1}/${run.total}` + (run.next ? ` · 다음 ${run.next}` : '')}
         </Txt>
-        {routinePauseAvailable() ? (
-          <Pressable
-            accessibilityRole="button" accessibilityLabel={paused ? '루틴 다시 시작' : '루틴 일시정지'} hitSlop={6}
-            onPress={() => { haptic.tap(); toggleRoutinePause(paused); }}
-            style={({ pressed }) => [styles.action, { opacity: pressed ? 0.6 : 1 }]}>
-            <Txt variant="smallStrong" tone="muted">{paused ? '다시 시작' : '일시정지'}</Txt>
-          </Pressable>
-        ) : null}
-        <Pressable
-          accessibilityRole="button" accessibilityLabel={run.name + ' 완료'} hitSlop={6}
-          onPress={() => { haptic.success(); finishRunStep(); }}
-          style={({ pressed }) => [styles.action, { backgroundColor: colors.accentSoft, opacity: pressed ? 0.6 : 1 }]}>
-          <Txt variant="smallStrong" tone="accent">완료</Txt>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button" accessibilityLabel="루틴 종료" hitSlop={6}
-          onPress={() => { haptic.tap(); stopRoutineRun(); }}
-          style={({ pressed }) => [styles.action, { opacity: pressed ? 0.6 : 1 }]}>
-          <Txt variant="smallStrong" tone="muted">종료</Txt>
-        </Pressable>
+        <View style={styles.actions}>
+          {routinePauseAvailable() ? (
+            <RunAction
+              icon={paused ? 'play' : 'pause'} label={paused ? '다시 시작' : '일시정지'} a11y={paused ? '루틴 다시 시작' : '루틴 일시정지'}
+              onPress={() => { haptic.tap(); toggleRoutinePause(paused); }} />
+          ) : null}
+          <RunAction
+            icon="check" label="완료" a11y={run.name + ' 완료'} accent
+            onPress={() => { haptic.success(); finishRunStep(); }} />
+          <RunAction icon="square" label="종료" a11y="루틴 종료" onPress={() => { haptic.tap(); stopRoutineRun(); }} />
+        </View>
       </View>
     );
   }
@@ -161,5 +173,13 @@ const styles = StyleSheet.create({
     borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth,
   },
   text: { flex: 1 },
-  action: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill },
+  runBar: { flexDirection: 'column', alignItems: 'stretch', gap: 2, paddingTop: space.sm, paddingBottom: 6 },
+  line: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  // Under the name, past the icon (16 + gap).
+  status: { marginLeft: 16 + space.sm },
+  actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: space.xs, marginTop: 2 },
+  action: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32, paddingHorizontal: 10,
+    borderRadius: radius.pill, borderWidth: 1,
+  },
 });
