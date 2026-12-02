@@ -4,7 +4,6 @@ import {
   ActivityIndicator,
   AppState,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   type ScrollViewInstance,
@@ -344,7 +343,10 @@ export function MistakeNoteView({
   const progressRatio = progress.total > 0 ? progress.reviewed / progress.total : 0;
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+    // Padding on Android too: the window does not resize for the keyboard edge-to-edge, so without it the memo and
+    // commitment fields at the bottom are typed behind the keyboard. Nothing here is sized from the list's height,
+    // so when the keyboard goes the page stays put (or stays on its end when it was scrolled to the end).
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <ScrollView
         ref={scrollRef}
         keyboardDismissMode="interactive"
