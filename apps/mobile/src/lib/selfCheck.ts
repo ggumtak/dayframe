@@ -77,6 +77,7 @@ export function runSelfCheck(): void {
   console.log('DAYFRAME_SELF_CHECK ' + (failed.length ? 'fail: ' + failed.join(', ') : 'ok'));
   if (Platform.OS === 'android') {
     void checkDownload();
+    void checkWordDeletion();
     // One after the other: Do Not Disturb must not overlap the alert check, and the routine run and the focus
     // timer share one notification, which the timer check leaves up for the smoke test to read.
     void checkBackground().then(checkFocusSilence).then(checkRoutineRun).then(checkFocusChip);
@@ -191,6 +192,19 @@ function checkFocusChip(): void {
     console.log(`DAYFRAME_SELF_CHECK_CHIP ${verdict} ${chipReportLine(status)}`);
   } catch (error) {
     console.log('DAYFRAME_SELF_CHECK_CHIP fail: ' + (error instanceof Error ? error.message : String(error)));
+  }
+}
+
+/**
+ * Ctrl+Backspace on a Bluetooth keyboard: real key events are injected into a field inside the app's own key scope,
+ * through Android's whole input pipeline, and the field is read back (modules/hardware-keys, WordDeletionSelfCheck).
+ */
+async function checkWordDeletion(): Promise<void> {
+  try {
+    if (!HardwareKeys?.checkWordDeletion) throw new Error('module missing');
+    console.log('DAYFRAME_SELF_CHECK_KEYS ' + await HardwareKeys.checkWordDeletion());
+  } catch (error) {
+    console.log('DAYFRAME_SELF_CHECK_KEYS fail: ' + (error instanceof Error ? error.message : String(error)));
   }
 }
 

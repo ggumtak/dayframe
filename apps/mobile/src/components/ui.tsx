@@ -22,6 +22,8 @@ import {
   APP_BAR_HEIGHT, CARD_INSET, elevation, radius, space, SPRING_GENTLE, TIMING_FAST, TIMING_SHEET, type, useMotion, useTheme,
 } from '@/theme';
 
+import { HardwareKeyScope } from '../../modules/hardware-keys';
+
 export type IconName = ComponentProps<typeof Feather>['name'];
 
 type Variant = keyof typeof type;
@@ -566,34 +568,37 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
   return (
     <Modal visible={rendered} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <GestureHandlerRootView style={{ flex: 1 }} pointerEvents={visible ? 'auto' : 'none'}>
-        <KeyboardAvoidingView behavior="padding" style={{ flex: 1, justifyContent: 'flex-end' }}>
-          <Animated.View style={[StyleSheet.absoluteFill, backdropStyle]}>
-            <Pressable accessibilityLabel="닫기" style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay }]} onPress={onClose} />
-          </Animated.View>
-          <Animated.View
-            onLayout={(event) => {
-              const h = event.nativeEvent.layout.height;
-              if (h > 0) sheetHeightRef.current = h;
-            }}
-            style={[
-              styles.sheet,
-              { backgroundColor: colors.surfaceElevated, paddingBottom: insets.bottom + space.lg, maxHeight: sheet.maxHeight },
-              // Light sheets are nearly the colour of the cards under them: a soft lift sets them apart.
-              isDark ? { borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border } : elevation(colors, 2),
-              sheet.maxWidth === undefined ? null : { maxWidth: sheet.maxWidth, width: '100%', alignSelf: 'center' },
-              sheetMotion,
-            ]}>
-            <GestureDetector gesture={drag}>
-              <View style={styles.handleArea}>
-                <View style={[styles.grabber, { backgroundColor: colors.border }]} />
-                {title ? <Txt variant="heading" style={{ marginBottom: space.md }}>{title}</Txt> : null}
-              </View>
-            </GestureDetector>
-            {children}
-          </Animated.View>
-        </KeyboardAvoidingView>
-        {/* A sheet's Modal covers the root toast host, so undo toasts raised here show above the sheet. */}
-        {visible ? <ToastHost /> : null}
+        {/* A Modal is its own window: it needs its own scope for Ctrl+Backspace (modules/hardware-keys). */}
+        <HardwareKeyScope style={{ flex: 1 }}>
+          <KeyboardAvoidingView behavior="padding" style={{ flex: 1, justifyContent: 'flex-end' }}>
+            <Animated.View style={[StyleSheet.absoluteFill, backdropStyle]}>
+              <Pressable accessibilityLabel="닫기" style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay }]} onPress={onClose} />
+            </Animated.View>
+            <Animated.View
+              onLayout={(event) => {
+                const h = event.nativeEvent.layout.height;
+                if (h > 0) sheetHeightRef.current = h;
+              }}
+              style={[
+                styles.sheet,
+                { backgroundColor: colors.surfaceElevated, paddingBottom: insets.bottom + space.lg, maxHeight: sheet.maxHeight },
+                // Light sheets are nearly the colour of the cards under them: a soft lift sets them apart.
+                isDark ? { borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border } : elevation(colors, 2),
+                sheet.maxWidth === undefined ? null : { maxWidth: sheet.maxWidth, width: '100%', alignSelf: 'center' },
+                sheetMotion,
+              ]}>
+              <GestureDetector gesture={drag}>
+                <View style={styles.handleArea}>
+                  <View style={[styles.grabber, { backgroundColor: colors.border }]} />
+                  {title ? <Txt variant="heading" style={{ marginBottom: space.md }}>{title}</Txt> : null}
+                </View>
+              </GestureDetector>
+              {children}
+            </Animated.View>
+          </KeyboardAvoidingView>
+          {/* A sheet's Modal covers the root toast host, so undo toasts raised here show above the sheet. */}
+          {visible ? <ToastHost /> : null}
+        </HardwareKeyScope>
       </GestureHandlerRootView>
     </Modal>
   );

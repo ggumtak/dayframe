@@ -65,6 +65,17 @@ done
 grep "DAYFRAME_SELF_CHECK_DOWNLOAD" "$out/logcat.txt" | tail -1 || true
 grep -q "DAYFRAME_SELF_CHECK_DOWNLOAD ok" "$out/logcat.txt" || echo "::warning::The on-device download check did not complete; see the smoke-test artifact."
 
+# Ctrl+Backspace / Ctrl+Delete: injected key events must be taken before the IME and delete a word, while plain
+# Backspace and Ctrl+Z still reach the field. "skipped" (the emulator would not take injected keys) only warns.
+for _ in $(seq 1 10); do
+  adb logcat -d > "$out/logcat.txt"
+  if grep -q "DAYFRAME_SELF_CHECK_KEYS" "$out/logcat.txt"; then break; fi
+  sleep 1
+done
+grep "DAYFRAME_SELF_CHECK_KEYS" "$out/logcat.txt" | tail -1 || true
+grep -q "DAYFRAME_SELF_CHECK_KEYS fail" "$out/logcat.txt" && fail "Ctrl+Backspace word deletion did not pass on the device."
+grep -q "DAYFRAME_SELF_CHECK_KEYS ok" "$out/logcat.txt" || echo "::warning::The on-device Ctrl+Backspace check did not run; see the smoke-test artifact."
+
 # Alerts and the home-screen widget: a task alert scheduled by the app's own code must appear, and the
 # widget must be registered with the system.
 for _ in $(seq 1 15); do
