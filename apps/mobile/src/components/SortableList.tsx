@@ -57,6 +57,12 @@ export const SortableRowContext = createContext<SortableRowState | null>(null);
 const SortableHandleContext = createContext<ReturnType<typeof Gesture.Pan> | null>(null);
 
 /**
+ * Smoke-test builds (EXPO_PUBLIC_SELF_CHECK=1) set `log` to trace each row gesture's state changes to logcat
+ * (features/selfCheck/DragCheck); it stays null in the app.
+ */
+export const sortableTrace: { log: ((line: string) => void) | null } = { log: null };
+
+/**
  * A grip (≡) inside a sortable row: moving a finger on it picks the row up at once, without the long press. Outside a
  * sortable list (or while the list is off) it only draws its child.
  */
@@ -167,9 +173,19 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     // Pan with a long-press activation fails if the finger moves past the touch slop first (then the ScrollView or the
     // row's swipe takes the touch); once active it resets its translation, so `translation*` count from the pick-up.
     const started = viaHandle ? base.activeOffsetY([-4, 4]).failOffsetX([-16, 16]) : base.activateAfterLongPress(HOLD_DELAY_MS);
-    return started
+    const trace = sortableTrace.log;
+    const traced = trace
+      ? started
+        .onBegin((event) => trace(`${kind} begin row=${index} y=${Math.round(event.absoluteY)} t=${Date.now()}`))
+        .onTouchesMove((event) => {
+          const touch = event.allTouches[0];
+          if (touch) trace(`${kind} move row=${index} x=${Math.round(touch.absoluteX)} y=${Math.round(touch.absoluteY)} t=${Date.now()}`);
+        })
+      : started;
+    return traced
       .runOnJS(true)
       .onStart((event) => {
+        trace?.(`${kind} start row=${index} t=${Date.now()}`);
         owner.current = kind;
         onCancelDrop();
         haptic.medium();
@@ -206,6 +222,7 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         moveRow(event.translationY + (scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0));
       })
       .onEnd((event, success) => {
+        trace?.(`${kind} end row=${index} success=${success} mine=${mine()} dy=${Math.round(event.translationY)} t=${Date.now()}`);
         if (!mine()) return;
         stopEdgeScroll();
         unlockScroll();
@@ -238,6 +255,7 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         onScheduleDrop(index, slot);
       })
       .onFinalize((_event, success) => {
+        trace?.(`${kind} finalize row=${index} success=${success} mine=${mine()} t=${Date.now()}`);
         if (!mine()) return;
         owner.current = null;
         // Always runs last for the gesture that held the row (ended or cancelled): nothing may stay locked.
