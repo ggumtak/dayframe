@@ -1378,7 +1378,7 @@ export default function Inbox() {
       <ConfirmSheet
         visible={!!confirmSectionDelete && !managingSection}
         title={`‘${confirmSectionDelete?.name ?? ''}’ 섹션을 삭제할까요?`}
-        message="섹션의 할 일은 목록에 그대로 남습니다. 섹션은 되돌릴 수 없습니다."
+        message="할 일은 목록에 남고, 섹션만 사라집니다."
         onConfirm={() => {
           if (!confirmSectionDelete) return;
           haptic.warning();

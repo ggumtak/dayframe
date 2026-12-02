@@ -917,7 +917,7 @@ export default function Focus() {
       <ConfirmSheet
         visible={!!confirmRecordDelete && !pickedRecord}
         title="집중 기록을 삭제할까요?"
-        message="오늘과 최근 7일 합계에서도 빠지며 되돌릴 수 없습니다."
+        message="집중 합계에서도 빠지며 되돌릴 수 없습니다."
         onConfirm={() => { if (confirmRecordDelete) deleteRecord(confirmRecordDelete); }}
         onClose={() => setConfirmRecordDelete(null)} />
     </Screen>

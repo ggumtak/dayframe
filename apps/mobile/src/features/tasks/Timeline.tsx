@@ -975,7 +975,7 @@ export function Timeline({
       <ConfirmSheet
         visible={!!confirmFocusDelete && !pickedFocus}
         title="집중 기록을 삭제할까요?"
-        message="오늘 집중 합계에서도 빠지며 되돌릴 수 없습니다."
+        message="집중 합계에서도 빠지며 되돌릴 수 없습니다."
         onConfirm={() => {
           if (!confirmFocusDelete) return;
           deleteFocus.mutate(confirmFocusDelete.id);
