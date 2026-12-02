@@ -508,7 +508,7 @@ export default function Search() {
                 accessibilityRole="button" accessibilityLabel="완료한 일 보기" onPress={() => router.push('/completed')}
                 style={({ pressed }) => [styles.link, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
                 <Icon name="check-circle" size={18} color={colors.textMuted} />
-                <Txt style={{ flex: 1 }}>완료 기록</Txt>
+                <Txt style={{ flex: 1 }}>완료한 일</Txt>
                 <Icon name="chevron-right" size={18} color={colors.textFaint} />
               </Pressable>
             </View>

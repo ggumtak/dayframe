@@ -59,7 +59,7 @@ function Routes({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="tab-bar" options={{ title: '탭 바 및 시작 화면' }} />
         <Stack.Screen name="settings/today" options={{ title: '오늘 · 시간 기준' }} />
         <Stack.Screen name="settings/gestures" options={{ title: '빠른 추가 · 제스처' }} />
-        <Stack.Screen name="settings/focus" options={{ title: '집중 설정' }} />
+        <Stack.Screen name="settings/focus" options={{ title: '집중 타이머 · 소리 · 알림' }} />
         <Stack.Screen name="focus-block" options={{ title: '앱 차단 · 루틴 허용 앱' }} />
         <Stack.Screen name="settings/reminders" options={{ title: '할 일 · 습관 알림' }} />
         <Stack.Screen name="ai-key" options={{ title: 'AI 비서 설정' }} />

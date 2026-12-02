@@ -1219,7 +1219,7 @@ export default function Inbox() {
         ))}
         <Divider style={{ marginVertical: space.xs }} />
         <Row
-          icon="check-circle" label="완료 기록"
+          icon="check-circle" label="완료한 일"
           trailing={<Icon name="chevron-right" size={18} color={colors.textFaint} />}
           onPress={() => {
             setPickingDoneWindow(false);

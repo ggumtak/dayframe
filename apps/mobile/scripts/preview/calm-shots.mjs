@@ -2,11 +2,9 @@
 //   EXPO_OFFLINE=1 node scripts/preview/run.mjs --shots scripts/preview/calm-shots.mjs --out <dir> [--dark]
 import { ids } from './fixtures.mjs';
 
-// 오늘 keeps overdue tasks behind the 지난 일 row, so: move the overdue
-// ones to today in 오늘 정리, then select every row and complete them at once.
+// Move the overdue tasks to today (지난 일 · 오늘로), then select every row and complete them at once.
 const allDone = [
-  { click: { label: '지난 일 2개 정리' } }, { wait: 500 }, { click: { text: '모두 오늘로' } }, { wait: 500 },
-  { press: 'Escape' }, { wait: 600 },
+  { click: { label: '모두 오늘로 옮기기' } }, { wait: 800 },
   { click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '여러 개 선택' } }, { wait: 400 },
   { click: { text: '전체 선택' } }, { wait: 200 }, { click: { label: '완료' } }, { wait: 4500 },
 ];
@@ -68,7 +66,7 @@ const shots = [
   { name: 'ai-organize-preview', path: '/assistant', steps: [
     ...saveKey, { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }, { click: { label: '정리하기' } }, { wait: 400 },
   ] },
-  { name: 'ai-plan-preview', path: '/assistant', steps: [...saveKey, { click: { label: '하루 계획' } }, { click: { label: '계획 세우기' } }, { wait: 400 }] },
+  { name: 'ai-plan-preview', path: '/assistant', steps: [...saveKey, { click: { label: 'AI 하루 계획' } }, { click: { label: '계획 세우기' } }, { wait: 400 }] },
   { name: 'ai-review-result', path: '/assistant', steps: [
     ...saveKey, { click: { label: '주간 돌아보기' } }, { click: { label: '돌아보기 만들기' } }, { wait: 400 },
   ] },

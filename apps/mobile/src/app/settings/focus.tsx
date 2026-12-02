@@ -36,7 +36,7 @@ export default function FocusSettings() {
   const lengthsDefault = TIMER_LENGTHS.every((key) => focus[key] === defaultFocusPrefs[key]);
 
   return (
-    <SettingsPage title="집중 설정">
+    <SettingsPage title="집중 타이머 · 소리 · 알림">
       <SettingsGroup title="뽀모도로">
         <MinuteControl
           plainLabel

@@ -4,3 +4,7 @@ node_modules/
 !.env.example
 supabase/.temp/
 supabase/.branches/
+
+# Claude Code worktrees and local state
+.claude/worktrees/
+.claude/settings.local.json

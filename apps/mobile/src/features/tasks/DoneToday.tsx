@@ -245,10 +245,10 @@ export function DoneToday({ items }: { items: Done[] }) {
             );
           })}
           <Pressable
-            accessibilityRole="button" accessibilityLabel="완료한 일 전체 기록 보기"
+            accessibilityRole="button" accessibilityLabel="완료한 일 전체 보기"
             onPress={() => router.push('/completed')}
             style={({ pressed }) => [styles.allLink, { opacity: pressed ? 0.6 : 1 }]}>
-            <Txt variant="smallStrong" tone="accent">완료 기록 전체 보기</Txt>
+            <Txt variant="smallStrong" tone="accent">완료한 일 전체 보기</Txt>
             <Icon name="chevron-right" size={14} color={colors.accentText} />
           </Pressable>
         </Animated.View>
