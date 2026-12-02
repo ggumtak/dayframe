@@ -13,6 +13,8 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { keys: ['Shift+N'], label: '새 습관' },
       { keys: ['Ctrl+,', ','], label: '설정' },
       { keys: ['U', 'Ctrl+Z'], label: '실행 취소' },
+      { keys: ['Ctrl+Backspace'], label: '앞 단어 지우기', detail: '입력 중' },
+      { keys: ['Ctrl+Delete'], label: '뒤 단어 지우기', detail: '입력 중' },
       { keys: ['R'], label: '새로고침' },
       { keys: ['?', 'F1'], label: '단축키 안내' },
       { keys: ['Esc'], label: '닫기·뒤로' },
