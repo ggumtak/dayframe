@@ -81,7 +81,7 @@ export default function TaskDetail() {
       <Screen>
         <EmptyState
           icon="check-circle" title="없어진 할 일입니다"
-          action={<Button label="돌아가기" kind="secondary" onPress={() => router.back()} />} />
+          action={<Button label="돌아가기" kind="secondary" onPress={safeBack} />} />
       </Screen>
     );
   }
@@ -98,7 +98,7 @@ function CompletedTask({ task }: { task: Task }) {
   return (
     <Screen>
       <View style={styles.bar}>
-        <IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />
+        <IconButton name="arrow-left" label="뒤로" onPress={safeBack} />
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: space.xxl * 2 }}>
         <View style={styles.doneHero}>
@@ -565,7 +565,7 @@ function TaskEditor({ task }: { task: Task }) {
       flow.complete(task);
       if (!onScreen.current) return;
       if (task.recurrence_rule) setDone(false);
-      else router.back();
+      else safeBack();
     }, 240);
   };
 
@@ -613,7 +613,7 @@ function TaskEditor({ task }: { task: Task }) {
     skipSave.current = true;
     setSheet(null);
     flow.remove(task);
-    router.back();
+    safeBack();
   };
 
   useKeyHandler(
@@ -635,7 +635,7 @@ function TaskEditor({ task }: { task: Task }) {
           saveNotes();
           blurActiveInput();
         } else {
-          router.back();
+          safeBack();
         }
         return true;
       }
@@ -701,12 +701,12 @@ function TaskEditor({ task }: { task: Task }) {
         if (!event.repeat) {
           skipSave.current = true;
           flow.remove(task);
-          router.back();
+          safeBack();
         }
         return true;
       }
       if (matchesCombo(event, 'backspace')) {
-        if (!event.repeat) router.back();
+        if (!event.repeat) safeBack();
         return true;
       }
       return false;
@@ -768,7 +768,7 @@ function TaskEditor({ task }: { task: Task }) {
   return (
     <Screen>
       <View style={styles.bar}>
-        <IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />
+        <IconButton name="arrow-left" label="뒤로" onPress={safeBack} />
         {parent ? (
           <Pressable
             accessibilityRole="button" accessibilityLabel={'상위 할 일 ' + parent.title + ' 열기'}

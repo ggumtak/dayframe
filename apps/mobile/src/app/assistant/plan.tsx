@@ -1,9 +1,8 @@
-import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
-import { Button, EmptyState, Icon, Loading, Txt } from '@/components/ui';
+import { Button, EmptyState, Icon, Loading, safeBack, Txt } from '@/components/ui';
 import { useTasks } from '@/data/tasks';
 import { runAi } from '@/features/ai/client';
 import { AiErrorView, AiLoading, AiScreen, KeyGate, NoteCard, TimeStepper, Toggle, UsageLine } from '@/features/ai/components';
@@ -86,7 +85,7 @@ export default function Plan() {
     showToast(`할 일 ${changing.length}개의 일정을 반영했습니다.`, {
       actionLabel: '실행 취소', onAction: () => undo.forEach((step) => step()),
     });
-    router.back();
+    safeBack();
   };
 
   const { state } = request;
@@ -184,7 +183,7 @@ export default function Plan() {
   }
 
   return (
-    <AiScreen title="하루 계획" footer={footer}>
+    <AiScreen title="AI 하루 계획" footer={footer}>
       <KeyGate>{body}</KeyGate>
     </AiScreen>
   );

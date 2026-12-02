@@ -9,6 +9,7 @@ import { josa } from '@/lib/josa';
 import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
+import { scheduleUndo } from './scheduleUndo';
 import { followersOf } from './taskChain';
 import { taskLinks } from './taskLinks';
 
@@ -48,6 +49,8 @@ function openTasksUnder(openTasks: Task[], id: string): Task[] {
 export interface RescheduleOptions {
   durationMinutes?: number | null;
   toastMessage?: string;
+  /** No toast: the caller shows one of its own (for a batch, or with its own wording) and runs the returned undo. */
+  silent?: boolean;
 }
 
 /** Task gestures with their feedback: completion (including repeats), rescheduling, skipping, and deletion can be undone from the toast. */
@@ -68,7 +71,8 @@ export function useTaskFlow() {
     actions.update(task.id, { due_at: occurrenceDueAt, expected_due_at: current.due_at, preserve_recurrence: true });
   }, [actions]);
 
-  const complete = useCallback((task: Task) => {
+  /** `onUndo` runs after the toast's 실행 취소 has reopened the task, for a screen that showed it as done. */
+  const complete = useCallback((task: Task, options?: { onUndo?: () => void }) => {
     const completedChildren = (queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [])
       .filter((item) => item.parent_task_id === task.id);
     // A one-off parent takes its open subtasks with it, so none is left loose in 미분류; one undo reopens them all.
@@ -96,6 +100,7 @@ export function useTaskFlow() {
       onAction: () => {
         uncomplete(task, task.due_at);
         for (const child of openDescendants) uncomplete(child, child.due_at);
+        options?.onUndo?.();
       },
     });
   }, [actions, uncomplete]);
@@ -111,7 +116,31 @@ export function useTaskFlow() {
     });
   }, [actions]);
 
-  const reschedule = useCallback((task: Task, date: PlainDate | null, minutes?: number | null, options?: RescheduleOptions) => {
+  /**
+   * An undo for whatever is about to move `task`'s schedule: it puts back the schedule the task has now, moving a
+   * repeating task's occurrence back without touching its series.
+   */
+  const restoreSchedule = useCallback((task: Task) => () => {
+    const current = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === task.id);
+    const { patch, occurrenceAt } = scheduleUndo(task, current);
+    actions.update(task.id, patch);
+    if (occurrenceAt) {
+      queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
+        item.id === task.id ? { ...item, occurrence_at: occurrenceAt } : item
+      )));
+    }
+  }, [actions]);
+
+  /** 지난 일 → 오늘: moves every overdue task and returns one undo for all of them (the caller shows the toast). */
+  const moveOverdueToday = useCallback((overdue: Task[]) => {
+    const undos = overdue.map(restoreSchedule);
+    actions.rescheduleOverdue();
+    return () => {
+      for (const undo of undos) undo();
+    };
+  }, [actions, restoreSchedule]);
+
+  const reschedule = useCallback((task: Task, date: PlainDate | null, minutes?: number | null, options?: RescheduleOptions): (() => void) => {
     const previousSnapshot = {
       due_at: task.due_at,
       all_day: task.all_day,
@@ -178,9 +207,11 @@ export function useTaskFlow() {
       }
     };
 
+    if (options?.silent) return undo;
+
     if (options?.toastMessage) {
       showToast(options.toastMessage, { actionLabel: '실행 취소', onAction: undo });
-      return;
+      return undo;
     }
 
     if (!date) {
@@ -190,7 +221,7 @@ export function useTaskFlow() {
           onAction: undo,
         });
       }
-      return;
+      return undo;
     }
 
     const when = movedDueAt
@@ -200,6 +231,7 @@ export function useTaskFlow() {
       actionLabel: '실행 취소',
       onAction: undo,
     });
+    return undo;
   }, [actions]);
 
   const postpone = useCallback((task: Task) => {
@@ -299,5 +331,8 @@ export function useTaskFlow() {
     showToast(`완료한 하위 작업 ${completedSubtasks.length}개의 체크를 해제했습니다.`);
   }, [actions]);
 
-  return { ...actions, complete, uncomplete, remove, reschedule, postpone, skipOccurrence, duplicate, resetChecklist };
+  return {
+    ...actions, complete, uncomplete, remove, reschedule, restoreSchedule, moveOverdueToday, postpone, skipOccurrence, duplicate,
+    resetChecklist,
+  };
 }

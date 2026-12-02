@@ -101,7 +101,7 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
         ))}
         {!all.length ? (
           <Txt variant="small" tone="muted" style={{ paddingVertical: space.lg }}>
-            살다가 얻은 깨달음이나 다짐을 바로 적어 두세요. + 버튼의 ⋯에서도 남길 수 있어요.
+            깨달음·다짐 없음
           </Txt>
         ) : !shown.length ? <Txt variant="small" tone="muted" style={{ paddingVertical: space.lg }}>찾는 기록이 없어요.</Txt> : null}
       </View>

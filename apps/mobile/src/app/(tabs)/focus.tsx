@@ -4,6 +4,7 @@ import { Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, T
 import Svg, { Circle } from 'react-native-svg';
 
 import { Checkbox } from '@/components/Checkbox';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Card, Chip, FoldHeader, Header, Icon, IconButton, ProgressBar, Row, Screen, Segmented, Sheet, Txt } from '@/components/ui';
 import { useDeleteFocus, useFocusSessions } from '@/data/focus';
 import { useHabits } from '@/data/habits';
@@ -87,6 +88,12 @@ export default function Focus() {
   const [confirmCancelSessionId, setConfirmCancelSessionId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pickedRecord, setPickedRecord] = useState<FocusSession | null>(null);
+  const [confirmRecordDelete, setConfirmRecordDelete] = useState<FocusSession | null>(null);
+  /**
+   * The linked task just checked off here: it stays on screen as done, with 다른 할 일 연결, instead of the tab
+   * jumping away.
+   */
+  const [doneLink, setDoneLink] = useState<{ task: Task } | null>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const pickerScrollRef = useRef<ScrollViewInstance>(null);
   useTabScrollTop('focus', scrollRef);
@@ -194,10 +201,9 @@ export default function Focus() {
     closePicking();
   };
 
-  const deletePickedRecord = () => {
-    if (!pickedRecord) return;
-    deleteFocus.mutate(pickedRecord.id);
-    setPickedRecord(null);
+  // A focus record is deleted on the server for good, so it is confirmed first rather than offered an undo.
+  const deleteRecord = (record: FocusSession) => {
+    deleteFocus.mutate(record.id);
     showToast('집중 기록을 삭제했습니다.');
   };
 
@@ -206,6 +212,35 @@ export default function Focus() {
   const linkedOpenSubs = linkedTask ? (children.get(linkedTask.id) ?? []) : [];
   const linkedDoneSubs = linkedTask ? (completedChildren.get(linkedTask.id) ?? []) : [];
   const linkedTotalSubs = linkedOpenSubs.length + linkedDoneSubs.length;
+
+  // Still open with the same due time: reopened (here, from the toast, or elsewhere), so no longer shown as done.
+  const doneOpen = doneLink ? byId.get(doneLink.task.id) : undefined;
+  const doneReopened = !!doneOpen && doneOpen.due_at === doneLink?.task.due_at;
+  // Linking something else, or a session for something else, ends the done state.
+  const linkedOther = !!doneLink && ((!!running && running.task_id !== doneLink.task.id) || (!!target && target.id !== doneLink.task.id));
+  const showDone = !!doneLink && !linkedTask && !linkedOther && !doneReopened;
+  const runningRef = useRef(running);
+  useEffect(() => {
+    runningRef.current = running;
+  });
+
+  /** Back to linked and ready to start, when the completion is taken back. */
+  const relink = (task: Task) => {
+    setDoneLink(null);
+    if (!runningRef.current) setTarget({ kind: 'task', id: task.id });
+  };
+
+  const completeLinked = (task: Task) => {
+    flow.complete(task, { onUndo: () => relink(task) });
+    // A running session for it is closed by the runtime (TaskFocusCompletion), which keeps this toast's undo.
+    if (!running && target?.kind === 'task' && target.id === task.id) setTarget(null);
+    setDoneLink({ task });
+  };
+
+  const reopenLinked = (task: Task) => {
+    flow.uncomplete(task, task.due_at);
+    relink(task);
+  };
 
   const rounds = prefs.roundsBeforeLongBreak;
   const round = pomodoroRoundsToday % rounds;
@@ -381,9 +416,10 @@ export default function Focus() {
         return true;
       }
       if (matchesCombo(event, 'delete') || matchesCombo(event, 'backspace')) {
-        if (!event.repeat) {
+        if (!event.repeat && pickedRecord) {
           haptic.warning();
-          deletePickedRecord();
+          setConfirmRecordDelete(pickedRecord);
+          setPickedRecord(null);
         }
         return true;
       }
@@ -576,11 +612,7 @@ export default function Focus() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
               <Checkbox
                 checked={false} size={20} priority={linkedTask.priority}
-                onPress={() => {
-                  flow.complete(linkedTask);
-                  if (target?.kind === 'task' && target.id === linkedTask.id) setTarget(null);
-                  router.navigate('/');
-                }} label={linkedTask.title + ' 완료'} />
+                onPress={() => completeLinked(linkedTask)} label={linkedTask.title + ' 완료'} />
               <Pressable accessibilityRole="button" accessibilityLabel={linkedTask.title + ' 자세히 보기'}
                 onPress={() => router.push({ pathname: '/task/[id]', params: { id: linkedTask.id } })}
                 style={{ flex: 1 }}>
@@ -614,6 +646,20 @@ export default function Focus() {
                 ))}
               </View>
             ) : null}
+          </Card>
+        ) : showDone && doneLink ? (
+          <Card style={{ alignSelf: 'stretch', gap: space.sm }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+              <Checkbox
+                checked done size={20} priority={doneLink.task.priority}
+                onPress={() => reopenLinked(doneLink.task)} label={doneLink.task.title + ' 완료 취소'} />
+              <Text numberOfLines={1} style={[type.body as TextStyle, { flex: 1, color: colors.textFaint, textDecorationLine: 'line-through' }]}>
+                {doneLink.task.title}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row' }}>
+              <Chip icon="link" label="다른 할 일 연결" onPress={() => setPicking(true)} />
+            </View>
           </Card>
         ) : null}
 
@@ -858,12 +904,22 @@ export default function Focus() {
               </Txt>
               <Button
                 label="이 기록 삭제" kind="danger" icon="trash-2"
-                onPress={deletePickedRecord} />
+                onPress={() => {
+                  setConfirmRecordDelete(pickedRecord);
+                  setPickedRecord(null);
+                }} />
               <Button label="닫기" kind="secondary" onPress={() => setPickedRecord(null)} />
             </View>
           );
         })() : null}
       </Sheet>
+
+      <ConfirmSheet
+        visible={!!confirmRecordDelete && !pickedRecord}
+        title="집중 기록을 삭제할까요?"
+        message="오늘과 최근 7일 합계에서도 빠지며 되돌릴 수 없습니다."
+        onConfirm={() => { if (confirmRecordDelete) deleteRecord(confirmRecordDelete); }}
+        onClose={() => setConfirmRecordDelete(null)} />
     </Screen>
   );
 }

@@ -91,6 +91,8 @@ test('matchesCombo handles plain, shifted, question mark, plus, mod, ctrl, and a
   assert.equal(matchesCombo(makeEvent('k', { meta: true }), 'ctrl+k'), false);
   assert.equal(matchesCombo(makeEvent('enter', { meta: true }), 'mod+enter'), true);
   assert.equal(matchesCombo(makeEvent('/', { ctrl: true }), 'mod+/'), true);
+  assert.equal(matchesCombo(makeEvent(',', { ctrl: true }), 'mod+,'), true);
+  assert.equal(matchesCombo(makeEvent(',', {}), 'mod+,'), false);
   assert.equal(matchesCombo(makeEvent('a', { ctrl: true, shift: true }), 'ctrl+shift+a'), true);
 
   // Alt combos

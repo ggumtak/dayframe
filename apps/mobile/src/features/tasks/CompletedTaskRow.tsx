@@ -28,7 +28,7 @@ export { completedEntryKey } from './completedEntries';
  *   take that occurrence back (`reopensOccurrence`: 오늘's 완료, where a repeat checked off today can be unchecked)
  */
 export const CompletedTaskRow = memo(function CompletedTaskRow({
-  entry, meta, trailing, nested, undoable = true, reopensOccurrence, selecting, selected, focused,
+  entry, meta, trailing, nested, last, undoable = true, reopensOccurrence, selecting, selected, focused,
   onPress, onToggleSelect, onStartSelect, onReopen, onDelete,
 }: {
   entry: CompletedEntry;
@@ -38,6 +38,8 @@ export const CompletedTaskRow = memo(function CompletedTaskRow({
   trailing?: ReactNode;
   /** A finished subtask under its finished parent: smaller and indented. */
   nested?: boolean;
+  /** The card's last row: no hairline under it. */
+  last?: boolean;
   /** False when the completion can no longer be taken back (an older repeat occurrence): the check is dimmed. */
   undoable?: boolean;
   /** `onReopen` can also take back a repeat's occurrence (it moves the task back to that occurrence). */
@@ -112,7 +114,10 @@ export const CompletedTaskRow = memo(function CompletedTaskRow({
             onStartSelect(entry);
           } : undefined}
           delayLongPress={350}
-          style={({ pressed }) => [styles.body, nested && styles.nestedBody, { borderBottomColor: colors.border, opacity: pressed ? 0.65 : 1 }]}>
+          style={({ pressed }) => [
+            styles.body, nested && styles.nestedBody, { borderBottomColor: colors.border, opacity: pressed ? 0.65 : 1 },
+            last && styles.lastBody,
+          ]}>
           <View style={styles.text}>
             <Txt
               variant={nested ? 'small' : 'taskTitle'} numberOfLines={2}
@@ -188,5 +193,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   nestedBody: { minHeight: 38, paddingVertical: 8 },
+  lastBody: { borderBottomWidth: 0 },
   text: { flex: 1, gap: 2 },
 });

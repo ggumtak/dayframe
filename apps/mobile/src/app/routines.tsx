@@ -3,7 +3,7 @@ import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Chip, Header, Icon, IconButton, Screen, Txt } from '@/components/ui';
+import { Chip, Header, Icon, IconButton, safeBack, Screen, Txt } from '@/components/ui';
 import { useHabitActions, useHabits } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { deleteHabitMeta, type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
@@ -194,7 +194,7 @@ export default function Routines() {
         return true;
       }
       if (matchesCombo(event, 'escape') || matchesCombo(event, 'backspace')) {
-        if (!event.repeat) router.back();
+        if (!event.repeat) safeBack();
         return true;
       }
       return false;
@@ -206,7 +206,7 @@ export default function Routines() {
     <Screen>
       <Header
         title="습관 갤러리"
-        left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />}
+        left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />}
         right={<IconButton name="plus" label="직접 만들기" onPress={() => router.push('/habit/new')} color={colors.textMuted} />} />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters} style={{ flexGrow: 0, flexShrink: 0 }}>
         {galleryCategories.map((item) => (

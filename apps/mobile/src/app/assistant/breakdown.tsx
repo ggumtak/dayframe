@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { EmptyState, Icon, Loading, Txt } from '@/components/ui';
+import { EmptyState, Icon, Loading, safeBack, Txt } from '@/components/ui';
 import { useTaskIndex } from '@/data/tasks';
 import { BreakdownPanel } from '@/features/ai/Breakdown';
 import { AiScreen, KeyGate } from '@/features/ai/components';
@@ -52,7 +52,7 @@ export default function Breakdown() {
   let body;
   if (isLoading) body = <Loading />;
   else if (taskId && !task) body = <EmptyState icon="search" title="할 일을 찾지 못했습니다" message="완료되었거나 삭제된 할 일일 수 있습니다." />;
-  else if (task) body = <BreakdownPanel key={task.id} task={task} onDone={() => router.back()} />;
+  else if (task) body = <BreakdownPanel key={task.id} task={task} onDone={safeBack} />;
   else body = <Picker tasks={roots} subtasks={children} />;
 
   return (

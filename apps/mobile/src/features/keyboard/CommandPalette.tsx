@@ -246,7 +246,7 @@ function CommandPaletteOverlay() {
         icon: 'play-circle',
         label: '25분 집중 바로 시작',
         keywords: ['focus', '집중', '타이머', '뽀모도로', '25분', '시작'],
-        run: () => navigateTab('/focus?minutes=25&autostart=1' as Href),
+        run: () => navigateTab('/focus?duration=25&autostart=1' as Href),
       },
       {
         id: 'quick:search',

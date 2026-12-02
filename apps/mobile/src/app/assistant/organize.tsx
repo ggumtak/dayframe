@@ -1,10 +1,10 @@
 import * as Clipboard from 'expo-clipboard';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
-import { Button, Chip, Icon, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, Icon, safeBack, Sheet, Txt } from '@/components/ui';
 import { nextPosition, useProjects, useTasks } from '@/data/tasks';
 import { runAi } from '@/features/ai/client';
 import { AiErrorView, AiLoading, AiScreen, KeyGate, Toggle, UsageLine } from '@/features/ai/components';
@@ -225,7 +225,7 @@ export default function Organize() {
       });
     }
     showToast(`할 일 ${chosen.length}개를 추가했습니다.`);
-    router.back();
+    safeBack();
   };
 
   const { state } = request;

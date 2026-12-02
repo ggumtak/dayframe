@@ -1,10 +1,9 @@
-import { router } from 'expo-router';
 import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 
 import { SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
-import { Header, Icon, IconButton, Loading, Screen, Txt } from '@/components/ui';
+import { Header, Icon, IconButton, Loading, safeBack, Screen, Txt } from '@/components/ui';
 import { useHabits } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { habitOrder } from '@/features/habits/habitOrder';
@@ -31,7 +30,7 @@ export default function HabitOrder() {
 
   return (
     <Screen>
-      <Header title="습관 순서" left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />} />
+      <Header title="습관 순서" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       {isLoading ? <Loading /> : (
         <SortScrollContext.Provider value={sortScroll}>
           <ScrollView

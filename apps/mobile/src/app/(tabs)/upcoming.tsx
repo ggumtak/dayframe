@@ -22,10 +22,11 @@ import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { weekDays, weekRangeLabel } from '@/features/tasks/weekNav';
 import { TaskSelectionContext, useTaskSelection, useTaskSelectionContext } from '@/features/tasks/useTaskSelection';
 import { useMinute } from '@/lib/clock';
 import {
-  deviceTimeZone, dueDate, formatDate, formatTime, logicalToday, Temporal, weekdayName, weekStart,
+  deviceTimeZone, dueDate, formatDate, formatTime, logicalToday, Temporal, weekdayName,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { gridColumns } from '@/lib/layout';
@@ -132,11 +133,8 @@ export default function Upcoming() {
     [tasks, prefs.dayStartHour, nowInstant],
   );
 
-  // Week strip respects `startOfWeek` (`monday` or `sunday`), navigable forward & backward.
-  const week = useMemo(() => {
-    const start = weekStart(now, prefs.startOfWeek).add({ days: weekOffset * 7 });
-    return Array.from({ length: 7 }, (_, offset) => start.add({ days: offset }));
-  }, [now, prefs.startOfWeek, weekOffset]);
+  // Week strip respects `startOfWeek` (`monday` or `sunday`), navigable into past weeks and future ones (weekNav).
+  const week = useMemo(() => weekDays(now, prefs.startOfWeek, weekOffset), [now, prefs.startOfWeek, weekOffset]);
   const weekStartDay = week[0];
   const weekLastDay = week[6];
 
@@ -147,6 +145,8 @@ export default function Upcoming() {
       const due = dueDate(task)?.toString();
       for (const date of occurrenceDates(task, weekStartDay, weekLastDay, nextOccurrence)) {
         const key = date.toString();
+        // A repeat's slots before today are not coming up any more; what is still open there is its real due day.
+        if (key !== due && Temporal.PlainDate.compare(date, now) < 0) continue;
         const entry = map.get(key) ?? { real: [], previews: [] };
         (key === due ? entry.real : entry.previews).push(task);
         map.set(key, entry);
@@ -157,7 +157,7 @@ export default function Upcoming() {
       entry.previews.sort(bySchedule);
     });
     return map;
-  }, [tasks, weekStartDay, weekLastDay]);
+  }, [tasks, weekStartDay, weekLastDay, now]);
 
   // Collect further-out dated tasks AND repeat previews for the next 30 days after the current week when viewing weekOffset === 0.
   const beyondWeek = useMemo(() => {
@@ -234,10 +234,10 @@ export default function Upcoming() {
         haptic.tap();
         setPicked(null);
         setWeekOffset((w) => w + 1);
-      } else if (event.translationX > 44 && weekOffset > 0) {
+      } else if (event.translationX > 44) {
         haptic.tap();
         setPicked(null);
-        setWeekOffset((w) => Math.max(0, w - 1));
+        setWeekOffset((w) => w - 1);
       }
     });
 
@@ -260,8 +260,8 @@ export default function Upcoming() {
       haptic.tap();
       return;
     }
-    if (next < 0 && weekOffset > 0) {
-      setWeekOffset((w) => Math.max(0, w - 1));
+    if (next < 0) {
+      setWeekOffset((w) => w - 1);
       setPicked(week[0].subtract({ days: 1 }).toString());
       haptic.tap();
       return;
@@ -271,7 +271,7 @@ export default function Upcoming() {
       setPicked(week[week.length - 1].add({ days: 1 }).toString());
       haptic.tap();
     }
-  }, [selected, week, weekOffset]);
+  }, [selected, week]);
 
   const weekCursor = useListCursor(weekVisibleTasks, taskIdOf, {
     enabled: isFocused && view === 'week' && !anySheetOpen,
@@ -291,11 +291,9 @@ export default function Upcoming() {
       return true;
     }
     if (matchesCombo(event, '[')) {
-      if (weekOffset > 0) {
-        haptic.tap();
-        setPicked(null);
-        setWeekOffset((w) => Math.max(0, w - 1));
-      }
+      haptic.tap();
+      setPicked(null);
+      setWeekOffset((w) => w - 1);
       return true;
     }
     if (matchesCombo(event, ']')) {
@@ -417,28 +415,26 @@ export default function Upcoming() {
         <>
           <View style={styles.weekNav}>
             <IconButton
-              name="chevron-left" label="이전 주" size={18}
-              color={weekOffset > 0 ? colors.textMuted : colors.border}
+              name="chevron-left" label="이전 주" size={18} color={colors.textMuted}
               onPress={() => {
-                if (weekOffset <= 0) return;
                 haptic.tap();
                 setPicked(null);
-                setWeekOffset((w) => Math.max(0, w - 1));
+                setWeekOffset((w) => w - 1);
               }}
               style={{ width: 32, height: 32 }} />
             <Txt variant="smallStrong" tone="muted" tabular style={{ flex: 1, textAlign: 'center' }}>
-              {weekStartDay.year !== now.year ? `${weekStartDay.year}년 ` : ''}{weekStartDay.month}월 {weekStartDay.day}일 ~ {weekLastDay.month}월 {weekLastDay.day}일
+              {weekRangeLabel(week, now)}
             </Txt>
             {weekOffset !== 0 ? (
               <Pressable
-                hitSlop={8}
+                accessibilityRole="button" accessibilityLabel="이번 주로 돌아가기" hitSlop={8}
                 onPress={() => {
                   haptic.tap();
                   setPicked(null);
                   setWeekOffset(0);
                 }}
-                style={{ paddingHorizontal: 6 }}>
-                <Txt variant="smallStrong" tone="accent">오늘</Txt>
+                style={({ pressed }) => [styles.todayPill, { borderColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
+                <Txt variant="caption" tone="accent" style={{ fontWeight: '700' }}>오늘</Txt>
               </Pressable>
             ) : null}
             <IconButton
@@ -509,8 +505,8 @@ export default function Upcoming() {
                     onSpread={() => setShowPlanDay(true)} spreadLabel="기한 지난 할 일 일정 분산"
                     onMoveToday={() => {
                       haptic.success();
-                      flow.rescheduleOverdue();
-                      showToast(`기한 지난 할 일 ${overdue.length}개를 오늘로 옮겼습니다.`);
+                      const undo = flow.moveOverdueToday(overdue);
+                      showToast(`기한 지난 할 일 ${overdue.length}개를 오늘로 옮겼습니다.`, { actionLabel: '실행 취소', onAction: undo });
                     }}
                     moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기" />
                 )}>
@@ -526,14 +522,14 @@ export default function Upcoming() {
                   return (
                     <View key={day.key} style={styles.freeDay}>
                       <Txt variant={date.equals(now) ? 'smallStrong' : 'small'} tone={date.equals(now) ? 'default' : 'faint'} style={{ flex: 1 }}>{title}</Txt>
-                      <AddButton date={date} onPress={() => addOn(date)} />
+                      {Temporal.PlainDate.compare(date, now) >= 0 ? <AddButton date={date} onPress={() => addOn(date)} /> : null}
                     </View>
                   );
                 }
                 return (
                   <SectionCard
                     key={day.key} title={title} count={total} titleTone={date.equals(now) ? 'default' : undefined}
-                    action={<AddButton date={date} onPress={() => addOn(date)} />}>
+                    action={Temporal.PlainDate.compare(date, now) >= 0 ? <AddButton date={date} onPress={() => addOn(date)} /> : undefined}>
                     {day.real.length ? <TaskRows model={model} tasks={day.real} hideDate focusedTaskId={weekCursor.focusedId} /> : null}
                     {day.previews.map((task, index) => (
                       <Preview key={task.id + '-' + day.key} task={task} timeFormat={prefs.timeFormat} isLast={index === day.previews.length - 1} />
@@ -586,7 +582,8 @@ const MONTH_EMPTY_ART = 120;
 const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   emptyMonth: { alignItems: 'center', gap: space.sm, paddingVertical: space.lg },
-  weekNav: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.md, paddingBottom: 2 },
+  weekNav: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingHorizontal: space.md, paddingBottom: 2 },
+  todayPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
   week: { flexDirection: 'row', paddingHorizontal: space.sm, paddingBottom: space.sm },
   cards: { gap: CARD_GAP, paddingTop: 2 },
   calendarCard: { paddingHorizontal: space.xs, paddingVertical: space.xs },
