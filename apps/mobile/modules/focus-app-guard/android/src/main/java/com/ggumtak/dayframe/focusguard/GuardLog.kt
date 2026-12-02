@@ -39,7 +39,7 @@ internal object GuardLog {
     add(context, entry, persist = verdict.decision == GuardDecision.BLOCK)
   }
 
-  /** A notification posted during a run: what was done with it (`quiet`: Do Not Disturb is on) and why. */
+  /** A notification posted while focusing or during a run: what was done with it (removed / dnd / kept) and why. */
   @Synchronized
   fun notification(context: Context, now: Long, pkg: String, action: String, reason: String) {
     load(context)
@@ -59,7 +59,10 @@ internal object GuardLog {
     if (persist) guardPrefs(context).edit().putString(KEY, JSONArray(entries.toList()).toString()).apply()
   }
 
-  /** `{ now, service, run: { active, armed, armedUntil, stepApp, allowed, launchable, quiet }, block, events }`. */
+  /**
+   * `{ now, service, run: { active, armed, armedUntil, stepApp, allowed, launchable, stepApps },
+   * quiet: { mode, until, focusUntil, dnd, hidden, common }, block, events }`.
+   */
   @Synchronized
   fun json(context: Context): String {
     load(context)
@@ -76,7 +79,14 @@ internal object GuardLog {
         .put("stepApp", run.stepApp ?: "")
         .put("allowed", JSONArray(run.allowed.sorted()))
         .put("launchable", run.launchable.size)
-        .put("quiet", RoutineEngine.quietEngaged(context)))
+        .put("stepApps", JSONArray(run.stepApps.sorted())))
+      .put("quiet", JSONObject()
+        .put("mode", QuietController.mode(context).id)
+        .put("until", QuietController.quietUntil(context, now))
+        .put("focusUntil", QuietController.focusUntil(context))
+        .put("dnd", QuietController.dndEngaged(context))
+        .put("hidden", QuietController.hiddenCount(context))
+        .put("common", JSONArray(RoutineEngine.common(context).sorted())))
       .put("block", JSONObject()
         .put("apps", JSONArray(prefs.getStringSet("apps", emptySet()).orEmpty().sorted()))
         .put("scopes", JSONArray(prefs.getStringSet("scopes", emptySet()).orEmpty().sorted()))

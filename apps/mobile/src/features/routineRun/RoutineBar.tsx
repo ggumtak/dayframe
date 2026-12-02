@@ -136,7 +136,7 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
           {choices.length || wakeOpen ? null : <Txt tone="muted">오늘 할 루틴이 남아 있지 않아요.</Txt>}
         </ScrollView>
         {guard?.listenerEnabled && !guard.listenerEnabled() ? (
-          <Txt variant="small" tone="muted">다른 앱의 알림도 숨기려면 설정 &gt; 집중 앱 차단에서 알림 접근을 허용해 주세요.</Txt>
+          <Txt variant="small" tone="muted">다른 앱 알림을 숨기려면 설정 &gt; 앱 차단 · 루틴 허용 앱에서 알림 접근을 허용해 주세요.</Txt>
         ) : null}
       </Sheet>
     </>

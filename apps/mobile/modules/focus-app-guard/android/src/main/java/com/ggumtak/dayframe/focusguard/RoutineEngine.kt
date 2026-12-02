@@ -1,7 +1,6 @@
 package com.ggumtak.dayframe.focusguard
 
 import android.app.AlarmManager
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -28,8 +27,6 @@ internal object RoutineEngine {
   const val ACTION_DONE = "com.ggumtak.dayframe.focusguard.ROUTINE_DONE"
   const val ACTION_STOP = "com.ggumtak.dayframe.focusguard.ROUTINE_STOP"
   const val ACTION_DISARM = "com.ggumtak.dayframe.focusguard.ROUTINE_DISARM"
-  private const val REQ_DISARM = 42301
-  private const val KEY_QUIET = "quiet"
   private const val LIVE_RECEIVER = "com.ggumtak.dayframe.focuslive.FocusLiveActionReceiver"
   private const val LIVE_SHOW = "com.ggumtak.dayframe.focuslive.ROUTINE_SHOW"
   private const val LIVE_DISMISS = "com.ggumtak.dayframe.focuslive.ROUTINE_DISMISS"
@@ -46,6 +43,8 @@ internal object RoutineEngine {
   @Volatile private var endsAt = 0L
   @Volatile private var allowed: Set<String> = emptySet()
   @Volatile private var launchable: Set<String> = emptySet()
+  /** The owner's 허용 앱 list, kept with or without a run (focus sessions let their notifications through too). */
+  @Volatile private var common: Set<String> = emptySet()
 
   private fun prefs(context: Context): SharedPreferences =
     context.getSharedPreferences("routine-run", Context.MODE_PRIVATE)
@@ -61,6 +60,7 @@ internal object RoutineEngine {
       endsAt = prefs.getLong("endsAt", 0L)
       allowed = prefs.getStringSet("allowed", emptySet()).orEmpty().toSet()
       launchable = prefs.getStringSet("launchable", emptySet()).orEmpty().toSet()
+      common = prefs.getStringSet("common", emptySet()).orEmpty().toSet()
       loaded = true
     }
   }
@@ -88,17 +88,28 @@ internal object RoutineEngine {
    */
   fun isArmed(context: Context, now: Long = System.currentTimeMillis()): Boolean = now < armedUntil(context)
 
-  private fun armedUntil(context: Context): Long =
+  /** Until when the run in progress closes apps (0: no run). */
+  fun armedUntil(context: Context): Long =
     if (isActive(context)) GuardRules.runArmedUntil(startedAt, endsAt) else 0L
 
   /** The run as the window guard sees it (`armedUntil` 0: none). Only apps one can launch are ever closed. */
-  fun guard(context: Context): RunGuard =
-    RunGuard(armedUntil(context), allowed, current()?.app, launchable, current()?.name.orEmpty())
+  fun guard(context: Context): RunGuard = RunGuard(
+    armedUntil(context), allowed, current()?.app, launchable, current()?.name.orEmpty(), stepApps(), common,
+  )
 
   private fun current(): RoutineStep? = steps.getOrNull(index)
 
-  /** The common list, the routine's own app, and what must always work (phone, home, settings, alarms). */
-  fun isAllowed(pkg: String): Boolean = pkg in allowed || pkg == current()?.app
+  /** The app of every routine of the run, each allowed for the whole run. */
+  fun stepApps(): Set<String> = steps.mapNotNullTo(mutableSetOf()) { it.app }
+
+  /** The owner's 허용 앱 list. */
+  fun common(context: Context): Set<String> {
+    load(context)
+    return common
+  }
+
+  /** The common list, every routine app of the run, and what must always work (phone, home, settings, alarms). */
+  fun isAllowed(pkg: String): Boolean = pkg in allowed || pkg in stepApps()
 
   @Synchronized
   fun start(context: Context, stepsJson: String, common: List<String>) {
@@ -108,26 +119,34 @@ internal object RoutineEngine {
     if (parsed.isEmpty()) return
     steps = parsed
     index = 0
+    this.common = common.toSet()
     allowed = (common + alwaysAllowed(app)).toSet()
     launchable = launchablePackages(app)
     prefs(app).edit()
       .putString("steps", stepsJson).putStringSet("allowed", allowed).putStringSet("launchable", launchable)
+      .putStringSet("common", this.common)
       .apply()
     begin(app)
   }
 
   /**
-   * The 허용 앱 list changed, or finished loading after the run began (the app reads it from storage only after it
-   * starts): the run in progress follows it at once. Nothing to do without a run.
+   * The 허용 앱 list changed, or finished loading (the app reads it from storage only after it starts). Kept with or
+   * without a run, for focus sessions' notifications; a run in progress follows it at once.
    */
   @Synchronized
-  fun setCommon(context: Context, common: List<String>) {
+  fun setCommon(context: Context, list: List<String>) {
     val app = context.applicationContext
+    load(app)
+    val next = list.toSet()
+    if (next != common) {
+      common = next
+      prefs(app).edit().putStringSet("common", next).apply()
+    }
     if (!isActive(app)) return
-    val next = (common + alwaysAllowed(app)).toSet()
-    if (next == allowed) return
-    allowed = next
-    prefs(app).edit().putStringSet("allowed", next).apply()
+    val nextAllowed = (next + alwaysAllowed(app)).toSet()
+    if (nextAllowed == allowed) return
+    allowed = nextAllowed
+    prefs(app).edit().putStringSet("allowed", nextAllowed).apply()
   }
 
   /** The current routine is finished, by its timer or by the owner. Moves on, or ends the run after the last. */
@@ -208,59 +227,9 @@ internal object RoutineEngine {
     if (isActive(context)) stop(context) else syncQuiet(context)
   }
 
-  /**
-   * Other apps' notifications while a run closes apps: Do Not Disturb, turned on while the run is armed and off
-   * right after. Android lets a notification listener (설정 > 알림 접근) switch it, but has no way for an app to
-   * let chosen apps through; the owner's own exceptions in the phone's Do Not Disturb settings still apply.
-   * Nothing is taken out of the notification list, so nothing comes back later as a new alert. A Do Not Disturb
-   * the owner (or a focus session) already had on is theirs: it is neither changed nor ended here. Safe to call any
-   * time; the alarm set here turns it off when a run that was left behind stops being armed.
-   */
-  @Synchronized
-  fun syncQuiet(context: Context) {
-    val app = context.applicationContext
-    val prefs = prefs(app)
-    val engaged = prefs.getBoolean(KEY_QUIET, false)
-    val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-    val granted = runCatching { manager.isNotificationPolicyAccessGranted }.getOrDefault(false)
-    val until = armedUntil(app)
-    if (System.currentTimeMillis() < until) {
-      if (!engaged && granted && manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL) {
-        runCatching { manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY) }
-          .onSuccess { prefs.edit().putBoolean(KEY_QUIET, true).apply() }
-      }
-      scheduleDisarm(app, until)
-      return
-    }
-    cancelDisarm(app)
-    if (!engaged) return
-    prefs.edit().putBoolean(KEY_QUIET, false).apply()
-    if (!granted) return
-    // From Android 15 (API 35) this only ends the mode this app started. Before that it is global, so it is
-    // skipped unless the phone is still in the state the run put it in.
-    if (Build.VERSION.SDK_INT >= 35 || manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_PRIORITY) {
-      runCatching { manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL) }
-    }
-  }
+  /** Notifications follow the run: `QuietController` keeps them in line with every quiet stretch (runs and focus). */
+  fun syncQuiet(context: Context) = QuietController.sync(context)
 
-  /** Whether the run turned Do Not Disturb on (for the diagnostic log). */
-  fun quietEngaged(context: Context): Boolean = prefs(context).getBoolean(KEY_QUIET, false)
-
-  private fun disarmIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
-    context, REQ_DISARM,
-    Intent(context, RoutineReceiver::class.java).setAction(ACTION_DISARM),
-    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-  )
-
-  private fun scheduleDisarm(context: Context, at: Long) {
-    val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-    runCatching { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, disarmIntent(context)) }
-  }
-
-  private fun cancelDisarm(context: Context) {
-    val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-    runCatching { alarms.cancel(disarmIntent(context)) }
-  }
 
   /** The alarm of a routine that was already left behind (stopped, finished by hand) must not end the next one. */
   fun onStepEnd(context: Context, forIndex: Int, forEndsAt: Long) {
@@ -314,7 +283,7 @@ internal object RoutineEngine {
   }.getOrDefault(emptySet())
 
   /** What a run never closes, so the phone stays a phone: Dayframe, home, calls, settings, the alarm clock. */
-  private fun alwaysAllowed(context: Context): Set<String> {
+  fun alwaysAllowed(context: Context): Set<String> {
     val pm = context.packageManager
     val result = mutableSetOf(
       context.packageName, "com.android.settings", "com.android.systemui", "com.android.phone", "com.android.server.telecom",

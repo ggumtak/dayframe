@@ -25,6 +25,13 @@ const LEGACY_BADGE_MODES: Readonly<Record<string, TodayBadgeMode>> = { all: 'ove
 export const FOCUS_SOUNDS = ['earphones', 'alert', 'off'] as const;
 export type FocusSound = (typeof FOCUS_SOUNDS)[number];
 
+/**
+ * Other apps' notifications while focusing and during routine runs (집중 · 루틴 중 알림): put away those of apps that
+ * are not allowed (default), turn Do Not Disturb on, or leave them alone.
+ */
+export const FOCUS_QUIET_MODES = ['hide', 'dnd', 'off'] as const;
+export type FocusQuiet = (typeof FOCUS_QUIET_MODES)[number];
+
 export const TODAY_HABITS_POSITIONS = ['top', 'bottom', 'list', 'hidden'] as const;
 export type TodayHabitsPosition = (typeof TODAY_HABITS_POSITIONS)[number];
 
@@ -76,8 +83,13 @@ export interface PersonalPrefs {
   /** Daily focus target in minutes (0..600; 0 disables the daily goal). */
   focusDailyGoalMinutes: number;
   focusKeepAwake: boolean;
-  /** Turns Do Not Disturb on for the length of a focus stretch, on phones where the owner allowed it. */
+  /**
+   * Retired: folded into `focusQuiet` (its 방해금지 켜기). Not migrated: it defaulted to on and was saved with every
+   * other preference, so "on" never said the owner chose it. Still parsed so stored values read.
+   */
   focusDnd: boolean;
+  /** Other apps' notifications while focusing (every mode, not on a pause or a break) and during routine runs. */
+  focusQuiet: FocusQuiet;
   /**
    * The sound as a focus round or a break ends: a soft chime at media volume with earphones only, the
    * notification sound, or none.
@@ -108,6 +120,7 @@ export const DEFAULT_PERSONAL_PREFS: PersonalPrefs = {
   focusDailyGoalMinutes: 60,
   focusKeepAwake: true,
   focusDnd: true,
+  focusQuiet: 'hide',
   focusSound: 'earphones',
   focusOverlay: true,
   singleKeyShortcuts: true,
@@ -193,6 +206,7 @@ export function normalizePersonalPrefs(value: unknown): PersonalPrefs {
     ),
     focusKeepAwake: bool(source.focusKeepAwake, DEFAULT_PERSONAL_PREFS.focusKeepAwake),
     focusDnd: bool(source.focusDnd, DEFAULT_PERSONAL_PREFS.focusDnd),
+    focusQuiet: oneOf(source.focusQuiet, FOCUS_QUIET_MODES, DEFAULT_PERSONAL_PREFS.focusQuiet),
     focusSound: oneOf(source.focusSound, FOCUS_SOUNDS, DEFAULT_PERSONAL_PREFS.focusSound),
     focusOverlay: bool(source.focusOverlay, DEFAULT_PERSONAL_PREFS.focusOverlay),
     singleKeyShortcuts: bool(source.singleKeyShortcuts, DEFAULT_PERSONAL_PREFS.singleKeyShortcuts),
@@ -221,7 +235,7 @@ export function mergePersonalPrefs(current: PersonalPrefs, patch: Partial<Person
 export const PREF_GROUPS = {
   today: ['dayStartHour', 'startOfWeek', 'timeFormat', 'todayHabitsPosition', 'todayBadgeMode'],
   gestures: ['quickAddDefaultProjectId', 'quickAddKeepOpen', 'quickAddPresets', 'swipeLeft', 'swipeRightPrimary', 'swipeRightSecondary'],
-  focus: ['focusDailyGoalMinutes', 'focusKeepAwake', 'focusDnd', 'focusSound', 'focusOverlay'],
+  focus: ['focusDailyGoalMinutes', 'focusKeepAwake', 'focusQuiet', 'focusSound', 'focusOverlay'],
   appearance: ['density'],
   tabBar: ['startupTab'],
   keyboard: ['singleKeyShortcuts'],
@@ -229,7 +243,7 @@ export const PREF_GROUPS = {
 export type PrefGroup = keyof typeof PREF_GROUPS;
 
 /** Parsed for stored values but shown and read nowhere. */
-export const RETIRED_PREFS: readonly (keyof PersonalPrefs)[] = ['showNotePreview', 'showTodayFocusStrip', 'showAllDoneArt'];
+export const RETIRED_PREFS: readonly (keyof PersonalPrefs)[] = ['showNotePreview', 'showTodayFocusStrip', 'showAllDoneArt', 'focusDnd'];
 
 /** The default values of one group, as a patch for `setPersonalPrefs`. */
 export function groupDefaults(group: PrefGroup): Partial<PersonalPrefs> {

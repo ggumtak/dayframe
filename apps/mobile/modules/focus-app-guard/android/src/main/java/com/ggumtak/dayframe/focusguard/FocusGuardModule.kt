@@ -73,6 +73,14 @@ class FocusGuardModule : Module() {
     Function("guardLog") {
       GuardLog.json(context)
     }
+    // 집중 · 루틴 중 알림: "hide", "dnd" or "off".
+    Function("setQuietMode") { mode: String ->
+      QuietController.setMode(context, mode)
+    }
+    // The focus stretch in progress ends at this instant (0: none, paused, or on a break).
+    Function("setFocusQuietUntil") { until: Double ->
+      QuietController.setFocusUntil(context, until.toLong())
+    }
     Function("routineDone") {
       RoutineEngine.completeCurrent(context)
     }

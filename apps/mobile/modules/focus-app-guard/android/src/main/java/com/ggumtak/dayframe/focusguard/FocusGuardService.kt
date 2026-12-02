@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
@@ -80,6 +81,9 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
   private var exempt: Set<String> = emptySet()
   private var exemptAt = 0L
   private val activities = HashMap<String, Boolean>()
+  private var helpers = Helpers()
+  private var helpersAt = 0L
+  private var lastApp: String? = null
   private var listening = false
 
   private val settled = Runnable { lastSeen?.let { judge(it, lastSeenClass) } }
@@ -97,7 +101,11 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
           lastSeenClass = null
         }
         Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
-          if (action == Intent.ACTION_USER_PRESENT) exemptAt = 0L // A keyboard or launcher may have changed.
+          if (action == Intent.ACTION_USER_PRESENT) {
+            // A keyboard, launcher, browser or camera may have changed.
+            exemptAt = 0L
+            helpersAt = 0L
+          }
           settleUntil = System.currentTimeMillis() + GuardRules.SETTLE_MS
           main.removeCallbacks(settled)
           main.postDelayed(settled, GuardRules.SETTLE_MS + 50)
@@ -152,15 +160,23 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
     }
     val scopes = prefs.getStringSet("scopes", emptySet()).orEmpty()
     val run = RoutineEngine.guard(this)
+    val helpers = helpers(now)
     val input = GuardInput(
       pkg = pkg, now = now, interactive = interactive, locked = locked, settleUntil = settleUntil,
       exempt = exempt(now),
       run = run,
       block = BlockList(selected(), scopes, prefs.getLong("until", 0L), routine, routineUntil),
       lastBlocked = lastBlocked, lastBlockedAt = lastBlockedAt,
+      cls = cls, helpers = helpers, lastApp = lastApp, own = packageName,
     )
     val verdict = GuardRules.judge(input) { isActivity(pkg, cls) }
     runCatching { GuardLog.decision(this, now, pkg, cls, verdict, run.allowed.size) }
+    // The app in front, for the helper rule: an app's own screen (the launcher and its recents view included),
+    // never a helper, and not one that is being sent home.
+    if (interactive && !locked && verdict.decision != GuardDecision.BLOCK && !GuardRules.isHelper(pkg, helpers)
+      && isActivity(pkg, cls)) {
+      lastApp = pkg
+    }
     if (verdict.decision != GuardDecision.BLOCK) {
       // Reaching Dayframe or an allowed app takes the cover away; the launcher, keyboards and dialogs do not, nor
       // does the cover's own window (Dayframe's package, but not one of its activities).
@@ -203,6 +219,42 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
     exempt = result
     exemptAt = now
     return result
+  }
+
+  /**
+   * System helper screens an app opens for itself, found by what answers their intents on this phone (plus the few
+   * in `GuardRules.HELPER_FALLBACKS`): camera capture, the file and photo pickers, galleries that pick images, the
+   * share sheet, the autofill service; and the default browser, whose Custom Tabs are an app's in-app browser.
+   */
+  private fun helpers(now: Long): Helpers {
+    if (helpersAt != 0L && now - helpersAt in 0 until EXEMPT_TTL_MS) return helpers
+    val pm = packageManager
+    val apps = HashSet(GuardRules.HELPER_FALLBACKS)
+    fun answering(intent: Intent) {
+      runCatching { pm.queryIntentActivities(intent, 0).mapNotNullTo(apps) { it.activityInfo?.packageName } }
+    }
+    answering(Intent(MediaStore.ACTION_IMAGE_CAPTURE))
+    answering(Intent(MediaStore.ACTION_VIDEO_CAPTURE))
+    answering(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"))
+    answering(Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"))
+    answering(Intent(Intent.ACTION_PICK).setType("image/*"))
+    answering(Intent("android.provider.action.PICK_IMAGES"))
+    answering(Intent(Intent.ACTION_CHOOSER))
+    runCatching {
+      Settings.Secure.getString(contentResolver, "autofill_service")
+        ?.let { ComponentName.unflattenFromString(it)?.packageName }?.let(apps::add)
+    }
+    val browsers = HashSet<String>()
+    runCatching {
+      val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
+      pm.resolveActivity(web, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        ?.takeIf { it != "android" }?.let(browsers::add)
+    }
+    // A browser is a helper only through its Custom Tab, never as a whole.
+    apps.removeAll(browsers)
+    helpers = Helpers(apps, browsers)
+    helpersAt = now
+    return helpers
   }
 
   /** Whether the window is one of the app's own screens rather than a dialog, pop-up or overlay it shows. */

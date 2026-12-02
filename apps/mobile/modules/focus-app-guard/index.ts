@@ -25,6 +25,10 @@ interface FocusGuard {
   routineDrain?(): string;
   /** JSON: the guard's view of the run and its last decisions, for the copied error report (missing before this build). */
   guardLog?(): string;
+  /** 집중 · 루틴 중 알림: `hide`, `dnd` or `off` (missing before this build). */
+  setQuietMode?(mode: string): void;
+  /** The focus stretch in progress ends at this instant; 0: none, paused or on a break (missing before this build). */
+  setFocusQuietUntil?(epochMs: number): void;
   /** Whether the owner let Dayframe put notifications away (설정 > 알림 접근). */
   listenerEnabled?(): boolean;
   openListenerSettings?(): void;

@@ -1,6 +1,6 @@
 /** The words each setting's values are shown with, shared by its screen and the 설정 hub's one-line summaries. */
 import type {
-  Density, FocusSound, StartOfWeek, StartupTab, SwipeAction, SwipeRightSecondary, TimeFormat, TodayBadgeMode, TodayHabitsPosition,
+  Density, FocusQuiet, FocusSound, StartOfWeek, StartupTab, SwipeAction, SwipeRightSecondary, TimeFormat, TodayBadgeMode, TodayHabitsPosition,
 } from './prefs.ts';
 
 type Options<T> = readonly { value: T; label: string }[];
@@ -77,6 +77,12 @@ export const FOCUS_GOAL_OPTIONS: Options<number> = [
   { value: 90, label: '90분' },
   { value: 120, label: '120분' },
   { value: 180, label: '180분' },
+];
+
+export const FOCUS_QUIET_OPTIONS: Options<FocusQuiet> = [
+  { value: 'hide', label: '허용하지 않은 앱만 숨기기' },
+  { value: 'dnd', label: '방해금지 켜기' },
+  { value: 'off', label: '끄기' },
 ];
 
 export const FOCUS_SOUND_OPTIONS: Options<FocusSound> = [
