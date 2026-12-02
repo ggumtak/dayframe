@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Dark mode of values/colors.xml: src/theme/tokens.ts (dark) and the 블루 accent's dark values. -->
 <resources>
-    <color name="dayframe_focus_text">#F6F3FF</color>
-    <color name="dayframe_focus_muted">#C3B9E0</color>
-    <color name="dayframe_focus_timer">#FFD654</color>
-    <color name="dayframe_focus_timer_break">#4BF0D1</color>
-    <color name="dayframe_focus_timer_paused">#B3AACF</color>
-    <color name="dayframe_focus_badge_text">#FEFDFF</color>
-    <color name="dayframe_focus_track">#2F264F</color>
+    <color name="dayframe_focus_text">#F2F4F8</color>
+    <color name="dayframe_focus_muted">#A6ADBC</color>
+    <color name="dayframe_focus_timer">#F2F4F8</color>
+    <color name="dayframe_focus_timer_break">#82A4FF</color>
+    <color name="dayframe_focus_timer_paused">#A6ADBC</color>
+    <color name="dayframe_focus_accent">#638CFF</color>
+    <color name="dayframe_focus_badge_paused">#7E8594</color>
+    <!-- onAccent is the canvas in the dark mode: accent fills are light there. -->
+    <color name="dayframe_focus_badge_text">#121316</color>
+    <color name="dayframe_focus_pill">#25272E</color>
+    <color name="dayframe_focus_pill_border">#323540</color>
+    <color name="dayframe_focus_track">#2C2F38</color>
 </resources>

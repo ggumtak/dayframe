@@ -54,9 +54,11 @@ class QuickAddOverlayActivity : Activity() {
     val chipBorder: Int,
     val accentSoftBg: Int,
     val accentSoftBorder: Int,
-    val priorityMedium: Int,
-    val priorityHigh: Int
+    /** 낮음, 중간, 높음 (the overlay's levels 2–4): outline, mark text and wash, as in the app's PriorityPicker. */
+    val priority: List<PriorityTone>
   )
+
+  private data class PriorityTone(val mark: Int, val text: Int, val soft: Int)
 
   private data class DateOption(
     val value: String,
@@ -197,39 +199,49 @@ class QuickAddOverlayActivity : Activity() {
     val accent = parseColorOrNull(prefs.getString(prefKey, null))
       ?: Color.parseColor(defaultAccentHex)
 
+    // The app's tokens (src/theme/tokens.ts: surfaceElevated, border, surfaceMuted, text, textMuted, onAccent and the
+    // priority colours), copied because this screen is drawn natively, outside React and the theme. Change them together.
+    fun hex(value: String) = Color.parseColor(value)
     return if (isDark) {
       Palette(
         isDark = true,
-        cardBg = Color.parseColor("#23272D"),
-        border = Color.parseColor("#31353C"),
-        inputBg = Color.parseColor("#1D2024"),
-        text = Color.parseColor("#E8EAED"),
-        muted = Color.parseColor("#A0A7B2"),
+        cardBg = hex("#25272E"),
+        border = hex("#323540"),
+        inputBg = hex("#2C2F38"),
+        text = hex("#F2F4F8"),
+        muted = hex("#A6ADBC"),
         accent = accent,
-        onAccent = Color.parseColor("#F5F7FA"),
-        chipBg = Color.parseColor("#1D2024"),
-        chipBorder = Color.parseColor("#31353C"),
+        // Accent fills are light in the dark mode, so the ink on them is the canvas.
+        onAccent = hex("#121316"),
+        chipBg = hex("#2C2F38"),
+        chipBorder = hex("#323540"),
         accentSoftBg = withAlpha(accent, 56),
         accentSoftBorder = withAlpha(accent, 145),
-        priorityMedium = Color.parseColor("#F59E0B"),
-        priorityHigh = Color.parseColor("#F87171")
+        priority = listOf(
+          PriorityTone(mark = hex("#5C85FF"), text = hex("#7DA0FF"), soft = hex("#1D2947")),
+          PriorityTone(mark = hex("#FFB830"), text = hex("#FFC554"), soft = hex("#362A16")),
+          PriorityTone(mark = hex("#FF5C63"), text = hex("#FF757B"), soft = hex("#381E22")),
+        )
       )
     } else {
       Palette(
         isDark = false,
-        cardBg = Color.parseColor("#FFFFFF"),
-        border = Color.parseColor("#E6E9EE"),
-        inputBg = Color.parseColor("#F3F5F8"),
-        text = Color.parseColor("#1D2129"),
-        muted = Color.parseColor("#5C6675"),
+        cardBg = hex("#FEFEFF"),
+        border = hex("#E2E5EC"),
+        inputBg = hex("#EBEDF2"),
+        text = hex("#181A20"),
+        muted = hex("#464C5C"),
         accent = accent,
-        onAccent = Color.parseColor("#FFFFFF"),
-        chipBg = Color.parseColor("#F3F5F8"),
-        chipBorder = Color.parseColor("#E6E9EE"),
+        onAccent = hex("#FEFEFF"),
+        chipBg = hex("#EBEDF2"),
+        chipBorder = hex("#E2E5EC"),
         accentSoftBg = withAlpha(accent, 30),
         accentSoftBorder = withAlpha(accent, 115),
-        priorityMedium = Color.parseColor("#D97706"),
-        priorityHigh = Color.parseColor("#DC2626")
+        priority = listOf(
+          PriorityTone(mark = hex("#3B66F0"), text = hex("#2B53D6"), soft = hex("#EBF0FF")),
+          PriorityTone(mark = hex("#C07302"), text = hex("#9B5903"), soft = hex("#FEF5E4")),
+          PriorityTone(mark = hex("#D62828"), text = hex("#C92424"), soft = hex("#FDECEE")),
+        )
       )
     }
   }
@@ -463,8 +475,8 @@ class QuickAddOverlayActivity : Activity() {
       }
     }
 
-    keepOpenChip = createPillChip("계속 추가").apply {
-      contentDescription = "계속 추가 토글"
+    keepOpenChip = createPillChip("연속 추가").apply {
+      contentDescription = "연속 추가"
       setOnClickListener {
         keepOpen = !keepOpen
         updateKeepOpenChipStyle()
@@ -615,11 +627,12 @@ class QuickAddOverlayActivity : Activity() {
     val chip = priorityChipView ?: return
     chip.text = priorityLabel(priority)
     if (priority > PRIORITY_NORMAL) {
-      chip.setTextColor(palette.text)
+      val tone = palette.priority[(priority - PRIORITY_LOW_HIGH).coerceIn(0, palette.priority.size - 1)]
+      chip.setTextColor(tone.text)
       chip.setTypeface(Typeface.DEFAULT_BOLD)
       chip.background = roundedRect(
-        fillColor = palette.inputBg,
-        strokeColor = if (priority == PRIORITY_URGENT) palette.text else palette.border,
+        fillColor = tone.soft,
+        strokeColor = tone.mark,
         strokeWidthPx = dp(1),
         radiusPx = dp(999).toFloat()
       )
@@ -636,7 +649,7 @@ class QuickAddOverlayActivity : Activity() {
   }
 
   private fun updateKeepOpenChipStyle() {
-    keepOpenChip.text = if (keepOpen) "✓ 계속 추가" else "계속 추가"
+    keepOpenChip.text = if (keepOpen) "✓ 연속 추가" else "연속 추가"
     applyAccentToggleChipStyle(keepOpenChip, keepOpen)
   }
 
@@ -860,8 +873,9 @@ class QuickAddOverlayActivity : Activity() {
     private const val ACTION_QUICK_ADD = "QUICK_ADD"
     private const val ACTION_QUICK_ADD_HABIT = "QUICK_ADD_HABIT"
 
-    private const val DEFAULT_ACCENT_LIGHT = "#2B66E0"
-    private const val DEFAULT_ACCENT_DARK = "#3B6CD0"
+    // The default 블루 accent (src/features/settings/palettes.ts), until the app has synced the chosen one.
+    private const val DEFAULT_ACCENT_LIGHT = "#3B66F0"
+    private const val DEFAULT_ACCENT_DARK = "#638CFF"
 
     private const val STATE_KIND = "kind"
     private const val STATE_WIDGET = "widget"
@@ -890,10 +904,10 @@ class QuickAddOverlayActivity : Activity() {
     }
 
     private fun priorityLabel(level: Int): String = when (level) {
-      PRIORITY_LOW_HIGH -> "!"
-      PRIORITY_HIGH -> "!!"
-      PRIORITY_URGENT -> "!!!"
-      else -> "보통"
+      PRIORITY_LOW_HIGH -> "! 낮음"
+      PRIORITY_HIGH -> "!! 중간"
+      PRIORITY_URGENT -> "!!! 높음"
+      else -> "우선순위"
     }
 
     private fun parseIsoDate(raw: String?): Triple<Int, Int, Int>? {

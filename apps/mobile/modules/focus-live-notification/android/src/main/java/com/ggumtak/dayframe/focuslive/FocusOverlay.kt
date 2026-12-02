@@ -26,6 +26,7 @@ import android.view.WindowManager
 import android.widget.Chronometer
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import kotlin.math.abs
 
 /**
@@ -121,22 +122,42 @@ internal object FocusOverlay {
     ring = null
   }
 
-  private fun palette(state: LiveState): Triple<Int, Int, Int> {
-    // Translucent so what is underneath still shows through: background, text, ring.
-    return when {
-      state.isPaused -> Triple(Color.argb(0xB8, 0x3A, 0x36, 0x48), Color.argb(0xF0, 0xF3, 0xF0, 0xFA), Color.argb(0xC0, 0xB8, 0xB2, 0xC8))
-      state.isBreak -> Triple(Color.argb(0xB8, 0x0F, 0x5C, 0x52), Color.argb(0xF5, 0xE8, 0xFF, 0xF8), Color.argb(0xFF, 0x5E, 0xEA, 0xD4))
-      else -> Triple(Color.argb(0xB8, 0x43, 0x28, 0x74), Color.argb(0xF5, 0xFF, 0xFF, 0xFF), Color.argb(0xFF, 0xF2, 0xC2, 0x4B))
-    }
+  private class Tone(val bg: Int, val border: Int, val text: Int, val arc: Int, val track: Int)
+
+  /**
+   * Like Dayframe's own pill: an elevated neutral pill (res/values(-night)/colors.xml, copied from src/theme/tokens.ts)
+   * with the accent ring; the time turns accent on a break and muted while paused. Slightly translucent, so what is
+   * underneath still shows through.
+   */
+  private fun palette(context: Context, state: LiveState): Tone {
+    fun color(id: Int) = ContextCompat.getColor(context, id)
+    val accent = FocusLiveRenderer.accentInt(context, state.accentColor)
+    val bg = color(R.color.dayframe_focus_pill)
+    return Tone(
+      bg = Color.argb(0xEB, Color.red(bg), Color.green(bg), Color.blue(bg)),
+      border = color(R.color.dayframe_focus_pill_border),
+      text = when {
+        state.isPaused -> color(R.color.dayframe_focus_muted)
+        state.isBreak -> accent
+        else -> color(R.color.dayframe_focus_text)
+      },
+      arc = if (state.isPaused) color(R.color.dayframe_focus_badge_paused) else accent,
+      track = color(R.color.dayframe_focus_track),
+    )
   }
 
   private fun draw(context: Context, state: LiveState) {
     val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
     if (view == null) build(context, wm)
     val pill = view ?: return
-    val (bg, text, arc) = palette(state)
-    (pill.background as? GradientDrawable)?.setColor(bg)
-    ring?.arcColor = arc
+    val tone = palette(context, state)
+    (pill.background as? GradientDrawable)?.apply {
+      setColor(tone.bg)
+      setStroke(dp(context, 1f).coerceAtLeast(1), tone.border)
+    }
+    ring?.arcColor = tone.arc
+    ring?.trackColor = tone.track
+    val text = tone.text
     val now = System.currentTimeMillis()
     val clock = chrono ?: return
     val still = paused ?: return
@@ -204,10 +225,9 @@ internal object FocusOverlay {
       setPadding(dp(context, 7f), dp(context, 4f), dp(context, 10f), dp(context, 4f))
       background = GradientDrawable().apply {
         cornerRadius = dp(context, 14f).toFloat()
-        setStroke(dp(context, 1f).coerceAtLeast(1), Color.argb(0x40, 0xFF, 0xFF, 0xFF))
       }
       elevation = dp(context, 2f).toFloat()
-      contentDescription = "집중 타이머, 눌러서 Dayframe 열기"
+      contentDescription = "집중 타이머, Dayframe 열기"
     }
     val ringView = RingView(context).apply { layoutParams = LinearLayout.LayoutParams(dp(context, 15f), dp(context, 15f)) }
     val textParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -311,18 +331,24 @@ internal object FocusOverlay {
         field = value.coerceIn(0f, 1f)
         invalidate()
       }
-    var arcColor = Color.WHITE
+    var arcColor = Color.GRAY
       set(value) {
         field = value
         invalidate()
       }
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.argb(0x55, 0xFF, 0xFF, 0xFF) }
+    var trackColor = Color.LTGRAY
+      set(value) {
+        field = value
+        invalidate()
+      }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val box = RectF()
 
     override fun onDraw(canvas: Canvas) {
       val stroke = width * 0.13f
       track.strokeWidth = stroke
+      track.color = trackColor
       arc.strokeWidth = stroke
       arc.color = arcColor
       box.set(stroke / 2, stroke / 2, width - stroke / 2, height - stroke / 2)

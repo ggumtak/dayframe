@@ -69,7 +69,7 @@ internal data class LiveState(
         progress = prefs.getInt("progress", 0),
         progressMax = prefs.getInt("progressMax", 1000),
         canExtend = prefs.getBoolean("canExtend", false),
-        accentColor = prefs.getString("accentColor", null) ?: "#6133B4",
+        accentColor = prefs.getString("accentColor", null).orEmpty(),
         routine = prefs.getBoolean("routine", false),
       )
     }
@@ -95,7 +95,6 @@ internal object FocusLiveRenderer {
   private const val CHANNEL_NAME = "실시간 집중 타이머"
   private const val CATEGORY_STOPWATCH = "stopwatch"
   private const val NOTIFICATION_ID = 42077
-  private const val DEFAULT_ACCENT_COLOR = 0xFF6133B4.toInt()
   private const val REQ_OPEN_FOCUS = 42100
   private const val REQ_ACTION_TOGGLE = 42101
   private const val REQ_ACTION_EXTEND = 42102
@@ -190,7 +189,7 @@ internal object FocusLiveRenderer {
 
     val now = System.currentTimeMillis()
     val isPaused = state.isPaused
-    val accentInt = runCatching { Color.parseColor(state.accentColor) }.getOrDefault(DEFAULT_ACCENT_COLOR)
+    val accentInt = accentInt(ctx, state.accentColor)
     val liveChip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
 
     val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(if (state.routine) "dayframe:///" else "dayframe:///focus")).apply {
@@ -452,8 +451,12 @@ internal object FocusLiveRenderer {
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
   )
 
-  /** The last accent colour JavaScript used, so a routine's notification matches the app's theme. */
-  fun lastAccent(context: Context): String = prefs(context.applicationContext).getString("accentColor", null) ?: "#6133B4"
+  /** The last accent colour JavaScript used, so a routine's notification matches the app's theme ("" before any). */
+  fun lastAccent(context: Context): String = prefs(context.applicationContext).getString("accentColor", null).orEmpty()
+
+  /** The accent JavaScript sent, or the default 블루 of res/values(-night)/colors.xml when there is none. */
+  fun accentInt(context: Context, hex: String): Int =
+    runCatching { Color.parseColor(hex) }.getOrElse { ContextCompat.getColor(context, R.color.dayframe_focus_accent) }
 
   private fun resolveSmallIcon(ctx: Context): Int {
     val resId = ctx.resources.getIdentifier("notification_icon", "drawable", ctx.packageName)

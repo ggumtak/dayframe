@@ -23,7 +23,7 @@ export interface FocusLiveNotificationPayload {
   progressMax: number;
   /** Whether +5분 quick action should be displayed (countdown focus only). */
   canExtend: boolean;
-  /** Hex accent color matching the active Dayframe theme (e.g. "#6133B4"). */
+  /** Hex accent color matching the active Dayframe theme (`colors.accent`). */
   accentColor: string;
 }
 
