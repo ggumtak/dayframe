@@ -1,5 +1,16 @@
-/** A day the owner goes to work, or a day off. Routines differ between the two. */
-export type DayKind = 'work' | 'rest';
+/**
+ * A day the owner goes to work, or a day off. Routines differ between the two. Stored as these ids (never as a
+ * boolean), so another kind (24시간 근무, PR #53) can join without changing what is already stored.
+ */
+export const DAY_KINDS = ['work', 'rest'] as const;
+export type DayKind = typeof DAY_KINDS[number];
+export const isDayKind = (value: unknown): value is DayKind => (DAY_KINDS as readonly unknown[]).includes(value);
+export const DAY_KIND_LABEL: Record<DayKind, string> = { work: '출근하는 날', rest: '쉬는 날' };
+/** The other kind, for a chip that flips one day. */
+export const otherDayKind = (kind: DayKind): DayKind => (kind === 'work' ? 'rest' : 'work');
+
+/** The owner's usual week: the kind of each ISO weekday (1 = 월 … 7 = 일). A weekday left out follows `defaultDayKind`. */
+export type WeekPattern = Readonly<Partial<Record<number, DayKind>>>;
 /** Which days a habit belongs to; absent means every day. */
 export type HabitDays = DayKind | undefined;
 
@@ -33,8 +44,52 @@ export function onWeekday(weekdays: HabitWeekdays, isoDate: string): boolean {
   return !days || days.includes(isoWeekday(isoDate));
 }
 
-export function dayKindOn(isoDate: string, chosen: Readonly<Record<string, DayKind | undefined>>): DayKind {
-  return chosen[isoDate] ?? defaultDayKind(isoDate);
+/** The usual kind of a weekday: the owner's week, else Monday to Friday at work. */
+export function weekdayKind(weekday: number, week?: WeekPattern): DayKind {
+  return week?.[weekday] ?? (weekday >= 6 ? 'rest' : 'work');
+}
+
+/**
+ * What `isoDate` (a logical day, the day-start hour already applied) is: what the owner set for that date, else their
+ * usual week, else Monday to Friday at work. The one rule every surface uses (habits, alerts, routines, widget, 할 일).
+ */
+export function dayKindOn(isoDate: string, chosen: Readonly<Record<string, DayKind | undefined>>, week?: WeekPattern): DayKind {
+  return chosen[isoDate] ?? weekdayKind(isoWeekday(isoDate), week);
+}
+
+/** Reads a stored week, keeping only weekdays 1–7 with a known kind. */
+export function parseWeek(value: unknown): Partial<Record<number, DayKind>> {
+  const week: Partial<Record<number, DayKind>> = {};
+  if (!value || typeof value !== 'object') return week;
+  for (const [day, kind] of Object.entries(value)) {
+    const weekday = Number(day);
+    if (Number.isInteger(weekday) && weekday >= 1 && weekday <= 7 && isDayKind(kind)) week[weekday] = kind;
+  }
+  return week;
+}
+
+/** How many days back a set date is kept; future dates are always kept. */
+export const KEEP_PAST_DAYS = 60;
+
+/**
+ * The set dates after setting `isoDate` to `kind` (null: back to the usual week). A date set to what its weekday
+ * already is is not stored, so changing the usual week later moves it too. Dates more than `KEEP_PAST_DAYS` before
+ * `todayIso` are dropped.
+ */
+export function withDayKind(
+  kinds: Readonly<Record<string, DayKind>>, isoDate: string, kind: DayKind | null, week: WeekPattern | undefined, todayIso: string,
+): Record<string, DayKind> {
+  const oldest = shiftDate(todayIso, -KEEP_PAST_DAYS);
+  const next: Record<string, DayKind> = {};
+  for (const [date, value] of Object.entries(kinds)) if (date !== isoDate && date >= oldest) next[date] = value;
+  if (kind && kind !== weekdayKind(isoWeekday(isoDate), week)) next[isoDate] = kind;
+  return next;
+}
+
+/** `isoDate` moved by `days` (calendar days, UTC arithmetic on a plain date). */
+export function shiftDate(isoDate: string, days: number): string {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
 }
 
 export function habitApplies(days: HabitDays, kind: DayKind): boolean {
