@@ -29,6 +29,8 @@ interface FocusGuard {
   setQuietMode?(mode: string): void;
   /** The focus stretch in progress ends at this instant; 0: none, paused or on a break (missing before this build). */
   setFocusQuietUntil?(epochMs: number): void;
+  /** Whether Android has the notification listener connected now; asks it to reconnect when allowed but not (missing before 3.0.1). */
+  listenerConnected?(): boolean;
   /** Whether the owner let Dayframe put notifications away (설정 > 알림 접근). */
   listenerEnabled?(): boolean;
   openListenerSettings?(): void;

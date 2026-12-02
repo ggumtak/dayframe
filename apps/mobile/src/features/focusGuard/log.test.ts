@@ -5,7 +5,7 @@ import { formatGuardLog } from './log.ts';
 
 test('guard log reads the run, the allow list and the newest decision first', () => {
   const raw = JSON.stringify({
-    now: 2000, service: true,
+    now: 2000, service: true, listener: { enabled: true, connected: false },
     run: {
       active: true, armed: true, armedUntil: 9000, stepApp: 'com.workout', allowed: ['com.anthropic.claude', 'com.ggumtak.dayframe'],
       launchable: 80, stepApps: ['com.workout', 'com.reading'],
@@ -20,6 +20,7 @@ test('guard log reads the run, the allow list and the newest decision first', ()
   });
   const lines = formatGuardLog(raw);
   assert.equal(lines[0], '앱 차단 기록');
+  assert.ok(lines.includes('알림 접근 허용됨 · 연결 안 됨'));
   assert.ok(lines.includes('허용 2개: com.anthropic.claude, com.ggumtak.dayframe'));
   assert.ok(lines.includes('지금 루틴 앱 com.workout · 루틴 앱 전체 com.workout, com.reading'));
   assert.ok(lines.includes('집중 · 루틴 중 알림 hide · 1970-01-01T00:00:09.000Z까지 · 집중 - · 방해금지 안 켬 · 숨긴 알림 1개'));

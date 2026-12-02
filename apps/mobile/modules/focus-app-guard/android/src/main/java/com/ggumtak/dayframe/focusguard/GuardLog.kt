@@ -10,7 +10,7 @@ import org.json.JSONObject
  * Package names only: nothing on screen is read.
  */
 internal object GuardLog {
-  private const val MAX = 40
+  private const val MAX = 80
   private const val KEY = "decisions"
   private const val REPEAT_MS = 2_000L
 
@@ -39,18 +39,24 @@ internal object GuardLog {
     add(context, entry, persist = verdict.decision == GuardDecision.BLOCK)
   }
 
-  /** A notification posted while focusing or during a run: what was done with it (removed / dnd / kept) and why. */
+  /**
+   * A notification was posted: what was done with it (removed / cancel-failed / dnd / kept) and why. Package, action
+   * and rule only, never its content. Saved, so it outlives the app being stopped before the log is copied.
+   */
   @Synchronized
   fun notification(context: Context, now: Long, pkg: String, action: String, reason: String) {
     load(context)
-    add(context, JSONObject().put("t", now).put("p", pkg).put("n", action).put("r", reason), persist = false)
+    val last = entries.lastOrNull()
+    if (last != null && last.optString("p") == pkg && last.optString("n") == action && last.optString("r") == reason
+      && now - last.optLong("t") in 0 until REPEAT_MS) return
+    add(context, JSONObject().put("t", now).put("p", pkg).put("n", action).put("r", reason), persist = true)
   }
 
-  /** The screen went off, came on, or the phone was unlocked. */
+  /** Something happened: the screen, notification access, a quiet stretch beginning or ending. Saved. */
   @Synchronized
   fun mark(context: Context, now: Long, what: String) {
     load(context)
-    add(context, JSONObject().put("t", now).put("m", what), persist = false)
+    add(context, JSONObject().put("t", now).put("m", what), persist = true)
   }
 
   private fun add(context: Context, entry: JSONObject, persist: Boolean) {
@@ -72,6 +78,11 @@ internal object GuardLog {
     return JSONObject()
       .put("now", now)
       .put("service", FocusGuardService.instance != null)
+      .put("listener", JSONObject()
+        .put("enabled", runCatching {
+          androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+        }.getOrDefault(false))
+        .put("connected", RoutineNotificationListener.connected()))
       .put("run", JSONObject()
         .put("active", RoutineEngine.isActive(context))
         .put("armed", now < run.armedUntil)

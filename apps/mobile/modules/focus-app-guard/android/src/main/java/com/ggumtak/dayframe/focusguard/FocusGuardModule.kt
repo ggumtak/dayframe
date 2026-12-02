@@ -96,6 +96,14 @@ class FocusGuardModule : Module() {
     Function("listenerEnabled") {
       NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
     }
+    // Allowed is not bound: when the listener is allowed but Android has not connected it, it is asked to.
+    Function("listenerConnected") {
+      val connected = RoutineNotificationListener.connected()
+      if (!connected && NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)) {
+        RoutineNotificationListener.rebindIfNeeded(context, System.currentTimeMillis())
+      }
+      connected
+    }
     Function("openListenerSettings") {
       val activity = appContext.throwingActivity
       val own = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(

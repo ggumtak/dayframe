@@ -90,15 +90,17 @@ internal enum class QuietMode(val id: String) {
   }
 }
 
-/** One posted notification as the rules see it (no content but its timestamp). */
+/** One posted notification (a new one, or an update of one already in the list) as the rules see it; no content. */
 internal data class NoticeInput(
   val pkg: String,
   val now: Long,
   val mode: QuietMode,
   /** Until when a focus stretch or a routine run is on (0: neither). */
   val quietUntil: Long,
-  /** When that quiet stretch began: a notification built before it was already in the list. */
-  val quietSince: Long,
+  /** Its key was already in the notification list when the quiet stretch began. */
+  val preexisting: Boolean,
+  /** The post asks not to alert again (FLAG_ONLY_ALERT_ONCE): a silent update. */
+  val alertOnce: Boolean,
   /** Apps whose notifications come through: Dayframe, the 허용 앱 list, the run's routine apps, phone and system. */
   val allowed: Set<String>,
   val own: String,
@@ -109,8 +111,6 @@ internal data class NoticeInput(
   val category: String?,
   /** Playback controls (a MediaStyle notification with a media session). */
   val media: Boolean,
-  /** Notification.when: an app re-posting what was already in the list keeps its earlier time. */
-  val `when`: Long,
 )
 
 /**
@@ -244,8 +244,12 @@ internal object GuardRules {
    * | no focus stretch or routine run on                            | KEEP   |
    * | Dayframe, Android, the 허용 앱 list, the run's routine apps, phone/system | KEEP |
    * | calls, alarms, ongoing, foreground-service, not clearable, media controls | KEEP |
-   * | built before the quiet stretch began (already in the list, or re-posted unchanged) | KEEP |
-   * | anything else                                                 | REMOVE |
+   * | a silent update (alert-once) of one already in the list when the stretch began | KEEP |
+   * | anything else, an alerting update of an older one included    | REMOVE |
+   *
+   * Every post is judged by itself, never by the notification's own `when`: a messaging app updates one
+   * notification per conversation and may keep the time the conversation began, which once let a new message in an
+   * old conversation through.
    */
   fun notice(input: NoticeInput): NoticeVerdict {
     if (input.mode == QuietMode.OFF) return NoticeVerdict(NoticeAction.KEEP, "off")
@@ -256,7 +260,7 @@ internal object GuardRules {
     if (input.category == CATEGORY_CALL || input.category == CATEGORY_ALARM) return NoticeVerdict(NoticeAction.KEEP, "call-alarm")
     if (input.ongoing || !input.clearable || input.foregroundService) return NoticeVerdict(NoticeAction.KEEP, "ongoing")
     if (input.media || input.category == CATEGORY_TRANSPORT) return NoticeVerdict(NoticeAction.KEEP, "media")
-    if (input.`when` in 1 until input.quietSince) return NoticeVerdict(NoticeAction.KEEP, "older")
+    if (input.preexisting && input.alertOnce) return NoticeVerdict(NoticeAction.KEEP, "silent-update")
     return NoticeVerdict(NoticeAction.REMOVE, "not-allowed")
   }
 

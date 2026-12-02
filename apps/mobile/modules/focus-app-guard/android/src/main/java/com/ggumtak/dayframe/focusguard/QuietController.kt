@@ -10,6 +10,9 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Other apps' notifications while focusing (a focus stretch of any mode, or the whole session with 휴식 · 일시정지
@@ -35,6 +38,8 @@ internal object QuietController {
   private const val KEY_FOCUS_UNTIL = "focusUntil"
   private const val KEY_SINCE = "since"
   private const val KEY_DND = "dnd"
+  /** Keys of the notifications in the list when the quiet stretch began (keys only, no content). */
+  private const val KEY_PREEXISTING = "preexisting"
   /** Where an earlier build kept the titles of what it put away; never written any more, removed on sight. */
   private const val KEY_LEGACY_HIDDEN = "hidden"
 
@@ -48,8 +53,9 @@ internal object QuietController {
 
   fun setMode(context: Context, id: String) {
     val next = QuietMode.of(id)
-    if (next == mode(context)) return
+    if (next == mode(context) && prefs(context).contains(KEY_MODE)) return
     prefs(context).edit().putString(KEY_MODE, next.id).apply()
+    log(context, System.currentTimeMillis(), "QUIET_MODE ${next.id}")
     sync(context)
   }
 
@@ -59,6 +65,7 @@ internal object QuietController {
     val capped = if (until <= now) 0L else minOf(until, now + GuardRules.FOCUS_QUIET_MAX_MS)
     if (capped == focusUntil(context)) return
     prefs(context).edit().putLong(KEY_FOCUS_UNTIL, capped).apply()
+    log(context, now, if (capped > 0L) "FOCUS_QUIET until ${clock(capped)}" else "FOCUS_QUIET none")
     sync(context)
   }
 
@@ -93,17 +100,35 @@ internal object QuietController {
     val now = System.currentTimeMillis()
     val until = quietUntil(app, now)
     val active = until > now
-    if (active && prefs.getLong(KEY_SINCE, 0L) == 0L) prefs.edit().putLong(KEY_SINCE, now).apply()
+    val wasActive = prefs.getLong(KEY_SINCE, 0L) != 0L
+    if (active && !wasActive) {
+      // What is in the list as the stretch begins is left alone unless it alerts again.
+      val keys = RoutineNotificationListener.activeKeys()
+      prefs.edit().putLong(KEY_SINCE, now).putStringSet(KEY_PREEXISTING, keys.orEmpty()).apply()
+      val source = if (routineUntil(app, now) > now) "routine" else "focus"
+      log(app, now, "QUIET_ON ${mode(app).id} $source until ${clock(until)}" +
+        if (keys == null) " listener-not-connected" else " existing ${keys.size}")
+    }
     syncDnd(app, prefs, active && mode(app) == QuietMode.DND)
     if (active) {
+      if (mode(app) == QuietMode.HIDE) RoutineNotificationListener.rebindIfNeeded(app, now)
       scheduleDisarm(app, until)
       return
     }
     cancelDisarm(app)
-    prefs.edit().putLong(KEY_SINCE, 0L).apply()
+    if (wasActive) {
+      prefs.edit().putLong(KEY_SINCE, 0L).remove(KEY_PREEXISTING).apply()
+      log(app, now, "QUIET_OFF")
+    }
     val restored = runCatching { HiddenNotices.restore(app) }.getOrDefault(0)
-    if (restored > 0) runCatching { GuardLog.mark(app, now, "RESTORED $restored") }
+    if (restored > 0) log(app, now, "RESTORED $restored")
   }
+
+  private fun log(context: Context, now: Long, what: String) {
+    runCatching { GuardLog.mark(context, now, what) }
+  }
+
+  private fun clock(at: Long): String = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date(at))
 
   private fun syncDnd(app: Context, prefs: SharedPreferences, wanted: Boolean) {
     val engaged = prefs.getBoolean(KEY_DND, false)
@@ -143,15 +168,19 @@ internal object QuietController {
     val now = System.currentTimeMillis()
     val until = quietUntil(listener, now)
     val prefs = prefs(listener)
+    val pkg = sbn.packageName ?: return
+    val notification = sbn.notification ?: return
     if (until <= now) {
       // The end alarm may be late: Do Not Disturb and the hidden notifications are put right on the next one.
       if (prefs.getLong(KEY_SINCE, 0L) != 0L || prefs.getBoolean(KEY_DND, false) || HiddenNotices.count(listener) > 0) {
         sync(listener)
       }
+      // Logged too, so a notification that came through shows whether anything was quiet at that moment.
+      if (pkg != listener.packageName) {
+        runCatching { GuardLog.notification(listener, now, pkg, "kept", if (mode(listener) == QuietMode.OFF) "off" else "not-quiet") }
+      }
       return
     }
-    val pkg = sbn.packageName ?: return
-    val notification = sbn.notification ?: return
     val routine = routineUntil(listener, now) > now
     val extras = notification.extras
     val media = extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true ||
@@ -159,14 +188,16 @@ internal object QuietController {
     val verdict = GuardRules.notice(
       NoticeInput(
         pkg = pkg, now = now, mode = mode(listener), quietUntil = until,
-        quietSince = prefs.getLong(KEY_SINCE, 0L).takeIf { it > 0L } ?: now,
+        preexisting = sbn.key in prefs.getStringSet(KEY_PREEXISTING, emptySet()).orEmpty(),
+        alertOnce = notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0,
         allowed = allowed(listener, now, routine), own = listener.packageName,
         ongoing = sbn.isOngoing, clearable = sbn.isClearable,
         foregroundService = notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0,
-        category = notification.category, media = media, `when` = notification.`when`,
+        category = notification.category, media = media,
       ),
     )
     var removed = false
+    var failed = false
     if (verdict.action == NoticeAction.REMOVE) {
       // Kept first, so nothing is lost if removing it fails halfway.
       val label = runCatching {
@@ -175,13 +206,18 @@ internal object QuietController {
       }.getOrDefault(pkg)
       val kept = runCatching { HiddenNotices.keep(listener, sbn, label, if (routine) "routine" else "focus", now) }.getOrNull()
       removed = runCatching { listener.cancelNotification(sbn.key) }.isSuccess
+      failed = !removed
       // Still in the list: nothing to put back later.
       if (!removed && kept != null) runCatching { HiddenNotices.forget(listener, kept) }
     }
     // Package, action and rule only: never a title or text.
-    runCatching {
-      GuardLog.notification(listener, now, pkg, if (removed) "removed" else if (verdict.reason == "dnd") "dnd" else "kept", verdict.reason)
+    val action = when {
+      removed -> "removed"
+      failed -> "cancel-failed"
+      verdict.reason == "dnd" -> "dnd"
+      else -> "kept"
     }
+    runCatching { GuardLog.notification(listener, now, pkg, action, verdict.reason) }
   }
 
   private fun disarmIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(

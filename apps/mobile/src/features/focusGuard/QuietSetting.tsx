@@ -13,7 +13,7 @@ import { space } from '@/theme';
 import { guard } from './settings';
 
 const DESCRIPTIONS: Record<FocusQuiet, string> = {
-  hide: '집중·루틴 중에는 허용 앱과 Dayframe 알림만 와요. 다른 앱 알림은 오자마자 치웠다가 끝나면 소리 없이 알림 창에 다시 넣어 줘요. 치우기 직전에 소리나 팝업이 아주 잠깐 날 수 있어요.',
+  hide: '집중·루틴 중에는 허용 앱과 Dayframe 알림만 남겨요. 다른 앱 알림은 오자마자 치웠다가 끝나면 소리 없이 알림 창에 다시 넣어 줘요. 다만 휴대폰이 먼저 울리고 띄우기 때문에 첫 소리와 팝업은 막지 못해요. 완전히 조용히 하려면 방해금지 켜기를 고르세요.',
   dnd: '집중·루틴 중에는 방해금지 모드를 켜요. 허용 앱 알림도 휴대폰 방해금지 설정에서 예외로 추가해야 와요.',
   off: '알림은 평소대로 와요.',
 };
@@ -25,24 +25,29 @@ const DESCRIPTIONS: Record<FocusQuiet, string> = {
 export function QuietSetting() {
   const { focusQuiet, focusQuietBreaks } = usePersonalPrefs();
   const [listening, setListening] = useState(() => guard?.listenerEnabled?.() ?? false);
+  // Allowed in 알림 접근 is not the same as connected; an older app build cannot tell, so it counts as connected.
+  const [connected, setConnected] = useState(() => guard?.listenerConnected?.() ?? true);
   const [dndAccess, setDndAccess] = useState(() => dnd?.hasAccess() ?? false);
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') return;
       setListening(guard?.listenerEnabled?.() ?? false);
+      setConnected(guard?.listenerConnected?.() ?? true);
       setDndAccess(dnd?.hasAccess() ?? false);
     });
     return () => sub.remove();
   }, []);
 
-  const needsListener = focusQuiet === 'hide' && !!guard?.openListenerSettings && !listening;
+  const needsListener = focusQuiet === 'hide' && !!guard?.openListenerSettings && (!listening || !connected);
   const needsDnd = focusQuiet === 'dnd' && !!dnd && !listening && !dndAccess;
   return (
     <View style={styles.block}>
       <ChoiceBlock
         label="집중 · 루틴 중 알림" options={FOCUS_QUIET_OPTIONS} value={focusQuiet}
         description={needsListener
-          ? '이 휴대폰에서 알림 접근을 한 번 허용하면 켜져요.'
+          ? (listening
+            ? '알림 접근이 허용돼 있지만 연결되지 않았어요. 알림 접근에서 껐다가 다시 켜 주세요.'
+            : '이 휴대폰에서 알림 접근을 한 번 허용하면 켜져요.')
           : needsDnd ? '이 휴대폰에서 방해금지 권한을 한 번 허용하면 켜져요.' : DESCRIPTIONS[focusQuiet]}
         onChange={(next) => setPersonalPrefs({ focusQuiet: next })} />
       {focusQuiet === 'off' ? null : (
@@ -55,7 +60,7 @@ export function QuietSetting() {
       )}
       {needsListener ? (
         <Button
-          label="알림 접근 허용" kind="secondary"
+          label={listening ? '알림 접근 열기' : '알림 접근 허용'} kind="secondary"
           onPress={() => {
             try { guard?.openListenerSettings?.(); }
             catch { showToast('휴대폰 설정의 알림 접근에서 ‘Dayframe 집중 · 루틴 중 알림’을 켜 주세요.'); }
