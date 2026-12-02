@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { type DayMark, MonthCalendar } from '@/components/MonthCalendar';
-import { Button, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, Sheet, Txt } from '@/components/ui';
+import { Button, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, safeBack, Screen, Sheet, Txt } from '@/components/ui';
 import { useHabitActions, useHabitLogs, useHabits, useHabitStats } from '@/data/habits';
 import { HabitDaysPicker, StartCondition } from '@/features/habits/StartCondition';
 import { RoutineRunSetup } from '@/features/routineRun/RoutineRunSetup';
@@ -143,7 +143,7 @@ export default function HabitDetail() {
     setConfirm(false);
     deleteHabitMeta(habit.id);
     actions.remove(habit.id);
-    router.back();
+    safeBack();
   };
 
   useKeyHandler(
@@ -175,7 +175,7 @@ export default function HabitDetail() {
         return true;
       }
       if (matchesCombo(event, 'escape') || matchesCombo(event, 'backspace')) {
-        if (!event.repeat) router.back();
+        if (!event.repeat) safeBack();
         return true;
       }
       return false;
@@ -225,7 +225,7 @@ export default function HabitDetail() {
       <Screen>
         <EmptyState
           icon="alert-circle" title="이미 삭제된 습관입니다" message="습관 목록에서 다시 확인해 주세요."
-          action={<Button label="돌아가기" kind="secondary" onPress={() => router.back()} />} />
+          action={<Button label="돌아가기" kind="secondary" onPress={safeBack} />} />
       </Screen>
     );
   }
@@ -244,7 +244,7 @@ export default function HabitDetail() {
         title={habit.name}
         left={(
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
-            <IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />
+            <IconButton name="arrow-left" label="뒤로" onPress={safeBack} />
             <Pressable accessibilityRole="button" accessibilityLabel="아이콘과 응원 문구 바꾸기" onPress={openLook} hitSlop={4}>
               <HabitAvatar name={habit.name} emoji={look.emoji} size={40} />
             </Pressable>
@@ -350,7 +350,7 @@ export default function HabitDetail() {
                   haptic.success();
                   actions.unarchive(habit.id);
                   showToast(`‘${habit.name}’ 습관을 보관 해제했습니다.`);
-                  router.back();
+                  safeBack();
                 }} />
             ) : (
               <Row icon="clock" label="집중 시작" onPress={openFocus} />
@@ -363,7 +363,7 @@ export default function HabitDetail() {
                 onPress={() => {
                   actions.archive(habit.id);
                   showToast('습관을 보관했습니다.');
-                  router.back();
+                  safeBack();
                 }} />
             )}
             <Row icon="trash-2" label="삭제" tone="danger" onPress={() => setConfirm(true)} />

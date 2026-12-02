@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { memo, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 
-import { Card, EmptyState, Header, Icon, IconButton, Loading, Screen, Segmented, Txt } from '@/components/ui';
+import { Card, EmptyState, Header, Icon, IconButton, Loading, safeBack, Screen, Segmented, Txt } from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { type DayState, dayState, earliestStart, logsByDate, outsideHabit, weekDates } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
@@ -246,7 +246,7 @@ export default function HabitOverview() {
 
   return (
     <Screen>
-      <Header title="한눈에 보기" left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />} />
+      <Header title="한눈에 보기" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       <View style={{ paddingHorizontal: space.lg, paddingBottom: space.sm }}>
         <Segmented<Mode> value={mode} onChange={setMode} options={[{ value: 'week', label: '주간' }, { value: 'month', label: '월간' }]} />
       </View>

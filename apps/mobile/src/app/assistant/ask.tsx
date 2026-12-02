@@ -1,8 +1,8 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
 
-import { Button, Chip, Txt } from '@/components/ui';
+import { Button, Chip, safeBack, Txt } from '@/components/ui';
 import { useHabitActions, useHabits } from '@/data/habits';
 import { nextPosition, useProjects, useTaskActions, useTasks } from '@/data/tasks';
 import { appendChat, askChat } from '@/features/ai/askChat';
@@ -599,7 +599,7 @@ export default function AskAssistant() {
         return true;
       }
       if (!event.editing && matchesCombo(event, 'escape')) {
-        if (!event.repeat) router.back();
+        if (!event.repeat) safeBack();
         return true;
       }
       return false;

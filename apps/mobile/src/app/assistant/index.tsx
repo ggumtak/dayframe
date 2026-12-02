@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
-import { Icon, type IconName, IconButton, Txt } from '@/components/ui';
+import { Icon, IconButton, type IconName, safeBack, Txt } from '@/components/ui';
 import { AiScreen } from '@/features/ai/components';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
@@ -64,7 +64,7 @@ export default function AssistantHub() {
         }
       }
       if (matchesCombo(event, 'escape') || matchesCombo(event, 'backspace')) {
-        if (!event.repeat) router.back();
+        if (!event.repeat) safeBack();
         return true;
       }
       return false;

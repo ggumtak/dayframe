@@ -8,7 +8,7 @@ import {
 
 import { EmptySearch } from '@/components/art';
 import {
-  AppSwitch, Button, Card, Chip, EMPTY_ART, EmptyState, Icon, IconButton, type IconName, Row, Screen, SectionCard, Sheet, Txt,
+  AppSwitch, Button, Card, Chip, EMPTY_ART, EmptyState, Icon, IconButton, type IconName, Row, safeBack, Screen, SectionCard, Sheet, Txt,
 } from '@/components/ui';
 import {
   bySchedule, useCompletedTasks, useProjects, useSubtaskProgress, useTagNames, useTags, useTaskIndex,
@@ -327,7 +327,7 @@ export default function Search() {
           clearAllFilters();
           return true;
         }
-        router.back();
+        safeBack();
         return true;
       }
       if (!event.editing && matchesCombo(event, '/')) {
@@ -341,7 +341,7 @@ export default function Search() {
   return (
     <TaskSelectionContext.Provider value={selection}><Screen>
       <View style={styles.bar}>
-        <IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />
+        <IconButton name="arrow-left" label="뒤로" onPress={safeBack} />
         <View style={[styles.field, { backgroundColor: colors.surfaceMuted }]}>
           <Icon name="search" size={18} color={colors.textMuted} />
           <TextInput
