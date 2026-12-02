@@ -488,7 +488,7 @@ export default function Today() {
                     model={listModel} onOrderChange={reorderToday} tasks={todayList} variant="today" nowTaskId={nowTaskId}
                     selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                 ) : null}
-                {showListHabits ? <TodayHabits habits={listHabits} details={habitDetails} dates={habitDates} asList /> : null}
+                {showListHabits ? <TodayHabits habits={listHabits} details={habitDetails} dates={habitDates} asList afterTasks={todayList.length > 0} /> : null}
               </SectionCard>
             )}
             {habitsPosition === 'bottom' ? <TodayHabits habits={activeHabits} details={habitDetails} dates={habitDates} /> : null}

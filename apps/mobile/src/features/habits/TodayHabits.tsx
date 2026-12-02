@@ -76,13 +76,16 @@ function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress, onL
  * `asList` one row per habit that reads as part of the task list. A tap checks in exactly as the habit card does
  * (with 실행 취소); a long press opens HabitAdjustSheet, as on the card. Nothing when there are no habits.
  */
-export function TodayHabits({ habits, details, dates, asList = false }: {
+export function TodayHabits({ habits, details, dates, asList = false, afterTasks = false }: {
   habits: Habit[];
   details: ReturnType<typeof useHabitDetails>;
   dates: ReadonlyMap<string, string>;
   asList?: boolean;
+  /** As list rows right under task rows in the same card: a hairline above the first, where the last task has none. */
+  afterTasks?: boolean;
 }) {
-  const { colors } = useTheme();
+  const { colors, taskTitleFace } = useTheme();
+  const rowBackground = useRowBackground();
   const habitMeta = useHabitMetaMap();
   const actions = useHabitActions();
   const [adjusting, setAdjusting] = useState<{ habit: Habit; date: string; todayLog?: HabitLog } | null>(null);
@@ -127,20 +130,35 @@ export function TodayHabits({ habits, details, dates, asList = false }: {
     if (asList) {
       const count = weekly ? `주 ${Math.min(progress, habit.target_count)}/${habit.target_count}회`
         : isMultiDaily ? `${todayCount}/${habit.target_count}회` : '매일';
+      // Laid out like a task row of 오늘 (TaskRow, variant today): 22 dp mark slot, 44 dp, inset hairline under the
+      // title, the title in the task face and a done title in the faint grey. The mark stays a ring (DESIGN.md).
       return (
         <Pressable
           key={habit.id} accessibilityRole="checkbox" accessibilityLabel={checkInLabel(habit, settled, weekly && progress >= habit.target_count)}
           accessibilityState={{ checked: settled ? true : todayCount > 0 ? 'mixed' : false }}
           onPress={onPress} onLongPress={onLongPress} delayLongPress={350}
-          style={({ pressed }) => [
-            styles.listRow,
-            { opacity: pressed ? 0.65 : 1, borderBottomColor: colors.border },
-            index === habits.length - 1 && { borderBottomWidth: 0 },
-          ]}>
-          <Icon name={settled ? 'check-circle' : 'circle'} size={21} color={settled ? colors.accent : colors.control} />
-          <Txt variant="body" tone={settled ? 'muted' : undefined} numberOfLines={1}
-            style={{ flex: 1, textDecorationLine: settled ? 'line-through' : 'none' }}>{habit.name}</Txt>
-          <Txt variant="caption" tone="muted" tabular>{count}</Txt>
+          style={({ pressed }) => [styles.listRow, { backgroundColor: pressed ? colors.surfaceMuted : rowBackground }]}>
+          <View style={styles.listMark}>
+            <Icon name={settled ? 'check-circle' : 'circle'} size={21} color={settled ? colors.accent : colors.control} />
+          </View>
+          <View
+            style={[
+              styles.listBody,
+              { borderColor: colors.border },
+              index === habits.length - 1 && { borderBottomWidth: 0 },
+              index === 0 && afterTasks && { borderTopWidth: StyleSheet.hairlineWidth },
+            ]}>
+            <Text
+              numberOfLines={1}
+              style={[
+                type.taskTitle as TextStyle, taskTitleFace, styles.listTitle,
+                { color: settled ? colors.textFaint : colors.text },
+                settled && { textDecorationLine: 'line-through' },
+              ]}>
+              {habit.name}
+            </Text>
+            <Txt variant="small" tone="muted" tabular>{count}</Txt>
+          </View>
         </Pressable>
       );
     }
@@ -171,10 +189,13 @@ export function TodayHabits({ habits, details, dates, asList = false }: {
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingHorizontal: space.lg, paddingTop: 2, paddingBottom: space.sm },
-  listRow: {
-    minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg,
+  listRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.lg },
+  listMark: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center', marginRight: space.md },
+  listBody: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, paddingVertical: 11, paddingRight: space.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  listTitle: { flex: 1 },
   habitName: { textAlign: 'center' },
   habit: { width: 78, gap: space.xs, alignItems: 'center' },
   circle: { width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center' },
