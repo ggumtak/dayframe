@@ -9,7 +9,7 @@ import { haptic } from '@/lib/haptics';
 import { elevation, useTheme } from '@/theme';
 
 import {
-  classifyRelease, HOLD_DELAY_MS, isPressBlocked, moveItem, type PressGuardState, settleDistance, slotFor, travelOf,
+  classifyRelease, HOLD_DELAY_MS, isPressBlocked, leftHold, moveItem, type PressGuardState, settleDistance, slotFor, travelOf,
 } from './sortableLogic';
 
 /**
@@ -130,6 +130,13 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     holdRef.current = onHold;
   });
   const trace = sortableTrace.log;
+  /** The pending pick-up of a hold, and where its finger went down (window coordinates). */
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const downAt = useRef({ x: 0, y: 0 });
+  const clearHold = useCallback(() => {
+    if (holdTimer.current !== null) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+  }, []);
 
   const stopEdgeScroll = useCallback(() => {
     pointer.current.held = false;
@@ -152,10 +159,11 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
   // A row that goes away mid-gesture (the list switched to selection, the task was deleted) must not leave the
   // screen unable to scroll or the list believing a row is still held.
   useEffect(() => () => {
+    clearHold();
     stopEdgeScroll();
     unlockScroll();
     if (guard.state.activeIndex === index) guard.end();
-  }, [guard, index, stopEdgeScroll, unlockScroll]);
+  }, [guard, index, stopEdgeScroll, unlockScroll, clearHold]);
 
   const moveRow = (distance: number) => {
     offset.set(distance);
@@ -183,16 +191,38 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     // Only the gesture that picked the row up may move or release it (the other one is cancelled when it starts).
     const mine = () => owner.current === kind;
     const base = Gesture.Pan().enabled(enabled);
-    // Pan with a long-press activation fails if the finger moves past the touch slop first (then the ScrollView or the
-    // row's swipe takes the touch); once active it resets its translation, so `translation*` count from the pick-up.
-    const started = viaHandle ? base.activeOffsetY([-4, 4]).failOffsetX([-16, 16]) : base.activateAfterLongPress(HOLD_DELAY_MS);
-    const traced = trace
-      ? started
-        .onBegin((event) => trace(`${kind} begin row=${index} y=${Math.round(event.absoluteY)} t=${Date.now()}`))
-        .onTouchesMove((event) => {
+    // The handle picks up at once on a small vertical move. The hold is activated by hand (`manualActivation`) after
+    // HOLD_DELAY_MS unless the finger left HOLD_TOLERANCE first: Pan's own `activateAfterLongPress` gives up at the 8 dp
+    // touch slop, which a real fingertip (and Android 17's touch resampling, in the emulator check) can exceed while
+    // holding still. A faster or longer move before that fails the hold, so the ScrollView scrolls or the row swipes.
+    const started = viaHandle
+      ? base.activeOffsetY([-4, 4]).failOffsetX([-16, 16])
+      : base.manualActivation(true)
+        .onTouchesDown((event, manager) => {
           const touch = event.allTouches[0];
-          if (touch) trace(`${kind} move row=${index} x=${Math.round(touch.absoluteX)} y=${Math.round(touch.absoluteY)} t=${Date.now()}`);
+          clearHold();
+          if (!touch || event.numberOfTouches > 1) return;
+          downAt.current = { x: touch.absoluteX, y: touch.absoluteY };
+          holdTimer.current = setTimeout(() => {
+            holdTimer.current = null;
+            trace?.(`${kind} activate row=${index} t=${Date.now()}`);
+            manager.activate();
+          }, HOLD_DELAY_MS);
         })
+        .onTouchesMove((event, manager) => {
+          const touch = event.allTouches[0];
+          if (touch) trace?.(`${kind} move row=${index} x=${Math.round(touch.absoluteX)} y=${Math.round(touch.absoluteY)} t=${Date.now()}`);
+          if (!holdTimer.current || !touch) return;
+          if (event.numberOfTouches > 1 || leftHold(touch.absoluteX - downAt.current.x, touch.absoluteY - downAt.current.y)) {
+            clearHold();
+            trace?.(`${kind} left-hold row=${index} t=${Date.now()}`);
+            manager.fail();
+          }
+        })
+        .onTouchesUp(clearHold)
+        .onTouchesCancelled(clearHold);
+    const traced = trace
+      ? started.onBegin((event) => trace(`${kind} begin row=${index} y=${Math.round(event.absoluteY)} t=${Date.now()}`))
       : started;
     return traced
       .runOnJS(true)
@@ -272,6 +302,7 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         onScheduleDrop(index, slot);
       })
       .onFinalize((_event, success) => {
+        if (!viaHandle) clearHold();
         trace?.(`${kind} finalize row=${index} success=${success} mine=${mine()} t=${Date.now()}`);
         if (!mine()) return;
         owner.current = null;
