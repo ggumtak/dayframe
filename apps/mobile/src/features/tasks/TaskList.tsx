@@ -232,11 +232,21 @@ export interface TaskRowsProps {
   nowTaskId?: string | null;
 }
 
-/** The rows of a task list without its sheets; see `useTaskListModel`. */
-export const TaskRows = memo(function TaskRows({
-  model, tasks, hideDate, hideProject, sortable, onOrderChange, selectedIds: selectedProp, onToggleSelect: toggleProp,
-  onStartSelect: startProp, onSurface, focusedTaskId, variant, nowTaskId,
-}: TaskRowsProps) {
+type TaskRowRendererProps = Pick<TaskRowsProps,
+  'model' | 'hideDate' | 'hideProject' | 'selectedIds' | 'onToggleSelect' | 'onStartSelect' | 'onSurface' | 'focusedTaskId'
+  | 'variant' | 'nowTaskId'> & {
+  /** The rows sit in a `SortableList`, which turns a hold into its `onHold` (so the rows leave out their long press). */
+  inSortable: boolean;
+};
+
+/**
+ * How a task list draws a task row and its inline subtasks, shared by `TaskRows` and 오늘's mixed list (TodayList), so a
+ * task row behaves the same wherever it is: tap, swipe, hold, subtasks.
+ */
+export function useTaskRowRenderers({
+  model, hideDate, hideProject, selectedIds: selectedProp, onToggleSelect: toggleProp, onStartSelect: startProp,
+  onSurface, focusedTaskId, variant, nowTaskId, inSortable,
+}: TaskRowRendererProps) {
   const { colors, taskTitleFace } = useTheme();
   const selection = useContext(TaskSelectionContext);
   const selectedIds = selectedProp !== undefined ? selectedProp : selection?.selectedIds ?? null;
@@ -244,13 +254,10 @@ export const TaskRows = memo(function TaskRows({
   const onStartSelect = startProp ?? selection?.start;
   const {
     children, completedChildren, progress, projectNames, expanded, isMit, isEvening,
-    open, toggleSubtasks, addSubtask, createSubtask, complete, postpone, remove, reopen, reorder, setScheduling, setMenu,
+    open, toggleSubtasks, addSubtask, createSubtask, complete, postpone, remove, reopen, setScheduling, setMenu,
   } = model;
   const [expandedDone, setExpandedDone] = useState<Set<string>>(() => new Set());
   const selecting = selectedIds !== null && selectedIds !== undefined;
-  const allowSort = (!!sortable || !!onOrderChange) && tasks.length > 1 && !selecting;
-  const restingBackground = useRowBackground();
-  const rowBackground = onSurface ? colors.surface : restingBackground;
 
   const toggleDoneSubtasks = useCallback((parentId: string) => {
     haptic.tap();
@@ -293,7 +300,7 @@ export const TaskRows = memo(function TaskRows({
         onToggleSelect={onToggleSelect}
         // An inline subtask opens its menu on a tap too (rename, split off, details, delete).
         onPress={nested ? setMenu : open} onComplete={complete} onSchedule={setScheduling} onPostpone={postpone} onDelete={remove}
-        onLongPress={allowSort && !nested ? undefined : hold}
+        onLongPress={inSortable && !nested ? undefined : hold}
         isSubtask={nested || !!task.parent_task_id}
         swipeEnabled={!selecting} onSurface={onSurface} focused={focusedTaskId === task.id} variant={variant} />
     );
@@ -354,6 +361,26 @@ export const TaskRows = memo(function TaskRows({
       </View>
     );
   };
+
+  return { renderRow, renderSubtasks, hold, selecting };
+}
+
+/** The rows of a task list without its sheets; see `useTaskListModel`. */
+export const TaskRows = memo(function TaskRows({
+  model, tasks, hideDate, hideProject, sortable, onOrderChange, selectedIds, onToggleSelect, onStartSelect, onSurface,
+  focusedTaskId, variant, nowTaskId,
+}: TaskRowsProps) {
+  const { colors } = useTheme();
+  const selection = useContext(TaskSelectionContext);
+  const selecting = (selectedIds !== undefined ? selectedIds : selection?.selectedIds ?? null) !== null;
+  const allowSort = (!!sortable || !!onOrderChange) && tasks.length > 1 && !selecting;
+  const { renderRow, renderSubtasks, hold } = useTaskRowRenderers({
+    model, hideDate, hideProject, selectedIds, onToggleSelect, onStartSelect, onSurface, focusedTaskId, variant, nowTaskId,
+    inSortable: allowSort,
+  });
+  const restingBackground = useRowBackground();
+  const rowBackground = onSurface ? colors.surface : restingBackground;
+  const { reorder } = model;
 
   const renderTask = (task: Task, isLastRow: boolean) => (
     <View>

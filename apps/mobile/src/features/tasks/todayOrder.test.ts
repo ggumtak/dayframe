@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { TaskLinks } from './taskChain.ts';
-import { arrangeToday, manualRank, orderAfterDrop, type TodayArrangement, withSectionOrder } from './todayOrder.ts';
+import {
+  arrangeToday, arrangeTodayEntries, manualRank, orderAfterDrop, type TodayArrangement, withSectionOrder,
+} from './todayOrder.ts';
 
 const rows = (...ids: string[]) => ids.map((id) => ({ id }));
 const idsOf = (list: readonly { id: string }[]) => list.map((row) => row.id);
@@ -74,4 +76,43 @@ test('a drop in one section (지난 일, a group) keeps the other rows where the
 test('a drop never loses or duplicates a row, even with a stale screen order', () => {
   assert.deepEqual(orderAfterDrop(['a', 'a', 'b'], ['b', 'a']), ['b', 'a']);
   assert.deepEqual(orderAfterDrop(['a'], ['b', 'a']), ['b', 'a']);
+});
+
+const habits = (...ids: string[]) => ids.map((id) => ({ id }));
+const keysOf = (list: readonly { key: string }[]) => list.map((entry) => entry.key);
+
+test('automatic sorts list the habit rows after the tasks, in their own order', () => {
+  const entries = arrangeTodayEntries(rows('a', 'b'), habits('h1', 'h2'), null);
+  assert.deepEqual(keysOf(entries), ['a', 'b', 'habit:h1', 'habit:h2']);
+  assert.deepEqual(entries.map((entry) => entry.kind), ['task', 'task', 'habit', 'habit']);
+  assert.deepEqual(arrangeTodayEntries([], [], null), []);
+});
+
+test('직접 정렬 interleaves tasks and habits exactly as dropped', () => {
+  const saved = ['habit:h2', 'b', 'habit:h1', 'a'];
+  assert.deepEqual(keysOf(arrangeTodayEntries(rows('a', 'b'), habits('h1', 'h2'), saved)), saved);
+});
+
+test('an order saved before habits joined the list (task ids only) still orders the tasks; habits follow', () => {
+  const entries = arrangeTodayEntries(rows('a', 'b', 'c'), habits('h1'), ['c', 'a', 'b']);
+  assert.deepEqual(keysOf(entries), ['c', 'a', 'b', 'habit:h1']);
+  // The task-only order still sorts tasks the old way (manualRank ignores habit keys).
+  assert.deepEqual(rows('a', 'b').sort(manualRank(['habit:h', 'b', 'a'])).map((row) => row.id), ['b', 'a']);
+});
+
+test('in 직접 정렬, rows the saved order does not know yet are appended, tasks first, then habits', () => {
+  const entries = arrangeTodayEntries(rows('a', 'new'), habits('h1', 'hNew'), ['habit:h1', 'a']);
+  assert.deepEqual(keysOf(entries), ['habit:h1', 'a', 'new', 'habit:hNew']);
+});
+
+test('a drop keeps the places of habits not shown today, and forgets tasks that are gone', () => {
+  const previous = ['habit:x', 'a', 'gone', 'habit:alt', 'b', 'habit:h'];
+  // Today: habit:alt is not scheduled; gone was completed. The owner drags habit:h to the top.
+  const saved = orderAfterDrop(['a', 'b', 'habit:h'], ['habit:h', 'a', 'b'], previous);
+  assert.deepEqual(saved, ['habit:x', 'habit:h', 'a', 'habit:alt', 'b']);
+  // Tomorrow habit:alt is back between a and b.
+  const entries = arrangeTodayEntries(rows('a', 'b'), habits('h', 'alt'), saved);
+  assert.deepEqual(keysOf(entries), ['habit:h', 'a', 'habit:alt', 'b']);
+  // Without a previous order nothing is added.
+  assert.deepEqual(orderAfterDrop(['a', 'habit:h'], ['habit:h', 'a']), ['habit:h', 'a']);
 });

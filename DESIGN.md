@@ -74,7 +74,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   rows paint `surface` at rest (`useRowBackground` / `useOnCard`).
 - **오늘**: (when open) routine bar · 지난 일 card (a 34 dp header: `지난 일 N` with 일정 분산 · 오늘로, folds; a late date
   there drops its weekday, `11월 30일`, so titles keep one line) · the one
-  sortable 오늘 list card (no heading; habits shown as list rows join it) · 습관 card (above or below, by setting) ·
+  sortable 오늘 list card (no heading; habits shown as list rows are rows of it, in the same drag order) · 습관 card (above or below, by setting) ·
   완료 card. Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
   목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow
   the same canvas and cards; 습관 puts its week and its habits in cards; 집중 and 일기 keep their layout.
@@ -98,7 +98,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 
 1. **Long press never deletes.** Long press = select, drag to reorder, or a context sheet. Nothing else.
 2. **Sortable task lists** (오늘, 목록 in 직접 정렬): hold and drag to reorder; release in place to enter multi-select
-   with that row selected and the BatchBar shown. Unsortable lists (예정, matrix, search, 완료한 일): long press = select.
+   with that row selected and the BatchBar shown. On 오늘 the habit rows (습관 표시 = 할 일 목록) drag among the tasks
+   like any row; a habit held and released in place opens its adjust sheet. A drop switches 오늘 to 직접 정렬. Unsortable lists (예정, matrix, search, 완료한 일): long press = select.
 3. **A subtask is never deleted or given the parent's `TaskMenu` by a long press.** It opens `SubtaskMenu`: 이름 수정,
    상위 할 일로 분리, 세부 설정 열기, divider, 삭제 (danger, with undo).
 4. **Swipe**: left→right = the positive action at once (complete by default, with undo); right→left only reveals buttons

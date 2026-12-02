@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native'
 import { ScrollView } from 'react-native-gesture-handler';
 import Svg, { Circle } from 'react-native-svg';
 
+import { useSortableRow } from '@/components/SortableList';
 import { Icon, SectionCard, Txt, useRowBackground } from '@/components/ui';
 import { periodProgress, useHabitActions, type useHabitDetails } from '@/data/habits';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -73,35 +74,36 @@ function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, onPress, onL
   );
 }
 
+/** How one habit stands on its day, and what a tap and a hold do to it (TodayHabits, 오늘's mixed list). */
+export interface HabitDay {
+  habit: Habit;
+  date: string;
+  settled: boolean;
+  /** The quiet count on a list row: 매일, 월·수·금, 주 0/1회, 2/3회. */
+  countLabel: string;
+  todayCount: number;
+  ratio: number;
+  weeklyGoalMet: boolean;
+  /** A tap: check in (with 실행 취소), or the adjust sheet for a multi-count habit already met. */
+  press: () => void;
+  /** A hold: HabitAdjustSheet (set today's count, skip, undo). */
+  adjust: () => void;
+}
+
 /**
- * Today's habits in 오늘: a "습관" card with one row of circles, scrolling sideways when they overflow, or with
- * `asList` one row per habit that reads as part of the task list. A tap checks in exactly as the habit card does
- * (with 실행 취소); a long press opens HabitAdjustSheet, as on the card. Nothing when there are no habits.
+ * Each habit's day (`days`, keyed by habit id, in the habits' order) and the one HabitAdjustSheet they share (`sheet`,
+ * to be rendered once). A habit whose time zone has no date yet is left out.
  */
-export function TodayHabits({ habits, details, dates, asList = false, afterTasks = false }: {
-  habits: Habit[];
-  details: ReturnType<typeof useHabitDetails>;
-  dates: ReadonlyMap<string, string>;
-  asList?: boolean;
-  /** As list rows right under task rows in the same card: a hairline above the first, where the last task has none. */
-  afterTasks?: boolean;
-}) {
-  const { colors, taskTitleFace } = useTheme();
-  const rowBackground = useRowBackground();
+export function useHabitDays(habits: Habit[], details: ReturnType<typeof useHabitDetails>, dates: ReadonlyMap<string, string>) {
   const habitMeta = useHabitMetaMap();
   const { startOfWeek } = usePersonalPrefs();
   const actions = useHabitActions();
   const [adjusting, setAdjusting] = useState<{ habit: Habit; date: string; todayLog?: HabitLog } | null>(null);
 
-  if (!habits.length) return null;
-
-  const adjustingLog = adjusting
-    ? (details.get(adjusting.habit.id)?.logs ?? []).find((log) => log.log_date === adjusting.date)
-    : undefined;
-
-  const rows = habits.map((habit, index) => {
+  const days = new Map<string, HabitDay>();
+  for (const habit of habits) {
     const date = dates.get(habit.timezone);
-    if (!date) return null;
+    if (!date) continue;
     const logs = details.get(habit.id)?.logs ?? [];
     const todayLog = logs.find((log) => log.log_date === date);
     const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
@@ -110,11 +112,11 @@ export function TodayHabits({ habits, details, dates, asList = false, afterTasks
     const settled = dayMet(habit, todayLog);
     const isMultiDaily = !weekly && habit.target_count > 1;
     // A long press opens the same sheet as on the habit card: set today's count, skip, or undo a check-in.
-    const onLongPress = () => {
+    const adjust = () => {
       haptic.medium();
       setAdjusting({ habit, date, todayLog });
     };
-    const onPress = () => {
+    const press = () => {
       if (isMultiDaily && settled) {
         haptic.tap();
         setAdjusting({ habit, date, todayLog });
@@ -130,49 +132,20 @@ export function TodayHabits({ habits, details, dates, asList = false, afterTasks
         actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
       });
     };
-    if (asList) {
-      // 요일 지정 shows in front (월·화 · 주 0/1회); a daily habit set to some weekdays reads 월·수·금, not 매일.
-      const days = weekdaysLabel(habitMeta[habit.id]?.weekdays, startOfWeek);
-      const goal = weekly ? `주 ${Math.min(progress, habit.target_count)}/${habit.target_count}회`
-        : isMultiDaily ? `${todayCount}/${habit.target_count}회` : '';
-      const count = [days, goal].filter(Boolean).join(' · ') || '매일';
-      // Laid out like a task row of 오늘 (TaskRow, variant today): 22 dp mark slot, 44 dp, inset hairline under the
-      // title, the title in the task face and a done title in the faint grey. The mark stays a ring (DESIGN.md).
-      return (
-        <Pressable
-          key={habit.id} accessibilityRole="checkbox" accessibilityLabel={checkInLabel(habit, settled, weekly && progress >= habit.target_count)}
-          accessibilityState={{ checked: settled ? true : todayCount > 0 ? 'mixed' : false }}
-          onPress={onPress} onLongPress={onLongPress} delayLongPress={350}
-          style={({ pressed }) => [styles.listRow, { backgroundColor: pressed ? colors.surfaceMuted : rowBackground }]}>
-          <View style={styles.listMark}>
-            <Icon name={settled ? 'check-circle' : 'circle'} size={21} color={settled ? colors.accent : colors.control} />
-          </View>
-          <View
-            style={[
-              styles.listBody,
-              { borderColor: colors.border },
-              index === habits.length - 1 && { borderBottomWidth: 0 },
-              index === 0 && afterTasks && { borderTopWidth: StyleSheet.hairlineWidth },
-            ]}>
-            <Text
-              numberOfLines={1}
-              style={[
-                type.taskTitle as TextStyle, taskTitleFace, styles.listTitle,
-                { color: settled ? colors.textFaint : colors.text },
-                settled && { textDecorationLine: 'line-through' },
-              ]}>
-              {habit.name}
-            </Text>
-            <Txt variant="small" tone="muted" tabular>{count}</Txt>
-          </View>
-        </Pressable>
-      );
-    }
-    return <HabitCircle key={habit.id} habit={habit} emoji={habitMeta[habit.id]?.emoji}
-      ratio={todayCount / dayTarget(habit)} settled={settled} weeklyGoalMet={weekly && progress >= habit.target_count}
-      onPress={onPress} onLongPress={onLongPress} />;
-  });
+    // 요일 지정 shows in front (월·화 · 주 0/1회); a daily habit set to some weekdays reads 월·수·금, not 매일.
+    const weekdays = weekdaysLabel(habitMeta[habit.id]?.weekdays, startOfWeek);
+    const goal = weekly ? `주 ${Math.min(progress, habit.target_count)}/${habit.target_count}회`
+      : isMultiDaily ? `${todayCount}/${habit.target_count}회` : '';
+    days.set(habit.id, {
+      habit, date, settled, todayCount, ratio: todayCount / dayTarget(habit),
+      countLabel: [weekdays, goal].filter(Boolean).join(' · ') || '매일',
+      weeklyGoalMet: weekly && progress >= habit.target_count, press, adjust,
+    });
+  }
 
+  const adjustingLog = adjusting
+    ? (details.get(adjusting.habit.id)?.logs ?? []).find((log) => log.log_date === adjusting.date)
+    : undefined;
   const sheet = (
     <HabitAdjustSheet
       visible={!!adjusting}
@@ -182,6 +155,83 @@ export function TodayHabits({ habits, details, dates, asList = false, afterTasks
       todayLog={adjustingLog}
     />
   );
+  return { days, sheet, habitMeta };
+}
+
+/**
+ * A habit as a row of 오늘's list, laid out like a task row of 오늘 (TaskRow, variant today): 22 dp mark slot, 44 dp, inset
+ * hairline under the title, the title in the task face and a done title in the faint grey. The mark stays a ring
+ * (DESIGN.md). In a `SortableList` leave out `onLongPress`: the list's hold takes its place.
+ */
+export function HabitListRow({ day, isLast, hairlineAbove = false, onLongPress }: {
+  day: HabitDay; isLast: boolean; hairlineAbove?: boolean; onLongPress?: () => void;
+}) {
+  const { colors, taskTitleFace } = useTheme();
+  const rowBackground = useRowBackground();
+  const { pressBlocked } = useSortableRow();
+  const { habit, settled, todayCount } = day;
+  return (
+    <Pressable
+      accessibilityRole="checkbox" accessibilityLabel={checkInLabel(habit, settled, day.weeklyGoalMet)}
+      accessibilityState={{ checked: settled ? true : todayCount > 0 ? 'mixed' : false }}
+      onPress={() => {
+        if (!pressBlocked()) day.press();
+      }}
+      onLongPress={onLongPress} delayLongPress={350}
+      style={({ pressed }) => [styles.listRow, { backgroundColor: pressed ? colors.surfaceMuted : rowBackground }]}>
+      <View style={styles.listMark}>
+        <Icon name={settled ? 'check-circle' : 'circle'} size={21} color={settled ? colors.accent : colors.control} />
+      </View>
+      <View
+        style={[
+          styles.listBody,
+          { borderColor: colors.border },
+          isLast && { borderBottomWidth: 0 },
+          hairlineAbove && { borderTopWidth: StyleSheet.hairlineWidth },
+        ]}>
+        <Text
+          numberOfLines={1}
+          style={[
+            type.taskTitle as TextStyle, taskTitleFace, styles.listTitle,
+            { color: settled ? colors.textFaint : colors.text },
+            settled && { textDecorationLine: 'line-through' },
+          ]}>
+          {habit.name}
+        </Text>
+        <Txt variant="small" tone="muted" tabular>{day.countLabel}</Txt>
+      </View>
+    </Pressable>
+  );
+}
+
+/**
+ * Today's habits in 오늘: a "습관" card with one row of circles, scrolling sideways when they overflow, or with
+ * `asList` one row per habit that reads as part of the task list (the grouped views; the flat list mixes them into its
+ * own sortable rows, TodayList). A tap checks in exactly as the habit card does (with 실행 취소); a long press opens
+ * HabitAdjustSheet, as on the card. Nothing when there are no habits.
+ */
+export function TodayHabits({ habits, details, dates, asList = false, afterTasks = false }: {
+  habits: Habit[];
+  details: ReturnType<typeof useHabitDetails>;
+  dates: ReadonlyMap<string, string>;
+  asList?: boolean;
+  /** As list rows right under task rows in the same card: a hairline above the first, where the last task has none. */
+  afterTasks?: boolean;
+}) {
+  const { days, sheet, habitMeta } = useHabitDays(habits, details, dates);
+
+  if (!habits.length) return null;
+
+  const shown = habits.map((habit) => days.get(habit.id)).filter((day): day is HabitDay => !!day);
+  const rows = shown.map((day, index) => asList ? (
+    <HabitListRow
+      key={day.habit.id} day={day} isLast={index === shown.length - 1} hairlineAbove={index === 0 && afterTasks}
+      onLongPress={day.adjust} />
+  ) : (
+    <HabitCircle key={day.habit.id} habit={day.habit} emoji={habitMeta[day.habit.id]?.emoji}
+      ratio={day.ratio} settled={day.settled} weeklyGoalMet={day.weeklyGoalMet}
+      onPress={day.press} onLongPress={day.adjust} />
+  ));
 
   // As list rows they belong to the card around them (오늘 할 일); as circles they are a card of their own.
   if (asList) return <View>{rows}{sheet}</View>;

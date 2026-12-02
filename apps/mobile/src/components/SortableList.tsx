@@ -118,6 +118,12 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
   const scrollLocked = useRef(false);
   /** Which of the row's two pick-up gestures holds it now. */
   const owner = useRef<'hold' | 'handle' | null>(null);
+  /** The latest `onHold`, read at release (the gestures are built once, see below). */
+  const holdRef = useRef(onHold);
+  useEffect(() => {
+    holdRef.current = onHold;
+  });
+  const trace = sortableTrace.log;
 
   const stopEdgeScroll = useCallback(() => {
     pointer.current.held = false;
@@ -173,7 +179,6 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     // Pan with a long-press activation fails if the finger moves past the touch slop first (then the ScrollView or the
     // row's swipe takes the touch); once active it resets its translation, so `translation*` count from the pick-up.
     const started = viaHandle ? base.activeOffsetY([-4, 4]).failOffsetX([-16, 16]) : base.activateAfterLongPress(HOLD_DELAY_MS);
-    const trace = sortableTrace.log;
     const traced = trace
       ? started
         .onBegin((event) => trace(`${kind} begin row=${index} y=${Math.round(event.absoluteY)} t=${Date.now()}`))
@@ -236,13 +241,13 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
           maxTravel: Math.max(pointer.current.maxTravel, travelOf(event.translationX, event.translationY)),
           translationX: event.translationX,
           translationY: event.translationY,
-          canHold: !viaHandle && !!onHold,
+          canHold: !viaHandle && !!holdRef.current,
         });
         guard.end();
         if (outcome === 'hold') {
           resetRow(120);
           haptic.tap();
-          onHold?.();
+          holdRef.current?.();
           return;
         }
         if (outcome === 'cancel') {
@@ -268,9 +273,12 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         }
       });
   };
-  const pan = buildPan(false);
-  const handlePan = buildPan(true);
-  /* eslint-enable react-hooks/refs */
+  // Built once per row position, not on every render: the screen re-renders while a row is held (the scroll lock is
+  // React state), and a gesture rebuilt then would push a fresh config to the native handler in the middle of the touch.
+  /* eslint-disable react-hooks/exhaustive-deps */
+  const pan = useMemo(() => buildPan(false), [enabled, index, count, trace]);
+  const handlePan = useMemo(() => buildPan(true), [enabled, index, count, trace]);
+  /* eslint-enable react-hooks/exhaustive-deps, react-hooks/refs */
 
   const style = useAnimatedStyle(() => {
     const dragging = active.value;

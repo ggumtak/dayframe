@@ -5,14 +5,15 @@ import { ScrollView } from 'react-native-gesture-handler';
 
 import { SortScrollContext, sortableTrace, useSortScroll } from '@/components/SortableList';
 import { SectionCard } from '@/components/ui';
-import { TodayHabits } from '@/features/habits/TodayHabits';
-import { type TaskListModel, TaskRows } from '@/features/tasks/TaskList';
+import type { TaskListModel } from '@/features/tasks/TaskList';
+import { arrangeTodayEntries } from '@/features/tasks/todayOrder';
+import { TodayList, type TodayListEntry } from '@/features/today/TodayList';
 import type { Habit, Task } from '@/lib/shared';
 import { CARD_GAP, useTheme } from '@/theme';
 
 // Smoke-test builds only (EXPO_PUBLIC_SELF_CHECK=1; the root layout leaves this module out of every other build).
-// `adb shell am start -d dayframe://self-check-drag?run=N` lays the production rows of 오늘 over the app with sample
-// tasks and habits; .github/scripts/android-smoke-test.sh then drives them with real touches and reads these lines.
+// `adb shell am start -d dayframe:///self-check-drag?run=N` opens the production rows of 오늘 with sample tasks and
+// habits, inside the app's own root (gesture root, key scope, providers, stack); .github/scripts/android-smoke-test.sh then drives them with real touches and reads these lines.
 
 const TAG = 'DAYFRAME_SELF_CHECK_DRAG';
 const log = (line: string) => console.log(`${TAG} ${line}`);
@@ -32,7 +33,9 @@ const habit = (id: string, name: string): Habit => ({
 const TASKS = [task('a', 'Alpha'), task('b', 'Bravo'), task('c', 'Charlie'), task('d', 'Delta')];
 const HABITS = [habit('e', 'Echo'), habit('f', 'Foxtrot')];
 const DATES = new Map([['Asia/Seoul', '2026-12-02']]);
-const NO_DETAILS = new Map() as Parameters<typeof TodayHabits>[0]['details'];
+const NO_DETAILS = new Map() as Parameters<typeof TodayList>[0]['habitDetails'];
+/** Short keys for the log: a…d are the tasks, e and f the habits. */
+const short = (key: string) => key.replace('habit:', '');
 
 /** The route `/self-check-drag?run=N` (app/self-check-drag.tsx): each run starts over from the sample order. */
 export function DragCheckScreen() {
@@ -48,13 +51,13 @@ function DragCheckSurface({ run }: { run: number }) {
     sortableTrace.log = (line) => log(`trace run=${run} ${line}`);
     return null;
   });
-  const [tasks, setTasks] = useState(TASKS);
+  const [order, setOrder] = useState<string[] | null>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const { metrics, context, scrollEnabled, onScroll } = useSortScroll(scrollRef);
-  const order = useMemo(() => [...tasks.map((item) => item.id), ...HABITS.map((item) => item.id)], [tasks]);
+  const entries = useMemo(() => arrangeTodayEntries(TASKS, HABITS, order), [order]);
 
   useEffect(() => {
-    log(`ready run=${run} order=${order.join(',')}`);
+    log(`ready run=${run} order=${entries.map((entry) => short(entry.key)).join(',')}`);
     // Logged once per run on purpose: the order lines below are what the smoke test compares.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -70,9 +73,9 @@ function DragCheckSurface({ run }: { run: number }) {
     setMenu: (item) => { if (item) log(`menu run=${run} key=${item.id}`); },
   }), [run]);
 
-  const onOrderChange = useCallback((next: Task[]) => {
-    setTasks(next);
-    log(`drop run=${run} order=${[...next.map((item) => item.id), ...HABITS.map((item) => item.id)].join(',')}`);
+  const onReorder = useCallback((next: TodayListEntry[]) => {
+    setOrder(next.map((entry) => entry.key));
+    log(`drop run=${run} order=${next.map((entry) => short(entry.key)).join(',')}`);
   }, [run]);
 
   return (
@@ -90,10 +93,10 @@ function DragCheckSurface({ run }: { run: number }) {
             refreshControl={<RefreshControl refreshing={false} onRefresh={() => {}} tintColor={colors.accent} colors={[colors.accent]} />}>
             <View style={styles.cards}>
               <SectionCard>
-                <TaskRows
-                  model={model} tasks={tasks} variant="today" selectedIds={null}
-                  onOrderChange={onOrderChange} onStartSelect={(item) => log(`hold run=${run} key=${item.id}`)} />
-                <TodayHabits habits={HABITS} details={NO_DETAILS} dates={DATES} asList afterTasks />
+                <TodayList
+                  entries={entries} model={model} habitDetails={NO_DETAILS} habitDates={DATES} onReorder={onReorder}
+                  onStartSelect={(item: Task) => log(`hold run=${run} key=${item.id}`)}
+                  onHoldHabit={(item: Habit) => log(`hold run=${run} key=${item.id}`)} />
               </SectionCard>
               <View style={styles.filler} />
             </View>

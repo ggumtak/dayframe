@@ -36,7 +36,7 @@ import { taskLinks, TaskWaitContext } from '@/features/tasks/taskLinks';
 import { Timeline } from '@/features/tasks/Timeline';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
-import { arrangeToday, manualRank, orderAfterDrop } from '@/features/tasks/todayOrder';
+import { arrangeToday, arrangeTodayEntries, manualRank, orderAfterDrop } from '@/features/tasks/todayOrder';
 import { TodayGroups } from '@/features/tasks/TodayGroups';
 import {
   buildShareText, buildTodayGroups, createTodayReuser, dayProgress, deriveToday, partitionDailyFocus, pickNowTask,
@@ -46,6 +46,7 @@ import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { TodayHeader } from '@/features/today/TodayHeader';
+import { TodayList, type TodayListEntry } from '@/features/today/TodayList';
 import {
   isTodayGrouping, isTodaySort, isTodayView, TodayMenu, type TodaySort, type TodayView,
 } from '@/features/today/TodayMenu';
@@ -208,22 +209,38 @@ export default function Today() {
     mitIds: dailyFocus.mitIds, eveningIds: dailyFocus.eveningIds, links, manualIds: manual ? savedOrder : null,
   }), [grouped, due, dailyFocus.mitIds, dailyFocus.eveningIds, links, manual, savedOrder]);
 
+  // The flat list: today's tasks and (오늘 화면 습관 표시 = 할 일 목록) its habits, one sortable order. Selection shows the
+  // tasks alone.
+  const todayEntries = useMemo(
+    () => grouped ? [] : arrangeTodayEntries(todayList, selecting ? NO_HABITS : listHabits, manual ? savedOrder : null),
+    [grouped, todayList, selecting, listHabits, manual, savedOrder],
+  );
+
   // Every row of the list view in the order it is shown, folded groups included (a drop saves the whole order).
   const shownOrder = useMemo(() => grouped
-    ? [...overdue, ...mitList, ...displayGroups.flatMap((group) => [...group.overdue, ...group.due]), ...eveningTasks]
-    : [...overdue, ...todayList], [grouped, overdue, mitList, displayGroups, eveningTasks, todayList]);
+    ? [...overdue, ...mitList, ...displayGroups.flatMap((group) => [...group.overdue, ...group.due]), ...eveningTasks].map(taskId)
+    : [...overdue.map(taskId), ...todayEntries.map((entry) => entry.key)],
+  [grouped, overdue, mitList, displayGroups, eveningTasks, todayEntries]);
 
   // 지금: the one task to do now, marked where it sits in the list.
   const nowTask = useMemo(
-    () => pickNowTask(due, mitTasks, nowMinutes, grouped ? shownOrder.slice(overdue.length) : todayList, chain),
-    [due, mitTasks, nowMinutes, grouped, shownOrder, overdue.length, todayList, chain],
+    () => pickNowTask(due, mitTasks, nowMinutes, grouped ? [...mitList, ...displayGroups.flatMap((group) => [...group.overdue, ...group.due]), ...eveningTasks] : todayList, chain),
+    [due, mitTasks, nowMinutes, grouped, mitList, displayGroups, eveningTasks, todayList, chain],
   );
   const nowTaskId = nowTask?.id ?? null;
 
-  const reorderToday = useCallback((rows: Task[]) => {
-    todayOrder.set(orderAfterDrop(shownOrder.map(taskId), rows.map(taskId)));
+  // A drop saves the order of every row on screen and switches to 직접 정렬, which then shows exactly that order.
+  const saveOrder = useCallback((dropped: string[]) => {
+    todayOrder.set((previous) => orderAfterDrop(shownOrder, dropped, previous));
     setSort('manual');
   }, [shownOrder, setSort]);
+  const reorderToday = useCallback((rows: Task[]) => saveOrder(rows.map(taskId)), [saveOrder]);
+  const reorderEntries = useCallback((entries: TodayListEntry[]) => saveOrder(entries.map((entry) => entry.key)), [saveOrder]);
+  // 직접 정렬 is the one order of the flat list; chosen from the menu while grouped, it shows that list.
+  const chooseSort = useCallback((next: TodaySort) => {
+    setSort(next);
+    if (next === 'manual' && grouping !== 'none') setGrouping('none');
+  }, [setSort, grouping, setGrouping]);
 
   const visibleListTasks = useMemo(() => {
     if (mainView !== 'list') return [];
@@ -478,17 +495,21 @@ export default function Today() {
                   <SectionCard><TodayHabits habits={listHabits} details={habitDetails} dates={habitDates} asList /></SectionCard>
                 ) : null}
               </>
-            ) : !emptyLine && !todayList.length && !showListHabits ? null : (
+            ) : !emptyLine && !todayEntries.length ? null : (
               // No heading: the card itself sets the list apart from 지난 일 and the habits around it.
               <SectionCard>
                 {emptyLine ? (
                   <Txt variant="body" tone="muted" style={styles.emptyLine}>{emptyLine}</Txt>
-                ) : todayList.length ? (
+                ) : selecting ? (
                   <TaskRows
-                    model={listModel} onOrderChange={reorderToday} tasks={todayList} variant="today" nowTaskId={nowTaskId}
+                    model={listModel} tasks={todayList} variant="today" nowTaskId={nowTaskId}
                     selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
-                ) : null}
-                {showListHabits ? <TodayHabits habits={listHabits} details={habitDetails} dates={habitDates} asList afterTasks={todayList.length > 0} /> : null}
+                ) : (
+                  // Tasks and habit rows in one order: hold and drag moves any of them among the others.
+                  <TodayList
+                    entries={todayEntries} model={listModel} habitDetails={habitDetails} habitDates={habitDates}
+                    onReorder={reorderEntries} onStartSelect={startSelect} nowTaskId={nowTaskId} focusedTaskId={cursor.focusedId} />
+                )}
               </SectionCard>
             )}
             {habitsPosition === 'bottom' ? <TodayHabits habits={activeHabits} details={habitDetails} dates={habitDates} /> : null}
@@ -537,7 +558,7 @@ export default function Today() {
         <TodayMenu
           visible onClose={() => setMenuOpen(false)}
           view={mainView} views={twoPane ? ['list', 'matrix'] : ['list', 'timeline', 'matrix']} onView={switchView}
-          grouping={grouping} onGrouping={setGrouping} sort={sort} onSort={setSort}
+          grouping={grouping} onGrouping={setGrouping} sort={sort} onSort={chooseSort}
           habitsPosition={prefs.todayHabitsPosition} onHabitsPosition={(todayHabitsPosition) => setPersonalPrefs({ todayHabitsPosition })}
           hasHabits={hasHabits}
           onSearch={() => router.push('/search')}
