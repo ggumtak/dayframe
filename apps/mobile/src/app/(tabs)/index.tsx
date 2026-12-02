@@ -122,11 +122,14 @@ export default function Today() {
   const dayOffset = date.until(day, { largestUnit: 'days' }).days;
   const dayLabel = dayWord(day, dayOffset);
   const [direction, setDirection] = useState<1 | -1>(1);
+  const clearForDay = selection.clear;
   const showDay = useCallback((next: Temporal.PlainDate) => {
     const iso = next.toString();
+    // A selection belongs to the day it was made on.
+    clearForDay();
     setDirection(Temporal.PlainDate.compare(next, Temporal.PlainDate.from(dayIso)) < 0 ? -1 : 1);
     setPicked(iso === todayIso ? null : { day: iso, on: todayIso });
-  }, [dayIso, todayIso]);
+  }, [dayIso, todayIso, clearForDay]);
   const stepDay = useCallback((days: 1 | -1) => showDay(day.add({ days })), [showDay, day]);
   const [pickingDate, setPickingDate] = useState(false);
   const [dayKindsOpen, setDayKindsOpen] = useState(false);
