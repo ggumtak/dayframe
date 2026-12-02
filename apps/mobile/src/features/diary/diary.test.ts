@@ -14,6 +14,7 @@ import {
   daysBetweenDates,
   deleteDiaryEntry,
   deleteMistakeEntry,
+  diaryAnchorMinHeight,
   diaryDatesSet,
   EMPTY_MISTAKE_STATE,
   FALLBACK_DIARY_PROMPTS,
@@ -24,6 +25,7 @@ import {
   formatReviewWeekRange,
   formatSaturdayTitle,
   insertPromptIntoContent,
+  keyboardFreeListHeight,
   isSaturday,
   markWeekOrganizeError,
   markWeekOrganizing,
@@ -365,4 +367,52 @@ test('cached diary encoding follows edits, deletes and alternate text without ch
   for (const map of [first, both, edited, merged, deleteDiaryEntry(merged, '2026-11-28'), {}]) {
     assert.equal(serializeDiaryMap(map), JSON.stringify(map));
   }
+});
+
+test('생각일기 list height ignores the keyboard: shrinks only with the keyboard down, grows any time', () => {
+  assert.equal(keyboardFreeListHeight(0, 640, false), 640);
+  assert.equal(keyboardFreeListHeight(0, 340, true), 340, 'first measure with the keyboard up has nothing better');
+  assert.equal(keyboardFreeListHeight(640, 340, true), 640, 'keyboard up: keep the keyboard-free height');
+  assert.equal(keyboardFreeListHeight(640, 700, true), 700, 'a taller frame is taken even with the keyboard up');
+  assert.equal(keyboardFreeListHeight(640, 600, false), 600, 'keyboard down: a smaller frame is real');
+  assert.equal(keyboardFreeListHeight(640, 641.5, false), 640, 'layout noise ignored');
+  assert.equal(keyboardFreeListHeight(640, 0, false), 640);
+  assert.equal(keyboardFreeListHeight(640, Number.NaN, false), 640);
+  assert.equal(diaryAnchorMinHeight(640, 16), 624);
+  assert.equal(diaryAnchorMinHeight(150, 16), 200);
+  assert.equal(diaryAnchorMinHeight(0, 16), undefined);
+});
+
+/**
+ * Replays one keyboard cycle on the 생각일기 list the way Android lays it out: the frame changes first (KeyboardAvoidingView
+ * padding, applied natively and clamped by ReactScrollView at once), today's block follows a frame later (JS onLayout
+ * → state). Returns the scroll offset after the keyboard is gone.
+ */
+function replayKeyboardCycle(sizeFrom: (previous: number, measured: number, keyboardVisible: boolean) => number) {
+  const older = 900; // previous days above today
+  const viewport = 640;
+  const keyboard = 300;
+  const bottomPadding = 16;
+  const content = (sized: number) => older + (diaryAnchorMinHeight(sized, bottomPadding) ?? 0) + bottomPadding;
+  const clamp = (offset: number, contentHeight: number, frame: number) => Math.min(offset, Math.max(0, contentHeight - frame));
+
+  let sized = sizeFrom(0, viewport, false);
+  let offset = content(sized) - viewport; // writing today: today's divider at the top
+  const start = offset;
+  // Keyboard up: the frame shrinks, Android scrolls the focused editor's top to the top of the list (a few dp).
+  offset = clamp(offset + 40, content(sized), viewport - keyboard);
+  sized = sizeFrom(sized, viewport - keyboard, true);
+  offset = clamp(offset, content(sized), viewport - keyboard);
+  // Keyboard down: the frame grows back before today's block is resized.
+  offset = clamp(offset, content(sized), viewport);
+  sized = sizeFrom(sized, viewport, false);
+  offset = clamp(offset, content(sized), viewport);
+  return { start, offset, keyboard };
+}
+
+test('closing the keyboard leaves 생각일기 where it was instead of pulling the previous days down', () => {
+  const followFrame = replayKeyboardCycle((_previous, measured) => measured);
+  assert.equal(followFrame.offset, followFrame.start - followFrame.keyboard, 'the old sizing dropped the list by the keyboard');
+  const fixed = replayKeyboardCycle(keyboardFreeListHeight);
+  assert.equal(fixed.offset, fixed.start);
 });

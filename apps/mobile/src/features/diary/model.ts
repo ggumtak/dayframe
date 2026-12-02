@@ -850,3 +850,29 @@ export function appendWrittenPlans(memo: string, entries: readonly Pick<MistakeE
     hasPlans: plans.size > 0,
   };
 }
+
+// ---------------------------------------------------------------------------
+// 생각일기 list height across the soft keyboard
+// ---------------------------------------------------------------------------
+
+/**
+ * Minimum height of the 생각일기 list's bottom block (today, or the far-past day the stream is anchored at), so that
+ * scrolling to the end puts its divider at the top of the list with the previous days just above.
+ */
+export function diaryAnchorMinHeight(viewportHeight: number, bottomPadding: number): number | undefined {
+  return viewportHeight > 0 ? Math.max(200, viewportHeight - bottomPadding) : undefined;
+}
+
+/**
+ * The list height the bottom block is sized from: the height with the keyboard down. The list's frame shrinks while the
+ * keyboard is up (KeyboardAvoidingView padding) and grows back the moment it goes away; if the bottom block followed
+ * that, the content would be one keyboard shorter at the instant the frame grows back, the ScrollView would clamp its
+ * offset to the shorter content, and the previous days would slide down into the middle of the screen and stay there.
+ * So while the keyboard is up the height only grows; a smaller frame is taken once the keyboard is down. Changes of
+ * 2 dp or less are ignored, so sub-pixel layout noise never re-renders the list.
+ */
+export function keyboardFreeListHeight(previous: number, measured: number, keyboardVisible: boolean): number {
+  if (!(measured > 0)) return previous;
+  const next = keyboardVisible && previous > 0 ? Math.max(previous, measured) : measured;
+  return Math.abs(next - previous) > 2 ? next : previous;
+}

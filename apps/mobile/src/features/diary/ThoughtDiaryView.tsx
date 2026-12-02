@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   AppState,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -37,6 +38,7 @@ import {
   applyDiaryQuickInsert,
   buildChronologicalDiaryDates,
   daysBetweenDates,
+  diaryAnchorMinHeight,
   diaryDatesSet,
   type DiaryQuickInsertKind,
   formatCurrentHHMM,
@@ -44,6 +46,7 @@ import {
   formatDiaryDividerDate,
   formatDiaryStreamDate,
   insertPromptIntoContent,
+  keyboardFreeListHeight,
   MAX_DIARY_CHARS,
   parsePlainDate,
   pickFallbackPrompts,
@@ -123,10 +126,9 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
   const { dateIso, dividerLabel, isToday, isActive, onFocusDay } = props;
   // Sizing the bottom anchor block (today) to `viewportHeight - bottomPadding` makes
   // `scrollToOffset(contentHeight - viewportHeight)` pin today's divider right at y=0 of the viewport
-  // while keeping yesterday immediately above when scrolling up.
-  const blockMinHeight = viewportHeight && viewportHeight > 0
-    ? Math.max(200, viewportHeight - space.lg)
-    : undefined;
+  // while keeping yesterday immediately above when scrolling up. `viewportHeight` is the keyboard-free height
+  // (`keyboardFreeListHeight`), so the content keeps its height while the keyboard comes and goes.
+  const blockMinHeight = viewportHeight ? diaryAnchorMinHeight(viewportHeight, space.lg) : undefined;
 
   return (
     <View style={[isToday ? styles.todayBlock : styles.dayBlock, blockMinHeight ? { minHeight: blockMinHeight } : undefined]}>
@@ -386,6 +388,7 @@ export function ThoughtDiaryView({
   const [streamBottomIso, setStreamBottomIso] = useState<string | null>(null);
   const [loadedDays, setLoadedDays] = useState(INITIAL_DAYS);
   const [displayDateIso, setDisplayDateIso] = useState(activeDateIso);
+  // The list's height with the keyboard down: what today's block is sized from (see `keyboardFreeListHeight`).
   const [listHeight, setListHeight] = useState(0);
   const [initialPositioned, setInitialPositioned] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -458,11 +461,13 @@ export function ThoughtDiaryView({
     return () => clearTimeout(timer);
   }, [listHeight, markInitialPositioned, scrollToBottomExact, streamBottomIso]);
 
+  // `listHeightRef` is the list's real height right now (scroll arithmetic); `listHeight` keeps the keyboard-free one.
   const handleContainerLayout = useCallback((e: { nativeEvent: { layout: { height: number } } }) => {
     const h = Math.round(e.nativeEvent.layout.height);
     if (h <= 0) return;
     listHeightRef.current = h;
-    setListHeight((prev) => (Math.abs(prev - h) > 2 ? h : prev));
+    const keyboardVisible = Keyboard.isVisible();
+    setListHeight((prev) => keyboardFreeListHeight(prev, h, keyboardVisible));
   }, []);
 
   const registerHandle = useCallback((iso: string, handle: DayBlockHandle | null) => {
