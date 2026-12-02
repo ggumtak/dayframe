@@ -9,7 +9,6 @@ import android.view.KeyboardShortcutGroup
 import android.view.KeyboardShortcutInfo
 import android.view.Menu
 import android.view.Window
-import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import com.facebook.react.bridge.ReactContext
@@ -90,6 +89,13 @@ class HardwareKeysModule : Module() {
     }
 
     Function("isAvailable") {
+      true
+    }
+
+    // `<HardwareKeyScope>`: Ctrl+Backspace / Ctrl+Delete before the IME (WordDeleteKeys).
+    View(KeyScopeView::class) {}
+
+    Function("hasKeyScope") {
       true
     }
 
@@ -211,6 +217,9 @@ class HardwareKeysModule : Module() {
     private val consumedKeyCodes = mutableSetOf<Int>()
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+      // Normally done before the IME by KeyScopeView; here for a window without one, if the IME let the key through.
+      if (WordDeleteKeys.onPostIme(window.currentFocus, event)) return true
+
       if (!observing) {
         consumedKeyCodes.clear()
         return delegate.dispatchKeyEvent(event)
@@ -246,32 +255,6 @@ class HardwareKeysModule : Module() {
 
       val focused = window.currentFocus
       val editing = focused is EditText || (focused != null && focused.onCheckIsTextEditor())
-
-      if (key == "backspace" && ctrl && !alt && !meta && !shift &&
-          focused is EditText && focused.isEnabled && focused.keyListener != null) {
-        val text = focused.editableText
-        val left = minOf(focused.selectionStart, focused.selectionEnd)
-        val right = maxOf(focused.selectionStart, focused.selectionEnd)
-        if (left >= 0 && right <= text.length) {
-          val start = if (left == right) WordDeletion.start(text, left) else left
-          if (start < right) {
-            val composing = BaseInputConnection.getComposingSpanStart(text) >= 0
-            focused.beginBatchEdit()
-            try {
-              if (composing) BaseInputConnection.removeComposingSpans(text)
-              text.delete(start, right)
-            } finally {
-              focused.endBatchEdit()
-            }
-            if (composing) {
-              val ime = focused.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-              ime?.restartInput(focused)
-            }
-          }
-          consumedKeyCodes.add(event.keyCode)
-          return true
-        }
-      }
 
       val diaryInsert = ctrl && !shift && !alt && !meta && (key == "1" || key == "2") &&
         (focused?.getTag(com.facebook.react.R.id.view_tag_native_id) as? String)?.startsWith("thought-diary-body-") == true

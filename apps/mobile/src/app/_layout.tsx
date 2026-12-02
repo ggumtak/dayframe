@@ -35,6 +35,8 @@ import { keepPhonesPortrait } from '@/lib/orientation';
 import { runSelfCheck } from '@/lib/selfCheck';
 import { ThemeProvider, useTheme } from '@/theme';
 
+import { HardwareKeyScope } from '../../modules/hardware-keys';
+
 installGlobalErrorHandlers();
 preloadDiaryStores();
 purgeRetiredRecords();
@@ -180,19 +182,22 @@ export const ErrorBoundary = CrashScreen;
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>
-        <LayoutProvider>
-          <ThemeProvider>
-            <PersistQueryClientProvider
-              client={queryClient} persistOptions={persistOptions}
-              onSuccess={() => void resumeWrites()}>
-              <SessionProvider>
-                <App />
-              </SessionProvider>
-            </PersistQueryClientProvider>
-          </ThemeProvider>
-        </LayoutProvider>
-      </SafeAreaProvider>
+      {/* Ctrl+Backspace / Ctrl+Delete delete a word in every field (modules/hardware-keys). */}
+      <HardwareKeyScope style={{ flex: 1 }}>
+        <SafeAreaProvider>
+          <LayoutProvider>
+            <ThemeProvider>
+              <PersistQueryClientProvider
+                client={queryClient} persistOptions={persistOptions}
+                onSuccess={() => void resumeWrites()}>
+                <SessionProvider>
+                  <App />
+                </SessionProvider>
+              </PersistQueryClientProvider>
+            </ThemeProvider>
+          </LayoutProvider>
+        </SafeAreaProvider>
+      </HardwareKeyScope>
     </GestureHandlerRootView>
   );
 }
