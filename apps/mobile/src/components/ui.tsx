@@ -2,7 +2,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, type PressableProps, type StyleProp, StyleSheet, Switch, Text, type TextProps,
+  ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, type PressableProps, type StyleProp, StyleSheet, Switch, Text, type TextProps,
   type TextStyle, View, type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -142,8 +142,10 @@ export function Button({ label, onPress, kind = 'primary', icon, leading, loadin
   );
 }
 
-export function Chip({ label, icon, selected, tone, color, onPress, style, accessibilityLabel }: {
+export function Chip({ label, icon, selected, tone, color, onPress, style, accessibilityLabel, disabled }: {
   label: string; icon?: IconName; selected?: boolean;
+  /** Not available right now: faint, with no press (a value another control already holds). */
+  disabled?: boolean;
   /** Screen-reader label when the visible word alone is too short ("이번 주" → "이번 주 할 일만 보기"). */
   accessibilityLabel?: string;
   /** `set`: the chip shows a value (a date, a tag) in full-strength text; `danger`: that value is overdue. */
@@ -154,8 +156,10 @@ export function Chip({ label, icon, selected, tone, color, onPress, style, acces
   const { reduced } = useMotion();
   // A hairline outline on nothing unless selected; a selected chip is the accent outline and label on accentSoft. `color` tints only
   // the icon (a list's own mark in a list picker). The border stays neutral even when the label is red.
-  const foreground = selected ? colors.accentText : tone === 'danger' ? colors.danger : tone === 'set' ? colors.text : colors.textMuted;
-  const iconColor = color ?? (selected ? colors.accentText : tone === 'danger' ? colors.danger : tone === 'set' ? colors.textMuted : colors.textFaint);
+  const foreground = disabled ? colors.textFaint
+    : selected ? colors.accentText : tone === 'danger' ? colors.danger : tone === 'set' ? colors.text : colors.textMuted;
+  const iconColor = disabled ? colors.textFaint
+    : color ?? (selected ? colors.accentText : tone === 'danger' ? colors.danger : tone === 'set' ? colors.textMuted : colors.textFaint);
   const content = (
     <>
       {icon ? <Icon name={icon} size={13} color={iconColor} /> : null}
@@ -164,6 +168,14 @@ export function Chip({ label, icon, selected, tone, color, onPress, style, acces
   );
   const base = [styles.chip, { backgroundColor: selected ? colors.accentSoft : 'transparent', borderColor: selected ? colors.accent : colors.border }, style];
   if (!onPress) return <View style={base}>{content}</View>;
+  if (disabled) {
+    return (
+      <View accessible accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ disabled: true }}
+        style={[...base, { borderStyle: 'dashed' }]}>
+        {content}
+      </View>
+    );
+  }
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ selected: !!selected }}
@@ -559,7 +571,9 @@ export function AppSwitch({ value, onValueChange, label, disabled }: {
       accessibilityLabel={label} value={value} onValueChange={onValueChange} disabled={disabled}
       trackColor={{ false: colors.control, true: colors.accent }}
       thumbColor={value ? colors.onAccent : isDark ? colors.text : colors.surfaceElevated}
-      ios_backgroundColor={colors.control} />
+      ios_backgroundColor={colors.control}
+      // react-native-web colours an "on" switch with its own props (a teal thumb otherwise); native ignores them.
+      {...(Platform.OS === 'web' ? { activeThumbColor: colors.onAccent, activeTrackColor: colors.accent } as object : {})} />
   );
 }
 

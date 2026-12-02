@@ -3,7 +3,8 @@ import { type ReactNode, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Button, EmptyState, Header, Icon, type IconName, IconButton, Loading, Screen, Txt } from '@/components/ui';
+import { Button, EmptyState, Header, Icon, type IconName, IconButton, Loading, safeBack, Screen, Txt } from '@/components/ui';
+import { formatTime } from '@/lib/dates';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
@@ -27,12 +28,27 @@ export function AiScreen({ title, subtitle, right, children, footer, scroll = tr
     <Screen>
       <Header
         title={title} subtitle={subtitle} right={right}
-        left={<IconButton name="arrow-left" label="뒤로" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />} />
+        left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       {scroll ? (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>{children}</ScrollView>
       ) : <View style={{ flex: 1 }}>{children}</View>}
       {footer && hasKey ? <View style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background, paddingBottom: space.lg + insets.bottom }]}>{footer}</View> : null}
     </Screen>
+  );
+}
+
+const TIME_STEP = 30;
+
+/** A time of day moved in 30-minute steps (AI 하루 계획's start and end), shown as 오전/오후 h:mm. */
+export function TimeStepper({ label, value, onChange, min, max }: { label: string; value: number; onChange: (next: number) => void; min: number; max: number }) {
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.stepper, { backgroundColor: colors.surfaceMuted }]}>
+      <Txt variant="small" tone="muted" style={{ flex: 1 }}>{label}</Txt>
+      <IconButton name="minus" label={`${label} 30분 앞당기기`} size={16} onPress={() => onChange(Math.max(min, value - TIME_STEP))} />
+      <Txt variant="bodyStrong" style={{ minWidth: 78, textAlign: 'center' }}>{formatTime(value)}</Txt>
+      <IconButton name="plus" label={`${label} 30분 늦추기`} size={16} onPress={() => onChange(Math.min(max, value + TIME_STEP))} />
+    </View>
   );
 }
 
@@ -158,6 +174,7 @@ export function NoteCard({ icon = 'message-circle', children }: { icon?: IconNam
 }
 
 const styles = StyleSheet.create({
+  stepper: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.md, paddingLeft: space.md, minHeight: 48 },
   body: { paddingHorizontal: space.lg, paddingBottom: space.xxl, gap: space.md, flexGrow: 1 },
   footer: { paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.lg, borderTopWidth: StyleSheet.hairlineWidth, gap: space.sm },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.md, padding: space.xxl, minHeight: 320 },

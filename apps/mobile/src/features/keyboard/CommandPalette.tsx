@@ -28,6 +28,7 @@ import { AI_ROUTES } from '@/features/ai/routes';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { DENSITIES, type Density } from '@/features/settings/prefs';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
+import { availableScreens, screenKeywords } from '@/features/settings/settingsIndex';
 import { TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { priorityMark } from '@/features/tasks/priority';
@@ -83,6 +84,8 @@ interface PaletteItem {
   shortcut?: string;
   keywords?: readonly string[];
   keepKeyboard?: boolean;
+  /** Listed only once something is typed (the settings screens: a long list nobody scrolls through). */
+  searchOnly?: boolean;
   task?: Task;
   run: () => void;
 }
@@ -127,7 +130,7 @@ function scoreCommand(item: PaletteItem, rawQuery: string): number {
 }
 
 function filterAndRank(items: readonly PaletteItem[], query: string): PaletteItem[] {
-  if (!query.trim()) return [...items];
+  if (!query.trim()) return items.filter((item) => !item.searchOnly);
   const scored: { item: PaletteItem; score: number; order: number }[] = [];
   items.forEach((item, order) => {
     const score = scoreCommand(item, query);
@@ -294,14 +297,6 @@ function CommandPaletteOverlay() {
         },
       },
       {
-        id: 'quick:personalization',
-        group: 'quick',
-        icon: 'sliders',
-        label: '맞춤 설정 열기',
-        keywords: ['personalization', '맞춤', '야행성', '스와이프', '제스처', '설정'],
-        run: () => pushScreen('/personalization'),
-      },
-      {
         id: 'quick:ai-organize',
         group: 'quick',
         icon: 'edit-3',
@@ -404,22 +399,17 @@ function CommandPaletteOverlay() {
         keywords: ['settings', '환경설정'],
         run: () => pushScreen('/settings'),
       },
-      {
-        id: 'nav:appearance',
+      // Every settings screen, found by the settings it holds (the same index as 설정's search bar).
+      ...availableScreens(Platform.OS === 'android').map((screen): PaletteItem => ({
+        id: `nav:settings:${screen.id}`,
         group: 'navigate',
-        icon: 'droplet',
-        label: '외관 설정',
-        keywords: ['appearance', 'theme', '테마', '다크 모드', '라이트 모드', '강조색', '외관', '밀도'],
-        run: () => pushScreen('/appearance'),
-      },
-      {
-        id: 'nav:tab-bar',
-        group: 'navigate',
-        icon: 'sidebar',
-        label: '탭 바 설정',
-        keywords: ['tab bar', '하단 탭', '탭 순서'],
-        run: () => pushScreen('/tab-bar'),
-      },
+        icon: screen.icon,
+        label: screen.title,
+        detail: '설정',
+        searchOnly: true,
+        keywords: screenKeywords(screen.id),
+        run: () => pushScreen(screen.route as Href),
+      })),
     ];
   }, [navigateTab, pushScreen, tabConfig]);
 

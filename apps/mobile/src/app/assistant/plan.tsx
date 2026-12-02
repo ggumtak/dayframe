@@ -3,10 +3,10 @@ import { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
-import { Button, EmptyState, Icon, IconButton, Loading, Txt } from '@/components/ui';
+import { Button, EmptyState, Icon, Loading, Txt } from '@/components/ui';
 import { useTasks } from '@/data/tasks';
 import { runAi } from '@/features/ai/client';
-import { AiErrorView, AiLoading, AiScreen, KeyGate, NoteCard, Toggle, UsageLine } from '@/features/ai/components';
+import { AiErrorView, AiLoading, AiScreen, KeyGate, NoteCard, TimeStepper, Toggle, UsageLine } from '@/features/ai/components';
 import { blockChanges, type CheckedPlan, checkPlan, collectCandidates, planWindow } from '@/features/ai/plan';
 import { setAiPrefs, useAiPrefs } from '@/features/ai/prefs';
 import { PLAN_SYSTEM, planUser } from '@/features/ai/prompts';
@@ -19,20 +19,6 @@ import type { TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { priorityMark } from '@/features/tasks/priority';
 import { radius, space, useTheme } from '@/theme';
-
-const STEP = 30;
-
-function Stepper({ label, value, onChange, min, max }: { label: string; value: number; onChange: (next: number) => void; min: number; max: number }) {
-  const { colors } = useTheme();
-  return (
-    <View style={[styles.stepper, { backgroundColor: colors.surfaceMuted }]}>
-      <Txt variant="small" tone="muted" style={{ flex: 1 }}>{label}</Txt>
-      <IconButton name="minus" label={`${label} 30분 앞당기기`} size={16} onPress={() => onChange(Math.max(min, value - STEP))} />
-      <Txt variant="bodyStrong" style={{ minWidth: 78, textAlign: 'center' }}>{formatTime(value)}</Txt>
-      <IconButton name="plus" label={`${label} 30분 늦추기`} size={16} onPress={() => onChange(Math.min(max, value + STEP))} />
-    </View>
-  );
-}
 
 /** 하루 계획: today's open tasks laid out from now to the end of the day; "적용" sets their times, with one undo. */
 export default function Plan() {
@@ -173,8 +159,8 @@ export default function Plan() {
   } else {
     body = (
       <>
-        <Stepper label="시작 시간" value={prefs.dayStart} min={0} max={prefs.dayEnd - 60} onChange={(dayStart) => setAiPrefs({ dayStart })} />
-        <Stepper label="종료 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
+        <TimeStepper label="시작 시간" value={prefs.dayStart} min={0} max={prefs.dayEnd - 60} onChange={(dayStart) => setAiPrefs({ dayStart })} />
+        <TimeStepper label="종료 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
         {!span ? (
           <NoteCard icon="moon">오늘 남은 시간이 부족합니다. 종료 시간을 늦춰 보세요.</NoteCard>
         ) : (
@@ -205,7 +191,6 @@ export default function Plan() {
 }
 
 const styles = StyleSheet.create({
-  stepper: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.md, paddingLeft: space.md, minHeight: 48 },
   block: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, borderBottomWidth: StyleSheet.hairlineWidth },
   mark: { fontWeight: '700' },
   left: { flexDirection: 'row', gap: space.sm, alignItems: 'flex-start', padding: space.md, borderRadius: radius.md },

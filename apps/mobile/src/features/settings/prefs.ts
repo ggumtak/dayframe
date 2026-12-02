@@ -15,8 +15,11 @@ export type SwipeRightSecondary = (typeof SWIPE_RIGHT_SECONDARIES)[number];
 export const STARTUP_TABS = ['index', 'inbox', 'upcoming', 'habits', 'focus', 'diary', 'last'] as const;
 export type StartupTab = (typeof STARTUP_TABS)[number];
 
-export const TODAY_BADGE_MODES = ['all', 'overdue', 'off'] as const;
+/** The red dot on the 오늘 tab: while anything is overdue, or never. */
+export const TODAY_BADGE_MODES = ['overdue', 'off'] as const;
 export type TodayBadgeMode = (typeof TODAY_BADGE_MODES)[number];
+/** Older versions wrote 'all', which has always drawn the dot exactly like 'overdue'. */
+const LEGACY_BADGE_MODES: Readonly<Record<string, TodayBadgeMode>> = { all: 'overdue' };
 
 /** `top` and `bottom` draw the habits as a row of circles; `list` puts them in the task list as rows to tick. */
 export const FOCUS_SOUNDS = ['earphones', 'alert', 'off'] as const;
@@ -95,7 +98,7 @@ export const DEFAULT_PERSONAL_PREFS: PersonalPrefs = {
   swipeRightPrimary: 'schedule',
   swipeRightSecondary: 'delete',
   startupTab: 'index',
-  todayBadgeMode: 'all',
+  todayBadgeMode: 'overdue',
   todayHabitsPosition: 'bottom',
   showTodayFocusStrip: false,
   showAllDoneArt: true,
@@ -145,6 +148,14 @@ function normalizePresets(value: unknown): string[] {
   return cleaned.length > 0 ? cleaned : [...DEFAULT_QUICK_ADD_PRESETS];
 }
 
+/**
+ * The two buttons a left swipe reveals never do the same thing: a second button equal to the first (saved by an older
+ * version, or arriving from another phone) reads as 끄기.
+ */
+function distinctSecondary(primary: SwipeAction, secondary: SwipeRightSecondary): SwipeRightSecondary {
+  return secondary !== 'none' && secondary === primary ? 'none' : secondary;
+}
+
 /** Validates and clamps any untrusted object into a complete `PersonalPrefs`. */
 export function normalizePersonalPrefs(value: unknown): PersonalPrefs {
   const source = value && typeof value === 'object' && !Array.isArray(value)
@@ -158,9 +169,16 @@ export function normalizePersonalPrefs(value: unknown): PersonalPrefs {
     showNotePreview: bool(source.showNotePreview, DEFAULT_PERSONAL_PREFS.showNotePreview),
     swipeLeft: oneOf(source.swipeLeft, SWIPE_ACTIONS, DEFAULT_PERSONAL_PREFS.swipeLeft),
     swipeRightPrimary: oneOf(source.swipeRightPrimary, SWIPE_ACTIONS, DEFAULT_PERSONAL_PREFS.swipeRightPrimary),
-    swipeRightSecondary: oneOf(source.swipeRightSecondary, SWIPE_RIGHT_SECONDARIES, DEFAULT_PERSONAL_PREFS.swipeRightSecondary),
+    swipeRightSecondary: distinctSecondary(
+      oneOf(source.swipeRightPrimary, SWIPE_ACTIONS, DEFAULT_PERSONAL_PREFS.swipeRightPrimary),
+      oneOf(source.swipeRightSecondary, SWIPE_RIGHT_SECONDARIES, DEFAULT_PERSONAL_PREFS.swipeRightSecondary),
+    ),
     startupTab: oneOf(source.startupTab, STARTUP_TABS, DEFAULT_PERSONAL_PREFS.startupTab),
-    todayBadgeMode: oneOf(source.todayBadgeMode, TODAY_BADGE_MODES, DEFAULT_PERSONAL_PREFS.todayBadgeMode),
+    todayBadgeMode: oneOf(
+      typeof source.todayBadgeMode === 'string' ? LEGACY_BADGE_MODES[source.todayBadgeMode] ?? source.todayBadgeMode : undefined,
+      TODAY_BADGE_MODES,
+      DEFAULT_PERSONAL_PREFS.todayBadgeMode,
+    ),
     todayHabitsPosition: oneOf(source.todayHabitsPosition, TODAY_HABITS_POSITIONS, DEFAULT_PERSONAL_PREFS.todayHabitsPosition),
     showTodayFocusStrip: bool(source.showTodayFocusStrip, DEFAULT_PERSONAL_PREFS.showTodayFocusStrip),
     showAllDoneArt: bool(source.showAllDoneArt, DEFAULT_PERSONAL_PREFS.showAllDoneArt),
@@ -194,4 +212,33 @@ export function parsePersonalPrefs(raw: string | null | undefined): PersonalPref
 /** Merges a partial update into existing preferences and clamps/validates every field. */
 export function mergePersonalPrefs(current: PersonalPrefs, patch: Partial<PersonalPrefs>): PersonalPrefs {
   return normalizePersonalPrefs({ ...current, ...patch });
+}
+
+/**
+ * Which settings screen owns each preference. A screen's 기본값으로 되돌리기 resets exactly its own group, and every
+ * live preference belongs to one group (prefs.test.ts checks both).
+ */
+export const PREF_GROUPS = {
+  today: ['dayStartHour', 'startOfWeek', 'timeFormat', 'todayHabitsPosition', 'todayBadgeMode'],
+  gestures: ['quickAddDefaultProjectId', 'quickAddKeepOpen', 'quickAddPresets', 'swipeLeft', 'swipeRightPrimary', 'swipeRightSecondary'],
+  focus: ['focusDailyGoalMinutes', 'focusKeepAwake', 'focusDnd', 'focusSound', 'focusOverlay'],
+  appearance: ['density'],
+  tabBar: ['startupTab'],
+  keyboard: ['singleKeyShortcuts'],
+} as const satisfies Record<string, readonly (keyof PersonalPrefs)[]>;
+export type PrefGroup = keyof typeof PREF_GROUPS;
+
+/** Parsed for stored values but shown and read nowhere. */
+export const RETIRED_PREFS: readonly (keyof PersonalPrefs)[] = ['showNotePreview', 'showTodayFocusStrip', 'showAllDoneArt'];
+
+/** The default values of one group, as a patch for `setPersonalPrefs`. */
+export function groupDefaults(group: PrefGroup): Partial<PersonalPrefs> {
+  const keys: readonly (keyof PersonalPrefs)[] = PREF_GROUPS[group];
+  return Object.fromEntries(keys.map((key) => [key, DEFAULT_PERSONAL_PREFS[key]])) as Partial<PersonalPrefs>;
+}
+
+/** True when every preference of the group holds its default (the reset button has nothing to do). */
+export function groupIsDefault(prefs: PersonalPrefs, group: PrefGroup): boolean {
+  const keys: readonly (keyof PersonalPrefs)[] = PREF_GROUPS[group];
+  return keys.every((key) => JSON.stringify(prefs[key]) === JSON.stringify(DEFAULT_PERSONAL_PREFS[key]));
 }

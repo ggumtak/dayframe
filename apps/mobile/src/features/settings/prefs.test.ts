@@ -4,10 +4,14 @@ import { test } from 'node:test';
 import {
   DEFAULT_PERSONAL_PREFS,
   DEFAULT_QUICK_ADD_PRESETS,
+  groupDefaults,
+  groupIsDefault,
   mergePersonalPrefs,
   normalizePersonalPrefs,
   parsePersonalPrefs,
   type PersonalPrefs,
+  PREF_GROUPS,
+  RETIRED_PREFS,
 } from './prefs.ts';
 
 test('missing or unreadable JSON returns the default preferences', () => {
@@ -124,4 +128,53 @@ test('mergePersonalPrefs applies partial updates and re-validates values', () =>
   assert.equal(updated.dayStartHour, 5);
   assert.equal(updated.quickAddDefaultProjectId, 'p-1');
   assert.equal(updated.density, DEFAULT_PERSONAL_PREFS.density);
+});
+
+test('the old "all" badge mode reads as "overdue" (it always drew the same dot); unknown modes fall back', () => {
+  assert.equal(DEFAULT_PERSONAL_PREFS.todayBadgeMode, 'overdue');
+  assert.equal(normalizePersonalPrefs({ todayBadgeMode: 'all' }).todayBadgeMode, 'overdue');
+  assert.equal(normalizePersonalPrefs({ todayBadgeMode: 'off' }).todayBadgeMode, 'off');
+  assert.equal(normalizePersonalPrefs({ todayBadgeMode: 'count' }).todayBadgeMode, 'overdue');
+  assert.equal(parsePersonalPrefs(JSON.stringify({ todayBadgeMode: 'all' })).todayBadgeMode, 'overdue');
+});
+
+test('the two left-swipe buttons never hold the same action', () => {
+  assert.equal(normalizePersonalPrefs({ swipeRightPrimary: 'tomorrow', swipeRightSecondary: 'tomorrow' }).swipeRightSecondary, 'none');
+  assert.equal(normalizePersonalPrefs({ swipeRightPrimary: 'focus', swipeRightSecondary: 'focus' }).swipeRightSecondary, 'none');
+  // Both off is fine, and different actions are kept.
+  assert.equal(normalizePersonalPrefs({ swipeRightPrimary: 'none', swipeRightSecondary: 'none' }).swipeRightSecondary, 'none');
+  assert.equal(normalizePersonalPrefs({ swipeRightPrimary: 'schedule', swipeRightSecondary: 'tomorrow' }).swipeRightSecondary, 'tomorrow');
+  // A merge that makes them equal clears the second one.
+  const merged = mergePersonalPrefs(DEFAULT_PERSONAL_PREFS, { swipeRightPrimary: 'tomorrow', swipeRightSecondary: 'tomorrow' });
+  assert.equal(merged.swipeRightPrimary, 'tomorrow');
+  assert.equal(merged.swipeRightSecondary, 'none');
+});
+
+test('every live preference belongs to exactly one settings screen', () => {
+  const seen = new Map<string, string>();
+  for (const [group, keys] of Object.entries(PREF_GROUPS)) {
+    for (const key of keys) {
+      assert.ok(!seen.has(key), `${key} is in both ${seen.get(key)} and ${group}`);
+      seen.set(key, group);
+    }
+  }
+  for (const key of RETIRED_PREFS) assert.ok(!seen.has(key), `${key} is retired but still shown`);
+  const all = Object.keys(DEFAULT_PERSONAL_PREFS).sort();
+  assert.deepEqual([...seen.keys(), ...RETIRED_PREFS].sort(), all);
+});
+
+test('a group reset patches only that group, back to the defaults', () => {
+  const custom = mergePersonalPrefs(DEFAULT_PERSONAL_PREFS, {
+    dayStartHour: 3, timeFormat: '24h', todayBadgeMode: 'off', swipeLeft: 'focus', focusDnd: false, density: 'compact',
+  });
+  assert.equal(groupIsDefault(custom, 'today'), false);
+  const patch = groupDefaults('today');
+  assert.deepEqual(Object.keys(patch).sort(), [...PREF_GROUPS.today].sort());
+  const reset = mergePersonalPrefs(custom, patch);
+  assert.equal(groupIsDefault(reset, 'today'), true);
+  // Other screens' choices are untouched.
+  assert.equal(reset.swipeLeft, 'focus');
+  assert.equal(reset.focusDnd, false);
+  assert.equal(reset.density, 'compact');
+  assert.equal(groupIsDefault(DEFAULT_PERSONAL_PREFS, 'gestures'), true);
 });

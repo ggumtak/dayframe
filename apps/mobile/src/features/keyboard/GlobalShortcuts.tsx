@@ -107,7 +107,7 @@ export function GlobalShortcuts() {
         return true;
       }
 
-      // Single-key shortcuts respect the user's personalization setting.
+      // Single-key shortcuts respect 설정 → 키보드 단축키.
       if (!singleKeyShortcuts) {
         return false;
       }

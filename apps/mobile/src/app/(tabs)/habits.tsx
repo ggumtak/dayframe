@@ -10,14 +10,13 @@ import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habi
 import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
 import { routineSteps, WAKE } from '@/features/habits/chain';
-import { WakeRoutineButton } from '@/features/habits/WakeRoutineButton';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
 import { habitApplies } from '@/features/dayType/model';
-import { useDayKind } from '@/features/dayType/store';
+import { DayKindChip, useDayKindToggle } from '@/features/dayType/DayKindChip';
 import { deviceTimeZone, logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
@@ -57,7 +56,7 @@ export default function Habits() {
   // Re-renders the cards when the date rolls over, so a check-in always lands on the current day.
   useMinute();
   // 출근 / 쉬는 날 (set on 오늘): habits of the other kind of day are listed apart and stay out of the routines.
-  const dayKind = useDayKind(logicalToday(deviceTimeZone(), prefs.dayStartHour).toString());
+  const [dayKind, toggleDayKind] = useDayKindToggle(logicalToday(deviceTimeZone(), prefs.dayStartHour).toString());
   const { habits, resting } = useMemo(() => {
     const active = (data ?? []).filter((habit) => !habit.archived_at);
     return {
@@ -122,6 +121,8 @@ export default function Habits() {
     const roots = group.items.filter(h => !habitMeta[h.id]?.after || (habitMeta[h.id]?.after !== WAKE && !habits.some(p => p.id === habitMeta[h.id]?.after)));
     return roots.some(h => !isSettledToday(h)) && (roots.length >= 2 || roots.some(h => habits.some(child => habitMeta[child.id]?.after === h.id)));
   });
+  // The 기상 루틴 (habits chained after waking up) starts from the menu as well as from 오늘's routine bar.
+  const hasWakeRoutine = habits.some((habit) => habitMeta[habit.id]?.after === WAKE);
   const fromMenu = (action: () => void) => {
     setMenuOpen(false);
     action();
@@ -247,13 +248,18 @@ export default function Habits() {
     <Screen>
       <Header
         title="습관"
-        right={<IconButton name="more-horizontal" label="습관 메뉴" onPress={() => setMenuOpen(true)} color={colors.textMuted} />} />
+        right={(
+          <View style={styles.headerActions}>
+            <DayKindChip kind={dayKind} onToggle={toggleDayKind} />
+            <IconButton name="more-horizontal" label="습관 메뉴" onPress={() => setMenuOpen(true)} color={colors.textMuted} />
+            <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
+          </View>
+        )} />
       {isLoading ? <Loading /> : (
         <ScrollView
           ref={scrollRef}
           contentContainerStyle={{ padding: space.lg, paddingBottom: FAB_CLEARANCE, gap: space.lg, flexGrow: 1 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
-          <WakeRoutineButton habits={habits} />
           {habits.length ? (
             <>
               <View style={[styles.weekStrip, { borderBottomColor: colors.border }]}>
@@ -423,15 +429,28 @@ export default function Habits() {
       />
 
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
-        <Row icon="plus" label="습관 추가" onPress={() => fromMenu(() => router.push('/habit/new'))} />
         <Row icon="grid" label="한눈에 보기" onPress={() => fromMenu(() => router.push('/habit/overview'))} />
         <Row icon="star" label="습관 갤러리" onPress={() => fromMenu(() => router.push('/routines'))} />
         {habits.length > 1 ? <Row icon="menu" label="순서 바꾸기" onPress={() => fromMenu(() => router.push('/habit-order'))} /> : null}
-        {routineGroups.length ? <Divider /> : null}
+        {hasWakeRoutine || routineGroups.length ? (
+          <>
+            <Divider />
+            <Txt variant="eyebrow" tone="muted" style={styles.menuHead}>루틴 실행</Txt>
+          </>
+        ) : null}
+        {hasWakeRoutine ? (
+          <Row
+            leading={<Icon name="sunrise" size={20} color={colors.accentText} />}
+            label="기상 루틴"
+            onPress={() => fromMenu(() => {
+              haptic.tap();
+              router.navigate({ pathname: '/habits', params: { after: WAKE, chainRun: String(Date.now()) } });
+            })} />
+        ) : null}
         {routineGroups.map((group) => (
           <Row
             key={group.key}
-            leading={<Icon name="play" size={18} color={colors.accentText} />}
+            leading={<Icon name="play" size={20} color={colors.accentText} />}
             label={ROUTINE_TITLES[group.key]}
             onPress={() => fromMenu(() => {
               haptic.tap();
@@ -453,6 +472,8 @@ export default function Habits() {
 }
 
 const styles = StyleSheet.create({
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  menuHead: { paddingTop: space.md, paddingBottom: space.xs },
   weekStrip: {
     gap: space.sm,
     paddingBottom: space.md,

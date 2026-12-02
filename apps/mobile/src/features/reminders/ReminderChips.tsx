@@ -95,7 +95,7 @@ function SettingsLine({ text }: { text: string }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
       <Txt variant="small" tone="muted">{text}</Txt>
-      <Pressable accessibilityRole="link" accessibilityLabel="알림 설정 열기" hitSlop={8} onPress={() => router.push('/settings')}>
+      <Pressable accessibilityRole="link" accessibilityLabel="알림 설정 열기" hitSlop={8} onPress={() => router.push('/settings/reminders')}>
         <Txt variant="smallStrong" tone="accent">설정</Txt>
       </Pressable>
     </View>
@@ -130,7 +130,7 @@ function LeadStepper({ unit, value, max, step, onChange }: {
 }
 
 const times = ['07:00', '09:00', '12:00', '18:00', '21:00', '22:00'];
-const timeLabel = (time: string) => {
+export const timeLabel = (time: string) => {
   const hour = Number(time.slice(0, 2));
   return (hour < 12 ? '오전 ' : '오후 ') + (hour % 12 || 12) + '시' + (time.endsWith(':00') ? '' : ' ' + Number(time.slice(3)) + '분');
 };

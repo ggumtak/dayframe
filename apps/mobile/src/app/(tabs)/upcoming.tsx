@@ -6,7 +6,7 @@ import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handl
 import { EmptyUpcoming } from '@/components/art';
 import { MonthCalendar } from '@/components/MonthCalendar';
 import { YearCalendar } from '@/components/YearCalendar';
-import { Header, Icon, IconButton, Loading, Row, Screen, SectionTitle, Segmented, Sheet, Txt } from '@/components/ui';
+import { Header, Icon, IconButton, Loading, Screen, SectionTitle, Segmented, Txt } from '@/components/ui';
 import { bySchedule, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
@@ -70,7 +70,6 @@ export default function Upcoming() {
   const [picked, setPicked] = useState<string | null>(null);
   const [weekOffset, setWeekOffset] = useState(0);
   const [showPlanDay, setShowPlanDay] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [view, setStoredView] = usePersistentState<UpcomingView>('dayframe-upcoming-view', 'week', isUpcomingView);
   const clearSelection = selection.clear;
   // A selection belongs to the list it was made in.
@@ -224,7 +223,7 @@ export default function Upcoming() {
     return unique;
   }, [weekOffset, selected, overdueOpen, overdue, plannerDays]);
 
-  const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay || menuOpen;
+  const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay;
 
   const swipeWeek = Gesture.Pan()
     .activeOffsetX([-24, 24])
@@ -388,7 +387,12 @@ export default function Upcoming() {
     <TaskSelectionContext.Provider value={selection}><Screen>
       <Header
         title="예정"
-        right={<IconButton name="more-horizontal" label="더 보기" onPress={() => setMenuOpen(true)} color={colors.textMuted} />} />
+        right={(
+          <View style={styles.headerActions}>
+            <IconButton name="search" label="검색" onPress={() => router.push('/search')} color={colors.textMuted} />
+            <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
+          </View>
+        )} />
       <View style={{ paddingHorizontal: space.lg, paddingBottom: space.sm }}>
         <Segmented<UpcomingView>
           value={view} onChange={setView}
@@ -540,20 +544,6 @@ export default function Upcoming() {
         </>
       )}
 
-      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
-        <Row
-          icon="search" label="검색"
-          onPress={() => {
-            setMenuOpen(false);
-            router.push('/search');
-          }} />
-        <Row
-          icon="settings" label="설정"
-          onPress={() => {
-            setMenuOpen(false);
-            router.push('/settings');
-          }} />
-      </Sheet>
       <TaskListSheets sheets={sheets} />
       <PlanDaySheet
         visible={showPlanDay} onClose={() => setShowPlanDay(false)}
@@ -590,6 +580,7 @@ function AddButton({ date, onPress }: { date: Temporal.PlainDate; onPress: () =>
 const MONTH_EMPTY_ART = 120;
 
 const styles = StyleSheet.create({
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
   emptyMonth: { alignItems: 'center', gap: space.sm, paddingVertical: space.lg },
   weekNav: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.md, paddingBottom: 2 },
   week: { flexDirection: 'row', paddingHorizontal: space.sm, paddingBottom: space.sm, borderBottomWidth: StyleSheet.hairlineWidth },

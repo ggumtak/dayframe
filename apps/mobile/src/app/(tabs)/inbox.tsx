@@ -716,7 +716,13 @@ export default function Inbox() {
     <TaskSelectionContext.Provider value={selection}><Screen>
       <Header
         title={title}
-        right={<IconButton name="more-horizontal" label="더 보기" onPress={() => setListMenu(true)} color={colors.textMuted} />} />
+        right={(
+          <View style={styles.headerActions}>
+            <IconButton name="search" label="검색" onPress={() => router.push('/search')} color={colors.textMuted} />
+            <IconButton name="more-horizontal" label="더 보기" onPress={() => setListMenu(true)} color={colors.textMuted} />
+            <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
+          </View>
+        )} />
 
       <View style={styles.chipStripRow}>
         <PlainScroll
@@ -993,12 +999,6 @@ export default function Inbox() {
       <SelectionBatchBar selection={selection} inView={visibleTasks} />
 
       <Sheet visible={listMenu} onClose={() => setListMenu(false)}>
-        <Row
-          icon="search" label="검색"
-          onPress={() => {
-            setListMenu(false);
-            router.push('/search');
-          }} />
         {savedFilters.length > 0 ? (
           <Row
             icon="filter" label="저장된 필터"
@@ -1499,6 +1499,7 @@ function FilterPill({ label, count, selected, onPress }: { label: string; count?
 }
 
 const styles = StyleSheet.create({
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
   chipStripRow: { flexDirection: 'row', alignItems: 'center' },
   projectChipWrap: { flexDirection: 'row', alignItems: 'center' },
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingTop: 2, paddingBottom: space.xs },

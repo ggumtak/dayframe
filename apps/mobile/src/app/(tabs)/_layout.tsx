@@ -19,8 +19,9 @@ import { parsePersonalPrefs } from '@/features/settings/prefs';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { isTabName, TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
+import { todayBadgeVisible } from '@/features/settings/todayBadge';
 import { useMinute } from '@/lib/clock';
-import { dueDate, logicalToday, Temporal } from '@/lib/dates';
+import { Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { emitTabReselect } from '@/lib/tabScroll';
 import { useMotion, useTheme } from '@/theme';
@@ -30,7 +31,7 @@ const LAST_TAB_KEY = 'dayframe-last-tab-v1';
 
 /**
  * A small red dot on the 오늘 icon while anything is overdue (DESIGN.md rule 21: a dot, never a number). Hidden when
- * `todayBadgeMode` is 'off'. Respects `dayStartHour` (`logicalToday`), and alone follows the task list and the clock
+ * 설정 → 오늘 · 시간 기준 → 오늘 탭 빨간 점 is 끄기 (`todayBadgeVisible`). Alone follows the task list and the clock
  * so the bar around it does not re-render every minute.
  */
 const TodayBadge = memo(function TodayBadge() {
@@ -38,15 +39,10 @@ const TodayBadge = memo(function TodayBadge() {
   const { data: tasks } = useTasks();
   const { todayBadgeMode, dayStartHour } = usePersonalPrefs();
   const minute = useMinute();
-  const overdue = useMemo(() => {
-    if (todayBadgeMode === 'off' || minute < 0) return false;
-    const nowInstant = Temporal.Now.instant();
-    return (tasks ?? []).some((task) => {
-      const date = dueDate(task);
-      if (!date) return false;
-      return Temporal.PlainDate.compare(date, logicalToday(task.timezone, dayStartHour, nowInstant)) < 0;
-    });
-  }, [tasks, todayBadgeMode, dayStartHour, minute]);
+  const overdue = useMemo(
+    () => minute >= 0 && todayBadgeVisible(todayBadgeMode, tasks ?? [], dayStartHour, Temporal.Now.instant()),
+    [tasks, todayBadgeMode, dayStartHour, minute],
+  );
   if (!overdue) return null;
   return <View pointerEvents="none" style={[styles.overdueDot, { backgroundColor: colors.danger }]} />;
 });

@@ -12,7 +12,7 @@ import { useHabitDetails, useHabits } from '@/data/habits';
 import { byPosition, byPriority, bySchedule, useDoneToday, useProjects, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai';
 import { habitApplies } from '@/features/dayType/model';
-import { setDayKind, useDayKind } from '@/features/dayType/store';
+import { useDayKindToggle } from '@/features/dayType/DayKindChip';
 import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
 import { dayMet } from '@/features/habits/goal';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
@@ -126,7 +126,7 @@ export default function Today() {
   const foldedGroups = useTodayFoldedGroups(todayIso);
   const overdueOpen = !foldedGroups.has('overdue-rows');
   // 출근 / 쉬는 날: the owner says which today is, and only the habits of that kind of day are shown.
-  const dayKind = useDayKind(todayIso);
+  const [dayKind, toggleDayKind] = useDayKindToggle(todayIso);
   const habitMeta = useHabitMetaMap();
   const { startedHabits, habitDates } = useMemo(() => {
     const habitDates = new Map<string, string>();
@@ -142,12 +142,6 @@ export default function Today() {
     [startedHabits, habitMeta, dayKind]);
   const habitDetails = useHabitDetails(startedHabits);
   useDayTypeFreezes(startedHabits, habitDetails, todayIso);
-  const toggleDayKind = () => {
-    haptic.tap();
-    const next = dayKind === 'work' ? 'rest' : 'work';
-    setDayKind(todayIso, next);
-    showToast(next === 'work' ? '오늘은 출근하는 날로 바꿨어요.' : '오늘은 쉬는 날로 바꿨어요.');
-  };
   const hasHabits = activeHabits.length > 0;
   // 할 일 목록 표시: the habits are rows of the list, so they count toward the day like tasks do.
   const listHabits = prefs.todayHabitsPosition === 'list' ? activeHabits : NO_HABITS;

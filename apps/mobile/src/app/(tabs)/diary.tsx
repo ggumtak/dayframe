@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type FlatList, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { Button, Divider, Header, IconButton, Row, Screen, Segmented, Sheet, Txt } from '@/components/ui';
-import { AI_ROUTES } from '@/features/ai/routes';
 import { MistakeNoteView } from '@/features/diary/MistakeNoteView';
 import {
   buildSaturdayReviewCopyText,
@@ -152,6 +151,9 @@ export default function DiaryTab() {
     setMenuOpen(true);
   }, []);
 
+  // 실수노트 has nothing to offer in the menu on an empty current week; the ⋯ goes away rather than open empty.
+  const menuHasItems = activeSection !== 'mistake' || activeWeekEntries.length > 0 || !isViewingCurrentWeek;
+
   const handleDeleteCurrentDiary = useCallback(() => {
     haptic.medium();
     // Discard any pending debounce timer first so it cannot resurrect the deleted day.
@@ -204,12 +206,12 @@ export default function DiaryTab() {
       <Header
         title="일기"
         right={(
-          <IconButton
-            name="more-horizontal"
-            label="더 보기"
-            color={colors.textMuted}
-            onPress={handleOpenMenu}
-          />
+          <View style={styles.headerActions}>
+            {menuHasItems ? (
+              <IconButton name="more-horizontal" label="더 보기" color={colors.textMuted} onPress={handleOpenMenu} />
+            ) : null}
+            <IconButton name="settings" label="설정" color={colors.textMuted} onPress={() => router.push('/settings')} />
+          </View>
         )}
       />
 
@@ -319,7 +321,7 @@ export default function DiaryTab() {
             {activeWeekEntries.length > 0 ? (
               <Row
                 icon="refresh-cw"
-                label="Sonnet으로 다시 정리"
+                label="AI로 다시 정리"
                 onPress={() => {
                   setMenuOpen(false);
                   void organizeWeekWithSonnet(activeWeekSatIso, { silent: false });
@@ -354,23 +356,6 @@ export default function DiaryTab() {
             ) : null}
           </>
         )}
-        <Divider />
-        <Row
-          icon="key"
-          label="AI 비서 설정"
-          onPress={() => {
-            setMenuOpen(false);
-            router.push(AI_ROUTES.key);
-          }}
-        />
-        <Row
-          icon="settings"
-          label="설정"
-          onPress={() => {
-            setMenuOpen(false);
-            router.push('/settings');
-          }}
-        />
       </Sheet>
 
       <Sheet visible={confirmDeleteDiary} onClose={() => setConfirmDeleteDiary(false)} title="일기를 삭제할까요?">
@@ -387,6 +372,7 @@ export default function DiaryTab() {
 }
 
 const styles = StyleSheet.create({
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
   segWrap: {
     paddingHorizontal: space.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,

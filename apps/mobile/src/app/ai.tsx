@@ -1,9 +1,9 @@
 import * as Clipboard from 'expo-clipboard';
-import { router } from 'expo-router';
 import { useState } from 'react';
 import { Platform, ScrollView, Share, View } from 'react-native';
 
-import { Button, Card, Header, IconButton, Loading, Row, Screen, Sheet, Txt } from '@/components/ui';
+import { Button, Card, Header, IconButton, Loading, Row, safeBack, Screen, Sheet, Txt } from '@/components/ui';
+import { useScreenContext } from '@/features/keyboard';
 import { MAX_CONNECTIONS, useConnections, useCreateConnection, useRemoveConnection } from '@/data/connections';
 import { deviceTimeZone, formatTime, Temporal } from '@/lib/dates';
 import type { McpConnection, NewMcpConnection } from '@/lib/shared';
@@ -64,10 +64,11 @@ export default function AiConnections() {
   const [fresh, setFresh] = useState<NewMcpConnection | null>(null);
   const [removing, setRemoving] = useState<McpConnection | null>(null);
   const full = (connections?.length ?? 0) >= MAX_CONNECTIONS;
+  useScreenContext('settings');
 
   return (
     <Screen>
-      <Header title="AI 연결" left={<IconButton name="arrow-left" label="뒤로" onPress={() => router.back()} />} />
+      <Header title="외부 AI 연동 (MCP)" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}>
         <Txt variant="small" tone="muted">Claude·ChatGPT에서 할 일과 습관을 관리합니다.</Txt>
 

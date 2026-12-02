@@ -61,7 +61,7 @@ function ShortcutRow({ entry, showDivider }: { entry: ShortcutEntry; showDivider
   );
 }
 
-function ShortcutSectionBlock({ section, isCurrent }: { section: ShortcutSection; isCurrent: boolean }) {
+export function ShortcutSectionBlock({ section, isCurrent }: { section: ShortcutSection; isCurrent: boolean }) {
   const { colors } = useTheme();
   return (
     <View style={styles.section}>
