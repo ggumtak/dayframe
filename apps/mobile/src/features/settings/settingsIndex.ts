@@ -95,6 +95,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'focus', label: '쉬는 시간에 할 것', keywords: ['휴식', '스트레칭', 'break'] },
   { screen: 'focus', label: '화면 켜짐 유지', keywords: ['화면 꺼짐', 'keep awake', '잠금'] },
   { screen: 'focus', label: '집중 · 루틴 중 알림', keywords: ['방해금지', '방해 금지', 'DND', '무음', '알림 숨기기', '허용 앱', 'do not disturb'] },
+  { screen: 'focus', label: '휴식 · 일시정지 중에도 숨기기', keywords: ['휴식 중 알림', '일시정지 알림', '쉬는 시간'] },
   { screen: 'focus', label: '상태바 타이머', keywords: ['실시간 알림', '상태 표시줄', 'live update'], androidOnly: true },
   { screen: 'focus', label: '다른 앱 위에 타이머', keywords: ['오버레이', '떠 있는 타이머', 'overlay'], androidOnly: true },
   { screen: 'focus', label: '끝날 때 소리', keywords: ['알림음', '이어폰', '미리 듣기', '소리', 'sound', 'chime'] },
@@ -102,6 +103,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'focusBlock', label: '집중 중 차단할 앱', keywords: ['차단', '유튜브', '인스타그램', '접근성', 'block'], androidOnly: true },
   { screen: 'focusBlock', label: '허용 앱', keywords: ['루틴 실행', '루틴 허용 앱', 'routine'], androidOnly: true },
   { screen: 'focusBlock', label: '집중 · 루틴 중 알림', keywords: ['알림 접근', '알림 숨기기', '방해 금지'], androidOnly: true },
+  { screen: 'focusBlock', label: '휴식 · 일시정지 중에도 숨기기', keywords: ['휴식 중 알림', '일시정지 알림'], androidOnly: true },
 
   { screen: 'reminders', label: '할 일 알림', keywords: ['알림 켜기', '알림 끄기', 'notification'] },
   { screen: 'reminders', label: '기본 알림 시점', keywords: ['미리 알림', '5분 전', '10분 전', '정시'] },
