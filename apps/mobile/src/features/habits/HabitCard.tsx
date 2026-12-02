@@ -7,6 +7,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { Button, Divider, Icon, IconButton, Row, Sheet, Txt, useOnCard } from '@/components/ui';
 import { useHabitActions } from '@/data/habits';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
+import { onWeekday } from '@/features/dayType/model';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -18,6 +19,7 @@ import { checkInLabel, checkInMessage, nextCheckIn } from './checkIn';
 import { habitLook } from './display';
 import { dayMet, dayState, dayTarget, logsByDate, outsideHabit, periodProgress, weekDates } from './goal';
 import type { HabitMeta } from './habitMeta';
+import { weekdaysLabel } from './schedule';
 
 const SIZE = 52;
 const STROKE = 4;
@@ -304,6 +306,7 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
   const look = habitLook(habit.name, meta);
   // Keep the weekly total separate from the control for today.
   const streakText = streak > 1 ? `${streak}${weekly ? '주' : '일'}` : '';
+  const weekdayText = weekdaysLabel(meta?.weekdays, prefs.startOfWeek);
 
   const checkIn = () => {
     // Protect completed multi-count habits from accidental wipe to 0: open the adjust sheet instead.
@@ -339,7 +342,12 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
                 <Txt accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.emoji}>{look.emoji}</Txt>
               ) : null}
               <Txt variant="bodyStrong" numberOfLines={1} style={{ flexShrink: 1 }}>{habit.name}</Txt>
+              {weekdayText ? <Txt variant="meta" tone="faint">{weekdayText}</Txt> : null}
               {weekly ? <Txt variant="meta" tone="muted" tabular>{`이번 주 ${progress}/${habit.target_count}${weeklyGoalMet ? ' ✓' : ''}`}</Txt> : null}
+              {/* Skipped or rested today: off 오늘's list (schedule.ts), so say so here where it is still listed. */}
+              {todayLog?.status === 'skipped' || todayLog?.status === 'frozen' ? (
+                <Txt variant="meta" tone="faint">{todayLog.status === 'skipped' ? '건너뜀' : '쉬어감'}</Txt>
+              ) : null}
               {streakText ? (
                 <Txt
                   variant="meta" tone="faint" tabular accessibilityLabel={`${streakText} 연속`}>
@@ -352,6 +360,8 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
                 const log = byDate.get(item.toString());
                 const outside = outsideHabit(habit, item, day);
                 const isToday = item.equals(day);
+                // A weekday it is not set for (요일 지정) is quiet, not a miss; it can still be logged.
+                const unscheduled = !outside && !log && !onWeekday(meta?.weekdays, item.toString());
                 // A day short of a daily goal (2 of 4) is lighter than a day that met it.
                 const state = dayState(habit, log);
                 const met = state === 'met';
@@ -390,7 +400,7 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
                         actions.setLog({ habitId: habit.id, date: targetDate, status: prevStatus, count: prevCount });
                       });
                     }}
-                    style={({ pressed }) => ({ alignItems: 'center', gap: 3, opacity: outside ? 0.35 : pressed ? 0.6 : 1 })}>
+                    style={({ pressed }) => ({ alignItems: 'center', gap: 3, opacity: outside ? 0.35 : pressed ? 0.6 : unscheduled ? 0.5 : 1 })}>
                     <View style={[styles.dot, { backgroundColor: fill }, dotBorder]}>
                       {log?.status === 'frozen' ? <Icon name="pause" size={10} color={colors.accentText} /> : null}
                       {log?.status === 'skipped' ? <Icon name="minus" size={10} color={colors.textMuted} /> : null}

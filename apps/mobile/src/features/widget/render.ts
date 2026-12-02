@@ -13,6 +13,7 @@ import { dayKindOn, habitApplies } from '@/features/dayType/model';
 import { nextCheckIn } from '@/features/habits/checkIn';
 import { orderByIds } from '@/features/habits/order';
 import { dayTarget } from '@/features/habits/goal';
+import { habitDayStatus, showsToday } from '@/features/habits/schedule';
 import { cancelHabitAlert, cancelOccurrence } from '@/features/reminders/cancel';
 import { completeOccurrence } from '@/features/reminders/complete';
 import { type AccentId, accentPalette, DEFAULT_ACCENT, parseAccent } from '@/features/settings/palettes';
@@ -22,7 +23,7 @@ import { ApiFailure, api } from '@/lib/api';
 import { deviceTimeZone, dueBucket, dueMinutes, instantFor, logicalToday, sameInstant, Temporal, today as todayInZone } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import { countByDate } from '@/lib/occurrences';
-import { analyzeTask, nextOccurrence, type Priority, type Task } from '@/lib/shared';
+import { analyzeTask, type Habit, nextOccurrence, type Priority, type Task } from '@/lib/shared';
 
 import {
   adjustCalendar, CALENDAR_RANGE, type CalendarCell, calendarDateLabel, calendarDateRows, calendarGrid,
@@ -338,24 +339,27 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
         }
       };
       const [habitMeta, dayType, habitIds] = await Promise.all([
-        stored<Record<string, { days?: 'work' | 'rest' } | undefined>>('dayframe-habit-meta-v1', {}),
+        stored<Record<string, { days?: 'work' | 'rest'; weekdays?: number[] } | undefined>>('dayframe-habit-meta-v1', {}),
         stored<{ kinds?: Record<string, 'work' | 'rest'> }>('dayframe-day-type-v1', {}),
         stored<string[]>('dayframe-habit-order-v1', []),
       ]);
       const everyHabit = (await timeout(api.habits())).filter((h) => !h.archived_at);
-      const activeHabits = orderByIds(everyHabit.filter((h) => habitApplies(
-        habitMeta[h.id]?.days, dayKindOn(logicalToday(h.timezone, prefs.dayStartHour).toString(), dayType.kinds ?? {}),
-      )), Array.isArray(habitIds) ? habitIds : []);
+      const kindOn = (h: Habit) => dayKindOn(logicalToday(h.timezone, prefs.dayStartHour).toString(), dayType.kinds ?? {});
+      const activeHabits = orderByIds(everyHabit.filter((h) => habitApplies(habitMeta[h.id]?.days, kindOn(h))),
+        Array.isArray(habitIds) ? habitIds : []);
       const logsList = await timeout(Promise.all(activeHabits.map((h) => api.habitLogs(h.id).catch(() => []))));
-      freshHabits = activeHabits.map((habit, idx) => {
+      // A habit skipped or rested today, or not set for today's weekday, is off 오늘's list and the widget (schedule.ts).
+      freshHabits = activeHabits.flatMap((habit, idx) => {
         const d = logicalToday(habit.timezone, prefs.dayStartHour).toString();
         const logs = logsList[idx];
-        return {
+        const log = logs.find((l) => l.log_date === d);
+        if (!showsToday(habitDayStatus(habit, habitMeta[habit.id], log, d, kindOn(habit)))) return [];
+        return [{
           id: habit.id, name: habit.name, cadence: habit.cadence, target_count: habit.target_count,
           timezone: habit.timezone, date: d,
-          todayCount: logs.find((l) => l.log_date === d)?.count ?? 0,
+          todayCount: log?.count ?? 0,
           progress: periodProgress(habit, logs, d),
-        };
+        }];
       });
     }
 

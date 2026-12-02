@@ -11,11 +11,10 @@ import { useFocusSessions } from '@/data/focus';
 import { useHabitDetails, useHabits } from '@/data/habits';
 import { byPosition, byPriority, bySchedule, useDoneToday, useProjects, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai';
-import { habitApplies } from '@/features/dayType/model';
 import { useDayKindToggle } from '@/features/dayType/DayKindChip';
 import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
-import { dayMet } from '@/features/habits/goal';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { habitDayStatus, showsToday } from '@/features/habits/schedule';
 import { TodayHabits } from '@/features/habits/TodayHabits';
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor,
@@ -128,16 +127,23 @@ export default function Today() {
     });
     return { startedHabits, habitDates };
   }, [habitData, prefs.dayStartHour, nowInstant]);
-  const activeHabits = useMemo(() => startedHabits.filter(habit => habitApplies(habitMeta[habit.id]?.days, dayKind)),
-    [startedHabits, habitMeta, dayKind]);
   const habitDetails = useHabitDetails(startedHabits);
   useDayTypeFreezes(startedHabits, habitDetails, todayIso);
-  const hasHabits = activeHabits.length > 0;
+  // How each habit stands today (schedule.ts): off for this kind of day, excused (건너뛰기 / 쉬어가기), done or open.
+  const habitStatus = useMemo(() => new Map(startedHabits.map(habit => {
+    const date = habitDates.get(habit.timezone) ?? todayIso;
+    const log = habitDetails.get(habit.id)?.logs.find(item => item.log_date === date);
+    return [habit.id, habitDayStatus(habit, habitMeta[habit.id], log, date, dayKind)];
+  })), [startedHabits, habitDates, habitDetails, habitMeta, dayKind, todayIso]);
+  const scheduledHabits = useMemo(() => startedHabits.filter(habit => habitStatus.get(habit.id) !== 'off'),
+    [startedHabits, habitStatus]);
+  // A habit skipped (or rested) today leaves 오늘 at once; 실행 취소 on its toast brings it back.
+  const activeHabits = useMemo(() => scheduledHabits.filter(habit => showsToday(habitStatus.get(habit.id) ?? 'off')),
+    [scheduledHabits, habitStatus]);
+  const hasHabits = scheduledHabits.length > 0;
   // 할 일 목록 표시: the habits are rows of the list, so they count toward the day like tasks do.
   const listHabits = prefs.todayHabitsPosition === 'list' ? activeHabits : NO_HABITS;
-  const listHabitsDone = listHabits.filter(habit => dayMet(habit, habitDetails.get(habit.id)?.logs.find(
-    log => log.log_date === habitDates.get(habit.timezone)
-  ))).length;
+  const listHabitsDone = listHabits.filter(habit => habitStatus.get(habit.id) === 'done').length;
   const dailyFocus = useDailyFocus(todayIso);
   useScreenDefaults({ dueToday: true });
 
@@ -169,10 +175,8 @@ export default function Today() {
   const { chain, waitLabels } = useMemo(() => {
     const habitById = new Map(activeHabits.map(habit => [habit.id, habit]));
     const blocks = (link: TaskLink) => {
-      if (link.kind === 'habit') {
-        const habit = habitById.get(link.id);
-        return !!habit && !dayMet(habit, habitDetails.get(habit.id)?.logs.find(log => log.log_date === habitDates.get(habit.timezone)));
-      }
+      // A habit skipped today, or not for today, holds nothing up.
+      if (link.kind === 'habit') return habitStatus.get(link.id) === 'open';
       // A repeating task that has moved on to a later day was done for today.
       const parent = byId.get(link.id);
       return !!parent && !(parent.recurrence_rule && dueBucket(parent) === 'upcoming');
@@ -186,7 +190,7 @@ export default function Today() {
       if (name) waitLabels.set(id, name + ' 완료 후');
     }
     return { chain, waitLabels };
-  }, [activeHabits, habitDetails, habitDates, byId, allVisibleToday, links]);
+  }, [activeHabits, habitStatus, byId, allVisibleToday, links]);
 
   const manual = sort === 'manual';
   // Grouped views keep their sections: pinned MITs above the groups, 저녁 below them.
@@ -484,7 +488,7 @@ export default function Today() {
                     model={listModel} onOrderChange={reorderToday} tasks={todayList} variant="today" nowTaskId={nowTaskId}
                     selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                 ) : null}
-                {showListHabits ? <TodayHabits habits={listHabits} details={habitDetails} dates={habitDates} asList /> : null}
+                {showListHabits ? <TodayHabits habits={listHabits} details={habitDetails} dates={habitDates} asList afterTasks={todayList.length > 0} /> : null}
               </SectionCard>
             )}
             {habitsPosition === 'bottom' ? <TodayHabits habits={activeHabits} details={habitDetails} dates={habitDates} /> : null}

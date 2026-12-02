@@ -3,10 +3,9 @@ import { AppState } from 'react-native';
 
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { habitApplies } from '@/features/dayType/model';
 import { getDayKind } from '@/features/dayType/store';
-import { dayMet } from '@/features/habits/goal';
 import { getHabitMetaMap } from '@/features/habits/habitMeta';
+import { habitDayStatus } from '@/features/habits/schedule';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday } from '@/lib/dates';
 import type { Habit, HabitLog } from '@/lib/shared';
@@ -107,8 +106,7 @@ export function planHabits(): PlanHabit[] {
     const info = meta[habit.id];
     return {
       id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes,
-      open: habit.start_date <= date && habitApplies(info?.days, getDayKind(date)) && !dayMet(habit, log)
-        && (!log || log.status === 'completed'),
+      open: habitDayStatus(habit, info, log, date, getDayKind(date)) === 'open',
     };
   });
 }

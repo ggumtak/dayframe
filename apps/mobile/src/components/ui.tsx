@@ -91,7 +91,8 @@ export function Header({ title, subtitle, left, right, menu, accessory, titleLab
       <View style={styles.headerTitle}>
         <Txt
           variant="appBar" numberOfLines={1} accessibilityRole="header" accessibilityLabel={titleLabel}
-          style={styles.headerTitleText}>
+          // A tab's short title (오늘, 습관) never gives way on a narrow phone; the sub-label and accessory do first.
+          style={[styles.headerTitleText, Array.from(title).length <= 6 && styles.headerTitleFixed]}>
           {title}
         </Txt>
         {subtitle ? <Txt variant="small" tone="muted" numberOfLines={1} style={styles.headerSub}>{subtitle}</Txt> : null}
@@ -684,6 +685,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: space.xs, height: APP_BAR_HEIGHT, paddingRight: space.sm },
   headerTitle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },
   headerTitleText: { flexShrink: 1 },
+  headerTitleFixed: { flexShrink: 0 },
   headerSub: { flexShrink: 1 },
   iconButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   pressScale: { transform: [{ scale: 0.97 }] },
