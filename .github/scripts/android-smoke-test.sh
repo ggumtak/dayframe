@@ -200,9 +200,15 @@ for _ in $(seq 1 25); do
   sleep 2
 done
 grep "DAYFRAME_SELF_CHECK_DND" "$out/logcat.txt" | tail -1 || true
-adb shell settings get global zen_mode > "$out/zen-mode.txt" || true
+# The app reports "stopped" as soon as it asks; Android 17 (the app's own mode) can take a moment to write the global
+# setting back, so wait up to 10 s for it before calling it left on (seen once: zen_mode still 1 right after "ok").
+for _ in $(seq 1 10); do
+  adb shell settings get global zen_mode > "$out/zen-mode.txt" || true
+  grep -qx "0" <(tr -d '\r' < "$out/zen-mode.txt") && break
+  sleep 1
+done
 grep -q "DAYFRAME_SELF_CHECK_DND ok" "$out/logcat.txt" || fail "A focus stretch did not switch Do Not Disturb on and off."
-grep -qx "0" "$out/zen-mode.txt" || fail "Do Not Disturb was left on after the focus check."
+grep -qx "0" <(tr -d '\r' < "$out/zen-mode.txt") || fail "Do Not Disturb was left on after the focus check."
 
 # A routine run: the engine's own alarm must end a timed routine and start the next, and what was finished
 # must be kept for the app. The focus timer check comes after it, since the two share one notification.
