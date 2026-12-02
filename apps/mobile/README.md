@@ -18,24 +18,27 @@ npm run android              # Expo Go 또는 개발 빌드로 실행
 ```sh
 npm run typecheck   # 타입 검사
 npm run lint        # 린트
-npm test            # 업데이트 버전 비교 로직 단위 테스트
+npm test            # 단위 테스트(색 · 대비 · 문구 규칙 검사 포함)
 ```
 
 ## 구조
 
 | 경로 | 내용 |
 | --- | --- |
-| `src/app` | 화면(expo-router). `(tabs)`에 오늘·목록·예정·습관·집중, 그 밖에 할 일 상세·습관 상세·설정·로그인 |
+| `src/app` | 화면(expo-router). `(tabs)`에 오늘·목록·예정·습관·집중·일기, 그 밖에 할 일 상세·습관 상세·설정·AI 비서·로그인 |
 | `src/features/quick-add` | 떠 있는 + 버튼과 입력 바, 입력 중 토큰 강조 |
 | `src/features/tasks` | 목록, 일정 변경 시트, 타임라인 |
-| `src/features/habits` | 체크인 카드, 히트맵 |
+| `src/features/habits` | 습관 카드, 최근 17주 기록 |
 | `src/features/update` | 인앱 업데이트: 릴리스 확인, 다운로드, 설치 |
+| `src/theme` | 색 토큰(`tokens.ts`)과 색 · 대비 검사. 네이티브 쪽(스플래시, 알림, 떠 있는 창)도 이 값을 옮겨 씀 |
 | `src/data` | TanStack Query 캐시와 오프라인 쓰기 큐 |
 | `src/lib` | API 클라이언트, 인증, 날짜 계산 |
 | `modules/apk-installer` | Android 전용 네이티브 모듈: 설치 권한 확인, APK 서명·버전 검사, 설치 화면 열기 |
 | `modules/focus-live-notification` | Android 전용: 집중 타이머 알림과 상태바 타이머(Android 16부터, 갤럭시는 One UI 8.5부터) |
 | `modules/focus-dnd` | Android 전용: 집중하는 동안 방해금지 켜기, 끝나는 시각에 알람으로 끄기 |
-| `modules/focus-app-guard` | Android 전용: 뽀모도로·루틴 중 선택한 앱 차단(접근성 서비스) |
+| `modules/focus-app-guard` | Android 전용: 뽀모도로·루틴 중 선택한 앱 차단(접근성 서비스), 루틴 실행, 집중 · 루틴 중 알림 숨기기와 되돌려 놓기(알림 접근) |
+| `modules/widget-quick-add` | Android 전용: 홈 화면 위젯에서 여는 빠른 추가 창 |
+| `modules/hardware-keys` | Android 전용: 물리 키보드 단축키 |
 
 빠른 입력 해석기는 서버와 같은 코드(`supabase/functions/api/parser.ts`)를 그대로 가져다 씁니다. 그래서 오프라인에서도 서버와 똑같이 해석하고, 입력하는 동안 토큰 위치를 바로 표시할 수 있습니다. 이 연결은 `src/lib/shared.ts`와 `metro.config.js`가 담당합니다.
 
@@ -45,7 +48,7 @@ npm test            # 업데이트 버전 비교 로직 단위 테스트
 
 ## 인앱 업데이트
 
-1. 서버의 `/app/version`을 확인하고, 릴리스 정보가 없거나 서버에 닿지 않으면 GitHub Releases의 최신 릴리스를 확인합니다.
+1. 먼저 이 APK용 무선 업데이트(코드만)를 찾고(`scripts/updates/README.md`), 없으면 서버의 `/app/version`과 GitHub Releases의 최신 릴리스를 확인합니다.
 2. 설치된 빌드 번호보다 새 릴리스가 있으면 오늘 화면 상단과 설정에 알립니다.
 3. Android: "지금 업데이트"를 누르면 설치 권한을 확인하고(없으면 설정 화면으로 안내하고 돌아오면 자동으로 이어감), APK를 진행률과 함께 내려받은 뒤, 같은 앱·같은 서명·더 높은 버전인지 검사하고 시스템 설치 화면을 엽니다.
 

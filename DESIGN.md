@@ -132,6 +132,11 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **Token discipline**: colours come only from `useTheme().colors`. Hex, `rgb()`, `hsl()`, alpha suffixes or named
   colours anywhere else in `apps/mobile/src` fail `npm test` (`colorBudget.test.ts`, allow-list in `colorBudget.ts`).
   A new role gets a token for both modes in `tokens.ts` and a contrast assertion in `tokens.test.ts` first.
+- **Native copies**: what Android draws outside React copies the tokens and must change with them: the splash and
+  notification colour (`app.config.ts`), the focus notification and the timer pill over other apps
+  (`modules/focus-live-notification/.../res/values(-night)/colors.xml`), the widget quick-add window
+  (`QuickAddOverlayActivity.buildPalette`), the app-block screen (`BlockOverlay`), and the widget picker previews
+  (`scripts/widget-previews.mjs` reads `tokens.ts`; re-run it). The launcher icon keeps its own artwork colours.
 - **Clean copy**: no gesture hints on screen (`길게 눌러`, `눌러서`, `밀어 `, `끌어서`) — `copyBudget.test.ts`. No sentence
   explaining how a screen works; one-line empty states, errors, confirmations and setting descriptions only.
 - Before reporting UI work: run the preview harness (`apps/mobile/scripts/preview/README.md`) light and `--dark` and
