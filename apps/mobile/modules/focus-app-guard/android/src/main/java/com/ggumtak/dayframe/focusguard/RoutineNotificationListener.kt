@@ -5,54 +5,38 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
 /**
- * While a routine runs, notifications of apps that are not allowed are put away and come back by themselves:
- * each is snoozed for a few minutes at a time, and put away again if the run is still going when it returns.
- * Calls, alarms, ongoing notifications and Dayframe's own are never touched. Does nothing outside a run, or once
- * a run has outlived its routine (`RoutineEngine.isArmed`).
+ * Notification access (설정 > 알림 접근), which also lets Dayframe switch Do Not Disturb: while a routine run is
+ * armed, `RoutineEngine.syncQuiet` keeps the phone quiet, so other apps' notifications neither sound nor pop up
+ * and stay in the notification list as they are.
+ *
+ * Nothing is snoozed or removed any more. Android brings a snoozed notification back as a new, alerting post when
+ * the snooze ends, and an app cannot bring one back early or silently; the earlier five-minute snooze therefore made
+ * hidden notifications pop up again every five minutes for as long as a run went on.
  */
 class RoutineNotificationListener : NotificationListenerService() {
   override fun onListenerConnected() {
-    instance = this
-    sweepNow()
-  }
-
-  override fun onListenerDisconnected() {
-    if (instance === this) instance = null
-  }
-
-  override fun onDestroy() {
-    if (instance === this) instance = null
-    super.onDestroy()
+    runCatching { RoutineEngine.syncQuiet(this) }
   }
 
   override fun onNotificationPosted(sbn: StatusBarNotification?) {
-    if (sbn != null && shouldHide(sbn)) runCatching { snoozeNotification(sbn.key, SNOOZE_MS) }
+    if (sbn == null || !RoutineEngine.isArmed(this)) return
+    runCatching {
+      // Access may have been granted after the run began.
+      if (!RoutineEngine.quietEngaged(this)) RoutineEngine.syncQuiet(this)
+      val pkg = sbn.packageName ?: return
+      val quiet = RoutineEngine.quietEngaged(this)
+      GuardLog.notification(this, System.currentTimeMillis(), pkg, if (quiet) "quiet" else "kept", reason(sbn, pkg))
+    }
   }
 
-  private fun sweepNow() {
-    if (!RoutineEngine.isArmed(this)) return
-    runCatching { activeNotifications?.forEach { if (shouldHide(it)) snoozeNotification(it.key, SNOOZE_MS) } }
-  }
-
-  private fun shouldHide(sbn: StatusBarNotification): Boolean {
-    if (!RoutineEngine.isArmed(this)) return false
-    val pkg = sbn.packageName ?: return false
-    if (pkg == packageName || pkg == "android" || RoutineEngine.isAllowed(pkg)) return false
-    if (sbn.isOngoing || !sbn.isClearable) return false
-    val notification = sbn.notification ?: return false
-    if (notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return false
-    return notification.category != Notification.CATEGORY_CALL && notification.category != Notification.CATEGORY_ALARM
-  }
-
-  companion object {
-    // Short, so that what was put away is back within minutes of the run ending.
-    private const val SNOOZE_MS = 5 * 60_000L
-
-    @Volatile private var instance: RoutineNotificationListener? = null
-
-    /** Puts away what is already showing when a routine begins. */
-    fun sweep() {
-      instance?.sweepNow()
+  private fun reason(sbn: StatusBarNotification, pkg: String): String {
+    val notification = sbn.notification
+    return when {
+      pkg == packageName || pkg == "android" -> "system"
+      notification?.category == Notification.CATEGORY_CALL || notification?.category == Notification.CATEGORY_ALARM -> "call-alarm"
+      sbn.isOngoing || !sbn.isClearable -> "ongoing"
+      RoutineEngine.isAllowed(pkg) -> "allowed"
+      else -> "not-allowed"
     }
   }
 }

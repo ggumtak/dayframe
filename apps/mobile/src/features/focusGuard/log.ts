@@ -1,11 +1,12 @@
 /** What the Android guard reports about itself (`guardLog()`), as text for the copied error report. */
 
-interface GuardEvent { t: number; p?: string; c?: string; d?: string; r?: string; a?: number; m?: string }
+/** A window decision (`d`), a notification during a run (`n`: `quiet` with Do Not Disturb on, else `kept`), or a screen mark (`m`). */
+interface GuardEvent { t: number; p?: string; c?: string; d?: string; n?: string; r?: string; a?: number; m?: string }
 
 interface GuardLogJson {
   now: number;
   service: boolean;
-  run: { active: boolean; armed: boolean; armedUntil: number; stepApp: string; allowed: string[]; launchable: number };
+  run: { active: boolean; armed: boolean; armedUntil: number; stepApp: string; allowed: string[]; launchable: number; quiet?: boolean };
   block: { apps: string[]; scopes: string[]; focusUntil: number; routine: string; routineUntil: number };
   events: GuardEvent[];
 }
@@ -33,15 +34,18 @@ export function formatGuardLog(raw: string | null | undefined): string[] {
     lines.push('루틴 앱 ' + (run.stepApp || '-'));
     lines.push('허용 ' + (run.allowed ?? []).length + '개: ' + (run.allowed ?? []).join(', '));
     lines.push('실행 가능 앱 ' + run.launchable + '개');
+    lines.push('방해 금지 ' + (run.quiet ? '루틴이 켬' : '루틴이 켜지 않음'));
   }
   lines.push('집중 차단 앱 ' + ((block.apps ?? []).join(', ') || '-') + ' · ' + ((block.scopes ?? []).join(', ') || '-')
     + ' · 뽀모도로 ' + iso(block.focusUntil) + (block.routine ? ' · 루틴 ' + block.routine + ' ' + iso(block.routineUntil) : ''));
   lines.push('최근 ' + events.length + '건 (새것부터)');
   for (const event of [...events].reverse()) {
-    lines.push(event.m
-      ? iso(event.t) + ' · ' + event.m
-      : iso(event.t) + ' ' + (event.d ?? '?') + ' ' + (event.p ?? '?') + ' ' + (event.r ?? '')
+    if (event.m) lines.push(iso(event.t) + ' · ' + event.m);
+    else if (event.n) lines.push(iso(event.t) + ' 알림 ' + event.n + ' ' + (event.p ?? '?') + ' ' + (event.r ?? ''));
+    else {
+      lines.push(iso(event.t) + ' ' + (event.d ?? '?') + ' ' + (event.p ?? '?') + ' ' + (event.r ?? '')
         + (event.c ? ' ' + event.c : '') + (typeof event.a === 'number' ? ' 허용' + event.a : ''));
+    }
   }
   return lines;
 }

@@ -78,7 +78,7 @@ export default function FocusBlock() {
         </Card>
         <Card style={{ gap: space.sm }}>
           <Txt variant="bodyStrong">{listening ? '루틴 중 알림 숨김 켜짐' : '루틴 중 알림 숨김 꺼짐'}</Txt>
-          <Txt variant="small" tone="muted">루틴을 실행하는 동안 허용하지 않은 앱의 알림을 치워 두었다가 끝나면 몇 분 안에 다시 보여 줘요. 전화와 알람은 그대로 와요. 알림 내용은 읽거나 저장하지 않아요.</Txt>
+          <Txt variant="small" tone="muted">루틴을 실행하는 동안 방해 금지 모드로 알림이 울리거나 뜨지 않고, 알림 창에는 그대로 남아요. 허용 앱 알림은 휴대폰 방해 금지 설정의 예외 앱에 추가하면 와요. 알림 내용은 읽지 않아요.</Txt>
           <Button label="알림 접근 설정 열기" kind="secondary" onPress={() => {
             try { if (guard?.openListenerSettings) guard.openListenerSettings(); else showToast('Android 앱의 새 버전에서 사용할 수 있어요.'); }
             catch { showToast('휴대폰 설정의 알림 접근에서 ‘Dayframe 루틴 중 알림 숨김’을 켜 주세요.'); }

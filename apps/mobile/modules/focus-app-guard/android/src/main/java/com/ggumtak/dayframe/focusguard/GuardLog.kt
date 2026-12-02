@@ -39,6 +39,13 @@ internal object GuardLog {
     add(context, entry, persist = verdict.decision == GuardDecision.BLOCK)
   }
 
+  /** A notification posted during a run: what was done with it (`quiet`: Do Not Disturb is on) and why. */
+  @Synchronized
+  fun notification(context: Context, now: Long, pkg: String, action: String, reason: String) {
+    load(context)
+    add(context, JSONObject().put("t", now).put("p", pkg).put("n", action).put("r", reason), persist = false)
+  }
+
   /** The screen went off, came on, or the phone was unlocked. */
   @Synchronized
   fun mark(context: Context, now: Long, what: String) {
@@ -52,7 +59,7 @@ internal object GuardLog {
     if (persist) guardPrefs(context).edit().putString(KEY, JSONArray(entries.toList()).toString()).apply()
   }
 
-  /** `{ now, service, run: { active, armed, armedUntil, stepApp, allowed, launchable }, block, events }`. */
+  /** `{ now, service, run: { active, armed, armedUntil, stepApp, allowed, launchable, quiet }, block, events }`. */
   @Synchronized
   fun json(context: Context): String {
     load(context)
@@ -68,7 +75,8 @@ internal object GuardLog {
         .put("armedUntil", run.armedUntil)
         .put("stepApp", run.stepApp ?: "")
         .put("allowed", JSONArray(run.allowed.sorted()))
-        .put("launchable", run.launchable.size))
+        .put("launchable", run.launchable.size)
+        .put("quiet", RoutineEngine.quietEngaged(context)))
       .put("block", JSONObject()
         .put("apps", JSONArray(prefs.getStringSet("apps", emptySet()).orEmpty().sorted()))
         .put("scopes", JSONArray(prefs.getStringSet("scopes", emptySet()).orEmpty().sorted()))

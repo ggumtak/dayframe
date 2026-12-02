@@ -6,20 +6,23 @@ import { formatGuardLog } from './log.ts';
 test('guard log reads the run, the allow list and the newest decision first', () => {
   const raw = JSON.stringify({
     now: 2000, service: true,
-    run: { active: true, armed: true, armedUntil: 9000, stepApp: 'com.workout', allowed: ['com.anthropic.claude', 'com.ggumtak.dayframe'], launchable: 80 },
+    run: { active: true, armed: true, armedUntil: 9000, stepApp: 'com.workout', allowed: ['com.anthropic.claude', 'com.ggumtak.dayframe'], launchable: 80, quiet: true },
     block: { apps: ['com.instagram.android'], scopes: ['pomodoro'], focusUntil: 0, routine: '', routineUntil: 0 },
     events: [
       { t: 1000, m: 'USER_PRESENT' },
       { t: 1500, p: 'com.anthropic.claude', d: 'ALLOW', r: 'run-allowed', a: 2, c: 'MainActivity' },
+      { t: 1700, p: 'com.kakao.talk', n: 'quiet', r: 'not-allowed' },
     ],
   });
   const lines = formatGuardLog(raw);
   assert.equal(lines[0], '앱 차단 기록');
   assert.ok(lines.includes('허용 2개: com.anthropic.claude, com.ggumtak.dayframe'));
   assert.ok(lines.includes('루틴 앱 com.workout'));
-  const recent = lines.indexOf('최근 2건 (새것부터)');
-  assert.equal(lines[recent + 1], '1970-01-01T00:00:01.500Z ALLOW com.anthropic.claude run-allowed MainActivity 허용2');
-  assert.equal(lines[recent + 2], '1970-01-01T00:00:01.000Z · USER_PRESENT');
+  assert.ok(lines.includes('방해 금지 루틴이 켬'));
+  const recent = lines.indexOf('최근 3건 (새것부터)');
+  assert.equal(lines[recent + 1], '1970-01-01T00:00:01.700Z 알림 quiet com.kakao.talk not-allowed');
+  assert.equal(lines[recent + 2], '1970-01-01T00:00:01.500Z ALLOW com.anthropic.claude run-allowed MainActivity 허용2');
+  assert.equal(lines[recent + 3], '1970-01-01T00:00:01.000Z · USER_PRESENT');
 });
 
 test('guard log is left out without a log and says so when it cannot be read', () => {

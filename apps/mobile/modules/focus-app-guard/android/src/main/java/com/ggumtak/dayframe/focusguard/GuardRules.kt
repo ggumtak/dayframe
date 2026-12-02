@@ -18,6 +18,8 @@ internal data class RunGuard(
   val stepApp: String?,
   /** Apps with a launcher icon: nothing else is ever closed during a run. */
   val launchable: Set<String>,
+  /** The routine in progress, for the block screen. */
+  val stepName: String = "",
 )
 
 /** The chosen apps closed during a pomodoro (`focusUntil`) or a chosen routine of the habit runner (`routine`). */
@@ -67,8 +69,11 @@ internal data class GuardInput(
  * "done" can never leave the guard closing apps for good.
  */
 internal object GuardRules {
-  /** Unlock animations and the app coming back in front finish well within this. */
-  const val SETTLE_MS = 1_500L
+  /**
+   * Unlock animations and the app coming back in front finish within this; then the app that settled in front is
+   * judged once, so a closed app opened right after unlocking is still closed, at most this much later.
+   */
+  const val SETTLE_MS = 800L
 
   /** One app switch sends several window changes; home is pressed once. */
   const val DEBOUNCE_MS = 1_000L

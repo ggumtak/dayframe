@@ -47,6 +47,13 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
     /** A routine run began, moved on or ended: listen to every app during one, to the chosen few otherwise. */
     internal fun refresh() {
       instance?.updateFilter()
+      dismissBlock()
+    }
+
+    /** Takes the block screen away (a run moved on, ended, or stopped being armed). Any thread. */
+    internal fun dismissBlock() {
+      val service = instance ?: return
+      service.main.post { service.overlay.dismiss() }
     }
 
     private const val EXEMPT_TTL_MS = 10 * 60_000L
@@ -64,6 +71,7 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
 
   // Window events, the screen receiver and the settle check all run on the main thread.
   private val main = Handler(Looper.getMainLooper())
+  private val overlay by lazy { BlockOverlay(this) }
   private var settleUntil = 0L
   private var lastSeen: String? = null
   private var lastSeenClass: String? = null
@@ -84,6 +92,7 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
         // What was in front before the screen went off says nothing about what will be after.
         Intent.ACTION_SCREEN_OFF -> {
           main.removeCallbacks(settled)
+          overlay.dismiss()
           lastSeen = null
           lastSeenClass = null
         }
@@ -111,6 +120,8 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
       listening = runCatching { ContextCompat.registerReceiver(this, screen, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }.isSuccess
     }
     updateFilter()
+    // Back after an app update or a restart of the service: Do Not Disturb follows the run as it is now.
+    runCatching { RoutineEngine.syncQuiet(this) }
   }
 
   private fun updateFilter() {
@@ -150,9 +161,18 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
     )
     val verdict = GuardRules.judge(input) { isActivity(pkg, cls) }
     runCatching { GuardLog.decision(this, now, pkg, cls, verdict, run.allowed.size) }
-    if (verdict.decision != GuardDecision.BLOCK) return
+    if (verdict.decision != GuardDecision.BLOCK) {
+      // Reaching Dayframe or an allowed app takes the cover away; the launcher, keyboards and dialogs do not, nor
+      // does the cover's own window (Dayframe's package, but not one of its activities).
+      val reached = verdict.decision == GuardDecision.ALLOW && verdict.reason != "not-activity"
+        && (if (verdict.reason == "system") pkg == packageName && isActivity(pkg, cls) else true)
+      if (reached) overlay.dismiss()
+      return
+    }
     lastBlocked = pkg
     lastBlockedAt = now
+    // Cover first, in the same frame as the event, then home underneath so the app stops in the background.
+    runCatching { overlay.show(pkg, run, routine = verdict.reason == "run-not-allowed") }
     performGlobalAction(GLOBAL_ACTION_HOME)
   }
 
@@ -206,6 +226,7 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
   override fun onDestroy() {
     if (instance === this) instance = null
     main.removeCallbacks(settled)
+    overlay.dismiss()
     if (listening) runCatching { unregisterReceiver(screen) }
     listening = false
     prefs.unregisterOnSharedPreferenceChangeListener(this)

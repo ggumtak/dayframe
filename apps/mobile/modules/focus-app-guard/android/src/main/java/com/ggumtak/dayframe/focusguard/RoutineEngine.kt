@@ -1,6 +1,7 @@
 package com.ggumtak.dayframe.focusguard
 
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -26,6 +27,9 @@ internal object RoutineEngine {
   const val ACTION_STEP_END = "com.ggumtak.dayframe.focusguard.STEP_END"
   const val ACTION_DONE = "com.ggumtak.dayframe.focusguard.ROUTINE_DONE"
   const val ACTION_STOP = "com.ggumtak.dayframe.focusguard.ROUTINE_STOP"
+  const val ACTION_DISARM = "com.ggumtak.dayframe.focusguard.ROUTINE_DISARM"
+  private const val REQ_DISARM = 42301
+  private const val KEY_QUIET = "quiet"
   private const val LIVE_RECEIVER = "com.ggumtak.dayframe.focuslive.FocusLiveActionReceiver"
   private const val LIVE_SHOW = "com.ggumtak.dayframe.focuslive.ROUTINE_SHOW"
   private const val LIVE_DISMISS = "com.ggumtak.dayframe.focuslive.ROUTINE_DISMISS"
@@ -88,7 +92,8 @@ internal object RoutineEngine {
     if (isActive(context)) GuardRules.runArmedUntil(startedAt, endsAt) else 0L
 
   /** The run as the window guard sees it (`armedUntil` 0: none). Only apps one can launch are ever closed. */
-  fun guard(context: Context): RunGuard = RunGuard(armedUntil(context), allowed, current()?.app, launchable)
+  fun guard(context: Context): RunGuard =
+    RunGuard(armedUntil(context), allowed, current()?.app, launchable, current()?.name.orEmpty())
 
   private fun current(): RoutineStep? = steps.getOrNull(index)
 
@@ -156,7 +161,7 @@ internal object RoutineEngine {
     if (endsAt > 0) scheduleAlarm(context, endsAt)
     showNotification(context, step)
     FocusGuardService.refresh()
-    RoutineNotificationListener.sweep()
+    syncQuiet(context)
     step.app?.let { launch(context, it) }
     runCatching { onChange?.invoke() }
   }
@@ -170,6 +175,7 @@ internal object RoutineEngine {
     prefs(context).edit().remove("steps").remove("index").remove("startedAt").remove("endsAt").apply()
     context.sendBroadcast(Intent(LIVE_DISMISS).setComponent(ComponentName(context.packageName, LIVE_RECEIVER)))
     FocusGuardService.refresh()
+    syncQuiet(context)
     // Back to Dayframe after the last routine, which also lets it record what was done straight away.
     if (finished) launch(context, context.packageName)
     runCatching { onChange?.invoke() }
@@ -199,7 +205,61 @@ internal object RoutineEngine {
 
   /** After a restart the alarm is gone and nothing is in front any more, so the run is ended. */
   fun onBoot(context: Context) {
-    if (isActive(context)) stop(context)
+    if (isActive(context)) stop(context) else syncQuiet(context)
+  }
+
+  /**
+   * Other apps' notifications while a run closes apps: Do Not Disturb, turned on while the run is armed and off
+   * right after. Android lets a notification listener (설정 > 알림 접근) switch it, but has no way for an app to
+   * let chosen apps through; the owner's own exceptions in the phone's Do Not Disturb settings still apply.
+   * Nothing is taken out of the notification list, so nothing comes back later as a new alert. A Do Not Disturb
+   * the owner (or a focus session) already had on is theirs: it is neither changed nor ended here. Safe to call any
+   * time; the alarm set here turns it off when a run that was left behind stops being armed.
+   */
+  @Synchronized
+  fun syncQuiet(context: Context) {
+    val app = context.applicationContext
+    val prefs = prefs(app)
+    val engaged = prefs.getBoolean(KEY_QUIET, false)
+    val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    val granted = runCatching { manager.isNotificationPolicyAccessGranted }.getOrDefault(false)
+    val until = armedUntil(app)
+    if (System.currentTimeMillis() < until) {
+      if (!engaged && granted && manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL) {
+        runCatching { manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY) }
+          .onSuccess { prefs.edit().putBoolean(KEY_QUIET, true).apply() }
+      }
+      scheduleDisarm(app, until)
+      return
+    }
+    cancelDisarm(app)
+    if (!engaged) return
+    prefs.edit().putBoolean(KEY_QUIET, false).apply()
+    if (!granted) return
+    // From Android 15 (API 35) this only ends the mode this app started. Before that it is global, so it is
+    // skipped unless the phone is still in the state the run put it in.
+    if (Build.VERSION.SDK_INT >= 35 || manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_PRIORITY) {
+      runCatching { manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL) }
+    }
+  }
+
+  /** Whether the run turned Do Not Disturb on (for the diagnostic log). */
+  fun quietEngaged(context: Context): Boolean = prefs(context).getBoolean(KEY_QUIET, false)
+
+  private fun disarmIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+    context, REQ_DISARM,
+    Intent(context, RoutineReceiver::class.java).setAction(ACTION_DISARM),
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+  )
+
+  private fun scheduleDisarm(context: Context, at: Long) {
+    val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+    runCatching { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, disarmIntent(context)) }
+  }
+
+  private fun cancelDisarm(context: Context) {
+    val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+    runCatching { alarms.cancel(disarmIntent(context)) }
   }
 
   /** The alarm of a routine that was already left behind (stopped, finished by hand) must not end the next one. */
