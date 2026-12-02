@@ -34,6 +34,8 @@ const config: ExpoConfig = {
   icon: './assets/images/icon.png',
   scheme: 'dayframe',
   userInterfaceStyle: 'automatic',
+  // Android's colorPrimary (otherwise Expo's default navy): the default 블루 accent (src/features/settings/palettes.ts).
+  primaryColor: '#3B66F0',
   // Android is the only shipped target; the web build exists for development.
   platforms: ['android', 'web'],
   android: {
