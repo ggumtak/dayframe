@@ -106,6 +106,9 @@ internal object FocusLiveRenderer {
   private const val ROUTINE_RECEIVER = "com.ggumtak.dayframe.focusguard.RoutineReceiver"
   private const val ROUTINE_DONE = "com.ggumtak.dayframe.focusguard.ROUTINE_DONE"
   private const val ROUTINE_STOP = "com.ggumtak.dayframe.focusguard.ROUTINE_STOP"
+  private const val ROUTINE_PAUSE = "com.ggumtak.dayframe.focusguard.ROUTINE_PAUSE"
+  private const val ROUTINE_RESUME = "com.ggumtak.dayframe.focusguard.ROUTINE_RESUME"
+  private const val REQ_ROUTINE_TOGGLE = 42109
   private const val ANDROID_17 = 37
 
   // Undocumented One UI keys, read by its SystemUI (One UI 8.5 and 9): they let a notification that already
@@ -258,6 +261,8 @@ internal object FocusLiveRenderer {
     // Native notification shade action buttons.
     if (state.routine) {
       builder.addAction(0, "완료", routinePendingIntent(ctx, ROUTINE_DONE, REQ_ROUTINE_DONE))
+      if (isPaused) builder.addAction(0, "다시 시작", routinePendingIntent(ctx, ROUTINE_RESUME, REQ_ROUTINE_TOGGLE))
+      else builder.addAction(0, "일시정지", routinePendingIntent(ctx, ROUTINE_PAUSE, REQ_ROUTINE_TOGGLE))
       builder.addAction(0, "종료", routinePendingIntent(ctx, ROUTINE_STOP, REQ_ROUTINE_STOP))
     } else if (state.isBreak) {
       builder.addAction(0, "휴식 끝내기", actionPendingIntent(ctx, "endRest", REQ_ACTION_END_REST))

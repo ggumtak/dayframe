@@ -318,6 +318,10 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     guard?.setQuietMode?.(personalPrefs.focusQuiet);
   }, [personalPrefs.focusQuiet]);
+  // The same switch decides a paused routine run's notifications, which Android handles without this app.
+  useEffect(() => {
+    guard?.setQuietBreaks?.(personalPrefs.focusQuietBreaks);
+  }, [personalPrefs.focusQuietBreaks]);
   // 집중 · 루틴 중 알림 follows the focus stretch (every mode), or with 휴식 · 일시정지 중에도 숨기기 the whole session.
   // Android keeps the deadline, so notifications are never left quiet because this timer is asleep.
   const quietUntil = useMemo(() => quietDeadline(personalPrefs.focusQuiet !== 'off', personalPrefs.focusQuietBreaks, running,

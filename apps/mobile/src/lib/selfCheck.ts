@@ -129,6 +129,16 @@ async function checkRoutineRun(): Promise<void> {
       { id: 'self-check-a', name: '점검 루틴 1', app: '', seconds: 4 }, { id: 'self-check-b', name: '점검 루틴 2', app: '', seconds: 0 },
     ]), []);
     const first = state();
+    // A paused routine stands still past its alarm, and carries on with the time it had left once resumed.
+    let pauseOk = true;
+    if (FocusGuard.routinePause && FocusGuard.routineResume) {
+      FocusGuard.routinePause();
+      await new Promise((resolve) => setTimeout(resolve, 6000));
+      const held = state();
+      pauseOk = held.active && held.index === 0 && held.pausedAt > 0 && held.remaining > 0;
+      FocusGuard.routineResume();
+      pauseOk = pauseOk && state().pausedAt === 0;
+    }
     let second = state();
     for (let waited = 0; second.index !== 1 && waited < 30; waited++) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -138,9 +148,9 @@ async function checkRoutineRun(): Promise<void> {
     const after = state();
     const done = parseDone(FocusGuard.routineDrain());
     const ok = apps > 0 && first.active && first.index === 0 && first.endsAt > 0 && second.active && second.index === 1
-      && second.endsAt === 0 && !after.active && done.length === 2 && done[0].id === 'self-check-a';
+      && second.endsAt === 0 && !after.active && done.length === 2 && done[0].id === 'self-check-a' && pauseOk;
     console.log(`DAYFRAME_SELF_CHECK_ROUTINE ${ok ? 'ok' : 'fail'} apps=${apps} first=${first.index}/${first.total} `
-      + `movedOnByAlarm=${second.index === 1} ended=${!after.active} recorded=${done.length}`);
+      + `pausedAndResumed=${pauseOk} movedOnByAlarm=${second.index === 1} ended=${!after.active} recorded=${done.length}`);
   } catch (error) {
     console.log('DAYFRAME_SELF_CHECK_ROUTINE fail: ' + (error instanceof Error ? error.message : String(error)));
   }

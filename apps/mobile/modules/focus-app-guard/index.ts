@@ -19,7 +19,12 @@ interface FocusGuard {
   /** Finishes the routine in progress and moves on to the next one. */
   routineDone?(): void;
   routineStop?(): void;
-  /** JSON: `{ active, index, total, id, name, app, startedAt, endsAt, next }`. */
+  /** Pauses the routine in progress: its time stands still and apps open freely; an hour later the run ends. */
+  routinePause?(): void;
+  routineResume?(): void;
+  /** 휴식 · 일시정지 중에도 숨기기, for a paused routine run. */
+  setQuietBreaks?(span: boolean): void;
+  /** JSON: `{ active, index, total, id, name, app, startedAt, endsAt, next, pausedAt, remaining }`. */
   routineState?(): string;
   /** JSON list of routines finished since the last call: `[{ id, startedAt, endedAt, seconds }]`. */
   routineDrain?(): string;

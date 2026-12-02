@@ -77,6 +77,16 @@ class FocusGuardModule : Module() {
     Function("setQuietMode") { mode: String ->
       QuietController.setMode(context, mode)
     }
+    // 휴식 · 일시정지 중에도 숨기기: whether a paused routine run keeps notifications quiet.
+    Function("setQuietBreaks") { span: Boolean ->
+      QuietController.setSpanPauses(context, span)
+    }
+    Function("routinePause") {
+      RoutineEngine.pause(context)
+    }
+    Function("routineResume") {
+      RoutineEngine.resume(context)
+    }
     // The focus stretch in progress ends at this instant (0: none, paused, or on a break).
     Function("setFocusQuietUntil") { until: Double ->
       QuietController.setFocusUntil(context, until.toLong())

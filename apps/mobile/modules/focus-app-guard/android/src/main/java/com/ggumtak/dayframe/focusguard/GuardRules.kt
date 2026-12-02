@@ -160,6 +160,12 @@ internal object GuardRules {
   /** The longest a pomodoro deadline (a paused one is "forever") is taken at its word. */
   const val FOCUS_HOLD_MS = 6 * 60 * 60_000L
 
+  /**
+   * The longest a routine may stay paused. A pause left longer means the owner is away from the routine: the run is
+   * ended as 종료 ends it (the routine in progress is not counted), so nothing stays armed or quiet.
+   */
+  const val ROUTINE_PAUSE_MS = 60 * 60_000L
+
   /** The longest a focus stretch keeps notifications quiet: a stopwatch's 8-hour ceiling, plus room for pauses. */
   const val FOCUS_QUIET_MAX_MS = 9 * 60 * 60_000L
 

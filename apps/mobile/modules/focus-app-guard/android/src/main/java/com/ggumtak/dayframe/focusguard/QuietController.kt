@@ -42,6 +42,7 @@ internal object QuietController {
   private const val KEY_PREEXISTING = "preexisting"
   /** The owner's Do Not Disturb policy, saved while Dayframe's quiet policy is in place. */
   private const val KEY_SAVED_POLICY = "savedPolicy"
+  private const val KEY_SPAN_PAUSES = "spanPauses"
   /** Where an earlier build kept the titles of what it put away; never written any more, removed on sight. */
   private const val KEY_LEGACY_HIDDEN = "hidden"
 
@@ -74,7 +75,16 @@ internal object QuietController {
   fun focusUntil(context: Context): Long = prefs(context).getLong(KEY_FOCUS_UNTIL, 0L)
 
   private fun routineUntil(context: Context, now: Long): Long =
-    RoutineEngine.armedUntil(context).takeIf { it > now } ?: 0L
+    RoutineEngine.quietUntil(context, spanPauses(context)).takeIf { it > now } ?: 0L
+
+  /** 휴식 · 일시정지 중에도 숨기기, as JavaScript last said (it decides the focus deadline itself; a run's pause here). */
+  private fun spanPauses(context: Context): Boolean = prefs(context).getBoolean(KEY_SPAN_PAUSES, false)
+
+  fun setSpanPauses(context: Context, span: Boolean) {
+    if (prefs(context).contains(KEY_SPAN_PAUSES) && span == spanPauses(context)) return
+    prefs(context).edit().putBoolean(KEY_SPAN_PAUSES, span).apply()
+    sync(context)
+  }
 
   /** Until when a focus stretch or a routine run keeps notifications quiet (0 or past: neither). */
   fun quietUntil(context: Context, now: Long = System.currentTimeMillis()): Long =

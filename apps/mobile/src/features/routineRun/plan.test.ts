@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { WAKE } from '../habits/chain.ts';
-import { IDLE_RUN, parseDone, parseRunState, routineBarChoices, runSteps, stepLengthLabel, WAKE_ANCHOR } from './plan.ts';
+import {
+  IDLE_RUN, parseDone, parseRunState, routineBarChoices, runClockSeconds, runSteps, stepLengthLabel, WAKE_ANCHOR,
+} from './plan.ts';
 
 test('a run goes from the chosen routine down its chain, passing over what is not open today', () => {
   const habits = [
@@ -37,7 +39,20 @@ test('what the native side hands over is read defensively', () => {
   assert.equal(parseRunState('{"active":false}'), IDLE_RUN);
   assert.equal(parseRunState(undefined), IDLE_RUN);
   assert.deepEqual(parseRunState('{"active":true,"index":1,"total":3,"id":"a","name":"일본어","app":"com.anki","startedAt":5,"endsAt":9,"next":"복습"}'),
-    { active: true, index: 1, total: 3, id: 'a', name: '일본어', app: 'com.anki', startedAt: 5, endsAt: 9, next: '복습' });
+    { active: true, index: 1, total: 3, id: 'a', name: '일본어', app: 'com.anki', startedAt: 5, endsAt: 9, next: '복습', pausedAt: 0, remaining: 0 });
+  assert.equal(parseRunState('{"active":true,"id":"a","pausedAt":70,"remaining":-5}').remaining, 0);
+});
+
+test('the run clock counts while running and stands still while paused', () => {
+  const timed = { ...IDLE_RUN, active: true, id: 'a', startedAt: 0, endsAt: 600_000 };
+  assert.equal(runClockSeconds(timed, 60_000), 540);
+  // Paused with 8:50 left: it shows 8:50 however long the pause lasts.
+  assert.equal(runClockSeconds({ ...timed, pausedAt: 70_000, remaining: 530_000 }, 999_000), 530);
+  const open = { ...IDLE_RUN, active: true, id: 'b', startedAt: 10_000, endsAt: 0 };
+  assert.equal(runClockSeconds(open, 70_000), 60);
+  // Paused after a minute: a minute it stays.
+  assert.equal(runClockSeconds({ ...open, pausedAt: 70_000 }, 500_000), 60);
+  assert.equal(runClockSeconds(IDLE_RUN, 5), 0);
 });
 
 test('the routine bar counts what is left of the 기상 루틴 and offers runs only where they can start', () => {

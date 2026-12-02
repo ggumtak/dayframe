@@ -15,7 +15,10 @@ import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
 
 import guard from '../../../modules/focus-app-guard';
 import { type PlanHabit, routineBarChoices, stepLengthLabel, WAKE_ANCHOR } from './plan';
-import { finishRunStep, planHabits, routineRunsAvailable, startRoutineRun, stepsFrom, stopRoutineRun, useRoutineRun, useRunClock } from './run';
+import {
+  finishRunStep, planHabits, routinePauseAvailable, routineRunsAvailable, startRoutineRun, stepsFrom, stopRoutineRun, toggleRoutinePause,
+  useRoutineRun, useRunClock,
+} from './run';
 
 /** Today's habits as the routine planner sees them, kept live from the loaded habits and their logs. */
 function useLivePlanHabits(): PlanHabit[] {
@@ -57,20 +60,29 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
 
   if (run.active) {
     const timed = run.endsAt > 0;
+    const paused = run.pausedAt > 0;
     return (
       <View style={[styles.bar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Icon name="play-circle" size={16} color={colors.accentText} />
+        <Icon name={paused ? 'pause-circle' : 'play-circle'} size={16} color={paused ? colors.textMuted : colors.accentText} />
         <View style={styles.text}>
           <Txt variant="smallStrong" numberOfLines={1}>{run.name}</Txt>
           <Txt variant="meta" tone="muted" numberOfLines={1} tabular>
-            {`루틴 ${run.index + 1}/${run.total}` + (run.next ? ` · 다음 ${run.next}` : '')}
+            {(paused ? '일시정지 · ' : '') + `루틴 ${run.index + 1}/${run.total}` + (run.next ? ` · 다음 ${run.next}` : '')}
           </Txt>
         </View>
         <Txt
           variant="smallStrong" tone="muted" tabular
-          accessibilityLabel={timed ? `${formatDuration(clock)} 남음` : `${formatDuration(clock)} 지남`}>
+          accessibilityLabel={(paused ? '일시정지, ' : '') + (timed ? `${formatDuration(clock)} 남음` : `${formatDuration(clock)} 지남`)}>
           {formatDuration(clock)}
         </Txt>
+        {routinePauseAvailable() ? (
+          <Pressable
+            accessibilityRole="button" accessibilityLabel={paused ? '루틴 다시 시작' : '루틴 일시정지'} hitSlop={6}
+            onPress={() => { haptic.tap(); toggleRoutinePause(paused); }}
+            style={({ pressed }) => [styles.action, { opacity: pressed ? 0.6 : 1 }]}>
+            <Txt variant="smallStrong" tone="muted">{paused ? '다시 시작' : '일시정지'}</Txt>
+          </Pressable>
+        ) : null}
         <Pressable
           accessibilityRole="button" accessibilityLabel={run.name + ' 완료'} hitSlop={6}
           onPress={() => { haptic.success(); finishRunStep(); }}
