@@ -60,13 +60,14 @@ export function CompletedEntriesCard({ entries, header, headerRight, open = true
     setInspecting(entry);
   };
 
-  return (
-    <SectionCard>
-      <View style={styles.headerRow}>
-        <View style={styles.headerLead}>{header}</View>
-        {selecting ? (
+  const headerLine = (
+    <View style={styles.headerRow}>
+      {selecting ? (
+        <>
+          <View style={[styles.headerLead, styles.selectedCount]}>
+            <Txt variant="smallStrong" tone="muted" tabular>{selectedEntries.length}개 선택됨</Txt>
+          </View>
           <View style={styles.selectActions}>
-            <Txt variant="caption" tone="muted" tabular>{selectedEntries.length}개 선택됨</Txt>
             <Pressable
               accessibilityRole="button" accessibilityLabel={allSelected ? '전체 해제' : '전체 선택'} hitSlop={8}
               onPress={() => {
@@ -100,7 +101,10 @@ export function CompletedEntriesCard({ entries, header, headerRight, open = true
               <Txt variant="caption" tone="muted" style={styles.strong}>닫기</Txt>
             </Pressable>
           </View>
-        ) : (
+        </>
+      ) : (
+        <>
+          <View style={styles.headerLead}>{header}</View>
           <View style={styles.selectActions}>
             {headerRight}
             {open ? (
@@ -115,9 +119,13 @@ export function CompletedEntriesCard({ entries, header, headerRight, open = true
               </Pressable>
             ) : null}
           </View>
-        )}
-      </View>
+        </>
+      )}
+    </View>
+  );
 
+  return (
+    <SectionCard header={headerLine}>
       {open ? entries.map((entry, index) => (
         <CompletedTaskRow
           key={entry.key} entry={entry} meta={metaOf?.(entry)} last={index === entries.length - 1}
@@ -137,8 +145,9 @@ export function CompletedEntriesCard({ entries, header, headerRight, open = true
 }
 
 const styles = StyleSheet.create({
-  headerRow: { flexDirection: 'row', alignItems: 'center', paddingRight: space.lg, minHeight: 40 },
-  headerLead: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingRight: space.lg, minHeight: 38 },
+  headerLead: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0 },
+  selectedCount: { paddingLeft: space.lg },
   selectActions: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   textBtn: { paddingHorizontal: 4, paddingVertical: 6 },
   strong: { fontWeight: '700' },
