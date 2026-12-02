@@ -94,7 +94,7 @@ internal object HiddenNotices {
 
   /** The newest message of a conversation, else the expanded text, else the text. */
   @Suppress("DEPRECATION")
-  private fun text(extras: Bundle): String {
+  internal fun text(extras: Bundle): String {
     val messages: Array<Parcelable>? = runCatching { extras.getParcelableArray(Notification.EXTRA_MESSAGES) }.getOrNull()
     val last = (messages?.lastOrNull() as? Bundle)?.getCharSequence("text")
     return (last ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))
@@ -190,7 +190,7 @@ internal object HiddenNotices {
     return entries.size
   }
 
-  private fun appIcon(context: Context, pkg: String): Bitmap? = runCatching {
+  internal fun appIcon(context: Context, pkg: String): Bitmap? = runCatching {
     val drawable = context.packageManager.getApplicationIcon(pkg)
     Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888).also { bitmap ->
       drawable.setBounds(0, 0, ICON_PX, ICON_PX)

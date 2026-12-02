@@ -85,10 +85,11 @@ fun main() {
 
   // Notifications.
   val allowedN = setOf("com.anthropic.claude", "com.workout", "com.android.dialer")
-  fun n(pkg: String, mode: QuietMode = QuietMode.HIDE, until: Long = now + 60_000, since: Long = now - 60_000,
-        ongoing: Boolean = false, clearable: Boolean = true, fgs: Boolean = false, category: String? = null,
-        media: Boolean = false, whenAt: Long = now) =
-    GuardRules.notice(NoticeInput(pkg, now, mode, until, since, allowedN, "com.ggumtak.dayframe", ongoing, clearable, fgs, category, media, whenAt))
+  fun n(pkg: String, mode: QuietMode = QuietMode.HIDE, until: Long = now + 60_000, preexisting: Boolean = false,
+        alertOnce: Boolean = false, ongoing: Boolean = false, clearable: Boolean = true, fgs: Boolean = false,
+        category: String? = null, media: Boolean = false) =
+    GuardRules.notice(NoticeInput(pkg, now, mode, until, preexisting, alertOnce, allowedN, "com.ggumtak.dayframe",
+      ongoing, clearable, fgs, category, media))
   check("notice: disallowed app, routine or focus", n("com.kakao.talk").action, NoticeAction.REMOVE)
   check("notice: allowed app", n("com.anthropic.claude").reason, "allowed")
   check("notice: Dayframe", n("com.ggumtak.dayframe").reason, "system")
@@ -99,11 +100,35 @@ fun main() {
   check("notice: foreground service", n("com.kakao.talk", fgs = true).reason, "ongoing")
   check("notice: media controls", n("com.spotify.music", media = true).reason, "media")
   check("notice: transport category", n("com.spotify.music", category = "transport").reason, "media")
-  check("notice: already in the list before", n("com.kakao.talk", whenAt = now - 3_600_000).reason, "older")
-  check("notice: when unset", n("com.kakao.talk", whenAt = 0L).action, NoticeAction.REMOVE)
+  // An app that updates one notification per conversation: a new message in a conversation that was already in the
+  // list when the stretch began alerts again, so it is removed; only a silent (alert-once) update is left.
+  check("notice: alerting update of an older one", n("com.instagram.android", preexisting = true).action, NoticeAction.REMOVE)
+  check("notice: silent update of an older one", n("com.instagram.android", preexisting = true, alertOnce = true).reason, "silent-update")
+  check("notice: new one asking to alert once", n("com.instagram.android", alertOnce = true).action, NoticeAction.REMOVE)
   check("notice: nothing running", n("com.kakao.talk", until = now).reason, "not-quiet")
   check("notice: setting off", n("com.kakao.talk", mode = QuietMode.OFF).reason, "off")
   check("notice: dnd mode leaves it", n("com.kakao.talk", mode = QuietMode.DND).reason, "dnd")
+  // Mirrors (허용 앱 알림만 받기 through Do Not Disturb).
+  fun m(pkg: String, isMirror: Boolean = false, intercepted: Boolean = true, ongoing: Boolean = false, clearable: Boolean = true,
+        fgs: Boolean = false, category: String? = null, media: Boolean = false, summary: Boolean = false, importance: Int = 4,
+        alertOnce: Boolean = false, seen: Boolean = false) =
+    GuardRules.mirror(MirrorInput(pkg, "com.ggumtak.dayframe", isMirror, allowedN + "com.ggumtak.dayframe", intercepted,
+      ongoing, clearable, fgs, category, media, summary, importance, alertOnce, seen))
+  check("mirror: allowed app, pop-up channel", m("com.anthropic.claude").action, MirrorAction.HIGH)
+  check("mirror: allowed app, sound-only channel", m("com.anthropic.claude", importance = 3).action, MirrorAction.SOUND)
+  check("mirror: allowed app, silent channel", m("com.anthropic.claude", importance = 2).reason, "quiet-channel")
+  check("mirror: disallowed app stays silent", m("com.instagram.android").reason, "silenced")
+  check("mirror: Dayframe's own alert is not mirrored", m("com.ggumtak.dayframe", isMirror = true).reason, "mirror")
+  check("mirror: Dayframe reminder is mirrored", m("com.ggumtak.dayframe").action, MirrorAction.HIGH)
+  check("mirror: not held back by DND", m("com.anthropic.claude", intercepted = false).reason, "not-held")
+  check("mirror: group summary", m("com.anthropic.claude", summary = true).reason, "summary")
+  check("mirror: ongoing", m("com.anthropic.claude", ongoing = true).reason, "ongoing")
+  check("mirror: media", m("com.anthropic.claude", media = true).reason, "media")
+  check("mirror: call", m("com.anthropic.claude", category = "call").reason, "call-alarm")
+  check("mirror: alert-once update already alerted", m("com.anthropic.claude", alertOnce = true, seen = true).reason, "alert-once")
+  check("mirror: alert-once first post", m("com.anthropic.claude", alertOnce = true).action, MirrorAction.HIGH)
+  check("mirror: alerting update", m("com.anthropic.claude", seen = true).action, MirrorAction.HIGH)
+
   check("mode: unknown id is hide", QuietMode.of("x"), QuietMode.HIDE)
   check("mode: dnd id", QuietMode.of("dnd"), QuietMode.DND)
   println(if (failures == 0) "ALL OK" else "$failures FAILED")

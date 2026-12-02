@@ -5,8 +5,8 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * The routine timer's alarm, the "완료" and "종료" buttons of its notification, the alarm that lets go of a run left
- * behind, a restart of the phone and an app update.
+ * The routine timer's alarm, the "완료", "일시정지" / "다시 시작" and "종료" buttons of its notification, the alarm that
+ * ends a pause left too long, the alarm that lets go of a run left behind, a restart of the phone and an app update.
  */
 class RoutineReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
@@ -16,6 +16,9 @@ class RoutineReceiver : BroadcastReceiver() {
           RoutineEngine.onStepEnd(context, intent.getIntExtra("index", -1), intent.getLongExtra("endsAt", 0L))
         RoutineEngine.ACTION_DONE -> RoutineEngine.completeCurrent(context)
         RoutineEngine.ACTION_STOP -> RoutineEngine.stop(context)
+        RoutineEngine.ACTION_PAUSE -> RoutineEngine.pause(context)
+        RoutineEngine.ACTION_RESUME -> RoutineEngine.resume(context)
+        RoutineEngine.ACTION_PAUSE_EXPIRED -> RoutineEngine.onPauseExpired(context, intent.getLongExtra("pausedAt", -1L))
         RoutineEngine.ACTION_DISARM, Intent.ACTION_MY_PACKAGE_REPLACED -> {
           RoutineEngine.syncQuiet(context)
           FocusGuardService.dismissBlock()

@@ -82,9 +82,15 @@ export function parseDone(raw: string | null | undefined): DoneStep[] {
 export interface RunState {
   active: boolean; index: number; total: number; id: string; name: string; app: string;
   startedAt: number; endsAt: number; next: string;
+  /** When the routine in progress was paused (0: running). */
+  pausedAt: number;
+  /** A paused timed routine's time left, in ms. */
+  remaining: number;
 }
 
-export const IDLE_RUN: RunState = { active: false, index: 0, total: 0, id: '', name: '', app: '', startedAt: 0, endsAt: 0, next: '' };
+export const IDLE_RUN: RunState = {
+  active: false, index: 0, total: 0, id: '', name: '', app: '', startedAt: 0, endsAt: 0, next: '', pausedAt: 0, remaining: 0,
+};
 
 export function parseRunState(raw: string | null | undefined): RunState {
   try {
@@ -93,8 +99,22 @@ export function parseRunState(raw: string | null | undefined): RunState {
     return {
       active: true, index: Number(value.index) || 0, total: Number(value.total) || 1, id: value.id, name: String(value.name ?? ''),
       app: String(value.app ?? ''), startedAt: Number(value.startedAt) || 0, endsAt: Number(value.endsAt) || 0, next: String(value.next ?? ''),
+      pausedAt: Number(value.pausedAt) || 0, remaining: Math.max(0, Number(value.remaining) || 0),
     };
   } catch {
     return IDLE_RUN;
   }
+}
+
+/**
+ * Seconds the routine bar shows at `now`: time left of a timed routine, or time spent on one that lasts until 완료.
+ * Paused, the clock stands still: the time left when it paused, or the time spent until then.
+ */
+export function runClockSeconds(run: RunState, now: number): number {
+  if (!run.active) return 0;
+  const timed = run.endsAt > 0;
+  if (run.pausedAt > 0) return Math.max(0, Math.round((timed ? run.remaining : run.pausedAt - run.startedAt) / 1000));
+  // `now` may be a second older than the routine that just began; never before its start.
+  const at = Math.max(now, run.startedAt);
+  return Math.max(0, Math.round((timed ? run.endsAt - at : at - run.startedAt) / 1000));
 }

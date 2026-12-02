@@ -27,6 +27,10 @@ internal object RoutineEngine {
   const val ACTION_DONE = "com.ggumtak.dayframe.focusguard.ROUTINE_DONE"
   const val ACTION_STOP = "com.ggumtak.dayframe.focusguard.ROUTINE_STOP"
   const val ACTION_DISARM = "com.ggumtak.dayframe.focusguard.ROUTINE_DISARM"
+  const val ACTION_PAUSE = "com.ggumtak.dayframe.focusguard.ROUTINE_PAUSE"
+  const val ACTION_RESUME = "com.ggumtak.dayframe.focusguard.ROUTINE_RESUME"
+  const val ACTION_PAUSE_EXPIRED = "com.ggumtak.dayframe.focusguard.ROUTINE_PAUSE_EXPIRED"
+  private const val REQ_PAUSE_EXPIRED = 42302
   private const val LIVE_RECEIVER = "com.ggumtak.dayframe.focuslive.FocusLiveActionReceiver"
   private const val LIVE_SHOW = "com.ggumtak.dayframe.focuslive.ROUTINE_SHOW"
   private const val LIVE_DISMISS = "com.ggumtak.dayframe.focuslive.ROUTINE_DISMISS"
@@ -45,6 +49,10 @@ internal object RoutineEngine {
   @Volatile private var launchable: Set<String> = emptySet()
   /** The owner's 허용 앱 list, kept with or without a run (focus sessions let their notifications through too). */
   @Volatile private var common: Set<String> = emptySet()
+  /** When the routine in progress was paused (0: running). */
+  @Volatile private var pausedAt = 0L
+  /** A timed routine's time left when it was paused. */
+  @Volatile private var remaining = 0L
 
   private fun prefs(context: Context): SharedPreferences =
     context.getSharedPreferences("routine-run", Context.MODE_PRIVATE)
@@ -61,6 +69,8 @@ internal object RoutineEngine {
       allowed = prefs.getStringSet("allowed", emptySet()).orEmpty().toSet()
       launchable = prefs.getStringSet("launchable", emptySet()).orEmpty().toSet()
       common = prefs.getStringSet("common", emptySet()).orEmpty().toSet()
+      pausedAt = prefs.getLong("pausedAt", 0L)
+      remaining = prefs.getLong("remaining", 0L)
       loaded = true
     }
   }
@@ -88,9 +98,22 @@ internal object RoutineEngine {
    */
   fun isArmed(context: Context, now: Long = System.currentTimeMillis()): Boolean = now < armedUntil(context)
 
-  /** Until when the run in progress closes apps (0: no run). */
+  /** Until when the run in progress closes apps (0: no run, or paused: the owner needs the phone for something else). */
   fun armedUntil(context: Context): Long =
-    if (isActive(context)) GuardRules.runArmedUntil(startedAt, endsAt) else 0L
+    if (isActive(context) && pausedAt == 0L) GuardRules.runArmedUntil(startedAt, endsAt) else 0L
+
+  /**
+   * Until when the run keeps notifications quiet: while it closes apps; while paused only with 휴식 · 일시정지 중에도
+   * 숨기기 (`spanPauses`), and then at most until the pause runs out.
+   */
+  fun quietUntil(context: Context, spanPauses: Boolean): Long {
+    if (!isActive(context)) return 0L
+    if (pausedAt == 0L) return armedUntil(context)
+    return if (spanPauses) pausedAt + GuardRules.ROUTINE_PAUSE_MS else 0L
+  }
+
+  /** Whether the routine in progress is paused. */
+  fun isPaused(context: Context): Boolean = isActive(context) && pausedAt != 0L
 
   /** The run as the window guard sees it (`armedUntil` 0: none). Only apps one can launch are ever closed. */
   fun guard(context: Context): RunGuard = RunGuard(
@@ -155,12 +178,89 @@ internal object RoutineEngine {
     val app = context.applicationContext
     if (!isActive(app)) return
     val step = current() ?: return
-    val now = System.currentTimeMillis()
+    // Finished while paused: it ended when the pause began (paused time never counts as routine time).
+    val endedAt = if (pausedAt != 0L) pausedAt else System.currentTimeMillis()
     val done = JSONArray(prefs(app).getString("done", "[]"))
-    done.put(JSONObject().put("id", step.id).put("startedAt", startedAt).put("endedAt", now).put("seconds", step.seconds))
+    done.put(JSONObject().put("id", step.id).put("startedAt", startedAt).put("endedAt", endedAt).put("seconds", step.seconds))
     prefs(app).edit().putString("done", done.toString()).apply()
+    clearPause(app)
     index += 1
     if (index < steps.size) begin(app) else end(app, finished = true)
+  }
+
+  /**
+   * Pauses the routine in progress: a timed one keeps its time left, the alarm that would end it is cancelled, apps
+   * are no longer closed (the owner needs the phone for something else) and notifications follow 휴식 · 일시정지 중에도
+   * 숨기기. A pause left for `GuardRules.ROUTINE_PAUSE_MS` ends the run, as 종료 does.
+   */
+  @Synchronized
+  fun pause(context: Context) {
+    val app = context.applicationContext
+    if (!isActive(app) || pausedAt != 0L) return
+    val step = current() ?: return
+    val now = System.currentTimeMillis()
+    pausedAt = now
+    remaining = if (endsAt > 0) (endsAt - now).coerceAtLeast(0L) else 0L
+    prefs(app).edit().putLong("pausedAt", pausedAt).putLong("remaining", remaining).apply()
+    cancelAlarm(app)
+    schedulePauseExpiry(app, now + GuardRules.ROUTINE_PAUSE_MS)
+    showNotification(app, step)
+    FocusGuardService.refresh()
+    syncQuiet(app)
+    runCatching { GuardLog.mark(app, now, "ROUTINE_PAUSED ${remaining / 1000}s left") }
+    runCatching { onChange?.invoke() }
+  }
+
+  /** Carries on where the pause left off: the same time left, the alarm, the closed apps and quiet notifications. */
+  @Synchronized
+  fun resume(context: Context) {
+    val app = context.applicationContext
+    if (!isActive(app) || pausedAt == 0L) return
+    val step = current() ?: return
+    val now = System.currentTimeMillis()
+    // The paused stretch is left out of the routine's time.
+    startedAt += (now - pausedAt).coerceAtLeast(0L)
+    endsAt = if (step.seconds > 0) now + remaining else 0L
+    clearPause(app)
+    prefs(app).edit().putLong("startedAt", startedAt).putLong("endsAt", endsAt).apply()
+    if (endsAt > 0) scheduleAlarm(app, endsAt)
+    showNotification(app, step)
+    FocusGuardService.refresh()
+    syncQuiet(app)
+    runCatching { GuardLog.mark(app, now, "ROUTINE_RESUMED") }
+    runCatching { onChange?.invoke() }
+  }
+
+  /** The pause ran out (`forPausedAt` tells the pause apart from a later one): the run ends, as 종료 ends it. */
+  fun onPauseExpired(context: Context, forPausedAt: Long) {
+    load(context)
+    if (!isActive(context) || pausedAt == 0L || pausedAt != forPausedAt) return
+    runCatching { GuardLog.mark(context, System.currentTimeMillis(), "ROUTINE_PAUSE_EXPIRED stopped") }
+    stop(context)
+  }
+
+  private fun clearPause(context: Context) {
+    if (pausedAt == 0L && remaining == 0L) return
+    cancelPauseExpiry(context)
+    pausedAt = 0L
+    remaining = 0L
+    prefs(context).edit().remove("pausedAt").remove("remaining").apply()
+  }
+
+  private fun pauseExpiryIntent(context: Context, forPausedAt: Long): PendingIntent = PendingIntent.getBroadcast(
+    context, REQ_PAUSE_EXPIRED,
+    Intent(context, RoutineReceiver::class.java).setAction(ACTION_PAUSE_EXPIRED).putExtra("pausedAt", forPausedAt),
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+  )
+
+  private fun schedulePauseExpiry(context: Context, at: Long) {
+    val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+    runCatching { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pauseExpiryIntent(context, pausedAt)) }
+  }
+
+  private fun cancelPauseExpiry(context: Context) {
+    val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+    runCatching { alarms.cancel(pauseExpiryIntent(context, 0L)) }
   }
 
   /** The owner ends the run early; the routine in progress is not counted. */
@@ -173,6 +273,7 @@ internal object RoutineEngine {
 
   private fun begin(context: Context) {
     val step = current() ?: return
+    clearPause(context)
     startedAt = System.currentTimeMillis()
     endsAt = if (step.seconds > 0) startedAt + step.seconds * 1000 else 0L
     prefs(context).edit().putInt("index", index).putLong("startedAt", startedAt).putLong("endsAt", endsAt).apply()
@@ -187,6 +288,7 @@ internal object RoutineEngine {
 
   private fun end(context: Context, finished: Boolean) {
     cancelAlarm(context)
+    clearPause(context)
     steps = emptyList()
     index = 0
     startedAt = 0L
@@ -200,7 +302,10 @@ internal object RoutineEngine {
     runCatching { onChange?.invoke() }
   }
 
-  /** `{ active, index, total, id, name, app, startedAt, endsAt, next }` for the app's screens. */
+  /**
+   * `{ active, index, total, id, name, app, startedAt, endsAt, next, pausedAt, remaining }` for the app's screens
+   * (`pausedAt` 0: running; `remaining`: a paused timed routine's time left, in ms).
+   */
   fun stateJson(context: Context): String {
     load(context)
     val step = current()
@@ -209,6 +314,7 @@ internal object RoutineEngine {
       state.put("index", index).put("total", steps.size).put("id", step.id).put("name", step.name)
         .put("app", step.app ?: "").put("startedAt", startedAt).put("endsAt", endsAt)
         .put("next", steps.getOrNull(index + 1)?.name ?: "")
+        .put("pausedAt", pausedAt).put("remaining", remaining)
     }
     return state.toString()
   }
@@ -234,7 +340,8 @@ internal object RoutineEngine {
   /** The alarm of a routine that was already left behind (stopped, finished by hand) must not end the next one. */
   fun onStepEnd(context: Context, forIndex: Int, forEndsAt: Long) {
     load(context)
-    if (isActive(context) && forIndex == index && forEndsAt == endsAt && endsAt > 0) completeCurrent(context)
+    // A paused routine's alarm was cancelled; one that fires anyway must not finish it.
+    if (isActive(context) && pausedAt == 0L && forIndex == index && forEndsAt == endsAt && endsAt > 0) completeCurrent(context)
   }
 
   private fun showNotification(context: Context, step: RoutineStep) {
@@ -245,7 +352,20 @@ internal object RoutineEngine {
       .putExtra("subtitle", if (next != null) "다음: $next" else "마지막 루틴")
       .putExtra("timed", endsAt > 0)
       .putExtra("target", if (endsAt > 0) endsAt else startedAt)
+    if (pausedAt != 0L) {
+      // A stopped clock: the time left of a timed routine, or the time spent so far on one that waits for 완료.
+      intent.putExtra("paused", true).putExtra("pausedText", clockText(if (endsAt > 0) remaining else pausedAt - startedAt))
+    }
     context.sendBroadcast(intent)
+  }
+
+  /** "8:50", "1:02:05". */
+  private fun clockText(ms: Long): String {
+    val total = (ms.coerceAtLeast(0L) + 999) / 1000
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
   }
 
   fun launch(context: Context, pkg: String) {

@@ -77,6 +77,16 @@ class FocusGuardModule : Module() {
     Function("setQuietMode") { mode: String ->
       QuietController.setMode(context, mode)
     }
+    // 휴식 · 일시정지 중에도 숨기기: whether a paused routine run keeps notifications quiet.
+    Function("setQuietBreaks") { span: Boolean ->
+      QuietController.setSpanPauses(context, span)
+    }
+    Function("routinePause") {
+      RoutineEngine.pause(context)
+    }
+    Function("routineResume") {
+      RoutineEngine.resume(context)
+    }
     // The focus stretch in progress ends at this instant (0: none, paused, or on a break).
     Function("setFocusQuietUntil") { until: Double ->
       QuietController.setFocusUntil(context, until.toLong())
@@ -95,6 +105,33 @@ class FocusGuardModule : Module() {
     }
     Function("listenerEnabled") {
       NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    }
+    // How 집중 · 루틴 중 알림 works on this phone now: "mirror" (Do Not Disturb + Dayframe alerts for allowed apps),
+    // "hide" (fallback: put away as they arrive), "dnd" or "off".
+    Function("quietStatus") {
+      QuietController.status(context)
+    }
+    // Whether Dayframe's alerts for allowed apps may pass Do Not Disturb (needs 방해 금지 접근, Android 9+).
+    Function("mirrorReady") {
+      MirrorNotices.ready(context)
+    }
+    // The phone's own Do Not Disturb settings (its per-app exceptions live there).
+    Function("openZenSettings") {
+      val activity = appContext.throwingActivity
+      val attempts = listOf(
+        Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS),
+        Intent("android.settings.ZEN_MODE_SETTINGS"),
+        Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS),
+      )
+      attempts.firstOrNull { intent -> runCatching { activity.startActivity(intent) }.isSuccess } != null
+    }
+    // Allowed is not bound: when the listener is allowed but Android has not connected it, it is asked to.
+    Function("listenerConnected") {
+      val connected = RoutineNotificationListener.connected()
+      if (!connected && NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)) {
+        RoutineNotificationListener.rebindIfNeeded(context, System.currentTimeMillis())
+      }
+      connected
     }
     Function("openListenerSettings") {
       val activity = appContext.throwingActivity

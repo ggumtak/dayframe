@@ -13,7 +13,7 @@ import type { Habit, HabitLog } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import guard from '../../../modules/focus-app-guard';
-import { IDLE_RUN, parseRunState, type PlanHabit, type RunState, runSteps, type RunStep } from './plan';
+import { IDLE_RUN, parseRunState, type PlanHabit, runClockSeconds, type RunState, runSteps, type RunStep } from './plan';
 import { routineApps } from './store';
 
 /** True on an APK that has the routine engine (2.2.0 and later). */
@@ -84,18 +84,16 @@ export function useRoutineRun(): RunState {
   );
 }
 
-/** Seconds left of a timed routine, or seconds spent on one that lasts until it is marked done. */
+/** Seconds left of a timed routine, or seconds spent on one that lasts until it is marked done; still while paused. */
 export function useRunClock(run: RunState): number {
   const [now, setNow] = useState(() => Date.now());
+  const ticking = run.active && run.pausedAt === 0;
   useEffect(() => {
-    if (!run.active) return undefined;
+    if (!ticking) return undefined;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [run.active, run.id, run.startedAt]);
-  if (!run.active) return 0;
-  // `now` may be a second older than the routine that just began; never before its start.
-  const at = Math.max(now, run.startedAt);
-  return Math.max(0, Math.round((run.endsAt > 0 ? run.endsAt - at : at - run.startedAt) / 1000));
+  }, [ticking, run.id, run.startedAt]);
+  return runClockSeconds(run, now);
 }
 
 /** Today's habits as the run planner sees them, from what is already loaded. */
@@ -153,5 +151,19 @@ export function finishRunStep(): void {
 
 export function stopRoutineRun(): void {
   try { guard?.routineStop?.(); } catch { /* Nothing to stop. */ }
+  refreshRun();
+}
+
+/** True on an APK whose routine engine can pause. */
+export const routinePauseAvailable = (): boolean => !!guard?.routinePause;
+
+/** Pauses the routine in progress (apps open freely; it ends by itself if left paused for an hour), or resumes it. */
+export function toggleRoutinePause(paused: boolean): void {
+  try {
+    if (paused) guard?.routineResume?.();
+    else guard?.routinePause?.();
+  } catch {
+    // Nothing to pause or resume.
+  }
   refreshRun();
 }

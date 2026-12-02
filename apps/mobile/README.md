@@ -35,8 +35,8 @@ npm test            # 단위 테스트(색 · 대비 · 문구 규칙 검사 포
 | `src/lib` | API 클라이언트, 인증, 날짜 계산 |
 | `modules/apk-installer` | Android 전용 네이티브 모듈: 설치 권한 확인, APK 서명·버전 검사, 설치 화면 열기 |
 | `modules/focus-live-notification` | Android 전용: 집중 타이머 알림과 상태바 타이머(Android 16부터, 갤럭시는 One UI 8.5부터) |
-| `modules/focus-dnd` | Android 전용: 집중하는 동안 방해금지 켜기, 끝나는 시각에 알람으로 끄기 |
-| `modules/focus-app-guard` | Android 전용: 뽀모도로·루틴 중 선택한 앱 차단(접근성 서비스), 루틴 실행, 집중 · 루틴 중 알림 숨기기와 되돌려 놓기(알림 접근) |
+| `modules/focus-dnd` | Android 전용: 방해금지 권한 확인·설정 열기(집중·루틴 중 방해금지는 focus-app-guard가 맡음) |
+| `modules/focus-app-guard` | Android 전용: 뽀모도로·루틴 중 선택한 앱 차단(접근성 서비스), 루틴 실행, 집중 · 루틴 중 알림: 방해금지와 허용 앱 대신 알림(방해 금지 접근), 없으면 숨기기와 되돌려 놓기(알림 접근) |
 | `modules/widget-quick-add` | Android 전용: 홈 화면 위젯에서 여는 빠른 추가 창 |
 | `modules/hardware-keys` | Android 전용: 물리 키보드 단축키 |
 

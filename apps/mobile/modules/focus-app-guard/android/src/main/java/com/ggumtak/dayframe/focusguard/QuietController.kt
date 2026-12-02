@@ -10,6 +10,9 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Other apps' notifications while focusing (a focus stretch of any mode, or the whole session with 휴식 · 일시정지
@@ -35,6 +38,11 @@ internal object QuietController {
   private const val KEY_FOCUS_UNTIL = "focusUntil"
   private const val KEY_SINCE = "since"
   private const val KEY_DND = "dnd"
+  /** Keys of the notifications in the list when the quiet stretch began (keys only, no content). */
+  private const val KEY_PREEXISTING = "preexisting"
+  /** The owner's Do Not Disturb policy, saved while Dayframe's quiet policy is in place. */
+  private const val KEY_SAVED_POLICY = "savedPolicy"
+  private const val KEY_SPAN_PAUSES = "spanPauses"
   /** Where an earlier build kept the titles of what it put away; never written any more, removed on sight. */
   private const val KEY_LEGACY_HIDDEN = "hidden"
 
@@ -48,8 +56,9 @@ internal object QuietController {
 
   fun setMode(context: Context, id: String) {
     val next = QuietMode.of(id)
-    if (next == mode(context)) return
+    if (next == mode(context) && prefs(context).contains(KEY_MODE)) return
     prefs(context).edit().putString(KEY_MODE, next.id).apply()
+    log(context, System.currentTimeMillis(), "QUIET_MODE ${next.id}")
     sync(context)
   }
 
@@ -59,13 +68,23 @@ internal object QuietController {
     val capped = if (until <= now) 0L else minOf(until, now + GuardRules.FOCUS_QUIET_MAX_MS)
     if (capped == focusUntil(context)) return
     prefs(context).edit().putLong(KEY_FOCUS_UNTIL, capped).apply()
+    log(context, now, if (capped > 0L) "FOCUS_QUIET until ${clock(capped)}" else "FOCUS_QUIET none")
     sync(context)
   }
 
   fun focusUntil(context: Context): Long = prefs(context).getLong(KEY_FOCUS_UNTIL, 0L)
 
   private fun routineUntil(context: Context, now: Long): Long =
-    RoutineEngine.armedUntil(context).takeIf { it > now } ?: 0L
+    RoutineEngine.quietUntil(context, spanPauses(context)).takeIf { it > now } ?: 0L
+
+  /** 휴식 · 일시정지 중에도 숨기기, as JavaScript last said (it decides the focus deadline itself; a run's pause here). */
+  private fun spanPauses(context: Context): Boolean = prefs(context).getBoolean(KEY_SPAN_PAUSES, false)
+
+  fun setSpanPauses(context: Context, span: Boolean) {
+    if (prefs(context).contains(KEY_SPAN_PAUSES) && span == spanPauses(context)) return
+    prefs(context).edit().putBoolean(KEY_SPAN_PAUSES, span).apply()
+    sync(context)
+  }
 
   /** Until when a focus stretch or a routine run keeps notifications quiet (0 or past: neither). */
   fun quietUntil(context: Context, now: Long = System.currentTimeMillis()): Long =
@@ -93,17 +112,52 @@ internal object QuietController {
     val now = System.currentTimeMillis()
     val until = quietUntil(app, now)
     val active = until > now
-    if (active && prefs.getLong(KEY_SINCE, 0L) == 0L) prefs.edit().putLong(KEY_SINCE, now).apply()
-    syncDnd(app, prefs, active && mode(app) == QuietMode.DND)
+    val wasActive = prefs.getLong(KEY_SINCE, 0L) != 0L
+    if (active && !wasActive) {
+      // What is in the list as the stretch begins is left alone unless it alerts again.
+      val keys = RoutineNotificationListener.activeKeys()
+      prefs.edit().putLong(KEY_SINCE, now).putStringSet(KEY_PREEXISTING, keys.orEmpty()).apply()
+      val source = if (routineUntil(app, now) > now) "routine" else "focus"
+      log(app, now, "QUIET_ON ${mode(app).id} $source until ${clock(until)}" +
+        if (keys == null) " listener-not-connected" else " existing ${keys.size}")
+    }
+    val mode = mode(app)
+    // 허용 앱 알림만 받기 works through Do Not Disturb when Dayframe's alert channels may pass it; else it falls back
+    // to putting other apps' notifications away as they arrive.
+    val mirror = active && mode == QuietMode.HIDE && MirrorNotices.ready(app)
+    if (active && mirror != mirrorReady) log(app, now, if (mirror) "MIRROR_READY" else "MIRROR_UNAVAILABLE fallback-hide")
+    mirrorReady = mirror
+    syncDnd(app, prefs, active && (mode == QuietMode.DND || mirror))
     if (active) {
+      if (mode != QuietMode.OFF) RoutineNotificationListener.rebindIfNeeded(app, now)
       scheduleDisarm(app, until)
       return
     }
     cancelDisarm(app)
-    prefs.edit().putLong(KEY_SINCE, 0L).apply()
+    if (wasActive) {
+      prefs.edit().putLong(KEY_SINCE, 0L).remove(KEY_PREEXISTING).apply()
+      log(app, now, "QUIET_OFF")
+    }
+    MirrorNotices.clearAll(app)
     val restored = runCatching { HiddenNotices.restore(app) }.getOrDefault(0)
-    if (restored > 0) runCatching { GuardLog.mark(app, now, "RESTORED $restored") }
+    if (restored > 0) log(app, now, "RESTORED $restored")
   }
+
+  /** Whether the stretch in progress uses Do Not Disturb with Dayframe's alerts for allowed apps (set by `sync`). */
+  @Volatile private var mirrorReady = false
+
+  /** How 집중 · 루틴 중 알림 works on this phone right now: "mirror", "hide" (the fallback), "dnd" or "off". */
+  fun status(context: Context): String = when (mode(context)) {
+    QuietMode.OFF -> "off"
+    QuietMode.DND -> "dnd"
+    QuietMode.HIDE -> if (MirrorNotices.ready(context)) "mirror" else "hide"
+  }
+
+  private fun log(context: Context, now: Long, what: String) {
+    runCatching { GuardLog.mark(context, now, what) }
+  }
+
+  private fun clock(at: Long): String = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date(at))
 
   private fun syncDnd(app: Context, prefs: SharedPreferences, wanted: Boolean) {
     val engaged = prefs.getBoolean(KEY_DND, false)
@@ -111,12 +165,17 @@ internal object QuietController {
     val granted = runCatching { manager.isNotificationPolicyAccessGranted }.getOrDefault(false)
     if (wanted) {
       if (!engaged && granted && manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL) {
+        applyQuietPolicy(app, manager, prefs)
         runCatching { manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY) }
           .onSuccess { prefs.edit().putBoolean(KEY_DND, true).apply() }
+          .onFailure { restorePolicy(manager, prefs) }
       }
       return
     }
-    if (!engaged) return
+    if (!engaged) {
+      restorePolicy(manager, prefs)
+      return
+    }
     prefs.edit().putBoolean(KEY_DND, false).apply()
     if (!granted) return
     // From Android 15 (API 35) this only ends the mode this app started. Before that it is global, so it is
@@ -124,7 +183,58 @@ internal object QuietController {
     if (Build.VERSION.SDK_INT >= 35 || manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_PRIORITY) {
       runCatching { manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL) }
     }
+    restorePolicy(manager, prefs)
   }
+
+  /**
+   * The Do Not Disturb rules while quiet: calls, repeat callers, alarms and system sounds as the owner has them,
+   * media always (music, videos, a meditation keep their sound), nothing else; and no pop-ups, full-screen alerts or
+   * lights for what it holds back, which stays in the notification list. Channels that may pass Do Not Disturb (the
+   * owner's own app exceptions, Dayframe's alerts) still do.
+   *
+   * Before Android 15 this is the phone's own Do Not Disturb policy, so the owner's is saved first and put back when
+   * the stretch ends; from Android 15 it is the policy of Dayframe's own mode, and saving it does no harm.
+   */
+  private fun applyQuietPolicy(app: Context, manager: NotificationManager, prefs: SharedPreferences) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+    runCatching {
+      val current = manager.notificationPolicy
+      if (!prefs.contains(KEY_SAVED_POLICY)) prefs.edit().putString(KEY_SAVED_POLICY, policyJson(current)).apply()
+      val keep = NotificationManager.Policy.PRIORITY_CATEGORY_CALLS or NotificationManager.Policy.PRIORITY_CATEGORY_REPEAT_CALLERS or
+        NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS or NotificationManager.Policy.PRIORITY_CATEGORY_SYSTEM
+      val categories = (current.priorityCategories and keep) or NotificationManager.Policy.PRIORITY_CATEGORY_MEDIA
+      val effects = NotificationManager.Policy.SUPPRESSED_EFFECT_PEEK or
+        NotificationManager.Policy.SUPPRESSED_EFFECT_FULL_SCREEN_INTENT or NotificationManager.Policy.SUPPRESSED_EFFECT_LIGHTS
+      manager.notificationPolicy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        NotificationManager.Policy(categories, current.priorityCallSenders, current.priorityMessageSenders, effects,
+          NotificationManager.Policy.CONVERSATION_SENDERS_NONE)
+      } else {
+        NotificationManager.Policy(categories, current.priorityCallSenders, current.priorityMessageSenders, effects)
+      }
+    }.onFailure { log(app, System.currentTimeMillis(), "POLICY_FAILED") }
+  }
+
+  /** Puts the owner's Do Not Disturb policy back, exactly as it was saved. */
+  private fun restorePolicy(manager: NotificationManager, prefs: SharedPreferences) {
+    val saved = prefs.getString(KEY_SAVED_POLICY, null) ?: return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      runCatching {
+        val json = org.json.JSONObject(saved)
+        manager.notificationPolicy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          NotificationManager.Policy(json.getInt("c"), json.getInt("call"), json.getInt("msg"), json.getInt("fx"), json.getInt("conv"))
+        } else {
+          NotificationManager.Policy(json.getInt("c"), json.getInt("call"), json.getInt("msg"), json.getInt("fx"))
+        }
+      }
+    }
+    prefs.edit().remove(KEY_SAVED_POLICY).apply()
+  }
+
+  private fun policyJson(policy: NotificationManager.Policy): String = org.json.JSONObject()
+    .put("c", policy.priorityCategories).put("call", policy.priorityCallSenders).put("msg", policy.priorityMessageSenders)
+    .put("fx", policy.suppressedVisualEffects)
+    .put("conv", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) policy.priorityConversationSenders else 0)
+    .toString()
 
   /** Apps whose notifications always come through while quiet: Dayframe, the 허용 앱 list, a run's routine apps, phone and system. */
   private fun allowed(context: Context, now: Long, routine: Boolean): Set<String> {
@@ -138,20 +248,86 @@ internal object QuietController {
     return result
   }
 
-  /** A notification was posted (`listener` is the connected notification listener). */
-  fun onPosted(listener: NotificationListenerService, sbn: StatusBarNotification) {
+  private fun label(context: Context, pkg: String): String = runCatching {
+    val pm = context.packageManager
+    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+  }.getOrDefault(pkg)
+
+  /** A notification went away: Dayframe's alert for it goes too. */
+  fun onRemoved(listener: NotificationListenerService, sbn: StatusBarNotification) {
+    if (sbn.packageName == listener.packageName && MirrorNotices.isMirrorChannel(sbn.notification?.channelId)) return
+    MirrorNotices.remove(listener, sbn.key)
+  }
+
+  /**
+   * A notification was posted (`listener` is the connected notification listener; `ranking` is what Android decided
+   * for it: whether Do Not Disturb held it back, and how loud its channel is).
+   */
+  fun onPosted(listener: NotificationListenerService, sbn: StatusBarNotification, ranking: NotificationListenerService.Ranking?) {
     val now = System.currentTimeMillis()
+    val quietUntil = quietUntil(listener, now)
+    val manager = listener.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    val dndOn = manager != null && manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+    if (quietUntil > now && mirrorReady && mode(listener) == QuietMode.HIDE && dndOn) {
+      mirror(listener, sbn, ranking, now)
+      return
+    }
+    hide(listener, sbn, now)
+  }
+
+  /** 허용 앱 알림만 받기 through Do Not Disturb: alerts in place of allowed apps; everything else stays silent. */
+  private fun mirror(listener: NotificationListenerService, sbn: StatusBarNotification, ranking: NotificationListenerService.Ranking?, now: Long) {
+    val pkg = sbn.packageName ?: return
+    val notification = sbn.notification ?: return
+    val prefs = prefs(listener)
+    val extras = notification.extras
+    val media = extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true ||
+      extras?.getString(Notification.EXTRA_TEMPLATE)?.contains("MediaStyle") == true
+    val alertOnce = notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0
+    val verdict = GuardRules.mirror(
+      MirrorInput(
+        pkg = pkg, own = listener.packageName,
+        isMirror = pkg == listener.packageName && MirrorNotices.isMirrorChannel(notification.channelId),
+        allowed = allowed(listener, now, routineUntil(listener, now) > now),
+        // Without a ranking, assume it was held back (Do Not Disturb is on and it is not ours).
+        intercepted = ranking?.matchesInterruptionFilter()?.not() ?: true,
+        ongoing = sbn.isOngoing, clearable = sbn.isClearable,
+        foregroundService = notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0,
+        category = notification.category, media = media,
+        groupSummary = notification.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+        importance = ranking?.importance ?: NotificationManager.IMPORTANCE_DEFAULT,
+        alertOnce = alertOnce,
+        seenBefore = MirrorNotices.alertedFor(sbn.key) || sbn.key in prefs.getStringSet(KEY_PREEXISTING, emptySet()).orEmpty(),
+      ),
+    )
+    if (verdict.action != MirrorAction.NONE) {
+      runCatching { MirrorNotices.post(listener, sbn, label(listener, pkg), popup = verdict.action == MirrorAction.HIGH) }
+    }
+    // Package, action and rule only: never a title or text.
+    if (verdict.reason != "mirror") {
+      runCatching {
+        GuardLog.notification(listener, now, pkg, if (verdict.action == MirrorAction.NONE) "not-mirrored" else "mirrored", verdict.reason)
+      }
+    }
+  }
+
+  /** 허용 앱 알림만 받기 without Do Not Disturb (the fallback): other apps' notifications are put away as they arrive. */
+  private fun hide(listener: NotificationListenerService, sbn: StatusBarNotification, now: Long) {
     val until = quietUntil(listener, now)
     val prefs = prefs(listener)
+    val pkg = sbn.packageName ?: return
+    val notification = sbn.notification ?: return
     if (until <= now) {
       // The end alarm may be late: Do Not Disturb and the hidden notifications are put right on the next one.
       if (prefs.getLong(KEY_SINCE, 0L) != 0L || prefs.getBoolean(KEY_DND, false) || HiddenNotices.count(listener) > 0) {
         sync(listener)
       }
+      // Logged too, so a notification that came through shows whether anything was quiet at that moment.
+      if (pkg != listener.packageName) {
+        runCatching { GuardLog.notification(listener, now, pkg, "kept", if (mode(listener) == QuietMode.OFF) "off" else "not-quiet") }
+      }
       return
     }
-    val pkg = sbn.packageName ?: return
-    val notification = sbn.notification ?: return
     val routine = routineUntil(listener, now) > now
     val extras = notification.extras
     val media = extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true ||
@@ -159,29 +335,32 @@ internal object QuietController {
     val verdict = GuardRules.notice(
       NoticeInput(
         pkg = pkg, now = now, mode = mode(listener), quietUntil = until,
-        quietSince = prefs.getLong(KEY_SINCE, 0L).takeIf { it > 0L } ?: now,
+        preexisting = sbn.key in prefs.getStringSet(KEY_PREEXISTING, emptySet()).orEmpty(),
+        alertOnce = notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0,
         allowed = allowed(listener, now, routine), own = listener.packageName,
         ongoing = sbn.isOngoing, clearable = sbn.isClearable,
         foregroundService = notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0,
-        category = notification.category, media = media, `when` = notification.`when`,
+        category = notification.category, media = media,
       ),
     )
     var removed = false
+    var failed = false
     if (verdict.action == NoticeAction.REMOVE) {
       // Kept first, so nothing is lost if removing it fails halfway.
-      val label = runCatching {
-        val pm = listener.packageManager
-        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-      }.getOrDefault(pkg)
-      val kept = runCatching { HiddenNotices.keep(listener, sbn, label, if (routine) "routine" else "focus", now) }.getOrNull()
+      val kept = runCatching { HiddenNotices.keep(listener, sbn, label(listener, pkg), if (routine) "routine" else "focus", now) }.getOrNull()
       removed = runCatching { listener.cancelNotification(sbn.key) }.isSuccess
+      failed = !removed
       // Still in the list: nothing to put back later.
       if (!removed && kept != null) runCatching { HiddenNotices.forget(listener, kept) }
     }
     // Package, action and rule only: never a title or text.
-    runCatching {
-      GuardLog.notification(listener, now, pkg, if (removed) "removed" else if (verdict.reason == "dnd") "dnd" else "kept", verdict.reason)
+    val action = when {
+      removed -> "removed"
+      failed -> "cancel-failed"
+      verdict.reason == "dnd" -> "dnd"
+      else -> "kept"
     }
+    runCatching { GuardLog.notification(listener, now, pkg, action, verdict.reason) }
   }
 
   private fun disarmIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(

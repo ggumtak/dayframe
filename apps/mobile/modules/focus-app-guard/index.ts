@@ -19,7 +19,12 @@ interface FocusGuard {
   /** Finishes the routine in progress and moves on to the next one. */
   routineDone?(): void;
   routineStop?(): void;
-  /** JSON: `{ active, index, total, id, name, app, startedAt, endsAt, next }`. */
+  /** Pauses the routine in progress: its time stands still and apps open freely; an hour later the run ends. */
+  routinePause?(): void;
+  routineResume?(): void;
+  /** 휴식 · 일시정지 중에도 숨기기, for a paused routine run. */
+  setQuietBreaks?(span: boolean): void;
+  /** JSON: `{ active, index, total, id, name, app, startedAt, endsAt, next, pausedAt, remaining }`. */
   routineState?(): string;
   /** JSON list of routines finished since the last call: `[{ id, startedAt, endedAt, seconds }]`. */
   routineDrain?(): string;
@@ -29,6 +34,17 @@ interface FocusGuard {
   setQuietMode?(mode: string): void;
   /** The focus stretch in progress ends at this instant; 0: none, paused or on a break (missing before this build). */
   setFocusQuietUntil?(epochMs: number): void;
+  /**
+   * How 집중 · 루틴 중 알림 works on this phone now: `mirror` (Do Not Disturb, with Dayframe alerting for allowed apps),
+   * `hide` (no Do Not Disturb access: other apps' notifications are put away as they arrive), `dnd` or `off`.
+   */
+  quietStatus?(): 'mirror' | 'hide' | 'dnd' | 'off';
+  /** Whether Dayframe's alerts for allowed apps may pass Do Not Disturb (needs 방해 금지 접근, Android 9+). */
+  mirrorReady?(): boolean;
+  /** Opens the phone's own Do Not Disturb settings (its per-app exceptions). */
+  openZenSettings?(): boolean;
+  /** Whether Android has the notification listener connected now; asks it to reconnect when allowed but not (missing before 3.0.1). */
+  listenerConnected?(): boolean;
   /** Whether the owner let Dayframe put notifications away (설정 > 알림 접근). */
   listenerEnabled?(): boolean;
   openListenerSettings?(): void;

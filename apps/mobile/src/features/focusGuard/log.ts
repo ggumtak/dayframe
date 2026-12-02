@@ -9,8 +9,9 @@ interface GuardEvent { t: number; p?: string; c?: string; d?: string; n?: string
 interface GuardLogJson {
   now: number;
   service: boolean;
+  listener?: { enabled: boolean; connected: boolean };
   run: { active: boolean; armed: boolean; armedUntil: number; stepApp: string; allowed: string[]; launchable: number; stepApps?: string[] };
-  quiet?: { mode: string; until: number; focusUntil: number; dnd: boolean; hidden: number; common: string[] };
+  quiet?: { mode: string; status?: string; until: number; focusUntil: number; dnd: boolean; hidden: number; common: string[] };
   block: { apps: string[]; scopes: string[]; focusUntil: number; routine: string; routineUntil: number };
   events: GuardEvent[];
 }
@@ -32,6 +33,9 @@ export function formatGuardLog(raw: string | null | undefined): string[] {
   const lines = [
     '앱 차단 기록',
     '접근성 서비스 ' + (log.service ? '연결됨' : '연결 안 됨'),
+    ...(log.listener
+      ? ['알림 접근 ' + (log.listener.enabled ? '허용됨' : '허용 안 됨') + ' · ' + (log.listener.connected ? '연결됨' : '연결 안 됨')]
+      : []),
     '루틴 실행 ' + (run.active ? (run.armed ? '진행 중, 차단 ' + iso(run.armedUntil) + '까지' : '진행 중, 차단 끝남') : '없음'),
   ];
   if (run.active) {
@@ -41,7 +45,7 @@ export function formatGuardLog(raw: string | null | undefined): string[] {
   }
   if (log.quiet) {
     const quiet = log.quiet;
-    lines.push('집중 · 루틴 중 알림 ' + quiet.mode + ' · ' + (quiet.until > log.now ? iso(quiet.until) + '까지' : '지금 아님')
+    lines.push('집중 · 루틴 중 알림 ' + quiet.mode + (quiet.status ? '/' + quiet.status : '') + ' · ' + (quiet.until > log.now ? iso(quiet.until) + '까지' : '지금 아님')
       + ' · 집중 ' + iso(quiet.focusUntil) + ' · 방해금지 ' + (quiet.dnd ? '켬' : '안 켬') + ' · 숨긴 알림 ' + quiet.hidden + '개');
     lines.push('허용 앱 목록 ' + ((quiet.common ?? []).join(', ') || '-'));
   }

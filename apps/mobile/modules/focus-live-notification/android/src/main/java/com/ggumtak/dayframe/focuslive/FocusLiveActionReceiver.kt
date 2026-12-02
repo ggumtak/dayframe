@@ -26,9 +26,12 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
     if (intent?.action == ACTION_ROUTINE_SHOW) {
       runCatching {
         val timed = intent.getBooleanExtra("timed", false)
+        val paused = intent.getBooleanExtra("paused", false)
         FocusLiveRenderer.show(context, LiveState(
-          phase = "focus", isCountdown = timed, targetEpochMs = intent.getLongExtra("target", System.currentTimeMillis()),
-          pausedText = "", title = intent.getStringExtra("title").orEmpty(), badgeText = intent.getStringExtra("badge").orEmpty(),
+          phase = if (paused) "paused" else "focus", isCountdown = timed,
+          targetEpochMs = intent.getLongExtra("target", System.currentTimeMillis()),
+          pausedText = if (paused) intent.getStringExtra("pausedText").orEmpty() else "",
+          title = intent.getStringExtra("title").orEmpty(), badgeText = intent.getStringExtra("badge").orEmpty(),
           subtitle = intent.getStringExtra("subtitle").orEmpty(), progress = 0, progressMax = 1000, canExtend = false,
           accentColor = FocusLiveRenderer.lastAccent(context), routine = true,
         ))
