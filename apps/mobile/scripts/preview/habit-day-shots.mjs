@@ -54,7 +54,7 @@ export default [
   { name: 'today-list-skipped', path: '/', storage: storage(), steps: skip('이불 빨래 기록') },
   { name: 'today-list-skip-undone', path: '/', storage: storage(), steps: [...skip('이불 빨래 기록'), { click: { text: '실행 취소' } }, { wait: 700 }] },
   { name: 'today-list-360', path: '/', storage: storage(), viewport: SMALL, initScript: routine(true) },
-  { name: 'today-list-360-skipped', path: '/', storage: storage(), viewport: SMALL, steps: skip('이불 빨래 기록') },
+  { name: 'today-list-360-skipped', path: '/', storage: storage(), viewport: SMALL, steps: [{ scroll: 600 }, { wait: 300 }, ...skip('이불 빨래 기록')] },
   { name: 'today-circles', path: '/', storage: storage({}, JSON.stringify({ todayHabitsPosition: 'top' })) },
   { name: 'today-circles-skipped', path: '/', storage: storage({}, JSON.stringify({ todayHabitsPosition: 'top' })), steps: skip('명상 10분 기록') },
   { name: 'habits-skipped', path: '/habits', storage: storage(), steps: [{ scroll: 900 }, ...skip('이불 빨래 기록'), { wait: 300 }] },
