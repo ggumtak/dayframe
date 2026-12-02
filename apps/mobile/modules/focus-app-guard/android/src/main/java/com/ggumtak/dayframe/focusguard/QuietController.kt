@@ -84,8 +84,15 @@ internal object QuietController {
   fun dndEngaged(context: Context): Boolean = prefs(context).getBoolean(KEY_DND, false)
 
   /** Brings Do Not Disturb, the end alarm and the summary in line with now. Safe to call at any time. */
-  @Synchronized
   fun sync(context: Context) {
+    // The run is read from storage once per process under RoutineEngine's lock; that happens here, before this
+    // object's lock is taken, so the two locks are only ever taken in one order (RoutineEngine, then this).
+    RoutineEngine.isActive(context)
+    syncLocked(context)
+  }
+
+  @Synchronized
+  private fun syncLocked(context: Context) {
     val app = context.applicationContext
     val prefs = prefs(app)
     val now = System.currentTimeMillis()
