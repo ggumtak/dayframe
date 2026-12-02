@@ -43,6 +43,8 @@ internal object QuietController {
   /** The owner's Do Not Disturb policy, saved while Dayframe's quiet policy is in place. */
   private const val KEY_SAVED_POLICY = "savedPolicy"
   private const val KEY_SPAN_PAUSES = "spanPauses"
+  private const val MIRROR_CLEAR_DELAY_MS = 2_000L
+  private val main = android.os.Handler(android.os.Looper.getMainLooper())
   /** Where an earlier build kept the titles of what it put away; never written any more, removed on sight. */
   private const val KEY_LEGACY_HIDDEN = "hidden"
 
@@ -138,7 +140,9 @@ internal object QuietController {
       prefs.edit().putLong(KEY_SINCE, 0L).remove(KEY_PREEXISTING).apply()
       log(app, now, "QUIET_OFF")
     }
-    MirrorNotices.clearAll(app)
+    // The originals come back into the list as Android re-ranks them once Do Not Disturb is off; Dayframe's alerts
+    // stay a moment longer so there is never a gap with neither, and stay if a new stretch has begun meanwhile.
+    main.postDelayed({ if (quietUntil(app) <= System.currentTimeMillis()) MirrorNotices.clearAll(app) }, MIRROR_CLEAR_DELAY_MS)
     val restored = runCatching { HiddenNotices.restore(app) }.getOrDefault(0)
     if (restored > 0) log(app, now, "RESTORED $restored")
   }
@@ -167,7 +171,10 @@ internal object QuietController {
       if (!engaged && granted && manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL) {
         applyQuietPolicy(app, manager, prefs)
         runCatching { manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY) }
-          .onSuccess { prefs.edit().putBoolean(KEY_DND, true).apply() }
+          .onSuccess {
+            prefs.edit().putBoolean(KEY_DND, true).apply()
+            log(app, System.currentTimeMillis(), "DND_ON " + describeDnd(manager))
+          }
           .onFailure { restorePolicy(manager, prefs) }
       }
       return
@@ -184,6 +191,7 @@ internal object QuietController {
       runCatching { manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL) }
     }
     restorePolicy(manager, prefs)
+    log(app, System.currentTimeMillis(), "DND_OFF " + describeDnd(manager))
   }
 
   /**
@@ -203,16 +211,40 @@ internal object QuietController {
       val keep = NotificationManager.Policy.PRIORITY_CATEGORY_CALLS or NotificationManager.Policy.PRIORITY_CATEGORY_REPEAT_CALLERS or
         NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS or NotificationManager.Policy.PRIORITY_CATEGORY_SYSTEM
       val categories = (current.priorityCategories and keep) or NotificationManager.Policy.PRIORITY_CATEGORY_MEDIA
-      val effects = NotificationManager.Policy.SUPPRESSED_EFFECT_PEEK or
-        NotificationManager.Policy.SUPPRESSED_EFFECT_FULL_SCREEN_INTENT or NotificationManager.Policy.SUPPRESSED_EFFECT_LIGHTS
       manager.notificationPolicy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        NotificationManager.Policy(categories, current.priorityCallSenders, current.priorityMessageSenders, effects,
+        NotificationManager.Policy(categories, current.priorityCallSenders, current.priorityMessageSenders, HIDE_ALL,
           NotificationManager.Policy.CONVERSATION_SENDERS_NONE)
       } else {
-        NotificationManager.Policy(categories, current.priorityCallSenders, current.priorityMessageSenders, effects)
+        NotificationManager.Policy(categories, current.priorityCallSenders, current.priorityMessageSenders, HIDE_ALL)
       }
+      // Proof for the log: what Android kept of it.
+      val readBack = manager.notificationPolicy.suppressedVisualEffects
+      log(app, System.currentTimeMillis(), "POLICY set fx=$HIDE_ALL read fx=$readBack" +
+        if (readBack and HIDE_ALL != HIDE_ALL) " NOT-ACCEPTED" else "")
     }.onFailure { log(app, System.currentTimeMillis(), "POLICY_FAILED") }
   }
+
+  /**
+   * Everything Do Not Disturb can hide of what it holds back, as the phone's own Do Not Disturb does when set to hide
+   * notifications: not in the notification list, no status-bar icon, no badge, nothing on the always-on display, no
+   * pop-up, no full-screen alert, no light. The notifications are not removed: Android shows them again the moment
+   * Do Not Disturb ends. (SCREEN_ON / SCREEN_OFF are the older names Android sets from these by itself.)
+   */
+  private val HIDE_ALL = NotificationManager.Policy.SUPPRESSED_EFFECT_NOTIFICATION_LIST or
+    NotificationManager.Policy.SUPPRESSED_EFFECT_STATUS_BAR or NotificationManager.Policy.SUPPRESSED_EFFECT_BADGE or
+    NotificationManager.Policy.SUPPRESSED_EFFECT_AMBIENT or NotificationManager.Policy.SUPPRESSED_EFFECT_PEEK or
+    NotificationManager.Policy.SUPPRESSED_EFFECT_FULL_SCREEN_INTENT or NotificationManager.Policy.SUPPRESSED_EFFECT_LIGHTS
+
+  /** For the log: Do Not Disturb as Android has it now, and the Do Not Disturb modes this app owns. */
+  private fun describeDnd(manager: NotificationManager): String = runCatching {
+    val filter = manager.currentInterruptionFilter
+    val fx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) manager.notificationPolicy.suppressedVisualEffects else -1
+    val rules = manager.automaticZenRules.entries.joinToString(",") { (id, rule) ->
+      val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) rule.zenPolicy?.visualEffectNotificationList ?: -1 else -1
+      "${id.takeLast(12)}:${rule.name}:on=${rule.isEnabled}:list=$list"
+    }
+    "filter=$filter fx=$fx rules=[$rules]"
+  }.getOrDefault("unknown")
 
   /** Puts the owner's Do Not Disturb policy back, exactly as it was saved. */
   private fun restorePolicy(manager: NotificationManager, prefs: SharedPreferences) {
@@ -303,12 +335,21 @@ internal object QuietController {
     if (verdict.action != MirrorAction.NONE) {
       runCatching { MirrorNotices.post(listener, sbn, label(listener, pkg), popup = verdict.action == MirrorAction.HIGH) }
     }
+    // What Android decided for it: held back by Do Not Disturb, and which of its effects were suppressed.
+    val intercepted = ranking?.matchesInterruptionFilter()?.not()
+    val effects = if (ranking != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) ranking.suppressedVisualEffects else null
     // Package, action and rule only: never a title or text.
     if (verdict.reason != "mirror") {
       runCatching {
-        GuardLog.notification(listener, now, pkg, if (verdict.action == MirrorAction.NONE) "not-mirrored" else "mirrored", verdict.reason)
+        GuardLog.notification(listener, now, pkg, if (verdict.action == MirrorAction.NONE) "not-mirrored" else "mirrored",
+          verdict.reason, intercepted, effects)
       }
     }
+    // Second line of defence: an app that is not allowed must not show at all. If Android did not take it out of the
+    // list (the phone did not accept the hiding, or something let it through), it is put away and brought back later.
+    val hiddenFromList = intercepted == true && effects != null &&
+      effects and NotificationManager.Policy.SUPPRESSED_EFFECT_NOTIFICATION_LIST != 0
+    if (verdict.reason == "silenced" && !hiddenFromList) hide(listener, sbn, now)
   }
 
   /** 허용 앱 알림만 받기 without Do Not Disturb (the fallback): other apps' notifications are put away as they arrive. */

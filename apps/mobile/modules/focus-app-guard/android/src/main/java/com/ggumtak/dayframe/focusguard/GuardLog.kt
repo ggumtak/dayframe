@@ -44,12 +44,21 @@ internal object GuardLog {
    * and rule only, never its content. Saved, so it outlives the app being stopped before the log is copied.
    */
   @Synchronized
-  fun notification(context: Context, now: Long, pkg: String, action: String, reason: String) {
+  fun notification(
+    context: Context, now: Long, pkg: String, action: String, reason: String,
+    /** Held back by Do Not Disturb (`Ranking.matchesInterruptionFilter()` false); null: unknown. */
+    intercepted: Boolean? = null,
+    /** `Ranking.getSuppressedVisualEffects()`: what Android hides of it; null: unknown. */
+    effects: Int? = null,
+  ) {
     load(context)
     val last = entries.lastOrNull()
     if (last != null && last.optString("p") == pkg && last.optString("n") == action && last.optString("r") == reason
       && now - last.optLong("t") in 0 until REPEAT_MS) return
-    add(context, JSONObject().put("t", now).put("p", pkg).put("n", action).put("r", reason), persist = true)
+    val entry = JSONObject().put("t", now).put("p", pkg).put("n", action).put("r", reason)
+    intercepted?.let { entry.put("i", it) }
+    effects?.let { entry.put("v", it) }
+    add(context, entry, persist = true)
   }
 
   /** Something happened: the screen, notification access, a quiet stretch beginning or ending. Saved. */

@@ -54,6 +54,8 @@ interface FocusLiveNotificationNativeModule {
   isAvailable(): boolean;
   show(payload: FocusLiveNotificationPayload): void;
   dismiss(): void;
+  /** The app's accent now, for a routine run's notification (missing before 3.0.2). */
+  setAccent?(hex: string): void;
   /** Missing on builds made before 2.1.0. */
   chipStatus?(): FocusChipStatus;
   openChipSettings?(): void;
