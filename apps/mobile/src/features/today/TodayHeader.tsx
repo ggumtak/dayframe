@@ -54,6 +54,6 @@ export function TodayHeader({ date, progress, onMore, onAi, onSettings, moreActi
 const styles = StyleSheet.create({
   actions: { flexDirection: 'row', alignItems: 'center' },
   // Always 2 dp tall, so the list below does not jump when the first task of the day appears or the last is done.
-  line: { height: 2, borderRadius: 1, marginHorizontal: CARD_INSET + 4, marginBottom: 6, overflow: 'hidden' },
+  line: { height: 2, borderRadius: 1, marginHorizontal: CARD_INSET + 4, marginBottom: 4, overflow: 'hidden' },
   lineFill: { height: 2 },
 });

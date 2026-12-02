@@ -90,6 +90,9 @@ export interface TaskRowProps {
   variant?: 'default' | 'today';
 }
 
+/** 지난 일 on 오늘: "11월 30일" without "(월)", so the title keeps its one line beside it. */
+const withoutWeekday = (due: string) => due.replace(/ \([월화수목금토일]\)/, '');
+
 function triggerThresholdHaptic() {
   haptic.tap();
 }
@@ -330,7 +333,7 @@ export const TaskRow = memo(function TaskRow({
   const today = variant === 'today';
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
   const todayTrail = !today ? null : waitLabel ? { text: waitLabel, color: colors.textFaint } : bucket === 'overdue' && due
-    ? { text: due, color: colors.danger }
+    ? { text: withoutWeekday(due), color: colors.danger }
     : bucket === 'today' && minutes !== null
       ? { text: formatTime(minutes, prefs.timeFormat), color: colors.textMuted }
       : bucket === 'upcoming' && due ? { text: due, color: colors.textMuted } : null;
@@ -577,7 +580,7 @@ const styles = StyleSheet.create({
   actionLabel: { fontFamily, fontSize: 12, fontWeight: '600' },
   mark: priorityMarkStyle,
   todayRow: { alignItems: 'center' },
-  todayBody: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44, paddingVertical: 11 },
+  todayBody: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, paddingVertical: 11 },
   todayTrail: { flexShrink: 0, maxWidth: 140, textAlign: 'right' },
   todayBadges: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },
   nowBadge: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6 },

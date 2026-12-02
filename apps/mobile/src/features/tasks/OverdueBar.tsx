@@ -65,7 +65,7 @@ export function OverdueBar({
       {foldable ? (
         <Pressable
           accessibilityRole="button" accessibilityLabel={`기한 지난 할 일 ${count}개 ${open ? '접기' : '펼치기'}`}
-          accessibilityState={{ expanded: !!open }} hitSlop={8}
+          accessibilityState={{ expanded: !!open }} hitSlop={HIT}
           onPress={() => {
             haptic.tap();
             onToggle();
@@ -79,7 +79,7 @@ export function OverdueBar({
       <View style={{ flex: 1 }} />
       {onSpread ? (
         <Pressable
-          accessibilityRole="button" accessibilityLabel={spreadLabel} hitSlop={8}
+          accessibilityRole="button" accessibilityLabel={spreadLabel} hitSlop={HIT}
           onPress={() => {
             haptic.tap();
             onSpread();
@@ -90,7 +90,7 @@ export function OverdueBar({
       ) : null}
       {onMoveToday ? (
         <Pressable
-          accessibilityRole="button" accessibilityLabel={moveTodayLabel} hitSlop={8} onPress={onMoveToday}
+          accessibilityRole="button" accessibilityLabel={moveTodayLabel} hitSlop={HIT} onPress={onMoveToday}
           style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
           <Txt variant="smallStrong" tone="muted">오늘로</Txt>
         </Pressable>
@@ -99,11 +99,14 @@ export function OverdueBar({
   );
 }
 
+/** Text buttons on a 34dp line: 13dp above and below gives them a 44dp+ target without a taller line. */
+const HIT = { top: 13, bottom: 13, left: 8, right: 8 };
+
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: space.lg, minHeight: 44, paddingHorizontal: space.lg },
-  label: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40 },
-  // The header line of its card: a little shorter than a row.
-  cardRow: { minHeight: 40 },
+  label: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34 },
+  // The header line of its card: shorter than a row, its buttons reaching 44dp+ with their hit slop.
+  cardRow: { minHeight: 34 },
   // On the canvas (no card around it): inset like the list below it, so their hairlines line up.
   openRow: { marginHorizontal: space.lg, paddingHorizontal: 0 },
 });

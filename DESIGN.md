@@ -72,7 +72,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   Cards never clip (`overflow` visible): a row lifted for dragging keeps its shadow, and swipe actions stay inside the
   row. 10 dp of padding above the first row and below the last keeps square rows clear of the corners. Inside a card,
   rows paint `surface` at rest (`useRowBackground` / `useOnCard`).
-- **오늘**: (when open) routine bar · 지난 일 card (header: `지난 일 N` with 일정 분산 · 오늘로, folds) · the one
+- **오늘**: (when open) routine bar · 지난 일 card (a 34 dp header: `지난 일 N` with 일정 분산 · 오늘로, folds; a late date
+  there drops its weekday, `11월 30일`, so titles keep one line) · the one
   sortable 오늘 list card (no heading; habits shown as list rows join it) · 습관 card (above or below, by setting) ·
   완료 card. Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
   목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow
