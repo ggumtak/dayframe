@@ -9,7 +9,7 @@ import { haptic } from '@/lib/haptics';
 import { elevation, useTheme } from '@/theme';
 
 import {
-  classifyRelease, HOLD_DELAY_MS, isPressBlocked, moveItem, type PressGuardState, settleDistance, slotFor, travelOf,
+  classifyRelease, HOLD_DELAY_MS, isPressBlocked, leftHold, moveItem, type PressGuardState, settleDistance, slotFor, travelOf,
 } from './sortableLogic';
 
 /**
@@ -57,6 +57,12 @@ export const SortableRowContext = createContext<SortableRowState | null>(null);
 const SortableHandleContext = createContext<ReturnType<typeof Gesture.Pan> | null>(null);
 
 /**
+ * Smoke-test builds (EXPO_PUBLIC_SELF_CHECK=1) set `log` to trace each row gesture's state changes to logcat
+ * (features/selfCheck/DragCheck); it stays null in the app.
+ */
+export const sortableTrace: { log: ((line: string) => void) | null } = { log: null };
+
+/**
  * A grip (≡) inside a sortable row: moving a finger on it picks the row up at once, without the long press. Outside a
  * sortable list (or while the list is off) it only draws its child.
  */
@@ -87,6 +93,12 @@ interface Drag {
   target: SharedValue<number>;
   offset: SharedValue<number>;
   heights: SharedValue<number[]>;
+  /**
+   * The same row heights, kept on the JS thread and always complete. On a device a shared value written from JS reaches
+   * the UI thread later, so rows that measure in the same frame and each copy `heights.get()` lose each other's entries
+   * (the web has no second thread, so it never showed); every row writes here and the whole array is sent on.
+   */
+  sizesRef: RefObject<number[]>;
 }
 
 interface Guard {
@@ -105,13 +117,26 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
   onHold?: () => void; children: ReactNode;
 }) {
   const { colors, isDark } = useTheme();
-  const { active, target, offset, heights } = drag;
+  const { active, target, offset, heights, sizesRef } = drag;
   const scroll = useContext(SortScrollContext);
   const edgeTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pointer = useRef({ held: false, y: 0, translation: 0, startScroll: 0, maxTravel: 0 });
+  const pointer = useRef({ held: false, y: 0, startY: 0, translation: 0, startScroll: 0, maxTravel: 0 });
   const scrollLocked = useRef(false);
   /** Which of the row's two pick-up gestures holds it now. */
   const owner = useRef<'hold' | 'handle' | null>(null);
+  /** The latest `onHold`, read at release (the gestures are built once, see below). */
+  const holdRef = useRef(onHold);
+  useEffect(() => {
+    holdRef.current = onHold;
+  });
+  const trace = sortableTrace.log;
+  /** The pending pick-up of a hold, and where its finger went down (window coordinates). */
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const downAt = useRef({ x: 0, y: 0 });
+  const clearHold = useCallback(() => {
+    if (holdTimer.current !== null) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+  }, []);
 
   const stopEdgeScroll = useCallback(() => {
     pointer.current.held = false;
@@ -134,14 +159,16 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
   // A row that goes away mid-gesture (the list switched to selection, the task was deleted) must not leave the
   // screen unable to scroll or the list believing a row is still held.
   useEffect(() => () => {
+    clearHold();
     stopEdgeScroll();
     unlockScroll();
     if (guard.state.activeIndex === index) guard.end();
-  }, [guard, index, stopEdgeScroll, unlockScroll]);
+  }, [guard, index, stopEdgeScroll, unlockScroll, clearHold]);
 
   const moveRow = (distance: number) => {
     offset.set(distance);
-    const slot = slotFor(heights.get(), index, count, distance);
+    const slot = slotFor(sizesRef.current, index, count, distance);
+    trace?.(`hold update row=${index} distance=${Math.round(distance)} slot=${slot} sizes=${sizesRef.current.map(Math.round).join('/')}`);
     if (slot !== target.get()) {
       haptic.tap();
       target.set(slot);
@@ -164,12 +191,43 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     // Only the gesture that picked the row up may move or release it (the other one is cancelled when it starts).
     const mine = () => owner.current === kind;
     const base = Gesture.Pan().enabled(enabled);
-    // Pan with a long-press activation fails if the finger moves past the touch slop first (then the ScrollView or the
-    // row's swipe takes the touch); once active it resets its translation, so `translation*` count from the pick-up.
-    const started = viaHandle ? base.activeOffsetY([-4, 4]).failOffsetX([-16, 16]) : base.activateAfterLongPress(HOLD_DELAY_MS);
-    return started
+    // The handle picks up at once on a small vertical move. The hold is activated by hand (`manualActivation`) after
+    // HOLD_DELAY_MS unless the finger left HOLD_TOLERANCE first: Pan's own `activateAfterLongPress` gives up at the 8 dp
+    // touch slop, which a real fingertip (and Android 17's touch resampling, in the emulator check) can exceed while
+    // holding still. A faster or longer move before that fails the hold, so the ScrollView scrolls or the row swipes.
+    const started = viaHandle
+      ? base.activeOffsetY([-4, 4]).failOffsetX([-16, 16])
+      : base.manualActivation(true)
+        .onTouchesDown((event, manager) => {
+          const touch = event.allTouches[0];
+          clearHold();
+          if (!touch || event.numberOfTouches > 1) return;
+          downAt.current = { x: touch.absoluteX, y: touch.absoluteY };
+          holdTimer.current = setTimeout(() => {
+            holdTimer.current = null;
+            trace?.(`${kind} activate row=${index} t=${Date.now()}`);
+            manager.activate();
+          }, HOLD_DELAY_MS);
+        })
+        .onTouchesMove((event, manager) => {
+          const touch = event.allTouches[0];
+          if (touch) trace?.(`${kind} move row=${index} x=${Math.round(touch.absoluteX)} y=${Math.round(touch.absoluteY)} t=${Date.now()}`);
+          if (!holdTimer.current || !touch) return;
+          if (event.numberOfTouches > 1 || leftHold(touch.absoluteX - downAt.current.x, touch.absoluteY - downAt.current.y)) {
+            clearHold();
+            trace?.(`${kind} left-hold row=${index} t=${Date.now()}`);
+            manager.fail();
+          }
+        })
+        .onTouchesUp(clearHold)
+        .onTouchesCancelled(clearHold);
+    const traced = trace
+      ? started.onBegin((event) => trace(`${kind} begin row=${index} y=${Math.round(event.absoluteY)} t=${Date.now()}`))
+      : started;
+    return traced
       .runOnJS(true)
       .onStart((event) => {
+        trace?.(`${kind} start row=${index} t=${Date.now()}`);
         owner.current = kind;
         onCancelDrop();
         haptic.medium();
@@ -179,7 +237,9 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         target.set(index);
         active.set(index);
         stopEdgeScroll();
-        pointer.current = { held: true, y: event.absoluteY, translation: 0, startScroll: scroll?.metrics.current.y ?? 0, maxTravel: 0 };
+        pointer.current = {
+          held: true, y: event.absoluteY, startY: event.absoluteY, translation: 0, startScroll: scroll?.metrics.current.y ?? 0, maxTravel: 0,
+        };
         if (!scroll?.ref.current) return;
         scroll.ref.current.measureInWindow((_x, top, _width, height) => {
           if (!pointer.current.held || active.get() !== index || height <= 0) return;
@@ -201,11 +261,15 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
       .onUpdate((event) => {
         if (!mine() || active.get() !== index) return;
         pointer.current.y = event.absoluteY;
-        pointer.current.translation = event.translationY;
+        // Measured from where the finger was at pick-up, not from Pan's own translation: on Android that restarts at the
+        // first move after a long-press activation, which left the row trailing the finger.
+        const translation = event.absoluteY - pointer.current.startY;
+        pointer.current.translation = translation;
         pointer.current.maxTravel = Math.max(pointer.current.maxTravel, travelOf(event.translationX, event.translationY));
-        moveRow(event.translationY + (scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0));
+        moveRow(translation + (scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0));
       })
       .onEnd((event, success) => {
+        trace?.(`${kind} end row=${index} success=${success} mine=${mine()} dy=${Math.round(event.translationY)} t=${Date.now()}`);
         if (!mine()) return;
         stopEdgeScroll();
         unlockScroll();
@@ -219,13 +283,13 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
           maxTravel: Math.max(pointer.current.maxTravel, travelOf(event.translationX, event.translationY)),
           translationX: event.translationX,
           translationY: event.translationY,
-          canHold: !viaHandle && !!onHold,
+          canHold: !viaHandle && !!holdRef.current,
         });
         guard.end();
         if (outcome === 'hold') {
           resetRow(120);
           haptic.tap();
-          onHold?.();
+          holdRef.current?.();
           return;
         }
         if (outcome === 'cancel') {
@@ -233,11 +297,13 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
           return;
         }
         const slot = target.get();
-        offset.set(withTiming(settleDistance(heights.get(), index, slot), { duration: 140 }));
+        offset.set(withTiming(settleDistance(sizesRef.current, index, slot), { duration: 140 }));
         // Commit after the row has slid into its slot, so the list re-renders in place.
         onScheduleDrop(index, slot);
       })
       .onFinalize((_event, success) => {
+        if (!viaHandle) clearHold();
+        trace?.(`${kind} finalize row=${index} success=${success} mine=${mine()} t=${Date.now()}`);
         if (!mine()) return;
         owner.current = null;
         // Always runs last for the gesture that held the row (ended or cancelled): nothing may stay locked.
@@ -250,9 +316,12 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         }
       });
   };
-  const pan = buildPan(false);
-  const handlePan = buildPan(true);
-  /* eslint-enable react-hooks/refs */
+  // Built once per row position, not on every render: the screen re-renders while a row is held (the scroll lock is
+  // React state), and a gesture rebuilt then would push a fresh config to the native handler in the middle of the touch.
+  /* eslint-disable react-hooks/exhaustive-deps */
+  const pan = useMemo(() => buildPan(false), [enabled, index, count, trace]);
+  const handlePan = useMemo(() => buildPan(true), [enabled, index, count, trace]);
+  /* eslint-enable react-hooks/exhaustive-deps, react-hooks/refs */
 
   const style = useAnimatedStyle(() => {
     const dragging = active.value;
@@ -298,10 +367,9 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
 
   const measure = (event: LayoutChangeEvent) => {
     const { height } = event.nativeEvent.layout;
-    if (heights.get()[index] === height) return;
-    const next = heights.get().slice();
-    next[index] = height;
-    heights.set(next);
+    if (sizesRef.current[index] === height) return;
+    sizesRef.current[index] = height;
+    heights.set(sizesRef.current.slice());
   };
 
   return (
@@ -340,7 +408,8 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
   const target = useSharedValue(-1);
   const offset = useSharedValue(0);
   const heights = useSharedValue<number[]>([]);
-  const drag: Drag = { active, target, offset, heights };
+  const sizesRef = useRef<number[]>([]);
+  const drag: Drag = { active, target, offset, heights, sizesRef };
   const order = items.map(keyOf).join('|');
   const dropTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latest = useRef({ items, onReorder });
@@ -397,9 +466,9 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
 
   useEffect(() => {
     // Trim stale trailing measurements whenever items shrink.
-    const current = heights.get();
-    if (current.length > items.length) {
-      heights.set(current.slice(0, items.length));
+    if (sizesRef.current.length > items.length) {
+      sizesRef.current = sizesRef.current.slice(0, items.length);
+      heights.set(sizesRef.current.slice());
     }
   }, [items.length, heights]);
 

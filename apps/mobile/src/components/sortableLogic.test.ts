@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  classifyRelease, HOLD_SLOP, isPressBlocked, moveItem, settleDistance, slotFor, TAP_GUARD_MS, travelOf,
+  classifyRelease, HOLD_SLOP, HOLD_TOLERANCE, isPressBlocked, leftHold, moveItem, settleDistance, slotFor, TAP_GUARD_MS, travelOf,
 } from './sortableLogic.ts';
 
 const rows = [50, 50, 80, 50];
@@ -64,4 +64,13 @@ test('moveItem moves one item and leaves bad moves alone', () => {
   const same = ['a', 'b'];
   assert.equal(moveItem(same, 1, 1), same);
   assert.equal(moveItem(same, 0, 5), same);
+});
+
+test('a finger may wander up to HOLD_TOLERANCE before the pick-up, more than the 8 dp touch slop', () => {
+  assert.ok(HOLD_TOLERANCE >= 10);
+  assert.equal(leftHold(5, 4), false); // the smoke test's jitter
+  assert.equal(leftHold(8, 6), false); // the same jitter after Android 17's touch resampling (10 dp)
+  assert.equal(leftHold(0, 12), false);
+  assert.equal(leftHold(0, 12.5), true);
+  assert.equal(leftHold(-20, 0), true); // a swipe
 });

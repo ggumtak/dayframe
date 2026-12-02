@@ -147,4 +147,100 @@ else
   grep -q "DAYFRAME_SELF_CHECK_CHIP skipped" "$out/logcat.txt" || fail "The focus timer check did not run."
 fi
 
+# Long-press drag on 오늘's rows, with real touches from outside the app (in-app injection is refused). A link lays the
+# production rows (ScrollView, SectionCard, SortableList, TaskRow with its swipe, habit rows) over the app with sample
+# items Alpha…Delta (tasks) and Echo, Foxtrot (habits); each run starts from that order at the top of the list.
+drag_lines() { adb logcat -d -s ReactNativeJS:V | grep "DAYFRAME_SELF_CHECK_DRAG" | grep -v " trace " || true; }
+open_drag() {
+  adb shell am start -W -a android.intent.action.VIEW -d "dayframe://self-check-drag?run=$1" -n "$package/.MainActivity" > /dev/null
+  for _ in $(seq 1 30); do
+    drag_lines | grep -q "ready run=$1 " && { sleep 1; return 0; }
+    sleep 0.5
+  done
+  return 1
+}
+# Centre and height (px) of the row whose accessibility label starts with $1, from the dump in $out/drag.xml.
+row_of() {
+  local bounds
+  bounds="$(grep -o "content-desc=\"$1[^\"]*\"[^>]*bounds=\"[^\"]*\"" "$out/drag.xml" | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)"
+  [[ -n "$bounds" ]] || return 1
+  read -r l t r b <<< "$(echo "$bounds" | tr -c '0-9' ' ')"
+  echo "$(( (l + r) / 2 )) $(( (t + b) / 2 )) $(( b - t )) $l $r"
+}
+drag_failures=()
+drag_expect() { # run, pattern that must appear, pattern that must not, description
+  local lines
+  for _ in $(seq 1 12); do
+    lines="$(drag_lines | grep "run=$1 " || true)"
+    grep -q "$2" <<< "$lines" && break
+    sleep 0.5
+  done
+  if ! grep -q "$2" <<< "$lines"; then drag_failures+=("$4 (missing: $2)"); return; fi
+  if [[ -n "$3" ]] && grep -q "$3" <<< "$lines"; then drag_failures+=("$4 (unexpected: $3)"); return; fi
+  echo "Drag check: $4 — ok"
+}
+adb logcat -c
+has_motionevent=0
+adb shell input 2>&1 | grep -q "motionevent" && has_motionevent=1
+echo "--- Drag check (input motionevent available: $has_motionevent)"
+# Holds the finger down at $1,$2 with a small jitter, waits past the long press, moves to $3,$4 in steps, lifts.
+long_drag() {
+  local x=$1 y=$2 tx=$3 ty=$4 cmd step
+  if (( has_motionevent )); then
+    cmd="input motionevent DOWN $x $y; input motionevent MOVE $(( x + 5 )) $(( y + 4 )); input motionevent MOVE $(( x + 2 )) $(( y + 1 )); sleep 0.6"
+    for step in 1 2 3 4 5 6; do
+      cmd+="; input motionevent MOVE $(( x + (tx - x) * step / 6 )) $(( y + (ty - y) * step / 6 ))"
+    done
+    cmd+="; sleep 0.3; input motionevent UP $tx $ty"
+    adb shell "$cmd" || true
+  else
+    adb shell input draganddrop "$x" "$y" "$tx" "$ty" 1200 || true
+  fi
+}
+if open_drag 1; then
+  adb shell uiautomator dump /sdcard/drag.xml > /dev/null
+  adb shell cat /sdcard/drag.xml > "$out/drag.xml"
+  adb exec-out screencap -p > "$out/drag-start.png"
+  if read -r ax ay ah al ar < <(row_of Alpha) && read -r bx by bh _ _ < <(row_of Bravo) \
+    && read -r cx cy ch cl cr < <(row_of Charlie) && read -r dx dy dh _ _ < <(row_of Delta) \
+    && read -r ex ey eh _ _ < <(row_of Echo); then
+    echo "Rows (px): Alpha $ay, Bravo $by, Charlie $cy, Delta $dy, Echo $ey; height $ah"
+    # (a) Hold Alpha (with jitter), drag it just past Charlie: it lands third.
+    long_drag "$ax" "$ay" "$ax" "$(( cy + ch * 3 / 10 ))"
+    drag_expect 1 "drop run=1 order=b,c,a,d,e,f" "hold run=1" "long press + drag moves the first row below the third"
+    adb exec-out screencap -p > "$out/drag-after.png"
+    # (b) Hold Bravo and lift without moving: the hold action, no new order.
+    open_drag 2 || drag_failures+=("run 2 did not open")
+    if (( has_motionevent )); then
+      adb shell "input motionevent DOWN $bx $by; sleep 0.8; input motionevent UP $bx $by" || true
+    else
+      adb shell input swipe "$bx" "$by" "$bx" "$by" 900 || true
+    fi
+    drag_expect 2 "hold run=2 key=b" "drop run=2" "long press released in place runs the hold action"
+    # (c) A quick swipe to the right on Charlie completes it and does not pick it up.
+    open_drag 3 || drag_failures+=("run 3 did not open")
+    adb shell input swipe "$(( cl + (cr - cl) / 5 ))" "$cy" "$(( cl + (cr - cl) * 4 / 5 ))" "$cy" 160 || true
+    drag_expect 3 "complete run=3 key=c" "drop run=3\|hold run=3" "quick horizontal swipe runs the row's swipe action"
+    # (d) A quick upward swipe from Delta scrolls the list and does not reorder.
+    open_drag 4 || drag_failures+=("run 4 did not open")
+    adb shell input swipe "$dx" "$dy" "$dx" "$(( dy - 700 ))" 140 || true
+    drag_expect 4 "scroll run=4 y=[1-9]" "drop run=4\|hold run=4" "quick vertical swipe scrolls"
+    # (e) A habit row is dragged among the tasks: Echo goes up to just above Bravo.
+    open_drag 5 || drag_failures+=("run 5 did not open")
+    long_drag "$ex" "$ey" "$ex" "$(( by - bh * 3 / 10 ))"
+    drag_expect 5 "drop run=5 order=a,e,b,c,d,f" "" "a habit row is dragged among the task rows"
+  else
+    drag_failures+=("the sample rows were not found on screen")
+  fi
+else
+  drag_failures+=("the drag check surface did not open")
+fi
+adb logcat -d > "$out/logcat-drag.txt"
+echo "--- Drag check log"
+grep "DAYFRAME_SELF_CHECK_DRAG" "$out/logcat-drag.txt" | sed 's/.*DAYFRAME_SELF_CHECK_DRAG/DRAG/' | tail -200 || true
+if (( ${#drag_failures[@]} )); then
+  for failure in "${drag_failures[@]}"; do echo "::error::Drag check: $failure"; done
+  exit 1
+fi
+
 echo "Smoke test passed."

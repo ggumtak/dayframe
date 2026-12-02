@@ -6,6 +6,17 @@
 export const HOLD_DELAY_MS = 280;
 
 /**
+ * How far (dp) a finger may wander while it waits for the pick-up. Wider than Android's touch slop (8 dp, where Pan's own
+ * `activateAfterLongPress` gives up): a real fingertip shifts a few dp while held, and the system's touch resampling
+ * can stretch the first move further. A larger, faster move before the pick-up is a scroll or a swipe instead. Past
+ * the ScrollView's own slop a vertical move scrolls whatever this allows, as everywhere on Android.
+ */
+export const HOLD_TOLERANCE = 12;
+
+/** Whether a finger that moved (dx, dy) since touch-down has left the hold (before the row was picked up). */
+export const leftHold = (dx: number, dy: number, tolerance = HOLD_TOLERANCE): boolean => Math.hypot(dx, dy) > tolerance;
+
+/**
  * Released after travelling less than this (dp) since the row was picked up: a hold, not a drag. Pan resets its
  * translation when it activates, so this is measured from the pick-up point, not from touch-down.
  */

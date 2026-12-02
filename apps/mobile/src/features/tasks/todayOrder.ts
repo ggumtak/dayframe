@@ -64,12 +64,60 @@ export function arrangeToday<T extends { id: string }>(due: readonly T[], arrang
 }
 
 /**
- * The 직접 정렬 order to save after a drop: everything on screen in its displayed order (`visibleIds`), with the slots of
- * the list that was dragged (`droppedIds`) taken by its new order. Tasks no longer on screen are forgotten.
+ * The saved 직접 정렬 order holds keys: a task's own id (as it always has, so orders saved before habits joined the list
+ * still read the same, and an older build reading a newer order still finds its tasks) or `habit:<id>` for a habit shown
+ * as a row of the list.
  */
-export function orderAfterDrop(visibleIds: readonly string[], droppedIds: readonly string[]): string[] {
+export const HABIT_KEY_PREFIX = 'habit:';
+export const habitKey = (habitId: string) => HABIT_KEY_PREFIX + habitId;
+export const isHabitKey = (key: string) => key.startsWith(HABIT_KEY_PREFIX);
+
+/**
+ * The 직접 정렬 order to save after a drop: everything on screen in its displayed order (`visibleIds`), with the slots of
+ * the list that was dragged (`droppedIds`) taken by its new order. Tasks no longer on screen are forgotten. Habits not on
+ * screen now (not scheduled for today, skipped) keep their place from the `previous` order, right after the key they
+ * followed there, so a habit of every other day comes back where the owner put it; they are few, so the order stays small.
+ */
+export function orderAfterDrop(visibleIds: readonly string[], droppedIds: readonly string[], previous: readonly string[] = []): string[] {
   const seen = new Set<string>();
   const unique = visibleIds.filter((id) => (seen.has(id) ? false : (seen.add(id), true)));
   const missing = droppedIds.filter((id) => !seen.has(id));
-  return withSectionOrder([...unique, ...missing], [...droppedIds]);
+  const next = withSectionOrder([...unique, ...missing], [...droppedIds]);
+  const present = new Set(next);
+  let anchor: string | null = null;
+  const after = new Map<string | null, string[]>();
+  for (const key of previous) {
+    if (present.has(key)) {
+      anchor = key;
+    } else if (isHabitKey(key) && !after.get(anchor)?.includes(key)) {
+      after.set(anchor, [...(after.get(anchor) ?? []), key]);
+      present.add(key);
+    }
+  }
+  if (!after.size) return next;
+  return [...(after.get(null) ?? []), ...next.flatMap((key) => [key, ...(after.get(key) ?? [])])];
+}
+
+/** One row of 오늘's list: a task, or a habit shown as a list row (오늘 화면 습관 표시 = 할 일 목록). */
+export type TodayEntry<T extends { id: string }, H extends { id: string }> =
+  | { kind: 'task'; key: string; task: T }
+  | { kind: 'habit'; key: string; habit: H };
+
+/**
+ * 오늘's tasks (already arranged by `arrangeToday`) and its habit rows as one list of entries. Automatic sorts keep the
+ * habits after the tasks, in the habits' own order. In 직접 정렬 (`manualKeys`) every row the saved order knows takes its
+ * saved place, tasks and habits interleaved freely; rows it does not know yet follow, tasks first as arranged, then
+ * habits. The order is a list of keys, not dates, so the same rule serves any day the list is shown for.
+ */
+export function arrangeTodayEntries<T extends { id: string }, H extends { id: string }>(
+  tasks: readonly T[], habits: readonly H[], manualKeys: readonly string[] | null,
+): TodayEntry<T, H>[] {
+  const entries: TodayEntry<T, H>[] = [
+    ...tasks.map((task) => ({ kind: 'task' as const, key: task.id, task })),
+    ...habits.map((habit) => ({ kind: 'habit' as const, key: habitKey(habit.id), habit })),
+  ];
+  if (!manualKeys) return entries;
+  const ranks = new Map(manualKeys.map((key, index) => [key, index]));
+  const known = entries.filter((entry) => ranks.has(entry.key)).sort((a, b) => ranks.get(a.key)! - ranks.get(b.key)!);
+  return known.length === entries.length ? known : [...known, ...entries.filter((entry) => !ranks.has(entry.key))];
 }
