@@ -108,6 +108,27 @@ fun main() {
   check("notice: nothing running", n("com.kakao.talk", until = now).reason, "not-quiet")
   check("notice: setting off", n("com.kakao.talk", mode = QuietMode.OFF).reason, "off")
   check("notice: dnd mode leaves it", n("com.kakao.talk", mode = QuietMode.DND).reason, "dnd")
+  // Mirrors (허용 앱 알림만 받기 through Do Not Disturb).
+  fun m(pkg: String, isMirror: Boolean = false, intercepted: Boolean = true, ongoing: Boolean = false, clearable: Boolean = true,
+        fgs: Boolean = false, category: String? = null, media: Boolean = false, summary: Boolean = false, importance: Int = 4,
+        alertOnce: Boolean = false, seen: Boolean = false) =
+    GuardRules.mirror(MirrorInput(pkg, "com.ggumtak.dayframe", isMirror, allowedN + "com.ggumtak.dayframe", intercepted,
+      ongoing, clearable, fgs, category, media, summary, importance, alertOnce, seen))
+  check("mirror: allowed app, pop-up channel", m("com.anthropic.claude").action, MirrorAction.HIGH)
+  check("mirror: allowed app, sound-only channel", m("com.anthropic.claude", importance = 3).action, MirrorAction.SOUND)
+  check("mirror: allowed app, silent channel", m("com.anthropic.claude", importance = 2).reason, "quiet-channel")
+  check("mirror: disallowed app stays silent", m("com.instagram.android").reason, "silenced")
+  check("mirror: Dayframe's own alert is not mirrored", m("com.ggumtak.dayframe", isMirror = true).reason, "mirror")
+  check("mirror: Dayframe reminder is mirrored", m("com.ggumtak.dayframe").action, MirrorAction.HIGH)
+  check("mirror: not held back by DND", m("com.anthropic.claude", intercepted = false).reason, "not-held")
+  check("mirror: group summary", m("com.anthropic.claude", summary = true).reason, "summary")
+  check("mirror: ongoing", m("com.anthropic.claude", ongoing = true).reason, "ongoing")
+  check("mirror: media", m("com.anthropic.claude", media = true).reason, "media")
+  check("mirror: call", m("com.anthropic.claude", category = "call").reason, "call-alarm")
+  check("mirror: alert-once update already alerted", m("com.anthropic.claude", alertOnce = true, seen = true).reason, "alert-once")
+  check("mirror: alert-once first post", m("com.anthropic.claude", alertOnce = true).action, MirrorAction.HIGH)
+  check("mirror: alerting update", m("com.anthropic.claude", seen = true).action, MirrorAction.HIGH)
+
   check("mode: unknown id is hide", QuietMode.of("x"), QuietMode.HIDE)
   check("mode: dnd id", QuietMode.of("dnd"), QuietMode.DND)
   println(if (failures == 0) "ALL OK" else "$failures FAILED")

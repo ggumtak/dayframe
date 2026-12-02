@@ -7,7 +7,8 @@ import android.service.notification.StatusBarNotification
 
 /**
  * Notification access (설정 > 알림 접근), which also lets Dayframe switch Do Not Disturb. While focusing or during a
- * routine run, `QuietController` handles each notification as 집중 · 루틴 중 알림 says. Nothing is ever snoozed:
+ * routine run, `QuietController` handles each notification as 집중 · 루틴 중 알림 says: with the ranking Android gave
+ * it (whether Do Not Disturb held it back, how loud its channel is), and on removal. Nothing is ever snoozed:
  * Android brings a snoozed notification back as a new, alerting post, which is what made old notifications pop up
  * again every five minutes during a run.
  *
@@ -34,9 +35,15 @@ class RoutineNotificationListener : NotificationListenerService() {
     super.onDestroy()
   }
 
-  override fun onNotificationPosted(sbn: StatusBarNotification?) {
+  override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
     if (sbn == null) return
-    runCatching { QuietController.onPosted(this, sbn) }
+    val ranking = rankingMap?.let { map -> Ranking().takeIf { map.getRanking(sbn.key, it) } }
+    runCatching { QuietController.onPosted(this, sbn, ranking) }
+  }
+
+  override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+    if (sbn == null) return
+    runCatching { QuietController.onRemoved(this, sbn) }
   }
 
   companion object {

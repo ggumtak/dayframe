@@ -93,6 +93,7 @@ internal object GuardLog {
         .put("stepApps", JSONArray(run.stepApps.sorted())))
       .put("quiet", JSONObject()
         .put("mode", QuietController.mode(context).id)
+        .put("status", QuietController.status(context))
         .put("until", QuietController.quietUntil(context, now))
         .put("focusUntil", QuietController.focusUntil(context))
         .put("dnd", QuietController.dndEngaged(context))

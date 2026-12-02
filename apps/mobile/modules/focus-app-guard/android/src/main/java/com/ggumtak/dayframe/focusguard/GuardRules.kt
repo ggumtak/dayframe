@@ -264,11 +264,82 @@ internal object GuardRules {
     return NoticeVerdict(NoticeAction.REMOVE, "not-allowed")
   }
 
+  /**
+   * 허용 앱 알림만 받기: Do Not Disturb silences every app; Dayframe then alerts, on its own channel that may pass
+   * Do Not Disturb, for the notifications of allowed apps — and only those that would have alerted by themselves.
+   *
+   * | Situation                                                          | Action |
+   * |--------------------------------------------------------------------|--------|
+   * | Dayframe's own alert (a mirror)                                    | NONE   |
+   * | an app that is not allowed                                         | NONE (Do Not Disturb keeps it silent in the list) |
+   * | not held back by Do Not Disturb (an owner exception, calls, alarms) | NONE (it alerted by itself) |
+   * | calls, alarms, ongoing, foreground-service, not clearable, media   | NONE   |
+   * | a group summary                                                    | NONE (its children are mirrored) |
+   * | importance below default (it would have been silent)               | NONE   |
+   * | an alert-once update of one already in the list                    | NONE   |
+   * | importance high                                                    | HIGH   |
+   * | importance default                                                 | SOUND  |
+   */
+  fun mirror(input: MirrorInput): MirrorVerdict {
+    if (input.isMirror) return MirrorVerdict(MirrorAction.NONE, "mirror")
+    if (input.pkg !in input.allowed && input.pkg != input.own) return MirrorVerdict(MirrorAction.NONE, "silenced")
+    if (!input.intercepted) return MirrorVerdict(MirrorAction.NONE, "not-held")
+    if (input.category == CATEGORY_CALL || input.category == CATEGORY_ALARM) return MirrorVerdict(MirrorAction.NONE, "call-alarm")
+    if (input.ongoing || !input.clearable || input.foregroundService) return MirrorVerdict(MirrorAction.NONE, "ongoing")
+    if (input.media || input.category == CATEGORY_TRANSPORT) return MirrorVerdict(MirrorAction.NONE, "media")
+    if (input.groupSummary) return MirrorVerdict(MirrorAction.NONE, "summary")
+    if (input.importance < IMPORTANCE_DEFAULT) return MirrorVerdict(MirrorAction.NONE, "quiet-channel")
+    if (input.alertOnce && input.seenBefore) return MirrorVerdict(MirrorAction.NONE, "alert-once")
+    return if (input.importance >= IMPORTANCE_HIGH) MirrorVerdict(MirrorAction.HIGH, "allowed")
+    else MirrorVerdict(MirrorAction.SOUND, "allowed")
+  }
+
+  // NotificationManager.IMPORTANCE_* values.
+  private const val IMPORTANCE_DEFAULT = 3
+  private const val IMPORTANCE_HIGH = 4
+
   // Notification.CATEGORY_* values, kept here so the table needs no Android.
   private const val CATEGORY_CALL = "call"
   private const val CATEGORY_ALARM = "alarm"
   private const val CATEGORY_TRANSPORT = "transport"
 }
+
+/** Whether Dayframe alerts for a notification that Do Not Disturb silenced, and how. */
+internal enum class MirrorAction {
+  NONE,
+  /** Sound and pop-up (the original's channel would have popped up: importance high). */
+  HIGH,
+  /** Sound only (the original's channel would have sounded without a pop-up: importance default). */
+  SOUND,
+}
+
+/** One notification posted while 허용 앱 알림만 받기 has Do Not Disturb on; no content. */
+internal data class MirrorInput(
+  val pkg: String,
+  val own: String,
+  /** Posted on one of Dayframe's own alert channels: an alert Dayframe already made. */
+  val isMirror: Boolean,
+  /** Apps whose notifications should alert: Dayframe, the 허용 앱 list, the run's routine apps, phone and system. */
+  val allowed: Set<String>,
+  /** Do Not Disturb held it back (`Ranking.matchesInterruptionFilter()` false); if not, it alerted by itself. */
+  val intercepted: Boolean,
+  val ongoing: Boolean,
+  val clearable: Boolean,
+  val foregroundService: Boolean,
+  val category: String?,
+  val media: Boolean,
+  /** A group summary (its children are mirrored instead). */
+  val groupSummary: Boolean,
+  /** The importance of the original's channel (`Ranking.getImportance()`): what it would have done without DND. */
+  val importance: Int,
+  /** The post asks not to alert again (FLAG_ONLY_ALERT_ONCE)... */
+  val alertOnce: Boolean,
+  /** ...and its key was already in the list (before the stretch, or alerted for once during it). */
+  val seenBefore: Boolean,
+)
+
+/** What is done and why, e.g. HIGH / "allowed". */
+internal data class MirrorVerdict(val action: MirrorAction, val reason: String)
 
 /** A decision and the rule that made it, e.g. BLOCK / "run-not-allowed". */
 internal data class GuardVerdict(val decision: GuardDecision, val reason: String)

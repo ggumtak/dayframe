@@ -80,8 +80,8 @@ export const FOCUS_GOAL_OPTIONS: Options<number> = [
 ];
 
 export const FOCUS_QUIET_OPTIONS: Options<FocusQuiet> = [
-  { value: 'hide', label: '허용하지 않은 앱만 숨기기' },
-  { value: 'dnd', label: '방해금지 켜기' },
+  { value: 'hide', label: '허용 앱 알림만 받기' },
+  { value: 'dnd', label: '전부 조용히' },
   { value: 'off', label: '끄기' },
 ];
 
