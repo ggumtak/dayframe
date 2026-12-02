@@ -7,7 +7,8 @@ import android.service.notification.StatusBarNotification
 /**
  * While a routine runs, notifications of apps that are not allowed are put away and come back by themselves:
  * each is snoozed for a few minutes at a time, and put away again if the run is still going when it returns.
- * Calls, alarms, ongoing notifications and Dayframe's own are never touched. Does nothing outside a run.
+ * Calls, alarms, ongoing notifications and Dayframe's own are never touched. Does nothing outside a run, or once
+ * a run has outlived its routine (`RoutineEngine.isArmed`).
  */
 class RoutineNotificationListener : NotificationListenerService() {
   override fun onListenerConnected() {
@@ -29,12 +30,12 @@ class RoutineNotificationListener : NotificationListenerService() {
   }
 
   private fun sweepNow() {
-    if (!RoutineEngine.isActive(this)) return
+    if (!RoutineEngine.isArmed(this)) return
     runCatching { activeNotifications?.forEach { if (shouldHide(it)) snoozeNotification(it.key, SNOOZE_MS) } }
   }
 
   private fun shouldHide(sbn: StatusBarNotification): Boolean {
-    if (!RoutineEngine.isActive(this)) return false
+    if (!RoutineEngine.isArmed(this)) return false
     val pkg = sbn.packageName ?: return false
     if (pkg == packageName || pkg == "android" || RoutineEngine.isAllowed(pkg)) return false
     if (sbn.isOngoing || !sbn.isClearable) return false

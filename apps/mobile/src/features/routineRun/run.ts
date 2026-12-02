@@ -35,10 +35,31 @@ export function refreshRun(): void {
   listeners.forEach((listener) => listener());
 }
 
+const allowedPackages = (): string[] => routineApps.get().map((app) => app.package);
+
+let allowWired = false;
+/**
+ * Keeps the run in progress on the 허용 앱 list as it is now. The list is read from storage only after the app
+ * starts (`get()` gives the empty initial list until then), and the owner may change it while a run is going; either
+ * way the engine is told at once, so an allowed app is never closed for being missing from a stale copy.
+ */
+export function followAllowedApps(): void {
+  if (allowWired) return;
+  allowWired = true;
+  routineApps.subscribe(() => {
+    try {
+      guard?.routineAllow?.(allowedPackages());
+    } catch {
+      // An older APK keeps the list the run began with.
+    }
+  });
+}
+
 let wired = false;
 function wire(): void {
   if (wired) return;
   wired = true;
+  followAllowedApps();
   refreshRun();
   try {
     guard?.addListener?.('onRoutineChange', refreshRun);
@@ -109,8 +130,9 @@ export function startRoutineRun(habitId: string): boolean {
     showToast('오늘 할 루틴이 남아 있지 않아요.');
     return false;
   }
+  followAllowedApps();
   try {
-    guard.routineStart(JSON.stringify(steps), routineApps.get().map((app) => app.package));
+    guard.routineStart(JSON.stringify(steps), allowedPackages());
   } catch {
     showToast('루틴을 시작하지 못했어요.', { tone: 'error' });
     return false;

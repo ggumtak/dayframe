@@ -12,6 +12,14 @@
     <intent>
       <action android:name="android.intent.action.SHOW_ALARMS" />
     </intent>
+    <!-- The window guard never closes the permission dialog or the app installer, whichever app provides them. -->
+    <intent>
+      <action android:name="android.content.pm.action.REQUEST_PERMISSIONS" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:mimeType="application/vnd.android.package-archive" />
+    </intent>
   </queries>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <application>

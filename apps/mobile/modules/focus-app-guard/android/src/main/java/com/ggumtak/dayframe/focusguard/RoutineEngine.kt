@@ -77,13 +77,20 @@ internal object RoutineEngine {
     return index < steps.size
   }
 
-  private fun current(): RoutineStep? = steps.getOrNull(index)
+  /**
+   * Whether the run still closes apps and hides notifications: until the routine's timer ends (plus grace for a late
+   * alarm), or for a few hours for one that waits for "완료". A run whose alarm was lost (force stop) or that was
+   * simply left open stops closing apps on its own; its routine stays on screen to be finished or ended.
+   */
+  fun isArmed(context: Context, now: Long = System.currentTimeMillis()): Boolean = now < armedUntil(context)
 
-  /** Whether opening `pkg` now should send the owner back home: only apps one can launch are ever closed. */
-  fun blocks(context: Context, pkg: String): Boolean {
-    if (!isActive(context)) return false
-    return pkg in launchable && !isAllowed(pkg)
-  }
+  private fun armedUntil(context: Context): Long =
+    if (isActive(context)) GuardRules.runArmedUntil(startedAt, endsAt) else 0L
+
+  /** The run as the window guard sees it (`armedUntil` 0: none). Only apps one can launch are ever closed. */
+  fun guard(context: Context): RunGuard = RunGuard(armedUntil(context), allowed, current()?.app, launchable)
+
+  private fun current(): RoutineStep? = steps.getOrNull(index)
 
   /** The common list, the routine's own app, and what must always work (phone, home, settings, alarms). */
   fun isAllowed(pkg: String): Boolean = pkg in allowed || pkg == current()?.app
@@ -102,6 +109,20 @@ internal object RoutineEngine {
       .putString("steps", stepsJson).putStringSet("allowed", allowed).putStringSet("launchable", launchable)
       .apply()
     begin(app)
+  }
+
+  /**
+   * The 허용 앱 list changed, or finished loading after the run began (the app reads it from storage only after it
+   * starts): the run in progress follows it at once. Nothing to do without a run.
+   */
+  @Synchronized
+  fun setCommon(context: Context, common: List<String>) {
+    val app = context.applicationContext
+    if (!isActive(app)) return
+    val next = (common + alwaysAllowed(app)).toSet()
+    if (next == allowed) return
+    allowed = next
+    prefs(app).edit().putStringSet("allowed", next).apply()
   }
 
   /** The current routine is finished, by its timer or by the owner. Moves on, or ends the run after the last. */
