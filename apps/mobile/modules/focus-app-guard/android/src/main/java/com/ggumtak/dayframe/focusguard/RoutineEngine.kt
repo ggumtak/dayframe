@@ -235,22 +235,18 @@ internal object RoutineEngine {
     val now = System.currentTimeMillis()
     // A late alarm (Doze) does not stretch the round that ended.
     val phaseEnd = minOf(now, endsAt.takeIf { it > 0L } ?: now)
-    if (!resting) {
-      recordDone(context, step, phaseStartedAt, phaseEnd, step.focus, round = true)
-      val finished = (step.rounds > 0 && round >= step.rounds) || now - startedAt >= GuardRules.POMODORO_STEP_MS
-      if (finished) {
-        recordDone(context, step, phaseEnd, phaseEnd, 0L, round = false)
-        runCatching { GuardLog.mark(context, now, "POMODORO_DONE rounds=$round") }
-        clearPomodoro(context)
-        index += 1
-        if (index < steps.size) begin(context) else end(context, finished = true)
-        return
-      }
-      if (step.rest > 0L) resting = true else round += 1
-    } else {
-      resting = false
-      round += 1
+    val next = GuardRules.pomodoroNext(resting, round, step.rounds, step.rest, now - startedAt)
+    if (next.keepRound) recordDone(context, step, phaseStartedAt, phaseEnd, step.focus, round = true)
+    if (next.done) {
+      recordDone(context, step, phaseEnd, phaseEnd, 0L, round = false)
+      runCatching { GuardLog.mark(context, now, "POMODORO_DONE rounds=$round") }
+      clearPomodoro(context)
+      index += 1
+      if (index < steps.size) begin(context) else end(context, finished = true)
+      return
     }
+    resting = next.resting
+    round = next.round
     phaseStartedAt = now
     endsAt = now + (if (resting) step.rest else step.focus) * 1000
     persistPomodoro(context)

@@ -149,14 +149,16 @@ async function checkRoutineRun(): Promise<void> {
     const after = state();
     const done = parseDone(FocusGuard.routineDrain());
 
-    // A 뽀모도로 routine of two 2-second focus rounds with a 2-second break goes focus → break → focus by its own
-    // alarms, then completes: two focus rounds kept as rounds, and one entry that checks the habit in.
+    // A 뽀모도로 routine of two focus rounds with a break between goes focus → break → focus by its own alarms, then
+    // completes: two focus rounds kept as rounds, and one entry that checks the habit in. Android fires an app's
+    // alarm no sooner than 5 seconds after it is set (AlarmManagerService MIN_FUTURITY), so each phase is 5 seconds
+    // and the three take about 15; the wait allows twice that.
     FocusGuard.routineStart(JSON.stringify([
-      { id: 'self-check-p', name: '점검 뽀모도로', app: '', seconds: 0, focus: 2, rest: 2, rounds: 2 },
+      { id: 'self-check-p', name: '점검 뽀모도로', app: '', seconds: 0, focus: 5, rest: 5, rounds: 2 },
     ]), []);
     const phases = new Set<string>();
     let pomodoro = state();
-    for (let waited = 0; pomodoro.active && waited < 20; waited++) {
+    for (let waited = 0; pomodoro.active && waited < 60; waited++) {
       if (pomodoro.phase) phases.add(pomodoro.phase + pomodoro.round);
       await new Promise((resolve) => setTimeout(resolve, 500));
       pomodoro = state();
