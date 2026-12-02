@@ -93,6 +93,12 @@ interface Drag {
   target: SharedValue<number>;
   offset: SharedValue<number>;
   heights: SharedValue<number[]>;
+  /**
+   * The same row heights, kept on the JS thread and always complete. On a device a shared value written from JS reaches
+   * the UI thread later, so rows that measure in the same frame and each copy `heights.get()` lose each other's entries
+   * (the web has no second thread, so it never showed); every row writes here and the whole array is sent on.
+   */
+  sizesRef: RefObject<number[]>;
 }
 
 interface Guard {
@@ -111,10 +117,10 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
   onHold?: () => void; children: ReactNode;
 }) {
   const { colors, isDark } = useTheme();
-  const { active, target, offset, heights } = drag;
+  const { active, target, offset, heights, sizesRef } = drag;
   const scroll = useContext(SortScrollContext);
   const edgeTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pointer = useRef({ held: false, y: 0, translation: 0, startScroll: 0, maxTravel: 0 });
+  const pointer = useRef({ held: false, y: 0, startY: 0, translation: 0, startScroll: 0, maxTravel: 0 });
   const scrollLocked = useRef(false);
   /** Which of the row's two pick-up gestures holds it now. */
   const owner = useRef<'hold' | 'handle' | null>(null);
@@ -153,7 +159,8 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
 
   const moveRow = (distance: number) => {
     offset.set(distance);
-    const slot = slotFor(heights.get(), index, count, distance);
+    const slot = slotFor(sizesRef.current, index, count, distance);
+    trace?.(`hold update row=${index} distance=${Math.round(distance)} slot=${slot} sizes=${sizesRef.current.map(Math.round).join('/')}`);
     if (slot !== target.get()) {
       haptic.tap();
       target.set(slot);
@@ -200,7 +207,9 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         target.set(index);
         active.set(index);
         stopEdgeScroll();
-        pointer.current = { held: true, y: event.absoluteY, translation: 0, startScroll: scroll?.metrics.current.y ?? 0, maxTravel: 0 };
+        pointer.current = {
+          held: true, y: event.absoluteY, startY: event.absoluteY, translation: 0, startScroll: scroll?.metrics.current.y ?? 0, maxTravel: 0,
+        };
         if (!scroll?.ref.current) return;
         scroll.ref.current.measureInWindow((_x, top, _width, height) => {
           if (!pointer.current.held || active.get() !== index || height <= 0) return;
@@ -222,9 +231,12 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
       .onUpdate((event) => {
         if (!mine() || active.get() !== index) return;
         pointer.current.y = event.absoluteY;
-        pointer.current.translation = event.translationY;
+        // Measured from where the finger was at pick-up, not from Pan's own translation: on Android that restarts at the
+        // first move after a long-press activation, which left the row trailing the finger.
+        const translation = event.absoluteY - pointer.current.startY;
+        pointer.current.translation = translation;
         pointer.current.maxTravel = Math.max(pointer.current.maxTravel, travelOf(event.translationX, event.translationY));
-        moveRow(event.translationY + (scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0));
+        moveRow(translation + (scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0));
       })
       .onEnd((event, success) => {
         trace?.(`${kind} end row=${index} success=${success} mine=${mine()} dy=${Math.round(event.translationY)} t=${Date.now()}`);
@@ -255,7 +267,7 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
           return;
         }
         const slot = target.get();
-        offset.set(withTiming(settleDistance(heights.get(), index, slot), { duration: 140 }));
+        offset.set(withTiming(settleDistance(sizesRef.current, index, slot), { duration: 140 }));
         // Commit after the row has slid into its slot, so the list re-renders in place.
         onScheduleDrop(index, slot);
       })
@@ -324,10 +336,9 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
 
   const measure = (event: LayoutChangeEvent) => {
     const { height } = event.nativeEvent.layout;
-    if (heights.get()[index] === height) return;
-    const next = heights.get().slice();
-    next[index] = height;
-    heights.set(next);
+    if (sizesRef.current[index] === height) return;
+    sizesRef.current[index] = height;
+    heights.set(sizesRef.current.slice());
   };
 
   return (
@@ -366,7 +377,8 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
   const target = useSharedValue(-1);
   const offset = useSharedValue(0);
   const heights = useSharedValue<number[]>([]);
-  const drag: Drag = { active, target, offset, heights };
+  const sizesRef = useRef<number[]>([]);
+  const drag: Drag = { active, target, offset, heights, sizesRef };
   const order = items.map(keyOf).join('|');
   const dropTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latest = useRef({ items, onReorder });
@@ -423,9 +435,9 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
 
   useEffect(() => {
     // Trim stale trailing measurements whenever items shrink.
-    const current = heights.get();
-    if (current.length > items.length) {
-      heights.set(current.slice(0, items.length));
+    if (sizesRef.current.length > items.length) {
+      sizesRef.current = sizesRef.current.slice(0, items.length);
+      heights.set(sizesRef.current.slice());
     }
   }, [items.length, heights]);
 
