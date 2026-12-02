@@ -9,7 +9,7 @@ import {
 } from '@/features/focus/model';
 import { EMPTY_SESSION_MOD, type FocusSessionMod, setFocusSessionMod } from '@/features/focus/prefs';
 import { endLinkedRest } from '@/features/focus/rest';
-import { dayKindOn, habitApplies } from '@/features/dayType/model';
+import { dayKindOn, habitApplies, parseWeek } from '@/features/dayType/model';
 import { nextCheckIn } from '@/features/habits/checkIn';
 import { orderByIds } from '@/features/habits/order';
 import { dayTarget } from '@/features/habits/goal';
@@ -340,11 +340,11 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
       };
       const [habitMeta, dayType, habitIds] = await Promise.all([
         stored<Record<string, { days?: 'work' | 'rest'; weekdays?: number[] } | undefined>>('dayframe-habit-meta-v1', {}),
-        stored<{ kinds?: Record<string, 'work' | 'rest'> }>('dayframe-day-type-v1', {}),
+        stored<{ kinds?: Record<string, 'work' | 'rest'>; week?: unknown }>('dayframe-day-type-v1', {}),
         stored<string[]>('dayframe-habit-order-v1', []),
       ]);
       const everyHabit = (await timeout(api.habits())).filter((h) => !h.archived_at);
-      const kindOn = (h: Habit) => dayKindOn(logicalToday(h.timezone, prefs.dayStartHour).toString(), dayType.kinds ?? {});
+      const kindOn = (h: Habit) => dayKindOn(logicalToday(h.timezone, prefs.dayStartHour).toString(), dayType.kinds ?? {}, parseWeek(dayType.week));
       const activeHabits = orderByIds(everyHabit.filter((h) => habitApplies(habitMeta[h.id]?.days, kindOn(h))),
         Array.isArray(habitIds) ? habitIds : []);
       const logsList = await timeout(Promise.all(activeHabits.map((h) => api.habitLogs(h.id).catch(() => []))));

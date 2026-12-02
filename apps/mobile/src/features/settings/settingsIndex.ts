@@ -39,7 +39,7 @@ export const SETTINGS_SCREENS: readonly SettingsScreen[] = [
   { id: 'account', title: '계정', route: '/settings/account', icon: 'user', domain: null, keywords: ['계정', '프로필', 'account'] },
   { id: 'appearance', title: '테마 및 화면', route: '/appearance', icon: 'droplet', domain: 'display', keywords: ['외관', '테마', 'theme', 'appearance'] },
   { id: 'tabBar', title: '탭 바 및 시작 화면', route: '/tab-bar', icon: 'sidebar', domain: 'display', keywords: ['탭 바', '하단 탭', 'tab bar'] },
-  { id: 'today', title: '오늘 · 시간 기준', route: '/settings/today', icon: 'sun', domain: 'tasks', keywords: ['오늘', '시간', '날짜'] },
+  { id: 'today', title: '할 일 · 시간 기준', route: '/settings/today', icon: 'sun', domain: 'tasks', keywords: ['오늘', '할 일', '시간', '날짜', '출근', '쉬는 날'] },
   { id: 'gestures', title: '빠른 추가 · 제스처', route: '/settings/gestures', icon: 'zap', domain: 'tasks', keywords: ['빠른 추가', '스와이프', '제스처', 'swipe', 'gesture'] },
   { id: 'focus', title: '집중 타이머 · 소리 · 알림', route: '/settings/focus', icon: 'target', domain: 'focus', keywords: ['집중', '타이머', 'focus', 'timer'] },
   {
@@ -78,8 +78,10 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'today', label: '하루 시작 시각', keywords: ['자정', '새벽', '야행성', '날짜 바뀜', 'day start'] },
   { screen: 'today', label: '주 시작 요일', keywords: ['월요일', '일요일', '달력', 'week'] },
   { screen: 'today', label: '시간 표시 형식', keywords: ['12시간', '24시간', '오전 오후', 'time format'] },
-  { screen: 'today', label: '오늘 화면 습관 표시', keywords: ['습관 위치', '동그라미', '습관 숨기기'] },
-  { screen: 'today', label: '오늘 탭 빨간 점', keywords: ['배지', '뱃지', '지난 일', '기한 지남', 'badge'] },
+  { screen: 'today', label: '출근하는 요일', keywords: ['출근', '쉬는 날', '근무', '휴일', '주말', '요일', 'work day'] },
+  { screen: 'today', label: '날짜별 출근 · 쉬는 날', keywords: ['출근', '쉬는 날', '휴가', '연차', '근무표', '달력', '미리'] },
+  { screen: 'today', label: '할 일 화면 습관 표시', keywords: ['습관 위치', '동그라미', '습관 숨기기'] },
+  { screen: 'today', label: '할 일 탭 빨간 점', keywords: ['배지', '뱃지', '지난 일', '기한 지남', 'badge'] },
 
   { screen: 'gestures', label: '빠른 추가 기본 마감일', keywords: ['새 할 일', '기본 날짜', '오늘로 추가'] },
   { screen: 'gestures', label: '빠른 추가 기본 목록', keywords: ['미분류', '기본 프로젝트', '#목록'] },

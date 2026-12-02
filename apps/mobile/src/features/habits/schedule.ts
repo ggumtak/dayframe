@@ -70,3 +70,24 @@ export function weekdaysLabel(weekdays: HabitWeekdays, startOfWeek: 'monday' | '
   if (days.length > 3) return `주 ${days.length}일`;
   return weekdayOrder(startOfWeek).filter((day) => days.includes(day)).map(weekdayShortName).join('·');
 }
+
+/** The 습관 tab's view filter: every habit, or those of one kind of day. It only chooses what is listed. */
+export type HabitKindFilter = 'all' | DayKind;
+
+/**
+ * What the 습관 tab lists for `filter`: `main`, the habits for today (`todayKind`, today's weekday) among those the
+ * filter keeps, as cards to check in; `apart`, the other habits the filter keeps, as quiet rows (오늘 아닌 습관). It never
+ * changes what any day is: viewing 쉬는 날 on a work day only lists the rest-day habits apart.
+ */
+export function habitsTabView<H extends { id: string }>(
+  habits: readonly H[], scheduleOf: (habit: H) => HabitSchedule | undefined, todayIso: string, todayKind: DayKind,
+  filter: HabitKindFilter,
+): { main: H[]; apart: H[] } {
+  const keeps = (habit: H) => filter === 'all' || habitApplies(scheduleOf(habit)?.days, filter);
+  const today = (habit: H) => habitApplies(scheduleOf(habit)?.days, todayKind) && onWeekday(scheduleOf(habit)?.weekdays, todayIso);
+  const kept = habits.filter(keeps);
+  return { main: kept.filter(today), apart: kept.filter((habit) => !today(habit)) };
+}
+
+/** Habits are checked in on their own day or afterwards (retroactively), never ahead: a later day only shows them. */
+export const habitsCheckableOn = (dayOffset: number): boolean => dayOffset <= 0;

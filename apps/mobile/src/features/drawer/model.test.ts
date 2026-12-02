@@ -75,7 +75,7 @@ test('오늘 counts what is overdue plus what is due today, as the 오늘 list d
 
 test('the smart lists come in a fixed order, and only 오늘 · 미분류 · 전체 carry a count', () => {
   const { smart } = drawerSections({ tasks: [], projects: [], projectMeta: {}, tags: [], savedFilters: [], nowMs, dayStartHour: 0 });
-  assert.deepEqual(smart.map((item) => item.label), ['오늘', '다음 7일', '미분류', '전체', '매트릭스', '완료한 일']);
+  assert.deepEqual(smart.map((item) => item.label), ['할 일', '다음 7일', '미분류', '전체', '매트릭스', '완료한 일']);
   assert.deepEqual(smart.filter((item) => item.count !== undefined).map((item) => item.key), ['today', 'inbox', 'all']);
 });
 

@@ -505,23 +505,37 @@ export interface DoneToday {
  * completion was undone, are left out even though the server keeps their completion records.
  */
 export function useDoneToday(): DoneToday[] {
+  return useDoneOn();
+}
+
+/**
+ * What was completed on one logical day (`isoDate`, default today): 할 일's 완료 for the day it shows. A day ahead has
+ * nothing and asks for nothing.
+ */
+export function useDoneOn(isoDate?: string): DoneToday[] {
   const version = useSyncExternalStore(subscribeHidden, () => hiddenVersion, () => hiddenVersion);
   const dismissed = useDismissedCompletions();
   const zone = deviceTimeZone();
   const { dayStartHour: shift } = usePersonalPrefs();
-  const date = logicalToday(zone, shift);
+  const today = logicalToday(zone, shift);
+  const date = isoDate ? Temporal.PlainDate.from(isoDate) : today;
+  const ahead = Temporal.PlainDate.compare(date, today) > 0;
+  const past = Temporal.PlainDate.compare(date, today) < 0;
+  const endMs = past ? logicalDayStart(date.add({ days: 1 }), zone, shift).epochMilliseconds : Infinity;
   const { data: open } = useTasks();
   const { data } = useQuery({
     queryKey: keys.doneOn(date.toString()),
     queryFn: () => api.completionsSince(logicalDayStart(date, zone, shift).toString()),
     meta: { persist: false },
+    enabled: !ahead,
   });
   return useMemo(() => {
     void version;
     const current = new Map((open ?? []).map((task) => [task.id, task]));
     const seen = new Set<string>();
     const list: DoneToday[] = [];
-    for (const completion of data ?? []) {
+    for (const completion of ahead ? [] : data ?? []) {
+      if (Date.parse(completion.completed_at) >= endMs) continue;
       if (hiddenIds.has(completion.task.id)) continue;
       if (dismissed.has(completionDismissKey(completion.task.id, completion.completed_at))) continue;
       const now = current.get(completion.task.id);
@@ -533,7 +547,7 @@ export function useDoneToday(): DoneToday[] {
       seen.add(completion.task.id);
     }
     return list;
-  }, [data, open, version, dismissed]);
+  }, [data, open, version, dismissed, ahead, endMs]);
 }
 
 /** Open tasks, minus any that are hidden behind a pending "undo delete". */

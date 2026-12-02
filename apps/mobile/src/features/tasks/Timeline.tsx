@@ -302,7 +302,7 @@ function HorizontalTaskBar({
  * every task and focus bar spans strictly its exact minute interval (e.g. 12:10–12:40 -> 16.7%–66.7% of hour 12).
  */
 export function Timeline({
-  tasks, sessions, timeZone, overdueCount = 0, completedToday = [], onComplete, onAddAt, onRescheduleTime,
+  tasks, sessions, timeZone, day, overdueCount = 0, completedToday = [], onComplete, onAddAt, onRescheduleTime,
   onPlanOverdue, onMoveOverdueToday, keyboardActive = false,
 }: {
   tasks: Task[];
@@ -310,6 +310,8 @@ export function Timeline({
   timeZone: string;
   overdueCount?: number;
   completedToday?: DoneToday[];
+  /** The day shown (할 일 on another day); today when left out. Only today has the now line. */
+  day?: Temporal.PlainDate;
   onComplete: (task: Task) => void;
   onAddAt: (minutes: number) => void;
   onRescheduleTime?: (task: Task, minutes: number) => void;
@@ -332,7 +334,9 @@ export function Timeline({
   const minute = useMinute();
   const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(minute * 60_000), [minute]);
   const now = useMemo(() => nowInstant.toZonedDateTimeISO(timeZone), [nowInstant, timeZone]);
-  const logicalDay = useMemo(() => logicalToday(timeZone, dayStartHour, nowInstant), [timeZone, dayStartHour, nowInstant]);
+  const todayDay = useMemo(() => logicalToday(timeZone, dayStartHour, nowInstant), [timeZone, dayStartHour, nowInstant]);
+  const logicalDay = day ?? todayDay;
+  const showsNow = Temporal.PlainDate.compare(logicalDay, todayDay) === 0;
   const nowMinutes = now.hour * 60 + now.minute;
 
   const [allDayExpanded, setAllDayExpanded] = useState(false);
@@ -720,7 +724,7 @@ export function Timeline({
             const rowHeight = heightsByHour.get(hour) ?? BASE_HOUR_HEIGHT;
             const trackedTasks = taskSlicesByHour.get(hour) ?? [];
             const rowFocus = focusSlicesByHour.get(hour) ?? [];
-            const isNowHour = hour === now.hour;
+            const isNowHour = showsNow && hour === now.hour;
             const hasTasks = trackedTasks.length > 0;
             const taskBarHeight = 32;
             const taskTopOffset = rowFocus.length > 0 ? 6 : Math.max(6, (BASE_HOUR_HEIGHT - taskBarHeight) / 2);
@@ -864,7 +868,7 @@ export function Timeline({
           </View>
         ) : null}
 
-        {nowOffscreen && !dragPreview ? (
+        {showsNow && nowOffscreen && !dragPreview ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="현재 시간으로 이동"

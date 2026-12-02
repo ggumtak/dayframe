@@ -5,8 +5,8 @@ import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { Temporal } from '@/lib/dates';
 import type { Habit } from '@/lib/shared';
 
-import { autoKey, dayKindOn, freezePlan } from './model';
-import { dayTypes, recordAutoFreezes } from './store';
+import { autoKey, freezePlan } from './model';
+import { dayTypes, kindOfDate, recordAutoFreezes } from './store';
 
 const LOOK_BACK_DAYS = 7;
 
@@ -28,7 +28,7 @@ export function useDayTypeFreezes(habits: Habit[], details: ReturnType<typeof us
       habits.map((habit) => ({
         id: habit.id, cadence: habit.cadence, start_date: habit.start_date, days: meta[habit.id]?.days, weekdays: meta[habit.id]?.weekdays,
       })),
-      dates, (date) => dayKindOn(date, state.kinds),
+      dates, kindOfDate(state),
       (id, date) => details.get(id)?.logs.find((log) => log.log_date === date)?.status,
       new Set(state.auto),
     );

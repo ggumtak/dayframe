@@ -11,15 +11,15 @@ import { logsByDate, periodProgress } from '@/features/habits/goal';
 import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habits/HabitCard';
 import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
-import { habitDayStatus, weekdaysLabel } from '@/features/habits/schedule';
+import { habitDayStatus, type HabitKindFilter, habitsTabView, weekdaysLabel } from '@/features/habits/schedule';
 import { routineSteps, WAKE } from '@/features/habits/chain';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
-import { habitApplies, onWeekday } from '@/features/dayType/model';
-import { DayKindChip, useDayKindToggle } from '@/features/dayType/DayKindChip';
+import { DAY_KIND_LABEL, habitApplies } from '@/features/dayType/model';
+import { useDayKind } from '@/features/dayType/store';
 import { deviceTimeZone, logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
@@ -58,18 +58,20 @@ export default function Habits() {
   useTabScrollTop('habits', scrollRef);
   // Re-renders the cards when the date rolls over, so a check-in always lands on the current day.
   useMinute();
-  // 출근 / 쉬는 날 (set on 오늘): habits of the other kind of day are listed apart and stay out of the routines.
-  const [dayKind, toggleDayKind] = useDayKindToggle(logicalToday(deviceTimeZone(), prefs.dayStartHour).toString());
-  // 요일 지정 likewise: a habit set to other weekdays is listed apart today (schedule.ts).
+  // 출근 / 쉬는 날 (set on 할 일 or in 설정): habits of the other kind of day are listed apart and stay out of the
+  // routines. 요일 지정 likewise: a habit set to other weekdays is listed apart today (schedule.ts).
   const todayKey = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
-  const { habits, resting } = useMemo(() => {
-    const active = (data ?? []).filter((habit) => !habit.archived_at);
-    const forToday = (habit: Habit) => habitApplies(habitMeta[habit.id]?.days, dayKind) && onWeekday(habitMeta[habit.id]?.weekdays, todayKey);
-    return { habits: active.filter(forToday), resting: active.filter((habit) => !forToday(habit)) };
-  }, [data, habitMeta, dayKind, todayKey]);
+  const dayKind = useDayKind(todayKey);
+  // What to list: 전체, or the habits of one kind of day. Only a view: no day's kind changes.
+  const [kindFilter, setKindFilter] = useState<HabitKindFilter>('all');
+  const { main: habits, apart: resting } = useMemo(
+    () => habitsTabView((data ?? []).filter((habit) => !habit.archived_at), (habit) => habitMeta[habit.id], todayKey, dayKind, kindFilter),
+    [data, habitMeta, dayKind, todayKey, kindFilter],
+  );
   // Off today only for its weekdays (not for 출근 / 쉬는 날): the section is then 오늘 아닌 습관.
   const offByWeekday = (habit: Habit) => habitApplies(habitMeta[habit.id]?.days, dayKind);
-  const restingTitle = resting.some(offByWeekday) ? '오늘 아닌 습관' : dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관';
+  const restingTitle = kindFilter !== 'all' || resting.some(offByWeekday) ? '오늘 아닌 습관'
+    : dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관';
   const archived = useMemo(() => (data ?? []).filter((habit) => !!habit.archived_at), [data]);
   const details = useHabitDetails(habits);
 
@@ -255,7 +257,6 @@ export default function Habits() {
     <Screen>
       <Header
         title="습관"
-        accessory={<DayKindChip kind={dayKind} onToggle={toggleDayKind} />}
         right={(
           <View style={styles.headerActions}>
             <IconButton name="more-horizontal" label="습관 메뉴" onPress={() => setMenuOpen(true)} color={colors.textMuted} />
@@ -267,6 +268,17 @@ export default function Habits() {
           ref={scrollRef}
           contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, paddingBottom: FAB_CLEARANCE, gap: space.md, flexGrow: 1 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
+          <View style={styles.kindFilter} accessibilityRole="tablist">
+            {(['all', 'work', 'rest'] as const).map((option) => (
+              <Chip
+                key={option} label={option === 'all' ? '전체' : DAY_KIND_LABEL[option]} selected={kindFilter === option}
+                accessibilityLabel={option === 'all' ? '모든 습관 보기' : DAY_KIND_LABEL[option] + ' 습관 보기'}
+                onPress={() => {
+                  haptic.tap();
+                  setKindFilter(option);
+                }} />
+            ))}
+          </View>
           {habits.length ? (
             <>
               <Card style={styles.weekStrip}>
@@ -381,7 +393,7 @@ export default function Habits() {
                 </SectionCard>
               ))}
             </>
-          ) : (
+          ) : kindFilter !== 'all' ? null : (
             <EmptyState
               title="습관 없음"
               action={<Button label="습관 갤러리" kind="ghost" onPress={() => router.push('/routines')} />} />
@@ -481,6 +493,7 @@ export default function Habits() {
 }
 
 const styles = StyleSheet.create({
+  kindFilter: { flexDirection: 'row', gap: 6 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   menuHead: { paddingTop: space.md, paddingBottom: space.xs },
   cardRows: { paddingHorizontal: space.lg },

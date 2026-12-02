@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { autoKey, dayKindOn, defaultDayKind, freezePlan, habitApplies, isoWeekday, normalizeWeekdays, onWeekday } from './model.ts';
+import { Temporal } from '@js-temporal/polyfill';
+
+import { logicalToday } from '../../lib/dayMath.ts';
+import {
+  autoKey, dayKindOn, defaultDayKind, freezePlan, habitApplies, isoWeekday, KEEP_PAST_DAYS, normalizeWeekdays, onWeekday,
+  parseWeek, shiftDate, weekdayKind, withDayKind,
+} from './model.ts';
 
 test('weekdays are work days until the owner says otherwise', () => {
   assert.equal(defaultDayKind('2026-12-01'), 'work'); // Tuesday
@@ -47,4 +53,58 @@ test('weekdays are ISO numbers, kept sorted and distinct, and none or all seven 
   assert.equal(onWeekday([1, 2], '2026-12-01'), true);
   assert.equal(onWeekday([1, 2], '2026-12-02'), false);
   assert.equal(onWeekday(undefined, '2026-12-02'), true);
+});
+
+test('dayKindOn: a date set by hand, else the usual week, else 월–금 출근', () => {
+  const week = { 6: 'work' as const, 3: 'rest' as const }; // works Saturdays, rests Wednesdays
+  // Fallback with no week at all.
+  assert.equal(dayKindOn('2026-12-02', {}), 'work'); // Wednesday
+  assert.equal(dayKindOn('2026-12-05', {}), 'rest'); // Saturday
+  // The usual week.
+  assert.equal(dayKindOn('2026-12-02', {}, week), 'rest');
+  assert.equal(dayKindOn('2026-12-05', {}, week), 'work');
+  assert.equal(dayKindOn('2026-12-06', {}, week), 'rest'); // Sunday not in the week: fallback
+  // A date set by hand wins over both, in the past and ahead.
+  assert.equal(dayKindOn('2026-12-02', { '2026-12-02': 'work' }, week), 'work');
+  assert.equal(dayKindOn('2027-01-04', { '2027-01-04': 'rest' }, week), 'rest');
+  assert.equal(weekdayKind(7), 'rest');
+  assert.equal(weekdayKind(1, { 1: 'rest' }), 'rest');
+});
+
+test('dayKindOn does not depend on where the week starts: it reads ISO weekdays of the date', () => {
+  // The same dates give the same kinds whatever the 주 시작 setting; only the date matters.
+  for (const [date, weekday] of [['2026-12-06', 7], ['2026-12-07', 1], ['2027-01-03', 7], ['2024-02-29', 4]] as const) {
+    assert.equal(isoWeekday(date), weekday);
+    assert.equal(dayKindOn(date, {}, { [weekday]: 'rest' }), 'rest');
+  }
+});
+
+test('dayKindOn takes the logical day: before the day-start hour it is still yesterday', () => {
+  // 2026-12-05 (Saturday) 01:30 in Seoul with the day starting at 04:00 is still Friday's day.
+  const now = Temporal.Instant.from('2026-12-04T16:30:00Z');
+  const logical = logicalToday('Asia/Seoul', 4, now).toString();
+  assert.equal(logical, '2026-12-04');
+  assert.equal(dayKindOn(logical, {}), 'work');
+  assert.equal(dayKindOn(logicalToday('Asia/Seoul', 0, now).toString(), {}), 'rest');
+});
+
+test('setting a date keeps only what differs from the usual week, and drops long-past dates', () => {
+  const today = '2026-12-02';
+  let kinds = withDayKind({}, '2026-12-05', 'work', undefined, today); // a Saturday at work
+  assert.deepEqual(kinds, { '2026-12-05': 'work' });
+  kinds = withDayKind(kinds, '2026-12-03', 'work', undefined, today); // already a work day: nothing stored
+  assert.deepEqual(kinds, { '2026-12-05': 'work' });
+  kinds = withDayKind(kinds, '2026-12-05', null, undefined, today); // back to the usual week
+  assert.deepEqual(kinds, {});
+  const old = shiftDate(today, -KEEP_PAST_DAYS - 1);
+  kinds = withDayKind({ [old]: 'rest', '2027-03-01': 'rest' }, '2026-12-10', 'rest', undefined, today);
+  assert.deepEqual(kinds, { '2027-03-01': 'rest', '2026-12-10': 'rest' });
+  assert.equal(shiftDate('2026-12-31', 1), '2027-01-01');
+  assert.equal(shiftDate('2024-03-01', -1), '2024-02-29');
+});
+
+test('a stored week keeps only weekdays 1–7 with a known kind', () => {
+  assert.deepEqual(parseWeek({ 1: 'rest', 8: 'rest', 2: 'holiday', 6: 'work' }), { 1: 'rest', 6: 'work' });
+  assert.deepEqual(parseWeek(null), {});
+  assert.deepEqual(parseWeek('x'), {});
 });

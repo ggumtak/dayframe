@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { Habit, HabitLog } from '@/lib/shared';
-import { freezePlan } from '../dayType/model.ts';
+import { dayKindOn, freezePlan } from '../dayType/model.ts';
 import { periodProgress } from './goal.ts';
-import { habitDayStatus, scheduledOn, showsToday, weekdayOrder, weekdaysLabel } from './schedule.ts';
+import { habitDayStatus, habitsCheckableOn, habitsTabView, scheduledOn, showsToday, weekdayOrder, weekdaysLabel } from './schedule.ts';
 
 const WED = '2026-12-02';
 
@@ -134,4 +134,35 @@ test('weekday labels stay short and follow the start of the week', () => {
   assert.equal(weekdaysLabel([7, 3], 'monday'), '수·일');
   assert.equal(weekdaysLabel([1, 2, 3, 4]), '주 4일');
   assert.deepEqual(weekdayOrder('sunday'), [7, 1, 2, 3, 4, 5, 6]);
+});
+
+test('the 습관 tab filter only chooses what is listed, from today\'s kind and weekday', () => {
+  const meta: Record<string, { days?: 'work' | 'rest'; weekdays?: number[] }> = {
+    commute: { days: 'work' }, nap: { days: 'rest' }, water: {}, gym: { weekdays: [6] },
+  };
+  const list = ['commute', 'nap', 'water', 'gym'].map((id) => ({ id }));
+  const view = (filter: 'all' | 'work' | 'rest', kind: 'work' | 'rest' = 'work') => {
+    const { main, apart } = habitsTabView(list, (habit) => meta[habit.id], '2026-12-02', kind, filter);
+    return { main: main.map((habit) => habit.id), apart: apart.map((habit) => habit.id) };
+  };
+  // Wednesday, a work day: 전체 is what the tab showed before (today's, and the others apart).
+  assert.deepEqual(view('all'), { main: ['commute', 'water'], apart: ['nap', 'gym'] });
+  // 쉬는 날 on a work day: the rest-day habits are listed (apart, since today is not one), work-only ones are not.
+  assert.deepEqual(view('rest'), { main: ['water'], apart: ['nap', 'gym'] });
+  assert.deepEqual(view('work'), { main: ['commute', 'water'], apart: ['gym'] });
+  // On a rest day the same filter puts the rest-day habits first.
+  assert.deepEqual(view('rest', 'rest'), { main: ['nap', 'water'], apart: ['gym'] });
+});
+
+test('할 일 on another day: habits scheduled by that date\'s kind; past days can be checked in, days ahead cannot', () => {
+  const nap = { start_date: '2026-01-01', cadence: 'daily' as const, target_count: 1 };
+  const restOnly = { days: 'rest' as const };
+  const kinds = { '2026-12-09': 'rest' as const }; // a Wednesday set as a day off, ahead of time
+  // Saturday 12-05 is a day off by default; Wednesday 12-09 only because it was set.
+  assert.equal(habitDayStatus(nap, restOnly, undefined, '2026-12-05', dayKindOn('2026-12-05', kinds)), 'open');
+  assert.equal(habitDayStatus(nap, restOnly, undefined, '2026-12-09', dayKindOn('2026-12-09', kinds)), 'open');
+  assert.equal(habitDayStatus(nap, restOnly, undefined, '2026-12-10', dayKindOn('2026-12-10', kinds)), 'off');
+  // A past day shows that day's log.
+  assert.equal(habitDayStatus(nap, restOnly, { status: 'completed', count: 1 }, '2026-11-29', dayKindOn('2026-11-29', {})), 'done');
+  assert.deepEqual([-3, -1, 0, 1, 7].map(habitsCheckableOn), [true, true, true, false, false]);
 });
