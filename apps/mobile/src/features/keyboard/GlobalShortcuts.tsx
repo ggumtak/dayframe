@@ -76,6 +76,13 @@ export function GlobalShortcuts() {
         }
         return true;
       }
+      // Settings by Ctrl/Cmd+, works whether or not single-key shortcuts are on.
+      if (matchesCombo(event, 'mod+,')) {
+        if (!event.repeat && segments[0] !== 'settings') {
+          router.push('/settings');
+        }
+        return true;
+      }
       if (digit > 0 && event.alt && !event.ctrl && !event.meta && !event.shift) {
         if (!event.repeat) navigateToTab(digit);
         return true;
