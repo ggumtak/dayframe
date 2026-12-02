@@ -382,30 +382,33 @@ export default function Habits() {
               action={<Button label="습관 갤러리" kind="ghost" onPress={() => router.push('/routines')} />} />
           )}
           {resting.length ? (
-            <View style={{ gap: space.xs }}>
-              <Txt variant="smallStrong" tone="muted" accessibilityRole="header" style={{ paddingVertical: space.xs }}>
-                {dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관'} {resting.length}
-              </Txt>
-              {resting.map((habit) => (
-                <Row
-                  key={habit.id} icon={dayKind === 'work' ? 'coffee' : 'briefcase'} label={habit.name}
-                  trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
-                  onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
-              ))}
-            </View>
+            <SectionCard flush title={dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관'} titleTone="faint" count={resting.length}>
+              <View style={styles.cardRows}>
+                {resting.map((habit) => (
+                  <Row
+                    key={habit.id} icon={dayKind === 'work' ? 'coffee' : 'briefcase'} label={habit.name}
+                    trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                    onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
+                ))}
+              </View>
+            </SectionCard>
           ) : null}
           {archived.length ? (
-            <View style={{ gap: space.xs }}>
-              <Pressable
-                accessibilityRole="button" accessibilityLabel={`보관한 습관 ${archived.length}개 ${showArchived ? '접기' : '펼치기'}`}
-                onPress={() => setShowArchived((open) => !open)}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: space.xs, opacity: pressed ? 0.6 : 1 })}>
-                <Icon name="archive" size={14} color={colors.textMuted} />
-                <Txt variant="smallStrong" tone="muted" tabular>보관 {archived.length}</Txt>
-                <Icon name={showArchived ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textFaint} />
-              </Pressable>
+            <SectionCard
+              flush
+              header={(
+                <Pressable
+                  accessibilityRole="button" accessibilityLabel={`보관한 습관 ${archived.length}개 ${showArchived ? '접기' : '펼치기'}`}
+                  accessibilityState={{ expanded: showArchived }}
+                  onPress={() => setShowArchived((open) => !open)}
+                  style={({ pressed }) => [styles.foldHead, { opacity: pressed ? 0.6 : 1 }]}>
+                  <Icon name="archive" size={14} color={colors.textMuted} />
+                  <Txt variant="smallStrong" tone="muted" tabular>보관 {archived.length}</Txt>
+                  <Icon name={showArchived ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textFaint} />
+                </Pressable>
+              )}>
               {showArchived ? (
-                <View>
+                <View style={styles.cardRows}>
                   {archived.map((habit) => (
                     <Row
                       key={habit.id} icon="archive" label={habit.name}
@@ -415,7 +418,7 @@ export default function Habits() {
                   ))}
                 </View>
               ) : null}
-            </View>
+            </SectionCard>
           ) : null}
         </ScrollView>
       )}
@@ -474,6 +477,8 @@ export default function Habits() {
 const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   menuHead: { paddingTop: space.md, paddingBottom: space.xs },
+  cardRows: { paddingHorizontal: space.lg },
+  foldHead: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 40 },
   weekStrip: { gap: space.sm, paddingVertical: space.md },
   weekHead: {
     flexDirection: 'row',
