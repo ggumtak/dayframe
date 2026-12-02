@@ -129,6 +129,29 @@ fun main() {
   check("mirror: alert-once first post", m("com.anthropic.claude", alertOnce = true).action, MirrorAction.HIGH)
   check("mirror: alerting update", m("com.anthropic.claude", seen = true).action, MirrorAction.HIGH)
 
+  // 뽀모도로 phases, without alarms: walk the state machine phase by phase.
+  fun walk(rounds: Int, rest: Long, phases: Int): List<String> {
+    var resting = false
+    var round = 1
+    val seen = mutableListOf("focus1")
+    repeat(phases) {
+      val next = GuardRules.pomodoroNext(resting, round, rounds, rest, 0L)
+      if (next.done) { seen += "done"; return seen }
+      resting = next.resting
+      round = next.round
+      seen += (if (resting) "rest" else "focus") + round
+    }
+    return seen
+  }
+  check("pomodoro: 2 rounds", walk(2, 300, 10), listOf("focus1", "rest1", "focus2", "done"))
+  check("pomodoro: 1 round", walk(1, 300, 10), listOf("focus1", "done"))
+  check("pomodoro: 계속 keeps going", walk(0, 300, 4), listOf("focus1", "rest1", "focus2", "rest2", "focus3"))
+  check("pomodoro: no break", walk(3, 0, 10), listOf("focus1", "focus2", "focus3", "done"))
+  check("pomodoro: break to focus keeps no round", GuardRules.pomodoroNext(true, 1, 2, 300, 0L).keepRound, false)
+  check("pomodoro: focus round kept", GuardRules.pomodoroNext(false, 1, 2, 300, 0L).keepRound, true)
+  check("pomodoro: 계속 ends after the cap", GuardRules.pomodoroNext(false, 9, 0, 300, GuardRules.POMODORO_STEP_MS).done, true)
+  check("pomodoro: a break never ends it", GuardRules.pomodoroNext(true, 9, 0, 300, GuardRules.POMODORO_STEP_MS).done, false)
+
   check("mode: unknown id is hide", QuietMode.of("x"), QuietMode.HIDE)
   check("mode: dnd id", QuietMode.of("dnd"), QuietMode.DND)
   println(if (failures == 0) "ALL OK" else "$failures FAILED")

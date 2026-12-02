@@ -53,7 +53,8 @@ export function useRoutineReconcile(): void {
           const logs = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(habit.id))
             ?? await queryClient.fetchQuery({ queryKey: keys.habitLogs(habit.id), queryFn: () => api.habitLogs(habit.id) }).catch(() => [] as HabitLog[]);
           const log = logs.find((item) => item.log_date === date);
-          if (!dayMet(habit, log)) {
+          // A 뽀모도로 focus round only adds focus time; the routine's own entry checks the habit in.
+          if (!step.round && !dayMet(habit, log)) {
             const count = (log?.status === 'completed' ? log.count : 0) + 1;
             tools.current.habitActions.setLog({ habitId: habit.id, date, status: 'completed', count }, false);
           }
@@ -69,7 +70,7 @@ export function useRoutineReconcile(): void {
               .then(() => queryClient.invalidateQueries({ queryKey: keys.focus }))
               .catch(() => { /* Offline: the check-in above is queued, only the focus time of this stretch is not kept. */ });
           }
-          names.push(habit.name);
+          if (!step.round) names.push(habit.name);
         }
         if (names.length) showToast(names.length === 1 ? `‘${names[0]}’ 루틴을 기록했어요.` : `루틴 ${names.length}개를 기록했어요.`);
       } finally {

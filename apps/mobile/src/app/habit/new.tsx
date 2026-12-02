@@ -45,7 +45,7 @@ export default function NewHabit() {
   const [after, setAfter] = useState<string>();
   const [days, setDays] = useState<'work' | 'rest'>();
   const [weekdays, setWeekdays] = useState<number[]>();
-  const [run, setRun] = useState<Pick<HabitMeta, 'app' | 'appLabel' | 'minutes'>>({});
+  const [run, setRun] = useState<Pick<HabitMeta, 'app' | 'appLabel' | 'minutes' | 'pomodoro'>>({});
   const [look, setLook] = useState<HabitLook>(() => {
     const color = one(params.color);
     return { emoji: one(params.emoji) || undefined, color: isHabitColor(color) ? color : undefined };
@@ -62,7 +62,7 @@ export default function NewHabit() {
     if (!ready) return;
     const id = actions.create({ name: name.trim(), cadence, target_count: Math.min(target, max), timezone: deviceTimeZone() });
     const meta = {
-      after, days, weekdays, app: run.app, appLabel: run.appLabel, minutes: run.minutes, timeOfDay: timeOfDay !== 'anytime' ? timeOfDay : undefined, emoji: look.emoji, color: look.color, quote: quote.trim() || undefined,
+      after, days, weekdays, app: run.app, appLabel: run.appLabel, minutes: run.minutes, pomodoro: run.pomodoro, timeOfDay: timeOfDay !== 'anytime' ? timeOfDay : undefined, emoji: look.emoji, color: look.color, quote: quote.trim() || undefined,
     };
     if (Object.values(meta).some(Boolean)) setHabitMeta(id, meta);
     if (reminder) saveHabitReminder(id, reminder);

@@ -9,6 +9,9 @@ import {
   appendWrittenPlans,
   applyDiaryQuickInsert,
   applyOrganizedWeek,
+  CARET_COMFORT_LINE,
+  caretComfortScrollTarget,
+  caretOnLastLine,
   buildChronologicalDiaryDates,
   buildSaturdayReviewCopyText,
   daysBetweenDates,
@@ -16,6 +19,7 @@ import {
   deleteMistakeEntry,
   diaryAnchorMinHeight,
   diaryDatesSet,
+  diaryEndRoom,
   EMPTY_MISTAKE_STATE,
   FALLBACK_DIARY_PROMPTS,
   formatCurrentHHMM,
@@ -388,26 +392,38 @@ test('생각일기 list height ignores the keyboard: shrinks only with the keybo
  * padding, applied natively and clamped by ReactScrollView at once), today's block follows a frame later (JS onLayout
  * → state). Returns the scroll offset after the keyboard is gone.
  */
-function replayKeyboardCycle(sizeFrom: (previous: number, measured: number, keyboardVisible: boolean) => number) {
+function replayKeyboardCycle(
+  sizeFrom: (previous: number, measured: number, keyboardVisible: boolean) => number,
+  textHeight = 0,
+) {
   const older = 900; // previous days above today
   const viewport = 640;
   const keyboard = 300;
   const bottomPadding = 16;
-  const content = (sized: number) => older + (diaryAnchorMinHeight(sized, bottomPadding) ?? 0) + bottomPadding;
+  const header = 60; // today's divider and paddings above its editor
+  // Today's block: at least the anchor height; a long entry grows it by its text plus the scroll-past-end room.
+  const block = (sized: number) => Math.max(diaryAnchorMinHeight(sized, bottomPadding) ?? 0, header + textHeight + diaryEndRoom(sized));
+  const content = (sized: number) => older + block(sized) + bottomPadding;
+  const caretBottom = older + header + textHeight;
   const clamp = (offset: number, contentHeight: number, frame: number) => Math.min(offset, Math.max(0, contentHeight - frame));
+  const comfort = (offset: number, sized: number, frame: number) =>
+    caretComfortScrollTarget({ caretBottom, scrollOffset: offset, viewportHeight: frame, contentHeight: content(sized) }) ?? offset;
 
   let sized = sizeFrom(0, viewport, false);
-  let offset = content(sized) - viewport; // writing today: today's divider at the top
+  // Writing today: the end of the content, or for a long entry its last line on the comfort line.
+  let offset = comfort(content(sized) - viewport, sized, viewport);
   const start = offset;
   // Keyboard up: the frame shrinks, Android scrolls the focused editor's top to the top of the list (a few dp).
   offset = clamp(offset + 40, content(sized), viewport - keyboard);
   sized = sizeFrom(sized, viewport - keyboard, true);
   offset = clamp(offset, content(sized), viewport - keyboard);
+  offset = comfort(offset, sized, viewport - keyboard);
+  const caretWithKeyboard = caretBottom - offset;
   // Keyboard down: the frame grows back before today's block is resized.
   offset = clamp(offset, content(sized), viewport);
   sized = sizeFrom(sized, viewport, false);
   offset = clamp(offset, content(sized), viewport);
-  return { start, offset, keyboard };
+  return { start, offset, keyboard, older, viewport, caretWithKeyboard, caretAfter: caretBottom - offset };
 }
 
 test('closing the keyboard leaves 생각일기 where it was instead of pulling the previous days down', () => {
@@ -415,4 +431,42 @@ test('closing the keyboard leaves 생각일기 where it was instead of pulling t
   assert.equal(followFrame.offset, followFrame.start - followFrame.keyboard, 'the old sizing dropped the list by the keyboard');
   const fixed = replayKeyboardCycle(keyboardFreeListHeight);
   assert.equal(fixed.offset, fixed.start);
+});
+
+test('a long entry keeps its last line on the comfort line through a keyboard cycle, previous days stay out', () => {
+  for (const textHeight of [400, 900, 3000]) {
+    const run = replayKeyboardCycle(keyboardFreeListHeight, textHeight);
+    const visibleWithKeyboard = run.viewport - run.keyboard;
+    assert.ok(run.caretWithKeyboard <= visibleWithKeyboard * CARET_COMFORT_LINE + 2, `caret above the keyboard's comfort line (${textHeight})`);
+    assert.ok(run.caretAfter <= run.viewport * CARET_COMFORT_LINE + 2, `caret no lower than the comfort line after (${textHeight})`);
+    assert.ok(run.offset >= run.older, `today's divider is still at or above the top (${textHeight})`);
+    assert.ok(run.caretAfter > 0, 'the caret line stays on screen');
+  }
+});
+
+test('caret comfort: only lines below the comfort line are pulled up, to exactly that line', () => {
+  const base = { scrollOffset: 1000, viewportHeight: 600, contentHeight: 5000 };
+  // Comfort line at 60 % of 600 = 360 below the top of the list.
+  assert.equal(caretComfortScrollTarget({ ...base, caretBottom: 1000 + 200 }), null, 'short entry / caret high: no move');
+  assert.equal(caretComfortScrollTarget({ ...base, caretBottom: 1000 + 360 }), null, 'on the line: no move');
+  assert.equal(caretComfortScrollTarget({ ...base, caretBottom: 1000 + 362 }), null, 'within 2 dp: no move');
+  assert.equal(caretComfortScrollTarget({ ...base, caretBottom: 1000 + 388 }), 1028, 'a new line: one line of scroll');
+  assert.equal(caretComfortScrollTarget({ ...base, caretBottom: 1000 + 590 }), 1230, 'last visible line comes up to 60 %');
+  assert.equal(caretComfortScrollTarget({ ...base, caretBottom: 1000 + 590, contentHeight: 1700 }), 1100, 'never past the end');
+  assert.equal(caretComfortScrollTarget({ ...base, caretBottom: 1000 + 590, contentHeight: 1500 }), null, 'never backwards');
+  assert.equal(caretComfortScrollTarget({ ...base, caretBottom: 1000 + 500, viewportHeight: 0 }), null);
+  assert.equal(caretComfortScrollTarget({ ...base, caretBottom: Number.NaN }), null);
+  // The soft keyboard leaves 300 dp: the comfort line is 180 dp down.
+  assert.equal(caretComfortScrollTarget({ ...base, viewportHeight: 300, caretBottom: 1000 + 290 }), 1110);
+});
+
+test('caret on the last line and the scroll-past-end room', () => {
+  assert.equal(caretOnLastLine('가나다', 3), true);
+  assert.equal(caretOnLastLine('가나다', 1), true, 'inside the last line');
+  assert.equal(caretOnLastLine('첫 줄\n둘째 줄', 2), false, 'earlier line: left alone');
+  assert.equal(caretOnLastLine('첫 줄\n', 3), false, 'before a trailing newline');
+  assert.equal(caretOnLastLine('첫 줄\n', 4), true, 'the empty line after a newline');
+  assert.equal(caretOnLastLine('', 0), true);
+  assert.equal(diaryEndRoom(640), 256);
+  assert.equal(diaryEndRoom(0), 0);
 });

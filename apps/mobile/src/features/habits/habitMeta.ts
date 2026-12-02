@@ -2,6 +2,7 @@ import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
 import type { IconName } from '@/components/ui';
+import type { PomodoroStep } from '@/features/routineRun/durations';
 
 export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
 
@@ -22,6 +23,11 @@ export interface HabitMeta {
   appLabel?: string;
   /** Absent: it lasts until the owner marks it done. */
   minutes?: number;
+  /**
+   * Run as a 뽀모도로 instead of `minutes`: focus and break minutes, and focus rounds (absent: until 완료). An older
+   * version of the app does not know it, sees no `minutes` and runs the routine until 완료.
+   */
+  pomodoro?: PomodoroStep;
   emoji?: string;
   color?: string;
   quote?: string;
