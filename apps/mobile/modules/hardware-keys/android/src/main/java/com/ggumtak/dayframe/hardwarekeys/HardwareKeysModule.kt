@@ -13,6 +13,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.interfaces.ExtraWindowEventListener
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.lang.ref.WeakReference
@@ -97,6 +98,10 @@ class HardwareKeysModule : Module() {
 
     Function("hasKeyScope") {
       true
+    }
+
+    AsyncFunction("checkWordDeletion") { promise: Promise ->
+      Thread({ promise.resolve(WordDeletionSelfCheck.run()) }, "dayframe-key-self-check").start()
     }
 
     Function("setCaptureConfig") { tabInInput: Boolean, arrowsInInput: Boolean ->
