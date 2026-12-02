@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Linking, RefreshControl, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+import { KeyboardAvoidingView, RefreshControl, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 
 import { SortScrollContext, sortableTrace, useSortScroll } from '@/components/SortableList';
@@ -33,36 +34,20 @@ const HABITS = [habit('e', 'Echo'), habit('f', 'Foxtrot')];
 const DATES = new Map([['Asia/Seoul', '2026-12-02']]);
 const NO_DETAILS = new Map() as Parameters<typeof TodayHabits>[0]['details'];
 
-function runOf(url: string | null | undefined): number | null {
-  if (!url || !url.includes('self-check-drag')) return null;
-  const match = /run=(\d+)/.exec(url);
-  return match ? Number(match[1]) : 0;
-}
-
-/** Mounted by the root layout in smoke-test builds; shows nothing until the self-check link arrives. */
-export function DragCheckHost() {
-  const [run, setRun] = useState<number | null>(null);
-  useEffect(() => {
-    void Linking.getInitialURL().then((url) => {
-      const next = runOf(url);
-      if (next !== null) setRun(next);
-    });
-    const subscription = Linking.addEventListener('url', ({ url }) => {
-      const next = runOf(url);
-      if (next !== null) setRun(next);
-    });
-    return () => subscription.remove();
-  }, []);
-  useEffect(() => {
-    sortableTrace.log = run === null ? null : (line) => log(`trace run=${run} ${line}`);
-  }, [run]);
-  if (run === null) return null;
-  // A fresh mount per run: the sample order and the scroll position start over.
-  return <DragCheckSurface key={run} run={run} />;
+/** The route `/self-check-drag?run=N` (app/self-check-drag.tsx): each run starts over from the sample order. */
+export function DragCheckScreen() {
+  const { run } = useLocalSearchParams<{ run?: string }>();
+  const runNumber = Number(run ?? 0) || 0;
+  return <DragCheckSurface key={runNumber} run={runNumber} />;
 }
 
 function DragCheckSurface({ run }: { run: number }) {
   const { colors } = useTheme();
+  // Before the rows mount: they read it when they build their gestures.
+  useState(() => {
+    sortableTrace.log = (line) => log(`trace run=${run} ${line}`);
+    return null;
+  });
   const [tasks, setTasks] = useState(TASKS);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const { metrics, context, scrollEnabled, onScroll } = useSortScroll(scrollRef);
@@ -91,7 +76,7 @@ function DragCheckSurface({ run }: { run: number }) {
   }, [run]);
 
   return (
-    <View style={[StyleSheet.absoluteFill, styles.host, { backgroundColor: colors.background }]}>
+    <View style={[styles.host, { backgroundColor: colors.background }]}>
       <SortScrollContext.Provider value={context}>
         <KeyboardAvoidingView behavior="padding" style={styles.fill}>
           <ScrollView
@@ -120,7 +105,7 @@ function DragCheckSurface({ run }: { run: number }) {
 }
 
 const styles = StyleSheet.create({
-  host: { zIndex: 1000, elevation: 1000, paddingTop: 96 },
+  host: { flex: 1, paddingTop: 96 },
   fill: { flex: 1 },
   content: { paddingBottom: 120 },
   cards: { gap: CARD_GAP, paddingTop: 2 },

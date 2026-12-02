@@ -44,15 +44,6 @@ void SplashScreen.preventAutoHideAsync();
 keepPhonesPortrait();
 if (process.env.EXPO_PUBLIC_SELF_CHECK === '1') runSelfCheck();
 
-/**
- * Smoke-test builds only: the drag check the emulator test opens with a link (features/selfCheck/DragCheck). The
- * condition is a build-time constant, so every other build drops the module altogether.
- */
-const DragCheckHost: (() => React.JSX.Element | null) | null = process.env.EXPO_PUBLIC_SELF_CHECK === '1'
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  ? require('@/features/selfCheck/DragCheck').DragCheckHost
-  : null;
-
 function Routes({ signedIn }: { signedIn: boolean }) {
   const { colors } = useTheme();
   return (
@@ -201,7 +192,6 @@ export default function RootLayout() {
                 onSuccess={() => void resumeWrites()}>
                 <SessionProvider>
                   <App />
-                  {DragCheckHost ? <DragCheckHost /> : null}
                 </SessionProvider>
               </PersistQueryClientProvider>
             </ThemeProvider>
