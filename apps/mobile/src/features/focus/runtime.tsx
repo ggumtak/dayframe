@@ -313,13 +313,19 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   }, [sessionsLoaded, until]);
   useEffect(() => () => guard?.setFocusUntil(0), []);
 
-  // Do Not Disturb follows the focus stretch itself; Android ends it on time even if this timer is asleep.
-  const quietUntil = useMemo(() => dndDeadline(personalPrefs.focusDnd, running, activeMod, isRunningStopwatch),
-    [personalPrefs.focusDnd, running, activeMod, isRunningStopwatch]);
+  // The focus-only Do Not Disturb of earlier versions is no longer driven from here; anything it had turned on ends
+  // at the deadline it was given (its own alarm). Do Not Disturb now belongs to the one controller for focus and runs.
   useEffect(() => {
-    if (sessionsLoaded || quietUntil > 0) dnd?.setUntil(quietUntil);
+    guard?.setQuietMode?.(personalPrefs.focusQuiet);
+  }, [personalPrefs.focusQuiet]);
+  // 집중 · 루틴 중 알림 follows the focus stretch itself (every mode; not a pause or a break, as Do Not Disturb did
+  // before). Android keeps the deadline, so notifications are never left quiet because this timer is asleep.
+  const quietUntil = useMemo(() => dndDeadline(personalPrefs.focusQuiet !== 'off', running, activeMod, isRunningStopwatch),
+    [personalPrefs.focusQuiet, running, activeMod, isRunningStopwatch]);
+  useEffect(() => {
+    if (sessionsLoaded || quietUntil > 0) guard?.setFocusQuietUntil?.(quietUntil);
   }, [sessionsLoaded, quietUntil]);
-  useEffect(() => () => dnd?.setUntil(0), []);
+  useEffect(() => () => guard?.setFocusQuietUntil?.(0), []);
 
   // The soft chime with earphones (personalisation > 집중 > 전환음), kept by Android so it is on time while asleep.
   useEffect(() => {
@@ -436,17 +442,22 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       ...(useTarget?.kind === 'task' ? { task_id: useTarget.id } : useTarget?.kind === 'habit' ? { habit_id: useTarget.id } : {}),
     });
     setNow(Date.now());
-    // Without the phone's permission the switch does nothing, so say so once instead of failing silently.
-    if (personalPrefs.focusDnd && dnd && !dndAccessAsked && !dnd.hasAccess()) {
+    // Without the phone's permission the setting does nothing, so say so once instead of failing silently.
+    const quiet = personalPrefs.focusQuiet;
+    const listening = guard?.listenerEnabled?.() ?? false;
+    if (quiet !== 'off' && guard?.openListenerSettings && !dndAccessAsked && !listening && !(quiet === 'dnd' && dnd?.hasAccess())) {
       dndAccessAsked = true;
-      showToast('방해금지 권한을 허용하면 집중 중에 자동으로 켜져요.', {
+      showToast(quiet === 'dnd' ? '방해금지 권한을 허용하면 집중 중에 자동으로 켜져요.' : '알림 접근을 허용하면 집중 중에 다른 앱 알림을 숨겨요.', {
         actionLabel: '허용',
         onAction: () => {
-          try { dnd?.openAccessSettings(); } catch { /* The same button is in 맞춤 설정. */ }
+          try {
+            if (quiet === 'dnd') dnd?.openAccessSettings();
+            else guard?.openListenerSettings?.();
+          } catch { /* The same button is in 집중 설정. */ }
         },
       });
     }
-  }, [actions, durationOverride, endRest, personalPrefs.focusDnd, pomodoroRoundsToday, prefs, scheduleRunningAlert, target]);
+  }, [actions, durationOverride, endRest, personalPrefs.focusQuiet, pomodoroRoundsToday, prefs, scheduleRunningAlert, target]);
 
   /** Starts the break earned by a round that ended at `from` (the round's own end, not when the app noticed it). */
   const beginRest = useCallback((runPrefs: FocusPrefs, roundsBefore: number, from: number, session: FocusSession) => {

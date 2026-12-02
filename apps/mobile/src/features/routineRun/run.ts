@@ -139,7 +139,7 @@ export function startRoutineRun(habitId: string): boolean {
   }
   refreshRun();
   if (!guard.isEnabled()) {
-    showToast('접근성에서 ‘DayFrame 집중 앱 차단’을 켜면 다른 앱을 막고 다음 앱으로 넘어가요.', {
+    showToast('접근성에서 ‘Dayframe 집중 앱 차단’을 켜면 다른 앱을 막고 다음 앱으로 넘어가요.', {
       actionLabel: '설정', onAction: () => { try { guard?.openSettings(); } catch { /* The same switch is in 집중 앱 차단. */ } },
     });
   }

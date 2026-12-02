@@ -7,7 +7,7 @@ import { breakIdeas } from '@/features/breakIdeas/store';
 import { useAbout } from '@/features/diagnostics/useAbout';
 import { MinuteControl } from '@/features/focus/MinuteControl';
 import { defaultFocusPrefs, FOCUS_LIMITS, setFocusPrefs, useFocusPrefs } from '@/features/focus/prefs';
-import { dnd } from '@/features/focusDnd/native';
+import { QuietSetting } from '@/features/focusGuard/QuietSetting';
 import { useScreenContext } from '@/features/keyboard';
 import { FOCUS_GOAL_OPTIONS, FOCUS_SOUND_OPTIONS } from '@/features/settings/labels';
 import { groupDefaults, groupIsDefault } from '@/features/settings/prefs';
@@ -76,7 +76,7 @@ export default function FocusSettings() {
         <ToggleRow
           label="화면 켜짐 유지" value={prefs.focusKeepAwake}
           onValueChange={(focusKeepAwake) => setPersonalPrefs({ focusKeepAwake })} />
-        <FocusDndRow value={prefs.focusDnd} />
+        <QuietSetting />
         {Platform.OS === 'android' ? (
           about.openChipSettings ? (
             <LinkRow icon="clock" label="상태바 타이머" detail={about.chip} onPress={about.openChipSettings} external />
@@ -109,7 +109,7 @@ export default function FocusSettings() {
 
       <ResetDefaults
         screen="집중"
-        items={['타이머 시간', '하루 집중 목표', '화면 켜짐 유지', '방해금지', '다른 앱 위에 타이머', '끝날 때 소리']}
+        items={['타이머 시간', '하루 집중 목표', '화면 켜짐 유지', '집중 · 루틴 중 알림', '다른 앱 위에 타이머', '끝날 때 소리']}
         isDefault={lengthsDefault && groupIsDefault(prefs, 'focus')}
         onReset={() => {
           setFocusPrefs(Object.fromEntries(TIMER_LENGTHS.map((key) => [key, defaultFocusPrefs[key]])));
@@ -145,35 +145,6 @@ function FocusOverlayRow({ value }: { value: boolean }) {
           onPress={() => {
             try { FocusLiveNotification?.openOverlaySettings?.(); }
             catch { showToast('휴대폰 설정의 ‘다른 앱 위에 표시’에서 Dayframe을 켜 주세요.'); }
-          }} />
-      ) : null}
-    </View>
-  );
-}
-
-/** The switch is the same on every phone of the account; the system permission is given once per phone. */
-function FocusDndRow({ value }: { value: boolean }) {
-  const [granted, setGranted] = useState(() => dnd?.hasAccess() ?? false);
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') setGranted(dnd?.hasAccess() ?? false);
-    });
-    return () => sub.remove();
-  }, []);
-  const needsAccess = value && !!dnd && !granted;
-  return (
-    <View style={styles.block}>
-      <ToggleRow
-        label="집중 중 방해금지" value={value} onValueChange={(focusDnd) => setPersonalPrefs({ focusDnd })}
-        description={needsAccess
-          ? '이 휴대폰에서 방해금지 권한을 한 번 허용하면 켜져요.'
-          : '집중하는 동안만 켜지고 일시정지·휴식·종료 때 풀려요.'} />
-      {needsAccess ? (
-        <Button
-          label="방해금지 권한 허용" kind="secondary"
-          onPress={() => {
-            try { dnd?.openAccessSettings(); }
-            catch { showToast('휴대폰 설정의 ‘방해 금지 접근 허용’에서 Dayframe을 켜 주세요.'); }
           }} />
       ) : null}
     </View>

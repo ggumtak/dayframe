@@ -49,6 +49,7 @@ test('a valid full PersonalPrefs object round-trips through JSON', () => {
     focusDailyGoalMinutes: 120,
     focusKeepAwake: false,
     focusDnd: false,
+    focusQuiet: 'dnd',
     focusSound: 'alert',
     focusOverlay: false,
     singleKeyShortcuts: false,
@@ -88,6 +89,7 @@ test('invalid enum, boolean, and project id fields fall back safely', () => {
     quickAddKeepOpen: 'true',
     focusKeepAwake: null,
     focusDnd: 'yes',
+    focusQuiet: 'silent',
     focusSound: 'loud',
     focusOverlay: 2,
     singleKeyShortcuts: [],
@@ -165,7 +167,7 @@ test('every live preference belongs to exactly one settings screen', () => {
 
 test('a group reset patches only that group, back to the defaults', () => {
   const custom = mergePersonalPrefs(DEFAULT_PERSONAL_PREFS, {
-    dayStartHour: 3, timeFormat: '24h', todayBadgeMode: 'off', swipeLeft: 'focus', focusDnd: false, density: 'compact',
+    dayStartHour: 3, timeFormat: '24h', todayBadgeMode: 'off', swipeLeft: 'focus', focusQuiet: 'off', density: 'compact',
   });
   assert.equal(groupIsDefault(custom, 'today'), false);
   const patch = groupDefaults('today');
@@ -174,7 +176,7 @@ test('a group reset patches only that group, back to the defaults', () => {
   assert.equal(groupIsDefault(reset, 'today'), true);
   // Other screens' choices are untouched.
   assert.equal(reset.swipeLeft, 'focus');
-  assert.equal(reset.focusDnd, false);
+  assert.equal(reset.focusQuiet, 'off');
   assert.equal(reset.density, 'compact');
   assert.equal(groupIsDefault(DEFAULT_PERSONAL_PREFS, 'gestures'), true);
 });

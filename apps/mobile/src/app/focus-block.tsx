@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AppState, ScrollView, View } from 'react-native';
 
 import { Button, Card, Chip, Header, IconButton, safeBack, Screen, Txt } from '@/components/ui';
+import { QuietSetting } from '@/features/focusGuard/QuietSetting';
 import { apps, guard, guardSettings, scopes } from '@/features/focusGuard/settings';
 import { AppPickerSheet } from '@/features/routineRun/AppPicker';
 import { routineApps } from '@/features/routineRun/store';
@@ -19,14 +20,12 @@ export default function FocusBlock() {
   useScreenContext('settings');
   const settings = guardSettings.useValue();
   const [enabled, setEnabled] = useState(() => guard?.isEnabled() ?? false);
-  const [listening, setListening] = useState(() => guard?.listenerEnabled?.() ?? false);
   const allowed = routineApps.useValue();
   const [picking, setPicking] = useState(false);
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
       if (state !== 'active') return;
       setEnabled(guard?.isEnabled() ?? false);
-      setListening(guard?.listenerEnabled?.() ?? false);
     });
     return () => sub.remove();
   }, []);
@@ -64,10 +63,10 @@ export default function FocusBlock() {
           </Card>
         ))}
 
-        <Section title="앱 연결 루틴 허용 앱 및 알림 숨김" />
+        <Section title="허용 앱 · 집중 · 루틴 중 알림" />
         <Card style={{ gap: space.sm }}>
-          <Txt variant="bodyStrong">루틴 실행 중 허용 앱</Txt>
-          <Txt variant="small" tone="muted">루틴을 실행하는 동안에는 그 루틴의 앱과 여기 고른 앱만 열려요. 전화, 홈 화면, 설정, 시계는 언제나 열려요.</Txt>
+          <Txt variant="bodyStrong">허용 앱</Txt>
+          <Txt variant="small" tone="muted">루틴을 실행하는 동안에는 루틴에 연결한 앱과 여기 고른 앱만 열려요. 이 앱에서 연 카메라·사진 선택·공유 화면과 전화, 홈 화면, 설정, 시계는 언제나 열려요. 집중·루틴 중에도 이 앱들의 알림은 와요.</Txt>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
             {allowed.map(app => (
               <Chip key={app.package} icon="x" label={app.label} selected
@@ -77,12 +76,7 @@ export default function FocusBlock() {
           </View>
         </Card>
         <Card style={{ gap: space.sm }}>
-          <Txt variant="bodyStrong">{listening ? '루틴 중 알림 숨김 켜짐' : '루틴 중 알림 숨김 꺼짐'}</Txt>
-          <Txt variant="small" tone="muted">루틴을 실행하는 동안 방해 금지 모드로 알림이 울리거나 뜨지 않고, 알림 창에는 그대로 남아요. 허용 앱 알림은 휴대폰 방해 금지 설정의 예외 앱에 추가하면 와요. 알림 내용은 읽지 않아요.</Txt>
-          <Button label="알림 접근 설정 열기" kind="secondary" onPress={() => {
-            try { if (guard?.openListenerSettings) guard.openListenerSettings(); else showToast('Android 앱의 새 버전에서 사용할 수 있어요.'); }
-            catch { showToast('휴대폰 설정의 알림 접근에서 ‘Dayframe 루틴 중 알림 숨김’을 켜 주세요.'); }
-          }} />
+          <QuietSetting />
         </Card>
       </ScrollView>
       <AppPickerSheet
