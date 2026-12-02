@@ -14,6 +14,8 @@ interface FocusGuard {
   listApps?(): InstalledApp[];
   /** `stepsJson`: `[{ id, name, app, seconds }]`; `allowed`: packages that may be opened during the run. */
   routineStart?(stepsJson: string, allowed: string[]): void;
+  /** The 허용 앱 list changed or finished loading: the run in progress follows it (missing before this build). */
+  routineAllow?(allowed: string[]): void;
   /** Finishes the routine in progress and moves on to the next one. */
   routineDone?(): void;
   routineStop?(): void;
@@ -21,6 +23,8 @@ interface FocusGuard {
   routineState?(): string;
   /** JSON list of routines finished since the last call: `[{ id, startedAt, endedAt, seconds }]`. */
   routineDrain?(): string;
+  /** JSON: the guard's view of the run and its last decisions, for the copied error report (missing before this build). */
+  guardLog?(): string;
   /** Whether the owner let Dayframe put notifications away (설정 > 알림 접근). */
   listenerEnabled?(): boolean;
   openListenerSettings?(): void;

@@ -43,10 +43,12 @@ class FocusGuardModule : Module() {
       guardPrefs(context).edit().putStringSet("apps", apps.toSet()).putStringSet("scopes", scopes.toSet()).apply()
     }
     Function("setFocusUntil") { until: Double ->
-      guardPrefs(context).edit().putLong("until", until.toLong()).apply()
+      // A paused pomodoro is "until further notice"; kept for a few hours at most, should the app never say it ended.
+      val capped = minOf(until.toLong(), System.currentTimeMillis() + GuardRules.FOCUS_HOLD_MS)
+      guardPrefs(context).edit().putLong("until", capped).apply()
     }
     Function("setRoutine") { group: String ->
-      FocusGuardService.routine = group
+      FocusGuardService.showRoutine(group)
     }
 
     // Routine runs: a chain of routines, each with an app to open, that goes on while JavaScript sleeps.
@@ -64,6 +66,12 @@ class FocusGuardModule : Module() {
     }
     Function("routineStart") { stepsJson: String, allowed: List<String> ->
       RoutineEngine.start(context, stepsJson, allowed)
+    }
+    Function("routineAllow") { allowed: List<String> ->
+      RoutineEngine.setCommon(context, allowed)
+    }
+    Function("guardLog") {
+      GuardLog.json(context)
     }
     Function("routineDone") {
       RoutineEngine.completeCurrent(context)

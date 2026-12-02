@@ -6,6 +6,7 @@ import { showToast } from '@/lib/toast';
 
 import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { chipSummary } from '../focus/chipStatus';
+import { guardReport } from '../focusGuard/report';
 import { appInfo, readChipStatus, versionLines } from './appInfo';
 import { readErrorLog, useErrorLog } from './errorLog';
 import { useLastSync } from './lastSync';
@@ -35,7 +36,7 @@ export function useAbout() {
   const copyLog = async () => {
     try {
       const entries = await readErrorLog();
-      await Clipboard.setStringAsync(formatReport(entries, versionLines(), new Date()));
+      await Clipboard.setStringAsync(formatReport(entries, versionLines(), new Date()) + guardReport());
       showToast('복사했습니다');
     } catch {
       showToast('복사하지 못했습니다', { tone: 'error' });

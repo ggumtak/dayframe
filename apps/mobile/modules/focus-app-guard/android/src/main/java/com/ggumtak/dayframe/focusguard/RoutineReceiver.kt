@@ -4,7 +4,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** The routine timer's alarm, the "완료" and "종료" buttons of its notification, and a restart of the phone. */
+/**
+ * The routine timer's alarm, the "완료" and "종료" buttons of its notification, the alarm that lets go of a run left
+ * behind, a restart of the phone and an app update.
+ */
 class RoutineReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
     runCatching {
@@ -13,6 +16,10 @@ class RoutineReceiver : BroadcastReceiver() {
           RoutineEngine.onStepEnd(context, intent.getIntExtra("index", -1), intent.getLongExtra("endsAt", 0L))
         RoutineEngine.ACTION_DONE -> RoutineEngine.completeCurrent(context)
         RoutineEngine.ACTION_STOP -> RoutineEngine.stop(context)
+        RoutineEngine.ACTION_DISARM, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+          RoutineEngine.syncQuiet(context)
+          FocusGuardService.dismissBlock()
+        }
         Intent.ACTION_BOOT_COMPLETED -> RoutineEngine.onBoot(context)
       }
     }
