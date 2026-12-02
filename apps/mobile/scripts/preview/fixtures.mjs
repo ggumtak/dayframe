@@ -23,6 +23,8 @@ export const ids = {
   detailTask: uid(4, 4),
   /** A daily habit with a multi-count target: the default habit-detail shot. */
   detailHabit: uid(5, 1),
+  /** A weekly habit with a target of once a week, not done yet this week (skip and weekday shots). */
+  weeklyHabit: uid(5, 7),
 };
 
 /** Small seeded PRNG so habit logs look random but are the same on every run. */
@@ -182,7 +184,9 @@ export function createFixtures(now = Temporal.Now.instant()) {
     { id: uid(5, 4), name: '명상 10분', cadence: 'daily', target_count: 1, rate: 0.5 },
     { id: uid(5, 5), name: '헬스장 가기', cadence: 'weekly', target_count: 3, rate: 0.45 },
     { id: uid(5, 6), name: '영어 단어 외우기', cadence: 'weekly', target_count: 5, rate: 0.7 },
+    { id: ids.weeklyHabit, name: '이불 빨래', cadence: 'weekly', target_count: 1, rate: 0.14, openThisWeek: true },
   ];
+  const monday = today.subtract({ days: today.dayOfWeek - 1 });
   const habits = habitDefs.map((h, i) => ({
     id: h.id, user_id: USER_ID, created_at: iso(now.subtract({ hours: 24 * 75 - i })), name: h.name, cadence: h.cadence,
     target_count: h.target_count, timezone: TIME_ZONE, start_date: today.subtract({ days: 75 }).toString(), archived_at: null,
@@ -195,6 +199,7 @@ export function createFixtures(now = Temporal.Now.instant()) {
       const roll = random();
       // Today: leave some undone so the screen shows a mix of done and open.
       if (d === 0 && i % 2 === 1) continue;
+      if (h.openThisWeek && Temporal.PlainDate.compare(date, monday) >= 0) continue;
       let status = null;
       let count = 0;
       if (roll < h.rate) {

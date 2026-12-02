@@ -96,9 +96,11 @@ async function runStep(page, step) {
     return visible(page.locator(`[aria-label="${step.click.label.replaceAll('"', '\\"')}"]`)).click({ timeout: 5000 });
   }
   if (step.press !== undefined) return page.keyboard.press(step.press);
-  if (step.hold?.text !== undefined) {
-    // Long press: hold the pointer on the first visible text match (for long-press menus).
-    const box = await visible(page.getByText(step.hold.text)).boundingBox({ timeout: 5000 });
+  if (step.hold?.text !== undefined || step.hold?.label !== undefined) {
+    // Long press: hold the pointer on the first visible text or accessibility-label match (for long-press menus).
+    const target = step.hold.label !== undefined
+      ? page.locator(`[aria-label="${step.hold.label.replaceAll('"', '\\"')}"]`) : page.getByText(step.hold.text);
+    const box = await visible(target).boundingBox({ timeout: 5000 });
     if (!box) throw new Error('hold target has no box');
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
@@ -177,6 +179,8 @@ async function takeShot(browser, baseUrl, shot, options) {
         // storage unavailable: the app will show sign-in and the shot reports it
       }
     }, seed);
+    // A shot may stand in for what only the APK has, e.g. a native module looked up through `globalThis.expo.modules`.
+    if (shot.initScript) await context.addInitScript(shot.initScript);
 
     const cors = {
       'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',

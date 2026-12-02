@@ -54,7 +54,7 @@ Edit `shots.mjs`. Each entry is `{ name, path, steps? }`:
 { name: 'today-bottom', path: '/', steps: [{ scroll: 900 }] },  // scrolls the tallest visible scroll view
 { name: 'report', path: '/', steps: [{ click: { text: '분기 보고서 초안 제출' } }] }, // first visible text match
 { name: 'esc', path: '/', steps: [{ press: 'Escape' }] },      // Playwright key names
-{ name: 'menu', path: '/inbox', steps: [{ hold: { text: '휴대폰 사진 백업' } }] }, // long press (ms: 900 by default)
+{ name: 'menu', path: '/inbox', steps: [{ hold: { text: '휴대폰 사진 백업' } }] }, // long press (ms: 900 by default; `label` works too)
 { name: 'small', path: '/', viewport: { width: 360, height: 760 } }, // this shot's viewport instead of 412×915
 { name: 'tablet', path: '/', viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.5 }, // and pixel density (2 by default)
 { name: 'swipe', path: '/inbox', steps: [{ drag: { text: '휴대폰 사진 백업', dx: 150 } }] }, // touch drag; finger stays down
@@ -63,6 +63,10 @@ Edit `shots.mjs`. Each entry is `{ name, path, steps? }`:
   { wait: 60, noSettle: true }, { snap: 'a' },                 // saves swiped-a.png mid-animation
 ] },
 ```
+
+`initScript` (a string of JavaScript) runs in the page before the app, after `storage` is seeded. `habit-day-shots.mjs`
+uses it to stand in for the routine engine (`DayframeFocusGuard`, Android-only) through Expo's web module lookup, so the
+routine bar can be captured mid-run.
 
 `drag` (`text` or `label`, `dx`, optional `dy`, `steps`, `release`, `hold` in ms before moving, for rows picked up by a
 long press) is a touch drag sent through CDP, so releasing it
@@ -85,7 +89,8 @@ Labels that existed when this was written: `할 일 빠른 추가` (FAB), `<task
   in 5 and 12 days, end of month; undated; repeating (weekdays, daily, weekly, monthly last day,
   completion-based); priorities 1–4; notes; tags; 2 tasks with subtasks; 3 completed (2 today)
 - task completions (`/task-completions`), including repeating occurrences checked off today/yesterday
-- 6 habits (daily with targets 1 and 8, weekly with targets 3 and 5) and ~70 days of seeded-random logs
+- 7 habits (daily with targets 1 and 8, weekly with targets 1, 3 and 5; the weekly 1× one, `ids.weeklyHabit`, has
+  nothing logged this week) and ~70 days of seeded-random logs
   (completed, partial, skipped, frozen)
 - focus sessions over the last 7 days (two today), app version (= the installed 1.0.0, so no update
   banner), 2 AI (MCP) connections

@@ -4,10 +4,9 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Icon, Row, Sheet, Txt } from '@/components/ui';
 import { useHabitDetails, useHabits } from '@/data/habits';
-import { habitApplies } from '@/features/dayType/model';
 import { useDayKind } from '@/features/dayType/store';
-import { dayMet } from '@/features/habits/goal';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { habitDayStatus } from '@/features/habits/schedule';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, formatDuration, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -34,7 +33,7 @@ function useLivePlanHabits(): PlanHabit[] {
     const info = meta[habit.id];
     return {
       id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes,
-      open: habit.start_date <= date && habitApplies(info?.days, dayKind) && !dayMet(habit, log) && (!log || log.status === 'completed'),
+      open: habitDayStatus(habit, info, log, date, dayKind) === 'open',
     };
   }), [live, details, meta, dayStartHour, dayKind]);
 }

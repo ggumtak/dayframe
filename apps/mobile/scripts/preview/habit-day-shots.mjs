@@ -1,0 +1,64 @@
+// Shots for today's habits: a habit skipped for today (list rows and circles), the routine bar mid-run, and habits that
+// belong to some weekdays only. Run light and with --dark:
+//   node scripts/preview/run.mjs --shots scripts/preview/habit-day-shots.mjs --out <dir> [--dark]
+import { Temporal } from '@js-temporal/polyfill';
+
+import { ids, TIME_ZONE, USER_ID } from './fixtures.mjs';
+
+const today = Temporal.Now.plainDateISO(TIME_ZONE);
+// Today is a day off (쉬는 날), as in the owner's report, whatever weekday the harness runs on.
+const restToday = JSON.stringify({ kinds: { [today.toString()]: 'rest' }, auto: [] });
+const listMode = JSON.stringify({ todayHabitsPosition: 'list' });
+const look = {
+  [ids.detailHabit]: { emoji: '💧' },
+  [ids.weeklyHabit]: { emoji: '🛏️' },
+};
+// Synced records (habit meta, day types) are read only when the device says they belong to this account.
+const storage = (extra = {}, prefs = listMode) => ({
+  'account-sync/mirror-owner': USER_ID,
+  'dayframe-personal-prefs-v1': prefs,
+  'dayframe-day-type-v1': restToday,
+  'dayframe-habit-meta-v1': JSON.stringify({ ...look, ...extra }),
+});
+
+// The routine engine only exists in the APK; this stands in for it so the bar shows a run (paused or running).
+const routine = (paused) => `(() => {
+  const now = Date.now();
+  const state = {
+    active: true, index: 0, total: 3, id: 'preview-run', name: '애니 5편 이상 보기', app: 'com.example.anime',
+    startedAt: now - 300000, endsAt: now + 621000, next: '개호흡 10분', pausedAt: ${paused ? 'now - 60000' : 0}, remaining: 621000,
+  };
+  const noop = () => {};
+  const guard = {
+    isEnabled: () => true, openSettings: noop, configure: noop, setFocusUntil: noop, setRoutine: noop,
+    routineStart: noop, routineAllow: noop, routineDone: noop, routineStop: noop, routinePause: noop, routineResume: noop,
+    routineState: () => JSON.stringify(state), routineDrain: () => '[]', listenerEnabled: () => true,
+    addListener: () => ({ remove: noop }),
+  };
+  window.ExpoDomWebView = { expoModulesProxy: { DayframeFocusGuard: guard } };
+})();`;
+
+const SMALL = { width: 360, height: 760 };
+const skip = (label) => [{ hold: { label } }, { wait: 700 }, { click: { text: '건너뛰기' } }, { wait: 700 }];
+const weekday = today.dayOfWeek; // 1 = 월 … 7 = 일
+const otherDays = [1, 2, 3, 4, 5, 6, 7].filter((day) => day !== weekday).slice(0, 2);
+
+export default [
+  { name: 'today-list', path: '/', storage: storage() },
+  { name: 'today-list-skipped', path: '/', storage: storage(), steps: skip('이불 빨래 기록') },
+  { name: 'today-list-skip-undone', path: '/', storage: storage(), steps: [...skip('이불 빨래 기록'), { click: { text: '실행 취소' } }, { wait: 700 }] },
+  { name: 'today-list-360', path: '/', storage: storage(), viewport: SMALL, initScript: routine(true) },
+  { name: 'today-list-360-skipped', path: '/', storage: storage(), viewport: SMALL, steps: skip('이불 빨래 기록') },
+  { name: 'today-circles', path: '/', storage: storage({}, JSON.stringify({ todayHabitsPosition: 'top' })) },
+  { name: 'today-circles-skipped', path: '/', storage: storage({}, JSON.stringify({ todayHabitsPosition: 'top' })), steps: skip('명상 10분 기록') },
+  { name: 'habits-skipped', path: '/habits', storage: storage(), steps: [{ scroll: 900 }, ...skip('이불 빨래 기록'), { wait: 300 }] },
+  { name: 'routine-paused-360', path: '/', storage: storage(), viewport: SMALL, initScript: routine(true) },
+  { name: 'routine-running-360', path: '/', storage: storage(), viewport: SMALL, initScript: routine(false) },
+  { name: 'routine-paused-412', path: '/', storage: storage(), initScript: routine(true) },
+  // 요일 지정: the weekly habit set to today's weekday shows; set to two other days, it is off today.
+  { name: 'today-weekday-on', path: '/', storage: storage({ [ids.weeklyHabit]: { emoji: '🛏️', weekdays: [weekday] } }), viewport: SMALL },
+  { name: 'today-weekday-off', path: '/', storage: storage({ [ids.weeklyHabit]: { emoji: '🛏️', weekdays: otherDays } }), viewport: SMALL },
+  { name: 'habits-weekday-off', path: '/habits', storage: storage({ [ids.weeklyHabit]: { emoji: '🛏️', weekdays: otherDays } }), steps: [{ scroll: 1400 }, { wait: 300 }] },
+  { name: 'habit-new-weekdays', path: '/habit/new', viewport: SMALL, steps: [{ scroll: 500 }, { wait: 300 }] },
+  { name: 'habit-edit-weekdays', path: '/habit/' + ids.weeklyHabit, storage: storage({ [ids.weeklyHabit]: { emoji: '🛏️', weekdays: otherDays } }), viewport: SMALL, steps: [{ scroll: 700 }, { wait: 300 }] },
+];

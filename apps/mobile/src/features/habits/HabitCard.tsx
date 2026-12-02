@@ -340,6 +340,10 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
               ) : null}
               <Txt variant="bodyStrong" numberOfLines={1} style={{ flexShrink: 1 }}>{habit.name}</Txt>
               {weekly ? <Txt variant="meta" tone="muted" tabular>{`이번 주 ${progress}/${habit.target_count}${weeklyGoalMet ? ' ✓' : ''}`}</Txt> : null}
+              {/* Skipped or rested today: off 오늘's list (schedule.ts), so say so here where it is still listed. */}
+              {todayLog?.status === 'skipped' || todayLog?.status === 'frozen' ? (
+                <Txt variant="meta" tone="faint">{todayLog.status === 'skipped' ? '건너뜀' : '쉬어감'}</Txt>
+              ) : null}
               {streakText ? (
                 <Txt
                   variant="meta" tone="faint" tabular accessibilityLabel={`${streakText} 연속`}>

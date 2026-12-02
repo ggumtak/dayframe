@@ -7,10 +7,11 @@ import {
 } from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
-import { dayMet, logsByDate, periodProgress } from '@/features/habits/goal';
+import { logsByDate, periodProgress } from '@/features/habits/goal';
 import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habits/HabitCard';
 import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
+import { habitDayStatus } from '@/features/habits/schedule';
 import { routineSteps, WAKE } from '@/features/habits/chain';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
@@ -71,10 +72,11 @@ export default function Habits() {
 
   const habitDateFor = (habit: Habit) => logicalToday(habit.timezone, prefs.dayStartHour).toString();
 
+  // Done, skipped or rested today: nothing left to run (schedule.ts).
   const isSettledToday = (habit: Habit) => {
     const date = habitDateFor(habit);
     const logs = details.get(habit.id)?.logs ?? NO_LOGS;
-    return dayMet(habit, logs.find((log) => log.log_date === date));
+    return habitDayStatus(habit, habitMeta[habit.id], logs.find((log) => log.log_date === date), date, dayKind) !== 'open';
   };
 
   // Weekly completion summary across all active habits respecting user startOfWeek and dayStartHour.
