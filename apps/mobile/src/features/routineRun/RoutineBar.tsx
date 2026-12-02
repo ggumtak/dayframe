@@ -13,7 +13,7 @@ import { haptic } from '@/lib/haptics';
 import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
 
 import guard from '../../../modules/focus-app-guard';
-import { type PlanHabit, routineBarChoices, stepLengthLabel, WAKE_ANCHOR } from './plan';
+import { type PlanHabit, routineBarChoices, runPhaseLabel, stepLabel, WAKE_ANCHOR } from './plan';
 import {
   finishRunStep, planHabits, routinePauseAvailable, routineRunsAvailable, startRoutineRun, stepsFrom, stopRoutineRun, toggleRoutinePause,
   useRoutineRun, useRunClock,
@@ -32,7 +32,7 @@ function useLivePlanHabits(): PlanHabit[] {
     const log = details.get(habit.id)?.logs.find((item) => item.log_date === date);
     const info = meta[habit.id];
     return {
-      id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes,
+      id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes, pomodoro: info?.pomodoro,
       open: habitDayStatus(habit, info, log, date, dayKind) === 'open',
     };
   }), [live, details, meta, dayStartHour, dayKind]);
@@ -93,7 +93,8 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
           </Txt>
         </View>
         <Txt variant="meta" tone="muted" numberOfLines={1} tabular style={styles.status}>
-          {(paused ? '일시정지 · ' : '') + `루틴 ${run.index + 1}/${run.total}` + (run.next ? ` · 다음 ${run.next}` : '')}
+          {(paused ? '일시정지 · ' : '') + (runPhaseLabel(run) ? runPhaseLabel(run) + ' · ' : '') + `루틴 ${run.index + 1}/${run.total}`
+              + (run.next ? ` · 다음 ${run.next}` : '')}
         </Txt>
         <View style={styles.actions}>
           {routinePauseAvailable() ? (
@@ -145,7 +146,7 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
           ) : null}
           {choices.map((habit) => {
             const following = stepsFrom(habit.id).length - 1;
-            const detail = [meta[habit.id]?.appLabel, stepLengthLabel(habit.minutes), following > 0 ? `이어서 ${following}개` : null]
+            const detail = [meta[habit.id]?.appLabel, stepLabel(habit), following > 0 ? `이어서 ${following}개` : null]
               .filter(Boolean).join(' · ');
             return (
               <Row

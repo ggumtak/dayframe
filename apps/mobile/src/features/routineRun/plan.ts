@@ -1,3 +1,5 @@
+import { normalizePomodoro, type PomodoroStep, pomodoroLabel } from './durations.ts';
+
 /** What a routine run needs to know about one habit. */
 export interface PlanHabit {
   id: string;
@@ -8,11 +10,17 @@ export interface PlanHabit {
   app?: string;
   /** Its length in minutes; absent means it lasts until the owner marks it done. */
   minutes?: number;
+  /** Run as a 뽀모도로 instead: focus and break minutes, and how many focus rounds (absent: until 완료). */
+  pomodoro?: PomodoroStep;
   /** False when it is not for today (출근 / 쉬는 날) or is already done today. */
   open: boolean;
 }
 
-export interface RunStep { id: string; name: string; app: string; seconds: number }
+/**
+ * One routine as the native engine takes it: `seconds` 0 lasts until 완료. A 뽀모도로 routine sets `focus` and `rest`
+ * (seconds) and `rounds` (0: until 완료) instead; an engine that predates them reads it as one that lasts until 완료.
+ */
+export interface RunStep { id: string; name: string; app: string; seconds: number; focus?: number; rest?: number; rounds?: number }
 
 /**
  * The routines a run goes through when started at `startId`: that habit, then whatever is set to start after
@@ -28,7 +36,10 @@ export function runSteps(startId: string, habits: readonly PlanHabit[]): RunStep
     if (!habit || seen.has(id)) return;
     seen.add(id);
     if (habit.open) {
-      steps.push({ id: habit.id, name: habit.name, app: habit.app ?? '', seconds: Math.max(0, Math.round((habit.minutes ?? 0) * 60)) });
+      const pomodoro = habit.pomodoro ? normalizePomodoro(habit.pomodoro) : null;
+      steps.push(pomodoro
+        ? { id: habit.id, name: habit.name, app: habit.app ?? '', seconds: 0, focus: pomodoro.focus * 60, rest: pomodoro.rest * 60, rounds: pomodoro.rounds ?? 0 }
+        : { id: habit.id, name: habit.name, app: habit.app ?? '', seconds: Math.max(0, Math.round((habit.minutes ?? 0) * 60)) });
     }
     for (const next of habits) if (next.after === id) visit(next.id);
   };
@@ -58,13 +69,23 @@ export function routineBarChoices(
 }
 
 /** "25분", "1시간 30분", or "직접 완료" for a routine without a set length. */
+/** A habit's 루틴 실행 length: "25분 집중 · 5분 휴식" for a 뽀모도로, else as `stepLengthLabel`. */
+export function stepLabel(habit: { minutes?: number; pomodoro?: PomodoroStep }): string {
+  const pomodoro = habit.pomodoro ? normalizePomodoro(habit.pomodoro) : null;
+  return pomodoro ? pomodoroLabel(pomodoro) : stepLengthLabel(habit.minutes);
+}
+
 export function stepLengthLabel(minutes: number | undefined): string {
   if (!minutes) return '직접 완료';
   if (minutes < 60) return `${minutes}분`;
   return minutes % 60 ? `${Math.floor(minutes / 60)}시간 ${minutes % 60}분` : `${minutes / 60}시간`;
 }
 
-export interface DoneStep { id: string; startedAt: number; endedAt: number; seconds: number }
+/**
+ * What the engine finished: a routine (it checks the habit in), or with `round` one 뽀모도로 focus round (only its time
+ * is kept, as focus time).
+ */
+export interface DoneStep { id: string; startedAt: number; endedAt: number; seconds: number; round?: boolean }
 
 /** Reads what the native side kept; anything malformed is dropped. */
 export function parseDone(raw: string | null | undefined): DoneStep[] {
@@ -86,10 +107,15 @@ export interface RunState {
   pausedAt: number;
   /** A paused timed routine's time left, in ms. */
   remaining: number;
+  /** A 뽀모도로 routine: "focus" or "rest" ("" otherwise), its focus round (from 1) and how many (0: until 완료). */
+  phase: '' | 'focus' | 'rest';
+  round: number;
+  rounds: number;
 }
 
 export const IDLE_RUN: RunState = {
   active: false, index: 0, total: 0, id: '', name: '', app: '', startedAt: 0, endsAt: 0, next: '', pausedAt: 0, remaining: 0,
+  phase: '', round: 0, rounds: 0,
 };
 
 export function parseRunState(raw: string | null | undefined): RunState {
@@ -100,10 +126,19 @@ export function parseRunState(raw: string | null | undefined): RunState {
       active: true, index: Number(value.index) || 0, total: Number(value.total) || 1, id: value.id, name: String(value.name ?? ''),
       app: String(value.app ?? ''), startedAt: Number(value.startedAt) || 0, endsAt: Number(value.endsAt) || 0, next: String(value.next ?? ''),
       pausedAt: Number(value.pausedAt) || 0, remaining: Math.max(0, Number(value.remaining) || 0),
+      phase: value.phase === 'focus' || value.phase === 'rest' ? value.phase : '',
+      round: Math.max(0, Number(value.round) || 0), rounds: Math.max(0, Number(value.rounds) || 0),
     };
   } catch {
     return IDLE_RUN;
   }
+}
+
+/** "집중 2회차", "집중 2/4" or "휴식" for a 뽀모도로 routine; "" for any other. */
+export function runPhaseLabel(run: RunState): string {
+  if (run.phase === 'rest') return '휴식';
+  if (run.phase !== 'focus') return '';
+  return run.rounds > 0 ? `집중 ${run.round}/${run.rounds}` : `집중 ${run.round}회차`;
 }
 
 /**

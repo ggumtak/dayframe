@@ -147,10 +147,29 @@ async function checkRoutineRun(): Promise<void> {
     FocusGuard.routineDone?.();
     const after = state();
     const done = parseDone(FocusGuard.routineDrain());
+
+    // A 뽀모도로 routine of two 2-second focus rounds with a 2-second break goes focus → break → focus by its own
+    // alarms, then completes: two focus rounds kept as rounds, and one entry that checks the habit in.
+    FocusGuard.routineStart(JSON.stringify([
+      { id: 'self-check-p', name: '점검 뽀모도로', app: '', seconds: 0, focus: 2, rest: 2, rounds: 2 },
+    ]), []);
+    const phases = new Set<string>();
+    let pomodoro = state();
+    for (let waited = 0; pomodoro.active && waited < 20; waited++) {
+      if (pomodoro.phase) phases.add(pomodoro.phase + pomodoro.round);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      pomodoro = state();
+    }
+    const pomodoroDone = parseDone(FocusGuard.routineDrain());
+    const pomodoroOk = !pomodoro.active && phases.has('focus1') && phases.has('rest1') && phases.has('focus2')
+      && pomodoroDone.length === 3 && pomodoroDone.filter((entry) => entry.round).length === 2;
+    if (!pomodoroOk) FocusGuard.routineStop?.();
+
     const ok = apps > 0 && first.active && first.index === 0 && first.endsAt > 0 && second.active && second.index === 1
-      && second.endsAt === 0 && !after.active && done.length === 2 && done[0].id === 'self-check-a' && pauseOk;
+      && second.endsAt === 0 && !after.active && done.length === 2 && done[0].id === 'self-check-a' && pauseOk && pomodoroOk;
     console.log(`DAYFRAME_SELF_CHECK_ROUTINE ${ok ? 'ok' : 'fail'} apps=${apps} first=${first.index}/${first.total} `
-      + `pausedAndResumed=${pauseOk} movedOnByAlarm=${second.index === 1} ended=${!after.active} recorded=${done.length}`);
+      + `pausedAndResumed=${pauseOk} movedOnByAlarm=${second.index === 1} ended=${!after.active} recorded=${done.length} `
+      + `pomodoro=${pomodoroOk} phases=${[...phases].join(',')} pomodoroRecorded=${pomodoroDone.length}`);
   } catch (error) {
     console.log('DAYFRAME_SELF_CHECK_ROUTINE fail: ' + (error instanceof Error ? error.message : String(error)));
   }

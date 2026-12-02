@@ -334,7 +334,7 @@ export default function HabitDetail() {
             <HabitWeekdaysPicker value={habitMeta[habit.id]?.weekdays} onChange={(weekdays) => setHabitMeta(habit.id, { weekdays })} />
           ) : null}
           {!habit.archived_at ? (
-            <RoutineRunSetup value={habitMeta[habit.id] ?? {}} onChange={({ app, appLabel, minutes }) => setHabitMeta(habit.id, { app, appLabel, minutes })} />
+            <RoutineRunSetup value={habitMeta[habit.id] ?? {}} onChange={({ app, appLabel, minutes, pomodoro }) => setHabitMeta(habit.id, { app, appLabel, minutes, pomodoro })} />
           ) : null}
 
           {Platform.OS !== 'web' && !habit.archived_at ? (

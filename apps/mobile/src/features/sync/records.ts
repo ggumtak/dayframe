@@ -11,6 +11,7 @@ export const recordKeys = [
   'dayframe-focus-guard-v1', 'dayframe-focus-meta-v1', 'dayframe-focus-session-mod', 'dayframe-focus-rest-v1',
   'dayframe-onboarding-dismissed-v1', 'dayframe-last-tab-v1', 'dayframe-habit-order-v1', 'dayframe-task-links-v1',
   'dayframe-day-type-v1', 'dayframe-routine-apps-v1', 'dayframe-insights-v1', 'dayframe-break-ideas-v1',
+  'dayframe-routine-durations-v1',
 ];
 /**
  * Rows of the retired quest (RPG) feature. Never synced or backed up again; their local copies (and the parts and

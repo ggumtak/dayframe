@@ -105,7 +105,7 @@ export function planHabits(): PlanHabit[] {
     const log = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(habit.id))?.find((item) => item.log_date === date);
     const info = meta[habit.id];
     return {
-      id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes,
+      id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes, pomodoro: info?.pomodoro,
       open: habitDayStatus(habit, info, log, date, getDayKind(date)) === 'open',
     };
   });

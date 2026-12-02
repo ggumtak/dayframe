@@ -166,6 +166,12 @@ internal object GuardRules {
    */
   const val ROUTINE_PAUSE_MS = 60 * 60_000L
 
+  /**
+   * The longest a 뽀모도로 routine that runs until "완료" (계속) keeps going: at the first phase change after this it is
+   * complete (its focus rounds are kept), so a forgotten one cannot cycle for good.
+   */
+  const val POMODORO_STEP_MS = 4 * 60 * 60_000L
+
   /** The longest a focus stretch keeps notifications quiet: a stopwatch's 8-hour ceiling, plus room for pauses. */
   const val FOCUS_QUIET_MAX_MS = 9 * 60 * 60_000L
 

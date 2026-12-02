@@ -13,8 +13,17 @@ import android.telecom.TelecomManager
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One routine of a run: the habit it checks off, the app it opens, and how long it lasts (0: until "완료"). */
-internal data class RoutineStep(val id: String, val name: String, val app: String?, val seconds: Long)
+/**
+ * One routine of a run: the habit it checks off, the app it opens, and how long it lasts (0: until "완료"). A
+ * 뽀모도로 routine (`focus` > 0) alternates `focus` and `rest` seconds instead, for `rounds` focus rounds (0: until
+ * "완료").
+ */
+internal data class RoutineStep(
+  val id: String, val name: String, val app: String?, val seconds: Long,
+  val focus: Long = 0L, val rest: Long = 0L, val rounds: Int = 0,
+) {
+  val pomodoro get() = focus > 0L
+}
 
 /**
  * Runs a chain of routines without JavaScript, which Android puts to sleep as soon as another app is in front:
@@ -53,6 +62,10 @@ internal object RoutineEngine {
   @Volatile private var pausedAt = 0L
   /** A timed routine's time left when it was paused. */
   @Volatile private var remaining = 0L
+  /** A 뽀모도로 routine: whether it is on a break, which focus round it is in (from 1), and when this phase began. */
+  @Volatile private var resting = false
+  @Volatile private var round = 0
+  @Volatile private var phaseStartedAt = 0L
 
   private fun prefs(context: Context): SharedPreferences =
     context.getSharedPreferences("routine-run", Context.MODE_PRIVATE)
@@ -71,6 +84,9 @@ internal object RoutineEngine {
       common = prefs.getStringSet("common", emptySet()).orEmpty().toSet()
       pausedAt = prefs.getLong("pausedAt", 0L)
       remaining = prefs.getLong("remaining", 0L)
+      resting = prefs.getBoolean("resting", false)
+      round = prefs.getInt("round", 0)
+      phaseStartedAt = prefs.getLong("phaseStartedAt", 0L)
       loaded = true
     }
   }
@@ -82,6 +98,8 @@ internal object RoutineEngine {
       RoutineStep(
         id = item.getString("id"), name = item.optString("name"),
         app = item.optString("app").ifBlank { null }, seconds = item.optLong("seconds", 0L).coerceAtLeast(0L),
+        focus = item.optLong("focus", 0L).coerceAtLeast(0L), rest = item.optLong("rest", 0L).coerceAtLeast(0L),
+        rounds = item.optInt("rounds", 0).coerceAtLeast(0),
       )
     }
   }.getOrDefault(emptyList())
@@ -108,7 +126,8 @@ internal object RoutineEngine {
    */
   fun quietUntil(context: Context, spanPauses: Boolean): Long {
     if (!isActive(context)) return 0L
-    if (pausedAt == 0L) return armedUntil(context)
+    // A 뽀모도로 routine's break follows the same switch as the focus tab's breaks (apps stay closed meanwhile).
+    if (pausedAt == 0L) return if (resting && current()?.pomodoro == true && !spanPauses) 0L else armedUntil(context)
     return if (spanPauses) pausedAt + GuardRules.ROUTINE_PAUSE_MS else 0L
   }
 
@@ -180,12 +199,99 @@ internal object RoutineEngine {
     val step = current() ?: return
     // Finished while paused: it ended when the pause began (paused time never counts as routine time).
     val endedAt = if (pausedAt != 0L) pausedAt else System.currentTimeMillis()
-    val done = JSONArray(prefs(app).getString("done", "[]"))
-    done.put(JSONObject().put("id", step.id).put("startedAt", startedAt).put("endedAt", endedAt).put("seconds", step.seconds))
-    prefs(app).edit().putString("done", done.toString()).apply()
+    if (step.pomodoro) {
+      // The focus round in progress counts as far as it went; breaks never count. The routine itself is then
+      // checked in by an entry of no length.
+      if (!resting && phaseStartedAt > 0L) recordDone(app, step, phaseStartedAt, endedAt, step.focus, round = true)
+      recordDone(app, step, endedAt, endedAt, 0L, round = false)
+      runCatching { GuardLog.mark(app, endedAt, "POMODORO_DONE rounds=${if (resting) round else round - 1}") }
+    } else {
+      recordDone(app, step, startedAt, endedAt, step.seconds, round = false)
+    }
     clearPause(app)
+    clearPomodoro(app)
     index += 1
     if (index < steps.size) begin(app) else end(app, finished = true)
+  }
+
+  /**
+   * What was done, for the app to record when it is awake: `round` entries are 뽀모도로 focus rounds (focus time
+   * only); the others check the habit in, with the routine's own time.
+   */
+  private fun recordDone(context: Context, step: RoutineStep, from: Long, to: Long, seconds: Long, round: Boolean) {
+    val done = JSONArray(prefs(context).getString("done", "[]"))
+    val entry = JSONObject().put("id", step.id).put("startedAt", from).put("endedAt", to).put("seconds", seconds)
+    if (round) entry.put("round", true)
+    done.put(entry)
+    prefs(context).edit().putString("done", done.toString()).apply()
+  }
+
+  /**
+   * A 뽀모도로 routine's phase ended (its alarm): focus → break (or the next round when there is no break), break →
+   * the next focus round. After its set number of rounds, or once it has gone on for `GuardRules.POMODORO_STEP_MS`,
+   * the routine is complete and the run moves on.
+   */
+  private fun nextPhase(context: Context, step: RoutineStep) {
+    val now = System.currentTimeMillis()
+    // A late alarm (Doze) does not stretch the round that ended.
+    val phaseEnd = minOf(now, endsAt.takeIf { it > 0L } ?: now)
+    if (!resting) {
+      recordDone(context, step, phaseStartedAt, phaseEnd, step.focus, round = true)
+      val finished = (step.rounds > 0 && round >= step.rounds) || now - startedAt >= GuardRules.POMODORO_STEP_MS
+      if (finished) {
+        recordDone(context, step, phaseEnd, phaseEnd, 0L, round = false)
+        runCatching { GuardLog.mark(context, now, "POMODORO_DONE rounds=$round") }
+        clearPomodoro(context)
+        index += 1
+        if (index < steps.size) begin(context) else end(context, finished = true)
+        return
+      }
+      if (step.rest > 0L) resting = true else round += 1
+    } else {
+      resting = false
+      round += 1
+    }
+    phaseStartedAt = now
+    endsAt = now + (if (resting) step.rest else step.focus) * 1000
+    persistPomodoro(context)
+    prefs(context).edit().putLong("endsAt", endsAt).apply()
+    cancelAlarm(context)
+    scheduleAlarm(context, endsAt)
+    showNotification(context, step)
+    buzz(context)
+    FocusGuardService.refresh()
+    syncQuiet(context)
+    runCatching { GuardLog.mark(context, now, if (resting) "POMODORO_BREAK after $round" else "POMODORO_FOCUS $round") }
+    runCatching { onChange?.invoke() }
+  }
+
+  private fun persistPomodoro(context: Context) {
+    prefs(context).edit().putBoolean("resting", resting).putInt("round", round).putLong("phaseStartedAt", phaseStartedAt).apply()
+  }
+
+  private fun clearPomodoro(context: Context) {
+    resting = false
+    round = 0
+    phaseStartedAt = 0L
+    prefs(context).edit().remove("resting").remove("round").remove("phaseStartedAt").apply()
+  }
+
+  /** A short buzz as a 뽀모도로 phase changes (the focus tab's end sounds belong to JavaScript, asleep here). */
+  private fun buzz(context: Context) {
+    runCatching {
+      val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
+      } else {
+        @Suppress("DEPRECATION")
+        context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+      } ?: return
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        vibrator.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 120, 120, 120), -1))
+      } else {
+        @Suppress("DEPRECATION")
+        vibrator.vibrate(longArrayOf(0, 120, 120, 120), -1)
+      }
+    }
   }
 
   /**
@@ -218,9 +324,14 @@ internal object RoutineEngine {
     if (!isActive(app) || pausedAt == 0L) return
     val step = current() ?: return
     val now = System.currentTimeMillis()
-    // The paused stretch is left out of the routine's time.
-    startedAt += (now - pausedAt).coerceAtLeast(0L)
-    endsAt = if (step.seconds > 0) now + remaining else 0L
+    // The paused stretch is left out of the routine's time, and of the 뽀모도로 phase it fell in.
+    val pausedFor = (now - pausedAt).coerceAtLeast(0L)
+    startedAt += pausedFor
+    if (step.pomodoro && phaseStartedAt > 0L) {
+      phaseStartedAt += pausedFor
+      persistPomodoro(app)
+    }
+    endsAt = if (step.seconds > 0 || step.pomodoro) now + remaining else 0L
     clearPause(app)
     prefs(app).edit().putLong("startedAt", startedAt).putLong("endsAt", endsAt).apply()
     if (endsAt > 0) scheduleAlarm(app, endsAt)
@@ -275,7 +386,18 @@ internal object RoutineEngine {
     val step = current() ?: return
     clearPause(context)
     startedAt = System.currentTimeMillis()
-    endsAt = if (step.seconds > 0) startedAt + step.seconds * 1000 else 0L
+    if (step.pomodoro) {
+      // A 뽀모도로 routine begins with its first focus round.
+      resting = false
+      round = 1
+      phaseStartedAt = startedAt
+      persistPomodoro(context)
+      endsAt = startedAt + step.focus * 1000
+      runCatching { GuardLog.mark(context, startedAt, "POMODORO_FOCUS 1 (${step.focus / 60}m/${step.rest / 60}m x${step.rounds})") }
+    } else {
+      clearPomodoro(context)
+      endsAt = if (step.seconds > 0) startedAt + step.seconds * 1000 else 0L
+    }
     prefs(context).edit().putInt("index", index).putLong("startedAt", startedAt).putLong("endsAt", endsAt).apply()
     cancelAlarm(context)
     if (endsAt > 0) scheduleAlarm(context, endsAt)
@@ -289,6 +411,7 @@ internal object RoutineEngine {
   private fun end(context: Context, finished: Boolean) {
     cancelAlarm(context)
     clearPause(context)
+    clearPomodoro(context)
     steps = emptyList()
     index = 0
     startedAt = 0L
@@ -303,8 +426,9 @@ internal object RoutineEngine {
   }
 
   /**
-   * `{ active, index, total, id, name, app, startedAt, endsAt, next, pausedAt, remaining }` for the app's screens
-   * (`pausedAt` 0: running; `remaining`: a paused timed routine's time left, in ms).
+   * `{ active, index, total, id, name, app, startedAt, endsAt, next, pausedAt, remaining, phase, round, rounds }` for
+   * the app's screens (`pausedAt` 0: running; `remaining`: a paused timed routine's time left, in ms; `phase`
+   * "focus" / "rest" for a 뽀모도로 routine, "" otherwise; `rounds` 0: until 완료).
    */
   fun stateJson(context: Context): String {
     load(context)
@@ -315,6 +439,8 @@ internal object RoutineEngine {
         .put("app", step.app ?: "").put("startedAt", startedAt).put("endsAt", endsAt)
         .put("next", steps.getOrNull(index + 1)?.name ?: "")
         .put("pausedAt", pausedAt).put("remaining", remaining)
+        .put("phase", if (!step.pomodoro) "" else if (resting) "rest" else "focus")
+        .put("round", if (step.pomodoro) round else 0).put("rounds", step.rounds)
     }
     return state.toString()
   }
@@ -340,15 +466,27 @@ internal object RoutineEngine {
   /** The alarm of a routine that was already left behind (stopped, finished by hand) must not end the next one. */
   fun onStepEnd(context: Context, forIndex: Int, forEndsAt: Long) {
     load(context)
-    // A paused routine's alarm was cancelled; one that fires anyway must not finish it.
-    if (isActive(context) && pausedAt == 0L && forIndex == index && forEndsAt == endsAt && endsAt > 0) completeCurrent(context)
+    synchronized(this) {
+      // A paused routine's alarm was cancelled; one that fires anyway must not finish it.
+      if (!isActive(context) || pausedAt != 0L || forIndex != index || forEndsAt != endsAt || endsAt <= 0) return
+      val step = current() ?: return
+      if (step.pomodoro) nextPhase(context.applicationContext, step) else completeCurrent(context)
+    }
   }
 
   private fun showNotification(context: Context, step: RoutineStep) {
     val next = steps.getOrNull(index + 1)?.name
+    // A 뽀모도로 routine shows its phase: "집중 2회차" (of 4: "집중 2/4") or "휴식".
+    val phase = when {
+      !step.pomodoro -> null
+      resting -> "휴식"
+      step.rounds > 0 -> "집중 $round/${step.rounds}"
+      else -> "집중 ${round}회차"
+    }
+    val badge = "루틴 ${index + 1}/${steps.size}"
     val intent = Intent(LIVE_SHOW).setComponent(ComponentName(context.packageName, LIVE_RECEIVER))
       .putExtra("title", step.name)
-      .putExtra("badge", "루틴 ${index + 1}/${steps.size}")
+      .putExtra("badge", if (phase != null) "$phase · $badge" else badge)
       .putExtra("subtitle", if (next != null) "다음: $next" else "마지막 루틴")
       .putExtra("timed", endsAt > 0)
       .putExtra("target", if (endsAt > 0) endsAt else startedAt)
