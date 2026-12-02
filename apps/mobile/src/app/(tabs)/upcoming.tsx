@@ -509,8 +509,8 @@ export default function Upcoming() {
                     onSpread={() => setShowPlanDay(true)} spreadLabel="기한 지난 할 일 일정 분산"
                     onMoveToday={() => {
                       haptic.success();
-                      flow.rescheduleOverdue();
-                      showToast(`기한 지난 할 일 ${overdue.length}개를 오늘로 옮겼습니다.`);
+                      const undo = flow.moveOverdueToday(overdue);
+                      showToast(`기한 지난 할 일 ${overdue.length}개를 오늘로 옮겼습니다.`, { actionLabel: '실행 취소', onAction: undo });
                     }}
                     moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기" />
                 )}>

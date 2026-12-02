@@ -58,7 +58,7 @@ import { josa } from '@/lib/josa';
 import { PANE_FRAME_MAX } from '@/lib/layout';
 import { useLayout } from '@/lib/layoutContext';
 import { usePersistentState } from '@/lib/persist';
-import type { Habit, Task, TaskPatch } from '@/lib/shared';
+import type { Habit, Task } from '@/lib/shared';
 import { bySmartRank } from '@/lib/smart';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
@@ -67,16 +67,6 @@ import { CARD_GAP, space, useTheme } from '@/theme';
 const taskId = (task: Task) => task.id;
 
 const NO_HABITS: Habit[] = [];
-
-function snapshotSchedule(task: Task): TaskPatch {
-  return {
-    due_at: task.due_at,
-    all_day: task.all_day,
-    recurrence_rule: task.recurrence_rule,
-    recurrence_mode: task.recurrence_mode,
-    recurrence_local_time: task.recurrence_local_time,
-  };
-}
 
 /**
  * 오늘 (타임페이지): the date, a routine line when one is due, 지난 일 when something is overdue, then one list of today's
@@ -262,29 +252,20 @@ export default function Today() {
 
   const moveOverdue = useCallback(() => {
     if (!overdue.length) return;
-    const snapshots = overdue.map((task) => ({ id: task.id, patch: snapshotSchedule(task) }));
     haptic.success();
-    flow.rescheduleOverdue();
-    showToast(`기한 지난 할 일 ${overdue.length}개를 오늘로 옮겼습니다.`, {
-      actionLabel: '실행 취소',
-      onAction: () => {
-        for (const snap of snapshots) flow.update(snap.id, snap.patch);
-      },
-    });
+    const undo = flow.moveOverdueToday(overdue);
+    showToast(`기한 지난 할 일 ${overdue.length}개를 오늘로 옮겼습니다.`, { actionLabel: '실행 취소', onAction: undo });
   }, [flow, overdue]);
 
   const deferRemainingToTomorrow = useCallback(() => {
     if (!allVisibleToday.length) return;
     const tomorrow = date.add({ days: 1 });
-    const snapshots = allVisibleToday.map((task) => ({ id: task.id, patch: snapshotSchedule(task) }));
     haptic.success();
-    for (const task of allVisibleToday) {
-      flow.reschedule(task, tomorrow);
-    }
+    const undos = allVisibleToday.map((task) => flow.reschedule(task, tomorrow, undefined, { silent: true }));
     showToast(`남은 할 일 ${allVisibleToday.length}개를 내일로 미뤘습니다.`, {
       actionLabel: '실행 취소',
       onAction: () => {
-        for (const snap of snapshots) flow.update(snap.id, snap.patch);
+        for (const undo of undos) undo();
       },
     });
   }, [allVisibleToday, date, flow]);
@@ -401,12 +382,11 @@ export default function Today() {
   };
 
   const rescheduleOnTimeline = (task: Task, minutes: number) => {
-    const prevPatch = snapshotSchedule(task);
-    flow.reschedule(task, date, minutes);
+    const undo = flow.reschedule(task, date, minutes, { silent: true });
     const label = formatTime(minutes, prefs.timeFormat);
     showToast(`‘${task.title}’${josa(task.title, '을/를')} ${label}${josa(label, '으로/로')} 옮겼습니다.`, {
       actionLabel: '실행 취소',
-      onAction: () => flow.update(task.id, prevPatch),
+      onAction: undo,
     });
   };
 

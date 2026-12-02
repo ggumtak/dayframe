@@ -7,6 +7,7 @@ import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handl
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
 import { Checkbox } from '@/components/Checkbox';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
 import { useDeleteFocus } from '@/data/focus';
 import { useHabits } from '@/data/habits';
@@ -20,7 +21,7 @@ import { useMinute } from '@/lib/clock';
 import { dueDate, dueMinutes, formatDurationMinutes, formatTime, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
-import type { FocusSession, Task, TaskPatch } from '@/lib/shared';
+import type { FocusSession, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { elevation, priorityMarkStyle, priorityTone, radius, space, type, useTheme } from '@/theme';
 
@@ -337,6 +338,7 @@ export function Timeline({
   const [allDayExpanded, setAllDayExpanded] = useState(false);
   const [earlyExpanded, setEarlyExpanded] = useState(false);
   const [pickedFocus, setPickedFocus] = useState<FocusBlock | null>(null);
+  const [confirmFocusDelete, setConfirmFocusDelete] = useState<FocusBlock | null>(null);
   const [pickedTaskId, setPickedTaskId] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const selectedSlotRef = useRef<number | null>(null);
@@ -587,19 +589,12 @@ export function Timeline({
   const movePickedToAllDay = () => {
     if (!pickedTask) return;
     const target = pickedTask;
-    const prevPatch: TaskPatch = {
-      due_at: target.due_at,
-      all_day: target.all_day,
-      recurrence_rule: target.recurrence_rule,
-      recurrence_mode: target.recurrence_mode,
-      recurrence_local_time: target.recurrence_local_time,
-    };
     setPickedTaskId(null);
     haptic.tap();
-    flow.reschedule(target, logicalDay, null);
+    const undo = flow.reschedule(target, logicalDay, null, { silent: true });
     showToast(`‘${target.title}’${josa(target.title, '을/를')} 종일 할 일로 옮겼습니다.`, {
       actionLabel: '실행 취소',
-      onAction: () => flow.update(target.id, prevPatch),
+      onAction: undo,
     });
   };
 
@@ -897,9 +892,8 @@ export function Timeline({
             <Button
               label="이 기록 삭제" kind="danger" icon="trash-2"
               onPress={() => {
-                deleteFocus.mutate(pickedFocus.id);
+                setConfirmFocusDelete(pickedFocus);
                 setPickedFocus(null);
-                showToast('집중 기록을 삭제했습니다.');
               }} />
             <Button label="닫기" kind="secondary" onPress={() => setPickedFocus(null)} />
           </View>
@@ -965,10 +959,29 @@ export function Timeline({
                   setPickedTaskId(null);
                   router.push({ pathname: '/task/[id]', params: { id } });
                 }} />
+              <Row
+                icon="trash-2" label="삭제" tone="danger"
+                onPress={() => {
+                  const target = pickedTask;
+                  setPickedTaskId(null);
+                  flow.remove(target);
+                }} />
             </View>
           </View>
         ) : null}
       </Sheet>
+
+      {/* A focus record is deleted on the server for good, so it asks first. */}
+      <ConfirmSheet
+        visible={!!confirmFocusDelete && !pickedFocus}
+        title="집중 기록을 삭제할까요?"
+        message="오늘 집중 합계에서도 빠지며 되돌릴 수 없습니다."
+        onConfirm={() => {
+          if (!confirmFocusDelete) return;
+          deleteFocus.mutate(confirmFocusDelete.id);
+          showToast('집중 기록을 삭제했습니다.');
+        }}
+        onClose={() => setConfirmFocusDelete(null)} />
     </View>
   );
 }
