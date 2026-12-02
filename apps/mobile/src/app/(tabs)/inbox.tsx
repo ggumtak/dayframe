@@ -982,7 +982,7 @@ export default function Inbox() {
               entries={completedEntries} open={completedExpanded} metaOf={completedMeta}
               header={(
                 <Pressable
-                  accessibilityRole="button" accessibilityLabel={`완료한 할 일 ${completedEntries.length}개 ${completedExpanded ? '접기' : '펼치기'}`}
+                  accessibilityRole="button" accessibilityLabel={`완료한 일 ${completedEntries.length}개 ${completedExpanded ? '접기' : '펼치기'}`}
                   accessibilityState={{ expanded: completedExpanded }}
                   onPress={() => {
                     haptic.tap();
@@ -996,7 +996,7 @@ export default function Inbox() {
               )}
               headerRight={!isChecklistProject && !activeSavedFilter ? (
                 <Pressable
-                  accessibilityRole="button" accessibilityLabel={`완료한 할 일 표시 기간 ${doneWindowLabel}`} hitSlop={10}
+                  accessibilityRole="button" accessibilityLabel={`완료한 일 표시 기간 ${doneWindowLabel}`} hitSlop={10}
                   onPress={() => {
                     haptic.tap();
                     setPickingDoneWindow(true);

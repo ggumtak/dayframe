@@ -42,7 +42,7 @@ export interface SmartScoreContext {
 const PRIORITY_WEIGHT: Record<Priority, number> = { 1: 100, 2: 60, 3: 28, 4: 0 };
 
 /**
- * Computes an actionable urgency + importance score (inspired by Todoist Smart Priority & Sunsama).
+ * Computes an actionable urgency + importance score.
  *
  * - Priority sets the primary tier (P1=100, P2=60, P3=28, P4=0).
  * - Due proximity boosts tasks due soon or today.
@@ -147,7 +147,7 @@ export interface BalancedProposal {
 }
 
 /**
- * Load-balanced overdue rescheduler (inspired by Todoist Smart Schedule).
+ * Load-balanced overdue rescheduler.
  *
  * Spreads overdue tasks across Today + the next `horizonDays - 1` days based on:
  * 1. Existing scheduled load per day (including future recurring occurrences),
@@ -232,8 +232,8 @@ export interface TodaySuggestion {
 }
 
 /**
- * Recommends up to `limit` root tasks to pull into Today: ones with no date, and ones due tomorrow
- * (inspired by Microsoft To Do "My Day" suggestions). Tasks already on today, overdue, or deliberately
+ * Recommends up to `limit` root tasks to pull into Today: ones with no date, and ones due tomorrow.
+ * Tasks already on today, overdue, or deliberately
  * scheduled further ahead are left alone.
  */
 export function suggestForToday(

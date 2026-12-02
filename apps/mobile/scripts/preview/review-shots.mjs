@@ -1,4 +1,4 @@
-// Extra shots for reviewing the screens added in the TickTick-inspired upgrade.
+// Extra shots for reviewing the screens added in the list-and-calendar upgrade.
 import { ids } from './fixtures.mjs';
 
 export default [

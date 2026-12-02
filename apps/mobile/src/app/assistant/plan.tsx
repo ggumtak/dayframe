@@ -183,7 +183,7 @@ export default function Plan() {
   }
 
   return (
-    <AiScreen title="하루 계획" footer={footer}>
+    <AiScreen title="AI 하루 계획" footer={footer}>
       <KeyGate>{body}</KeyGate>
     </AiScreen>
   );

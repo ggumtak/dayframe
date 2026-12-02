@@ -12,7 +12,7 @@ import { fontFamily, radius, space, useTheme } from '@/theme';
 
 const TOOLS: readonly { icon: IconName; name: string; tag: string; route: string }[] = [
   { icon: 'edit-3', name: '메모 정리', tag: '메모 → 할 일', route: AI_ROUTES.organize },
-  { icon: 'clock', name: '하루 계획', tag: '시간 배치', route: AI_ROUTES.plan },
+  { icon: 'clock', name: 'AI 하루 계획', tag: '시간 배치', route: AI_ROUTES.plan },
   { icon: 'layers', name: '큰 일 쪼개기', tag: '단계 나누기', route: AI_ROUTES.breakdown },
   { icon: 'bar-chart-2', name: '주간 돌아보기', tag: '7일 요약', route: AI_ROUTES.review },
 ];

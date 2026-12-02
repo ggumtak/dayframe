@@ -517,7 +517,7 @@ export function MistakeNoteView({
             <Txt variant="small" tone="muted">{errorMessageFor(organizer.errorKind)}</Txt>
             <View style={styles.errorActions}>
               {KEY_PROBLEM_KINDS.has(organizer.errorKind) && organizer.errorKind !== 'model_unavailable' ? (
-                <Chip label="AI 키 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
+                <Chip label="AI 비서 설정" icon="key" onPress={() => router.push(AI_ROUTES.key)} />
               ) : null}
               <Chip label="다시 시도" icon="refresh-cw" onPress={handleManualOrganize} />
             </View>
