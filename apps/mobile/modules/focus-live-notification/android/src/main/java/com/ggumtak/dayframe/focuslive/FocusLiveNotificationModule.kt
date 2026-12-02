@@ -84,6 +84,11 @@ class FocusLiveNotificationModule : Module() {
       runCatching { FocusLiveRenderer.dismiss(context) }
     }
 
+    // The app's accent as it is now, so a routine run's notification (drawn without JavaScript) matches it.
+    Function("setAccent") { hex: String ->
+      runCatching { FocusLiveRenderer.setAccent(context, hex) }
+    }
+
     // Why the status-bar timer does or does not show on this phone; read by 설정 > 정보 and the copied error log.
     Function("chipStatus") {
       chipStatus()

@@ -4,7 +4,11 @@
  * A window decision (`d`), a notification while focusing or during a run (`n`: `removed`, `dnd` or `kept`), or a
  * screen mark (`m`).
  */
-interface GuardEvent { t: number; p?: string; c?: string; d?: string; n?: string; r?: string; a?: number; m?: string }
+interface GuardEvent {
+  t: number; p?: string; c?: string; d?: string; n?: string; r?: string; a?: number; m?: string;
+  /** Held back by Do Not Disturb, and Android's suppressed visual effects for it (bitmask). */
+  i?: boolean; v?: number;
+}
 
 interface GuardLogJson {
   now: number;
@@ -54,7 +58,11 @@ export function formatGuardLog(raw: string | null | undefined): string[] {
   lines.push('최근 ' + events.length + '건 (새것부터)');
   for (const event of [...events].reverse()) {
     if (event.m) lines.push(iso(event.t) + ' · ' + event.m);
-    else if (event.n) lines.push(iso(event.t) + ' 알림 ' + event.n + ' ' + (event.p ?? '?') + ' ' + (event.r ?? ''));
+    else if (event.n) {
+      lines.push(iso(event.t) + ' 알림 ' + event.n + ' ' + (event.p ?? '?') + ' ' + (event.r ?? '')
+        + (typeof event.i === 'boolean' ? (event.i ? ' 방해금지가잡음' : ' 방해금지통과') : '')
+        + (typeof event.v === 'number' ? ' fx' + event.v : ''));
+    }
     else {
       lines.push(iso(event.t) + ' ' + (event.d ?? '?') + ' ' + (event.p ?? '?') + ' ' + (event.r ?? '')
         + (event.c ? ' ' + event.c : '') + (typeof event.a === 'number' ? ' 허용' + event.a : ''));

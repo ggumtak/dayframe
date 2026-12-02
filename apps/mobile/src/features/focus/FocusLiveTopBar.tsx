@@ -44,6 +44,11 @@ export function FocusLiveNotificationBridge() {
     togglePause, extendFiveMin, stop, endRest,
   } = useFocusRuntime();
 
+  // A routine run's notification is drawn without JavaScript, in the accent saved here.
+  useEffect(() => {
+    if (Platform.OS === 'android') FocusLiveNotification?.setAccent?.(colors.accent);
+  }, [colors.accent]);
+
   const handlersRef = useRef({ togglePause, extendFiveMin, stop, endRest, isPaused: activeMod.pausedAt !== null });
   useEffect(() => {
     handlersRef.current = { togglePause, extendFiveMin, stop, endRest, isPaused: activeMod.pausedAt !== null };

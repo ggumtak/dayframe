@@ -166,7 +166,11 @@ internal object FocusLiveRenderer {
   private fun ensureChannel(ctx: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-    if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+    // The timer (and a routine run) must stay in the status bar and the list while 집중 · 루틴 중 알림 has Do Not
+    // Disturb hide everything else, so the channel asks to pass it. Android grants that only once Dayframe has
+    // 방해 금지 접근; asking again updates a channel made before, as long as the owner has not changed it by hand.
+    val existing = manager.getNotificationChannel(CHANNEL_ID)
+    if (existing != null && existing.canBypassDnd()) return
     // IMPORTANCE_DEFAULT keeps the status-bar icon & live chip visible while staying completely silent.
     val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT).apply {
       description = "집중·뽀모도로 실행 중 상태바와 알림창에 실시간 타이머를 표시합니다."
@@ -174,9 +178,10 @@ internal object FocusLiveRenderer {
       enableVibration(false)
       enableLights(false)
       setShowBadge(false)
+      setBypassDnd(true)
       lockscreenVisibility = Notification.VISIBILITY_PUBLIC
     }
-    manager.createNotificationChannel(channel)
+    runCatching { manager.createNotificationChannel(channel) }
   }
 
   fun channelOn(ctx: Context): Boolean {
@@ -455,6 +460,19 @@ internal object FocusLiveRenderer {
     Intent(action).setComponent(ComponentName(ctx.packageName, ROUTINE_RECEIVER)),
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
   )
+
+  /**
+   * The app's accent as JavaScript has it now. Before, only drawing the focus timer saved it, so a routine run's
+   * notification kept the accent of the last focus session, an old palette's included; now it follows the theme. A
+   * notification on screen is redrawn in the new colour.
+   */
+  fun setAccent(context: Context, hex: String) {
+    val app = context.applicationContext
+    val prefs = prefs(app)
+    if (hex.isBlank() || prefs.getString("accentColor", null) == hex) return
+    prefs.edit().putString("accentColor", hex).apply()
+    if (prefs.getBoolean(LiveState.KEY_SHOWN, false)) runCatching { redraw(app) }
+  }
 
   /** The last accent colour JavaScript used, so a routine's notification matches the app's theme ("" before any). */
   fun lastAccent(context: Context): String = prefs(context.applicationContext).getString("accentColor", null).orEmpty()
