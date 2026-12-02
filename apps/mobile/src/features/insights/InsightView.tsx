@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { type RefObject, useMemo, useState } from 'react';
-import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
 
 import { Button, Chip, Icon, Sheet, Txt } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
@@ -46,6 +46,8 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
   };
 
   return (
+    // Same keyboard handling as 생각일기 and 실수노트: the page shrinks above the keyboard so a long draft stays in view.
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
     <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       <View style={{ gap: space.sm }}>
         <View style={styles.row}>
@@ -108,6 +110,7 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
 
       <InsightSheet item={open} onClose={() => setOpen(null)} />
     </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
