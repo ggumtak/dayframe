@@ -90,6 +90,8 @@ export interface PersonalPrefs {
   focusDnd: boolean;
   /** Other apps' notifications while focusing (every mode, not on a pause or a break) and during routine runs. */
   focusQuiet: FocusQuiet;
+  /** 휴식 · 일시정지 중에도 숨기기: `focusQuiet` lasts the whole focus session, through pauses (capped) and breaks. */
+  focusQuietBreaks: boolean;
   /**
    * The sound as a focus round or a break ends: a soft chime at media volume with earphones only, the
    * notification sound, or none.
@@ -121,6 +123,7 @@ export const DEFAULT_PERSONAL_PREFS: PersonalPrefs = {
   focusKeepAwake: true,
   focusDnd: true,
   focusQuiet: 'hide',
+  focusQuietBreaks: false,
   focusSound: 'earphones',
   focusOverlay: true,
   singleKeyShortcuts: true,
@@ -207,6 +210,7 @@ export function normalizePersonalPrefs(value: unknown): PersonalPrefs {
     focusKeepAwake: bool(source.focusKeepAwake, DEFAULT_PERSONAL_PREFS.focusKeepAwake),
     focusDnd: bool(source.focusDnd, DEFAULT_PERSONAL_PREFS.focusDnd),
     focusQuiet: oneOf(source.focusQuiet, FOCUS_QUIET_MODES, DEFAULT_PERSONAL_PREFS.focusQuiet),
+    focusQuietBreaks: bool(source.focusQuietBreaks, DEFAULT_PERSONAL_PREFS.focusQuietBreaks),
     focusSound: oneOf(source.focusSound, FOCUS_SOUNDS, DEFAULT_PERSONAL_PREFS.focusSound),
     focusOverlay: bool(source.focusOverlay, DEFAULT_PERSONAL_PREFS.focusOverlay),
     singleKeyShortcuts: bool(source.singleKeyShortcuts, DEFAULT_PERSONAL_PREFS.singleKeyShortcuts),
@@ -235,7 +239,7 @@ export function mergePersonalPrefs(current: PersonalPrefs, patch: Partial<Person
 export const PREF_GROUPS = {
   today: ['dayStartHour', 'startOfWeek', 'timeFormat', 'todayHabitsPosition', 'todayBadgeMode'],
   gestures: ['quickAddDefaultProjectId', 'quickAddKeepOpen', 'quickAddPresets', 'swipeLeft', 'swipeRightPrimary', 'swipeRightSecondary'],
-  focus: ['focusDailyGoalMinutes', 'focusKeepAwake', 'focusQuiet', 'focusSound', 'focusOverlay'],
+  focus: ['focusDailyGoalMinutes', 'focusKeepAwake', 'focusQuiet', 'focusQuietBreaks', 'focusSound', 'focusOverlay'],
   appearance: ['density'],
   tabBar: ['startupTab'],
   keyboard: ['singleKeyShortcuts'],

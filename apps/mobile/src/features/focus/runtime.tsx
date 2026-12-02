@@ -32,8 +32,8 @@ import { radius, space, useMotion, useTheme } from '@/theme';
 import { completedFocusEnd, MIN_RECORD_SECONDS } from './model';
 import { openChain } from '@/features/habits/openChain';
 import { chimeTimes } from '@/features/focus/chimes';
-import { dndDeadline } from '@/features/focusDnd/deadline';
 import { dnd } from '@/features/focusDnd/native';
+import { quietDeadline } from '@/features/focusGuard/quietDeadline';
 import { guardDeadline } from '@/features/focusGuard/deadline';
 import { guard, guardSettings } from '@/features/focusGuard/settings';
 
@@ -318,10 +318,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     guard?.setQuietMode?.(personalPrefs.focusQuiet);
   }, [personalPrefs.focusQuiet]);
-  // 집중 · 루틴 중 알림 follows the focus stretch itself (every mode; not a pause or a break, as Do Not Disturb did
-  // before). Android keeps the deadline, so notifications are never left quiet because this timer is asleep.
-  const quietUntil = useMemo(() => dndDeadline(personalPrefs.focusQuiet !== 'off', running, activeMod, isRunningStopwatch),
-    [personalPrefs.focusQuiet, running, activeMod, isRunningStopwatch]);
+  // 집중 · 루틴 중 알림 follows the focus stretch (every mode), or with 휴식 · 일시정지 중에도 숨기기 the whole session.
+  // Android keeps the deadline, so notifications are never left quiet because this timer is asleep.
+  const quietUntil = useMemo(() => quietDeadline(personalPrefs.focusQuiet !== 'off', personalPrefs.focusQuietBreaks, running,
+    activeMod, isRunningStopwatch, nextBreak(activeSessionPrefs, pomodoroRoundsToday), rest),
+  [personalPrefs.focusQuiet, personalPrefs.focusQuietBreaks, running, activeMod, isRunningStopwatch, activeSessionPrefs,
+    pomodoroRoundsToday, rest]);
   useEffect(() => {
     if (sessionsLoaded || quietUntil > 0) guard?.setFocusQuietUntil?.(quietUntil);
   }, [sessionsLoaded, quietUntil]);
