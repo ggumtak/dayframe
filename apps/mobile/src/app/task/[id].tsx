@@ -319,7 +319,7 @@ function TaskEditor({ task }: { task: Task }) {
   const subtaskInput = useRef<TextInputInstance>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
   // The subtask list is sortable: holding a row locks this ScrollView so the finger moves the row, not the page.
-  const { context: sortScroll, scrollEnabled, onScroll } = useSortScroll(scrollRef);
+  const { context: sortScroll, scrollEnabled, onScroll, onLayout: onScrollLayout, onContentSizeChange } = useSortScroll(scrollRef);
   const promoteSubtask = usePromoteSubtask();
   // Prevents unmount auto-save from firing a stale PATCH after the user explicitly deleted or completed a one-off task.
   const skipSave = useRef(false);
@@ -796,6 +796,7 @@ function TaskEditor({ task }: { task: Task }) {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}><SortScrollContext.Provider value={sortScroll}>
         <GestureScrollView
           ref={scrollRef} scrollEnabled={scrollEnabled} onScroll={onScroll} scrollEventThrottle={16}
+          onLayout={onScrollLayout} onContentSizeChange={onContentSizeChange}
           contentContainerStyle={{ paddingBottom: space.xl }} keyboardShouldPersistTaps="handled">
           {/* Meta line: done · when (date, time, repeat; the sheet also holds duration and the alert) · priority flag. */}
           <View style={styles.meta}>

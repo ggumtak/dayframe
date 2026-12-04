@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  classifyRelease, HOLD_SLOP, HOLD_TOLERANCE, isPressBlocked, leftHold, moveItem, settleDistance, slotFor, TAP_GUARD_MS, travelOf,
+  classifyRelease, EDGE_SPEED_MAX, EDGE_SPEED_MIN, EDGE_ZONE, edgeScrollStep, HOLD_SLOP, nextScroll, HOLD_TOLERANCE, isPressBlocked, leftHold, moveItem, settleDistance, slotFor, TAP_GUARD_MS, travelOf,
 } from './sortableLogic.ts';
 
 const rows = [50, 50, 80, 50];
@@ -73,4 +73,28 @@ test('a finger may wander up to HOLD_TOLERANCE before the pick-up, more than the
   assert.equal(leftHold(0, 12), false);
   assert.equal(leftHold(0, 12.5), true);
   assert.equal(leftHold(-20, 0), true); // a swipe
+});
+
+test('a row held near an edge of the list scrolls it, faster towards the edge, capped', () => {
+  const top = 100;
+  const bottom = 500;
+  assert.equal(edgeScrollStep(300, top, bottom), 0); // the middle
+  assert.equal(edgeScrollStep(top + EDGE_ZONE + 1, top, bottom), 0); // just outside the top zone
+  // At the zone's inner border: the slowest speed, up.
+  assert.ok(Math.abs(edgeScrollStep(top + EDGE_ZONE - 0.01, top, bottom) + EDGE_SPEED_MIN) < 0.01);
+  const near = edgeScrollStep(top + 10, top, bottom);
+  const nearer = edgeScrollStep(top + 2, top, bottom);
+  assert.ok(near < 0 && nearer < near, 'faster towards the top edge');
+  assert.equal(edgeScrollStep(top - 40, top, bottom), -EDGE_SPEED_MAX); // above the frame: capped
+  assert.equal(edgeScrollStep(bottom + 40, top, bottom), EDGE_SPEED_MAX); // below it: capped, down
+  assert.ok(edgeScrollStep(bottom - 5, top, bottom) > edgeScrollStep(bottom - 50, top, bottom));
+  // A frame shorter than two zones splits in half rather than scrolling everywhere.
+  assert.equal(edgeScrollStep(150, 100, 200), 0);
+});
+
+test('auto-scroll stops at the ends of the content', () => {
+  assert.equal(nextScroll(5, -14, 600), 0);
+  assert.equal(nextScroll(595, 14, 600), 600);
+  assert.equal(nextScroll(300, 14, 600), 314);
+  assert.equal(nextScroll(0, 14, 0), 0); // nothing to scroll
 });

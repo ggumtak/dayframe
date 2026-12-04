@@ -56,10 +56,48 @@ adb shell cat /sdcard/window.xml > "$out/window-after-tap.xml"
 adb exec-out screencap -p > "$out/after-tap.png"
 grep -q 'content-desc="로그인으로 전환"' "$out/window-after-tap.xml" || fail "Tapping the sign-up toggle did not update the screen."
 
-# Long-press drag on 할 일's rows, with real touches from outside the app (in-app injection is refused). It runs early,
-# so a later flaky check cannot hide it, and fails the run at the end. A link opens, in the app's own stack, the
-# production rows (ScrollView, SectionCard, SortableList, TaskRow with its swipe, habit rows) with sample
-# items Alpha…Delta (tasks) and Echo, Foxtrot (habits); each run starts from that order at the top of the list.
+# The updater's download path needs the network, so a miss here is reported without failing the run.
+for _ in $(seq 1 10); do
+  adb logcat -d > "$out/logcat.txt"
+  if grep -q "DAYFRAME_SELF_CHECK_DOWNLOAD" "$out/logcat.txt"; then break; fi
+  sleep 2
+done
+grep "DAYFRAME_SELF_CHECK_DOWNLOAD" "$out/logcat.txt" | tail -1 || true
+grep -q "DAYFRAME_SELF_CHECK_DOWNLOAD ok" "$out/logcat.txt" || echo "::warning::The on-device download check did not complete; see the smoke-test artifact."
+
+# Ctrl+Backspace / Ctrl+Delete: injected key events must be taken before the IME and delete a word, while plain
+# Backspace and Ctrl+Z still reach the field. "skipped" (the emulator would not take injected keys) only warns.
+for _ in $(seq 1 10); do
+  adb logcat -d > "$out/logcat.txt"
+  if grep -q "DAYFRAME_SELF_CHECK_KEYS" "$out/logcat.txt"; then break; fi
+  sleep 1
+done
+grep "DAYFRAME_SELF_CHECK_KEYS" "$out/logcat.txt" | tail -1 || true
+grep -q "DAYFRAME_SELF_CHECK_KEYS fail" "$out/logcat.txt" && fail "Ctrl+Backspace word deletion did not pass on the device."
+grep -q "DAYFRAME_SELF_CHECK_KEYS ok" "$out/logcat.txt" || echo "::warning::The on-device Ctrl+Backspace check did not run; see the smoke-test artifact."
+
+# Alerts and the home-screen widget: a task alert scheduled by the app's own code must appear, and the
+# widget must be registered with the system.
+for _ in $(seq 1 15); do
+  adb logcat -d > "$out/logcat.txt"
+  if grep -q "DAYFRAME_SELF_CHECK_BACKGROUND" "$out/logcat.txt"; then break; fi
+  sleep 2
+done
+grep "DAYFRAME_SELF_CHECK_BACKGROUND" "$out/logcat.txt" | tail -1 || true
+adb shell dumpsys notification --noredact > "$out/notifications.txt" || true
+adb shell dumpsys appwidget > "$out/appwidget.txt" || true
+adb exec-out screencap -p > "$out/after-alert.png"
+grep -q "DAYFRAME_SELF_CHECK_BACKGROUND ok" "$out/logcat.txt" || fail "The on-device alert and widget check did not pass."
+grep -q "Dayframe 알림 점검" "$out/notifications.txt" || fail "The test alert is not in the notification shade."
+grep -q "com.ggumtak.dayframe" "$out/appwidget.txt" || fail "The home-screen widget is not registered."
+echo "--- Widget providers"
+grep -A2 "com.ggumtak.dayframe" "$out/appwidget.txt" | head -6 || true
+
+# Long-press drag on 할 일's rows, with real touches from outside the app (in-app injection is refused). It runs once
+# the alert check is done (so the two do not compete for the device) and before the slower checks (so they cannot hide
+# it); its failures fail the run at the end. A link opens, in the app's own stack, the production rows (ScrollView,
+# SectionCard, SortableList, TaskRow with its swipe, habit rows) with 16 sample rows: Alpha…Delta (tasks), Echo, Foxtrot
+# (habits), then Golf…Papa; each run starts from that order at the top of the list.
 drag_lines() { adb logcat -d -s ReactNativeJS:V | grep "DAYFRAME_SELF_CHECK_DRAG" | grep -v " trace " || true; }
 open_drag() {
   adb shell am start -W -a android.intent.action.VIEW -d "dayframe://self-check-drag?run=$1" -n "$package/.MainActivity" > /dev/null
@@ -132,6 +170,13 @@ if open_drag 1; then
     long_drag "$ax" "$ay" "$ax" "$(( cy + ch * 3 / 10 ))"
     drag_expect 1 "drop run=1 order=b,c,a,d,e,f" "hold run=1" "long press + drag moves the first row below the third"
     adb exec-out screencap -p > "$out/drag-after.png"
+    # The lifted row's card is raised over the cards beside it (drawn over "Earlier" above and "Done" below); the drawing
+    # itself is only in the screenshots, this asserts the card was told.
+    if adb logcat -d -s ReactNativeJS:V | grep -q "DAYFRAME_SELF_CHECK_DRAG trace run=1 lift card=yes"; then
+      echo "Drag check: the lifted row's card is raised over its neighbours — ok"
+    else
+      drag_failures+=("the lifted row's card was not raised over its neighbours")
+    fi
     # (b) Hold Bravo and lift without moving: the hold action, no new order.
     open_drag 2 || drag_failures+=("run 2 did not open")
     if (( has_motionevent )); then
@@ -162,7 +207,10 @@ if open_drag 1; then
       adb shell input swipe "$lx" "$(( lt + 300 ))" "$lx" "$(( lt + 60 ))" 600 || true
       sleep 1.5
       before="$(drag_lines | grep "scroll run=6 " | tail -1 | grep -o 'y=[0-9]*' | cut -d= -f2)"
-      edge_drag "$lx" "$(( lt + 200 ))" "$lx" "$(( lt + 12 ))"
+      edge_drag "$lx" "$(( lt + 200 ))" "$lx" "$(( lt + 12 ))" &
+      sleep 2.5
+      adb exec-out screencap -p > "$out/drag-top-edge.png"
+      wait
       drag_expect 6 "drop run=6 " "" "a row held at the top edge is dropped"
       index="$(drop_field 6 index)"; after="$(drop_field 6 scrollY)"
       echo "Top edge: scroll ${before:-?} -> ${after:-?}, landed at index ${index:-?}"
@@ -197,42 +245,6 @@ grep "DAYFRAME_SELF_CHECK_DRAG" "$out/logcat-drag.txt" | sed 's/.*DAYFRAME_SELF_
 # Reported at the very end, so the checks below still run when a drag case fails.
 
 
-# The updater's download path needs the network, so a miss here is reported without failing the run.
-for _ in $(seq 1 10); do
-  adb logcat -d > "$out/logcat.txt"
-  if grep -q "DAYFRAME_SELF_CHECK_DOWNLOAD" "$out/logcat.txt"; then break; fi
-  sleep 2
-done
-grep "DAYFRAME_SELF_CHECK_DOWNLOAD" "$out/logcat.txt" | tail -1 || true
-grep -q "DAYFRAME_SELF_CHECK_DOWNLOAD ok" "$out/logcat.txt" || echo "::warning::The on-device download check did not complete; see the smoke-test artifact."
-
-# Ctrl+Backspace / Ctrl+Delete: injected key events must be taken before the IME and delete a word, while plain
-# Backspace and Ctrl+Z still reach the field. "skipped" (the emulator would not take injected keys) only warns.
-for _ in $(seq 1 10); do
-  adb logcat -d > "$out/logcat.txt"
-  if grep -q "DAYFRAME_SELF_CHECK_KEYS" "$out/logcat.txt"; then break; fi
-  sleep 1
-done
-grep "DAYFRAME_SELF_CHECK_KEYS" "$out/logcat.txt" | tail -1 || true
-grep -q "DAYFRAME_SELF_CHECK_KEYS fail" "$out/logcat.txt" && fail "Ctrl+Backspace word deletion did not pass on the device."
-grep -q "DAYFRAME_SELF_CHECK_KEYS ok" "$out/logcat.txt" || echo "::warning::The on-device Ctrl+Backspace check did not run; see the smoke-test artifact."
-
-# Alerts and the home-screen widget: a task alert scheduled by the app's own code must appear, and the
-# widget must be registered with the system.
-for _ in $(seq 1 15); do
-  adb logcat -d > "$out/logcat.txt"
-  if grep -q "DAYFRAME_SELF_CHECK_BACKGROUND" "$out/logcat.txt"; then break; fi
-  sleep 2
-done
-grep "DAYFRAME_SELF_CHECK_BACKGROUND" "$out/logcat.txt" | tail -1 || true
-adb shell dumpsys notification --noredact > "$out/notifications.txt" || true
-adb shell dumpsys appwidget > "$out/appwidget.txt" || true
-adb exec-out screencap -p > "$out/after-alert.png"
-grep -q "DAYFRAME_SELF_CHECK_BACKGROUND ok" "$out/logcat.txt" || fail "The on-device alert and widget check did not pass."
-grep -q "Dayframe 알림 점검" "$out/notifications.txt" || fail "The test alert is not in the notification shade."
-grep -q "com.ggumtak.dayframe" "$out/appwidget.txt" || fail "The home-screen widget is not registered."
-echo "--- Widget providers"
-grep -A2 "com.ggumtak.dayframe" "$out/appwidget.txt" | head -6 || true
 
 # Verify that the signed APK exposes the opt-in service to Android's accessibility settings.
 adb shell cmd package query-services --brief -a android.accessibilityservice.AccessibilityService -p "$package" > "$out/focus-guard.txt"

@@ -104,7 +104,7 @@ export default function Today() {
   const [refreshing, setRefreshing] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
   // Sortable rows lock this ScrollView while one is held (Android would otherwise take the finger for scrolling).
-  const { metrics: scrollMetrics, context: sortScroll, scrollEnabled, onScroll } = useSortScroll(scrollRef);
+  const { context: sortScroll, scrollEnabled, onScroll, onLayout: onScrollLayout, onContentSizeChange } = useSortScroll(scrollRef);
   useTabScrollTop('index', scrollRef);
   const { data: projects } = useProjects();
 
@@ -503,9 +503,8 @@ export default function Today() {
         scrollEventThrottle={16}
         scrollEnabled={scrollEnabled}
         onScroll={onScroll}
-        onContentSizeChange={(_w, h) => scrollRef.current?.measureInWindow((_x, _y, _width, height) => {
-          scrollMetrics.current.max = Math.max(0, h - height);
-        })}
+        onLayout={onScrollLayout}
+        onContentSizeChange={onContentSizeChange}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>

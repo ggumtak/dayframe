@@ -139,7 +139,7 @@ export default function Inbox() {
   useTabScrollTop('inbox', scrollRef);
 
   // Held rows lock the list's ScrollView while they move and scroll it near the edges (SortableList).
-  const { context: sortScroll, scrollEnabled, onScroll } = useSortScroll(scrollRef);
+  const { context: sortScroll, scrollEnabled, onScroll, onLayout: onScrollLayout, onContentSizeChange } = useSortScroll(scrollRef);
 
   // Selection belongs to this screen: Android back leaves it first, and switching tabs ends it (and brings the FAB back).
   const selection = useTaskSelection();
@@ -826,6 +826,8 @@ export default function Inbox() {
           scrollEventThrottle={16}
           scrollEnabled={scrollEnabled}
           onScroll={onScroll}
+          onLayout={onScrollLayout}
+          onContentSizeChange={onContentSizeChange}
           contentContainerStyle={{ paddingBottom: selectedIds ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
           <View style={styles.cards}>

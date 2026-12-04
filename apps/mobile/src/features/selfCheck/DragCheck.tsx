@@ -60,7 +60,7 @@ function DragCheckSurface({ run }: { run: number }) {
   });
   const [order, setOrder] = useState<string[]>(START_ORDER);
   const scrollRef = useRef<ScrollViewInstance>(null);
-  const { metrics, context, scrollEnabled, onScroll } = useSortScroll(scrollRef);
+  const { metrics, context, scrollEnabled, onScroll, onLayout, onContentSizeChange } = useSortScroll(scrollRef);
   const entries = useMemo(() => arrangeTodayEntries(TASKS, HABITS, order), [order]);
 
   useEffect(() => {
@@ -96,9 +96,7 @@ function DragCheckSurface({ run }: { run: number }) {
           <View accessible accessibilityLabel="drag-check-list" pointerEvents="none" style={StyleSheet.absoluteFill} />
           <ScrollView
             ref={scrollRef} scrollEventThrottle={16} scrollEnabled={scrollEnabled} onScroll={onScroll}
-            onContentSizeChange={(_w, h) => scrollRef.current?.measureInWindow((_x, _y, _width, height) => {
-              metrics.current.max = Math.max(0, h - height);
-            })}
+            onLayout={onLayout} onContentSizeChange={onContentSizeChange}
             onScrollEndDrag={({ nativeEvent }) => log(`scroll run=${run} y=${Math.round(nativeEvent.contentOffset.y)}`)}
             onMomentumScrollEnd={({ nativeEvent }) => log(`scroll run=${run} y=${Math.round(nativeEvent.contentOffset.y)}`)}
             keyboardShouldPersistTaps="handled"
