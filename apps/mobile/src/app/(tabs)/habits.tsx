@@ -14,7 +14,7 @@ import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from '@/featu
 import { habitGroups, habitTimeGroup, placeHabits } from '@/features/habits/layout';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
 import { habitDayStatus, type HabitKindFilter, habitsTabView, scheduledOn, weekdaysLabel } from '@/features/habits/schedule';
-import { routineSteps, WAKE } from '@/features/habits/chain';
+import { routineSteps, shownLinks, WAKE } from '@/features/habits/chain';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
@@ -124,30 +124,34 @@ export default function Habits() {
     return timeGroups.map((group) => ({ ...HABIT_TIME_GROUPS.find((item) => item.key === group.key)!, items: group.items }));
   }, [habits, timeGroups, hasTimeGroups]);
 
+  // Today's links: each habit follows the nearest of today's habits up its chain (or 기상 후), so a habit of another
+  // day (출근 / 쉬는 날, 요일) in the middle of a chain does not cut the rest of it out of the routine (chain.ts).
+  const todayLinks = useMemo(() => shownLinks(habits.map((habit) => habit.id), habitMeta), [habits, habitMeta]);
+
   const runnerItems = useMemo<RoutineRunnerItem[]>(() => {
     if (!runnerGroup && !anchor) return [];
     const byId = new Map(habits.map(h => [h.id, h]));
+    // A chain run starts after `anchor`, which may itself be off today's list (checked in on a day it is not for).
+    const links = anchor && anchor !== WAKE && !byId.has(anchor)
+      ? shownLinks([...byId.keys(), anchor], habitMeta) : todayLinks;
     const group = groupedHabits.find(g => g.key === runnerGroup);
-    const roots = anchor ? habits.filter(h => habitMeta[h.id]?.after === anchor)
-      : (group?.items ?? []).filter(h => {
-        const parent = habitMeta[h.id]?.after;
-        return !parent || (parent !== WAKE && !byId.has(parent));
-      });
-    return routineSteps([...byId.keys()], roots.map(h => h.id), habitMeta).flatMap(step => {
+    const roots = anchor ? habits.filter(h => links[h.id]?.after === anchor)
+      : (group?.items ?? []).filter(h => !links[h.id]?.after);
+    return routineSteps([...byId.keys()], roots.map(h => h.id), links).flatMap(step => {
       const habit = byId.get(step.id)!;
       const date = logicalToday(habit.timezone, prefs.dayStartHour).toString();
       if (habit.start_date > date) return [];
       return [{ habit, date, parent: step.parent, logs: details.get(habit.id)?.logs ?? NO_LOGS, meta: habitMeta[habit.id] }];
     });
-  }, [anchor, runnerGroup, groupedHabits, habits, details, habitMeta, prefs.dayStartHour]);
+  }, [anchor, runnerGroup, groupedHabits, habits, details, habitMeta, todayLinks, prefs.dayStartHour]);
 
   // Groups with at least two habits still open today can run as a routine (from the header menu).
   const routineGroups = groupedHabits.filter(group => {
-    const roots = group.items.filter(h => !habitMeta[h.id]?.after || (habitMeta[h.id]?.after !== WAKE && !habits.some(p => p.id === habitMeta[h.id]?.after)));
-    return roots.some(h => !isSettledToday(h)) && (roots.length >= 2 || roots.some(h => habits.some(child => habitMeta[child.id]?.after === h.id)));
+    const roots = group.items.filter(h => !todayLinks[h.id]?.after);
+    return roots.some(h => !isSettledToday(h)) && (roots.length >= 2 || roots.some(h => habits.some(child => todayLinks[child.id]?.after === h.id)));
   });
   // The 기상 루틴 (habits chained after waking up) starts from the menu as well as from 오늘's routine bar.
-  const hasWakeRoutine = habits.some((habit) => habitMeta[habit.id]?.after === WAKE);
+  const hasWakeRoutine = habits.some((habit) => todayLinks[habit.id]?.after === WAKE);
   const fromMenu = (action: () => void) => {
     setMenuOpen(false);
     action();
