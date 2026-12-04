@@ -107,6 +107,19 @@ long_drag() {
     adb shell input draganddrop "$x" "$y" "$tx" "$ty" 1200 || true
   fi
 }
+# Holds the finger down at $1,$2, waits past the long press, moves to $3,$4 (an edge of the list), stays there 2.5 s for
+# the list to scroll by itself, lifts.
+edge_drag() {
+  local x=$1 y=$2 tx=$3 ty=$4 cmd step
+  cmd="input motionevent DOWN $x $y; sleep 0.6"
+  for step in 1 2 3 4 5 6; do
+    cmd+="; input motionevent MOVE $(( x + (tx - x) * step / 6 )) $(( y + (ty - y) * step / 6 ))"
+  done
+  cmd+="; sleep 2.5; input motionevent MOVE $tx $ty; input motionevent UP $tx $ty"
+  adb shell "$cmd" || true
+}
+# The number after `$2=` in run $1's drop line.
+drop_field() { drag_lines | grep "drop run=$1 " | tail -1 | grep -o "$2=[0-9]*" | cut -d= -f2; }
 if open_drag 1; then
   adb shell uiautomator dump /sdcard/drag.xml > /dev/null
   adb shell cat /sdcard/drag.xml > "$out/drag.xml"
@@ -139,6 +152,39 @@ if open_drag 1; then
     open_drag 5 || drag_failures+=("run 5 did not open")
     long_drag "$ex" "$ey" "$ex" "$(( by - bh * 3 / 10 ))"
     drag_expect 5 "drop run=5 order=a,e,b,c,d,f" "" "a habit row is dragged among the task rows"
+    # (f) and (g): a row held at an edge of the list scrolls it, and lands near that end. The list (16 rows) sits in a
+    # viewport between a fixed bar and a fixed footer, as on 할 일.
+    if (( has_motionevent )) && read -r _ lt lh ll lr < <(row_of drag-check-list); then
+      lb=$(( lt + lh / 2 )); lt=$(( lt - lh / 2 )); lx=$(( (ll + lr) / 2 ))
+      echo "List viewport (px): top $lt, bottom $lb"
+      # (f) Scroll down a few rows, hold a row in the middle and keep it at the top edge: the list scrolls back up.
+      open_drag 6 || drag_failures+=("run 6 did not open")
+      adb shell input swipe "$lx" "$(( lt + 300 ))" "$lx" "$(( lt + 60 ))" 600 || true
+      sleep 1.5
+      before="$(drag_lines | grep "scroll run=6 " | tail -1 | grep -o 'y=[0-9]*' | cut -d= -f2)"
+      edge_drag "$lx" "$(( lt + 200 ))" "$lx" "$(( lt + 12 ))"
+      drag_expect 6 "drop run=6 " "" "a row held at the top edge is dropped"
+      index="$(drop_field 6 index)"; after="$(drop_field 6 scrollY)"
+      echo "Top edge: scroll ${before:-?} -> ${after:-?}, landed at index ${index:-?}"
+      if [[ -z "$before" || -z "$after" || -z "$index" ]] || (( before < 100 || after > before - 80 || index > 1 )); then
+        drag_failures+=("holding a row at the top edge did not scroll the list up and land it at the top (scroll ${before:-?} -> ${after:-?}, index ${index:-?})")
+      else
+        echo "Drag check: a row held at the top edge scrolls the list up — ok"
+      fi
+      # (g) From the top, hold Bravo at the bottom edge: the list scrolls down and the row lands near the end.
+      open_drag 7 || drag_failures+=("run 7 did not open")
+      edge_drag "$bx" "$by" "$bx" "$(( lb - 12 ))"
+      drag_expect 7 "drop run=7 " "" "a row held at the bottom edge is dropped"
+      index="$(drop_field 7 index)"; count="$(drop_field 7 count)"; after="$(drop_field 7 scrollY)"
+      echo "Bottom edge: scroll 0 -> ${after:-?}, landed at index ${index:-?} of ${count:-?}"
+      if [[ -z "$after" || -z "$index" || -z "$count" ]] || (( after < 100 || index < count - 4 )); then
+        drag_failures+=("holding a row at the bottom edge did not scroll the list down and land it near the end (scroll ${after:-?}, index ${index:-?}/${count:-?})")
+      else
+        echo "Drag check: a row held at the bottom edge scrolls the list down — ok"
+      fi
+    else
+      drag_failures+=("the list viewport was not found for the edge scroll cases")
+    fi
   else
     drag_failures+=("the sample rows were not found on screen")
   fi

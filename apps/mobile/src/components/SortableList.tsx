@@ -242,11 +242,13 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         };
         if (!scroll?.ref.current) return;
         scroll.ref.current.measureInWindow((_x, top, _width, height) => {
+          trace?.(`edge frame top=${Math.round(top)} height=${Math.round(height)} held=${pointer.current.held} active=${active.get()} startY=${Math.round(pointer.current.startY)}`);
           if (!pointer.current.held || active.get() !== index || height <= 0) return;
           edgeTimer.current = setInterval(() => {
             const { y, translation, startScroll } = pointer.current;
             const margin = 48;
             const delta = y < top + margin ? -10 : y > top + height - margin ? 10 : 0;
+            if (delta) trace?.(`edge tick y=${Math.round(y)} delta=${delta} translation=${Math.round(translation)} active=${active.get()} scrollY=${Math.round(scroll.metrics.current.y)} max=${Math.round(scroll.metrics.current.max)}`);
             if (!delta || !translation || active.get() !== index) return;
             const metrics = scroll.metrics.current;
             const next = Math.max(0, Math.min(metrics.max, metrics.y + delta));
