@@ -35,6 +35,7 @@ import { EisenhowerView } from '@/features/tasks/EisenhowerView';
 import { useDailyFocus } from '@/features/tasks/mitStore';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
+import { RepeatPreview } from '@/features/tasks/RepeatPreview';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { chainStatuses, type TaskLink } from '@/features/tasks/taskChain';
 import { taskLinks, TaskWaitContext } from '@/features/tasks/taskLinks';
@@ -47,6 +48,7 @@ import {
   buildShareText, buildTodayGroups, dayWord, createTodayReuser, dayProgress, deriveToday, partitionDailyFocus, pickNowTask,
   type TodayGrouping,
 } from '@/features/tasks/todayList';
+import { weekDays } from '@/features/tasks/weekNav';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
@@ -64,7 +66,8 @@ import { josa } from '@/lib/josa';
 import { PANE_FRAME_MAX } from '@/lib/layout';
 import { useLayout } from '@/lib/layoutContext';
 import { usePersistentState } from '@/lib/persist';
-import type { Habit, Task } from '@/lib/shared';
+import { occurrenceDates, repeatsOn } from '@/lib/occurrences';
+import { type Habit, nextOccurrence, type Task } from '@/lib/shared';
 import { bySmartRank } from '@/lib/smart';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
@@ -203,12 +206,27 @@ export default function Today() {
     [reuseToday, tasks, compare, projectIds, minute, grouping, prefs.dayStartHour, dayOffset],
   );
   const allVisibleToday = useMemo(() => [...overdue, ...due], [overdue, due]);
-  // The strip's dots: days with open tasks, from the tasks already loaded (no extra request).
-  const busyDays = useMemo(() => new Set(tasks.flatMap((task) => {
-    if (task.parent_task_id) return [];
-    const on = dueDate(task);
-    return on ? [on.toString()] : [];
-  })), [tasks]);
+  // A day ahead also shows the repeating tasks that will fall on it, as 예정 does: previews, not checkable.
+  const repeatPreviews = useMemo(
+    () => (dayOffset > 0 ? repeatsOn(tasks.filter((task) => !task.parent_task_id), day, nextOccurrence).sort(bySchedule) : []),
+    [dayOffset, tasks, day],
+  );
+  // The strip's dots: days with open tasks, from the tasks already loaded (no extra request), and the days ahead in the
+  // week shown that a repeat will fall on.
+  const busyDays = useMemo(() => {
+    const busy = new Set<string>();
+    const week = weekDays(day, prefs.startOfWeek, 0);
+    const from = Temporal.PlainDate.compare(week[0], date) > 0 ? week[0] : date.add({ days: 1 });
+    for (const task of tasks) {
+      if (task.parent_task_id) continue;
+      const on = dueDate(task);
+      if (on) busy.add(on.toString());
+      if (task.recurrence_rule && Temporal.PlainDate.compare(from, week[6]) <= 0) {
+        for (const repeat of occurrenceDates(task, from, week[6], nextOccurrence)) busy.add(repeat.toString());
+      }
+    }
+    return busy;
+  }, [tasks, day, date, prefs.startOfWeek]);
   const grouped = grouping !== 'none';
 
   // Start conditions ("명상하기 완료 후"): which of today's tasks still wait, and which have just had their turn come.
@@ -489,7 +507,7 @@ export default function Today() {
     ? mitList.length + displayGroups.length + eveningTasks.length
     : todayList.length;
   const showListHabits = !selecting && listHabits.length > 0;
-  const emptyLine = listCount > 0 || showListHabits ? null : overdue.length > 0 ? null : done.length > 0 ? '모두 끝냈습니다' : isToday ? '오늘 할 일 없음' : '할 일 없음';
+  const emptyLine = listCount > 0 || showListHabits || repeatPreviews.length > 0 ? null : overdue.length > 0 ? null : done.length > 0 ? '모두 끝냈습니다' : isToday ? '오늘 할 일 없음' : '할 일 없음';
 
   const timeline = (
     <Timeline
@@ -567,6 +585,13 @@ export default function Today() {
                 )}
               </SectionCard>
             )}
+            {repeatPreviews.length && !selecting ? (
+              <SectionCard title="반복 예정" titleTone="faint" count={repeatPreviews.length}>
+                {repeatPreviews.map((task, index) => (
+                  <RepeatPreview key={task.id} task={task} timeFormat={prefs.timeFormat} isLast={index === repeatPreviews.length - 1} />
+                ))}
+              </SectionCard>
+            ) : null}
             {habitsPosition === 'bottom' ? <TodayHabits habits={activeHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
             {!selecting ? <DoneToday items={done} /> : null}
           </Animated.View>

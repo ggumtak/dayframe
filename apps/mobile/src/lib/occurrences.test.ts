@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
-import { countByDate, datePhrase, occurrenceDates } from './occurrences.ts';
+import { countByDate, datePhrase, occurrenceDates, repeatsOn } from './occurrences.ts';
 
 // A stand-in for the backend's recurrence engine (tested in the root suite), kept local so this app test
 // needs only the app's own packages: daily, weekly, and monthly rules step cleanly with optional INTERVAL.
@@ -88,4 +88,17 @@ test('the entry bar is prefilled with words the parser reads back as that date',
   assert.equal(datePhrase(Temporal.PlainDate.from('2026-11-28'), today), '11월 28일');
   assert.equal(datePhrase(Temporal.PlainDate.from('2027-01-05'), today), '1월 5일');
   assert.equal(datePhrase(Temporal.PlainDate.from('2026-11-15'), today), '2026-11-15');
+});
+
+test('a day ahead lists the repeats that will fall on it, not tasks actually due then, not one-offs', () => {
+  const daily = { ...base, id: 'daily', due_at: '2026-11-23T10:00:00Z', recurrence_rule: 'FREQ=DAILY' };
+  const mwf = { ...base, id: 'mwf', due_at: '2026-11-23T10:00:00Z', recurrence_rule: 'FREQ=WEEKLY;BYDAY=MO,WE,FR' };
+  const dueTomorrow = { ...base, id: 'due', due_at: '2026-11-24T10:00:00Z', recurrence_rule: 'FREQ=DAILY' };
+  const once = { ...base, id: 'once', due_at: '2026-11-24T10:00:00Z', recurrence_rule: null };
+  const tue = Temporal.PlainDate.from('2026-11-24');
+  // Tuesday: the daily repeat previews; the M/W/F one does not fall then; one actually due that day is a real row.
+  assert.deepEqual(repeatsOn([daily, mwf, dueTomorrow, once], tue, nextOccurrence).map((task) => task.id), ['daily']);
+  assert.deepEqual(repeatsOn([daily, mwf], Temporal.PlainDate.from('2026-11-25'), nextOccurrence).map((task) => task.id), ['daily', 'mwf']);
+  // Across a year end.
+  assert.deepEqual(repeatsOn([daily], Temporal.PlainDate.from('2027-01-02'), nextOccurrence).map((task) => task.id), ['daily']);
 });
