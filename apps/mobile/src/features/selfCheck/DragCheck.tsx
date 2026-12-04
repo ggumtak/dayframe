@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocalSearchParams } from 'expo-router';
 import { KeyboardAvoidingView, RefreshControl, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
@@ -30,8 +30,15 @@ const habit = (id: string, name: string): Habit => ({
   timezone: 'Asia/Seoul', start_date: '2026-01-01', archived_at: null,
 } as Habit);
 
-const TASKS = [task('a', 'Alpha'), task('b', 'Bravo'), task('c', 'Charlie'), task('d', 'Delta')];
+// Sixteen rows, more than the list's viewport holds, so the edge auto-scroll has somewhere to go: Alpha…Delta (tasks),
+// Echo, Foxtrot (habits), then ten more tasks g…p, in that order.
+const MORE = ['Golf', 'Hotel', 'India', 'Juliett', 'Kilo', 'Lima', 'Mike', 'November', 'Oscar', 'Papa'];
+const TASKS = [
+  task('a', 'Alpha'), task('b', 'Bravo'), task('c', 'Charlie'), task('d', 'Delta'),
+  ...MORE.map((title) => task(title[0].toLowerCase(), title)),
+];
 const HABITS = [habit('e', 'Echo'), habit('f', 'Foxtrot')];
+const START_ORDER = ['a', 'b', 'c', 'd', 'habit:e', 'habit:f', ...MORE.map((title) => title[0].toLowerCase())];
 const DATES = new Map([['Asia/Seoul', '2026-12-02']]);
 const NO_DETAILS = new Map() as Parameters<typeof TodayList>[0]['habitDetails'];
 /** Short keys for the log: a…d are the tasks, e and f the habits. */
@@ -51,9 +58,9 @@ function DragCheckSurface({ run }: { run: number }) {
     sortableTrace.log = (line) => log(`trace run=${run} ${line}`);
     return null;
   });
-  const [order, setOrder] = useState<string[] | null>(null);
+  const [order, setOrder] = useState<string[]>(START_ORDER);
   const scrollRef = useRef<ScrollViewInstance>(null);
-  const { metrics, context, scrollEnabled, onScroll } = useSortScroll(scrollRef);
+  const { metrics, context, scrollEnabled, onScroll, onLayout, onContentSizeChange } = useSortScroll(scrollRef);
   const entries = useMemo(() => arrangeTodayEntries(TASKS, HABITS, order), [order]);
 
   useEffect(() => {
@@ -73,44 +80,54 @@ function DragCheckSurface({ run }: { run: number }) {
     setMenu: (item) => { if (item) log(`menu run=${run} key=${item.id}`); },
   }), [run]);
 
-  const onReorder = useCallback((next: TodayListEntry[]) => {
+  const onReorder = (next: TodayListEntry[], moved: TodayListEntry) => {
     setOrder(next.map((entry) => entry.key));
-    log(`drop run=${run} order=${next.map((entry) => short(entry.key)).join(',')}`);
-  }, [run]);
+    log(`drop run=${run} order=${next.map((entry) => short(entry.key)).join(',')} moved=${short(moved.key)} `
+      + `index=${next.indexOf(moved)} count=${next.length} scrollY=${Math.round(metrics.current.y)}`);
+  };
 
+  // Laid out like 할 일: a fixed bar above the list (the app bar, date strip and routine bar), the list in a viewport, and
+  // a fixed area under it (the tab bar), so both edges of the list sit inside the screen.
   return (
     <View style={[styles.host, { backgroundColor: colors.background }]}>
+      <View accessible accessibilityLabel="drag-check-bar" style={[styles.bar, { backgroundColor: colors.surface }]} />
       <SortScrollContext.Provider value={context}>
-        <KeyboardAvoidingView behavior="padding" style={styles.fill}>
+        <KeyboardAvoidingView behavior="padding" style={styles.viewport} accessible={false}>
+          <View accessible accessibilityLabel="drag-check-list" pointerEvents="none" style={StyleSheet.absoluteFill} />
           <ScrollView
             ref={scrollRef} scrollEventThrottle={16} scrollEnabled={scrollEnabled} onScroll={onScroll}
-            onContentSizeChange={(_w, h) => scrollRef.current?.measureInWindow((_x, _y, _width, height) => {
-              metrics.current.max = Math.max(0, h - height);
-            })}
+            onLayout={onLayout} onContentSizeChange={onContentSizeChange}
             onScrollEndDrag={({ nativeEvent }) => log(`scroll run=${run} y=${Math.round(nativeEvent.contentOffset.y)}`)}
+            onMomentumScrollEnd={({ nativeEvent }) => log(`scroll run=${run} y=${Math.round(nativeEvent.contentOffset.y)}`)}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.content}
             refreshControl={<RefreshControl refreshing={false} onRefresh={() => {}} tintColor={colors.accent} colors={[colors.accent]} />}>
             <View style={styles.cards}>
+              {/* A card above the list, as 지난 일 sits above 할 일's list: the lifted row must draw over it. */}
+              <SectionCard title="Earlier" />
               <SectionCard>
                 <TodayList
                   entries={entries} model={model} habitDetails={NO_DETAILS} habitDates={DATES} onReorder={onReorder}
                   onStartSelect={(item: Task) => log(`hold run=${run} key=${item.id}`)}
                   onHoldHabit={(item: Habit) => log(`hold run=${run} key=${item.id}`)} />
               </SectionCard>
+              <SectionCard title="Done" />
               <View style={styles.filler} />
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
       </SortScrollContext.Provider>
+      <View style={styles.footer} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  host: { flex: 1, paddingTop: 96 },
-  fill: { flex: 1 },
-  content: { paddingBottom: 120 },
+  host: { flex: 1, paddingTop: 40 },
+  bar: { height: 56 },
+  viewport: { height: 360 },
+  footer: { flex: 1 },
+  content: { paddingBottom: 24 },
   cards: { gap: CARD_GAP, paddingTop: 2 },
-  filler: { height: 1600 },
+  filler: { height: 120 },
 });

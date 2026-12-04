@@ -92,3 +92,31 @@ export function moveItem<T>(items: readonly T[], from: number, to: number): read
   next.splice(to, 0, moved);
   return next;
 }
+
+/** How deep (dp) the zones at the top and bottom of a list's visible frame are, where a held row scrolls the list. */
+export const EDGE_ZONE = 64;
+/** Auto-scroll speed (dp per 16 ms step) at the inner border of a zone, and at the edge or beyond it. */
+export const EDGE_SPEED_MIN = 1.5;
+export const EDGE_SPEED_MAX = 14;
+
+/**
+ * How far (dp, negative = up) the list scrolls in one 16 ms step while a held row's finger is at `y`, for a visible
+ * frame from `top` to `bottom` (same coordinates as `y`). Zero outside the zones; inside, slow at the zone's inner
+ * border and faster towards the edge (quadratic), capped at the edge and beyond it.
+ */
+export function edgeScrollStep(y: number, top: number, bottom: number, zone = EDGE_ZONE): number {
+  if (bottom - top < zone * 2) zone = Math.max(0, (bottom - top) / 2);
+  if (zone <= 0) return 0;
+  const speed = (depth: number) => {
+    const ratio = Math.min(1, Math.max(0, depth / zone));
+    return EDGE_SPEED_MIN + (EDGE_SPEED_MAX - EDGE_SPEED_MIN) * ratio * ratio;
+  };
+  if (y < top + zone) return -speed(top + zone - y);
+  if (y > bottom - zone) return speed(y - (bottom - zone));
+  return 0;
+}
+
+/** The next scroll offset after one step, kept inside [0, max]. */
+export function nextScroll(current: number, step: number, max: number): number {
+  return Math.max(0, Math.min(Math.max(0, max), current + step));
+}

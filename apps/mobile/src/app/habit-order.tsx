@@ -25,7 +25,7 @@ export default function HabitOrder() {
     [data, meta],
   );
   // A held habit locks the ScrollView while it moves (Android would otherwise scroll instead) and scrolls it near the edges.
-  const { ref: scrollRef, context: sortScroll, scrollEnabled, onScroll } = useSortScroll();
+  const { ref: scrollRef, context: sortScroll, scrollEnabled, onScroll, onLayout, onContentSizeChange } = useSortScroll();
 
   const reorder = (ordered: Habit[]) => {
     haptic.light();
@@ -44,6 +44,8 @@ export default function HabitOrder() {
             scrollEventThrottle={16}
             scrollEnabled={scrollEnabled}
             onScroll={onScroll}
+            onLayout={onLayout}
+            onContentSizeChange={onContentSizeChange}
             contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.xxl }}>
             {habits.length ? (
               <SortableList

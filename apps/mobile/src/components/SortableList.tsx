@@ -1,7 +1,7 @@
 import {
   createContext, type ReactNode, type RefObject, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore,
 } from 'react';
-import { type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance, StyleSheet, View, type ViewInstance } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { type SharedValue, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 
@@ -9,7 +9,7 @@ import { haptic } from '@/lib/haptics';
 import { elevation, useTheme } from '@/theme';
 
 import {
-  classifyRelease, HOLD_DELAY_MS, isPressBlocked, leftHold, moveItem, type PressGuardState, settleDistance, slotFor, travelOf,
+  classifyRelease, edgeScrollStep, HOLD_DELAY_MS, HOLD_SLOP, isPressBlocked, leftHold, moveItem, nextScroll, type PressGuardState, settleDistance, slotFor, travelOf,
 } from './sortableLogic';
 
 /**
@@ -19,27 +19,42 @@ import {
  */
 export interface SortScroll {
   ref: RefObject<ScrollViewInstance | null>;
-  metrics: RefObject<{ y: number; max: number }>;
+  /** Scroll offset and how far it can go (content height minus the visible height), kept by `useSortScroll`. */
+  metrics: RefObject<{ y: number; max: number; content?: number; viewport?: number }>;
   setScrollEnabled?: (enabled: boolean) => void;
 }
+
+/**
+ * A card around a sortable list (`SectionCard`) is raised over the cards beside it while one of its rows is lifted,
+ * so a row dragged past its card's edge is drawn over the card above or below, not under it.
+ */
+export const SortLiftContext = createContext<((lifted: boolean) => void) | null>(null);
 
 export const SortScrollContext = createContext<SortScroll | null>(null);
 
 /**
  * Everything a screen needs to host sortable lists in its ScrollView:
  * `<SortScrollContext.Provider value={context}><ScrollView ref={ref} scrollEnabled={scrollEnabled}
- * onScroll={onScroll} scrollEventThrottle={16} …>`.
+ * onScroll={onScroll} onLayout={onLayout} onContentSizeChange={onContentSizeChange} scrollEventThrottle={16} …>`.
+ * The last two keep how far the list can scroll known before the owner has scrolled it at all, which a held row needs
+ * to scroll it down from the top.
  */
 export function useSortScroll(ref?: RefObject<ScrollViewInstance | null>) {
   const ownRef = useRef<ScrollViewInstance>(null);
   const scrollRef = ref ?? ownRef;
-  const metrics = useRef({ y: 0, max: 0 });
+  const metrics = useRef({ y: 0, max: 0, content: 0, viewport: 0 });
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const context = useMemo<SortScroll>(() => ({ ref: scrollRef, metrics, setScrollEnabled }), [scrollRef]);
-  const onScroll = useCallback(({ nativeEvent: e }: NativeSyntheticEvent<NativeScrollEvent>) => {
-    metrics.current = { y: e.contentOffset.y, max: Math.max(0, e.contentSize.height - e.layoutMeasurement.height) };
+  const update = useCallback((next: Partial<{ y: number; content: number; viewport: number }>) => {
+    const current = { ...metrics.current, ...next };
+    metrics.current = { ...current, max: Math.max(0, current.content - current.viewport) };
   }, []);
-  return { ref: scrollRef, metrics, context, scrollEnabled, onScroll };
+  const onScroll = useCallback(({ nativeEvent: e }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    update({ y: e.contentOffset.y, content: e.contentSize.height, viewport: e.layoutMeasurement.height });
+  }, [update]);
+  const onLayout = useCallback((event: LayoutChangeEvent) => update({ viewport: event.nativeEvent.layout.height }), [update]);
+  const onContentSizeChange = useCallback((_width: number, height: number) => update({ content: height }), [update]);
+  return { ref: scrollRef, metrics, context, scrollEnabled, onScroll, onLayout, onContentSizeChange };
 }
 
 /** What a row's content (TaskRow) can ask of the sortable list around it. */
@@ -119,11 +134,22 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
   const { colors, isDark } = useTheme();
   const { active, target, offset, heights, sizesRef } = drag;
   const scroll = useContext(SortScrollContext);
+  const liftCard = useContext(SortLiftContext);
+  /** The row's own view, measured at pick-up to place the list's frame in the finger's coordinates. */
+  const rowRef = useRef<ViewInstance>(null);
   const edgeTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const pointer = useRef({ held: false, y: 0, startY: 0, translation: 0, startScroll: 0, maxTravel: 0 });
   const scrollLocked = useRef(false);
   /** Which of the row's two pick-up gestures holds it now. */
   const owner = useRef<'hold' | 'handle' | null>(null);
+  /**
+   * Whether this row is lifted, on the JS thread. The `active` shared value cannot answer that here: on a device a value
+   * set from JS reaches the UI thread later and `get()` reads it back from there, so right after the pick-up it still
+   * said -1 and the edge auto-scroll never started (emulator check, cases f and g).
+   */
+  const isLifted = useRef(false);
+  /** The slot the lifted row would land in, on the JS thread for the same reason (`target` mirrors it for the UI). */
+  const slotRef = useRef(index);
   /** The latest `onHold`, read at release (the gestures are built once, see below). */
   const holdRef = useRef(onHold);
   useEffect(() => {
@@ -142,7 +168,8 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     pointer.current.held = false;
     if (edgeTimer.current !== null) clearInterval(edgeTimer.current);
     edgeTimer.current = null;
-  }, []);
+    liftCard?.(false);
+  }, [liftCard]);
 
   const lockScroll = useCallback(() => {
     if (scrollLocked.current) return;
@@ -169,13 +196,15 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     offset.set(distance);
     const slot = slotFor(sizesRef.current, index, count, distance);
     trace?.(`hold update row=${index} distance=${Math.round(distance)} slot=${slot} sizes=${sizesRef.current.map(Math.round).join('/')}`);
-    if (slot !== target.get()) {
+    if (slot !== slotRef.current) {
+      slotRef.current = slot;
       haptic.tap();
       target.set(slot);
     }
   };
 
   const resetRow = (duration: number) => {
+    isLifted.current = false;
     offset.set(withTiming(0, { duration }));
     active.set(-1);
     target.set(-1);
@@ -235,37 +264,55 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         lockScroll();
         offset.set(0);
         target.set(index);
+        slotRef.current = index;
         active.set(index);
         stopEdgeScroll();
+        isLifted.current = true;
         pointer.current = {
           held: true, y: event.absoluteY, startY: event.absoluteY, translation: 0, startScroll: scroll?.metrics.current.y ?? 0, maxTravel: 0,
         };
-        if (!scroll?.ref.current) return;
-        scroll.ref.current.measureInWindow((_x, top, _width, height) => {
-          if (!pointer.current.held || active.get() !== index || height <= 0) return;
-          edgeTimer.current = setInterval(() => {
-            const { y, translation, startScroll } = pointer.current;
-            const margin = 48;
-            const delta = y < top + margin ? -10 : y > top + height - margin ? 10 : 0;
-            if (!delta || !translation || active.get() !== index) return;
-            const metrics = scroll.metrics.current;
-            const next = Math.max(0, Math.min(metrics.max, metrics.y + delta));
-            if (next === metrics.y) return;
-            metrics.y = next;
-            // Programmatic scrolling still works while `scrollEnabled` is false; only the finger is ignored.
-            scroll.ref.current?.scrollTo({ y: next, animated: false });
-            moveRow(translation + next - startScroll);
-          }, 32);
+        liftCard?.(true);
+        trace?.(`lift card=${liftCard ? 'yes' : 'no'}`);
+        // Edge auto-scroll. The list's visible frame is measured in window coordinates and moved into the finger's
+        // (Gesture Handler's absolute coordinates, which on Android can differ from the window's by the status bar)
+        // through the row itself: its top is at the finger's absolute y minus the finger's y within the row.
+        const scrollView = scroll?.ref.current;
+        const row = rowRef.current;
+        if (!scrollView || !row) return;
+        const fingerInRow = event.y;
+        const fingerAbs = event.absoluteY;
+        row.measureInWindow((_rx, rowTop) => {
+          scrollView.measureInWindow((_x, top, _width, height) => {
+            const shift = fingerAbs - fingerInRow - rowTop;
+            const frame = { top: top + shift, bottom: top + height + shift };
+            trace?.(`edge frame top=${Math.round(frame.top)} bottom=${Math.round(frame.bottom)} shift=${Math.round(shift)} max=${Math.round(scroll.metrics.current.max)}`);
+            if (!pointer.current.held || !isLifted.current || height <= 0) return;
+            edgeTimer.current = setInterval(() => {
+              const { y, translation, startScroll, maxTravel } = pointer.current;
+              // Not before the row has been moved: a row picked up inside a zone does not set the list off.
+              if (maxTravel < HOLD_SLOP || !isLifted.current) return;
+              const metrics = scroll.metrics.current;
+              const step = edgeScrollStep(y, frame.top, frame.bottom);
+              if (!step) return;
+              const next = nextScroll(metrics.y, step, metrics.max);
+              if (next === metrics.y) return;
+              metrics.y = next;
+              // Programmatic scrolling works while `scrollEnabled` is false; only the finger is ignored.
+              scrollView.scrollTo({ y: next, animated: false });
+              // The row stays under the finger while the list moves under it.
+              moveRow(translation + next - startScroll);
+            }, 16);
+          });
         });
       })
       .onUpdate((event) => {
-        if (!mine() || active.get() !== index) return;
+        if (!mine() || !isLifted.current) return;
         pointer.current.y = event.absoluteY;
         // Measured from where the finger was at pick-up, not from Pan's own translation: on Android that restarts at the
         // first move after a long-press activation, which left the row trailing the finger.
         const translation = event.absoluteY - pointer.current.startY;
         pointer.current.translation = translation;
-        pointer.current.maxTravel = Math.max(pointer.current.maxTravel, travelOf(event.translationX, event.translationY));
+        pointer.current.maxTravel = Math.max(pointer.current.maxTravel, travelOf(event.translationX, translation));
         moveRow(translation + (scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0));
       })
       .onEnd((event, success) => {
@@ -273,7 +320,7 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         if (!mine()) return;
         stopEdgeScroll();
         unlockScroll();
-        if (active.get() !== index) {
+        if (!isLifted.current) {
           guard.end();
           return;
         }
@@ -296,7 +343,8 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
           resetRow(140);
           return;
         }
-        const slot = target.get();
+        isLifted.current = false;
+        const slot = slotRef.current;
         offset.set(withTiming(settleDistance(sizesRef.current, index, slot), { duration: 140 }));
         // Commit after the row has slid into its slot, so the list re-renders in place.
         onScheduleDrop(index, slot);
@@ -310,7 +358,7 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         stopEdgeScroll();
         unlockScroll();
         if (guard.state.activeIndex === index) guard.end();
-        if (!success && active.get() === index) {
+        if (!success && isLifted.current) {
           onCancelDrop();
           resetRow(140);
         }
@@ -376,7 +424,7 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     <Animated.View onLayout={measure} style={[style, lifted]}>
       <SortableHandleContext.Provider value={handlePan}>
         <GestureDetector gesture={pan}>
-          <View collapsable={false}>{children}</View>
+          <View ref={rowRef} collapsable={false}>{children}</View>
         </GestureDetector>
       </SortableHandleContext.Provider>
       {detail}
