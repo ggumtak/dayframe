@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { Button, Chip, Row, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, Icon, Row, Sheet, Txt } from '@/components/ui';
 import { useHabits } from '@/data/habits';
 import { normalizeWeekdays } from '@/features/dayType/model';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -20,6 +20,7 @@ export function StartCondition({ id, time, after, onChange }: {
   id?: string; time: HabitTimeOfDay; after?: string;
   onChange: (time: HabitTimeOfDay, after?: string) => void;
 }) {
+  const { colors } = useTheme();
   const { data: habits } = useHabits();
   const links = useHabitMetaMap();
   const [picking, setPicking] = useState(false);
@@ -48,6 +49,7 @@ export function StartCondition({ id, time, after, onChange }: {
         {options.map(h => <Row key={h.id} label={h.name}
           leading={<HabitAvatar name={h.name} emoji={habitLook(h.name, links[h.id]).emoji} size={28} />}
           detail={[groupLabel(h.id), twins.has(h.id) ? startDateLabel(h.start_date, year) : ''].filter(Boolean).join(' · ')}
+          trailing={h.id === after ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
           onPress={() => {
             // Kept in the group of the habit it follows, so it stays there even if that habit is deleted later.
             onChange(groupOf(h.id), h.id);
