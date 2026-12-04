@@ -6,6 +6,8 @@ import { Card, EmptyState, Header, Icon, IconButton, Loading, safeBack, Screen, 
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { type DayState, dayState, earliestStart, logsByDate, outsideHabit, weekDates } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
+import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { habitDisplayOrder } from '@/features/habits/layout';
 import type { StartOfWeek } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
@@ -193,7 +195,12 @@ export default function HabitOverview() {
   const { data, isLoading } = useHabits();
   const actions = useHabitActions();
   useMinute();
-  const habits = useMemo(() => (data ?? []).filter((habit) => !habit.archived_at), [data]);
+  const meta = useHabitMetaMap();
+  // In the order the 습관 tab lists them (layout.ts).
+  const habits = useMemo(
+    () => habitDisplayOrder((data ?? []).filter((habit) => !habit.archived_at), (id) => meta[id], (data ?? []).map((habit) => habit.id)),
+    [data, meta],
+  );
   const details = useHabitDetails(habits);
   const [mode, setMode] = useState<Mode>('week');
   const { column, landscape } = useLayout();
