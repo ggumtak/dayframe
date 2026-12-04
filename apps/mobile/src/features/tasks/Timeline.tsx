@@ -13,9 +13,11 @@ import {
   applyEdgeInsets, EDGE_START_SLOP, edgeScrollStep, leftHold, nextScroll, TAP_GUARD_MS, travelOf,
 } from '@/components/sortableLogic';
 import { Button, Chip, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
+import { queryClient } from '@/data/client';
 import { useDeleteFocus } from '@/data/focus';
 import { useHabits } from '@/data/habits';
-import { type DoneToday, useCompletedTasks, useTaskIndex } from '@/data/tasks';
+import { keys } from '@/data/keys';
+import { type DoneToday, useCompletedTasks, useTaskActions, useTaskIndex } from '@/data/tasks';
 import { useStartTaskFocus } from '@/features/focus/runtime';
 import { type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler } from '@/features/keyboard';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
@@ -40,8 +42,11 @@ import {
   FOCUS_STRIP_HEIGHT,
   type HourSlice,
   hourRowHeight,
+  isTimelinePastDue,
+  previewStartMinutes,
   sliceIntervalByHour,
   snapMinutesFromOffsets,
+  type TrackedItem,
 } from './timelineLayout';
 import { useTaskFlow } from './useTaskFlow';
 
@@ -49,10 +54,11 @@ const GUTTER = 66;
 const EARLY_END_HOUR = 6;
 const EARLY_BANNER_HEIGHT = 40;
 const DEFAULT_BLOCK_MINUTES = 30;
+const FUTURE_AUTO_PLACE_START = 9 * 60;
 const SNAP_MINUTES = 10;
 const MAX_SLOT_MINUTES = 23 * 60 + 50;
 const MINUTE_MARKS = [0, 10, 20, 30, 40, 50] as const;
-const DURATION_PRESETS = [10, 15, 30, 45, 60, 90] as const;
+const DURATION_PRESETS = [10, 15, 30, 45, 60, 90, 120, 180] as const;
 const TIMELINE_HOLD_DELAY_MS = 220;
 const TIMELINE_HOLD_TOLERANCE = 12;
 
@@ -71,11 +77,27 @@ const hourLabel = (hour: number, timeFormat: TimeFormat) =>
     ? `${String(hour).padStart(2, '0')}:00`
     : (hour < 12 ? '오전 ' : '오후 ') + (hour % 12 === 0 ? 12 : hour % 12) + '시';
 
+function formatTimeRange(start: number, actualDuration: number, timeFormat: TimeFormat): string {
+  const endTotal = start + actualDuration;
+  const endLabel = endTotal >= 1440
+    ? `익일 ${formatTime(endTotal % 1440, timeFormat)}`
+    : formatTime(endTotal, timeFormat);
+  return `${formatTime(start, timeFormat)} ~ ${endLabel}`;
+}
+
+function formatRangeLabel(start: number, actualDuration: number, timeFormat: TimeFormat): string {
+  return `${formatTimeRange(start, actualDuration, timeFormat)} · ${formatDurationMinutes(actualDuration)}`;
+}
+
 interface Placed {
   task: Task;
   start: number;
+  /** Visual duration clamped to the end of the current day (<= 1440 - start) for slicing. */
   duration: number;
+  /** True unclamped task duration used for labels, detail sheets, and summaries. */
+  actualDuration: number;
   completed?: boolean;
+  preview?: boolean;
   undoable?: boolean;
   occurrenceDueAt?: string | null;
 }
@@ -83,8 +105,10 @@ interface Placed {
 interface PlaceEntry {
   task: Task;
   completed?: boolean;
+  preview?: boolean;
   undoable?: boolean;
   occurrenceDueAt?: string | null;
+  startOverride?: number | null;
 }
 
 interface TaskSlice extends HourSlice {
@@ -102,25 +126,32 @@ interface FocusBlock {
 
 interface FocusSlice extends HourSlice {
   block: FocusBlock;
+  showLabel: boolean;
 }
 
-/** Collects timed tasks with their exact start minute and true duration (default 30 min). */
+/** Collects timed tasks with their exact start minute, clamped visual span, and true duration (default 30 min). */
 function place(entries: PlaceEntry[]): Placed[] {
   return entries
     .map((entry) => {
-      const start = dueMinutes(entry.task);
+      const start = entry.startOverride !== undefined ? entry.startOverride : dueMinutes(entry.task);
       if (start === null) return null;
       const raw = entry.task.duration_minutes ?? DEFAULT_BLOCK_MINUTES;
-      const duration = Math.max(5, Math.min(1440 - start, raw));
-      return { ...entry, start, duration };
+      const actualDuration = Math.max(5, raw);
+      const duration = Math.max(5, Math.min(1440 - start, actualDuration));
+      return { ...entry, start, duration, actualDuration };
     })
     .filter((item): item is Placed => item !== null)
     .sort((a, b) => a.start - b.start || b.duration - a.duration);
 }
 
-/** Finds the next open 30-minute slot after `nowMinutes` that fits `duration` without overlapping existing blocks. */
-export function findNextFreeSlot(placed: Pick<Placed, 'start' | 'duration'>[], nowMinutes: number, duration = 30): number {
-  const rounded = Math.ceil((nowMinutes + 5) / 30) * 30;
+/** Finds the next open 30-minute slot starting after `startMinutes + bufferMinutes` that fits `duration` without overlap. */
+export function findNextFreeSlot(
+  placed: Pick<Placed, 'start' | 'duration'>[],
+  startMinutes: number,
+  duration = 30,
+  bufferMinutes = 5,
+): number {
+  const rounded = Math.ceil((startMinutes + bufferMinutes) / 30) * 30;
   for (let slot = Math.min(23 * 60 + 30, rounded); slot <= 24 * 60 - Math.min(30, duration); slot += 30) {
     const overlaps = placed.some((b) => slot < b.start + b.duration && slot + duration > b.start);
     if (!overlaps) return slot;
@@ -139,7 +170,9 @@ function HorizontalTaskBar({
   heightsByHour,
   sortScroll,
   activeDragRef,
+  dayOrder,
   nowMinutes,
+  isPostMidnightLogicalToday,
   startHour,
   timeFormat,
   onComplete,
@@ -158,7 +191,9 @@ function HorizontalTaskBar({
   heightsByHour: ReadonlyMap<number, number>;
   sortScroll: SortScroll;
   activeDragRef: RefObject<string | null>;
+  dayOrder: number;
   nowMinutes: number;
+  isPostMidnightLogicalToday: boolean;
   startHour: number;
   timeFormat: TimeFormat;
   onComplete: (task: Task) => void;
@@ -169,12 +204,12 @@ function HorizontalTaskBar({
 }) {
   const { colors, taskTitleFace } = useTheme();
   const { entry, leftPct, widthPct, isFirst, isLast } = slice;
-  const { task, start, duration, completed, undoable, occurrenceDueAt } = entry;
+  const { task, start, actualDuration, completed, preview, undoable, occurrenceDueAt } = entry;
   const mark = priorityMark(task.priority);
   const minMinutes = startHour * 60;
   const startRowOffset = topOffset + track * EXTRA_TRACK_HEIGHT + trackHeight / 2;
-  const dragEnabled = !completed && isFirst && !!onRescheduleTime;
-  const barId = `${task.id}:${slice.hour}`;
+  const dragEnabled = !completed && !preview && !!onRescheduleTime;
+  const barId = `${preview ? 'preview:' : ''}${task.id}:${slice.hour}`;
 
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
@@ -205,7 +240,8 @@ function HorizontalTaskBar({
     barId,
     task,
     start,
-    duration,
+    actualDuration,
+    sliceHour: slice.hour,
     laneWidth,
     minMinutes,
     startRowOffset,
@@ -222,7 +258,8 @@ function HorizontalTaskBar({
       barId,
       task,
       start,
-      duration,
+      actualDuration,
+      sliceHour: slice.hour,
       laneWidth,
       minMinutes,
       startRowOffset,
@@ -305,6 +342,7 @@ function HorizontalTaskBar({
         visibleHours: l.visibleHours,
         offsets: l.hourOffsets,
         heightsByHour: l.heightsByHour,
+        anchorHour: l.sliceHour,
         startRowOffset: l.startRowOffset,
         snapMinutes: SNAP_MINUTES,
         minMinutes: l.minMinutes,
@@ -312,7 +350,7 @@ function HorizontalTaskBar({
       if (next !== lastSnapRef.current) {
         lastSnapRef.current = next;
         haptic.tap();
-        l.onDragPreview({ title: l.task.title, start: next, duration: l.duration, sourceHour: Math.floor(l.start / 60) });
+        l.onDragPreview({ title: l.task.title, start: next, duration: l.actualDuration, sourceHour: l.sliceHour });
       }
     };
 
@@ -372,7 +410,7 @@ function HorizontalTaskBar({
           maxTravel: 0,
         };
         haptic.medium();
-        l.onDragPreview({ title: l.task.title, start: l.start, duration: l.duration, sourceHour: Math.floor(l.start / 60) });
+        l.onDragPreview({ title: l.task.title, start: l.start, duration: l.actualDuration, sourceHour: l.sliceHour });
 
         const scrollView = l.sortScroll.ref.current;
         if (!scrollView) return;
@@ -484,23 +522,24 @@ function HorizontalTaskBar({
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: dragX.value }, { translateY: dragY.value }, { scale: dragging.value ? 1.03 : 1 }],
-    zIndex: dragging.value ? 30 : completed ? 1 : 4,
-    opacity: dragging.value ? 0.94 : completed ? 0.55 : 1,
+    zIndex: dragging.value ? 30 : preview ? 2 : completed ? 1 : 4,
+    opacity: dragging.value ? 0.94 : completed ? 0.55 : preview ? 0.85 : 1,
   }));
 
-  const end = (start + duration) % 1440;
-  const isPastDue = !completed && start + duration <= nowMinutes;
-  const rangeLabel = `${formatTime(start, timeFormat)} ~ ${formatTime(end, timeFormat)} · ${formatDurationMinutes(duration)}`;
-  const showCheckbox = isFirst && widthPct >= 33;
-  const showTime = isFirst && widthPct >= 62;
+  const isPastDue = !completed && !preview && isTimelinePastDue(dayOrder, start, nowMinutes, isPostMidnightLogicalToday);
+  const rangeLabel = formatRangeLabel(start, actualDuration, timeFormat);
+  const showCheckbox = !preview && isFirst && widthPct >= 33;
+  const showPreviewIcon = !!preview && isFirst && widthPct >= 30;
+  const showTime = isFirst && widthPct >= 45;
   const compactBar = widthPct < 28;
 
   // The block wears its priority: a 3px edge and a faint wash in the priority colour. 없음 stays neutral (the grey
   // `control` edge on `surfaceMuted`), like its checkbox: with the blue accent an accent block would read as 낮음. A
   // time already past shows in its red time label, not the edge, so red on the edge always means 높음.
+  // Future repeat previews sit quietly in dashed neutral surface so real scheduled commitments stay primary.
   const tone = priorityTone(colors, task.priority);
   const edgeColor = completed ? colors.border : tone.mark;
-  const wash = completed ? colors.surface : task.priority < 4 ? tone.soft : colors.surfaceMuted;
+  const wash = preview || completed ? colors.surface : task.priority < 4 ? tone.soft : colors.surfaceMuted;
 
   return (
     <GestureDetector gesture={pan}>
@@ -517,12 +556,12 @@ function HorizontalTaskBar({
         ]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={(completed ? '완료됨 ' : '') + rangeLabel + ' ' + task.title}
-          accessibilityHint={!completed && onRescheduleTime ? '누르면 빠른 조작, 길게 눌러 옮기면 시간을 바꿀 수 있습니다' : undefined}
+          accessibilityLabel={(preview ? '반복 예정 ' : completed ? '완료됨 ' : '') + rangeLabel + ' ' + task.title}
+          accessibilityHint={!completed && !preview && onRescheduleTime ? '누르면 빠른 조작, 길게 눌러 옮기면 시간을 바꿀 수 있습니다' : undefined}
           onPress={() => {
             if (pressBlocked()) return;
             haptic.tap();
-            if (completed) {
+            if (completed || preview) {
               router.push({ pathname: '/task/[id]', params: { id: task.id } });
             } else {
               onTapTask(task);
@@ -534,13 +573,15 @@ function HorizontalTaskBar({
             {
               backgroundColor: wash,
               borderColor: colors.border,
-              borderLeftWidth: isFirst ? 3 : StyleSheet.hairlineWidth,
-              borderLeftColor: isFirst ? edgeColor : colors.border,
+              borderStyle: preview ? 'dashed' : 'solid',
+              borderWidth: preview ? 1 : StyleSheet.hairlineWidth,
+              borderLeftWidth: preview ? 1 : isFirst ? 3 : StyleSheet.hairlineWidth,
+              borderLeftColor: preview ? colors.control : isFirst ? edgeColor : colors.border,
               borderTopLeftRadius: isFirst ? radius.sm : 2,
               borderBottomLeftRadius: isFirst ? radius.sm : 2,
               borderTopRightRadius: isLast ? radius.sm : 2,
               borderBottomRightRadius: isLast ? radius.sm : 2,
-              opacity: pressed ? 0.8 : 1,
+              opacity: pressed ? 0.72 : 1,
             },
           ]}>
           {showCheckbox ? (
@@ -558,6 +599,8 @@ function HorizontalTaskBar({
                 }
               }}
               label={task.title + (completed ? ' 완료 취소' : ' 완료')} />
+          ) : showPreviewIcon ? (
+            <Icon name="repeat" size={11} color={colors.textFaint} />
           ) : null}
           <Text
             numberOfLines={1}
@@ -565,13 +608,13 @@ function HorizontalTaskBar({
             style={[
               (compactBar ? type.caption : type.small) as TextStyle,
               {
-                color: completed ? colors.textFaint : isFirst ? colors.text : colors.textMuted,
+                color: completed ? colors.textFaint : preview ? colors.textMuted : isFirst ? colors.text : colors.textMuted,
                 flex: 1,
               },
               taskTitleFace,
               completed && styles.struck,
             ]}>
-            {isFirst && !completed && mark ? <Text style={[styles.mark, { color: tone.text }]}>{mark + ' '}</Text> : null}
+            {isFirst && !completed && !preview && mark ? <Text style={[styles.mark, { color: tone.text }]}>{mark + ' '}</Text> : null}
             {isFirst ? task.title : `${task.title} (이어짐)`}
           </Text>
           {showTime ? (
@@ -590,7 +633,7 @@ function HorizontalTaskBar({
  * every task and focus bar spans strictly its exact minute interval (e.g. 12:10–12:40 -> 16.7%–66.7% of hour 12).
  */
 export function Timeline({
-  tasks, sessions, timeZone, day, overdueCount = 0, completedToday = [], onComplete, onAddAt, onRescheduleTime,
+  tasks, sessions, timeZone, day, overdueCount = 0, completedToday = [], repeatPreviews = [], onComplete, onAddAt, onRescheduleTime,
   onPlanOverdue, onMoveOverdueToday, keyboardActive = false,
 }: {
   tasks: Task[];
@@ -598,6 +641,7 @@ export function Timeline({
   timeZone: string;
   overdueCount?: number;
   completedToday?: DoneToday[];
+  repeatPreviews?: Task[];
   /** The day shown (할 일 on another day); today when left out. Only today has the now line. */
   day?: Temporal.PlainDate;
   onComplete: (task: Task) => void;
@@ -611,6 +655,7 @@ export function Timeline({
   const { keyboardMode } = useKeyboard();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const flow = useTaskFlow();
+  const taskActions = useTaskActions();
   const startTaskFocus = useStartTaskFocus();
   const { byId: openById } = useTaskIndex();
   const { data: completedAll } = useCompletedTasks();
@@ -626,19 +671,32 @@ export function Timeline({
     onContentSizeChange,
   } = useSortScroll(undefined, { edgeInsets: { bottom: 56 } });
   const activeDragRef = useRef<string | null>(null);
-  const scrolled = useRef(false);
+  const scrolledDayRef = useRef<string | null>(null);
   const minute = useMinute();
   const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(minute * 60_000), [minute]);
   const now = useMemo(() => nowInstant.toZonedDateTimeISO(timeZone), [nowInstant, timeZone]);
   const todayDay = useMemo(() => logicalToday(timeZone, dayStartHour, nowInstant), [timeZone, dayStartHour, nowInstant]);
   const logicalDay = day ?? todayDay;
-  const showsNow = Temporal.PlainDate.compare(logicalDay, todayDay) === 0;
+  const logicalDayKey = logicalDay.toString();
+  const dayOrder = Temporal.PlainDate.compare(logicalDay, todayDay);
+  const showsNow = dayOrder === 0;
+  const isPostMidnightLogicalToday = showsNow && Temporal.PlainDate.compare(now.toPlainDate(), todayDay) > 0;
   const nowMinutes = now.hour * 60 + now.minute;
 
   const [allDayExpanded, setAllDayExpanded] = useState(false);
-  const [earlyExpanded, setEarlyExpanded] = useState(false);
+  const [earlyExpandedForDay, setEarlyExpandedForDay] = useState<string | null>(null);
+  const earlyExpanded = earlyExpandedForDay === logicalDayKey;
+  const setEarlyExpanded = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setEarlyExpandedForDay((current) => {
+      const wasOpen = current === logicalDayKey;
+      const open = typeof next === 'function' ? next(wasOpen) : next;
+      return open ? logicalDayKey : null;
+    });
+  }, [logicalDayKey]);
+  const pendingScrollRef = useRef<{ dayKey: string; minutes: number; animated: boolean } | null>(null);
   const [pickedFocus, setPickedFocus] = useState<FocusBlock | null>(null);
   const [confirmFocusDelete, setConfirmFocusDelete] = useState<FocusBlock | null>(null);
+  const [confirmAllDayRepeat, setConfirmAllDayRepeat] = useState<Task | null>(null);
   const [pickedTaskId, setPickedTaskId] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const selectedSlotRef = useRef<number | null>(null);
@@ -682,10 +740,16 @@ export function Timeline({
       if (!d || Temporal.PlainDate.compare(d, logicalDay) !== 0) continue;
       entries.push({ task: effectiveTask, completed: true, undoable, occurrenceDueAt: completion.occurrence_due_at });
     }
+    for (const task of repeatPreviews) {
+      if (openIds.has(task.id)) continue;
+      const previewStart = previewStartMinutes(task, dueMinutes(task));
+      if (previewStart === null) continue;
+      entries.push({ task, preview: true, startOverride: previewStart });
+    }
     return place(entries);
-  }, [tasks, completedToday, logicalDay]);
+  }, [tasks, completedToday, repeatPreviews, logicalDay]);
 
-  const openPlaced = useMemo(() => placed.filter((item) => !item.completed), [placed]);
+  const occupiedForAutoPlace = useMemo(() => placed.filter((item) => !item.completed), [placed]);
   const allDay = useMemo(() => tasks.filter((task) => task.all_day), [tasks]);
   const shownAllDay = allDayExpanded ? allDay : allDay.slice(0, 2);
   const hiddenAllDay = allDay.length - shownAllDay.length;
@@ -712,6 +776,15 @@ export function Timeline({
     }];
   }), [sessions, timeZone, logicalDay, titleByTaskId, nameByHabitId]);
 
+  const dailySummary = useMemo(() => {
+    const scheduledMinutes = placed.reduce((sum, item) => sum + (item.preview ? 0 : item.actualDuration), 0);
+    const focusMinutes = focusBlocks.reduce((sum, block) => sum + Math.max(0, block.spent), 0);
+    const parts: string[] = [];
+    if (scheduledMinutes > 0) parts.push(`예정 ${formatDurationMinutes(scheduledMinutes)}`);
+    if (focusMinutes > 0) parts.push(`집중 ${formatDurationMinutes(focusMinutes)}`);
+    return parts.join(' · ');
+  }, [placed, focusBlocks]);
+
   const taskSlicesByHour = useMemo(() => {
     const byHour = new Map<number, TaskSlice[]>();
     for (const entry of placed) {
@@ -721,7 +794,7 @@ export function Timeline({
         byHour.set(slice.hour, list);
       }
     }
-    const tracked = new Map<number, ReturnType<typeof assignRowTracks<TaskSlice>>>();
+    const tracked = new Map<number, TrackedItem<TaskSlice>[]>();
     byHour.forEach((list, hour) => {
       tracked.set(hour, assignRowTracks(list));
     });
@@ -729,10 +802,10 @@ export function Timeline({
   }, [placed]);
 
   const focusSlicesByHour = useMemo(() => {
-    const byHour = new Map<number, (FocusSlice & { showLabel: boolean })[]>();
+    const byHour = new Map<number, FocusSlice[]>();
     for (const block of focusBlocks) {
       const slices = sliceIntervalByHour(block.start, block.minutes);
-      let labelIndex = -1;
+      let labelIndex = 0;
       let maxWidth = 0;
       slices.forEach((slice, index) => {
         if (slice.widthPct > maxWidth) {
@@ -740,22 +813,27 @@ export function Timeline({
           labelIndex = index;
         }
       });
+      const chosenLabelIdx = maxWidth >= 20 ? labelIndex : 0;
       slices.forEach((slice, index) => {
         const list = byHour.get(slice.hour) ?? [];
-        list.push({ ...slice, block, showLabel: index === labelIndex && slice.widthPct >= 25 });
+        list.push({ ...slice, block, showLabel: index === chosenLabelIdx });
         byHour.set(slice.hour, list);
       });
     }
-    return byHour;
+    const tracked = new Map<number, TrackedItem<FocusSlice>[]>();
+    byHour.forEach((list, hour) => {
+      tracked.set(hour, assignRowTracks(list));
+    });
+    return tracked;
   }, [focusBlocks]);
 
   const activeSlot = keyboardActive && keyboardMode ? selectedSlot : null;
   const hasEarlyContent = useMemo(
     () => placed.some((item) => item.start < EARLY_END_HOUR * 60)
       || focusBlocks.some((block) => block.start < EARLY_END_HOUR * 60)
-      || nowMinutes < EARLY_END_HOUR * 60
+      || (showsNow && !isPostMidnightLogicalToday && nowMinutes < EARLY_END_HOUR * 60)
       || (activeSlot !== null && activeSlot < EARLY_END_HOUR * 60),
-    [placed, focusBlocks, nowMinutes, activeSlot],
+    [placed, focusBlocks, showsNow, isPostMidnightLogicalToday, nowMinutes, activeSlot],
   );
   const startHour = !hasEarlyContent && !earlyExpanded ? EARLY_END_HOUR : 0;
   const showEarlyToggle = !hasEarlyContent;
@@ -770,8 +848,8 @@ export function Timeline({
     const map = new Map<number, number>();
     for (const hour of visibleHours) {
       const taskTracks = taskSlicesByHour.get(hour)?.[0]?.trackCount ?? 0;
-      const hasFocus = (focusSlicesByHour.get(hour)?.length ?? 0) > 0;
-      map.set(hour, hourRowHeight(taskTracks, hasFocus));
+      const focusTracks = focusSlicesByHour.get(hour)?.[0]?.trackCount ?? 0;
+      map.set(hour, hourRowHeight(taskTracks, focusTracks));
     }
     return map;
   }, [visibleHours, taskSlicesByHour, focusSlicesByHour]);
@@ -797,13 +875,57 @@ export function Timeline({
 
   const scrollToMinutes = useCallback((minutes: number, animated = true) => {
     if (minutes < startHour * 60) {
+      pendingScrollRef.current = { dayKey: logicalDayKey, minutes, animated };
       setEarlyExpanded(true);
-      scroll.current?.scrollTo({ y: Math.max(0, Math.floor(minutes / 60) * BASE_HOUR_HEIGHT - BASE_HOUR_HEIGHT), animated });
       return;
     }
     const y = Math.max(0, yForMinutes(minutes) - BASE_HOUR_HEIGHT * 1.5);
     scroll.current?.scrollTo({ y, animated });
-  }, [scroll, startHour, yForMinutes]);
+  }, [logicalDayKey, scroll, setEarlyExpanded, startHour, yForMinutes]);
+
+  // Complete a scroll to an early hour once the 0..5 rows mount and their offsets are computed.
+  useEffect(() => {
+    const pending = pendingScrollRef.current;
+    if (!pending) return;
+    if (pending.dayKey !== logicalDayKey) {
+      pendingScrollRef.current = null;
+      return;
+    }
+    if (pending.minutes < startHour * 60) return;
+    pendingScrollRef.current = null;
+    const y = Math.max(0, yForMinutes(pending.minutes) - BASE_HOUR_HEIGHT * 1.5);
+    requestAnimationFrame(() => {
+      scroll.current?.scrollTo({ y, animated: pending.animated });
+    });
+  }, [logicalDayKey, startHour, yForMinutes, scroll]);
+
+  const initialScrollMinutes = useMemo(() => {
+    if (showsNow) return isPostMidnightLogicalToday ? FUTURE_AUTO_PLACE_START : nowMinutes;
+    const starts: number[] = [
+      ...placed.map((item) => item.start),
+      ...focusBlocks.map((block) => block.start),
+    ];
+    return starts.length > 0 ? Math.min(...starts) : FUTURE_AUTO_PLACE_START;
+  }, [showsNow, isPostMidnightLogicalToday, nowMinutes, placed, focusBlocks]);
+
+  useEffect(() => {
+    if (viewportH <= 0 || scrolledDayRef.current === logicalDayKey) return;
+    scrolledDayRef.current = logicalDayKey;
+    scrollToMinutes(initialScrollMinutes, false);
+  }, [logicalDayKey, viewportH, initialScrollMinutes, scrollToMinutes]);
+
+  const handleUncomplete = useCallback((task: Task, occurrenceDueAt: string | null) => {
+    flow.uncomplete(task, occurrenceDueAt);
+    haptic.tap();
+    showToast(`‘${task.title}’${josa(task.title, '을/를')} 할 일로 되돌렸습니다.`, {
+      actionLabel: '실행 취소',
+      onAction: () => {
+        const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+        const current = openTasks.find((item) => item.id === task.id);
+        if (current) taskActions.complete(current);
+      },
+    });
+  }, [flow, taskActions]);
 
   const handleKey = useCallback((event: HardwareKeyEvent): boolean => {
     if (event.editing || event.modal) return false;
@@ -853,7 +975,7 @@ export function Timeline({
   }, [nowMinutes, onAddAt, scrollToMinutes, updateSlot]);
 
   useKeyHandler(handleKey, {
-    enabled: keyboardActive && !pickedFocus && !pickedTask,
+    enabled: keyboardActive && !pickedFocus && !pickedTask && !confirmFocusDelete && !confirmAllDayRepeat,
     priority: KEY_PRIORITY.screen,
   });
 
@@ -887,16 +1009,30 @@ export function Timeline({
     flow.update(pickedTask.id, { duration_minutes: clamped });
   };
 
+  const executeMoveToAllDay = (target: Task, isRecurringSeries: boolean) => {
+    haptic.tap();
+    const undo = flow.reschedule(target, logicalDay, null, { silent: true });
+    showToast(
+      isRecurringSeries
+        ? `반복 할 일 ‘${target.title}’의 일정을 종일로 바꿨습니다.`
+        : `‘${target.title}’${josa(target.title, '을/를')} 종일 할 일로 옮겼습니다.`,
+      {
+        actionLabel: '실행 취소',
+        onAction: undo,
+      },
+    );
+  };
+
   const movePickedToAllDay = () => {
     if (!pickedTask) return;
     const target = pickedTask;
     setPickedTaskId(null);
-    haptic.tap();
-    const undo = flow.reschedule(target, logicalDay, null, { silent: true });
-    showToast(`‘${target.title}’${josa(target.title, '을/를')} 종일 할 일로 옮겼습니다.`, {
-      actionLabel: '실행 취소',
-      onAction: undo,
-    });
+    // Moving a repeating task to all-day clears `recurrence_local_time` across its series, so confirm first.
+    if (target.recurrence_rule) {
+      setConfirmAllDayRepeat(target);
+      return;
+    }
+    executeMoveToAllDay(target, false);
   };
 
   const startFocusForPicked = () => {
@@ -907,7 +1043,6 @@ export function Timeline({
 
   const pickedStart = pickedTask ? dueMinutes(pickedTask) : null;
   const pickedDuration = pickedTask?.duration_minutes ?? DEFAULT_BLOCK_MINUTES;
-  const pickedEnd = pickedStart !== null ? (pickedStart + pickedDuration) % 1440 : null;
 
   return (
     <View style={{ flex: 1 }}>
@@ -916,6 +1051,12 @@ export function Timeline({
           count={overdueCount} separator
           onSpread={onPlanOverdue} spreadLabel={`기한이 지난 할 일 ${overdueCount}개 일정 분산`}
           onMoveToday={onMoveOverdueToday} moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기" />
+      ) : null}
+
+      {dailySummary ? (
+        <View style={[styles.summaryStrip, { borderBottomColor: colors.border }]}>
+          <Txt variant="caption" tone="muted" tabular numberOfLines={1}>{dailySummary}</Txt>
+        </View>
       ) : null}
 
       {allDay.length ? (
@@ -939,7 +1080,14 @@ export function Timeline({
                   <IconButton
                     name="clock" label={task.title + ' 빈 시간에 자동 배치'} size={14} color={colors.textMuted}
                     onPress={() => {
-                      const slot = findNextFreeSlot(openPlaced, nowMinutes, task.duration_minutes ?? DEFAULT_BLOCK_MINUTES);
+                      const searchFrom = dayOrder === 0 ? nowMinutes : FUTURE_AUTO_PLACE_START;
+                      const buffer = dayOrder === 0 ? 5 : 0;
+                      const slot = findNextFreeSlot(
+                        occupiedForAutoPlace,
+                        searchFrom,
+                        task.duration_minutes ?? DEFAULT_BLOCK_MINUTES,
+                        buffer,
+                      );
                       haptic.success();
                       onRescheduleTime(task, slot);
                     }}
@@ -996,9 +1144,6 @@ export function Timeline({
             onSortLayout(event);
             const h = event.nativeEvent.layout.height;
             if (h > 0) setViewportH(h);
-            if (scrolled.current) return;
-            scrolled.current = true;
-            scrollToMinutes(nowMinutes, false);
           }}>
           {showEarlyToggle ? (
             <Pressable
@@ -1023,12 +1168,12 @@ export function Timeline({
           {visibleHours.map((hour) => {
             const rowHeight = heightsByHour.get(hour) ?? BASE_HOUR_HEIGHT;
             const trackedTasks = taskSlicesByHour.get(hour) ?? [];
-            const rowFocus = focusSlicesByHour.get(hour) ?? [];
-            const isNowHour = showsNow && hour === now.hour;
+            const trackedFocus = focusSlicesByHour.get(hour) ?? [];
+            const isNowHour = showsNow && !isPostMidnightLogicalToday && hour === now.hour;
             const isDragSourceHour = dragPreview?.sourceHour === hour;
             const hasTasks = trackedTasks.length > 0;
             const taskBarHeight = 32;
-            const taskTopOffset = rowFocus.length > 0 ? 6 : Math.max(6, (BASE_HOUR_HEIGHT - taskBarHeight) / 2);
+            const taskTopOffset = trackedFocus.length > 0 ? 6 : Math.max(6, (BASE_HOUR_HEIGHT - taskBarHeight) / 2);
 
             return (
               <View
@@ -1075,10 +1220,14 @@ export function Timeline({
                     })}
                   </View>
 
-                  {/* Focus sessions placed strictly on their exact minute span */}
-                  {rowFocus.map((slice) => {
+                  {/* Focus sessions placed strictly on their exact minute span with non-overlapping tracks */}
+                  {trackedFocus.map(({ item: slice, track, trackCount }) => {
                     const { block, leftPct, widthPct, isFirst, isLast, showLabel } = slice;
-                    const focusBottom = hasTasks ? 4 : Math.max(8, (rowHeight - FOCUS_STRIP_HEIGHT) / 2);
+                    const stacked = hasTasks || trackCount > 1;
+                    const barHeight = stacked ? FOCUS_STRIP_HEIGHT : 26;
+                    const focusBottom = stacked
+                      ? (hasTasks ? 4 : 6) + track * (FOCUS_STRIP_HEIGHT + 4)
+                      : Math.max(8, (rowHeight - barHeight) / 2);
                     return (
                       <Pressable
                         key={`${block.id}:${hour}`}
@@ -1094,7 +1243,7 @@ export function Timeline({
                             left: `${leftPct}%`,
                             width: `${widthPct}%`,
                             bottom: focusBottom,
-                            height: hasTasks ? FOCUS_STRIP_HEIGHT : 26,
+                            height: barHeight,
                             backgroundColor: colors.accentRamp[0],
                             borderLeftWidth: isFirst ? 2 : 0,
                             borderLeftColor: colors.accent,
@@ -1107,7 +1256,7 @@ export function Timeline({
                         ]}>
                         {showLabel ? (
                           <View style={styles.focusRow}>
-                            <Icon name="clock" size={10} color={colors.accentText} />
+                            {widthPct >= 20 ? <Icon name="clock" size={10} color={colors.accentText} /> : null}
                             <Txt variant="caption" tone="accent" numberOfLines={1} style={{ flex: 1 }}>
                               {block.label}
                             </Txt>
@@ -1120,10 +1269,10 @@ export function Timeline({
                     );
                   })}
 
-                  {/* Scheduled tasks placed strictly on their exact minute span */}
+                  {/* Scheduled tasks & repeat previews placed strictly on their exact minute span */}
                   {trackedTasks.map(({ item: slice, track }) => (
                     <HorizontalTaskBar
-                      key={`${slice.entry.completed ? 'done:' : ''}${slice.entry.task.id}:${hour}`}
+                      key={`${slice.entry.preview ? 'preview:' : slice.entry.completed ? 'done:' : ''}${slice.entry.task.id}:${hour}`}
                       slice={slice}
                       track={track}
                       trackHeight={taskBarHeight}
@@ -1134,11 +1283,13 @@ export function Timeline({
                       heightsByHour={heightsByHour}
                       sortScroll={sortScroll}
                       activeDragRef={activeDragRef}
+                      dayOrder={dayOrder}
                       nowMinutes={nowMinutes}
+                      isPostMidnightLogicalToday={isPostMidnightLogicalToday}
                       startHour={startHour}
                       timeFormat={timeFormat}
                       onComplete={onComplete}
-                      onUncomplete={flow.uncomplete}
+                      onUncomplete={handleUncomplete}
                       onTapTask={(task) => setPickedTaskId(task.id)}
                       onRescheduleTime={onRescheduleTime}
                       onDragPreview={setDragPreview} />
@@ -1168,12 +1319,12 @@ export function Timeline({
               elevation(colors, 2),
             ]}>
             <Text numberOfLines={1} style={[styles.dragBannerText, { color: colors.background }]}>
-              {`${formatTime(dragPreview.start, timeFormat)} ~ ${formatTime((dragPreview.start + dragPreview.duration) % 1440, timeFormat)} · ${dragPreview.title}`}
+              {`${formatTimeRange(dragPreview.start, dragPreview.duration, timeFormat)} · ${dragPreview.title}`}
             </Text>
           </View>
         ) : null}
 
-        {showsNow && nowOffscreen && !dragPreview ? (
+        {showsNow && !isPostMidnightLogicalToday && nowOffscreen && !dragPreview ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="현재 시간으로 이동"
@@ -1212,9 +1363,9 @@ export function Timeline({
       <Sheet visible={!!pickedTask} onClose={() => setPickedTaskId(null)} title={pickedTask?.title}>
         {pickedTask ? (
           <View style={{ gap: space.md }}>
-            {pickedStart !== null && pickedEnd !== null ? (
+            {pickedStart !== null ? (
               <Txt variant="small" tone="muted" tabular>
-                {`${formatTime(pickedStart, timeFormat)} ~ ${formatTime(pickedEnd, timeFormat)} · ${formatDurationMinutes(pickedDuration)}`}
+                {formatRangeLabel(pickedStart, pickedDuration, timeFormat)}
               </Txt>
             ) : null}
 
@@ -1235,7 +1386,7 @@ export function Timeline({
                   <Chip
                     key={mins}
                     label={formatDurationMinutes(mins)}
-                    selected={pickedTask.duration_minutes === mins}
+                    selected={pickedDuration === mins}
                     onPress={() => setPickedDuration(mins)} />
                 ))}
               </View>
@@ -1260,7 +1411,10 @@ export function Timeline({
                   setPickedTaskId(null);
                   onComplete(target);
                 }} />
-              <Row icon="calendar" label="종일로 빼기" onPress={movePickedToAllDay} />
+              <Row
+                icon="calendar" label="종일로 빼기"
+                detail={pickedTask.recurrence_rule ? '반복 전체' : undefined}
+                onPress={movePickedToAllDay} />
               <Row
                 icon="maximize-2" label="자세히 보기"
                 onPress={() => {
@@ -1280,6 +1434,19 @@ export function Timeline({
         ) : null}
       </Sheet>
 
+      <ConfirmSheet
+        visible={!!confirmAllDayRepeat && !pickedTask}
+        title="반복 일정의 시간을 비울까요?"
+        message={confirmAllDayRepeat ? `‘${confirmAllDayRepeat.title}’의 앞으로 반복되는 일정도 모두 종일 할 일로 바뀝니다.` : undefined}
+        confirmLabel="종일로 변경"
+        confirmKind="primary"
+        icon="calendar"
+        onConfirm={() => {
+          if (!confirmAllDayRepeat) return;
+          executeMoveToAllDay(confirmAllDayRepeat, true);
+        }}
+        onClose={() => setConfirmAllDayRepeat(null)} />
+
       {/* A focus record is deleted on the server for good, so it asks first. */}
       <ConfirmSheet
         visible={!!confirmFocusDelete && !pickedFocus}
@@ -1296,6 +1463,9 @@ export function Timeline({
 }
 
 const styles = StyleSheet.create({
+  summaryStrip: {
+    paddingHorizontal: space.lg, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   allDay: { flexDirection: 'row', paddingHorizontal: space.lg, paddingVertical: space.sm, borderBottomWidth: StyleSheet.hairlineWidth },
   allDayItem: { flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.sm, paddingLeft: space.sm, paddingRight: 4, minHeight: 34 },
   rulerRow: {

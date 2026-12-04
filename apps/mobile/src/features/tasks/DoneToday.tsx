@@ -6,15 +6,15 @@ import Animated, { FadeIn, FadeOut, LayoutAnimationConfig } from 'react-native-r
 import { Icon, SectionCard, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { type DoneToday as Done, useTaskActions } from '@/data/tasks';
+import { type DoneToday as Done, useTaskActions, useTaskIndex } from '@/data/tasks';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { deviceTimeZone, formatTime, Temporal } from '@/lib/dates';
+import { deviceTimeZone, formatTime, sameInstant, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { usePersistentState } from '@/lib/persist';
 import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { radius, space, useTheme } from '@/theme';
+import { radius, space, useMotion, useTheme } from '@/theme';
 
 import { CompletedInspectSheet } from './CompletedInspectSheet';
 import { type CompletedEntry, completedEntryKey, CompletedTaskRow, useCompletedEntryActions } from './CompletedTaskRow';
@@ -38,14 +38,22 @@ interface DoneRow {
 }
 
 /**
- * What was finished today, under the open tasks: one faint "완료 N" line, folded by default. Unfolded, the rows are the
- * shared 완료한 일 rows: the check (or a left-to-right swipe) takes a completion back, a tap shows the record, a long
- * press selects (Android back ends it), and right-to-left reveals [삭제]. Nothing is deleted without an undo.
+ * What was finished on the day shown, under the open tasks: one faint "완료 N" line, folded by default. Unfolded, the
+ * rows are the shared 완료한 일 rows: the check (or a left-to-right swipe) takes a completion back, a tap shows the
+ * record, a long press selects (Android back ends it), and right-to-left reveals [삭제]. Nothing is deleted without undo.
  */
-export function DoneToday({ items }: { items: Done[] }) {
+export function DoneToday({ items, dayLabel = '오늘', isToday = true }: {
+  items: Done[];
+  /** The day shown, as a word (오늘, 어제, 12월 3일), for screen-reader labels. */
+  dayLabel?: string;
+  /** Only today's repeating completions can be undone back to their occurrence without rewinding later days. */
+  isToday?: boolean;
+}) {
   const { colors } = useTheme();
+  const { reduced } = useMotion();
   const flow = useTaskFlow();
   const actions = useTaskActions();
+  const { byId: openById } = useTaskIndex();
   const completed = useCompletedEntryActions();
   const { timeFormat } = usePersonalPrefs();
   const [fold, setFold] = usePersistentState<Fold>('dayframe-today-done', 'closed', isFold);
@@ -71,6 +79,17 @@ export function DoneToday({ items }: { items: Done[] }) {
 
   if (!rows.length) return null;
   const zone = deviceTimeZone();
+
+  // On past days, a repeating task may already have been completed again since; only one-offs (and today's live repeats)
+  // are safe to undo here so past-day views never show a false undoable check or rewind a series past later completions.
+  const canUndoItem = (item: Done): boolean => {
+    if (!item.undoable) return false;
+    if (!item.completion.task.recurrence_rule) return true;
+    if (!isToday) return false;
+    const current = openById.get(item.completion.task.id);
+    return !!current && !!item.completion.occurrence_due_at && !sameInstant(current.due_at, item.completion.occurrence_due_at);
+  };
+
   const byKey = new Map<string, { item: Done; subs: Done[] }>();
   for (const row of rows) {
     byKey.set(row.entry.key, { item: row.group.item, subs: subtasksCompletedWithParent(row.group) });
@@ -96,16 +115,27 @@ export function DoneToday({ items }: { items: Done[] }) {
     });
   };
 
-  // Takes the completion back (a repeat returns to the occurrence it was checked off on), with the subtasks that were
-  // finished together with it; the toast's undo checks them off again.
-  const reopen = (entry: CompletedEntry) => {
-    const found = byKey.get(entry.key);
-    if (!found || !found.item.undoable) return;
-    const restored = [found.item, ...found.subs.filter((sub) => sub.undoable)];
+  // Takes completions back (today's repeats return to the occurrence checked off), with subtasks finished alongside them;
+  // one 실행 취소 checks them off again.
+  const reopenEntries = (entries: readonly CompletedEntry[]) => {
+    const restored: Done[] = [];
+    const seenTaskIds = new Set<string>();
+    for (const entry of entries) {
+      const found = byKey.get(entry.key);
+      if (!found || !canUndoItem(found.item)) continue;
+      for (const candidate of [found.item, ...found.subs.filter(canUndoItem)]) {
+        if (seenTaskIds.has(candidate.completion.task.id)) continue;
+        seenTaskIds.add(candidate.completion.task.id);
+        restored.push(candidate);
+      }
+    }
+    if (!restored.length) return;
     for (const done of restored) flow.uncomplete(done.completion.task, done.completion.occurrence_due_at);
     haptic.tap();
-    const { title } = entry.task;
-    showToast(`‘${title}’${josa(title, '을/를')} 할 일로 되돌렸습니다.`, {
+    const message = entries.length === 1
+      ? `‘${entries[0].task.title}’${josa(entries[0].task.title, '을/를')} 할 일로 되돌렸습니다.`
+      : `완료한 할 일 ${entries.length}개를 다시 열었습니다.`;
+    showToast(message, {
       actionLabel: '실행 취소',
       onAction: () => {
         const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
@@ -117,6 +147,8 @@ export function DoneToday({ items }: { items: Done[] }) {
     });
   };
 
+  const reopen = (entry: CompletedEntry) => reopenEntries([entry]);
+
   // A finished one-off parent takes the finished subtasks listed under it along (hidden, then deleted with it).
   const removeEntries = (entries: readonly CompletedEntry[]) => {
     const alsoHide = entries.flatMap((entry) => {
@@ -127,66 +159,90 @@ export function DoneToday({ items }: { items: Done[] }) {
   };
 
   const selectedEntries = selecting ? rows.filter((row) => selectedKeys.has(row.entry.key)).map((row) => row.entry) : [];
+  const reopenableSelected = selectedEntries.filter((entry) => {
+    const found = byKey.get(entry.key);
+    return !!found && canUndoItem(found.item);
+  });
   const allSelected = selecting && selectedEntries.length === rows.length;
   const timeOf = (entry: CompletedEntry) => {
     const at = Temporal.Instant.from(entry.completedAt).toZonedDateTimeISO(zone);
     return formatTime(at.hour * 60 + at.minute, timeFormat);
   };
+  const inspectingFound = inspecting ? byKey.get(inspecting.key) : undefined;
+  const inspectingUndoable = !!inspectingFound && canUndoItem(inspectingFound.item);
 
-  return (
-    <SectionCard>
-      <View style={styles.foldRow}>
-        <Pressable
-          accessibilityRole="button" accessibilityLabel={`오늘 완료한 일 ${rows.length}개 ${open ? '접기' : '펼치기'}`}
-          accessibilityState={{ expanded: open }}
-          onPress={() => {
-            haptic.tap();
-            if (open) setSelectedKeys(null);
-            setFold(open ? 'closed' : 'open');
-          }}
-          style={({ pressed }) => [styles.fold, { opacity: pressed ? 0.6 : 1 }]}>
-          <Txt variant="small" tone="faint" tabular>완료 {rows.length}</Txt>
-          <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} color={colors.textFaint} />
-        </Pressable>
-        <View style={{ flex: 1 }} />
-        {open ? (
-          selecting ? (
-            <View style={styles.selectActions}>
-              <Txt variant="caption" tone="muted" tabular>{selectedEntries.length}개 선택됨</Txt>
-              <Pressable
-                accessibilityRole="button" accessibilityLabel={allSelected ? '전체 해제' : '전체 선택'} hitSlop={8}
-                onPress={() => {
-                  haptic.tap();
-                  setSelectedKeys(allSelected ? new Set() : new Set(rows.map((row) => row.entry.key)));
-                }}
-                style={({ pressed }) => [styles.foldBtn, { opacity: pressed ? 0.6 : 1 }]}>
-                <Txt variant="caption" tone="muted" style={styles.strong}>{allSelected ? '전체 해제' : '전체 선택'}</Txt>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${selectedEntries.length}개 삭제`}
-                disabled={selectedEntries.length === 0} hitSlop={8}
-                onPress={() => {
-                  const targets = [...selectedEntries];
-                  setSelectedKeys(null);
-                  removeEntries(targets);
-                }}
-                style={({ pressed }) => [
-                  styles.deletePill,
-                  { backgroundColor: colors.dangerSoft, opacity: selectedEntries.length === 0 ? 0.5 : pressed ? 0.7 : 1 },
-                ]}>
-                <Txt variant="caption" tone="danger" style={styles.strong}>삭제</Txt>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button" accessibilityLabel="선택 끝내기" hitSlop={8}
-                onPress={() => {
-                  haptic.tap();
-                  setSelectedKeys(null);
-                }}
-                style={({ pressed }) => [styles.foldBtn, { opacity: pressed ? 0.6 : 1 }]}>
-                <Txt variant="caption" tone="muted" style={styles.strong}>닫기</Txt>
-              </Pressable>
-            </View>
-          ) : (
+  const headerLine = (
+    <View style={styles.foldRow}>
+      {selecting ? (
+        <>
+          <View style={styles.selectedLead}>
+            <Txt variant="smallStrong" tone="muted" tabular numberOfLines={1}>{selectedEntries.length}개</Txt>
+          </View>
+          <View style={styles.selectActions}>
+            <Pressable
+              accessibilityRole="button" accessibilityLabel={allSelected ? '전체 해제' : '전체 선택'} hitSlop={8}
+              onPress={() => {
+                haptic.tap();
+                setSelectedKeys(allSelected ? new Set() : new Set(rows.map((row) => row.entry.key)));
+              }}
+              style={({ pressed }) => [styles.foldBtn, { opacity: pressed ? 0.6 : 1 }]}>
+              <Txt variant="caption" tone="muted" style={styles.strong}>{allSelected ? '해제' : '전체'}</Txt>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${reopenableSelected.length}개 다시 열기`}
+              disabled={reopenableSelected.length === 0} hitSlop={8}
+              onPress={() => {
+                const targets = [...reopenableSelected];
+                setSelectedKeys(null);
+                reopenEntries(targets);
+              }}
+              style={({ pressed }) => [
+                styles.actionPill,
+                { backgroundColor: colors.surfaceMuted, opacity: reopenableSelected.length === 0 ? 0.45 : pressed ? 0.7 : 1 },
+              ]}>
+              <Txt variant="caption" tone="default" style={styles.strong}>다시 열기</Txt>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${selectedEntries.length}개 삭제`}
+              disabled={selectedEntries.length === 0} hitSlop={8}
+              onPress={() => {
+                const targets = [...selectedEntries];
+                setSelectedKeys(null);
+                removeEntries(targets);
+              }}
+              style={({ pressed }) => [
+                styles.actionPill,
+                { backgroundColor: colors.dangerSoft, opacity: selectedEntries.length === 0 ? 0.45 : pressed ? 0.7 : 1 },
+              ]}>
+              <Txt variant="caption" tone="danger" style={styles.strong}>삭제</Txt>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button" accessibilityLabel="선택 끝내기" hitSlop={8}
+              onPress={() => {
+                haptic.tap();
+                setSelectedKeys(null);
+              }}
+              style={({ pressed }) => [styles.foldBtn, { opacity: pressed ? 0.6 : 1 }]}>
+              <Txt variant="caption" tone="muted" style={styles.strong}>닫기</Txt>
+            </Pressable>
+          </View>
+        </>
+      ) : (
+        <>
+          <Pressable
+            accessibilityRole="button" accessibilityLabel={`${dayLabel} 완료한 일 ${rows.length}개 ${open ? '접기' : '펼치기'}`}
+            accessibilityState={{ expanded: open }}
+            onPress={() => {
+              haptic.tap();
+              if (open) setSelectedKeys(null);
+              setFold(open ? 'closed' : 'open');
+            }}
+            style={({ pressed }) => [styles.fold, { opacity: pressed ? 0.6 : 1 }]}>
+            <Txt variant="small" tone="faint" tabular>완료 {rows.length}</Txt>
+            <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} color={colors.textFaint} />
+          </Pressable>
+          <View style={{ flex: 1 }} />
+          {open ? (
             <Pressable
               accessibilityRole="button" accessibilityLabel="완료 기록 여러 개 선택" hitSlop={8}
               onPress={() => {
@@ -196,22 +252,27 @@ export function DoneToday({ items }: { items: Done[] }) {
               style={({ pressed }) => [styles.foldBtn, { opacity: pressed ? 0.6 : 1 }]}>
               <Txt variant="caption" tone="faint" style={styles.strong}>선택</Txt>
             </Pressable>
-          )
-        ) : null}
-      </View>
+          ) : null}
+        </>
+      )}
+    </View>
+  );
 
+  return (
+    <SectionCard header={headerLine} folded={!open}>
       {/* Fades in when unfolded, not when the screen mounts already unfolded. */}
       <LayoutAnimationConfig skipEntering>
         {open ? (
-        <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(100)}>
+        <Animated.View entering={reduced ? undefined : FadeIn.duration(160)} exiting={reduced ? undefined : FadeOut.duration(100)}>
           {rows.map(({ group, entry, subs }) => {
             const { task } = entry;
             const hasSubs = subs.length > 0;
             const subsOpen = hasSubs && !selecting && expandedParents.has(task.id);
+            const rowUndoable = canUndoItem(group.item);
             return (
               <View key={entry.key}>
                 <CompletedTaskRow
-                  entry={entry} undoable={group.item.undoable} reopensOccurrence
+                  entry={entry} undoable={rowUndoable} reopensOccurrence={isToday}
                   selecting={selecting} selected={selecting && selectedKeys.has(entry.key)}
                   trailing={(
                     <View style={styles.trailing}>
@@ -237,7 +298,7 @@ export function DoneToday({ items }: { items: Done[] }) {
                   onDelete={(target) => removeEntries([target])} />
                 {subsOpen ? subs.map((sub) => (
                   <CompletedTaskRow
-                    key={sub.entry.key} entry={sub.entry} nested undoable={sub.item.undoable} reopensOccurrence
+                    key={sub.entry.key} entry={sub.entry} nested undoable={canUndoItem(sub.item)} reopensOccurrence={isToday}
                     onPress={setInspecting} onToggleSelect={toggleSelect} onReopen={reopen}
                     onDelete={(target) => removeEntries([target])} />
                 )) : null}
@@ -256,19 +317,20 @@ export function DoneToday({ items }: { items: Done[] }) {
       </LayoutAnimationConfig>
 
       <CompletedInspectSheet
-        entry={inspecting} onClose={() => setInspecting(null)}
+        entry={inspecting} undoable={inspectingUndoable} onClose={() => setInspecting(null)}
         onReopen={(entry) => reopen(entry)} onDelete={(entry) => removeEntries([entry])} />
     </SectionCard>
   );
 }
 
 const styles = StyleSheet.create({
-  foldRow: { flexDirection: 'row', alignItems: 'center', paddingRight: space.lg, minHeight: 40 },
-  fold: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: space.lg, paddingRight: space.sm, minHeight: 40 },
-  selectActions: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  foldRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingRight: space.lg, minHeight: 34 },
+  fold: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: space.lg, paddingRight: space.sm, minHeight: 34 },
+  selectedLead: { flex: 1, paddingLeft: space.lg, minWidth: 0 },
+  selectActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 0 },
   foldBtn: { paddingHorizontal: 4, paddingVertical: 6 },
   strong: { fontWeight: '700' },
-  deletePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },
+  actionPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },
   trailing: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   subBadge: {
     flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill,

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BackHandler, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, View,
 } from 'react-native';
@@ -12,7 +12,7 @@ import {
 } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { useCompletedTasks, useProjects, useTagNames, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { useCompletedTasks, useProjects, useSubtaskProgress, useTagNames, useTaskActions, useTaskIndex } from '@/data/tasks';
 import { orderProjects } from '@/features/drawer/model';
 import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -23,7 +23,10 @@ import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
 import { type CompletedEntry, CompletedTaskRow, useCompletedEntryActions } from '@/features/tasks/CompletedTaskRow';
 import { api } from '@/lib/api';
 import { useMinute } from '@/lib/clock';
-import { deviceTimeZone, formatDate, formatTime, logicalToday, sameInstant, Temporal, weekStart } from '@/lib/dates';
+import {
+  deviceTimeZone, formatDate, formatTime, logicalDateForInstant, logicalDayStart, logicalToday, sameInstant, Temporal,
+  weekStart,
+} from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { searchTasks } from '@/lib/search';
 import type { Task } from '@/lib/shared';
@@ -33,7 +36,7 @@ import { CARD_GAP, CARD_INSET, fontFamily, radius, space, useTheme } from '@/the
 const PAGE = 60;
 const RECURRING_LOOKBACK_DAYS = 90;
 
-type PeriodFilter = 'all' | 'week' | 'month';
+type PeriodFilter = 'all' | 'today' | 'week' | 'month';
 type ProjectFilter = 'all' | 'inbox' | string;
 
 type LogbookEntry = CompletedEntry;
@@ -58,29 +61,32 @@ export default function Completed() {
   const now = useMemo(() => Temporal.PlainDate.from(todayKey), [todayKey]);
   const sinceDateKey = useMemo(() => now.subtract({ days: RECURRING_LOOKBACK_DAYS }).toString(), [now]);
   const sinceIso = useMemo(
-    () => Temporal.PlainDate.from(sinceDateKey).toZonedDateTime(zone).toInstant().toString(),
-    [sinceDateKey, zone],
+    () => logicalDayStart(Temporal.PlainDate.from(sinceDateKey), zone, prefs.dayStartHour).toString(),
+    [sinceDateKey, zone, prefs.dayStartHour],
   );
 
   const query = useCompletedTasks();
   const dismissedCompletions = useDismissedCompletions();
   const completionsQuery = useQuery({
-    queryKey: [...keys.done, 'logbook', sinceDateKey],
+    queryKey: [...keys.done, 'logbook', sinceDateKey, prefs.dayStartHour],
     queryFn: () => api.completionsSince(sinceIso),
     meta: { persist: false },
   });
   const { data: projects } = useProjects();
   const projectMeta = useProjectMetaMap();
   const orderedProjects = useMemo(() => orderProjects(projects ?? [], projectMeta), [projects, projectMeta]);
+  const { progress: subtaskProgress } = useSubtaskProgress();
   const tagNames = useTagNames();
   const taskActions = useTaskActions();
   const completed = useCompletedEntryActions();
-  const [shown, setShown] = useState(PAGE);
   const [search, setSearch] = useState('');
   const [period, setPeriod] = useState<PeriodFilter>('all');
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>('all');
   const [pickingProject, setPickingProject] = useState(false);
   const [hideSubtasks, setHideSubtasks] = useState(true);
+  const filterKey = `${period}|${projectFilter}|${hideSubtasks ? '1' : '0'}|${search}`;
+  const [pageState, setPageState] = useState<{ key: string; count: number }>({ key: filterKey, count: PAGE });
+  const shown = pageState.key === filterKey ? pageState.count : PAGE;
   const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null);
   const [inspecting, setInspecting] = useState<LogbookEntry | null>(null);
   const searchInput = useRef<TextInputInstance>(null);
@@ -116,6 +122,11 @@ export default function Completed() {
     return titles;
   }, [query.data, openById, doneById]);
 
+  const logicalDayOf = useCallback(
+    (iso: string) => logicalDateForInstant(iso, zone, prefs.dayStartHour),
+    [zone, prefs.dayStartHour],
+  );
+
   // Merge one-off completed tasks with recurring task completion history chronologically.
   const allEntries = useMemo<LogbookEntry[]>(() => {
     const entries: LogbookEntry[] = [];
@@ -145,24 +156,10 @@ export default function Completed() {
   const weekStartDate = useMemo(() => weekStart(now, prefs.startOfWeek), [now, prefs.startOfWeek]);
   const monthStartDate = useMemo(() => now.with({ day: 1 }), [now]);
 
-  const weekDoneCount = useMemo(() => {
-    const weekStartMs = weekStartDate.toZonedDateTime(zone).toInstant().epochMilliseconds;
-    let count = 0;
-    for (const entry of allEntries) {
-      if (Date.parse(entry.completedAt) >= weekStartMs) count++;
-    }
-    return count;
-  }, [allEntries, weekStartDate, zone]);
-
-  const filtered = useMemo<LogbookEntry[]>(() => {
-    const periodStartMs = period === 'week'
-      ? weekStartDate.toZonedDateTime(zone).toInstant().epochMilliseconds
-      : period === 'month'
-        ? monthStartDate.toZonedDateTime(zone).toInstant().epochMilliseconds
-        : 0;
-
+  // Apply non-period filters (subtasks visibility, project filter, search) first so period pill counts ALWAYS match
+  // the exact number of rendered rows when each period is selected.
+  const baseFiltered = useMemo<LogbookEntry[]>(() => {
     let pool = allEntries.filter((entry) => {
-      if (periodStartMs > 0 && Date.parse(entry.completedAt) < periodStartMs) return false;
       if (hideSubtasks && entry.task.parent_task_id) return false;
       if (projectFilter !== 'all') {
         const effectiveProjectId = entry.task.project_id
@@ -181,22 +178,81 @@ export default function Completed() {
         searchTasks(
           pool.map((entry) => entry.task),
           search,
-          { projectNames: names, tagNames, dayStartHour: prefs.dayStartHour },
+          {
+            projectNames: names,
+            tagNames,
+            subtaskProgress,
+            nowMs: nowInstant.epochMilliseconds,
+            dayStartHour: prefs.dayStartHour,
+          },
         ).map((task) => task.id),
       );
       pool = pool.filter((entry) => matchedTaskIds.has(entry.task.id));
     }
     return pool;
-  }, [allEntries, period, weekStartDate, monthStartDate, zone, hideSubtasks, projectFilter, openById, doneById, search, names, tagNames, prefs.dayStartHour]);
+  }, [
+    allEntries, hideSubtasks, projectFilter, openById, doneById, search, names, tagNames,
+    subtaskProgress, nowInstant, prefs.dayStartHour,
+  ]);
+
+  // Header week count uses the same subtask visibility & logical-day boundary as the rendered list.
+  const weekDoneCount = useMemo(() => {
+    let count = 0;
+    for (const entry of allEntries) {
+      if (hideSubtasks && entry.task.parent_task_id) continue;
+      const day = logicalDayOf(entry.completedAt);
+      if (day && Temporal.PlainDate.compare(day, weekStartDate) >= 0) count++;
+    }
+    return count;
+  }, [allEntries, hideSubtasks, logicalDayOf, weekStartDate]);
+
+  const periodCounts = useMemo<Record<PeriodFilter, number>>(() => {
+    let today = 0;
+    let week = 0;
+    let month = 0;
+    for (const entry of baseFiltered) {
+      const day = logicalDayOf(entry.completedAt);
+      if (!day) continue;
+      if (Temporal.PlainDate.compare(day, now) === 0) today++;
+      if (Temporal.PlainDate.compare(day, weekStartDate) >= 0) week++;
+      if (Temporal.PlainDate.compare(day, monthStartDate) >= 0) month++;
+    }
+    return { all: baseFiltered.length, today, week, month };
+  }, [baseFiltered, logicalDayOf, now, weekStartDate, monthStartDate]);
+
+  const filtered = useMemo<LogbookEntry[]>(() => {
+    if (period === 'all') return baseFiltered;
+    return baseFiltered.filter((entry) => {
+      const day = logicalDayOf(entry.completedAt);
+      if (!day) return false;
+      if (period === 'today') return Temporal.PlainDate.compare(day, now) === 0;
+      if (period === 'week') return Temporal.PlainDate.compare(day, weekStartDate) >= 0;
+      return Temporal.PlainDate.compare(day, monthStartDate) >= 0;
+    });
+  }, [baseFiltered, period, logicalDayOf, now, weekStartDate, monthStartDate]);
+
+  // Never split a single day card across the pagination cutoff: extend through the end of the boundary day.
+  const effectiveShown = useMemo(() => {
+    if (shown >= filtered.length) return filtered.length;
+    const boundaryDay = logicalDayOf(filtered[shown - 1].completedAt)?.toString();
+    let end = shown;
+    if (boundaryDay) {
+      while (end < filtered.length && logicalDayOf(filtered[end].completedAt)?.toString() === boundaryDay) {
+        end += 1;
+      }
+    }
+    return end;
+  }, [filtered, shown, logicalDayOf]);
 
   const days = useMemo(() => {
     const groups = new Map<string, LogbookEntry[]>();
-    for (const entry of filtered.slice(0, shown)) {
-      const day = Temporal.Instant.from(entry.completedAt).toZonedDateTimeISO(zone).toPlainDate().toString();
+    for (const entry of filtered.slice(0, effectiveShown)) {
+      const day = logicalDayOf(entry.completedAt)?.toString()
+        ?? Temporal.Instant.from(entry.completedAt).toZonedDateTimeISO(zone).toPlainDate().toString();
       groups.set(day, [...(groups.get(day) ?? []), entry]);
     }
     return [...groups];
-  }, [filtered, shown, zone]);
+  }, [filtered, effectiveShown, logicalDayOf, zone]);
 
   const shownEntries = useMemo(() => days.flatMap(([, entries]) => entries), [days]);
 
@@ -312,10 +368,6 @@ export default function Completed() {
         }
         return false;
       }
-      if (matchesCombo(event, 'backspace')) {
-        if (!event.repeat) safeBack();
-        return true;
-      }
       return false;
     },
     { priority: KEY_PRIORITY.screen, enabled: isFocused && !anySheetOpen },
@@ -382,9 +434,22 @@ export default function Completed() {
               <PlainScroll
                 horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
                 contentContainerStyle={{ paddingHorizontal: CARD_INSET, gap: 6 }}>
-                <Chip label="전체" selected={period === 'all'} onPress={() => setPeriod('all')} />
-                <Chip label="이번 주" selected={period === 'week'} onPress={() => setPeriod('week')} />
-                <Chip label="이번 달" selected={period === 'month'} onPress={() => setPeriod('month')} />
+                <Chip
+                  label={periodCounts.all ? `전체 ${periodCounts.all}` : '전체'}
+                  selected={period === 'all'}
+                  onPress={() => setPeriod('all')} />
+                <Chip
+                  label={periodCounts.today ? `오늘 ${periodCounts.today}` : '오늘'}
+                  selected={period === 'today'}
+                  onPress={() => setPeriod('today')} />
+                <Chip
+                  label={periodCounts.week ? `이번 주 ${periodCounts.week}` : '이번 주'}
+                  selected={period === 'week'}
+                  onPress={() => setPeriod('week')} />
+                <Chip
+                  label={periodCounts.month ? `이번 달 ${periodCounts.month}` : '이번 달'}
+                  selected={period === 'month'}
+                  onPress={() => setPeriod('month')} />
                 <Chip
                   icon={projectFilter !== 'all' && projectFilter !== 'inbox' ? (projectMeta[projectFilter]?.icon ?? 'hash') : 'folder'}
                   color={projectFilter !== 'all' && projectFilter !== 'inbox' ? listColor(projectMeta[projectFilter]?.color, isDark) : undefined}
@@ -441,8 +506,8 @@ export default function Completed() {
                 })}
               </SectionCard>
             ))}</View>}
-            {total > shown ? (
-              <Pressable accessibilityRole="button" onPress={() => setShown((count) => count + PAGE)} style={{ padding: space.lg, alignItems: 'center' }}>
+            {total > effectiveShown ? (
+              <Pressable accessibilityRole="button" onPress={() => setPageState({ key: filterKey, count: effectiveShown + PAGE })} style={{ padding: space.lg, alignItems: 'center' }}>
                 <Txt variant="smallStrong" tone="accent">더 보기</Txt>
               </Pressable>
             ) : null}

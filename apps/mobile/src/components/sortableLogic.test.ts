@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  applyEdgeInsets, clampDragOffset, classifyRelease, DRAG_BOUND_OVERSHOOT, EDGE_SPEED_MAX, EDGE_SPEED_MIN, EDGE_START_SLOP, EDGE_ZONE, edgeScrollStep, HOLD_SLOP, HOLD_TOLERANCE, isListBoundaryReached, isPressBlocked, leftHold, moveItem, nextScroll, settleDistance, slotFor, TAP_GUARD_MS, travelOf,
+  applyEdgeInsets, clampDragOffset, classifyRelease, DRAG_BOUND_OVERSHOOT, DROP_SETTLE_MS, EDGE_SPEED_MAX, EDGE_SPEED_MIN, EDGE_START_SLOP, EDGE_ZONE, edgeScrollStep, HOLD_SLOP, HOLD_TOLERANCE, isListBoundaryReached, isPressBlocked, leftHold, moveItem, nextScroll, resolvePendingMove, settleDistance, slotFor, TAP_GUARD_MS, travelOf,
 } from './sortableLogic.ts';
 
 const rows = [50, 50, 80, 50];
@@ -58,7 +58,8 @@ test('travelOf is the straight-line distance', () => {
   assert.equal(travelOf(3, 4), 5);
 });
 
-test('taps are blocked while a row is held and briefly after release', () => {
+test('taps are blocked while a row is held and at least until the drop settles', () => {
+  assert.ok(TAP_GUARD_MS >= DROP_SETTLE_MS, 'tap guard must outlast drop settle timer');
   assert.equal(isPressBlocked({ activeIndex: -1, endedAt: 0 }, 1_000), false);
   assert.equal(isPressBlocked({ activeIndex: 2, endedAt: 0 }, 1_000), true);
   assert.equal(isPressBlocked({ activeIndex: -1, endedAt: 1_000 }, 1_000 + TAP_GUARD_MS - 1), true);
@@ -71,6 +72,12 @@ test('moveItem moves one item and leaves bad moves alone', () => {
   const same = ['a', 'b'];
   assert.equal(moveItem(same, 1, 1), same);
   assert.equal(moveItem(same, 0, 5), same);
+});
+
+test('resolvePendingMove maps a pending drop by keys across concurrent list edits', () => {
+  assert.deepEqual(resolvePendingMove(['x', 'a', 'b', 'c'], 'a', 'c'), { from: 1, to: 3 });
+  assert.equal(resolvePendingMove(['a', 'b'], 'a', 'a'), null);
+  assert.equal(resolvePendingMove(['b', 'c'], 'a', 'c'), null);
 });
 
 test('a finger may wander up to HOLD_TOLERANCE before the pick-up, more than the 8 dp touch slop', () => {

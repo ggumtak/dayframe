@@ -1,10 +1,10 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { type RefObject, useCallback, useMemo, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector, RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { EmptyUpcoming } from '@/components/art';
-import { MonthCalendar } from '@/components/MonthCalendar';
+import { type DayDotMeta, MonthCalendar } from '@/components/MonthCalendar';
 import { YearCalendar } from '@/components/YearCalendar';
 import { Divider, Header, Icon, IconButton, Loading, Screen, SectionCard, Segmented, Txt } from '@/components/ui';
 import { bySchedule, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
@@ -27,12 +27,12 @@ import { weekDays, weekRangeLabel } from '@/features/tasks/weekNav';
 import { TaskSelectionContext, useTaskSelection, useTaskSelectionContext } from '@/features/tasks/useTaskSelection';
 import { useMinute } from '@/lib/clock';
 import {
-  deviceTimeZone, dueDate, formatDate, logicalToday, Temporal, weekdayName,
+  deviceTimeZone, dueBucket, dueDate, formatDate, logicalToday, Temporal, weekdayName, weekStart,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { gridColumns } from '@/lib/layout';
 import { useLayout } from '@/lib/layoutContext';
-import { datePhrase, occurrenceDates } from '@/lib/occurrences';
+import { occurrenceDates } from '@/lib/occurrences';
 import { usePersistentState } from '@/lib/persist';
 import { nextOccurrence, type Task } from '@/lib/shared';
 import { useTabScrollTop } from '@/lib/tabScroll';
@@ -45,17 +45,6 @@ const VIEW_ORDER: readonly UpcomingView[] = ['week', 'month', 'year'];
 const isUpcomingView = (value: string): value is UpcomingView => value === 'week' || value === 'month' || value === 'year';
 const taskIdOf = (task: Task) => task.id;
 const BEYOND_PREVIEW_DAYS = 30;
-
-function taskBucket(
-  task: Pick<Task, 'due_at' | 'timezone'>,
-  dayStartHour: number,
-  nowInstant: Temporal.Instant,
-): 'none' | 'overdue' | 'today' | 'upcoming' {
-  const date = dueDate(task);
-  if (!date) return 'none';
-  const order = Temporal.PlainDate.compare(date, logicalToday(task.timezone, dayStartHour, nowInstant));
-  return order < 0 ? 'overdue' : order === 0 ? 'today' : 'upcoming';
-}
 
 export default function Upcoming() {
   const { colors } = useTheme();
@@ -98,12 +87,16 @@ export default function Upcoming() {
   const overdueOpen = !useTodayFoldedGroups(todayKey).has('overdue-rows');
   const now = useMemo(() => Temporal.PlainDate.from(todayKey), [todayKey]);
 
-  // The floating + adds to the day in view: the picked day of the week strip or of the calendar.
+  // The floating + adds to the day in view: the picked day of the week strip or of the calendar (today or future only).
   const focusDay = view === 'month' ? monthDay : view === 'week' ? picked : null;
-  useScreenDefaults({ initialText: focusDay ? datePhrase(Temporal.PlainDate.from(focusDay), now) + ' ' : undefined });
+  const canAddFocusDay = !!focusDay && Temporal.PlainDate.compare(Temporal.PlainDate.from(focusDay), now) >= 0;
+  useScreenDefaults({
+    dueToday: canAddFocusDay ? true : undefined,
+    dueDate: canAddFocusDay ? focusDay : undefined,
+  });
   const addOn = useCallback((date: Temporal.PlainDate) => {
-    quickAdd.open({ initialText: datePhrase(date, now) + ' ' });
-  }, [quickAdd, now]);
+    quickAdd.open({ dueToday: true, dueDate: date.toString() });
+  }, [quickAdd]);
 
   // The calendar widget opens a day here; `at` differs on every tap, so the same day can be opened twice.
   const params = useLocalSearchParams<{ view?: string; date?: string; at?: string }>();
@@ -111,12 +104,18 @@ export default function Upcoming() {
   const [appliedLink, setAppliedLink] = useState('||');
   if (link !== appliedLink) {
     setAppliedLink(link);
-    if (params.view === 'month') setView('month');
     if (params.date && /^\d{4}-\d{2}-\d{2}$/.test(params.date)) {
       setMonthDay(params.date);
       setCalendarMonth(null);
     }
   }
+  const appliedViewLinkRef = useRef('||');
+  useEffect(() => {
+    if (link === appliedViewLinkRef.current) return;
+    appliedViewLinkRef.current = link;
+    if (params.view === 'month') setStoredView('month');
+  }, [link, params.view, setStoredView]);
+
   const shownMonth = calendarMonth ?? (monthDay ? monthDay.slice(0, 7) : now.toPlainYearMonth().toString());
   const showMonth = useCallback((next: Temporal.PlainYearMonth) => {
     setCalendarMonth(next.toString());
@@ -131,7 +130,7 @@ export default function Upcoming() {
 
   const overdue = useMemo(
     () => withoutNestedSubtasks(
-      tasks.filter((item) => taskBucket(item, prefs.dayStartHour, nowInstant) === 'overdue'),
+      tasks.filter((item) => dueBucket(item, prefs.dayStartHour, nowInstant) === 'overdue'),
     ).sort(bySchedule),
     [tasks, prefs.dayStartHour, nowInstant],
   );
@@ -384,6 +383,20 @@ export default function Upcoming() {
     { priority: KEY_PRIORITY.screen, enabled: isFocused && !anySheetOpen },
   );
 
+  const focusDayInWeek = useCallback((date: Temporal.PlainDate) => {
+    haptic.tap();
+    const targetKey = date.toString();
+    if (selected === targetKey) {
+      setPicked(null);
+      return;
+    }
+    const baseWeekStart = weekStart(now, prefs.startOfWeek);
+    const targetWeekStart = weekStart(date, prefs.startOfWeek);
+    const diffWeeks = Math.round(baseWeekStart.until(targetWeekStart, { largestUnit: 'days' }).days / 7);
+    setWeekOffset(diffWeeks);
+    setPicked(targetKey);
+  }, [selected, now, prefs.startOfWeek]);
+
   return (
     <TaskSelectionContext.Provider value={selection}><Screen>
       <Header
@@ -409,7 +422,7 @@ export default function Upcoming() {
           onPickMonth={openMonth} refreshing={refreshing} onRefresh={refresh} />
       ) : view === 'month' ? (
         <MonthView
-          key={appliedLink} scrollRef={monthScroll} model={model} tasks={tasks} today={now} timeFormat={prefs.timeFormat}
+          scrollRef={monthScroll} model={model} tasks={tasks} today={now} timeFormat={prefs.timeFormat}
           month={shownMonth} onMonthChange={showMonth} selected={monthDay}
           onSelect={setMonthDay} onAdd={addOn} refreshing={refreshing} onRefresh={refresh}
           keyboardActive={isFocused && view === 'month' && !anySheetOpen}
@@ -428,7 +441,7 @@ export default function Upcoming() {
             <Txt variant="smallStrong" tone="muted" tabular style={{ flex: 1, textAlign: 'center' }}>
               {weekRangeLabel(week, now)}
             </Txt>
-            {weekOffset !== 0 ? (
+            {weekOffset !== 0 || (selected !== null && selected !== todayKey) ? (
               <Pressable
                 accessibilityRole="button" accessibilityLabel="이번 주로 돌아가기" hitSlop={8}
                 onPress={() => {
@@ -458,10 +471,19 @@ export default function Upcoming() {
                 const isToday = date.equals(now);
                 const isPast = Temporal.PlainDate.compare(date, now) < 0;
                 const entry = weekMap.get(key);
-                const count = (entry?.real.length ?? 0) + (entry?.previews.length ?? 0);
-                // Busy days get one or two grey dots: red is kept for overdue, and weekends are not coloured.
-                const dotNum = count >= 3 ? 2 : count >= 1 ? 1 : 0;
-                const dotColor = colors.textMuted;
+                const real = entry?.real.length ?? 0;
+                const preview = entry?.previews.length ?? 0;
+                const count = real + preview;
+                const isOverdueDay = isPast && real > 0;
+                // Match MonthCalendar's dot language: danger red for overdue past days, solid muted for real tasks,
+                // hollow ring for future repeat-only previews.
+                const dotKinds: ('overdue' | 'real' | 'preview')[] = isOverdueDay
+                  ? (real >= 3 ? ['overdue', 'overdue'] : ['overdue'])
+                  : real > 0
+                    ? (real >= 3 ? ['real', 'real'] : preview > 0 ? ['real', 'preview'] : ['real'])
+                    : preview > 0
+                      ? (preview >= 3 ? ['preview', 'preview'] : ['preview'])
+                      : [];
                 return (
                   <Pressable
                     key={key} accessibilityRole="button" accessibilityState={{ selected: active }}
@@ -485,8 +507,14 @@ export default function Upcoming() {
                       </Txt>
                     </View>
                     <View style={styles.dotRow}>
-                      {dotNum > 0 ? Array.from({ length: dotNum }, (_, i) => (
-                        <View key={i} style={[styles.dot, { backgroundColor: dotColor }]} />
+                      {dotKinds.length > 0 ? dotKinds.map((kind, i) => (
+                        <View
+                          key={i}
+                          style={
+                            kind === 'preview'
+                              ? [styles.dotHollow, { borderColor: colors.textFaint }]
+                              : [styles.dot, { backgroundColor: kind === 'overdue' ? colors.danger : colors.textMuted }]
+                          } />
                       )) : <View style={[styles.dot, { backgroundColor: 'transparent' }]} />}
                     </View>
                   </Pressable>
@@ -494,6 +522,21 @@ export default function Upcoming() {
               })}
             </View>
           </GestureDetector>
+
+          {selected ? (
+            <View style={styles.filterBar}>
+              <View style={{ flex: 1 }} />
+              <Pressable
+                accessibilityRole="button" accessibilityLabel="주간 전체 보기" hitSlop={10}
+                onPress={() => {
+                  haptic.tap();
+                  setPicked(null);
+                }}
+                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
+                <Txt variant="smallStrong" tone="accent">전체 보기</Txt>
+              </Pressable>
+            </View>
+          ) : null}
 
           {isLoading ? <Loading /> : (
             <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
@@ -524,6 +567,7 @@ export default function Upcoming() {
                   const title = dayTitle(date, now);
                   const total = day.real.length + day.previews.length;
                   const canAdd = Temporal.PlainDate.compare(date, now) >= 0;
+                  const isPastDay = Temporal.PlainDate.compare(date, now) < 0;
                   if (total === 0) {
                     if (canAdd) {
                       return (
@@ -551,8 +595,26 @@ export default function Upcoming() {
                   }
                   return (
                     <SectionCard
-                      key={day.key} title={title} count={total} titleTone={date.equals(now) ? 'default' : undefined}
-                      action={canAdd ? <AddButton date={date} onPress={() => addOn(date)} /> : undefined}>
+                      key={day.key}
+                      header={(
+                        <View style={styles.dayCardHeader}>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`${title}, 일정 ${total}개${selected === day.key ? ', 전체 보기' : ', 이 날만 보기'}`}
+                            onPress={() => focusDayInWeek(date)}
+                            style={({ pressed }) => [styles.dayCardTitleBtn, pressed && { opacity: 0.6 }]}>
+                            <Txt
+                              variant="eyebrow"
+                              tone={isPastDay ? 'danger' : date.equals(now) ? 'default' : 'muted'}
+                              numberOfLines={1}
+                              style={{ flexShrink: 1 }}>
+                              {title}
+                            </Txt>
+                            <Txt variant="meta" tone="faint" tabular>{total}</Txt>
+                          </Pressable>
+                          {canAdd ? <AddButton date={date} onPress={() => addOn(date)} /> : null}
+                        </View>
+                      )}>
                       {day.real.length ? <TaskRows model={model} tasks={day.real} hideDate focusedTaskId={weekCursor.focusedId} /> : null}
                       {day.real.length > 0 && day.previews.length > 0 ? <Divider inset={space.lg} /> : null}
                       {day.previews.map((task, index) => (
@@ -610,20 +672,25 @@ const styles = StyleSheet.create({
   weekNav: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingHorizontal: space.md, paddingBottom: 2 },
   todayPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
   week: { flexDirection: 'row', paddingHorizontal: space.sm, paddingBottom: space.sm },
+  filterBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: CARD_INSET + space.lg, paddingBottom: space.xs },
   cards: { gap: CARD_GAP, paddingTop: 2 },
   calendarCard: { paddingHorizontal: space.xs, paddingVertical: space.xs },
+  dayCardHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 38 },
+  dayCardTitleBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 38, minWidth: 0 },
   addBtn: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', marginRight: -space.sm },
   monthBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: CARD_INSET + space.lg, paddingVertical: space.sm },
   // A day with nothing on it: one quiet line on the canvas between the cards, no card of its own.
   freeDay: { flexDirection: 'row', alignItems: 'center', minHeight: 36, paddingLeft: CARD_INSET + space.lg, paddingRight: CARD_INSET + space.sm },
   day: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 4 },
   dayNumber: { width: 34, height: 34, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  dotRow: { flexDirection: 'row', gap: 2, height: 4, alignItems: 'center' },
+  dotRow: { flexDirection: 'row', gap: 2.5, height: 5, alignItems: 'center' },
   dot: { width: 4, height: 4, borderRadius: 2 },
+  dotHollow: { width: 5, height: 5, borderRadius: 2.5, borderWidth: 1.2, backgroundColor: 'transparent' },
 });
 
 /**
- * A month at a glance. Density dots mark workload per day (repeats included); swipe left/right to change months.
+ * A month at a glance. Density dots mark workload per day (real tasks solid, repeat previews hollow, overdue past
+ * days in danger red); swipe left/right to change months.
  */
 function MonthView({
   scrollRef, model, tasks, today: now, timeFormat, month: monthKey, onMonthChange, selected, onSelect, onAdd, refreshing, onRefresh,
@@ -646,6 +713,9 @@ function MonthView({
   const selection = useTaskSelectionContext();
   const picked = useMemo(() => (selected ? Temporal.PlainDate.from(selected) : null), [selected]);
   const month = useMemo(() => Temporal.PlainYearMonth.from(monthKey), [monthKey]);
+  const isCurrentMonth = month.equals(now.toPlainYearMonth());
+  const monthLabel = month.year !== now.year ? `${month.year}년 ${month.month}월` : `${month.month}월`;
+
   const days = useMemo(() => {
     const shown = Temporal.PlainYearMonth.from(monthKey);
     const first = shown.toPlainDate({ day: 1 });
@@ -670,11 +740,21 @@ function MonthView({
     return map;
   }, [tasks, monthKey, now]);
 
-  const dotCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    days.forEach((entry, key) => counts.set(key, entry.real.length + entry.previews.length));
-    return counts;
-  }, [days]);
+  const dayDots = useMemo(() => {
+    const map = new Map<string, DayDotMeta>();
+    days.forEach((entry, key) => {
+      const real = entry.real.length;
+      const preview = entry.previews.length;
+      if (real === 0 && preview === 0) return;
+      const isPast = Temporal.PlainDate.compare(Temporal.PlainDate.from(key), now) < 0;
+      map.set(key, {
+        real,
+        preview,
+        overdue: isPast && real > 0,
+      });
+    });
+    return map;
+  }, [days, now]);
 
   const listed = useMemo(() => {
     const keys = [...days.keys()].filter((key) => !selected || key === selected).sort();
@@ -777,19 +857,21 @@ function MonthView({
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
         <SectionCard style={styles.calendarCard}>
           <MonthCalendar
-            initial={picked ?? now} month={month} selected={picked} today={now} dotCounts={dotCounts}
+            initial={picked ?? now} month={month} selected={picked} today={now} dayDots={dayDots}
             onMonthChange={onMonthChange}
             onSelect={(date) => onSelect(date.toString() === selected ? null : date.toString())}
             onLongPress={(date) => {
               onSelect(date.toString());
-              onAdd(date);
+              if (Temporal.PlainDate.compare(date, now) >= 0) {
+                onAdd(date);
+              }
             }} />
         </SectionCard>
         <View style={[styles.monthBar, !picked && { paddingTop: 0 }]}>
           <View style={{ flex: 1 }} />
           {picked ? (
             <Pressable
-              accessibilityRole="button" accessibilityLabel="이번 달 전체 보기" hitSlop={10}
+              accessibilityRole="button" accessibilityLabel={`${monthLabel} 전체 보기`} hitSlop={10}
               onPress={() => {
                 haptic.tap();
                 onSelect(null);
@@ -802,7 +884,9 @@ function MonthView({
         {listed.length === 0 ? (
           <View style={styles.emptyMonth}>
             <EmptyUpcoming size={MONTH_EMPTY_ART} />
-            <Txt variant="small" tone="muted">이번 달에는 예정된 일정이 없습니다.</Txt>
+            <Txt variant="small" tone="muted">
+              {isCurrentMonth ? '이번 달에는 예정된 일정이 없습니다.' : `${monthLabel}에는 예정된 일정이 없습니다.`}
+            </Txt>
           </View>
         ) : (
           <View style={styles.cards}>
@@ -847,7 +931,7 @@ function YearView({ scrollRef, tasks, year, today: now, onYearChange, onPickMont
 }) {
   const { colors } = useTheme();
   const { column } = useLayout();
-  const counts = useMemo(() => yearCounts(tasks, year, nextOccurrence), [tasks, year]);
+  const counts = useMemo(() => yearCounts(tasks, year, nextOccurrence, now), [tasks, year, now]);
   // Three months a row on a phone; four in a tablet's column, so a landscape screen shows the year in three rows.
   const columns = column.maxWidth === undefined ? 3 : gridColumns(column.width - 2 * space.lg, 150, 3, 6, 20);
   return (

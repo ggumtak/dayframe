@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { AppSwitch, Button, Chip, Icon, IconButton, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import type { TimeFormat } from '@/features/settings/prefs';
@@ -75,18 +75,30 @@ function previewNextOccurrence(
   localTime: string | null,
   timeFormat: TimeFormat,
   dayStartHour: number,
+  count = 3,
 ): string | null {
   if (!rule) return null;
   try {
     const now = Temporal.Now.instant();
-    const anchorAt = dueAt ?? instantFor(logicalToday(timezone, dayStartHour), null, timezone);
-    const floor = mode === 'completion'
+    let anchorAt = dueAt ?? instantFor(logicalToday(timezone, dayStartHour), null, timezone);
+    let floor = mode === 'completion'
       ? now
       : dueAt && Temporal.Instant.compare(Temporal.Instant.from(dueAt), now) > 0
         ? Temporal.Instant.from(dueAt)
         : now;
-    const next = nextOccurrence(rule, timezone, anchorAt, floor, allDay, localTime, mode);
-    return formatDue({ due_at: next, timezone, all_day: allDay }, timeFormat);
+    const dates: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const next = nextOccurrence(rule, timezone, anchorAt, floor, allDay, localTime, mode);
+      const formatted = formatDue(
+        { due_at: next, timezone, all_day: i === 0 ? allDay : true },
+        timeFormat,
+        dayStartHour,
+      );
+      if (formatted) dates.push(formatted);
+      floor = Temporal.Instant.from(next);
+      if (mode === 'completion') anchorAt = next;
+    }
+    return dates.length > 0 ? dates.join(' · ') : null;
   } catch {
     return null;
   }
@@ -162,6 +174,7 @@ function RepeatPickerContent({
   onSelect: (rule: string | null, mode: RecurrenceMode) => void;
 }) {
   const { colors } = useTheme();
+  const { height } = useWindowDimensions();
   const { timeFormat, dayStartHour } = usePersonalPrefs();
   const initialParsed = (() => {
     if (!currentRule) return { frequency: 'WEEKLY' as Freq, interval: 1, weekdays: [] as DayCode[], lastDay: false };
@@ -183,6 +196,7 @@ function RepeatPickerContent({
 
   const customRule = buildRRule(frequency, interval, weekdays, lastDay);
   const unitLabel = frequency === 'DAILY' ? '일' : frequency === 'WEEKLY' ? '주' : frequency === 'MONTHLY' ? '개월' : '년';
+  const modeChanged = !!currentRule && mode !== currentMode;
 
   const presetNextPreview = useMemo(
     () => previewNextOccurrence(currentRule, mode, timezone, dueAt, allDay, localTime, timeFormat, dayStartHour),
@@ -192,6 +206,9 @@ function RepeatPickerContent({
     () => previewNextOccurrence(customRule, mode, timezone, dueAt, allDay, localTime, timeFormat, dayStartHour),
     [customRule, mode, timezone, dueAt, allDay, localTime, timeFormat, dayStartHour],
   );
+
+  const presetsMaxHeight = Math.min(340, Math.max(180, height * (modeChanged ? 0.36 : 0.44)));
+  const customMaxHeight = Math.min(440, Math.max(220, height * 0.56));
 
   const toggleDay = (code: DayCode) => {
     haptic.tap();
@@ -229,12 +246,21 @@ function RepeatPickerContent({
         <View style={{ gap: space.sm, marginTop: space.sm }}>
           {presetNextPreview ? (
             <View style={[styles.previewRow, { backgroundColor: colors.surfaceMuted }]}>
-              <Icon name="calendar" size={14} color={colors.textMuted} />
-              <Txt variant="small" tone="muted">다음 반복:</Txt>
-              <Txt variant="smallStrong" tabular>{presetNextPreview}</Txt>
+              <View style={styles.previewIcon}>
+                <Icon name="calendar" size={14} color={colors.textMuted} />
+              </View>
+              <Txt variant="caption" tone="muted" tabular style={{ flex: 1 }}>
+                다음 예정: <Txt variant="caption" style={{ fontWeight: '700' }} tabular>{presetNextPreview}</Txt>
+              </Txt>
             </View>
           ) : null}
-          <ScrollView style={{ maxHeight: 330 }} showsVerticalScrollIndicator={false}>
+          {modeChanged ? (
+            <Button
+              label={mode === 'completion' ? '완료일 기준으로 적용' : '예정일 기준으로 적용'}
+              onPress={() => onSelect(currentRule, mode)}
+              style={{ minHeight: 44 }} />
+          ) : null}
+          <ScrollView style={{ maxHeight: presetsMaxHeight }} showsVerticalScrollIndicator={false}>
             {repeatOptions.map((item) => {
               const active = currentRule === item.rule && (item.rule === null || currentMode === mode);
               const label = item.rule && mode === 'completion'
@@ -250,7 +276,7 @@ function RepeatPickerContent({
           </ScrollView>
         </View>
       ) : (
-        <ScrollView style={{ maxHeight: 400, marginTop: space.md }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <ScrollView style={{ maxHeight: customMaxHeight, marginTop: space.md }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={{ gap: space.md }}>
             <View style={{ flexDirection: 'row', gap: 6 }}>
               {([
@@ -319,7 +345,7 @@ function RepeatPickerContent({
                 <Txt variant="smallStrong">{describeRecurrence(customRule, mode) ?? customRule}</Txt>
               </View>
               {customNextPreview ? (
-                <Txt variant="meta" tone="muted" tabular>다음 반복: {customNextPreview}</Txt>
+                <Txt variant="caption" tone="muted" tabular style={{ textAlign: 'center' }}>다음 예정: {customNextPreview}</Txt>
               ) : null}
             </View>
 
@@ -349,9 +375,10 @@ const styles = StyleSheet.create({
     flex: 1, height: 38, borderRadius: radius.md, borderWidth: 1, alignItems: 'center', justifyContent: 'center',
   },
   previewRow: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    flexDirection: 'row', alignItems: 'flex-start', gap: 6,
     borderRadius: radius.md, paddingVertical: 8, paddingHorizontal: space.md,
   },
+  previewIcon: { marginTop: 2 },
   preview: {
     alignItems: 'center', justifyContent: 'center', gap: 4,
     borderRadius: radius.md, paddingVertical: 10, paddingHorizontal: space.md,

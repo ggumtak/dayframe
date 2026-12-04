@@ -9,7 +9,7 @@ import { haptic } from '@/lib/haptics';
 import { elevation, useTheme } from '@/theme';
 
 import {
-  applyEdgeInsets, clampDragOffset, classifyRelease, DEFAULT_ROW_HEIGHT, DRAG_BOUND_OVERSHOOT, EDGE_START_SLOP, EDGE_ZONE, type EdgeInsets, edgeScrollStep, HOLD_DELAY_MS, isListBoundaryReached, isPressBlocked, leftHold, moveItem, nextScroll, type PressGuardState, settleDistance, slotFor, travelOf,
+  applyEdgeInsets, clampDragOffset, classifyRelease, DEFAULT_ROW_HEIGHT, DRAG_BOUND_OVERSHOOT, DROP_SETTLE_MS, EDGE_START_SLOP, EDGE_ZONE, type EdgeInsets, edgeScrollStep, HOLD_DELAY_MS, isListBoundaryReached, isPressBlocked, leftHold, moveItem, nextScroll, type PressGuardState, resolvePendingMove, settleDistance, slotFor, travelOf,
 } from './sortableLogic';
 
 /** A swipeable row handle that can be closed programmatically when another row opens or a drag begins. */
@@ -36,7 +36,7 @@ export function unregisterOpenSwipe(target: CloseableSwipe): void {
   if (activeSwipe === target) activeSwipe = null;
 }
 
-/** Closes whichever swipeable row is currently open (e.g. when a drag starts). */
+/** Closes whichever swipeable row is currently open (e.g. when a drag or scroll starts). */
 export function closeActiveSwipe(): void {
   const current = activeSwipe;
   activeSwipe = null;
@@ -46,6 +46,11 @@ export function closeActiveSwipe(): void {
   } catch {
     // Row may already be unmounting.
   }
+}
+
+/** Closes any open swipeable row other than `except` (e.g. when tapping another row). */
+export function closeOtherOpenSwipe(except?: CloseableSwipe): void {
+  if (activeSwipe && activeSwipe !== except) closeActiveSwipe();
 }
 
 export interface SortScrollOptions {
@@ -79,11 +84,13 @@ export const SortScrollContext = createContext<SortScroll | null>(null);
 
 /** Grace window (ms) after auto-scroll stops so lagging in-flight native `onScroll` events do not overwrite `metrics.current.y`. */
 const AUTO_SCROLL_SETTLE_MS = 80;
+/** Minimum vertical scroll movement (dp) before an open swipeable row is dismissed automatically. */
+const SWIPE_CLOSE_SCROLL_DP = 4;
 
 /**
  * Everything a screen needs to host sortable lists in its ScrollView:
  * `<SortScrollContext.Provider value={context}><ScrollView ref={ref} scrollEnabled={scrollEnabled}
- * onScroll={onScroll} onLayout={onLayout} onContentSizeChange={onContentSizeChange} scrollEventThrottle={16} …>`.
+ * onScroll={onScroll} onScrollBeginDrag={onScrollBeginDrag} onLayout={onLayout} onContentSizeChange={onContentSizeChange} scrollEventThrottle={16} …>`.
  * The last two keep how far the list can scroll known before the owner has scrolled it at all, which a held row needs
  * to scroll it down from the top.
  */
@@ -93,6 +100,7 @@ export function useSortScroll(ref?: RefObject<ScrollViewInstance | null>, option
   const metrics = useRef({ y: 0, max: 0, content: 0, viewport: 0 });
   const autoScrolling = useRef(false);
   const autoScrollUntil = useRef(0);
+  const swipeScrollOrigin = useRef<number | null>(null);
   const scrollLockCount = useRef(0);
   const [scrollEnabled, setScrollEnabledState] = useState(true);
 
@@ -136,13 +144,28 @@ export function useSortScroll(ref?: RefObject<ScrollViewInstance | null>, option
     };
   }, []);
 
+  const onScrollBeginDrag = useCallback(() => {
+    swipeScrollOrigin.current = null;
+    closeActiveSwipe();
+  }, []);
+
   const onScroll = useCallback(({ nativeEvent: e }: NativeSyntheticEvent<NativeScrollEvent>) => {
     const next: Partial<{ y: number; content: number; viewport: number }> = {
       content: e.contentSize.height,
       viewport: e.layoutMeasurement.height,
     };
     if (!autoScrolling.current && Date.now() >= autoScrollUntil.current) {
-      next.y = e.contentOffset.y;
+      const nextY = e.contentOffset.y;
+      if (activeSwipe) {
+        if (swipeScrollOrigin.current === null) swipeScrollOrigin.current = metrics.current.y;
+        if (Math.abs(nextY - swipeScrollOrigin.current) > SWIPE_CLOSE_SCROLL_DP) {
+          swipeScrollOrigin.current = null;
+          closeActiveSwipe();
+        }
+      } else {
+        swipeScrollOrigin.current = null;
+      }
+      next.y = nextY;
     }
     update(next);
   }, [update]);
@@ -152,10 +175,13 @@ export function useSortScroll(ref?: RefObject<ScrollViewInstance | null>, option
   const resetScroll = useCallback((y = 0) => {
     autoScrolling.current = false;
     autoScrollUntil.current = 0;
-    update({ y: Math.max(0, y) });
-  }, [update]);
+    swipeScrollOrigin.current = null;
+    const clamped = Math.max(0, y);
+    update({ y: clamped });
+    scrollRef.current?.scrollTo({ y: clamped, animated: false });
+  }, [scrollRef, update]);
 
-  return { ref: scrollRef, metrics, context, scrollEnabled, onScroll, onLayout, onContentSizeChange, resetScroll };
+  return { ref: scrollRef, metrics, context, scrollEnabled, onScroll, onScrollBeginDrag, onLayout, onContentSizeChange, resetScroll };
 }
 
 /** What a row's content (TaskRow) can ask of the sortable list around it. */
@@ -223,8 +249,10 @@ interface Guard {
   end: () => void;
 }
 
-function SortableRow({ itemKey, index, count, drag, guard, enabled, onCancelDrop, onScheduleDrop, onMeasure, onHold, detail, children }: {
+function SortableRow({ itemKey, index, count, drag, guard, enabled, isSettlingDrop, onCancelDrop, onScheduleDrop, onMeasure, onHold, detail, children }: {
   itemKey: string; index: number; count: number; drag: Drag; guard: Guard; enabled: boolean;
+  /** True while a prior drop is still sliding/committing so a rapid drag cannot discard it. */
+  isSettlingDrop: () => boolean;
   /** Moves with the row but sits outside its long-press detector (a task's inline subtasks). */
   detail?: ReactNode;
   onCancelDrop: () => void;
@@ -382,8 +410,8 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, onCancelDrop
       .runOnJS(true)
       .onStart((event) => {
         clearHold();
-        // Reject if another row is already being dragged or the other gesture on this row already owns it.
-        if ((guard.state.activeIndex !== -1 && guard.state.activeIndex !== index) || (owner.current !== null && owner.current !== kind)) {
+        // Reject if another row is already being dragged, a drop is still settling, or the other gesture owns this row.
+        if (isSettlingDrop() || (guard.state.activeIndex !== -1 && guard.state.activeIndex !== index) || (owner.current !== null && owner.current !== kind)) {
           return;
         }
         trace?.(`${kind} start row=${index} t=${Date.now()}`);
@@ -397,7 +425,6 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, onCancelDrop
           return;
         }
         owner.current = kind;
-        onCancelDrop();
         haptic.medium();
         guard.begin(index);
         lockScroll();
@@ -671,6 +698,8 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
   const order = keys.join('|');
   const dropTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fallbackResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDrop = useRef<{ fromKey: string; toKey: string } | null>(null);
+  const dropCommitted = useRef(false);
   const latest = useRef({ items, keys, onReorder });
 
   // The tap guard and drag flag live outside React state, so holding a row re-renders only the rows that listen.
@@ -706,7 +735,7 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
     latest.current = { items, keys, onReorder };
   });
 
-  const cancelDrop = useCallback(() => {
+  const clearTimers = useCallback(() => {
     if (dropTimer.current) {
       clearTimeout(dropTimer.current);
       dropTimer.current = null;
@@ -717,7 +746,60 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
     }
   }, []);
 
-  useEffect(() => cancelDrop, [cancelDrop]);
+  const resetTransforms = useCallback(() => {
+    dropCommitted.current = false;
+    active.set(-1);
+    target.set(-1);
+    offset.set(0);
+  }, [active, offset, target]);
+
+  const commitPendingDrop = useCallback(() => {
+    const pending = pendingDrop.current;
+    if (!pending) return false;
+    pendingDrop.current = null;
+    if (dropTimer.current) {
+      clearTimeout(dropTimer.current);
+      dropTimer.current = null;
+    }
+    const { items: currentItems, keys: currentKeys, onReorder: reorder } = latest.current;
+    const resolved = resolvePendingMove(currentKeys, pending.fromKey, pending.toKey);
+    if (!resolved) {
+      resetTransforms();
+      return false;
+    }
+    const next = moveItem(currentItems, resolved.from, resolved.to);
+    if (next === currentItems) {
+      resetTransforms();
+      return false;
+    }
+    dropCommitted.current = true;
+    // Commit reorder before clearing transforms; useLayoutEffect([order]) clears them right as the new order paints.
+    reorder(next.slice(), currentItems[resolved.from]);
+    // Safety net if the caller rejects or no-ops the reorder so `order` never changes.
+    if (fallbackResetTimer.current) clearTimeout(fallbackResetTimer.current);
+    fallbackResetTimer.current = setTimeout(() => {
+      fallbackResetTimer.current = null;
+      resetTransforms();
+    }, 120);
+    return true;
+  }, [resetTransforms]);
+
+  const isSettlingDrop = useCallback(() => pendingDrop.current !== null || dropCommitted.current, []);
+
+  // Never discard a valid pending or already-committed drop; only clear idle/stale fallback timers.
+  const cancelDrop = useCallback(() => {
+    if (pendingDrop.current) {
+      commitPendingDrop();
+      return;
+    }
+    if (dropCommitted.current) return;
+    clearTimers();
+  }, [clearTimers, commitPendingDrop]);
+
+  useEffect(() => () => {
+    if (pendingDrop.current) commitPendingDrop();
+    clearTimers();
+  }, [clearTimers, commitPendingDrop]);
 
   const syncSizes = useCallback((currentKeys: readonly string[]) => {
     const map = heightByKeyRef.current;
@@ -732,6 +814,17 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
     }
   }, [heights]);
 
+  useLayoutEffect(() => {
+    syncSizes(latest.current.keys);
+    if (pendingDrop.current) {
+      commitPendingDrop();
+      return;
+    }
+    clearTimers();
+    // Rows now sit in their new slots; clear the transforms in the same commit frame to avoid a 1-frame snap-back flash.
+    resetTransforms();
+  }, [order, clearTimers, commitPendingDrop, resetTransforms, syncSizes]);
+
   const measureRow = useCallback((key: string, index: number, height: number) => {
     if (height <= 0) return;
     const prev = heightByKeyRef.current.get(key);
@@ -741,38 +834,23 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
     heights.set(sizesRef.current.slice());
   }, [heights]);
 
-  useLayoutEffect(() => {
-    cancelDrop();
-    syncSizes(latest.current.keys);
-    // Rows now sit in their new slots; clear the transforms in the same commit frame to avoid a 1-frame snap-back flash.
-    active.set(-1);
-    target.set(-1);
-    offset.set(0);
-  }, [order, active, target, offset, cancelDrop, syncSizes]);
-
   const scheduleDrop = useCallback((from: number, to: number) => {
-    cancelDrop();
-    dropTimer.current = setTimeout(() => {
-      dropTimer.current = null;
-      const { items: currentItems, onReorder: reorder } = latest.current;
-      const next = moveItem(currentItems, from, to);
-      if (next === currentItems) {
-        active.set(-1);
-        target.set(-1);
-        offset.set(0);
-        return;
-      }
-      // Commit reorder before clearing transforms; useLayoutEffect([order]) clears them right as the new order paints.
-      reorder(next.slice(), currentItems[from]);
-      // Safety net if the caller rejects or no-ops the reorder so `order` never changes.
+    clearTimers();
+    const currentKeys = latest.current.keys;
+    if (from === to || from < 0 || to < 0 || from >= currentKeys.length || to >= currentKeys.length) {
+      pendingDrop.current = null;
       fallbackResetTimer.current = setTimeout(() => {
         fallbackResetTimer.current = null;
-        active.set(-1);
-        target.set(-1);
-        offset.set(0);
-      }, 120);
-    }, 150);
-  }, [active, cancelDrop, offset, target]);
+        resetTransforms();
+      }, DROP_SETTLE_MS);
+      return;
+    }
+    pendingDrop.current = { fromKey: currentKeys[from], toKey: currentKeys[to] };
+    dropTimer.current = setTimeout(() => {
+      dropTimer.current = null;
+      commitPendingDrop();
+    }, DROP_SETTLE_MS);
+  }, [clearTimers, commitPendingDrop, resetTransforms]);
 
   return (
     <SortableRowContext.Provider value={rowState}>
@@ -782,7 +860,7 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
           return (
             <SortableRow
               key={itemKey} itemKey={itemKey} index={index} count={items.length} drag={drag} guard={guard} enabled={enabled}
-              onCancelDrop={cancelDrop} onScheduleDrop={scheduleDrop} onMeasure={measureRow}
+              isSettlingDrop={isSettlingDrop} onCancelDrop={cancelDrop} onScheduleDrop={scheduleDrop} onMeasure={measureRow}
               onHold={onHold ? () => onHold(item) : undefined} detail={renderDetail?.(item, index)}>
               {renderItem(item, index)}
             </SortableRow>

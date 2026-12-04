@@ -45,8 +45,19 @@ test('natural Korean periods, 반, and suffix AM/PM forms parse cleanly', () => 
   assert.equal(parseTimeInput('9:05 오전'), 9 * 60 + 5);
 });
 
+test('정오, 자정, noon, and midnight parse to 12:00 and 00:00', () => {
+  assert.equal(parseTimeInput('정오'), 12 * 60);
+  assert.equal(parseTimeInput(' 정오 '), 12 * 60);
+  assert.equal(parseTimeInput('자정'), 0);
+  assert.equal(parseTimeInput(' 자정 '), 0);
+  assert.equal(parseTimeInput('noon'), 12 * 60);
+  assert.equal(parseTimeInput('NOON'), 12 * 60);
+  assert.equal(parseTimeInput('midnight'), 0);
+  assert.equal(parseTimeInput('Midnight'), 0);
+});
+
 test('anything that is not a clock time is refused', () => {
-  for (const text of ['', '24:00', '12:60', '2400', '12345', 'soon', '9:300', '-1', '오후 5시 오후', '5:반']) {
+  for (const text of ['', '24:00', '12:60', '2400', '12345', 'soon', '9:300', '-1', '오후 5시 오후', '5:반', '오후 정오', '정오 1시']) {
     assert.equal(parseTimeInput(text), null, text);
   }
   assert.equal(timeInputText(9 * 60 + 5), '09:05');

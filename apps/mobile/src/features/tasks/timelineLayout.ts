@@ -85,11 +85,18 @@ export function assignRowTracks<T extends { startInHour: number; endInHour: numb
   return assigned.map(({ item, track }) => ({ item, track, trackCount }));
 }
 
-/** Computes the height of an hour row given its vertical task tracks and whether it contains focus bars. */
-export function hourRowHeight(taskTrackCount: number, hasFocusTrack: boolean): number {
-  const extraTracks = Math.max(0, taskTrackCount - 1);
-  const focusExtra = hasFocusTrack && taskTrackCount > 0 ? FOCUS_STRIP_HEIGHT + 4 : 0;
-  return BASE_HOUR_HEIGHT + extraTracks * EXTRA_TRACK_HEIGHT + focusExtra;
+/** Computes the height of an hour row given its vertical task tracks and focus track count (or boolean). */
+export function hourRowHeight(taskTrackCount: number, focusTracks: boolean | number): number {
+  const focusTrackCount = typeof focusTracks === 'number' ? Math.max(0, focusTracks) : (focusTracks ? 1 : 0);
+  const extraTaskTracks = Math.max(0, taskTrackCount - 1);
+  if (focusTrackCount === 0) {
+    return BASE_HOUR_HEIGHT + extraTaskTracks * EXTRA_TRACK_HEIGHT;
+  }
+  const focusStep = FOCUS_STRIP_HEIGHT + 4;
+  if (taskTrackCount > 0) {
+    return BASE_HOUR_HEIGHT + extraTaskTracks * EXTRA_TRACK_HEIGHT + focusTrackCount * focusStep;
+  }
+  return BASE_HOUR_HEIGHT + Math.max(0, focusTrackCount - 1) * focusStep;
 }
 
 /** Computes cumulative Y offsets for each visible hour row. */
@@ -104,6 +111,43 @@ export function computeHourOffsets(
     y += heightsByHour.get(hour) ?? BASE_HOUR_HEIGHT;
   }
   return { offsets, totalHeight: y };
+}
+
+/** Resolves start minute-of-day for a repeat preview from `recurrence_local_time`, falling back to `fallbackDueMinutes`. */
+export function previewStartMinutes(
+  task: { all_day?: boolean; recurrence_local_time?: string | null },
+  fallbackDueMinutes: number | null,
+): number | null {
+  if (task.all_day) return null;
+  if (task.recurrence_local_time) {
+    const match = /^(\d{1,2}):(\d{2})/.exec(task.recurrence_local_time.trim());
+    if (match) {
+      const hour = Number(match[1]);
+      const minute = Number(match[2]);
+      if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+        return hour * 60 + minute;
+      }
+    }
+  }
+  return fallbackDueMinutes;
+}
+
+/**
+ * Whether an open timed block on a timeline day is past due relative to logical today:
+ * - past day (`dayOrder < 0`): true
+ * - future day (`dayOrder > 0`): false
+ * - today (`dayOrder === 0`): true when `startMinutes < nowMinutes` (or post-midnight within `dayStartHour` shift).
+ */
+export function isTimelinePastDue(
+  dayOrder: number,
+  startMinutes: number,
+  nowMinutes: number,
+  isPostMidnightLogicalToday = false,
+): boolean {
+  if (dayOrder > 0) return false;
+  if (dayOrder < 0) return true;
+  const effectiveNow = isPostMidnightLogicalToday ? 1440 + nowMinutes : nowMinutes;
+  return startMinutes < effectiveNow;
 }
 
 /** Converts a 2D drag (horizontal = minutes within hour, vertical = hours) into a snapped minute-of-day. */
@@ -128,6 +172,7 @@ export function snapMinutesFromDrag(
 /**
  * Converts a 2D drag (`deltaX` = minutes within hour, `deltaY` = vertical travel including scroll delta) into a
  * snapped minute-of-day using `computeHourOffsets`, handling variable-height multi-track and focus hour rows accurately.
+ * Pass `anchorHour` when dragging a continuation slice rendered on a later hour row than `Math.floor(startMinutes / 60)`.
  */
 export function snapMinutesFromOffsets({
   startMinutes,
@@ -137,6 +182,7 @@ export function snapMinutesFromOffsets({
   visibleHours,
   offsets,
   heightsByHour,
+  anchorHour,
   startRowOffset,
   snapMinutes = 10,
   minMinutes = 0,
@@ -148,18 +194,20 @@ export function snapMinutesFromOffsets({
   visibleHours: readonly number[];
   offsets: ReadonlyMap<number, number>;
   heightsByHour: ReadonlyMap<number, number>;
+  /** Hour row where the dragged slice is rendered (defaults to `Math.floor(startMinutes / 60)`). */
+  anchorHour?: number;
   /** Center Y of the dragged bar inside its starting hour row (defaults to row center). */
   startRowOffset?: number;
   snapMinutes?: number;
   minMinutes?: number;
 }): number {
   const safeLane = Math.max(60, laneWidth);
-  const startHour = Math.floor(startMinutes / 60);
-  const startOffset = offsets.get(startHour);
+  const baseHour = anchorHour ?? Math.floor(startMinutes / 60);
+  const startOffset = offsets.get(baseHour);
   if (visibleHours.length === 0 || startOffset === undefined) {
     return snapMinutesFromDrag(startMinutes, deltaX, deltaY, laneWidth, BASE_HOUR_HEIGHT, snapMinutes, minMinutes);
   }
-  const startHeight = heightsByHour.get(startHour) ?? BASE_HOUR_HEIGHT;
+  const startHeight = heightsByHour.get(baseHour) ?? BASE_HOUR_HEIGHT;
   const anchorInRow = startRowOffset ?? startHeight / 2;
   const targetY = startOffset + anchorInRow + deltaY;
 
@@ -180,7 +228,8 @@ export function snapMinutesFromOffsets({
   }
 
   const minuteDelta = (deltaX / safeLane) * 60;
-  const raw = targetHour * 60 + (startMinutes % 60) + minuteDelta;
+  const hourShift = targetHour - baseHour;
+  const raw = startMinutes + hourShift * 60 + minuteDelta;
   const snapped = Math.round(raw / snapMinutes) * snapMinutes;
   return Math.max(minMinutes, Math.min(24 * 60 - snapMinutes, snapped));
 }

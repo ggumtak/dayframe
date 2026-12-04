@@ -6,25 +6,30 @@ import { Divider, Row, Sheet, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { hideTasks, unhideTasks, useTagNames, useTaskActions, useTaskIndex, withDescendants } from '@/data/tasks';
-import { deferDelete } from './pendingDeletes';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
+import { setTaskReminder, useReminderOverrides } from '@/features/reminders/overrides';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
+import { deferDelete } from './pendingDeletes';
 import { promotedSubtaskInput, rootSiblingsIn } from './subtaskPromotion';
+import type { TaskLink } from './taskChain';
+import { taskLinks } from './taskLinks';
 import { useTaskFlow } from './useTaskFlow';
 
 /**
- * 상위 할 일로 분리: a top-level copy of the subtask in its parent's list, with anything nested under it; the original
- * goes when the undo toast does. Pass the subtask as it should be copied (the task screen passes its unsaved edits).
+ * 상위 할 일로 분리: a top-level copy of the subtask in its parent's list, preserving every open descendant
+ * (including grandchildren), reminders, and task links; the original goes when the undo toast does.
+ * Pass the subtask as it should be copied (the task screen passes its unsaved edits).
  */
 export function usePromoteSubtask() {
   const actions = useTaskActions();
   const tagNames = useTagNames();
   const { byId } = useTaskIndex();
+  const reminderOverrides = useReminderOverrides();
   return useCallback((task: Task) => {
     haptic.success();
     const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
@@ -33,35 +38,85 @@ export function usePromoteSubtask() {
     const owner = (task.parent_task_id ? byId.get(task.parent_task_id) : undefined) ?? completedParent;
     const input = promotedSubtaskInput(task, owner, rootSiblingsIn(open, owner?.project_id ?? null));
     const copyId = actions.create({ input, tagNames: tagNames.get(task.id) });
+
     // The server never changes a task's parent, so the original goes once the toast does (hidden until then) and
-    // anything nested under it moves along under the copy.
-    const nested = open.filter((item) => item.parent_task_id === task.id);
-    for (const child of nested) {
-      actions.create({
-        input: {
-          title: child.title,
-          notes: child.notes,
-          priority: child.priority,
-          timezone: child.timezone,
-          position: child.position,
-          parent_task_id: copyId,
-          ...(child.due_at ? { due_at: child.due_at, all_day: child.all_day } : {}),
-          ...(child.recurrence_rule ? { recurrence_rule: child.recurrence_rule, recurrence_mode: child.recurrence_mode } : {}),
-          ...(child.recurrence_local_time ? { recurrence_local_time: child.recurrence_local_time } : {}),
-          ...(child.duration_minutes ? { duration_minutes: child.duration_minutes } : {}),
-        },
-        tagNames: tagNames.get(child.id),
-      });
+    // the entire open descendant tree (children, grandchildren, ...) is cloned under the copy.
+    const idMap = new Map<string, string>([[task.id, copyId]]);
+    const cloneDescendants = (oldParentId: string, newParentId: string) => {
+      const directChildren = open
+        .filter((item) => item.parent_task_id === oldParentId)
+        .sort((a, b) => a.position - b.position);
+      for (const child of directChildren) {
+        const clonedChildId = actions.create({
+          input: {
+            title: child.title,
+            notes: child.notes,
+            priority: child.priority,
+            timezone: child.timezone,
+            position: child.position,
+            parent_task_id: newParentId,
+            ...(child.due_at ? { due_at: child.due_at, all_day: child.all_day } : {}),
+            ...(child.recurrence_rule ? { recurrence_rule: child.recurrence_rule, recurrence_mode: child.recurrence_mode } : {}),
+            ...(child.recurrence_local_time ? { recurrence_local_time: child.recurrence_local_time } : {}),
+            ...(child.duration_minutes ? { duration_minutes: child.duration_minutes } : {}),
+          },
+          tagNames: tagNames.get(child.id),
+        });
+        idMap.set(child.id, clonedChildId);
+        cloneDescendants(child.id, clonedChildId);
+      }
+    };
+    cloneDescendants(task.id, copyId);
+
+    // Carry over per-task reminder overrides onto each cloned task.
+    const copiedReminders: string[] = [];
+    for (const [oldId, newId] of idMap.entries()) {
+      const ownReminder = reminderOverrides.tasks[oldId];
+      if (ownReminder !== undefined) {
+        setTaskReminder(newId, ownReminder);
+        copiedReminders.push(newId);
+      }
     }
-    const completedNested = completed.filter((item) => item.parent_task_id === task.id);
+
+    // Carry over start-after taskLinks (both outgoing on promoted nodes and incoming links pointing to them).
+    const prevLinksSnapshot = taskLinks.get();
+    const migratedIncomingOwners: { ownerId: string; prev: TaskLink }[] = [];
+    const migratedOutgoingNewIds: string[] = [];
+    taskLinks.set((previous) => {
+      let changed = false;
+      const next: Record<string, TaskLink> = { ...previous };
+      for (const [oldId, newId] of idMap.entries()) {
+        const outgoing = previous[oldId];
+        if (outgoing) {
+          const mappedTarget = outgoing.kind === 'task' && idMap.has(outgoing.id)
+            ? { kind: 'task' as const, id: idMap.get(outgoing.id)! }
+            : outgoing;
+          next[newId] = mappedTarget;
+          migratedOutgoingNewIds.push(newId);
+          changed = true;
+        }
+      }
+      for (const [ownerId, link] of Object.entries(previous)) {
+        if (idMap.has(ownerId)) continue;
+        if (link.kind === 'task' && idMap.has(link.id)) {
+          migratedIncomingOwners.push({ ownerId, prev: link });
+          next[ownerId] = { kind: 'task', id: idMap.get(link.id)! };
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
+
+    const allDescendantIds = withDescendants([...open, ...completed], task.id);
+    const completedNestedCount = completed.filter((item) => item.id !== task.id && allDescendantIds.has(item.id)).length;
     const hidden = [...withDescendants(open, task.id)];
     hideTasks(hidden);
     // The copy exists already; the original is deleted when the toast closes, or on the next start if the app is
     // closed first (never left as a duplicate).
     const pending = deferDelete([task.id], actions.remove);
     const baseMessage = `‘${task.title}’${josa(task.title, '을/를')} 상위 할 일로 분리했습니다.`;
-    const message = completedNested.length > 0
-      ? `${baseMessage} (완료된 하위 작업 ${completedNested.length}개 제외)`
+    const message = completedNestedCount > 0
+      ? `${baseMessage} (완료된 하위 작업 ${completedNestedCount}개 제외)`
       : baseMessage;
     showToast(message, {
       actionLabel: '실행 취소',
@@ -70,10 +125,36 @@ export function usePromoteSubtask() {
         pending.undo();
         unhideTasks(hidden);
         actions.remove(copyId);
+        for (const newId of copiedReminders) setTaskReminder(newId, null);
+        if (migratedOutgoingNewIds.length > 0 || migratedIncomingOwners.length > 0) {
+          taskLinks.set((current) => {
+            const restored = { ...current };
+            for (const newId of migratedOutgoingNewIds) delete restored[newId];
+            for (const { ownerId, prev } of migratedIncomingOwners) restored[ownerId] = prev;
+            for (const oldId of idMap.keys()) {
+              if (prevLinksSnapshot[oldId]) restored[oldId] = prevLinksSnapshot[oldId];
+            }
+            return restored;
+          });
+        }
       },
-      onDismiss: pending.commit,
+      onDismiss: () => {
+        pending.commit();
+        for (const oldId of hidden) setTaskReminder(oldId, null);
+        taskLinks.set((current) => {
+          let changed = false;
+          const cleaned = { ...current };
+          for (const oldId of hidden) {
+            if (oldId in cleaned) {
+              delete cleaned[oldId];
+              changed = true;
+            }
+          }
+          return changed ? cleaned : current;
+        });
+      },
     });
-  }, [actions, tagNames, byId]);
+  }, [actions, tagNames, byId, reminderOverrides.tasks]);
 }
 
 /**
@@ -105,6 +186,7 @@ function SubtaskMenuContent({ visible, task: opened, onClose }: { visible: boole
   const promoteSubtask = usePromoteSubtask();
   const { byId } = useTaskIndex();
   const task = byId.get(opened.id) ?? opened;
+  const isCompleted = !!task.completed_at;
   const parent = task.parent_task_id ? byId.get(task.parent_task_id) : undefined;
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(task.title);
@@ -127,6 +209,12 @@ function SubtaskMenuContent({ visible, task: opened, onClose }: { visible: boole
     promoteSubtask(task);
   };
 
+  const reopen = () => {
+    onClose();
+    haptic.tap();
+    flow.reopen(task);
+  };
+
   const openDetail = () => {
     onClose();
     router.push({ pathname: '/task/[id]', params: { id: task.id } });
@@ -146,7 +234,7 @@ function SubtaskMenuContent({ visible, task: opened, onClose }: { visible: boole
         return true;
       }
       if (event.editing) return false;
-      if (matchesCombo(event, 'r')) {
+      if (!isCompleted && matchesCombo(event, 'r')) {
         setRenaming(true);
         return true;
       }
@@ -169,24 +257,33 @@ function SubtaskMenuContent({ visible, task: opened, onClose }: { visible: boole
         <Txt variant="heading" numberOfLines={2}>{task.title}</Txt>
         {parent ? <Txt variant="small" tone="muted" numberOfLines={1}>{'↑ ' + parent.title}</Txt> : null}
       </View>
-      {renaming ? (
-        <View style={styles.renameRow}>
-          <TextInput
-            value={draft} onChangeText={setDraft} autoFocus selectTextOnFocus maxLength={500}
-            returnKeyType="done" submitBehavior="submit" onSubmitEditing={saveName}
-            accessibilityLabel="하위 작업 이름" placeholder="이름" placeholderTextColor={colors.textFaint}
-            style={[
-              type.body, styles.input,
-              { color: colors.text, backgroundColor: colors.surfaceMuted, borderColor: colors.border },
-              Platform.select({ web: { outlineStyle: 'none' } as object, default: {} }),
-            ]} />
-          <Row icon="check" label="저장" onPress={saveName} />
-        </View>
+      {isCompleted ? (
+        <>
+          <Row icon="rotate-ccw" label="다시 열기" onPress={reopen} />
+          <Row icon="sliders" label="세부 설정 열기" onPress={openDetail} />
+        </>
       ) : (
-        <Row icon="edit-3" label="이름 수정" onPress={() => setRenaming(true)} />
+        <>
+          {renaming ? (
+            <View style={styles.renameRow}>
+              <TextInput
+                value={draft} onChangeText={setDraft} autoFocus selectTextOnFocus maxLength={500}
+                returnKeyType="done" submitBehavior="submit" onSubmitEditing={saveName}
+                accessibilityLabel="하위 작업 이름" placeholder="이름" placeholderTextColor={colors.textFaint}
+                style={[
+                  type.body, styles.input,
+                  { color: colors.text, backgroundColor: colors.surfaceMuted, borderColor: colors.border },
+                  Platform.select({ web: { outlineStyle: 'none' } as object, default: {} }),
+                ]} />
+              <Row icon="check" label="저장" onPress={saveName} />
+            </View>
+          ) : (
+            <Row icon="edit-3" label="이름 수정" onPress={() => setRenaming(true)} />
+          )}
+          <Row icon="corner-left-up" label="상위 할 일로 분리" onPress={promote} />
+          <Row icon="sliders" label="세부 설정 열기" onPress={openDetail} />
+        </>
       )}
-      <Row icon="corner-left-up" label="상위 할 일로 분리" onPress={promote} />
-      <Row icon="sliders" label="세부 설정 열기" onPress={openDetail} />
       <Divider style={{ marginVertical: space.xs }} />
       <Row icon="trash-2" label="삭제" tone="danger" onPress={remove} />
     </Sheet>

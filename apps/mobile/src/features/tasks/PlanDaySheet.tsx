@@ -47,10 +47,6 @@ export function PlanDaySheet({
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const nowMs = useMinute() * 60_000;
-  const effectiveNowMs = useMemo(() => {
-    const shift = Math.max(0, Math.min(5, Math.round(dayStartHour)));
-    return nowMs - shift * 3_600_000;
-  }, [nowMs, dayStartHour]);
   const zone = deviceTimeZone();
   const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(nowMs), [nowMs]);
   const now = useMemo(() => logicalToday(zone, dayStartHour, nowInstant), [zone, dayStartHour, nowInstant]);
@@ -111,16 +107,18 @@ export function PlanDaySheet({
   }, [cachedPlan, nowIso, freshProposals, overdue]);
 
   const suggestions = useMemo(
-    () => suggestForToday(openRoots, subtaskProgress, effectiveNowMs, 8),
-    [openRoots, subtaskProgress, effectiveNowMs],
+    () => suggestForToday(openRoots, subtaskProgress, nowMs, 8, dayStartHour),
+    [openRoots, subtaskProgress, nowMs, dayStartHour],
   );
 
-  const autoSlotPlan = useMemo(() => {
+  const { autoSlotPlan, plannedMinutes } = useMemo(() => {
     const allDayToday: Task[] = [];
     const timedBlocks: { start: number; duration: number }[] = [];
+    let totalMinutes = 0;
     for (const task of openRoots) {
       const d = dueDate(task);
       if (!d || Temporal.PlainDate.compare(d, now) !== 0) continue;
+      if (task.duration_minutes) totalMinutes += task.duration_minutes;
       // An all-day repeat cannot be timed for one day only (useTaskFlow.timeChangeScope): it stays all-day.
       if (task.all_day) {
         if (!task.recurrence_rule) allDayToday.push(task);
@@ -129,8 +127,17 @@ export function PlanDaySheet({
         if (start !== null) timedBlocks.push({ start, duration: task.duration_minutes ?? 30 });
       }
     }
-    return planAutoTimeSlots(allDayToday, timedBlocks, nowMinutes);
+    return {
+      autoSlotPlan: planAutoTimeSlots(allDayToday, timedBlocks, nowMinutes),
+      plannedMinutes: totalMinutes,
+    };
   }, [openRoots, now, nowMinutes]);
+
+  const openTask = (task: Task) => {
+    haptic.tap();
+    onClose();
+    router.push({ pathname: '/task/[id]', params: { id: task.id } });
+  };
 
   const rescheduleWithUndo = (task: Task, targetDate: PlainDate, label: string) => {
     haptic.tap();
@@ -258,6 +265,12 @@ export function PlanDaySheet({
 
   return (
     <Sheet visible={visible} onClose={onClose} title="오늘 정리">
+      {plannedMinutes > 0 ? (
+        <View style={[styles.plannedPill, { backgroundColor: colors.surfaceMuted }]}>
+          <Icon name="clock" size={13} color={colors.textFaint} />
+          <Txt variant="caption" tone="muted" tabular>{`예정 ${formatDurationMinutes(plannedMinutes)}`}</Txt>
+        </View>
+      ) : null}
       {overdue.length > 0 ? (
         <View style={{ marginBottom: space.md }}>
           <Segmented<'overdue' | 'suggest'>
@@ -297,7 +310,10 @@ export function PlanDaySheet({
                     { borderBottomColor: colors.border },
                     cursor.focusedId === task.id && { backgroundColor: colors.accentSoft, borderRadius: radius.sm },
                   ]}>
-                  <View style={styles.itemHeader}>
+                  <Pressable
+                    accessibilityRole="button" accessibilityLabel={task.title + ' 자세히 보기'}
+                    onPress={() => openTask(task)}
+                    style={({ pressed }) => [styles.itemHeader, { opacity: pressed ? 0.6 : 1 }]}>
                     <Txt variant="taskTitle" numberOfLines={1} style={{ flex: 1 }}>
                       <PriorityMark priority={task.priority} />
                       {task.title}
@@ -305,7 +321,7 @@ export function PlanDaySheet({
                     <Txt variant="smallStrong" tone="muted">
                       → {targetLabel}
                     </Txt>
-                  </View>
+                  </Pressable>
                   <View style={styles.chipRow}>
                     <Chip
                       icon="sun" label="오늘"
@@ -389,7 +405,10 @@ export function PlanDaySheet({
                         { borderColor: colors.border },
                         cursor.focusedId === task.id && { backgroundColor: colors.accentSoft, borderRadius: radius.sm },
                       ]}>
-                      <View style={{ flex: 1, gap: 3 }}>
+                      <Pressable
+                        accessibilityRole="button" accessibilityLabel={task.title + ' 자세히 보기'}
+                        onPress={() => openTask(task)}
+                        style={({ pressed }) => [styles.suggestLead, { opacity: pressed ? 0.6 : 1 }]}>
                         <Txt variant="taskTitle" numberOfLines={1}>
                           <PriorityMark priority={task.priority} />
                           {task.title}
@@ -416,7 +435,7 @@ export function PlanDaySheet({
                             ) : null}
                           </View>
                         ) : null}
-                      </View>
+                      </Pressable>
                       <Pressable
                         accessibilityRole="button" accessibilityLabel={task.title + ' 오늘로 옮기기'}
                         onPress={() => addSuggestionToToday(task)}
@@ -448,6 +467,10 @@ export function PlanDaySheet({
 }
 
 const styles = StyleSheet.create({
+  plannedPill: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, marginBottom: space.sm,
+  },
   banner: { borderRadius: radius.md, padding: space.md, gap: space.sm },
   bannerHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   bannerActions: { flexDirection: 'row', gap: space.sm },
@@ -459,6 +482,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.xs, paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  suggestLead: { flex: 1, gap: 3 },
   suggestMeta: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   metaChip: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   emptySuggest: { paddingVertical: space.xl, alignItems: 'center', gap: space.sm },

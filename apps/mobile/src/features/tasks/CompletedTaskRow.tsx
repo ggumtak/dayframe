@@ -180,7 +180,35 @@ export function useCompletedEntryActions() {
     });
   }, [actions]);
 
-  return { remove, reopen };
+  const reopenMany = useCallback((entries: readonly CompletedEntry[]) => {
+    const targets = entries.filter((entry) => !entry.isRecurring);
+    if (!targets.length) return;
+    if (targets.length === 1) {
+      reopen(targets[0]);
+      return;
+    }
+    haptic.tap();
+    const seen = new Set<string>();
+    const unique: Task[] = [];
+    for (const entry of targets) {
+      if (seen.has(entry.task.id)) continue;
+      seen.add(entry.task.id);
+      unique.push(entry.task);
+      actions.reopen(entry.task);
+    }
+    showToast(`완료한 할 일 ${unique.length}개를 다시 열었습니다.`, {
+      actionLabel: '실행 취소',
+      onAction: () => {
+        const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+        for (const task of unique) {
+          const current = openTasks.find((item) => item.id === task.id);
+          if (current) actions.complete(current);
+        }
+      },
+    });
+  }, [actions, reopen]);
+
+  return { remove, reopen, reopenMany };
 }
 
 const styles = StyleSheet.create({

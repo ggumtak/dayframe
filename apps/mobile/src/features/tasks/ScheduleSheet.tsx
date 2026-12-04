@@ -2,7 +2,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
-import { Button, Chip, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, Icon, IconButton, Row, Segmented, Sheet, Txt } from '@/components/ui';
+import { queryClient } from '@/data/client';
+import { keys } from '@/data/keys';
 import { useTaskActions, useTaskIndex } from '@/data/tasks';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { parseErrorMessage } from '@/features/quick-add/messages';
@@ -23,7 +25,7 @@ import { radius, space, type, useTheme } from '@/theme';
 
 import { RepeatPicker, repeatPatch } from './RepeatSheet';
 import { parseTimeInput, timeInputText } from './timeInput';
-import { localTimeString, type RescheduleOptions } from './useTaskFlow';
+import { localTimeString, type RescheduleOptions, schedulePatch } from './useTaskFlow';
 
 const PLACEHOLDER = '⁣';
 
@@ -160,8 +162,18 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
   const [pane, setPane] = useState<Pane>('main');
   const [typing, setTyping] = useState(false);
   const [when, setWhen] = useState('');
+  // For repeating tasks: edit only this occurrence ("이번만") or shift the whole series ("이후 반복도").
+  const [repeatScope, setRepeatScope] = useState<'occurrence' | 'series'>('occurrence');
   // The exact-time field's text while it is open inside the time pane.
   const [timeText, setTimeText] = useState<string | null>(null);
+  const [timeError, setTimeError] = useState(false);
+  const stageMinutes = useCallback((next: number | null) => {
+    setMinutes(next);
+    // An all-day repeating series cannot be timed for a single occurrence only; switch scope to the series so saving succeeds cleanly.
+    if (next !== null && task.recurrence_rule && task.all_day) {
+      setRepeatScope('series');
+    }
+  }, [task.recurrence_rule, task.all_day]);
   const timeChanged = minutes !== initialMinutes;
   const durationChanged = duration !== initialDuration;
 
@@ -186,11 +198,12 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
       const hasTimeToken = tokens.some((token) => token.kind === 'time');
       const hasRecurrenceToken = tokens.some((token) => token.kind === 'recurrence');
 
-      // If the user typed only a time (e.g. "오후 4시") on an existing dated task, keep its current date.
+      // If the user typed only a clock time (e.g. "오후 4시") on an existing dated task, keep its current date.
+      // Relative times ("30분 후", "2시간 뒤") stay anchored to now instead of reverting to an overdue date.
       let dueAt = parsed.due_at;
       let allDay = parsed.all_day;
       let localTime = parsed.recurrence_local_time ?? null;
-      if (parsed.due_at && !hasDateToken && !hasRecurrenceToken && hasTimeToken && current) {
+      if (parsed.due_at && !hasDateToken && !hasRecurrenceToken && hasTimeToken && current && !isRelative) {
         const parsedTime = Temporal.Instant.from(parsed.due_at).toZonedDateTimeISO(task.timezone);
         const mins = parsedTime.hour * 60 + parsedTime.minute;
         dueAt = instantFor(current, mins, task.timezone);
@@ -203,43 +216,118 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
       const nextRule = hasRecurrenceToken ? parsed.recurrence_rule : (keepRecurrence ? task.recurrence_rule : null);
       const nextMode = hasRecurrenceToken ? parsed.recurrence_mode : (keepRecurrence ? task.recurrence_mode : 'schedule');
 
-      const patch: TaskPatch = {
-        ...(dueAt ? {
+      const preserveOneOccurrence = repeatScope === 'occurrence'
+        && !hasRecurrenceToken
+        && !!task.recurrence_rule
+        && !!task.due_at
+        && !!dueAt
+        && task.all_day === allDay;
+
+      const patch: TaskPatch = preserveOneOccurrence && dueAt && task.due_at
+        ? {
           due_at: dueAt,
-          all_day: allDay,
-          recurrence_rule: nextRule,
-          recurrence_mode: nextMode,
-          recurrence_local_time: nextRule ? (allDay ? null : localTime ?? task.recurrence_local_time) : null,
-        } : {}),
-        ...(parsed.duration_minutes ? { duration_minutes: parsed.duration_minutes } : {}),
-      };
+          expected_due_at: task.due_at,
+          preserve_recurrence: true,
+        }
+        : {
+          ...(dueAt ? {
+            due_at: dueAt,
+            all_day: allDay,
+            recurrence_rule: nextRule,
+            recurrence_mode: nextMode,
+            recurrence_local_time: nextRule ? (allDay ? null : localTime ?? task.recurrence_local_time) : null,
+          } : {}),
+          ...(parsed.duration_minutes ? { duration_minutes: parsed.duration_minutes } : {}),
+        };
+      const extraDuration = preserveOneOccurrence ? parsed.duration_minutes : null;
       const label = [
-        dueAt ? formatDue({ due_at: dueAt, all_day: allDay, timezone: task.timezone }, timeFormat) : null,
+        dueAt ? formatDue({ due_at: dueAt, all_day: allDay, timezone: task.timezone }, timeFormat, dayStartHour) : null,
         parsed.duration_minutes ? formatDurationMinutes(parsed.duration_minutes) : null,
         describeRecurrence(nextRule, nextMode),
       ].filter(Boolean).join(' · ');
-      return { patch, label };
+      return { patch, extraDuration, preserveOneOccurrence, movedDueAt: dueAt, label };
     } catch (error) {
       return { error: parseErrorMessage(error) ?? '날짜나 시간을 입력해 주세요.' };
     }
-  }, [when, task.timezone, task.recurrence_rule, task.recurrence_mode, task.recurrence_local_time, current, now, timeFormat]);
+  }, [
+    when, task.timezone, task.recurrence_rule, task.recurrence_mode, task.recurrence_local_time, task.due_at, task.all_day,
+    current, now, timeFormat, dayStartHour, repeatScope,
+  ]);
 
   // Day taps read the latest selection through a ref, so the calendar's callback never changes and it is not re-rendered.
-  const latest = useRef({ task, minutes, duration, durationChanged, onPick, onClose });
+  const latest = useRef({ task, minutes, duration, durationChanged, repeatScope, timeFormat, dayStartHour, actions, onPick, onClose });
   useEffect(() => {
-    latest.current = { task, minutes, duration, durationChanged, onPick, onClose };
+    latest.current = { task, minutes, duration, durationChanged, repeatScope, timeFormat, dayStartHour, actions, onPick, onClose };
   });
-  const choose = useCallback((date: PlainDate | null, overrideMinutes?: number | null) => {
+  const choose = useCallback((date: PlainDate | null, overrideMinutes?: number | null, overrideScope?: 'occurrence' | 'series') => {
     const {
       task: target,
       minutes: stagedTime,
       duration: stagedDuration,
       durationChanged: hasDurationChange,
+      repeatScope: scope,
+      timeFormat: tf,
+      dayStartHour: shift,
+      actions: taskActions,
       onPick: pick,
       onClose: close,
     } = latest.current;
     const effectiveMinutes = overrideMinutes !== undefined ? overrideMinutes : stagedTime;
-    const options = hasDurationChange ? { durationMinutes: stagedDuration } : undefined;
+    const effectiveScope = overrideScope ?? scope;
+    const occurrenceOnly = effectiveScope === 'occurrence';
+    const currentMinutes = dueMinutes(target);
+    const hasTimeChange = date !== null && effectiveMinutes !== currentMinutes;
+
+    // When the user explicitly chose "이후 반복도" for a repeating task and changed only its date, re-anchor the whole
+    // series directly (useTaskFlow.reschedule defaults date-only moves of repeating tasks to occurrence-only).
+    if (date && target.recurrence_rule && target.due_at && !occurrenceOnly && !hasTimeChange) {
+      const prevSnapshot = {
+        due_at: target.due_at,
+        all_day: target.all_day,
+        recurrence_rule: target.recurrence_rule,
+        recurrence_mode: target.recurrence_mode,
+        recurrence_local_time: target.recurrence_local_time,
+        occurrence_at: target.occurrence_at,
+        duration_minutes: target.duration_minutes,
+      };
+      const nextPatch = schedulePatch(target, date, effectiveMinutes);
+      if (!('preserve_recurrence' in nextPatch) && hasDurationChange) {
+        nextPatch.duration_minutes = stagedDuration;
+      }
+      taskActions.update(target.id, nextPatch);
+      const movedDueAt = 'due_at' in nextPatch ? (nextPatch.due_at ?? null) : null;
+      const movedAllDay = 'all_day' in nextPatch ? !!nextPatch.all_day : false;
+      const formatted = movedDueAt
+        ? formatDue({ due_at: movedDueAt, timezone: target.timezone, all_day: movedAllDay }, tf, shift)
+        : null;
+      showToast(formatted ? `반복 일정을 ‘${formatted}’ 기준으로 바꿨습니다.` : '반복 일정을 바꿨습니다.', {
+        actionLabel: '실행 취소',
+        onAction: () => {
+          taskActions.update(target.id, {
+            due_at: prevSnapshot.due_at,
+            all_day: prevSnapshot.all_day,
+            recurrence_rule: prevSnapshot.recurrence_rule,
+            recurrence_mode: prevSnapshot.recurrence_mode,
+            recurrence_local_time: prevSnapshot.recurrence_local_time,
+            ...(hasDurationChange ? { duration_minutes: prevSnapshot.duration_minutes } : {}),
+          });
+          if (prevSnapshot.occurrence_at) {
+            queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
+              item.id === target.id ? { ...item, occurrence_at: prevSnapshot.occurrence_at } : item
+            )));
+          }
+        },
+      });
+      close();
+      return;
+    }
+
+    const options: RescheduleOptions | undefined = hasDurationChange || target.recurrence_rule
+      ? {
+        ...(hasDurationChange ? { durationMinutes: stagedDuration } : {}),
+        ...(target.recurrence_rule ? { occurrenceOnly } : {}),
+      }
+      : undefined;
     pick(target, date, date ? effectiveMinutes : undefined, options);
     close();
   }, []);
@@ -267,37 +355,74 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
   const stagePlusOneHour = () => {
     haptic.tap();
     setTimeText(null);
+    setTimeError(false);
     if (minutes !== null) {
-      setMinutes((minutes + 60) % 1440);
+      stageMinutes((minutes + 60) % 1440);
       return;
     }
     const nextHour = Temporal.Now.zonedDateTimeISO(task.timezone).add({ hours: 1 });
-    setMinutes(nextHour.hour * 60 + nextHour.minute);
+    stageMinutes(nextHour.hour * 60 + nextHour.minute);
   };
 
   const applyTyped = () => {
     if (!parsedText?.patch) return;
-    const prevPatch: TaskPatch = {
+    const prevSnapshot = {
       due_at: task.due_at,
       all_day: task.all_day,
       recurrence_rule: task.recurrence_rule,
       recurrence_mode: task.recurrence_mode,
       recurrence_local_time: task.recurrence_local_time,
+      occurrence_at: task.occurrence_at,
       duration_minutes: task.duration_minutes,
     };
     actions.update(task.id, parsedText.patch);
+    if (parsedText.extraDuration) {
+      actions.update(task.id, { duration_minutes: parsedText.extraDuration });
+    }
     haptic.success();
     showToast(`일정을 ‘${parsedText.label}’${josa(parsedText.label, '으로/로')} 바꿨습니다.`, {
       actionLabel: '실행 취소',
-      onAction: () => actions.update(task.id, prevPatch),
+      onAction: () => {
+        if (parsedText.preserveOneOccurrence && prevSnapshot.due_at) {
+          const live = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === task.id);
+          actions.update(task.id, {
+            due_at: prevSnapshot.due_at,
+            expected_due_at: live?.due_at ?? parsedText.movedDueAt ?? prevSnapshot.due_at,
+            preserve_recurrence: true,
+          });
+          if (prevSnapshot.occurrence_at) {
+            queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
+              item.id === task.id ? { ...item, occurrence_at: prevSnapshot.occurrence_at } : item
+            )));
+          }
+          if (parsedText.extraDuration) {
+            actions.update(task.id, { duration_minutes: prevSnapshot.duration_minutes });
+          }
+        } else {
+          actions.update(task.id, {
+            due_at: prevSnapshot.due_at,
+            all_day: prevSnapshot.all_day,
+            recurrence_rule: prevSnapshot.recurrence_rule,
+            recurrence_mode: prevSnapshot.recurrence_mode,
+            recurrence_local_time: prevSnapshot.recurrence_local_time,
+            duration_minutes: prevSnapshot.duration_minutes,
+          });
+        }
+      },
     });
     onClose();
   };
 
+  const typedMinutes = timeText === null ? null : parseTimeInput(timeText);
+
   const back = useCallback(() => {
+    if (timeText !== null && typedMinutes !== null) {
+      stageMinutes(typedMinutes);
+    }
     setTimeText(null);
+    setTimeError(false);
     setPane('main');
-  }, []);
+  }, [timeText, typedMinutes, stageMinutes]);
 
   const applyRepeat = (rule: string | null, mode: RecurrenceMode) => {
     const basePatch = repeatPatch(task, rule, mode, dayStartHour);
@@ -324,6 +449,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
   const clearTimeRow = () => {
     haptic.tap();
     setTimeText(null);
+    setTimeError(false);
     if (current && initialMinutes !== null) {
       const prevPatch: TaskPatch = {
         due_at: task.due_at,
@@ -378,8 +504,9 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
   const nudgeMinutes = (delta: number) => {
     haptic.tap();
     setTimeText(null);
+    setTimeError(false);
     const base = minutes ?? 9 * 60;
-    setMinutes((base + delta + 1440) % 1440);
+    stageMinutes((base + delta + 1440) % 1440);
   };
 
   const setMeridiem = (pm: boolean) => {
@@ -388,22 +515,35 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
     if (isPm === pm) return;
     haptic.tap();
     setTimeText(null);
-    setMinutes(pm ? minutes + 12 * 60 : minutes - 12 * 60);
+    setTimeError(false);
+    stageMinutes(pm ? minutes + 12 * 60 : minutes - 12 * 60);
   };
 
-  const typedMinutes = timeText === null ? null : parseTimeInput(timeText);
   const applyTypedTime = () => {
-    if (typedMinutes === null) return;
+    if (typedMinutes === null) {
+      haptic.warning();
+      setTimeError(true);
+      return;
+    }
     haptic.tap();
-    setMinutes(typedMinutes);
+    stageMinutes(typedMinutes);
     setTimeText(null);
+    setTimeError(false);
   };
 
   const commitTimePane = () => {
-    const effectiveMin = timeText !== null && typedMinutes !== null ? typedMinutes : minutes;
+    if (timeText !== null && timeText.trim() !== '' && typedMinutes === null) {
+      haptic.warning();
+      setTimeError(true);
+      return;
+    }
+    const committedTyped = timeText !== null && typedMinutes !== null;
+    const effectiveMin = committedTyped ? typedMinutes : minutes;
     setTimeText(null);
+    setTimeError(false);
     if (effectiveMin !== initialMinutes || durationChanged || (!current && effectiveMin !== null)) {
-      choose(current ?? now, effectiveMin);
+      const overrideScope = committedTyped && effectiveMin !== null && task.recurrence_rule && task.all_day ? 'series' : undefined;
+      choose(current ?? now, effectiveMin, overrideScope);
     } else {
       back();
     }
@@ -425,12 +565,16 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
   const monday = now.add({ days: 8 - now.dayOfWeek });
   const hasCustomTime = minutes !== null && !timePresets.some((item) => item.minutes === minutes);
   const hasCustomDuration = duration !== null && !durationPresets.some((item) => item.minutes === duration);
+  const hasEffectiveDate = !!current || minutes !== null;
   const reminder = reminderSummary(reminderOverrides.tasks[task.id], reminderSettings, minutes === null, timeFormat);
   const repeatLabel = describeRecurrence(task.recurrence_rule, task.recurrence_mode);
   const timeLabel = minutes !== null ? formatTime(minutes, timeFormat) : '종일';
   const durationLabel = duration !== null ? formatDurationMinutes(duration) : '없음';
   // The alert preview follows the time chosen here, before it is saved.
-  const previewDue = useMemo(() => (current ? instantFor(current, minutes, task.timezone) : null), [current, minutes, task.timezone]);
+  const previewDue = useMemo(
+    () => (current || minutes !== null ? instantFor(current ?? now, minutes, task.timezone) : null),
+    [current, minutes, now, task.timezone],
+  );
   const chevron = <Icon name="chevron-right" size={18} color={colors.textFaint} />;
   const subMaxHeight = height * 0.72;
 
@@ -456,6 +600,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
       if (matchesCombo(event, 'escape')) {
         if (timeText !== null) {
           setTimeText(null);
+          setTimeError(false);
           return true;
         }
         if (typing) {
@@ -543,6 +688,18 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
       <ScrollView
         style={[{ maxHeight: height * 0.76 }, pane !== 'main' && styles.hidden]}
         keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        {task.recurrence_rule ? (
+          <View style={styles.scopeToggle}>
+            <Segmented<'occurrence' | 'series'>
+              value={repeatScope}
+              onChange={setRepeatScope}
+              options={[
+                { value: 'occurrence', label: '이번만' },
+                { value: 'series', label: '이후 반복도' },
+              ]} />
+          </View>
+        ) : null}
+
         {/* Four stable quick-date tiles */}
         <View style={styles.quickRow}>
           <QuickDateTile
@@ -603,7 +760,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
             onPress={() => setPane('repeat')} />
           {REMINDERS_SUPPORTED ? (
             <Row
-              icon={reminder.off ? 'bell-off' : 'bell'} label="알림" detail={reminder.label} trailing={chevron}
+              icon={reminder.off ? 'bell-off' : 'bell'} label="알림" detail={hasEffectiveDate ? reminder.label : '날짜 필요'} trailing={chevron}
               onPress={() => setPane('reminder')} />
           ) : null}
           <Row
@@ -629,6 +786,15 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
         <ScrollView style={{ maxHeight: subMaxHeight }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={{ gap: space.md }}>
             <BackRow onPress={back} />
+            {task.recurrence_rule ? (
+              <Segmented<'occurrence' | 'series'>
+                value={repeatScope}
+                onChange={setRepeatScope}
+                options={[
+                  { value: 'occurrence', label: '이번만' },
+                  { value: 'series', label: '이후 반복도' },
+                ]} />
+            ) : null}
             <View style={styles.paneChips}>
               {hasCustomTime ? (
                 <Chip icon="clock" label={formatTime(minutes, timeFormat)} selected onPress={() => setMinutes(minutes)} />
@@ -642,8 +808,9 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
                     key={item.label} icon={item.minutes === null ? undefined : 'clock'} label={label}
                     selected={minutes === item.minutes}
                     onPress={() => {
-                      setMinutes(item.minutes);
+                      stageMinutes(item.minutes);
                       setTimeText(null);
+                      setTimeError(false);
                     }} />
                 );
               })}
@@ -654,7 +821,10 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
               <View style={[styles.adjustCard, { backgroundColor: colors.surfaceMuted }]}>
                 <Pressable
                   accessibilityRole="button" accessibilityLabel={formatTime(minutes, timeFormat) + ', 눌러서 시간 직접 입력'} hitSlop={6}
-                  onPress={() => setTimeText((open) => (open === null ? timeInputText(minutes, timeFormat) : null))}
+                  onPress={() => {
+                    setTimeError(false);
+                    setTimeText((open) => (open === null ? timeInputText(minutes, timeFormat) : null));
+                  }}
                   style={({ pressed }) => [styles.adjustCenter, pressed && { opacity: 0.65 }]}>
                   <Txt variant="heading" tone="accent" tabular>{formatTime(minutes, timeFormat)}</Txt>
                   <Txt variant="meta" tone="faint">직접 입력</Txt>
@@ -688,7 +858,12 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
               </View>
             ) : (
               <View style={{ flexDirection: 'row' }}>
-                <Chip icon="edit-2" label="시간 직접 입력" onPress={() => setTimeText(timeInputText(9 * 60, timeFormat))} />
+                <Chip
+                  icon="edit-2" label="시간 직접 입력"
+                  onPress={() => {
+                    setTimeError(false);
+                    setTimeText(timeInputText(9 * 60, timeFormat));
+                  }} />
               </View>
             )}
 
@@ -696,17 +871,36 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
               <View style={{ gap: space.xs }}>
                 <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
                   <TextInput
-                    value={timeText} onChangeText={setTimeText} autoFocus selectTextOnFocus keyboardType="default" maxLength={16}
+                    value={timeText}
+                    onChangeText={(next) => {
+                      setTimeText(next);
+                      setTimeError(false);
+                    }}
+                    autoFocus selectTextOnFocus keyboardType="default" maxLength={16}
                     autoCapitalize="none" autoCorrect={false}
-                    placeholder="17:30, 오후 5시 반, 5pm" placeholderTextColor={colors.textFaint} returnKeyType="done" onSubmitEditing={applyTypedTime}
-                    accessibilityLabel="시간 입력 (예: 17:30, 오후 5시 반, 5pm)"
-                    style={[type.bodyStrong, styles.input, styles.timeInput, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text, flex: 1 }]} />
+                    placeholder="17:30, 오후 5시 반, 정오" placeholderTextColor={colors.textFaint} returnKeyType="done" onSubmitEditing={applyTypedTime}
+                    accessibilityLabel="시간 입력 (예: 17:30, 오후 5시 반, 정오)"
+                    style={[
+                      type.bodyStrong,
+                      styles.input,
+                      styles.timeInput,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: timeError || (timeText.trim() !== '' && typedMinutes === null) ? colors.danger : colors.border,
+                        color: colors.text,
+                        flex: 1,
+                      },
+                    ]} />
                   <Button label="확인" kind="secondary" onPress={applyTypedTime} disabled={typedMinutes === null} style={{ minHeight: 44, paddingHorizontal: space.md }} />
                 </View>
                 <Txt
-                  variant="caption" tone={typedMinutes !== null ? 'accent' : timeText.trim() ? 'danger' : 'muted'}
+                  variant="caption" tone={typedMinutes !== null ? 'accent' : (timeError || timeText.trim() ? 'danger' : 'muted')}
                   accessibilityLiveRegion="polite">
-                  {typedMinutes !== null ? formatTime(typedMinutes, timeFormat) : '예: 17:30, 오후 5시 반, 5pm'}
+                  {typedMinutes !== null
+                    ? formatTime(typedMinutes, timeFormat)
+                    : timeError
+                      ? '올바른 시간을 입력해 주세요 (예: 17:30, 오후 5시 반, 정오)'
+                      : '예: 17:30, 오후 5시 반, 정오'}
                 </Txt>
               </View>
             ) : null}
@@ -719,6 +913,7 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
                   onPress={() => {
                     setMinutes(null);
                     setTimeText(null);
+                    setTimeError(false);
                   }}
                   style={{ minHeight: 40 }} />
               ) : null}
@@ -751,9 +946,19 @@ function ScheduleContent({ visible, task: opened, onClose, onPick }: {
         <ScrollView style={{ maxHeight: subMaxHeight }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={{ gap: space.md }}>
             <BackRow onPress={back} />
-            <TaskReminderPicker
-              taskId={task.id} allDay={minutes === null} dueAt={previewDue} timezone={task.timezone}
-              repeats={!!task.recurrence_rule} onPicked={back} onOpenSettings={onClose} />
+            {!hasEffectiveDate ? (
+              <View style={[styles.reminderGuard, { backgroundColor: colors.surfaceMuted }]}>
+                <Icon name="calendar" size={16} color={colors.textMuted} />
+                <Txt variant="small" tone="muted" style={{ flex: 1 }}>
+                  알림을 설정하려면 먼저 날짜를 정해 주세요.
+                </Txt>
+                <Button label="날짜 선택" kind="secondary" onPress={back} style={{ minHeight: 36, paddingHorizontal: space.md }} />
+              </View>
+            ) : (
+              <TaskReminderPicker
+                taskId={task.id} allDay={minutes === null} dueAt={previewDue} timezone={task.timezone}
+                repeats={!!task.recurrence_rule} onPicked={back} onOpenSettings={onClose} />
+            )}
           </View>
         </ScrollView>
       ) : null}
@@ -788,6 +993,7 @@ function BackRow({ onPress }: { onPress: () => void }) {
 }
 
 const styles = StyleSheet.create({
+  scopeToggle: { marginBottom: space.sm },
   quickRow: { flexDirection: 'row', gap: space.xs, marginBottom: space.md },
   quickTile: {
     flex: 1,
@@ -830,7 +1036,11 @@ const styles = StyleSheet.create({
   timeInput: { minWidth: 112, textAlign: 'center' },
   rows: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: space.sm },
   rowTrailing: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  clearBtn: { width: 28, height: 28, borderRadius: 14 },
+  clearBtn: { width: 36, height: 36, borderRadius: 18 },
+  reminderGuard: {
+    flexDirection: 'row', alignItems: 'center', gap: space.sm,
+    borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.md,
+  },
   back: { flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'flex-start' },
   hidden: { display: 'none' },
 });

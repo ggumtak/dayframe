@@ -4,8 +4,9 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { Chip, Icon, type IconName, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import { TODAY_HABITS_POSITIONS, type TodayHabitsPosition } from '@/features/settings/prefs';
 import type { TodayGrouping } from '@/features/tasks/todayList';
+import { formatDurationMinutes } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { space, useTheme } from '@/theme';
+import { radius, space, useTheme } from '@/theme';
 
 export type TodayView = 'list' | 'timeline' | 'matrix';
 export type TodaySort = 'schedule' | 'smart' | 'priority' | 'manual';
@@ -58,15 +59,17 @@ function ChipGroup<T extends string>({ title, options, value, labels, icons, onC
 
 /**
  * Secondary actions in the 오늘 overflow menu (DESIGN.md rule 18): 보기, 검색, 오늘 정리,
- * 남은 일 내일로 (evenings), 그룹·정렬 (folded), 여러 개 선택, 오늘 공유. 설정 is the header's own icon. Each action
- * closes the sheet first.
+ * 남은 일 내일로 (anytime while open tasks remain on today), 그룹·정렬 (folded), 여러 개 선택, 오늘 공유.
+ * 설정 is the header's own icon. Each action closes the sheet first.
  */
 export function TodayMenu({
   visible, onClose, view, views, onView, grouping, onGrouping, sort, onSort, onResetManualOrder, habitsPosition, onHabitsPosition, hasHabits,
-  onSearch, onPlan, onDefer, onSelect, selecting, onShare, dayLabel = '오늘',
+  onSearch, onPlan, onDefer, onSelect, selecting, onShare, dayLabel = '오늘', estimatedMinutes = 0,
 }: {
-  /** The day 할 일 shows, as a word (오늘, 내일, 12월 5일), for 공유. */
+  /** The day 할 일 shows, as a word (오늘, 내일, 12월 5일), for 공유 and duration summary. */
   dayLabel?: string;
+  /** Sum of estimated `duration_minutes` on the shown day; shown quietly when > 0. */
+  estimatedMinutes?: number;
   visible: boolean;
   onClose: () => void;
   view: TodayView;
@@ -83,7 +86,7 @@ export function TodayMenu({
   hasHabits: boolean;
   onSearch: () => void;
   onPlan: () => void;
-  /** 남은 일 내일로: only given in the evening while something is open. */
+  /** 남은 일 내일로: given on today whenever remaining open tasks exist. */
   onDefer?: () => void;
   /** 여러 개 선택 / 선택 취소: only given in the list view with something to select. */
   onSelect?: () => void;
@@ -122,6 +125,14 @@ export function TodayMenu({
             }}
             options={views.map((value) => ({ value, ...viewLabels[value] }))} />
         </View>
+        {estimatedMinutes > 0 ? (
+          <View style={[styles.durationBar, { backgroundColor: colors.surfaceMuted }]}>
+            <Icon name="clock" size={13} color={colors.textFaint} />
+            <Txt variant="caption" tone="muted" tabular>
+              {`${dayLabel} 예정 ${formatDurationMinutes(estimatedMinutes)}`}
+            </Txt>
+          </View>
+        ) : null}
         <Row icon="search" label="검색" onPress={run(onSearch)} />
         <Row icon="compass" label="오늘 정리" onPress={run(onPlan)} />
         {onDefer ? <Row icon="moon" label="남은 일 내일로" onPress={run(onDefer)} /> : null}
@@ -167,6 +178,10 @@ export function TodayMenu({
 const styles = StyleSheet.create({
   scroll: { flexShrink: 1 },
   view: { marginBottom: space.sm },
+  durationBar: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, marginBottom: space.xs,
+  },
   arrange: { gap: space.md, paddingLeft: 32, paddingBottom: space.md },
   chipGroup: { gap: 6 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },

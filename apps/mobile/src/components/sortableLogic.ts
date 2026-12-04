@@ -34,8 +34,11 @@ export const DEFAULT_ROW_HEIGHT = 48;
 /** Extra visual leeway (dp) past the first/last slot so a lifted row feels responsive without flying off its card. */
 export const DRAG_BOUND_OVERSHOOT = 24;
 
-/** After a hold or a drop, taps on the rows of that list are ignored this long (ms), so the release never opens a row. */
-export const TAP_GUARD_MS = 120;
+/** Delay (ms) while a dropped row slides into its slot before committing the reordered array. */
+export const DROP_SETTLE_MS = 150;
+
+/** After a hold or a drop, taps on the rows of that list are ignored this long (ms), always >= DROP_SETTLE_MS so the release never opens a row mid-settle. */
+export const TAP_GUARD_MS = 180;
 
 /**
  * The slot a row at `index` would land in after moving `translation` dp: walk outward from its own slot, crossing a
@@ -117,6 +120,18 @@ export function moveItem<T>(items: readonly T[], from: number, to: number): read
   const [moved] = next.splice(from, 1);
   next.splice(to, 0, moved);
   return next;
+}
+
+/** Resolves a pending drop's source and destination indices by stable item keys so concurrent updates don't corrupt or discard it. */
+export function resolvePendingMove(
+  keys: readonly string[],
+  fromKey: string,
+  toKey: string,
+): { from: number; to: number } | null {
+  const from = keys.indexOf(fromKey);
+  const to = keys.indexOf(toKey);
+  if (from < 0 || to < 0 || from === to) return null;
+  return { from, to };
 }
 
 /** Optional extra insets (dp) subtracted from the viewport edges for auto-scroll (e.g. FAB clearance at the bottom). */

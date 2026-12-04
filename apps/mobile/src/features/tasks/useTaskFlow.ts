@@ -5,7 +5,7 @@ import { keys } from '@/data/keys';
 import { hideTasks, nextDueAfterComplete, nextPosition, unhideTasks, useTaskActions, withDescendants } from '@/data/tasks';
 import { setTaskReminder } from '@/features/reminders/overrides';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
-import { dueDate, dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
+import { dueBucket, dueDate, dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
 import { datePhrase } from '@/lib/occurrences';
 import { josa } from '@/lib/josa';
 import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/lib/shared';
@@ -18,6 +18,17 @@ import { followersOf, type TaskLink } from './taskChain';
 import { taskLinks } from './taskLinks';
 
 export { timeChangeScope };
+
+/** Restores `occurrence_at` after `updateTask.onMutate` (async `hold`) finishes, only if `due_at` still matches. */
+function patchCachedOccurrenceAt(taskId: string, occurrenceAt: string | null, expectedDueAt: string | null) {
+  setTimeout(() => {
+    queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
+      item.id === taskId && sameInstant(item.due_at, expectedDueAt)
+        ? { ...item, occurrence_at: occurrenceAt }
+        : item
+    )));
+  }, 0);
+}
 
 /** Formats minutes past midnight as `HH:MM:00` for `recurrence_local_time`. */
 export function localTimeString(minutes: number): string {
@@ -60,16 +71,24 @@ export function useTaskFlow() {
 
   /**
    * Takes back a completion. A one-off task is reopened; a repeating task has no completed state, so it
-   * moves back to the occurrence that was checked off.
+   * moves back to the occurrence that was checked off. `expectedNextDueAt` handles rapid undo before the
+   * async completion `onMutate` has updated `keys.tasks`.
    */
-  const uncomplete = useCallback((task: Task, occurrenceDueAt: string | null) => {
+  const uncomplete = useCallback((task: Task, occurrenceDueAt: string | null, expectedNextDueAt?: string | null) => {
     if (!task.recurrence_rule) {
       actions.reopen(task);
       return;
     }
+    if (!occurrenceDueAt) return;
     const current = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === task.id);
-    if (!occurrenceDueAt || !current?.due_at || sameInstant(current.due_at, occurrenceDueAt)) return;
-    actions.update(task.id, { due_at: occurrenceDueAt, expected_due_at: current.due_at, preserve_recurrence: true });
+    const expected = current?.due_at && !sameInstant(current.due_at, occurrenceDueAt)
+      ? current.due_at
+      : expectedNextDueAt && !sameInstant(expectedNextDueAt, occurrenceDueAt)
+        ? expectedNextDueAt
+        : null;
+    if (!expected) return;
+    actions.update(task.id, { due_at: occurrenceDueAt, expected_due_at: expected, preserve_recurrence: true });
+    patchCachedOccurrenceAt(task.id, task.occurrence_at ?? null, occurrenceDueAt);
   }, [actions]);
 
   /** `onUndo` runs after the toast's 실행 취소 has reopened the task, for a screen that showed it as done. */
@@ -80,10 +99,12 @@ export function useTaskFlow() {
     const plan = completionPlan([task], openTasks, queryClient.getQueryData<Task[]>(keys.completedTasks) ?? []);
     const openDescendants = plan.complete.slice(1);
     const completedChildren = plan.reopen;
+    const next = nextDueAfterComplete(task);
+    const childNextById = new Map(openDescendants.map((child) => [child.id, nextDueAfterComplete(child)]));
     for (const item of plan.complete) actions.complete(item);
     for (const child of completedChildren) actions.reopen(child);
-    const next = nextDueAfterComplete(task);
-    const when = next ? formatDue({ due_at: next, timezone: task.timezone, all_day: task.all_day }, getPersonalPrefs().timeFormat) : null;
+    const { timeFormat, dayStartHour } = getPersonalPrefs();
+    const when = next ? formatDue({ due_at: next, timezone: task.timezone, all_day: task.all_day }, timeFormat, dayStartHour) : null;
     const message = !task.recurrence_rule
       ? (openDescendants.length > 0 ? `하위 작업 ${openDescendants.length}개와 함께 완료했습니다.` : '완료했습니다.')
       : completedChildren.length > 0
@@ -96,8 +117,8 @@ export function useTaskFlow() {
     showToast(follower ? `완료했습니다. 다음: ${follower.title}` : message, {
       actionLabel: '실행 취소',
       onAction: () => {
-        uncomplete(task, task.due_at);
-        for (const child of openDescendants) uncomplete(child, child.due_at);
+        uncomplete(task, task.due_at, next);
+        for (const child of openDescendants) uncomplete(child, child.due_at, childNextById.get(child.id));
         // The checklist's subtasks were reopened for the next round: checked again, as they were.
         for (const child of completedChildren) actions.complete(child);
         options?.onUndo?.();
@@ -146,16 +167,31 @@ export function useTaskFlow() {
     const current = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === task.id);
     const { patch, occurrenceAt } = scheduleUndo(task, current);
     actions.update(task.id, patch);
-    if (occurrenceAt) {
-      queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
-        item.id === task.id ? { ...item, occurrence_at: occurrenceAt } : item
-      )));
+    if (patch.preserve_recurrence || occurrenceAt !== undefined) {
+      patchCachedOccurrenceAt(task.id, occurrenceAt ?? null, task.due_at);
     }
   }, [actions]);
 
-  /** 지난 일 → 오늘: moves every overdue task and returns one undo for all of them (the caller shows the toast). */
+  /** 지난 일 → 오늘: moves every overdue task (including nested overdue subtasks) and returns one undo for all of them. */
   const moveOverdueToday = useCallback((overdue: Task[]) => {
-    const undos = overdue.map(restoreSchedule);
+    const { dayStartHour } = getPersonalPrefs();
+    const allOpen = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+    const seen = new Set<string>();
+    const targets: Task[] = [];
+    for (const task of overdue) {
+      if (seen.has(task.id)) continue;
+      seen.add(task.id);
+      targets.push(task);
+    }
+    // `actions.rescheduleOverdue()` also moves nested overdue subtasks omitted from top-level `overdue`; snapshot them too.
+    for (const task of allOpen) {
+      if (seen.has(task.id)) continue;
+      if (dueBucket(task, dayStartHour) === 'overdue') {
+        seen.add(task.id);
+        targets.push(task);
+      }
+    }
+    const undos = targets.map(restoreSchedule);
     actions.rescheduleOverdue();
     return () => {
       for (const undo of undos) undo();
@@ -215,11 +251,7 @@ export function useTaskFlow() {
           expected_due_at: current?.due_at ?? movedDueAt ?? previousSnapshot.due_at,
           preserve_recurrence: true,
         });
-        if (previousSnapshot.occurrence_at) {
-          queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
-            item.id === task.id ? { ...item, occurrence_at: previousSnapshot.occurrence_at } : item
-          )));
-        }
+        patchCachedOccurrenceAt(task.id, previousSnapshot.occurrence_at ?? null, previousSnapshot.due_at);
         if (durationChanged) {
           actions.update(task.id, { duration_minutes: previousSnapshot.duration_minutes });
         }
@@ -235,9 +267,7 @@ export function useTaskFlow() {
       };
       actions.update(task.id, revertPatch);
       if (previousSnapshot.occurrence_at) {
-        queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
-          item.id === task.id ? { ...item, occurrence_at: previousSnapshot.occurrence_at } : item
-        )));
+        patchCachedOccurrenceAt(task.id, previousSnapshot.occurrence_at, previousSnapshot.due_at);
       }
     };
 
@@ -258,8 +288,9 @@ export function useTaskFlow() {
       return undo;
     }
 
+    const { timeFormat, dayStartHour } = getPersonalPrefs();
     const when = movedDueAt
-      ? formatDue({ due_at: movedDueAt, timezone: task.timezone, all_day: movedAllDay }, getPersonalPrefs().timeFormat)
+      ? formatDue({ due_at: movedDueAt, timezone: task.timezone, all_day: movedAllDay }, timeFormat, dayStartHour)
       : null;
     showToast(when ? `일정을 ‘${when}’${josa(when, '으로/로')} 바꿨습니다.` : '일정을 바꿨습니다.', {
       actionLabel: '실행 취소',
@@ -301,7 +332,8 @@ export function useTaskFlow() {
       expected_due_at: previousDueAt,
       preserve_recurrence: true,
     });
-    const when = formatDue({ due_at: nextDueAt, timezone: task.timezone, all_day: task.all_day }, getPersonalPrefs().timeFormat);
+    const { timeFormat, dayStartHour } = getPersonalPrefs();
+    const when = formatDue({ due_at: nextDueAt, timezone: task.timezone, all_day: task.all_day }, timeFormat, dayStartHour);
     showToast(when ? `이번 반복을 건너뛰었습니다 · 다음: ${when}` : '이번 반복을 건너뛰었습니다', {
       actionLabel: '실행 취소',
       onAction: () => {
@@ -311,11 +343,7 @@ export function useTaskFlow() {
           expected_due_at: current?.due_at ?? nextDueAt,
           preserve_recurrence: true,
         });
-        if (previousOccurrenceAt) {
-          queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
-            item.id === task.id ? { ...item, occurrence_at: previousOccurrenceAt } : item
-          )));
-        }
+        patchCachedOccurrenceAt(task.id, previousOccurrenceAt ?? null, previousDueAt);
       },
     });
   }, [actions]);
@@ -356,16 +384,32 @@ export function useTaskFlow() {
         },
       });
     });
-    showToast(allChildren.length
-      ? `‘${task.title}’${josa(task.title, '와/과')} 하위 작업 ${allChildren.length}개를 복제했습니다.`
-      : `‘${task.title}’${josa(task.title, '을/를')} 복제했습니다.`);
+    showToast(
+      allChildren.length
+        ? `‘${task.title}’${josa(task.title, '와/과')} 하위 작업 ${allChildren.length}개를 복제했습니다.`
+        : `‘${task.title}’${josa(task.title, '을/를')} 복제했습니다.`,
+      {
+        actionLabel: '실행 취소',
+        onAction: () => actions.remove(newId),
+      },
+    );
     return newId;
   }, [actions]);
 
   const resetChecklist = useCallback((completedSubtasks: Task[]) => {
     if (!completedSubtasks.length) return;
-    for (const sub of completedSubtasks) actions.reopen(sub);
-    showToast(`완료한 하위 작업 ${completedSubtasks.length}개의 체크를 해제했습니다.`);
+    const targets = [...completedSubtasks];
+    for (const sub of targets) actions.reopen(sub);
+    showToast(`완료한 하위 작업 ${targets.length}개의 체크를 해제했습니다.`, {
+      actionLabel: '실행 취소',
+      onAction: () => {
+        const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+        for (const sub of targets) {
+          const current = openTasks.find((item) => item.id === sub.id) ?? { ...sub, completed_at: null };
+          actions.complete(current);
+        }
+      },
+    });
   }, [actions]);
 
   return {

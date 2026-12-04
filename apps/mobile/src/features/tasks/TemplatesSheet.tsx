@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { Button, Chip, Icon, IconButton, Segmented, Sheet, Txt } from '@/components/ui';
 import { nextPosition, useProjects, useTaskActions, useTaskIndex } from '@/data/tasks';
@@ -38,6 +38,7 @@ export function TemplatesSheet({
   dueToday?: boolean;
 }) {
   const { colors } = useTheme();
+  const { height } = useWindowDimensions();
   const { tasks } = useTaskIndex();
   const { data: projects } = useProjects();
   const personalPrefs = usePersonalPrefs();
@@ -117,6 +118,7 @@ export function TemplatesSheet({
         haptic.warning();
         return;
       }
+      // `defaultDurationMinutes` belongs to the whole template checklist, never multiplied onto each expanded item.
       selectedItems.forEach((item, index) => {
         actions.create({
           input: {
@@ -127,7 +129,6 @@ export function TemplatesSheet({
             ...(effectiveProjectId ? { project_id: effectiveProjectId } : {}),
             ...(effectiveSectionId ? { section_id: effectiveSectionId } : {}),
             ...(dueAt ? { due_at: dueAt, all_day: true } : {}),
-            ...durationPatch,
           },
           tagNames,
         });
@@ -185,6 +186,19 @@ export function TemplatesSheet({
       actionLabel: '실행 취소',
       onAction: () => restoreCustomTemplate(tpl, index),
     });
+  };
+
+  const handleSheetClose = () => {
+    if (selected) {
+      haptic.tap();
+      setSelected(null);
+      return;
+    }
+    if (confirmDeleteId) {
+      setConfirmDeleteId(null);
+      return;
+    }
+    onClose();
   };
 
   const renderItem = (tpl: ChecklistTemplate, index: number) => {
@@ -264,9 +278,13 @@ export function TemplatesSheet({
   };
 
   const canApply = applyMode === 'expand' ? selectedItems.length > 0 : !!(draftTitle.trim() || selected?.title);
+  const showMetaChips = (applyMode === 'checklist' && !!selected?.defaultDurationMinutes)
+    || (!!selected?.tags && selected.tags.length > 0);
+  const previewMaxHeight = Math.min(420, Math.max(220, height * 0.56));
+  const listMaxHeight = Math.min(460, Math.max(260, height * 0.64));
 
   return (
-    <Sheet visible={visible} onClose={onClose} title={selected ? undefined : '체크리스트 템플릿'}>
+    <Sheet visible={visible} onClose={handleSheetClose} title={selected ? undefined : '체크리스트 템플릿'}>
       {selected ? (
         <View style={{ gap: space.md }}>
           <View style={styles.previewHeader}>
@@ -283,7 +301,7 @@ export function TemplatesSheet({
             </Txt>
           </View>
 
-          <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: space.md, paddingBottom: space.xs }} keyboardShouldPersistTaps="handled">
+          <ScrollView style={{ maxHeight: previewMaxHeight }} contentContainerStyle={{ gap: space.md, paddingBottom: space.xs }} keyboardShouldPersistTaps="handled">
             <Segmented value={applyMode} options={APPLY_MODES} onChange={setApplyMode} />
 
             {applyMode === 'checklist' ? (
@@ -384,9 +402,9 @@ export function TemplatesSheet({
               </View>
             ) : null}
 
-            {(selected.defaultDurationMinutes || (selected.tags && selected.tags.length > 0)) ? (
+            {showMetaChips ? (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                {selected.defaultDurationMinutes ? (
+                {applyMode === 'checklist' && selected.defaultDurationMinutes ? (
                   <Chip icon="clock" label={formatDurationMinutes(selected.defaultDurationMinutes)} tone="set" />
                 ) : null}
                 {(selected.tags ?? []).map((tag) => (
@@ -408,7 +426,7 @@ export function TemplatesSheet({
             onPress={handleApply} />
         </View>
       ) : (
-        <ScrollView style={{ maxHeight: 460 }} contentContainerStyle={{ gap: space.md, paddingBottom: space.sm }}>
+        <ScrollView style={{ maxHeight: listMaxHeight }} contentContainerStyle={{ gap: space.md, paddingBottom: space.sm }}>
           {custom.length > 0 ? (
             <View style={{ gap: space.sm }}>
               <Txt variant="section" tone="muted">내 템플릿</Txt>

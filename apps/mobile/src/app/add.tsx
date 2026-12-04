@@ -13,8 +13,13 @@ export default function Add() {
   }, [quickAdd]);
 
   useEffect(() => {
+    const explicitDueToday = params.dueToday === '0' || params.dueToday === 'false'
+      ? false
+      : params.dueToday === '1' || params.dueToday === 'true'
+        ? true
+        : undefined;
     quickAddRef.current.openDeferred({
-      dueToday: params.dueToday !== '0',
+      ...(explicitDueToday !== undefined ? { dueToday: explicitDueToday } : {}),
       ...(params.projectId ? { projectId: params.projectId } : {}),
       ...(params.text ? { initialText: params.text } : {}),
     }, 120);

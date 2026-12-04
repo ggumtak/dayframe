@@ -173,6 +173,18 @@ test('splitToday respects dayStartHour for night-owl users past midnight', () =>
   assert.deepEqual(nightOwl.due.map((t) => t.id), ['nov23']);
 });
 
+test('splitToday handles DST spring-forward with dayStartHour without UTC drift', () => {
+  // America/New_York springs forward on 2026-03-08 at 02:00 -> 03:00 (EDT = UTC-4).
+  // 2026-03-08T07:30:00Z is 03:30 EDT (past dayStartHour=3 -> logical today is 2026-03-08).
+  // Subtracting 3h in UTC would land on 04:30Z = 23:30 EST on 2026-03-07 (wrong day!).
+  const springMs = Date.parse('2026-03-08T07:30:00Z');
+  const mar7 = makeTask('mar7', { due_at: '2026-03-07T05:00:00Z', all_day: true, timezone: 'America/New_York' });
+  const mar8 = makeTask('mar8', { due_at: '2026-03-08T05:00:00Z', all_day: true, timezone: 'America/New_York' });
+  const result = splitToday([mar7, mar8], byDue, springMs, 3);
+  assert.deepEqual(result.overdue.map((t) => t.id), ['mar7']);
+  assert.deepEqual(result.due.map((t) => t.id), ['mar8']);
+});
+
 test('partitionDailyFocus isolates MIT and Evening tasks without duplicating them in daytime lists', () => {
   const o1 = makeTask('o1');
   const o2 = makeTask('o2');

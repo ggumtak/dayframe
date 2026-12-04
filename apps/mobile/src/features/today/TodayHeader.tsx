@@ -32,16 +32,17 @@ export function TodayHeader({
   onSettings: () => void;
   onPickDate: () => void;
   onToday: () => void;
-  /** Tints the button while the menu holds a non-default state (selection mode). */
+  /** Tints the button while the menu holds a non-default state (selection, non-default sort/group/view). */
   moreActive?: boolean;
 }) {
   const { colors } = useTheme();
   const weekday = weekdayName(date);
   const spoken = `${date.month}월 ${date.day}일 ${weekday}요일`;
-  // Another day's bar also holds 오늘, so its date reads 12/4 금; on a narrow phone the day chip keeps only its icon.
+  // Narrow phones (< 395dp) use the short M/D date and icon-only day chip so the bar never truncates.
   const { width } = useWindowDimensions();
-  const shortDate = !isToday;
-  const compact = !isToday && width < 400;
+  const narrow = width < 395;
+  const shortDate = !isToday || narrow;
+  const compact = narrow;
   return (
     <View>
       <Header
@@ -52,7 +53,7 @@ export function TodayHeader({
           <View style={styles.accessory}>
             {isToday ? null : (
               <Pressable
-                accessibilityRole="button" accessibilityLabel="오늘로 돌아가기" hitSlop={8} onPress={onToday}
+                accessibilityRole="button" accessibilityLabel="오늘로 돌아가기" hitSlop={TODAY_CHIP_HIT} onPress={onToday}
                 style={({ pressed }) => [styles.todayChip, { borderColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
                 <Txt variant="caption" tone="accent" style={styles.todayText}>오늘</Txt>
               </Pressable>
@@ -78,6 +79,9 @@ export function TodayHeader({
     </View>
   );
 }
+
+/** Generous vertical touch target (22 + 22 = 44dp) with narrow horizontal slop so it never overlaps DayKindChip. */
+const TODAY_CHIP_HIT = { top: 11, bottom: 11, left: 4, right: 4 };
 
 const styles = StyleSheet.create({
   actions: { flexDirection: 'row', alignItems: 'center' },
