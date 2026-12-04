@@ -8,6 +8,7 @@ import { useHabits } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { habitOrder } from '@/features/habits/habitOrder';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { habitDisplayOrder } from '@/features/habits/layout';
 import { haptic } from '@/lib/haptics';
 import type { Habit } from '@/lib/shared';
 import { space, useTheme } from '@/theme';
@@ -17,7 +18,12 @@ export default function HabitOrder() {
   const { colors } = useTheme();
   const { data, isLoading } = useHabits();
   const meta = useHabitMetaMap();
-  const habits = useMemo(() => (data ?? []).filter((habit) => !habit.archived_at), [data]);
+  // As the 습관 tab lists them (by time group, a habit set to start after another right after it): the order set here
+  // decides the rest, within each group and among habits after the same one.
+  const habits = useMemo(
+    () => habitDisplayOrder((data ?? []).filter((habit) => !habit.archived_at), (id) => meta[id], (data ?? []).map((habit) => habit.id)),
+    [data, meta],
+  );
   // A held habit locks the ScrollView while it moves (Android would otherwise scroll instead) and scrolls it near the edges.
   const { ref: scrollRef, context: sortScroll, scrollEnabled, onScroll } = useSortScroll();
 
