@@ -190,6 +190,9 @@ export default function Today() {
 
   const smartNowMs = sort === 'smart' ? minute * 60_000 : 0;
   const savedOrder = todayOrder.useValue();
+  // In 직접 정렬 the list waits (a moment, on a cold start) for the saved order, rather than drawing the automatic one and
+  // then jumping.
+  const holdOrder = sort === 'manual' && !todayOrder.useHydrated();
   const compareManual = useMemo(() => manualRank(savedOrder), [savedOrder]);
   const compare = useMemo(() => {
     if (sort === 'manual') return (a: Task, b: Task) => compareManual(a, b) || byPosition(a, b);
@@ -572,7 +575,7 @@ export default function Today() {
                   <SectionCard><TodayHabits habits={listHabits} details={habitDetails} dates={habitDates} asList readOnly={habitsReadOnly} /></SectionCard>
                 ) : null}
               </>
-            ) : !emptyLine && !todayEntries.length ? null : (
+            ) : holdOrder || (!emptyLine && !todayEntries.length) ? null : (
               // No heading: the card itself sets the list apart from 지난 일 and the habits around it.
               <SectionCard>
                 {emptyLine ? (
