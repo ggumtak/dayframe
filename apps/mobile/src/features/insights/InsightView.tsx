@@ -176,7 +176,13 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
   const { colors } = useTheme();
   const { height: windowHeight } = useWindowDimensions();
   const draftRef = useRef(item?.text ?? '');
-  const [canSave, setCanSave] = useState(Boolean(item?.text.trim()));
+  const currentKey = `${item?.id ?? ''}:${item?.text ?? ''}`;
+  const [trackedKey, setTrackedKey] = useState(currentKey);
+  const [canSave, setCanSave] = useState(() => Boolean(item?.text.trim()));
+  if (trackedKey !== currentKey) {
+    setTrackedKey(currentKey);
+    setCanSave(Boolean(item?.text.trim()));
+  }
   const editor = useWritingInput(item?.text ?? '');
   const replaceText = editor.replaceText;
 
@@ -184,7 +190,6 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
     const next = item?.text ?? '';
     draftRef.current = next;
     replaceText(next);
-    setCanSave(Boolean(next.trim()));
   }, [item?.id, item?.text, replaceText]);
 
   const pendingTextPatch = (): Partial<Pick<Insight, 'text'>> => {
