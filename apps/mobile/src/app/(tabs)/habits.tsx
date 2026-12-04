@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import {
@@ -67,6 +67,7 @@ export default function Habits() {
   // What to list: 전체, or the habits of one kind of day. Only a view: no day's kind changes.
   const [kindFilter, setKindFilter] = useState<HabitKindFilter>('all');
   const archived = useMemo(() => (data ?? []).filter((habit) => !!habit.archived_at), [data]);
+  const habitNameById = useMemo(() => new Map((data ?? []).map((habit) => [habit.id, habit.name])), [data]);
   // Every live habit in the order it is listed: by time group, each followed by the habits set to start after it
   // (layout.ts, the same order as 할 일, the routine runs and the widget).
   const placed = useMemo(
@@ -120,9 +121,22 @@ export default function Habits() {
     return habitGroups(placed, (habit) => shown.has(habit.id));
   }, [placed, habits]);
   const groupedHabits = useMemo(() => {
-    if (!hasTimeGroups) return [{ key: 'anytime' as HabitTimeOfDay, label: '', icon: 'clock' as const, items: habits }];
-    return timeGroups.map((group) => ({ ...HABIT_TIME_GROUPS.find((item) => item.key === group.key)!, items: group.items }));
-  }, [habits, timeGroups, hasTimeGroups]);
+    if (!hasTimeGroups) {
+      const shown = new Set(habits.map((habit) => habit.id));
+      return [{
+        key: 'anytime' as HabitTimeOfDay,
+        label: '',
+        icon: 'clock' as const,
+        items: habits,
+        entries: placed.filter((entry) => shown.has(entry.habit.id)),
+      }];
+    }
+    return timeGroups.map((group) => ({
+      ...HABIT_TIME_GROUPS.find((item) => item.key === group.key)!,
+      items: group.items,
+      entries: group.entries,
+    }));
+  }, [habits, placed, timeGroups, hasTimeGroups]);
 
   // Today's links: each habit follows the nearest of today's habits up its chain (or 기상 후), so a habit of another
   // day (출근 / 쉬는 날, 요일) in the middle of a chain does not cut the rest of it out of the routine (chain.ts).
@@ -135,8 +149,9 @@ export default function Habits() {
     const links = anchor && anchor !== WAKE && !byId.has(anchor)
       ? shownLinks([...byId.keys(), anchor], habitMeta) : todayLinks;
     const group = groupedHabits.find(g => g.key === runnerGroup);
+    // Include WAKE habits as roots of 아침 루틴 so starting 아침 루틴 never skips 기상 후 habits.
     const roots = anchor ? habits.filter(h => links[h.id]?.after === anchor)
-      : (group?.items ?? []).filter(h => !links[h.id]?.after);
+      : (group?.items ?? []).filter(h => !links[h.id]?.after || links[h.id]?.after === WAKE);
     return routineSteps([...byId.keys()], roots.map(h => h.id), links).flatMap(step => {
       const habit = byId.get(step.id)!;
       const date = logicalToday(habit.timezone, prefs.dayStartHour).toString();
@@ -145,13 +160,25 @@ export default function Habits() {
     });
   }, [anchor, runnerGroup, groupedHabits, habits, details, habitMeta, todayLinks, prefs.dayStartHour]);
 
-  // Groups with at least two habits still open today can run as a routine (from the header menu).
+  // Clear stale route params if a chain run target has nothing left to run once habits load.
+  useEffect(() => {
+    if (!isLoading && anchor && runnerItems.length === 0) {
+      router.setParams({ after: undefined, chainRun: undefined });
+    }
+  }, [isLoading, anchor, runnerItems.length]);
+
+  // Groups with any open habit (and at least two items or a chain) can run as a routine from the header menu.
   const routineGroups = groupedHabits.filter(group => {
-    const roots = group.items.filter(h => !todayLinks[h.id]?.after);
-    return roots.some(h => !isSettledToday(h)) && (roots.length >= 2 || roots.some(h => habits.some(child => todayLinks[child.id]?.after === h.id)));
+    if (!group.items.some(h => !isSettledToday(h))) return false;
+    const roots = group.items.filter(h => !todayLinks[h.id]?.after || todayLinks[h.id]?.after === WAKE);
+    return group.items.length >= 2 || roots.some(h => habits.some(child => todayLinks[child.id]?.after === h.id));
   });
-  // The 기상 루틴 (habits chained after waking up) starts from the menu as well as from 오늘's routine bar.
-  const hasWakeRoutine = habits.some((habit) => todayLinks[habit.id]?.after === WAKE);
+  // The 기상 루틴 (habits chained after waking up) starts from the menu while any step in its chain is still open.
+  const wakeHabitIds = useMemo(() => {
+    const roots = habits.filter((habit) => todayLinks[habit.id]?.after === WAKE).map((habit) => habit.id);
+    return new Set(routineSteps(habits.map((habit) => habit.id), roots, todayLinks).map((step) => step.id));
+  }, [habits, todayLinks]);
+  const hasWakeRoutine = habits.some((habit) => wakeHabitIds.has(habit.id) && !isSettledToday(habit));
   const fromMenu = (action: () => void) => {
     setMenuOpen(false);
     action();
@@ -279,6 +306,9 @@ export default function Habits() {
         title="습관"
         right={(
           <View style={styles.headerActions}>
+            {placed.length > 1 ? (
+              <IconButton name="sliders" label="습관 순서" onPress={() => router.push('/habit-order')} color={colors.textMuted} />
+            ) : null}
             <IconButton name="more-horizontal" label="습관 메뉴" onPress={() => setMenuOpen(true)} color={colors.textMuted} />
             <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
           </View>
@@ -402,16 +432,47 @@ export default function Habits() {
                 ) : null}
               </Card>
 
-              {groupedHabits.map((group) => (
-                <SectionCard key={group.key} flush title={hasTimeGroups ? group.label : undefined} titleTone="faint">
-                  {group.items.map((habit, index) => (
-                    <HabitCard
-                      key={habit.id} habit={habit} logs={details.get(habit.id)?.logs ?? NO_LOGS} stats={details.get(habit.id)?.stats}
-                      meta={habitMeta[habit.id]} date={habitDateFor(habit)} focused={cursor.focusedId === habit.id}
-                      isLast={index === group.items.length - 1} sharedName={sharedNames.has(habit.id)} />
-                  ))}
-                </SectionCard>
-              ))}
+              {groupedHabits.map((group) => {
+                const groupIds = new Set(group.items.map((habit) => habit.id));
+                const hasOpen = group.items.some((habit) => !isSettledToday(habit));
+                const runAction = hasTimeGroups && hasOpen ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${group.label} 루틴 실행`}
+                    hitSlop={8}
+                    onPress={() => {
+                      haptic.tap();
+                      setRunnerGroup(group.key);
+                    }}
+                    style={({ pressed }) => [styles.runGroupBtn, pressed && { backgroundColor: colors.surfaceMuted }]}>
+                    <Icon name="play" size={12} color={colors.accentText} />
+                    <Txt variant="smallStrong" tone="accent">루틴</Txt>
+                  </Pressable>
+                ) : undefined;
+                return (
+                  <SectionCard
+                    key={group.key}
+                    flush
+                    title={hasTimeGroups ? group.label : undefined}
+                    titleTone="faint"
+                    action={runAction}>
+                    {group.entries.map((entry, index) => {
+                      const habit = entry.habit;
+                      const info = habitMeta[habit.id];
+                      const directParentId = entry.parent ?? (info?.after && info.after !== WAKE ? info.after : undefined);
+                      const indented = !!entry.parent && groupIds.has(entry.parent);
+                      return (
+                        <HabitCard
+                          key={habit.id} habit={habit} logs={details.get(habit.id)?.logs ?? NO_LOGS} stats={details.get(habit.id)?.stats}
+                          meta={info} date={habitDateFor(habit)} focused={cursor.focusedId === habit.id}
+                          isLast={index === group.entries.length - 1} sharedName={sharedNames.has(habit.id)}
+                          parentName={directParentId ? habitNameById.get(directParentId) : undefined}
+                          indented={indented} />
+                      );
+                    })}
+                  </SectionCard>
+                );
+              })}
             </>
           ) : kindFilter !== 'all' ? null : (
             <EmptyState
@@ -475,7 +536,7 @@ export default function Habits() {
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
         <Row icon="grid" label="한눈에 보기" onPress={() => fromMenu(() => router.push('/habit/overview'))} />
         <Row icon="star" label="습관 갤러리" onPress={() => fromMenu(() => router.push('/routines'))} />
-        {habits.length > 1 ? <Row icon="menu" label="순서 바꾸기" onPress={() => fromMenu(() => router.push('/habit-order'))} /> : null}
+        {placed.length > 1 ? <Row icon="sliders" label="순서 바꾸기" onPress={() => fromMenu(() => router.push('/habit-order'))} /> : null}
         {hasWakeRoutine || routineGroups.length ? (
           <>
             <Divider />
@@ -509,7 +570,11 @@ export default function Habits() {
         visible={isFocused && !!(anchor || runnerGroup) && runnerItems.length > 0 && !runnerItems.some(i => details.get(i.habit.id)?.logsPending)}
         title={anchor === WAKE ? '기상 후 루틴' : anchor ? '이어지는 루틴' : runnerGroup ? ROUTINE_TITLES[runnerGroup] : '오늘의 루틴'}
         items={runnerItems}
-        onClose={() => { closeRun(chainRun); setRunnerGroup(null); }}
+        onClose={() => {
+          closeRun(chainRun);
+          setRunnerGroup(null);
+          if (after || chainRun) router.setParams({ after: undefined, chainRun: undefined });
+        }}
       />
     </Screen>
   );
@@ -518,6 +583,10 @@ export default function Habits() {
 const styles = StyleSheet.create({
   kindFilter: { flexDirection: 'row', gap: 6 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  runGroupBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 28,
+    paddingHorizontal: 8, borderRadius: radius.pill,
+  },
   menuHead: { paddingTop: space.md, paddingBottom: space.xs },
   cardRows: { paddingHorizontal: space.lg },
   foldHead: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 40 },

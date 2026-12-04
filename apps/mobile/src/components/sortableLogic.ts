@@ -22,6 +22,18 @@ export const leftHold = (dx: number, dy: number, tolerance = HOLD_TOLERANCE): bo
  */
 export const HOLD_SLOP = 8;
 
+/**
+ * Minimum finger travel (dp) after a hold pick-up before edge auto-scroll engages. Small enough that picking up a row
+ * already near the top/bottom edge and nudging it toward the edge immediately scrolls, while still ignoring stationary holds.
+ */
+export const EDGE_START_SLOP = 4;
+
+/** Fallback row height (dp) before `onLayout` reports a row's actual height, avoiding zero-height slot teleports. */
+export const DEFAULT_ROW_HEIGHT = 48;
+
+/** Extra visual leeway (dp) past the first/last slot so a lifted row feels responsive without flying off its card. */
+export const DRAG_BOUND_OVERSHOOT = 24;
+
 /** After a hold or a drop, taps on the rows of that list are ignored this long (ms), so the release never opens a row. */
 export const TAP_GUARD_MS = 120;
 
@@ -46,6 +58,20 @@ export function settleDistance(sizes: readonly number[], index: number, slot: nu
   for (let i = index + 1; i <= slot; i++) distance += sizes[i] ?? 0;
   for (let i = slot; i < index; i++) distance -= sizes[i] ?? 0;
   return distance;
+}
+
+/** Clamps a lifted row's visual vertical offset around `[settleDistance(0) - overshoot, settleDistance(count - 1) + overshoot]`. */
+export function clampDragOffset(
+  sizes: readonly number[],
+  index: number,
+  count: number,
+  distance: number,
+  overshoot = DRAG_BOUND_OVERSHOOT,
+): number {
+  if (count <= 0) return 0;
+  const min = settleDistance(sizes, index, 0) - overshoot;
+  const max = settleDistance(sizes, index, count - 1) + overshoot;
+  return Math.max(min, Math.min(max, distance));
 }
 
 export type ReleaseOutcome = 'hold' | 'drop' | 'cancel';
@@ -93,14 +119,30 @@ export function moveItem<T>(items: readonly T[], from: number, to: number): read
   return next;
 }
 
+/** Optional extra insets (dp) subtracted from the viewport edges for auto-scroll (e.g. FAB clearance at the bottom). */
+export interface EdgeInsets {
+  top?: number;
+  bottom?: number;
+}
+
+/** Shrinks a viewport's `[top, bottom]` frame by optional insets without ever inverting the frame. */
+export function applyEdgeInsets(top: number, bottom: number, insets?: EdgeInsets): { top: number; bottom: number } {
+  const height = bottom - top;
+  if (!insets || height <= 0) return { top, bottom };
+  const topInset = Math.max(0, insets.top ?? 0);
+  const bottomInset = Math.max(0, insets.bottom ?? 0);
+  if (topInset + bottomInset >= height) return { top, bottom };
+  return { top: top + topInset, bottom: bottom - bottomInset };
+}
+
 /** How deep (dp) the zones at the top and bottom of a list's visible frame are, where a held row scrolls the list. */
-export const EDGE_ZONE = 64;
-/** Auto-scroll speed (dp per 16 ms step) at the inner border of a zone, and at the edge or beyond it. */
-export const EDGE_SPEED_MIN = 1.5;
-export const EDGE_SPEED_MAX = 14;
+export const EDGE_ZONE = 88;
+/** Auto-scroll speed (dp per 16.67 ms step) at the inner border of a zone, and at the edge or beyond it. */
+export const EDGE_SPEED_MIN = 3.0;
+export const EDGE_SPEED_MAX = 15.5;
 
 /**
- * How far (dp, negative = up) the list scrolls in one 16 ms step while a held row's finger is at `y`, for a visible
+ * How far (dp, negative = up) the list scrolls in one 16.67 ms step while a held row's finger is at `y`, for a visible
  * frame from `top` to `bottom` (same coordinates as `y`). Zero outside the zones; inside, slow at the zone's inner
  * border and faster towards the edge (quadratic), capped at the edge and beyond it.
  */
@@ -114,6 +156,34 @@ export function edgeScrollStep(y: number, top: number, bottom: number, zone = ED
   if (y < top + zone) return -speed(top + zone - y);
   if (y > bottom - zone) return speed(y - (bottom - zone));
   return 0;
+}
+
+/**
+ * True when auto-scroll in `step`'s direction should stop because the dragged row has already reached slot 0 or
+ * `count - 1` AND that boundary slot is already cleanly inside the viewport (preventing scrolling far past the list
+ * into sibling cards like 지난 일 or 완료).
+ */
+export function isListBoundaryReached({
+  step, slot, count, rawDistance, minOffset, maxOffset, boundarySlotY, top, bottom, margin,
+}: {
+  step: number;
+  slot: number;
+  count: number;
+  rawDistance: number;
+  minOffset: number;
+  maxOffset: number;
+  boundarySlotY: number;
+  top: number;
+  bottom: number;
+  margin: number;
+}): boolean {
+  if (step < 0 && slot === 0) {
+    return rawDistance <= minOffset && boundarySlotY >= top + margin;
+  }
+  if (step > 0 && slot === count - 1) {
+    return rawDistance >= maxOffset && boundarySlotY <= bottom - margin;
+  }
+  return false;
 }
 
 /** The next scroll offset after one step, kept inside [0, max]. */

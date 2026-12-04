@@ -76,7 +76,9 @@ export default function AssistantHub() {
     <AiScreen
       title="AI 비서"
       right={<IconButton name="settings" label="AI 비서 설정" onPress={() => router.push(AI_ROUTES.key)} color={colors.textMuted} />}>
-      {ready && !hasKey ? (
+      {!ready ? (
+        <View accessible={false} style={[styles.promptBar, { backgroundColor: colors.surfaceMuted, opacity: 0.5 }]} />
+      ) : !hasKey ? (
         <>
           <Pressable
             accessibilityRole="button"
@@ -98,9 +100,7 @@ export default function AssistantHub() {
             <Icon name="chevron-right" size={16} color={colors.textFaint} />
           </Pressable>
         </>
-      ) : null}
-
-      {hasKey ? (
+      ) : (
         <View style={[styles.promptBar, { backgroundColor: colors.surfaceMuted }]}>
           <AiIcon size={18} color={colors.accentText} />
           <TextInput
@@ -124,7 +124,7 @@ export default function AssistantHub() {
             <Icon name="arrow-up" size={16} color={colors.onAccent} />
           </Pressable>
         </View>
-      ) : null}
+      )}
 
       <View>
         {TOOLS.map((tool) => (

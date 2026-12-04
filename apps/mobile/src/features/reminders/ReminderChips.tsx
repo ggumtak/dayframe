@@ -1,10 +1,14 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
-import { Button, Chip, Icon, IconButton, Txt } from '@/components/ui';
+import { Button, Chip, Icon, Txt } from '@/components/ui';
+import type { TimeFormat } from '@/features/settings/prefs';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
+import { formatTime } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { radius, space, useTheme } from '@/theme';
+import { radius, space, type, useTheme } from '@/theme';
 
 import {
   alertPreview, allDayLeadDays, allDayLeadLabel, allDayLeads, joinLead, type LeadParts, leadLabel, reminderSummary, splitLead, timedLeads,
@@ -14,14 +18,23 @@ import { setHabitReminder, setTaskReminder, type TaskReminder, useReminderOverri
 import { alertTime } from './plan';
 import { useReminderSettings } from './settings';
 
+export const REMINDERS_SUPPORTED = Platform.OS === 'android';
+
 /**
  * This task's alert: the default from settings, a lead time, a custom days/hours/minutes lead, or none.
  * `dueAt` is the occurrence the preview line is worked out from; `onPicked` runs after a choice is saved.
  */
-export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = false, onPicked }: {
-  taskId: string; allDay: boolean; dueAt: string | null; timezone: string; repeats?: boolean; onPicked?: () => void;
+export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = false, onPicked, onOpenSettings }: {
+  taskId: string;
+  allDay: boolean;
+  dueAt: string | null;
+  timezone: string;
+  repeats?: boolean;
+  onPicked?: () => void;
+  onOpenSettings?: () => void;
 }) {
   const { colors } = useTheme();
+  const { timeFormat } = usePersonalPrefs();
   const settings = useReminderSettings();
   const overrides = useReminderOverrides();
   const own = overrides.tasks[taskId];
@@ -29,7 +42,7 @@ export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = 
   const [draft, setDraft] = useState<LeadParts | null>(null);
   // "Already past" is judged against when the choices opened, which is close enough for a sheet held open briefly.
   const [openedAt] = useState(() => Date.now());
-  if (Platform.OS !== 'android') return null;
+  if (!REMINDERS_SUPPORTED) return null;
 
   const pick = (value: TaskReminder | null) => {
     haptic.tap();
@@ -37,16 +50,21 @@ export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = 
     setDraft(null);
     onPicked?.();
   };
+  const openSettings = () => {
+    if (onOpenSettings) onOpenSettings();
+    else onPicked?.();
+    router.push('/settings/reminders');
+  };
   const isPreset = (value: number) => typeof own === 'number' && (allDay ? allDayLeadDays(own) === allDayLeadDays(value) : own === value);
   const customValue = !allDay && typeof own === 'number' && !timedLeads.includes(own) ? own : null;
-  const fallback = reminderSummary(undefined, settings, allDay).label;
+  const fallback = reminderSummary(undefined, settings, allDay, timeFormat).label;
   const allDayBlocked = allDay && settings.allDayHour === null;
 
   // The preview follows what is on screen: the draft while editing, else the saved choice.
   const shown = draft ? joinLead(draft) : own;
   const at = !settings.enabled || shown === 'off' || !dueAt ? null
     : alertTime({ all_day: allDay, timezone }, dueAt, settings, shown);
-  const preview = alertPreview(at, timezone, openedAt, repeats);
+  const preview = alertPreview(at, timezone, openedAt, repeats, timeFormat);
 
   return (
     <View style={{ gap: space.md }}>
@@ -54,7 +72,7 @@ export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = 
         <Chip label={'기본 (' + fallback + ')'} selected={own === undefined && !draft} onPress={() => pick(null)} />
         {allDayBlocked ? null : (allDay ? allDayLeads : timedLeads).map((value) => (
           <Chip
-            key={value} label={allDay ? allDayLeadLabel(value, settings.allDayHour!) : leadLabel(value)}
+            key={value} label={allDay ? allDayLeadLabel(value, settings.allDayHour!, timeFormat) : leadLabel(value)}
             selected={!draft && isPreset(value)} onPress={() => pick(value)} />
         ))}
         {allDay ? null : (
@@ -71,9 +89,19 @@ export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = 
       {draft ? (
         <View style={[styles.editor, { backgroundColor: colors.surfaceMuted }]}>
           <View style={{ flexDirection: 'row', gap: space.sm }}>
-            <LeadStepper unit="일" value={draft.days} max={30} step={1} onChange={(days) => setDraft({ ...draft, days })} />
-            <LeadStepper unit="시간" value={draft.hours} max={23} step={1} onChange={(hours) => setDraft({ ...draft, hours })} />
-            <LeadStepper unit="분" value={draft.minutes} max={55} step={5} onChange={(minutes) => setDraft({ ...draft, minutes })} />
+            <LeadStepper
+              unit="일" value={draft.days} max={30} step={1}
+              onChange={(days) => setDraft({
+                days,
+                hours: days >= 30 ? 0 : draft.hours,
+                minutes: days >= 30 ? 0 : draft.minutes,
+              })} />
+            <LeadStepper
+              unit="시간" value={draft.hours} max={draft.days >= 30 ? 0 : 23} step={1}
+              onChange={(hours) => setDraft({ ...draft, hours })} />
+            <LeadStepper
+              unit="분" value={draft.minutes} max={draft.days >= 30 ? 0 : 55} step={5}
+              onChange={(minutes) => setDraft({ ...draft, minutes })} />
           </View>
           <Button label={joinLead(draft) === 0 ? '정시로 적용' : leadLabel(joinLead(draft)) + '으로 적용'} onPress={() => pick(joinLead(draft))} style={{ minHeight: 42 }} />
         </View>
@@ -85,17 +113,21 @@ export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = 
           <Txt variant="small" tone="muted" style={{ flex: 1 }}>{preview}</Txt>
         </View>
       ) : null}
-      {!settings.enabled ? <SettingsLine text="알림 꺼짐" /> : settings.enabled && allDayBlocked ? <SettingsLine text="종일 알림 시각 없음" /> : null}
+      {!settings.enabled
+        ? <SettingsLine text="알림 꺼짐" onOpenSettings={openSettings} />
+        : settings.enabled && allDayBlocked
+          ? <SettingsLine text="종일 알림 시각 없음" onOpenSettings={openSettings} />
+          : null}
     </View>
   );
 }
 
 /** One short status line with an inline 설정 link (reminder settings live in 설정). */
-function SettingsLine({ text }: { text: string }) {
+function SettingsLine({ text, onOpenSettings }: { text: string; onOpenSettings: () => void }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
       <Txt variant="small" tone="muted">{text}</Txt>
-      <Pressable accessibilityRole="link" accessibilityLabel="알림 설정 열기" hitSlop={8} onPress={() => router.push('/settings/reminders')}>
+      <Pressable accessibilityRole="link" accessibilityLabel="알림 설정 열기" hitSlop={8} onPress={onOpenSettings}>
         <Txt variant="smallStrong" tone="accent">설정</Txt>
       </Pressable>
     </View>
@@ -107,6 +139,8 @@ function LeadStepper({ unit, value, max, step, onChange }: {
   unit: string; value: number; max: number; step: number; onChange: (value: number) => void;
 }) {
   const { colors } = useTheme();
+  const atMin = value <= 0;
+  const atMax = value >= max;
   const change = (delta: number) => {
     haptic.tap();
     // Steps land on multiples of `step`, so a stored 7 goes to 10 or 5.
@@ -114,36 +148,126 @@ function LeadStepper({ unit, value, max, step, onChange }: {
     onChange(Math.max(0, Math.min(max, next)));
   };
   return (
-    <View style={{ flex: 1, alignItems: 'center', gap: 4 }}>
+    <View style={{ flex: 1, alignItems: 'center', gap: 6 }}>
       <Txt variant="caption" tone="muted">{unit}</Txt>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <IconButton
-          name="minus" label={unit + ' 줄이기'} size={14} onPress={() => change(-1)}
-          style={{ backgroundColor: colors.surface, width: 28, height: 28 }} />
-        <Txt variant="bodyStrong" style={{ minWidth: 26, textAlign: 'center' }} accessibilityLabel={value + unit}>{value}</Txt>
-        <IconButton
-          name="plus" label={unit + ' 늘리기'} size={14} onPress={() => change(1)}
-          style={{ backgroundColor: colors.surface, width: 28, height: 28 }} />
+      <View style={styles.stepperRow}>
+        <Pressable
+          accessibilityRole="button" accessibilityLabel={unit + ' 줄이기'} accessibilityState={{ disabled: atMin }}
+          disabled={atMin} hitSlop={4} onPress={() => change(-1)}
+          style={({ pressed }) => [
+            styles.stepBtn,
+            { backgroundColor: colors.surface, opacity: atMin ? 0.35 : pressed ? 0.7 : 1 },
+          ]}>
+          <Icon name="minus" size={16} color={atMin ? colors.textFaint : colors.text} />
+        </Pressable>
+        <Txt variant="bodyStrong" tabular style={styles.stepValue} accessibilityLabel={value + unit}>{value}</Txt>
+        <Pressable
+          accessibilityRole="button" accessibilityLabel={unit + ' 늘리기'} accessibilityState={{ disabled: atMax }}
+          disabled={atMax} hitSlop={4} onPress={() => change(1)}
+          style={({ pressed }) => [
+            styles.stepBtn,
+            { backgroundColor: colors.surface, opacity: atMax ? 0.35 : pressed ? 0.7 : 1 },
+          ]}>
+          <Icon name="plus" size={16} color={atMax ? colors.textFaint : colors.text} />
+        </Pressable>
       </View>
     </View>
   );
 }
 
 const times = ['07:00', '09:00', '12:00', '18:00', '21:00', '22:00'];
-export const timeLabel = (time: string) => {
-  const hour = Number(time.slice(0, 2));
-  return (hour < 12 ? '오전 ' : '오후 ') + (hour % 12 || 12) + '시' + (time.endsWith(':00') ? '' : ' ' + Number(time.slice(3)) + '분');
+
+function parseHHMM(time: string | null | undefined): number | null {
+  if (!time) return null;
+  const match = /^(\d{1,2}):(\d{2})$/.exec(time);
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h > 23 || m > 59) return null;
+  return h * 60 + m;
+}
+
+function toHHMM(minutes: number): string {
+  const safe = ((Math.round(minutes) % 1440) + 1440) % 1440;
+  return String(Math.floor(safe / 60)).padStart(2, '0') + ':' + String(safe % 60).padStart(2, '0');
+}
+
+export const timeLabel = (time: string, timeFormat: TimeFormat = '12h') => {
+  const mins = parseHHMM(time);
+  if (mins === null) return time;
+  const hour = Math.floor(mins / 60);
+  const minute = mins % 60;
+  if (timeFormat === '24h') return toHHMM(mins);
+  if (hour === 12 && minute === 0) return '낮 12시';
+  return (hour < 12 ? '오전 ' : '오후 ') + (hour % 12 || 12) + '시' + (minute === 0 ? '' : ' ' + minute + '분');
 };
 
-/** The chips for a habit's daily nudge: 끄기 or one time of day (`HH:MM`). Android only, like every alert. */
+/** The chips for a habit's daily nudge: 끄기, presets, custom value badge, or inline direct input (`HH:MM`). Android only. */
 export function HabitReminderTimeChips({ value, onChange }: { value: string | null | undefined; onChange: (time: string | null) => void }) {
-  if (Platform.OS !== 'android') return null;
+  const { colors } = useTheme();
+  const { timeFormat } = usePersonalPrefs();
+  const [customOpen, setCustomOpen] = useState(false);
+  const [text, setText] = useState('');
+  if (!REMINDERS_SUPPORTED) return null;
+
+  const isCustom = !!value && !times.includes(value);
+  const parsed = customOpen ? parseTimeInput(text) : null;
+
+  const openCustom = () => {
+    const seed = parseHHMM(value) ?? 9 * 60;
+    setText(timeInputText(seed, timeFormat));
+    setCustomOpen((open) => !open);
+  };
+
+  const applyCustom = () => {
+    if (parsed === null) return;
+    haptic.tap();
+    onChange(toHHMM(parsed));
+    setCustomOpen(false);
+  };
+
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-      <Chip icon="bell-off" label="끄기" selected={!value} onPress={() => onChange(null)} />
-      {times.map((time) => (
-        <Chip key={time} label={timeLabel(time)} selected={value === time} onPress={() => onChange(time)} />
-      ))}
+    <View style={{ gap: space.sm }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        <Chip
+          icon="bell-off" label="끄기" selected={!value && !customOpen}
+          onPress={() => {
+            setCustomOpen(false);
+            onChange(null);
+          }} />
+        {isCustom ? (
+          <Chip
+            icon="clock" label={timeLabel(value, timeFormat)} selected={!customOpen}
+            onPress={() => setCustomOpen((open) => !open)} />
+        ) : null}
+        {times.map((time) => (
+          <Chip
+            key={time} label={timeLabel(time, timeFormat)} selected={!customOpen && value === time}
+            onPress={() => {
+              setCustomOpen(false);
+              onChange(time);
+            }} />
+        ))}
+        <Chip icon="edit-2" label="직접 입력" selected={customOpen} onPress={openCustom} />
+      </View>
+
+      {customOpen ? (
+        <View style={{ gap: space.xs }}>
+          <View style={styles.customRow}>
+            <TextInput
+              value={text} onChangeText={setText} autoFocus selectTextOnFocus maxLength={16}
+              autoCapitalize="none" autoCorrect={false} returnKeyType="done" onSubmitEditing={applyCustom}
+              placeholder={timeFormat === '24h' ? '08:30, 18:30' : '오전 8시 반, 08:30'}
+              placeholderTextColor={colors.textFaint}
+              accessibilityLabel="습관 알림 시각 직접 입력"
+              style={[type.bodyStrong, styles.customInput, { backgroundColor: colors.surfaceMuted, borderColor: colors.border, color: colors.text }]} />
+            <Button label="적용" kind="secondary" onPress={applyCustom} disabled={parsed === null} style={{ minHeight: 42, paddingHorizontal: space.md }} />
+          </View>
+          <Txt variant="caption" tone={parsed !== null ? 'accent' : text.trim() ? 'danger' : 'muted'} accessibilityLiveRegion="polite">
+            {parsed !== null ? formatTime(parsed, timeFormat) : '예: 08:30, 오전 8시 반, 8:30pm'}
+          </Txt>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -162,4 +286,9 @@ export function HabitReminderChips({ habitId }: { habitId: string }) {
 
 const styles = StyleSheet.create({
   editor: { borderRadius: radius.md, padding: space.md, gap: space.md },
+  stepperRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  stepBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  stepValue: { minWidth: 24, textAlign: 'center' },
+  customRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  customInput: { flex: 1, minHeight: 42, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.md },
 });

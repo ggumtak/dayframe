@@ -59,9 +59,10 @@ export default function Review() {
     queryKey: ['ai-review', 'completions', range.from], queryFn: () => api.completionsSince(from), meta: { persist: false },
   });
   const { data: openTasks } = useTasks();
-  const { data: habits } = useHabits();
+  const { data: habits, isPending: habitsPending } = useHabits();
   const habitList = useMemo(() => habits ?? [], [habits]);
   const details = useHabitDetails(habitList);
+  const habitDetailsPending = habitsPending || [...details.values()].some((detail) => detail.logsPending);
   const { data: focusSessions } = useFocusSessions();
   const { data: projects } = useProjects();
 
@@ -94,6 +95,7 @@ export default function Review() {
   }), [range.from, range.to, zone, completions.data, openTasks, habitList, details, focusSessions, projects]);
 
   const make = async () => {
+    if (habitDetailsPending) return;
     let completionRows = completions.data;
     if (!completions.isSuccess || completionRows === undefined) {
       const refetched = await completions.refetch();
@@ -171,7 +173,7 @@ export default function Review() {
         <UsageLine result={shown} />
       </>
     );
-  } else if (completions.isLoading) {
+  } else if (completions.isLoading || habitDetailsPending) {
     body = <Loading />;
   } else if (completionsUnavailable) {
     body = (
@@ -197,11 +199,12 @@ export default function Review() {
     );
   }
 
-  const canMake = shown ? true : completions.isSuccess;
+  const canMake = shown ? true : completions.isSuccess && !habitDetailsPending;
   const footer = state.status === 'loading' || state.status === 'error' || cached === undefined || !canMake ? undefined : (
     <Button
       label={shown ? '다시 만들기' : '돌아보기 만들기'} icon={shown ? 'refresh-cw' : undefined}
       leading={shown ? undefined : <AiIcon size={16} color={colors.onAccent} />} kind={shown && !stale ? 'secondary' : 'primary'}
+      disabled={habitDetailsPending}
       onPress={() => void make()} />
   );
 

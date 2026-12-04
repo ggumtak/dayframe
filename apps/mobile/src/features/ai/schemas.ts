@@ -5,6 +5,7 @@
 // Pure: tested with node:test.
 import type { Temporal } from '@js-temporal/polyfill';
 
+import { normalizeWeekdays } from '../dayType/model.ts';
 import { formatHHMM, parseHHMM, parseIsoDate } from './time.ts';
 
 /** A JSON schema for the request plus the check that turns an untyped reply into `T`, or null when unusable. */
@@ -203,7 +204,14 @@ export type CommandActionKind =
   | 'complete_task'
   | 'delete_task'
   | 'add_habit'
+  | 'update_habit'
+  | 'archive_habit'
+  | 'unarchive_habit'
+  | 'delete_habit'
   | 'set_habit_reminder';
+
+export type CommandHabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
+export type CommandHabitDays = 'all' | 'work' | 'rest';
 
 export interface CommandAction {
   kind: CommandActionKind;
@@ -227,6 +235,17 @@ export interface CommandAction {
   habitTarget: number | null;
   /** Normalized 24-hour HH:MM, 'off', or null. */
   habitReminderTime: string | 'off' | null;
+  habitTimeOfDay: CommandHabitTimeOfDay | null;
+  /** 'wake', an existing habit id, 'none' (update_habit only), or null. */
+  habitAfter: string | 'none' | null;
+  /** 'work', 'rest', 'all' (update_habit only to clear), or null. */
+  habitDays: CommandHabitDays | null;
+  /** Sorted ISO weekdays 1..7, 'clear' (update_habit only, from [] or all 7), or null. */
+  habitWeekdays: number[] | 'clear' | null;
+  /** Routine duration 1..480, 'clear' (update_habit only, from 0), or null. */
+  habitMinutes: number | 'clear' | null;
+  /** Single emoji (max 8 chars) or null. */
+  habitEmoji: string | null;
 }
 
 export interface CommandReply {
@@ -246,8 +265,10 @@ export const MAX_COMMAND_ACTIONS = 20;
 const MAX_REMINDER_MINUTES = 43_200;
 
 const COMMAND_KINDS: readonly CommandActionKind[] = [
-  'add_task', 'update_task', 'complete_task', 'delete_task', 'add_habit', 'set_habit_reminder',
+  'add_task', 'update_task', 'complete_task', 'delete_task',
+  'add_habit', 'update_habit', 'archive_habit', 'unarchive_habit', 'delete_habit', 'set_habit_reminder',
 ];
+const HABIT_TIME_OF_DAY_VALUES: readonly CommandHabitTimeOfDay[] = ['morning', 'afternoon', 'evening', 'anytime'];
 
 function isCommandKind(value: unknown): value is CommandActionKind {
   return typeof value === 'string' && (COMMAND_KINDS as readonly string[]).includes(value);
@@ -301,11 +322,66 @@ function parseHabitReminder(value: unknown, allowOff: boolean): string | 'off' |
   return minutes !== null ? formatHHMM(minutes) : null;
 }
 
+function parseHabitTimeOfDay(value: unknown): CommandHabitTimeOfDay | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  return (HABIT_TIME_OF_DAY_VALUES as readonly string[]).includes(trimmed) ? (trimmed as CommandHabitTimeOfDay) : null;
+}
+
+function parseHabitAfter(
+  value: unknown,
+  validHabits: ReadonlySet<string>,
+  allowNone: boolean,
+  selfId?: string | null,
+): string | 'none' | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'none') return allowNone ? 'none' : null;
+  if (lower === 'wake') return 'wake';
+  if (validHabits.has(trimmed) && trimmed !== selfId) return trimmed;
+  return null;
+}
+
+function parseHabitDays(value: unknown, allowAll: boolean): CommandHabitDays | null {
+  if (typeof value !== 'string') return null;
+  const lower = value.trim().toLowerCase();
+  if (lower === 'work' || lower === 'rest') return lower;
+  if (lower === 'all') return allowAll ? 'all' : null;
+  return null;
+}
+
+function parseHabitWeekdays(value: unknown, allowClear: boolean): number[] | 'clear' | null {
+  if (!Array.isArray(value)) return null;
+  if (value.length === 0) return allowClear ? 'clear' : null;
+  const valid = value.filter((day): day is number => typeof day === 'number' && Number.isInteger(day) && day >= 1 && day <= 7);
+  if (valid.length === 0) return null;
+  const normalized = normalizeWeekdays(valid);
+  if (!normalized) return allowClear ? 'clear' : null;
+  return normalized;
+}
+
+function parseHabitMinutes(value: unknown, allowClear: boolean): number | 'clear' | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const rounded = Math.round(value);
+  if (allowClear && rounded === 0) return 'clear';
+  return rounded >= 1 && rounded <= 480 ? rounded : null;
+}
+
+function parseHabitEmoji(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || /\s/.test(trimmed) || trimmed.length > 8) return null;
+  return trimmed;
+}
+
 export function commandSchema({ listNames, taskIds, habitIds, today }: CommandContext): AiSchema<CommandReply> {
   const names = [...new Set(listNames.filter((name) => name.trim()))];
   const validTaskIds = [...new Set(taskIds.filter((id) => id.trim()))];
   const validHabitIds = [...new Set(habitIds.filter((id) => id.trim()))];
   const listEnum = [...new Set(['inbox', ...names])];
+  const habitAfterEnum = ['none', 'wake', ...validHabitIds];
 
   const json = obj({
     intent: { type: 'string', enum: ['answer', 'clarify', 'suggest', 'apply'],
@@ -315,7 +391,7 @@ export function commandSchema({ listNames, taskIds, habitIds, today }: CommandCo
       kind: { type: 'string', enum: [...COMMAND_KINDS] },
       task_id: validTaskIds.length ? nullable({ type: 'string', enum: validTaskIds }) : { type: 'null' },
       habit_id: validHabitIds.length ? nullable({ type: 'string', enum: validHabitIds }) : { type: 'null' },
-      title: nullable(str('Task or habit title in Korean. Required for add_task and add_habit; set on update_task only to rename.')),
+      title: nullable(str('Task or habit title in Korean. Required for add_task and add_habit; set on update_task or update_habit only to rename.')),
       date: nullable(str('YYYY-MM-DD (defaults to today on add_task), or "clear" to leave undated / remove schedule.')),
       time: nullable(str('24-hour HH:MM, or "clear" to make an existing task all-day on update_task.')),
       duration_minutes: nullable(int('Estimated minutes (1..1440), or 0 to clear on update_task.')),
@@ -327,6 +403,27 @@ export function commandSchema({ listNames, taskIds, habitIds, today }: CommandCo
       habit_cadence: nullable({ type: 'string', enum: ['daily', 'weekly'] }),
       habit_target: nullable(int('Target count per period: 1..20 for daily, 1..7 for weekly.')),
       habit_reminder_time: nullable(str('24-hour HH:MM for habit alert, or "off" to turn off.')),
+      habit_time_of_day: nullable({
+        type: 'string',
+        enum: [...HABIT_TIME_OF_DAY_VALUES],
+        description: 'Habit time group: morning (아침), afternoon (오후), evening (저녁), or anytime (언제든).',
+      }),
+      habit_after: nullable({
+        type: 'string',
+        enum: habitAfterEnum,
+        description: 'Habit start condition: "wake" (기상 후), an existing habit_id from <habits>, or "none" to clear on update_habit.',
+      }),
+      habit_days: nullable({
+        type: 'string',
+        enum: ['all', 'work', 'rest'],
+        description: 'Day kind filter: "work" (출근하는 날), "rest" (쉬는 날), or "all" (모든 날).',
+      }),
+      habit_weekdays: nullable(arr({
+        type: 'integer',
+        enum: [1, 2, 3, 4, 5, 6, 7],
+      })),
+      habit_minutes: nullable(int('Habit routine duration in minutes (1..480), or 0 to clear on update_habit.')),
+      habit_emoji: nullable(str('Single emoji (max 8 chars) for the habit, or null.')),
     })),
   });
 
@@ -363,6 +460,12 @@ export function parseCommandReply(raw: unknown, { listNames, taskIds, habitIds, 
       habitCadence: null,
       habitTarget: null,
       habitReminderTime: null,
+      habitTimeOfDay: null,
+      habitAfter: null,
+      habitDays: null,
+      habitWeekdays: null,
+      habitMinutes: null,
+      habitEmoji: null,
     };
 
     if (kind === 'add_task') {
@@ -431,7 +534,43 @@ export function parseCommandReply(raw: unknown, { listNames, taskIds, habitIds, 
         habitCadence,
         habitTarget,
         habitReminderTime,
+        habitTimeOfDay: parseHabitTimeOfDay(item.habit_time_of_day),
+        habitAfter: parseHabitAfter(item.habit_after, validHabits, false),
+        habitDays: parseHabitDays(item.habit_days, false),
+        habitWeekdays: parseHabitWeekdays(item.habit_weekdays, false),
+        habitMinutes: parseHabitMinutes(item.habit_minutes, false),
+        habitEmoji: parseHabitEmoji(item.habit_emoji),
       });
+    } else if (kind === 'update_habit') {
+      const habitId = typeof item.habit_id === 'string' && validHabits.has(item.habit_id) ? item.habit_id : null;
+      if (!habitId) continue;
+      const title = cleanText(item.title, 120);
+      const habitTimeOfDay = parseHabitTimeOfDay(item.habit_time_of_day);
+      const habitAfter = parseHabitAfter(item.habit_after, validHabits, true, habitId);
+      const habitDays = parseHabitDays(item.habit_days, true);
+      const habitWeekdays = parseHabitWeekdays(item.habit_weekdays, true);
+      const habitMinutes = parseHabitMinutes(item.habit_minutes, true);
+      const habitEmoji = parseHabitEmoji(item.habit_emoji);
+      const habitReminderTime = parseHabitReminder(item.habit_reminder_time, true);
+      const hasChange = title !== null || habitTimeOfDay !== null || habitAfter !== null || habitDays !== null
+        || habitWeekdays !== null || habitMinutes !== null || habitEmoji !== null || habitReminderTime !== null;
+      if (!hasChange) continue;
+      actions.push({
+        ...base,
+        habitId,
+        title,
+        habitTimeOfDay,
+        habitAfter,
+        habitDays,
+        habitWeekdays,
+        habitMinutes,
+        habitEmoji,
+        habitReminderTime,
+      });
+    } else if (kind === 'archive_habit' || kind === 'unarchive_habit' || kind === 'delete_habit') {
+      const habitId = typeof item.habit_id === 'string' && validHabits.has(item.habit_id) ? item.habit_id : null;
+      if (!habitId) continue;
+      actions.push({ ...base, habitId });
     } else if (kind === 'set_habit_reminder') {
       const habitId = typeof item.habit_id === 'string' && validHabits.has(item.habit_id) ? item.habit_id : null;
       const habitReminderTime = parseHabitReminder(item.habit_reminder_time, true);
@@ -450,11 +589,24 @@ export function parseCommandReply(raw: unknown, { listNames, taskIds, habitIds, 
   if (!reply && actions.length === 0) return null;
   if (raw.intent === 'clarify' || raw.intent === 'answer') return reply ? { reply, actions: [] } : null;
   const readyToAdd = raw.intent === 'apply' && actions.length > 0 && actions.length === raw.actions.length
-    && actions.every(a => a.kind === 'add_task' || a.kind === 'add_habit')
-    && raw.actions.every(item => isRecord(item) && (item.kind !== 'add_task' || (
-      (item.date == null || item.date === 'clear' || parseCommandDate(item.date, true) !== null)
-      && (item.time == null || parseCommandTime(item.time, false) !== null)
-    )));
+    && actions.every((action) => action.kind === 'add_task' || action.kind === 'add_habit')
+    && raw.actions.every((item) => {
+      if (!isRecord(item)) return false;
+      if (item.kind === 'add_task') {
+        return (item.date == null || item.date === 'clear' || parseCommandDate(item.date, true) !== null)
+          && (item.time == null || parseCommandTime(item.time, false) !== null);
+      }
+      if (item.kind === 'add_habit') {
+        const reminderOk = item.habit_reminder_time == null || parseHabitReminder(item.habit_reminder_time, false) !== null;
+        const afterOk = item.habit_after == null || item.habit_after === 'none'
+          || parseHabitAfter(item.habit_after, validHabits, false) !== null;
+        const weekdaysOk = item.habit_weekdays == null
+          || (Array.isArray(item.habit_weekdays)
+            && item.habit_weekdays.every((day) => typeof day === 'number' && Number.isInteger(day) && day >= 1 && day <= 7));
+        return reminderOk && afterOk && weekdaysOk;
+      }
+      return false;
+    });
   return { reply: reply ?? '요청하신 내용을 정리했습니다.', actions, ...(readyToAdd ? { autoAdd: true as const } : {}) };
 }
 

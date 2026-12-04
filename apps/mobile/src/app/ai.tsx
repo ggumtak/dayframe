@@ -2,9 +2,12 @@ import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
 import { Platform, ScrollView, Share, View } from 'react-native';
 
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Card, Header, IconButton, Loading, Row, safeBack, Screen, Sheet, Txt } from '@/components/ui';
-import { useScreenContext } from '@/features/keyboard';
 import { MAX_CONNECTIONS, useConnections, useCreateConnection, useRemoveConnection } from '@/data/connections';
+import { useScreenContext } from '@/features/keyboard';
+import type { TimeFormat } from '@/features/settings/prefs';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, formatTime, Temporal } from '@/lib/dates';
 import type { McpConnection, NewMcpConnection } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
@@ -31,9 +34,9 @@ const guides: { name: string; steps: string[] }[] = [
   },
 ];
 
-function formatMoment(iso: string): string {
+function formatMoment(iso: string, timeFormat: TimeFormat): string {
   const moment = Temporal.Instant.from(iso).toZonedDateTimeISO(deviceTimeZone());
-  return moment.month + '월 ' + moment.day + '일 ' + formatTime(moment.hour * 60 + moment.minute);
+  return moment.month + '월 ' + moment.day + '일 ' + formatTime(moment.hour * 60 + moment.minute, timeFormat);
 }
 
 // The address is long and one wrong character makes the AI look for a sign-in page, so it is only ever
@@ -57,6 +60,7 @@ async function shareAddress(url: string) {
 
 export default function AiConnections() {
   const { colors } = useTheme();
+  const { timeFormat } = usePersonalPrefs();
   const { data: connections, isPending, isError, refetch } = useConnections();
   const create = useCreateConnection();
   const remove = useRemoveConnection();
@@ -110,8 +114,8 @@ export default function AiConnections() {
                   <View style={{ flex: 1, gap: 2 }}>
                     <Txt variant="bodyStrong" numberOfLines={1}>{connection.label}</Txt>
                     <Txt variant="small" tone="muted">
-                      {connection.last_used_at ? '마지막 사용 ' + formatMoment(connection.last_used_at) : '사용 기록 없음'}
-                      {' · 등록 ' + formatMoment(connection.created_at)}
+                      {connection.last_used_at ? '마지막 사용 ' + formatMoment(connection.last_used_at, timeFormat) : '사용 기록 없음'}
+                      {' · 등록 ' + formatMoment(connection.created_at, timeFormat)}
                     </Txt>
                   </View>
                   <Button label="해제" kind="danger" style={{ minHeight: 36, paddingHorizontal: space.md }} onPress={() => setRemoving(connection)} />
@@ -150,21 +154,17 @@ export default function AiConnections() {
         ))}
       </Sheet>
 
-      <Sheet visible={!!removing} onClose={() => setRemoving(null)} title={(removing?.label ?? '') + ' 연결을 해제할까요?'}>
-        <Txt tone="muted" style={{ marginBottom: space.lg }}>
-          연결을 해제하면 이 주소는 사용할 수 없습니다.
-        </Txt>
-        <View style={{ gap: space.sm }}>
-          <Button
-            label="해제" kind="danger"
-            onPress={() => {
-              if (removing) remove.mutate(removing.id);
-              if (removing && fresh?.id === removing.id) setFresh(null);
-              setRemoving(null);
-            }} />
-          <Button label="취소" kind="secondary" onPress={() => setRemoving(null)} />
-        </View>
-      </Sheet>
+      <ConfirmSheet
+        visible={!!removing}
+        title={(removing?.label ?? '') + ' 연결을 해제할까요?'}
+        message="연결을 해제하면 이 주소는 사용할 수 없습니다."
+        confirmLabel="해제"
+        onConfirm={() => {
+          if (removing) remove.mutate(removing.id);
+          if (removing && fresh?.id === removing.id) setFresh(null);
+        }}
+        onClose={() => setRemoving(null)}
+      />
     </Screen>
   );
 }

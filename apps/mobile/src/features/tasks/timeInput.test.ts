@@ -24,8 +24,37 @@ test('오전/오후 switch to a 12-hour clock', () => {
   assert.equal(parseTimeInput('오후 13시'), null);
 });
 
+test('natural Korean periods, 반, and suffix AM/PM forms parse cleanly', () => {
+  assert.equal(parseTimeInput('오후 5시 반'), 17 * 60 + 30);
+  assert.equal(parseTimeInput('오후5시반'), 17 * 60 + 30);
+  assert.equal(parseTimeInput('저녁 7시'), 19 * 60);
+  assert.equal(parseTimeInput('저녁 7시 반'), 19 * 60 + 30);
+  assert.equal(parseTimeInput('낮 12시'), 12 * 60);
+  assert.equal(parseTimeInput('낮 2시'), 14 * 60);
+  assert.equal(parseTimeInput('새벽 2시'), 2 * 60);
+  assert.equal(parseTimeInput('새벽 12시'), 0);
+  assert.equal(parseTimeInput('아침 8시'), 8 * 60);
+  assert.equal(parseTimeInput('밤 10시'), 22 * 60);
+  assert.equal(parseTimeInput('밤 12시'), 0);
+  assert.equal(parseTimeInput('5:30 오후'), 17 * 60 + 30);
+  assert.equal(parseTimeInput('5시 오후'), 17 * 60);
+  assert.equal(parseTimeInput('5시 반 오후'), 17 * 60 + 30);
+  assert.equal(parseTimeInput('5:30pm'), 17 * 60 + 30);
+  assert.equal(parseTimeInput('5pm'), 17 * 60);
+  assert.equal(parseTimeInput('12:15am'), 15);
+  assert.equal(parseTimeInput('9:05 오전'), 9 * 60 + 5);
+});
+
 test('anything that is not a clock time is refused', () => {
-  for (const text of ['', '24:00', '12:60', '2400', '12345', 'soon', '9:300', '-1']) assert.equal(parseTimeInput(text), null, text);
+  for (const text of ['', '24:00', '12:60', '2400', '12345', 'soon', '9:300', '-1', '오후 5시 오후', '5:반']) {
+    assert.equal(parseTimeInput(text), null, text);
+  }
   assert.equal(timeInputText(9 * 60 + 5), '09:05');
+  assert.equal(timeInputText(9 * 60 + 5, '12h'), '오전 9:05');
+  assert.equal(timeInputText(0, '12h'), '오전 12:00');
+  assert.equal(timeInputText(12 * 60, '12h'), '오후 12:00');
+  assert.equal(timeInputText(21 * 60 + 45, '12h'), '오후 9:45');
   assert.equal(parseTimeInput(timeInputText(21 * 60 + 45)), 21 * 60 + 45);
+  assert.equal(parseTimeInput(timeInputText(21 * 60 + 45, '12h')), 21 * 60 + 45);
+  assert.equal(parseTimeInput(timeInputText(0, '12h')), 0);
 });

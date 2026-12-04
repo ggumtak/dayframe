@@ -38,6 +38,11 @@ export function useFocusTopBarVisible(): boolean {
  * with the active focus timer or break, and handles quick-action button taps directly from the shade.
  */
 export function FocusLiveNotificationBridge() {
+  if (Platform.OS !== 'android' || !FocusLiveNotification) return null;
+  return <FocusLiveNotificationBridgeInner />;
+}
+
+function FocusLiveNotificationBridgeInner() {
   const { colors } = useTheme();
   const {
     running, activeMod, isRunningStopwatch, activeMode, rest, targetName, now,
@@ -46,7 +51,7 @@ export function FocusLiveNotificationBridge() {
 
   // A routine run's notification is drawn without JavaScript, in the accent saved here.
   useEffect(() => {
-    if (Platform.OS === 'android') FocusLiveNotification?.setAccent?.(colors.accent);
+    FocusLiveNotification?.setAccent?.(colors.accent);
   }, [colors.accent]);
 
   const handlersRef = useRef({ togglePause, extendFiveMin, stop, endRest, isPaused: activeMod.pausedAt !== null });
@@ -55,7 +60,7 @@ export function FocusLiveNotificationBridge() {
   });
 
   useEffect(() => {
-    if (Platform.OS !== 'android' || !FocusLiveNotification) return;
+    if (!FocusLiveNotification) return;
     const sub = FocusLiveNotification.addListener('onFocusLiveAction', ({ action }: { action: FocusLiveAction }) => {
       const h = handlersRef.current;
       if (action === 'pause' && !h.isPaused) h.togglePause();
@@ -87,7 +92,7 @@ export function FocusLiveNotificationBridge() {
   const lastKeyRef = useRef<string>('none');
 
   useEffect(() => {
-    if (Platform.OS !== 'android' || !FocusLiveNotification) return;
+    if (!FocusLiveNotification) return;
     if (syncKey === lastKeyRef.current) return;
     lastKeyRef.current = syncKey;
     if (!payload) {
@@ -98,9 +103,7 @@ export function FocusLiveNotificationBridge() {
   }, [syncKey, payload]);
 
   useEffect(() => () => {
-    if (Platform.OS === 'android' && FocusLiveNotification) {
-      FocusLiveNotification.dismiss();
-    }
+    FocusLiveNotification?.dismiss();
   }, []);
 
   return null;
@@ -240,19 +243,19 @@ function FocusLiveTopBarInner() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={isPaused ? '집중 이어하기' : '집중 일시정지'}
-            hitSlop={6}
+            hitSlop={8}
             onPress={togglePause}
             style={({ pressed }) => [
               styles.microBtn,
               { backgroundColor: actionBg, opacity: pressed ? 0.72 : 1 },
             ]}>
-            <Icon name={isPaused ? 'play' : 'pause'} size={12} color={actionIconColor} />
+            <Icon name={isPaused ? 'play' : 'pause'} size={14} color={actionIconColor} />
           </Pressable>
         ) : (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="휴식 종료"
-            hitSlop={6}
+            hitSlop={8}
             onPress={() => {
               haptic.tap();
               endRest();
@@ -261,7 +264,7 @@ function FocusLiveTopBarInner() {
               styles.microBtn,
               { backgroundColor: actionBg, opacity: pressed ? 0.72 : 1 },
             ]}>
-            <Icon name="x" size={12} color={actionIconColor} />
+            <Icon name="x" size={14} color={actionIconColor} />
           </Pressable>
         )}
       </Animated.View>
@@ -281,9 +284,9 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
     borderRadius: radius.pill,
     borderWidth: 1,
-    paddingLeft: 8,
-    paddingRight: 5,
-    paddingVertical: 4,
+    paddingLeft: 10,
+    paddingRight: 4,
+    paddingVertical: 3,
     gap: 8,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.16,
@@ -295,7 +298,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexShrink: 1,
     gap: 7,
-    paddingVertical: 1,
+    paddingVertical: 2,
   },
   ringWrap: {
     width: RING_SIZE,
@@ -328,9 +331,9 @@ const styles = StyleSheet.create({
     maxWidth: 160,
   },
   microBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    minWidth: 36,
+    minHeight: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },

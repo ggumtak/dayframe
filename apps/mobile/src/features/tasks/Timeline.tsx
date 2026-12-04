@@ -1,13 +1,17 @@
 import { router } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  type NativeScrollEvent, type NativeSyntheticEvent, Pressable, type ScrollViewInstance, StyleSheet, Text, type TextStyle, View,
+  type NativeScrollEvent, type NativeSyntheticEvent, Pressable, StyleSheet, Text, type TextStyle, View,
 } from 'react-native';
 import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
 import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { type SortScroll, useSortScroll } from '@/components/SortableList';
+import {
+  applyEdgeInsets, EDGE_START_SLOP, edgeScrollStep, leftHold, nextScroll, TAP_GUARD_MS, travelOf,
+} from '@/components/sortableLogic';
 import { Button, Chip, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
 import { useDeleteFocus } from '@/data/focus';
 import { useHabits } from '@/data/habits';
@@ -37,7 +41,7 @@ import {
   type HourSlice,
   hourRowHeight,
   sliceIntervalByHour,
-  snapMinutesFromDrag,
+  snapMinutesFromOffsets,
 } from './timelineLayout';
 import { useTaskFlow } from './useTaskFlow';
 
@@ -49,6 +53,15 @@ const SNAP_MINUTES = 10;
 const MAX_SLOT_MINUTES = 23 * 60 + 50;
 const MINUTE_MARKS = [0, 10, 20, 30, 40, 50] as const;
 const DURATION_PRESETS = [10, 15, 30, 45, 60, 90] as const;
+const TIMELINE_HOLD_DELAY_MS = 220;
+const TIMELINE_HOLD_TOLERANCE = 12;
+
+interface DragPreview {
+  title: string;
+  start: number;
+  duration: number;
+  sourceHour: number;
+}
 
 const clampSlot = (minutes: number) => Math.max(0, Math.min(MAX_SLOT_MINUTES, minutes));
 const nearestHalfHour = (minutes: number) => clampSlot(Math.round(minutes / 30) * 30);
@@ -121,7 +134,11 @@ function HorizontalTaskBar({
   trackHeight,
   topOffset,
   laneWidth,
-  rowHeight,
+  visibleHours,
+  hourOffsets,
+  heightsByHour,
+  sortScroll,
+  activeDragRef,
   nowMinutes,
   startHour,
   timeFormat,
@@ -136,7 +153,11 @@ function HorizontalTaskBar({
   trackHeight: number;
   topOffset: number;
   laneWidth: number;
-  rowHeight: number;
+  visibleHours: readonly number[];
+  hourOffsets: ReadonlyMap<number, number>;
+  heightsByHour: ReadonlyMap<number, number>;
+  sortScroll: SortScroll;
+  activeDragRef: RefObject<string | null>;
   nowMinutes: number;
   startHour: number;
   timeFormat: TimeFormat;
@@ -144,57 +165,322 @@ function HorizontalTaskBar({
   onUncomplete: (task: Task, occurrenceDueAt: string | null) => void;
   onTapTask: (task: Task) => void;
   onRescheduleTime?: (task: Task, minutes: number) => void;
-  onDragPreview: (preview: { title: string; start: number; duration: number } | null) => void;
+  onDragPreview: (preview: DragPreview | null) => void;
 }) {
   const { colors, taskTitleFace } = useTheme();
   const { entry, leftPct, widthPct, isFirst, isLast } = slice;
   const { task, start, duration, completed, undoable, occurrenceDueAt } = entry;
   const mark = priorityMark(task.priority);
   const minMinutes = startHour * 60;
+  const startRowOffset = topOffset + track * EXTRA_TRACK_HEIGHT + trackHeight / 2;
+  const dragEnabled = !completed && isFirst && !!onRescheduleTime;
+  const barId = `${task.id}:${slice.hour}`;
 
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
   const dragging = useSharedValue(false);
-  const lastSnap = useSharedValue(start);
 
-  const pan = Gesture.Pan()
-    .enabled(!completed && isFirst && !!onRescheduleTime)
-    .activateAfterLongPress(220)
-    .runOnJS(true)
-    .onStart(() => {
-      haptic.medium();
-      dragging.set(true);
-      lastSnap.set(start);
-      onDragPreview({ title: task.title, start, duration });
-    })
-    .onUpdate((event) => {
-      dragX.set(event.translationX);
-      dragY.set(event.translationY);
-      const next = snapMinutesFromDrag(start, event.translationX, event.translationY, laneWidth, rowHeight, SNAP_MINUTES, minMinutes);
-      if (next !== lastSnap.get()) {
-        lastSnap.set(next);
+  const isDraggingRef = useRef(false);
+  const lastSnapRef = useRef(start);
+  const pressGuardRef = useRef({ active: false, endedAt: 0 });
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const downAt = useRef({ x: 0, y: 0 });
+  const pointer = useRef({
+    held: false,
+    y: 0,
+    startX: 0,
+    startY: 0,
+    translationX: 0,
+    translationY: 0,
+    startScroll: 0,
+    maxTravel: 0,
+  });
+  const dragSessionRef = useRef(0);
+  const edgeRaf = useRef<number | null>(null);
+  const lastFrameTime = useRef(0);
+  const didAutoScroll = useRef(false);
+  const scrollLocked = useRef(false);
+
+  const latest = useRef({
+    barId,
+    task,
+    start,
+    duration,
+    laneWidth,
+    minMinutes,
+    startRowOffset,
+    visibleHours,
+    hourOffsets,
+    heightsByHour,
+    sortScroll,
+    activeDragRef,
+    onRescheduleTime,
+    onDragPreview,
+  });
+  useEffect(() => {
+    latest.current = {
+      barId,
+      task,
+      start,
+      duration,
+      laneWidth,
+      minMinutes,
+      startRowOffset,
+      visibleHours,
+      hourOffsets,
+      heightsByHour,
+      sortScroll,
+      activeDragRef,
+      onRescheduleTime,
+      onDragPreview,
+    };
+  });
+
+  const pressBlocked = useCallback(
+    () => pressGuardRef.current.active || (pressGuardRef.current.endedAt > 0 && Date.now() - pressGuardRef.current.endedAt < TAP_GUARD_MS),
+    [],
+  );
+
+  const finishGuard = useCallback(() => {
+    if (!pressGuardRef.current.active) return;
+    pressGuardRef.current.active = false;
+    pressGuardRef.current.endedAt = Date.now();
+  }, []);
+
+  const clearHold = useCallback(() => {
+    if (holdTimer.current !== null) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+  }, []);
+
+  const stopEdgeScroll = useCallback(() => {
+    dragSessionRef.current += 1;
+    pointer.current.held = false;
+    if (edgeRaf.current !== null) {
+      cancelAnimationFrame(edgeRaf.current);
+      edgeRaf.current = null;
+    }
+    lastFrameTime.current = 0;
+    if (didAutoScroll.current) {
+      didAutoScroll.current = false;
+      latest.current.sortScroll.setAutoScrolling?.(false);
+    }
+  }, []);
+
+  const lockScroll = useCallback(() => {
+    if (scrollLocked.current) return;
+    scrollLocked.current = true;
+    latest.current.sortScroll.setScrollEnabled?.(false);
+  }, []);
+
+  const unlockScroll = useCallback(() => {
+    if (!scrollLocked.current) return;
+    scrollLocked.current = false;
+    latest.current.sortScroll.setScrollEnabled?.(true);
+  }, []);
+
+  useEffect(() => () => {
+    clearHold();
+    stopEdgeScroll();
+    unlockScroll();
+    if (latest.current.activeDragRef.current === latest.current.barId) {
+      latest.current.activeDragRef.current = null;
+    }
+    if (isDraggingRef.current) {
+      isDraggingRef.current = false;
+      latest.current.onDragPreview(null);
+    }
+  }, [clearHold, stopEdgeScroll, unlockScroll]);
+
+  /* eslint-disable react-hooks/refs */
+  const pan = useMemo(() => {
+    const updateSnap = (dx: number, totalY: number) => {
+      const l = latest.current;
+      dragX.set(dx);
+      dragY.set(totalY);
+      const next = snapMinutesFromOffsets({
+        startMinutes: l.start,
+        deltaX: dx,
+        deltaY: totalY,
+        laneWidth: l.laneWidth,
+        visibleHours: l.visibleHours,
+        offsets: l.hourOffsets,
+        heightsByHour: l.heightsByHour,
+        startRowOffset: l.startRowOffset,
+        snapMinutes: SNAP_MINUTES,
+        minMinutes: l.minMinutes,
+      });
+      if (next !== lastSnapRef.current) {
+        lastSnapRef.current = next;
         haptic.tap();
-        onDragPreview({ title: task.title, start: next, duration });
+        l.onDragPreview({ title: l.task.title, start: next, duration: l.duration, sourceHour: Math.floor(l.start / 60) });
       }
-    })
-    .onEnd(() => {
-      const target = lastSnap.get();
-      dragging.set(false);
-      dragX.set(withSpring(0, { damping: 20, stiffness: 280 }));
-      dragY.set(withSpring(0, { damping: 20, stiffness: 280 }));
-      onDragPreview(null);
-      if (target !== start) {
-        onRescheduleTime?.(task, target);
-      }
-    })
-    .onFinalize((_event, success) => {
-      if (!success) {
+    };
+
+    return Gesture.Pan()
+      .enabled(dragEnabled)
+      .manualActivation(true)
+      .onTouchesDown((event, manager) => {
+        const touch = event.allTouches[0];
+        clearHold();
+        const busy = latest.current.activeDragRef.current !== null && latest.current.activeDragRef.current !== latest.current.barId;
+        if (!touch || event.numberOfTouches > 1 || busy) {
+          if (event.numberOfTouches > 1 || busy) manager.fail();
+          return;
+        }
+        downAt.current = { x: touch.absoluteX, y: touch.absoluteY };
+        holdTimer.current = setTimeout(() => {
+          holdTimer.current = null;
+          manager.activate();
+        }, TIMELINE_HOLD_DELAY_MS);
+      })
+      .onTouchesMove((event, manager) => {
+        const touch = event.allTouches[0];
+        if (!holdTimer.current || !touch) return;
+        if (
+          event.numberOfTouches > 1
+          || leftHold(touch.absoluteX - downAt.current.x, touch.absoluteY - downAt.current.y, TIMELINE_HOLD_TOLERANCE)
+        ) {
+          clearHold();
+          manager.fail();
+        }
+      })
+      .onTouchesUp(clearHold)
+      .onTouchesCancelled(clearHold)
+      .runOnJS(true)
+      .onStart((event) => {
+        clearHold();
+        const l = latest.current;
+        if (l.activeDragRef.current !== null && l.activeDragRef.current !== l.barId) return;
+        l.activeDragRef.current = l.barId;
+        pressGuardRef.current.active = true;
+        stopEdgeScroll();
+        const session = ++dragSessionRef.current;
+        lockScroll();
+        isDraggingRef.current = true;
+        dragging.set(true);
+        dragX.set(0);
+        dragY.set(0);
+        lastSnapRef.current = l.start;
+        pointer.current = {
+          held: true,
+          y: event.absoluteY,
+          startX: event.absoluteX,
+          startY: event.absoluteY,
+          translationX: 0,
+          translationY: 0,
+          startScroll: l.sortScroll.metrics.current.y,
+          maxTravel: 0,
+        };
+        haptic.medium();
+        l.onDragPreview({ title: l.task.title, start: l.start, duration: l.duration, sourceHour: Math.floor(l.start / 60) });
+
+        const scrollView = l.sortScroll.ref.current;
+        if (!scrollView) return;
+        scrollView.measureInWindow((_x, top, _width, height) => {
+          if (dragSessionRef.current !== session || !pointer.current.held || !isDraggingRef.current || height <= 0) return;
+          if (edgeRaf.current !== null) {
+            cancelAnimationFrame(edgeRaf.current);
+            edgeRaf.current = null;
+          }
+          const effective = applyEdgeInsets(top, top + height, latest.current.sortScroll.edgeInsets);
+          lastFrameTime.current = 0;
+
+          const clearAutoScrolling = () => {
+            if (!didAutoScroll.current) return;
+            didAutoScroll.current = false;
+            latest.current.sortScroll.setAutoScrolling?.(false);
+          };
+
+          const tick = (now: number) => {
+            if (dragSessionRef.current !== session || !pointer.current.held || !isDraggingRef.current) {
+              edgeRaf.current = null;
+              clearAutoScrolling();
+              return;
+            }
+            const dt = lastFrameTime.current > 0 ? Math.min(48, Math.max(0, now - lastFrameTime.current)) : 16.67;
+            lastFrameTime.current = now;
+            const scale = dt / 16.67;
+
+            const { y, translationX, translationY, startScroll, maxTravel } = pointer.current;
+            if (maxTravel < EDGE_START_SLOP && Math.abs(translationY) < EDGE_START_SLOP) {
+              clearAutoScrolling();
+              edgeRaf.current = requestAnimationFrame(tick);
+              return;
+            }
+            const curScroll = latest.current.sortScroll;
+            const metrics = curScroll.metrics.current;
+            const step = edgeScrollStep(y, effective.top, effective.bottom);
+            if (!step) {
+              clearAutoScrolling();
+              edgeRaf.current = requestAnimationFrame(tick);
+              return;
+            }
+            const next = nextScroll(metrics.y, step * scale, metrics.max);
+            if (next === metrics.y) {
+              clearAutoScrolling();
+              edgeRaf.current = requestAnimationFrame(tick);
+              return;
+            }
+            if (!didAutoScroll.current) {
+              didAutoScroll.current = true;
+              curScroll.setAutoScrolling?.(true);
+            }
+            metrics.y = next;
+            scrollView.scrollTo({ y: next, animated: false });
+            const totalY = translationY + (next - startScroll);
+            pointer.current.maxTravel = Math.max(pointer.current.maxTravel, Math.abs(totalY));
+            updateSnap(translationX, totalY);
+            edgeRaf.current = requestAnimationFrame(tick);
+          };
+
+          edgeRaf.current = requestAnimationFrame(tick);
+        });
+      })
+      .onUpdate((event) => {
+        if (!isDraggingRef.current) return;
+        const dx = event.absoluteX - pointer.current.startX;
+        const dy = event.absoluteY - pointer.current.startY;
+        pointer.current.y = event.absoluteY;
+        pointer.current.translationX = dx;
+        pointer.current.translationY = dy;
+        pointer.current.maxTravel = Math.max(pointer.current.maxTravel, travelOf(dx, dy));
+        const scrollDelta = latest.current.sortScroll.metrics.current.y - pointer.current.startScroll;
+        updateSnap(dx, dy + scrollDelta);
+      })
+      .onEnd((_event, success) => {
+        stopEdgeScroll();
+        unlockScroll();
+        finishGuard();
+        if (!isDraggingRef.current) return;
+        isDraggingRef.current = false;
+        const l = latest.current;
+        if (l.activeDragRef.current === l.barId) l.activeDragRef.current = null;
+        const target = lastSnapRef.current;
         dragging.set(false);
         dragX.set(withSpring(0, { damping: 20, stiffness: 280 }));
         dragY.set(withSpring(0, { damping: 20, stiffness: 280 }));
-        onDragPreview(null);
-      }
-    });
+        l.onDragPreview(null);
+        if (success && target !== l.start) {
+          l.onRescheduleTime?.(l.task, target);
+        }
+      })
+      .onFinalize(() => {
+        clearHold();
+        stopEdgeScroll();
+        unlockScroll();
+        finishGuard();
+        const l = latest.current;
+        if (l.activeDragRef.current === l.barId) l.activeDragRef.current = null;
+        if (isDraggingRef.current) {
+          isDraggingRef.current = false;
+          dragging.set(false);
+          dragX.set(withSpring(0, { damping: 20, stiffness: 280 }));
+          dragY.set(withSpring(0, { damping: 20, stiffness: 280 }));
+          l.onDragPreview(null);
+        }
+      });
+  }, [dragEnabled, clearHold, stopEdgeScroll, lockScroll, unlockScroll, finishGuard, dragX, dragY, dragging]);
+  /* eslint-enable react-hooks/refs */
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: dragX.value }, { translateY: dragY.value }, { scale: dragging.value ? 1.03 : 1 }],
@@ -234,6 +520,7 @@ function HorizontalTaskBar({
           accessibilityLabel={(completed ? '완료됨 ' : '') + rangeLabel + ' ' + task.title}
           accessibilityHint={!completed && onRescheduleTime ? '누르면 빠른 조작, 길게 눌러 옮기면 시간을 바꿀 수 있습니다' : undefined}
           onPress={() => {
+            if (pressBlocked()) return;
             haptic.tap();
             if (completed) {
               router.push({ pathname: '/task/[id]', params: { id: task.id } });
@@ -262,6 +549,7 @@ function HorizontalTaskBar({
               done={!!completed}
               size={16}
               priority={task.priority}
+              canPress={() => !pressBlocked()}
               onPress={() => {
                 if (completed) {
                   if (undoable) onUncomplete(task, occurrenceDueAt ?? null);
@@ -329,7 +617,15 @@ export function Timeline({
   const { data: habits } = useHabits();
   const deleteFocus = useDeleteFocus();
 
-  const scroll = useRef<ScrollViewInstance>(null);
+  const {
+    ref: scroll,
+    context: sortScroll,
+    scrollEnabled,
+    onScroll: onSortScroll,
+    onLayout: onSortLayout,
+    onContentSizeChange,
+  } = useSortScroll(undefined, { edgeInsets: { bottom: 56 } });
+  const activeDragRef = useRef<string | null>(null);
   const scrolled = useRef(false);
   const minute = useMinute();
   const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(minute * 60_000), [minute]);
@@ -346,7 +642,7 @@ export function Timeline({
   const [pickedTaskId, setPickedTaskId] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const selectedSlotRef = useRef<number | null>(null);
-  const [dragPreview, setDragPreview] = useState<{ title: string; start: number; duration: number } | null>(null);
+  const [dragPreview, setDragPreview] = useState<DragPreview | null>(null);
   const [scrollY, setScrollY] = useState(0);
   const [viewportH, setViewportH] = useState(0);
   const [laneWidth, setLaneWidth] = useState(320);
@@ -507,7 +803,7 @@ export function Timeline({
     }
     const y = Math.max(0, yForMinutes(minutes) - BASE_HOUR_HEIGHT * 1.5);
     scroll.current?.scrollTo({ y, animated });
-  }, [startHour, yForMinutes]);
+  }, [scroll, startHour, yForMinutes]);
 
   const handleKey = useCallback((event: HardwareKeyEvent): boolean => {
     if (event.editing || event.modal) return false;
@@ -566,8 +862,9 @@ export function Timeline({
   const nowOffscreen = viewportH > 0 && (nowY + nowRowH < scrollY + 16 || nowY > scrollY + viewportH - 32);
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    onSortScroll(event);
     setScrollY(event.nativeEvent.contentOffset.y);
-  }, []);
+  }, [onSortScroll]);
 
   const shiftPickedStart = (deltaMinutes: number) => {
     if (!pickedTask) return;
@@ -690,10 +987,13 @@ export function Timeline({
       <View style={{ flex: 1, position: 'relative' }}>
         <ScrollView
           ref={scroll}
+          scrollEnabled={scrollEnabled}
           contentContainerStyle={{ paddingBottom: FAB_CLEARANCE }}
           onScroll={handleScroll}
-          scrollEventThrottle={64}
+          onContentSizeChange={onContentSizeChange}
+          scrollEventThrottle={16}
           onLayout={(event) => {
+            onSortLayout(event);
             const h = event.nativeEvent.layout.height;
             if (h > 0) setViewportH(h);
             if (scrolled.current) return;
@@ -725,6 +1025,7 @@ export function Timeline({
             const trackedTasks = taskSlicesByHour.get(hour) ?? [];
             const rowFocus = focusSlicesByHour.get(hour) ?? [];
             const isNowHour = showsNow && hour === now.hour;
+            const isDragSourceHour = dragPreview?.sourceHour === hour;
             const hasTasks = trackedTasks.length > 0;
             const taskBarHeight = 32;
             const taskTopOffset = rowFocus.length > 0 ? 6 : Math.max(6, (BASE_HOUR_HEIGHT - taskBarHeight) / 2);
@@ -732,7 +1033,7 @@ export function Timeline({
             return (
               <View
                 key={hour}
-                style={[styles.hourRow, { height: rowHeight, borderBottomColor: colors.border }]}>
+                style={[styles.hourRow, { height: rowHeight, borderBottomColor: colors.border }, isDragSourceHour && styles.hourRowDragging]}>
                 <View style={styles.gutterCol}>
                   {isNowHour ? (
                     <View style={[styles.nowHourPill, { backgroundColor: colors.text }]}>
@@ -828,7 +1129,11 @@ export function Timeline({
                       trackHeight={taskBarHeight}
                       topOffset={taskTopOffset}
                       laneWidth={laneWidth}
-                      rowHeight={rowHeight}
+                      visibleHours={visibleHours}
+                      hourOffsets={hourOffsets}
+                      heightsByHour={heightsByHour}
+                      sortScroll={sortScroll}
+                      activeDragRef={activeDragRef}
                       nowMinutes={nowMinutes}
                       startHour={startHour}
                       timeFormat={timeFormat}
@@ -1007,8 +1312,9 @@ const styles = StyleSheet.create({
   },
   hourRow: {
     flexDirection: 'row', paddingLeft: space.sm, paddingRight: space.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth, zIndex: 0,
   },
+  hourRowDragging: { zIndex: 20 },
   hourGrid: { flex: 1, position: 'relative' },
   slotRow: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, flexDirection: 'row' },
   slotCell: { flex: 1, height: '100%' },

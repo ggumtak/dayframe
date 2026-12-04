@@ -2,7 +2,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type FlatList, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
-import { Button, Divider, Header, IconButton, Row, Screen, Segmented, Sheet, Txt } from '@/components/ui';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { Divider, Header, IconButton, Row, Screen, Segmented, Sheet } from '@/components/ui';
 import { MistakeNoteView } from '@/features/diary/MistakeNoteView';
 import {
   buildSaturdayReviewCopyText,
@@ -44,11 +45,12 @@ export default function DiaryTab() {
 
   const [section, setSection] = usePersistentState<DiarySection>('dayframe-diary-section', 'thought', isDiarySection);
   const [pinnedDateIso, setPinnedDateIso] = useState<string | null>(null);
+  const [visibleDateIso, setVisibleDateIso] = useState<string | null>(null);
   const [pinnedWeekSatIso, setPinnedWeekSatIso] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [confirmDeleteDiary, setConfirmDeleteDiary] = useState(false);
+  const [deleteTargetDateIso, setDeleteTargetDateIso] = useState<string | null>(null);
 
   const thoughtListRef = useRef<FlatList<string>>(null);
   const mistakeScrollRef = useRef<ScrollViewInstance>(null);
@@ -78,6 +80,7 @@ export default function DiaryTab() {
     }
     if (typeof params.date === 'string' && parsePlainDate(params.date)) {
       setPinnedDateIso(params.date === todayIso ? null : params.date);
+      setVisibleDateIso(null);
     }
   }
   const activeSection: DiarySection = sectionOverride ?? section;
@@ -92,6 +95,7 @@ export default function DiaryTab() {
     scrollTo: () => {
       thoughtActionsRef.current?.flush();
       setPinnedDateIso(null);
+      setVisibleDateIso(null);
       thoughtActionsRef.current?.scrollToDate(todayIso);
     },
   });
@@ -100,6 +104,7 @@ export default function DiaryTab() {
       scrollTo: () => {
         thoughtActionsRef.current?.flush();
         setPinnedDateIso(null);
+        setVisibleDateIso(null);
         thoughtActionsRef.current?.scrollToDate(todayIso);
       },
     };
@@ -111,23 +116,34 @@ export default function DiaryTab() {
 
   const activeDateIso = pinnedDateIso ?? todayIso;
   const isViewingToday = activeDateIso === todayIso;
+  const targetDiaryDateIso = visibleDateIso ?? activeDateIso;
   const activeWeekSatIso = pinnedWeekSatIso ?? currentWeekSatIso;
   const isViewingCurrentWeek = activeWeekSatIso === currentWeekSatIso;
 
   const diaryMap = useDiaryMap();
   const mistakeStore = useMistakeStore();
-  const hasCurrentDiary = Boolean(diaryMap[activeDateIso]?.content.trim());
+  const insightList = insights.useValue();
+  const hasCurrentDiary = Boolean(diaryMap[targetDiaryDateIso]?.content.trim());
   const activeWeekEntries = useMemo(
     () => mistakesForWeek(mistakeStore, activeWeekSatIso),
     [mistakeStore, activeWeekSatIso],
   );
 
+  const deleteTargetLabel = useMemo(() => {
+    if (!deleteTargetDateIso) return '';
+    const date = parsePlainDate(deleteTargetDateIso);
+    if (!date) return deleteTargetDateIso;
+    return date.year === today.year ? `${date.month}월 ${date.day}일` : `${date.year}년 ${date.month}월 ${date.day}일`;
+  }, [deleteTargetDateIso, today.year]);
+
   const handleSelectDate = useCallback((iso: string) => {
     setPinnedDateIso(iso === todayIso ? null : iso);
+    setVisibleDateIso(null);
   }, [todayIso]);
 
   const handleReturnToday = useCallback(() => {
     setPinnedDateIso(null);
+    setVisibleDateIso(null);
   }, []);
 
   const handleChangeWeek = useCallback((iso: string) => {
@@ -151,21 +167,23 @@ export default function DiaryTab() {
     setMenuOpen(true);
   }, []);
 
-  // 실수노트 has nothing to offer in the menu on an empty current week; the ⋯ goes away rather than open empty.
-  const menuHasItems = activeSection !== 'mistake' || activeWeekEntries.length > 0 || !isViewingCurrentWeek;
+  // Hide ⋯ when the active section has no menu actions (empty insight list or empty current mistake week).
+  const menuHasItems = activeSection === 'thought'
+    || (activeSection === 'insight' ? insightList.length > 0 : activeWeekEntries.length > 0 || !isViewingCurrentWeek);
 
   const handleDeleteCurrentDiary = useCallback(() => {
+    if (!deleteTargetDateIso) return;
     haptic.medium();
     // Discard any pending debounce timer first so it cannot resurrect the deleted day.
-    thoughtActionsRef.current?.discard(activeDateIso);
-    removeDiaryEntry(activeDateIso);
-    setConfirmDeleteDiary(false);
+    thoughtActionsRef.current?.discard(deleteTargetDateIso);
+    removeDiaryEntry(deleteTargetDateIso);
+    setDeleteTargetDateIso(null);
     showToast('일기를 삭제했습니다.');
-  }, [activeDateIso]);
+  }, [deleteTargetDateIso]);
 
   useKeyHandler(
     (event) => {
-      if (event.modal || menuOpen || calendarOpen || searchOpen || confirmDeleteDiary) return false;
+      if (event.modal || menuOpen || calendarOpen || searchOpen || !!deleteTargetDateIso) return false;
       if (activeSection === 'thought' && (matchesCombo(event, 'ctrl+1') || matchesCombo(event, 'ctrl+2'))) {
         if (!event.repeat) thoughtActionsRef.current?.quickInsert(event.key === '1' ? 'arrow' : 'timestamp');
         return true;
@@ -184,6 +202,7 @@ export default function DiaryTab() {
           if (activeSection === 'thought') {
             thoughtActionsRef.current?.flush();
             setPinnedDateIso(null);
+            setVisibleDateIso(null);
             thoughtActionsRef.current?.scrollToDate(todayIso);
           } else {
             mistakeFlushRef.current?.();
@@ -226,6 +245,7 @@ export default function DiaryTab() {
           activeDateIso={activeDateIso}
           isViewingToday={isViewingToday}
           onSelectDate={handleSelectDate}
+          onDisplayDateChange={setVisibleDateIso}
           onReturnToday={handleReturnToday}
           calendarOpen={calendarOpen}
           onCalendarOpenChange={setCalendarOpen}
@@ -266,7 +286,7 @@ export default function DiaryTab() {
                 setSearchOpen(true);
               }}
             />
-            {!isViewingToday ? (
+            {targetDiaryDateIso !== todayIso || !isViewingToday ? (
               <Row
                 icon="sun"
                 label="오늘로 이동"
@@ -285,7 +305,7 @@ export default function DiaryTab() {
                 onPress={() => {
                   setMenuOpen(false);
                   thoughtActionsRef.current?.flush();
-                  const content = getDiaryMap()[activeDateIso]?.content ?? '';
+                  const content = getDiaryMap()[targetDiaryDateIso]?.content ?? '';
                   void copyText(content, '일기를 복사했습니다.');
                 }}
               />
@@ -299,7 +319,7 @@ export default function DiaryTab() {
                   tone="danger"
                   onPress={() => {
                     setMenuOpen(false);
-                    setConfirmDeleteDiary(true);
+                    setDeleteTargetDateIso(targetDiaryDateIso);
                   }}
                 />
               </>
@@ -358,15 +378,13 @@ export default function DiaryTab() {
         )}
       </Sheet>
 
-      <Sheet visible={confirmDeleteDiary} onClose={() => setConfirmDeleteDiary(false)} title="일기를 삭제할까요?">
-        <Txt tone="muted" style={{ marginBottom: space.lg }}>
-          선택한 날짜의 생각일기가 삭제됩니다.
-        </Txt>
-        <View style={{ gap: space.sm }}>
-          <Button label="삭제" kind="danger" onPress={handleDeleteCurrentDiary} />
-          <Button label="취소" kind="secondary" onPress={() => setConfirmDeleteDiary(false)} />
-        </View>
-      </Sheet>
+      <ConfirmSheet
+        visible={!!deleteTargetDateIso}
+        title={`${deleteTargetLabel} 일기를 삭제할까요?`}
+        message="삭제한 일기는 되돌릴 수 없습니다."
+        onConfirm={handleDeleteCurrentDiary}
+        onClose={() => setDeleteTargetDateIso(null)}
+      />
     </Screen>
   );
 }

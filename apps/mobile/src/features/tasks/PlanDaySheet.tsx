@@ -12,7 +12,7 @@ import { deviceTimeZone, dueDate, dueMinutes, formatDate, formatDurationMinutes,
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { nextOccurrence, type Task } from '@/lib/shared';
-import { planBalancedReschedule, type SubtaskProgress, suggestForToday } from '@/lib/smart';
+import { type BalancedProposal, planBalancedReschedule, type SubtaskProgress, suggestForToday } from '@/lib/smart';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
@@ -47,9 +47,14 @@ export function PlanDaySheet({
   const { dayStartHour, timeFormat } = usePersonalPrefs();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const nowMs = useMinute() * 60_000;
+  const effectiveNowMs = useMemo(() => {
+    const shift = Math.max(0, Math.min(5, Math.round(dayStartHour)));
+    return nowMs - shift * 3_600_000;
+  }, [nowMs, dayStartHour]);
   const zone = deviceTimeZone();
   const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(nowMs), [nowMs]);
   const now = useMemo(() => logicalToday(zone, dayStartHour, nowInstant), [zone, dayStartHour, nowInstant]);
+  const nowIso = now.toString();
   const zonedNow = useMemo(() => nowInstant.toZonedDateTimeISO(zone), [nowInstant, zone]);
   const nowMinutes = zonedNow.hour * 60 + zonedNow.minute;
 
@@ -66,14 +71,48 @@ export function PlanDaySheet({
     wasVisible.current = visible;
   }, [visible, initialTab, overdue.length]);
 
-  const proposals = useMemo(
+  const freshProposals = useMemo(
     () => planBalancedReschedule(overdue, allOpen, now, nextOccurrence, { horizonDays: 7, dailyCap: 5 }),
     [overdue, allOpen, now],
   );
+  // Hold the initial balanced plan while the sheet stays open so triaging one overdue task does not make the
+  // remaining rows' proposed dates jump under the user's finger; refresh whenever the sheet reopens or the day turns.
+  const [cachedPlan, setCachedPlan] = useState<{
+    dayIso: string;
+    entries: Map<string, { targetDate: PlainDate; reason: string; order: number }>;
+  } | null>(null);
+  const [planOpen, setPlanOpen] = useState(false);
+  if (visible && (!planOpen || !cachedPlan || cachedPlan.dayIso !== nowIso)) {
+    const entries = new Map<string, { targetDate: PlainDate; reason: string; order: number }>();
+    freshProposals.forEach((proposal, index) => {
+      entries.set(proposal.task.id, { targetDate: proposal.targetDate, reason: proposal.reason, order: index });
+    });
+    if (!planOpen) setPlanOpen(true);
+    setCachedPlan({ dayIso: nowIso, entries });
+  } else if (!visible && planOpen) {
+    setPlanOpen(false);
+  }
+
+  const proposals = useMemo(() => {
+    if (!cachedPlan || cachedPlan.dayIso !== nowIso) return freshProposals;
+    const freshById = new Map(freshProposals.map((item) => [item.task.id, item]));
+    const items: { proposal: BalancedProposal; order: number }[] = [];
+    let fallbackOrder = cachedPlan.entries.size;
+    for (const task of overdue) {
+      const cached = cachedPlan.entries.get(task.id);
+      if (cached) {
+        items.push({ proposal: { task, targetDate: cached.targetDate, reason: cached.reason }, order: cached.order });
+      } else {
+        const fresh = freshById.get(task.id);
+        if (fresh) items.push({ proposal: fresh, order: fallbackOrder++ });
+      }
+    }
+    return items.sort((a, b) => a.order - b.order).map((item) => item.proposal);
+  }, [cachedPlan, nowIso, freshProposals, overdue]);
 
   const suggestions = useMemo(
-    () => suggestForToday(openRoots, subtaskProgress, nowMs, 8),
-    [openRoots, subtaskProgress, nowMs],
+    () => suggestForToday(openRoots, subtaskProgress, effectiveNowMs, 8),
+    [openRoots, subtaskProgress, effectiveNowMs],
   );
 
   const autoSlotPlan = useMemo(() => {

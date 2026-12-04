@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { hideTasks, nextDueAfterComplete, nextPosition, unhideTasks, useTaskActions, withDescendants } from '@/data/tasks';
+import { setTaskReminder } from '@/features/reminders/overrides';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { dueDate, dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
 import { datePhrase } from '@/lib/occurrences';
@@ -13,7 +14,7 @@ import { showToast } from '@/lib/toast';
 import { completionPlan } from './completionPlan';
 import { deferDelete } from './pendingDeletes';
 import { postponeTarget, scheduleUndo, timeChangeScope } from './scheduleUndo';
-import { followersOf } from './taskChain';
+import { followersOf, type TaskLink } from './taskChain';
 import { taskLinks } from './taskLinks';
 
 export { timeChangeScope };
@@ -107,16 +108,33 @@ export function useTaskFlow() {
   const remove = useCallback((task: Task) => {
     // Hide now, delete when the toast leaves, so "undo" never has to recreate anything.
     const ids = [...withDescendants(queryClient.getQueryData<Task[]>(keys.tasks) ?? [], task.id)];
+    const deletedSet = new Set(ids);
     hideTasks(ids);
     // Remembered until the toast closes, so a delete cut short by the app closing is finished on the next start.
     const pending = deferDelete([task.id], actions.remove);
+    const commitDelete = () => {
+      pending.commit();
+      taskLinks.set((previous) => {
+        let changed = false;
+        const next: Record<string, TaskLink> = {};
+        for (const [ownerId, link] of Object.entries(previous)) {
+          if (deletedSet.has(ownerId) || (link.kind === 'task' && deletedSet.has(link.id))) {
+            changed = true;
+            continue;
+          }
+          next[ownerId] = link;
+        }
+        return changed ? next : previous;
+      });
+      for (const id of ids) setTaskReminder(id, null);
+    };
     showToast(ids.length > 1 ? `하위 작업 ${ids.length - 1}개와 함께 삭제했습니다.` : '삭제했습니다.', {
       actionLabel: '실행 취소',
       onAction: () => {
         pending.undo();
         unhideTasks(ids);
       },
-      onDismiss: pending.commit,
+      onDismiss: commitDelete,
     });
   }, [actions]);
 
@@ -197,6 +215,11 @@ export function useTaskFlow() {
           expected_due_at: current?.due_at ?? movedDueAt ?? previousSnapshot.due_at,
           preserve_recurrence: true,
         });
+        if (previousSnapshot.occurrence_at) {
+          queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
+            item.id === task.id ? { ...item, occurrence_at: previousSnapshot.occurrence_at } : item
+          )));
+        }
         if (durationChanged) {
           actions.update(task.id, { duration_minutes: previousSnapshot.duration_minutes });
         }

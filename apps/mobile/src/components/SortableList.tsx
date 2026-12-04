@@ -1,5 +1,5 @@
 import {
-  createContext, type ReactNode, type RefObject, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore,
+  createContext, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
 } from 'react';
 import { type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -9,8 +9,49 @@ import { haptic } from '@/lib/haptics';
 import { elevation, useTheme } from '@/theme';
 
 import {
-  classifyRelease, edgeScrollStep, HOLD_DELAY_MS, HOLD_SLOP, isPressBlocked, leftHold, moveItem, nextScroll, type PressGuardState, settleDistance, slotFor, travelOf,
+  applyEdgeInsets, clampDragOffset, classifyRelease, DEFAULT_ROW_HEIGHT, DRAG_BOUND_OVERSHOOT, EDGE_START_SLOP, EDGE_ZONE, type EdgeInsets, edgeScrollStep, HOLD_DELAY_MS, isListBoundaryReached, isPressBlocked, leftHold, moveItem, nextScroll, type PressGuardState, settleDistance, slotFor, travelOf,
 } from './sortableLogic';
+
+/** A swipeable row handle that can be closed programmatically when another row opens or a drag begins. */
+export interface CloseableSwipe {
+  close: () => void;
+}
+
+let activeSwipe: CloseableSwipe | null = null;
+
+/** Registers an open swipeable row and closes any previously open row so only one stays open at a time. */
+export function registerOpenSwipe(target: CloseableSwipe): void {
+  if (activeSwipe && activeSwipe !== target) {
+    try {
+      activeSwipe.close();
+    } catch {
+      // The previous row may already be unmounting.
+    }
+  }
+  activeSwipe = target;
+}
+
+/** Clears the active swipe slot if `target` is still the registered row (call on close or unmount). */
+export function unregisterOpenSwipe(target: CloseableSwipe): void {
+  if (activeSwipe === target) activeSwipe = null;
+}
+
+/** Closes whichever swipeable row is currently open (e.g. when a drag starts). */
+export function closeActiveSwipe(): void {
+  const current = activeSwipe;
+  activeSwipe = null;
+  if (!current) return;
+  try {
+    current.close();
+  } catch {
+    // Row may already be unmounting.
+  }
+}
+
+export interface SortScrollOptions {
+  /** Extra insets (dp) subtracted from the viewport edges for auto-scroll (e.g. FAB clearance at the bottom). */
+  edgeInsets?: EdgeInsets;
+}
 
 /**
  * The scroll view a sortable list lives in, so a held row can scroll it near the edges and lock it while dragging.
@@ -21,6 +62,10 @@ export interface SortScroll {
   ref: RefObject<ScrollViewInstance | null>;
   /** Scroll offset and how far it can go (content height minus the visible height), kept by `useSortScroll`. */
   metrics: RefObject<{ y: number; max: number; content?: number; viewport?: number }>;
+  /** True while a dragged row's rAF auto-scroll loop is actively driving `scrollTo`, so lagging native `onScroll` events do not clobber `metrics.current.y`. */
+  autoScrolling?: RefObject<boolean>;
+  setAutoScrolling?: (active: boolean) => void;
+  edgeInsets?: EdgeInsets;
   setScrollEnabled?: (enabled: boolean) => void;
 }
 
@@ -32,6 +77,9 @@ export const SortLiftContext = createContext<((lifted: boolean) => void) | null>
 
 export const SortScrollContext = createContext<SortScroll | null>(null);
 
+/** Grace window (ms) after auto-scroll stops so lagging in-flight native `onScroll` events do not overwrite `metrics.current.y`. */
+const AUTO_SCROLL_SETTLE_MS = 80;
+
 /**
  * Everything a screen needs to host sortable lists in its ScrollView:
  * `<SortScrollContext.Provider value={context}><ScrollView ref={ref} scrollEnabled={scrollEnabled}
@@ -39,22 +87,75 @@ export const SortScrollContext = createContext<SortScroll | null>(null);
  * The last two keep how far the list can scroll known before the owner has scrolled it at all, which a held row needs
  * to scroll it down from the top.
  */
-export function useSortScroll(ref?: RefObject<ScrollViewInstance | null>) {
+export function useSortScroll(ref?: RefObject<ScrollViewInstance | null>, options?: SortScrollOptions) {
   const ownRef = useRef<ScrollViewInstance>(null);
   const scrollRef = ref ?? ownRef;
   const metrics = useRef({ y: 0, max: 0, content: 0, viewport: 0 });
-  const [scrollEnabled, setScrollEnabled] = useState(true);
-  const context = useMemo<SortScroll>(() => ({ ref: scrollRef, metrics, setScrollEnabled }), [scrollRef]);
+  const autoScrolling = useRef(false);
+  const autoScrollUntil = useRef(0);
+  const scrollLockCount = useRef(0);
+  const [scrollEnabled, setScrollEnabledState] = useState(true);
+
+  const setScrollEnabled = useCallback((enabled: boolean) => {
+    if (!enabled) {
+      scrollLockCount.current += 1;
+      if (scrollLockCount.current === 1) setScrollEnabledState(false);
+    } else {
+      scrollLockCount.current = Math.max(0, scrollLockCount.current - 1);
+      if (scrollLockCount.current === 0) setScrollEnabledState(true);
+    }
+  }, []);
+
+  const setAutoScrolling = useCallback((active: boolean) => {
+    autoScrolling.current = active;
+    if (active) {
+      autoScrollUntil.current = Date.now() + 120;
+    } else {
+      autoScrollUntil.current = Math.max(autoScrollUntil.current, Date.now() + AUTO_SCROLL_SETTLE_MS);
+    }
+  }, []);
+
+  const edgeTop = options?.edgeInsets?.top ?? 0;
+  const edgeBottom = options?.edgeInsets?.bottom ?? 0;
+  const context = useMemo<SortScroll>(() => ({
+    ref: scrollRef,
+    metrics,
+    autoScrolling,
+    setAutoScrolling,
+    edgeInsets: edgeTop || edgeBottom ? { top: edgeTop, bottom: edgeBottom } : undefined,
+    setScrollEnabled,
+  }), [scrollRef, setAutoScrolling, setScrollEnabled, edgeTop, edgeBottom]);
+
   const update = useCallback((next: Partial<{ y: number; content: number; viewport: number }>) => {
     const current = { ...metrics.current, ...next };
-    metrics.current = { ...current, max: Math.max(0, current.content - current.viewport) };
+    const nextMax = Math.max(0, current.content - current.viewport);
+    metrics.current = {
+      ...current,
+      y: Math.max(0, Math.min(current.y, nextMax)),
+      max: nextMax,
+    };
   }, []);
+
   const onScroll = useCallback(({ nativeEvent: e }: NativeSyntheticEvent<NativeScrollEvent>) => {
-    update({ y: e.contentOffset.y, content: e.contentSize.height, viewport: e.layoutMeasurement.height });
+    const next: Partial<{ y: number; content: number; viewport: number }> = {
+      content: e.contentSize.height,
+      viewport: e.layoutMeasurement.height,
+    };
+    if (!autoScrolling.current && Date.now() >= autoScrollUntil.current) {
+      next.y = e.contentOffset.y;
+    }
+    update(next);
   }, [update]);
+
   const onLayout = useCallback((event: LayoutChangeEvent) => update({ viewport: event.nativeEvent.layout.height }), [update]);
   const onContentSizeChange = useCallback((_width: number, height: number) => update({ content: height }), [update]);
-  return { ref: scrollRef, metrics, context, scrollEnabled, onScroll, onLayout, onContentSizeChange };
+  const resetScroll = useCallback((y = 0) => {
+    autoScrolling.current = false;
+    autoScrollUntil.current = 0;
+    update({ y: Math.max(0, y) });
+  }, [update]);
+
+  return { ref: scrollRef, metrics, context, scrollEnabled, onScroll, onLayout, onContentSizeChange, resetScroll };
 }
 
 /** What a row's content (TaskRow) can ask of the sortable list around it. */
@@ -122,12 +223,13 @@ interface Guard {
   end: () => void;
 }
 
-function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onScheduleDrop, onHold, detail, children }: {
-  index: number; count: number; drag: Drag; guard: Guard; enabled: boolean;
+function SortableRow({ itemKey, index, count, drag, guard, enabled, onCancelDrop, onScheduleDrop, onMeasure, onHold, detail, children }: {
+  itemKey: string; index: number; count: number; drag: Drag; guard: Guard; enabled: boolean;
   /** Moves with the row but sits outside its long-press detector (a task's inline subtasks). */
   detail?: ReactNode;
   onCancelDrop: () => void;
   onScheduleDrop: (from: number, to: number) => void;
+  onMeasure: (key: string, index: number, height: number) => void;
   /** A long press released without moving: the row is not dragged, so the list can enter selection instead. */
   onHold?: () => void; children: ReactNode;
 }) {
@@ -135,8 +237,12 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
   const { active, target, offset, heights, sizesRef } = drag;
   const scroll = useContext(SortScrollContext);
   const liftCard = useContext(SortLiftContext);
-  const edgeTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pointer = useRef({ held: false, y: 0, startY: 0, translation: 0, startScroll: 0, maxTravel: 0 });
+  const edgeRaf = useRef<number | null>(null);
+  const dragSessionRef = useRef(0);
+  const lastFrameTime = useRef(0);
+  const didAutoScroll = useRef(false);
+  const cardLifted = useRef(false);
+  const pointer = useRef({ held: false, y: 0, startX: 0, startY: 0, translationX: 0, translation: 0, startScroll: 0, maxTravel: 0 });
   const scrollLocked = useRef(false);
   /** Which of the row's two pick-up gestures holds it now. */
   const owner = useRef<'hold' | 'handle' | null>(null);
@@ -162,12 +268,26 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     holdTimer.current = null;
   }, []);
 
-  const stopEdgeScroll = useCallback(() => {
-    pointer.current.held = false;
-    if (edgeTimer.current !== null) clearInterval(edgeTimer.current);
-    edgeTimer.current = null;
-    liftCard?.(false);
+  const setCardLifted = useCallback((lifted: boolean) => {
+    if (cardLifted.current === lifted) return;
+    cardLifted.current = lifted;
+    liftCard?.(lifted);
   }, [liftCard]);
+
+  const stopEdgeScroll = useCallback(() => {
+    dragSessionRef.current += 1;
+    pointer.current.held = false;
+    if (edgeRaf.current !== null) {
+      cancelAnimationFrame(edgeRaf.current);
+      edgeRaf.current = null;
+    }
+    lastFrameTime.current = 0;
+    if (didAutoScroll.current) {
+      didAutoScroll.current = false;
+      scroll?.setAutoScrolling?.(false);
+    }
+    setCardLifted(false);
+  }, [scroll, setCardLifted]);
 
   const lockScroll = useCallback(() => {
     if (scrollLocked.current) return;
@@ -190,7 +310,8 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     if (guard.state.activeIndex === index) guard.end();
   }, [guard, index, stopEdgeScroll, unlockScroll, clearHold]);
 
-  const moveRow = (distance: number) => {
+  const moveRow = (rawDistance: number) => {
+    const distance = clampDragOffset(sizesRef.current, index, count, rawDistance);
     offset.set(distance);
     const slot = slotFor(sizesRef.current, index, count, distance);
     trace?.(`hold update row=${index} distance=${Math.round(distance)} slot=${slot} sizes=${sizesRef.current.map(Math.round).join('/')}`);
@@ -208,6 +329,9 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     target.set(-1);
   };
 
+  const canDrag = enabled && count > 1;
+  const canHoldOnly = enabled && count <= 1 && !!onHold;
+
   // Gesture builder methods register these handlers. Their refs are read only during touch events.
   // `runOnJS(true)`: every callback runs on the JS thread, so it may touch React state and refs directly.
   // Two ways to pick a row up, with the same handlers: a long press anywhere on the row (a hold released in place is
@@ -217,7 +341,7 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     const kind = viaHandle ? 'handle' : 'hold';
     // Only the gesture that picked the row up may move or release it (the other one is cancelled when it starts).
     const mine = () => owner.current === kind;
-    const base = Gesture.Pan().enabled(enabled);
+    const base = Gesture.Pan().enabled(viaHandle ? canDrag : canDrag || canHoldOnly);
     // The handle picks up at once on a small vertical move. The hold is activated by hand (`manualActivation`) after
     // HOLD_DELAY_MS unless the finger left HOLD_TOLERANCE first: Pan's own `activateAfterLongPress` gives up at the 8 dp
     // touch slop, which a real fingertip (and Android 17's touch resampling, in the emulator check) can exceed while
@@ -228,7 +352,10 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         .onTouchesDown((event, manager) => {
           const touch = event.allTouches[0];
           clearHold();
-          if (!touch || event.numberOfTouches > 1) return;
+          if (!touch || event.numberOfTouches > 1 || (guard.state.activeIndex !== -1 && guard.state.activeIndex !== index)) {
+            if (event.numberOfTouches > 1 || guard.state.activeIndex !== -1) manager.fail();
+            return;
+          }
           downAt.current = { x: touch.absoluteX, y: touch.absoluteY };
           holdTimer.current = setTimeout(() => {
             holdTimer.current = null;
@@ -254,7 +381,21 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     return traced
       .runOnJS(true)
       .onStart((event) => {
+        clearHold();
+        // Reject if another row is already being dragged or the other gesture on this row already owns it.
+        if ((guard.state.activeIndex !== -1 && guard.state.activeIndex !== index) || (owner.current !== null && owner.current !== kind)) {
+          return;
+        }
         trace?.(`${kind} start row=${index} t=${Date.now()}`);
+        closeActiveSwipe();
+        if (!canDrag) {
+          // Single-item list: run the hold action (e.g. enter multi-select) without lifting/dragging uselessly.
+          owner.current = kind;
+          guard.begin(index);
+          haptic.medium();
+          holdRef.current?.();
+          return;
+        }
         owner.current = kind;
         onCancelDrop();
         haptic.medium();
@@ -265,11 +406,19 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         slotRef.current = index;
         active.set(index);
         stopEdgeScroll();
+        const session = ++dragSessionRef.current;
         isLifted.current = true;
         pointer.current = {
-          held: true, y: event.absoluteY, startY: event.absoluteY, translation: 0, startScroll: scroll?.metrics.current.y ?? 0, maxTravel: 0,
+          held: true,
+          y: event.absoluteY,
+          startX: event.absoluteX,
+          startY: event.absoluteY,
+          translationX: 0,
+          translation: 0,
+          startScroll: scroll?.metrics.current.y ?? 0,
+          maxTravel: 0,
         };
-        liftCard?.(true);
+        setCardLifted(true);
         trace?.(`lift card=${liftCard ? 'yes' : 'no'}`);
         // Edge auto-scroll: the list's visible frame, in window coordinates, which are the finger's too (the emulator
         // check measured them equal). Not measured through the row: inside a scrolled list Android reports the row's
@@ -279,22 +428,87 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         scrollView.measureInWindow((_x, top, _width, height) => {
           const frame = { top, bottom: top + height };
           trace?.(`edge frame top=${Math.round(frame.top)} bottom=${Math.round(frame.bottom)} finger=${Math.round(pointer.current.y)} scrollY=${Math.round(scroll.metrics.current.y)} max=${Math.round(scroll.metrics.current.max)}`);
-          if (!pointer.current.held || !isLifted.current || height <= 0) return;
-          edgeTimer.current = setInterval(() => {
+          if (dragSessionRef.current !== session || !pointer.current.held || !isLifted.current || height <= 0) return;
+          if (edgeRaf.current !== null) {
+            cancelAnimationFrame(edgeRaf.current);
+            edgeRaf.current = null;
+          }
+          const effective = applyEdgeInsets(frame.top, frame.bottom, scroll.edgeInsets);
+          const boundaryMargin = Math.min(EDGE_ZONE, Math.max(0, (effective.bottom - effective.top) * 0.25));
+          lastFrameTime.current = 0;
+
+          const clearAutoScrolling = () => {
+            if (!didAutoScroll.current) return;
+            didAutoScroll.current = false;
+            scroll.setAutoScrolling?.(false);
+          };
+
+          const tick = (now: number) => {
+            if (dragSessionRef.current !== session || !pointer.current.held || !isLifted.current) {
+              edgeRaf.current = null;
+              clearAutoScrolling();
+              return;
+            }
+            const dt = lastFrameTime.current > 0 ? Math.min(48, Math.max(0, now - lastFrameTime.current)) : 16.67;
+            lastFrameTime.current = now;
+            const scale = dt / 16.67;
+
             const { y, translation, startScroll, maxTravel } = pointer.current;
-            // Not before the row has been moved: a row picked up inside a zone does not set the list off.
-            if (maxTravel < HOLD_SLOP || !isLifted.current) return;
+            // Handle drags auto-scroll immediately; hold drags wait for a slight nudge so picking up a row in a zone doesn't run away.
+            if (!viaHandle && maxTravel < EDGE_START_SLOP && Math.abs(translation) < EDGE_START_SLOP) {
+              clearAutoScrolling();
+              edgeRaf.current = requestAnimationFrame(tick);
+              return;
+            }
             const metrics = scroll.metrics.current;
-            const step = edgeScrollStep(y, frame.top, frame.bottom);
-            if (!step) return;
-            const next = nextScroll(metrics.y, step, metrics.max);
-            if (next === metrics.y) return;
+            const step = edgeScrollStep(y, effective.top, effective.bottom);
+            if (!step) {
+              clearAutoScrolling();
+              edgeRaf.current = requestAnimationFrame(tick);
+              return;
+            }
+            const sizes = sizesRef.current;
+            const rawDistance = translation + (metrics.y - startScroll);
+            const firstSettle = settleDistance(sizes, index, 0);
+            const lastSettle = settleDistance(sizes, index, count - 1);
+            const boundarySlotY = pointer.current.startY + (step < 0 ? firstSettle : lastSettle) - (metrics.y - startScroll);
+            if (isListBoundaryReached({
+              step,
+              slot: slotRef.current,
+              count,
+              rawDistance,
+              minOffset: firstSettle - DRAG_BOUND_OVERSHOOT,
+              maxOffset: lastSettle + DRAG_BOUND_OVERSHOOT,
+              boundarySlotY,
+              top: effective.top,
+              bottom: effective.bottom,
+              margin: boundaryMargin,
+            })) {
+              clearAutoScrolling();
+              edgeRaf.current = requestAnimationFrame(tick);
+              return;
+            }
+            const next = nextScroll(metrics.y, step * scale, metrics.max);
+            if (next === metrics.y) {
+              clearAutoScrolling();
+              edgeRaf.current = requestAnimationFrame(tick);
+              return;
+            }
+            if (!didAutoScroll.current) {
+              didAutoScroll.current = true;
+              scroll.setAutoScrolling?.(true);
+            }
             metrics.y = next;
             // Programmatic scrolling works while `scrollEnabled` is false; only the finger is ignored.
             scrollView.scrollTo({ y: next, animated: false });
+            const nextRawDistance = translation + (next - startScroll);
+            pointer.current.maxTravel = Math.max(pointer.current.maxTravel, Math.abs(nextRawDistance));
             // The row stays under the finger while the list moves under it.
-            moveRow(translation + next - startScroll);
-          }, 16);
+            moveRow(nextRawDistance);
+            edgeRaf.current = requestAnimationFrame(tick);
+          };
+
+          edgeRaf.current = requestAnimationFrame(tick);
         });
       })
       .onUpdate((event) => {
@@ -302,9 +516,11 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         pointer.current.y = event.absoluteY;
         // Measured from where the finger was at pick-up, not from Pan's own translation: on Android that restarts at the
         // first move after a long-press activation, which left the row trailing the finger.
+        const translationX = event.absoluteX - pointer.current.startX;
         const translation = event.absoluteY - pointer.current.startY;
+        pointer.current.translationX = translationX;
         pointer.current.translation = translation;
-        pointer.current.maxTravel = Math.max(pointer.current.maxTravel, travelOf(event.translationX, translation));
+        pointer.current.maxTravel = Math.max(pointer.current.maxTravel, travelOf(translationX, translation));
         moveRow(translation + (scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0));
       })
       .onEnd((event, success) => {
@@ -317,11 +533,13 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
           return;
         }
         onCancelDrop();
+        const scrollDelta = scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0;
+        const totalY = pointer.current.translation + scrollDelta;
         const outcome = classifyRelease({
           success,
-          maxTravel: Math.max(pointer.current.maxTravel, travelOf(event.translationX, event.translationY)),
-          translationX: event.translationX,
-          translationY: event.translationY,
+          maxTravel: Math.max(pointer.current.maxTravel, travelOf(pointer.current.translationX, totalY)),
+          translationX: pointer.current.translationX,
+          translationY: totalY,
           canHold: !viaHandle && !!holdRef.current,
         });
         guard.end();
@@ -359,8 +577,8 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
   // Built once per row position, not on every render: the screen re-renders while a row is held (the scroll lock is
   // React state), and a gesture rebuilt then would push a fresh config to the native handler in the middle of the touch.
   /* eslint-disable react-hooks/exhaustive-deps */
-  const pan = useMemo(() => buildPan(false), [enabled, index, count, trace]);
-  const handlePan = useMemo(() => buildPan(true), [enabled, index, count, trace]);
+  const pan = useMemo(() => buildPan(false), [canDrag, canHoldOnly, index, count, trace]);
+  const handlePan = useMemo(() => buildPan(true), [canDrag, index, count, trace]);
   /* eslint-enable react-hooks/exhaustive-deps, react-hooks/refs */
 
   const style = useAnimatedStyle(() => {
@@ -370,7 +588,7 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     }
     let shift = 0;
     if (dragging !== -1) {
-      const size = heights.value[dragging] ?? 0;
+      const size = heights.value[dragging] ?? DEFAULT_ROW_HEIGHT;
       if (dragging < index && index <= target.value) shift = -size;
       else if (target.value <= index && index < dragging) shift = size;
     }
@@ -407,9 +625,7 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
 
   const measure = (event: LayoutChangeEvent) => {
     const { height } = event.nativeEvent.layout;
-    if (sizesRef.current[index] === height) return;
-    sizesRef.current[index] = height;
-    heights.set(sizesRef.current.slice());
+    if (height > 0) onMeasure(itemKey, index, height);
   };
 
   return (
@@ -449,10 +665,13 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
   const offset = useSharedValue(0);
   const heights = useSharedValue<number[]>([]);
   const sizesRef = useRef<number[]>([]);
+  const heightByKeyRef = useRef<Map<string, number>>(new Map());
   const drag: Drag = { active, target, offset, heights, sizesRef };
-  const order = items.map(keyOf).join('|');
+  const keys = items.map(keyOf);
+  const order = keys.join('|');
   const dropTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latest = useRef({ items, onReorder });
+  const fallbackResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef({ items, keys, onReorder });
 
   // The tap guard and drag flag live outside React state, so holding a row re-renders only the rows that listen.
   const [{ guard, rowState }] = useState(() => {
@@ -483,8 +702,8 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
     return { guard, rowState };
   });
 
-  useEffect(() => {
-    latest.current = { items, onReorder };
+  useLayoutEffect(() => {
+    latest.current = { items, keys, onReorder };
   });
 
   const cancelDrop = useCallback(() => {
@@ -492,25 +711,44 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
       clearTimeout(dropTimer.current);
       dropTimer.current = null;
     }
+    if (fallbackResetTimer.current) {
+      clearTimeout(fallbackResetTimer.current);
+      fallbackResetTimer.current = null;
+    }
   }, []);
 
   useEffect(() => cancelDrop, [cancelDrop]);
 
-  useEffect(() => {
+  const syncSizes = useCallback((currentKeys: readonly string[]) => {
+    const map = heightByKeyRef.current;
+    const nextSizes = currentKeys.map((k) => map.get(k) ?? DEFAULT_ROW_HEIGHT);
+    sizesRef.current = nextSizes;
+    heights.set(nextSizes.slice());
+    if (map.size > currentKeys.length + 16) {
+      const keep = new Set(currentKeys);
+      map.forEach((_value, key) => {
+        if (!keep.has(key)) map.delete(key);
+      });
+    }
+  }, [heights]);
+
+  const measureRow = useCallback((key: string, index: number, height: number) => {
+    if (height <= 0) return;
+    const prev = heightByKeyRef.current.get(key);
+    if (prev === height && sizesRef.current[index] === height) return;
+    heightByKeyRef.current.set(key, height);
+    sizesRef.current[index] = height;
+    heights.set(sizesRef.current.slice());
+  }, [heights]);
+
+  useLayoutEffect(() => {
     cancelDrop();
-    // Rows now sit in their new slots; clear the transforms that got them there.
+    syncSizes(latest.current.keys);
+    // Rows now sit in their new slots; clear the transforms in the same commit frame to avoid a 1-frame snap-back flash.
     active.set(-1);
     target.set(-1);
     offset.set(0);
-  }, [order, active, target, offset, cancelDrop]);
-
-  useEffect(() => {
-    // Trim stale trailing measurements whenever items shrink.
-    if (sizesRef.current.length > items.length) {
-      sizesRef.current = sizesRef.current.slice(0, items.length);
-      heights.set(sizesRef.current.slice());
-    }
-  }, [items.length, heights]);
+  }, [order, active, target, offset, cancelDrop, syncSizes]);
 
   const scheduleDrop = useCallback((from: number, to: number) => {
     cancelDrop();
@@ -518,26 +756,38 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
       dropTimer.current = null;
       const { items: currentItems, onReorder: reorder } = latest.current;
       const next = moveItem(currentItems, from, to);
-      // Reset drag state cleanly even if the caller rejects or no-ops the reorder.
-      active.set(-1);
-      target.set(-1);
-      offset.set(0);
-      if (next === currentItems) return;
+      if (next === currentItems) {
+        active.set(-1);
+        target.set(-1);
+        offset.set(0);
+        return;
+      }
+      // Commit reorder before clearing transforms; useLayoutEffect([order]) clears them right as the new order paints.
       reorder(next.slice(), currentItems[from]);
+      // Safety net if the caller rejects or no-ops the reorder so `order` never changes.
+      fallbackResetTimer.current = setTimeout(() => {
+        fallbackResetTimer.current = null;
+        active.set(-1);
+        target.set(-1);
+        offset.set(0);
+      }, 120);
     }, 150);
   }, [active, cancelDrop, offset, target]);
 
   return (
     <SortableRowContext.Provider value={rowState}>
       <View>
-        {items.map((item, index) => (
-          <SortableRow
-            key={keyOf(item)} index={index} count={items.length} drag={drag} guard={guard} enabled={enabled}
-            onCancelDrop={cancelDrop} onScheduleDrop={scheduleDrop}
-            onHold={onHold ? () => onHold(item) : undefined} detail={renderDetail?.(item, index)}>
-            {renderItem(item, index)}
-          </SortableRow>
-        ))}
+        {items.map((item, index) => {
+          const itemKey = keys[index];
+          return (
+            <SortableRow
+              key={itemKey} itemKey={itemKey} index={index} count={items.length} drag={drag} guard={guard} enabled={enabled}
+              onCancelDrop={cancelDrop} onScheduleDrop={scheduleDrop} onMeasure={measureRow}
+              onHold={onHold ? () => onHold(item) : undefined} detail={renderDetail?.(item, index)}>
+              {renderItem(item, index)}
+            </SortableRow>
+          );
+        })}
       </View>
     </SortableRowContext.Provider>
   );

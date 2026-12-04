@@ -2,6 +2,7 @@ import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
+import { cleanupDeletedHabit, relinkArchivedHabit } from '@/features/habits/habitMeta';
 import { habitOrder, orderByIds } from '@/features/habits/habitOrder';
 import { openChain } from '@/features/habits/openChain';
 import { dayTarget, periodProgress, periodStart } from '@/features/habits/goal';
@@ -147,9 +148,18 @@ export function useHabitActions() {
       return id;
     },
     rename: (id: string, name: string) => update({ id, name }),
-    archive: (id: string) => update({ id, archive: true }),
+    archive: (id: string) => {
+      const all = queryClient.getQueryData<Habit[]>(keys.habits) ?? [];
+      const live = new Set(all.filter((habit) => !habit.archived_at && habit.id !== id).map((habit) => habit.id));
+      relinkArchivedHabit(id, all.map((habit) => habit.id), live);
+      update({ id, archive: true });
+    },
     unarchive: (id: string) => update({ id, archive: false }),
-    remove: (id: string) => remove(id),
+    remove: (id: string) => {
+      const all = queryClient.getQueryData<Habit[]>(keys.habits) ?? [];
+      cleanupDeletedHabit(id, all.map((habit) => habit.id));
+      remove(id);
+    },
     setLog: (vars: SetHabitLogVars, continueChain = true) => {
       const before = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(vars.habitId)) ?? [];
       const prevLog = before.find((log) => log.log_date === vars.date);

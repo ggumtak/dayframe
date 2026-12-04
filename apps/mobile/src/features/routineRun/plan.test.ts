@@ -82,6 +82,15 @@ test('the routine bar has nothing to offer once the morning is done and no habit
   assert.deepEqual(routineBarChoices(habits, { appRuns: true }), { wakeOpen: 0, startable: [] });
 });
 
+test('a pomodoro-only habit enables routine runs in the routine bar', () => {
+  const habits = [
+    { id: 'write', name: '글쓰기', pomodoro: { focus: 25, rest: 5 }, open: true },
+    { id: 'read', name: '독서', open: true },
+  ];
+  const choices = routineBarChoices(habits, { appRuns: true });
+  assert.deepEqual(choices.startable.map((habit) => habit.id), ['write', 'read']);
+});
+
 test('a 뽀모도로 routine goes to the engine as focus and break seconds, with its rounds', () => {
   const steps = runSteps('write', [
     { id: 'write', name: '글쓰기', app: 'com.notes', pomodoro: { focus: 50, rest: 10, rounds: 2 }, open: true },

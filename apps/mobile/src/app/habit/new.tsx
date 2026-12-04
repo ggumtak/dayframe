@@ -1,21 +1,22 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Button, Chip, Header, Icon, IconButton, safeBack, Screen, Segmented, Sheet, Txt } from '@/components/ui';
+import { Button, Card, Chip, Divider, Header, Icon, IconButton, safeBack, Screen, Segmented, Sheet, Txt } from '@/components/ui';
 import { useHabitActions, useHabits } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
 import { type HabitMeta, type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
+import { isHabitColor } from '@/features/habits/palette';
 import { HabitDaysPicker, HabitWeekdaysPicker, StartCondition } from '@/features/habits/StartCondition';
+import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { HabitReminderTimeChips, saveHabitReminder } from '@/features/reminders/ReminderChips';
 import { RoutineRunSetup } from '@/features/routineRun/RoutineRunSetup';
-import { isHabitColor } from '@/features/habits/palette';
-import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { deviceTimeZone } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { HabitCadence } from '@/lib/shared';
-import { radius, space, type, useTheme } from '@/theme';
+import { CARD_INSET, radius, space, type, useTheme } from '@/theme';
 
 const ideas = ['물 2L 마시기', '30분 걷기', '독서 20쪽', '스트레칭', '일기 쓰기'];
 
@@ -28,6 +29,7 @@ const isTimeOfDay = (value: string | undefined): value is HabitTimeOfDay =>
 
 export default function NewHabit() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const isFocused = useScreenFocused();
   useScreenContext('habit-new', isFocused);
   const { blurActiveInput } = useKeyboard();
@@ -129,75 +131,101 @@ export default function NewHabit() {
     <Screen>
       <Header title="새 습관" right={<IconButton name="x" label="닫기" onPress={safeBack} color={colors.textMuted} />} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg }} keyboardShouldPersistTaps="handled">
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-            <Pressable
-              accessibilityRole="button" accessibilityLabel="아이콘 고르기" hitSlop={4} onPress={() => setPicking(true)}
-              style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
-              <HabitAvatar name={name || '습관'} emoji={look.emoji} size={52} />
-              <View style={{ position: 'absolute', right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="edit-2" size={10} color={colors.textMuted} />
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, paddingBottom: space.xl, gap: space.md }}
+          keyboardShouldPersistTaps="handled">
+          <Card style={{ gap: space.md }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+              <Pressable
+                accessibilityRole="button" accessibilityLabel="아이콘 고르기" hitSlop={4} onPress={() => setPicking(true)}
+                style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
+                <HabitAvatar name={name || '습관'} emoji={look.emoji} size={52} />
+                <View style={[styles.avatarBadge, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                  <Icon name="edit-2" size={10} color={colors.textMuted} />
+                </View>
+              </Pressable>
+              <TextInput
+                value={name} onChangeText={setName} placeholder="습관 이름" placeholderTextColor={colors.textFaint} autoFocus={!fromGallery} maxLength={120}
+                returnKeyType="done" onSubmitEditing={() => save()} accessibilityLabel="습관 이름"
+                style={[type.body, styles.nameInput, { borderColor: colors.border, backgroundColor: colors.background, color: colors.text }]} />
+            </View>
+            {fromGallery ? null : (
+              <View style={styles.chipRow}>
+                {ideas.map((idea) => (
+                  <Chip key={idea} label={idea} onPress={() => setName(idea)} />
+                ))}
               </View>
-            </Pressable>
-            <TextInput
-              value={name} onChangeText={setName} placeholder="습관 이름" placeholderTextColor={colors.textFaint} autoFocus={!fromGallery} maxLength={120}
-              returnKeyType="done" onSubmitEditing={() => save()} accessibilityLabel="습관 이름"
-              style={[type.body, { flex: 1, minHeight: 52, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.text, paddingHorizontal: space.lg }]} />
-          </View>
-          {fromGallery ? null : (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-              {ideas.map((idea) => (
-                <Chip key={idea} label={idea} onPress={() => setName(idea)} />
-              ))}
-            </View>
-          )}
-
-          <View style={{ gap: space.sm }}>
-            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">응원 문구</Txt>
-            <QuoteField value={quote} onChange={setQuote} />
-          </View>
-
-          <View style={{ gap: space.sm }}>
-            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">주기</Txt>
-            <Segmented
-              value={cadence} onChange={(value) => {
-                setCadence(value);
-                setTarget((current) => Math.min(current, value === 'weekly' ? 7 : 20));
-              }}
-              options={[{ value: 'daily', label: '매일' }, { value: 'weekly', label: '매주' }]} />
-          </View>
-
-          <StartCondition time={timeOfDay} after={after} onChange={(time, parent) => {
-            setTimeOfDay(time);
-            setAfter(parent);
-          }} />
-
-          <HabitDaysPicker value={days} onChange={setDays} />
-
-          <HabitWeekdaysPicker value={weekdays} onChange={setWeekdays} />
-
-          <RoutineRunSetup value={run} onChange={setRun} />
-
-          {Platform.OS === 'android' ? (
+            )}
+            <Divider />
             <View style={{ gap: space.sm }}>
-              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">알림</Txt>
-              <HabitReminderTimeChips value={reminder} onChange={setReminder} />
+              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">주기</Txt>
+              <Segmented
+                value={cadence} onChange={(value) => {
+                  setCadence(value);
+                  setTarget((current) => Math.min(current, value === 'weekly' ? 7 : 20));
+                }}
+                options={[{ value: 'daily', label: '매일' }, { value: 'weekly', label: '매주' }]} />
             </View>
-          ) : null}
-
-          <View style={{ gap: space.sm }}>
-            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">목표</Txt>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
-              <IconButton name="minus" label="목표 줄이기" onPress={() => setTarget(Math.max(1, target - 1))} style={{ backgroundColor: colors.surfaceMuted }} />
-              <Txt variant="heading" tabular style={{ minWidth: 56, textAlign: 'center' }} accessibilityLiveRegion="polite">
-                {target}{cadence === 'daily' ? '회' : '일'}
-              </Txt>
-              <IconButton name="plus" label="목표 늘리기" onPress={() => setTarget(Math.min(max, target + 1))} style={{ backgroundColor: colors.surfaceMuted }} />
+            <View style={styles.targetRow}>
+              <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ flex: 1 }}>목표</Txt>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+                <IconButton name="minus" label="목표 줄이기" onPress={() => setTarget(Math.max(1, target - 1))} style={{ backgroundColor: colors.surfaceMuted }} />
+                <Txt variant="heading" tabular style={{ minWidth: 52, textAlign: 'center' }} accessibilityLiveRegion="polite">
+                  {target}{cadence === 'daily' ? '회' : '일'}
+                </Txt>
+                <IconButton name="plus" label="목표 늘리기" onPress={() => setTarget(Math.min(max, target + 1))} style={{ backgroundColor: colors.surfaceMuted }} />
+              </View>
             </View>
-          </View>
+          </Card>
 
-          <Button label="습관 만들기" onPress={() => save()} disabled={!ready} />
+          <Card style={{ gap: space.md }}>
+            <StartCondition time={timeOfDay} after={after} onChange={(time, parent) => {
+              setTimeOfDay(time);
+              setAfter(parent);
+            }} />
+            <Divider />
+            <HabitDaysPicker value={days} onChange={setDays} />
+            <Divider />
+            <HabitWeekdaysPicker
+              value={weekdays}
+              days={days}
+              cadence={cadence}
+              target={target}
+              onChange={setWeekdays}
+            />
+          </Card>
+
+          <Card style={{ gap: space.md }}>
+            <RoutineRunSetup value={run} onChange={setRun} />
+            {Platform.OS === 'android' ? (
+              <>
+                <Divider />
+                <View style={{ gap: space.sm }}>
+                  <Txt variant="eyebrow" tone="muted" accessibilityRole="header">알림</Txt>
+                  <HabitReminderTimeChips value={reminder} onChange={setReminder} />
+                </View>
+              </>
+            ) : null}
+            <Divider />
+            <View style={{ gap: space.sm }}>
+              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">응원 문구</Txt>
+              <QuoteField value={quote} onChange={setQuote} />
+            </View>
+          </Card>
         </ScrollView>
+
+        <View
+          style={[
+            styles.footer,
+            {
+              backgroundColor: colors.surface,
+              borderTopColor: colors.border,
+              paddingBottom: Math.max(insets.bottom, space.md),
+            },
+          ]}>
+          <Button label="습관 만들기" onPress={() => save()} disabled={!ready} />
+        </View>
       </KeyboardAvoidingView>
 
       <Sheet visible={sameName} onClose={() => setSameName(false)} title={`‘${name.trim()}’ 습관이 이미 있습니다`}>
@@ -213,9 +241,24 @@ export default function NewHabit() {
       <Sheet visible={picking} onClose={() => setPicking(false)} title="아이콘">
         <View style={{ gap: space.lg }}>
           <HabitLookPicker name={name} look={look} onChange={setLook} />
-          <Button label="완료" onPress={() => setPicking(false)} />
+          <Button label="완료" kind="secondary" onPress={() => setPicking(false)} />
         </View>
       </Sheet>
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  avatarBadge: {
+    position: 'absolute', right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10,
+    borderWidth: 1, alignItems: 'center', justifyContent: 'center',
+  },
+  nameInput: {
+    flex: 1, minHeight: 52, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.lg,
+  },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  targetRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  footer: {
+    paddingHorizontal: space.lg, paddingTop: space.md, borderTopWidth: StyleSheet.hairlineWidth,
+  },
+});

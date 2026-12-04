@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Chip, Divider, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { useProjects, useSections, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { orderProjects } from '@/features/drawer/model';
 import { useStartTaskFocus } from '@/features/focus/runtime';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -47,17 +48,31 @@ export function TaskMenu({
   /** Opens AI로 쪼개기 from the host after this sheet has closed, so two sheets never stack. */
   onBreakdown?: (task: Task) => void;
 }) {
-  if (!task) return null;
+  const [lastTask, setLastTask] = useState<Task | null>(task);
+  const [openId, setOpenId] = useState(0);
+  const [wasOpen, setWasOpen] = useState(!!task);
+  if (task && !wasOpen) {
+    setWasOpen(true);
+    setOpenId((n) => n + 1);
+    setLastTask(task);
+  } else if (!task && wasOpen) {
+    setWasOpen(false);
+  } else if (task && lastTask?.id !== task.id) {
+    setOpenId((n) => n + 1);
+    setLastTask(task);
+  }
+  if (!lastTask) return null;
   return (
     <TaskMenuContent
-      key={task.id} task={task} onClose={onClose} onSchedule={onSchedule} onStartSelect={onStartSelect} onBreakdown={onBreakdown} />
+      key={`${lastTask.id}-${openId}`} visible={!!task} task={lastTask}
+      onClose={onClose} onSchedule={onSchedule} onStartSelect={onStartSelect} onBreakdown={onBreakdown} />
   );
 }
 
 function TaskMenuContent({
-  task: opened, onClose, onSchedule, onStartSelect, onBreakdown,
+  visible, task: opened, onClose, onSchedule, onStartSelect, onBreakdown,
 }: {
-  task: Task; onClose: () => void; onSchedule: (task: Task) => void; onStartSelect?: (task: Task) => void;
+  visible: boolean; task: Task; onClose: () => void; onSchedule: (task: Task) => void; onStartSelect?: (task: Task) => void;
   onBreakdown?: (task: Task) => void;
 }) {
   const { colors, isDark } = useTheme();
@@ -87,8 +102,11 @@ function TaskMenuContent({
   const due = formatDue(task, prefs.timeFormat);
   const repeat = describeRecurrence(task.recurrence_rule, task.recurrence_mode);
   const durationLabel = task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;
+  const orderedProjects = orderProjects(projects ?? [], projectMeta);
   const projectName = task.project_id ? projects?.find((item) => item.id === task.project_id)?.name : undefined;
-  const projectSections = task.project_id ? (sections ?? []).filter((section) => section.project_id === task.project_id) : [];
+  const projectSections = task.project_id
+    ? (sections ?? []).filter((section) => section.project_id === task.project_id).sort((a, b) => a.position - b.position)
+    : [];
   const run = (action: () => void) => {
     onClose();
     action();
@@ -154,11 +172,11 @@ function TaskMenuContent({
 
       return true;
     },
-    { priority: KEY_PRIORITY.sheet },
+    { priority: KEY_PRIORITY.sheet, enabled: visible },
   );
 
   return (
-    <Sheet visible onClose={onClose}>
+    <Sheet visible={visible} onClose={onClose}>
       <View style={{ gap: 2, marginBottom: space.md }}>
         <Txt variant="heading" numberOfLines={2}>{task.title}</Txt>
         <Txt variant="small" tone="muted">
@@ -185,7 +203,7 @@ function TaskMenuContent({
       <ScrollView style={{ maxHeight: 420, marginTop: space.sm }}>
         <Row icon="check" label="완료" onPress={() => run(() => flow.complete(task))} />
         {moreRow('mit')}
-        {!task.parent_task_id && projects?.length ? (
+        {!task.parent_task_id && orderedProjects.length ? (
           <>
             <Row
               icon="folder" label="목록 옮기기"
@@ -201,7 +219,7 @@ function TaskMenuContent({
                       actions.update(task.id, { project_id: null, section_id: null });
                       showToast('미분류로 옮겼습니다.');
                     })} />
-                  {projects.map((project) => (
+                  {orderedProjects.map((project) => (
                     <Chip
                       key={project.id} icon={projectMeta[project.id]?.icon ?? 'hash'} color={listColor(projectMeta[project.id]?.color, isDark)}
                       label={project.name} selected={task.project_id === project.id}

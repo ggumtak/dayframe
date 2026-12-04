@@ -102,24 +102,139 @@ export function orderAfterDrop(
   return [...(after.get(null) ?? []), ...next.flatMap((key) => [key, ...(after.get(key) ?? [])])];
 }
 
+/**
+ * Repositions `movingKey` (and any `subtreeKeys` that follow it) inside a saved 직접 정렬 `order`.
+ * - When `afterKey` is provided and present in `order`, pulls `[movingKey, ...subtreeKeys]` out of their old slot
+ *   and places them immediately after `afterKey`.
+ * - When `afterKey` is `null` (or absent from `order`), removes `[movingKey, ...subtreeKeys]` from stale slots so
+ *   automatic ordering can place them cleanly instead of trapping them behind an old routine.
+ */
+export function repositionInTodayOrder(
+  order: readonly string[],
+  movingKey: string,
+  afterKey: string | null,
+  subtreeKeys: readonly string[] = [],
+): string[] {
+  if (!order.length) return [];
+  const block: string[] = [];
+  const blockSet = new Set<string>();
+  for (const key of [movingKey, ...subtreeKeys]) {
+    if (!key || key === afterKey || blockSet.has(key)) continue;
+    blockSet.add(key);
+    block.push(key);
+  }
+  if (!block.length) return [...order];
+  const remaining = order.filter((key) => !blockSet.has(key));
+  if (afterKey) {
+    const afterIndex = remaining.indexOf(afterKey);
+    if (afterIndex !== -1) {
+      return [...remaining.slice(0, afterIndex + 1), ...block, ...remaining.slice(afterIndex + 1)];
+    }
+  }
+  return remaining;
+}
+
+/**
+ * Updates the relative order of `habit:<id>` slots inside a saved 직접 정렬 `order` to match `orderedHabitIds`
+ * (습관 순서), keeping tasks and habits outside `orderedHabitIds` in their current slots.
+ */
+export function syncHabitsInTodayOrder(order: readonly string[], orderedHabitIds: readonly string[]): string[] {
+  if (!order.length || !orderedHabitIds.length) return [...order];
+  const inOrder = new Set(order);
+  const orderedKeys: string[] = [];
+  const seen = new Set<string>();
+  for (const id of orderedHabitIds) {
+    const key = habitKey(id);
+    if (inOrder.has(key) && !seen.has(key)) {
+      seen.add(key);
+      orderedKeys.push(key);
+    }
+  }
+  if (orderedKeys.length < 2) return [...order];
+  return withSectionOrder([...order], orderedKeys);
+}
+
 /** One row of 오늘's list: a task, or a habit shown as a list row (오늘 화면 습관 표시 = 할 일 목록). */
 export type TodayEntry<T extends { id: string }, H extends { id: string }> =
   | { kind: 'task'; key: string; task: T }
   | { kind: 'habit'; key: string; habit: H };
 
+function buildAutoEntries<T extends { id: string }, H extends { id: string }>(
+  tasks: readonly T[], habits: readonly H[], links?: TaskLinks,
+): TodayEntry<T, H>[] {
+  if (!links || !habits.length || !tasks.length) {
+    return [
+      ...tasks.map((task) => ({ kind: 'task' as const, key: task.id, task })),
+      ...habits.map((habit) => ({ kind: 'habit' as const, key: habitKey(habit.id), habit })),
+    ];
+  }
+  const habitIds = new Set(habits.map((habit) => habit.id));
+  const taskIds = new Set(tasks.map((task) => task.id));
+  const attachedToHabit = new Set<string>();
+  for (const task of tasks) {
+    const seen = new Set<string>([task.id]);
+    let link = links[task.id];
+    while (link) {
+      if (link.kind === 'habit') {
+        if (habitIds.has(link.id)) attachedToHabit.add(task.id);
+        break;
+      }
+      if (!taskIds.has(link.id) || seen.has(link.id)) break;
+      seen.add(link.id);
+      link = links[link.id];
+    }
+  }
+  if (!attachedToHabit.size) {
+    return [
+      ...tasks.map((task) => ({ kind: 'task' as const, key: task.id, task })),
+      ...habits.map((habit) => ({ kind: 'habit' as const, key: habitKey(habit.id), habit })),
+    ];
+  }
+  const habitChildren = new Map<string, T[]>();
+  const taskChildren = new Map<string, T[]>();
+  const standalone: TodayEntry<T, H>[] = [];
+  for (const task of tasks) {
+    if (!attachedToHabit.has(task.id)) {
+      standalone.push({ kind: 'task', key: task.id, task });
+      continue;
+    }
+    const link = links[task.id]!;
+    if (link.kind === 'habit') {
+      const list = habitChildren.get(link.id) ?? [];
+      list.push(task);
+      habitChildren.set(link.id, list);
+    } else {
+      const list = taskChildren.get(link.id) ?? [];
+      list.push(task);
+      taskChildren.set(link.id, list);
+    }
+  }
+  const placed = new Set<string>();
+  const result: TodayEntry<T, H>[] = [...standalone];
+  const emitTask = (task: T) => {
+    if (placed.has(task.id)) return;
+    placed.add(task.id);
+    result.push({ kind: 'task', key: task.id, task });
+    for (const child of taskChildren.get(task.id) ?? []) emitTask(child);
+  };
+  for (const habit of habits) {
+    result.push({ kind: 'habit', key: habitKey(habit.id), habit });
+    for (const child of habitChildren.get(habit.id) ?? []) emitTask(child);
+  }
+  return result;
+}
+
 /**
  * 오늘's tasks (already arranged by `arrangeToday`) and its habit rows as one list of entries. Automatic sorts keep the
- * habits after the tasks, in the habits' own order. In 직접 정렬 (`manualKeys`) every row the saved order knows takes its
- * saved place, tasks and habits interleaved freely; rows it does not know yet follow, tasks first as arranged, then
- * habits. The order is a list of keys, not dates, so the same rule serves any day the list is shown for.
+ * habits after the tasks, in the habits' own order (with tasks linked to a listed habit placed directly after it when
+ * `links` is given). In 직접 정렬 (`manualKeys`) every row the saved order knows takes its saved place, tasks and habits
+ * interleaved freely; rows it does not know yet follow, tasks first as arranged, then habits. The order is a list of
+ * keys, not dates, so the same rule serves any day the list is shown for.
  */
 export function arrangeTodayEntries<T extends { id: string }, H extends { id: string }>(
-  tasks: readonly T[], habits: readonly H[], manualKeys: readonly string[] | null,
+  tasks: readonly T[], habits: readonly H[], manualKeys: readonly string[] | null, links?: TaskLinks,
 ): TodayEntry<T, H>[] {
-  const entries: TodayEntry<T, H>[] = [
-    ...tasks.map((task) => ({ kind: 'task' as const, key: task.id, task })),
-    ...habits.map((habit) => ({ kind: 'habit' as const, key: habitKey(habit.id), habit })),
-  ];
+  const entries = buildAutoEntries(tasks, habits, manualKeys ? undefined : links);
   if (!manualKeys) return entries;
   const ranks = new Map(manualKeys.map((key, index) => [key, index]));
   const known = entries.filter((entry) => ranks.has(entry.key)).sort((a, b) => ranks.get(a.key)! - ranks.get(b.key)!);

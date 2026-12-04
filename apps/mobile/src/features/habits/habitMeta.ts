@@ -2,7 +2,17 @@ import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
 import type { IconName } from '@/components/ui';
+import { setHabitReminder } from '@/features/reminders/overrides';
 import type { PomodoroStep } from '@/features/routineRun/durations';
+import type { TaskLink } from '@/features/tasks/taskChain';
+import { taskLinks } from '@/features/tasks/taskLinks';
+import { habitKey, repositionInTodayOrder } from '@/features/tasks/todayOrder';
+import { todayOrder } from '@/features/tasks/todayOrderStore';
+
+import { WAKE } from './chain';
+import { descendantIds, planHabitDelete } from './deletePlan';
+import { habitOrder } from './habitOrder';
+import { habitTimeGroup } from './layout';
 
 export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
 
@@ -45,6 +55,9 @@ let cache: Record<string, HabitMeta> = {};
 let loaded = false;
 const listeners = new Set<() => void>();
 
+const sameList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((item, index) => item === b[index]);
+
 function notify() {
   listeners.forEach((listener) => listener());
 }
@@ -77,16 +90,62 @@ function save() {
 /**
  * Merges `patch` into what is stored for the habit, so setting the time of day keeps its emoji and colour.
  * A field given as an empty string or undefined is removed.
+ * When `after` or `timeOfDay` is updated, propagates the resolved `timeOfDay` down the descendant subtree and
+ * synchronizes `todayOrder` so chained or moved habits never stay trapped behind an old routine.
  */
 export function setHabitMeta(habitId: string, patch: Partial<HabitMeta>): void {
-  const merged: Record<string, unknown> = { ...cache[habitId] };
+  const prevMeta = cache[habitId];
+  const touchesPlacement = 'after' in patch || 'timeOfDay' in patch;
+  const prevGroup = touchesPlacement
+    ? habitTimeGroup(habitId, (id) => cache[id], new Set(Object.keys(cache)))
+    : 'anytime';
+
+  const merged: Record<string, unknown> = { ...prevMeta };
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined || value === '') delete merged[key];
     else merged[key] = value;
   }
-  cache = { ...cache, [habitId]: merged as HabitMeta };
+
+  const nextCache: Record<string, HabitMeta> = { ...cache, [habitId]: merged as HabitMeta };
+  let descendants: string[] = [];
+  let nextGroup: HabitTimeOfDay = prevGroup;
+
+  if (touchesPlacement) {
+    nextGroup = habitTimeGroup(habitId, (id) => nextCache[id], new Set(Object.keys(nextCache)));
+    if (merged.after) {
+      nextCache[habitId] = { ...(merged as HabitMeta), timeOfDay: nextGroup };
+    }
+    descendants = descendantIds(habitId, nextCache);
+    for (const descId of descendants) {
+      const current = nextCache[descId];
+      if (current && current.timeOfDay !== nextGroup) {
+        nextCache[descId] = { ...current, timeOfDay: nextGroup };
+      }
+    }
+  }
+
+  cache = nextCache;
   notify();
   save();
+
+  if (touchesPlacement) {
+    const subtreeKeys = descendants.map(habitKey);
+    const nextAfter = typeof nextCache[habitId]?.after === 'string' ? nextCache[habitId].after : undefined;
+    const afterChanged = 'after' in patch && nextAfter !== prevMeta?.after;
+    const timeChanged = 'timeOfDay' in patch && nextGroup !== prevGroup;
+    if ('after' in patch && patch.after && patch.after !== WAKE) {
+      const parentKey = habitKey(patch.after);
+      todayOrder.set((order) => {
+        const next = repositionInTodayOrder(order, habitKey(habitId), parentKey, subtreeKeys);
+        return sameList(order, next) ? order : next;
+      });
+    } else if (afterChanged || timeChanged) {
+      todayOrder.set((order) => {
+        const next = repositionInTodayOrder(order, habitKey(habitId), null, subtreeKeys);
+        return sameList(order, next) ? order : next;
+      });
+    }
+  }
 }
 
 export function deleteHabitMeta(habitId: string): void {
@@ -96,6 +155,49 @@ export function deleteHabitMeta(habitId: string): void {
   cache = next;
   notify();
   save();
+}
+
+/**
+ * Cleans up every local record referencing a habit being deleted: re-links followers (and refreshes descendant
+ * `timeOfDay`), removes its meta, reminder, `habitOrder` entry, `todayOrder` slot, and any `taskLinks` pointing at it.
+ */
+export function cleanupDeletedHabit(habitId: string, knownIds?: Iterable<string>): void {
+  const current = getHabitMetaMap();
+  const updates = planHabitDelete(habitId, current, knownIds);
+  for (const [followerId, patch] of Object.entries(updates)) {
+    setHabitMeta(followerId, patch);
+  }
+  deleteHabitMeta(habitId);
+  setHabitReminder(habitId, null);
+  habitOrder.set((order) => (order.includes(habitId) ? order.filter((id) => id !== habitId) : order));
+  const key = habitKey(habitId);
+  todayOrder.set((order) => (order.includes(key) ? order.filter((item) => item !== key) : order));
+  taskLinks.set((links) => {
+    let changed = false;
+    const next: Record<string, TaskLink> = {};
+    for (const [taskId, link] of Object.entries(links)) {
+      if (link.kind === 'habit' && link.id === habitId) {
+        changed = true;
+        continue;
+      }
+      next[taskId] = link;
+    }
+    return changed ? next : links;
+  });
+}
+
+/**
+ * Re-links live followers when a habit is archived without deleting the archived habit's own stored meta,
+ * so live habits never remain pointing at an archived parent in a broken state.
+ */
+export function relinkArchivedHabit(habitId: string, knownIds?: Iterable<string>, liveIds?: ReadonlySet<string>): void {
+  const current = getHabitMetaMap();
+  const updates = planHabitDelete(habitId, current, knownIds);
+  for (const [followerId, patch] of Object.entries(updates)) {
+    if (!liveIds || liveIds.has(followerId)) {
+      setHabitMeta(followerId, patch);
+    }
+  }
 }
 
 export function getHabitMetaMap(): Record<string, HabitMeta> {

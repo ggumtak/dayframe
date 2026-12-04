@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
-import { IconButton, Txt } from '@/components/ui';
+import { Icon, Txt } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
 import { radius, space, type, useTheme } from '@/theme';
 
@@ -18,6 +18,9 @@ export function MinuteControl({
   const { colors } = useTheme();
   const [draft, setDraft] = useState(String(value));
   const [focused, setFocused] = useState(false);
+
+  const atMin = value <= min;
+  const atMax = value >= max;
 
   const commit = (raw: string) => {
     const parsed = Number(raw.replace(/[^0-9]/g, ''));
@@ -37,12 +40,23 @@ export function MinuteControl({
     <View style={styles.controlRow}>
       <Txt variant={plainLabel ? 'body' : 'bodyStrong'} style={{ flex: 1 }} numberOfLines={2}>{label}</Txt>
       <View style={styles.stepper}>
-        <IconButton
-          name="minus" label={`${label} ${step}${unit} 줄이기`} size={18}
-          onPress={() => bump(-step)} style={{ backgroundColor: colors.surfaceMuted, width: 36, height: 36 }} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${label} ${step}${unit} 줄이기`}
+          accessibilityState={{ disabled: atMin }}
+          disabled={atMin}
+          hitSlop={4}
+          onPress={() => bump(-step)}
+          style={({ pressed }) => [
+            styles.stepBtn,
+            { backgroundColor: colors.surfaceMuted, opacity: atMin ? 0.35 : pressed ? 0.7 : 1 },
+          ]}>
+          <Icon name="minus" size={18} color={atMin ? colors.textFaint : colors.text} />
+        </Pressable>
         <View style={[styles.numBox, { borderColor: colors.border, backgroundColor: colors.surface }]}>
           <TextInput
             value={focused ? draft : String(value)}
+            selectTextOnFocus
             onFocus={() => {
               setFocused(true);
               setDraft(String(value));
@@ -55,17 +69,28 @@ export function MinuteControl({
                 if (parsed >= min && parsed <= max) onChange(parsed);
               }
             }}
+            onSubmitEditing={() => commit(draft)}
             onBlur={() => {
               setFocused(false);
               commit(draft);
             }}
             keyboardType="number-pad" returnKeyType="done" maxLength={3} accessibilityLabel={label}
-            style={[type.bodyStrong, { color: colors.text, textAlign: 'center', width: 40, padding: 0 }]} />
+            style={[type.bodyStrong, styles.numInput, { color: colors.text }]} />
           <Txt variant="small" tone="muted">{unit}</Txt>
         </View>
-        <IconButton
-          name="plus" label={`${label} ${step}${unit} 늘리기`} size={18}
-          onPress={() => bump(step)} style={{ backgroundColor: colors.surfaceMuted, width: 36, height: 36 }} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${label} ${step}${unit} 늘리기`}
+          accessibilityState={{ disabled: atMax }}
+          disabled={atMax}
+          hitSlop={4}
+          onPress={() => bump(step)}
+          style={({ pressed }) => [
+            styles.stepBtn,
+            { backgroundColor: colors.surfaceMuted, opacity: atMax ? 0.35 : pressed ? 0.7 : 1 },
+          ]}>
+          <Icon name="plus" size={18} color={atMax ? colors.textFaint : colors.text} />
+        </Pressable>
       </View>
     </View>
   );
@@ -74,8 +99,10 @@ export function MinuteControl({
 const styles = StyleSheet.create({
   controlRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  stepBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   numBox: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2,
     borderWidth: 1, borderRadius: radius.md, paddingHorizontal: space.sm, height: 38, minWidth: 72,
   },
+  numInput: { textAlign: 'center', width: 40, padding: 0, fontVariant: ['tabular-nums'] },
 });

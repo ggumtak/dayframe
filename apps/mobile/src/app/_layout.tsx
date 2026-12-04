@@ -120,12 +120,17 @@ function SignedInToast() {
   const { column } = useLayout();
   const inTabs = segments[0] === '(tabs)';
   const onDiaryTab = inTabs && segments[1] === 'diary';
-  // Lifts above BatchBar when multi-select hides the FAB, and leaves room for the FAB otherwise;
-  // on a tablet it stays inside the centred column.
+  const onFocusTab = inTabs && segments[1] === 'focus';
+  // Focus hides the FAB for a distraction-free timer, not a BatchBar; only multi-select lifts toasts above BatchBar.
+  const liftedForBatchBar = fabHidden && !onFocusTab;
+  const bottomOffset = inTabs
+    ? (liftedForBatchBar ? TAB_BAR_HEIGHT + 92 : TAB_BAR_HEIGHT)
+    : (liftedForBatchBar ? 92 : 0);
+  const rightInset = column.inset + (inTabs && !fabHidden && !onDiaryTab ? 70 : 0);
   return (
     <ToastHost
-      bottomOffset={fabHidden ? TAB_BAR_HEIGHT + 92 : TAB_BAR_HEIGHT}
-      rightInset={column.inset + (fabHidden || onDiaryTab ? 0 : 70)}
+      bottomOffset={bottomOffset}
+      rightInset={rightInset}
       leftInset={column.inset}
     />
   );

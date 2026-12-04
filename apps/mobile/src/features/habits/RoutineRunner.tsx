@@ -6,6 +6,7 @@ import { Button, Card, Chip, Divider, Icon, IconButton, ProgressBar, Txt } from 
 import { guard } from '@/features/focusGuard/settings';
 import { useHabitActions } from '@/data/habits';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
+import { normalizePomodoro } from '@/features/routineRun/durations';
 import { formatDuration } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
@@ -40,9 +41,22 @@ const TIMER_PRESETS: readonly { label: string; mode: TimerMode }[] = [
   { label: '스톱워치', mode: { kind: 'stopwatch' } },
 ];
 
+function isExcusedItem(item: RoutineRunnerItem): boolean {
+  const log = item.logs.find(l => l.log_date === item.date);
+  return log?.status === 'skipped' || log?.status === 'frozen';
+}
+
 function isSettledItem(item: RoutineRunnerItem): boolean {
   const log = item.logs.find(l => l.log_date === item.date);
   return dayMet(item.habit, log);
+}
+
+/** Pre-fills the step timer (paused, ready to start) when the habit has a duration or 뽀모도로 configured. */
+function defaultTimerFor(meta?: HabitMeta): TimerMode | null {
+  const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
+  if (pomodoro) return { kind: 'countdown', totalSeconds: pomodoro.focus * 60 };
+  if (meta?.minutes && meta.minutes > 0) return { kind: 'countdown', totalSeconds: Math.round(meta.minutes * 60) };
+  return null;
 }
 
 /**
@@ -110,20 +124,30 @@ function RoutineRunnerBody({
     return [...ordered, ...items.filter((item) => !known.has(item.habit.id))];
   }, [items, openOrder]);
 
+  const [initialActive] = useState(() => items.filter((item) => !isExcusedItem(item)));
   const [stepIndex, setStepIndex] = useState(() => {
-    const firstOpen = items.findIndex((item) => !isSettledItem(item) && canRun(item, items));
+    const firstOpen = initialActive.findIndex((item) => !isSettledItem(item) && canRun(item, items));
     return firstOpen >= 0 ? firstOpen : 0;
   });
   const [skippedIds, setSkippedIds] = useState<Set<string>>(() => new Set());
-  const [finished, setFinished] = useState(() => items.length > 0 && !items.some(item => !isSettledItem(item) && canRun(item, items)));
+  const [finished, setFinished] = useState(() => initialActive.length === 0 || !initialActive.some(item => !isSettledItem(item) && canRun(item, items)));
 
   // Built-in lightweight step timer state (pure outside the interval subscription).
-  const [timerMode, setTimerMode] = useState<TimerMode | null>(null);
+  const [timerMode, setTimerMode] = useState<TimerMode | null>(() => {
+    const firstOpen = initialActive.find((item) => !isSettledItem(item) && canRun(item, items)) ?? initialActive[0];
+    return defaultTimerFor(firstOpen?.meta);
+  });
   const [timerRunning, setTimerRunning] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
 
   const resetTimer = () => {
     setTimerMode(null);
+    setTimerRunning(false);
+    setElapsedMs(0);
+  };
+
+  const initTimerFor = (meta?: HabitMeta) => {
+    setTimerMode(defaultTimerFor(meta));
     setTimerRunning(false);
     setElapsedMs(0);
   };
@@ -134,12 +158,14 @@ function RoutineRunnerBody({
     : 0;
   const countdownDone = timerMode?.kind === 'countdown' && countdownRemaining === 0 && elapsedMs > 0;
 
-  const states = useMemo(() => orderedItems.map((item) => {
+  // Exclude habits already marked skipped or frozen today so progress and primary button labels stay accurate.
+  const states = useMemo(() => orderedItems.flatMap((item) => {
     const todayLog = item.logs.find((log) => log.log_date === item.date);
+    if (todayLog?.status === 'skipped' || todayLog?.status === 'frozen') return [];
     const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
     const progress = periodProgress(item.habit, item.logs, item.date);
     const settled = dayMet(item.habit, todayLog);
-    return { item, todayLog, todayCount, progress, settled };
+    return [{ item, todayLog, todayCount, progress, settled }];
   }), [orderedItems]);
 
   const safeIndex = Math.max(0, Math.min(stepIndex, Math.max(0, states.length - 1)));
@@ -175,7 +201,7 @@ function RoutineRunnerBody({
   const jumpTo = (index: number) => {
     if (index < 0 || index >= states.length || !canRun(states[index].item, orderedItems, undefined, skippedIds)) return;
     haptic.tap();
-    resetTimer();
+    initTimerFor(states[index].item.meta);
     setFinished(false);
     setStepIndex(index);
   };
@@ -184,7 +210,6 @@ function RoutineRunnerBody({
     if (!current) return;
     const { item, todayLog, todayCount, settled } = current;
     const { habit, date } = item;
-    resetTimer();
     if (!settled) {
       const prevStatus = todayLog?.status ?? null;
       const prevCount = todayLog?.count ?? 0;
@@ -202,12 +227,17 @@ function RoutineRunnerBody({
       haptic.tap();
     }
     const next = findNextStep(safeIndex, habit.id);
-    if (next >= 0) setStepIndex(next);
-    else setFinished(true);
+    if (next >= 0) {
+      initTimerFor(states[next].item.meta);
+      setStepIndex(next);
+    } else {
+      resetTimer();
+      setFinished(true);
+    }
   };
 
-  const finishTimedLink = useEffectEvent(() => {
-    if (current && !current.settled && orderedItems.some(item => item.parent === current.item.habit.id)) completeCurrent();
+  const finishTimedStep = useEffectEvent(() => {
+    if (current && !current.settled) completeCurrent();
   });
   const readElapsed = useEffectEvent(() => elapsedMs);
   useEffect(() => {
@@ -220,7 +250,7 @@ function RoutineRunnerBody({
         setTimerRunning(false);
         setElapsedMs(timerMode.totalSeconds * 1000);
         haptic.success();
-        finishTimedLink();
+        finishTimedStep();
       } else {
         setElapsedMs(elapsed);
       }
@@ -251,23 +281,31 @@ function RoutineRunnerBody({
       },
     );
     if (reaches) {
-      resetTimer();
       const next = findNextStep(safeIndex, habit.id);
-      if (next >= 0) setStepIndex(next);
-      else setFinished(true);
+      if (next >= 0) {
+        initTimerFor(states[next].item.meta);
+        setStepIndex(next);
+      } else {
+        resetTimer();
+        setFinished(true);
+      }
     }
   };
 
   const skipCurrent = () => {
     if (!current) return;
     haptic.tap();
-    resetTimer();
     const nextSkipped = new Set(skippedIds);
     nextSkipped.add(current.item.habit.id);
     setSkippedIds(nextSkipped);
     const next = findNextStep(safeIndex, undefined, nextSkipped);
-    if (next >= 0) setStepIndex(next);
-    else setFinished(true);
+    if (next >= 0) {
+      initTimerFor(states[next].item.meta);
+      setStepIndex(next);
+    } else {
+      resetTimer();
+      setFinished(true);
+    }
   };
 
   const selectTimerPreset = (mode: TimerMode) => {
@@ -513,7 +551,7 @@ function RoutineRunnerBody({
                     ) : null}
                     <View style={styles.timerControls}>
                       <Button
-                        label={timerRunning ? '일시정지' : countdownDone ? '다시 시작' : '재개'}
+                        label={timerRunning ? '일시정지' : countdownDone ? '다시 시작' : elapsedMs > 0 ? '재개' : '시작'}
                         icon={timerRunning ? 'pause' : 'play'}
                         kind="secondary"
                         onPress={toggleTimerRunning}

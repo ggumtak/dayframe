@@ -22,17 +22,35 @@ let ready = false;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 
-export function loadReminderOverrides(): Promise<ReminderOverrides> {
-  loaded ??= recordStorage.getItem(KEY)
-    .then((stored) => {
-      const parsed = stored ? JSON.parse(stored) as Partial<ReminderOverrides> : {};
-      // Values saved by older versions (0, 5, 10, 30, 60 or 'off') read back unchanged; anything unreadable is dropped.
-      const tasks: Record<string, TaskReminder> = {};
-      for (const [id, value] of Object.entries(parsed.tasks ?? {})) {
+function normalizeOverrides(raw: string | null): ReminderOverrides {
+  if (!raw) return { tasks: {}, habits: {} };
+  try {
+    const parsed = JSON.parse(raw) as Partial<ReminderOverrides> | null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { tasks: {}, habits: {} };
+    // Values saved by older versions (0, 5, 10, 30, 60 or 'off') read back unchanged; anything unreadable is dropped.
+    const tasks: Record<string, TaskReminder> = {};
+    if (parsed.tasks && typeof parsed.tasks === 'object' && !Array.isArray(parsed.tasks)) {
+      for (const [id, value] of Object.entries(parsed.tasks)) {
         const clean = cleanReminder(value);
         if (clean !== undefined) tasks[id] = clean;
       }
-      current = { tasks, habits: parsed.habits ?? {} };
+    }
+    const habits: Record<string, string> = {};
+    if (parsed.habits && typeof parsed.habits === 'object' && !Array.isArray(parsed.habits)) {
+      for (const [id, value] of Object.entries(parsed.habits)) {
+        if (typeof value === 'string' && /^\d{1,2}:\d{2}$/.test(value)) habits[id] = value;
+      }
+    }
+    return { tasks, habits };
+  } catch {
+    return { tasks: {}, habits: {} };
+  }
+}
+
+export function loadReminderOverrides(): Promise<ReminderOverrides> {
+  loaded ??= recordStorage.getItem(KEY)
+    .then((stored) => {
+      current = normalizeOverrides(stored);
       ready = true;
       notify();
       return current;
@@ -46,7 +64,7 @@ export function loadReminderOverrides(): Promise<ReminderOverrides> {
 }
 
 onRecordChange(KEY, raw => {
-  current = raw ? JSON.parse(raw) : { tasks: {}, habits: {} };
+  current = normalizeOverrides(raw);
   loaded = Promise.resolve(current);
   ready = true;
   notify();
@@ -65,21 +83,30 @@ function save(next: ReminderOverrides) {
  * is applied on top of the saved alerts instead of replacing them all with just this one.
  */
 function change(apply: (value: ReminderOverrides) => ReminderOverrides): void {
-  if (ready) save(apply(current));
-  else void loadReminderOverrides().then(() => save(apply(current)));
+  const commit = () => {
+    const next = apply(current);
+    if (next !== current) save(next);
+  };
+  if (ready) commit();
+  else void loadReminderOverrides().then(commit);
 }
 
 export function setTaskReminder(taskId: string, value: TaskReminder | null): void {
   change((value0) => {
+    if (value === null && !(taskId in value0.tasks)) return value0;
+    const normalized = value === null ? null : (cleanReminder(value) ?? 'off');
+    if (normalized !== null && value0.tasks[taskId] === normalized) return value0;
     const tasks = { ...value0.tasks };
-    if (value === null) delete tasks[taskId];
-    else tasks[taskId] = cleanReminder(value) ?? 'off';
+    if (normalized === null) delete tasks[taskId];
+    else tasks[taskId] = normalized;
     return { ...value0, tasks };
   });
 }
 
 export function setHabitReminder(habitId: string, time: string | null): void {
   change((value0) => {
+    if (time === null && !(habitId in value0.habits)) return value0;
+    if (time !== null && value0.habits[habitId] === time) return value0;
     const habits = { ...value0.habits };
     if (time === null) delete habits[habitId];
     else habits[habitId] = time;

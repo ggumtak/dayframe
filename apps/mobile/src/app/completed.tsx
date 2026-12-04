@@ -1,16 +1,19 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, Platform, Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, View,
+  BackHandler, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, View,
 } from 'react-native';
+import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { EmptyDone, EmptySearch, OfflineArt } from '@/components/art';
 import {
   Button, Chip, EMPTY_ART, EmptyState, Header, Icon, IconButton, Loading, Row, safeBack, Screen, SectionCard, Sheet, Txt,
 } from '@/components/ui';
+import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { useCompletedTasks, useProjects, useTagNames, useTaskIndex } from '@/data/tasks';
+import { useCompletedTasks, useProjects, useTagNames, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { orderProjects } from '@/features/drawer/model';
 import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { completionDismissKey, useDismissedCompletions } from '@/features/tasks/dismissedCompletions';
@@ -19,9 +22,12 @@ import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
 import { type CompletedEntry, CompletedTaskRow, useCompletedEntryActions } from '@/features/tasks/CompletedTaskRow';
 import { api } from '@/lib/api';
+import { useMinute } from '@/lib/clock';
 import { deviceTimeZone, formatDate, formatTime, logicalToday, sameInstant, Temporal, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { searchTasks } from '@/lib/search';
+import type { Task } from '@/lib/shared';
+import { showToast } from '@/lib/toast';
 import { CARD_GAP, CARD_INSET, fontFamily, radius, space, useTheme } from '@/theme';
 
 const PAGE = 60;
@@ -45,9 +51,12 @@ export default function Completed() {
   useScreenContext('completed', isFocused);
   const { blurActiveInput } = useKeyboard();
   const prefs = usePersonalPrefs();
+  const minute = useMinute();
   const zone = deviceTimeZone();
-  const now = logicalToday(zone, prefs.dayStartHour);
-  const sinceDateKey = now.subtract({ days: RECURRING_LOOKBACK_DAYS }).toString();
+  const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(minute * 60_000), [minute]);
+  const todayKey = logicalToday(zone, prefs.dayStartHour, nowInstant).toString();
+  const now = useMemo(() => Temporal.PlainDate.from(todayKey), [todayKey]);
+  const sinceDateKey = useMemo(() => now.subtract({ days: RECURRING_LOOKBACK_DAYS }).toString(), [now]);
   const sinceIso = useMemo(
     () => Temporal.PlainDate.from(sinceDateKey).toZonedDateTime(zone).toInstant().toString(),
     [sinceDateKey, zone],
@@ -62,7 +71,9 @@ export default function Completed() {
   });
   const { data: projects } = useProjects();
   const projectMeta = useProjectMetaMap();
+  const orderedProjects = useMemo(() => orderProjects(projects ?? [], projectMeta), [projects, projectMeta]);
   const tagNames = useTagNames();
+  const taskActions = useTaskActions();
   const completed = useCompletedEntryActions();
   const [shown, setShown] = useState(PAGE);
   const [search, setSearch] = useState('');
@@ -89,18 +100,21 @@ export default function Completed() {
   const names = useMemo(() => new Map((projects ?? []).map((project) => [project.id, project.name])), [projects]);
   // A finished subtask names its parent, which is already loaded: an open task, or one in this completed list.
   const { byId: openById } = useTaskIndex();
+  const doneById = useMemo(
+    () => new Map((query.data ?? []).map((task) => [task.id, task])),
+    [query.data],
+  );
   const parentTitles = useMemo(() => {
     const titles = new Map<string, string>();
     const list = query.data ?? [];
     if (!list.some((task) => task.parent_task_id)) return titles;
-    const doneById = new Map(list.map((task) => [task.id, task]));
     for (const task of list) {
       if (!task.parent_task_id) continue;
       const parent = openById.get(task.parent_task_id) ?? doneById.get(task.parent_task_id);
       if (parent) titles.set(task.id, parent.title);
     }
     return titles;
-  }, [query.data, openById]);
+  }, [query.data, openById, doneById]);
 
   // Merge one-off completed tasks with recurring task completion history chronologically.
   const allEntries = useMemo<LogbookEntry[]>(() => {
@@ -150,8 +164,14 @@ export default function Completed() {
     let pool = allEntries.filter((entry) => {
       if (periodStartMs > 0 && Date.parse(entry.completedAt) < periodStartMs) return false;
       if (hideSubtasks && entry.task.parent_task_id) return false;
-      if (projectFilter === 'inbox' && entry.task.project_id !== null) return false;
-      if (projectFilter !== 'all' && projectFilter !== 'inbox' && entry.task.project_id !== projectFilter) return false;
+      if (projectFilter !== 'all') {
+        const effectiveProjectId = entry.task.project_id
+          ?? (entry.task.parent_task_id
+            ? (openById.get(entry.task.parent_task_id) ?? doneById.get(entry.task.parent_task_id))?.project_id ?? null
+            : null);
+        if (projectFilter === 'inbox' && effectiveProjectId !== null) return false;
+        if (projectFilter !== 'inbox' && effectiveProjectId !== projectFilter) return false;
+      }
       return true;
     });
 
@@ -167,7 +187,7 @@ export default function Completed() {
       pool = pool.filter((entry) => matchedTaskIds.has(entry.task.id));
     }
     return pool;
-  }, [allEntries, period, weekStartDate, monthStartDate, zone, hideSubtasks, projectFilter, search, names, tagNames, prefs.dayStartHour]);
+  }, [allEntries, period, weekStartDate, monthStartDate, zone, hideSubtasks, projectFilter, openById, doneById, search, names, tagNames, prefs.dayStartHour]);
 
   const days = useMemo(() => {
     const groups = new Map<string, LogbookEntry[]>();
@@ -181,10 +201,14 @@ export default function Completed() {
   const shownEntries = useMemo(() => days.flatMap(([, entries]) => entries), [days]);
 
   const selectedEntries = useMemo(
-    () => (selecting ? filtered.filter((entry) => selectedIds.has(entry.key)) : []),
-    [filtered, selectedIds, selecting],
+    () => (selecting ? shownEntries.filter((entry) => selectedIds.has(entry.key)) : []),
+    [shownEntries, selectedIds, selecting],
   );
-  const allSelected = selecting && filtered.length > 0 && selectedEntries.length === filtered.length;
+  const reopenableEntries = useMemo(
+    () => selectedEntries.filter((entry) => !entry.isRecurring),
+    [selectedEntries],
+  );
+  const allSelected = selecting && shownEntries.length > 0 && shownEntries.every((entry) => selectedIds.has(entry.key));
 
   const anySheetOpen = !!inspecting || pickingProject;
   const cursor = useListCursor(shownEntries, entryIdOf, {
@@ -195,6 +219,28 @@ export default function Completed() {
 
   const total = filtered.length;
   const hasAnyFilters = period !== 'all' || projectFilter !== 'all' || !hideSubtasks || !!search.trim();
+
+  const reopenSelected = () => {
+    if (reopenableEntries.length === 0) return;
+    const targets = [...reopenableEntries];
+    setSelectedIds(null);
+    if (targets.length === 1) {
+      completed.reopen(targets[0]);
+      return;
+    }
+    haptic.tap();
+    for (const entry of targets) taskActions.reopen(entry.task);
+    showToast(`할 일 ${targets.length}개를 다시 열었습니다.`, {
+      actionLabel: '실행 취소',
+      onAction: () => {
+        const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+        for (const entry of targets) {
+          const current = open.find((item) => item.id === entry.task.id);
+          if (current) taskActions.complete(current);
+        }
+      },
+    });
+  };
 
   const toggleSelect = (entryId: string) => {
     haptic.tap();
@@ -292,7 +338,7 @@ export default function Completed() {
               hitSlop={8}
               onPress={() => {
                 haptic.tap();
-                setSelectedIds(allSelected ? new Set() : new Set(filtered.map((entry) => entry.key)));
+                setSelectedIds(allSelected ? new Set() : new Set(shownEntries.map((entry) => entry.key)));
               }}
               style={({ pressed }) => [styles.headerTextBtn, { opacity: pressed ? 0.6 : 1 }]}>
               <Txt variant="smallStrong" tone="accent">{allSelected ? '전체 해제' : '전체 선택'}</Txt>
@@ -333,7 +379,7 @@ export default function Completed() {
                   {search ? <IconButton name="x" label="지우기" size={16} color={colors.textMuted} onPress={() => setSearch('')} style={{ width: 32, height: 32 }} /> : null}
                 </View>
               </View>
-              <ScrollView
+              <PlainScroll
                 horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
                 contentContainerStyle={{ paddingHorizontal: CARD_INSET, gap: 6 }}>
                 <Chip label="전체" selected={period === 'all'} onPress={() => setPeriod('all')} />
@@ -348,7 +394,7 @@ export default function Completed() {
                 <Chip
                   icon="layers" label="하위 포함" selected={!hideSubtasks}
                   onPress={() => setHideSubtasks((prev) => !prev)} />
-              </ScrollView>
+              </PlainScroll>
             </View>
           ) : null}
 
@@ -412,7 +458,14 @@ export default function Completed() {
                   paddingBottom: Math.max(insets.bottom, space.md),
                 },
               ]}>
-              <Txt variant="bodyStrong" tabular>{selectedEntries.length}개 선택됨</Txt>
+              <Button
+                label={reopenableEntries.length > 0 ? `다시 열기 (${reopenableEntries.length})` : '다시 열기'}
+                kind="secondary"
+                icon="rotate-ccw"
+                disabled={reopenableEntries.length === 0}
+                onPress={reopenSelected}
+                style={styles.selectActionBtn}
+              />
               <Button
                 label={selectedEntries.length > 0 ? `삭제 (${selectedEntries.length})` : '삭제'}
                 kind="danger"
@@ -424,7 +477,7 @@ export default function Completed() {
                   setSelectedIds(null);
                   completed.remove(targets);
                 }}
-                style={styles.selectDeleteBtn}
+                style={styles.selectActionBtn}
               />
             </View>
           ) : null}
@@ -432,7 +485,7 @@ export default function Completed() {
       )}
 
       <Sheet visible={pickingProject} onClose={() => setPickingProject(false)} title="목록">
-        <ScrollView style={{ maxHeight: 360 }}>
+        <PlainScroll style={{ maxHeight: 360 }}>
           <Row
             icon="layers" label="전체"
             trailing={projectFilter === 'all' ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
@@ -449,12 +502,13 @@ export default function Completed() {
               setProjectFilter('inbox');
               setPickingProject(false);
             }} />
-          {(projects ?? []).map((project) => {
+          {orderedProjects.map((project) => {
             const meta = projectMeta[project.id];
+            const iconColor = listColor(meta?.color, isDark) ?? colors.textMuted;
             return (
               <Row
                 key={project.id}
-                icon={meta?.icon ?? 'hash'}
+                leading={<Icon name={meta?.icon ?? 'hash'} size={20} color={iconColor} />}
                 label={project.name}
                 trailing={projectFilter === project.id ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
                 onPress={() => {
@@ -464,7 +518,7 @@ export default function Completed() {
                 }} />
             );
           })}
-        </ScrollView>
+        </PlainScroll>
       </Sheet>
 
       <CompletedInspectSheet
@@ -480,8 +534,8 @@ const styles = StyleSheet.create({
   headerTextBtn: { paddingVertical: 6, paddingHorizontal: 4 },
   searchField: { flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.md, paddingLeft: space.md, paddingRight: space.xs },
   selectBar: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    flexDirection: 'row', alignItems: 'center', gap: space.sm,
     paddingHorizontal: space.lg, paddingTop: space.md, borderTopWidth: StyleSheet.hairlineWidth,
   },
-  selectDeleteBtn: { minHeight: 42, paddingHorizontal: space.lg },
+  selectActionBtn: { flex: 1, minHeight: 42, paddingHorizontal: space.md },
 });

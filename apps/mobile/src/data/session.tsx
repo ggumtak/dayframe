@@ -95,8 +95,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const { data } = auth.onAuthStateChange((event, session) => {
       if (session) apply({ id: session.user.id, email: session.user.email ?? null }, session.user.user_metadata);
       else if (event === 'SIGNED_OUT') {
-        ownership = ownership.then(unbindPreferences).catch(() => {});
-        apply(null);
+        const version = ++request;
+        const cleanup = ownership.then(async () => {
+          const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
+          if (previous) await detachRecords(previous);
+          await unbindPreferences();
+        });
+        ownership = cleanup.catch(() => {});
+        void Promise.all([clearReminders(), saveWidget(null)]).catch(() => {});
+        void cleanup.finally(() => {
+          if (!active || version !== request) return;
+          settled = true;
+          setAccount(null);
+          setLoading(false);
+        });
       }
       // No session without a sign-out means the refresh could not reach the server: keep what is stored.
       else void storedAccount().then(apply);
@@ -110,15 +122,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const value = useMemo<SessionValue>(() => ({
     account, isLoading,
     signOut: async () => {
-      await auth.signOut({ scope: 'local' });
-      ownership = ownership.then(async () => {
-        await detachRecords(await AsyncStorage.getItem(ACCOUNT_KEY));
+      const cleanup = ownership.then(async () => {
+        const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
+        await detachRecords(previous);
+        await unbindPreferences();
         await clearLocalData();
         await AsyncStorage.removeItem(ACCOUNT_KEY);
       });
-      await ownership;
+      ownership = cleanup.catch(() => {});
+      await cleanup;
       // Alerts and the widget must not keep showing this account's tasks.
-      await Promise.all([clearReminders(), saveWidget(null)]);
+      await Promise.all([clearReminders(), saveWidget(null)]).catch(() => {});
+      await auth.signOut({ scope: 'local' });
     },
   }), [account, isLoading]);
 

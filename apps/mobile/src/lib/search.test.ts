@@ -162,3 +162,91 @@ test('applyQuickFilters composes multiple quick filters with AND logic', () => {
   assert.deepEqual(applyQuickFilters(tasks, ['p1', 'overdue'], ctx).map((t) => t.id), ['1']);
   assert.deepEqual(applyQuickFilters(tasks, ['unscheduled', 'checklist'], ctx).map((t) => t.id), ['3']);
 });
+
+test('parseSearchQuery supports quoted #project, @tag, -#project, -@tag with spaces and mixed Korean/English', () => {
+  assert.deepEqual(parseSearchQuery('#"집안 일" @"중요 태그" -#"Side Project" -@"waiting on" p2 보고서'), {
+    priority: 2,
+    excludePriorities: [],
+    projectTerms: ['집안 일'],
+    excludeProjectTerms: ['Side Project'],
+    tagTerms: ['중요 태그'],
+    excludeTagTerms: ['waiting on'],
+    dueFilter: null,
+    hasSubtasks: false,
+    words: ['보고서'],
+  });
+
+  assert.deepEqual(parseSearchQuery('#"Work 업무 2026" @"High 우선순위" "보고서 초안"'), {
+    priority: null,
+    excludePriorities: [],
+    projectTerms: ['Work 업무 2026'],
+    excludeProjectTerms: [],
+    tagTerms: ['High 우선순위'],
+    excludeTagTerms: [],
+    dueFilter: null,
+    hasSubtasks: false,
+    words: ['보고서 초안'],
+  });
+});
+
+test('parseSearchQuery falls back gracefully on unclosed and empty quotes', () => {
+  assert.deepEqual(parseSearchQuery('#"집안 일'), {
+    priority: null,
+    excludePriorities: [],
+    projectTerms: ['집안'],
+    excludeProjectTerms: [],
+    tagTerms: [],
+    excludeTagTerms: [],
+    dueFilter: null,
+    hasSubtasks: false,
+    words: ['일'],
+  });
+
+  assert.deepEqual(parseSearchQuery('-@"중요 태그'), {
+    priority: null,
+    excludePriorities: [],
+    projectTerms: [],
+    excludeProjectTerms: [],
+    tagTerms: [],
+    excludeTagTerms: ['중요'],
+    dueFilter: null,
+    hasSubtasks: false,
+    words: ['태그'],
+  });
+
+  assert.deepEqual(parseSearchQuery('#"" @"" -#"  " "" 보고서'), {
+    priority: null,
+    excludePriorities: [],
+    projectTerms: [],
+    excludeProjectTerms: [],
+    tagTerms: [],
+    excludeTagTerms: [],
+    dueFilter: null,
+    hasSubtasks: false,
+    words: ['보고서'],
+  });
+});
+
+test('searchTasks matches and excludes space-containing project and tag names via quoted tokens', () => {
+  const tasks = [
+    makeTask('1', '분리수거', { project_id: 'p-chores', priority: 2 }),
+    makeTask('2', '릴리즈 노트', { project_id: 'p-side', priority: 1 }),
+    makeTask('3', '세금 신고', { project_id: 'p-chores', priority: 1 }),
+  ];
+  const ctx = {
+    projectNames: new Map([['p-chores', '집안 일'], ['p-side', 'Side Project']]),
+    tagNames: new Map([
+      ['1', ['주말 루틴']],
+      ['2', ['high priority', 'Work 업무']],
+      ['3', ['중요 태그', '주말 루틴']],
+    ]),
+  };
+
+  assert.deepEqual(searchTasks(tasks, '#"집안 일"', ctx).map((t) => t.id), ['3', '1']);
+  assert.deepEqual(searchTasks(tasks, '#"집안 일" @"중요 태그"', ctx).map((t) => t.id), ['3']);
+  assert.deepEqual(searchTasks(tasks, '#"집안 일" -@"중요 태그"', ctx).map((t) => t.id), ['1']);
+  assert.deepEqual(searchTasks(tasks, '-#"집안 일" @"high priority"', ctx).map((t) => t.id), ['2']);
+  assert.deepEqual(searchTasks(tasks, '#"Side Project" @"Work 업무"', ctx).map((t) => t.id), ['2']);
+  // Unclosed quote while typing still matches tasks in "집안 일".
+  assert.deepEqual(searchTasks(tasks, '#"집안 일', ctx).map((t) => t.id), ['3', '1']);
+});

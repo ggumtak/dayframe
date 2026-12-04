@@ -1,6 +1,6 @@
 import { type Href, router } from 'expo-router';
 import { type ReactNode, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import {
   AppSwitch, Button, Card, Chip, Header, Icon, type IconName, IconButton, safeBack, Screen, Sheet, Txt,
@@ -13,11 +13,13 @@ export function SettingsPage({ title, children, right }: { title: string; childr
   return (
     <Screen>
       <Header title={title} left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} right={right} />
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, gap: space.lg, paddingBottom: space.xxl * 2 }}>
-        {children}
-      </ScrollView>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, gap: space.lg, paddingBottom: space.xxl * 2 }}>
+          {children}
+        </ScrollView>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }

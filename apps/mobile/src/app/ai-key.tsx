@@ -3,7 +3,8 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
-import { Button, Card, Icon, IconButton, Sheet, Txt } from '@/components/ui';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { Button, Card, Icon, IconButton, Txt } from '@/components/ui';
 import { type CheckResult, checkConnection } from '@/features/ai/client';
 import { AiScreen, ErrorDetail, TimeStepper } from '@/features/ai/components';
 import { AI_ERROR_TEXT } from '@/features/ai/errors';
@@ -243,15 +244,13 @@ export default function AiKeySettings() {
         </View>
       </Card>
 
-      <Sheet visible={confirmDelete} onClose={() => setConfirmDelete(false)} title="API 키를 삭제할까요?">
-        <Txt variant="small" tone="muted" style={{ marginBottom: space.lg }}>
-          기기에 저장된 키만 삭제됩니다. 키 폐기는 Anthropic 콘솔에서 진행하세요.
-        </Txt>
-        <View style={{ flexDirection: 'row', gap: space.sm }}>
-          <Button label="취소" kind="secondary" onPress={() => setConfirmDelete(false)} style={{ flex: 1 }} />
-          <Button label="삭제" kind="danger" onPress={() => void remove()} style={{ flex: 1 }} />
-        </View>
-      </Sheet>
+      <ConfirmSheet
+        visible={confirmDelete}
+        title="API 키를 삭제할까요?"
+        message="기기에 저장된 키만 삭제됩니다. 키 폐기는 Anthropic 콘솔에서 진행하세요."
+        confirmLabel="삭제"
+        onConfirm={() => void remove()}
+        onClose={() => setConfirmDelete(false)} />
     </AiScreen>
   );
 }

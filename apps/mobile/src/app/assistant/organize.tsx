@@ -5,22 +5,23 @@ import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native
 
 import { AiIcon } from '@/components/AiIcon';
 import { Button, Chip, Icon, safeBack, Sheet, Txt } from '@/components/ui';
-import { nextPosition, useProjects, useTasks } from '@/data/tasks';
+import { nextPosition, useProjects, useTaskActions, useTasks } from '@/data/tasks';
 import { runAi } from '@/features/ai/client';
 import { AiErrorView, AiLoading, AiScreen, KeyGate, Toggle, UsageLine } from '@/features/ai/components';
+import { PRIORITY_LABEL } from '@/features/ai/labels';
 import { ORGANIZE_SYSTEM, organizeUser } from '@/features/ai/prompts';
 import { type OrganizedTask, organizeSchema } from '@/features/ai/schemas';
 import { nowContext, parseIsoDate } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
-import { PRIORITY_LABEL } from '@/features/ai/labels';
-import { useTaskFlow } from '@/features/tasks/useTaskFlow';
+import type { TimeFormat } from '@/features/settings/prefs';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
+import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
 import { deviceTimeZone, formatDate, formatDurationMinutes, formatTime, instantFor, Temporal, today } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Priority } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { PriorityMark } from '@/features/tasks/PriorityMark';
-import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
 const DURATION_PRESETS: readonly number[] = [15, 30, 45, 60, 90, 120];
@@ -30,15 +31,17 @@ interface Draft extends OrganizedTask {
   include: boolean;
 }
 
-function when(draft: Pick<Draft, 'date' | 'minutes'>, now: Temporal.PlainDate): string | null {
+function when(draft: Pick<Draft, 'date' | 'minutes'>, now: Temporal.PlainDate, timeFormat: TimeFormat): string | null {
   const date = parseIsoDate(draft.date);
   if (!date) return null;
-  return formatDate(date, now) + (draft.minutes !== null ? ' ' + formatTime(draft.minutes) : '');
+  return formatDate(date, now) + (draft.minutes !== null ? ' ' + formatTime(draft.minutes, timeFormat) : '');
 }
 
-function DraftRow({ draft, now, onToggle, onEdit }: { draft: Draft; now: Temporal.PlainDate; onToggle: () => void; onEdit: () => void }) {
+function DraftRow({ draft, now, timeFormat, onToggle, onEdit }: {
+  draft: Draft; now: Temporal.PlainDate; timeFormat: TimeFormat; onToggle: () => void; onEdit: () => void;
+}) {
   const { colors } = useTheme();
-  const date = when(draft, now);
+  const date = when(draft, now, timeFormat);
   const meta = [date, draft.list ?? '미분류', draft.durationMinutes ? formatDurationMinutes(draft.durationMinutes) : null].filter(Boolean);
   return (
     <View style={[styles.row, { borderBottomColor: colors.border, opacity: draft.include ? 1 : 0.55 }]}>
@@ -167,9 +170,10 @@ export default function Organize() {
   const { colors } = useTheme();
   const zone = deviceTimeZone();
   const now = today(zone);
+  const { timeFormat } = usePersonalPrefs();
   const { data: projects } = useProjects();
   const { data: openTasks } = useTasks();
-  const flow = useTaskFlow();
+  const taskActions = useTaskActions();
   const request = useAiRequest<OrganizedTask[]>();
   // Quick add's "AI로 정리" brings along whatever was typed there.
   const { text: carried } = useLocalSearchParams<{ text?: string }>();
@@ -183,10 +187,12 @@ export default function Organize() {
   const organize = async () => {
     const text = memo.trim();
     if (!text) return;
+    const instant = Temporal.Now.instant();
+    const currentToday = instant.toZonedDateTimeISO(zone).toPlainDate();
     const result = await request.run((signal) => runAi({
       feature: 'organize', system: ORGANIZE_SYSTEM,
-      user: organizeUser(text, nowContext(Temporal.Now.instant(), zone), listNames),
-      schema: organizeSchema(listNames, now), effort: 'low', signal,
+      user: organizeUser(text, nowContext(instant, zone), listNames),
+      schema: organizeSchema(listNames, currentToday), effort: 'low', signal,
     }));
     if (result) setDrafts(result.data.map((task, index) => ({ ...task, key: index, include: true })));
   };
@@ -205,6 +211,7 @@ export default function Organize() {
     if (!chosen.length) return;
     const byName = new Map((projects ?? []).map((project) => [project.name, project.id]));
     const placed = new Map<string, number>();
+    const createdIds: string[] = [];
     for (const draft of chosen) {
       const projectId = draft.list ? byName.get(draft.list) ?? null : null;
       const slot = projectId ?? '';
@@ -212,7 +219,7 @@ export default function Organize() {
         ?? nextPosition((openTasks ?? []).filter((task) => !task.parent_task_id && (task.project_id ?? '') === slot));
       placed.set(slot, base + 1024);
       const date = parseIsoDate(draft.date);
-      const parentId = flow.create({
+      const parentId = taskActions.create({
         input: {
           title: draft.title, priority: draft.priority, timezone: zone, position: base,
           ...(projectId ? { project_id: projectId } : {}),
@@ -220,11 +227,18 @@ export default function Organize() {
           ...(draft.durationMinutes ? { duration_minutes: draft.durationMinutes } : {}),
         },
       });
+      createdIds.push(parentId);
       draft.subtasks.forEach((title, index) => {
-        flow.create({ input: { title, priority: 4, timezone: zone, position: (index + 1) * 1024, parent_task_id: parentId } });
+        taskActions.create({ input: { title, priority: 4, timezone: zone, position: (index + 1) * 1024, parent_task_id: parentId } });
       });
     }
-    showToast(`할 일 ${chosen.length}개를 추가했습니다.`);
+    haptic.success();
+    showToast(`할 일 ${chosen.length}개를 추가했습니다.`, {
+      actionLabel: '실행 취소',
+      onAction: () => {
+        createdIds.forEach((id) => taskActions.remove(id));
+      },
+    });
     safeBack();
   };
 
@@ -254,7 +268,7 @@ export default function Organize() {
             ) : null}
             {drafts.map((draft) => (
               <DraftRow
-                key={draft.key} draft={draft} now={now} onEdit={() => setEditing(draft)}
+                key={draft.key} draft={draft} now={now} timeFormat={timeFormat} onEdit={() => setEditing(draft)}
                 onToggle={() => setDrafts((list) => list?.map((item) => (item.key === draft.key ? { ...item, include: !item.include } : item)) ?? null)} />
             ))}
             <UsageLine result={state.result} />

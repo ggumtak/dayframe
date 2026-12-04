@@ -2,7 +2,9 @@ import { createContext } from 'react';
 
 import { createLocalStore } from '@/lib/localStore';
 
-import type { TaskLink } from './taskChain';
+import { taskDescendantIds, type TaskLink } from './taskChain';
+import { habitKey, repositionInTodayOrder } from './todayOrder';
+import { todayOrder } from './todayOrderStore';
 
 /**
  * Which task starts after which task or habit ("명상하기 완료 후"). The server has no such field, so the links
@@ -21,13 +23,29 @@ export const taskLinks = createLocalStore<Record<string, TaskLink>>({
   },
 });
 
+const sameOrder = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, index) => item === b[index]);
+
 export function setTaskLink(taskId: string, link: TaskLink | undefined): void {
+  const prevLink = taskLinks.get()[taskId];
   taskLinks.set((previous) => {
     const next = { ...previous };
     if (link) next[taskId] = link;
     else delete next[taskId];
     return next;
   });
+  const subtree = taskDescendantIds(taskId, taskLinks.get());
+  if (link) {
+    const afterKey = link.kind === 'habit' ? habitKey(link.id) : link.id;
+    todayOrder.set((order) => {
+      const next = repositionInTodayOrder(order, taskId, afterKey, subtree);
+      return sameOrder(order, next) ? order : next;
+    });
+  } else if (prevLink) {
+    todayOrder.set((order) => {
+      const next = repositionInTodayOrder(order, taskId, null, subtree);
+      return sameOrder(order, next) ? order : next;
+    });
+  }
 }
 
 /** For 오늘 rows: the label of each task that still waits ("명상하기 완료 후"), by task id. */

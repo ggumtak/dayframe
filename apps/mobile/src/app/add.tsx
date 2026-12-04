@@ -13,22 +13,12 @@ export default function Add() {
   }, [quickAdd]);
 
   useEffect(() => {
+    quickAddRef.current.openDeferred({
+      dueToday: params.dueToday !== '0',
+      ...(params.projectId ? { projectId: params.projectId } : {}),
+      ...(params.text ? { initialText: params.text } : {}),
+    }, 120);
     router.replace('/');
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const raf = requestAnimationFrame(() => {
-      timer = setTimeout(() => {
-        timer = null;
-        quickAddRef.current.open({
-          dueToday: params.dueToday !== '0',
-          ...(params.projectId ? { projectId: params.projectId } : {}),
-          ...(params.text ? { initialText: params.text } : {}),
-        });
-      }, 120);
-    });
-    return () => {
-      cancelAnimationFrame(raf);
-      if (timer) clearTimeout(timer);
-    };
   }, [params.text, params.projectId, params.dueToday]);
   return null;
 }

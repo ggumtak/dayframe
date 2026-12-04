@@ -1,3 +1,4 @@
+import * as Clipboard from 'expo-clipboard';
 import { router, useFocusEffect } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -32,6 +33,7 @@ import { useAiRequest } from '@/features/ai/useAiRequest';
 import { useMinute } from '@/lib/clock';
 import { Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
 import {
@@ -57,7 +59,7 @@ import {
   searchDiaryEntries,
 } from './model';
 import { useWritingInput } from './useWritingInput';
-import { getDiaryMap, saveDiaryContent, useDiaryMap } from './store';
+import { clearDiaryOtherTexts, getDiaryMap, saveDiaryContent, useDiaryMap } from './store';
 
 const needsWebHeightFallback = Platform.OS === 'web' && typeof document !== 'undefined'
   && !globalThis.CSS?.supports('field-sizing', 'content');
@@ -97,6 +99,7 @@ export interface ThoughtDiaryViewProps {
   activeDateIso: string;
   isViewingToday: boolean;
   onSelectDate: (iso: string) => void;
+  onDisplayDateChange?: (iso: string) => void;
   onReturnToday: () => void;
   calendarOpen: boolean;
   onCalendarOpenChange: (open: boolean) => void;
@@ -130,6 +133,7 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
   const { colors } = useTheme();
   const [versionsOpen, openVersions] = useState(false);
   const inputRef = useRef<TextInputInstance>(null);
+  const appendRef = useRef<((text: string) => void) | null>(null);
   const { dateIso, dividerLabel, isToday, isActive, onFocusDay } = props;
   // Sizing the bottom anchor block (today) to `viewportHeight - bottomPadding` makes
   // `scrollToOffset(contentHeight - viewportHeight)` pin today's divider right at y=0 of the viewport
@@ -161,22 +165,87 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
         <View style={[styles.dayDividerLine, { backgroundColor: isActive ? colors.accent : colors.border }]} />
       </Pressable>
 
-      {otherTexts?.length ? <Button label={`이 날짜의 다른 기록 · ${otherTexts.length}개`} kind="ghost" onPress={() => openVersions(true)} /> : null}
-      {versionsOpen && <Sheet visible onClose={() => openVersions(false)} title="이 날짜의 다른 기록">
-        <ScrollView>{otherTexts?.map((text, i) => <View key={i} style={{ paddingVertical: space.sm }}>
-          <Txt selectable>{text}</Txt>
-        </View>)}</ScrollView>
-      </Sheet>}
-      <DiaryEditor {...props} inputRef={inputRef} blockMinHeight={blockMinHeight} endRoom={endRoom} />
+      {otherTexts?.length ? (
+        <Button label={`이 날짜의 다른 기록 · ${otherTexts.length}개`} kind="ghost" onPress={() => openVersions(true)} />
+      ) : null}
+      <Sheet visible={versionsOpen} onClose={() => openVersions(false)} title="이 날짜의 다른 기록">
+        <ScrollView style={styles.versionsList}>
+          {otherTexts?.map((text, i) => (
+            <View key={`${i}-${text.slice(0, 24)}`}>
+              {i > 0 ? <Divider /> : null}
+              <View style={styles.versionItem}>
+                <Txt selectable style={styles.versionText}>{text}</Txt>
+                <View style={styles.versionActions}>
+                  <Chip
+                    icon="copy"
+                    label="복사"
+                    onPress={() => {
+                      void Clipboard.setStringAsync(text)
+                        .then(() => showToast('다른 기록을 복사했습니다.'))
+                        .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
+                    }}
+                  />
+                  <Chip
+                    icon="corner-down-left"
+                    label="본문에 붙이기"
+                    onPress={() => {
+                      const lastOne = (otherTexts?.length ?? 0) <= 1;
+                      if (appendRef.current) {
+                        appendRef.current(text);
+                      } else {
+                        const existing = getDiaryMap()[dateIso]?.content ?? '';
+                        const trimmed = text.trim();
+                        if (trimmed) {
+                          const merged = (existing.trim().length > 0 ? `${existing.trimEnd()}\n\n${trimmed}` : trimmed).slice(0, MAX_DIARY_CHARS);
+                          saveDiaryContent(dateIso, merged);
+                        }
+                      }
+                      clearDiaryOtherTexts(dateIso, i);
+                      if (lastOne) openVersions(false);
+                      showToast('본문에 붙였습니다.');
+                    }}
+                  />
+                  <Chip
+                    icon="trash-2"
+                    label="지우기"
+                    tone="danger"
+                    onPress={() => {
+                      const lastOne = (otherTexts?.length ?? 0) <= 1;
+                      clearDiaryOtherTexts(dateIso, i);
+                      if (lastOne) openVersions(false);
+                      showToast('다른 기록을 지웠습니다.');
+                    }}
+                  />
+                </View>
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+        {(otherTexts?.length ?? 0) > 1 ? (
+          <View style={{ marginTop: space.sm }}>
+            <Button
+              label="모두 지우기"
+              kind="ghost"
+              onPress={() => {
+                clearDiaryOtherTexts(dateIso);
+                openVersions(false);
+                showToast('다른 기록을 모두 지웠습니다.');
+              }}
+            />
+          </View>
+        ) : null}
+      </Sheet>
+      <DiaryEditor {...props} inputRef={inputRef} appendRef={appendRef} blockMinHeight={blockMinHeight} endRoom={endRoom} />
     </View>
   );
 });
 
 function DiaryEditor({
-  dateIso, dividerLabel, isToday, isActive, storedContent, onFocusDay, registerHandle, onCaretMove, inputRef,
+  dateIso, dividerLabel, isToday, isActive, storedContent, onFocusDay, registerHandle, onCaretMove, inputRef, appendRef,
   blockMinHeight, endRoom,
 }: Omit<DiaryDayBlockProps, 'viewportHeight'> & {
   inputRef: React.RefObject<TextInputInstance | null>;
+  appendRef: React.RefObject<((text: string) => void) | null>;
   blockMinHeight?: number;
   endRoom: number;
 }) {
@@ -256,6 +325,23 @@ function DiaryEditor({
     replaceText(nextText);
     moveCaret(nextText.length);
   }, [handleChangeText, moveCaret, replaceText]);
+
+  const appendText = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const current = draftRef.current;
+    const nextText = (current.trim().length > 0 ? `${current.trimEnd()}\n\n${trimmed}` : trimmed).slice(0, MAX_DIARY_CHARS);
+    handleChangeText(nextText);
+    replaceText(nextText);
+    flush();
+  }, [flush, handleChangeText, replaceText]);
+
+  useEffect(() => {
+    appendRef.current = appendText;
+    return () => {
+      appendRef.current = null;
+    };
+  }, [appendRef, appendText]);
 
   const quickInsert = useCallback((kind: DiaryQuickInsertKind, hhmm: string) => {
     const current = draftRef.current;
@@ -385,6 +471,7 @@ export function ThoughtDiaryView({
   activeDateIso,
   isViewingToday,
   onSelectDate,
+  onDisplayDateChange,
   onReturnToday,
   calendarOpen,
   onCalendarOpenChange,
@@ -429,6 +516,11 @@ export function ThoughtDiaryView({
 
   const handlesRef = useRef<Map<string, DayBlockHandle>>(new Map());
   const activeDateRef = useRef(activeDateIso);
+  const displayDateRef = useRef(displayDateIso);
+  useEffect(() => {
+    displayDateRef.current = displayDateIso;
+    onDisplayDateChange?.(displayDateIso);
+  }, [displayDateIso, onDisplayDateChange]);
   const pendingJumpRef = useRef<{ iso: string; focus: boolean; toEnd?: boolean } | null>(null);
   const pendingBottomSyncRef = useRef(false);
   const initialPositionedRef = useRef(false);
@@ -822,14 +914,14 @@ export function ThoughtDiaryView({
 
   const showFallbackPrompts = useCallback(() => {
     const nextCycle = fallbackCycle + 1;
-    const next = pickFallbackPrompts(`${activeDateIso}-${nextCycle}`, seenPrompts, 3);
+    const next = pickFallbackPrompts(`${displayDateIso}-${nextCycle}`, seenPrompts, 3);
     setFallbackCycle(nextCycle);
     setPromptBatch(next);
     setPromptIndex(0);
     setPromptSource('fallback');
     setSeenPrompts((prev) => [...prev.slice(-12), ...next]);
     resetPromptAi();
-  }, [activeDateIso, fallbackCycle, resetPromptAi, seenPrompts]);
+  }, [displayDateIso, fallbackCycle, resetPromptAi, seenPrompts]);
 
   const requestAiPrompts = useCallback(async () => {
     setPromptVisible(true);
@@ -839,9 +931,10 @@ export function ThoughtDiaryView({
       resetPromptAi();
       return;
     }
-    const recent = recentDiaryThemes(diaryMap, activeDateIso, 5);
+    const targetIso = displayDateRef.current;
+    const recent = recentDiaryThemes(diaryMap, targetIso, 5);
     const now = nowContext(Temporal.Now.instant(), timeZone);
-    const currentDraft = handlesRef.current.get(activeDateIso)?.getDraft() ?? diaryMap[activeDateIso]?.content ?? '';
+    const currentDraft = handlesRef.current.get(targetIso)?.getDraft() ?? diaryMap[targetIso]?.content ?? '';
     const userMessage = diaryPromptUser(now, recent, currentDraft, seenPrompts.slice(-9));
     const result = await runPromptAi((signal) => runAi<DiaryPromptsReply>({
       feature: 'diaryPrompt',
@@ -856,7 +949,7 @@ export function ThoughtDiaryView({
     setPromptIndex(0);
     setPromptSource('ai');
     setSeenPrompts((prev) => [...prev.slice(-12), ...result.data.prompts]);
-  }, [activeDateIso, aiKey.hasKey, aiKey.ready, diaryMap, resetPromptAi, runPromptAi, seenPrompts, timeZone]);
+  }, [aiKey.hasKey, aiKey.ready, diaryMap, resetPromptAi, runPromptAi, seenPrompts, timeZone]);
 
   const handleOpenPrompt = useCallback(() => {
     haptic.tap();
@@ -891,17 +984,19 @@ export function ThoughtDiaryView({
   const handleInsertPrompt = useCallback(() => {
     if (!activePrompt) return;
     haptic.light();
-    const targetIso = activeDateRef.current;
+    const targetIso = displayDateRef.current;
     const mounted = handlesRef.current.get(targetIso);
     setPromptVisible(false);
     if (mounted) {
+      activeDateRef.current = targetIso;
+      onSelectDate(targetIso);
       mounted.insertPrompt(activePrompt);
     } else {
       const existing = getDiaryMap()[targetIso]?.content ?? '';
       saveDiaryContent(targetIso, insertPromptIntoContent(existing, activePrompt), activePrompt);
       jumpToDate(targetIso, true);
     }
-  }, [activePrompt, jumpToDate]);
+  }, [activePrompt, jumpToDate, onSelectDate]);
 
   const handlePickDate = useCallback((date: Temporal.PlainDate) => {
     const iso = date.toString();
@@ -939,7 +1034,7 @@ export function ThoughtDiaryView({
   const dateStamp = formatDiaryDateStamp(headerDate);
   const isAtToday = isViewingToday && displayDateIso === todayIso && streamBottomIso === null;
   const noKeyNeedsNotice = promptVisible && aiKey.ready && !aiKey.hasKey && promptBatch.length === 0 && promptState.status !== 'loading';
-  const calendarDate = useMemo(() => parsePlainDate(activeDateIso) ?? today, [activeDateIso, today]);
+  const calendarDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
 
   const listHeader = loadedDays < MAX_STREAM_DAYS ? (
     <Pressable
@@ -1441,5 +1536,20 @@ const styles = StyleSheet.create({
   },
   searchSnippet: {
     lineHeight: 20,
+  },
+  versionsList: {
+    maxHeight: 400,
+  },
+  versionItem: {
+    paddingVertical: space.md,
+    gap: space.sm,
+  },
+  versionText: {
+    lineHeight: 22,
+  },
+  versionActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.sm,
   },
 });

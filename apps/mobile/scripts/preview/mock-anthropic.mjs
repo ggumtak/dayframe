@@ -156,6 +156,12 @@ function command(user) {
     id: /(?:^| \| )id=([^|]*?)(?: \||$)/.exec(taskRows[0])?.[1]?.trim() ?? null,
     title: /(?:^| \| )title=([^|]*?)(?: \||$)/.exec(taskRows[0])?.[1]?.trim() ?? null,
   } : null;
+  const habitRows = (/<habits>\n([\s\S]*?)\n<\/habits>/.exec(user)?.[1] ?? '').split('\n').filter((row) => row && row !== '(없음)');
+  const habits = habitRows.map((row) => ({
+    id: /(?:^| \| )id=([^|]*?)(?: \||$)/.exec(row)?.[1]?.trim() ?? null,
+    name: /(?:^| \| )name=([^|]*?)(?: \||$)/.exec(row)?.[1]?.trim() ?? null,
+  })).filter((habit) => habit.id);
+  const requestText = /<request>\n([\s\S]*?)\n<\/request>/.exec(user)?.[1]?.trim() ?? '';
 
   const emptyAction = {
     task_id: null,
@@ -172,7 +178,29 @@ function command(user) {
     habit_cadence: null,
     habit_target: null,
     habit_reminder_time: null,
+    habit_time_of_day: null,
+    habit_after: null,
+    habit_days: null,
+    habit_weekdays: null,
+    habit_minutes: null,
+    habit_emoji: null,
   };
+
+  if (/삭제|지워|없애/.test(requestText)) {
+    const matchedHabit = habits.find((habit) => habit.name && requestText.includes(habit.name))
+      ?? (/습관/.test(requestText) ? habits[0] : null);
+    if (matchedHabit?.id) {
+      return {
+        intent: 'suggest',
+        reply: `‘${matchedHabit.name}’ 습관을 삭제할 준비를 했습니다. 삭제하면 모든 기록이 함께 사라지며 되돌릴 수 없습니다.`,
+        actions: [{
+          ...emptyAction,
+          kind: 'delete_habit',
+          habit_id: matchedHabit.id,
+        }],
+      };
+    }
+  }
 
   const actions = [
     {
@@ -199,6 +227,7 @@ function command(user) {
   }
 
   return {
+    intent: 'suggest',
     reply: firstTask?.title
       ? `내일 오후 3시 치과 예약(30분 전 알람)을 추가하고, ‘${firstTask.title}’ 시간을 오후 2시(15분 전 알람)로 변경할 준비를 했습니다.`
       : '내일 오후 3시 치과 예약과 30분 전 알람을 추가할 준비를 했습니다.',

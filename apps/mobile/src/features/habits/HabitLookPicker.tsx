@@ -61,7 +61,7 @@ export function HabitLookPicker({ name, look, onChange }: { name: string; look: 
   );
 }
 
-/** The 응원 문구 field: free text, with a button that offers the next suggestion. */
+/** The 응원 문구 field: free text, with clear and suggestion buttons. */
 export function QuoteField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const { colors } = useTheme();
   return (
@@ -70,6 +70,14 @@ export function QuoteField({ value, onChange }: { value: string; onChange: (valu
         value={value} onChangeText={onChange} placeholder="나에게 건넬 한마디" placeholderTextColor={colors.textFaint}
         maxLength={40} accessibilityLabel="응원 문구" returnKeyType="done"
         style={[type.body, { flex: 1, color: colors.text, minHeight: 48 }]} />
+      {value.trim() ? (
+        <IconButton
+          name="x" label="응원 문구 지우기" size={16} color={colors.textFaint}
+          onPress={() => {
+            haptic.tap();
+            onChange('');
+          }} />
+      ) : null}
       <IconButton
         name="refresh-cw" label="다른 문구 추천" size={18} color={colors.textMuted}
         onPress={() => {

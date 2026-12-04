@@ -82,7 +82,7 @@ export default function GestureSettings() {
             <View style={styles.chips}>
               {prefs.quickAddPresets.map((token) => (
                 <Chip
-                  key={token} label={`${token} ×`} tone="set" accessibilityLabel={`${token} 칩 빼기`}
+                  key={token} icon="x" label={token} tone="set" accessibilityLabel={`${token} 칩 빼기`}
                   onPress={() => setPersonalPrefs({ quickAddPresets: prefs.quickAddPresets.filter((item) => item !== token) })} />
               ))}
             </View>

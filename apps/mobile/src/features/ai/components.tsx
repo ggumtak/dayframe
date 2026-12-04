@@ -4,6 +4,8 @@ import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSh
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, EmptyState, Header, Icon, type IconName, IconButton, Loading, safeBack, Screen, Txt } from '@/components/ui';
+import type { TimeFormat } from '@/features/settings/prefs';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { formatTime } from '@/lib/dates';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
@@ -13,6 +15,13 @@ import { AI_ERROR_TEXT, type AiErrorKind } from './errors';
 import { useAiKeyStatus } from './keyStore';
 import { usageLine } from './models';
 import { AI_ROUTES } from './routes';
+
+/** Formats minutes past midnight including 24:00 (1440) according to the owner's 12h/24h preference. */
+export function formatClockMinutes(minutes: number, timeFormat: TimeFormat): string {
+  return minutes >= 1440
+    ? (timeFormat === '24h' ? '24:00' : '밤 12:00')
+    : formatTime(minutes, timeFormat);
+}
 
 /**
  * Page frame for the AI screens: back button, title, scrolling body and an optional pinned footer. The
@@ -43,14 +52,15 @@ export function AiScreen({ title, subtitle, right, children, footer, scroll = tr
 
 const TIME_STEP = 30;
 
-/** A time of day moved in 30-minute steps (AI 하루 계획's start and end), shown as 오전/오후 h:mm. */
+/** A time of day moved in 30-minute steps (AI 하루 계획's start and end), honoring timeFormat and 24:00. */
 export function TimeStepper({ label, value, onChange, min, max }: { label: string; value: number; onChange: (next: number) => void; min: number; max: number }) {
   const { colors } = useTheme();
+  const { timeFormat } = usePersonalPrefs();
   return (
     <View style={[styles.stepper, { backgroundColor: colors.surfaceMuted }]}>
       <Txt variant="small" tone="muted" style={{ flex: 1 }}>{label}</Txt>
       <IconButton name="minus" label={`${label} 30분 앞당기기`} size={16} onPress={() => onChange(Math.max(min, value - TIME_STEP))} />
-      <Txt variant="bodyStrong" style={{ minWidth: 78, textAlign: 'center' }}>{formatTime(value)}</Txt>
+      <Txt variant="bodyStrong" style={{ minWidth: 78, textAlign: 'center' }}>{formatClockMinutes(value, timeFormat)}</Txt>
       <IconButton name="plus" label={`${label} 30분 늦추기`} size={16} onPress={() => onChange(Math.min(max, value + TIME_STEP))} />
     </View>
   );
@@ -76,13 +86,13 @@ export function KeyGate({ children, onLeave }: { children: ReactNode; onLeave?: 
   return <>{children}</>;
 }
 
-export function AiLoading({ message, onCancel }: { message: string; onCancel: () => void }) {
+export function AiLoading({ message, onCancel, compact = false }: { message: string; onCancel: () => void; compact?: boolean }) {
   const { colors } = useTheme();
   return (
-    <View style={styles.center} accessibilityLiveRegion="polite">
-      <ActivityIndicator color={colors.accent} size="large" />
-      <Txt variant="body" tone="muted" style={{ textAlign: 'center' }}>{message}</Txt>
-      <Button label="취소" kind="secondary" onPress={onCancel} style={{ marginTop: space.sm, minWidth: 120 }} />
+    <View style={compact ? styles.centerCompact : styles.center} accessibilityLiveRegion="polite">
+      <ActivityIndicator color={colors.accent} size={compact ? 'small' : 'large'} />
+      <Txt variant={compact ? 'small' : 'body'} tone="muted" style={{ textAlign: 'center' }}>{message}</Txt>
+      <Button label="취소" kind="secondary" onPress={onCancel} style={compact ? styles.cancelCompact : styles.cancelButton} />
     </View>
   );
 }
@@ -183,6 +193,9 @@ const styles = StyleSheet.create({
   body: { paddingHorizontal: space.lg, paddingBottom: space.xxl, gap: space.md, flexGrow: 1 },
   footer: { paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.lg, borderTopWidth: StyleSheet.hairlineWidth, gap: space.sm },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.md, padding: space.xxl, minHeight: 320 },
+  centerCompact: { alignItems: 'center', justifyContent: 'center', gap: space.sm, paddingVertical: space.lg, paddingHorizontal: space.md },
+  cancelButton: { marginTop: space.sm, minWidth: 120 },
+  cancelCompact: { minHeight: 38, minWidth: 100 },
   toggle: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   detailToggle: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 28 },
   detail: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, padding: space.sm, borderRadius: radius.sm, alignSelf: 'stretch' },

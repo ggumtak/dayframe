@@ -67,3 +67,26 @@ export function afterParents<T extends { id: string }>(rows: T[], links: TaskLin
 export function followersOf(parentId: string, ids: readonly string[], links: TaskLinks): string[] {
   return ids.filter((id) => links[id]?.id === parentId);
 }
+
+/** Task ids whose task-to-task chain starts after `rootId`, depth-first without cycles. */
+export function taskDescendantIds(rootId: string, links: TaskLinks): string[] {
+  const children = new Map<string, string[]>();
+  for (const [id, link] of Object.entries(links)) {
+    if (link?.kind !== 'task' || link.id === id) continue;
+    const list = children.get(link.id) ?? [];
+    list.push(id);
+    children.set(link.id, list);
+  }
+  const result: string[] = [];
+  const visited = new Set<string>([rootId]);
+  const visit = (id: string) => {
+    for (const child of children.get(id) ?? []) {
+      if (visited.has(child)) continue;
+      visited.add(child);
+      result.push(child);
+      visit(child);
+    }
+  };
+  visit(rootId);
+  return result;
+}

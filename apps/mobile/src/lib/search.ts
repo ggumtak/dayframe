@@ -79,12 +79,25 @@ export interface ParsedSearchQuery {
   words: string[];
 }
 
+const SEARCH_TOKEN_RE = /(?:-?[#@])?"[^"]*"|\S+/g;
+
+/** Strips surrounding quotes from a structured `#`/`@` term (and a leading stray quote when unclosed). */
+function unquoteStructuredTerm(rawTerm: string): string {
+  if (rawTerm.length >= 2 && rawTerm.startsWith('"') && rawTerm.endsWith('"')) {
+    return rawTerm.slice(1, -1).trim();
+  }
+  if (rawTerm.startsWith('"')) {
+    return rawTerm.slice(1).trim();
+  }
+  return rawTerm;
+}
+
 /**
- * Splits a search input into structured filters (`#project`, `@tag`, `p1`–`p4`, `due:today|overdue|week|none`,
- * `has:subtasks`, and `-p4` / `-#project` / `-@tag` negations) and free-text terms.
+ * Splits a search input into structured filters (`#project`, `@tag`, `#"my list"`, `@"my tag"`, `p1`–`p4`,
+ * `due:today|overdue|week|none`, `has:subtasks`, and `-p4` / `-#project` / `-@tag` negations) and free-text terms.
  */
 export function parseSearchQuery(raw: string): ParsedSearchQuery {
-  const tokens = raw.trim().split(/\s+/).filter(Boolean);
+  const tokens = raw.trim().match(SEARCH_TOKEN_RE) ?? [];
   let priority: Priority | null = null;
   const excludePriorities: Priority[] = [];
   const projectTerms: string[] = [];
@@ -108,19 +121,23 @@ export function parseSearchQuery(raw: string): ParsedSearchQuery {
       continue;
     }
     if (token.startsWith('-#') && token.length > 2) {
-      excludeProjectTerms.push(token.slice(2));
+      const term = unquoteStructuredTerm(token.slice(2));
+      if (term) excludeProjectTerms.push(term);
       continue;
     }
     if (token.startsWith('-@') && token.length > 2) {
-      excludeTagTerms.push(token.slice(2));
+      const term = unquoteStructuredTerm(token.slice(2));
+      if (term) excludeTagTerms.push(term);
       continue;
     }
     if (token.startsWith('#') && token.length > 1) {
-      projectTerms.push(token.slice(1));
+      const term = unquoteStructuredTerm(token.slice(1));
+      if (term) projectTerms.push(term);
       continue;
     }
     if (token.startsWith('@') && token.length > 1) {
-      tagTerms.push(token.slice(1));
+      const term = unquoteStructuredTerm(token.slice(1));
+      if (term) tagTerms.push(term);
       continue;
     }
     const dueMatch = /^due:(today|overdue|week|none)$/i.exec(token);
@@ -132,7 +149,10 @@ export function parseSearchQuery(raw: string): ParsedSearchQuery {
       hasSubtasks = true;
       continue;
     }
-    words.push(token);
+    const word = token.length >= 2 && token.startsWith('"') && token.endsWith('"')
+      ? token.slice(1, -1).trim()
+      : token;
+    if (word) words.push(word);
   }
   return {
     priority,

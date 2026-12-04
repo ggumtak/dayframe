@@ -5,6 +5,7 @@ import { createLocalStore } from '@/lib/localStore';
 import {
   addMistakeEntry,
   applyOrganizedWeek,
+  clearDiaryOtherTexts as clearDiaryOtherTextsInMap,
   deleteDiaryEntry,
   deleteMistakeEntry,
   type DiaryMap,
@@ -88,6 +89,10 @@ export function saveDiaryContent(date: string, content: string, promptUsed?: str
 
 export function removeDiaryEntry(date: string): void {
   diaryStore.set((prev) => deleteDiaryEntry(prev, date));
+}
+
+export function clearDiaryOtherTexts(date: string, index?: number): void {
+  diaryStore.set((prev) => clearDiaryOtherTextsInMap(prev, date, index));
 }
 
 // ---------------------------------------------------------------------------------------------------------
