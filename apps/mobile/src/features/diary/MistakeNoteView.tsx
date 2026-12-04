@@ -10,6 +10,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 
@@ -17,18 +18,21 @@ import { useWritingInput } from './useWritingInput';
 import { AiIcon } from '@/components/AiIcon';
 import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
-import { Button, Chip, Divider, EmptyState, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, Divider, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
+import { nextPosition, useTaskActions, useTasks } from '@/data/tasks';
 import { ErrorDetail, UsageLine } from '@/features/ai/components';
 import { AI_ERROR_TEXT, type AiErrorKind } from '@/features/ai/errors';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
-import { Temporal } from '@/lib/dates';
+import { addInsight, removeInsight } from '@/features/insights/store';
+import { deviceTimeZone, instantFor, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
 import {
   appendWrittenPlans,
+  buildReviewWeekOptions,
   diaryWeekday,
   formatReviewWeekRange,
   formatSaturdayTitle,
@@ -83,6 +87,7 @@ function AutoSaveField({
   accessibilityLabel,
   maxLength,
   leadingIcon,
+  autoFocus,
   onSave,
   registerFlusher,
 }: {
@@ -91,6 +96,7 @@ function AutoSaveField({
   accessibilityLabel: string;
   maxLength?: number;
   leadingIcon?: 'corner-down-right' | 'compass';
+  autoFocus?: boolean;
   onSave: (next: string) => void;
   registerFlusher: (fn: () => void) => () => void;
 }) {
@@ -155,6 +161,7 @@ function AutoSaveField({
         maxLength={maxLength}
         onChangeText={handleChange}
         onBlur={flush}
+        autoFocus={autoFocus}
         multiline
         scrollEnabled={false}
         placeholder={placeholder}
@@ -186,9 +193,12 @@ export function MistakeNoteView({
   flushAllRef,
 }: MistakeNoteViewProps) {
   const { colors } = useTheme();
+  const { height: windowHeight } = useWindowDimensions();
   const store = useMistakeStore();
   const memo = mistakeMemo.useValue();
   const aiKey = useAiKeyStatus();
+  const { data: openTasks } = useTasks();
+  const taskActions = useTaskActions();
 
   const currentSaturday = useMemo(() => weekSaturdayFor(today), [today]);
   const currentSaturdayIso = currentSaturday.toString();
@@ -210,6 +220,14 @@ export function MistakeNoteView({
   const repeatedCount = useMemo(() => weekEntries.filter((entry) => entry.aiRepeated).length, [weekEntries]);
   const organizer = useWeekOrganizerStatus(selectedSaturdayIso);
   const needsOrganize = useMemo(() => needsSonnetOrganization(weekEntries), [weekEntries]);
+  const transferablePlanCount = useMemo(
+    () => appendWrittenPlans(memo, weekEntries).added,
+    [memo, weekEntries],
+  );
+  const weekOptions = useMemo(
+    () => buildReviewWeekOptions(store, currentSaturday),
+    [store, currentSaturday],
+  );
 
   const newRawText = useRef('');
   const [canAdd, setCanAdd] = useState(false);
@@ -217,6 +235,9 @@ export function MistakeNoteView({
   const resetComposer = composer.replaceText;
   const [composerOpenOnReview, setComposerOpenOnReview] = useState(false);
   const [expandedRawIds, setExpandedRawIds] = useState<Set<string>>(() => new Set());
+  const [expandedFixIds, setExpandedFixIds] = useState<Set<string>>(() => new Set());
+  const [autoFocusFixId, setAutoFocusFixId] = useState<string | null>(null);
+  const [weekPickerOpen, setWeekPickerOpen] = useState(false);
   const [menuEntry, setMenuEntry] = useState<MistakeEntry | null>(null);
   const [editingEntry, setEditingEntry] = useState<MistakeEntry | null>(null);
   const editDraft = useRef('');
@@ -247,6 +268,45 @@ export function MistakeNoteView({
       showToast(result.hasPlans ? '이미 메모에 있는 개선 방법이에요.' : '이 주에 직접 적은 개선 방법이 아직 없어요.');
     }
   };
+
+  const promoteFixPlanToTask = useCallback((entry: MistakeEntry) => {
+    flushAll();
+    const fresh = getMistakeStore().entries.find((item) => item.id === entry.id) ?? entry;
+    const plan = fresh.fixPlan.trim();
+    if (!plan) return;
+    const zone = deviceTimeZone();
+    const inbox = (openTasks ?? []).filter((task) => !task.parent_task_id && !task.project_id);
+    const createdId = taskActions.create({
+      input: {
+        title: plan,
+        priority: 4,
+        timezone: zone,
+        position: nextPosition(inbox),
+        due_at: instantFor(today, null, zone),
+        all_day: true,
+        notes: `실수노트: ${fresh.aiSummary ?? fresh.rawText}`,
+      },
+    });
+    haptic.success();
+    showToast('오늘 할 일로 추가했습니다.', {
+      actionLabel: '실행 취소',
+      onAction: () => taskActions.remove(createdId),
+    });
+  }, [flushAll, openTasks, taskActions, today]);
+
+  const promoteFixPlanToInsight = useCallback((entry: MistakeEntry) => {
+    flushAll();
+    const fresh = getMistakeStore().entries.find((item) => item.id === entry.id) ?? entry;
+    const plan = fresh.fixPlan.trim();
+    if (!plan) return;
+    const created = addInsight('resolve', plan);
+    if (!created) return;
+    haptic.success();
+    showToast('깨달음에 다짐으로 저장했습니다.', {
+      actionLabel: '실행 취소',
+      onAction: () => { removeInsight(created.id); },
+    });
+  }, [flushAll]);
 
   useEffect(() => {
     flushAllRef.current = flushAll;
@@ -322,10 +382,9 @@ export function MistakeNoteView({
     setConfirmDelete(null);
     showToast('실수 기록을 삭제했습니다.');
     const remaining = mistakesForWeek(getMistakeStore(), targetWeek);
+    // Deleting a mistake must never re-trigger AI organization/splitting; only cancel if the week became empty.
     if (remaining.length === 0) {
       cancelWeekOrganization(targetWeek);
-    } else {
-      scheduleWeekOrganization(targetWeek, { silent: true, delayMs: 500 });
     }
   }, [confirmDelete]);
 
@@ -368,18 +427,20 @@ export function MistakeNoteView({
           />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={isCurrentWeek ? `${formatSaturdayTitle(selectedSaturday, today)} 복습` : '이번 주로 돌아가기'}
-            disabled={isCurrentWeek}
+            accessibilityLabel={`${formatSaturdayTitle(selectedSaturday, today)} 복습 주 선택`}
             onPress={() => {
               flushAll();
               haptic.tap();
-              onChangeWeekSaturday(currentSaturdayIso);
+              setWeekPickerOpen(true);
             }}
-            style={styles.weekCenter}>
+            style={({ pressed }) => [styles.weekCenter, pressed && { opacity: 0.65 }]}>
             <Txt variant="eyebrow" tone={isReviewDay ? 'accent' : 'muted'}>
               {isReviewDay ? '오늘 실수 복습' : isCurrentWeek ? '이번 주 토요일 복습' : '지난 복습'}
             </Txt>
-            <Txt variant="bodyStrong" tabular>{formatSaturdayTitle(selectedSaturday, today)}</Txt>
+            <View style={styles.weekTitleRow}>
+              <Txt variant="bodyStrong" tabular>{formatSaturdayTitle(selectedSaturday, today)}</Txt>
+              <Icon name="chevron-down" size={14} color={colors.textFaint} />
+            </View>
             <Txt variant="caption" tone="faint" tabular>{formatReviewWeekRange(selectedSaturday)}</Txt>
           </Pressable>
           <Pressable
@@ -414,44 +475,44 @@ export function MistakeNoteView({
 
         {/* Mistake Capture Composer (always open Sun–Fri; expandable on Saturday / past weeks) */}
         <View style={[styles.composerBlock, !showComposer && { display: 'none' }]}>
-            <TextInput
-              {...composer.inputProps}
-              maxLength={MAX_MISTAKE_RAW_CHARS}
-              onChangeText={(text) => {
-                newRawText.current = text;
-                composer.typedText(text);
-                setCanAdd(Boolean(text.trim()));
-              }}
-              multiline
-              scrollEnabled={false}
-              textAlignVertical="top"
-              placeholder="오늘 있었던 실수를 편하게 적어두세요"
-              placeholderTextColor={colors.textFaint}
-              accessibilityLabel="실수 입력"
-              style={[
-                styles.composerInput,
-                { backgroundColor: colors.surfaceMuted, color: colors.text },
-              ]}
-            />
-            <View style={styles.composerActions}>
-              {reviewFocusMode ? (
-                <Button
-                  label="닫기"
-                  kind="ghost"
-                  onPress={() => setComposerOpenOnReview(false)}
-                  style={styles.compactBtn}
-                />
-              ) : null}
+          <TextInput
+            {...composer.inputProps}
+            maxLength={MAX_MISTAKE_RAW_CHARS}
+            onChangeText={(text) => {
+              newRawText.current = text;
+              composer.typedText(text);
+              setCanAdd(Boolean(text.trim()));
+            }}
+            multiline
+            scrollEnabled={false}
+            textAlignVertical="top"
+            placeholder="오늘 있었던 실수를 편하게 적어두세요"
+            placeholderTextColor={colors.textFaint}
+            accessibilityLabel="실수 입력"
+            style={[
+              styles.composerInput,
+              { backgroundColor: colors.surfaceMuted, color: colors.text },
+            ]}
+          />
+          <View style={styles.composerActions}>
+            {reviewFocusMode ? (
               <Button
-                label="기록하기"
-                kind="primary"
-                icon="plus"
-                disabled={!canAdd}
-                onPress={handleAddMistake}
+                label="닫기"
+                kind="ghost"
+                onPress={() => setComposerOpenOnReview(false)}
                 style={styles.compactBtn}
               />
-            </View>
+            ) : null}
+            <Button
+              label="기록하기"
+              kind="primary"
+              icon="plus"
+              disabled={!canAdd}
+              onPress={handleAddMistake}
+              style={styles.compactBtn}
+            />
           </View>
+        </View>
         {!showComposer && (
           <View style={styles.reviewAddRow}>
             <Chip
@@ -530,10 +591,11 @@ export function MistakeNoteView({
 
         {/* Numbered Mistake Review List (1. ~~~~~, 2. ~~~~~, 3. ~~~~~) */}
         {weekEntries.length === 0 ? (
-          <EmptyState
-            icon="check-circle"
-            title={isCurrentWeek ? '이번 주에 기록한 실수가 없습니다' : '이 주에 기록된 실수가 없습니다'}
-          />
+          <View style={styles.compactEmpty}>
+            <Txt variant="small" tone="faint">
+              {isCurrentWeek ? '이번 주에 기록한 실수가 없습니다' : '이 주에 기록된 실수가 없습니다'}
+            </Txt>
+          </View>
         ) : (
           <View style={{ gap: 2 }}>
             {weekEntries.map((entry, idx) => {
@@ -544,6 +606,8 @@ export function MistakeNoteView({
               const hasDifferentRaw = !!entry.aiSummary && entry.aiSummary.trim() !== entry.rawText.trim();
               const rawExpanded = expandedRawIds.has(entry.id);
               const metaParts = [dayMeta, entry.aiCategory].filter(Boolean).join(' · ');
+              const hasFixPlan = entry.fixPlan.trim().length > 0;
+              const showFixField = reviewFocusMode || hasFixPlan || expandedFixIds.has(entry.id);
 
               return (
                 <View key={entry.id}>
@@ -628,16 +692,57 @@ export function MistakeNoteView({
                         <Txt variant="small" tone="faint" style={styles.rawText}>{entry.rawText}</Txt>
                       ) : null}
 
-                      <AutoSaveField
-                        key={`fix-${entry.id}`}
-                        value={entry.fixPlan}
-                        placeholder="다음엔 어떻게 고쳐나갈까요?"
-                        accessibilityLabel={`${num}번 실수 개선 방법`}
-                        maxLength={MAX_FIX_PLAN_CHARS}
-                        leadingIcon="corner-down-right"
-                        onSave={(next) => saveMistakeFixPlan(entry.id, next)}
-                        registerFlusher={registerFlusher}
-                      />
+                      {showFixField ? (
+                        <>
+                          <AutoSaveField
+                            key={`fix-${entry.id}`}
+                            value={entry.fixPlan}
+                            placeholder="다음엔 어떻게 고쳐나갈까요?"
+                            accessibilityLabel={`${num}번 실수 개선 방법`}
+                            maxLength={MAX_FIX_PLAN_CHARS}
+                            leadingIcon="corner-down-right"
+                            autoFocus={autoFocusFixId === entry.id}
+                            onSave={(next) => saveMistakeFixPlan(entry.id, next)}
+                            registerFlusher={registerFlusher}
+                          />
+                          {hasFixPlan ? (
+                            <View style={styles.promoteRow}>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`${num}번 개선 방법을 오늘 할 일로 추가`}
+                                hitSlop={6}
+                                onPress={() => promoteFixPlanToTask(entry)}
+                                style={({ pressed }) => [styles.promoteBtn, pressed && { opacity: 0.65 }]}>
+                                <Icon name="check-square" size={12} color={colors.textMuted} />
+                                <Txt variant="caption" tone="muted">할 일로 추가</Txt>
+                              </Pressable>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`${num}번 개선 방법을 깨달음으로 저장`}
+                                hitSlop={6}
+                                onPress={() => promoteFixPlanToInsight(entry)}
+                                style={({ pressed }) => [styles.promoteBtn, pressed && { opacity: 0.65 }]}>
+                                <Icon name="bookmark" size={12} color={colors.textMuted} />
+                                <Txt variant="caption" tone="muted">깨달음으로 저장</Txt>
+                              </Pressable>
+                            </View>
+                          ) : null}
+                        </>
+                      ) : (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`${num}번 실수 개선 방법 추가`}
+                          hitSlop={6}
+                          onPress={() => {
+                            haptic.tap();
+                            setAutoFocusFixId(entry.id);
+                            setExpandedFixIds((prev) => new Set(prev).add(entry.id));
+                          }}
+                          style={({ pressed }) => [styles.addFixBtn, pressed && { opacity: 0.65 }]}>
+                          <Icon name="plus" size={13} color={colors.textFaint} />
+                          <Txt variant="caption" tone="faint">개선 방법</Txt>
+                        </Pressable>
+                      )}
                     </View>
                   </View>
                 </View>
@@ -648,15 +753,24 @@ export function MistakeNoteView({
 
         <View style={styles.commitmentSection}>
           <Divider />
-          <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={styles.commitmentHeader}>
-            자유 메모
-          </Txt>
-          <Button
-            kind="ghost"
-            icon="clipboard"
-            label="내가 쓴 개선 방법 옮기기"
-            onPress={copyPlansToMemo}
-          />
+          <View style={styles.memoHeaderRow}>
+            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">
+              자유 메모
+            </Txt>
+            {transferablePlanCount > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="내가 쓴 개선 방법 옮기기"
+                hitSlop={6}
+                onPress={copyPlansToMemo}
+                style={({ pressed }) => [styles.transferLink, pressed && { opacity: 0.65 }]}>
+                <Icon name="clipboard" size={13} color={colors.accentText} />
+                <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>
+                  내가 쓴 개선 방법 옮기기
+                </Txt>
+              </Pressable>
+            ) : null}
+          </View>
           <AutoSaveField
             value={memo}
             placeholder="반복되는 실수나 기억해 둘 점을 자유롭게 적어 보세요."
@@ -689,6 +803,46 @@ export function MistakeNoteView({
         {organizer.lastResult && weekEntries.length > 0 ? <UsageLine result={organizer.lastResult} /> : null}
       </ScrollView>
 
+      {/* Week Picker Sheet */}
+      <Sheet visible={weekPickerOpen} onClose={() => setWeekPickerOpen(false)} title="복습 주 선택">
+        <ScrollView style={{ maxHeight: Math.min(400, Math.round(windowHeight * 0.5)) }}>
+          {weekOptions.map((opt, index) => {
+            const sat = parsePlainDate(opt.weekSaturday);
+            if (!sat) return null;
+            const selected = opt.weekSaturday === selectedSaturdayIso;
+            const title = formatSaturdayTitle(sat, today) + (opt.isCurrent ? ' · 이번 주' : '');
+            const countLabel = opt.entryCount > 0 ? `${opt.reviewedCount}/${opt.entryCount}` : '기록 없음';
+            return (
+              <View key={opt.weekSaturday}>
+                {index > 0 ? <Divider /> : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`${title}, ${formatReviewWeekRange(sat)}, ${countLabel}`}
+                  onPress={() => {
+                    flushAll();
+                    haptic.tap();
+                    onChangeWeekSaturday(opt.weekSaturday);
+                    setWeekPickerOpen(false);
+                  }}
+                  style={({ pressed }) => [
+                    styles.weekOptionRow,
+                    selected && { backgroundColor: colors.accentSoft },
+                    !selected && pressed && { backgroundColor: colors.surfaceMuted },
+                  ]}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Txt variant="bodyStrong" tone={selected ? 'accent' : 'default'} tabular>{title}</Txt>
+                    <Txt variant="caption" tone="faint" tabular>{formatReviewWeekRange(sat)}</Txt>
+                  </View>
+                  <Txt variant="caption" tone={opt.entryCount > 0 ? 'muted' : 'faint'} tabular>{countLabel}</Txt>
+                  {selected ? <Icon name="check" size={16} color={colors.accentText} /> : null}
+                </Pressable>
+              </View>
+            );
+          })}
+        </ScrollView>
+      </Sheet>
+
       {/* Item Action Sheet */}
       <Sheet visible={!!menuEntry} onClose={() => setMenuEntry(null)} title="실수 기록">
         {menuEntry ? (
@@ -713,6 +867,28 @@ export function MistakeNoteView({
                 setMenuEntry(null);
               }}
             />
+            {menuEntry.fixPlan.trim() ? (
+              <>
+                <Row
+                  icon="check-square"
+                  label="개선 방법을 할 일로 추가"
+                  onPress={() => {
+                    const target = menuEntry;
+                    setMenuEntry(null);
+                    promoteFixPlanToTask(target);
+                  }}
+                />
+                <Row
+                  icon="bookmark"
+                  label="개선 방법을 깨달음으로 저장"
+                  onPress={() => {
+                    const target = menuEntry;
+                    setMenuEntry(null);
+                    promoteFixPlanToInsight(target);
+                  }}
+                />
+              </>
+            ) : null}
             <Divider />
             <Row
               icon="trash-2"
@@ -728,32 +904,37 @@ export function MistakeNoteView({
         ) : null}
       </Sheet>
 
-      {/* Edit Mistake Sheet — mounted only while open so autoFocus works reliably */}
+      {/* Edit Mistake Sheet — ScrollView with adaptive maxHeight prevents keyboard/long-text overflow */}
       <Sheet visible={!!editingEntry} onClose={() => setEditingEntry(null)} title="실수 내용 수정">
         {editingEntry ? (
           <>
-            <TextInput
-              {...editField.inputProps}
-              maxLength={MAX_MISTAKE_RAW_CHARS}
-              onChangeText={(text) => {
-                editDraft.current = text;
-                editField.typedText(text);
-                setCanSaveEdit(Boolean(text.trim()));
-              }}
-              multiline
-              textAlignVertical="top"
-              placeholder="실수 내용을 입력하세요"
-              placeholderTextColor={colors.textFaint}
-              accessibilityLabel="실수 내용 수정 입력"
-              autoFocus
-              style={[
-                styles.editInput,
-                { backgroundColor: colors.surfaceMuted, color: colors.text },
-              ]}
-            />
-            <View style={{ gap: space.sm, marginTop: space.md }}>
-              <Button label="저장" kind="primary" disabled={!canSaveEdit} onPress={handleSaveEdit} />
-              <Button label="취소" kind="ghost" onPress={() => setEditingEntry(null)} />
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              style={{ maxHeight: Math.min(340, Math.round(windowHeight * 0.42)) }}>
+              <TextInput
+                {...editField.inputProps}
+                maxLength={MAX_MISTAKE_RAW_CHARS}
+                onChangeText={(text) => {
+                  editDraft.current = text;
+                  editField.typedText(text);
+                  setCanSaveEdit(Boolean(text.trim()));
+                }}
+                multiline
+                scrollEnabled={false}
+                textAlignVertical="top"
+                placeholder="실수 내용을 입력하세요"
+                placeholderTextColor={colors.textFaint}
+                accessibilityLabel="실수 내용 수정 입력"
+                autoFocus
+                style={[
+                  styles.editInput,
+                  { backgroundColor: colors.surfaceMuted, color: colors.text },
+                ]}
+              />
+            </ScrollView>
+            <View style={styles.editActions}>
+              <Button label="취소" kind="secondary" onPress={() => setEditingEntry(null)} style={{ flex: 1 }} />
+              <Button label="저장" kind="primary" disabled={!canSaveEdit} onPress={handleSaveEdit} style={{ flex: 2 }} />
             </View>
           </>
         ) : null}
@@ -796,6 +977,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 2,
     paddingVertical: space.xs,
+  },
+  weekTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  weekOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingVertical: space.md,
+    paddingHorizontal: space.sm,
+    borderRadius: radius.md,
   },
   progressTrack: {
     height: 1.5,
@@ -852,6 +1046,11 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingTop: space.lg,
     paddingBottom: space.sm,
+  },
+  compactEmpty: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: space.xl,
   },
   headerRepeatPill: {
     flexDirection: 'row',
@@ -947,6 +1146,25 @@ const styles = StyleSheet.create({
   rawText: {
     lineHeight: 19,
   },
+  addFixBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    paddingVertical: 4,
+  },
+  promoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: space.md,
+  },
+  promoteBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 2,
+  },
   fixBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -970,6 +1188,19 @@ const styles = StyleSheet.create({
     marginTop: space.lg,
     gap: space.sm,
   },
+  memoHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: space.lg,
+    gap: space.sm,
+  },
+  transferLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 2,
+  },
   commitmentHeader: {
     paddingTop: space.lg,
   },
@@ -981,5 +1212,10 @@ const styles = StyleSheet.create({
     minHeight: 120,
     borderRadius: radius.md,
     padding: space.md,
+  },
+  editActions: {
+    flexDirection: 'row',
+    gap: space.sm,
+    marginTop: space.md,
   },
 });

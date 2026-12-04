@@ -1,5 +1,5 @@
 import { useLocalSearchParams } from 'expo-router';
-import { useRef, useState } from 'react';
+import { type ComponentRef, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -57,6 +57,7 @@ export default function NewHabit() {
   const [reminder, setReminder] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [sameName, setSameName] = useState(false);
+  const nameInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const saved = useRef(false);
   const { data: habits } = useHabits();
   const fromGallery = !!one(params.name);
@@ -146,8 +147,9 @@ export default function NewHabit() {
                 </View>
               </Pressable>
               <TextInput
+                ref={nameInputRef}
                 value={name} onChangeText={setName} placeholder="습관 이름" placeholderTextColor={colors.textFaint} autoFocus={!fromGallery} maxLength={120}
-                returnKeyType="done" onSubmitEditing={() => save()} accessibilityLabel="습관 이름"
+                returnKeyType="done" blurOnSubmit onSubmitEditing={() => nameInputRef.current?.blur()} accessibilityLabel="습관 이름"
                 style={[type.body, styles.nameInput, { borderColor: colors.border, backgroundColor: colors.background, color: colors.text }]} />
             </View>
             {fromGallery ? null : (
@@ -172,7 +174,7 @@ export default function NewHabit() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
                 <IconButton name="minus" label="목표 줄이기" onPress={() => setTarget(Math.max(1, target - 1))} style={{ backgroundColor: colors.surfaceMuted }} />
                 <Txt variant="heading" tabular style={{ minWidth: 52, textAlign: 'center' }} accessibilityLiveRegion="polite">
-                  {target}{cadence === 'daily' ? '회' : '일'}
+                  {target}회
                 </Txt>
                 <IconButton name="plus" label="목표 늘리기" onPress={() => setTarget(Math.min(max, target + 1))} style={{ backgroundColor: colors.surfaceMuted }} />
               </View>

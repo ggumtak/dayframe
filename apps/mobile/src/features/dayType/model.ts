@@ -69,12 +69,12 @@ export function parseWeek(value: unknown): Partial<Record<number, DayKind>> {
 }
 
 /** How many days back a set date is kept; future dates are always kept. */
-export const KEEP_PAST_DAYS = 60;
+export const KEEP_PAST_DAYS = 365;
 
 /**
  * The set dates after setting `isoDate` to `kind` (null: back to the usual week). A date set to what its weekday
  * already is is not stored, so changing the usual week later moves it too. Dates more than `KEEP_PAST_DAYS` before
- * `todayIso` are dropped.
+ * `todayIso` are dropped (and never stored only to disappear on a later edit).
  */
 export function withDayKind(
   kinds: Readonly<Record<string, DayKind>>, isoDate: string, kind: DayKind | null, week: WeekPattern | undefined, todayIso: string,
@@ -82,8 +82,31 @@ export function withDayKind(
   const oldest = shiftDate(todayIso, -KEEP_PAST_DAYS);
   const next: Record<string, DayKind> = {};
   for (const [date, value] of Object.entries(kinds)) if (date !== isoDate && date >= oldest) next[date] = value;
-  if (kind && kind !== weekdayKind(isoWeekday(isoDate), week)) next[isoDate] = kind;
+  if (isoDate >= oldest && kind && kind !== weekdayKind(isoWeekday(isoDate), week)) next[isoDate] = kind;
   return next;
+}
+
+/**
+ * Updates the usual kind of `weekday` (1 = 월 … 7 = 일) and prunes any per-date overrides on that weekday
+ * whose kind now matches the new default, so stale redundant overrides never linger in `kinds`.
+ */
+export function withWeekdayKind(
+  kinds: Readonly<Record<string, DayKind>>,
+  week: WeekPattern | undefined,
+  weekday: number,
+  kind: DayKind,
+): { week: Partial<Record<number, DayKind>>; kinds: Record<string, DayKind> } {
+  const nextWeek: Partial<Record<number, DayKind>> = { ...week };
+  const builtInDefault: DayKind = weekday >= 6 ? 'rest' : 'work';
+  if (kind === builtInDefault) delete nextWeek[weekday];
+  else nextWeek[weekday] = kind;
+
+  const nextKinds: Record<string, DayKind> = {};
+  for (const [date, value] of Object.entries(kinds)) {
+    if (isoWeekday(date) === weekday && value === kind) continue;
+    nextKinds[date] = value;
+  }
+  return { week: nextWeek, kinds: nextKinds };
 }
 
 /** `isoDate` moved by `days` (calendar days, UTC arithmetic on a plain date). */
@@ -97,6 +120,21 @@ export function habitApplies(days: HabitDays, kind: DayKind): boolean {
 }
 
 export interface FreezeHabit { id: string; cadence: 'daily' | 'weekly'; start_date: string; days: HabitDays; weekdays?: HabitWeekdays }
+
+/**
+ * Collects all dates eligible for releasing stale auto-freezes: `recentDates` plus any past date (<= `todayIso`)
+ * recorded in `auto`, so changing an earlier past date back from an off-day always releases its auto-freeze.
+ */
+export function releaseDatesFromAuto(recentDates: readonly string[], auto: readonly string[], todayIso: string): string[] {
+  const unique = new Set<string>(recentDates);
+  for (const key of auto) {
+    const sep = key.indexOf('|');
+    if (sep < 0) continue;
+    const date = key.slice(sep + 1);
+    if (date && date <= todayIso) unique.add(date);
+  }
+  return [...unique];
+}
 
 /**
  * Days a daily habit sits out (a work-day habit on a day off, and the other way round, or a weekday it is not set

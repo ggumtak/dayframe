@@ -75,3 +75,13 @@ test('a day a habit is not for is no miss, and a habit not for today still count
   // Without the schedule (as before), the work habit's day off read as a miss.
   assert.equal(weekHabitSummary([workOnly], (habit) => logs[habit.id], monday, wednesday).pct, 67);
 });
+
+test('Sunday startOfWeek counts Sunday weekly-habit check-ins inside the Sunday-started week', () => {
+  const sunday = Temporal.PlainDate.from('2026-11-22');
+  const logs = [log('w', '2026-11-22'), log('w', '2026-11-24')];
+  const { bars, pct } = weekHabitSummary([weekly], () => logs, sunday, wednesday, () => true, 'sunday');
+  assert.equal(bars[0].key, '2026-11-22');
+  assert.equal(bars[0].met, 1);
+  // 2 of 3 weekly check-ins counted (including Sunday 11-22).
+  assert.equal(pct, 67);
+});

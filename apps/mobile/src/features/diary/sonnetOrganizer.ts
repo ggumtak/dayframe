@@ -9,6 +9,7 @@ import type { AiModelId } from '@/features/ai/models';
 import { MISTAKE_ORGANIZE_SYSTEM, mistakeOrganizeUser } from '@/features/ai/prompts';
 import { mistakeOrganizeSchema, type OrganizedMistakeWeek } from '@/features/ai/schemas';
 import { nowContext } from '@/features/ai/time';
+import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, Temporal } from '@/lib/dates';
 import { registerAccountStoreReload, registerAccountStoreReset } from '@/lib/localStore';
 
@@ -194,11 +195,10 @@ export async function organizeWeekWithSonnet(
   });
 
   const sentRawById = new Map(entries.map((entry) => [entry.id, entry.rawText]));
-  const sentSignature = entries.map((entry) => `${entry.id}:${entry.rawText}`).join('\n');
 
   try {
     const zone = deviceTimeZone();
-    const now = nowContext(Temporal.Now.instant(), zone);
+    const now = nowContext(Temporal.Now.instant(), zone, getPersonalPrefs().dayStartHour);
     const prior = priorWeekMistakeContext(snapshot, weekSaturday);
     const userMessage = mistakeOrganizeUser(
       now,
@@ -218,9 +218,12 @@ export async function organizeWeekWithSonnet(
 
     if (runGenerations.get(weekSaturday) !== generation) return false;
 
-    // Compare before applying: splitting one note into several mistakes changes ids and must not trigger a re-run.
-    const signatureBeforeApply = mistakesForWeek(getMistakeStore(), weekSaturday)
-      .map((entry) => `${entry.id}:${entry.rawText}`).join('\n');
+    // Compare before applying: splitting one note into several mistakes changes ids, and deleting an entry
+    // must never trigger a re-run. Only re-organize if a new mistake was added or an existing one was edited.
+    const entriesBeforeApply = mistakesForWeek(getMistakeStore(), weekSaturday);
+    const hasAddedOrEdited = entriesBeforeApply.some(
+      (entry) => !sentRawById.has(entry.id) || sentRawById.get(entry.id) !== entry.rawText,
+    );
     applySonnetOrganizedWeek(weekSaturday, result.data, sentRawById);
     setStatus(weekSaturday, {
       running: false,
@@ -230,7 +233,7 @@ export async function organizeWeekWithSonnet(
     });
 
     // If the user added or edited another mistake in this week while Sonnet was working, organize once more.
-    if (signatureBeforeApply !== sentSignature) {
+    if (hasAddedOrEdited) {
       scheduleWeekOrganization(weekSaturday, { silent: true, delayMs: 400 });
     }
     return true;

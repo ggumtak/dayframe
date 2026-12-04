@@ -1,27 +1,40 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput, View } from 'react-native';
+import {
+  Keyboard, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput,
+  useWindowDimensions, View,
+} from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 
 import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
-import { Button, Card, Chip, FoldHeader, Header, Icon, IconButton, ProgressBar, Row, Screen, Segmented, Sheet, Txt } from '@/components/ui';
+import {
+  Button, Card, Chip, Divider, Header, Icon, IconButton, ProgressBar, Row, Screen, SectionCard, Segmented, Sheet, Txt,
+} from '@/components/ui';
 import { useDeleteFocus, useFocusSessions } from '@/data/focus';
-import { useHabits } from '@/data/habits';
+import { periodProgress, useHabitActions, useHabitLogs, useHabits } from '@/data/habits';
 import { bySchedule, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
+import { BreakIdeasCard, BreakIdeasSheet } from '@/features/breakIdeas/BreakIdeas';
+import { MinuteControl } from '@/features/focus/MinuteControl';
+import { MIN_RECORD_SECONDS } from '@/features/focus/model';
 import {
   clampInt, FOCUS_LIMITS, type FocusMode, setFocusPrefs, useFocusPrefs, weeklyFocusStats,
 } from '@/features/focus/prefs';
-import { MIN_RECORD_SECONDS } from '@/features/focus/model';
 import { useFocusRuntime } from '@/features/focus/runtime';
-import { BreakIdeasCard, BreakIdeasSheet } from '@/features/breakIdeas/BreakIdeas';
-import { MinuteControl } from '@/features/focus/MinuteControl';
-import { RoutineBar } from '@/features/routineRun/RoutineBar';
+import { checkInLabel, checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
+import { dayMet, logsByDate } from '@/features/habits/goal';
+import { showHabitUndoToast } from '@/features/habits/HabitCard';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { RoutineBar } from '@/features/routineRun/RoutineBar';
+import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { ToggleRow } from '@/features/settings/SettingsKit';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
-import { dueBucket, formatDuration, formatMinutes, formatTime, Temporal } from '@/lib/dates';
+import {
+  dueBucket, formatDuration, formatMinutes, formatTime, logicalDateForInstant, logicalToday, Temporal,
+} from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
 import type { FocusSession, Habit, Task } from '@/lib/shared';
@@ -31,6 +44,9 @@ import { radius, space, type, useTheme } from '@/theme';
 
 const SIZE = 248;
 const STROKE = 10;
+const HABIT_RING_SIZE = 32;
+const HABIT_RING_STROKE = 2.6;
+const HABIT_RING_THIN = 1.5;
 const FOCUS_MODES: readonly FocusMode[] = ['pomodoro', 'timer', 'stopwatch'];
 
 type PickerItem =
@@ -42,10 +58,11 @@ const pickerItemKey = (item: PickerItem) => item.key;
 const pomoPresets = [
   { label: '15분', focus: 15, rest: 3, longRest: 10 },
   { label: '25분', focus: 25, rest: 5, longRest: 15 },
+  { label: '30분', focus: 30, rest: 5, longRest: 15 },
   { label: '50분', focus: 50, rest: 10, longRest: 30 },
 ] as const;
 
-const timerPresets = [10, 15, 25, 45, 60, 90] as const;
+const timerPresets = [10, 15, 25, 30, 45, 60, 90] as const;
 const roundChoices = [2, 3, 4, 6] as const;
 
 const sessionSeconds = (session: FocusSession) =>
@@ -53,8 +70,134 @@ const sessionSeconds = (session: FocusSession) =>
 /** Stopped within a minute of starting: kept out of the lists so an accidental tap leaves no trace. */
 const isFalseStart = (session: FocusSession) => session.status === 'cancelled' && sessionSeconds(session) < MIN_RECORD_SECONDS;
 
+function formatSessionTimeRange(
+  startedAt: string,
+  endedAt: string | null,
+  timeZone: string,
+  timeFormat: TimeFormat,
+): string {
+  const start = Temporal.Instant.from(startedAt).toZonedDateTimeISO(timeZone);
+  const startStr = formatTime(start.hour * 60 + start.minute, timeFormat);
+  const datePrefix = `${start.month}월 ${start.day}일 `;
+  if (!endedAt) return datePrefix + startStr;
+  const end = Temporal.Instant.from(endedAt).toZonedDateTimeISO(timeZone);
+  const endMins = end.hour * 60 + end.minute;
+  const samePeriod12h = timeFormat === '12h' && (start.hour < 12) === (end.hour < 12);
+  const endStr = samePeriod12h
+    ? `${end.hour % 12 === 0 ? 12 : end.hour % 12}:${String(end.minute).padStart(2, '0')}`
+    : formatTime(endMins, timeFormat);
+  return `${datePrefix}${startStr}–${endStr}`;
+}
+
+/** Linked Habit card mirroring the linked Task card: round habit ring for quick check-in and progress bar. */
+function LinkedHabitCard({ habit, dayStartHour }: { habit: Habit; dayStartHour: number }) {
+  const { colors } = useTheme();
+  const { data: logs } = useHabitLogs(habit.id);
+  const habitActions = useHabitActions();
+  const date = logicalToday(habit.timezone, dayStartHour).toString();
+  const resolvedLogs = logs ?? [];
+  const byDate = logsByDate(resolvedLogs);
+  const todayLog = byDate.get(date);
+  const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
+  const progress = periodProgress(habit, resolvedLogs, date);
+  const done = dayMet(habit, todayLog);
+  const weekly = habit.cadence === 'weekly';
+  const weeklyGoalMet = weekly && progress >= habit.target_count;
+  const targetCount = Math.max(1, habit.target_count);
+  const ratio = Math.min(1, progress / targetCount);
+
+  const ringR = (HABIT_RING_SIZE - HABIT_RING_STROKE) / 2;
+  const thinR = (HABIT_RING_SIZE - HABIT_RING_THIN) / 2;
+  const ringCirc = 2 * Math.PI * ringR;
+
+  const progressText = weekly
+    ? `이번 주 ${progress}/${habit.target_count}회${weeklyGoalMet ? ' · 목표 달성' : ''}`
+    : habit.target_count > 1
+      ? `오늘 ${todayCount}/${habit.target_count}회${done ? ' · 목표 달성' : ''}`
+      : (done ? '오늘 완료' : '오늘 기록 전');
+
+  const handleCheckIn = () => {
+    const prevStatus = todayLog?.status ?? null;
+    const prevCount = todayLog?.count ?? 0;
+    const next = nextCheckIn(habit, todayCount, progress);
+    if (next.reaches) haptic.success();
+    else haptic.light();
+    habitActions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
+    showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
+      habitActions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
+    });
+  };
+
+  return (
+    <Card style={{ alignSelf: 'stretch', gap: space.sm }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: done }}
+          accessibilityLabel={checkInLabel(habit, done, weeklyGoalMet)}
+          hitSlop={8}
+          onPress={handleCheckIn}
+          style={({ pressed }) => [styles.habitRingBtn, pressed && { opacity: 0.7 }]}>
+          <Svg width={HABIT_RING_SIZE} height={HABIT_RING_SIZE} style={StyleSheet.absoluteFill}>
+            {done || ratio === 0 ? (
+              <Circle
+                cx={HABIT_RING_SIZE / 2}
+                cy={HABIT_RING_SIZE / 2}
+                r={thinR}
+                stroke={done ? colors.accent : colors.control}
+                strokeWidth={HABIT_RING_THIN}
+                fill="none"
+              />
+            ) : (
+              <>
+                <Circle
+                  cx={HABIT_RING_SIZE / 2}
+                  cy={HABIT_RING_SIZE / 2}
+                  r={ringR}
+                  stroke={colors.border}
+                  strokeWidth={HABIT_RING_STROKE}
+                  fill="none"
+                />
+                <Circle
+                  cx={HABIT_RING_SIZE / 2}
+                  cy={HABIT_RING_SIZE / 2}
+                  r={ringR}
+                  stroke={colors.accent}
+                  strokeWidth={HABIT_RING_STROKE}
+                  fill="none"
+                  strokeLinecap="round"
+                  strokeDasharray={`${ringCirc * ratio} ${ringCirc}`}
+                  transform={`rotate(-90 ${HABIT_RING_SIZE / 2} ${HABIT_RING_SIZE / 2})`}
+                />
+              </>
+            )}
+          </Svg>
+          <Icon
+            name={done ? 'check' : 'plus'}
+            size={done ? 16 : 14}
+            color={done ? colors.accent : colors.textMuted}
+          />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={habit.name + ' 자세히 보기'}
+          onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })}
+          style={({ pressed }) => [{ flex: 1, gap: 2 }, pressed && { opacity: 0.7 }]}>
+          <Txt variant="bodyStrong" numberOfLines={1}>{habit.name}</Txt>
+          <Txt variant="caption" tone={done || weeklyGoalMet ? 'accent' : 'muted'} tabular>
+            {progressText}
+          </Txt>
+        </Pressable>
+        <Icon name="chevron-right" size={16} color={colors.textFaint} />
+      </View>
+      {habit.target_count > 1 ? <ProgressBar value={ratio} height={3} /> : null}
+    </Card>
+  );
+}
+
 export default function Focus() {
   const { colors } = useTheme();
+  const { height: windowHeight } = useWindowDimensions();
   const isFocused = useScreenFocused();
   useScreenContext('focus', isFocused);
   const params = useLocalSearchParams<{ taskId?: string; habitId?: string; duration?: string; autostart?: string; at?: string }>();
@@ -70,9 +213,10 @@ export default function Focus() {
 
   const runtime = useFocusRuntime();
   const {
-    running, isPaused, isRunningStopwatch, rest, onBreak, target, durationOverride, day, timeZone,
-    todayStats, pomodoroRoundsToday, targetName, nameOf, setTarget, setDurationOverride, start, startFor,
-    togglePause, extendFiveMin, stop, endRest, netSeconds, shown, ratio,
+    running, isPaused, isRunningStopwatch, rest, onBreak, target, activeTarget, durationOverride, effectiveMinutes,
+    day, timeZone, todayStats, pomodoroRoundsToday, targetName, pickTargetPending, clearPickTargetPending, nameOf,
+    setTarget, setDurationOverride, start, startFor, togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop,
+    endRest, elapsed, plannedSeconds, remaining, netSeconds, shown, ratio,
   } = runtime;
 
   const [picking, setPicking] = useState(false);
@@ -86,6 +230,7 @@ export default function Focus() {
     action();
   };
   const [confirmCancelSessionId, setConfirmCancelSessionId] = useState<string | null>(null);
+  const [confirmCompleteSessionId, setConfirmCompleteSessionId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [inspectedBarDate, setInspectedBarDate] = useState<string | null>(null);
   const [showAllRecent, setShowAllRecent] = useState(false);
@@ -100,6 +245,12 @@ export default function Focus() {
   const pickerScrollRef = useRef<ScrollViewInstance>(null);
   useTabScrollTop('focus', scrollRef);
   const confirmCancel = !!running && confirmCancelSessionId === running.id;
+  const confirmComplete = !!running && confirmCompleteSessionId === running.id;
+  const canShorten = !!running && !isRunningStopwatch && remaining > 300 && plannedSeconds - 300 >= MIN_RECORD_SECONDS;
+
+  const pickerOpen = picking || (isFocused && pickTargetPending);
+  const configSheetMaxHeight = Math.max(240, Math.round(windowHeight * 0.64));
+  const pickerListMaxHeight = Math.max(200, Math.round(windowHeight * 0.48));
 
   // Keep the focus view distraction-free by hiding the floating + button while a session is running.
   useEffect(() => {
@@ -144,14 +295,32 @@ export default function Focus() {
     }
   };
 
+  const requestComplete = () => {
+    if (!running) return;
+    // Safety guard when < 50% elapsed on timed sessions so users never accidentally end a round early.
+    if (!isRunningStopwatch && plannedSeconds > 0 && elapsed < plannedSeconds * 0.5) {
+      haptic.tap();
+      setConfirmCompleteSessionId(running.id);
+      return;
+    }
+    stop('completed');
+  };
+
+  const closeConfiguring = () => {
+    Keyboard.dismiss();
+    setConfiguring(false);
+  };
+
   const normalizedQuery = pickerQuery.trim().toLowerCase();
   const candidates = useMemo(() => {
-    const todayTasks = tasks.filter((task) => ['overdue', 'today'].includes(dueBucket(task))).sort(bySchedule);
+    const todayTasks = tasks
+      .filter((task) => ['overdue', 'today'].includes(dueBucket(task, personalPrefs.dayStartHour)))
+      .sort(bySchedule);
     if (!normalizedQuery) return todayTasks.slice(0, 12);
     return todayTasks.filter((task) =>
       task.title.toLowerCase().includes(normalizedQuery)
       || (task.notes ? task.notes.toLowerCase().includes(normalizedQuery) : false));
-  }, [tasks, normalizedQuery]);
+  }, [tasks, normalizedQuery, personalPrefs.dayStartHour]);
 
   const otherTasks = useMemo(() => {
     const shownIds = new Set(candidates.map((task) => task.id));
@@ -175,7 +344,7 @@ export default function Focus() {
   ], [candidates, otherTasks, activeHabits]);
 
   const pickerCursor = useListCursor(pickerItems, pickerItemKey, {
-    enabled: isFocused && picking,
+    enabled: isFocused && pickerOpen,
     scrollRef: pickerScrollRef,
     estimatedRowHeight: 52,
     headerOffset: 24,
@@ -185,20 +354,24 @@ export default function Focus() {
     pickerCursor.clear();
     setPickerQuery('');
     setPicking(false);
+    if (pickTargetPending) clearPickTargetPending();
   };
 
   const selectPickerItem = (item: PickerItem) => {
+    haptic.tap();
     if (item.kind === 'task') {
       setTarget({ kind: 'task', id: item.task.id });
-      if (prefs.mode !== 'stopwatch' && item.task.duration_minutes && item.task.duration_minutes <= FOCUS_LIMITS.focus.max) {
-        // Keep task duration session-local so it never overwrites the user's persisted Pomodoro/timer defaults.
-        setDurationOverride(item.task.duration_minutes);
-      } else {
-        setDurationOverride(null);
+      if (!running) {
+        if (prefs.mode !== 'stopwatch' && item.task.duration_minutes && item.task.duration_minutes <= FOCUS_LIMITS.focus.max) {
+          // Keep task duration session-local so it never overwrites the user's persisted Pomodoro/timer defaults.
+          setDurationOverride(item.task.duration_minutes);
+        } else {
+          setDurationOverride(null);
+        }
       }
     } else {
       setTarget({ kind: 'habit', id: item.habit.id });
-      setDurationOverride(null);
+      if (!running) setDurationOverride(null);
     }
     closePicking();
   };
@@ -209,8 +382,10 @@ export default function Focus() {
     showToast('집중 기록을 삭제했습니다.');
   };
 
-  const linkedTaskId = running ? running.task_id : (target?.kind === 'task' ? target.id : null);
+  const linkedTaskId = activeTarget?.kind === 'task' ? activeTarget.id : null;
+  const linkedHabitId = activeTarget?.kind === 'habit' ? activeTarget.id : null;
   const linkedTask = linkedTaskId ? byId.get(linkedTaskId) : undefined;
+  const linkedHabit = linkedHabitId ? habits?.find((habit) => habit.id === linkedHabitId && !habit.archived_at) : undefined;
   const linkedOpenSubs = linkedTask ? (children.get(linkedTask.id) ?? []) : [];
   const linkedDoneSubs = linkedTask ? (completedChildren.get(linkedTask.id) ?? []) : [];
   const linkedTotalSubs = linkedOpenSubs.length + linkedDoneSubs.length;
@@ -219,22 +394,19 @@ export default function Focus() {
   const doneOpen = doneLink ? byId.get(doneLink.task.id) : undefined;
   const doneReopened = !!doneOpen && doneOpen.due_at === doneLink?.task.due_at;
   // Linking something else, or a session for something else, ends the done state.
-  const linkedOther = !!doneLink && ((!!running && running.task_id !== doneLink.task.id) || (!!target && target.id !== doneLink.task.id));
+  const linkedOther = !!doneLink && !!activeTarget && (activeTarget.kind !== 'task' || activeTarget.id !== doneLink.task.id);
   const showDone = !!doneLink && !linkedTask && !linkedOther && !doneReopened;
-  const runningRef = useRef(running);
-  useEffect(() => {
-    runningRef.current = running;
-  });
 
-  /** Back to linked and ready to start, when the completion is taken back. */
+  /** Back to linked and ready to start (or reattached to the active session), when completion is undone. */
   const relink = (task: Task) => {
     setDoneLink(null);
-    if (!runningRef.current) setTarget({ kind: 'task', id: task.id });
+    setTarget({ kind: 'task', id: task.id });
   };
 
   const completeLinked = (task: Task) => {
+    if (onBreak && rest?.taskId === task.id) endRest();
     flow.complete(task, { onUndo: () => relink(task) });
-    // A running session for it is closed by the runtime (TaskFocusCompletion), which keeps this toast's undo.
+    // A running session prompts the user via the smart completion sheet in runtime.tsx.
     if (!running && target?.kind === 'task' && target.id === task.id) setTarget(null);
     setDoneLink({ task });
   };
@@ -245,7 +417,9 @@ export default function Focus() {
   };
 
   const rounds = prefs.roundsBeforeLongBreak;
-  const round = pomodoroRoundsToday % rounds;
+  const completedInCycle = onBreak && rest?.long
+    ? rounds
+    : pomodoroRoundsToday % rounds;
   const r = (SIZE - STROKE) / 2;
   const circumference = 2 * Math.PI * r;
   // One accent for the ring in every state; paused is the lighter step, and the label says which state it is.
@@ -259,15 +433,29 @@ export default function Focus() {
     () => (sessions ?? []).filter((session) => session.status !== 'running' && !isFalseStart(session)),
     [sessions],
   );
+  const filteredRecent = useMemo(() => {
+    if (!inspectedBarDate) return allRecent;
+    return allRecent.filter((session) =>
+      logicalDateForInstant(session.started_at, timeZone, personalPrefs.dayStartHour)?.toString() === inspectedBarDate,
+    );
+  }, [allRecent, inspectedBarDate, timeZone, personalPrefs.dayStartHour]);
   const recent = useMemo(
-    () => (showAllRecent ? allRecent.slice(0, 30) : allRecent.slice(0, 5)),
-    [allRecent, showAllRecent],
+    () => (showAllRecent ? filteredRecent.slice(0, 30) : filteredRecent.slice(0, 5)),
+    [filteredRecent, showAllRecent],
   );
   const inspectedBar = inspectedBarDate ? weekly.days.find((bar) => bar.date === inspectedBarDate) ?? null : null;
   const canConfigure = !running && !onBreak && prefs.mode !== 'stopwatch';
 
   const goalMinutes = personalPrefs.focusDailyGoalMinutes;
   const todayMinutes = Math.round(todayStats.seconds / 60);
+  const chartMax = Math.max(weekly.maxMinutes, goalMinutes > 0 ? goalMinutes : 1);
+  const goalLineBottom = goalMinutes > 0 ? Math.min(62, Math.max(4, Math.round((goalMinutes / chartMax) * 64))) : null;
+
+  const historySummary = todayStats.count > 0
+    ? `오늘 ${formatMinutes(todayStats.seconds)} · ${todayStats.count}회`
+    : weekly.totalCount > 0
+      ? `최근 7일 ${formatMinutes(weekly.totalSeconds)}`
+      : undefined;
 
   useKeyHandler(
     (event) => {
@@ -310,6 +498,10 @@ export default function Focus() {
         }
       }
       if (matchesCombo(event, '-') || matchesCombo(event, 'arrowdown')) {
+        if (running && canShorten) {
+          if (!event.repeat) shortenFiveMin();
+          return true;
+        }
         if (!running && prefs.mode !== 'stopwatch') {
           setDurationOverride(null);
           if (prefs.mode === 'pomodoro') {
@@ -327,7 +519,7 @@ export default function Focus() {
       }
       if (matchesCombo(event, 'x') || matchesCombo(event, 'c')) {
         if (running) {
-          if (!event.repeat) stop('completed');
+          if (!event.repeat) requestComplete();
           return true;
         }
       }
@@ -338,13 +530,11 @@ export default function Focus() {
         }
       }
       if (matchesCombo(event, 'p') || matchesCombo(event, 'l')) {
-        if (!running) {
-          if (!event.repeat) {
-            haptic.tap();
-            setPicking(true);
-          }
-          return true;
+        if (!event.repeat) {
+          haptic.tap();
+          setPicking(true);
         }
+        return true;
       }
       if (matchesCombo(event, 't') || matchesCombo(event, 'o')) {
         if (canConfigure) {
@@ -366,7 +556,10 @@ export default function Focus() {
       }
       return false;
     },
-    { priority: KEY_PRIORITY.screen, enabled: isFocused && !configuring && !picking && !pickedRecord && !confirmCancel && !menuOpen },
+    {
+      priority: KEY_PRIORITY.screen,
+      enabled: isFocused && !configuring && !pickerOpen && !pickedRecord && !confirmCancel && !confirmComplete && !menuOpen,
+    },
   );
 
   useKeyHandler(
@@ -401,7 +594,7 @@ export default function Focus() {
       }
       return false;
     },
-    { priority: KEY_PRIORITY.sheet, enabled: isFocused && picking },
+    { priority: KEY_PRIORITY.sheet, enabled: isFocused && pickerOpen },
   );
 
   useKeyHandler(
@@ -409,7 +602,7 @@ export default function Focus() {
       if (matchesCombo(event, 'mod+enter') || (!event.editing && matchesCombo(event, 'enter'))) {
         if (!event.repeat) {
           haptic.tap();
-          setConfiguring(false);
+          closeConfiguring();
         }
         return true;
       }
@@ -455,6 +648,72 @@ export default function Focus() {
         ]} />
     </View>
   ) : null;
+
+  const roundDots = (
+    <View
+      style={styles.roundRow}
+      accessibilityLabel={`${rounds}세트 중 ${completedInCycle}세트 완료, 휴식 ${prefs.shortBreakMinutes}분`}>
+      <View style={styles.dotsWrap}>
+        {Array.from({ length: rounds }, (_, index) => (
+          <View
+            key={index}
+            style={[styles.roundDot, { backgroundColor: index < completedInCycle ? colors.accent : colors.border }]} />
+        ))}
+      </View>
+      <Txt variant="caption" tone="muted" tabular>
+        {onBreak
+          ? `${completedInCycle}/${rounds}`
+          : `${completedInCycle}/${rounds} · ${effectiveMinutes}분 · 휴식 ${prefs.shortBreakMinutes}분`}
+      </Txt>
+    </View>
+  );
+
+  const renderPickerTask = (task: Task) => {
+    const isFocusedRow = pickerCursor.isFocused('task:' + task.id);
+    const isSelected = activeTarget?.kind === 'task' && activeTarget.id === task.id;
+    return (
+      <Pressable
+        key={task.id}
+        accessibilityRole="button"
+        accessibilityState={{ selected: isSelected }}
+        accessibilityLabel={`${task.title}${task.duration_minutes ? `, ${task.duration_minutes}분` : ''}`}
+        onPress={() => selectPickerItem({ key: 'task:' + task.id, kind: 'task', task })}
+        style={({ pressed }) => [
+          styles.pickerRow,
+          (isFocusedRow || isSelected) && { backgroundColor: colors.accentSoft },
+          pressed && !isSelected && { backgroundColor: colors.surfaceMuted },
+        ]}>
+        <Icon name="check-square" size={18} color={isSelected ? colors.accentText : colors.textMuted} />
+        <Text numberOfLines={1} style={[type.body as TextStyle, styles.pickerLabel, { color: isSelected ? colors.accentText : colors.text }]}>
+          <PriorityMark priority={task.priority} />
+          {task.title}
+        </Text>
+        {task.duration_minutes ? (
+          <Txt variant="small" tone={isSelected ? 'accent' : 'muted'} tabular>{`${task.duration_minutes}분`}</Txt>
+        ) : null}
+        {isSelected ? <Icon name="check" size={16} color={colors.accentText} /> : null}
+      </Pressable>
+    );
+  };
+
+  const historyHeader = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`집중 기록 ${historySummary ? historySummary + ', ' : ''}${historyOpen ? '접기' : '펼치기'}`}
+      accessibilityState={{ expanded: historyOpen }}
+      onPress={() => {
+        haptic.tap();
+        setHistoryOpen((open) => !open);
+      }}
+      style={({ pressed }) => [styles.historyHeader, pressed && { opacity: 0.7 }]}>
+      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">집중 기록</Txt>
+      <View style={{ flex: 1 }} />
+      {historySummary ? (
+        <Txt variant="small" tone="muted" tabular numberOfLines={1}>{historySummary}</Txt>
+      ) : null}
+      <Icon name={historyOpen ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textFaint} />
+    </Pressable>
+  );
 
   return (
     <Screen>
@@ -529,18 +788,69 @@ export default function Focus() {
           <View style={sideBySide ? styles.controlsSide : styles.dialStack}>
             {sideBySide ? modePicker : null}
             {running ? (
-              <View style={{ alignSelf: 'stretch', gap: space.sm }}>
-                <View style={{ flexDirection: 'row', gap: space.sm }}>
-                  <Button
-                    label={isPaused ? '이어하기' : '일시정지'} kind="secondary" icon={isPaused ? 'play' : 'pause'}
-                    onPress={togglePause} style={{ flex: 1 }} />
-                  {!isRunningStopwatch ? (
-                    <Button label="5분 연장" kind="secondary" icon="plus" onPress={extendFiveMin} style={{ flex: 1 }} />
-                  ) : null}
+              <View style={{ alignSelf: 'stretch', gap: space.md, alignItems: 'center' }}>
+                <View style={styles.targetChipRow}>
+                  <Chip
+                    icon={linkedHabit ? 'repeat' : 'link'}
+                    label={targetName ?? '대상 연결'}
+                    accessibilityLabel={targetName ? `${targetName}, 집중 대상 변경` : '할 일이나 습관 연결'}
+                    tone={activeTarget ? 'set' : undefined}
+                    onPress={() => setPicking(true)}
+                    style={{ flexShrink: 1 }} />
+                  {activeTarget ? <Chip icon="x" label="해제" onPress={() => setTarget(null)} /> : null}
                 </View>
-                <View style={{ flexDirection: 'row', gap: space.sm }}>
-                  <Button label="취소" kind="ghost" icon="x" onPress={requestCancel} style={{ flex: 1 }} />
-                  <Button label={isRunningStopwatch ? '기록 완료' : '바로 완료'} icon="check" onPress={() => stop('completed')} style={{ flex: 1 }} />
+
+                {!isRunningStopwatch ? (
+                  <View style={styles.quickChipRow}>
+                    {canShorten ? (
+                      <Chip
+                        label="-5분"
+                        accessibilityLabel="집중 시간 5분 줄이기"
+                        onPress={shortenFiveMin} />
+                    ) : null}
+                    <Chip
+                      label="+5분"
+                      accessibilityLabel="집중 시간 5분 연장"
+                      onPress={extendFiveMin} />
+                  </View>
+                ) : null}
+
+                <View style={{ alignSelf: 'stretch', gap: space.sm }}>
+                  <Button
+                    label={isPaused ? '이어하기' : '일시정지'}
+                    icon={isPaused ? 'play' : 'pause'}
+                    onPress={togglePause} />
+                  <View style={{ flexDirection: 'row', gap: space.sm }}>
+                    <Button label="취소" kind="ghost" icon="x" onPress={requestCancel} style={{ flex: 1 }} />
+                    <Button
+                      label={isRunningStopwatch ? '기록 완료' : '완료'}
+                      kind="secondary"
+                      icon="check"
+                      onPress={requestComplete}
+                      style={{ flex: 1 }} />
+                  </View>
+                </View>
+              </View>
+            ) : onBreak && rest ? (
+              <View style={{ alignSelf: 'stretch', gap: space.md, alignItems: 'center' }}>
+                {roundDots}
+                <View style={styles.quickChipRow}>
+                  <Chip label="+1분" accessibilityLabel="휴식 1분 연장" onPress={() => extendBreak(1)} />
+                  <Chip label="+5분" accessibilityLabel="휴식 5분 연장" onPress={() => extendBreak(5)} />
+                  <Chip icon="skip-forward" label="휴식 건너뛰기" onPress={endRest} />
+                </View>
+                <View style={styles.targetChipRow}>
+                  <Chip
+                    icon={linkedHabit ? 'repeat' : 'link'}
+                    label={targetName ?? '연결'}
+                    accessibilityLabel={targetName ?? '할 일이나 습관 연결'}
+                    tone={target ? 'set' : undefined}
+                    onPress={() => setPicking(true)}
+                    style={{ flexShrink: 1 }} />
+                  {target ? <Chip icon="x" label="해제" onPress={() => setTarget(null)} /> : null}
+                </View>
+                <View style={{ alignSelf: 'stretch' }}>
+                  <Button label="집중 시작" icon="play" onPress={() => start()} />
                 </View>
               </View>
             ) : (
@@ -564,15 +874,7 @@ export default function Focus() {
                       })}
                       <Chip icon="sliders" label="직접" accessibilityLabel="직접 설정" onPress={() => setConfiguring(true)} />
                     </ScrollView>
-                    <View
-                      style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}
-                      accessibilityLabel={`${rounds}세트 중 ${round}세트 완료, 휴식 ${prefs.shortBreakMinutes}분`}>
-                      {Array.from({ length: rounds }, (_, index) => (
-                        <View
-                          key={index}
-                          style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: index < round ? colors.accent : colors.border }} />
-                      ))}
-                    </View>
+                    {roundDots}
                   </View>
                 ) : prefs.mode === 'timer' ? (
                   <View style={{ alignSelf: 'stretch', gap: space.sm, alignItems: 'center' }}>
@@ -603,21 +905,28 @@ export default function Focus() {
 
                 <View style={styles.targetChipRow}>
                   <Chip
-                    icon="link" label={targetName ?? '연결'} accessibilityLabel={targetName ?? '할 일이나 습관 연결'}
-                    tone={target ? 'set' : undefined} onPress={() => setPicking(true)} style={{ flexShrink: 1 }} />
+                    icon={linkedHabit ? 'repeat' : 'link'}
+                    label={targetName ?? '연결'}
+                    accessibilityLabel={targetName ?? '할 일이나 습관 연결'}
+                    tone={target ? 'set' : undefined}
+                    onPress={() => setPicking(true)}
+                    style={{ flexShrink: 1 }} />
                   {target ? <Chip icon="x" label="해제" onPress={() => setTarget(null)} /> : null}
                 </View>
-                <View style={{ alignSelf: 'stretch', gap: space.sm }}>
-                  <Button
-                    label="집중 시작" onPress={() => start()} />
-                  {onBreak ? <Button label="휴식 종료" kind="ghost" onPress={endRest} /> : null}
+                <View style={{ alignSelf: 'stretch' }}>
+                  <Button label="집중 시작" onPress={() => start()} />
                 </View>
               </>
             )}
           </View>
         </View>
 
-        {onBreak && rest ? <BreakIdeasCard key={rest.endsAt} restEndsAt={rest.endsAt} /> : null}
+        {onBreak && rest ? (
+          <BreakIdeasCard
+            key={rest.nextSessionId ?? rest.endsAt}
+            restEndsAt={rest.endsAt}
+            breakKey={rest.nextSessionId ?? rest.endsAt} />
+        ) : null}
 
         {linkedTask ? (
           <Card style={{ alignSelf: 'stretch', gap: space.sm }}>
@@ -659,6 +968,8 @@ export default function Focus() {
               </View>
             ) : null}
           </Card>
+        ) : linkedHabit ? (
+          <LinkedHabitCard habit={linkedHabit} dayStartHour={personalPrefs.dayStartHour} />
         ) : showDone && doneLink ? (
           <Card style={{ alignSelf: 'stretch', gap: space.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
@@ -676,99 +987,141 @@ export default function Focus() {
         ) : null}
 
         {weekly.totalCount > 0 || allRecent.length > 0 ? (
-          <View style={{ alignSelf: 'stretch' }}>
-            <FoldHeader title="집중 기록" open={historyOpen} onToggle={() => setHistoryOpen(!historyOpen)} label="집중 기록" />
-          </View>
-        ) : null}
-        {historyOpen && weekly.totalCount > 0 ? (
-          <View style={[styles.block, { borderTopColor: colors.border }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">최근 7일</Txt>
-              <Txt variant="smallStrong" tone={inspectedBar ? 'accent' : 'muted'} tabular numberOfLines={1}>
-                {inspectedBar
-                  ? (() => {
-                    const d = Temporal.PlainDate.from(inspectedBar.date);
-                    return `${d.month}월 ${d.day}일 (${inspectedBar.weekday}) · ${inspectedBar.minutes}분${inspectedBar.count > 0 ? ` (${inspectedBar.count}회)` : ''}`;
-                  })()
-                  : formatMinutes(weekly.totalSeconds)}
-              </Txt>
-            </View>
-            <View style={styles.chart} accessibilityLabel={`최근 7일 집중 ${formatMinutes(weekly.totalSeconds)}`}>
-              {weekly.days.map((bar) => {
-                const height = bar.minutes > 0 ? Math.max(8, Math.round((bar.minutes / weekly.maxMinutes) * 64)) : 4;
-                const inspected = inspectedBarDate ? bar.date === inspectedBarDate : bar.isToday;
-                const showValue = inspectedBarDate ? inspected : (bar.isToday && bar.minutes > 0);
-                return (
-                  <Pressable
-                    key={bar.date}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${bar.weekday}요일 ${bar.minutes}분`}
-                    accessibilityState={{ selected: inspected }}
-                    onPress={() => {
-                      haptic.tap();
-                      setInspectedBarDate((prev) => (prev === bar.date ? null : bar.date));
-                    }}
-                    style={({ pressed }) => [styles.barCol, pressed && { opacity: 0.7 }]}>
-                    <Txt variant="caption" tone={inspected ? 'accent' : 'faint'} tabular numberOfLines={1} style={{ height: 14 }}>
-                      {showValue ? `${bar.minutes}분` : ''}
-                    </Txt>
-                    <View style={styles.barTrack}>
-                      <View
-                        style={[
-                          styles.barFill,
-                          {
-                            height,
-                            backgroundColor: bar.minutes === 0
-                              ? colors.surfaceMuted
-                              : inspected ? colors.accent : colors.accentRamp[1],
-                          },
-                        ]} />
+          <SectionCard flush style={{ alignSelf: 'stretch' }} folded={!historyOpen} header={historyHeader}>
+            {historyOpen ? (
+              <View style={styles.historyBody}>
+                {weekly.totalCount > 0 ? (
+                  <View style={styles.chartSection}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
+                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">최근 7일</Txt>
+                      <Txt variant="smallStrong" tone={inspectedBar ? 'accent' : 'muted'} tabular numberOfLines={1}>
+                        {inspectedBar
+                          ? (() => {
+                            const d = Temporal.PlainDate.from(inspectedBar.date);
+                            return `${d.month}월 ${d.day}일 (${inspectedBar.weekday}) · ${inspectedBar.minutes}분${inspectedBar.count > 0 ? ` (${inspectedBar.count}회)` : ''}`;
+                          })()
+                          : formatMinutes(weekly.totalSeconds)}
+                      </Txt>
                     </View>
-                    <Txt
-                      variant="caption"
-                      tone={inspected ? 'accent' : bar.isToday ? 'default' : 'muted'}
-                      style={{ fontWeight: inspected || bar.isToday ? '700' : '500' }}>
-                      {bar.weekday}
-                    </Txt>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-        ) : null}
-
-        {historyOpen && recent.length > 0 ? (
-          <View style={[styles.block, { borderTopColor: colors.border }]}>
-            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">최근 기록</Txt>
-            {recent.map((session) => {
-              const started = Temporal.Instant.from(session.started_at).toZonedDateTimeISO(timeZone);
-              const seconds = session.ended_at ? (new Date(session.ended_at).getTime() - new Date(session.started_at).getTime()) / 1000 : 0;
-              return (
-                <Pressable
-                  key={session.id} accessibilityRole="button" accessibilityLabel={(nameOf(session) ?? '자유 집중') + ' 기록 보기'}
-                  onPress={() => setPickedRecord(session)}
-                  style={({ pressed }) => [styles.recentRow, pressed && { opacity: 0.6 }]}>
-                  <Icon
-                    name={session.status === 'completed' ? 'check-circle' : 'x-circle'} size={18}
-                    color={session.status === 'completed' ? colors.textMuted : colors.textFaint} />
-                  <View style={{ flex: 1 }}>
-                    <Txt numberOfLines={1}>{nameOf(session) ?? '자유 집중'}</Txt>
-                    <Txt variant="small" tone="muted" tabular>
-                      {started.month}월 {started.day}일 {formatTime(started.hour * 60 + started.minute, personalPrefs.timeFormat)}
-                    </Txt>
+                    <View style={styles.chartWrap}>
+                      {goalLineBottom !== null ? (
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            styles.goalHairline,
+                            { bottom: 20 + goalLineBottom, borderTopColor: colors.control },
+                          ]} />
+                      ) : null}
+                      <View style={styles.chart} accessibilityLabel={`최근 7일 집중 ${formatMinutes(weekly.totalSeconds)}`}>
+                        {weekly.days.map((bar) => {
+                          const height = bar.minutes > 0 ? Math.max(8, Math.round((bar.minutes / chartMax) * 64)) : 4;
+                          const inspected = inspectedBarDate ? bar.date === inspectedBarDate : bar.isToday;
+                          const showValue = inspectedBarDate ? inspected : (bar.isToday && bar.minutes > 0);
+                          return (
+                            <Pressable
+                              key={bar.date}
+                              accessibilityRole="button"
+                              accessibilityLabel={`${bar.weekday}요일 ${bar.minutes}분`}
+                              accessibilityState={{ selected: inspectedBarDate === bar.date }}
+                              onPress={() => {
+                                haptic.tap();
+                                setShowAllRecent(false);
+                                setInspectedBarDate((prev) => (prev === bar.date ? null : bar.date));
+                              }}
+                              style={({ pressed }) => [styles.barCol, pressed && { opacity: 0.7 }]}>
+                              <Txt variant="caption" tone={inspected ? 'accent' : 'faint'} tabular numberOfLines={1} style={{ height: 14 }}>
+                                {showValue ? `${bar.minutes}분` : ''}
+                              </Txt>
+                              <View style={styles.barTrack}>
+                                <View
+                                  style={[
+                                    styles.barFill,
+                                    {
+                                      height,
+                                      backgroundColor: bar.minutes === 0
+                                        ? colors.surfaceMuted
+                                        : inspected ? colors.accent : colors.accentRamp[1],
+                                    },
+                                  ]} />
+                              </View>
+                              <Txt
+                                variant="caption"
+                                tone={inspected ? 'accent' : bar.isToday ? 'default' : 'muted'}
+                                style={{ fontWeight: inspected || bar.isToday ? '700' : '500' }}>
+                                {bar.weekday}
+                              </Txt>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
                   </View>
-                  <Txt variant="smallStrong" tone={session.status === 'completed' ? 'default' : 'faint'} tabular>{formatMinutes(seconds)}</Txt>
-                </Pressable>
-              );
-            })}
-            {allRecent.length > 5 ? (
-              <Button
-                label={showAllRecent ? '접기' : `더 보기 (${Math.min(allRecent.length, 30) - 5}개 더)`}
-                kind="ghost"
-                onPress={() => setShowAllRecent((v) => !v)}
-                style={{ minHeight: 40 }} />
+                ) : null}
+
+                {weekly.totalCount > 0 && allRecent.length > 0 ? <Divider /> : null}
+
+                {allRecent.length > 0 ? (
+                  <View style={styles.recentSection}>
+                    <View style={styles.recentHeader}>
+                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">
+                        {inspectedBar
+                          ? `${Temporal.PlainDate.from(inspectedBar.date).month}월 ${Temporal.PlainDate.from(inspectedBar.date).day}일 (${inspectedBar.weekday}) 기록`
+                          : '최근 기록'}
+                      </Txt>
+                      {inspectedBar ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="날짜 필터 해제"
+                          hitSlop={8}
+                          onPress={() => {
+                            haptic.tap();
+                            setInspectedBarDate(null);
+                          }}>
+                          <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>전체 보기</Txt>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                    {recent.length > 0 ? (
+                      recent.map((session) => {
+                        const seconds = sessionSeconds(session);
+                        const rangeText = formatSessionTimeRange(session.started_at, session.ended_at, timeZone, personalPrefs.timeFormat);
+                        return (
+                          <Pressable
+                            key={session.id}
+                            accessibilityRole="button"
+                            accessibilityLabel={(nameOf(session) ?? '자유 집중') + ' 기록 보기'}
+                            onPress={() => setPickedRecord(session)}
+                            style={({ pressed }) => [styles.recentRow, pressed && { opacity: 0.6 }]}>
+                            <Icon
+                              name={session.status === 'completed' ? 'check-circle' : 'x-circle'} size={18}
+                              color={session.status === 'completed' ? colors.textMuted : colors.textFaint} />
+                            <View style={{ flex: 1 }}>
+                              <Txt numberOfLines={1}>{nameOf(session) ?? '자유 집중'}</Txt>
+                              <Txt variant="small" tone="muted" tabular>{rangeText}</Txt>
+                            </View>
+                            <Txt variant="smallStrong" tone={session.status === 'completed' ? 'default' : 'faint'} tabular>
+                              {formatMinutes(seconds)}
+                            </Txt>
+                          </Pressable>
+                        );
+                      })
+                    ) : (
+                      <Txt variant="small" tone="muted" style={{ paddingVertical: space.sm }}>
+                        이 날의 집중 기록이 없습니다.
+                      </Txt>
+                    )}
+                    {filteredRecent.length > 5 ? (
+                      <Button
+                        label={showAllRecent ? '접기' : `더 보기 (${Math.min(filteredRecent.length, 30) - 5}개 더)`}
+                        kind="ghost"
+                        onPress={() => setShowAllRecent((v) => !v)}
+                        style={{ minHeight: 40 }} />
+                    ) : null}
+                  </View>
+                ) : null}
+              </View>
             ) : null}
-          </View>
+          </SectionCard>
         ) : null}
       </ScrollView>
 
@@ -788,8 +1141,12 @@ export default function Focus() {
         <Row icon="sliders" label="집중 설정" onPress={fromMenu(() => router.push('/settings/focus'))} />
       </Sheet>
 
-      <Sheet visible={configuring} onClose={() => setConfiguring(false)} title={prefs.mode === 'pomodoro' ? '뽀모도로 설정' : '타이머 설정'}>
-        <View style={{ gap: space.md }}>
+      <Sheet visible={configuring} onClose={closeConfiguring} title={prefs.mode === 'pomodoro' ? '뽀모도로 설정' : '타이머 설정'}>
+        <ScrollView
+          style={{ maxHeight: configSheetMaxHeight }}
+          contentContainerStyle={{ gap: space.md, paddingBottom: space.xs }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
           {prefs.mode === 'pomodoro' ? (
             <>
               <MinuteControl
@@ -814,6 +1171,12 @@ export default function Focus() {
                   ))}
                 </View>
               </View>
+              <Divider />
+              <ToggleRow
+                label="휴식 후 자동 시작"
+                description="휴식이 끝나면 다음 집중을 바로 시작해요."
+                value={prefs.autoNextFocus}
+                onValueChange={(autoNextFocus) => setFocusPrefs({ autoNextFocus })} />
             </>
           ) : (
             <>
@@ -836,11 +1199,11 @@ export default function Focus() {
               </View>
             </>
           )}
-          <Button label="완료" onPress={() => setConfiguring(false)} style={{ marginTop: space.xs }} />
-        </View>
+        </ScrollView>
+        <Button label="완료" onPress={closeConfiguring} style={{ marginTop: space.md }} />
       </Sheet>
 
-      <Sheet visible={picking} onClose={closePicking} title="집중 대상">
+      <Sheet visible={pickerOpen} onClose={closePicking} title="집중 대상">
         <View style={[styles.searchBox, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
           <Icon name="search" size={16} color={colors.textFaint} />
           <TextInput
@@ -858,45 +1221,45 @@ export default function Focus() {
               onPress={() => setPickerQuery('')} style={{ width: 28, height: 28 }} />
           ) : null}
         </View>
-        <ScrollView ref={pickerScrollRef} keyboardShouldPersistTaps="handled" style={{ maxHeight: 380 }}>
+        <ScrollView ref={pickerScrollRef} keyboardShouldPersistTaps="handled" style={{ maxHeight: pickerListMaxHeight }}>
+          {activeTarget && !normalizedQuery ? (
+            <Row
+              icon="x"
+              label="대상 연결 해제"
+              onPress={() => {
+                haptic.tap();
+                setTarget(null);
+                closePicking();
+              }} />
+          ) : null}
           {candidates.length ? <Txt variant="section" tone="muted">오늘 할 일</Txt> : null}
-          {candidates.map((task) => (
-            <View
-              key={task.id}
-              style={pickerCursor.isFocused('task:' + task.id)
-                ? [styles.pickerHighlight, { backgroundColor: colors.accentSoft }]
-                : undefined}>
-              <Row
-                icon="check-square" label={task.title}
-                detail={task.duration_minutes ? `${task.duration_minutes}분` : undefined}
-                onPress={() => selectPickerItem({ key: 'task:' + task.id, kind: 'task', task })} />
-            </View>
-          ))}
+          {candidates.map(renderPickerTask)}
           {otherTasks.length ? <Txt variant="section" tone="muted" style={{ marginTop: space.md }}>다른 할 일</Txt> : null}
-          {otherTasks.map((task) => (
-            <View
-              key={task.id}
-              style={pickerCursor.isFocused('task:' + task.id)
-                ? [styles.pickerHighlight, { backgroundColor: colors.accentSoft }]
-                : undefined}>
-              <Row
-                icon="check-square" label={task.title}
-                detail={task.duration_minutes ? `${task.duration_minutes}분` : undefined}
-                onPress={() => selectPickerItem({ key: 'task:' + task.id, kind: 'task', task })} />
-            </View>
-          ))}
+          {otherTasks.map(renderPickerTask)}
           {activeHabits.length ? <Txt variant="section" tone="muted" style={{ marginTop: space.md }}>습관</Txt> : null}
-          {activeHabits.map((habit) => (
-            <View
-              key={habit.id}
-              style={pickerCursor.isFocused('habit:' + habit.id)
-                ? [styles.pickerHighlight, { backgroundColor: colors.accentSoft }]
-                : undefined}>
-              <Row
-                icon="repeat" label={habit.name}
-                onPress={() => selectPickerItem({ key: 'habit:' + habit.id, kind: 'habit', habit })} />
-            </View>
-          ))}
+          {activeHabits.map((habit) => {
+            const isFocusedRow = pickerCursor.isFocused('habit:' + habit.id);
+            const isSelected = activeTarget?.kind === 'habit' && activeTarget.id === habit.id;
+            return (
+              <Pressable
+                key={habit.id}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+                accessibilityLabel={habit.name}
+                onPress={() => selectPickerItem({ key: 'habit:' + habit.id, kind: 'habit', habit })}
+                style={({ pressed }) => [
+                  styles.pickerRow,
+                  (isFocusedRow || isSelected) && { backgroundColor: colors.accentSoft },
+                  pressed && !isSelected && { backgroundColor: colors.surfaceMuted },
+                ]}>
+                <Icon name="repeat" size={18} color={isSelected ? colors.accentText : colors.textMuted} />
+                <Text numberOfLines={1} style={[type.body as TextStyle, styles.pickerLabel, { color: isSelected ? colors.accentText : colors.text }]}>
+                  {habit.name}
+                </Text>
+                {isSelected ? <Icon name="check" size={16} color={colors.accentText} /> : null}
+              </Pressable>
+            );
+          })}
           {!candidates.length && !otherTasks.length && !activeHabits.length ? (
             <Txt tone="muted" style={{ paddingVertical: space.lg }}>
               {normalizedQuery ? '검색 결과 없음' : '항목 없음'}
@@ -904,6 +1267,19 @@ export default function Focus() {
           ) : null}
         </ScrollView>
       </Sheet>
+
+      <ConfirmSheet
+        visible={confirmComplete}
+        title="집중을 지금 완료할까요?"
+        message={netSeconds < MIN_RECORD_SECONDS
+          ? '1분 미만 집중은 기록되지 않고 종료됩니다.'
+          : `목표 ${formatMinutes(plannedSeconds)} 중 ${formatMinutes(netSeconds)}만 지났습니다.`}
+        confirmLabel="완료"
+        cancelLabel="계속 집중"
+        confirmKind="primary"
+        icon="check"
+        onConfirm={() => stop('completed')}
+        onClose={() => setConfirmCompleteSessionId(null)} />
 
       <Sheet visible={confirmCancel} onClose={() => setConfirmCancelSessionId(null)} title="집중 취소">
         <View style={{ gap: space.sm }}>
@@ -933,10 +1309,9 @@ export default function Focus() {
 
       <Sheet visible={!!pickedRecord} onClose={() => setPickedRecord(null)} title="집중 기록">
         {pickedRecord ? (() => {
-          const started = Temporal.Instant.from(pickedRecord.started_at).toZonedDateTimeISO(timeZone);
-          const seconds = pickedRecord.ended_at
-            ? (new Date(pickedRecord.ended_at).getTime() - new Date(pickedRecord.started_at).getTime()) / 1000 : 0;
+          const seconds = sessionSeconds(pickedRecord);
           const completed = pickedRecord.status === 'completed';
+          const rangeText = formatSessionTimeRange(pickedRecord.started_at, pickedRecord.ended_at, timeZone, personalPrefs.timeFormat);
           return (
             <View style={{ gap: space.sm }}>
               <View style={styles.recordHead}>
@@ -949,7 +1324,7 @@ export default function Focus() {
                 </View>
               </View>
               <Txt tone="muted" tabular style={{ marginBottom: space.md }}>
-                {`${started.month}월 ${started.day}일 ${formatTime(started.hour * 60 + started.minute, personalPrefs.timeFormat)} · ${formatMinutes(seconds)}`}
+                {`${rangeText} · ${formatMinutes(seconds)}`}
               </Txt>
               <Button
                 label="이 기록 삭제" kind="danger" icon="trash-2"
@@ -965,8 +1340,10 @@ export default function Focus() {
 
       <ConfirmSheet
         visible={!!confirmRecordDelete && !pickedRecord}
-        title="집중 기록을 삭제할까요?"
-        message="집중 합계에서도 빠지며 되돌릴 수 없습니다."
+        title={confirmRecordDelete?.status === 'completed' ? '집중 기록을 삭제할까요?' : '중단된 기록을 삭제할까요?'}
+        message={confirmRecordDelete?.status === 'completed'
+          ? '집중 합계에서도 빠지며 되돌릴 수 없습니다.'
+          : '삭제한 중단 기록은 되돌릴 수 없습니다.'}
         onConfirm={() => { if (confirmRecordDelete) deleteRecord(confirmRecordDelete); }}
         onClose={() => setConfirmRecordDelete(null)} />
     </Screen>
@@ -978,12 +1355,15 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     gap: 6,
   },
-  block: { alignSelf: 'stretch', gap: space.md, paddingTop: space.lg, borderTopWidth: StyleSheet.hairlineWidth },
   // The dial, then its controls, each as wide as the column: the phone layout.
   dialStack: { alignSelf: 'stretch', alignItems: 'center', gap: space.lg },
   dialRow: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: space.xl },
   controlsSide: { flex: 1, alignItems: 'center', gap: space.lg },
   targetChipRow: { flexDirection: 'row', gap: space.sm, alignItems: 'center', justifyContent: 'center', maxWidth: '100%' },
+  quickChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, alignItems: 'center', justifyContent: 'center' },
+  roundRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm },
+  dotsWrap: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  roundDot: { width: 6, height: 6, borderRadius: 3 },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   overrideNote: {
     flexDirection: 'row',
@@ -993,10 +1373,47 @@ const styles = StyleSheet.create({
   focusSubRow: {
     flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 6,
   },
+  habitRingBtn: {
+    width: HABIT_RING_SIZE,
+    height: HABIT_RING_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  historyHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: space.lg,
+    minHeight: 38,
+  },
+  historyBody: {
+    paddingHorizontal: space.lg,
+    paddingTop: space.sm,
+    paddingBottom: space.xs,
+    gap: space.md,
+  },
+  chartSection: { gap: space.md },
+  chartWrap: { position: 'relative' },
+  goalHairline: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderStyle: 'dashed',
+    opacity: 0.65,
+  },
   chart: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, height: 102 },
   barCol: { flex: 1, alignItems: 'center', gap: 4 },
   barTrack: { height: 64, justifyContent: 'flex-end', width: '100%', alignItems: 'center' },
   barFill: { width: 22, borderRadius: 6 },
+  recentSection: { gap: space.xs },
+  recentHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+    marginBottom: space.xs,
+  },
   recentRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52 },
   recordHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   statusBadge: {
@@ -1017,5 +1434,14 @@ const styles = StyleSheet.create({
     height: 40,
     marginBottom: space.md,
   },
-  pickerHighlight: { borderRadius: radius.md, marginHorizontal: -space.sm, paddingHorizontal: space.sm },
+  pickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    minHeight: 52,
+    borderRadius: radius.md,
+    paddingHorizontal: space.sm,
+    marginHorizontal: -space.sm,
+  },
+  pickerLabel: { flex: 1, minWidth: 0 },
 });

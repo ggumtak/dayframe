@@ -1,7 +1,10 @@
 // 주간 돌아보기: the facts of the last seven days, gathered from what the app already loads. Pure, tested.
 import { Temporal } from '@js-temporal/polyfill';
 
+import { logicalDateForInstant } from '../../lib/dayMath.ts';
 import type { FocusSession, Habit, HabitLog, Priority, Task, TaskCompletion } from '../../lib/shared';
+import type { WeeklyReview } from './schemas.ts';
+import { formatKoreanDate } from './time.ts';
 
 export interface ReviewRange {
   /** First day, YYYY-MM-DD (six days before `to`). */
@@ -24,7 +27,11 @@ export function reviewRange(today: Temporal.PlainDate): ReviewRange {
 
 const inRange = (date: string, range: ReviewRange) => date >= range.from && date <= range.to;
 
-function localDate(instant: string, timeZone: string): string | null {
+function localDate(instant: string, timeZone: string, dayStartHour = 0): string | null {
+  return logicalDateForInstant(instant, timeZone, dayStartHour)?.toString() ?? null;
+}
+
+function calendarDate(instant: string, timeZone: string): string | null {
   try {
     return Temporal.Instant.from(instant).toZonedDateTimeISO(timeZone).toPlainDate().toString();
   } catch {
@@ -41,6 +48,7 @@ function days(range: ReviewRange): string[] {
 export function gatherWeek(input: {
   range: ReviewRange;
   timeZone: string;
+  dayStartHour?: number;
   completions: TaskCompletion[];
   openTasks: Task[];
   habits: Habit[];
@@ -48,12 +56,12 @@ export function gatherWeek(input: {
   focusSessions: FocusSession[];
   listNames: Map<string, string>;
 }): WeekFacts {
-  const { range, timeZone, listNames } = input;
+  const { range, timeZone, listNames, dayStartHour = 0 } = input;
   const listOf = (task: Task) => (task.project_id ? listNames.get(task.project_id) ?? null : null);
 
   const completed = input.completions
     .flatMap((item) => {
-      const date = localDate(item.completed_at, timeZone);
+      const date = localDate(item.completed_at, timeZone, dayStartHour);
       return date && inRange(date, range) ? [{ title: item.task.title, date, list: listOf(item.task) }] : [];
     })
     .sort((a, b) => a.date.localeCompare(b.date))
@@ -62,7 +70,7 @@ export function gatherWeek(input: {
   const overdue = input.openTasks
     .flatMap((task) => {
       if (task.parent_task_id || task.completed_at || !task.due_at) return [];
-      const dueDate = localDate(task.due_at, task.timezone);
+      const dueDate = calendarDate(task.due_at, task.timezone);
       return dueDate && dueDate < range.to ? [{ title: task.title, dueDate, priority: task.priority, list: listOf(task) }] : [];
     })
     .sort((a, b) => a.priority - b.priority || a.dueDate.localeCompare(b.dueDate))
@@ -86,7 +94,7 @@ export function gatherWeek(input: {
   const minutes = new Map(week.map((date) => [date, 0]));
   for (const session of input.focusSessions) {
     if (!session.ended_at || session.status === 'running') continue;
-    const date = localDate(session.started_at, timeZone);
+    const date = localDate(session.started_at, timeZone, dayStartHour);
     if (!date || !minutes.has(date)) continue;
     const spent = (Date.parse(session.ended_at) - Date.parse(session.started_at)) / 60_000;
     if (spent > 0) minutes.set(date, minutes.get(date)! + spent);
@@ -94,4 +102,20 @@ export function gatherWeek(input: {
   const focus = week.map((date) => ({ date, minutes: Math.round(minutes.get(date)!) }));
 
   return { range, completed, overdue, habits, focus };
+}
+
+/** Formats a weekly review into crisp plain Korean text for clipboard copy. */
+export function formatReviewCopyText(range: ReviewRange, review: WeeklyReview): string {
+  const from = formatKoreanDate(Temporal.PlainDate.from(range.from));
+  const to = formatKoreanDate(Temporal.PlainDate.from(range.to));
+  const sections: string[] = [`주간 돌아보기 · ${from} ~ ${to}`, '', review.headline];
+  const addSection = (title: string, items: readonly string[]) => {
+    if (!items.length) return;
+    sections.push('', title, ...items.map((item) => `- ${item}`));
+  };
+  addSection('잘한 점', review.wins);
+  addSection('아쉬운 점', review.slipped);
+  addSection('눈에 띄는 흐름', review.patterns);
+  addSection('다음 주 제안', review.suggestions.map((item) => item.title));
+  return sections.join('\n');
 }

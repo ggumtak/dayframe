@@ -1,5 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+import type { StartOfWeek } from '../settings/prefs.ts';
 import type { Habit, HabitLog } from '@/lib/shared';
 
 /**
@@ -7,12 +8,13 @@ import type { Habit, HabitLog } from '@/lib/shared';
  * and how one day reads on a dot or a calendar cell. Kept free of React Native so it can be tested on its own.
  */
 
-const mondayOf = (date: Temporal.PlainDate): Temporal.PlainDate => date.subtract({ days: date.dayOfWeek - 1 });
+const weekStartOf = (date: Temporal.PlainDate, startOfWeek: StartOfWeek = 'monday'): Temporal.PlainDate =>
+  date.subtract({ days: startOfWeek === 'sunday' ? date.dayOfWeek % 7 : date.dayOfWeek - 1 });
 
-/** The start of the day or ISO week that `date` falls in. */
-export function periodStart(habit: Pick<Habit, 'cadence'>, date: string): string {
+/** The start of the day or week (respecting `startOfWeek`, defaulting to ISO Monday) that `date` falls in. */
+export function periodStart(habit: Pick<Habit, 'cadence'>, date: string, startOfWeek: StartOfWeek = 'monday'): string {
   const day = Temporal.PlainDate.from(date);
-  return (habit.cadence === 'weekly' ? mondayOf(day) : day).toString();
+  return (habit.cadence === 'weekly' ? weekStartOf(day, startOfWeek) : day).toString();
 }
 
 /** Weekly habits have one check-in per day, independently of their weekly target. */
@@ -20,9 +22,11 @@ export function dayTarget(habit: Pick<Habit, 'cadence' | 'target_count'>): numbe
   return habit.cadence === 'weekly' ? 1 : habit.target_count;
 }
 
-/** Check-ins counted toward the period (day or week) that holds `date`. */
-export function periodProgress(habit: Pick<Habit, 'cadence'>, logs: HabitLog[], date: string): number {
-  const start = periodStart(habit, date);
+/** Check-ins counted toward the period (day or week, respecting `startOfWeek`) that holds `date`. */
+export function periodProgress(
+  habit: Pick<Habit, 'cadence'>, logs: HabitLog[], date: string, startOfWeek: StartOfWeek = 'monday',
+): number {
+  const start = periodStart(habit, date, startOfWeek);
   const end = habit.cadence === 'weekly' ? Temporal.PlainDate.from(start).add({ days: 6 }).toString() : start;
   return logs.reduce((sum, log) => (
     log.status === 'completed' && log.log_date >= start && log.log_date <= end ? sum + log.count : sum
@@ -51,15 +55,15 @@ export function logsByDate(logs: HabitLog[]): Map<string, HabitLog> {
   return new Map(logs.map((log) => [log.log_date, log]));
 }
 
-/** The seven days of the week that starts on `monday`. */
-export function weekDates(monday: Temporal.PlainDate): Temporal.PlainDate[] {
-  return Array.from({ length: 7 }, (_, index) => monday.add({ days: index }));
+/** The seven days of the week that starts on `firstDay`. */
+export function weekDates(firstDay: Temporal.PlainDate): Temporal.PlainDate[] {
+  return Array.from({ length: 7 }, (_, index) => firstDay.add({ days: index }));
 }
 
-/** A Monday-first month grid: blanks before the 1st and after the last day so every row has seven cells. */
-export function monthCells(month: Temporal.PlainYearMonth): (Temporal.PlainDate | null)[] {
+/** A month grid respecting `startOfWeek`: blanks before the 1st and after the last day so every row has seven cells. */
+export function monthCells(month: Temporal.PlainYearMonth, startOfWeek: StartOfWeek = 'monday'): (Temporal.PlainDate | null)[] {
   const first = month.toPlainDate({ day: 1 });
-  const lead = first.dayOfWeek - 1;
+  const lead = startOfWeek === 'sunday' ? first.dayOfWeek % 7 : first.dayOfWeek - 1;
   const cells: (Temporal.PlainDate | null)[] = Array.from({ length: lead }, () => null);
   for (let day = 1; day <= month.daysInMonth; day += 1) cells.push(month.toPlainDate({ day }));
   while (cells.length % 7) cells.push(null);

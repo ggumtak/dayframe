@@ -6,7 +6,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { logicalToday } from '../../lib/dayMath.ts';
 import {
   autoKey, dayKindOn, defaultDayKind, freezePlan, habitApplies, isoWeekday, KEEP_PAST_DAYS, normalizeWeekdays, onWeekday,
-  parseWeek, shiftDate, weekdayKind, withDayKind,
+  parseWeek, releaseDatesFromAuto, shiftDate, weekdayKind, withDayKind, withWeekdayKind,
 } from './model.ts';
 
 test('weekdays are work days until the owner says otherwise', () => {
@@ -88,19 +88,46 @@ test('dayKindOn takes the logical day: before the day-start hour it is still yes
   assert.equal(dayKindOn(logicalToday('Asia/Seoul', 0, now).toString(), {}), 'rest');
 });
 
-test('setting a date keeps only what differs from the usual week, and drops long-past dates', () => {
+test('setting a date keeps only what differs from the usual week, retains up to 365 past days, and never stores past-limit dates', () => {
   const today = '2026-12-02';
+  assert.ok(KEEP_PAST_DAYS >= 365);
   let kinds = withDayKind({}, '2026-12-05', 'work', undefined, today); // a Saturday at work
   assert.deepEqual(kinds, { '2026-12-05': 'work' });
   kinds = withDayKind(kinds, '2026-12-03', 'work', undefined, today); // already a work day: nothing stored
   assert.deepEqual(kinds, { '2026-12-05': 'work' });
   kinds = withDayKind(kinds, '2026-12-05', null, undefined, today); // back to the usual week
   assert.deepEqual(kinds, {});
+  // 90 days ago (> 60 days!) is kept cleanly without dropping.
+  const ninetyDaysAgo = shiftDate(today, -90);
+  kinds = withDayKind({}, ninetyDaysAgo, 'rest', undefined, today);
+  assert.equal(kinds[ninetyDaysAgo], 'rest');
   const old = shiftDate(today, -KEEP_PAST_DAYS - 1);
+  // Attempting to store an out-of-range past date does not insert it only to drop it later.
+  assert.deepEqual(withDayKind({}, old, 'rest', undefined, today), {});
   kinds = withDayKind({ [old]: 'rest', '2027-03-01': 'rest' }, '2026-12-10', 'rest', undefined, today);
   assert.deepEqual(kinds, { '2027-03-01': 'rest', '2026-12-10': 'rest' });
   assert.equal(shiftDate('2026-12-31', 1), '2027-01-01');
   assert.equal(shiftDate('2024-03-01', -1), '2024-02-29');
+});
+
+test('withWeekdayKind prunes stale redundant overrides on that weekday and cleans built-in defaults', () => {
+  // Saturday (6) had manual override 'work'; Sunday (7) had manual override 'work'.
+  const kinds = { '2026-12-05': 'work' as const, '2026-12-06': 'work' as const };
+  // Make Saturdays work days by default: Saturday's redundant override is pruned, Sunday's remains.
+  const updated = withWeekdayKind(kinds, {}, 6, 'work');
+  assert.deepEqual(updated.week, { 6: 'work' });
+  assert.deepEqual(updated.kinds, { '2026-12-06': 'work' });
+  // Switching Saturday back to built-in 'rest' restores empty week map.
+  const reverted = withWeekdayKind(updated.kinds, updated.week, 6, 'rest');
+  assert.deepEqual(reverted.week, {});
+  assert.deepEqual(reverted.kinds, { '2026-12-06': 'work' });
+});
+
+test('releaseDatesFromAuto includes past auto-freeze dates beyond the 7-day window so changed past days unfreeze cleanly', () => {
+  const recent = ['2026-12-04', '2026-12-03'];
+  const auto = [autoKey('h1', '2026-11-15'), autoKey('h1', '2026-12-04'), autoKey('h1', '2026-12-10')];
+  const dates = releaseDatesFromAuto(recent, auto, '2026-12-04');
+  assert.deepEqual(dates.sort(), ['2026-11-15', '2026-12-03', '2026-12-04']);
 });
 
 test('a stored week keeps only weekdays 1–7 with a known kind', () => {

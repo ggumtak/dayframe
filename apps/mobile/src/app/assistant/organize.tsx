@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
 import { Button, Chip, Icon, safeBack, Sheet, Txt } from '@/components/ui';
@@ -18,7 +18,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
-import { deviceTimeZone, formatDate, formatDurationMinutes, formatTime, instantFor, Temporal, today } from '@/lib/dates';
+import { deviceTimeZone, formatDate, formatDurationMinutes, formatTime, instantFor, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Priority } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
@@ -73,6 +73,7 @@ function EditSheetForm({ draft, lists, now, onClose, onSave }: {
   draft: Draft; lists: string[]; now: Temporal.PlainDate; onClose: () => void; onSave: (draft: Draft) => void;
 }) {
   const { colors } = useTheme();
+  const { height: windowHeight } = useWindowDimensions();
   const [title, setTitle] = useState(draft.title);
   const [date, setDate] = useState<string | null>(draft.date);
   const [time, setTime] = useState(draft.minutes !== null ? timeInputText(draft.minutes) : '');
@@ -102,7 +103,10 @@ function EditSheetForm({ draft, lists, now, onClose, onSave }: {
 
   return (
     <>
-      <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 520 }} contentContainerStyle={{ gap: space.md, paddingBottom: space.sm }}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        style={{ maxHeight: Math.min(520, Math.round(windowHeight * 0.55)) }}
+        contentContainerStyle={{ gap: space.md, paddingBottom: space.sm }}>
         <TextInput
           value={title} onChangeText={setTitle} accessibilityLabel="제목" placeholder="할 일 제목" placeholderTextColor={colors.textFaint}
           style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text, fontFamily }]} />
@@ -169,8 +173,8 @@ function EditSheet({ draft, lists, now, onClose, onSave }: {
 export default function Organize() {
   const { colors } = useTheme();
   const zone = deviceTimeZone();
-  const now = today(zone);
-  const { timeFormat } = usePersonalPrefs();
+  const { timeFormat, dayStartHour } = usePersonalPrefs();
+  const now = logicalToday(zone, dayStartHour);
   const { data: projects } = useProjects();
   const { data: openTasks } = useTasks();
   const taskActions = useTaskActions();
@@ -188,10 +192,10 @@ export default function Organize() {
     const text = memo.trim();
     if (!text) return;
     const instant = Temporal.Now.instant();
-    const currentToday = instant.toZonedDateTimeISO(zone).toPlainDate();
+    const currentToday = logicalToday(zone, dayStartHour, instant);
     const result = await request.run((signal) => runAi({
       feature: 'organize', system: ORGANIZE_SYSTEM,
-      user: organizeUser(text, nowContext(instant, zone), listNames),
+      user: organizeUser(text, nowContext(instant, zone, dayStartHour), listNames),
       schema: organizeSchema(listNames, currentToday), effort: 'low', signal,
     }));
     if (result) setDrafts(result.data.map((task, index) => ({ ...task, key: index, include: true })));
@@ -260,7 +264,12 @@ export default function Organize() {
         {state.status === 'loading' ? (
           <AiLoading message="메모를 할 일로 정리하고 있습니다" onCancel={request.cancel} />
         ) : state.status === 'error' ? (
-          <AiErrorView kind={state.kind} detail={state.detail} onRetry={() => void organize()} />
+          <AiErrorView
+            kind={state.kind}
+            detail={state.detail}
+            onRetry={() => void organize()}
+            secondaryAction={{ label: '메모 수정', icon: 'edit-2', onPress: () => request.reset() }}
+          />
         ) : preview ? (
           <>
             {!drafts.length ? (

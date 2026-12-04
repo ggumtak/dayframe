@@ -1,17 +1,27 @@
+import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Icon, IconButton, safeBack, Txt } from '@/components/ui';
+import { queryClient } from '@/data/client';
 import { useHabitActions, useHabits } from '@/data/habits';
-import { nextPosition, useProjects, useTaskActions, useTasks } from '@/data/tasks';
+import { keys } from '@/data/keys';
+import { hideTasks, nextDueAfterComplete, nextPosition, unhideTasks, useProjects, useTaskActions, useTasks, withDescendants } from '@/data/tasks';
 import { appendChat, askChat } from '@/features/ai/askChat';
 import { runAi } from '@/features/ai/client';
 import { AiErrorView, AiLoading, AiScreen, KeyGate, Toggle, UsageLine } from '@/features/ai/components';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { PRIORITY_LABEL } from '@/features/ai/labels';
-import { COMMAND_SYSTEM, type CommandHabitInput, type CommandTaskInput, commandUser } from '@/features/ai/prompts';
+import {
+  buildCommandTaskTree,
+  collectCommandTaskIds,
+  COMMAND_SYSTEM,
+  type CommandHabitInput,
+  type CommandTaskInput,
+  commandUser,
+} from '@/features/ai/prompts';
 import { type CommandAction, type CommandActionKind, type CommandReply, commandSchema } from '@/features/ai/schemas';
 import { nowContext, parseHHMM, parseIsoDate } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
@@ -27,10 +37,25 @@ import { type ReminderOverrides, setTaskReminder, useReminderOverrides } from '@
 import { saveHabitReminder } from '@/features/reminders/ReminderChips';
 import type { StartOfWeek, TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { completionPlan } from '@/features/tasks/completionPlan';
+import { deferDelete } from '@/features/tasks/pendingDeletes';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
-import { setTaskLink } from '@/features/tasks/taskLinks';
-import { schedulePatch } from '@/features/tasks/useTaskFlow';
-import { deviceTimeZone, dueDate, dueMinutes, formatDate, formatDurationMinutes, formatTime, instantFor, Temporal, today } from '@/lib/dates';
+import { PriorityPicker } from '@/features/tasks/PriorityPicker';
+import type { TaskLink } from '@/features/tasks/taskChain';
+import { taskLinks } from '@/features/tasks/taskLinks';
+import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
+import { schedulePatch, useTaskFlow } from '@/features/tasks/useTaskFlow';
+import {
+  deviceTimeZone,
+  dueDate,
+  dueMinutes,
+  formatDate,
+  formatDurationMinutes,
+  formatTime,
+  instantFor,
+  logicalToday,
+  Temporal,
+} from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, Task, TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
@@ -334,60 +359,277 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
   return { title: existing?.name ?? '습관', detail, priority: null, subtasks: [], danger: false };
 }
 
-function ActionPreviewRow({
-  draft,
-  summary,
-  onToggle,
+function formatMessageTime(
+  at: number,
+  zone: string,
+  now: Temporal.PlainDate,
+  timeFormat: TimeFormat,
+  dayStartHour: number,
+): string {
+  try {
+    const instant = Temporal.Instant.fromEpochMilliseconds(Math.round(at));
+    const zoned = instant.toZonedDateTimeISO(zone);
+    const logical = logicalToday(zone, dayStartHour, instant);
+    const clock = formatTime(zoned.hour * 60 + zoned.minute, timeFormat);
+    return logical.equals(now) ? clock : `${formatDate(logical, now)} ${clock}`;
+  } catch {
+    return '';
+  }
+}
+
+function InlineAddTaskEditor({
+  action,
+  now,
+  listNames,
+  onChange,
+  onDone,
 }: {
-  draft: DraftAction;
-  summary: ActionSummary;
-  onToggle: () => void;
+  action: CommandAction;
+  now: Temporal.PlainDate;
+  listNames: string[];
+  onChange: (next: CommandAction) => void;
+  onDone: () => void;
 }) {
   const { colors } = useTheme();
-  const tagTextColor = summary.danger ? colors.danger : colors.textMuted;
+  const [timeText, setTimeText] = useState(typeof action.minutes === 'number' ? timeInputText(action.minutes) : '');
+  const titleText = action.title ?? '';
+  const titleEmpty = !titleText.trim();
+  const parsedTime = timeText.trim() ? parseTimeInput(timeText) : null;
+  const timeBad = !!timeText.trim() && parsedTime === null;
+
+  const currentDate = action.date && action.date !== 'clear' ? action.date : null;
+  const quickDays = [0, 1, 2].map((offset) => now.add({ days: offset }));
+  const customDate = currentDate && !quickDays.some((day) => day.toString() === currentDate) ? parseIsoDate(currentDate) : null;
+  const currentList = action.list && action.list !== 'inbox' ? action.list : null;
+
+  const handleTimeChange = (value: string) => {
+    setTimeText(value);
+    const trimmed = value.trim();
+    if (!trimmed) {
+      onChange({ ...action, minutes: null });
+      return;
+    }
+    const parsed = parseTimeInput(trimmed);
+    if (parsed !== null) {
+      onChange({
+        ...action,
+        minutes: parsed,
+        date: currentDate ?? now.toString(),
+      });
+    }
+  };
+
+  const updateSubtask = (index: number, value: string) => {
+    const next = action.subtasks.slice();
+    next[index] = value;
+    onChange({ ...action, subtasks: next });
+  };
+
+  const removeSubtask = (index: number) => {
+    onChange({ ...action, subtasks: action.subtasks.filter((_, idx) => idx !== index) });
+  };
+
+  const addSubtask = () => {
+    onChange({ ...action, subtasks: [...action.subtasks, ''] });
+  };
 
   return (
-    <Pressable
-      accessibilityRole="checkbox"
-      accessibilityState={{ checked: draft.include }}
-      accessibilityLabel={`${KIND_LABEL[draft.action.kind]} ${summary.title}`}
-      onPress={onToggle}
-      style={[styles.row, { borderBottomColor: colors.border, opacity: draft.include ? 1 : 0.55 }]}>
-      <Toggle on={draft.include} onPress={onToggle} label={`${summary.title} 선택`} />
-      <View style={{ flex: 1, gap: 4 }}>
-        <View style={styles.rowTitleLine}>
-          <View style={[styles.tag, { backgroundColor: colors.surfaceMuted }]}>
-            <Txt variant="caption" style={{ color: tagTextColor, fontWeight: '600' }}>
-              {KIND_LABEL[draft.action.kind]}
-            </Txt>
-          </View>
-          <Txt variant="bodyStrong" style={{ flex: 1 }} numberOfLines={2}>
-            {summary.title}
-          </Txt>
+    <View style={[styles.inlineEditor, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
+      <View style={styles.inlineField}>
+        <Txt variant="caption" tone="muted">제목</Txt>
+        <TextInput
+          value={titleText}
+          onChangeText={(value) => onChange({ ...action, title: value })}
+          accessibilityLabel="할 일 제목"
+          placeholder="할 일 제목"
+          placeholderTextColor={colors.textFaint}
+          style={[
+            styles.inlineInput,
+            { backgroundColor: colors.surface, color: colors.text, borderColor: titleEmpty ? colors.danger : colors.border, fontFamily },
+          ]} />
+        {titleEmpty ? <Txt variant="caption" tone="danger">제목을 입력해 주세요.</Txt> : null}
+      </View>
+
+      <View style={styles.inlineField}>
+        <Txt variant="caption" tone="muted">날짜</Txt>
+        <View style={styles.inlineChips}>
+          <Chip
+            label="날짜 없음"
+            selected={!currentDate}
+            onPress={() => {
+              setTimeText('');
+              onChange({ ...action, date: null, minutes: null });
+            }} />
+          {customDate ? <Chip label={formatDate(customDate, now)} selected onPress={() => {}} /> : null}
+          {quickDays.map((day) => (
+            <Chip
+              key={day.toString()}
+              label={formatDate(day, now)}
+              selected={currentDate === day.toString()}
+              onPress={() => onChange({ ...action, date: day.toString() })} />
+          ))}
         </View>
-        {summary.priority || summary.detail ? (
-          <View style={styles.metaLine}>
-            {summary.priority ? (
-              <View style={styles.priorityMeta}>
-                <PriorityMark priority={summary.priority} trailingSpace={false} style={type.caption} />
-                <Txt variant="caption" tone="muted">{PRIORITY_LABEL[summary.priority]}</Txt>
-              </View>
-            ) : null}
-            {summary.detail ? (
-              <Txt variant="caption" tone={summary.danger ? 'danger' : 'muted'}>
-                {summary.detail}
-              </Txt>
-            ) : null}
+      </View>
+
+      <View style={styles.inlineField}>
+        <Txt variant="caption" tone="muted">시간</Txt>
+        <TextInput
+          value={timeText}
+          onChangeText={handleTimeChange}
+          accessibilityLabel="할 일 시간"
+          placeholder="예: 19:00, 오후 7시 (비워 두면 종일)"
+          placeholderTextColor={colors.textFaint}
+          keyboardType="numbers-and-punctuation"
+          style={[
+            styles.inlineInput,
+            { backgroundColor: colors.surface, color: colors.text, borderColor: timeBad ? colors.danger : colors.border, fontFamily },
+          ]} />
+        {timeBad ? <Txt variant="caption" tone="danger">시간 형식이 올바르지 않습니다. 19:00처럼 입력해 주세요.</Txt> : null}
+      </View>
+
+      <View style={styles.inlineField}>
+        <Txt variant="caption" tone="muted">우선순위</Txt>
+        <PriorityPicker
+          value={action.priority ?? 4}
+          onChange={(next) => {
+            haptic.tap();
+            onChange({ ...action, priority: next });
+          }} />
+      </View>
+
+      {listNames.length > 0 ? (
+        <View style={styles.inlineField}>
+          <Txt variant="caption" tone="muted">목록</Txt>
+          <View style={styles.inlineChips}>
+            <Chip label="미분류" selected={!currentList} onPress={() => onChange({ ...action, list: null })} />
+            {listNames.map((name) => (
+              <Chip key={name} label={name} selected={currentList === name} onPress={() => onChange({ ...action, list: name })} />
+            ))}
           </View>
-        ) : null}
-        {summary.subtasks.map((sub, idx) => (
-          <View key={`${sub}-${idx}`} style={styles.sub}>
-            <View style={[styles.subDot, { borderColor: colors.textFaint }]} />
-            <Txt variant="small" tone="muted" style={{ flex: 1 }}>{sub}</Txt>
+        </View>
+      ) : null}
+
+      <View style={styles.inlineField}>
+        <View style={styles.inlineSubHeader}>
+          <Txt variant="caption" tone="muted">하위 작업</Txt>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="하위 작업 추가"
+            hitSlop={6}
+            onPress={addSubtask}
+            style={({ pressed }) => [styles.inlineAddSub, pressed && { opacity: 0.7 }]}>
+            <Icon name="plus" size={13} color={colors.accentText} />
+            <Txt variant="caption" tone="accent">추가</Txt>
+          </Pressable>
+        </View>
+        {action.subtasks.map((sub, idx) => (
+          <View key={idx} style={styles.inlineSubRow}>
+            <TextInput
+              value={sub}
+              onChangeText={(value) => updateSubtask(idx, value)}
+              accessibilityLabel={`하위 작업 ${idx + 1}`}
+              placeholder="하위 작업 제목"
+              placeholderTextColor={colors.textFaint}
+              style={[
+                styles.inlineInput,
+                styles.inlineSubInput,
+                { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border, fontFamily },
+              ]} />
+            <IconButton name="x" size={16} label={`하위 작업 ${idx + 1} 삭제`} color={colors.textFaint} onPress={() => removeSubtask(idx)} />
           </View>
         ))}
       </View>
-    </Pressable>
+
+      <View style={styles.inlineFooter}>
+        <Button label="편집 닫기" kind="ghost" onPress={onDone} />
+      </View>
+    </View>
+  );
+}
+
+function ActionPreviewRow({
+  draft,
+  summary,
+  now,
+  listNames,
+  onToggle,
+  onChangeAction,
+}: {
+  draft: DraftAction;
+  summary: ActionSummary;
+  now: Temporal.PlainDate;
+  listNames: string[];
+  onToggle: () => void;
+  onChangeAction?: (next: CommandAction) => void;
+}) {
+  const { colors } = useTheme();
+  const [editing, setEditing] = useState(false);
+  const tagTextColor = summary.danger ? colors.danger : colors.textMuted;
+  const editable = draft.action.kind === 'add_task' && !!onChangeAction;
+
+  return (
+    <View style={[styles.rowWrap, { borderBottomColor: colors.border, opacity: draft.include ? 1 : 0.55 }]}>
+      <View style={styles.row}>
+        <Toggle on={draft.include} onPress={onToggle} label={`${summary.title} 선택`} />
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: draft.include }}
+          accessibilityLabel={`${KIND_LABEL[draft.action.kind]} ${summary.title}`}
+          onPress={onToggle}
+          style={{ flex: 1, gap: 4 }}>
+          <View style={styles.rowTitleLine}>
+            <View style={[styles.tag, { backgroundColor: colors.surfaceMuted }]}>
+              <Txt variant="caption" style={{ color: tagTextColor, fontWeight: '600' }}>
+                {KIND_LABEL[draft.action.kind]}
+              </Txt>
+            </View>
+            <Txt variant="bodyStrong" style={{ flex: 1 }} numberOfLines={2}>
+              {summary.title}
+            </Txt>
+          </View>
+          {summary.priority || summary.detail ? (
+            <View style={styles.metaLine}>
+              {summary.priority ? (
+                <View style={styles.priorityMeta}>
+                  <PriorityMark priority={summary.priority} trailingSpace={false} style={type.caption} />
+                  <Txt variant="caption" tone="muted">{PRIORITY_LABEL[summary.priority]}</Txt>
+                </View>
+              ) : null}
+              {summary.detail ? (
+                <Txt variant="caption" tone={summary.danger ? 'danger' : 'muted'}>
+                  {summary.detail}
+                </Txt>
+              ) : null}
+            </View>
+          ) : null}
+          {!editing ? summary.subtasks.filter((sub) => sub.trim()).map((sub, idx) => (
+            <View key={`${sub}-${idx}`} style={styles.sub}>
+              <View style={[styles.subDot, { borderColor: colors.textFaint }]} />
+              <Txt variant="small" tone="muted" style={{ flex: 1 }}>{sub}</Txt>
+            </View>
+          )) : null}
+        </Pressable>
+        {editable ? (
+          <IconButton
+            name={editing ? 'chevron-up' : 'edit-2'}
+            size={16}
+            label={editing ? `${summary.title} 편집 닫기` : `${summary.title} 고치기`}
+            color={editing ? colors.accentText : colors.textFaint}
+            onPress={() => {
+              haptic.tap();
+              setEditing((open) => !open);
+            }} />
+        ) : null}
+      </View>
+      {editing && editable ? (
+        <InlineAddTaskEditor
+          action={draft.action}
+          now={now}
+          listNames={listNames}
+          onChange={onChangeAction}
+          onDone={() => setEditing(false)} />
+      ) : null}
+    </View>
   );
 }
 
@@ -396,21 +638,23 @@ export default function AskAssistant() {
   const { colors } = useTheme();
   const isFocused = useScreenFocused();
   const zone = deviceTimeZone();
-  const now = today(zone);
-  const { timeFormat, startOfWeek } = usePersonalPrefs();
+  const { timeFormat, startOfWeek, dayStartHour } = usePersonalPrefs();
+  const now = logicalToday(zone, dayStartHour);
   const { data: projects, isPending: projectsPending } = useProjects();
   const { data: openTasks, isPending: tasksPending } = useTasks();
   const { data: allHabits, isPending: habitsPending } = useHabits();
   const habitMeta = useHabitMetaMap();
   const overrides = useReminderOverrides();
   const taskActions = useTaskActions();
+  const taskFlow = useTaskFlow();
   const habitActions = useHabitActions();
   const { ready: keyReady, hasKey } = useAiKeyStatus();
   const request = useAiRequest<CommandReply>();
 
   const { q, text: carried } = useLocalSearchParams<{ q?: string; text?: string }>();
   const initialQuery = typeof q === 'string' && q.trim() ? q.trim() : '';
-  const [promptText, setPromptText] = useState(initialQuery || (typeof carried === 'string' ? carried : ''));
+  const carriedText = typeof carried === 'string' ? carried : '';
+  const [promptText, setPromptText] = useState(initialQuery || carriedText);
   const history = askChat.useValue();
   const [visibleCount, setVisibleCount] = useState(40);
   const [pending, setPending] = useState('');
@@ -418,6 +662,7 @@ export default function AskAssistant() {
   const scrollRef = useRef<ScrollViewInstance>(null);
   const followEnd = useRef(true);
   const busy = useRef(false);
+  const conversationGenRef = useRef(0);
   const lastSubmitRef = useRef<{ text: string; previewOnly: boolean } | null>(null);
   const appliedActions = useRef(new WeakSet<CommandAction>());
   const [drafts, setDrafts] = useState<DraftAction[] | null>(null);
@@ -438,15 +683,9 @@ export default function AskAssistant() {
   const knownHabitIds = useMemo(() => new Set(habits.map((habit) => habit.id)), [habits]);
   const duplicateHabitIds = useMemo(() => sharedNameIds(habits), [habits]);
 
-  const contextTasks = useMemo<CommandTaskInput[]>(() => {
-    const prioritized = activeTasks.slice().sort((a, b) => {
-      if (a.due_at && b.due_at) return a.due_at < b.due_at ? -1 : a.due_at > b.due_at ? 1 : a.priority - b.priority;
-      if (a.due_at) return -1;
-      if (b.due_at) return 1;
-      return a.priority - b.priority;
-    }).slice(0, MAX_CONTEXT_TASKS);
-
-    return prioritized.map((task) => ({
+  const contextTasks = useMemo<CommandTaskInput[]>(() => buildCommandTaskTree(
+    activeTasks,
+    (task) => ({
       id: task.id,
       title: task.title,
       dueDate: dueDate(task)?.toString() ?? null,
@@ -455,8 +694,9 @@ export default function AskAssistant() {
       priority: task.priority,
       list: task.project_id ? projectById.get(task.project_id) ?? null : null,
       reminder: overrides.tasks[task.id] ?? null,
-    }));
-  }, [activeTasks, projectById, overrides.tasks]);
+    }),
+    MAX_CONTEXT_TASKS,
+  ), [activeTasks, projectById, overrides.tasks]);
 
   const contextHabits = useMemo<CommandHabitInput[]>(() => habits.map((habit) => {
     const meta = habitMeta[habit.id];
@@ -506,24 +746,33 @@ export default function AskAssistant() {
       if (autoChat) appendChat({ role: 'user', text: autoChat.userText }, { role: 'assistant', text: autoChat.assistantReply });
       return;
     }
-    const todayNow = today(zone);
+    const todayNow = logicalToday(zone, dayStartHour);
+    const eligible = actions.filter((action) => !appliedActions.current.has(action));
+    const singleFlowAction = eligible.length === 1
+      && (eligible[0].kind === 'complete_task' || eligible[0].kind === 'delete_task');
     const applied: string[] = [];
     const appliedKinds: CommandActionKind[] = [];
     const placed = new Map<string, number>();
     const undoSteps: (() => void)[] = [];
+    const dismissSteps: (() => void)[] = [];
+    const completedInBatch = new Set<string>();
+    const deletedInBatch = new Set<string>();
     let appliedCount = 0;
     let allUndoable = true;
     let hadHabitDelete = false;
+    let flowHandledToast = false;
 
-    for (const action of actions) {
-      if (appliedActions.current.has(action)) continue;
+    for (const action of eligible) {
       const countBefore = appliedCount;
       const liveMeta = getHabitMetaMap();
       const summary = describeAction(action, {
         taskById, habitById, habitMeta: liveMeta, duplicateHabitIds, overrides, now: todayNow, timeFormat, startOfWeek,
       });
 
-      if (action.kind === 'add_task' && action.title) {
+      if (action.kind === 'add_task') {
+        const cleanTitle = action.title?.trim();
+        if (!cleanTitle) continue;
+        const cleanSubtasks = action.subtasks.map((sub) => sub.trim()).filter(Boolean);
         const projectId = action.list && action.list !== 'inbox' ? projectByName.get(action.list) ?? null : null;
         const slot = projectId ?? '';
         const base = placed.get(slot)
@@ -533,7 +782,7 @@ export default function AskAssistant() {
         const minutes = typeof action.minutes === 'number' ? action.minutes : null;
         const parentId = taskActions.create({
           input: {
-            title: action.title,
+            title: cleanTitle,
             priority: action.priority ?? 4,
             timezone: zone,
             position: base,
@@ -543,7 +792,7 @@ export default function AskAssistant() {
             ...(action.notes ? { notes: action.notes } : {}),
           },
         });
-        action.subtasks.forEach((subTitle, index) => {
+        cleanSubtasks.forEach((subTitle, index) => {
           taskActions.create({
             input: { title: subTitle, priority: 4, timezone: zone, position: (index + 1) * 1024, parent_task_id: parentId },
           });
@@ -650,22 +899,71 @@ export default function AskAssistant() {
         }
       } else if (action.kind === 'complete_task' && action.taskId) {
         const existing = taskById.get(action.taskId);
-        if (!existing) continue;
-        taskActions.complete(existing);
-        if (!existing.recurrence_rule) {
-          undoSteps.push(() => taskActions.reopen(existing));
+        if (!existing || completedInBatch.has(existing.id)) continue;
+        if (singleFlowAction) {
+          const appliedLine = [KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · ');
+          taskFlow.complete(existing, {
+            onUndo: () => appendChat({ role: 'assistant', text: '실행을 취소했어요.\n' + appliedLine }),
+          });
+          completedInBatch.add(existing.id);
+          flowHandledToast = true;
+          appliedCount += 1;
         } else {
-          allUndoable = false;
+          const openSnapshot = queryClient.getQueryData<Task[]>(keys.tasks) ?? activeTasks;
+          const completedSnapshot = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
+          const plan = completionPlan([existing], openSnapshot, completedSnapshot);
+          const toComplete = plan.complete.filter((item) => !completedInBatch.has(item.id));
+          if (!toComplete.length) continue;
+          const nextById = new Map(toComplete.map((item) => [item.id, nextDueAfterComplete(item)]));
+          for (const item of toComplete) {
+            completedInBatch.add(item.id);
+            taskActions.complete(item);
+          }
+          for (const child of plan.reopen) taskActions.reopen(child);
+          undoSteps.push(() => {
+            for (const item of toComplete) taskFlow.uncomplete(item, item.due_at, nextById.get(item.id));
+            for (const child of plan.reopen) taskActions.complete(child);
+          });
+          appliedCount += 1;
         }
-        appliedCount += 1;
       } else if (action.kind === 'delete_task' && action.taskId) {
         const existing = taskById.get(action.taskId);
-        if (!existing) continue;
-        taskActions.remove(existing.id);
-        setTaskReminder(existing.id, null);
-        setTaskLink(existing.id, undefined);
-        allUndoable = false;
-        appliedCount += 1;
+        if (!existing || deletedInBatch.has(existing.id)) continue;
+        if (singleFlowAction) {
+          taskFlow.remove(existing);
+          deletedInBatch.add(existing.id);
+          flowHandledToast = true;
+          appliedCount += 1;
+        } else {
+          const openSnapshot = queryClient.getQueryData<Task[]>(keys.tasks) ?? activeTasks;
+          const ids = [...withDescendants(openSnapshot, existing.id)].filter((id) => !deletedInBatch.has(id));
+          if (!ids.length) continue;
+          ids.forEach((id) => deletedInBatch.add(id));
+          const deletedSet = new Set(ids);
+          hideTasks(ids);
+          const pendingDelete = deferDelete([existing.id], taskActions.remove);
+          undoSteps.push(() => {
+            pendingDelete.undo();
+            unhideTasks(ids);
+          });
+          dismissSteps.push(() => {
+            pendingDelete.commit();
+            taskLinks.set((previous) => {
+              let changed = false;
+              const next: Record<string, TaskLink> = {};
+              for (const [ownerId, link] of Object.entries(previous)) {
+                if (deletedSet.has(ownerId) || (link.kind === 'task' && deletedSet.has(link.id))) {
+                  changed = true;
+                  continue;
+                }
+                next[ownerId] = link;
+              }
+              return changed ? next : previous;
+            });
+            for (const id of ids) setTaskReminder(id, null);
+          });
+          appliedCount += 1;
+        }
       } else if (action.kind === 'add_habit' && action.title) {
         const cadence = action.habitCadence ?? 'daily';
         const maxTarget = cadence === 'weekly' ? 7 : 20;
@@ -845,6 +1143,8 @@ export default function AskAssistant() {
       appendChat({ role: 'assistant', text: '반영했어요.\n' + applied.join('\n') });
     }
 
+    if (flowHandledToast) return;
+
     const onlyDeletes = appliedKinds.every((kind) => kind === 'delete_habit' || kind === 'delete_task');
     const toastMessage = onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
     if (allUndoable && undoSteps.length > 0) {
@@ -854,8 +1154,10 @@ export default function AskAssistant() {
           undoSteps.forEach((step) => step());
           appendChat({ role: 'assistant', text: '실행을 취소했어요.\n' + applied.join('\n') });
         },
+        ...(dismissSteps.length > 0 ? { onDismiss: () => dismissSteps.forEach((step) => step()) } : {}),
       });
     } else {
+      dismissSteps.forEach((step) => step());
       showToast(toastMessage);
     }
   };
@@ -863,6 +1165,7 @@ export default function AskAssistant() {
   const submit = async (override?: string, previewOnly = false) => {
     const text = (override ?? promptText).trim();
     if (!text || busy.current) return;
+    const gen = ++conversationGenRef.current;
     busy.current = true;
     followEnd.current = true;
     lastSubmitRef.current = { text, previewOnly };
@@ -870,11 +1173,11 @@ export default function AskAssistant() {
     setPending(text);
     setPromptText('');
     const currentInstant = Temporal.Now.instant();
-    const currentToday = currentInstant.toZonedDateTimeISO(zone).toPlainDate();
+    const currentToday = logicalToday(zone, dayStartHour, currentInstant);
     const result = await request.run((signal) => runAi({
       feature: 'ask',
       system: COMMAND_SYSTEM,
-      user: commandUser(text, nowContext(currentInstant, zone), {
+      user: commandUser(text, nowContext(currentInstant, zone, dayStartHour), {
         listNames,
         tasks: contextTasks,
         habits: contextHabits,
@@ -882,13 +1185,14 @@ export default function AskAssistant() {
       }),
       schema: commandSchema({
         listNames,
-        taskIds: contextTasks.map((task) => task.id),
+        taskIds: collectCommandTaskIds(contextTasks),
         habitIds: contextHabits.map((habit) => habit.id),
         today: currentToday,
       }),
       effort: 'medium',
       signal,
     }));
+    if (conversationGenRef.current !== gen) return;
     busy.current = false;
     setPending('');
     if (!result) {
@@ -918,13 +1222,53 @@ export default function AskAssistant() {
     }
   };
 
-  const autoSubmitted = useRef(false);
+  useEffect(() => () => {
+    conversationGenRef.current += 1;
+  }, []);
+
+  const lastCarriedRef = useRef(carriedText);
   useEffect(() => {
-    if (autoSubmitted.current || !initialQuery || !keyReady || !hasKey || tasksPending || habitsPending || projectsPending) return;
-    autoSubmitted.current = true;
-    void submit(initialQuery, true);
+    if (carriedText === lastCarriedRef.current) return;
+    if (!carriedText) {
+      lastCarriedRef.current = carriedText;
+      return;
+    }
+    const timer = setTimeout(() => {
+      lastCarriedRef.current = carriedText;
+      conversationGenRef.current += 1;
+      request.cancel();
+      busy.current = false;
+      setPending('');
+      setDrafts(null);
+      setPromptText(carriedText);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [carriedText, request]);
+
+  const lastSubmittedQueryRef = useRef('');
+  useEffect(() => {
+    if (!initialQuery || initialQuery === lastSubmittedQueryRef.current) return;
+    if (!keyReady || !hasKey || tasksPending || habitsPending || projectsPending) return;
+    const timer = setTimeout(() => {
+      lastSubmittedQueryRef.current = initialQuery;
+      if (busy.current) {
+        conversationGenRef.current += 1;
+        request.cancel();
+        busy.current = false;
+        setPending('');
+      }
+      void submit(initialQuery, true);
+    }, 0);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialQuery, keyReady, hasKey, tasksPending, habitsPending, projectsPending]);
+
+  const loading = state.status === 'loading';
+  const showDrafts = !loading && !!drafts?.length;
+  const hasInvalidChosen = chosen.some((draft) => draft.action.kind === 'add_task' && !draft.action.title?.trim());
+  const hasHabitDelete = chosen.some((draft) => draft.action.kind === 'delete_habit');
+  const hasDelete = chosen.some((draft) => draft.action.kind === 'delete_habit' || draft.action.kind === 'delete_task');
+  const allDelete = chosen.length > 0 && chosen.every((draft) => draft.action.kind === 'delete_habit' || draft.action.kind === 'delete_task');
 
   useKeyHandler(
     (event) => {
@@ -932,7 +1276,7 @@ export default function AskAssistant() {
       if (matchesCombo(event, 'mod+enter')) {
         if (!event.repeat) {
           if (promptText.trim() && !busy.current) void submit();
-          else if (!busy.current && chosen.length) apply(chosen.map((draft) => draft.action));
+          else if (!busy.current && chosen.length && !hasInvalidChosen) apply(chosen.map((draft) => draft.action));
         }
         return true;
       }
@@ -945,12 +1289,6 @@ export default function AskAssistant() {
     { priority: KEY_PRIORITY.screen, enabled: isFocused },
   );
 
-  const loading = state.status === 'loading';
-  const showDrafts = !loading && !!drafts?.length;
-  const hasHabitDelete = chosen.some((draft) => draft.action.kind === 'delete_habit');
-  const hasDelete = chosen.some((draft) => draft.action.kind === 'delete_habit' || draft.action.kind === 'delete_task');
-  const allDelete = chosen.length > 0 && chosen.every((draft) => draft.action.kind === 'delete_habit' || draft.action.kind === 'delete_task');
-
   const retryLast = () => {
     const last = lastSubmitRef.current;
     if (last) void submit(last.text, last.previewOnly);
@@ -958,11 +1296,25 @@ export default function AskAssistant() {
   };
 
   const clearHistory = () => {
+    conversationGenRef.current += 1;
+    request.cancel();
+    busy.current = false;
+    setPending('');
+    lastSubmitRef.current = null;
     askChat.set([]);
     setDrafts(null);
-    request.reset();
     setVisibleCount(40);
     showToast('대화를 지웠습니다.');
+  };
+
+  const copyMessage = async (text: string) => {
+    try {
+      await Clipboard.setStringAsync(text);
+      haptic.tap();
+      showToast('답변을 복사했습니다.');
+    } catch {
+      showToast('답변을 복사하지 못했습니다.', { tone: 'error' });
+    }
   };
 
   const footer = (
@@ -1002,21 +1354,39 @@ export default function AskAssistant() {
                 setVisibleCount((count) => count + 40);
               }} />
           ) : null}
-          {history.slice(-visibleCount).map((message) => (
-            <View
-              key={message.id}
-              style={[
-                styles.bubble,
-                message.role === 'user'
-                  ? { alignSelf: 'flex-end', backgroundColor: colors.accentRamp[0] }
-                  : { alignSelf: 'flex-start', backgroundColor: colors.surfaceMuted },
-              ]}>
-              <Txt variant="caption" tone="muted">{message.role === 'user' ? '나' : 'AI 비서'}</Txt>
-              <Txt selectable variant="body">{message.text}</Txt>
-            </View>
-          ))}
+          {history.slice(-visibleCount).map((message) => {
+            const stamp = formatMessageTime(message.at, zone, now, timeFormat, dayStartHour);
+            return (
+              <View
+                key={message.id}
+                style={[
+                  styles.bubble,
+                  message.role === 'user'
+                    ? { alignSelf: 'flex-end', backgroundColor: colors.accentSoft }
+                    : { alignSelf: 'flex-start', backgroundColor: colors.surfaceMuted },
+                ]}>
+                <View style={styles.bubbleHeader}>
+                  <View style={styles.bubbleMeta}>
+                    <Txt variant="caption" tone="muted">{message.role === 'user' ? '나' : 'AI 비서'}</Txt>
+                    {stamp ? <Txt variant="caption" tone="faint" tabular>{stamp}</Txt> : null}
+                  </View>
+                  {message.role === 'assistant' ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="AI 답변 복사"
+                      hitSlop={8}
+                      onPress={() => void copyMessage(message.text)}
+                      style={({ pressed }) => [styles.copyBtn, pressed && { opacity: 0.6 }]}>
+                      <Icon name="copy" size={14} color={colors.textFaint} />
+                    </Pressable>
+                  ) : null}
+                </View>
+                <Txt selectable variant="body">{message.text}</Txt>
+              </View>
+            );
+          })}
           {pending ? (
-            <View style={[styles.bubble, { alignSelf: 'flex-end', backgroundColor: colors.accentRamp[0] }]}>
+            <View style={[styles.bubble, { alignSelf: 'flex-end', backgroundColor: colors.accentSoft }]}>
               <Txt variant="caption" tone="muted">나</Txt>
               <Txt>{pending}</Txt>
             </View>
@@ -1029,10 +1399,13 @@ export default function AskAssistant() {
                 <ActionPreviewRow
                   key={draft.key}
                   draft={draft}
+                  now={now}
+                  listNames={listNames}
                   summary={describeAction(draft.action, {
                     taskById, habitById, habitMeta, duplicateHabitIds, overrides, now, timeFormat, startOfWeek,
                   })}
-                  onToggle={() => setDrafts((list) => list?.map((item) => (item.key === draft.key ? { ...item, include: !item.include } : item)) ?? null)} />
+                  onToggle={() => setDrafts((list) => list?.map((item) => (item.key === draft.key ? { ...item, include: !item.include } : item)) ?? null)}
+                  onChangeAction={(nextAction) => setDrafts((list) => list?.map((item) => (item.key === draft.key ? { ...item, action: nextAction } : item)) ?? null)} />
               ))}
               {hasHabitDelete ? (
                 <View style={[styles.dangerBanner, { backgroundColor: colors.dangerSoft }]}>
@@ -1047,7 +1420,7 @@ export default function AskAssistant() {
                 <Button
                   label={!chosen.length ? '선택한 항목 없음' : allDelete ? `선택한 ${chosen.length}개 삭제` : `선택한 ${chosen.length}개 적용`}
                   kind={hasDelete ? 'danger' : 'primary'}
-                  disabled={!chosen.length}
+                  disabled={!chosen.length || hasInvalidChosen}
                   onPress={() => apply(chosen.map((draft) => draft.action))}
                   style={{ flex: 1.6 }} />
               </View>
@@ -1077,15 +1450,28 @@ const styles = StyleSheet.create({
   textInput: { flex: 1, minHeight: 44, maxHeight: 128, borderRadius: radius.md, padding: space.sm, fontSize: 16 },
   chat: { padding: space.lg, gap: space.md },
   bubble: { maxWidth: '92%', padding: space.md, borderRadius: radius.lg, gap: space.xs },
+  bubbleHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
+  bubbleMeta: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  copyBtn: { padding: 2, borderRadius: radius.sm },
   examples: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   drafts: { gap: space.sm },
   draftActions: { flexDirection: 'row', gap: space.sm },
   dangerBanner: { flexDirection: 'row', alignItems: 'center', gap: space.sm, padding: space.md, borderRadius: radius.md },
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingVertical: space.md, borderBottomWidth: StyleSheet.hairlineWidth },
+  rowWrap: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: space.md, gap: space.sm },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
   rowTitleLine: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   tag: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.sm },
   metaLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.sm, rowGap: 2 },
   priorityMeta: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   sub: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: 2 },
   subDot: { width: 10, height: 10, borderRadius: 3, borderWidth: 1.5 },
+  inlineEditor: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, padding: space.md, gap: space.sm },
+  inlineField: { gap: 4 },
+  inlineInput: { borderRadius: radius.sm, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: space.sm, paddingVertical: 8, fontSize: 15 },
+  inlineChips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
+  inlineSubHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  inlineAddSub: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 4, paddingVertical: 2 },
+  inlineSubRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  inlineSubInput: { flex: 1 },
+  inlineFooter: { alignItems: 'flex-end' },
 });

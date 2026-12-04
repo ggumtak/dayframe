@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { Button, Card, Chip, Icon, IconButton, Sheet, Txt } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
@@ -8,21 +8,22 @@ import { fontFamily, radius, space, useTheme } from '@/theme';
 
 import { addBreakIdea, BREAK_IDEA_SAMPLES, breakIdeas, removeBreakIdea, restoreBreakIdea } from './store';
 
-// What was ticked off, by break (its end time), so leaving the tab and coming back keeps the ticks.
-const tickedByBreak = new Map<number, string[]>();
+// What was ticked off, by break key, so leaving the tab or extending the break keeps the ticks.
+const tickedByBreak = new Map<string | number, string[]>();
 
 /** 집중 during a break: the list of things to do on it, each ticked off with a tap. */
-export function BreakIdeasCard({ restEndsAt }: { restEndsAt: number }) {
+export function BreakIdeasCard({ restEndsAt, breakKey }: { restEndsAt: number; breakKey?: string | number }) {
   const { colors } = useTheme();
   const list = breakIdeas.useValue();
   const [editing, setEditing] = useState(false);
-  // The parent keys this card by `restEndsAt`, so a new break starts with a clean list.
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set(tickedByBreak.get(restEndsAt) ?? []));
+  const key = breakKey ?? restEndsAt;
+  // The parent keys this card by the break identifier, so a new break starts with a clean list.
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set(tickedByBreak.get(key) ?? []));
   const toggle = (id: string) => {
     const next = new Set(ticked);
     if (next.has(id)) next.delete(id); else next.add(id);
     tickedByBreak.clear();
-    tickedByBreak.set(restEndsAt, [...next]);
+    tickedByBreak.set(key, [...next]);
     setTicked(next);
   };
   return (
@@ -59,8 +60,10 @@ export function BreakIdeasCard({ restEndsAt }: { restEndsAt: number }) {
 /** Adds and removes the things to do on a break. */
 export function BreakIdeasSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { colors } = useTheme();
+  const { height: windowHeight } = useWindowDimensions();
   const list = breakIdeas.useValue();
   const [draft, setDraft] = useState('');
+  const maxBodyHeight = Math.max(220, Math.round(windowHeight * 0.62));
   const add = (text: string) => {
     if (!text.trim()) return;
     haptic.tap();
@@ -70,7 +73,11 @@ export function BreakIdeasSheet({ visible, onClose }: { visible: boolean; onClos
   const samples = BREAK_IDEA_SAMPLES.filter((sample) => !list.some((item) => item.text === sample));
   return (
     <Sheet visible={visible} onClose={onClose} title="쉬는 시간에 할 것">
-      <View style={{ gap: space.md }}>
+      <ScrollView
+        style={{ maxHeight: maxBodyHeight }}
+        contentContainerStyle={{ gap: space.md, paddingBottom: space.xs }}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
         {list.map((item, index) => (
           <View key={item.id} style={styles.row}>
             <Txt variant="body" style={{ flex: 1 }}>{item.text}</Txt>
@@ -92,8 +99,8 @@ export function BreakIdeasSheet({ visible, onClose }: { visible: boolean; onClos
             {samples.map((sample) => <Chip key={sample} icon="plus" label={sample} onPress={() => add(sample)} />)}
           </View>
         ) : null}
-        <Button label="완료" kind="ghost" onPress={onClose} />
-      </View>
+      </ScrollView>
+      <Button label="완료" kind="ghost" onPress={onClose} style={{ marginTop: space.xs }} />
     </Sheet>
   );
 }

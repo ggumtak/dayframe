@@ -36,3 +36,8 @@ export function searchInsights(items: readonly Insight[], query: string): Insigh
   if (!words.length) return [...items];
   return items.filter((item) => words.every((word) => item.text.toLowerCase().includes(word)));
 }
+
+/** Shows the search bar whenever there are enough entries OR an active query that the user must be able to clear. */
+export function shouldShowInsightSearch(totalCount: number, query: string): boolean {
+  return totalCount > 5 || query.length > 0;
+}

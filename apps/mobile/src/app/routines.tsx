@@ -48,7 +48,7 @@ const PresetCard = memo(function PresetCard({
   return (
     <Pressable
       accessibilityRole="button" accessibilityState={{ selected: added }}
-      accessibilityLabel={`${routine.name}, ${routineLabel(routine)}${added ? ', 이미 추가한 습관' : ', 눌러서 맞춤 추가하기'}`}
+      accessibilityLabel={`${routine.name}, ${routineLabel(routine)}${added ? ', 이미 추가한 습관, 자세히 보기' : ', 눌러서 맞춤 추가하기'}`}
       onPress={() => onOpen(routine)}
       style={({ pressed }) => [styles.card, {
         backgroundColor: focused ? colors.accentSoft : colors.surface,
@@ -60,7 +60,8 @@ const PresetCard = memo(function PresetCard({
       <Txt variant="caption" tone="faint" tabular>{routineLabel(routine)}</Txt>
       {added ? (
         <View style={styles.addedMark} accessible accessibilityLabel="추가됨">
-          <Icon name="check" size={16} color={colors.textFaint} />
+          <Icon name="check" size={15} color={colors.accentText} />
+          <Icon name="chevron-right" size={15} color={colors.textFaint} />
         </View>
       ) : (
         <Pressable
@@ -82,7 +83,7 @@ const PresetCard = memo(function PresetCard({
   );
 });
 
-/** 습관 갤러리: ready-made habits by category. Tap `+` to add immediately, or tap a card to customize first. */
+/** 습관 갤러리: ready-made habits by category. Tap `+` to add immediately, or tap a card to customize or inspect it. */
 export default function Routines() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -93,17 +94,24 @@ export default function Routines() {
   const [category, setCategory] = useState(galleryCategories[0].title);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const added = useRef(new Set<string>());
-  // Once the list has the new habit, `owned` speaks for it (and a habit deleted since can be added again).
+  // Once the list has the new habit, `ownedByKey` speaks for it (and a habit deleted since can be added again).
   useEffect(() => { added.current.clear(); }, [habits]);
-  const owned = useMemo(
-    () => new Set((habits ?? []).filter((habit) => !habit.archived_at).map((habit) => routineKey(habit.name))),
-    [habits],
-  );
+  const ownedByKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const habit of habits ?? []) {
+      if (habit.archived_at) continue;
+      const key = routineKey(habit.name);
+      if (!map.has(key)) map.set(key, habit.id);
+    }
+    return map;
+  }, [habits]);
   const shown = useMemo(() => galleryCategories.find((item) => item.title === category) ?? galleryCategories[0], [category]);
 
   const open = useCallback((routine: Routine) => {
-    if (owned.has(routineKey(routine.name))) {
-      showToast('이미 추가된 습관입니다.');
+    const existingId = ownedByKey.get(routineKey(routine.name));
+    if (existingId) {
+      haptic.tap();
+      router.push({ pathname: '/habit/[id]', params: { id: existingId } });
       return;
     }
     const timeOfDay = inferTimeOfDay(routine);
@@ -119,15 +127,18 @@ export default function Routines() {
         timeOfDay,
       },
     });
-  }, [owned]);
+  }, [ownedByKey]);
 
   const quickAdd = useCallback((routine: Routine) => {
-    // `owned` only catches up once the new habit is in the list, so a quick second tap is caught here.
-    if (owned.has(routineKey(routine.name)) || added.current.has(routineKey(routine.name))) {
-      showToast('이미 추가된 습관입니다.');
+    // `ownedByKey` only catches up once the new habit is in the list, so a quick second tap is caught here.
+    const key = routineKey(routine.name);
+    if (ownedByKey.has(key) || added.current.has(key)) {
+      const existingId = ownedByKey.get(key);
+      if (existingId) router.push({ pathname: '/habit/[id]', params: { id: existingId } });
+      else showToast('이미 추가된 습관입니다.');
       return;
     }
-    added.current.add(routineKey(routine.name));
+    added.current.add(key);
     const timeOfDay = inferTimeOfDay(routine);
     const id = actions.create({
       name: routine.name,
@@ -146,11 +157,11 @@ export default function Routines() {
       actionLabel: '실행 취소',
       onAction: () => {
         haptic.light();
-        added.current.delete(routineKey(routine.name));
+        added.current.delete(key);
         actions.remove(id);
       },
     });
-  }, [owned, actions]);
+  }, [ownedByKey, actions]);
 
   const cursor = useListCursor(shown.items, routineName, {
     enabled: isFocused,
@@ -226,7 +237,7 @@ export default function Routines() {
           <PresetCard
             key={routine.name}
             routine={routine}
-            added={owned.has(routineKey(routine.name))}
+            added={ownedByKey.has(routineKey(routine.name))}
             focused={cursor.focusedId === routine.name}
             onOpen={open}
             onQuickAdd={quickAdd}
@@ -243,7 +254,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.sm + 2, paddingVertical: space.sm + 2, paddingHorizontal: space.md,
     borderRadius: radius.lg, borderWidth: 1,
   },
-  addedMark: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  addedMark: { flexDirection: 'row', minWidth: 34, height: 34, gap: 2, alignItems: 'center', justifyContent: 'center' },
   quickAddBtn: {
     width: 34, height: 34, borderRadius: 17, borderWidth: 1, alignItems: 'center', justifyContent: 'center',
   },

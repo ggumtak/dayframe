@@ -44,7 +44,6 @@ export default function DiaryTab() {
   const prefs = usePersonalPrefs();
 
   const [section, setSection] = usePersistentState<DiarySection>('dayframe-diary-section', 'thought', isDiarySection);
-  const [pinnedDateIso, setPinnedDateIso] = useState<string | null>(null);
   const [visibleDateIso, setVisibleDateIso] = useState<string | null>(null);
   const [pinnedWeekSatIso, setPinnedWeekSatIso] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -67,20 +66,32 @@ export default function DiaryTab() {
   const todayIso = today.toString();
   const currentWeekSatIso = useMemo(() => weekSaturdayFor(today).toString(), [today]);
 
-  // Honor deep links from CommandPalette or external navigation (e.g. /diary?section=mistake&at=...).
+  // Honor deep links from CommandPalette or external navigation (e.g. /diary?date=2026-01-15 or /diary?section=mistake&at=...),
+  // both on initial mount and when params change while the tab is already mounted.
+  const initialParamDate = typeof params.date === 'string' && parsePlainDate(params.date) ? params.date : null;
+  const [pinnedDateIso, setPinnedDateIso] = useState<string | null>(
+    initialParamDate && initialParamDate !== todayIso ? initialParamDate : null,
+  );
+  const [deepLinkJump, setDeepLinkJump] = useState<{ iso: string; nonce: number } | null>(
+    initialParamDate ? { iso: initialParamDate, nonce: 1 } : null,
+  );
   const paramToken = `${params.section ?? ''}|${params.date ?? ''}|${params.at ?? ''}`;
   const [sectionOverride, setSectionOverride] = useState<DiarySection | null>(
-    isDiarySection(params.section) ? params.section : null,
+    isDiarySection(params.section) ? params.section : initialParamDate ? 'thought' : null,
   );
   const [seenParamToken, setSeenParamToken] = useState(paramToken);
   if (paramToken !== seenParamToken) {
     setSeenParamToken(paramToken);
+    const validParamDate = typeof params.date === 'string' && parsePlainDate(params.date) ? params.date : null;
     if (isDiarySection(params.section)) {
       setSectionOverride(params.section);
+    } else if (validParamDate) {
+      setSectionOverride('thought');
     }
-    if (typeof params.date === 'string' && parsePlainDate(params.date)) {
-      setPinnedDateIso(params.date === todayIso ? null : params.date);
+    if (validParamDate) {
+      setPinnedDateIso(validParamDate === todayIso ? null : validParamDate);
       setVisibleDateIso(null);
+      setDeepLinkJump((prev) => ({ iso: validParamDate, nonce: (prev?.nonce ?? 0) + 1 }));
     }
   }
   const activeSection: DiarySection = sectionOverride ?? section;
@@ -124,6 +135,7 @@ export default function DiaryTab() {
   const mistakeStore = useMistakeStore();
   const insightList = insights.useValue();
   const hasCurrentDiary = Boolean(diaryMap[targetDiaryDateIso]?.content.trim());
+  const hasCurrentDiaryEntry = hasCurrentDiary || Boolean(diaryMap[targetDiaryDateIso]?.otherTexts?.length);
   const activeWeekEntries = useMemo(
     () => mistakesForWeek(mistakeStore, activeWeekSatIso),
     [mistakeStore, activeWeekSatIso],
@@ -244,6 +256,7 @@ export default function DiaryTab() {
           timeZone={timeZone}
           activeDateIso={activeDateIso}
           isViewingToday={isViewingToday}
+          jumpRequest={deepLinkJump}
           onSelectDate={handleSelectDate}
           onDisplayDateChange={setVisibleDateIso}
           onReturnToday={handleReturnToday}
@@ -310,7 +323,7 @@ export default function DiaryTab() {
                 }}
               />
             ) : null}
-            {hasCurrentDiary ? (
+            {hasCurrentDiaryEntry ? (
               <>
                 <Divider />
                 <Row

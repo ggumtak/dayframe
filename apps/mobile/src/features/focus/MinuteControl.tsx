@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { Icon, Txt } from '@/components/ui';
@@ -18,22 +18,52 @@ export function MinuteControl({
   const { colors } = useTheme();
   const [draft, setDraft] = useState(String(value));
   const [focused, setFocused] = useState(false);
+  const draftRef = useRef(String(value));
+  const focusedRef = useRef(false);
+  const latestRef = useRef({ min, max, value, onChange });
+
+  useEffect(() => {
+    latestRef.current = { min, max, value, onChange };
+  });
+
+  // Clamp & commit any pending out-of-range typed value if the sheet closes while focused.
+  useEffect(() => () => {
+    if (!focusedRef.current) return;
+    focusedRef.current = false;
+    const { min: lo, max: hi, value: cur, onChange: emit } = latestRef.current;
+    const digits = draftRef.current.replace(/[^0-9]/g, '');
+    if (!digits) return;
+    const next = clampInt(Number(digits), lo, hi, cur);
+    if (next !== cur) emit(next);
+  }, []);
 
   const atMin = value <= min;
   const atMax = value >= max;
 
   const commit = (raw: string) => {
-    const parsed = Number(raw.replace(/[^0-9]/g, ''));
-    const next = raw.trim() ? clampInt(parsed, min, max, value) : value;
-    onChange(next);
+    const digits = raw.replace(/[^0-9]/g, '');
+    const next = digits ? clampInt(Number(digits), min, max, value) : value;
+    draftRef.current = String(next);
     setDraft(String(next));
+    if (next !== value) onChange(next);
+  };
+
+  const finishEdit = () => {
+    if (!focusedRef.current) return;
+    focusedRef.current = false;
+    setFocused(false);
+    commit(draftRef.current);
   };
 
   const bump = (delta: number) => {
     haptic.tap();
-    const next = clampInt(value + delta, min, max, value);
-    onChange(next);
+    const base = focusedRef.current && draftRef.current
+      ? clampInt(Number(draftRef.current.replace(/[^0-9]/g, '')), min, max, value)
+      : value;
+    const next = clampInt(base + delta, min, max, value);
+    draftRef.current = String(next);
     setDraft(String(next));
+    onChange(next);
   };
 
   return (
@@ -58,23 +88,24 @@ export function MinuteControl({
             value={focused ? draft : String(value)}
             selectTextOnFocus
             onFocus={() => {
+              focusedRef.current = true;
+              draftRef.current = String(value);
               setFocused(true);
               setDraft(String(value));
             }}
             onChangeText={(next) => {
               const digits = next.replace(/[^0-9]/g, '');
+              draftRef.current = digits;
               setDraft(digits);
               if (digits) {
                 const parsed = Number(digits);
                 if (parsed >= min && parsed <= max) onChange(parsed);
               }
             }}
-            onSubmitEditing={() => commit(draft)}
-            onBlur={() => {
-              setFocused(false);
-              commit(draft);
-            }}
-            keyboardType="number-pad" returnKeyType="done" maxLength={3} accessibilityLabel={label}
+            onSubmitEditing={() => commit(draftRef.current)}
+            onEndEditing={finishEdit}
+            onBlur={finishEdit}
+            keyboardType="number-pad" returnKeyType="done" maxLength={Math.max(3, String(max).length + 1)} accessibilityLabel={label}
             style={[type.bodyStrong, styles.numInput, { color: colors.text }]} />
           <Txt variant="small" tone="muted">{unit}</Txt>
         </View>

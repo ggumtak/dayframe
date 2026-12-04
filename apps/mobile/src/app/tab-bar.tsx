@@ -1,10 +1,10 @@
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
-import { Card, Chip, Header, Icon, type IconName, IconButton, safeBack, Screen, Txt } from '@/components/ui';
+import { Chip, Icon, type IconName, Txt } from '@/components/ui';
 import { useScreenContext } from '@/features/keyboard';
-import { groupDefaults, type StartupTab } from '@/features/settings/prefs';
+import { groupDefaults, groupIsDefault, type StartupTab } from '@/features/settings/prefs';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
-import { ResetDefaults } from '@/features/settings/SettingsKit';
+import { ResetDefaults, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
 import {
   DEFAULT_TAB_BAR, isDefaultTabBar, moveTab, setTabHidden, TAB_ICONS, TAB_LABELS, type MovableTab, visibleTabs,
 } from '@/features/settings/tabBar';
@@ -23,7 +23,7 @@ const STARTUP_TAB_OPTIONS: readonly { value: StartupTab; label: string; icon: Ic
   { value: 'last', label: '마지막 탭', icon: 'rotate-ccw' },
 ];
 
-/** 탭 바 및 시작 화면: which tabs sit in the bottom bar and in what order (오늘 always first), and where the app opens. */
+/** 탭 바 및 시작 화면: which tabs sit in the bottom bar and in what order (할 일 always first), and where the app opens. */
 export default function TabBarSettings() {
   const { colors } = useTheme();
   const config = useTabBarConfig();
@@ -32,84 +32,82 @@ export default function TabBarSettings() {
   useScreenContext('settings');
 
   return (
-    <Screen>
-      <Header title="탭 바 및 시작 화면" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
-      <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}>
-        <BarPreview />
+    <SettingsPage title="탭 바 및 시작 화면">
+      <BarPreview />
 
-        <View style={{ gap: space.sm }}>
-          <Txt variant="section" tone="muted" accessibilityRole="header">탭 구성</Txt>
-          <Card style={{ paddingVertical: space.xs }}>
-            <View style={styles.row}>
-              <Icon name={TAB_ICONS.index} size={20} color={colors.textMuted} />
-              <Txt style={{ flex: 1 }}>{TAB_LABELS.index}</Txt>
-              <Txt variant="small" tone="faint">고정</Txt>
-              <Icon name="lock" size={16} color={colors.textFaint} />
-            </View>
-            {config.order.map((tab, index) => {
-              const hidden = config.hidden.includes(tab);
-              const label = TAB_LABELS[tab];
-              return (
-                <View key={tab} style={[styles.row, { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
-                  <Pressable
-                    accessibilityRole="switch" accessibilityLabel={`${label} 탭 표시`} accessibilityState={{ checked: !hidden }}
-                    hitSlop={6}
-                    onPress={() => {
-                      haptic.tap();
-                      const hiding = !hidden;
-                      setTabBarConfig(setTabHidden(config, tab, hiding));
-                      if (hiding && personalPrefs.startupTab === tab) {
-                        setPersonalPrefs({ startupTab: 'index' });
-                        showToast(`${label} 탭을 숨겨 시작 화면을 할 일로 바꿨습니다.`);
-                      }
-                    }}
-                    style={({ pressed }) => [styles.toggle, pressed && { opacity: 0.6 }]}>
-                    <Icon name={hidden ? 'circle' : 'check-circle'} size={22} color={hidden ? colors.textFaint : colors.accentText} />
-                    <Icon name={TAB_ICONS[tab]} size={20} color={hidden ? colors.textFaint : colors.textMuted} />
-                    <Txt tone={hidden ? 'faint' : 'default'} style={{ flex: 1 }}>{label}</Txt>
-                    {hidden ? <Txt variant="small" tone="faint">숨김</Txt> : null}
-                  </Pressable>
-                  <MoveButton tab={tab} label={label} direction={-1} disabled={index === 0} />
-                  <MoveButton tab={tab} label={label} direction={1} disabled={index === last} />
+      <SettingsGroup title="탭 구성" list>
+        <View
+          accessible
+          accessibilityLabel={`${TAB_LABELS.index} 탭, 고정`}
+          style={styles.row}>
+          <View style={styles.leadingSlot}>
+            <Icon name="lock" size={16} color={colors.textFaint} />
+          </View>
+          <Icon name={TAB_ICONS.index} size={20} color={colors.textMuted} />
+          <Txt style={{ flex: 1 }}>{TAB_LABELS.index}</Txt>
+          <Txt variant="small" tone="faint">고정</Txt>
+        </View>
+        {config.order.map((tab, index) => {
+          const hidden = config.hidden.includes(tab);
+          const label = TAB_LABELS[tab];
+          return (
+            <View key={tab} style={[styles.row, { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
+              <Pressable
+                accessibilityRole="switch" accessibilityLabel={`${label} 탭 표시`} accessibilityState={{ checked: !hidden }}
+                hitSlop={6}
+                onPress={() => {
+                  haptic.tap();
+                  const hiding = !hidden;
+                  setTabBarConfig(setTabHidden(config, tab, hiding));
+                  if (hiding && personalPrefs.startupTab === tab) {
+                    setPersonalPrefs({ startupTab: 'index' });
+                    showToast(`${label} 탭을 숨겨 시작 화면을 할 일로 바꿨습니다.`);
+                  }
+                }}
+                style={({ pressed }) => [styles.toggle, pressed && { opacity: 0.6 }]}>
+                <View style={styles.leadingSlot}>
+                  <Icon name={hidden ? 'circle' : 'check-circle'} size={22} color={hidden ? colors.textFaint : colors.accentText} />
                 </View>
-              );
-            })}
-          </Card>
-        </View>
-
-        <View style={{ gap: space.sm }}>
-          <Txt variant="section" tone="muted" accessibilityRole="header">시작 화면</Txt>
-          <Card>
-            <View style={styles.chipWrap}>
-              {STARTUP_TAB_OPTIONS.map((option) => {
-                const selected = personalPrefs.startupTab === option.value;
-                // A hidden tab cannot be where the app opens (one already chosen stays shown as chosen).
-                const hiddenTab = option.value !== 'last' && option.value !== 'index' && config.hidden.includes(option.value);
-                return (
-                  <Chip
-                    key={option.value}
-                    icon={option.icon}
-                    label={option.label}
-                    selected={selected}
-                    disabled={hiddenTab && !selected}
-                    onPress={() => setPersonalPrefs({ startupTab: option.value })}
-                  />
-                );
-              })}
+                <Icon name={TAB_ICONS[tab]} size={20} color={hidden ? colors.textFaint : colors.textMuted} />
+                <Txt tone={hidden ? 'faint' : 'default'} style={{ flex: 1 }}>{label}</Txt>
+                {hidden ? <Txt variant="small" tone="faint">숨김</Txt> : null}
+              </Pressable>
+              <MoveButton tab={tab} label={label} direction={-1} disabled={index === 0} />
+              <MoveButton tab={tab} label={label} direction={1} disabled={index === last} />
             </View>
-          </Card>
-        </View>
+          );
+        })}
+      </SettingsGroup>
 
-        <ResetDefaults
-          screen="탭 바 및 시작 화면" items={['탭 구성', '탭 순서', '시작 화면']}
-          isDefault={isDefaultTabBar(config) && personalPrefs.startupTab === 'index'}
-          onReset={() => {
-            setTabBarConfig(DEFAULT_TAB_BAR);
-            setPersonalPrefs(groupDefaults('tabBar'));
-            showToast('탭 바 및 시작 화면을 기본값으로 되돌렸습니다.');
-          }} />
-      </ScrollView>
-    </Screen>
+      <SettingsGroup title="시작 화면">
+        <View style={styles.chipWrap}>
+          {STARTUP_TAB_OPTIONS.map((option) => {
+            const selected = personalPrefs.startupTab === option.value;
+            // A hidden tab cannot be where the app opens (one already chosen stays shown as chosen).
+            const hiddenTab = option.value !== 'last' && option.value !== 'index' && config.hidden.includes(option.value);
+            return (
+              <Chip
+                key={option.value}
+                icon={option.icon}
+                label={option.label}
+                selected={selected}
+                disabled={hiddenTab && !selected}
+                onPress={() => setPersonalPrefs({ startupTab: option.value })}
+              />
+            );
+          })}
+        </View>
+      </SettingsGroup>
+
+      <ResetDefaults
+        screen="탭 바 및 시작 화면" items={['탭 구성', '탭 순서', '시작 화면']}
+        isDefault={isDefaultTabBar(config) && groupIsDefault(personalPrefs, 'tabBar')}
+        onReset={() => {
+          setTabBarConfig(DEFAULT_TAB_BAR);
+          setPersonalPrefs(groupDefaults('tabBar'));
+          showToast('탭 바 및 시작 화면을 기본값으로 되돌렸습니다.');
+        }} />
+    </SettingsPage>
   );
 }
 
@@ -155,12 +153,13 @@ function BarPreview() {
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52 },
+  leadingSlot: { width: 22, alignItems: 'center', justifyContent: 'center' },
   toggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52 },
   move: { width: 36, height: 36, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   // Mirrors the real bar: tabs share the width but stop growing, so a short bar stays centred.
   preview: {
-    flexDirection: 'row', justifyContent: 'center', alignItems: 'center', height: 58, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row', justifyContent: 'center', alignItems: 'center', height: 58, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth,
   },
   previewTab: { flex: 1, maxWidth: 112, alignItems: 'center', gap: 2 },
   previewLabel: { fontSize: 10, lineHeight: 12 },

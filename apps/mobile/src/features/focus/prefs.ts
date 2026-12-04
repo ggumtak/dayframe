@@ -45,7 +45,9 @@ function normalizeSessionMod(raw: string | null): FocusSessionMod {
       id: parsed.id,
       pausedAt: typeof parsed.pausedAt === 'number' && Number.isFinite(parsed.pausedAt) ? parsed.pausedAt : null,
       pausedMs: typeof parsed.pausedMs === 'number' && Number.isFinite(parsed.pausedMs) && parsed.pausedMs >= 0 ? parsed.pausedMs : 0,
-      extraSeconds: typeof parsed.extraSeconds === 'number' && Number.isFinite(parsed.extraSeconds) && parsed.extraSeconds >= 0 ? parsed.extraSeconds : 0,
+      extraSeconds: typeof parsed.extraSeconds === 'number' && Number.isFinite(parsed.extraSeconds)
+        ? Math.max(-28_740, Math.min(28_800, Math.round(parsed.extraSeconds)))
+        : 0,
     };
   } catch {
     return EMPTY_SESSION_MOD;

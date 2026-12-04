@@ -22,6 +22,18 @@ export interface PlanHabit {
  */
 export interface RunStep { id: string; name: string; app: string; seconds: number; focus?: number; rest?: number; rounds?: number }
 
+/** Builds parent -> children adjacency list once so chain walks run in O(N) instead of scanning all habits per node. */
+function childrenMap(habits: readonly PlanHabit[]): Map<string, PlanHabit[]> {
+  const children = new Map<string, PlanHabit[]>();
+  for (const habit of habits) {
+    if (!habit.after) continue;
+    const list = children.get(habit.after);
+    if (list) list.push(habit);
+    else children.set(habit.after, [habit]);
+  }
+  return children;
+}
+
 /**
  * The routines a run goes through when started at `startId`: that habit, then whatever is set to start after
  * it, and so on down the chain. Habits that are not open today are passed over, but the chain goes on through
@@ -29,6 +41,7 @@ export interface RunStep { id: string; name: string; app: string; seconds: numbe
  */
 export function runSteps(startId: string, habits: readonly PlanHabit[]): RunStep[] {
   const byId = new Map(habits.map((habit) => [habit.id, habit]));
+  const children = childrenMap(habits);
   const steps: RunStep[] = [];
   const seen = new Set<string>();
   const visit = (id: string) => {
@@ -41,10 +54,35 @@ export function runSteps(startId: string, habits: readonly PlanHabit[]): RunStep
         ? { id: habit.id, name: habit.name, app: habit.app ?? '', seconds: 0, focus: pomodoro.focus * 60, rest: pomodoro.rest * 60, rounds: pomodoro.rounds ?? 0 }
         : { id: habit.id, name: habit.name, app: habit.app ?? '', seconds: Math.max(0, Math.round((habit.minutes ?? 0) * 60)) });
     }
-    for (const next of habits) if (next.after === id) visit(next.id);
+    for (const next of children.get(id) ?? []) visit(next.id);
   };
   visit(startId);
   return steps;
+}
+
+/**
+ * Number of open chained routines that follow each open habit (excluding the habit itself), computed once from a
+ * single adjacency map so RoutineBar never recomputes full plans per row during render.
+ */
+export function followingCounts(habits: readonly PlanHabit[]): Map<string, number> {
+  const byId = new Map(habits.map((habit) => [habit.id, habit]));
+  const children = childrenMap(habits);
+  const counts = new Map<string, number>();
+  for (const habit of habits) {
+    if (!habit.open) continue;
+    let total = 0;
+    const seen = new Set<string>();
+    const visit = (id: string) => {
+      const node = byId.get(id);
+      if (!node || seen.has(id)) return;
+      seen.add(id);
+      if (node.open) total += 1;
+      for (const next of children.get(id) ?? []) visit(next.id);
+    };
+    visit(habit.id);
+    counts.set(habit.id, Math.max(0, total - 1));
+  }
+  return counts;
 }
 
 /** Where the 기상 루틴 starts: habits set to start "after waking" (`HabitMeta.after`). Same value as habits/chain `WAKE`. */
@@ -144,12 +182,13 @@ export function runPhaseLabel(run: RunState): string {
 /**
  * Seconds the routine bar shows at `now`: time left of a timed routine, or time spent on one that lasts until 완료.
  * Paused, the clock stands still: the time left when it paused, or the time spent until then.
+ * `syncedAt` (when the run snapshot was read from the engine) prevents a stale pre-pause `now` from jumping the clock
+ * by the pause duration on the first frame after resume.
  */
-export function runClockSeconds(run: RunState, now: number): number {
+export function runClockSeconds(run: RunState, now: number, syncedAt = 0): number {
   if (!run.active) return 0;
   const timed = run.endsAt > 0;
   if (run.pausedAt > 0) return Math.max(0, Math.round((timed ? run.remaining : run.pausedAt - run.startedAt) / 1000));
-  // `now` may be a second older than the routine that just began; never before its start.
-  const at = Math.max(now, run.startedAt);
+  const at = Math.max(now, syncedAt, run.startedAt);
   return Math.max(0, Math.round((timed ? run.endsAt - at : at - run.startedAt) / 1000));
 }

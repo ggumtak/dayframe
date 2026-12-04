@@ -19,18 +19,18 @@ const TOOLS: readonly { icon: IconName; name: string; tag: string; route: string
 
 const SHORTCUT_ROUTES = [AI_ROUTES.ask, ...TOOLS.map((tool) => tool.route)] as const;
 
-/** One tool: its icon and name on one line, a hairline under it. */
+/** One tool: its icon, name, and quiet right-side tag on one line, a hairline under it. */
 function ToolRow({ icon, name, tag, onPress }: { icon: IconName; name: string; tag: string; onPress: () => void }) {
   const { colors } = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={name}
-      accessibilityHint={tag}
+      accessibilityLabel={`${name}, ${tag}`}
       onPress={onPress}
       style={({ pressed }) => [styles.row, { borderBottomColor: colors.border }, pressed && { backgroundColor: colors.surfaceMuted }]}>
       <Icon name={icon} size={18} color={colors.textMuted} />
       <Txt variant="body" numberOfLines={1} style={{ flex: 1 }}>{name}</Txt>
+      <Txt variant="small" tone="faint" numberOfLines={1}>{tag}</Txt>
       <Icon name="chevron-right" size={16} color={colors.textFaint} />
     </Pressable>
   );

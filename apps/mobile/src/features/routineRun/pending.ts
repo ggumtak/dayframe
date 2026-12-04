@@ -62,6 +62,19 @@ export function prunePending(queue: PendingDone[], now: number): PendingDone[] {
   return queue.filter((entry) => !isSettled(entry) && now - entry.endedAt < PENDING_KEEP_MS);
 }
 
+/**
+ * Builds the pruned queue to persist after processing index `currentIndex` of an immutable `initialQueue` snapshot,
+ * without mutating `initialQueue` or relying on `indexOf` lookups that can duplicate entries.
+ */
+export function reconcileCheckpoint(
+  processed: readonly PendingDone[],
+  initialQueue: readonly PendingDone[],
+  currentIndex: number,
+  now: number,
+): PendingDone[] {
+  return prunePending([...processed, ...initialQueue.slice(currentIndex + 1)], now);
+}
+
 /** Reads the stored queue; anything malformed is dropped. */
 export function parsePending(raw: string | null | undefined): PendingDone[] {
   try {

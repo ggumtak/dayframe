@@ -114,6 +114,16 @@ export function isPlainKey(event: HardwareKeyEvent, key: string): boolean {
   return !event.ctrl && !event.alt && !event.meta && !event.shift && event.key === key;
 }
 
+/**
+ * True for printable one-character shortcuts (letters, digits, punctuation, with or without Shift), excluding `?`
+ * (help, always active outside inputs), modifier combos, and structural keys like arrows, Enter, Space, Tab, Esc, Del.
+ */
+export function isSingleKeyShortcut(event: HardwareKeyEvent): boolean {
+  if (event.ctrl || event.alt || event.meta) return false;
+  if (matchesCombo(event, '?')) return false;
+  return event.key.length === 1;
+}
+
 function splitComboParts(raw: string): string[] {
   const trimmed = raw.trim();
   if (!trimmed) return [];
@@ -235,9 +245,12 @@ function isAllowedWhileEditing(
 ): boolean {
   if (ctrl && !shift && !alt && !meta && (key === '1' || key === '2')) return true;
   if (key === 'escape' || key === 'f1') return true;
+  // CommandPalette uses Shift+Enter while its search input is focused; unhandled inputs still fall through to default.
+  if (shift && !ctrl && !alt && !meta && key === 'enter') return true;
 
   const mod = ctrl || meta;
   if (mod && (key === 'enter' || key === 'k' || key === '/' || key === 'f')) return true;
+  if (mod && !alt && !shift && key === ',') return true;
   if (ctrl && shift && !alt && !meta && key === 'a') return true;
   if (ctrl && !alt && !shift && !meta && (key === 'j' || key === 'n')) return true;
 
@@ -296,8 +309,15 @@ export function normalizeWebEvent(
     return null;
   }
 
-  // Protect OS/browser Meta shortcuts other than the explicit app-safe set.
-  if (meta && !ctrl && key !== 'k' && key !== 'enter' && key !== '/' && key !== 'f') {
+  // Protect OS/browser Meta shortcuts other than the explicit app-safe set (Cmd+Z only outside text inputs).
+  const allowedMetaKey =
+    key === 'k' ||
+    key === 'enter' ||
+    key === '/' ||
+    key === 'f' ||
+    (!shift && !alt && key === ',') ||
+    (!editing && !shift && !alt && key === 'z');
+  if (meta && !ctrl && !allowedMetaKey) {
     return null;
   }
 

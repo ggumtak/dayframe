@@ -1,12 +1,14 @@
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { AppState, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ToastHost } from '@/components/ToastHost';
 import { Button, Card, Chip, Divider, Icon, IconButton, ProgressBar, Txt } from '@/components/ui';
 import { guard } from '@/features/focusGuard/settings';
 import { useHabitActions } from '@/data/habits';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
-import { normalizePomodoro } from '@/features/routineRun/durations';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { formatDuration } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
@@ -19,6 +21,7 @@ import { checkInMessage } from './checkIn';
 import { dayMet, periodProgress } from './goal';
 import { HabitAvatar } from './HabitAvatar';
 import type { HabitMeta, HabitTimeOfDay } from './habitMeta';
+import { advanceTimerPhase, defaultTimerFor, phaseDurationSeconds, type TimerMode, timerPhaseLabel } from './routineTimer';
 
 export interface RoutineRunnerItem {
   parent?: string;
@@ -27,10 +30,6 @@ export interface RoutineRunnerItem {
   meta?: HabitMeta;
   date: string;
 }
-
-type TimerMode =
-  | { kind: 'countdown'; totalSeconds: number }
-  | { kind: 'stopwatch' };
 
 const TIMER_PRESETS: readonly { label: string; mode: TimerMode }[] = [
   { label: '1분', mode: { kind: 'countdown', totalSeconds: 60 } },
@@ -51,14 +50,6 @@ function isSettledItem(item: RoutineRunnerItem): boolean {
   return dayMet(item.habit, log);
 }
 
-/** Pre-fills the step timer (paused, ready to start) when the habit has a duration or 뽀모도로 configured. */
-function defaultTimerFor(meta?: HabitMeta): TimerMode | null {
-  const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
-  if (pomodoro) return { kind: 'countdown', totalSeconds: pomodoro.focus * 60 };
-  if (meta?.minutes && meta.minutes > 0) return { kind: 'countdown', totalSeconds: Math.round(meta.minutes * 60) };
-  return null;
-}
-
 /**
  * Whether a step can be done now: it is not skipped or rested today, and the habit it follows is out of the way:
  * done, skipped or rested today, skipped in this run (`skipped`), or not part of the run. A skipped habit does not
@@ -76,7 +67,7 @@ function canRun(item: RoutineRunnerItem, items: RoutineRunnerItem[], justComplet
 
 /**
  * Distraction-free step-by-step runner for a time-of-day routine or today's habits.
- * Keeps strictly one filled accent button on screen and an optional built-in step timer.
+ * Keeps strictly one filled accent button on screen and an optional built-in step timer (including Pomodoro rounds).
  */
 export function RoutineRunner({
   visible,
@@ -109,6 +100,7 @@ function RoutineRunnerBody({
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { column } = useLayout();
+  const { startOfWeek } = usePersonalPrefs();
   const actions = useHabitActions();
 
   // Callers re-sort their items on every check-in (settled habits sink), so steps follow the order the
@@ -125,18 +117,17 @@ function RoutineRunnerBody({
   }, [items, openOrder]);
 
   const [initialActive] = useState(() => items.filter((item) => !isExcusedItem(item)));
-  const [stepIndex, setStepIndex] = useState(() => {
+  const [initialStepIndex] = useState(() => {
     const firstOpen = initialActive.findIndex((item) => !isSettledItem(item) && canRun(item, items));
     return firstOpen >= 0 ? firstOpen : 0;
   });
+  const [stepIndex, setStepIndex] = useState(initialStepIndex);
+  const [currentHabitId, setCurrentHabitId] = useState<string | null>(() => initialActive[initialStepIndex]?.habit.id ?? null);
   const [skippedIds, setSkippedIds] = useState<Set<string>>(() => new Set());
   const [finished, setFinished] = useState(() => initialActive.length === 0 || !initialActive.some(item => !isSettledItem(item) && canRun(item, items)));
 
-  // Built-in lightweight step timer state (pure outside the interval subscription).
-  const [timerMode, setTimerMode] = useState<TimerMode | null>(() => {
-    const firstOpen = initialActive.find((item) => !isSettledItem(item) && canRun(item, items)) ?? initialActive[0];
-    return defaultTimerFor(firstOpen?.meta);
-  });
+  // Built-in lightweight step timer state (supports countdown, stopwatch, and Pomodoro focus/rest rounds).
+  const [timerMode, setTimerMode] = useState<TimerMode | null>(() => defaultTimerFor(initialActive[initialStepIndex]?.meta));
   const [timerRunning, setTimerRunning] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
 
@@ -152,23 +143,27 @@ function RoutineRunnerBody({
     setElapsedMs(0);
   };
 
+  const phaseSeconds = phaseDurationSeconds(timerMode);
   const totalElapsedSeconds = Math.floor(elapsedMs / 1000);
-  const countdownRemaining = timerMode?.kind === 'countdown'
-    ? Math.max(0, timerMode.totalSeconds - totalElapsedSeconds)
-    : 0;
-  const countdownDone = timerMode?.kind === 'countdown' && countdownRemaining === 0 && elapsedMs > 0;
+  const countdownRemaining = phaseSeconds !== null ? Math.max(0, phaseSeconds - totalElapsedSeconds) : 0;
+  const countdownDone = phaseSeconds !== null && countdownRemaining === 0 && elapsedMs > 0;
+  const pomodoroLabel = timerPhaseLabel(timerMode);
 
   // Exclude habits already marked skipped or frozen today so progress and primary button labels stay accurate.
   const states = useMemo(() => orderedItems.flatMap((item) => {
     const todayLog = item.logs.find((log) => log.log_date === item.date);
     if (todayLog?.status === 'skipped' || todayLog?.status === 'frozen') return [];
     const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
-    const progress = periodProgress(item.habit, item.logs, item.date);
+    const progress = periodProgress(item.habit, item.logs, item.date, startOfWeek);
     const settled = dayMet(item.habit, todayLog);
     return [{ item, todayLog, todayCount, progress, settled }];
-  }), [orderedItems]);
+  }), [orderedItems, startOfWeek]);
 
-  const safeIndex = Math.max(0, Math.min(stepIndex, Math.max(0, states.length - 1)));
+  // Anchor to `currentHabitId` so background log updates or external skips never silently shift to a different habit.
+  const resolvedIndex = currentHabitId ? states.findIndex((entry) => entry.item.habit.id === currentHabitId) : -1;
+  const safeIndex = resolvedIndex >= 0
+    ? resolvedIndex
+    : Math.max(0, Math.min(stepIndex, Math.max(0, states.length - 1)));
   const current = states[safeIndex];
   const activeGroup = current && !finished ? group : '';
   useEffect(() => {
@@ -177,6 +172,23 @@ function RoutineRunnerBody({
   }, [activeGroup]);
   const doneCount = states.filter((entry) => entry.settled).length;
   const remainingCount = states.filter((entry) => !entry.settled && !skippedIds.has(entry.item.habit.id)).length;
+
+  const clearSkippedId = (habitId: string) => {
+    setSkippedIds((prev) => {
+      if (!prev.has(habitId)) return prev;
+      const next = new Set(prev);
+      next.delete(habitId);
+      return next;
+    });
+  };
+
+  const selectStepAt = (index: number) => {
+    const entry = states[index];
+    if (!entry) return;
+    setStepIndex(index);
+    setCurrentHabitId(entry.item.habit.id);
+    initTimerFor(entry.item.meta);
+  };
 
   const findNextStep = (fromIndex: number, justCompletedId?: string, nextSkipped?: Set<string>): number => {
     const skipSet = nextSkipped ?? skippedIds;
@@ -201,15 +213,16 @@ function RoutineRunnerBody({
   const jumpTo = (index: number) => {
     if (index < 0 || index >= states.length || !canRun(states[index].item, orderedItems, undefined, skippedIds)) return;
     haptic.tap();
-    initTimerFor(states[index].item.meta);
     setFinished(false);
-    setStepIndex(index);
+    selectStepAt(index);
   };
 
   const completeCurrent = () => {
     if (!current) return;
     const { item, todayLog, todayCount, settled } = current;
     const { habit, date } = item;
+    clearSkippedId(habit.id);
+    const nextSkipped = skippedIds.has(habit.id) ? new Set([...skippedIds].filter((id) => id !== habit.id)) : skippedIds;
     if (!settled) {
       const prevStatus = todayLog?.status ?? null;
       const prevCount = todayLog?.count ?? 0;
@@ -226,36 +239,54 @@ function RoutineRunnerBody({
     } else {
       haptic.tap();
     }
-    const next = findNextStep(safeIndex, habit.id);
+    const next = findNextStep(safeIndex, habit.id, nextSkipped);
     if (next >= 0) {
-      initTimerFor(states[next].item.meta);
-      setStepIndex(next);
+      selectStepAt(next);
     } else {
       resetTimer();
       setFinished(true);
     }
   };
 
-  const finishTimedStep = useEffectEvent(() => {
+  const onPhaseElapsed = useEffectEvent((activeMode: TimerMode) => {
+    const result = advanceTimerPhase(activeMode);
+    if (result.action === 'next_phase') {
+      haptic.success();
+      setTimerMode(result.nextMode);
+      setElapsedMs(0);
+      setTimerRunning(true);
+      showToast(result.toast);
+      return;
+    }
+    setTimerRunning(false);
+    const total = phaseDurationSeconds(activeMode);
+    if (total !== null) setElapsedMs(total * 1000);
+    haptic.success();
     if (current && !current.settled) completeCurrent();
   });
+
   const readElapsed = useEffectEvent(() => elapsedMs);
   useEffect(() => {
     if (!timerRunning || !timerMode) return;
     const start = Date.now() - readElapsed();
-    const timer = setInterval(() => {
+    const limitSeconds = phaseDurationSeconds(timerMode);
+    const tick = () => {
       const elapsed = Math.max(0, Date.now() - start);
-      if (timerMode.kind === 'countdown' && elapsed >= timerMode.totalSeconds * 1000) {
+      if (limitSeconds !== null && elapsed >= limitSeconds * 1000) {
         clearInterval(timer);
-        setTimerRunning(false);
-        setElapsedMs(timerMode.totalSeconds * 1000);
-        haptic.success();
-        finishTimedStep();
+        onPhaseElapsed(timerMode);
       } else {
         setElapsedMs(elapsed);
       }
-    }, 250);
-    return () => clearInterval(timer);
+    };
+    const timer = setInterval(tick, 250);
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') tick();
+    });
+    return () => {
+      clearInterval(timer);
+      appSub.remove();
+    };
   }, [timerRunning, timerMode]);
 
   const incrementCurrent = () => {
@@ -267,8 +298,12 @@ function RoutineRunnerBody({
     const prevCount = todayLog?.count ?? 0;
     const nextCount = todayCount + 1;
     const reaches = nextCount >= habit.target_count;
-    if (reaches) haptic.success();
-    else haptic.light();
+    if (reaches) {
+      haptic.success();
+      clearSkippedId(habit.id);
+    } else {
+      haptic.light();
+    }
     actions.setLog({ habitId: habit.id, date, status: 'completed', count: nextCount }, false);
     showToast(
       reaches ? `‘${habit.name}’ 오늘 목표를 달성했습니다!` : `‘${habit.name}’ ${nextCount}/${habit.target_count}회 기록했습니다.`,
@@ -281,10 +316,10 @@ function RoutineRunnerBody({
       },
     );
     if (reaches) {
-      const next = findNextStep(safeIndex, habit.id);
+      const nextSkipped = skippedIds.has(habit.id) ? new Set([...skippedIds].filter((id) => id !== habit.id)) : skippedIds;
+      const next = findNextStep(safeIndex, habit.id, nextSkipped);
       if (next >= 0) {
-        initTimerFor(states[next].item.meta);
-        setStepIndex(next);
+        selectStepAt(next);
       } else {
         resetTimer();
         setFinished(true);
@@ -300,8 +335,7 @@ function RoutineRunnerBody({
     setSkippedIds(nextSkipped);
     const next = findNextStep(safeIndex, undefined, nextSkipped);
     if (next >= 0) {
-      initTimerFor(states[next].item.meta);
-      setStepIndex(next);
+      selectStepAt(next);
     } else {
       resetTimer();
       setFinished(true);
@@ -312,7 +346,8 @@ function RoutineRunnerBody({
     haptic.tap();
     const same = timerMode
       && timerMode.kind === mode.kind
-      && (mode.kind === 'stopwatch' || (timerMode.kind === 'countdown' && timerMode.totalSeconds === mode.totalSeconds));
+      && (mode.kind === 'stopwatch'
+        || (mode.kind === 'countdown' && timerMode.kind === 'countdown' && timerMode.totalSeconds === mode.totalSeconds));
     if (same) {
       resetTimer();
       return;
@@ -322,13 +357,39 @@ function RoutineRunnerBody({
     setTimerRunning(true);
   };
 
+  const selectHabitPomodoro = () => {
+    if (!current) return;
+    const preset = defaultTimerFor(current.item.meta);
+    if (!preset || preset.kind !== 'pomodoro') return;
+    haptic.tap();
+    if (timerMode?.kind === 'pomodoro') {
+      resetTimer();
+      return;
+    }
+    setTimerMode(preset);
+    setElapsedMs(0);
+    setTimerRunning(true);
+  };
+
+  const skipPomodoroRest = () => {
+    if (!timerMode || timerMode.kind !== 'pomodoro' || timerMode.phase !== 'rest') return;
+    haptic.tap();
+    const result = advanceTimerPhase(timerMode);
+    if (result.action === 'next_phase') {
+      setTimerMode(result.nextMode);
+      setElapsedMs(0);
+      setTimerRunning(true);
+      showToast(result.toast);
+    }
+  };
+
   const toggleTimerRunning = () => {
     if (!timerMode) return;
     haptic.tap();
     if (timerRunning) {
       setTimerRunning(false);
     } else {
-      if (timerMode.kind === 'countdown' && countdownRemaining === 0) {
+      if (phaseSeconds !== null && countdownRemaining === 0) {
         setElapsedMs(0);
       }
       setTimerRunning(true);
@@ -378,212 +439,245 @@ function RoutineRunnerBody({
   );
 
   const look = current ? habitLook(current.item.habit.name, current.item.meta) : null;
+  const hasPomodoroConfig = !!current && defaultTimerFor(current.item.meta)?.kind === 'pomodoro';
   const isMultiDaily = !!current && current.item.habit.cadence === 'daily' && current.item.habit.target_count > 1;
   const progressRatio = states.length > 0 ? doneCount / states.length : 0;
+  const stepCounterText = states.length > 0
+    ? (finished ? `완료 ${doneCount}/${states.length}` : `${safeIndex + 1} / ${states.length}`)
+    : '';
   const primaryLabel = current?.settled
     ? (remainingCount > 0 ? '완료됨 · 다음 습관' : '완료 화면 보기')
     : (remainingCount <= 1 ? '완료하기' : '완료하고 다음');
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <View style={[styles.root, { backgroundColor: colors.background, paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        <View style={[styles.column, column.maxWidth ? { maxWidth: column.maxWidth } : null]}>
-          {/* Top bar: title, step counter, close */}
-          <View style={styles.topBar}>
-            <View style={{ flex: 1 }}>
-              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
-            </View>
-            <IconButton name="x" label="루틴 닫기" onPress={onClose} color={colors.textMuted} />
-          </View>
-
-          <View style={{ paddingHorizontal: space.lg }}>
-            <ProgressBar value={progressRatio} height={4} />
-          </View>
-
-          {finished || !current ? (
-            <ScrollView contentContainerStyle={styles.doneScroll} showsVerticalScrollIndicator={false}>
-              <Txt variant="heading" style={{ textAlign: 'center' }} accessibilityRole="header">루틴 완료</Txt>
-
-              <View style={{ alignSelf: 'stretch', marginTop: space.lg }}>
-                {states.map((entry, idx) => {
-                  const entryLook = habitLook(entry.item.habit.name, entry.item.meta);
-                  return (
-                    <View key={entry.item.habit.id}>
-                      {idx > 0 ? <Divider /> : null}
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`${entry.item.habit.name} 단계로 이동`}
-                        onPress={() => jumpTo(idx)}
-                        style={styles.summaryRow}>
-                        <HabitAvatar name={entry.item.habit.name} emoji={entryLook.emoji} size={28} />
-                        <Txt variant="body" style={{ flex: 1 }} numberOfLines={1}>{entry.item.habit.name}</Txt>
-                        {entry.settled ? (
-                          <View accessible accessibilityLabel="완료">
-                            <Icon name="check" size={16} color={colors.accentText} />
-                          </View>
-                        ) : (
-                          <Txt variant="small" tone="faint">건너뜀</Txt>
-                        )}
-                      </Pressable>
-                    </View>
-                  );
-                })}
-              </View>
-            </ScrollView>
-          ) : (
-            <ScrollView contentContainerStyle={styles.stepScroll} showsVerticalScrollIndicator={false}>
-              {/* Tappable step dots */}
-              <View style={styles.dots} accessibilityRole="tablist" accessibilityLabel="루틴 단계">
-                {states.map((entry, idx) => {
-                  const active = idx === safeIndex;
-                  const skipped = skippedIds.has(entry.item.habit.id) && !entry.settled;
-                  return (
-                    <Pressable
-                      key={entry.item.habit.id}
-                      accessibilityRole="tab"
-                      accessibilityState={{ selected: active }}
-                      accessibilityLabel={`${idx + 1}단계 ${entry.item.habit.name}${entry.settled ? ', 완료됨' : ''}`}
-                      hitSlop={8}
-                      onPress={() => jumpTo(idx)}
-                      style={[
-                        styles.dot,
-                        {
-                          width: active ? 22 : 8,
-                          backgroundColor: entry.settled
-                            ? colors.accent
-                            : active
-                              ? colors.text
-                              : skipped
-                                ? 'transparent'
-                                : colors.border,
-                          borderWidth: skipped ? 1.5 : 0,
-                          borderColor: skipped ? colors.control : 'transparent',
-                        },
-                      ]}
-                    />
-                  );
-                })}
-              </View>
-
-              {/* Current habit focal card */}
-              <View style={styles.focusArea}>
-                <HabitAvatar name={current.item.habit.name} emoji={look?.emoji} size={76} />
-                <Txt variant="title" style={{ textAlign: 'center', marginTop: space.md }}>
-                  {current.item.habit.name}
+      <GestureHandlerRootView style={styles.root}>
+        <View style={[styles.root, { backgroundColor: colors.background, paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+          <View style={[styles.column, column.maxWidth ? { maxWidth: column.maxWidth } : null]}>
+            {/* Top bar: title, step counter, close */}
+            <View style={styles.topBar}>
+              <View style={styles.topBarTitle}>
+                <Txt variant="eyebrow" tone="muted" accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1 }}>
+                  {title}
                 </Txt>
-                {current.item.meta?.quote ? (
-                  <Txt variant="body" tone="muted" style={{ textAlign: 'center' }}>
-                    “{current.item.meta.quote}”
+                {stepCounterText ? (
+                  <Txt variant="smallStrong" tone="muted" tabular style={styles.stepCounter}>
+                    {stepCounterText}
                   </Txt>
                 ) : null}
-
-                {/* Progress pill */}
-                <View style={[styles.progressPill, { backgroundColor: current.settled ? colors.accentSoft : colors.surfaceMuted }]}>
-                  <Icon
-                    name={current.settled ? 'check-circle' : 'circle'}
-                    size={14}
-                    color={current.settled ? colors.accentText : colors.textMuted}
-                  />
-                  <Txt variant="smallStrong" tone={current.settled ? 'accent' : 'muted'} tabular>
-                    {current.item.habit.cadence === 'weekly'
-                      ? `이번 주 ${current.progress}/${current.item.habit.target_count}회`
-                      : `${current.progress}/${current.item.habit.target_count}`}
-                  </Txt>
-                  {isMultiDaily && !current.settled ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`${current.item.habit.name} 1회 추가 기록`}
-                      hitSlop={6}
-                      onPress={incrementCurrent}
-                      style={[styles.plusOne, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                      <Txt variant="metaStrong" tone="accent">+1</Txt>
-                    </Pressable>
-                  ) : null}
-                </View>
               </View>
+              <IconButton name="x" label="루틴 닫기" onPress={onClose} color={colors.textMuted} />
+            </View>
 
-              {/* Optional built-in step timer */}
-              <Card style={styles.timerCard}>
-                <View style={styles.timerHeader}>
-                  <Icon name="clock" size={14} color={colors.textMuted} />
-                  <Txt variant="smallStrong" tone="muted" style={{ flex: 1 }}>타이머</Txt>
-                  {timerMode ? (
-                    <Pressable accessibilityRole="button" accessibilityLabel="타이머 닫기" hitSlop={8} onPress={resetTimer}>
-                      <Txt variant="meta" tone="faint">닫기</Txt>
-                    </Pressable>
-                  ) : null}
-                </View>
+            <View style={{ paddingHorizontal: space.lg }}>
+              <ProgressBar value={progressRatio} height={4} />
+            </View>
 
-                <View style={styles.presetRow}>
-                  {TIMER_PRESETS.map((preset) => {
-                    const selected = !!timerMode
-                      && timerMode.kind === preset.mode.kind
-                      && (preset.mode.kind === 'stopwatch'
-                        || (timerMode.kind === 'countdown' && timerMode.totalSeconds === preset.mode.totalSeconds));
+            {finished || !current ? (
+              <ScrollView contentContainerStyle={styles.doneScroll} showsVerticalScrollIndicator={false}>
+                <Txt variant="heading" style={{ textAlign: 'center' }} accessibilityRole="header">루틴 완료</Txt>
+
+                <View style={{ alignSelf: 'stretch', marginTop: space.lg }}>
+                  {states.map((entry, idx) => {
+                    const entryLook = habitLook(entry.item.habit.name, entry.item.meta);
+                    const wasSkipped = skippedIds.has(entry.item.habit.id);
                     return (
-                      <Chip
-                        key={preset.label}
-                        label={preset.label}
-                        selected={selected}
-                        onPress={() => selectTimerPreset(preset.mode)}
+                      <View key={entry.item.habit.id}>
+                        {idx > 0 ? <Divider /> : null}
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`${entry.item.habit.name} 단계로 이동`}
+                          onPress={() => jumpTo(idx)}
+                          style={styles.summaryRow}>
+                          <HabitAvatar name={entry.item.habit.name} emoji={entryLook.emoji} size={28} />
+                          <Txt variant="body" style={{ flex: 1 }} numberOfLines={1}>{entry.item.habit.name}</Txt>
+                          {entry.settled ? (
+                            <View accessible accessibilityLabel="완료">
+                              <Icon name="check" size={16} color={colors.accentText} />
+                            </View>
+                          ) : (
+                            <Txt variant="small" tone="faint">{wasSkipped ? '건너뜀' : '미완료'}</Txt>
+                          )}
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            ) : (
+              <ScrollView contentContainerStyle={styles.stepScroll} showsVerticalScrollIndicator={false}>
+                {/* Tappable step dots */}
+                <View style={styles.dots} accessibilityRole="tablist" accessibilityLabel="루틴 단계">
+                  {states.map((entry, idx) => {
+                    const active = idx === safeIndex;
+                    const skipped = skippedIds.has(entry.item.habit.id) && !entry.settled;
+                    return (
+                      <Pressable
+                        key={entry.item.habit.id}
+                        accessibilityRole="tab"
+                        accessibilityState={{ selected: active }}
+                        accessibilityLabel={`${idx + 1}단계 ${entry.item.habit.name}${entry.settled ? ', 완료됨' : ''}`}
+                        hitSlop={8}
+                        onPress={() => jumpTo(idx)}
+                        style={[
+                          styles.dot,
+                          {
+                            width: active ? 22 : 8,
+                            backgroundColor: entry.settled
+                              ? colors.accent
+                              : active
+                                ? colors.text
+                                : skipped
+                                  ? 'transparent'
+                                  : colors.border,
+                            borderWidth: skipped ? 1.5 : 0,
+                            borderColor: skipped ? colors.control : 'transparent',
+                          },
+                        ]}
                       />
                     );
                   })}
                 </View>
 
-                {timerMode ? (
-                  <View style={styles.timerBody}>
-                    <Txt variant="title" tabular style={styles.timerReadout}>
-                      {timerMode.kind === 'countdown'
-                        ? formatDuration(countdownRemaining)
-                        : formatDuration(totalElapsedSeconds)}
+                {/* Current habit focal card */}
+                <View style={styles.focusArea}>
+                  <HabitAvatar name={current.item.habit.name} emoji={look?.emoji} size={76} />
+                  <Txt variant="title" style={{ textAlign: 'center', marginTop: space.md }}>
+                    {current.item.habit.name}
+                  </Txt>
+                  {current.item.meta?.quote ? (
+                    <Txt variant="body" tone="muted" style={{ textAlign: 'center' }}>
+                      “{current.item.meta.quote}”
                     </Txt>
-                    {timerMode.kind === 'countdown' ? (
-                      <View style={{ alignSelf: 'stretch' }}>
-                        <ProgressBar
-                          value={timerMode.totalSeconds > 0 ? 1 - countdownRemaining / timerMode.totalSeconds : 1}
-                          height={4}
+                  ) : null}
+
+                  {/* Progress pill */}
+                  <View style={[styles.progressPill, { backgroundColor: current.settled ? colors.accentSoft : colors.surfaceMuted }]}>
+                    <Icon
+                      name={current.settled ? 'check-circle' : 'circle'}
+                      size={14}
+                      color={current.settled ? colors.accentText : colors.textMuted}
+                    />
+                    <Txt variant="smallStrong" tone={current.settled ? 'accent' : 'muted'} tabular>
+                      {current.item.habit.cadence === 'weekly'
+                        ? `이번 주 ${current.progress}/${current.item.habit.target_count}회`
+                        : `${current.progress}/${current.item.habit.target_count}`}
+                    </Txt>
+                    {isMultiDaily && !current.settled ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${current.item.habit.name} 1회 추가 기록`}
+                        hitSlop={6}
+                        onPress={incrementCurrent}
+                        style={[styles.plusOne, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                        <Txt variant="metaStrong" tone="accent">+1</Txt>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+
+                {/* Optional built-in step timer */}
+                <Card style={styles.timerCard}>
+                  <View style={styles.timerHeader}>
+                    <Icon name="clock" size={14} color={colors.textMuted} />
+                    <Txt variant="smallStrong" tone="muted" style={{ flex: 1 }}>
+                      {pomodoroLabel ? `뽀모도로 · ${pomodoroLabel}` : '타이머'}
+                    </Txt>
+                    {timerMode ? (
+                      <Pressable accessibilityRole="button" accessibilityLabel="타이머 닫기" hitSlop={8} onPress={resetTimer}>
+                        <Txt variant="meta" tone="faint">닫기</Txt>
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  <View style={styles.presetRow}>
+                    {hasPomodoroConfig ? (
+                      <Chip
+                        label="뽀모도로"
+                        selected={timerMode?.kind === 'pomodoro'}
+                        onPress={selectHabitPomodoro}
+                      />
+                    ) : null}
+                    {TIMER_PRESETS.map((preset) => {
+                      const selected = !!timerMode
+                        && timerMode.kind === preset.mode.kind
+                        && (preset.mode.kind === 'stopwatch'
+                          || (timerMode.kind === 'countdown' && preset.mode.kind === 'countdown' && timerMode.totalSeconds === preset.mode.totalSeconds));
+                      return (
+                        <Chip
+                          key={preset.label}
+                          label={preset.label}
+                          selected={selected}
+                          onPress={() => selectTimerPreset(preset.mode)}
+                        />
+                      );
+                    })}
+                  </View>
+
+                  {timerMode ? (
+                    <View style={styles.timerBody}>
+                      <Txt variant="title" tabular style={styles.timerReadout}>
+                        {phaseSeconds !== null
+                          ? formatDuration(countdownRemaining)
+                          : formatDuration(totalElapsedSeconds)}
+                      </Txt>
+                      {phaseSeconds !== null ? (
+                        <View style={{ alignSelf: 'stretch' }}>
+                          <ProgressBar
+                            value={phaseSeconds > 0 ? 1 - countdownRemaining / phaseSeconds : 1}
+                            height={4}
+                          />
+                        </View>
+                      ) : null}
+                      {countdownDone ? (
+                        <Txt variant="smallStrong" tone="accent">타이머가 완료되었습니다</Txt>
+                      ) : null}
+                      <View style={styles.timerControls}>
+                        <Button
+                          label={timerRunning ? '일시정지' : countdownDone ? '다시 시작' : elapsedMs > 0 ? '재개' : '시작'}
+                          icon={timerRunning ? 'pause' : 'play'}
+                          kind="secondary"
+                          onPress={toggleTimerRunning}
+                          style={styles.timerBtn}
+                        />
+                        {timerMode.kind === 'pomodoro' && timerMode.phase === 'rest' ? (
+                          <Button
+                            label="휴식 건너뛰기"
+                            kind="secondary"
+                            icon="skip-forward"
+                            onPress={skipPomodoroRest}
+                            style={styles.timerBtn}
+                          />
+                        ) : null}
+                        <IconButton
+                          name="rotate-ccw"
+                          label="타이머 초기화"
+                          onPress={restartTimer}
+                          color={colors.textMuted}
+                          style={{ backgroundColor: colors.surfaceMuted }}
                         />
                       </View>
-                    ) : null}
-                    {countdownDone ? (
-                      <Txt variant="smallStrong" tone="accent">타이머가 완료되었습니다</Txt>
-                    ) : null}
-                    <View style={styles.timerControls}>
-                      <Button
-                        label={timerRunning ? '일시정지' : countdownDone ? '다시 시작' : elapsedMs > 0 ? '재개' : '시작'}
-                        icon={timerRunning ? 'pause' : 'play'}
-                        kind="secondary"
-                        onPress={toggleTimerRunning}
-                        style={styles.timerBtn}
-                      />
-                      <IconButton
-                        name="rotate-ccw"
-                        label="타이머 초기화"
-                        onPress={restartTimer}
-                        color={colors.textMuted}
-                        style={{ backgroundColor: colors.surfaceMuted }}
-                      />
                     </View>
-                  </View>
-                ) : null}
-              </Card>
-            </ScrollView>
-          )}
-
-          {/* Thumb-friendly bottom actions: strictly 1 filled accent button */}
-          <View style={[styles.footer, { borderTopColor: colors.border }]}>
-            {finished || !current ? (
-              <Button label="닫기" onPress={onClose} />
-            ) : (
-              <>
-                <Button label={primaryLabel} icon="check" onPress={completeCurrent} />
-                <Button label="건너뛰기" kind="secondary" icon="skip-forward" onPress={skipCurrent} />
-              </>
+                  ) : null}
+                </Card>
+              </ScrollView>
             )}
+
+            {/* Thumb-friendly bottom actions: strictly 1 filled accent button */}
+            <View style={[styles.footer, { borderTopColor: colors.border }]}>
+              {finished || !current ? (
+                <Button label="닫기" onPress={onClose} />
+              ) : (
+                <>
+                  <Button label={primaryLabel} icon="check" onPress={completeCurrent} />
+                  <Button label="건너뛰기" kind="secondary" icon="skip-forward" onPress={skipCurrent} />
+                </>
+              )}
+            </View>
           </View>
+          <ToastHost />
         </View>
-      </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -595,6 +689,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.sm,
     paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.sm,
   },
+  topBarTitle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },
+  stepCounter: { flexShrink: 0 },
   dots: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     flexWrap: 'wrap', gap: 6, paddingTop: space.sm,

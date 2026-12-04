@@ -1,9 +1,14 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+import { readPreference } from '@/features/settings/accountPreferences';
+import { parsePersonalPrefs } from '@/features/settings/prefs';
 import { ApiFailure, api } from '@/lib/api';
+import { logicalToday } from '@/lib/dates';
 import type { Task } from '@/lib/shared';
 
 import { stableUuid } from './plan';
+
+const PERSONAL_PREFS_KEY = 'dayframe-personal-prefs-v1';
 
 export type Completion =
   | { status: 'done'; task: Task; completedAt?: string }
@@ -32,16 +37,20 @@ export async function completeOccurrence(taskId: string, occurrence: string): Pr
 }
 
 /**
- * Postpones one occurrence to tomorrow in the task's own time zone, keeping its wall time (or all-day status)
- * and preserving a repeating series's anchor via `preserve_recurrence: true`.
+ * Postpones one occurrence to tomorrow in the task's own time zone, respecting `dayStartHour`, keeping its
+ * wall time (or all-day status) and preserving a repeating series's anchor via `preserve_recurrence: true`.
  */
 export async function postponeOccurrenceToTomorrow(taskId: string, occurrence: string): Promise<Completion> {
   try {
-    const task = await api.task(taskId);
+    const [task, rawPrefs] = await Promise.all([
+      api.task(taskId),
+      readPreference(PERSONAL_PREFS_KEY).catch(() => null),
+    ]);
     if (task.completed_at || !task.due_at || Date.parse(task.due_at) !== Date.parse(occurrence)) return { status: 'gone', task };
     const zone = task.timezone;
+    const { dayStartHour } = parsePersonalPrefs(rawPrefs);
     const dueZdt = Temporal.Instant.from(task.due_at).toZonedDateTimeISO(zone);
-    const todayDate = Temporal.Now.plainDateISO(zone);
+    const todayDate = logicalToday(zone, dayStartHour);
     const baseDate = Temporal.PlainDate.compare(dueZdt.toPlainDate(), todayDate) < 0 ? todayDate : dueZdt.toPlainDate();
     const tomorrow = baseDate.add({ days: 1 });
     const nextDueAt = task.all_day

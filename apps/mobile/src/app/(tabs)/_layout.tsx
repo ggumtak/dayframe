@@ -17,7 +17,7 @@ import { useFocusStatus } from '@/features/focus/runtime';
 import { TAB_BAR_HEIGHT } from '@/features/quick-add/QuickAdd';
 import { getPreference } from '@/features/settings/accountPreferences';
 import { parsePersonalPrefs } from '@/features/settings/prefs';
-import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { isTabName, parseTabBar, TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { todayBadgeVisible } from '@/features/settings/todayBadge';
@@ -32,7 +32,7 @@ const LAST_TAB_KEY = 'dayframe-last-tab-v1';
 const TAB_BAR_KEY = 'dayframe-tab-bar-v1';
 
 /**
- * A small red dot on the 오늘 icon while anything is overdue (DESIGN.md rule 21: a dot, never a number). Hidden when
+ * A small red dot on the 할 일 icon while anything is overdue (DESIGN.md rule 21: a dot, never a number). Hidden when
  * 설정 → 할 일 · 시간 기준 → 할 일 탭 빨간 점 is 끄기 (`todayBadgeVisible`). Alone follows the task list and the clock
  * so the bar around it does not re-render every minute.
  */
@@ -84,7 +84,7 @@ const FocusRunningDot = memo(function FocusRunningDot() {
       pointerEvents="none"
       style={[
         styles.focusDot,
-        { backgroundColor: isPaused ? colors.accentRamp[1] : colors.accent, borderColor: colors.background },
+        { backgroundColor: isPaused ? colors.accentRamp[1] : colors.accent, borderColor: colors.surface },
         pulseStyle,
       ]}
     />
@@ -115,33 +115,39 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   const userNavigatedRef = useRef(false);
   const stateRef = useRef(state);
   const navigateRef = useRef(navigateToTab);
+  const visibleNamesRef = useRef(visibleNames);
   useEffect(() => {
     stateRef.current = state;
     navigateRef.current = navigateToTab;
+    visibleNamesRef.current = visibleNames;
   });
 
   // Apply configured startupTab once on initial mount when landing cleanly on the default `/` route.
   useEffect(() => {
     if (startupSettledRef.current) return;
     let active = true;
-    AsyncStorage.multiGet([PERSONAL_PREFS_KEY, LAST_TAB_KEY, TAB_BAR_KEY])
-      .then((entries) => {
+    Promise.all([
+      AsyncStorage.multiGet([PERSONAL_PREFS_KEY, TAB_BAR_KEY]),
+      recordStorage.getItem(LAST_TAB_KEY),
+    ])
+      .then(([entries, storedLastTab]) => {
         if (!active || userNavigatedRef.current || startupSettledRef.current) return;
         startupSettledRef.current = true;
         const currentRoute = stateRef.current.routes[stateRef.current.index];
         if (!currentRoute || currentRoute.name !== 'index') return;
         const stored = Object.fromEntries(entries);
-        const inMemoryStartup = getPersonalPrefs().startupTab;
-        const startupTab = inMemoryStartup !== 'index'
-          ? inMemoryStartup
-          : parsePersonalPrefs(stored[PERSONAL_PREFS_KEY]).startupTab;
-        const resolvedBar = parseTabBar(getPreference(TAB_BAR_KEY) ?? stored[TAB_BAR_KEY]);
-        const allowedTabs = visibleTabs(resolvedBar);
+        const rawPrefs = getPreference(PERSONAL_PREFS_KEY) ?? stored[PERSONAL_PREFS_KEY];
+        const startupTab = parsePersonalPrefs(rawPrefs).startupTab;
+        const rawTabBar = getPreference(TAB_BAR_KEY) ?? stored[TAB_BAR_KEY];
+        const allowedTabs = rawTabBar !== null && rawTabBar !== undefined
+          ? visibleTabs(parseTabBar(rawTabBar))
+          : visibleNamesRef.current;
+        const fallbackTab: TabName = allowedTabs[0] ?? 'index';
         const candidate: TabName = startupTab === 'last'
-          ? (isTabName(stored[LAST_TAB_KEY]) ? stored[LAST_TAB_KEY] : 'index')
+          ? (isTabName(storedLastTab) ? storedLastTab : fallbackTab)
           : startupTab;
-        const targetTab: TabName = allowedTabs.includes(candidate) ? candidate : 'index';
-        if (targetTab === 'index') return;
+        const targetTab: TabName = allowedTabs.includes(candidate) ? candidate : fallbackTab;
+        if (targetTab === currentRoute.name) return;
         const targetRoute = stateRef.current.routes.find((route) => route.name === targetTab);
         if (targetRoute) navigateRef.current(targetRoute.key);
       })
@@ -196,11 +202,11 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
                   userNavigatedRef.current = true;
                   startupSettledRef.current = true;
                   const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+                  if (event.defaultPrevented) return;
+                  haptic.tap();
                   if (focused) {
-                    haptic.tap();
                     emitTabReselect(route.name);
-                  } else if (!event.defaultPrevented) {
-                    haptic.tap();
+                  } else {
                     if (isTabName(route.name)) {
                       recordStorage.setItem(LAST_TAB_KEY, route.name).catch(() => {});
                     }

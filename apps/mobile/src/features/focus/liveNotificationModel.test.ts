@@ -97,3 +97,19 @@ test('liveNotificationSyncKey stays stable across sub-bucket ticks so native not
   assert.equal(keyA, keyB);
   assert.equal(liveNotificationSyncKey(null), 'none');
 });
+
+test('buildFocusLivePayload shows linked target on breaks and respects autoNextFocus=false', () => {
+  const brk = buildFocusLivePayload({
+    running: null,
+    activeMod: { pausedAt: null, pausedMs: 0, extraSeconds: 0 },
+    isRunningStopwatch: false,
+    activeMode: 'pomodoro',
+    rest: { endsAt: START + 300_000, seconds: 300, long: false, autoNextFocus: false },
+    targetName: '보고서 작성',
+    nowMs: START + 60_000,
+    accentColor: ACCENT,
+  });
+  assert.ok(brk);
+  assert.equal(brk.title, '휴식 중 · 보고서 작성');
+  assert.equal(brk.subtitle, '5분 휴식');
+});

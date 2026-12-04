@@ -1998,7 +1998,11 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   const segments: string[] = useSegments();
   const { dayStartHour } = usePersonalPrefs();
   const [active, setActive] = useState<{ key: number; defaults: QuickAddDefaults } | null>(null);
-  const [fabHidden, setFabHidden] = useState(false);
+  const [fabHideCount, setFabHideCount] = useState(0);
+  const fabHidden = fabHideCount > 0;
+  const setFabHidden = useCallback((hidden: boolean) => {
+    setFabHideCount((count) => Math.max(0, count + (hidden ? 1 : -1)));
+  }, []);
   const [fabMenuOpen, setFabMenuOpen] = useState(false);
   const [templatesContext, setTemplatesContext] = useState<null | { projectId?: string | null; sectionId?: string | null; dueToday?: boolean }>(null);
   const [planDayOpen, setPlanDayOpen] = useState(false);
@@ -2060,7 +2064,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
     setScreenDefaults,
     setFabHidden,
     fabHidden,
-  }), [open, openDeferred, setScreenDefaults, fabHidden]);
+  }), [open, openDeferred, setScreenDefaults, setFabHidden, fabHidden]);
   const close = useCallback(() => setActive(null), []);
 
   // The drawer covers the screen; the button would float above its scrim.

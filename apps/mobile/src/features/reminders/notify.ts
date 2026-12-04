@@ -5,8 +5,9 @@ import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notificat
 
 import { nextCheckIn } from '@/features/habits/checkIn';
 import { dayMet, periodProgress } from '@/features/habits/goal';
+import { readPreference } from '@/features/settings/accountPreferences';
 import { accentPalette, DEFAULT_ACCENT } from '@/features/settings/palettes';
-import type { TimeFormat } from '@/features/settings/prefs';
+import { parsePersonalPrefs, type TimeFormat } from '@/features/settings/prefs';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { widgetHabitChanged, widgetTaskChanged } from '@/features/widget/render';
 import { api } from '@/lib/api';
@@ -41,8 +42,19 @@ export const POSTPONE = 'postpone';
 const SNOOZE_MINUTES = 15;
 const HABIT_SNOOZE_MINUTES = 60;
 const ASKED_KEY = 'dayframe-notification-permission-asked';
+const PERSONAL_PREFS_KEY = 'dayframe-personal-prefs-v1';
 
 let prepared: Promise<void> | undefined;
+let syncQueue: Promise<void> = Promise.resolve();
+let syncEpoch = 0;
+
+/** Serializes reminder sync and clear operations so overlapping calls never race or wipe each other's alerts. */
+function enqueueSync(run: (epoch: number) => Promise<void>): Promise<void> {
+  const epoch = ++syncEpoch;
+  const next = syncQueue.then(() => run(epoch));
+  syncQueue = next.catch(() => {});
+  return next;
+}
 
 /** The channel and the buttons; safe to call any number of times, from the app or a background task. */
 export function prepareReminders(): Promise<void> {
@@ -116,23 +128,28 @@ function signature(item: { at: number }, content: Notifications.NotificationCont
 /** A habit with an alert time, as the app knows it right now. */
 export interface HabitReminderInfo extends HabitReminderInput { name: string; progress: string }
 
-/**
- * Makes the device's scheduled alerts match the task list: new and changed ones are scheduled,
- * the rest withdrawn. Alerts the system already holds unchanged are left alone.
- */
-export async function syncReminders(
+async function syncRemindersNow(
   tasks: Task[], settings: ReminderSettings, context: ReminderContext,
-  extra: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[]; timeFormat?: TimeFormat } = {},
+  extra: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[]; timeFormat?: TimeFormat; dayStartHour?: number } = {},
 ): Promise<void> {
   await prepareReminders();
   const byId = new Map(tasks.map((task) => [task.id, task]));
   const own = extra.overrides?.tasks ?? {};
-  const timeFormat = extra.timeFormat ?? getPersonalPrefs().timeFormat;
+  const personalPrefs = getPersonalPrefs();
+  const timeFormat = extra.timeFormat ?? personalPrefs.timeFormat;
+  const dayStartHour = extra.dayStartHour ?? personalPrefs.dayStartHour;
   const granted = (await reminderPermission()) === 'granted';
   const now = Date.now();
+  // Jump multi-month overdue series near `now` (leaving >30 days headroom for the max 30d lead) in O(1).
+  const jumpThresholdMs = now - 35 * 86_400_000;
   const stepRepeat = (task: { id: string }, after: string) => {
     const full = byId.get(task.id)!;
-    const floor = after === full.due_at ? occurrenceFloor(full, Temporal.Instant.from(after)) : Temporal.Instant.from(after);
+    const afterMs = Date.parse(after);
+    const floor = after === full.due_at
+      ? (full.recurrence_mode !== 'completion' && afterMs < jumpThresholdMs
+        ? Temporal.Instant.fromEpochMilliseconds(jumpThresholdMs)
+        : occurrenceFloor(full, Temporal.Instant.from(after)))
+      : Temporal.Instant.from(after);
     return nextOccurrence(full.recurrence_rule!, full.timezone, full.recurrence_anchor_at ?? full.due_at!, floor,
       full.all_day, full.recurrence_local_time, full.recurrence_mode);
   };
@@ -149,8 +166,8 @@ export async function syncReminders(
       return [item.id, { item, content, signature: signature(item, content), channel: CHANNEL }] as const;
     }));
 
-  // Daily Today briefing digest (only on days with actual tasks).
-  for (const briefing of granted ? planBriefingReminders(tasks, settings, now, deviceTimeZone(), stepRepeat) : []) {
+  // Daily Today briefing digest (only on logical days with actual tasks).
+  for (const briefing of granted ? planBriefingReminders(tasks, settings, now, deviceTimeZone(), stepRepeat, 7, dayStartHour) : []) {
     const total = briefing.todayCount + briefing.overdueCount;
     const title = briefing.overdueCount > 0 && briefing.todayCount > 0
       ? `오늘 할 일 ${briefing.todayCount}개 · 기한 지남 ${briefing.overdueCount}개`
@@ -218,12 +235,61 @@ export async function syncReminders(
   }
 }
 
+/**
+ * Makes the device's scheduled alerts match the task list: new and changed ones are scheduled,
+ * the rest withdrawn. Serialized so overlapping sync calls never race or double-schedule.
+ */
+export function syncReminders(
+  tasks: Task[], settings: ReminderSettings, context: ReminderContext,
+  extra: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[]; timeFormat?: TimeFormat; dayStartHour?: number } = {},
+): Promise<void> {
+  return enqueueSync(async (epoch) => {
+    if (epoch !== syncEpoch) return;
+    await syncRemindersNow(tasks, settings, context, extra);
+  });
+}
+
 /** Withdraws every task, habit, and briefing alert, for signing out or turning alerts off. */
-export async function clearReminders(): Promise<void> {
-  const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
-  await Promise.all(scheduled
-    .filter((request) => [REMINDER_PREFIX, SNOOZE_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, BRIEFING_PREFIX].some((prefix) => request.identifier.startsWith(prefix)))
-    .map((request) => Notifications.cancelScheduledNotificationAsync(request.identifier).catch(() => {})));
+export function clearReminders(): Promise<void> {
+  return enqueueSync(async () => {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+    await Promise.all(scheduled
+      .filter((request) => [REMINDER_PREFIX, SNOOZE_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, BRIEFING_PREFIX].some((prefix) => request.identifier.startsWith(prefix)))
+      .map((request) => Notifications.cancelScheduledNotificationAsync(request.identifier).catch(() => {})));
+  });
+}
+
+/** Schedules a single upcoming occurrence after a background notification action (postpone or completion-mode repeat). */
+async function scheduleSingleTaskAlert(task: Task): Promise<void> {
+  if (task.completed_at || !task.due_at) return;
+  const [settings, overrides, rawPrefs] = await Promise.all([
+    loadReminderSettings(),
+    loadReminderOverrides(),
+    readPreference(PERSONAL_PREFS_KEY).catch(() => null),
+  ]);
+  const own = overrides.tasks[task.id];
+  if (!settings.enabled || own === 'off') return;
+  const at = alertTime(task, task.due_at, settings, own);
+  if (at === null || at <= Date.now()) return;
+  const lead = typeof own === 'number' ? own : settings.leadMinutes;
+  const { timeFormat } = parsePersonalPrefs(rawPrefs);
+  const content = reminderContent(
+    task,
+    task.due_at,
+    settings,
+    { projectName: () => undefined, openSubtasks: () => 0 },
+    lead,
+    at,
+    timeFormat,
+  );
+  const nextId = reminderId(task.id, task.due_at);
+  const sig = signature({ at }, content);
+  await prepareReminders();
+  await Notifications.scheduleNotificationAsync({
+    identifier: nextId,
+    content: { ...content, data: { ...content.data, signature: sig } },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL },
+  }).catch(() => {});
 }
 
 type Response = Pick<Notifications.NotificationResponse, 'actionIdentifier'> & {
@@ -285,32 +351,7 @@ export async function handleReminderAction(response: Response): Promise<void> {
       return;
     }
     await cancelOccurrence(parsed.taskId, parsed.occurrence);
-    if (outcome.status === 'done' && outcome.task.due_at) {
-      const [settings, overrides] = await Promise.all([loadReminderSettings(), loadReminderOverrides()]);
-      const own = overrides.tasks[outcome.task.id];
-      if (settings.enabled && own !== 'off') {
-        const at = alertTime(outcome.task, outcome.task.due_at, settings, own);
-        if (at !== null && at > Date.now()) {
-          const lead = typeof own === 'number' ? own : settings.leadMinutes;
-          const content = reminderContent(
-            outcome.task,
-            outcome.task.due_at,
-            settings,
-            { projectName: () => undefined, openSubtasks: () => 0 },
-            lead,
-            at,
-          );
-          const nextId = reminderId(outcome.task.id, outcome.task.due_at);
-          const sig = signature({ at }, content);
-          await prepareReminders();
-          await Notifications.scheduleNotificationAsync({
-            identifier: nextId,
-            content: { ...content, data: { ...content.data, signature: sig } },
-            trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL },
-          }).catch(() => {});
-        }
-      }
-    }
+    if (outcome.status === 'done') await scheduleSingleTaskAlert(outcome.task);
     await widgetTaskChanged(parsed.taskId, outcome.task);
     return;
   }
@@ -324,6 +365,10 @@ export async function handleReminderAction(response: Response): Promise<void> {
     return;
   }
   await cancelOccurrence(parsed.taskId, parsed.occurrence);
+  // Completion-mode repeating tasks only know their next due date once completed, so schedule it right away.
+  if (outcome.status === 'done' && !outcome.task.completed_at && outcome.task.due_at && outcome.task.recurrence_rule) {
+    await scheduleSingleTaskAlert(outcome.task);
+  }
   await widgetTaskChanged(parsed.taskId, outcome.task, outcome.status === 'done' ? outcome.completedAt : undefined);
 }
 

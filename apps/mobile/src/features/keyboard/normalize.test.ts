@@ -6,6 +6,7 @@ import {
   hasAnyMod,
   isMod,
   isPlainKey,
+  isSingleKeyShortcut,
   matchesCombo,
   moveCursor,
   nextCursorAfterRemoval,
@@ -53,6 +54,30 @@ test('modifier helpers detect ctrl/meta/alt and plain keys', () => {
   assert.equal(isPlainKey(shiftN, 'n'), false);
 });
 
+test('isSingleKeyShortcut distinguishes printable single-key combos from structural and modifier shortcuts', () => {
+  assert.equal(isSingleKeyShortcut(makeEvent('q')), true);
+  assert.equal(isSingleKeyShortcut(makeEvent('n', { shift: true })), true);
+  assert.equal(isSingleKeyShortcut(makeEvent('1')), true);
+  assert.equal(isSingleKeyShortcut(makeEvent('1', { shift: true })), true);
+  assert.equal(isSingleKeyShortcut(makeEvent('/')), true);
+  assert.equal(isSingleKeyShortcut(makeEvent(',')), true);
+  assert.equal(isSingleKeyShortcut(makeEvent('[')), true);
+
+  // '?' (help), modifier combos, and structural keys remain enabled when single-key shortcuts are off.
+  assert.equal(isSingleKeyShortcut(makeEvent('/', { shift: true })), false);
+  assert.equal(isSingleKeyShortcut(makeEvent('?')), false);
+  assert.equal(isSingleKeyShortcut(makeEvent('k', { ctrl: true })), false);
+  assert.equal(isSingleKeyShortcut(makeEvent(',', { meta: true })), false);
+  assert.equal(isSingleKeyShortcut(makeEvent('1', { alt: true })), false);
+  assert.equal(isSingleKeyShortcut(makeEvent('arrowdown')), false);
+  assert.equal(isSingleKeyShortcut(makeEvent('enter')), false);
+  assert.equal(isSingleKeyShortcut(makeEvent('space')), false);
+  assert.equal(isSingleKeyShortcut(makeEvent('escape')), false);
+  assert.equal(isSingleKeyShortcut(makeEvent('tab')), false);
+  assert.equal(isSingleKeyShortcut(makeEvent('delete')), false);
+  assert.equal(isSingleKeyShortcut(makeEvent('f1')), false);
+});
+
 test('matchesCombo handles plain, shifted, question mark, plus, mod, ctrl, and alt combos', () => {
   assert.equal(matchesCombo(makeEvent('n'), 'n'), true);
   assert.equal(matchesCombo(makeEvent('q'), 'q'), true);
@@ -92,7 +117,10 @@ test('matchesCombo handles plain, shifted, question mark, plus, mod, ctrl, and a
   assert.equal(matchesCombo(makeEvent('enter', { meta: true }), 'mod+enter'), true);
   assert.equal(matchesCombo(makeEvent('/', { ctrl: true }), 'mod+/'), true);
   assert.equal(matchesCombo(makeEvent(',', { ctrl: true }), 'mod+,'), true);
+  assert.equal(matchesCombo(makeEvent(',', { meta: true }), 'mod+,'), true);
   assert.equal(matchesCombo(makeEvent(',', {}), 'mod+,'), false);
+  assert.equal(matchesCombo(makeEvent('z', { ctrl: true }), 'mod+z'), true);
+  assert.equal(matchesCombo(makeEvent('z', { meta: true }), 'mod+z'), true);
   assert.equal(matchesCombo(makeEvent('a', { ctrl: true, shift: true }), 'ctrl+shift+a'), true);
 
   // Alt combos
@@ -174,11 +202,17 @@ test('normalizeWebEvent preserves Korean physical shortcuts and protects IME + O
   assert.equal(normalizeWebEvent({ code: 'Enter', key: 'Enter', ctrlKey: true, isComposing: true }, true), null);
   assert.equal(normalizeWebEvent({ code: 'KeyN', key: 'ㅜ', isComposing: true }, false)?.key, 'n');
 
-  // Meta shortcuts: only k, enter, /, f pass through
+  // Meta shortcuts: k, enter, /, f, ',' (and z outside editing) pass through; other OS shortcuts stay untouched.
   assert.equal(normalizeWebEvent({ code: 'KeyK', key: 'k', metaKey: true }, false)?.key, 'k');
   assert.equal(normalizeWebEvent({ code: 'Enter', key: 'Enter', metaKey: true }, true)?.key, 'enter');
   assert.equal(normalizeWebEvent({ code: 'Slash', key: '/', metaKey: true }, true)?.key, '/');
   assert.equal(normalizeWebEvent({ code: 'KeyF', key: 'f', metaKey: true }, true)?.key, 'f');
+  assert.equal(normalizeWebEvent({ code: 'Comma', key: ',', metaKey: true }, false)?.key, ',');
+  assert.equal(normalizeWebEvent({ code: 'Comma', key: ',', metaKey: true }, true)?.key, ',');
+  assert.equal(normalizeWebEvent({ code: 'Comma', key: ',', metaKey: true, shiftKey: true }, true), null);
+  assert.equal(normalizeWebEvent({ code: 'KeyZ', key: 'z', metaKey: true }, false)?.key, 'z');
+  assert.equal(normalizeWebEvent({ code: 'KeyZ', key: 'z', metaKey: true, shiftKey: true }, false), null);
+  assert.equal(normalizeWebEvent({ code: 'KeyZ', key: 'z', metaKey: true }, true), null);
   assert.equal(normalizeWebEvent({ code: 'KeyC', key: 'c', metaKey: true }, false), null);
   assert.equal(normalizeWebEvent({ code: 'KeyR', key: 'r', metaKey: true }, false), null);
   assert.equal(normalizeWebEvent({ code: 'Tab', key: 'Tab', metaKey: true }, false), null);
@@ -192,14 +226,21 @@ test('normalizeWebEvent filters editing keys to the Android-safe set and honors 
   assert.equal(normalizeWebEvent({ code: 'KeyV', key: 'v', ctrlKey: true }, true), null);
   assert.equal(normalizeWebEvent({ code: 'KeyA', key: 'a', ctrlKey: true }, true), null);
   assert.equal(normalizeWebEvent({ code: 'KeyZ', key: 'z', ctrlKey: true }, true), null);
+  assert.equal(normalizeWebEvent({ code: 'KeyZ', key: 'z', metaKey: true }, true), null);
 
-  // Safe editing shortcuts pass through
+  // Safe editing shortcuts pass through (including Shift+Enter for CommandPalette and Ctrl/Cmd+, for Settings)
   assert.equal(normalizeWebEvent({ code: 'Escape', key: 'Escape' }, true)?.editing, true);
   assert.equal(normalizeWebEvent({ code: 'F1', key: 'F1' }, true)?.key, 'f1');
   assert.equal(normalizeWebEvent({ code: 'Enter', key: 'Enter', ctrlKey: true }, true)?.key, 'enter');
+  const shiftEnter = normalizeWebEvent({ code: 'Enter', key: 'Enter', shiftKey: true }, true);
+  assert.equal(shiftEnter?.key, 'enter');
+  assert.equal(shiftEnter?.shift, true);
+  assert.equal(shiftEnter?.editing, true);
   assert.equal(normalizeWebEvent({ code: 'KeyK', key: 'k', ctrlKey: true }, true)?.key, 'k');
   assert.equal(normalizeWebEvent({ code: 'Slash', key: '/', ctrlKey: true }, true)?.key, '/');
   assert.equal(normalizeWebEvent({ code: 'KeyF', key: 'f', ctrlKey: true }, true)?.key, 'f');
+  assert.equal(normalizeWebEvent({ code: 'Comma', key: ',', ctrlKey: true }, true)?.key, ',');
+  assert.equal(normalizeWebEvent({ code: 'Comma', key: ',', metaKey: true }, true)?.key, ',');
   assert.equal(normalizeWebEvent({ code: 'KeyA', key: 'A', ctrlKey: true, shiftKey: true }, true)?.key, 'a');
   assert.equal(normalizeWebEvent({ code: 'KeyJ', key: 'j', ctrlKey: true }, true)?.key, 'j');
   assert.equal(normalizeWebEvent({ code: 'KeyN', key: 'n', ctrlKey: true }, true)?.key, 'n');
@@ -207,6 +248,10 @@ test('normalizeWebEvent filters editing keys to the Android-safe set and honors 
   assert.equal(normalizeWebEvent({ code: 'Digit1', key: '1', altKey: true }, true)?.key, '1');
   assert.equal(normalizeWebEvent({ code: 'ArrowUp', key: 'ArrowUp', altKey: true }, true)?.key, 'arrowup');
   assert.equal(normalizeWebEvent({ code: 'Tab', key: 'Tab', altKey: true }, true), null);
+
+  // Ctrl+Z and Cmd+Z pass through outside editing for toast undo
+  assert.equal(normalizeWebEvent({ code: 'KeyZ', key: 'z', ctrlKey: true }, false)?.key, 'z');
+  assert.equal(normalizeWebEvent({ code: 'KeyZ', key: 'z', metaKey: true }, false)?.key, 'z');
 
   // Capture options for Tab and ArrowUp/ArrowDown while editing
   assert.equal(normalizeWebEvent({ code: 'Tab', key: 'Tab' }, true), null);

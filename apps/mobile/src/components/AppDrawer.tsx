@@ -8,7 +8,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { useSession } from '@/data/session';
 import { useProjects, useTags, useTasks } from '@/data/tasks';
-import { activeDrawerKey, type DrawerItem, drawerSections, type DrawerTarget } from '@/features/drawer/model';
+import { activeDrawerKey, type DrawerItem, drawerSections, type DrawerTarget, formatTagQuery } from '@/features/drawer/model';
 import { closeDrawer, useDrawerOpen } from '@/features/drawer/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { usePreference } from '@/features/settings/accountPreferences';
@@ -48,9 +48,11 @@ function go(target: DrawerTarget) {
       // A tab stays registered when it is hidden from the tab bar, so this works without the 목록 tab too.
       router.navigate({ pathname: '/inbox', params: { scope: target.scope, at } });
       return;
-    case 'tag':
-      router.push({ pathname: '/search', params: { q: '@' + target.name } });
+    case 'tag': {
+      const q = formatTagQuery(target.name);
+      if (q) router.push({ pathname: '/search', params: { q } });
       return;
+    }
   }
 }
 
@@ -65,6 +67,8 @@ export function AppDrawer() {
   const [rendered, setRendered] = useState(open);
   if (open && !rendered) setRendered(true);
   const hide = useCallback(() => setRendered(false), []);
+  // Ensure transient drawer state never lingers across sign-out or shell remounts.
+  useEffect(() => () => closeDrawer(), []);
   if (!rendered) return null;
   return <DrawerOverlay open={open} onHidden={hide} />;
 }
@@ -80,6 +84,7 @@ function DrawerOverlay({ open, onHidden }: { open: boolean; onHidden: () => void
   const closingBySwipe = useRef(false);
   const openRef = useRef(open);
   const [managingTags, setManagingTags] = useState(false);
+  if (!open && managingTags) setManagingTags(false);
 
   useEffect(() => {
     openRef.current = open;
@@ -112,8 +117,11 @@ function DrawerOverlay({ open, onHidden }: { open: boolean; onHidden: () => void
   }, [open]);
 
   useKeyHandler((event) => {
-    if (!matchesCombo(event, 'escape')) return false;
-    if (!event.repeat) closeDrawer();
+    if (matchesCombo(event, 'escape')) {
+      if (!event.repeat) closeDrawer();
+      return true;
+    }
+    // Trap hardware keys while the drawer is open so underlying screen/global shortcuts never fire behind it.
     return true;
   }, { priority: KEY_PRIORITY.sheet, enabled: open && !managingTags });
 
@@ -196,7 +204,12 @@ function DrawerContent({ onManageTags }: { onManageTags: () => void }) {
   const sections = useMemo(() => drawerSections({
     tasks: tasks ?? [], projects: projects ?? [], projectMeta, tags: tags ?? [], savedFilters, nowMs: minute * 60_000, dayStartHour,
   }), [tasks, projects, projectMeta, tags, savedFilters, minute, dayStartHour]);
-  const active = activeDrawerKey(segments[0] === '(tabs)' ? segments[1] ?? 'index' : undefined, listScope, todayView);
+  const knownScopes = useMemo(() => ({
+    projectIds: projects ? new Set(projects.map((project) => project.id)) : undefined,
+    filterIds: new Set(savedFilters.map((filter) => filter.id)),
+  }), [projects, savedFilters]);
+  const activeRoute = segments[0] === '(tabs)' ? (segments[1] ?? 'index') : segments[0];
+  const active = activeDrawerKey(activeRoute, listScope, todayView, knownScopes);
 
   const pick = useCallback((target: DrawerTarget) => {
     haptic.tap();

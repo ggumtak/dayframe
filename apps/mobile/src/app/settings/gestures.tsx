@@ -134,7 +134,7 @@ export default function GestureSettings() {
       <ResetDefaults
         screen="빠른 추가 · 제스처"
         items={['기본 마감일', '기본 목록', '연속 추가', '빠른 입력 칩', '스와이프', '진동 피드백']}
-        isDefault={groupIsDefault(prefs, 'gestures') && newTaskDate === 'today' && hapticsOn}
+        isDefault={groupIsDefault({ ...prefs, quickAddDefaultProjectId: activeProjectId }, 'gestures') && newTaskDate === 'today' && hapticsOn}
         onReset={() => {
           setPersonalPrefs(groupDefaults('gestures'));
           if (newTaskDate !== 'today') setNewTaskDate('today');

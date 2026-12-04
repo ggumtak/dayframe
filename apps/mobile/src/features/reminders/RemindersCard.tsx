@@ -48,7 +48,13 @@ export function RemindersCard() {
 
   return (
     <Card style={{ gap: space.md }}>
-      <ToggleRow label="할 일 알림" value={settings.enabled} onValueChange={(enabled) => setReminderSettings({ enabled })} />
+      <ToggleRow
+        label="할 일 알림"
+        value={settings.enabled}
+        onValueChange={(enabled) => {
+          setReminderSettings({ enabled });
+          if (enabled) void requestReminderPermission(true).then(setPermission);
+        }} />
 
       {(settings.enabled || hasHabitAlerts) && permission !== 'granted' ? (
         <View style={{ backgroundColor: colors.surfaceMuted, borderRadius: radius.md, padding: space.md, gap: space.sm }}>

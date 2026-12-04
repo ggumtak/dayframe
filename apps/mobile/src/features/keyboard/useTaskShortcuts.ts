@@ -1,9 +1,11 @@
 import { router } from 'expo-router';
 import { useCallback } from 'react';
 
+import { useDrawerOpen } from '@/features/drawer';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { priorityLabel } from '@/features/tasks/priority';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
-import { today } from '@/lib/dates';
+import { logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Priority, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
@@ -36,6 +38,8 @@ export interface TaskShortcutOptions {
  */
 export function useTaskShortcuts(cursor: ListCursor<Task>, options: TaskShortcutOptions): void {
   const flow = useTaskFlow();
+  const { dayStartHour, singleKeyShortcuts } = usePersonalPrefs();
+  const drawerOpen = useDrawerOpen();
   const {
     enabled, priority = KEY_PRIORITY.screen, selecting = false,
     onToggleSelect, onStartSelect, onSchedule, onOpenMenu, onToggleSubtasks, onAddSubtask, onReorder,
@@ -43,15 +47,18 @@ export function useTaskShortcuts(cursor: ListCursor<Task>, options: TaskShortcut
   } = options;
 
   const handle = useCallback((event: HardwareKeyEvent): boolean => {
+    // Never fire task list shortcuts behind an open modal, sheet, or navigation drawer.
+    if (event.modal || drawerOpen) return false;
+
     const task = cursor.focusedItem;
     if (onBefore?.(event, task) === true) return true;
     if (event.editing) return false;
 
-    if (matchesCombo(event, 'j') || matchesCombo(event, 'arrowdown')) {
+    if ((singleKeyShortcuts && matchesCombo(event, 'j')) || matchesCombo(event, 'arrowdown')) {
       cursor.move(1);
       return true;
     }
-    if (matchesCombo(event, 'k') || matchesCombo(event, 'arrowup')) {
+    if ((singleKeyShortcuts && matchesCombo(event, 'k')) || matchesCombo(event, 'arrowup')) {
       cursor.move(-1);
       return true;
     }
@@ -59,14 +66,14 @@ export function useTaskShortcuts(cursor: ListCursor<Task>, options: TaskShortcut
       cursor.moveFirst();
       return true;
     }
-    if (matchesCombo(event, 'shift+g') || matchesCombo(event, 'end')) {
+    if ((singleKeyShortcuts && matchesCombo(event, 'shift+g')) || matchesCombo(event, 'end')) {
       cursor.moveLast();
       return true;
     }
 
     if (task) {
       if (selecting) {
-        if (matchesCombo(event, 'space') || matchesCombo(event, 'v')) {
+        if (matchesCombo(event, 'space') || (singleKeyShortcuts && matchesCombo(event, 'v'))) {
           haptic.tap();
           onToggleSelect?.(task);
           return true;
@@ -85,57 +92,59 @@ export function useTaskShortcuts(cursor: ListCursor<Task>, options: TaskShortcut
         }
       }
 
-      if (matchesCombo(event, 'enter') || matchesCombo(event, 'o')) {
+      if (matchesCombo(event, 'enter') || (singleKeyShortcuts && matchesCombo(event, 'o'))) {
         router.push({ pathname: '/task/[id]', params: { id: task.id } });
         return true;
       }
-      if (matchesCombo(event, 'space') || matchesCombo(event, 'x') || matchesCombo(event, 'c')) {
+      if (matchesCombo(event, 'space') || (singleKeyShortcuts && (matchesCombo(event, 'x') || matchesCombo(event, 'c')))) {
         haptic.success();
         flow.complete(task);
         return true;
       }
-      if (matchesCombo(event, 's') || matchesCombo(event, 'd')) {
+      if (singleKeyShortcuts && (matchesCombo(event, 's') || matchesCombo(event, 'd'))) {
         if (onSchedule) {
           haptic.tap();
           onSchedule(task);
           return true;
         }
       }
-      if (matchesCombo(event, 't')) {
+      if (singleKeyShortcuts && matchesCombo(event, 't')) {
         haptic.tap();
-        flow.reschedule(task, today(task.timezone));
-        showToast('오늘로 일정을 바꿨습니다.');
+        flow.reschedule(task, logicalToday(task.timezone, dayStartHour));
         return true;
       }
-      if (matchesCombo(event, 'w')) {
+      if (singleKeyShortcuts && matchesCombo(event, 'w')) {
         haptic.tap();
-        flow.reschedule(task, today(task.timezone).add({ days: 1 }));
-        showToast('내일로 일정을 바꿨습니다.');
+        flow.reschedule(task, logicalToday(task.timezone, dayStartHour).add({ days: 1 }));
         return true;
       }
-      if (event.shift && !event.ctrl && !event.alt && !event.meta && ['1', '2', '3', '4'].includes(event.key)) {
+      if (singleKeyShortcuts && event.shift && !event.ctrl && !event.alt && !event.meta && ['1', '2', '3', '4'].includes(event.key)) {
         const nextPriority = Number(event.key) as Priority;
+        const previousPriority = task.priority;
         haptic.tap();
         flow.update(task.id, { priority: nextPriority });
-        showToast(`우선순위를 ‘${priorityLabel(nextPriority)}’으로 바꿨습니다.`);
+        showToast(`우선순위를 ‘${priorityLabel(nextPriority)}’으로 바꿨습니다.`, {
+          actionLabel: '실행 취소',
+          onAction: () => flow.update(task.id, { priority: previousPriority }),
+        });
         return true;
       }
-      if (matchesCombo(event, 'm') && onOpenMenu) {
+      if (singleKeyShortcuts && matchesCombo(event, 'm') && onOpenMenu) {
         haptic.tap();
         onOpenMenu(task);
         return true;
       }
-      if ((matchesCombo(event, 'e') || matchesCombo(event, 'arrowright') || matchesCombo(event, 'arrowleft')) && onToggleSubtasks) {
+      if (((singleKeyShortcuts && matchesCombo(event, 'e')) || matchesCombo(event, 'arrowright') || matchesCombo(event, 'arrowleft')) && onToggleSubtasks) {
         haptic.tap();
         onToggleSubtasks(task);
         return true;
       }
-      if (matchesCombo(event, 'shift+s') && onAddSubtask && !task.parent_task_id) {
+      if (singleKeyShortcuts && matchesCombo(event, 'shift+s') && onAddSubtask && !task.parent_task_id) {
         haptic.tap();
         onAddSubtask(task);
         return true;
       }
-      if (matchesCombo(event, 'f')) {
+      if (singleKeyShortcuts && matchesCombo(event, 'f')) {
         haptic.tap();
         router.navigate({
           pathname: '/focus',
@@ -147,7 +156,7 @@ export function useTaskShortcuts(cursor: ListCursor<Task>, options: TaskShortcut
         });
         return true;
       }
-      if (matchesCombo(event, 'v') && onStartSelect && !task.parent_task_id) {
+      if (singleKeyShortcuts && matchesCombo(event, 'v') && onStartSelect && !task.parent_task_id) {
         haptic.tap();
         onStartSelect(task);
         return true;
@@ -165,9 +174,9 @@ export function useTaskShortcuts(cursor: ListCursor<Task>, options: TaskShortcut
 
     return onAfter?.(event, task) === true;
   }, [
-    cursor, flow, onAfter, onBefore, onOpenMenu, onReorder, onSchedule,
-    onStartSelect, onToggleSelect, onToggleSubtasks, onAddSubtask, selecting,
+    cursor, dayStartHour, drawerOpen, flow, onAfter, onBefore, onOpenMenu, onReorder, onSchedule,
+    onStartSelect, onToggleSelect, onToggleSubtasks, onAddSubtask, selecting, singleKeyShortcuts,
   ]);
 
-  useKeyHandler(handle, { priority, enabled });
+  useKeyHandler(handle, { priority, enabled: enabled && !drawerOpen });
 }

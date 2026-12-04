@@ -17,6 +17,7 @@ export interface FocusLivePayloadInput {
     endsAt: number;
     seconds: number;
     long: boolean;
+    autoNextFocus?: boolean;
   } | null;
   targetName: string | undefined;
   nowMs: number;
@@ -133,14 +134,16 @@ export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNo
     const remainingSec = Math.max(0, (rest.endsAt - nowMs) / 1000);
     const ratio = Math.min(1, Math.max(0, 1 - remainingSec / Math.max(1, rest.seconds)));
     const breakLabel = rest.long ? '긴 휴식' : '휴식 중';
+    const nextLabel = targetName?.trim();
+    const autoText = rest.autoNextFocus === false ? '' : ' · 끝나면 자동 집중';
     return {
       phase: 'break',
       isCountdown: true,
       targetEpochMs: rest.endsAt,
       pausedText: formatClock(remainingSec),
-      title: rest.long ? '긴 휴식 시간' : '잠시 쉬어 가세요',
+      title: nextLabel ? `${breakLabel} · ${nextLabel}` : (rest.long ? '긴 휴식 시간' : '잠시 쉬어 가세요'),
       badgeText: breakLabel,
-      subtitle: `${formatPlannedLabel(rest.seconds)} 휴식 · 끝나면 자동 집중`,
+      subtitle: `${formatPlannedLabel(rest.seconds)} 휴식${autoText}`,
       progress: Math.round(ratio * PROGRESS_MAX),
       progressMax: PROGRESS_MAX,
       canExtend: false,

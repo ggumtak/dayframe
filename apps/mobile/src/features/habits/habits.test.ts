@@ -29,6 +29,26 @@ test('periods: a daily habit counts the day, a weekly one the ISO week from Mond
   assert.equal(periodProgress(weekly, [log('2026-12-31'), log('2027-01-01'), log('2027-01-04')], '2027-01-03'), 2);
 });
 
+test('periods honor Sunday startOfWeek consistently with week boundaries', () => {
+  // 2026-11-22 is Sunday; 2026-11-23 is Monday; 2026-11-28 is Saturday; 2026-11-29 is next Sunday.
+  assert.equal(periodStart(weekly, '2026-11-22', 'sunday'), '2026-11-22');
+  assert.equal(periodStart(weekly, '2026-11-25', 'sunday'), '2026-11-22');
+  assert.equal(periodStart(weekly, '2026-11-28', 'sunday'), '2026-11-22');
+  assert.equal(periodStart(weekly, '2026-11-29', 'sunday'), '2026-11-29');
+  assert.equal(periodStart(daily, '2026-11-25', 'sunday'), '2026-11-25');
+
+  const logs = [log('2026-11-21', 1), log('2026-11-22', 1), log('2026-11-25', 1), log('2026-11-29', 1)];
+  // Under Monday start: week 2026-11-23..29 includes 11-25 and 11-29 (2), excluding Sunday 11-22.
+  assert.equal(periodProgress(weekly, logs, '2026-11-25', 'monday'), 2);
+  // Under Sunday start: week 2026-11-22..28 includes Sunday 11-22 and Wednesday 11-25 (2), excluding Saturday 11-21 and next Sunday 11-29.
+  assert.equal(periodProgress(weekly, logs, '2026-11-25', 'sunday'), 2);
+  assert.equal(periodProgress(weekly, logs, '2026-11-22', 'sunday'), 2);
+  assert.equal(periodProgress(weekly, logs, '2026-11-29', 'sunday'), 1);
+  // Year boundary under Sunday start: 2026-12-27 (Sun) .. 2027-01-02 (Sat); 2027-01-03 is a new Sunday week.
+  assert.equal(periodProgress(weekly, [log('2026-12-27'), log('2027-01-01'), log('2027-01-03')], '2027-01-01', 'sunday'), 2);
+  assert.equal(periodProgress(weekly, [log('2026-12-27'), log('2027-01-01'), log('2027-01-03')], '2027-01-03', 'sunday'), 1);
+});
+
 test('a day is met at the daily goal, partial below it, and a weekly tick always meets the day', () => {
   assert.equal(dayState(daily, undefined), 'empty');
   assert.equal(dayState(daily, log('2026-11-23', 1)), 'partial');
@@ -55,15 +75,18 @@ test('today can be checked and cleared after earlier gym days have already met t
   assert.equal(dayTarget(daily), 3);
 });
 
-test('week and month grids are Monday-first and padded to whole weeks', () => {
+test('week and month grids respect startOfWeek and pad to whole weeks', () => {
   const week = weekDates(Temporal.PlainDate.from('2026-11-23'));
   assert.deepEqual(week.map(String), ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29']);
-  // November 2026 starts on a Sunday: six blanks, then 30 days, padded to 42 cells.
+  // November 2026 starts on a Sunday: six blanks under Monday start, zero blanks under Sunday start.
   const cells = monthCells(Temporal.PlainYearMonth.from('2026-11'));
   assert.equal(cells.length % 7, 0);
   assert.equal(cells.slice(0, 6).every((cell) => cell === null), true);
   assert.equal(cells[6]?.toString(), '2026-11-01');
   assert.equal(cells.filter(Boolean).length, 30);
+  const sundayCells = monthCells(Temporal.PlainYearMonth.from('2026-11'), 'sunday');
+  assert.equal(sundayCells.length, 35);
+  assert.equal(sundayCells[0]?.toString(), '2026-11-01');
   // February 2027 starts on a Monday and fills exactly four weeks.
   assert.equal(monthCells(Temporal.PlainYearMonth.from('2027-02')).length, 28);
 });

@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import { Temporal } from '@js-temporal/polyfill';
 
 import {
-  clampInt, defaultFocusPrefs, FOCUS_LIMITS, focusDoneTitle, nextBreak, normalizeFocusPrefs, STOPWATCH_MAX_SECONDS, weeklyFocusStats,
+  clampInt, defaultFocusPrefs, FOCUS_LIMITS, focusDoneTitle, nextBreak, normalizeFocusPrefs, parseFocusRestState,
+  STOPWATCH_MAX_SECONDS, weeklyFocusStats,
 } from './model.ts';
 
 test('clampInt keeps custom durations inside valid server bounds', () => {
@@ -15,14 +16,16 @@ test('clampInt keeps custom durations inside valid server bounds', () => {
 });
 
 test('normalizeFocusPrefs sanitizes partial or out-of-range stored preferences', () => {
-  const normalized = normalizeFocusPrefs({ mode: 'timer', focusMinutes: 0, shortBreakMinutes: 120, timerMinutes: 90 });
+  const normalized = normalizeFocusPrefs({ mode: 'timer', focusMinutes: 0, shortBreakMinutes: 120, timerMinutes: 90, autoNextFocus: false });
   assert.deepEqual(normalized, {
     ...defaultFocusPrefs,
     mode: 'timer',
     focusMinutes: 1,
     shortBreakMinutes: 60,
     timerMinutes: 90,
+    autoNextFocus: false,
   });
+  assert.equal(normalizeFocusPrefs({}).autoNextFocus, true);
 });
 
 test('nextBreak gives short breaks, a long break every N rounds, and no break in timer mode', () => {
@@ -87,4 +90,29 @@ test("focusDoneTitle names the planned length in the mode's own word", () => {
   assert.equal(focusDoneTitle('pomodoro', 25 * 60 + 600), '집중 35분 완료');
   assert.equal(focusDoneTitle('timer', 90 * 60), '타이머 1시간 30분 완료');
   assert.equal(focusDoneTitle('timer', 120 * 60), '타이머 2시간 완료');
+});
+
+test('parseFocusRestState preserves switched taskId/habitId across reload and honours autoNextFocus expiry', () => {
+  const now = 1_700_000_000_000;
+  // Switched task with sessionStartedAt preserved.
+  const withStart = parseFocusRestState(JSON.stringify({
+    endsAt: now + 180_000, seconds: 300, long: false, taskId: 'task-2', sessionStartedAt: '2026-11-23T01:00:00.000Z',
+  }), now);
+  assert.equal(withStart?.taskId, 'task-2');
+  assert.equal(withStart?.sessionStartedAt, '2026-11-23T01:00:00.000Z');
+  // Legacy or switched taskId without sessionStartedAt is still preserved instead of dropped.
+  const withoutStart = parseFocusRestState(JSON.stringify({
+    endsAt: now + 180_000, seconds: 300, long: false, taskId: 'task-3',
+  }), now);
+  assert.equal(withoutStart?.taskId, 'task-3');
+  // Switched habitId preserved.
+  const withHabit = parseFocusRestState(JSON.stringify({
+    endsAt: now + 180_000, seconds: 300, long: true, habitId: 'habit-1', autoNextFocus: false,
+  }), now);
+  assert.equal(withHabit?.habitId, 'habit-1');
+  assert.equal(withHabit?.autoNextFocus, false);
+  // Expired break with autoNextFocus=false is dropped immediately.
+  assert.equal(parseFocusRestState(JSON.stringify({
+    endsAt: now - 1000, seconds: 300, long: false, autoNextFocus: false,
+  }), now), null);
 });

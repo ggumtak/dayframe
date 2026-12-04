@@ -47,6 +47,8 @@ export function parseReminderId(id: string): { taskId: string; occurrence: strin
   return match ? { taskId: match[1], occurrence: new Date(Number(match[2])).toISOString() } : null;
 }
 
+const MAX_REPEAT_STEPS = 400;
+
 /**
  * The alerts the device should hold: each open task's coming occurrences inside the horizon, earliest
  * first. Repeating tasks get their next few occurrences, so they still ring when the app stays closed.
@@ -67,11 +69,20 @@ export function planReminders(
     let occurrence: string | null = task.due_at;
     // Completion-based repeats don't have deterministic future dates until completed, so only schedule the current occurrence.
     const repeatsAhead = !!task.recurrence_rule && task.recurrence_mode !== 'completion';
-    for (let count = 0; occurrence && count < (repeatsAhead ? options.perTask ?? 4 : 1); count++) {
+    const maxPerTask = repeatsAhead ? (options.perTask ?? 4) : 1;
+    const maxSteps = repeatsAhead ? MAX_REPEAT_STEPS : 1;
+    let scheduled = 0;
+    for (let step = 0; occurrence && scheduled < maxPerTask && step < maxSteps; step++) {
       const at = alertTime(task, occurrence, settings, own);
-      if (at !== null && at > horizon) break;
-      if (at !== null && at > now) planned.push({ id: reminderId(task.id, occurrence), taskId: task.id, occurrence, at });
-      occurrence = repeatsAhead ? safely(() => upcoming(task, occurrence!)) : null;
+      if (at === null || at > horizon) break;
+      if (at > now) {
+        planned.push({ id: reminderId(task.id, occurrence), taskId: task.id, occurrence, at });
+        scheduled += 1;
+      }
+      if (!repeatsAhead) break;
+      const next = safely(() => upcoming(task, occurrence!));
+      if (!next || Date.parse(next) <= Date.parse(occurrence)) break;
+      occurrence = next;
     }
   }
   return planned.sort((a, b) => a.at - b.at).slice(0, options.limit ?? 60);
@@ -150,22 +161,24 @@ export interface PlannedBriefing {
 }
 
 /**
- * Daily summary briefing at `settings.briefingHour` (e.g. 08:00), scheduled only for days inside the horizon
+ * Daily summary briefing at `settings.briefingHour` (e.g. 08:00), scheduled only for logical days inside the horizon
  * that actually have open tasks due or overdue — never spamming on clear days.
  */
 export function planBriefingReminders(
   tasks: ReminderTask[], settings: ReminderSettings, now: number, timeZone: string,
-  upcoming: (task: ReminderTask, after: string) => string | null, days = 7,
+  upcoming: (task: ReminderTask, after: string) => string | null, days = 7, dayStartHour = 0,
 ): PlannedBriefing[] {
   const hour = settings.briefingHour === undefined ? defaultReminderSettings.briefingHour : settings.briefingHour;
   if (!settings.enabled || hour === null || hour === undefined) return [];
-  const baseDate = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(timeZone).toPlainDate();
+  const dayStart = clampDayStart(dayStartHour);
+  const baseDate = logicalToday(timeZone, dayStart, Temporal.Instant.fromEpochMilliseconds(now));
   const planned: PlannedBriefing[] = [];
   let includedOverdue = false;
 
   for (let offset = 0; offset < days; offset++) {
     const target = baseDate.add({ days: offset });
-    const at = target.toZonedDateTime({ timeZone, plainTime: { hour, minute: 0 } }).epochMilliseconds;
+    const calendarDate = hour < dayStart ? target.add({ days: 1 }) : target;
+    const at = calendarDate.toZonedDateTime({ timeZone, plainTime: { hour, minute: 0 } }).epochMilliseconds;
     if (at <= now) continue;
 
     const includeOverdue = !includedOverdue;
@@ -178,21 +191,37 @@ export function planBriefingReminders(
       const firstDate = safely(() => Temporal.Instant.from(task.due_at!).toZonedDateTimeISO(task.timezone).toPlainDate());
       if (!firstDate) continue;
       const cmp = Temporal.PlainDate.compare(firstDate, target);
-      if (includeOverdue && Temporal.PlainDate.compare(firstDate, baseDate) < 0) {
-        overdueCount += 1;
+      if (cmp === 0) {
         dueCandidates.push({ title: task.title, priority: task.priority ?? 4, sortMs: Date.parse(task.due_at) });
-      } else if (cmp === 0) {
-        dueCandidates.push({ title: task.title, priority: task.priority ?? 4, sortMs: Date.parse(task.due_at) });
-      } else if (cmp < 0 && task.recurrence_rule && task.recurrence_mode !== 'completion') {
-        let occ: string | null = task.due_at;
-        for (let step = 0; occ && step < 64; step++) {
-          const d = safely(() => Temporal.Instant.from(occ!).toZonedDateTimeISO(task.timezone).toPlainDate());
-          if (!d || Temporal.PlainDate.compare(d, target) > 0) break;
-          if (d.equals(target)) {
-            dueCandidates.push({ title: task.title, priority: task.priority ?? 4, sortMs: Date.parse(occ) });
-            break;
+      } else if (cmp < 0) {
+        const alreadyOverdueToday = Temporal.PlainDate.compare(firstDate, baseDate) < 0;
+        if (includeOverdue && alreadyOverdueToday) {
+          overdueCount += 1;
+          dueCandidates.push({ title: task.title, priority: task.priority ?? 4, sortMs: Date.parse(task.due_at) });
+        } else if (task.recurrence_rule && task.recurrence_mode !== 'completion') {
+          let occ: string | null = task.due_at;
+          let matchedTarget = false;
+          for (let step = 0; occ && step < MAX_REPEAT_STEPS; step++) {
+            const d = safely(() => Temporal.Instant.from(occ!).toZonedDateTimeISO(task.timezone).toPlainDate());
+            if (!d || Temporal.PlainDate.compare(d, target) > 0) break;
+            if (d.equals(target)) {
+              dueCandidates.push({ title: task.title, priority: task.priority ?? 4, sortMs: Date.parse(occ) });
+              matchedTarget = true;
+              break;
+            }
+            const next = safely(() => upcoming(task, occ!));
+            if (!next || Date.parse(next) <= Date.parse(occ)) break;
+            occ = next;
           }
-          occ = safely(() => upcoming(task, occ!));
+          // A repeating task due today that does not also repeat tomorrow (e.g. weekly) carries over as overdue tomorrow.
+          if (!matchedTarget && includeOverdue) {
+            overdueCount += 1;
+            dueCandidates.push({ title: task.title, priority: task.priority ?? 4, sortMs: Date.parse(task.due_at) });
+          }
+        } else if (includeOverdue) {
+          // Non-repeating or completion-mode repeating task due before `target` (including today's open tasks on tomorrow's briefing).
+          overdueCount += 1;
+          dueCandidates.push({ title: task.title, priority: task.priority ?? 4, sortMs: Date.parse(task.due_at) });
         }
       }
     }

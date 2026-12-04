@@ -18,7 +18,7 @@ export const ORGANIZE_SYSTEM = OWNER
   + 'Rules:\n'
   + '- One task per distinct thing to do. Merge duplicates. Skip feelings, context and notes that are not actions.\n'
   + '- title: a short task title, as the owner would type it (e.g. "치과 예약 전화하기", "보고서 초안 제출"). No date or time words in the title.\n'
-  + '- date: YYYY-MM-DD. Default to the current date (today) unless the memo specifies another day ("내일", "금요일까지", "다음 주 월요일"); resolve relative days from the current date given.\n'
+  + '- date: YYYY-MM-DD only when the memo specifies or clearly implies a day ("오늘", "내일", "금요일까지", "다음 주 월요일"); resolve relative days from the current date given. Otherwise null.\n'
   + '- time: 24-hour HH:MM only when the memo names a time ("저녁 7시" is 19:00). Otherwise null.\n'
   + '- list: one of the owner\'s existing list names when the task clearly belongs there, otherwise null. Never make up a list.\n'
   + '- priority: 1 only for what the memo marks as urgent or very important, 2 for important, 3 for somewhat, 4 when nothing suggests it.\n'
@@ -28,7 +28,7 @@ export const ORGANIZE_SYSTEM = OWNER
   + KOREAN;
 
 export const PLAN_SYSTEM = OWNER
-  + 'Propose a realistic schedule for the rest of today from the owner\'s open tasks. The app shows it as a preview the owner can '
+  + 'Propose a realistic schedule for the target day from the owner\'s open tasks. The app shows it as a preview the owner can '
   + 'edit, and applying it sets each task\'s start time (and duration when it had none).\n\n'
   + 'Rules:\n'
   + '- Schedule only within the window given, never before its start (that is now or later).\n'
@@ -121,7 +121,7 @@ export function organizeUser(memo: string, now: NowContext, listNames: string[])
   ].join('\n');
 }
 
-export function planUser(now: NowContext, window: PlanWindow, candidates: PlanCandidate[]): string {
+export function planUser(now: NowContext, window: PlanWindow, candidates: PlanCandidate[], targetDateLabel?: string): string {
   const rows = candidates.map((candidate) => [
     `id=${candidate.id}`,
     `title=${line(candidate.title)}`,
@@ -133,6 +133,7 @@ export function planUser(now: NowContext, window: PlanWindow, candidates: PlanCa
   ].filter(Boolean).join(' | '));
   return [
     describeNow(now),
+    ...(targetDateLabel ? [`<target_date>${line(targetDateLabel)}</target_date>`] : []),
     `<window>${formatHHMM(window.start)}–${formatHHMM(window.end)}</window>`,
     '<tasks>\n' + rows.join('\n') + '\n</tasks>',
   ].join('\n');
@@ -174,6 +175,88 @@ export interface CommandTaskInput {
   priority: 1 | 2 | 3 | 4;
   list: string | null;
   reminder: number | 'off' | null;
+  subtasks?: CommandTaskInput[];
+}
+
+/** Collects every task id (parents and nested subtasks) from a hierarchical command task list. */
+export function collectCommandTaskIds(tasks: readonly CommandTaskInput[]): string[] {
+  const ids: string[] = [];
+  const visit = (items: readonly CommandTaskInput[]) => {
+    for (const item of items) {
+      ids.push(item.id);
+      if (item.subtasks?.length) visit(item.subtasks);
+    }
+  };
+  visit(tasks);
+  return ids;
+}
+
+export interface HierarchicalTaskNode {
+  id: string;
+  parent_task_id: string | null;
+  position: number;
+  due_at: string | null;
+  priority: number;
+}
+
+/**
+ * Builds a prioritized hierarchical list of root tasks with nested subtasks attached,
+ * capped at `maxTasks` total nodes across parents and children.
+ */
+export function buildCommandTaskTree<T extends HierarchicalTaskNode>(
+  tasks: readonly T[],
+  toInput: (task: T) => Omit<CommandTaskInput, 'subtasks'>,
+  maxTasks = 80,
+): CommandTaskInput[] {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const childrenByParent = new Map<string, T[]>();
+  const roots: T[] = [];
+  for (const task of tasks) {
+    if (task.parent_task_id && byId.has(task.parent_task_id)) {
+      const list = childrenByParent.get(task.parent_task_id);
+      if (list) list.push(task);
+      else childrenByParent.set(task.parent_task_id, [task]);
+    } else {
+      roots.push(task);
+    }
+  }
+  for (const children of childrenByParent.values()) {
+    children.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+  }
+  roots.sort((a, b) => {
+    if (a.due_at && b.due_at) return a.due_at < b.due_at ? -1 : a.due_at > b.due_at ? 1 : a.priority - b.priority;
+    if (a.due_at) return -1;
+    if (b.due_at) return 1;
+    return a.priority - b.priority || a.position - b.position;
+  });
+
+  let remaining = Math.max(0, maxTasks);
+  const visited = new Set<string>();
+  const buildNode = (task: T): CommandTaskInput | null => {
+    if (remaining <= 0 || visited.has(task.id)) return null;
+    visited.add(task.id);
+    remaining -= 1;
+    const node: CommandTaskInput = { ...toInput(task) };
+    const children = childrenByParent.get(task.id);
+    if (children?.length && remaining > 0) {
+      const subtasks: CommandTaskInput[] = [];
+      for (const child of children) {
+        if (remaining <= 0) break;
+        const built = buildNode(child);
+        if (built) subtasks.push(built);
+      }
+      if (subtasks.length) node.subtasks = subtasks;
+    }
+    return node;
+  };
+
+  const out: CommandTaskInput[] = [];
+  for (const root of roots) {
+    if (remaining <= 0) break;
+    const built = buildNode(root);
+    if (built) out.push(built);
+  }
+  return out;
 }
 
 export interface CommandHabitInput {
@@ -191,20 +274,33 @@ export interface CommandHabitInput {
   archived?: boolean;
 }
 
+function formatCommandTaskRows(tasks: readonly CommandTaskInput[], depth = 0, parentId?: string): string[] {
+  const rows: string[] = [];
+  const prefix = depth > 0 ? `${'  '.repeat(depth)}sub: ` : '';
+  for (const task of tasks) {
+    rows.push(prefix + [
+      `id=${task.id}`,
+      parentId ? `parent=${parentId}` : null,
+      `title=${line(task.title)}`,
+      task.dueDate ? `due=${task.dueDate}${task.dueMinutes !== null ? ' ' + formatHHMM(task.dueMinutes) : ''}` : null,
+      task.durationMinutes ? `duration=${task.durationMinutes}` : null,
+      `priority=${task.priority}`,
+      task.list ? `list=${line(task.list)}` : null,
+      task.reminder === 'off' ? 'reminder=off' : typeof task.reminder === 'number' ? `reminder=${task.reminder}m` : null,
+    ].filter(Boolean).join(' | '));
+    if (task.subtasks?.length) {
+      rows.push(...formatCommandTaskRows(task.subtasks, depth + 1, task.id));
+    }
+  }
+  return rows;
+}
+
 export function commandUser(
   requestText: string,
   now: NowContext,
   context: { listNames: string[]; tasks: CommandTaskInput[]; habits: CommandHabitInput[]; history?: readonly { role: 'user' | 'assistant'; text: string; at?: number }[] },
 ): string {
-  const taskRows = context.tasks.map((task) => [
-    `id=${task.id}`,
-    `title=${line(task.title)}`,
-    task.dueDate ? `due=${task.dueDate}${task.dueMinutes !== null ? ' ' + formatHHMM(task.dueMinutes) : ''}` : null,
-    task.durationMinutes ? `duration=${task.durationMinutes}` : null,
-    `priority=${task.priority}`,
-    task.list ? `list=${line(task.list)}` : null,
-    task.reminder === 'off' ? 'reminder=off' : typeof task.reminder === 'number' ? `reminder=${task.reminder}m` : null,
-  ].filter(Boolean).join(' | '));
+  const taskRows = formatCommandTaskRows(context.tasks);
 
   const habitRows = context.habits.map((habit) => [
     `id=${habit.id}`,
@@ -294,7 +390,7 @@ export function mistakeOrganizeUser(
   priorMistakes: { weekSaturday: string; summary: string; category: string | null }[],
 ): string {
   const weekRows = entries.map((entry) =>
-    `id=${entry.id} | date=${entry.date} | raw=${line(entry.rawText).slice(0, 400)}`);
+    `id=${entry.id} | date=${entry.date} | raw=${line(entry.rawText).slice(0, 2000)}`);
   const priorRows = priorMistakes.map((item) =>
     `- ${item.weekSaturday}${item.category ? ` [${line(item.category)}]` : ''}: ${line(item.summary).slice(0, 160)}`);
   return [

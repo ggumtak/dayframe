@@ -6,22 +6,25 @@ import {
   Button, Card, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, Sheet, Txt,
 } from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
+import { DayKindChip, useDayKindToggle } from '@/features/dayType/DayKindChip';
+import { DayKindCalendarSheet } from '@/features/dayType/DayKindSettings';
+import { DAY_KIND_LABEL, habitApplies } from '@/features/dayType/model';
+import { dayTypes, kindOfDate } from '@/features/dayType/store';
+import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
+import { routineSteps, shownLinks, WAKE } from '@/features/habits/chain';
 import { checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { sharedNameIds, startDateLabel } from '@/features/habits/display';
 import { logsByDate, periodProgress } from '@/features/habits/goal';
 import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habits/HabitCard';
-import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from '@/features/habits/habitMeta';
+import { HABIT_TIME_GROUPS, type HabitTimeOfDay, relinkUnarchivedHabit, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitGroups, habitTimeGroup, placeHabits } from '@/features/habits/layout';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
 import { habitDayStatus, type HabitKindFilter, habitsTabView, scheduledOn, weekdaysLabel } from '@/features/habits/schedule';
-import { routineSteps, shownLinks, WAKE } from '@/features/habits/chain';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
-import { DAY_KIND_LABEL, habitApplies } from '@/features/dayType/model';
-import { dayTypes, kindOfDate, useDayKind } from '@/features/dayType/store';
 import { deviceTimeZone, logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
@@ -51,19 +54,21 @@ export default function Habits() {
   const [showArchived, setShowArchived] = useState(false);
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [kbdMenuHabit, setKbdMenuHabit] = useState<Habit | null>(null);
+  const [dayKindsOpen, setDayKindsOpen] = useState(false);
   const { after, chainRun } = useLocalSearchParams<{ after?: string; chainRun?: string }>();
   const [closedRun, closeRun] = useState<string>();
   const anchor = after && chainRun && chainRun !== closedRun ? after : undefined;
   const [runnerGroup, setRunnerGroup] = useState<HabitTimeOfDay | null>(null);
+  const [latchedRunKey, setLatchedRunKey] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
   useTabScrollTop('habits', scrollRef);
   // Re-renders the cards when the date rolls over, so a check-in always lands on the current day.
   useMinute();
-  // 출근 / 쉬는 날 (set on 할 일 or in 설정): habits of the other kind of day are listed apart and stay out of the
+  // 출근 / 쉬는 날 (set on 할 일, here, or in 설정): habits of the other kind of day are listed apart and stay out of
   // routines. 요일 지정 likewise: a habit set to other weekdays is listed apart today (schedule.ts).
   const todayKey = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
-  const dayKind = useDayKind(todayKey);
+  const [dayKind, toggleDayKind] = useDayKindToggle(todayKey, '오늘');
   // What to list: 전체, or the habits of one kind of day. Only a view: no day's kind changes.
   const [kindFilter, setKindFilter] = useState<HabitKindFilter>('all');
   const archived = useMemo(() => (data ?? []).filter((habit) => !!habit.archived_at), [data]);
@@ -74,19 +79,27 @@ export default function Habits() {
     () => placeHabits((data ?? []).filter((habit) => !habit.archived_at), (id) => habitMeta[id], archived.map((habit) => habit.id)),
     [data, archived, habitMeta],
   );
+  const liveHabits = useMemo(() => placed.map((entry) => entry.habit), [placed]);
   // Two habits with one name are two habits: each row of them also says when it began.
-  const sharedNames = useMemo(() => sharedNameIds(placed.map((entry) => entry.habit)), [placed]);
+  const sharedNames = useMemo(() => sharedNameIds(liveHabits), [liveHabits]);
   const { main: habits, apart: resting } = useMemo(
-    () => habitsTabView(placed.map((entry) => entry.habit), (habit) => habitMeta[habit.id], todayKey, dayKind, kindFilter),
-    [placed, habitMeta, dayKind, todayKey, kindFilter],
+    () => habitsTabView(liveHabits, (habit) => habitMeta[habit.id], todayKey, dayKind, kindFilter),
+    [liveHabits, habitMeta, dayKind, todayKey, kindFilter],
+  );
+  // Unfiltered today's habits so incoming 기상 루틴 / chain runs never break when `kindFilter` differs from `dayKind`.
+  const todayAllHabits = useMemo(
+    () => habitsTabView(liveHabits, (habit) => habitMeta[habit.id], todayKey, dayKind, 'all').main,
+    [liveHabits, habitMeta, dayKind, todayKey],
   );
   // Off today only for its weekdays (not for 출근 / 쉬는 날): the section is then 오늘 아닌 습관.
   const offByWeekday = (habit: Habit) => habitApplies(habitMeta[habit.id]?.days, dayKind);
   const restingTitle = kindFilter !== 'all' || resting.some(offByWeekday) ? '오늘 아닌 습관'
     : dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관';
-  // Today's habits and those listed apart: the week strip counts each on the days it is for (not only today's).
+  // Today's habits and those listed apart in the active filter: the week strip counts each on the days it is for.
   const kept = useMemo(() => [...habits, ...resting], [habits, resting]);
-  const details = useHabitDetails(kept);
+  // Fetch logs/stats for all live habits once so filter switches don't churn queries and auto-freezes stay in sync.
+  const details = useHabitDetails(liveHabits);
+  useDayTypeFreezes(liveHabits, details, todayKey);
   const dayTypeState = dayTypes.useValue();
   const kindOf = useMemo(() => kindOfDate(dayTypeState), [dayTypeState]);
 
@@ -99,13 +112,13 @@ export default function Habits() {
     return habitDayStatus(habit, habitMeta[habit.id], logs.find((log) => log.log_date === date), date, dayKind) !== 'open';
   };
 
-  // Weekly completion summary across all active habits respecting user startOfWeek and dayStartHour.
-  const nowKey = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
-  const nowDay = useMemo(() => Temporal.PlainDate.from(nowKey), [nowKey]);
+  // Weekly completion summary across all kept habits respecting user startOfWeek and dayStartHour.
+  const nowDay = useMemo(() => Temporal.PlainDate.from(todayKey), [todayKey]);
   const { bars: weeklySummary, pct: weeklyPct } = useMemo(
     () => weekHabitSummary(
       kept, (habit) => details.get(habit.id)?.logs ?? NO_LOGS, weekStart(nowDay, prefs.startOfWeek), nowDay,
       (habit, date) => scheduledOn(habit, habitMeta[habit.id], date, kindOf(date)),
+      prefs.startOfWeek,
     ),
     [kept, details, nowDay, prefs.startOfWeek, habitMeta, kindOf],
   );
@@ -141,16 +154,20 @@ export default function Habits() {
   // Today's links: each habit follows the nearest of today's habits up its chain (or 기상 후), so a habit of another
   // day (출근 / 쉬는 날, 요일) in the middle of a chain does not cut the rest of it out of the routine (chain.ts).
   const todayLinks = useMemo(() => shownLinks(habits.map((habit) => habit.id), habitMeta), [habits, habitMeta]);
+  const todayAllLinks = useMemo(() => shownLinks(todayAllHabits.map((habit) => habit.id), habitMeta), [todayAllHabits, habitMeta]);
 
   const runnerItems = useMemo<RoutineRunnerItem[]>(() => {
     if (!runnerGroup && !anchor) return [];
-    const byId = new Map(habits.map(h => [h.id, h]));
+    // Incoming chain/wake runs always resolve against ALL of today's scheduled habits, independent of `kindFilter`.
+    const pool = anchor ? todayAllHabits : habits;
+    const baseLinks = anchor ? todayAllLinks : todayLinks;
+    const byId = new Map(pool.map(h => [h.id, h]));
     // A chain run starts after `anchor`, which may itself be off today's list (checked in on a day it is not for).
     const links = anchor && anchor !== WAKE && !byId.has(anchor)
-      ? shownLinks([...byId.keys(), anchor], habitMeta) : todayLinks;
+      ? shownLinks([...byId.keys(), anchor], habitMeta) : baseLinks;
     const group = groupedHabits.find(g => g.key === runnerGroup);
     // Include WAKE habits as roots of 아침 루틴 so starting 아침 루틴 never skips 기상 후 habits.
-    const roots = anchor ? habits.filter(h => links[h.id]?.after === anchor)
+    const roots = anchor ? pool.filter(h => links[h.id]?.after === anchor)
       : (group?.items ?? []).filter(h => !links[h.id]?.after || links[h.id]?.after === WAKE);
     return routineSteps([...byId.keys()], roots.map(h => h.id), links).flatMap(step => {
       const habit = byId.get(step.id)!;
@@ -158,14 +175,28 @@ export default function Habits() {
       if (habit.start_date > date) return [];
       return [{ habit, date, parent: step.parent, logs: details.get(habit.id)?.logs ?? NO_LOGS, meta: habitMeta[habit.id] }];
     });
-  }, [anchor, runnerGroup, groupedHabits, habits, details, habitMeta, todayLinks, prefs.dayStartHour]);
+  }, [anchor, runnerGroup, groupedHabits, habits, todayAllHabits, details, habitMeta, todayLinks, todayAllLinks, prefs.dayStartHour]);
+
+  const activeRunKey = anchor ? `chain:${chainRun}` : runnerGroup ? `group:${runnerGroup}` : null;
+  const runnerReadyToOpen = !!activeRunKey
+    && runnerItems.length > 0
+    && !runnerItems.some((item) => details.get(item.habit.id)?.logsPending);
+
+  // Latch an opened runner session so focus-loss or background query refetches never unmount `RoutineRunnerBody`.
+  if (!activeRunKey && latchedRunKey !== null) {
+    setLatchedRunKey(null);
+  } else if (activeRunKey && runnerReadyToOpen && latchedRunKey !== activeRunKey) {
+    setLatchedRunKey(activeRunKey);
+  }
+
+  const runnerVisible = !!activeRunKey && (latchedRunKey === activeRunKey || runnerReadyToOpen);
 
   // Clear stale route params if a chain run target has nothing left to run once habits load.
   useEffect(() => {
-    if (!isLoading && anchor && runnerItems.length === 0) {
+    if (!isLoading && anchor && latchedRunKey !== activeRunKey && runnerItems.length === 0) {
       router.setParams({ after: undefined, chainRun: undefined });
     }
-  }, [isLoading, anchor, runnerItems.length]);
+  }, [isLoading, anchor, latchedRunKey, activeRunKey, runnerItems.length]);
 
   // Groups with any open habit (and at least two items or a chain) can run as a routine from the header menu.
   const routineGroups = groupedHabits.filter(group => {
@@ -173,12 +204,12 @@ export default function Habits() {
     const roots = group.items.filter(h => !todayLinks[h.id]?.after || todayLinks[h.id]?.after === WAKE);
     return group.items.length >= 2 || roots.some(h => habits.some(child => todayLinks[child.id]?.after === h.id));
   });
-  // The 기상 루틴 (habits chained after waking up) starts from the menu while any step in its chain is still open.
+  // The 기상 루틴 (habits chained after waking up) checks all of today's habits regardless of view filter.
   const wakeHabitIds = useMemo(() => {
-    const roots = habits.filter((habit) => todayLinks[habit.id]?.after === WAKE).map((habit) => habit.id);
-    return new Set(routineSteps(habits.map((habit) => habit.id), roots, todayLinks).map((step) => step.id));
-  }, [habits, todayLinks]);
-  const hasWakeRoutine = habits.some((habit) => wakeHabitIds.has(habit.id) && !isSettledToday(habit));
+    const roots = todayAllHabits.filter((habit) => todayAllLinks[habit.id]?.after === WAKE).map((habit) => habit.id);
+    return new Set(routineSteps(todayAllHabits.map((habit) => habit.id), roots, todayAllLinks).map((step) => step.id));
+  }, [todayAllHabits, todayAllLinks]);
+  const hasWakeRoutine = todayAllHabits.some((habit) => wakeHabitIds.has(habit.id) && !isSettledToday(habit));
   const fromMenu = (action: () => void) => {
     setMenuOpen(false);
     action();
@@ -249,7 +280,7 @@ export default function Habits() {
             const logs = details.get(habit.id)?.logs ?? NO_LOGS;
             const todayLog = logsByDate(logs).get(date);
             const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
-            const progress = periodProgress(habit, logs, date);
+            const progress = periodProgress(habit, logs, date, prefs.startOfWeek);
             const isMultiDaily = habit.cadence === 'daily' && habit.target_count > 1;
             if (isMultiDaily && progress >= habit.target_count) {
               haptic.tap();
@@ -297,13 +328,38 @@ export default function Habits() {
 
       return false;
     },
-    { priority: KEY_PRIORITY.screen, enabled: isFocused && !kbdMenuHabit && !runnerGroup && !menuOpen },
+    { priority: KEY_PRIORITY.screen, enabled: isFocused && !kbdMenuHabit && !runnerVisible && !menuOpen && !dayKindsOpen },
   );
+
+  const quickUnarchive = (habit: Habit) => {
+    haptic.success();
+    const liveIds = new Set(liveHabits.map((item) => item.id));
+    relinkUnarchivedHabit(habit.id, liveIds);
+    habitActions.unarchive(habit.id);
+    showToast(`‘${habit.name}’ 보관을 해제했습니다.`, {
+      actionLabel: '실행 취소',
+      onAction: () => {
+        haptic.light();
+        habitActions.archive(habit.id);
+      },
+    });
+  };
 
   return (
     <Screen>
       <Header
         title="습관"
+        accessory={(
+          <DayKindChip
+            kind={dayKind}
+            dayLabel="오늘"
+            onToggle={toggleDayKind}
+            onLongPress={() => {
+              haptic.medium();
+              setDayKindsOpen(true);
+            }}
+          />
+        )}
         right={(
           <View style={styles.headerActions}>
             {placed.length > 1 ? (
@@ -329,7 +385,7 @@ export default function Habits() {
                 }} />
             ))}
           </View>
-          {habits.length ? (
+          {kept.length ? (
             <>
               <Card style={styles.weekStrip}>
                 <View style={styles.weekHead}>
@@ -432,7 +488,7 @@ export default function Habits() {
                 ) : null}
               </Card>
 
-              {groupedHabits.map((group) => {
+              {habits.length ? groupedHabits.map((group) => {
                 const groupIds = new Set(group.items.map((habit) => habit.id));
                 const hasOpen = group.items.some((habit) => !isSettledToday(habit));
                 const runAction = hasTimeGroups && hasOpen ? (
@@ -472,12 +528,23 @@ export default function Habits() {
                     })}
                   </SectionCard>
                 );
-              })}
+              }) : (
+                <Card style={styles.quietEmpty}>
+                  <Icon name={dayKind === 'rest' ? 'coffee' : 'calendar'} size={16} color={colors.textFaint} />
+                  <Txt variant="small" tone="muted" style={{ flex: 1 }}>
+                    오늘 예정된 습관 없음
+                  </Txt>
+                </Card>
+              )}
             </>
-          ) : kindFilter !== 'all' ? null : (
+          ) : liveHabits.length === 0 ? (
             <EmptyState
               title="습관 없음"
               action={<Button label="습관 갤러리" kind="ghost" onPress={() => router.push('/routines')} />} />
+          ) : (
+            <EmptyState
+              title={`${DAY_KIND_LABEL[kindFilter === 'all' ? dayKind : kindFilter]} 습관 없음`}
+              action={<Button label="전체 보기" kind="ghost" onPress={() => setKindFilter('all')} />} />
           )}
           {resting.length ? (
             <SectionCard flush title={restingTitle} titleTone="faint" count={resting.length}>
@@ -498,6 +565,7 @@ export default function Habits() {
           {archived.length ? (
             <SectionCard
               flush
+              folded={!showArchived}
               header={(
                 <Pressable
                   accessibilityRole="button" accessibilityLabel={`보관한 습관 ${archived.length}개 ${showArchived ? '접기' : '펼치기'}`}
@@ -514,8 +582,24 @@ export default function Habits() {
                   {archived.map((habit) => (
                     <Row
                       key={habit.id} icon="archive" label={habit.name}
-                      detail={(habit.cadence === 'daily' ? '매일 ' : '매주 ') + habit.target_count + (habit.cadence === 'daily' ? '회' : '일')}
-                      trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                      detail={(habit.cadence === 'daily' ? '매일 ' : '매주 ') + habit.target_count + '회'}
+                      trailing={(
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`${habit.name} 보관 해제`}
+                          hitSlop={6}
+                          onPress={() => quickUnarchive(habit)}
+                          style={({ pressed }) => [
+                            styles.unarchiveBtn,
+                            {
+                              borderColor: colors.border,
+                              backgroundColor: pressed ? colors.surfaceMuted : 'transparent',
+                            },
+                          ]}>
+                          <Icon name="rotate-ccw" size={12} color={colors.accentText} />
+                          <Txt variant="metaStrong" tone="accent">보관 해제</Txt>
+                        </Pressable>
+                      )}
                       onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
                   ))}
                 </View>
@@ -532,6 +616,8 @@ export default function Habits() {
         date={kbdMenuDate}
         todayLog={kbdMenuTodayLog}
       />
+
+      <DayKindCalendarSheet visible={dayKindsOpen} onClose={() => setDayKindsOpen(false)} initial={nowDay} />
 
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
         <Row icon="grid" label="한눈에 보기" onPress={() => fromMenu(() => router.push('/habit/overview'))} />
@@ -565,14 +651,15 @@ export default function Habits() {
       </Sheet>
 
       <RoutineRunner
-        key={anchor ? chainRun : runnerGroup}
+        key={activeRunKey ?? 'idle'}
         group={anchor ? (anchor === WAKE ? 'morning' : habitTimeGroup(anchor, (id) => habitMeta[id], new Set((data ?? []).map((habit) => habit.id)))) : runnerGroup}
-        visible={isFocused && !!(anchor || runnerGroup) && runnerItems.length > 0 && !runnerItems.some(i => details.get(i.habit.id)?.logsPending)}
+        visible={runnerVisible}
         title={anchor === WAKE ? '기상 후 루틴' : anchor ? '이어지는 루틴' : runnerGroup ? ROUTINE_TITLES[runnerGroup] : '오늘의 루틴'}
         items={runnerItems}
         onClose={() => {
           closeRun(chainRun);
           setRunnerGroup(null);
+          setLatchedRunKey(null);
           if (after || chainRun) router.setParams({ after: undefined, chainRun: undefined });
         }}
       />
@@ -590,6 +677,11 @@ const styles = StyleSheet.create({
   menuHead: { paddingTop: space.md, paddingBottom: space.xs },
   cardRows: { paddingHorizontal: space.lg },
   foldHead: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 40 },
+  quietEmpty: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.md },
+  unarchiveBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 30, paddingHorizontal: 10,
+    borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth,
+  },
   weekStrip: { gap: space.sm, paddingVertical: space.md },
   weekHead: {
     flexDirection: 'row',

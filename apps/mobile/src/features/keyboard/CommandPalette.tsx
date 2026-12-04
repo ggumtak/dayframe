@@ -39,7 +39,7 @@ import { haptic, setHapticsEnabled, useHapticsEnabled } from '@/lib/haptics';
 import { matchScore, searchTasks } from '@/lib/search';
 import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { elevation, fontFamily, radius, space, type, useTheme } from '@/theme';
+import { elevation, fontFamily, radius, space, type, useMotion, useTheme } from '@/theme';
 
 import { useInputCapture, useKeyboard, useKeyHandler } from './manager';
 import { formatKeyLabel, matchesCombo, moveCursor } from './normalize';
@@ -161,6 +161,7 @@ function KeycapBadge({ combo, active }: { combo: string; active: boolean }) {
 
 function CommandPaletteOverlay() {
   const { colors, isDark, setMode } = useTheme();
+  const { reduced } = useMotion();
   const insets = useSafeAreaInsets();
   const { paletteOpen, closePalette, openHelp, blurActiveInput } = useKeyboard();
   const { data: projects } = useProjects();
@@ -246,7 +247,10 @@ function CommandPaletteOverlay() {
         icon: 'play-circle',
         label: '25분 집중 바로 시작',
         keywords: ['focus', '집중', '타이머', '뽀모도로', '25분', '시작'],
-        run: () => navigateTab('/focus?duration=25&autostart=1' as Href),
+        run: () => navigateTab({
+          pathname: '/focus',
+          params: { duration: '25', autostart: '1', at: String(Date.now()) },
+        }),
       },
       {
         id: 'quick:search',
@@ -436,17 +440,17 @@ function CommandPaletteOverlay() {
 
   const taskCommands = useMemo<PaletteItem[]>(() => {
     if (!query.trim()) return [];
-    const matched = searchTasks(tasks, query, { projectNames, tagNames }).slice(0, MAX_TASK_RESULTS);
+    const matched = searchTasks(tasks, query, { projectNames, tagNames, dayStartHour: personal.dayStartHour }).slice(0, MAX_TASK_RESULTS);
     return matched.map((task) => {
       const projectName = task.project_id ? projectNames.get(task.project_id) : undefined;
-      const due = formatDue(task, personal.timeFormat);
+      const due = formatDue(task, personal.timeFormat, personal.dayStartHour);
       const priority = task.priority < 4 ? priorityMark(task.priority) : '';
       const metaParts = [
         priority,
         projectName ? `#${projectName}` : '',
         due ?? '',
       ].filter(Boolean);
-      const overdue = isPastDue(task);
+      const overdue = isPastDue(task, personal.dayStartHour);
       return {
         id: `task:${task.id}`,
         group: 'tasks' as const,
@@ -458,7 +462,7 @@ function CommandPaletteOverlay() {
         run: () => router.push({ pathname: '/task/[id]', params: { id: task.id } }),
       };
     });
-  }, [personal.timeFormat, projectNames, query, tagNames, tasks]);
+  }, [personal.dayStartHour, personal.timeFormat, projectNames, query, tagNames, tasks]);
 
   const { flatItems, renderRows } = useMemo(() => {
     const groups: { id: PaletteGroupId; items: PaletteItem[] }[] = [
@@ -496,7 +500,7 @@ function CommandPaletteOverlay() {
     if (safeIndex < 0 || !activeItemId) return;
     if (safeIndex === 0) {
       scrollYRef.current = 0;
-      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      scrollRef.current?.scrollTo({ y: 0, animated: !reduced });
       return;
     }
     const rect = rowLayoutsRef.current.get(activeItemId);
@@ -509,13 +513,13 @@ function CommandPaletteOverlay() {
     if (topEdge < scrollYRef.current) {
       const nextY = Math.max(0, topEdge);
       scrollYRef.current = nextY;
-      scrollRef.current?.scrollTo({ y: nextY, animated: true });
+      scrollRef.current?.scrollTo({ y: nextY, animated: !reduced });
     } else if (bottomEdge > scrollYRef.current + viewportHeight) {
       const nextY = Math.max(0, bottomEdge - viewportHeight);
       scrollYRef.current = nextY;
-      scrollRef.current?.scrollTo({ y: nextY, animated: true });
+      scrollRef.current?.scrollTo({ y: nextY, animated: !reduced });
     }
-  }, [activeItemId, safeIndex]);
+  }, [activeItemId, reduced, safeIndex]);
 
   const executeItem = useCallback(
     (item: PaletteItem) => {
@@ -609,7 +613,7 @@ function CommandPaletteOverlay() {
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.root]} pointerEvents="box-none" accessibilityViewIsModal>
-      <Animated.View entering={FadeIn.duration(140)} style={StyleSheet.absoluteFill}>
+      <Animated.View entering={reduced ? undefined : FadeIn.duration(140)} style={StyleSheet.absoluteFill}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="커맨드 팔레트 닫기"
@@ -628,10 +632,10 @@ function CommandPaletteOverlay() {
         ]}
         pointerEvents="box-none">
         <Animated.View
-          entering={FadeInDown.duration(160)}
+          entering={reduced ? undefined : FadeInDown.duration(160)}
           style={[
             styles.card,
-            { backgroundColor: colors.surface, borderColor: colors.border },
+            { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
             elevation(colors, 2),
           ]}>
           <View style={[styles.searchRow, { borderBottomColor: colors.border }]}>

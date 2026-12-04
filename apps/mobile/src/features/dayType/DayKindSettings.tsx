@@ -10,12 +10,12 @@ import { showToast } from '@/lib/toast';
 import { leadingBlanks } from '@/lib/yearView';
 import { radius, space, useTheme } from '@/theme';
 
-import { dayKindOn, isoWeekday, otherDayKind, weekdayKind } from './model';
+import { dayKindOn, isoWeekday, KEEP_PAST_DAYS, otherDayKind, weekdayKind } from './model';
 import { dayTypes, setDayKind, setWeekdayKind } from './store';
 
 /**
  * 출근하는 요일: the owner's usual week as seven chips, a chip per weekday in the order the week starts with. A selected
- * chip is a work day, the others are days off. Dates set by hand keep what was set.
+ * chip is a work day, the others are days off. Overrides on that weekday matching the new default are pruned cleanly.
  */
 export function WorkWeekPicker() {
   const { startOfWeek } = usePersonalPrefs();
@@ -39,9 +39,9 @@ export function WorkWeekPicker() {
 }
 
 /**
- * 날짜별 출근 · 쉬는 날: a month grid where a tap flips one date between 출근하는 날 and 쉬는 날, past or ahead. A date set by
- * hand wears its mark on `accentSoft`; a date that follows the usual week shows its mark faintly. Flipping a date back
- * to its weekday's kind clears it.
+ * 날짜별 출근 · 쉬는 날: a month grid where a tap flips one date between 출근하는 날 and 쉬는 날, past (up to
+ * `KEEP_PAST_DAYS`) or ahead. A date set by hand wears its mark on `accentSoft`; a date that follows the usual week
+ * shows its mark faintly. Flipping a date back to its weekday's kind clears it.
  */
 export function DayKindCalendarSheet({ visible, onClose, initial }: { visible: boolean; onClose: () => void; initial?: PlainDate }) {
   const { colors } = useTheme();
@@ -49,15 +49,19 @@ export function DayKindCalendarSheet({ visible, onClose, initial }: { visible: b
   const state = dayTypes.useValue();
   const today = logicalToday(deviceTimeZone(), dayStartHour);
   const todayMonth = today.toPlainYearMonth();
+  const oldestEditable = today.subtract({ days: KEEP_PAST_DAYS });
+  const oldestMonth = oldestEditable.toPlainYearMonth();
   const [month, setMonth] = useState(() => (initial ?? today).toPlainYearMonth());
   const prevVisibleRef = useRef(visible);
   useEffect(() => {
     if (visible && !prevVisibleRef.current) {
-      setMonth((initial ?? today).toPlainYearMonth());
+      const target = (initial ?? today).toPlainYearMonth();
+      setMonth(Temporal.PlainYearMonth.compare(target, oldestMonth) < 0 ? oldestMonth : target);
     }
     prevVisibleRef.current = visible;
-  }, [visible, initial, today]);
+  }, [visible, initial, today, oldestMonth]);
 
+  const canPrev = Temporal.PlainYearMonth.compare(month, oldestMonth) > 0;
   const isCurrentMonth = month.equals(todayMonth);
   const customCount = Object.keys(state.kinds).length;
   const first = month.toPlainDate({ day: 1 });
@@ -72,7 +76,23 @@ export function DayKindCalendarSheet({ visible, onClose, initial }: { visible: b
   return (
     <Sheet visible={visible} onClose={onClose} title="날짜별 출근 · 쉬는 날">
       <View style={styles.monthHead}>
-        <IconButton name="chevron-left" label="이전 달" onPress={() => setMonth(month.subtract({ months: 1 }))} color={colors.textMuted} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="이전 달"
+          accessibilityState={{ disabled: !canPrev }}
+          disabled={!canPrev}
+          hitSlop={8}
+          onPress={() => {
+            haptic.tap();
+            setMonth(month.subtract({ months: 1 }));
+          }}
+          style={({ pressed }) => [
+            styles.navBtn,
+            canPrev && pressed && { backgroundColor: colors.surfaceMuted },
+            !canPrev && styles.navBtnDisabled,
+          ]}>
+          <Icon name="chevron-left" size={22} color={canPrev ? colors.textMuted : colors.textFaint} />
+        </Pressable>
         <View style={styles.monthCenter}>
           <Txt variant="bodyStrong" accessibilityRole="header">{`${month.year}년 ${month.month}월`}</Txt>
           {!isCurrentMonth ? (
@@ -104,21 +124,27 @@ export function DayKindCalendarSheet({ visible, onClose, initial }: { visible: b
             const kind = dayKindOn(iso, state.kinds, state.week);
             const set = iso in state.kinds;
             const isToday = Temporal.PlainDate.compare(date, today) === 0;
+            const tooOld = Temporal.PlainDate.compare(date, oldestEditable) < 0;
             return (
               <Pressable
                 key={column} accessibilityRole="button"
-                accessibilityLabel={`${date.month}월 ${date.day}일 ${kind === 'work' ? '출근하는 날' : '쉬는 날'}${set ? '' : ', 요일 기본값'}`}
+                accessibilityLabel={`${date.month}월 ${date.day}일 ${kind === 'work' ? '출근하는 날' : '쉬는 날'}${tooOld ? ', 변경 불가' : set ? '' : ', 요일 기본값'}`}
                 onPress={() => {
+                  if (tooOld) {
+                    haptic.light();
+                    showToast(`최근 ${KEEP_PAST_DAYS}일 이전 날짜는 변경할 수 없어요.`);
+                    return;
+                  }
                   haptic.tap();
                   const next = otherDayKind(kind);
                   setDayKind(iso, next === weekdayKind(isoWeekday(iso), state.week) ? null : next);
                 }}
                 style={({ pressed }) => [
                   styles.cell,
-                  { backgroundColor: set ? colors.accentSoft : 'transparent', opacity: pressed ? 0.6 : 1 },
+                  { backgroundColor: set ? colors.accentSoft : 'transparent', opacity: tooOld ? 0.35 : pressed ? 0.6 : 1 },
                   isToday && { borderColor: colors.accent, borderWidth: 1 },
                 ]}>
-                <Txt variant="small" tone={set ? 'accent' : 'default'} tabular>{date.day}</Txt>
+                <Txt variant="small" tone={tooOld ? 'faint' : set ? 'accent' : 'default'} tabular>{date.day}</Txt>
                 <Icon
                   name={kind === 'work' ? 'briefcase' : 'coffee'} size={11}
                   color={set ? colors.accentText : colors.textFaint} />
@@ -165,6 +191,8 @@ export function DayKindCalendarSheet({ visible, onClose, initial }: { visible: b
 const styles = StyleSheet.create({
   week: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   monthHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  navBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  navBtnDisabled: { opacity: 0.35 },
   monthCenter: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   todayBtn: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill },
   gridRow: { flexDirection: 'row' },

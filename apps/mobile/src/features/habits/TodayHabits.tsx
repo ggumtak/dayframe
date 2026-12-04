@@ -8,13 +8,13 @@ import { Icon, SectionCard, Txt, useRowBackground } from '@/components/ui';
 import { periodProgress, useHabitActions, type useHabitDetails, useHabits } from '@/data/habits';
 import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { Temporal } from '@/lib/dates';
+import { logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { space, type, useTheme } from '@/theme';
 
 import { WAKE } from './chain';
-import { checkInLabel, checkInMessage, nextCheckIn } from './checkIn';
+import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn } from './checkIn';
 import { habitLook, sharedNameIds, startDateLabel } from './display';
 import { dayMet, dayTarget } from './goal';
 import { HabitAdjustSheet, showHabitUndoToast } from './HabitCard';
@@ -26,6 +26,11 @@ const SIZE = 40;
 const STROKE = 1.5;
 const R = (SIZE - STROKE * 2) / 2;
 const LENGTH = 2 * Math.PI * R;
+
+const ROW_MARK_SIZE = 21;
+const ROW_MARK_STROKE = 2;
+const ROW_MARK_R = (ROW_MARK_SIZE - ROW_MARK_STROKE) / 2;
+const ROW_MARK_CIRC = 2 * Math.PI * ROW_MARK_R;
 
 /**
  * One habit as a 40 px circle: its emoji (or first letter) inside a ring. A thin `control` ring while nothing is
@@ -87,6 +92,10 @@ export interface HabitDay {
   settled: boolean;
   /** Quiet meta on a list row (chain, duration, weekdays, multi-count/weekly, time group); empty for plain daily rows. */
   countLabel: string;
+  /** Dedicated progress/goal pill (`3/8회`, `주 2/3회`) pinned on the right so long titles never truncate it. */
+  goalLabel: string;
+  /** Quiet secondary metadata (`기상 후 · 25분 · 평일`) shown beneath the title when present. */
+  metaLabel: string;
   emoji?: string;
   todayCount: number;
   ratio: number;
@@ -108,7 +117,7 @@ export function useHabitDays(
 ) {
   const { data: allHabits } = useHabits();
   const habitMeta = useHabitMetaMap();
-  const { startOfWeek } = usePersonalPrefs();
+  const { startOfWeek, dayStartHour } = usePersonalPrefs();
   const actions = useHabitActions();
   const [adjusting, setAdjusting] = useState<{ habit: Habit; date: string; todayLog?: HabitLog } | null>(null);
 
@@ -126,9 +135,10 @@ export function useHabitDays(
     const todayLog = logs.find((log) => log.log_date === date);
     const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
     const weekly = habit.cadence === 'weekly';
-    const progress = weekly ? periodProgress(habit, logs, date) : todayCount;
+    const progress = weekly ? periodProgress(habit, logs, date, startOfWeek) : todayCount;
     const settled = dayMet(habit, todayLog);
     const isMultiDaily = !weekly && habit.target_count > 1;
+    const dateLabel = habitDateLabel(date, logicalToday(habit.timezone, dayStartHour).toString());
     // A long press opens the same sheet as on the habit card: set today's count, skip, or undo a check-in.
     const adjust = () => {
       if (readOnly) return;
@@ -148,7 +158,7 @@ export function useHabitDays(
       if (next.reaches) haptic.success();
       else haptic.light();
       actions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
-      showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
+      showHabitUndoToast(checkInMessage(habit, progress, next.count, dateLabel), () => {
         actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
       });
     };
@@ -168,17 +178,20 @@ export function useHabitDays(
         : '';
     const weekdays = weekdaysLabel(meta?.weekdays, startOfWeek);
     // A day ahead has no progress to show: only how often, never a misleading 0/1.
-    const goal = readOnly ? (weekly ? `주 ${habit.target_count}회` : isMultiDaily ? `${habit.target_count}회` : '')
+    const goalLabel = readOnly ? (weekly ? `주 ${habit.target_count}회` : isMultiDaily ? `${habit.target_count}회` : '')
       : weekly ? `주 ${Math.min(progress, habit.target_count)}/${habit.target_count}회`
         : isMultiDaily ? `${todayCount}/${habit.target_count}회` : '';
     const group = habitTimeGroup(habit.id, (id) => habitMeta[id], knownIds);
     const groupLabel = group !== 'anytime' ? HABIT_TIME_GROUPS.find((item) => item.key === group)?.label ?? '' : '';
     const twinPart = twins.has(habit.id) ? (groupLabel || startDateLabel(habit.start_date, currentYear)) : '';
     const timePart = !chainPart && !twinPart ? groupLabel : '';
+    const metaLabel = [chainPart, durationPart, weekdays, twinPart, timePart].filter(Boolean).join(' · ');
 
     days.set(habit.id, {
       habit, date, settled, emoji, todayCount, ratio: todayCount / dayTarget(habit),
-      countLabel: [chainPart, durationPart, weekdays, goal, twinPart, timePart].filter(Boolean).join(' · '),
+      goalLabel,
+      metaLabel,
+      countLabel: [metaLabel, goalLabel].filter(Boolean).join(' · '),
       weeklyGoalMet: weekly && progress >= habit.target_count, press, adjust, readOnly,
     });
   }
@@ -201,7 +214,8 @@ export function useHabitDays(
 /**
  * A habit as a row of 오늘's list, laid out like a task row of 오늘 (TaskRow, variant today): 22 dp mark slot, 44 dp, inset
  * hairline under the title, the title in the task face and a done title in the faint grey. The mark stays a ring
- * (DESIGN.md). In a `SortableList` leave out `onLongPress`: the list's hold takes its place.
+ * (DESIGN.md) and shows a subtle progress arc for partially completed multi-count habits. In a `SortableList` leave
+ * out `onLongPress`: the list's hold takes its place.
  */
 export function HabitListRow({ day, isLast, hairlineAbove = false, onLongPress }: {
   day: HabitDay; isLast: boolean; hairlineAbove?: boolean; onLongPress?: () => void;
@@ -209,7 +223,10 @@ export function HabitListRow({ day, isLast, hairlineAbove = false, onLongPress }
   const { colors, taskTitleFace } = useTheme();
   const rowBackground = useRowBackground();
   const { pressBlocked } = useSortableRow();
-  const { habit, settled, todayCount, readOnly } = day;
+  const { habit, settled, todayCount, ratio, readOnly, goalLabel, metaLabel } = day;
+  const showArc = !settled && !readOnly && ratio > 0;
+  const half = ROW_MARK_SIZE / 2;
+
   return (
     <Pressable
       accessibilityRole="checkbox" accessibilityLabel={readOnly ? habit.name : checkInLabel(habit, settled, day.weeklyGoalMet)}
@@ -220,7 +237,26 @@ export function HabitListRow({ day, isLast, hairlineAbove = false, onLongPress }
       onLongPress={onLongPress} delayLongPress={350}
       style={({ pressed }) => [styles.listRow, { backgroundColor: pressed ? colors.surfaceMuted : rowBackground }]}>
       <View style={[styles.listMark, readOnly && styles.readOnly]}>
-        <Icon name={settled ? 'check-circle' : 'circle'} size={21} color={settled ? colors.accent : colors.control} />
+        {settled ? (
+          <Icon name="check-circle" size={ROW_MARK_SIZE} color={colors.accent} />
+        ) : showArc ? (
+          <Svg width={ROW_MARK_SIZE} height={ROW_MARK_SIZE}>
+            <Circle cx={half} cy={half} r={ROW_MARK_R} fill="none" stroke={colors.border} strokeWidth={ROW_MARK_STROKE} />
+            <Circle
+              cx={half}
+              cy={half}
+              r={ROW_MARK_R}
+              fill="none"
+              stroke={colors.accent}
+              strokeWidth={ROW_MARK_STROKE}
+              strokeLinecap="round"
+              strokeDasharray={`${ROW_MARK_CIRC * Math.min(1, ratio)} ${ROW_MARK_CIRC}`}
+              transform={`rotate(-90 ${half} ${half})`}
+            />
+          </Svg>
+        ) : (
+          <Icon name="circle" size={ROW_MARK_SIZE} color={colors.control} />
+        )}
       </View>
       <View
         style={[
@@ -229,25 +265,38 @@ export function HabitListRow({ day, isLast, hairlineAbove = false, onLongPress }
           isLast && { borderBottomWidth: 0 },
           hairlineAbove && { borderTopWidth: StyleSheet.hairlineWidth },
         ]}>
-        <View style={styles.listTitleWrap}>
-          {day.emoji ? (
-            <Text accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.listEmoji}>
-              {day.emoji}
-            </Text>
+        <View style={styles.listContent}>
+          <View style={styles.listTopRow}>
+            <View style={styles.listTitleWrap}>
+              {day.emoji ? (
+                <Text accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.listEmoji}>
+                  {day.emoji}
+                </Text>
+              ) : null}
+              <Text
+                numberOfLines={1}
+                style={[
+                  type.taskTitle as TextStyle, taskTitleFace, styles.listTitle,
+                  { color: settled || readOnly ? colors.textFaint : colors.text },
+                  settled && { textDecorationLine: 'line-through' },
+                ]}>
+                {habit.name}
+              </Text>
+            </View>
+            {goalLabel ? (
+              <Txt
+                variant="smallStrong"
+                tone={!readOnly && !settled && (todayCount > 0 || day.weeklyGoalMet) ? 'accent' : 'muted'}
+                tabular
+                style={styles.listGoal}>
+                {goalLabel}
+              </Txt>
+            ) : null}
+          </View>
+          {metaLabel ? (
+            <Txt variant="meta" tone="faint" numberOfLines={1}>{metaLabel}</Txt>
           ) : null}
-          <Text
-            numberOfLines={1}
-            style={[
-              type.taskTitle as TextStyle, taskTitleFace, styles.listTitle,
-              { color: settled || readOnly ? colors.textFaint : colors.text },
-              settled && { textDecorationLine: 'line-through' },
-            ]}>
-            {habit.name}
-          </Text>
         </View>
-        {day.countLabel ? (
-          <Txt variant="small" tone="muted" tabular numberOfLines={1} style={styles.listMeta}>{day.countLabel}</Txt>
-        ) : null}
       </View>
     </Pressable>
   );
@@ -274,6 +323,7 @@ export function TodayHabits({ habits, details, dates, asList = false, afterTasks
   if (!habits.length) return null;
 
   const shown = habits.map((habit) => days.get(habit.id)).filter((day): day is HabitDay => !!day);
+  const doneCount = shown.filter((day) => day.settled).length;
   const rows = shown.map((day, index) => asList ? (
     <HabitListRow
       key={day.habit.id} day={day} isLast={index === shown.length - 1} hairlineAbove={index === 0 && afterTasks}
@@ -287,7 +337,7 @@ export function TodayHabits({ habits, details, dates, asList = false, afterTasks
   // As list rows they belong to the card around them (오늘 할 일); as circles they are a card of their own.
   if (asList) return <View>{rows}{sheet}</View>;
   return (
-    <SectionCard title="습관">
+    <SectionCard title="습관" count={shown.length > 0 ? (readOnly ? shown.length : `${doneCount}/${shown.length}`) : undefined}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>{rows}</ScrollView>
       {sheet}
     </SectionCard>
@@ -299,13 +349,15 @@ const styles = StyleSheet.create({
   listRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.lg },
   listMark: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center', marginRight: space.md },
   listBody: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, paddingVertical: 11, paddingRight: space.lg,
+    flex: 1, minHeight: 44, justifyContent: 'center', paddingVertical: 10, paddingRight: space.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  listContent: { gap: 2, minWidth: 0 },
+  listTopRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },
   listTitleWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
   listEmoji: { fontSize: 15, lineHeight: 20 },
   listTitle: { flex: 1 },
-  listMeta: { maxWidth: '46%', flexShrink: 1 },
+  listGoal: { flexShrink: 0 },
   readOnly: { opacity: 0.5 },
   habitName: { textAlign: 'center' },
   habit: { width: 84, gap: space.xs, alignItems: 'center' },

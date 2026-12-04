@@ -110,3 +110,43 @@ export function planHabitDelete(
 
   return updates;
 }
+
+/**
+ * Computes a repair patch when `habitId` is unarchived so it never comes back pointing at a deleted, still-archived,
+ * or cyclic `after` parent. Walks up the stored `after` chain to find the nearest valid live ancestor (or `WAKE`),
+ * falling back to clearing `after` while preserving the resolved `timeOfDay`.
+ */
+export function planUnarchiveHabit(
+  habitId: string,
+  metaMap: Readonly<Record<string, HabitPlacementInfo | undefined>>,
+  liveIds: ReadonlySet<string>,
+): Partial<HabitMeta> | null {
+  const info = metaMap[habitId];
+  const rawAfter = info?.after;
+  if (!rawAfter || rawAfter === WAKE) return null;
+
+  const isLiveAndAcyclic = (candidate: string) =>
+    candidate !== habitId && liveIds.has(candidate) && isAcyclicParent(habitId, candidate, '', metaMap);
+
+  // Already pointing at a live, non-cyclic habit: nothing to repair.
+  if (isLiveAndAcyclic(rawAfter)) return null;
+
+  // Walk up the chain past deleted/archived parents to find the nearest live ancestor or WAKE.
+  const seen = new Set<string>([habitId]);
+  let cursor: string | undefined = rawAfter;
+  while (cursor && cursor !== WAKE && !seen.has(cursor)) {
+    seen.add(cursor);
+    if (isLiveAndAcyclic(cursor)) {
+      const parentGroup = habitTimeGroup(cursor, (id) => metaMap[id], liveIds);
+      return { after: cursor, timeOfDay: parentGroup };
+    }
+    cursor = metaMap[cursor]?.after;
+  }
+
+  if (cursor === WAKE) {
+    return { after: WAKE, timeOfDay: 'morning' };
+  }
+
+  const fallbackGroup = habitTimeGroup(habitId, (id) => metaMap[id], liveIds);
+  return { after: undefined, timeOfDay: fallbackGroup };
+}

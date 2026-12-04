@@ -1,7 +1,8 @@
 import { type Href, router, useSegments } from 'expo-router';
 import { useCallback } from 'react';
 
-import { queryClient } from '@/data/client';
+import { invalidateAppQueries } from '@/data/client';
+import { useDrawerOpen } from '@/features/drawer';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { type TabName, visibleTabs } from '@/features/settings/tabBar';
@@ -36,6 +37,7 @@ export function GlobalShortcuts() {
   const quickAdd = useQuickAdd();
   const tabConfig = useTabBarConfig();
   const { singleKeyShortcuts } = usePersonalPrefs();
+  const drawerOpen = useDrawerOpen();
   const { togglePalette, toggleHelp, blurActiveInput } = useKeyboard();
 
   const navigateToTab = useCallback(
@@ -54,10 +56,15 @@ export function GlobalShortcuts() {
 
   const handleKey = useCallback(
     (event: HardwareKeyEvent): boolean => {
+      // Never fire global shortcuts behind an open modal, sheet, overlay, or navigation drawer.
+      if (event.modal || drawerOpen) {
+        return false;
+      }
+
       const digit =
         event.key.length === 1 && event.key >= '1' && event.key <= '6' ? Number(event.key) : 0;
 
-      // Always active, including while editing inside a text input.
+      // Always active, including while editing inside a page-level text input.
       if (matchesCombo(event, 'mod+k')) {
         if (!event.repeat) togglePalette();
         return true;
@@ -92,7 +99,7 @@ export function GlobalShortcuts() {
         return true;
       }
 
-      if (event.editing || event.modal) {
+      if (event.editing) {
         return false;
       }
 
@@ -163,7 +170,7 @@ export function GlobalShortcuts() {
       if (matchesCombo(event, 'r')) {
         if (!event.repeat) {
           haptic.tap();
-          void queryClient.invalidateQueries();
+          void invalidateAppQueries();
           showToast('새로고침했습니다');
         }
         return true;
@@ -171,7 +178,7 @@ export function GlobalShortcuts() {
 
       return false;
     },
-    [blurActiveInput, navigateToTab, quickAdd, segments, singleKeyShortcuts, toggleHelp, togglePalette],
+    [blurActiveInput, drawerOpen, navigateToTab, quickAdd, segments, singleKeyShortcuts, toggleHelp, togglePalette],
   );
 
   useKeyHandler(handleKey, { priority: KEY_PRIORITY.global });

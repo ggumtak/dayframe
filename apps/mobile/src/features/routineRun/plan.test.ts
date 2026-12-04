@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { WAKE } from '../habits/chain.ts';
 import {
-  IDLE_RUN, parseDone, parseRunState, routineBarChoices, runClockSeconds, runPhaseLabel, runSteps, stepLabel, stepLengthLabel, WAKE_ANCHOR,
+  followingCounts, IDLE_RUN, parseDone, parseRunState, routineBarChoices, runClockSeconds, runPhaseLabel, runSteps, stepLabel, stepLengthLabel, WAKE_ANCHOR,
 } from './plan.ts';
 
 test('a run goes from the chosen routine down its chain, passing over what is not open today', () => {
@@ -21,6 +21,13 @@ test('a run goes from the chosen routine down its chain, passing over what is no
   ]);
   assert.deepEqual(runSteps('japanese', habits).map((step) => step.id), ['japanese', 'review']);
   assert.deepEqual(runSteps('missing', habits), []);
+  // followingCounts computes follower totals once across all open habits.
+  const counts = followingCounts(habits);
+  assert.equal(counts.get('meditate'), 2);
+  assert.equal(counts.get('japanese'), 1);
+  assert.equal(counts.get('review'), 0);
+  assert.equal(counts.get('other'), 0);
+  assert.equal(counts.has('gym'), false);
   // A loop made by two phones at once ends instead of running forever.
   const loop = [{ id: 'a', name: 'a', after: 'b', open: true }, { id: 'b', name: 'b', after: 'a', open: true }];
   assert.deepEqual(runSteps('a', loop).map((step) => step.id), ['a', 'b']);
@@ -44,15 +51,24 @@ test('what the native side hands over is read defensively', () => {
   assert.equal(parseRunState('{"active":true,"id":"a","pausedAt":70,"remaining":-5}').remaining, 0);
 });
 
-test('the run clock counts while running and stands still while paused', () => {
+test('the run clock counts while running, stands still while paused, and never jumps on resume', () => {
   const timed = { ...IDLE_RUN, active: true, id: 'a', startedAt: 0, endsAt: 600_000 };
   assert.equal(runClockSeconds(timed, 60_000), 540);
-  // Paused with 8:50 left: it shows 8:50 however long the pause lasts.
-  assert.equal(runClockSeconds({ ...timed, pausedAt: 70_000, remaining: 530_000 }, 999_000), 530);
+  // Paused at t=100s with 500s left: shows 500 however long the pause lasts.
+  assert.equal(runClockSeconds({ ...timed, pausedAt: 100_000, remaining: 500_000 }, 999_000), 500);
+  // Resumed at t=145s after a 45s pause: native shifts startedAt (+45s) and endsAt (145s + 500s = 645s).
+  // Even if the React tick `now` is still stale at 100s, `syncedAt` (145s) keeps the clock at 500s (no +45s jump!).
+  const resumedTimed = { ...IDLE_RUN, active: true, id: 'a', startedAt: 45_000, endsAt: 645_000, pausedAt: 0, remaining: 0 };
+  assert.equal(runClockSeconds(resumedTimed, 100_000, 145_000), 500);
+
   const open = { ...IDLE_RUN, active: true, id: 'b', startedAt: 10_000, endsAt: 0 };
-  assert.equal(runClockSeconds(open, 70_000), 60);
-  // Paused after a minute: a minute it stays.
-  assert.equal(runClockSeconds({ ...open, pausedAt: 70_000 }, 500_000), 60);
+  assert.equal(runClockSeconds(open, 100_000), 90);
+  // Paused at t=100s (90s elapsed): stays 90s while paused.
+  assert.equal(runClockSeconds({ ...open, pausedAt: 100_000 }, 500_000), 90);
+  // Resumed at t=145s after a 45s pause: native shifts startedAt to 55_000; stale tick `now=100s` with `syncedAt=145s`
+  // must stay 90s instead of jumping backward by 45s!
+  const resumedOpen = { ...IDLE_RUN, active: true, id: 'b', startedAt: 55_000, endsAt: 0, pausedAt: 0 };
+  assert.equal(runClockSeconds(resumedOpen, 100_000, 145_000), 90);
   assert.equal(runClockSeconds(IDLE_RUN, 5), 0);
 });
 
