@@ -25,7 +25,8 @@ function ToolRow({ icon, name, tag, onPress }: { icon: IconName; name: string; t
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${name}, ${tag}`}
+      accessibilityLabel={name}
+      accessibilityHint={tag}
       onPress={onPress}
       style={({ pressed }) => [styles.row, { borderBottomColor: colors.border }, pressed && { backgroundColor: colors.surfaceMuted }]}>
       <Icon name={icon} size={18} color={colors.textMuted} />
