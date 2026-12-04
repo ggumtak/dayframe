@@ -19,6 +19,7 @@ import type { Priority, Task, TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { elevation, radius, space, useTheme } from '@/theme';
 
+import { completionPlan } from './completionPlan';
 import { changesAny, deletePlan, type FieldSnapshot, resolveSelected, snapshotFields } from './batchUndo';
 import { priorityLabel } from './priority';
 import { PriorityPicker } from './PriorityPicker';
@@ -115,20 +116,18 @@ export function BatchBar({
       onCancel();
       return;
     }
-    const snapshot = [...selected];
-    const completedCache = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
-    for (const task of snapshot) {
-      actions.complete(task);
-      if (task.recurrence_rule) {
-        for (const child of completedCache.filter((item) => item.parent_task_id === task.id)) {
-          actions.reopen(child);
-        }
-      }
-    }
-    showToast(`할 일 ${count}개를 완료했습니다.`, {
+    // As for one task (flow.complete): one-off parents take their open subtasks along, repeating checklists reset theirs,
+    // and one 실행 취소 puts every part of it back.
+    const plan = completionPlan(
+      [...selected], queryClient.getQueryData<Task[]>(keys.tasks) ?? [], queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [],
+    );
+    for (const task of plan.complete) actions.complete(task);
+    for (const child of plan.reopen) actions.reopen(child);
+    showToast(plan.carried > 0 ? `할 일 ${count}개를 하위 작업 ${plan.carried}개와 함께 완료했습니다.` : `할 일 ${count}개를 완료했습니다.`, {
       actionLabel: '실행 취소',
       onAction: () => {
-        for (const task of snapshot) flow.uncomplete(task, task.due_at);
+        for (const task of plan.complete) flow.uncomplete(task, task.due_at);
+        for (const child of plan.reopen) actions.complete(child);
       },
     });
     onCancel();

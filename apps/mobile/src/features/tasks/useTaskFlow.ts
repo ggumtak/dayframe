@@ -9,6 +9,7 @@ import { josa } from '@/lib/josa';
 import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
+import { completionPlan } from './completionPlan';
 import { scheduleUndo } from './scheduleUndo';
 import { followersOf } from './taskChain';
 import { taskLinks } from './taskLinks';
@@ -39,13 +40,6 @@ export function toMarkdownChecklist(task: Task, openSubtasks: Task[], completedS
   return lines.join('\n');
 }
 
-/** Every open task nested under `id` (not `id` itself). */
-function openTasksUnder(openTasks: Task[], id: string): Task[] {
-  const ids = withDescendants(openTasks, id);
-  ids.delete(id);
-  return openTasks.filter((item) => ids.has(item.id));
-}
-
 export interface RescheduleOptions {
   durationMinutes?: number | null;
   toastMessage?: string;
@@ -73,17 +67,14 @@ export function useTaskFlow() {
 
   /** `onUndo` runs after the toast's 실행 취소 has reopened the task, for a screen that showed it as done. */
   const complete = useCallback((task: Task, options?: { onUndo?: () => void }) => {
-    const completedChildren = (queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [])
-      .filter((item) => item.parent_task_id === task.id);
-    // A one-off parent takes its open subtasks with it, so none is left loose in 미분류; one undo reopens them all.
+    // A one-off parent takes its open subtasks with it, so none is left loose in 미분류; a recurring checklist (weekly
+    // packing, a review) resets its completed subtasks for the next round. One undo puts all of it back.
     const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
-    const openDescendants = task.recurrence_rule ? [] : openTasksUnder(openTasks, task.id);
-    actions.complete(task);
-    for (const child of openDescendants) actions.complete(child);
-    if (task.recurrence_rule) {
-      // Recurring checklists (e.g. weekly packing/review) automatically reset completed subtasks for the next cycle.
-      for (const child of completedChildren) actions.reopen(child);
-    }
+    const plan = completionPlan([task], openTasks, queryClient.getQueryData<Task[]>(keys.completedTasks) ?? []);
+    const openDescendants = plan.complete.slice(1);
+    const completedChildren = plan.reopen;
+    for (const item of plan.complete) actions.complete(item);
+    for (const child of completedChildren) actions.reopen(child);
     const next = nextDueAfterComplete(task);
     const when = next ? formatDue({ due_at: next, timezone: task.timezone, all_day: task.all_day }, getPersonalPrefs().timeFormat) : null;
     const message = !task.recurrence_rule
@@ -100,6 +91,8 @@ export function useTaskFlow() {
       onAction: () => {
         uncomplete(task, task.due_at);
         for (const child of openDescendants) uncomplete(child, child.due_at);
+        // The checklist's subtasks were reopened for the next round: checked again, as they were.
+        for (const child of completedChildren) actions.complete(child);
         options?.onUndo?.();
       },
     });
