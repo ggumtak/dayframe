@@ -8,6 +8,16 @@ out="${2:-smoke}"
 package="com.ggumtak.dayframe"
 mkdir -p "$out"
 
+# The runner hands the emulator over at sys.boot_completed, but on the API 37 image user 0 unlocks and BOOT_COMPLETED
+# is posted to apps several seconds later. expo-notifications re-plans its stored alerts on that broadcast and drops one
+# whose time has just passed but whose alarm Android is still holding (the 5 s minimum lead), which made the alert check
+# miss now and then ("will not trigger in the future, removing" in logcat). Start only once the boot has finished.
+for _ in $(seq 1 60); do
+  [[ "$(adb shell getprop sys.user.0.ce_available | tr -d '\r')" == "true" ]] && break
+  sleep 1
+done
+adb shell am wait-for-broadcast-idle > /dev/null 2>&1 || true
+
 adb install -r "$apk"
 # Android 13+ asks before showing notifications; grant it so the alert check can run unattended.
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS || true
@@ -100,6 +110,8 @@ if [[ -n "$alert_failure" ]]; then
   adb shell dumpsys alarm > "$out/alarms.txt" 2>&1 || true
   echo "Exact alarms: $(tr -d '\r' < "$out/exact-alarm.txt" | head -1)"
   grep -B2 -A6 "$package" "$out/alarms.txt" | head -30 || true
+  # The test alert dropped by a late re-plan of stored alerts (boot, update) rather than never set.
+  grep "expo-notifications" "$out/logcat.txt" | tail -5 || true
 fi
 echo "--- Widget providers"
 grep -A2 "com.ggumtak.dayframe" "$out/appwidget.txt" | head -6 || true
