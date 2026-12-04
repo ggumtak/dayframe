@@ -36,6 +36,8 @@ test('device rows exclude the sign-in, the query cache and install-only rows', (
   assert.equal(isDeviceStoreKey('dayframe-auth-code-verifier'), false);
   assert.equal(isDeviceStoreKey('dayframe-query-cache'), false);
   assert.equal(isDeviceStoreKey('dayframe-error-log'), false);
+  // Routines not yet recorded would be recorded again from a restored backup.
+  assert.equal(isDeviceStoreKey('dayframe-routine-pending-v1'), false);
   assert.equal(isDeviceStoreKey('other-app'), false);
   // The retired quest rows: an old backup that still carries them restores everything else.
   assert.equal(isDeviceStoreKey('dayframe-rpg-state-v1'), false);

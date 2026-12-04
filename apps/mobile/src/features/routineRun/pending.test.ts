@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  addDone, doneKey, isSettled, MIN_FOCUS_SECONDS, parsePending, PENDING_KEEP_MS, plannedSeconds, prunePending,
+} from './pending.ts';
+
+const ids = () => {
+  let n = 0;
+  return () => `focus-${++n}`;
+};
+
+test('a finished routine is kept once, with its focus id fixed when first kept', () => {
+  const routine = { id: 'read', startedAt: 0, endedAt: 25 * 60_000, seconds: 1500 };
+  const quick = { id: 'water', startedAt: 0, endedAt: 30_000, seconds: 0 };
+  const round = { id: 'study', startedAt: 0, endedAt: 25 * 60_000, seconds: 1500, round: true };
+  const queue = addDone([], [routine, quick, round], ids());
+  assert.deepEqual(queue.map((entry) => [entry.focusId, entry.checked, entry.focusDone]), [
+    ['focus-1', false, false],
+    // Shorter than a minute: only the check-in.
+    ['', false, true],
+    // A 뽀모도로 round: only the focus time.
+    ['focus-2', true, false],
+  ]);
+  // Read again (the process died before the engine let go of it): nothing is added, the ids stay.
+  const again = addDone(queue, [routine, round], ids());
+  assert.equal(again.length, 3);
+  assert.deepEqual(again.map((entry) => entry.focusId), ['focus-1', '', 'focus-2']);
+  // The routine's check-in entry and a round over the same stretch are different entries.
+  assert.notEqual(doneKey(routine), doneKey(round));
+  assert.equal(MIN_FOCUS_SECONDS, 60);
+});
+
+test('an entry leaves the queue once every part is through, or when it is too old', () => {
+  const [entry] = addDone([], [{ id: 'read', startedAt: 0, endedAt: 600_000, seconds: 600 }], ids());
+  assert.equal(isSettled(entry), false);
+  assert.equal(prunePending([{ ...entry, checked: true }], 700_000).length, 1);
+  assert.equal(prunePending([{ ...entry, checked: true, focusStarted: true, focusDone: true }], 700_000).length, 0);
+  assert.equal(prunePending([entry], 600_000 + PENDING_KEEP_MS).length, 0);
+});
+
+test('the planned length stays inside the server bounds', () => {
+  assert.equal(plannedSeconds({ id: 'a', startedAt: 0, endedAt: 90_000, seconds: 0 }), 90);
+  assert.equal(plannedSeconds({ id: 'a', startedAt: 0, endedAt: 90_000, seconds: 30 }), 60);
+  assert.equal(plannedSeconds({ id: 'a', startedAt: 0, endedAt: 90_000, seconds: 40_000 }), 28_800);
+});
+
+test('the stored queue survives a round trip and drops what is malformed', () => {
+  const queue = addDone([], [{ id: 'read', startedAt: 0, endedAt: 600_000, seconds: 600 }], ids());
+  assert.deepEqual(parsePending(JSON.stringify(queue)), queue);
+  assert.deepEqual(parsePending(JSON.stringify([{ id: 'read' }, null, 3])), []);
+  assert.deepEqual(parsePending('not json'), []);
+  assert.deepEqual(parsePending(null), []);
+});

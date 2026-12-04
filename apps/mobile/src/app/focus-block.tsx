@@ -59,7 +59,7 @@ export default function FocusBlock() {
                 <Chip key={key} label={label} selected={settings[field].includes(key)} onPress={() => toggle(field, key)} />
               ))}
             </View>
-            {field === 'scopes' ? <Txt variant="small" tone="muted">뽀모도로는 일시정지와 짧은 휴식까지 차단해요. 긴 휴식과 세션 종료 후에는 풀려요. 루틴은 선택한 루틴을 실행하는 동안 적용돼요.</Txt> : null}
+            {field === 'scopes' ? <Txt variant="small" tone="muted">뽀모도로는 짧은 휴식과 일시정지(1시간까지)도 차단해요. 긴 휴식과 세션 종료 후에는 풀려요. 루틴은 선택한 루틴을 실행하는 동안 적용돼요.</Txt> : null}
           </Card>
         ))}
 
