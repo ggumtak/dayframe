@@ -36,6 +36,7 @@ internal object QuietController {
 
   private const val KEY_MODE = "mode"
   private const val KEY_FOCUS_UNTIL = "focusUntil"
+  private const val KEY_DAY_QUIET_UNTIL = "dayQuietUntil"
   private const val KEY_SINCE = "since"
   private const val KEY_DND = "dnd"
   /** Keys of the notifications in the list when the quiet stretch began (keys only, no content). */
@@ -77,6 +78,18 @@ internal object QuietController {
 
   fun focusUntil(context: Context): Long = prefs(context).getLong(KEY_FOCUS_UNTIL, 0L)
 
+  /** Today's routines remain open until `until` (0: off, done, or long break). Capped at `DAY_LOCK_MAX_MS`. */
+  fun setDayQuietUntil(context: Context, until: Long) {
+    val now = System.currentTimeMillis()
+    val capped = if (until <= now) 0L else minOf(until, now + GuardRules.DAY_LOCK_MAX_MS)
+    if (capped == dayQuietUntil(context)) return
+    prefs(context).edit().putLong(KEY_DAY_QUIET_UNTIL, capped).apply()
+    log(context, now, if (capped > 0L) "DAY_QUIET until ${clock(capped)}" else "DAY_QUIET none")
+    sync(context)
+  }
+
+  fun dayQuietUntil(context: Context): Long = prefs(context).getLong(KEY_DAY_QUIET_UNTIL, 0L)
+
   private fun routineUntil(context: Context, now: Long): Long =
     RoutineEngine.quietUntil(context, spanPauses(context)).takeIf { it > now } ?: 0L
 
@@ -89,9 +102,13 @@ internal object QuietController {
     sync(context)
   }
 
-  /** Until when a focus stretch or a routine run keeps notifications quiet (0 or past: neither). */
+  /** Until when a focus stretch, a routine run, or today's pending routines keep notifications quiet (0 or past: none). */
   fun quietUntil(context: Context, now: Long = System.currentTimeMillis()): Long =
-    maxOf(routineUntil(context, now), focusUntil(context).takeIf { it > now } ?: 0L)
+    maxOf(
+      routineUntil(context, now),
+      focusUntil(context).takeIf { it > now } ?: 0L,
+      dayQuietUntil(context).takeIf { it > now } ?: 0L,
+    )
 
   /** Whether this controller turned Do Not Disturb on (for the diagnostic log). */
   fun dndEngaged(context: Context): Boolean = prefs(context).getBoolean(KEY_DND, false)
@@ -121,7 +138,11 @@ internal object QuietController {
       // What is in the list as the stretch begins is left alone unless it alerts again.
       val keys = RoutineNotificationListener.activeKeys()
       prefs.edit().putLong(KEY_SINCE, now).putStringSet(KEY_PREEXISTING, keys.orEmpty()).apply()
-      val source = if (routineUntil(app, now) > now) "routine" else "focus"
+      val source = when {
+        routineUntil(app, now) > now -> "routine"
+        focusUntil(app) > now -> "focus"
+        else -> "day-routines"
+      }
       log(app, now, "QUIET_ON ${mode(app).id} $source until ${clock(until)}" +
         if (keys == null) " listener-not-connected" else " existing ${keys.size}")
     }

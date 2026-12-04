@@ -16,16 +16,19 @@ import { fontFamily, radius, space, useTheme } from '@/theme';
 
 const CONSOLE_URL = 'https://console.anthropic.com/settings/keys';
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
   return (
     <View style={{ gap: space.sm, marginTop: space.md }}>
-      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
+      <View style={styles.sectionHead}>
+        <Txt variant="eyebrow" tone="muted" accessibilityRole="header">{title}</Txt>
+        {detail ? <Txt variant="caption" tone="faint">{detail}</Txt> : null}
+      </View>
       {children}
     </View>
   );
 }
 
-function KeyEditor({ onDone, canCancel }: { onDone: () => void; canCancel: boolean }) {
+function KeyEditor({ onDone, onEdit, canCancel }: { onDone: () => void; onEdit?: () => void; canCancel: boolean }) {
   const { colors } = useTheme();
   const [text, setText] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
@@ -35,6 +38,7 @@ function KeyEditor({ onDone, canCancel }: { onDone: () => void; canCancel: boole
     try {
       const value = cleanKey(await Clipboard.getStringAsync());
       if (value) {
+        onEdit?.();
         setText(value);
         setProblem(null);
       } else showToast('복사된 내용이 없습니다.');
@@ -49,6 +53,7 @@ function KeyEditor({ onDone, canCancel }: { onDone: () => void; canCancel: boole
       setProblem('sk-ant-로 시작하는 API 키를 입력해 주세요.');
       return;
     }
+    onEdit?.();
     setSaving(true);
     try {
       await saveKey(key);
@@ -66,7 +71,7 @@ function KeyEditor({ onDone, canCancel }: { onDone: () => void; canCancel: boole
     <View style={{ gap: space.sm }}>
       <View style={[styles.field, { backgroundColor: colors.surfaceMuted, borderColor: problem ? colors.danger : 'transparent' }]}>
         <TextInput
-          value={text} onChangeText={(value) => { setText(value); setProblem(null); }}
+          value={text} onChangeText={(value) => { onEdit?.(); setText(value); setProblem(null); }}
           placeholder="sk-ant-로 시작하는 API 키" placeholderTextColor={colors.textFaint} accessibilityLabel="Anthropic 키"
           secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" importantForAutofill="no"
           spellCheck={false} textContentType="password" returnKeyType="done" onSubmitEditing={() => void save()}
@@ -122,6 +127,13 @@ export default function AiKeySettings() {
 
   useEffect(() => () => controller.current?.abort(), []);
 
+  const abortCheck = () => {
+    controller.current?.abort();
+    controller.current = null;
+    setChecking(false);
+    setCheck(null);
+  };
+
   const runCheck = async () => {
     controller.current?.abort();
     const current = new AbortController();
@@ -137,9 +149,7 @@ export default function AiKeySettings() {
 
   const remove = async () => {
     setConfirmDelete(false);
-    controller.current?.abort();
-    setChecking(false);
-    setCheck(null);
+    abortCheck();
     try {
       await deleteKey();
       showToast('API 키를 삭제했습니다.');
@@ -179,26 +189,45 @@ export default function AiKeySettings() {
               label={checking ? '연결 확인 중' : '연결 확인'} leading={<AiIcon size={16} color={colors.text} />} kind="secondary" loading={checking}
               onPress={() => void runCheck()} />
             <View style={{ flexDirection: 'row', gap: space.sm }}>
-              <Button label="키 변경" kind="secondary" onPress={() => { setCheck(null); setEditing(true); }} style={{ flex: 1 }} />
+              <Button
+                label="키 변경"
+                kind="secondary"
+                onPress={() => {
+                  abortCheck();
+                  setEditing(true);
+                }}
+                style={{ flex: 1 }} />
               <Button label="삭제" kind="danger" onPress={() => setConfirmDelete(true)} style={{ flex: 1 }} />
             </View>
           </Card>
         ) : (
           <Card style={{ gap: space.sm }}>
-            <KeyEditor canCancel={hasKey} onDone={() => setEditing(false)} />
+            <KeyEditor
+              canCancel={hasKey}
+              onEdit={abortCheck}
+              onDone={() => {
+                abortCheck();
+                setEditing(false);
+              }} />
           </Card>
         )}
       </Section>
 
-      <Section title="모델">
+      <Section title="모델" detail="입력 / 출력 · 100만 토큰당">
         <Card style={{ paddingVertical: space.xs }}>
           {AI_MODELS.map((model, index) => {
             const selected = prefs.model === model.id;
             const price = PRICING[model.id];
             return (
               <Pressable
-                key={model.id} accessibilityRole="radio" accessibilityState={{ selected }} accessibilityLabel={`${model.name}, ${model.note}`}
-                onPress={() => { setAiPrefs({ model: model.id }); setCheck(null); }}
+                key={model.id}
+                accessibilityRole="radio"
+                accessibilityState={{ selected }}
+                accessibilityLabel={`${model.name}, ${model.note}, 100만 토큰당 입력 ${price.input}달러 출력 ${price.output}달러`}
+                onPress={() => {
+                  abortCheck();
+                  setAiPrefs({ model: model.id });
+                }}
                 style={({ pressed }) => [styles.model, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
                   pressed && { opacity: 0.6 }]}>
                 <View style={[styles.radio, { borderColor: selected ? colors.accent : colors.control }]}>
@@ -208,7 +237,7 @@ export default function AiKeySettings() {
                   <Txt variant="bodyStrong">{model.name}</Txt>
                   <Txt variant="small" tone="muted">{model.note}</Txt>
                 </View>
-                <Txt variant="caption" tone="faint" style={{ textAlign: 'right' }}>
+                <Txt variant="caption" tone="faint" tabular style={{ textAlign: 'right' }}>
                   {`$${price.input} / $${price.output}`}
                 </Txt>
               </Pressable>
@@ -229,7 +258,7 @@ export default function AiKeySettings() {
         </View>
         <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
           <Icon name="credit-card" size={16} color={colors.textMuted} />
-          <Txt variant="small" style={{ flex: 1 }}>사용량만큼 과금</Txt>
+          <Txt variant="small" style={{ flex: 1 }}>사용량만큼 과금 (100만 토큰당 요금 기준)</Txt>
         </View>
         <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
           <Pressable
@@ -256,6 +285,7 @@ export default function AiKeySettings() {
 }
 
 const styles = StyleSheet.create({
+  sectionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.sm },
   field: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.md, borderWidth: 1, paddingLeft: space.md, minHeight: 48 },
   input: { flex: 1, fontSize: 16, paddingVertical: space.sm },
   paste: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: space.md, minHeight: 44 },

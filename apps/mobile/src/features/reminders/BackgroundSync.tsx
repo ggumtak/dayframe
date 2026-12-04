@@ -2,7 +2,7 @@ import { focusManager, onlineManager, useQueries } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef } from 'react';
 
-import { queryClient } from '@/data/client';
+import { invalidateAppQueries, queryClient } from '@/data/client';
 import { useFocusSessions } from '@/data/focus';
 import { keys } from '@/data/keys';
 import { periodProgress, useHabits } from '@/data/habits';
@@ -122,10 +122,14 @@ export function BackgroundSync() {
   const doneToday: WidgetDoneToday = { date: todayKey, count: doneTodayItems.length };
 
   const signature = JSON.stringify([
-    tasks.map((task) => [task.id, task.updated_at, task.due_at]),
+    tasks.map((task) => [
+      task.id, task.updated_at, task.title, task.priority, task.project_id, task.parent_task_id,
+      task.due_at, task.all_day, task.timezone, task.recurrence_rule, task.recurrence_mode,
+      task.recurrence_anchor_at, task.recurrence_local_time, task.occurrence_at,
+    ]),
     [...subtaskProgress].map(([id, p]) => [id, p.completed, p.total]),
     projects?.map((project) => [project.id, project.name]),
-    doneToday.count,
+    doneToday.date, doneToday.count,
     settings, overrides, alertHabits, widgetFocus, todayKey, dayStartHour, timeFormat,
   ]);
   const latest = useRef({
@@ -205,7 +209,7 @@ export function BackgroundSync() {
     return () => clearInterval(timer);
   }, []);
 
-  useEffect(() => onExternalChange(() => void queryClient.invalidateQueries()), []);
+  useEffect(() => onExternalChange(() => void invalidateAppQueries()), []);
 
   useEffect(() => listenForReminders(
     (target) => {
@@ -213,7 +217,7 @@ export function BackgroundSync() {
       else if ('taskId' in target) router.push({ pathname: '/task/[id]', params: { id: target.taskId } });
       else router.push({ pathname: '/habit/[id]', params: { id: target.habitId } });
     },
-    () => void queryClient.invalidateQueries(),
+    () => void invalidateAppQueries(),
   ), []);
 
   return null;

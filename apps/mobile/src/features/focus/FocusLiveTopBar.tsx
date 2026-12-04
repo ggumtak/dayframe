@@ -2,7 +2,7 @@ import { router, useSegments } from 'expo-router';
 import { useEffect, useMemo, useRef } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
-  cancelAnimation, FadeInUp, FadeOutUp, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming,
+  cancelAnimation, FadeInUp, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
@@ -22,6 +22,9 @@ const RING_STROKE = 2.4;
 const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
+/** Full-screen modal routes presented above the root stack own their own top safe-area inset. */
+const MODAL_ROUTES: ReadonlySet<string> = new Set(['habit/new']);
+
 /**
  * Non-ticking visibility check used by `Screen` so pages remove duplicate `insets.top` padding whenever the
  * top-left live timer bar is shown (without re-rendering every 500ms).
@@ -30,7 +33,8 @@ export function useFocusTopBarVisible(): boolean {
   const { isActive } = useFocusStatus();
   const segments = useSegments() as readonly string[];
   const onFocusTab = segments[0] === '(tabs)' && segments[1] === 'focus';
-  return isActive && !onFocusTab;
+  const onModalRoute = MODAL_ROUTES.has(segments.join('/'));
+  return isActive && !onFocusTab && !onModalRoute;
 }
 
 /**
@@ -150,11 +154,18 @@ function FocusLiveTopBarInner() {
   if (!running && !onBreak) return null;
 
   const modeTitle = activeMode === 'pomodoro' ? '뽀모도로' : activeMode === 'timer' ? '타이머' : '스톱워치';
+  const durationText = formatDuration(shown);
+  const timeDisplay = onBreak && targetName
+    ? `${rest?.long ? '긴 휴식' : '휴식'} ${durationText}`
+    : durationText;
   const label = onBreak
-    ? (rest?.long ? '긴 휴식' : '휴식 중')
+    ? (targetName ?? (rest?.long ? '긴 휴식' : '휴식 중'))
     : isPaused
       ? (targetName ? `${targetName} · 일시정지` : '일시정지')
       : (targetName ?? modeTitle);
+  const accessSummary = onBreak
+    ? `${rest?.long ? '긴 휴식' : '휴식'} ${durationText}${targetName ? ` · ${targetName}` : ''}`
+    : `${label} ${durationText}`;
 
   const clampedRatio = Math.max(0, Math.min(1, ratio));
   const strokeDashoffset = RING_CIRCUMFERENCE * (1 - clampedRatio);
@@ -181,7 +192,6 @@ function FocusLiveTopBarInner() {
       ]}>
       <Animated.View
         entering={reduced ? undefined : FadeInUp.duration(180)}
-        exiting={reduced ? undefined : FadeOutUp.duration(140)}
         style={[
           styles.pill,
           {
@@ -192,7 +202,7 @@ function FocusLiveTopBarInner() {
         ]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${label} ${formatDuration(shown)}, 집중 화면 열기`}
+          accessibilityLabel={`${accessSummary}, 집중 화면 열기`}
           onPress={() => {
             haptic.tap();
             router.navigate('/focus');
@@ -231,7 +241,7 @@ function FocusLiveTopBarInner() {
             />
           </View>
           <Txt variant="smallStrong" tabular style={[styles.timeText, { color: timeColor }]}>
-            {formatDuration(shown)}
+            {timeDisplay}
           </Txt>
           <View style={[styles.sep, { backgroundColor: pillBorder }]} />
           <Txt variant="caption" numberOfLines={1} style={[styles.labelText, { color: labelColor }]}>
@@ -297,6 +307,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flexShrink: 1,
+    minWidth: 0,
     gap: 7,
     paddingVertical: 2,
   },
@@ -317,18 +328,20 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     fontWeight: '800',
     letterSpacing: -0.3,
+    flexShrink: 0,
   },
   sep: {
     width: 1,
     height: 11,
     opacity: 0.7,
+    flexShrink: 0,
   },
   labelText: {
     fontSize: 12,
     lineHeight: 16,
     fontWeight: '600',
     flexShrink: 1,
-    maxWidth: 160,
+    minWidth: 0,
   },
   microBtn: {
     minWidth: 36,
@@ -336,5 +349,6 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
 });

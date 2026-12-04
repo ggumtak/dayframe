@@ -20,9 +20,17 @@ export function isPermanentFailure(error: unknown): boolean {
   return error instanceof ApiFailure && error.status >= 400 && error.status < 500 && error.status !== 429;
 }
 
+/** Thrown when a queued mutation is cancelled because local account data was cleared (sign-out or account switch). */
+export class MutationAbortedError extends Error {
+  constructor() {
+    super('Mutation cancelled on account clear');
+    this.name = 'MutationAbortedError';
+  }
+}
+
 /** True when no answer arrived at all (offline, timed out): the write is still valid and should wait for the network. */
 export function isUnreachable(error: unknown): boolean {
-  return !(error instanceof ApiFailure);
+  return !(error instanceof ApiFailure) && !(error instanceof MutationAbortedError);
 }
 
 /**
@@ -31,6 +39,7 @@ export function isUnreachable(error: unknown): boolean {
  * signs the app out.
  */
 export function shouldRetryWrite(error: unknown): boolean {
+  if (error instanceof MutationAbortedError) return false;
   if (error instanceof ApiFailure && error.status === 401) return true;
   return !isPermanentFailure(error);
 }
@@ -86,6 +95,11 @@ export class WriteStallTracker {
   settled(id: number): void {
     this.runs.delete(id);
     this.logged.delete(id);
+  }
+
+  clear(): void {
+    this.runs.clear();
+    this.logged.clear();
   }
 
   get stalled(): boolean {

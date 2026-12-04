@@ -1,8 +1,8 @@
 import { onRecordChange, recordStorage } from '@/features/sync/storage';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput,
+  BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput,
   type TextInputInstance, View,
 } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
@@ -14,22 +14,26 @@ import {
 import {
   bySchedule, useCompletedTasks, useProjects, useSubtaskProgress, useTagNames, useTags, useTaskIndex,
 } from '@/data/tasks';
+import { orderProjects } from '@/features/drawer/model';
 import { KEY_PRIORITY, matchesCombo, useInputCapture, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { listColor } from '@/features/tasks/listColors';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
-import { saveFilter } from '@/features/tasks/savedFilters';
+import { type SavedFilter, saveFilter, useSavedFilters } from '@/features/tasks/savedFilters';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { TagManageSheet } from '@/features/tasks/TagManageSheet';
-import { CompletedEntriesCard } from '@/features/tasks/CompletedEntriesCard';
-import { type CompletedEntry, completedEntryKey } from '@/features/tasks/CompletedTaskRow';
-import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
+import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
+import { type CompletedEntry, completedEntryKey, CompletedTaskRow, useCompletedEntryActions } from '@/features/tasks/CompletedTaskRow';
+import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel, useTaskRowRenderers } from '@/features/tasks/TaskList';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { useMinute } from '@/lib/clock';
-import { deviceTimeZone, formatDate, logicalToday, Temporal } from '@/lib/dates';
+import { deviceTimeZone, formatDate, logicalDateForInstant, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { applyQuickFilters, matchesQuickFilter, type QuickFilterKey, searchTasks } from '@/lib/search';
+import {
+  applyQuickFilters, isQuickFilterKey, matchesQuickFilter, matchScore, matchSnippet, type QuickFilterKey,
+  type SearchMatchCue, searchTasks,
+} from '@/lib/search';
 import type { Tag, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { CARD_GAP, CARD_INSET, fontFamily, radius, space, type, useTheme } from '@/theme';
@@ -37,9 +41,38 @@ import { CARD_GAP, CARD_INSET, fontFamily, radius, space, type, useTheme } from 
 const RECENT_KEY = 'dayframe-recent-searches-v1';
 const MAX_RECENT = 10;
 const taskId = (task: Task) => task.id;
-const formatSearchToken = (prefix: '#' | '@', name: string) => (/\s/.test(name) ? `${prefix}"${name}"` : `${prefix}${name}`);
+const formatSearchToken = (prefix: string, name: string) => (/\s/.test(name) ? `${prefix}"${name}"` : `${prefix}${name}`);
+const savedFilterIcon = (icon: string): IconName => (icon.trim() ? (icon.trim() as IconName) : 'filter');
 
 const SMART_VIEW_ICONS: IconName[] = ['filter', 'star', 'flag', 'calendar', 'clock', 'zap', 'bookmark', 'inbox'];
+
+interface SearchMention {
+  kind: 'project' | 'tag';
+  prefix: '#' | '@' | '-#' | '-@';
+  query: string;
+  start: number;
+  end: number;
+}
+
+function activeSearchMention(text: string, cursor: number): SearchMention | null {
+  const pos = Math.max(0, Math.min(text.length, cursor));
+  const before = text.slice(0, pos);
+  const match = /(?:^|\s)(-?[#@])([^\s"]*)$/.exec(before);
+  if (!match) return null;
+  const prefix = match[1] as SearchMention['prefix'];
+  const query = match[2];
+  const tail = /^[^\s"]*/.exec(text.slice(pos))?.[0] ?? '';
+  const start = pos - query.length - prefix.length;
+  return { kind: prefix.endsWith('#') ? 'project' : 'tag', prefix, query, start, end: pos + tail.length };
+}
+
+function applySearchMention(text: string, mention: SearchMention, name: string): string {
+  const token = formatSearchToken(mention.prefix, name);
+  const before = text.slice(0, mention.start);
+  const after = text.slice(mention.end);
+  if (!after) return before + token + ' ';
+  return before + token + (/^\s/.test(after) ? after : ' ' + after);
+}
 
 const filterMeta: { key: QuickFilterKey; label: string; icon: IconName }[] = [
   { key: 'overdue', label: '기한 지남', icon: 'alert-circle' },
@@ -63,6 +96,57 @@ const filterLabels: Record<QuickFilterKey, string> = {
   unscheduled: '날짜 없음',
 };
 
+/** Renders search results with a quiet 1-line match cue beneath rows matched by notes, tag, or project. */
+function SearchResultRows({
+  model, tasks, focusedTaskId, matchCues,
+}: {
+  model: TaskListModel;
+  tasks: Task[];
+  focusedTaskId?: string | null;
+  matchCues: Map<string, SearchMatchCue>;
+}) {
+  const { colors } = useTheme();
+  const { renderRow, renderSubtasks } = useTaskRowRenderers({
+    model, focusedTaskId, inSortable: false,
+  });
+
+  if (matchCues.size === 0) {
+    return <TaskRows model={model} tasks={tasks} focusedTaskId={focusedTaskId} />;
+  }
+
+  return (
+    <View>
+      {tasks.map((task, index) => {
+        const isLast = index === tasks.length - 1;
+        const cue = matchCues.get(task.id);
+        const subtasks = renderSubtasks(task, isLast);
+        const hasSubtasksOpen = subtasks !== null;
+        return (
+          <View key={task.id}>
+            {renderRow(task, isLast || !!cue)}
+            {cue ? (
+              <View
+                style={[
+                  styles.matchCue,
+                  !isLast && !hasSubtasksOpen && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+                ]}>
+                <Icon
+                  name={cue.source === 'notes' ? 'file-text' : cue.source === 'tag' ? 'tag' : 'hash'}
+                  size={11}
+                  color={colors.textFaint} />
+                <Txt variant="caption" tone="faint" numberOfLines={1} style={{ flex: 1 }}>
+                  {cue.text}
+                </Txt>
+              </View>
+            ) : null}
+            {subtasks}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 /**
  * Finds tasks with Korean 초성 (chosung) matching, structured `#project`, `@tag`, `p1`–`p4`, `due:*`, `has:subtasks`,
  * and `-p4`/`-#project`/`-@tag` filters, composable multi-select quick filters, saved smart views,
@@ -78,20 +162,50 @@ export default function Search() {
   const { data: completedAll } = useCompletedTasks();
   const { data: projects } = useProjects();
   const projectMeta = useProjectMetaMap();
+  const savedFilters = useSavedFilters();
   const { data: tags } = useTags();
   const tagNames = useTagNames();
   const { model, sheets } = useTaskListModel();
-  // Long press on a result: multi-select. Android back ends it before it leaves the screen.
-  const selection = useTaskSelection();
+  const completedActions = useCompletedEntryActions();
+  // Long press on an open result: multi-select. Android back ends it before it leaves the screen.
+  const rawSelection = useTaskSelection();
+
+  // Completed-results multi-select, mutually exclusive with open-task selection so the two never conflict.
+  const [doneSelectedKeys, setDoneSelectedKeys] = useState<Set<string> | null>(null);
+  const [inspectingDone, setInspectingDone] = useState<CompletedEntry | null>(null);
+
+  const openSelection = useMemo(() => ({
+    ...rawSelection,
+    start: (task: Task) => {
+      setDoneSelectedKeys(null);
+      rawSelection.start(task);
+    },
+    enter: () => {
+      setDoneSelectedKeys(null);
+      rawSelection.enter();
+    },
+    toggle: (task: Task) => {
+      setDoneSelectedKeys(null);
+      rawSelection.toggle(task);
+    },
+    toggleAll: (inView: readonly Task[]) => {
+      setDoneSelectedKeys(null);
+      rawSelection.toggleAll(inView);
+    },
+  }), [rawSelection]);
 
   // The drawer's tags open this screen on `@tag` (`q`).
   const params = useLocalSearchParams<{ q?: string }>();
   const paramQuery = typeof params.q === 'string' ? params.q : undefined;
   const [appliedParamQuery, setAppliedParamQuery] = useState(paramQuery);
   const [query, setQuery] = useState(() => paramQuery ?? '');
+  const [inputCursor, setInputCursor] = useState<number | null>(null);
   if (paramQuery !== appliedParamQuery) {
     setAppliedParamQuery(paramQuery);
-    if (paramQuery !== undefined) setQuery(paramQuery);
+    if (paramQuery !== undefined) {
+      setQuery(paramQuery);
+      setInputCursor(null);
+    }
   }
   const [quickFilters, setQuickFilters] = useState<Set<QuickFilterKey>>(() => new Set());
   const [includeCompleted, setIncludeCompleted] = useState(false);
@@ -109,10 +223,10 @@ export default function Search() {
   useEffect(() => {
     let active = true;
     const apply = (raw: string | null) => {
-        if (!active) return;
-        if (!raw) { setRecent([]); return; }
-        const parsed = JSON.parse(raw) as unknown;
-        if (Array.isArray(parsed)) setRecent(parsed.filter((item): item is string => typeof item === 'string').slice(0, MAX_RECENT));
+      if (!active) return;
+      if (!raw) { setRecent([]); return; }
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) setRecent(parsed.filter((item): item is string => typeof item === 'string').slice(0, MAX_RECENT));
     };
     void recordStorage.getItem(RECENT_KEY).then(apply).catch(() => {});
     const unsubscribe = onRecordChange(RECENT_KEY, apply);
@@ -155,13 +269,27 @@ export default function Search() {
 
   const clearAllFilters = useCallback(() => {
     setQuery('');
+    setInputCursor(null);
     setQuickFilters(new Set());
+  }, []);
+
+  const applySavedFilter = useCallback((filter: SavedFilter) => {
+    haptic.tap();
+    setQuery(filter.query);
+    setInputCursor(null);
+    setQuickFilters(new Set(filter.quickFilters.filter(isQuickFilterKey)));
+    setIncludeCompleted(filter.includeCompleted);
   }, []);
 
   const nowMs = useMinute() * 60_000;
   const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(nowMs), [nowMs]);
   const zone = deviceTimeZone();
   const nowDate = useMemo(() => logicalToday(zone, prefs.dayStartHour, nowInstant), [zone, prefs.dayStartHour, nowInstant]);
+  const orderedProjects = useMemo(() => orderProjects(projects ?? [], projectMeta), [projects, projectMeta]);
+  const sortedTags = useMemo(
+    () => [...(tags ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'ko')),
+    [tags],
+  );
   const projectNames = useMemo(() => new Map((projects ?? []).map((project) => [project.id, project.name])), [projects]);
 
   const filterList = useMemo(() => [...quickFilters], [quickFilters]);
@@ -176,12 +304,58 @@ export default function Search() {
     [projectNames, tagNames, subtaskProgress, nowMs, prefs.dayStartHour],
   );
 
+  // Inline `#project` and `@tag` suggestions while typing structured tokens in the search bar.
+  const mention = useMemo(
+    () => activeSearchMention(query, inputCursor ?? query.length),
+    [query, inputCursor],
+  );
+  const mentionSuggestions = useMemo(() => {
+    if (!mention) return [];
+    const needle = mention.query.trim();
+    if (mention.kind === 'project') {
+      const scored = orderedProjects.map((project, idx) => ({
+        id: project.id,
+        name: project.name,
+        icon: projectMeta[project.id]?.icon ?? ('hash' as IconName),
+        color: listColor(projectMeta[project.id]?.color, isDark),
+        score: needle ? matchScore(project.name, needle) : 1,
+        idx,
+      }));
+      return scored
+        .filter((item) => item.score > 0)
+        .sort((a, b) => b.score - a.score || a.idx - b.idx)
+        .slice(0, 8);
+    }
+    const scored = sortedTags.map((tag, idx) => ({
+      id: tag.id,
+      name: tag.name,
+      icon: 'tag' as IconName,
+      color: undefined,
+      score: needle ? matchScore(tag.name, needle) : 1,
+      idx,
+    }));
+    return scored
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .slice(0, 8);
+  }, [mention, orderedProjects, projectMeta, isDark, sortedTags]);
+
   const results = useMemo(() => {
     if (!active) return [];
     const pool = quickFilters.size > 0 ? applyQuickFilters(tasks, quickFilters, filterCtx) : tasks;
     const matched = query.trim() ? searchTasks(pool, query, searchCtx) : [...pool].sort(bySchedule);
     return withoutNestedSubtasks(matched);
   }, [active, query, quickFilters, tasks, filterCtx, searchCtx]);
+
+  const matchCues = useMemo(() => {
+    const map = new Map<string, SearchMatchCue>();
+    if (!query.trim()) return map;
+    for (const task of results) {
+      const cue = matchSnippet(task, query, searchCtx);
+      if (cue) map.set(task.id, cue);
+    }
+    return map;
+  }, [results, query, searchCtx]);
 
   const completedResults = useMemo(() => {
     if (!includeCompleted || !active) return [];
@@ -194,9 +368,51 @@ export default function Search() {
   const completedEntries = useMemo<CompletedEntry[]>(() => completedResults.flatMap((task) => (task.completed_at ? [{
     key: completedEntryKey(task.id, task.completed_at), task, completedAt: task.completed_at, isRecurring: false,
   }] : [])), [completedResults]);
-  const completedMeta = useCallback((entry: CompletedEntry) => (
-    formatDate(Temporal.Instant.from(entry.completedAt).toZonedDateTimeISO(zone).toPlainDate(), nowDate)
-  ), [zone, nowDate]);
+  const completedMeta = useCallback((entry: CompletedEntry) => {
+    const day = logicalDateForInstant(entry.completedAt, zone, prefs.dayStartHour);
+    const dateLabel = day ? formatDate(day, nowDate) : '';
+    const cue = query.trim() ? matchSnippet(entry.task, query, searchCtx) : null;
+    if (dateLabel && cue) return `${dateLabel} · ${cue.text}`;
+    return dateLabel || cue?.text || undefined;
+  }, [zone, prefs.dayStartHour, nowDate, query, searchCtx]);
+
+  const doneSelecting = doneSelectedKeys !== null && completedEntries.length > 0;
+  const doneSelectedEntries = useMemo(
+    () => (doneSelecting ? completedEntries.filter((entry) => doneSelectedKeys.has(entry.key)) : []),
+    [doneSelecting, completedEntries, doneSelectedKeys],
+  );
+  const allDoneSelected = doneSelecting && doneSelectedEntries.length === completedEntries.length;
+
+  useFocusEffect(useCallback(() => {
+    if (!doneSelecting) return undefined;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setDoneSelectedKeys(null);
+      return true;
+    });
+    return () => back.remove();
+  }, [doneSelecting]));
+  useFocusEffect(useCallback(() => () => setDoneSelectedKeys(null), []));
+
+  const startDoneSelect = useCallback((entry: CompletedEntry) => {
+    rawSelection.clear();
+    setDoneSelectedKeys(new Set([entry.key]));
+  }, [rawSelection]);
+
+  const enterDoneSelect = useCallback(() => {
+    haptic.tap();
+    rawSelection.clear();
+    setDoneSelectedKeys(new Set());
+  }, [rawSelection]);
+
+  const toggleDoneSelect = useCallback((entry: CompletedEntry) => {
+    rawSelection.clear();
+    setDoneSelectedKeys((prev) => {
+      const next = new Set(prev ?? []);
+      if (next.has(entry.key)) next.delete(entry.key);
+      else next.add(entry.key);
+      return next;
+    });
+  }, [rawSelection]);
 
   const counts = useMemo(() => {
     const map: Record<QuickFilterKey, number> = {
@@ -262,7 +478,7 @@ export default function Search() {
     showToast(viewPinned ? `‘${trimmed}’ 필터를 목록 탭에 고정했습니다.` : `‘${trimmed}’ 필터를 저장했습니다.`);
   };
 
-  const anySheetOpen = !!managingTag || !!sheets.scheduling || !!sheets.menu || savingView;
+  const anySheetOpen = !!managingTag || !!inspectingDone || !!sheets.scheduling || !!sheets.menu || savingView;
   const shortcutsEnabled = isFocused && !anySheetOpen;
   useInputCapture({ arrows: true, enabled: shortcutsEnabled && results.length > 0 });
   const cursor = useListCursor(results, taskId, {
@@ -274,9 +490,9 @@ export default function Search() {
   useTaskShortcuts(cursor, {
     enabled: shortcutsEnabled,
     priority: KEY_PRIORITY.screen,
-    selecting: selection.selecting,
-    onToggleSelect: selection.toggle,
-    onStartSelect: selection.start,
+    selecting: openSelection.selecting,
+    onToggleSelect: openSelection.toggle,
+    onStartSelect: openSelection.start,
     onSchedule: sheets.setScheduling,
     onOpenMenu: sheets.setMenu,
     onToggleSubtasks: model.toggleSubtasks,
@@ -327,6 +543,10 @@ export default function Search() {
       }
       if (matchesCombo(event, 'escape')) {
         if (event.repeat) return true;
+        if (doneSelecting) {
+          setDoneSelectedKeys(null);
+          return true;
+        }
         if (cursor.focusedId) {
           cursor.clear();
           searchInput.current?.focus();
@@ -348,7 +568,7 @@ export default function Search() {
   });
 
   return (
-    <TaskSelectionContext.Provider value={selection}><Screen>
+    <TaskSelectionContext.Provider value={openSelection}><Screen>
       <View style={styles.bar}>
         <IconButton name="arrow-left" label="뒤로" onPress={safeBack} />
         <View style={[styles.field, { backgroundColor: colors.surfaceMuted }]}>
@@ -357,6 +577,7 @@ export default function Search() {
             ref={searchInput}
             value={query}
             onChangeText={setQuery}
+            onSelectionChange={(event) => setInputCursor(event.nativeEvent.selection.end)}
             onSubmitEditing={() => {
               recordRecent(query);
               if (cursor.focusedItem) {
@@ -375,12 +596,37 @@ export default function Search() {
               size={18}
               color={colors.textMuted}
               onPress={() => {
-                if (query.length > 0) setQuery('');
-                else setQuickFilters(new Set());
+                if (query.length > 0) {
+                  setQuery('');
+                  setInputCursor(null);
+                } else {
+                  setQuickFilters(new Set());
+                }
               }} />
           ) : null}
         </View>
       </View>
+
+      {mention && mentionSuggestions.length > 0 ? (
+        <PlainScroll
+          horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always"
+          style={{ flexGrow: 0, flexShrink: 0 }}
+          contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.sm, gap: 6 }}>
+          {mentionSuggestions.map((item) => (
+            <Chip
+              key={item.id}
+              icon={item.icon}
+              color={item.color}
+              label={`${mention.prefix}${item.name}`}
+              onPress={() => {
+                const next = applySearchMention(query, mention, item.name);
+                setQuery(next);
+                setInputCursor(null);
+                requestAnimationFrame(() => searchInput.current?.focus());
+              }} />
+          ))}
+        </PlainScroll>
+      ) : null}
 
       {active ? (
         <View style={{ gap: 6, paddingBottom: space.sm }}>
@@ -416,7 +662,7 @@ export default function Search() {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView
           ref={scrollRef} keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingBottom: selection.selecting ? 180 : space.xxl * 2, flexGrow: 1 }}>
+          contentContainerStyle={{ paddingBottom: openSelection.selecting ? 180 : space.xxl * 2, flexGrow: 1 }}>
           {!active ? (
             <View style={styles.cards}>
               {recent.length > 0 ? (
@@ -435,6 +681,7 @@ export default function Search() {
                           onPress={() => {
                             haptic.tap();
                             setQuery(item);
+                            setInputCursor(null);
                           }}
                           style={({ pressed }) => [styles.recentMain, { opacity: pressed ? 0.6 : 1 }]}>
                           <Icon name="clock" size={13} color={colors.textFaint} />
@@ -447,6 +694,21 @@ export default function Search() {
                           <Icon name="x" size={13} color={colors.textFaint} />
                         </Pressable>
                       </View>
+                    ))}
+                  </View>
+                </Card>
+              ) : null}
+
+              {savedFilters.length > 0 ? (
+                <Card style={styles.group}>
+                  <Txt variant="section" tone="muted">저장된 필터</Txt>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+                    {savedFilters.map((filter) => (
+                      <Chip
+                        key={filter.id}
+                        icon={savedFilterIcon(filter.icon)}
+                        label={filter.name}
+                        onPress={() => applySavedFilter(filter)} />
                     ))}
                   </View>
                 </Card>
@@ -470,11 +732,11 @@ export default function Search() {
                 </View>
               </Card>
 
-              {projects?.length ? (
+              {orderedProjects.length ? (
                 <Card style={styles.group}>
                   <Txt variant="section" tone="muted">목록</Txt>
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-                    {projects.map((project) => {
+                    {orderedProjects.map((project) => {
                       const meta = projectMeta[project.id];
                       const count = projectCounts.get(project.id) ?? 0;
                       return (
@@ -486,6 +748,7 @@ export default function Search() {
                           onPress={() => {
                             const token = formatSearchToken('#', project.name);
                             setQuery(token + ' ');
+                            setInputCursor(null);
                             recordRecent(token);
                           }} />
                       );
@@ -494,17 +757,18 @@ export default function Search() {
                 </Card>
               ) : null}
 
-              {tags?.length ? (
+              {sortedTags.length ? (
                 <Card style={styles.group}>
                   <Txt variant="section" tone="muted">태그</Txt>
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-                    {tags.map((tag) => (
+                    {sortedTags.map((tag) => (
                       <Pressable
                         key={tag.id} accessibilityRole="button" accessibilityLabel={`@${tag.name} 태그 검색`}
                         onPress={() => {
                           haptic.tap();
                           const token = formatSearchToken('@', tag.name);
                           setQuery(token + ' ');
+                          setInputCursor(null);
                           recordRecent(token);
                         }}
                         onLongPress={() => {
@@ -532,21 +796,84 @@ export default function Search() {
             <View style={[styles.cards, { padding: 0, paddingTop: 2 }]}>
               {results.length > 0 ? (
                 <SectionCard title={activeTitle} count={results.length}>
-                  <TaskRows model={searchModel} tasks={results} focusedTaskId={cursor.focusedId} />
+                  <SearchResultRows model={searchModel} tasks={results} focusedTaskId={cursor.focusedId} matchCues={matchCues} />
                 </SectionCard>
               ) : null}
               {completedEntries.length > 0 ? (
-                <CompletedEntriesCard
-                  entries={completedEntries} metaOf={completedMeta}
+                <SectionCard
                   header={(
-                    <View style={styles.doneTitle}>
-                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">완료한 일</Txt>
-                      <Txt variant="small" tone="faint" tabular>{completedEntries.length}</Txt>
+                    <View style={styles.doneHeaderRow}>
+                      {doneSelecting ? (
+                        <>
+                          <View style={[styles.doneHeaderLead, styles.doneTitle]}>
+                            <Txt variant="smallStrong" tone="muted" tabular>{doneSelectedEntries.length}개 선택됨</Txt>
+                          </View>
+                          <View style={styles.doneSelectActions}>
+                            <Pressable
+                              accessibilityRole="button" accessibilityLabel={allDoneSelected ? '전체 해제' : '전체 선택'} hitSlop={8}
+                              onPress={() => {
+                                haptic.tap();
+                                rawSelection.clear();
+                                setDoneSelectedKeys(allDoneSelected ? new Set() : new Set(completedEntries.map((entry) => entry.key)));
+                              }}
+                              style={({ pressed }) => [styles.doneTextBtn, { opacity: pressed ? 0.6 : 1 }]}>
+                              <Txt variant="caption" tone="muted" style={styles.doneStrong}>{allDoneSelected ? '전체 해제' : '전체 선택'}</Txt>
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${doneSelectedEntries.length}개 삭제`}
+                              disabled={doneSelectedEntries.length === 0} hitSlop={8}
+                              onPress={() => {
+                                const targets = [...doneSelectedEntries];
+                                setDoneSelectedKeys(null);
+                                completedActions.remove(targets);
+                              }}
+                              style={({ pressed }) => [
+                                styles.doneDeletePill,
+                                { backgroundColor: colors.dangerSoft, opacity: doneSelectedEntries.length === 0 ? 0.5 : pressed ? 0.7 : 1 },
+                              ]}>
+                              <Txt variant="caption" tone="danger" style={styles.doneStrong}>삭제</Txt>
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button" accessibilityLabel="선택 끝내기" hitSlop={8}
+                              onPress={() => {
+                                haptic.tap();
+                                setDoneSelectedKeys(null);
+                              }}
+                              style={({ pressed }) => [styles.doneTextBtn, { opacity: pressed ? 0.6 : 1 }]}>
+                              <Txt variant="caption" tone="muted" style={styles.doneStrong}>닫기</Txt>
+                            </Pressable>
+                          </View>
+                        </>
+                      ) : (
+                        <>
+                          <View style={[styles.doneHeaderLead, styles.doneTitle]}>
+                            <Txt variant="eyebrow" tone="muted" accessibilityRole="header">완료한 일</Txt>
+                            <Txt variant="small" tone="faint" tabular>{completedEntries.length}</Txt>
+                          </View>
+                          <Pressable
+                            accessibilityRole="button" accessibilityLabel="완료 기록 여러 개 선택" hitSlop={8}
+                            onPress={enterDoneSelect}
+                            style={({ pressed }) => [styles.doneTextBtn, { opacity: pressed ? 0.6 : 1 }]}>
+                            <Txt variant="caption" tone="faint" style={styles.doneStrong}>선택</Txt>
+                          </Pressable>
+                        </>
+                      )}
                     </View>
-                  )}
-                  onInspect={() => {
-                    if (query.trim()) recordRecent(query);
-                  }} />
+                  )}>
+                  {completedEntries.map((entry, index) => (
+                    <CompletedTaskRow
+                      key={entry.key} entry={entry} meta={completedMeta(entry)} last={index === completedEntries.length - 1}
+                      selecting={doneSelecting} selected={doneSelecting && !!doneSelectedKeys?.has(entry.key)}
+                      onPress={(target) => {
+                        if (query.trim()) recordRecent(query);
+                        setInspectingDone(target);
+                      }}
+                      onToggleSelect={toggleDoneSelect}
+                      onStartSelect={startDoneSelect}
+                      onReopen={completedActions.reopen}
+                      onDelete={(target) => completedActions.remove([target])} />
+                  ))}
+                </SectionCard>
               ) : null}
             </View>
           ) : (
@@ -606,9 +933,13 @@ export default function Search() {
         </View>
       </Sheet>
 
+      <CompletedInspectSheet
+        entry={inspectingDone} onClose={() => setInspectingDone(null)}
+        onReopen={completedActions.reopen} onDelete={(entry) => completedActions.remove([entry])} />
+
       <TagManageSheet visible={!!managingTag} tag={managingTag} onClose={() => setManagingTag(null)} />
 
-      <SelectionBatchBar selection={selection} inView={results} />
+      <SelectionBatchBar selection={openSelection} inView={results} />
       <TaskListSheets sheets={sheets} />
     </Screen></TaskSelectionContext.Provider>
   );
@@ -633,5 +964,16 @@ const styles = StyleSheet.create({
   iconPick: {
     width: 38, height: 38, borderRadius: radius.md, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center',
   },
+  matchCue: {
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    marginLeft: space.lg + 22 + space.md, marginRight: space.lg,
+    marginTop: -4, paddingBottom: 9,
+  },
+  doneHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingRight: space.lg, minHeight: 38 },
+  doneHeaderLead: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0 },
   doneTitle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: space.lg },
+  doneSelectActions: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  doneTextBtn: { paddingHorizontal: 4, paddingVertical: 6 },
+  doneStrong: { fontWeight: '700' },
+  doneDeletePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },
 });

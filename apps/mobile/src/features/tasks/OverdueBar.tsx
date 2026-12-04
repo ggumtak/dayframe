@@ -3,12 +3,12 @@ import Animated, { useAnimatedStyle, useDerivedValue, withTiming } from 'react-n
 
 import { Icon, Txt, useOnCard } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
-import { space, useMotion, useTheme } from '@/theme';
+import { radius, space, useMotion, useTheme } from '@/theme';
 
 /**
  * The one look for overdue tasks above a day's list (오늘, Timeline, Upcoming), usually the header line of its card: a 44 px row, "지난 일 N" in red
  * and nothing else coloured. With `onOpen` the whole row is one button with a chevron (오늘: it opens 하루 계획, which
- * offers 모두 오늘로 and spreading). Without it, the row keeps two text actions on the right, and with
+ * offers 모두 오늘로 and spreading). Without it, the row keeps two neutral pill actions on the right, and with
  * `open`/`onToggle` the label folds the overdue rows below it.
  */
 export function OverdueBar({
@@ -65,7 +65,7 @@ export function OverdueBar({
       {foldable ? (
         <Pressable
           accessibilityRole="button" accessibilityLabel={`기한 지난 할 일 ${count}개 ${open ? '접기' : '펼치기'}`}
-          accessibilityState={{ expanded: !!open }} hitSlop={HIT}
+          accessibilityState={{ expanded: !!open }} hitSlop={LABEL_HIT}
           onPress={() => {
             haptic.tap();
             onToggle();
@@ -77,36 +77,50 @@ export function OverdueBar({
         <View style={styles.label}>{label}</View>
       )}
       <View style={{ flex: 1 }} />
-      {onSpread ? (
-        <Pressable
-          accessibilityRole="button" accessibilityLabel={spreadLabel} hitSlop={HIT}
-          onPress={() => {
-            haptic.tap();
-            onSpread();
-          }}
-          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-          <Txt variant="smallStrong" tone="muted">일정 분산</Txt>
-        </Pressable>
-      ) : null}
-      {onMoveToday ? (
-        <Pressable
-          accessibilityRole="button" accessibilityLabel={moveTodayLabel} hitSlop={HIT} onPress={onMoveToday}
-          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-          <Txt variant="smallStrong" tone="muted">오늘로</Txt>
-        </Pressable>
+      {onSpread || onMoveToday ? (
+        <View style={styles.actions}>
+          {onSpread ? (
+            <Pressable
+              accessibilityRole="button" accessibilityLabel={spreadLabel} hitSlop={PILL_HIT}
+              onPress={() => {
+                haptic.tap();
+                onSpread();
+              }}
+              style={({ pressed }) => [
+                styles.actionPill,
+                { backgroundColor: pressed ? colors.border : colors.surfaceMuted },
+              ]}>
+              <Txt variant="caption" tone="muted" style={styles.actionText}>일정 분산</Txt>
+            </Pressable>
+          ) : null}
+          {onMoveToday ? (
+            <Pressable
+              accessibilityRole="button" accessibilityLabel={moveTodayLabel} hitSlop={PILL_HIT} onPress={onMoveToday}
+              style={({ pressed }) => [
+                styles.actionPill,
+                { backgroundColor: pressed ? colors.border : colors.surfaceMuted },
+              ]}>
+              <Txt variant="caption" tone="default" style={styles.actionText}>오늘로</Txt>
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
     </View>
   );
 }
 
-/** Text buttons on a 34dp line: 13dp above and below gives them a 44dp+ target without a taller line. */
-const HIT = { top: 13, bottom: 13, left: 8, right: 8 };
+/** Generous vertical touch targets (44dp+) on the compact 34dp card header line without horizontal overlap. */
+const LABEL_HIT = { top: 10, bottom: 10, left: 8, right: 8 };
+const PILL_HIT = { top: 8, bottom: 8, left: 4, right: 4 };
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.lg, minHeight: 44, paddingHorizontal: space.lg },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, paddingHorizontal: space.lg },
   label: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34 },
   // The header line of its card: shorter than a row, its buttons reaching 44dp+ with their hit slop.
   cardRow: { minHeight: 34 },
   // On the canvas (no card around it): inset like the list below it, so their hairlines line up.
   openRow: { marginHorizontal: space.lg, paddingHorizontal: 0 },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 0 },
+  actionPill: { minHeight: 28, paddingHorizontal: 10, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  actionText: { fontWeight: '600' },
 });

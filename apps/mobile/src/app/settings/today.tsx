@@ -3,6 +3,7 @@ import { View } from 'react-native';
 
 import { Icon, Row, Segmented, Txt } from '@/components/ui';
 import { DayKindCalendarSheet, WorkWeekPicker } from '@/features/dayType/DayKindSettings';
+import { weekdayKind } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import { useScreenContext } from '@/features/keyboard';
 import {
@@ -14,6 +15,8 @@ import { ChoiceBlock, ResetDefaults, SettingsGroup, SettingsPage } from '@/featu
 import { redrawWidgets } from '@/features/widget/render';
 import { showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
+
+const ALL_WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
 
 /** The widgets draw dates and times too, so they follow a change here. */
 function redrawSoon() {
@@ -29,7 +32,8 @@ export default function TodaySettings() {
   useScreenContext('settings');
   const [calendarOpen, setCalendarOpen] = useState(false);
   const dayState = dayTypes.useValue();
-  const usualWeek = Object.keys(dayState.week).length === 0;
+  // Compare effective weekday kinds against the default week (Mon–Fri work) so toggling a day off and back on still reads as default.
+  const usualWeek = ALL_WEEKDAYS.every((day) => weekdayKind(day, dayState.week) === weekdayKind(day));
   const customDaysCount = Object.keys(dayState.kinds).length;
 
   return (
@@ -84,7 +88,7 @@ export default function TodaySettings() {
           onChange={(todayHabitsPosition) => setPersonalPrefs({ todayHabitsPosition })} />
         <ChoiceBlock
           label="할 일 탭 빨간 점" options={TODAY_BADGE_OPTIONS} value={prefs.todayBadgeMode}
-          description="기한이 지난 할 일이 남아 있으면 아래 탭의 오늘 아이콘에 작은 점이 붙어요."
+          description="기한이 지난 할 일이 남아 있으면 아래 탭의 할 일 아이콘에 작은 점이 붙어요."
           onChange={(todayBadgeMode) => setPersonalPrefs({ todayBadgeMode })} />
       </SettingsGroup>
 

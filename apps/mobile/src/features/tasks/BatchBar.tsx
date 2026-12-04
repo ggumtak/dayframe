@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { router, useSegments } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -15,12 +15,12 @@ import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { setTaskReminder } from '@/features/reminders/overrides';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { deviceTimeZone, dueMinutes, formatDurationMinutes, instantFor, logicalToday, type PlainDate, weekdayName } from '@/lib/dates';
+import { deviceTimeZone, dueMinutes, formatDurationMinutes, instantFor, logicalToday, type PlainDate, sameInstant, weekdayName } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import type { Priority, Task, TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { elevation, radius, space, useTheme } from '@/theme';
+import { elevation, radius, space, useMotion, useTheme } from '@/theme';
 
 import { changesAny, deletePlan, type FieldSnapshot, resolveSelected, snapshotFields } from './batchUndo';
 import { completionPlan } from './completionPlan';
@@ -74,7 +74,7 @@ function restore(update: (id: string, patch: TaskPatch) => void, snapshot: reado
  * selection. Above the buttons: "N개 선택됨" · 전체 선택/선택 해제 · 닫기.
  */
 export function BatchBar({
-  selected, totalCount, allSelected, onSelectAll, onCancel,
+  selected, totalCount, allSelected, onSelectAll, onCancel, insideTabs,
 }: {
   selected: Task[];
   totalCount: number;
@@ -82,9 +82,14 @@ export function BatchBar({
   allSelected?: boolean;
   onSelectAll: () => void;
   onCancel: () => void;
+  /** True when rendered inside `(tabs)`, where the tab bar already absorbs `insets.bottom`. Auto-detected if omitted. */
+  insideTabs?: boolean;
 }) {
   const { colors, isDark } = useTheme();
+  const { sheetDuration } = useMotion();
   const insets = useSafeAreaInsets();
+  const segments = useSegments() as readonly string[];
+  const inTabs = insideTabs ?? segments[0] === '(tabs)';
   const { dayStartHour } = usePersonalPrefs();
   const projectMeta = useProjectMetaMap();
   const { setFabHidden } = useQuickAdd();
@@ -96,6 +101,29 @@ export function BatchBar({
   const [sheet, setSheet] = useState<SheetKind>(null);
   const [scheduling, setScheduling] = useState<Task | null>(null);
   const [breakdown, setBreakdown] = useState<Task | null>(null);
+  const deferTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (deferTimer.current) {
+      clearTimeout(deferTimer.current);
+      deferTimer.current = null;
+    }
+  }, []);
+
+  const deferFromSheet = useCallback((openNext: () => void) => {
+    if (deferTimer.current) {
+      clearTimeout(deferTimer.current);
+      deferTimer.current = null;
+    }
+    if (sheetDuration > 0) {
+      deferTimer.current = setTimeout(() => {
+        deferTimer.current = null;
+        openNext();
+      }, sheetDuration + 20);
+    } else {
+      requestAnimationFrame(openNext);
+    }
+  }, [sheetDuration]);
 
   useEffect(() => {
     setFabHidden(true);
@@ -116,7 +144,10 @@ export function BatchBar({
   const subject = single ? `‘${single.title}’` : `할 일 ${count}개`;
 
   const closeSheet = useCallback(() => setSheet(null), []);
-  const more = useTaskMoreActions(single, { close: closeSheet, onBreakdown: setBreakdown });
+  const openBreakdownDeferred = useCallback((task: Task) => {
+    deferFromSheet(() => setBreakdown(task));
+  }, [deferFromSheet]);
+  const more = useTaskMoreActions(single, { close: closeSheet, onBreakdown: openBreakdownDeferred });
 
   const batchComplete = () => {
     if (!count) return;
@@ -183,11 +214,13 @@ export function BatchBar({
               expected_due_at: current?.due_at ?? entry.movedDueAt ?? entry.previous.due_at,
               preserve_recurrence: true,
             });
-            if (entry.previous.occurrence_at) {
+            setTimeout(() => {
               queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
-                item.id === entry.id ? { ...item, occurrence_at: entry.previous.occurrence_at } : item
+                item.id === entry.id && sameInstant(item.due_at, entry.previous.due_at)
+                  ? { ...item, occurrence_at: entry.previous.occurrence_at ?? null }
+                  : item
               )));
-            }
+            }, 0);
           } else {
             const revertPatch: TaskPatch = {
               due_at: entry.previous.due_at,
@@ -198,9 +231,13 @@ export function BatchBar({
             };
             actions.update(entry.id, revertPatch);
             if (entry.previous.occurrence_at) {
-              queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
-                item.id === entry.id ? { ...item, occurrence_at: entry.previous.occurrence_at } : item
-              )));
+              setTimeout(() => {
+                queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
+                  item.id === entry.id && sameInstant(item.due_at, entry.previous.due_at)
+                    ? { ...item, occurrence_at: entry.previous.occurrence_at }
+                    : item
+                )));
+              }, 0);
             }
           }
         }
@@ -438,7 +475,12 @@ export function BatchBar({
       <View
         style={[
           styles.wrap,
-          { backgroundColor: colors.surface, borderColor: colors.border, paddingBottom: Math.max(insets.bottom, space.sm) },
+          {
+            backgroundColor: colors.surface,
+            borderColor: colors.border,
+            // Inside `(tabs)`, the bottom tab bar already absorbs `insets.bottom`; adding it again creates dead space.
+            paddingBottom: inTabs ? space.sm : Math.max(insets.bottom, space.sm),
+          },
           elevation(colors, 2),
         ]}>
         <View style={styles.topRow}>
@@ -537,7 +579,10 @@ export function BatchBar({
               <Row
                 icon="clock" label="소요 시간"
                 detail={single.duration_minutes ? formatDurationMinutes(single.duration_minutes) : '없음'}
-                onPress={() => setSheet('duration')} />
+                onPress={() => {
+                  setSheet(null);
+                  deferFromSheet(() => setSheet('duration'));
+                }} />
               <Divider style={{ marginVertical: space.xs }} />
               {more.map((item) => (
                 <Row
@@ -573,7 +618,11 @@ export function BatchBar({
  * The BatchBar for a screen's `useTaskSelection`: resolves the selected ids to open tasks (gone ones drop out) and
  * toggles "전체 선택" over `inView`, the tasks the screen currently shows. Renders nothing outside selection mode.
  */
-export function SelectionBatchBar({ selection, inView }: { selection: TaskSelection; inView: readonly Task[] }) {
+export function SelectionBatchBar({ selection, inView, insideTabs }: {
+  selection: TaskSelection;
+  inView: readonly Task[];
+  insideTabs?: boolean;
+}) {
   const { byId } = useTaskIndex();
   const { selectedIds, toggleAll, clear } = selection;
   if (!selectedIds) return null;
@@ -582,7 +631,7 @@ export function SelectionBatchBar({ selection, inView }: { selection: TaskSelect
   return (
     <BatchBar
       selected={selected} totalCount={inView.length} allSelected={allSelected}
-      onSelectAll={() => toggleAll(inView)} onCancel={clear} />
+      onSelectAll={() => toggleAll(inView)} onCancel={clear} insideTabs={insideTabs} />
   );
 }
 

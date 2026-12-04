@@ -82,3 +82,56 @@ test('two device stores converge after migration, offline edits, deletion, and s
     assert.equal((await read(b)).content,'오프라인 기록');
   } finally { hooks.deregister(); }
 });
+
+test('corrupt shadow/base JSON and missing record chunks never block bindRecords, and reloadWidgetRecord reloads focus rest', async () => {
+  const backing = new Map<string, string>();
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === './disk.ts') {
+      const target = next(specifier, context);
+      return { ...target, url: target.url + '?corrupt-test=1' };
+    }
+    if (specifier !== '@react-native-async-storage/async-storage') return next(specifier, context);
+    const source = `
+      const data = globalThis.__dayframeCorruptTestStore;
+      export default {
+        getAllKeys: async () => [...data.keys()],
+        multiGet: async keys => keys.map(k => [k, data.get(k) ?? null]),
+        multiSet: async pairs => pairs.forEach(([k,v]) => data.set(k,v)),
+        multiRemove: async keys => keys.forEach(k => data.delete(k)),
+        getItem: async k => data.get(k) ?? null,
+        setItem: async (k,v) => { data.set(k,v); },
+        removeItem: async k => { data.delete(k); }
+      };
+    `;
+    return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(source) + '#corrupt' };
+  } });
+  (globalThis as Record<string, unknown>).__dayframeCorruptTestStore = backing;
+  try {
+    // Seed corrupt shadow entry, corrupt base row, and a chunked record missing part 1.
+    backing.set('account-sync/local/user-corrupt/dayframe-ai-review-v1', '{broken-json');
+    backing.set('account-sync/base/user-corrupt/dayframe-ai-review-v1', '{broken-base-row');
+    backing.set('account-sync/local/user-corrupt/' + diaryKey, '~dayframe-record-parts:2');
+    backing.set('record-parts/account-sync/local/user-corrupt/' + diaryKey + '/0', '"part-only"');
+
+    const storage = await import('./storage.ts?corrupt-test=1') as typeof import('./storage.ts');
+    // Must not throw or lock the user out of sign-in.
+    await storage.bindRecords('user-corrupt', null);
+
+    // Simulate widget runtime updating both focus-session-mod and focus-rest directly on disk.
+    const seenMod: (string | null)[] = [];
+    const seenRest: (string | null)[] = [];
+    storage.onRecordChange('dayframe-focus-session-mod', (raw) => seenMod.push(raw));
+    storage.onRecordChange('dayframe-focus-rest-v1', (raw) => seenRest.push(raw));
+
+    backing.set('dayframe-focus-session-mod', JSON.stringify({ id: 's1', pausedAt: null, pausedMs: 0, extraSeconds: 300 }));
+    backing.set('dayframe-focus-rest-v1', JSON.stringify({ endsAt: 9999999999999, seconds: 300, long: false }));
+    await storage.reloadWidgetRecord('user-corrupt');
+
+    assert.equal(seenMod.length, 1);
+    assert.equal(seenRest.length, 1);
+    assert.ok(seenRest[0]?.includes('"seconds":300'));
+  } finally {
+    delete (globalThis as Record<string, unknown>).__dayframeCorruptTestStore;
+    hooks.deregister();
+  }
+});

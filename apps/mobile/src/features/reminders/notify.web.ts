@@ -1,3 +1,4 @@
+import type { TimeFormat } from '@/features/settings/prefs';
 import type { Task } from '@/lib/shared';
 
 import type { ReminderOverrides } from './overrides';
@@ -21,7 +22,8 @@ export interface HabitReminderInfo {
   id: string; name: string; time: string; timezone: string; doneThrough: string | null; progress: string; dayStartHour?: number;
 }
 export async function syncReminders(
-  _tasks: Task[], _settings: ReminderSettings, _context: ReminderContext, _extra?: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[] },
+  _tasks: Task[], _settings: ReminderSettings, _context: ReminderContext,
+  _extra?: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[]; timeFormat?: TimeFormat; dayStartHour?: number },
 ): Promise<void> {}
 export async function clearReminders(): Promise<void> {}
 export async function handleReminderAction(_response: unknown): Promise<void> {}

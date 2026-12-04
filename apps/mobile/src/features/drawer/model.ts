@@ -114,16 +114,41 @@ export function drawerSections(input: {
   return { smart, lists, tags: tagItems, filters };
 }
 
+/** Formats a tag name as a search query token, quoting names that contain whitespace or punctuation. */
+export function formatTagQuery(name: string): string {
+  const trimmed = name.trim().replace(/"/g, '');
+  if (!trimmed) return '';
+  return /^[\p{L}\p{N}_-]+$/u.test(trimmed) ? '@' + trimmed : `@"${trimmed}"`;
+}
+
+export interface ActiveDrawerOptions {
+  /** Known project ids (omit while projects are still loading). */
+  projectIds?: ReadonlySet<string>;
+  /** Known saved filter ids. */
+  filterIds?: ReadonlySet<string>;
+}
+
 /**
- * Which drawer row stands for the screen in front: the tab (and, on 목록, its scope). Only one row is marked; the 목록
- * tab marks the list, filter, 미분류 or 전체 it shows.
+ * Which drawer row stands for the screen in front: the tab (and, on 목록, its scope) or `/completed`. Only one row is
+ * marked; when a stored 목록 scope points at a deleted list or saved filter, fall back to 미분류 just like 목록 does.
  */
-export function activeDrawerKey(route: string | undefined, listScope: string | null, todayView: string | null): string | null {
+export function activeDrawerKey(
+  route: string | undefined,
+  listScope: string | null,
+  todayView: string | null,
+  known?: ActiveDrawerOptions,
+): string | null {
+  if (route === 'completed') return 'completed';
   if (route === 'index') return todayView === 'matrix' ? 'matrix' : 'today';
   if (route === 'upcoming') return 'upcoming';
   if (route !== 'inbox') return null;
   const scope = listScope ?? 'inbox';
   if (scope === 'all' || scope === 'inbox') return scope;
-  if (scope.startsWith(VIEW_PREFIX)) return 'filter:' + scope.slice(VIEW_PREFIX.length);
+  if (scope.startsWith(VIEW_PREFIX)) {
+    const id = scope.slice(VIEW_PREFIX.length);
+    if (known?.filterIds && !known.filterIds.has(id)) return 'inbox';
+    return 'filter:' + id;
+  }
+  if (known?.projectIds && !known.projectIds.has(scope)) return 'inbox';
   return 'list:' + scope;
 }

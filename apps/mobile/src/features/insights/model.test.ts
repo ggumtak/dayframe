@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Insight, parseInsights, searchInsights, sortInsights } from './model.ts';
+import { type Insight, parseInsights, searchInsights, shouldShowInsightSearch, sortInsights } from './model.ts';
 
 const make = (id: string, createdAt: string, extra: Partial<Insight> = {}): Insight =>
   ({ id, kind: 'insight', text: id, createdAt, ...extra });
@@ -22,4 +22,11 @@ test('search matches every word, ignoring case', () => {
   assert.deepEqual(searchInsights(items, '행동 먼저').map((item) => item.id), ['a']);
   assert.deepEqual(searchInsights(items, 'sleep').map((item) => item.id), ['b']);
   assert.equal(searchInsights(items, '  ').length, 2);
+});
+
+test('search bar stays visible while a query is active even after deleting down to 5 or fewer items', () => {
+  assert.equal(shouldShowInsightSearch(5, ''), false);
+  assert.equal(shouldShowInsightSearch(5, '행동'), true);
+  assert.equal(shouldShowInsightSearch(0, '행동'), true);
+  assert.equal(shouldShowInsightSearch(6, ''), true);
 });

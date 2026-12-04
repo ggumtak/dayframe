@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { WAKE } from './chain.ts';
-import { descendantIds, planHabitDelete } from './deletePlan.ts';
+import { descendantIds, planHabitDelete, planUnarchiveHabit } from './deletePlan.ts';
 import type { HabitPlacementInfo } from './layout.ts';
 
 test('descendantIds collects multi-level followers depth-first and survives cycles', () => {
@@ -88,4 +88,37 @@ test('deleting a habit with no followers returns empty updates', () => {
     solo: { timeOfDay: 'evening' },
   };
   assert.deepEqual(planHabitDelete('solo', meta, ['solo']), {});
+});
+
+test('planUnarchiveHabit cleans dangling or still-archived parent links and breaks cycles', () => {
+  const meta: Record<string, HabitPlacementInfo> = {
+    root: { timeOfDay: 'afternoon' },
+    archivedParent: { after: 'root', timeOfDay: 'afternoon' },
+    restored: { after: 'archivedParent', timeOfDay: 'anytime' },
+    orphan: { after: 'deleted-id', timeOfDay: 'evening' },
+    wakeChild: { after: 'archivedWake', timeOfDay: 'morning' },
+    archivedWake: { after: WAKE, timeOfDay: 'morning' },
+  };
+  // Splices past still-archived parent up to live root.
+  assert.deepEqual(planUnarchiveHabit('restored', meta, new Set(['root'])), {
+    after: 'root',
+    timeOfDay: 'afternoon',
+  });
+  // Already pointing at a live parent: no repair needed.
+  assert.equal(planUnarchiveHabit('restored', meta, new Set(['root', 'archivedParent'])), null);
+  // Pointing at a deleted parent clears `after` while preserving timeOfDay.
+  assert.deepEqual(planUnarchiveHabit('orphan', meta, new Set(['root'])), {
+    after: undefined,
+    timeOfDay: 'evening',
+  });
+  // Promotes up to WAKE when intermediate wake parent is archived.
+  assert.deepEqual(planUnarchiveHabit('wakeChild', meta, new Set(['root'])), {
+    after: WAKE,
+    timeOfDay: 'morning',
+  });
+  // Breaks a self-loop cleanly.
+  assert.deepEqual(planUnarchiveHabit('loop', { loop: { after: 'loop', timeOfDay: 'morning' } }, new Set(['loop'])), {
+    after: undefined,
+    timeOfDay: 'morning',
+  });
 });

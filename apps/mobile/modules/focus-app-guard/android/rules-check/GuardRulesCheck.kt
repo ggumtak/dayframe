@@ -59,6 +59,14 @@ fun main() {
   check("runner routine: scope not chosen", GuardRules.decide(input("com.instagram.android", r = noRun, b = runner.copy(routine = "evening"))), GuardDecision.ALLOW)
   // A run that is no longer armed falls back to the pomodoro list, as before when no run was active.
   check("stale run + pomodoro", GuardRules.decide(input("com.instagram.android", r = run.copy(armedUntil = now), b = pomodoro)), GuardDecision.BLOCK)
+  // Day-long routine lock (오늘 루틴 완료까지 선택한 앱 차단 유지).
+  val dayLock = idle.copy(scopes = emptySet(), dayBlockUntil = now + 60_000)
+  check("day lock: chosen app blocked", GuardRules.judge(input("com.instagram.android", r = noRun, b = dayLock)), GuardVerdict(GuardDecision.BLOCK, "routines-pending"))
+  check("day lock: non-chosen app allowed", GuardRules.decide(input("com.android.chrome", r = noRun, b = dayLock)), GuardDecision.ALLOW)
+  check("day lock: expired allowed", GuardRules.decide(input("com.instagram.android", r = noRun, b = dayLock.copy(dayBlockUntil = now))), GuardDecision.ALLOW)
+  check("day lock: active run takes precedence (disallowed)", GuardRules.judge(input("com.instagram.android", r = run, b = dayLock)), GuardVerdict(GuardDecision.BLOCK, "run-not-allowed"))
+  check("day lock: active run takes precedence (allowed)", GuardRules.decide(input("com.anthropic.claude", r = run, b = dayLock.copy(apps = setOf("com.anthropic.claude")))), GuardDecision.ALLOW)
+  check("day lock: pomodoro takes precedence", GuardRules.judge(input("com.instagram.android", r = noRun, b = pomodoro.copy(dayBlockUntil = now + 60_000))).reason, "pomodoro")
   // isActivity is only asked when the answer would be BLOCK.
   var asked = false
   GuardRules.decide(input("com.anthropic.claude")) { asked = true; true }

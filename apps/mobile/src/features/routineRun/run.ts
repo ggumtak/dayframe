@@ -14,13 +14,17 @@ import type { Habit, HabitLog } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import guard from '../../../modules/focus-app-guard';
-import { IDLE_RUN, parseRunState, type PlanHabit, runClockSeconds, type RunState, runSteps, type RunStep } from './plan';
+import {
+  allOpenRunSteps, IDLE_RUN, parseRunState, type PlanHabit, runClockSeconds, type RunState, runSteps, type RunStep,
+} from './plan';
 import { routineApps } from './store';
 
 /** True on an APK that has the routine engine (2.2.0 and later). */
 export const routineRunsAvailable = (): boolean => !!guard?.routineStart;
 
 let state: RunState = IDLE_RUN;
+let activeSteps: RunStep[] = [];
+const syncedAtByState = new WeakMap<RunState, number>();
 const listeners = new Set<() => void>();
 
 /** Reads the engine again; called when it says something changed and whenever the app comes back in front. */
@@ -31,7 +35,13 @@ export function refreshRun(): void {
   } catch {
     next = IDLE_RUN;
   }
-  if (JSON.stringify(next) === JSON.stringify(state)) return;
+  const now = Date.now();
+  if (!next.active) activeSteps = [];
+  if (JSON.stringify(next) === JSON.stringify(state)) {
+    if (state.active) syncedAtByState.set(state, now);
+    return;
+  }
+  syncedAtByState.set(next, now);
   state = next;
   listeners.forEach((listener) => listener());
 }
@@ -92,9 +102,16 @@ export function useRunClock(run: RunState): number {
   useEffect(() => {
     if (!ticking) return undefined;
     const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [ticking, run.id, run.startedAt]);
-  return runClockSeconds(run, now);
+    const appSub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') setNow(Date.now());
+    });
+    return () => {
+      clearInterval(timer);
+      appSub.remove();
+    };
+  }, [ticking, run.id, run.startedAt, run.endsAt]);
+  const syncedAt = syncedAtByState.get(run) ?? 0;
+  return runClockSeconds(run, now, syncedAt);
 }
 
 /** Today's habits as the run planner sees them, from what is already loaded. */
@@ -119,21 +136,33 @@ export function stepsFrom(habitId: string): RunStep[] {
   return runSteps(habitId, planHabits());
 }
 
-/** Starts a run at `habitId`. False, with a message on screen, when nothing could be started. */
-export function startRoutineRun(habitId: string): boolean {
+/** IDs of steps known to be currently running or queued in the active run. */
+export function queuedRoutineIds(run: RunState): Set<string> {
+  const ids = new Set<string>();
+  if (!run.active) return ids;
+  ids.add(run.id);
+  const currentIdx = activeSteps.findIndex((step) => step.id === run.id);
+  if (currentIdx >= 0) {
+    for (const step of activeSteps.slice(currentIdx)) ids.add(step.id);
+  }
+  return ids;
+}
+
+function launchRunSteps(steps: RunStep[]): boolean {
   if (!guard?.routineStart) {
     showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
     return false;
   }
-  const steps = stepsFrom(habitId);
   if (!steps.length) {
     showToast('오늘 할 루틴이 남아 있지 않아요.');
     return false;
   }
   followAllowedApps();
   try {
+    activeSteps = steps;
     guard.routineStart(JSON.stringify(steps), allowedPackages());
   } catch {
+    activeSteps = [];
     showToast('루틴을 시작하지 못했어요.', { tone: 'error' });
     return false;
   }
@@ -146,12 +175,107 @@ export function startRoutineRun(habitId: string): boolean {
   return true;
 }
 
+/** Starts a run at `habitId`. False, with a message on screen, when nothing could be started. */
+export function startRoutineRun(habitId: string): boolean {
+  if (!guard?.routineStart) {
+    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
+    return false;
+  }
+  return launchRunSteps(stepsFrom(habitId));
+}
+
+/** Starts all open routines today in display order as one continuous native run. */
+export function startAllOpenRoutines(): boolean {
+  if (!guard?.routineStart) {
+    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
+    return false;
+  }
+  return launchRunSteps(allOpenRunSteps(planHabits()));
+}
+
+/**
+ * Appends `habitId` (and its chain) to the end of the active native run with zero interruption to the current step,
+ * timer, or Do Not Disturb state.
+ */
+export function appendRoutineRun(habitId: string): boolean {
+  if (!guard?.routineAppend) {
+    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
+    return false;
+  }
+  const steps = stepsFrom(habitId);
+  if (!steps.length) {
+    showToast('오늘 할 루틴이 남아 있지 않아요.');
+    return false;
+  }
+  const currentIdx = state.active ? activeSteps.findIndex((step) => step.id === state.id) : -1;
+  const queuedIds = queuedRoutineIds(state);
+  const toAdd = state.active ? steps.filter((step) => !queuedIds.has(step.id)) : steps;
+  if (state.active && !toAdd.length) {
+    showToast('이미 이어서 실행할 목록에 들어 있어요.');
+    return false;
+  }
+  const prevTotal = state.active ? state.total : 0;
+  followAllowedApps();
+  try {
+    guard.routineAppend(JSON.stringify(steps));
+  } catch {
+    showToast('루틴을 이어 붙이지 못했어요.', { tone: 'error' });
+    return false;
+  }
+  if (!state.active) {
+    activeSteps = steps;
+  } else if (currentIdx >= 0) {
+    activeSteps = [...activeSteps, ...toAdd];
+  }
+  refreshRun();
+  if (prevTotal > 0 && state.active && state.total === prevTotal) {
+    showToast('이미 이어서 실행할 목록에 들어 있어요.');
+    return false;
+  }
+  const name = steps[0].name;
+  showToast(`‘${name}’ 루틴을 뒤에 이어 붙였어요.`);
+  return true;
+}
+
+/**
+ * Switches immediately to `habitId` (and its chain) without ending the run first, so Do Not Disturb / quiet mode
+ * stays continuously active across the transition.
+ */
+export function switchRoutineRun(habitId: string): boolean {
+  return startRoutineRun(habitId);
+}
+
 export function finishRunStep(): void {
   try { guard?.routineDone?.(); } catch { /* Nothing to finish. */ }
   refreshRun();
 }
 
+/**
+ * Skips the current step of an active routine run without recording it as completed: restarts the engine on the
+ * remaining steps in the chain, or stops the run cleanly if it was the last step.
+ */
+export function skipRunStep(run: RunState): void {
+  if (!run.active) return;
+  const knownIdx = activeSteps.findIndex((step) => step.id === run.id);
+  const remaining = knownIdx >= 0 ? activeSteps.slice(knownIdx + 1) : stepsFrom(run.id).slice(1);
+  try {
+    if (remaining.length > 0 && guard?.routineStart) {
+      activeSteps = remaining;
+      guard.routineStart(JSON.stringify(remaining), allowedPackages());
+      showToast(`‘${run.name}’ 단계를 건너뛰었어요.`);
+    } else {
+      activeSteps = [];
+      guard?.routineStop?.();
+      showToast(`‘${run.name}’ 단계를 건너뛰고 루틴을 마쳤어요.`);
+    }
+  } catch {
+    showToast('단계를 건너뛰지 못했어요.', { tone: 'error' });
+  }
+  refreshRun();
+}
+
 export function stopRoutineRun(): void {
+  activeSteps = [];
   try { guard?.routineStop?.(); } catch { /* Nothing to stop. */ }
   refreshRun();
 }

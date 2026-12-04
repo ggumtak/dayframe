@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { checkInLabel, checkInMessage, nextCheckIn } from './checkIn.ts';
+import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn } from './checkIn.ts';
 
 test('a tap counts a daily habit up to its goal, then clears the day; a weekly habit ticks once a day', () => {
   const water = { cadence: 'daily' as const, target_count: 3 };
@@ -34,4 +34,16 @@ test('daily goals still report partial progress, completion and count adjustment
   assert.equal(checkInMessage(water, 1, 2), '‘물’ 2/3회 기록했습니다.');
   assert.equal(checkInMessage(water, 2, 3), '‘물’ 오늘 목표(3회)를 달성했습니다!');
   assert.equal(checkInLabel(water, true), '물 기록 조절');
+});
+
+test('past-date habit adjustments use the actual date label instead of hardcoded 오늘', () => {
+  assert.equal(habitDateLabel('2026-12-04', '2026-12-04'), '오늘');
+  assert.equal(habitDateLabel('2026-12-03', '2026-12-04'), '어제');
+  assert.equal(habitDateLabel('2026-12-01', '2026-12-04'), '12월 1일');
+  assert.equal(habitDateLabel('2025-12-31', '2026-01-02'), '2025년 12월 31일');
+
+  const water = { name: '물', cadence: 'daily' as const, target_count: 3 };
+  assert.equal(checkInMessage(water, 1, 2, '어제'), '‘물’ 어제 2/3회 기록했습니다.');
+  assert.equal(checkInMessage(water, 2, 3, '12월 1일'), '‘물’ 12월 1일 목표(3회)를 달성했습니다!');
+  assert.equal(checkInMessage(water, 3, 0, '어제'), '‘물’ 어제 기록을 취소했습니다.');
 });

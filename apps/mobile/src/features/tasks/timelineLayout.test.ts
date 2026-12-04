@@ -5,7 +5,10 @@ import {
   assignRowTracks,
   BASE_HOUR_HEIGHT,
   computeHourOffsets,
+  FOCUS_STRIP_HEIGHT,
   hourRowHeight,
+  isTimelinePastDue,
+  previewStartMinutes,
   sliceIntervalByHour,
   snapMinutesFromDrag,
   snapMinutesFromOffsets,
@@ -75,6 +78,13 @@ test('assignRowTracks stacks overlapping bars vertically and reuses tracks for s
   assert.equal(byId.get('a')?.trackCount, 2);
 });
 
+test('hourRowHeight scales for stacked focus tracks with and without tasks', () => {
+  assert.equal(hourRowHeight(0, 0), BASE_HOUR_HEIGHT);
+  assert.equal(hourRowHeight(0, 1), BASE_HOUR_HEIGHT);
+  assert.equal(hourRowHeight(0, 2), BASE_HOUR_HEIGHT + FOCUS_STRIP_HEIGHT + 4);
+  assert.equal(hourRowHeight(1, 2), BASE_HOUR_HEIGHT + 2 * (FOCUS_STRIP_HEIGHT + 4));
+});
+
 test('computeHourOffsets accumulates variable row heights', () => {
   const heights = new Map<number, number>([
     [12, hourRowHeight(2, false)],
@@ -125,6 +135,11 @@ test('snapMinutesFromOffsets maps dragged Y accurately across variable-height ho
     startMinutes: 12 * 60 + 10, deltaX: 0, deltaY: 50, laneWidth: 300, visibleHours, offsets, heightsByHour, startRowOffset: 110, minMinutes: 11 * 60,
   }), 13 * 60 + 10);
 
+  // Dragging a continuation slice (rendered on hour 13 for a 12:40 task) down 1 row shifts start by +60m -> 13:40
+  assert.equal(snapMinutesFromOffsets({
+    startMinutes: 12 * 60 + 40, anchorHour: 13, deltaX: 0, deltaY: 60, laneWidth: 300, visibleHours, offsets, heightsByHour, minMinutes: 11 * 60,
+  }), 13 * 60 + 40);
+
   // Clamps cleanly at top (minMinutes) and bottom (23:50)
   assert.equal(snapMinutesFromOffsets({
     startMinutes: 12 * 60 + 20, deltaX: -200, deltaY: -500, laneWidth: 300, visibleHours, offsets, heightsByHour, minMinutes: 11 * 60,
@@ -132,4 +147,24 @@ test('snapMinutesFromOffsets maps dragged Y accurately across variable-height ho
   assert.equal(snapMinutesFromOffsets({
     startMinutes: 12 * 60 + 20, deltaX: 0, deltaY: 2000, laneWidth: 300, visibleHours, offsets, heightsByHour, minMinutes: 11 * 60,
   }), 15 * 60 + 20);
+});
+
+test('previewStartMinutes reads recurrence_local_time, skips all-day, and falls back to dueMinutes', () => {
+  assert.equal(previewStartMinutes({ all_day: true, recurrence_local_time: '09:00:00' }, 540), null);
+  assert.equal(previewStartMinutes({ all_day: false, recurrence_local_time: '09:30:00' }, 600), 9 * 60 + 30);
+  assert.equal(previewStartMinutes({ all_day: false, recurrence_local_time: null }, 14 * 60 + 15), 14 * 60 + 15);
+  assert.equal(previewStartMinutes({ all_day: false, recurrence_local_time: 'invalid' }, 600), 600);
+});
+
+test('isTimelinePastDue never flags future days, flags past days, and compares start vs now on today', () => {
+  // Future day: never past due even for early morning tasks
+  assert.equal(isTimelinePastDue(1, 8 * 60, 15 * 60), false);
+  // Past day: always past due for open tasks
+  assert.equal(isTimelinePastDue(-1, 22 * 60, 9 * 60), true);
+  // Today: past due when start < nowMinutes
+  assert.equal(isTimelinePastDue(0, 9 * 60, 10 * 60), true);
+  assert.equal(isTimelinePastDue(0, 10 * 60, 10 * 60), false);
+  assert.equal(isTimelinePastDue(0, 11 * 60, 10 * 60), false);
+  // Post-midnight within dayStartHour: logical today's 22:00 has passed at 00:30
+  assert.equal(isTimelinePastDue(0, 22 * 60, 30, true), true);
 });

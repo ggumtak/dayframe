@@ -14,9 +14,9 @@ import { guard } from './settings';
 type Shown = 'mirror' | 'hide' | 'dnd' | 'off';
 
 const DESCRIPTIONS: Record<Shown, string> = {
-  mirror: '집중·루틴 중에는 허용 앱 알림만 Dayframe이 대신 알려 주고, 나머지는 끝날 때까지 알림 창에도 보이지 않게 숨겨요. 전화와 알람은 휴대폰 방해금지 설정대로 와요.',
-  hide: '방해금지 권한이 없어 지금은 다른 앱 알림을 오자마자 치우는 방식이라, 첫 소리와 팝업은 막지 못해요. 방해금지 권한을 허용하면 완전히 조용해져요.',
-  dnd: '집중·루틴 중에는 모든 알림을 끝날 때까지 알림 창에도 보이지 않게 숨겨요. 전화와 알람, 휴대폰 방해금지 설정에서 예외로 둔 앱은 와요.',
+  mirror: '허용 앱 알림만 전달하고 나머지는 끝날 때까지 숨겨요.',
+  hide: '방해금지 권한을 허용하면 소리·팝업까지 완전히 숨겨요.',
+  dnd: '전화·알람·예외 앱을 제외한 모든 알림을 숨겨요.',
   off: '알림은 평소대로 와요.',
 };
 
@@ -45,7 +45,7 @@ const readStuck = (): boolean => {
  * through Do Not Disturb); without the second it falls back to putting notifications away, and says so.
  */
 export function QuietSetting() {
-  const { focusQuiet, focusQuietBreaks } = usePersonalPrefs();
+  const { focusQuiet, focusQuietBreaks, focusQuietUntilRoutinesDone } = usePersonalPrefs();
   const [listening, setListening] = useState(() => guard?.listenerEnabled?.() ?? false);
   // Allowed in 알림 접근 is not the same as connected; an older app build cannot tell, so it counts as connected.
   const [connected, setConnected] = useState(() => guard?.listenerConnected?.() ?? true);
@@ -69,13 +69,14 @@ export function QuietSetting() {
   const needsDnd = !!dnd
     && (stuck || (focusQuiet === 'hide' && !mirror) || (focusQuiet === 'dnd' && !listening && !dndAccess));
   const description = stuck
-    ? '방해금지 권한이 꺼져서 Dayframe이 바꾼 방해금지를 되돌리지 못했어요. 권한을 다시 허용하면 바로 되돌려요.'
+    ? '방해금지 권한을 다시 허용하면 이전 상태로 되돌려요.'
     : needsListener
-    ? (listening
-      ? '알림 접근이 허용돼 있지만 연결되지 않았어요. 알림 접근에서 껐다가 다시 켜 주세요.'
-      : '이 휴대폰에서 알림 접근을 한 번 허용하면 켜져요.')
-    : focusQuiet === 'dnd' && needsDnd ? '이 휴대폰에서 방해금지 권한을 한 번 허용하면 켜져요.'
-      : DESCRIPTIONS[focusQuiet === 'hide' ? (mirror ? 'mirror' : 'hide') : focusQuiet];
+      ? (listening
+        ? '알림 접근이 끊겼어요. 설정에서 껐다가 다시 켜 주세요.'
+        : '알림 접근을 허용하면 바로 적용돼요.')
+      : focusQuiet === 'dnd' && needsDnd
+        ? '방해금지 권한을 허용하면 바로 적용돼요.'
+        : DESCRIPTIONS[focusQuiet === 'hide' ? (mirror ? 'mirror' : 'hide') : focusQuiet];
   return (
     <View style={styles.block}>
       <ChoiceBlock
@@ -98,12 +99,20 @@ export function QuietSetting() {
           }} />
       ) : null}
       {focusQuiet === 'off' ? null : (
-        <ToggleRow
-          label="휴식 · 일시정지 중에도 숨기기" value={focusQuietBreaks}
-          description={focusQuietBreaks
-            ? '집중을 시작해서 끝낼 때까지 이어져요. 일시정지는 1시간이 지나면 풀려요.'
-            : '뽀모도로 휴식과 일시정지 중에는 알림이 평소대로 와요.'}
-          onValueChange={(next) => setPersonalPrefs({ focusQuietBreaks: next })} />
+        <>
+          <ToggleRow
+            label="휴식 · 일시정지 중에도 숨기기" value={focusQuietBreaks}
+            description={focusQuietBreaks
+              ? '휴식과 일시정지(최대 1시간) 중에도 알림을 숨겨요.'
+              : '휴식과 일시정지 중에는 알림이 평소대로 와요.'}
+            onValueChange={(next) => setPersonalPrefs({ focusQuietBreaks: next })} />
+          <ToggleRow
+            label="오늘 루틴 완료까지 유지" value={focusQuietUntilRoutinesDone}
+            description={focusQuietUntilRoutinesDone
+              ? '오늘 예정된 루틴을 다 마칠 때까지 알림 숨김을 유지해요.'
+              : '집중이나 루틴을 실행할 때만 알림을 숨겨요.'}
+            onValueChange={(next) => setPersonalPrefs({ focusQuietUntilRoutinesDone: next })} />
+        </>
       )}
       {focusQuiet !== 'off' && guard?.openZenSettings ? (
         <LinkRow

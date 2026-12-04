@@ -16,7 +16,7 @@ import type { Habit, HabitLog } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import guard from '../../../modules/focus-app-guard';
-import { addDone, parsePending, type PendingDone, plannedSeconds, prunePending } from './pending';
+import { addDone, parsePending, type PendingDone, plannedSeconds, prunePending, reconcileCheckpoint } from './pending';
 import { parseDone } from './plan';
 import { followAllowedApps, refreshRun } from './run';
 
@@ -99,15 +99,17 @@ export function useRoutineReconcile(): void {
   const tools = useRef({ habitActions });
   useEffect(() => {
     tools.current = { habitActions };
-  });
+  }, [habitActions]);
 
   useEffect(() => {
     if (!guard?.routineDrain) return undefined;
     // From app start: a run that is already going (or starts before the list has loaded) gets the 허용 앱 list.
     followAllowedApps();
+    let cancelled = false;
     let busy = false;
     let again = false;
     const reconcile = async () => {
+      if (cancelled) return;
       if (busy) {
         again = true;
         return;
@@ -115,20 +117,23 @@ export function useRoutineReconcile(): void {
       busy = true;
       try {
         refreshRun();
-        let queue = await takeFromEngine(await readQueue());
-        if (!queue.length) return;
+        const initialQueue = await takeFromEngine(await readQueue());
+        if (cancelled || !initialQueue.length) return;
         const habits = queryClient.getQueryData<Habit[]>(keys.habits)
           ?? await queryClient.fetchQuery({ queryKey: keys.habits, queryFn: api.habits }).catch(() => null);
         // Habits not loaded (offline on a cold start): everything waits, nothing is given up.
-        if (!habits) return;
+        if (cancelled || !habits) return;
         const names: string[] = [];
         let focusWritten = false;
-        const next: PendingDone[] = [];
-        for (const original of queue) {
-          let entry = original;
+        const processed: PendingDone[] = [];
+        for (let i = 0; i < initialQueue.length; i += 1) {
+          let entry = initialQueue[i];
           const habit = habits.find((item) => item.id === entry.id);
-          // The habit is gone: there is nothing to record it against.
-          if (!habit) continue;
+          // The habit is gone: drop it cleanly from the checkpoint without mutating `initialQueue`.
+          if (!habit) {
+            await writeQueue(reconcileCheckpoint(processed, initialQueue, i, Date.now())).catch(() => {});
+            continue;
+          }
           if (!entry.checked) {
             const date = logicalToday(habit.timezone, getPersonalPrefs().dayStartHour, Temporal.Instant.fromEpochMilliseconds(entry.endedAt)).toString();
             const logs = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(habit.id))
@@ -151,17 +156,18 @@ export function useRoutineReconcile(): void {
             if (sent.focusDone && !entry.focusDone) focusWritten = true;
             entry = sent;
           }
-          next.push(entry);
-          // Kept as it goes, so a process killed half way never sends a part twice.
-          queue = prunePending([...next, ...queue.slice(queue.indexOf(original) + 1)], Date.now());
-          await writeQueue(queue).catch(() => {});
+          processed.push(entry);
+          // Persist progress against the immutable `initialQueue` snapshot so a killed process never sends a part twice.
+          await writeQueue(reconcileCheckpoint(processed, initialQueue, i, Date.now())).catch(() => {});
         }
-        await writeQueue(prunePending(next, Date.now())).catch(() => {});
+        await writeQueue(prunePending(processed, Date.now())).catch(() => {});
         if (focusWritten) void queryClient.invalidateQueries({ queryKey: keys.focus });
-        if (names.length) showToast(names.length === 1 ? `‘${names[0]}’ 루틴을 기록했어요.` : `루틴 ${names.length}개를 기록했어요.`);
+        if (!cancelled && names.length) {
+          showToast(names.length === 1 ? `‘${names[0]}’ 루틴을 기록했어요.` : `루틴 ${names.length}개를 기록했어요.`);
+        }
       } finally {
         busy = false;
-        if (again) {
+        if (!cancelled && again) {
           again = false;
           void reconcile();
         }
@@ -178,6 +184,7 @@ export function useRoutineReconcile(): void {
       engineSub = undefined;
     }
     return () => {
+      cancelled = true;
       appSub.remove();
       engineSub?.remove();
     };

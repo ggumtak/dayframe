@@ -9,11 +9,13 @@ import {
   appendWrittenPlans,
   applyDiaryQuickInsert,
   applyOrganizedWeek,
+  buildChronologicalDiaryDates,
+  buildReviewWeekOptions,
+  buildSaturdayReviewCopyText,
   CARET_COMFORT_LINE,
   caretComfortScrollTarget,
   caretOnLastLine,
-  buildChronologicalDiaryDates,
-  buildSaturdayReviewCopyText,
+  clearDiaryOtherTexts,
   daysBetweenDates,
   deleteDiaryEntry,
   deleteMistakeEntry,
@@ -21,6 +23,7 @@ import {
   diaryDatesSet,
   diaryEndRoom,
   EMPTY_MISTAKE_STATE,
+  extractDiarySearchSnippet,
   FALLBACK_DIARY_PROMPTS,
   formatCurrentHHMM,
   formatDiaryDateStamp,
@@ -29,8 +32,8 @@ import {
   formatReviewWeekRange,
   formatSaturdayTitle,
   insertPromptIntoContent,
-  keyboardFreeListHeight,
   isSaturday,
+  keyboardFreeListHeight,
   markWeekOrganizeError,
   markWeekOrganizing,
   markWeekPending,
@@ -41,8 +44,10 @@ import {
   parseDiaryMap,
   parseMistakeStoreState,
   pickFallbackPrompts,
+  planDiaryDateJump,
   priorWeekMistakeContext,
   recentDiaryThemes,
+  resolveScrollTargetIndex,
   searchDiaryEntries,
   serializeDiaryMap,
   setWeeklyCommitment,
@@ -469,4 +474,112 @@ test('caret on the last line and the scroll-past-end room', () => {
   assert.equal(caretOnLastLine('', 0), true);
   assert.equal(diaryEndRoom(640), 256);
   assert.equal(diaryEndRoom(0), 0);
+
+  // Soft-wrapped paragraph: editing an earlier visual line does not misfire as the last line.
+  const wrappedKorean = '오늘은 긴 문단을 한 줄로 이어서 써 보고 있다. 화면 폭이 좁으면 여러 줄로 접히기 때문에 앞쪽 글자를 고칠 때는 마지막 줄로 취급하면 안 된다.';
+  assert.equal(caretOnLastLine(wrappedKorean, 5, 320), false);
+  assert.equal(caretOnLastLine(wrappedKorean, wrappedKorean.length, 320), true);
+  assert.equal(caretOnLastLine(wrappedKorean, wrappedKorean.length - 3, 320), true);
+});
+
+test('clearing a conflicted diary preserves otherTexts until explicitly dismissed', () => {
+  const base = upsertDiaryEntry({}, '2026-11-29', '원래 글', NOW_ISO);
+  const conflicted = {
+    ...base,
+    '2026-11-29': { ...base['2026-11-29']!, otherTexts: ['다른 기기에서 쓴 글'] },
+  };
+  const cleared = upsertDiaryEntry(conflicted, '2026-11-29', '   ', LATER_ISO);
+  assert.equal(cleared['2026-11-29']?.content, '');
+  assert.deepEqual(cleared['2026-11-29']?.otherTexts, ['다른 기기에서 쓴 글']);
+  assert.equal(diaryDatesSet(cleared).has('2026-11-29'), true);
+
+  // Survives JSON round-trip via parseDiaryMap.
+  const roundTripped = parseDiaryMap(serializeDiaryMap(cleared));
+  assert.equal(roundTripped['2026-11-29']?.content, '');
+  assert.deepEqual(roundTripped['2026-11-29']?.otherTexts, ['다른 기기에서 쓴 글']);
+
+  // Once conflict copies are dismissed and content is empty, the entry is removed cleanly.
+  const dismissed = clearDiaryOtherTexts(roundTripped, '2026-11-29');
+  assert.equal('2026-11-29' in dismissed, false);
+  assert.equal(diaryDatesSet(dismissed).size, 0);
+});
+
+test('diary date jump planning, scroll index recovery, search snippet, and bullet quick-insert', () => {
+  const today = Temporal.PlainDate.from('2026-11-29');
+  const bounds = { initialDays: 14, pageSize: 14, maxInlineExpandDays: 60, maxStreamDays: 365 };
+
+  // Within initial 14-day window: stays on today stream.
+  assert.deepEqual(planDiaryDateJump('2026-11-25', today, null, 14, bounds), {
+    streamBottomIso: null, loadedDays: 14, toEnd: false,
+  });
+  // Outside initial window but within inline expand (<= 60 days): expands loadedDays.
+  assert.deepEqual(planDiaryDateJump('2026-10-20', today, null, 14, bounds), {
+    streamBottomIso: null, loadedDays: 54, toEnd: false,
+  });
+  // Far past (> 60 days): anchors stream cleanly at target date.
+  assert.deepEqual(planDiaryDateJump('2025-05-10', today, null, 14, bounds), {
+    streamBottomIso: '2025-05-10', loadedDays: 14, toEnd: true,
+  });
+  // Returning to today from a far-past anchor resets to today stream.
+  assert.deepEqual(planDiaryDateJump('2026-11-29', today, '2025-05-10', 14, bounds), {
+    streamBottomIso: null, loadedDays: 14, toEnd: true,
+  });
+
+  // Scroll recovery resolves by target ISO even when 14 older days were prepended mid-scroll.
+  const prepended = buildChronologicalDiaryDates(today, 28);
+  assert.equal(resolveScrollTargetIndex(prepended, '2026-11-20', 4, 14), prepended.indexOf('2026-11-20'));
+  assert.equal(resolveScrollTargetIndex(prepended, null, 4, 14), 18);
+  assert.equal(resolveScrollTargetIndex(prepended, null, 100, 0), 27);
+
+  // Search snippet highlights matched term with surrounding context.
+  const snippet = extractDiarySearchSnippet('아침에 일어나서 오래 산책을 하고 돌아와서 커피를 내렸다. 기분이 좋았다.', '산책', 40);
+  assert.equal(snippet.match, '산책');
+  assert.ok(snippet.before.includes('오래'));
+  assert.ok(snippet.after.includes('커피'));
+
+  // Bullet quick-insert adds '- ' cleanly at start of line or on a new line.
+  assert.deepEqual(applyDiaryQuickInsert('', { start: 0, end: 0 }, 'bullet'), { text: '- ', cursor: 2 });
+  assert.deepEqual(applyDiaryQuickInsert('첫 항목', { start: 4, end: 4 }, 'bullet'), { text: '첫 항목\n- ', cursor: 7 });
+  assert.deepEqual(applyDiaryQuickInsert('첫 항목\n', { start: 5, end: 5 }, 'bullet'), { text: '첫 항목\n- ', cursor: 7 });
+});
+
+test('applyOrganizedWeek preserves >400-char raw mistake text when splitting and builds week picker options', () => {
+  const partA = '첫 번째 긴 실수 설명입니다. '.repeat(20).trim(); // >300 chars
+  const partB = '두 번째 긴 실수 설명입니다. '.repeat(20).trim(); // >300 chars
+  const fullRaw = `${partA} / ${partB}`;
+  assert.ok(fullRaw.length > 600);
+
+  let state = addMistakeEntry(EMPTY_MISTAKE_STATE, { id: 'long1', date: '2026-11-30', rawText: fullRaw, nowIso: NOW_ISO });
+  // Case 1: AI returns truncated rawPart slices (< half of original) -> original fullRaw is preserved on primary split.
+  const truncatedResult = applyOrganizedWeek(state, '2026-12-05', {
+    weeklyInsight: null,
+    items: [
+      { id: 'long1', order: 1, summary: '첫 실수 요약', category: '습관', repeated: false, repeatNote: null, rawPart: partA.slice(0, 120) },
+      { id: 'long1', order: 2, summary: '둘 실수 요약', category: '집중', repeated: false, repeatNote: null, rawPart: partB.slice(0, 120) },
+    ],
+  }, LATER_ISO, new Map([['long1', fullRaw]]));
+  const kept = mistakesForWeek(truncatedResult, '2026-12-05');
+  assert.equal(kept.length, 2);
+  assert.equal(kept[0]?.rawText, fullRaw);
+  assert.equal(kept[1]?.rawText, partB.slice(0, 120));
+
+  // Case 2: AI returns full rawParts -> each split gets its full text (>400 chars intact).
+  const fullSplit = applyOrganizedWeek(state, '2026-12-05', {
+    weeklyInsight: null,
+    items: [
+      { id: 'long1', order: 1, summary: '첫 실수 요약', category: '습관', repeated: false, repeatNote: null, rawPart: partA },
+      { id: 'long1', order: 2, summary: '둘 실수 요약', category: '집중', repeated: false, repeatNote: null, rawPart: partB },
+    ],
+  }, LATER_ISO, new Map([['long1', fullRaw]]));
+  const splitWeek = mistakesForWeek(fullSplit, '2026-12-05');
+  assert.equal(splitWeek[0]?.rawText, partA);
+  assert.equal(splitWeek[1]?.rawText, partB);
+
+  // Week picker options include recent weeks plus any older week with entries.
+  state = addMistakeEntry(state, { id: 'old1', date: '2026-08-10', rawText: '예전 실수', nowIso: NOW_ISO });
+  const options = buildReviewWeekOptions(state, Temporal.PlainDate.from('2026-12-05'), 4);
+  assert.equal(options[0]?.weekSaturday, '2026-12-05');
+  assert.equal(options[0]?.isCurrent, true);
+  assert.equal(options[0]?.entryCount, 1);
+  assert.ok(options.some((opt) => opt.weekSaturday === '2026-08-15' && opt.entryCount === 1));
 });

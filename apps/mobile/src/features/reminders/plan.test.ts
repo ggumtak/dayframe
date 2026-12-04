@@ -132,3 +132,52 @@ test('daily briefing carries overdue tasks onto the next morning after briefing 
   assert.deepEqual(briefings[0].topTitles, ['오늘 저녁 운동', '지연된 보고서', '장기 미룬 매일 습관']);
   assert.deepEqual(briefings[1].topTitles, ['오늘 저녁 운동', '월요일 점검', '장기 미룬 매일 습관']);
 });
+
+test('overdue repeating tasks >= 4 occurrences behind still receive upcoming reminders', () => {
+  // 10 days overdue daily repeating task at 09:00 KST (00:00 UTC)
+  const overdueDaily = task('z', { due_at: '2026-11-11T00:00:00Z', recurrence_rule: 'FREQ=DAILY' });
+  const planned = planReminders([overdueDaily], defaultReminderSettings, now, daily);
+  assert.deepEqual(
+    planned.map((item) => kst(item.at)),
+    ['2026-11-22 09:00', '2026-11-23 09:00', '2026-11-24 09:00', '2026-11-25 09:00'],
+  );
+  // Broken non-advancing upcoming callback exits safely without infinite looping.
+  const stuck = planReminders([overdueDaily], defaultReminderSettings, now, (_t, after) => after);
+  assert.deepEqual(stuck, []);
+});
+
+test('tomorrow briefing keeps unfinished today tasks and respects dayStartHour across midnight', () => {
+  // Saturday 2026-11-21 18:00 KST (after 08:00 briefing): unfinished non-repeating task due today MUST appear in tomorrow's briefing.
+  const weekly = (_t: ReminderTask, after: string) => new Date(Date.parse(after) + 7 * 86_400_000).toISOString();
+  const tasks: ReminderTask[] = [
+    { ...task('a', { due_at: '2026-11-21T10:00:00Z', priority: 1 }), title: '오늘 마감 세금' }, // 11-21 non-repeat
+    { ...task('b', { due_at: '2026-11-21T03:00:00Z', priority: 2, recurrence_rule: 'FREQ=WEEKLY' }), title: '토요일 주간 점검' }, // 11-21 weekly
+    { ...task('c', { due_at: '2026-11-22T02:00:00Z', priority: 3 }), title: '내일 장보기' }, // 11-22 tomorrow
+  ];
+  const tomorrowBriefings = planBriefingReminders(tasks, { ...defaultReminderSettings, briefingHour: 8 }, now, 'Asia/Seoul', weekly, 2);
+  assert.deepEqual(tomorrowBriefings.map((b) => [b.date, kst(b.at), b.todayCount, b.overdueCount]), [
+    ['2026-11-22', '2026-11-22 08:00', 1, 2],
+  ]);
+  assert.deepEqual(tomorrowBriefings[0].topTitles, ['오늘 마감 세금', '토요일 주간 점검', '내일 장보기']);
+
+  // Late night 2026-11-22 01:30 KST with dayStartHour = 3: logical today is still 2026-11-21!
+  const lateNight = Date.parse('2026-11-21T16:30:00Z');
+  // Briefing at 02:00 (< dayStartHour 3) belongs to logical day 2026-11-21 and rings in 30 minutes (2026-11-22 02:00 KST).
+  const lateBriefings = planBriefingReminders(
+    [
+      { ...task('d', { due_at: '2026-11-20T01:00:00Z', priority: 2 }), title: '어제 밀린 일' },
+      { ...task('e', { due_at: '2026-11-21T05:00:00Z', priority: 1 }), title: '오늘 할 일' },
+      { ...task('f', { due_at: '2026-11-22T05:00:00Z', priority: 3 }), title: '내일 할 일' },
+    ],
+    { ...defaultReminderSettings, briefingHour: 2 },
+    lateNight,
+    'Asia/Seoul',
+    daily,
+    2,
+    3,
+  );
+  assert.deepEqual(lateBriefings.map((b) => [b.date, kst(b.at), b.todayCount, b.overdueCount]), [
+    ['2026-11-21', '2026-11-22 02:00', 1, 1],
+    ['2026-11-22', '2026-11-23 02:00', 1, 0],
+  ]);
+});

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  APK_CACHE_MAX_AGE_MS, compareVersions, fromGithubRelease, isNewer, isRequired, isStaleApk, isTrustedApkUrl, parseVersion,
-  newestRelease, readableNotes, updateDateLabel, versionCodeOf,
+  APK_CACHE_MAX_AGE_MS, compareVersions, computeCheckFailed, fetchGithubRelease, fromGithubRelease, isNewer, isRequired,
+  isStaleApk, isTrustedApkUrl, newestRelease, parseVersion, readableNotes, resolveUpdateMode, updateDateLabel, versionCodeOf,
 } from './version.ts';
 
 test('versions parse and compare numerically', () => {
@@ -113,4 +113,33 @@ test('a new published APK wins over an older backend row and preserves the minim
   assert.deepEqual(newestRelease(backend, github), { ...github, minSupportedVersion: '2.0.7' });
   assert.equal(newestRelease(backend, null), backend);
   assert.equal(newestRelease(null, github), github);
+});
+
+test('fetchGithubRelease aborts stalled requests on timeout and maps 404 to null', async () => {
+  const stalled: typeof fetch = (_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new DOMException('Timed out', 'AbortError')), { once: true });
+  });
+  await assert.rejects(() => fetchGithubRelease('ggumtak/dayframe', stalled, 20), /Timed out|AbortError/);
+
+  const notFound: typeof fetch = async () => new Response('missing', { status: 404 });
+  assert.equal(await fetchGithubRelease('ggumtak/dayframe', notFound, 100), null);
+
+  const ok: typeof fetch = async () => new Response(JSON.stringify({ tag_name: 'v2.1.0', body: 'Fixes', assets: [] }), { status: 200 });
+  assert.equal((await fetchGithubRelease('ggumtak/dayframe', ok, 100))?.version, '2.1.0');
+});
+
+test('a newer or mandatory APK takes precedence over a pending OTA update', () => {
+  assert.equal(resolveUpdateMode({ available: true, required: false, otaReady: true }), 'apk');
+  assert.equal(resolveUpdateMode({ available: true, required: true, otaReady: true }), 'apk');
+  assert.equal(resolveUpdateMode({ available: false, required: true, otaReady: true }), 'apk');
+  assert.equal(resolveUpdateMode({ available: false, required: false, otaReady: true }), 'ota');
+  assert.equal(resolveUpdateMode({ available: false, required: false, otaReady: false }), 'none');
+});
+
+test('ota failure does not poison checkFailed once the APK version check succeeds cleanly', () => {
+  assert.equal(computeCheckFailed({ queryIsError: false, queryIsSuccess: true, ota: 'failed' }), false);
+  assert.equal(computeCheckFailed({ queryIsError: true, queryIsSuccess: false, ota: 'failed' }), true);
+  assert.equal(computeCheckFailed({ queryIsError: true, queryIsSuccess: false, ota: 'idle' }), true);
+  assert.equal(computeCheckFailed({ queryIsError: false, queryIsSuccess: false, ota: 'failed' }), true);
+  assert.equal(computeCheckFailed({ queryIsError: false, queryIsSuccess: true, ota: 'idle' }), false);
 });

@@ -43,3 +43,26 @@ test('the retired quest rows are no longer synced, and only their local copies c
     assert.equal(isRetiredStorageKey(kept), false, kept);
   }
 });
+
+test('AI review merge guards against missing or empty timestamps instead of comparing "undefined"', () => {
+  const reviewKey = 'dayframe-ai-review-v1';
+  const validLocal: Json = { createdAt: '2026-11-30T10:00:00Z', review: { headline: 'local' } };
+  const validNewerRemote: Json = { createdAt: '2026-12-01T10:00:00Z', review: { headline: 'remote' } };
+  const missingRemote: Json = { review: { headline: 'broken remote' } };
+  const emptyLocal: Json = { createdAt: '   ', review: { headline: 'empty local' } };
+  const generatedRemote: Json = { generatedAt: '2026-12-02T10:00:00Z', review: { headline: 'generated' } };
+
+  // Previously String(undefined) = "undefined" > "2026-..." caused missingRemote to overwrite validLocal!
+  assert.deepEqual(mergeRecord(reviewKey, null, validLocal, missingRemote), validLocal);
+  assert.deepEqual(mergeRecord(reviewKey, null, emptyLocal, validNewerRemote), validNewerRemote);
+  assert.deepEqual(mergeRecord(reviewKey, null, validLocal, validNewerRemote), validNewerRemote);
+  assert.deepEqual(mergeRecord(reviewKey, null, validNewerRemote, validLocal), validNewerRemote);
+  assert.deepEqual(mergeRecord(reviewKey, null, validLocal, generatedRemote), generatedRemote);
+  assert.deepEqual(mergeRecord(reviewKey, null, emptyLocal, missingRemote), emptyLocal);
+});
+
+test('unpack recovers safely from corrupt JSON and non-object diary blobs', () => {
+  assert.deepEqual(unpack('dayframe-ai-review-v1', '{not valid json'), {});
+  assert.deepEqual(unpack(diaryKey, '["not","an","object"]'), {});
+  assert.deepEqual(unpack(diaryKey, 'broken-json'), {});
+});

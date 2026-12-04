@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  addDone, doneKey, isSettled, MIN_FOCUS_SECONDS, parsePending, PENDING_KEEP_MS, plannedSeconds, prunePending,
+  addDone, doneKey, isSettled, MIN_FOCUS_SECONDS, parsePending, PENDING_KEEP_MS, plannedSeconds, prunePending, reconcileCheckpoint,
 } from './pending.ts';
 
 const ids = () => {
@@ -51,4 +51,21 @@ test('the stored queue survives a round trip and drops what is malformed', () =>
   assert.deepEqual(parsePending(JSON.stringify([{ id: 'read' }, null, 3])), []);
   assert.deepEqual(parsePending('not json'), []);
   assert.deepEqual(parsePending(null), []);
+});
+
+test('reconcileCheckpoint never duplicates or drops remaining entries across settled, partial, and deleted steps', () => {
+  const initial = addDone([], [
+    { id: 'a', startedAt: 0, endedAt: 100_000, seconds: 100 },
+    { id: 'deleted', startedAt: 100_000, endedAt: 200_000, seconds: 100 },
+    { id: 'b', startedAt: 200_000, endedAt: 300_000, seconds: 100 },
+  ], ids());
+  const now = 400_000;
+  // Step 0 partially settled (checked, focus pending offline).
+  const processed = [{ ...initial[0], checked: true }];
+  assert.deepEqual(reconcileCheckpoint(processed, initial, 0, now).map((e) => e.id), ['a', 'deleted', 'b']);
+  // Step 1 deleted (not pushed to processed): cleanly dropped while keeping step 0 and unprocessed step 2.
+  assert.deepEqual(reconcileCheckpoint(processed, initial, 1, now).map((e) => e.id), ['a', 'b']);
+  // Step 2 fully settled: pruned immediately, leaving only step 0.
+  processed.push({ ...initial[2], checked: true, focusStarted: true, focusDone: true });
+  assert.deepEqual(reconcileCheckpoint(processed, initial, 2, now).map((e) => e.id), ['a']);
 });

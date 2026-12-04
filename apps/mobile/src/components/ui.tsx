@@ -1,9 +1,9 @@
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
-import { type ComponentProps, createContext, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Children, type ComponentProps, createContext, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, type PressableProps, type StyleProp, StyleSheet, Switch, Text, type TextProps,
-  type TextStyle, View, type ViewStyle,
+  type TextStyle, useWindowDimensions, View, type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
@@ -310,13 +310,15 @@ export function Card({ children, style }: { children: ReactNode; style?: StylePr
  * swipe actions stay inside the row. Instead, 10 dp of padding above the first row and below the last keeps the square
  * rows (and their pressed, selected and swipe colours) clear of the rounded corners.
  */
-export function SectionCard({ children, style, title, titleTone, count, action, header, flush }: {
+export function SectionCard({ children, style, title, titleTone, count, action, header, flush, folded }: {
   children?: ReactNode; style?: StyleProp<ViewStyle>;
   title?: string; titleTone?: Tone; count?: number | string; action?: ReactNode;
   /** A custom first line instead of `title` (a fold button, the overdue bar). */
   header?: ReactNode;
   /** Edge to edge with the screen (a pane that is already inset). */
   flush?: boolean;
+  /** Explicit folded hint when a non-visual sibling (e.g. a Modal) sits inside `children`. */
+  folded?: boolean;
 }) {
   const { colors } = useTheme();
   // Raised over the cards beside it while a row of its sortable list is lifted (SortableList), so the row is drawn
@@ -332,13 +334,16 @@ export function SectionCard({ children, style, title, titleTone, count, action, 
       if (liftCountRef.current === 0) setLifted(false);
     }
   }, []);
+  const hasHeader = Boolean(header || title);
+  const hasBody = Children.toArray(children).length > 0;
+  const isFolded = folded ?? (hasHeader && !hasBody);
   return (
     <OnCardContext.Provider value><SortLiftContext.Provider value={onLift}>
       <View
         style={[
           styles.sectionCard,
           { backgroundColor: colors.surface, borderColor: colors.border },
-          (header || title) ? styles.sectionCardHeaded : null,
+          hasHeader ? (isFolded ? styles.sectionCardFolded : styles.sectionCardHeaded) : null,
           flush && { marginHorizontal: 0 },
           style,
           lifted && styles.liftedCard,
@@ -534,7 +539,9 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
   const { colors, isDark } = useTheme();
   const { reduced, sheetDuration } = useMotion();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const { sheet } = useLayout();
+  const maxSheetHeight = Math.min(sheet.maxHeight, Math.max(240, windowHeight - insets.top - space.xl));
   const [rendered, setRendered] = useState(visible);
   const sheetHeightRef = useRef(DEFAULT_SHEET_HEIGHT);
   const sheetHeight = useSharedValue(DEFAULT_SHEET_HEIGHT);
@@ -549,7 +556,7 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
   });
 
   if (visible && !rendered) setRendered(true);
-  if (!visible && rendered && sheetDuration === 0) setRendered(false);
+  if (!visible && rendered && (sheetDuration === 0 || reduced)) setRendered(false);
 
   useEffect(() => {
     if (closeTimer.current) {
@@ -563,7 +570,7 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
       return;
     }
     const distance = Math.max(sheetHeightRef.current, DEFAULT_SHEET_HEIGHT);
-    if (!rendered || sheetDuration === 0) {
+    if (!rendered || sheetDuration === 0 || reduced) {
       backdropOpacity.set(0);
       translateY.set(distance);
       return;
@@ -653,14 +660,14 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
               }}
               style={[
                 styles.sheet,
-                { backgroundColor: colors.surfaceElevated, paddingBottom: insets.bottom + space.lg, maxHeight: sheet.maxHeight },
+                { backgroundColor: colors.surfaceElevated, paddingBottom: insets.bottom + space.lg, maxHeight: maxSheetHeight },
                 // Light sheets are nearly the colour of the cards under them: a soft lift sets them apart.
                 isDark ? { borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border } : elevation(colors, 2),
                 sheet.maxWidth === undefined ? null : { maxWidth: sheet.maxWidth, width: '100%', alignSelf: 'center' },
                 sheetMotion,
               ]}>
               {rendered ? (
-                <FrozenSheetContent visible={visible} drag={drag} title={title} grabberColor={colors.border}>
+                <FrozenSheetContent visible={visible} drag={drag} title={title} grabberColor={colors.control}>
                   {children}
                 </FrozenSheetContent>
               ) : null}
@@ -744,11 +751,14 @@ export function Row({ icon, leading, label, detail, onPress, tone = 'default', t
   const color = tone === 'danger' ? colors.danger : colors.text;
   return (
     <Pressable
-      accessibilityRole={onPress ? 'button' : undefined} accessibilityLabel={label} disabled={!onPress} onPress={onPress}
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={detail ? `${label}, ${detail}` : label}
+      disabled={!onPress}
+      onPress={onPress}
       style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surfaceMuted }]}>
       {leading ?? (icon ? <Icon name={icon} size={20} color={tone === 'danger' ? colors.danger : colors.textMuted} /> : null)}
-      <Text style={[type.body as TextStyle, { color, flex: 1 }]} numberOfLines={1}>{label}</Text>
-      {detail ? <Txt variant="small" tone="muted" numberOfLines={1}>{detail}</Txt> : null}
+      <Text style={[type.body as TextStyle, styles.rowLabel, { color }]} numberOfLines={1}>{label}</Text>
+      {detail ? <Txt variant="small" tone="muted" numberOfLines={1} style={styles.rowDetail}>{detail}</Txt> : null}
       {trailing}
     </Pressable>
   );
@@ -779,8 +789,10 @@ const styles = StyleSheet.create({
   sectionCard: {
     marginHorizontal: CARD_INSET, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, paddingVertical: CORNER_CLEARANCE,
   },
-  // A header line (no background of its own) fills the top corners, so it needs less room above it.
-  sectionCardHeaded: { paddingTop: 4 },
+  // A header line (no background of its own) sits near the top corners with balanced breathing room;
+  // when folded (no body rows), top and bottom match so the header sits vertically centered.
+  sectionCardHeaded: { paddingTop: 6 },
+  sectionCardFolded: { paddingTop: 6, paddingBottom: 6 },
   liftedCard: { zIndex: 10 },
   cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 38 },
   divider: { height: StyleSheet.hairlineWidth },
@@ -802,10 +814,12 @@ const styles = StyleSheet.create({
   sheet: {
     borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, paddingHorizontal: space.lg, paddingTop: space.sm, flexShrink: 1,
   },
-  handleArea: { paddingTop: 6, minHeight: 32 },
+  handleArea: { paddingTop: 8, minHeight: 36 },
   handleAreaUntitled: { paddingTop: 8, paddingBottom: space.md, minHeight: 36, justifyContent: 'center' },
-  grabber: { alignSelf: 'center', width: 28, height: 4, borderRadius: 2, marginBottom: space.md },
+  grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, marginBottom: space.md, opacity: 0.45 },
   grabberUntitled: { marginBottom: 0 },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52 },
+  rowLabel: { flex: 1, minWidth: 0 },
+  rowDetail: { flexShrink: 1, maxWidth: '45%', textAlign: 'right' },
   selectBox: { borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
 });

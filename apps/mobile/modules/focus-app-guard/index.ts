@@ -14,6 +14,8 @@ interface FocusGuard {
   listApps?(): InstalledApp[];
   /** `stepsJson`: `[{ id, name, app, seconds }]`; `allowed`: packages that may be opened during the run. */
   routineStart?(stepsJson: string, allowed: string[]): void;
+  /** Appends routines to the run in progress without interrupting the current step or quiet mode (missing before this build). */
+  routineAppend?(stepsJson: string): void;
   /** The 허용 앱 list changed or finished loading: the run in progress follows it (missing before this build). */
   routineAllow?(allowed: string[]): void;
   /** Finishes the routine in progress and moves on to the next one. */
@@ -38,6 +40,10 @@ interface FocusGuard {
   setQuietMode?(mode: string): void;
   /** The focus stretch in progress ends at this instant; 0: none, paused or on a break (missing before this build). */
   setFocusQuietUntil?(epochMs: number): void;
+  /** Keeps notifications quiet until today's remaining routines are done; 0 releases (missing before this build). */
+  setDayQuietUntil?(epochMs: number): void;
+  /** Keeps chosen apps blocked until today's remaining routines are done; 0 releases (missing before this build). */
+  setDayBlockUntil?(epochMs: number): void;
   /**
    * How 집중 · 루틴 중 알림 works on this phone now: `mirror` (Do Not Disturb, with Dayframe alerting for allowed apps),
    * `hide` (no Do Not Disturb access: other apps' notifications are put away as they arrive), `dnd` or `off`.

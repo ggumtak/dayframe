@@ -6,7 +6,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import type { Project, Tag, Task } from '../../lib/shared';
 import type { SavedFilter } from '../tasks/savedFiltersLogic.ts';
 
-import { activeDrawerKey, drawerSections, listCounts, openRoots, orderProjects } from './model.ts';
+import { activeDrawerKey, drawerSections, formatTagQuery, listCounts, openRoots, orderProjects } from './model.ts';
 
 const zone = 'Asia/Seoul';
 // 2026-12-02 10:00 in Seoul.
@@ -98,10 +98,30 @@ test('the row for the screen in front is marked', () => {
   assert.equal(activeDrawerKey('index', null, 'list'), 'today');
   assert.equal(activeDrawerKey('index', null, 'matrix'), 'matrix');
   assert.equal(activeDrawerKey('upcoming', 'w', null), 'upcoming');
+  assert.equal(activeDrawerKey('completed', 'w', null), 'completed');
   assert.equal(activeDrawerKey('inbox', null, null), 'inbox');
   assert.equal(activeDrawerKey('inbox', 'all', null), 'all');
   assert.equal(activeDrawerKey('inbox', 'w', null), 'list:w');
   assert.equal(activeDrawerKey('inbox', 'view:f1', null), 'filter:f1');
   assert.equal(activeDrawerKey('habits', 'w', null), null);
   assert.equal(activeDrawerKey(undefined, null, null), null);
+
+  // Deleted project or saved filter scope falls back to 미분류, matching 목록's effectiveScope.
+  const known = { projectIds: new Set(['w']), filterIds: new Set(['f1']) };
+  assert.equal(activeDrawerKey('inbox', 'w', null, known), 'list:w');
+  assert.equal(activeDrawerKey('inbox', 'deleted-list', null, known), 'inbox');
+  assert.equal(activeDrawerKey('inbox', 'view:f1', null, known), 'filter:f1');
+  assert.equal(activeDrawerKey('inbox', 'view:deleted-filter', null, known), 'inbox');
+  // While projects are still loading (projectIds omitted), keep the stored list key without flickering.
+  assert.equal(activeDrawerKey('inbox', 'w', null, { filterIds: new Set() }), 'list:w');
+});
+
+test('formatTagQuery quotes tag names with spaces or punctuation so search parses them as one tag token', () => {
+  assert.equal(formatTagQuery('건강'), '@건강');
+  assert.equal(formatTagQuery('work-1'), '@work-1');
+  assert.equal(formatTagQuery('deep work'), '@"deep work"');
+  assert.equal(formatTagQuery('Q1/목표'), '@"Q1/목표"');
+  assert.equal(formatTagQuery('할 일 (중요)'), '@"할 일 (중요)"');
+  assert.equal(formatTagQuery('a,b'), '@"a,b"');
+  assert.equal(formatTagQuery('  '), '');
 });

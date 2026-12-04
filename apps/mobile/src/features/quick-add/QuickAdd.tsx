@@ -2,14 +2,14 @@ import { router, useSegments } from 'expo-router';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BackHandler, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, type StyleProp, StyleSheet,
-  TextInput, type TextInputInstance, View, type ViewStyle,
+  TextInput, type TextInputInstance, useWindowDimensions, View, type ViewStyle,
 } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeOut, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AiIcon } from '@/components/AiIcon';
 import { MonthCalendar } from '@/components/MonthCalendar';
-import { Chip, Icon, IconButton, type IconName, Row, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, Icon, IconButton, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { useNewTaskDate } from '@/data/session';
 import { nextPosition, useProjects, useSections, useSubtaskProgress, useTags, useTaskActions, useTaskIndex } from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai/routes';
@@ -32,24 +32,26 @@ import { useStartChoices } from '@/features/tasks/StartAfter';
 import type { TaskLink } from '@/features/tasks/taskChain';
 import { setTaskLink } from '@/features/tasks/taskLinks';
 import { TemplatesSheet } from '@/features/tasks/TemplatesSheet';
+import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
 import {
-  describeRecurrence, deviceTimeZone, dueDate, formatDue, formatDurationMinutes, instantFor, logicalToday,
-  type PlainDate, Temporal,
+  describeRecurrence, deviceTimeZone, dueDate, dueMinutes, formatDue, formatDurationMinutes, formatTime, instantFor,
+  logicalToday, type PlainDate, Temporal,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { useLayout } from '@/lib/layoutContext';
+import { registerAccountStoreReset } from '@/lib/localStore';
 import { datePhrase } from '@/lib/occurrences';
 import { analyzeTask, type Priority, type TaskAnalysis, type TaskToken } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { elevation, radius, space, type, useTheme } from '@/theme';
+import { elevation, priorityTone, radius, space, type, useMotion, useTheme } from '@/theme';
 
 import { HighlightInput, type PillPalette } from './HighlightInput';
 import { parseErrorMessage } from './messages';
-import { onShownDay } from './shownDay';
+import { hasAnchoredDate, onShownDay } from './shownDay';
 import {
-  activeMention, applyMention, applyPriority, applyProject, applyScheduleWord, matchNames, parseChecklistLines,
-  removeTokens, toggleTag,
+  activeMention, applyMention, applyPresetTokens, applyPriority, applyProject, applyScheduleWord, clearDuration,
+  matchNames, parseChecklistEntries, removeChecklistEntry, removeTokens, toggleTag,
 } from './suggest';
 
 export const TAB_BAR_HEIGHT = 58;
@@ -58,6 +60,41 @@ export const FAB_SIZE = 58;
 export const FAB_MARGIN = space.lg;
 /** Bottom content padding for every scrolling list on a screen with the FAB, so its last row clears the button. */
 export const FAB_CLEARANCE = FAB_SIZE + FAB_MARGIN + space.lg;
+
+/** Preserves an accidentally dismissed unsent QuickAdd draft in memory for a short window. */
+const DRAFT_TTL_MS = 10 * 60 * 1000;
+interface SavedQuickAddDraft {
+  text: string;
+  notes: string;
+  showNotes: boolean;
+  plainText: boolean;
+  checklistMode: boolean;
+  undated: boolean;
+  reminderChoice?: TaskReminder;
+  afterChoice?: TaskLink;
+  parentTaskId?: string;
+  savedAt: number;
+}
+let savedDraft: SavedQuickAddDraft | null = null;
+function saveQuickAddDraft(draft: SavedQuickAddDraft | null): void {
+  savedDraft = draft;
+}
+function clearSavedQuickAddDraft(): void {
+  savedDraft = null;
+}
+registerAccountStoreReset(() => {
+  savedDraft = null;
+});
+
+function takeRestorableDraft(defaults: QuickAddDefaults): SavedQuickAddDraft | null {
+  if (!savedDraft || defaults.initialText) return null;
+  if (Date.now() - savedDraft.savedAt > DRAFT_TTL_MS) {
+    savedDraft = null;
+    return null;
+  }
+  if ((savedDraft.parentTaskId ?? undefined) !== (defaults.parentTaskId ?? undefined)) return null;
+  return savedDraft;
+}
 
 /** Where a new task lands unless the text says otherwise. */
 export interface QuickAddDefaults {
@@ -97,9 +134,22 @@ export const useQuickAdd = () => useContext(QuickAddContext);
 type OpenPane = null | 'calendar' | 'project' | 'tag' | 'priority' | 'reminder' | 'after' | 'more';
 
 const quickTimePresets = [
-  { label: '오전 9시', word: '오전 9시' },
-  { label: '오후 2시', word: '오후 2시' },
-  { label: '저녁 7시', word: '저녁 7시' },
+  { label: '오전 9시', word: '오전 9시', minutes: 9 * 60 },
+  { label: '오후 2시', word: '오후 2시', minutes: 14 * 60 },
+  { label: '저녁 7시', word: '저녁 7시', minutes: 19 * 60 },
+] as const;
+
+const quickDurationPresets = [
+  { label: '15분', word: '15분간', minutes: 15 },
+  { label: '30분', word: '30분간', minutes: 30 },
+  { label: '1시간', word: '1시간 동안', minutes: 60 },
+] as const;
+
+const quickRepeatPresets = [
+  { label: '매일', word: '매일', rule: 'FREQ=DAILY' },
+  { label: '평일', word: '평일마다', rule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR' },
+  { label: '매주', word: '매주', rule: 'FREQ=WEEKLY' },
+  { label: '매월', word: '매월', rule: 'FREQ=MONTHLY' },
 ] as const;
 
 const timedQuickReminders: { value: TaskReminder | undefined; label: string }[] = [
@@ -148,34 +198,55 @@ function analyzeDraft(text: string, timezone: string, isMultiLine: boolean, plai
   }
 }
 
-function presetMetaFor(preset: string, timezone: string): { icon: IconName; isDate: boolean } {
-  if (preset.startsWith('#')) return { icon: 'hash', isDate: false };
-  if (preset.startsWith('@')) return { icon: 'tag', isDate: false };
+interface PresetMeta {
+  icon: IconName;
+  kinds: Set<TaskToken['kind']>;
+  projectName: string | null;
+  tagNames: string[];
+}
+
+function presetMetaFor(preset: string, timezone: string): PresetMeta {
+  const trimmed = preset.trim();
+  if (trimmed.startsWith('#')) {
+    return { icon: 'hash', kinds: new Set(['project']), projectName: trimmed.slice(1).replace(/^"|"$/g, ''), tagNames: [] };
+  }
+  if (trimmed.startsWith('@')) {
+    return { icon: 'tag', kinds: new Set(['tag']), projectName: null, tagNames: [trimmed.slice(1).replace(/^"|"$/g, '')] };
+  }
   try {
-    const { tokens } = analyzeTask({ text: '작업 ' + preset, timezone }, { draft: true });
+    const { task, tokens } = analyzeTask({ text: '작업 ' + trimmed, timezone }, { draft: true });
+    const kinds = new Set(tokens.map((token) => token.kind));
     const kind = tokens[0]?.kind;
-    const isDate = tokens.some((token) => token.kind === 'date');
+    let icon: IconName = 'zap';
     if (kind === 'date') {
-      return { icon: preset.includes('내일') ? 'sunrise' : preset.includes('주말') ? 'coffee' : 'sun', isDate: true };
-    }
-    if (kind === 'time') return { icon: 'clock', isDate };
-    if (kind === 'duration') return { icon: 'watch', isDate };
-    if (kind === 'recurrence') return { icon: 'repeat', isDate };
-    if (kind === 'priority') return { icon: 'flag', isDate };
-    if (kind === 'project') return { icon: 'hash', isDate };
-    if (kind === 'tag') return { icon: 'tag', isDate };
+      icon = trimmed.includes('내일') ? 'sunrise' : trimmed.includes('주말') ? 'coffee' : 'sun';
+    } else if (kind === 'time') icon = 'clock';
+    else if (kind === 'duration') icon = 'watch';
+    else if (kind === 'recurrence') icon = 'repeat';
+    else if (kind === 'priority') icon = 'flag';
+    else if (kind === 'project') icon = 'hash';
+    else if (kind === 'tag') icon = 'tag';
+    return { icon, kinds, projectName: task.project, tagNames: task.tags };
   } catch {
     // Fall back to neutral quick icon.
   }
-  return { icon: 'zap', isDate: false };
+  return { icon: 'zap', kinds: new Set(), projectName: null, tagNames: [] };
+}
+
+interface PillToneColors {
+  background: string;
+  border: string;
+  foreground: string;
+  icon: string;
 }
 
 function EditablePill({
-  icon, label, active, onEdit, onClear, editLabel, clearLabel,
+  icon, label, active, toneColors, onEdit, onClear, editLabel, clearLabel,
 }: {
   icon?: IconName;
   label: string;
   active?: boolean;
+  toneColors?: PillToneColors;
   /** Absent for a pill that only shows a parsed value (its x still clears it). */
   onEdit?: () => void;
   onClear?: () => void;
@@ -183,13 +254,18 @@ function EditablePill({
   clearLabel?: string;
 }) {
   const { colors } = useTheme();
+  const bg = toneColors ? toneColors.background : (active ? colors.accentSoft : colors.surfaceMuted);
+  const border = toneColors ? toneColors.border : (active ? colors.accent : colors.border);
+  const fg = toneColors ? toneColors.foreground : (active ? colors.accentText : colors.text);
+  const iconFg = toneColors ? toneColors.icon : (active ? colors.accentText : colors.textMuted);
+  const closeFg = toneColors ? toneColors.foreground : (active ? colors.accentText : colors.textFaint);
   return (
     <View
       style={[
         styles.editablePill,
         {
-          borderColor: active ? colors.accent : colors.border,
-          backgroundColor: active ? colors.accentSoft : colors.surfaceMuted,
+          borderColor: border,
+          backgroundColor: bg,
         },
       ]}>
       <Pressable
@@ -201,8 +277,8 @@ function EditablePill({
           onEdit?.();
         }}
         style={({ pressed }) => [styles.editablePillMain, { opacity: pressed ? 0.65 : 1 }]}>
-        {icon ? <Icon name={icon} size={12} color={active ? colors.accentText : colors.textMuted} /> : null}
-        <Txt variant="caption" tone={active ? 'accent' : 'default'} style={{ fontWeight: '600' }} numberOfLines={1}>
+        {icon ? <Icon name={icon} size={12} color={iconFg} /> : null}
+        <Txt variant="caption" style={{ color: fg, fontWeight: '600' }} numberOfLines={1}>
           {label}
         </Txt>
       </Pressable>
@@ -216,7 +292,7 @@ function EditablePill({
             onClear();
           }}
           style={({ pressed }) => [styles.editablePillClose, { opacity: pressed ? 0.5 : 1 }]}>
-          <Icon name="x" size={12} color={active ? colors.accentText : colors.textFaint} />
+          <Icon name="x" size={12} color={closeFg} />
         </Pressable>
       ) : null}
     </View>
@@ -230,6 +306,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   onOpenTemplates: (context: { projectId?: string | null; sectionId?: string | null; dueToday?: boolean }) => void;
 }) {
   const { colors, isDark } = useTheme();
+  const { reduced } = useMotion();
+  const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { keyboardMode, blurActiveInput } = useKeyboard();
   useScreenContext('quick-add');
@@ -239,24 +317,30 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const input = useRef<TextInputInstance>(null);
   const notesInput = useRef<TextInputInstance>(null);
   const notesFocusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stickyPrefixRef = useRef('');
 
-  const [text, setText] = useState(defaults.initialText ?? '');
+  const [restored] = useState<SavedQuickAddDraft | null>(() => takeRestorableDraft(defaults));
+  const [text, setText] = useState(defaults.initialText ?? restored?.text ?? '');
   const [cursor, setCursor] = useState<number | null>(null);
-  const [notes, setNotes] = useState('');
-  const [showNotes, setShowNotes] = useState(false);
-  const [plainText, setPlainText] = useState(false);
-  const [checklistMode, setChecklistMode] = useState(defaults.initialMode === 'checklist' && !defaults.parentTaskId);
+  const [notes, setNotes] = useState(restored?.notes ?? '');
+  const [showNotes, setShowNotes] = useState(restored?.showNotes ?? false);
+  const [plainText, setPlainText] = useState(restored?.plainText ?? false);
+  const [checklistMode, setChecklistMode] = useState(
+    !defaults.parentTaskId && (defaults.initialMode === 'checklist' || (!defaults.initialMode && (restored?.checklistMode ?? false))),
+  );
   const [added, setAdded] = useState(0);
   const [lastAdded, setLastAdded] = useState<{ ids: string[]; title: string; count: number } | null>(null);
   const [openPane, setOpenPane] = useState<OpenPane>(null);
+  const [customTimeOpen, setCustomTimeOpen] = useState(false);
+  const [customTimeText, setCustomTimeText] = useState('');
   const [suggestionIndex, setSuggestionIndex] = useState(0);
   const [calendarCursor, setCalendarCursor] = useState<PlainDate | null>(null);
   const [calendarMonth, setCalendarMonth] = useState<Temporal.PlainYearMonth | null>(null);
   const [chosenSectionId, setChosenSectionId] = useState<string | null | undefined>(defaults.sectionId);
-  const [reminderChoice, setReminderChoice] = useState<TaskReminder | undefined>(undefined);
+  const [reminderChoice, setReminderChoice] = useState<TaskReminder | undefined>(restored?.reminderChoice);
   // "명상하기 완료 후": the task or habit this one starts after, saved beside the task once it is created.
-  const [afterChoice, setAfterChoice] = useState<TaskLink | undefined>(undefined);
-  const [undated, setUndated] = useState(false);
+  const [afterChoice, setAfterChoice] = useState<TaskLink | undefined>(restored?.afterChoice);
+  const [undated, setUndated] = useState(restored?.undated ?? false);
   const [clearedDefaultProject, setClearedDefaultProject] = useState(false);
   const [keepOpenOverride, setKeepOpenOverride] = useState<boolean | null>(defaults.initialKeepOpen ?? null);
 
@@ -282,7 +366,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     return candidate;
   }, [parent, clearedDefaultProject, defaults.projectId, personalPrefs.quickAddDefaultProjectId, projects]);
 
-  const multiLines = useMemo(() => (text.includes('\n') ? parseChecklistLines(text) : []), [text]);
+  const checklistEntries = useMemo(() => (text.includes('\n') ? parseChecklistEntries(text) : []), [text]);
+  const multiLines = useMemo(() => checklistEntries.map((entry) => entry.text), [checklistEntries]);
   const isMultiLine = multiLines.length >= 2;
   const firstLine = useMemo(() => {
     const idx = text.indexOf('\n');
@@ -312,23 +397,39 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   /** The day 할 일 shows when it is not today (a time typed without a date goes there), else null. */
   const shownDay = defaults.dueDate ? defaultDate : null;
   const typedDate = !!analysis?.tokens.some((token) => token.kind === 'date');
-  const draftDue = onShownDay(draft?.due_at ?? null, draft?.all_day ?? true, typedDate, shownDay, timezone);
+  const typedTime = !!analysis?.tokens.some((token) => token.kind === 'time');
+  const typedPriority = !!analysis?.tokens.some((token) => token.kind === 'priority');
+  const typedDuration = !!analysis?.tokens.some((token) => token.kind === 'duration');
+  const typedRecurrence = !!analysis?.tokens.some((token) => token.kind === 'recurrence');
+  const anchoredDate = !!hasAnchoredDate(analysis?.tokens);
+  const draftDue = onShownDay(draft?.due_at ?? null, draft?.all_day ?? true, anchoredDate, shownDay, timezone);
   const draftPlainDate = draftDue ? dueDate({ due_at: draftDue, timezone }) : (defaultsToToday && !undated ? defaultDate : null);
-  const startChoices = useStartChoices(undefined, draftPlainDate?.toString() ?? null);
+  const draftDateKey = draftPlainDate?.toString() ?? null;
+  const startChoices = useStartChoices(undefined, draftDateKey);
   const afterName = afterChoice
     ? startChoices.find((choice) => choice.link.kind === afterChoice.kind && choice.link.id === afterChoice.id)?.name
     : undefined;
+  const validAfterChoice = afterName ? afterChoice : undefined;
+
+  // Clear task-based start-after choice when the draft's date shifts away from a day where that task exists.
+  const [trackedDateKey, setTrackedDateKey] = useState<string | null>(draftDateKey);
+  if (trackedDateKey !== draftDateKey) {
+    setTrackedDateKey(draftDateKey);
+    if (afterChoice?.kind === 'task' && (!draftDateKey || !startChoices.some((c) => c.link.kind === 'task' && c.link.id === afterChoice.id))) {
+      setAfterChoice(undefined);
+    }
+  }
 
   useEffect(() => {
-    const length = defaults.initialText?.length ?? 0;
-    if (!length) return;
+    const initialLen = (defaults.initialText ?? restored?.text)?.length ?? 0;
+    if (!initialLen) return;
     const timer = setTimeout(() => {
       const field = input.current as unknown as { setSelection?: (a: number, b: number) => void; setSelectionRange?: (a: number, b: number) => void } | null;
-      if (typeof field?.setSelection === 'function') field.setSelection(length, length);
-      else field?.setSelectionRange?.(length, length);
+      if (typeof field?.setSelection === 'function') field.setSelection(initialLen, initialLen);
+      else field?.setSelectionRange?.(initialLen, initialLen);
     }, 60);
     return () => clearTimeout(timer);
-  }, [defaults.initialText]);
+  }, [defaults.initialText, restored?.text]);
 
   useEffect(() => () => {
     if (notesFocusTimer.current) {
@@ -337,27 +438,89 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
   }, []);
 
-  useEffect(() => {
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      onClose();
-      return true;
-    });
-    return () => back.remove();
-  }, [onClose]);
-
-  const recognised = { background: colors.accentSoft, foreground: colors.accentText };
-  const palette: PillPalette = { schedule: recognised, project: recognised, tag: recognised, priority: recognised };
-
-  const closePane = () => {
+  const closePane = useCallback(() => {
     setOpenPane(null);
+    setCustomTimeOpen(false);
+    setCustomTimeText('');
     setCalendarCursor(null);
     setCalendarMonth(null);
-  };
+  }, []);
 
-  const closeSheet = () => {
+  const draftSnapshotRef = useRef({
+    text, notes, showNotes, plainText, checklistMode, undated, reminderChoice, afterChoice: validAfterChoice, parentTaskId: defaults.parentTaskId,
+  });
+  useEffect(() => {
+    draftSnapshotRef.current = {
+      text, notes, showNotes, plainText, checklistMode, undated, reminderChoice, afterChoice: validAfterChoice, parentTaskId: defaults.parentTaskId,
+    };
+  });
+
+  const closeSheet = useCallback((preserveDraft = true) => {
+    const snap = draftSnapshotRef.current;
+    const hasUnsentText = !!snap.text.trim() && snap.text !== stickyPrefixRef.current;
+    const hasUnsentNotes = !!snap.notes.trim();
+    if (preserveDraft && (hasUnsentText || hasUnsentNotes)) {
+      saveQuickAddDraft({
+        text: snap.text,
+        notes: snap.notes,
+        showNotes: snap.showNotes,
+        plainText: snap.plainText,
+        checklistMode: snap.checklistMode,
+        undated: snap.undated,
+        reminderChoice: snap.reminderChoice,
+        afterChoice: snap.afterChoice,
+        parentTaskId: snap.parentTaskId,
+        savedAt: Date.now(),
+      });
+    } else {
+      clearSavedQuickAddDraft();
+    }
     blurActiveInput();
     Keyboard.dismiss();
     onClose();
+  }, [blurActiveInput, onClose]);
+
+  const clearDraft = () => {
+    haptic.tap();
+    clearSavedQuickAddDraft();
+    stickyPrefixRef.current = '';
+    setText('');
+    setCursor(null);
+    setNotes('');
+    setShowNotes(false);
+    setPlainText(false);
+    setUndated(false);
+    setReminderChoice(undefined);
+    setAfterChoice(undefined);
+    closePane();
+    input.current?.focus();
+  };
+
+  useEffect(() => {
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (customTimeOpen) {
+        setCustomTimeOpen(false);
+        setCustomTimeText('');
+        return true;
+      }
+      if (openPane !== null) {
+        closePane();
+        input.current?.focus();
+        return true;
+      }
+      closeSheet(true);
+      return true;
+    });
+    return () => back.remove();
+  }, [openPane, customTimeOpen, closePane, closeSheet]);
+
+  const recognised = { background: colors.accentSoft, foreground: colors.accentText };
+  const draftPriorityTone = draft && draft.priority < 4 ? priorityTone(colors, draft.priority) : null;
+  const palette: PillPalette = {
+    schedule: recognised,
+    project: recognised,
+    tag: recognised,
+    priority: draftPriorityTone ? { background: draftPriorityTone.soft, foreground: draftPriorityTone.text } : recognised,
   };
 
   const toggleKeepOpen = () => {
@@ -415,10 +578,10 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       try {
         const res = analyzeTask({ text: rawLine, timezone });
         if (res.task.title) {
-          // On another day of 할 일, a time typed without a date is on that day.
+          // On another day of 할 일, a clock time typed without a date is on that day (relative times stay anchored to now).
           parsedLine = {
             ...res.task,
-            due_at: onShownDay(res.task.due_at, res.task.all_day, res.tokens.some((token) => token.kind === 'date'), shownDay, timezone),
+            due_at: onShownDay(res.task.due_at, res.task.all_day, hasAnchoredDate(res.tokens), shownDay, timezone),
           };
         }
       } catch {
@@ -458,13 +621,15 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     if (lineReminder !== undefined && !overrideParentId) {
       setTaskReminder(id, lineReminder);
     }
-    if (afterChoice && !targetParentId) setTaskLink(id, afterChoice);
+    if (validAfterChoice && !targetParentId) setTaskLink(id, validAfterChoice);
     return id;
   };
 
   const afterSubmit = (createdIds: string[], summaryTitle: string, countAdded: number, toastMessage?: string) => {
     haptic.success();
+    clearSavedQuickAddDraft();
     const stickyPrefix = isKeepOpenOn ? buildStickyPrefix() : '';
+    stickyPrefixRef.current = stickyPrefix;
     setText(stickyPrefix);
     setCursor(stickyPrefix.length || null);
     setNotes('');
@@ -485,7 +650,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       setLastAdded({ ids: createdIds, title: summaryTitle, count: countAdded });
       input.current?.focus();
     } else {
-      closeSheet();
+      closeSheet(false);
     }
   };
 
@@ -534,7 +699,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
     const title = plainTitle || parsed!.title;
     const fallbackToday = !(parsed?.due_at) && defaultsToToday && !undated;
-    const parsedDue = onShownDay(parsed?.due_at ?? null, parsed?.all_day ?? true, typedDate, shownDay, timezone);
+    const parsedDue = onShownDay(parsed?.due_at ?? null, parsed?.all_day ?? true, anchoredDate, shownDay, timezone);
     const due_at = fallbackToday ? instantFor(defaultDate, null, timezone) : parsedDue;
     const allDay = fallbackToday ? true : (parsed?.all_day ?? true);
     const isTimed = !!due_at && !allDay;
@@ -567,7 +732,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     if (savedReminder !== undefined) {
       setTaskReminder(createdId, savedReminder);
     }
-    if (afterChoice && !parent) setTaskLink(createdId, afterChoice);
+    if (validAfterChoice && !parent) setTaskLink(createdId, validAfterChoice);
     afterSubmit([createdId], title, 1, isKeepOpenOn ? undefined : `‘${title}’${josa(title, '을/를')} 추가했습니다.`);
   };
 
@@ -594,7 +759,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     setPlainText(false);
     closePane();
     if (pickedDate === null) {
-      updateAnalysisLine((current, lineTokens) => removeTokens(current, lineTokens, (t) => t.kind === 'date' || t.kind === 'time'));
+      updateAnalysisLine((current, lineTokens) => removeTokens(current, lineTokens, (t) => t.kind === 'date' || t.kind === 'time' || t.kind === 'recurrence'));
       setUndated(true);
     } else {
       setUndated(false);
@@ -607,10 +772,42 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const applyPickedTime = (word: string | null) => {
     haptic.tap();
     setPlainText(false);
+    setCustomTimeOpen(false);
+    setCustomTimeText('');
     if (word === null) {
       updateAnalysisLine((current, lineTokens) => removeTokens(current, lineTokens, (t) => t.kind === 'time'));
     } else {
       updateAnalysisLine((current, lineTokens) => applyScheduleWord(current, word, 'time', lineTokens));
+    }
+  };
+
+  const parsedCustomTime = customTimeOpen ? parseTimeInput(customTimeText) : null;
+  const applyCustomTime = () => {
+    if (parsedCustomTime === null) {
+      haptic.warning();
+      return;
+    }
+    applyPickedTime(timeInputText(parsedCustomTime, personalPrefs.timeFormat));
+  };
+
+  const applyPickedDuration = (word: string | null, minutes?: number) => {
+    haptic.tap();
+    setPlainText(false);
+    if (word === null || (minutes !== undefined && draft?.duration_minutes === minutes)) {
+      updateAnalysisLine((current, lineTokens) => clearDuration(current, lineTokens));
+    } else {
+      updateAnalysisLine((current, lineTokens) => applyScheduleWord(current, word, 'duration', lineTokens));
+    }
+  };
+
+  const applyPickedRepeat = (word: string | null, rule?: string) => {
+    haptic.tap();
+    setPlainText(false);
+    if (word === null || (rule !== undefined && draft?.recurrence_rule === rule)) {
+      updateAnalysisLine((current, lineTokens) => removeTokens(current, lineTokens, (t) => t.kind === 'recurrence'));
+    } else {
+      setUndated(false);
+      updateAnalysisLine((current, lineTokens) => applyScheduleWord(current, word, 'recurrence', lineTokens));
     }
   };
 
@@ -624,6 +821,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     const initialDate = draftPlainDate ?? todayDate;
     setCalendarCursor(initialDate);
     setCalendarMonth(initialDate.toPlainYearMonth());
+    setCustomTimeOpen(false);
+    setCustomTimeText('');
     setOpenPane('calendar');
     blurActiveInput();
     input.current?.blur();
@@ -633,6 +832,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const togglePane = (pane: Exclude<OpenPane, null | 'calendar'>) => {
     haptic.tap();
     if (pane !== 'reminder' && pane !== 'after') setPlainText(false);
+    setCustomTimeOpen(false);
+    setCustomTimeText('');
     setCalendarCursor(null);
     setCalendarMonth(null);
     setOpenPane((cur) => (cur === pane ? null : pane));
@@ -678,22 +879,17 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     input.current?.focus();
   };
 
-  const removeChecklistItem = (itemIndex: number) => {
+  const removeChecklistItem = (rawLineIndex: number) => {
     haptic.tap();
-    const rawLines = text.split(/\r?\n/);
-    let nonEmptyIdx = -1;
-    const nextLines = rawLines.filter((line) => {
-      if (line.trim()) nonEmptyIdx += 1;
-      return nonEmptyIdx !== itemIndex;
-    });
-    setText(nextLines.join('\n'));
+    setText((current) => removeChecklistEntry(current, rawLineIndex));
     setCursor(null);
   };
 
   const openAiOrganize = () => {
     haptic.tap();
     const memo = text.trim();
-    closeSheet();
+    clearSavedQuickAddDraft();
+    closeSheet(false);
     router.push({ pathname: AI_ROUTES.organize, params: memo ? { text: memo } : {} });
   };
 
@@ -704,7 +900,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       sectionId: effectiveSectionId,
       dueToday: defaultsToToday && !undated,
     };
-    closeSheet();
+    closeSheet(true);
     onOpenTemplates(context);
   };
 
@@ -714,19 +910,27 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     closePane();
     const trimmed = preset.trim();
     if (!trimmed) return;
-    if (trimmed.startsWith('#') && trimmed.length > 1) {
+    if (trimmed.startsWith('#') && trimmed.length > 1 && !/\s/.test(trimmed.replace(/^#"[^"]*"$/, ''))) {
       setClearedDefaultProject(false);
       updateAnalysisLine((current, lineTokens) => applyProject(current, trimmed.slice(1).replace(/^"|"$/g, ''), lineTokens));
       input.current?.focus();
       return;
     }
-    if (trimmed.startsWith('@') && trimmed.length > 1) {
+    if (trimmed.startsWith('@') && trimmed.length > 1 && !/\s/.test(trimmed.replace(/^@"[^"]*"$/, ''))) {
       updateAnalysisLine((current, lineTokens) => toggleTag(current, trimmed.slice(1).replace(/^"|"$/g, ''), lineTokens));
       input.current?.focus();
       return;
     }
     try {
       const probe = analyzeTask({ text: '작업 ' + trimmed, timezone }, { draft: true });
+      if (probe.tokens.length > 1) {
+        if (probe.tokens.some((token) => token.kind === 'date')) setUndated(false);
+        if (probe.tokens.some((token) => token.kind === 'project')) setClearedDefaultProject(false);
+        const lineCursor = !checklistMode && cursor !== null ? cursor : undefined;
+        updateAnalysisLine((current, lineTokens) => applyPresetTokens(current, trimmed, lineTokens, probe.tokens, lineCursor));
+        input.current?.focus();
+        return;
+      }
       const firstKind = probe.tokens[0]?.kind;
       if (firstKind === 'date' || firstKind === 'time' || firstKind === 'duration' || firstKind === 'recurrence') {
         if (firstKind === 'date') setUndated(false);
@@ -737,6 +941,17 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       }
       if (firstKind === 'priority') {
         updateAnalysisLine((current, lineTokens) => applyPriority(current, probe.task.priority, lineTokens));
+        input.current?.focus();
+        return;
+      }
+      if (firstKind === 'project' && probe.task.project) {
+        setClearedDefaultProject(false);
+        updateAnalysisLine((current, lineTokens) => applyProject(current, probe.task.project!, lineTokens));
+        input.current?.focus();
+        return;
+      }
+      if (firstKind === 'tag' && probe.task.tags[0]) {
+        updateAnalysisLine((current, lineTokens) => toggleTag(current, probe.task.tags[0], lineTokens));
         input.current?.focus();
         return;
       }
@@ -794,17 +1009,20 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
   useInputCapture({
     tab: suggestions.length > 0,
-    arrows: suggestions.length > 0 || openPane === 'calendar',
+    arrows: suggestions.length > 0 || (openPane === 'calendar' && !customTimeOpen),
     enabled: true,
   });
 
   useKeyHandler((event) => {
     if (matchesCombo(event, 'escape')) {
-      if (openPane !== null) {
+      if (customTimeOpen) {
+        setCustomTimeOpen(false);
+        setCustomTimeText('');
+      } else if (openPane !== null) {
         closePane();
         input.current?.focus();
       } else {
-        closeSheet();
+        closeSheet(true);
       }
       return true;
     }
@@ -817,12 +1035,12 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       submit();
       return true;
     }
-    if (openPane === 'calendar') {
+    if (openPane === 'calendar' && !event.editing) {
       if (matchesCombo(event, 'arrowleft')) { moveCalendarCursor(-1); return true; }
       if (matchesCombo(event, 'arrowright')) { moveCalendarCursor(1); return true; }
       if (matchesCombo(event, 'arrowup')) { moveCalendarCursor(-7); return true; }
       if (matchesCombo(event, 'arrowdown')) { moveCalendarCursor(7); return true; }
-      if (!event.editing && matchesCombo(event, 'enter')) {
+      if (matchesCombo(event, 'enter')) {
         applyPickedDate(calendarCursor ?? draftPlainDate ?? todayDate);
         return true;
       }
@@ -875,7 +1093,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     return false;
   }, { priority: KEY_PRIORITY.quickAdd });
 
-  const due = draft?.due_at ? formatDue({ due_at: draft.due_at, timezone, all_day: draft.all_day }, personalPrefs.timeFormat) : null;
+  const due = draftDue
+    ? formatDue({ due_at: draftDue, timezone, all_day: draft?.all_day ?? true }, personalPrefs.timeFormat, personalPrefs.dayStartHour)
+    : null;
   const repeat = describeRecurrence(draft?.recurrence_rule ?? null, draft?.recurrence_mode);
   const durationLabel = draft?.duration_minutes ? formatDurationMinutes(draft.duration_minutes) : null;
   const isNewProject = !!draft?.project
@@ -884,7 +1104,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     ? projects?.find((project) => project.id === effectiveDefaultProjectId)?.name
     : undefined;
   const selectedSectionName = effectiveSectionId ? availableSections.find((s) => s.id === effectiveSectionId)?.name : undefined;
-  const isTimedDraft = !!draft?.due_at && !draft.all_day;
+  const isTimedDraft = !!draftDue && !(draft?.all_day ?? true);
+  const draftMinutes = isTimedDraft && draftDue ? dueMinutes({ due_at: draftDue, timezone, all_day: false }) : null;
   const quickReminders = isTimedDraft ? timedQuickReminders : allDayQuickReminders;
   const effectiveReminder = normalizeReminderForMode(reminderChoice, isTimedDraft);
   const reminderChipLabel = formatReminderChip(reminderChoice, isTimedDraft);
@@ -893,12 +1114,27 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const canSend = (plainText ? !!text.trim() : !!parsed) || isMultiLine;
   const nextMonday = todayDate.add({ days: 8 - todayDate.dayOfWeek });
   const hasRawTokens = tokens.length > 0 || plainText || !!result.error;
+  const hasAnyInput = text.trim().length > 0 || notes.trim().length > 0;
+  const draftTagsLower = useMemo(() => new Set((draft?.tags ?? []).map((t) => t.toLowerCase())), [draft?.tags]);
   const presetItems = useMemo(
     () => personalPrefs.quickAddPresets
       .filter((label) => !(defaultsToToday && !undated && label.trim() === defaultLabel))
       .map((label) => ({ label, ...presetMetaFor(label, timezone) }))
-      .filter((item) => !(typedDate && item.isDate)),
-    [personalPrefs.quickAddPresets, timezone, defaultsToToday, undated, defaultLabel, typedDate],
+      .filter((item) => {
+        if (item.kinds.has('date') && (typedDate || anchoredDate)) return false;
+        if (item.kinds.has('time') && (typedTime || isTimedDraft)) return false;
+        if (item.kinds.has('priority') && (typedPriority || (draft && draft.priority < 4))) return false;
+        if (item.kinds.has('duration') && (typedDuration || !!draft?.duration_minutes)) return false;
+        if (item.kinds.has('recurrence') && (typedRecurrence || !!draft?.recurrence_rule)) return false;
+        if (item.kinds.has('project') && (!!draft?.project || (item.projectName && activeProject?.name.toLowerCase() === item.projectName.toLowerCase()))) return false;
+        if (item.tagNames.length > 0 && item.tagNames.every((tagName) => draftTagsLower.has(tagName.toLowerCase()))) return false;
+        return true;
+      }),
+    [
+      personalPrefs.quickAddPresets, timezone, defaultsToToday, undated, defaultLabel,
+      typedDate, anchoredDate, typedTime, isTimedDraft, typedPriority, typedDuration, typedRecurrence,
+      draft, activeProject?.name, draftTagsLower,
+    ],
   );
 
   const keyboardHint = openPane === 'calendar'
@@ -909,16 +1145,21 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         ? 'Enter 줄바꿈 · Ctrl+Enter 저장 · Esc 닫기'
         : 'Enter 추가 · Alt+M 메모 · Alt+1~4 우선순위 · Esc 닫기';
 
+  const pillEnter = reduced ? undefined : ZoomIn.duration(140);
+
   return (
     <KeyboardAvoidingView behavior="padding" style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <Animated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(120)} style={StyleSheet.absoluteFill}>
+      <Animated.View
+        entering={reduced ? undefined : FadeIn.duration(140)}
+        exiting={reduced ? undefined : FadeOut.duration(120)}
+        style={StyleSheet.absoluteFill}>
         <Pressable
           accessibilityLabel="빠른 추가 닫기" style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay }]}
-          onPress={closeSheet} />
+          onPress={() => closeSheet(true)} />
       </Animated.View>
       <View style={{ flex: 1 }} pointerEvents="none" />
       <Animated.View
-        entering={FadeInDown.duration(180)}
+        entering={reduced ? undefined : FadeInDown.duration(180)}
         style={[
           styles.bar,
           {
@@ -940,6 +1181,14 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   ? `#${activeProject.name}${selectedSectionName ? ` · ${selectedSectionName}` : ''}`
                   : '새 할 일'}
           </Txt>
+          {hasAnyInput ? (
+            <Pressable
+              accessibilityRole="button" accessibilityLabel="입력 내용 지우기" hitSlop={6}
+              onPress={clearDraft}
+              style={({ pressed }) => [styles.clearDraftBtn, { opacity: pressed ? 0.6 : 1 }]}>
+              <Txt variant="caption" tone="faint" style={{ fontWeight: '600' }}>지우기</Txt>
+            </Pressable>
+          ) : null}
           {parent ? null : (
             <Pressable
               accessibilityRole="button" accessibilityLabel="AI로 정리"
@@ -949,7 +1198,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               <Txt variant="caption" tone="muted" style={{ fontWeight: '600' }}>AI로 정리</Txt>
             </Pressable>
           )}
-          <IconButton name="x" label="닫기" size={18} color={colors.textMuted} onPress={closeSheet} style={{ width: 36, height: 36 }} />
+          <IconButton name="x" label="닫기" size={18} color={colors.textMuted} onPress={() => closeSheet(true)} style={{ width: 36, height: 36 }} />
         </View>
 
         <HighlightInput
@@ -1010,18 +1259,18 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>+ 항목</Txt>
               </Pressable>
             </View>
-            {multiLines.length >= 2 ? (
+            {checklistEntries.length >= 2 ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6 }}>
-                {multiLines.slice(1).map((item, idx) => (
+                {checklistEntries.slice(1).map((entry) => (
                   <View
-                    key={`${idx}-${item}`}
+                    key={entry.lineIndex}
                     style={[styles.checklistChip, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                    <Txt variant="caption" numberOfLines={1} style={{ maxWidth: 150 }}>{item}</Txt>
+                    <Txt variant="caption" numberOfLines={1} style={{ maxWidth: 150 }}>{entry.text}</Txt>
                     <Pressable
                       hitSlop={6}
                       accessibilityRole="button"
-                      accessibilityLabel={`${item} 항목 지우기`}
-                      onPress={() => removeChecklistItem(idx + 1)}>
+                      accessibilityLabel={`${entry.text} 항목 지우기`}
+                      onPress={() => removeChecklistItem(entry.lineIndex)}>
                       <Icon name="x" size={11} color={colors.textFaint} />
                     </Pressable>
                   </View>
@@ -1085,12 +1334,16 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         ) : null}
 
         {openPane === 'calendar' ? (
-          <View style={[styles.paneBox, { backgroundColor: colors.surfaceMuted }]}>
+          <ScrollView
+            style={[styles.paneBox, { backgroundColor: colors.surfaceMuted, maxHeight: Math.min(440, windowHeight * 0.54) }]}
+            contentContainerStyle={{ gap: space.xs }}
+            keyboardShouldPersistTaps="always"
+            showsVerticalScrollIndicator={false}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6 }}>
-              <Chip icon="sun" label="오늘" onPress={() => applyPickedDate(todayDate)} />
-              <Chip icon="sunrise" label="내일" onPress={() => applyPickedDate(todayDate.add({ days: 1 }))} />
-              <Chip icon="arrow-right" label="다음 주" onPress={() => applyPickedDate(nextMonday)} />
-              <Chip icon="slash" label="날짜 없음" onPress={() => applyPickedDate(null)} />
+              <Chip icon="sun" label="오늘" selected={!!draftPlainDate && draftPlainDate.equals(todayDate)} onPress={() => applyPickedDate(todayDate)} />
+              <Chip icon="sunrise" label="내일" selected={!!draftPlainDate && draftPlainDate.equals(todayDate.add({ days: 1 }))} onPress={() => applyPickedDate(todayDate.add({ days: 1 }))} />
+              <Chip icon="arrow-right" label="다음 주" selected={!!draftPlainDate && draftPlainDate.equals(nextMonday)} onPress={() => applyPickedDate(nextMonday)} />
+              <Chip icon="slash" label="날짜 없음" selected={!draftPlainDate} onPress={() => applyPickedDate(null)} />
             </ScrollView>
             <MonthCalendar
               initial={draftPlainDate ?? todayDate}
@@ -1101,8 +1354,26 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               onSelect={applyPickedDate} />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6, paddingTop: 2 }}>
               {quickTimePresets.map((tp) => (
-                <Chip key={tp.label} icon="clock" label={tp.label} onPress={() => applyPickedTime(tp.word)} />
+                <Chip
+                  key={tp.label}
+                  icon="clock"
+                  label={personalPrefs.timeFormat === '24h' ? formatTime(tp.minutes, '24h') : tp.label}
+                  selected={draftMinutes === tp.minutes}
+                  onPress={() => applyPickedTime(draftMinutes === tp.minutes ? null : tp.word)} />
               ))}
+              <Chip
+                icon="edit-2"
+                label="시간 입력"
+                selected={customTimeOpen}
+                onPress={() => {
+                  if (customTimeOpen) {
+                    setCustomTimeOpen(false);
+                    setCustomTimeText('');
+                  } else {
+                    setCustomTimeText(draftMinutes !== null ? timeInputText(draftMinutes, personalPrefs.timeFormat) : '');
+                    setCustomTimeOpen(true);
+                  }
+                }} />
               {isTimedDraft ? (
                 <Chip icon="slash" label="시간 없음" onPress={() => applyPickedTime(null)} />
               ) : null}
@@ -1114,7 +1385,72 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   onPress={() => togglePane('reminder')} />
               ) : null}
             </ScrollView>
-          </View>
+            {customTimeOpen ? (
+              <View style={{ gap: 4, paddingTop: 2 }}>
+                <View style={styles.customTimeRow}>
+                  <TextInput
+                    value={customTimeText}
+                    onChangeText={setCustomTimeText}
+                    autoFocus
+                    selectTextOnFocus
+                    maxLength={16}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="done"
+                    onSubmitEditing={applyCustomTime}
+                    placeholder="17:30, 오후 5시 반, 정오"
+                    placeholderTextColor={colors.textFaint}
+                    accessibilityLabel="시간 직접 입력"
+                    style={[
+                      type.smallStrong,
+                      styles.customTimeInput,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: customTimeText.trim() && parsedCustomTime === null ? colors.danger : colors.border,
+                        color: colors.text,
+                      },
+                    ]} />
+                  <Button
+                    label="적용"
+                    kind="secondary"
+                    disabled={parsedCustomTime === null}
+                    onPress={applyCustomTime}
+                    style={{ minHeight: 36, paddingHorizontal: space.md }} />
+                </View>
+                {customTimeText.trim() ? (
+                  <Txt variant="caption" tone={parsedCustomTime !== null ? 'accent' : 'danger'}>
+                    {parsedCustomTime !== null ? formatTime(parsedCustomTime, personalPrefs.timeFormat) : '예: 17:30, 오후 5시 반, 정오'}
+                  </Txt>
+                ) : null}
+              </View>
+            ) : null}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6 }}>
+              {quickDurationPresets.map((dp) => (
+                <Chip
+                  key={dp.label}
+                  icon="watch"
+                  label={dp.label}
+                  selected={draft?.duration_minutes === dp.minutes}
+                  onPress={() => applyPickedDuration(dp.word, dp.minutes)} />
+              ))}
+              {draft?.duration_minutes ? (
+                <Chip icon="slash" label="소요 없음" onPress={() => applyPickedDuration(null)} />
+              ) : null}
+            </ScrollView>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6 }}>
+              {quickRepeatPresets.map((rp) => (
+                <Chip
+                  key={rp.label}
+                  icon="repeat"
+                  label={rp.label}
+                  selected={draft?.recurrence_rule === rp.rule}
+                  onPress={() => applyPickedRepeat(rp.word, rp.rule)} />
+              ))}
+              {draft?.recurrence_rule ? (
+                <Chip icon="slash" label="반복 없음" onPress={() => applyPickedRepeat(null)} />
+              ) : null}
+            </ScrollView>
+          </ScrollView>
         ) : null}
 
         {openPane === 'project' && !parent ? (
@@ -1210,7 +1546,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           <ScrollView
             horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always"
             contentContainerStyle={{ gap: 6, paddingTop: space.sm }}>
-            {afterChoice ? (
+            {validAfterChoice ? (
               <Chip
                 icon="slash"
                 label="조건 없음"
@@ -1225,10 +1561,10 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 key={choice.link.kind + choice.link.id}
                 icon={choice.link.kind === 'habit' ? 'repeat' : 'check-circle'}
                 label={choice.name + ' 완료 후'}
-                selected={afterChoice?.kind === choice.link.kind && afterChoice?.id === choice.link.id}
+                selected={validAfterChoice?.kind === choice.link.kind && validAfterChoice?.id === choice.link.id}
                 onPress={() => {
                   setAfterChoice(
-                    afterChoice?.kind === choice.link.kind && afterChoice?.id === choice.link.id ? undefined : choice.link,
+                    validAfterChoice?.kind === choice.link.kind && validAfterChoice?.id === choice.link.id ? undefined : choice.link,
                   );
                   setOpenPane(null);
                   input.current?.focus();
@@ -1250,7 +1586,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 <Chip
                   icon="link"
                   label="시작 조건"
-                  selected={!!afterChoice}
+                  selected={!!validAfterChoice}
                   onPress={() => togglePane('after')} />
               ) : null}
               {!parent && text.trim() ? (
@@ -1261,10 +1597,11 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                     // Kept word for word: a realisation is not a task, so nothing in it is read as a date or a list.
                     if (!addInsight('insight', text)) return;
                     haptic.success();
+                    clearSavedQuickAddDraft();
                     setText('');
                     closePane();
                     showToast('깨달음으로 남겼어요. 일기 > 깨달음에서 볼 수 있어요.');
-                    closeSheet();
+                    closeSheet(false);
                   }} />
               ) : null}
               {!parent ? (
@@ -1299,7 +1636,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         {showParsedPills ? (
           <View style={styles.chips}>
             {due ? (
-              <Animated.View entering={ZoomIn.duration(140)}>
+              <Animated.View entering={pillEnter}>
                 <EditablePill
                   icon="calendar"
                   label={due}
@@ -1308,7 +1645,12 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   clearLabel="일정 지우기"
                   onEdit={toggleCalendarPane}
                   onClear={() => {
-                    stripToken((token) => token.kind === 'date' || token.kind === 'time');
+                    const hasDateOrTime = tokens.some((token) => token.kind === 'date' || token.kind === 'time');
+                    if (hasDateOrTime) {
+                      stripToken((token) => token.kind === 'date' || token.kind === 'time');
+                    } else {
+                      stripToken((token) => token.kind === 'recurrence');
+                    }
                     setUndated(true);
                   }} />
               </Animated.View>
@@ -1327,25 +1669,34 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             ) : null}
 
             {durationLabel ? (
-              <Animated.View entering={ZoomIn.duration(140)}>
+              <Animated.View entering={pillEnter}>
                 <EditablePill
                   icon="clock"
                   label={durationLabel}
-                  onClear={() => stripToken((token) => token.kind === 'duration')} />
+                  editLabel={`소요 시간 ${durationLabel} 변경`}
+                  clearLabel="소요 시간 지우기"
+                  onEdit={toggleCalendarPane}
+                  onClear={() => {
+                    updateAnalysisLine((current, lineTokens) => clearDuration(current, lineTokens));
+                    input.current?.focus();
+                  }} />
               </Animated.View>
             ) : null}
 
             {repeat ? (
-              <Animated.View entering={ZoomIn.duration(140)}>
+              <Animated.View entering={pillEnter}>
                 <EditablePill
                   icon="repeat"
                   label={repeat}
+                  editLabel={`반복 ${repeat} 변경`}
+                  clearLabel="반복 지우기"
+                  onEdit={toggleCalendarPane}
                   onClear={() => stripToken((token) => token.kind === 'recurrence')} />
               </Animated.View>
             ) : null}
 
             {reminderChipLabel ? (
-              <Animated.View entering={ZoomIn.duration(140)}>
+              <Animated.View entering={pillEnter}>
                 <EditablePill
                   icon={effectiveReminder === 'off' ? 'bell-off' : 'bell'}
                   label={reminderChipLabel}
@@ -1356,7 +1707,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             ) : null}
 
             {afterName ? (
-              <Animated.View entering={ZoomIn.duration(140)}>
+              <Animated.View entering={pillEnter}>
                 <EditablePill
                   icon="link"
                   label={afterName + ' 완료 후'}
@@ -1369,7 +1720,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             ) : null}
 
             {draft?.project ? (
-              <Animated.View entering={ZoomIn.duration(140)}>
+              <Animated.View entering={pillEnter}>
                 <EditablePill
                   icon="hash"
                   label={draft.project + (selectedSectionName ? ` · ${selectedSectionName}` : '') + (isNewProject ? ' · 새 목록' : '')}
@@ -1399,7 +1750,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             ) : null}
 
             {draft?.tags.map((tag) => (
-              <Animated.View key={tag} entering={ZoomIn.duration(140)}>
+              <Animated.View key={tag} entering={pillEnter}>
                 <EditablePill
                   icon="tag"
                   label={tag}
@@ -1411,11 +1762,18 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               </Animated.View>
             ))}
 
-            {draft && draft.priority < 4 ? (
-              <Animated.View entering={ZoomIn.duration(140)}>
+            {draft && draft.priority < 4 && draftPriorityTone ? (
+              <Animated.View entering={pillEnter}>
                 <EditablePill
+                  icon="flag"
                   label={priorityOption(draft.priority)}
                   active={openPane === 'priority'}
+                  toneColors={{
+                    background: draftPriorityTone.soft,
+                    border: openPane === 'priority' ? draftPriorityTone.mark : draftPriorityTone.soft,
+                    foreground: draftPriorityTone.text,
+                    icon: draftPriorityTone.mark,
+                  }}
                   editLabel="우선순위 변경"
                   clearLabel="우선순위 지우기"
                   onEdit={() => togglePane('priority')}
@@ -1427,8 +1785,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
         {lastAdded ? (
           <Animated.View
-            entering={FadeIn.duration(140)}
-            exiting={FadeOut.duration(140)}
+            entering={reduced ? undefined : FadeIn.duration(140)}
+            exiting={reduced ? undefined : FadeOut.duration(140)}
             style={[styles.undoBanner, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
             <Icon name="check" size={13} color={colors.accentText} />
             <Txt variant="caption" tone="muted" numberOfLines={1} style={{ flex: 1 }}>
@@ -1507,10 +1865,15 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               onPress={() => togglePane('priority')}
               style={({ pressed }) => [
                 styles.barIcon,
-                (openPane === 'priority' || (!!draft && draft.priority < 4)) && { backgroundColor: colors.accentSoft },
+                draftPriorityTone
+                  ? { backgroundColor: draftPriorityTone.soft }
+                  : openPane === 'priority' && { backgroundColor: colors.accentSoft },
                 { opacity: pressed ? 0.65 : 1 },
               ]}>
-              <Icon name="flag" size={18} color={openPane === 'priority' || (!!draft && draft.priority < 4) ? colors.accentText : colors.textMuted} />
+              <Icon
+                name="flag"
+                size={18}
+                color={draftPriorityTone ? draftPriorityTone.mark : openPane === 'priority' ? colors.accentText : colors.textMuted} />
             </Pressable>
 
             <Pressable
@@ -1605,9 +1968,10 @@ export function QuickAddFab({
   right: number;
 }) {
   const { colors } = useTheme();
+  const { reduced } = useMotion();
   return (
     <Animated.View
-      entering={ZoomIn.duration(160)} pointerEvents="box-none"
+      entering={reduced ? undefined : ZoomIn.duration(160)} pointerEvents="box-none"
       style={[styles.fabWrap, { bottom, right }]}>
       <Pressable
         accessibilityRole="button"
@@ -1617,7 +1981,7 @@ export function QuickAddFab({
         delayLongPress={320}
         style={({ pressed }) => [
           styles.fab,
-          { backgroundColor: quiet ? colors.surface : colors.accent, transform: [{ scale: pressed ? 0.94 : 1 }] },
+          { backgroundColor: quiet ? colors.surface : colors.accent, transform: [{ scale: pressed && !reduced ? 0.94 : 1 }] },
           quiet && { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
           elevation(colors, 2),
         ]}>
@@ -1634,7 +1998,11 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   const segments: string[] = useSegments();
   const { dayStartHour } = usePersonalPrefs();
   const [active, setActive] = useState<{ key: number; defaults: QuickAddDefaults } | null>(null);
-  const [fabHidden, setFabHidden] = useState(false);
+  const [fabHideCount, setFabHideCount] = useState(0);
+  const fabHidden = fabHideCount > 0;
+  const setFabHidden = useCallback((hidden: boolean) => {
+    setFabHideCount((count) => Math.max(0, count + (hidden ? 1 : -1)));
+  }, []);
   const [fabMenuOpen, setFabMenuOpen] = useState(false);
   const [templatesContext, setTemplatesContext] = useState<null | { projectId?: string | null; sectionId?: string | null; dueToday?: boolean }>(null);
   const [planDayOpen, setPlanDayOpen] = useState(false);
@@ -1696,7 +2064,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
     setScreenDefaults,
     setFabHidden,
     fabHidden,
-  }), [open, openDeferred, setScreenDefaults, fabHidden]);
+  }), [open, openDeferred, setScreenDefaults, setFabHidden, fabHidden]);
   const close = useCallback(() => setActive(null), []);
 
   // The drawer covers the screen; the button would float above its scrim.
@@ -1804,6 +2172,9 @@ const styles = StyleSheet.create({
   topPill: {
     flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, height: 26, borderRadius: radius.pill,
   },
+  clearDraftBtn: {
+    paddingHorizontal: 6, height: 26, justifyContent: 'center', alignItems: 'center',
+  },
   notesInput: {
     marginTop: space.sm, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: 8,
     minHeight: 40, maxHeight: 84, textAlignVertical: 'top',
@@ -1830,6 +2201,12 @@ const styles = StyleSheet.create({
   },
   paneBox: {
     marginTop: space.sm, borderRadius: radius.md, padding: space.sm, gap: space.xs,
+  },
+  customTimeRow: {
+    flexDirection: 'row', alignItems: 'center', gap: space.xs,
+  },
+  customTimeInput: {
+    flex: 1, minHeight: 36, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.sm,
   },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: space.sm },
   editablePill: {

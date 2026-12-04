@@ -1,6 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 
 import { MIN_RECORD_SECONDS, STOPWATCH_MAX_SECONDS } from '../focus/model.ts';
+import { logicalToday } from '../../lib/dayMath.ts';
 import type { NextOccurrence } from '../../lib/occurrences.ts';
 import { occurrenceDates } from '../../lib/occurrences.ts';
 import type { Priority, Task } from '../../lib/shared.ts';
@@ -71,7 +72,18 @@ export interface WidgetRow {
   completable?: boolean;
 }
 
-const MAX_SNAPSHOT = 80;
+const MAX_SNAPSHOT = 250;
+
+/** How far the calendar widget may move from this month: the range the app counts tasks for. */
+export const CALENDAR_RANGE = { back: 1, ahead: 2 } as const;
+
+function snapshotHorizonMs(now: number): number {
+  const todayUtc = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO('UTC').toPlainDate();
+  const endMonth = todayUtc.toPlainYearMonth().add({ months: CALENDAR_RANGE.ahead });
+  // +2 days buffer covers timezones ahead of UTC on the final day of the displayed calendar range.
+  return endMonth.toPlainDate({ day: endMonth.daysInMonth }).add({ days: 2 })
+    .toZonedDateTime('UTC').toInstant().epochMilliseconds;
+}
 
 export function buildWidgetMeta(task: Pick<WidgetTask, 'projectName' | 'subtaskLabel' | 'recurrence_rule'>, preview = false): string | undefined {
   const parts = [
@@ -82,12 +94,12 @@ export function buildWidgetMeta(task: Pick<WidgetTask, 'projectName' | 'subtaskL
   return parts.length ? parts.join(' · ') : undefined;
 }
 
-/** Keeps overdue tasks and those due within eight days: today's list after midnight and the week ahead. */
+/** Keeps overdue tasks and every task due within the calendar widget's displayed horizon (`CALENDAR_RANGE.ahead` months). */
 export function snapshotTasks(
   tasks: (WidgetTask & Pick<Task, 'completed_at'>)[], now: number,
   extra?: { projectName?: (task: WidgetTask) => string | undefined; subtaskLabel?: (taskId: string) => string | undefined },
 ): WidgetTask[] {
-  const limit = now + 8 * 86_400_000;
+  const limit = snapshotHorizonMs(now);
   return tasks
     .filter((task) => !task.completed_at && task.due_at && Date.parse(task.due_at) <= limit)
     .sort((a, b) => Date.parse(a.due_at!) - Date.parse(b.due_at!))
@@ -109,16 +121,18 @@ export function snapshotTasks(
 }
 
 /** Today's list as the widget shows it: earliest due first (so overdue days lead), then by priority. */
-export function widgetRows(tasks: WidgetTask[], now: number): WidgetRow[] {
+export function widgetRows(tasks: WidgetTask[], now: number, dayStartHour = 0): WidgetRow[] {
+  const nowInstant = Temporal.Instant.fromEpochMilliseconds(now);
   const rows: (WidgetRow & { sort: number })[] = [];
   for (const task of tasks) {
     if (!task.due_at) continue;
     const due = Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone);
-    const today = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(task.timezone).toPlainDate();
+    const today = logicalToday(task.timezone, dayStartHour, nowInstant);
     const order = Temporal.PlainDate.compare(due.toPlainDate(), today);
     if (order > 0) continue;
     const timed = !task.all_day;
     const overdueDay = order < 0;
+    // Compare timed tasks against real wall-clock `now`, not shifted `now`, so late tasks mark overdue immediately.
     const overdue = overdueDay || (timed && Date.parse(task.due_at) < now);
     const days = due.toPlainDate().until(today).days;
     const when = overdueDay
@@ -158,10 +172,10 @@ export function todayWidgetItems(rows: WidgetRow[]): TodayWidgetItem[] {
 
 /** Header summary and completion ratio for the Today widget. */
 export function todayOverview(
-  rows: WidgetRow[], doneToday: WidgetDoneToday | undefined, now: number, timeZone: string,
+  rows: WidgetRow[], doneToday: WidgetDoneToday | undefined, now: number, timeZone: string, dayStartHour = 0,
 ): { subtitle: string; ratio: number | null; overdueCount: number; dueCount: number; doneCount: number } {
-  const local = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(timeZone).toPlainDate().toString();
-  const dateLabel = widgetDate(now, timeZone);
+  const local = logicalToday(timeZone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(now)).toString();
+  const dateLabel = widgetDate(now, timeZone, dayStartHour);
   const doneCount = doneToday?.date === local ? doneToday.count : 0;
   const overdueCount = rows.filter((row) => row.overdueDay).length;
   const dueCount = rows.length - overdueCount;
@@ -188,20 +202,23 @@ function clock(hour: number, minute: number): string {
   return (hour < 12 ? '오전 ' : '오후 ') + (hour % 12 === 0 ? 12 : hour % 12) + ':' + String(minute).padStart(2, '0');
 }
 
-/** "11월 21일 (토)" in the device's own zone. */
-export function widgetDate(now: number, timeZone: string): string {
-  const date = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(timeZone);
+/** "11월 21일 (토)" in the device's own logical day. */
+export function widgetDate(now: number, timeZone: string, dayStartHour = 0): string {
+  const date = logicalToday(timeZone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(now));
   return date.month + '월 ' + date.day + '일 (' + '월화수목금토일'[date.dayOfWeek - 1] + ')';
 }
 
 export type UpcomingRow = { kind: 'day'; key: string; label: string; count: number } | ({ kind: 'task' } & WidgetRow);
 
 /** The next seven days after today, one heading per day that has something on it (real tasks + optional repeat previews). */
-export function upcomingRows(tasks: WidgetTask[], now: number, timeZone: string, next?: NextOccurrence): UpcomingRow[] {
-  const today = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(timeZone).toPlainDate();
+export function upcomingRows(
+  tasks: WidgetTask[], now: number, timeZone: string, next?: NextOccurrence, dayStartHour = 0,
+): UpcomingRow[] {
+  const nowInstant = Temporal.Instant.fromEpochMilliseconds(now);
+  const today = logicalToday(timeZone, dayStartHour, nowInstant);
   const days = new Map<string, { date: Temporal.PlainDate; rows: WidgetRow[] }>();
   // "Ahead" is judged in each task's own zone, as the Today widget does, so no task shows in both.
-  const todayIn = (zone: string) => Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(zone).toPlainDate();
+  const todayIn = (zone: string) => logicalToday(zone, dayStartHour, nowInstant);
   const sorted = [...tasks].sort((a, b) => Date.parse(a.due_at!) - Date.parse(b.due_at!) || a.priority - b.priority);
   for (const task of sorted) {
     if (!task.due_at) continue;
@@ -250,9 +267,9 @@ export function upcomingRows(tasks: WidgetTask[], now: number, timeZone: string,
   return rows;
 }
 
-/** Today's figures for a habit, carried over correctly when the snapshot is from an earlier day. */
-export function habitToday(habit: WidgetHabit, now: number): { date: string; todayCount: number; progress: number } {
-  const today = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(habit.timezone).toPlainDate();
+/** Today's figures for a habit, carried over correctly when the snapshot is from an earlier logical day. */
+export function habitToday(habit: WidgetHabit, now: number, dayStartHour = 0): { date: string; todayCount: number; progress: number } {
+  const today = logicalToday(habit.timezone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(now));
   if (today.toString() === habit.date) return { date: habit.date, todayCount: habit.todayCount, progress: habit.progress };
   const sameWeek = habit.cadence === 'weekly' && weekOf(today) === weekOf(Temporal.PlainDate.from(habit.date));
   return { date: today.toString(), todayCount: 0, progress: sameWeek ? habit.progress : 0 };
@@ -261,8 +278,8 @@ export function habitToday(habit: WidgetHabit, now: number): { date: string; tod
 const weekOf = (date: Temporal.PlainDate) => date.subtract({ days: date.dayOfWeek - 1 }).toString();
 
 /** The focus timer as the widget shows it: a session past its end counts as finished. */
-export function focusState(focus: WidgetFocus | null | undefined, now: number, timeZone: string) {
-  const today = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(timeZone).toPlainDate().toString();
+export function focusState(focus: WidgetFocus | null | undefined, now: number, timeZone: string, dayStartHour = 0) {
+  const today = logicalToday(timeZone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(now)).toString();
   const running = focus?.running && Date.parse(focus.running.startedAt) + focus.running.plannedSeconds * 1000 > now ? focus.running : null;
   const endsAt = running ? Temporal.Instant.fromEpochMilliseconds(Date.parse(running.startedAt) + running.plannedSeconds * 1000)
     .toZonedDateTimeISO(timeZone) : null;
@@ -311,8 +328,25 @@ export function staleFocusFinish(
   return { status: 'completed', endedAt: plannedEnd };
 }
 
-/** How far the calendar widget may move from this month: the range the app counts tasks for. */
-export const CALENDAR_RANGE = { back: 1, ahead: 2 } as const;
+/**
+ * What to record when the owner taps 중단 on the focus widget, taking pause state (`FocusSessionMod`) into account.
+ * A timed session whose net focused time already reached its planned length counts as completed; otherwise it is
+ * cancelled at its net focused end (excluding paused time).
+ */
+export function stopFocusFinish(
+  running: RunningFocus | null | undefined,
+  pause: FocusPause,
+  now: number,
+): { status: 'completed' | 'cancelled'; endedAt: number } {
+  if (!running) return { status: 'cancelled', endedAt: now };
+  const startedMs = Date.parse(running.startedAt);
+  const plannedEnd = startedMs + running.plannedSeconds * 1000;
+  const netEnd = Math.max(startedMs + 1000, Math.min(focusNetNow(pause, now), plannedEnd));
+  if (running.plannedSeconds !== STOPWATCH_MAX_SECONDS && pause.pausedAt === null && plannedEnd + pause.pausedMs <= now) {
+    return { status: 'completed', endedAt: plannedEnd };
+  }
+  return { status: 'cancelled', endedAt: netEnd };
+}
 
 /** Updates cached calendar day counts after a task is completed or rescheduled outside the app. */
 export function adjustCalendar(
@@ -337,13 +371,20 @@ export function adjustCalendar(
 
 export interface CalendarCell { date: string; day: number; today: boolean; count: number; weekend: boolean }
 
-/** A Monday-first month grid for the calendar widget, with empty cells as null. */
-export function calendarGrid(now: number, timeZone: string, offset: number, counts: Record<string, number>):
-  { title: string; weeks: (CalendarCell | null)[][] } {
-  const today = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(timeZone).toPlainDate();
+/** A Monday- or Sunday-first month grid for the calendar widget, respecting `dayStartHour`, with empty cells as null. */
+export function calendarGrid(
+  now: number,
+  timeZone: string,
+  offset: number,
+  counts: Record<string, number>,
+  dayStartHour = 0,
+  startOfWeek: 'monday' | 'sunday' = 'monday',
+): { title: string; weeks: (CalendarCell | null)[][] } {
+  const today = logicalToday(timeZone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(now));
   const month = today.toPlainYearMonth().add({ months: offset });
   const first = month.toPlainDate({ day: 1 });
-  const cells: (CalendarCell | null)[] = Array.from({ length: first.dayOfWeek - 1 }, () => null);
+  const leading = startOfWeek === 'sunday' ? first.dayOfWeek % 7 : first.dayOfWeek - 1;
+  const cells: (CalendarCell | null)[] = Array.from({ length: leading }, () => null);
   for (let day = 1; day <= month.daysInMonth; day++) {
     const date = month.toPlainDate({ day });
     cells.push({ date: date.toString(), day, today: date.equals(today), count: counts[date.toString()] ?? 0, weekend: date.dayOfWeek >= 6 });
@@ -377,6 +418,7 @@ export function calendarDateRows(
   now: number,
   nextOccurrenceFn?: NextOccurrence,
   timeFormat: '12h' | '24h' = '12h',
+  dayStartHour = 0,
 ): WidgetRow[] {
   let targetDate: Temporal.PlainDate;
   try {
@@ -384,6 +426,7 @@ export function calendarDateRows(
   } catch {
     return [];
   }
+  const nowInstant = Temporal.Instant.fromEpochMilliseconds(now);
   const normalizedIso = targetDate.toString();
   const rows: (WidgetRow & { sort: number; preview: number })[] = [];
   for (const task of tasks) {
@@ -393,7 +436,7 @@ export function calendarDateRows(
     const timed = !task.all_day;
     const sort = timed ? due.hour * 60 + due.minute : -1;
     if (dueKey === normalizedIso) {
-      const today = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(task.timezone).toPlainDate();
+      const today = logicalToday(task.timezone, dayStartHour, nowInstant);
       const overdueDay = Temporal.PlainDate.compare(due.toPlainDate(), today) < 0;
       const overdue = overdueDay || (timed && Date.parse(task.due_at) < now);
       const meta = buildWidgetMeta(task);

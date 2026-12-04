@@ -170,7 +170,7 @@ const styles = StyleSheet.create({
   listCard: { paddingVertical: space.xs },
   block: { gap: space.sm },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 40 },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44 },
   link: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 56, paddingVertical: space.sm },
   linkText: { flex: 1, gap: 1 },
   info: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48 },

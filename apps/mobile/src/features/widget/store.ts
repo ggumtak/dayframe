@@ -5,7 +5,59 @@ import type { Task } from '@/lib/shared';
 import { adjustCalendar, snapshotTasks, type WidgetSnapshot } from './items';
 
 const KEY = 'dayframe-widget';
+export const PENDING_ADDS_KEY = 'dayframe-widget-pending-adds';
 const empty: WidgetSnapshot = { signedIn: false, tasks: [] };
+
+/** A widget quick add the server has not taken yet, kept until it does (retried by retryPendingQuickAdds). */
+export interface PendingQuickAdd {
+  /** The task id, the same on every try, so a try that did reach the server is not added twice. */
+  id: string;
+  text: string;
+  defaultDate: string;
+  priority: number | null;
+  /** When it was typed: "내일" and the default date mean the day it was typed, not the day it is retried. */
+  at: string;
+}
+
+let pendingAddsQueue: Promise<unknown> = Promise.resolve();
+
+export function changePendingAdds(change: (items: PendingQuickAdd[]) => PendingQuickAdd[]): Promise<void> {
+  const run = pendingAddsQueue.then(async () => {
+    let items: PendingQuickAdd[] = [];
+    try {
+      const raw = await AsyncStorage.getItem(PENDING_ADDS_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        items = parsed.filter((item): item is PendingQuickAdd => !!item && typeof item.id === 'string'
+          && typeof item.text === 'string' && typeof item.defaultDate === 'string' && typeof item.at === 'string');
+      }
+    } catch {
+      // A malformed list is dropped.
+    }
+    const next = change(items);
+    if (next.length) await AsyncStorage.setItem(PENDING_ADDS_KEY, JSON.stringify(next));
+    else await AsyncStorage.removeItem(PENDING_ADDS_KEY);
+  });
+  pendingAddsQueue = run.catch(() => {});
+  return run.catch(() => {});
+}
+
+export async function readPendingAdds(): Promise<PendingQuickAdd[]> {
+  await pendingAddsQueue;
+  try {
+    const raw = await AsyncStorage.getItem(PENDING_ADDS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PendingQuickAdd[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Wipes queued widget quick-adds on sign-out or account switch so another account never inherits them. */
+export function clearPendingQuickAdds(): Promise<void> {
+  return changePendingAdds(() => []);
+}
 
 export async function readSnapshot(): Promise<WidgetSnapshot> {
   try {

@@ -2,20 +2,23 @@ import { memo, useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Icon, SectionCard, Txt } from '@/components/ui';
+import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import { CARD_GAP, space, useTheme } from '@/theme';
 
 import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel } from './TaskList';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from './todayFold';
-import type { TodayGroup } from './todayList';
+import { INBOX_GROUP, type TodayGroup } from './todayList';
 
 /**
- * One group of 오늘 when a grouping is picked in the 오늘 menu, as its own card: a small eyebrow name that folds the group
- * (a red dot when folded rows include overdue ones), then the rows. No icon, count or "+".
+ * One group of 오늘 when a grouping is picked in the 오늘 menu, as its own card: an eyebrow name with task count
+ * that folds the group (a red dot when folded rows include overdue ones), an inline `+` to capture directly into
+ * that group, then the rows.
  */
 const GroupSection = memo(function GroupSection({
-  group, model, folded, selectedIds, onToggleSelect, focusedTaskId, todayIso, onOrderChange, nowTaskId,
+  group, model, folded, selectedIds, onToggleSelect, focusedTaskId, todayIso, dayIso, isToday = true, hideDate,
+  onOrderChange, nowTaskId,
 }: {
   group: TodayGroup;
   nowTaskId?: string | null;
@@ -25,42 +28,71 @@ const GroupSection = memo(function GroupSection({
   onToggleSelect: (task: Task) => void;
   focusedTaskId?: string | null;
   todayIso?: string;
+  dayIso?: string;
+  isToday?: boolean;
+  hideDate?: boolean;
   onOrderChange?: (tasks: Task[]) => void;
 }) {
   const { colors } = useTheme();
+  const quickAdd = useQuickAdd();
   const name = group.title ?? (group.projectId ? model.projectNames.get(group.projectId) ?? '목록' : '미분류');
   const count = group.overdue.length + group.due.length;
   const hiddenOverdue = folded && !group.danger ? group.overdue.length : 0;
   // One run of rows (overdue first) so the hairlines between them stay continuous; the 오늘 row shows the date itself.
   const rows = useMemo(() => [...group.overdue, ...group.due], [group.overdue, group.due]);
+  const canQuickAdd = !group.danger && !selectedIds;
+
+  const openGroupQuickAdd = () => {
+    haptic.tap();
+    const isProjectGroup = group.projectId !== null || group.key === INBOX_GROUP;
+    quickAdd.open({
+      dueToday: true,
+      dueDate: isToday ? undefined : dayIso,
+      ...(isProjectGroup ? { projectId: group.projectId } : {}),
+      ...(group.quickAddText ? { initialText: group.quickAddText } : {}),
+    });
+  };
 
   const header = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={
-        `${name} ${count}개` + (hiddenOverdue > 0 ? `, 기한 지남 ${hiddenOverdue}개` : '') + ` ${folded ? '펼치기' : '접기'}`
-      }
-      accessibilityState={{ expanded: !folded }}
-      onPress={() => {
-        haptic.tap();
-        toggleTodayGroupFold(group.key, todayIso);
-      }}
-      style={({ pressed }) => [styles.header, { opacity: pressed ? 0.6 : 1 }]}>
-      <Txt
-        variant="eyebrow" tone={group.danger ? 'danger' : 'faint'}
-        numberOfLines={1} style={{ flexShrink: 1 }} accessibilityRole="header">
-        {name}
-      </Txt>
-      {hiddenOverdue > 0 ? <View style={[styles.overdueDot, { backgroundColor: colors.danger }]} /> : null}
-      <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={13} color={colors.textFaint} />
-    </Pressable>
+    <View style={styles.headerRow}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          `${name} ${count}개` + (hiddenOverdue > 0 ? `, 기한 지남 ${hiddenOverdue}개` : '') + ` ${folded ? '펼치기' : '접기'}`
+        }
+        accessibilityState={{ expanded: !folded }}
+        onPress={() => {
+          haptic.tap();
+          toggleTodayGroupFold(group.key, todayIso);
+        }}
+        style={({ pressed }) => [styles.headerToggle, { opacity: pressed ? 0.6 : 1 }]}>
+        <Txt
+          variant="eyebrow" tone={group.danger ? 'danger' : 'faint'}
+          numberOfLines={1} style={{ flexShrink: 1 }} accessibilityRole="header">
+          {name}
+        </Txt>
+        <Txt variant="meta" tone="faint" tabular>{count}</Txt>
+        {hiddenOverdue > 0 ? <View style={[styles.overdueDot, { backgroundColor: colors.danger }]} /> : null}
+        <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={13} color={colors.textFaint} />
+      </Pressable>
+      {canQuickAdd ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${name}에 할 일 추가`}
+          hitSlop={8}
+          onPress={openGroupQuickAdd}
+          style={({ pressed }) => [styles.addBtn, { opacity: pressed ? 0.6 : 1 }]}>
+          <Icon name="plus" size={16} color={colors.textFaint} />
+        </Pressable>
+      ) : null}
+    </View>
   );
 
   return (
-    <SectionCard header={header}>
+    <SectionCard header={header} folded={folded}>
       {folded ? null : (
         <TaskRows
-          model={model} tasks={rows} hideProject={!!group.hideProject} onOrderChange={onOrderChange} variant="today"
+          model={model} tasks={rows} hideDate={hideDate} hideProject={!!group.hideProject} onOrderChange={onOrderChange} variant="today"
           selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} nowTaskId={nowTaskId} />
       )}
     </SectionCard>
@@ -74,6 +106,9 @@ interface TodayGroupsProps {
   onStartSelect: (task: Task) => void;
   focusedTaskId?: string | null;
   todayIso?: string;
+  dayIso?: string;
+  isToday?: boolean;
+  hideDate?: boolean;
   /** Optional hoisted model from the parent screen so only one sheet tree is mounted. */
   model?: TaskListModel;
   onOrderChange?: (tasks: Task[]) => void;
@@ -82,7 +117,7 @@ interface TodayGroupsProps {
 }
 
 function TodayGroupsContent({
-  groups, model, selectedIds, onToggleSelect, focusedTaskId, todayIso, onOrderChange, nowTaskId,
+  groups, model, selectedIds, onToggleSelect, focusedTaskId, todayIso, dayIso, isToday, hideDate, onOrderChange, nowTaskId,
 }: Omit<TodayGroupsProps, 'onStartSelect' | 'model'> & { model: TaskListModel }) {
   const folded = useTodayFoldedGroups(todayIso);
   return (
@@ -90,7 +125,8 @@ function TodayGroupsContent({
       {groups.map((group) => (
         <GroupSection
           key={group.key} group={group} model={model} folded={!selectedIds && folded.has(group.key)}
-          selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} todayIso={todayIso}
+          selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId}
+          todayIso={todayIso} dayIso={dayIso} isToday={isToday} hideDate={hideDate}
           onOrderChange={onOrderChange} nowTaskId={nowTaskId} />
       ))}
     </View>
@@ -113,6 +149,7 @@ export const TodayGroups = memo(function TodayGroups(props: TodayGroupsProps) {
       <TodayGroupsContent
         groups={props.groups} model={props.model} selectedIds={props.selectedIds}
         onToggleSelect={props.onToggleSelect} focusedTaskId={props.focusedTaskId} todayIso={props.todayIso}
+        dayIso={props.dayIso} isToday={props.isToday} hideDate={props.hideDate}
         onOrderChange={props.onOrderChange} nowTaskId={props.nowTaskId} />
     );
   }
@@ -121,6 +158,8 @@ export const TodayGroups = memo(function TodayGroups(props: TodayGroupsProps) {
 
 const styles = StyleSheet.create({
   list: { gap: CARD_GAP },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 38 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.lg, paddingRight: space.sm, minHeight: 34 },
+  headerToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34, minWidth: 0 },
+  addBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   overdueDot: { width: 6, height: 6, borderRadius: 3 },
 });

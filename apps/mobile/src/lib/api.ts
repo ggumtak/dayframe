@@ -8,8 +8,8 @@ import type {
 } from './shared';
 
 export {
-  ApiFailure, isPermanentFailure, isServerError, isUnreachable, rejectsField, shouldRetryWrite, STALLED_WRITE_FAILURES,
-  writeRetryDelay, WriteStallTracker,
+  ApiFailure, isPermanentFailure, isServerError, isUnreachable, MutationAbortedError, rejectsField, shouldRetryWrite,
+  STALLED_WRITE_FAILURES, writeRetryDelay, WriteStallTracker,
 } from './apiErrors';
 
 /** A request that has not finished by then is abandoned and counts as unreachable, so a queued write retries. */
@@ -35,7 +35,7 @@ export function errorMessage(error: unknown): string {
 }
 
 type Query = Record<string, string | number | undefined>;
-interface Options { method?: string; body?: object; query?: Query; anonymous?: boolean }
+interface Options { method?: string; body?: object; query?: Query; anonymous?: boolean; timeoutMs?: number }
 
 interface Exchange { status: number; ok: boolean; text: string }
 
@@ -49,7 +49,7 @@ async function send(path: string, options: Options, token: string | null): Promi
     .map(([key, value]) => encodeURIComponent(key) + '=' + encodeURIComponent(String(value)))
     .join('&');
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? REQUEST_TIMEOUT_MS);
   try {
     const response = await fetch(apiBase + path + (search ? '?' + search : ''), {
       method: options.method ?? 'GET',
@@ -143,7 +143,8 @@ export const api = {
   habitLogs: (id: string) => all<HabitLog>('/habits/' + id + '/logs'),
   setHabitLog: (id: string, date: string, input: HabitLogInput) => json<HabitLog>('/habits/' + id + '/logs/' + date, 'PUT', input),
   deleteHabitLog: (id: string, date: string) => request<void>('/habits/' + id + '/logs/' + date, { method: 'DELETE' }),
-  habitStats: (id: string) => request<HabitStats>('/habits/' + id + '/stats'),
+  habitStats: (id: string, through?: string) =>
+    request<HabitStats>('/habits/' + id + '/stats', through ? { query: { through } } : {}),
 
   focusSessions: () => all<FocusSession>('/focus-sessions'),
   focusSession: (id: string) => request<FocusSession>('/focus-sessions/' + id),
@@ -155,5 +156,5 @@ export const api = {
   createMcpConnection: (label: string) => json<NewMcpConnection>('/mcp-connections', 'POST', { label }),
   deleteMcpConnection: (id: string) => request<void>('/mcp-connections/' + id, { method: 'DELETE' }),
 
-  appVersion: () => request<AppVersion>('/app/version', { anonymous: true }),
+  appVersion: () => request<AppVersion>('/app/version', { anonymous: true, timeoutMs: 10_000 }),
 };

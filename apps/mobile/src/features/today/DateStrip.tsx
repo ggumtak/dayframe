@@ -44,15 +44,17 @@ export function DaySwipe({ onStep, children }: { onStep: (days: 1 | -1) => void;
 /**
  * The week holding the selected day, as seven cells (weekday and date). Today's date is in the accent, the selected
  * day sits on `accentSoft`, and a day with open tasks has a small dot. The strip pages by itself when the selected
- * day crosses into another week.
+ * day crosses into another week, and tapping the already-selected cell invokes `onSelectedPress`.
  */
-export function DateStrip({ selected, today, startOfWeek, busy, onSelect }: {
+export function DateStrip({ selected, today, startOfWeek, busy, onSelect, onSelectedPress }: {
   selected: PlainDate;
   today: PlainDate;
   startOfWeek: WeekStartDay;
   /** Dates (YYYY-MM-DD) with open tasks, from what is already loaded. */
   busy: ReadonlySet<string>;
   onSelect: (date: PlainDate) => void;
+  /** Called when tapping the already-selected day cell (e.g. jump to Today, or open MonthCalendar when on Today). */
+  onSelectedPress?: () => void;
 }) {
   const { colors } = useTheme();
   const days = weekDays(selected, startOfWeek, 0);
@@ -67,7 +69,12 @@ export function DateStrip({ selected, today, startOfWeek, busy, onSelect }: {
             key={key} accessibilityRole="tab" accessibilityState={{ selected: isSelected }}
             accessibilityLabel={`${day.month}월 ${day.day}일 ${weekdayName(day)}요일${isToday ? ', 오늘' : ''}${busy.has(key) ? ', 할 일 있음' : ''}`}
             onPress={() => {
-              if (isSelected) return;
+              if (isSelected) {
+                if (!onSelectedPress) return;
+                haptic.tap();
+                onSelectedPress();
+                return;
+              }
               haptic.tap();
               onSelect(day);
             }}
@@ -87,6 +94,6 @@ export function DateStrip({ selected, today, startOfWeek, busy, onSelect }: {
 
 const styles = StyleSheet.create({
   strip: { flexDirection: 'row', paddingHorizontal: CARD_INSET, paddingBottom: 4, gap: 2 },
-  cell: { flex: 1, minWidth: 0, alignItems: 'center', paddingTop: 4, paddingBottom: 3, borderRadius: radius.sm, gap: 1 },
+  cell: { flex: 1, minWidth: 0, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingTop: 4, paddingBottom: 3, borderRadius: radius.sm, gap: 1 },
   dot: { width: 4, height: 4, borderRadius: 2 },
 });

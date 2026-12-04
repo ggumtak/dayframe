@@ -463,3 +463,117 @@ test("a new task is not born overdue: 오늘 자정 is tonight and a weekday alr
   assert.equal(seoul("수요일 회의", wedNight).due, "2026-11-25T00:00");
   assert.equal(seoul("이번 주 수요일 3시 회의", wedNight).due, "2026-11-25T15:00");
 });
+
+test("ratios, 시-prefixed nouns, and range 반-prefixed nouns are not misparsed as clock times", () => {
+  const wed = "2026-11-25T08:00";
+  // Ratios must not parse as HH:MM clock times.
+  for (const text of ["1:1 미팅", "16:9 썸네일", "4:3 비율"]) {
+    const parsed = parse(text);
+    assert.equal(parsed.due_at, null, text);
+    assert.equal(parsed.title, text, text);
+  }
+  assert.equal(seoul("오늘 1:1 미팅", wed).due, "2026-11-25T00:00");
+  assert.equal(seoul("오늘 1:1 미팅", wed).title, "1:1 미팅");
+  assert.equal(seoul("14:30까지 제출", wed).due, "2026-11-25T14:30");
+  assert.equal(seoul("14:30까지 제출", wed).title, "제출");
+
+  // Bare N시 followed by Hangul (not a time suffix or standalone 반) must not parse as an hour.
+  for (const text of ["2시안 검토", "3시험 준비", "2-3시안 검토", "2시반찬 만들기", "3시에스컬레이터 점검"]) {
+    const parsed = parse(text);
+    assert.equal(parsed.due_at, null, text);
+    assert.equal(parsed.title, text, text);
+  }
+  assert.equal(seoul("내일 2시안 검토", wed).due, "2026-11-26T00:00");
+  assert.equal(seoul("내일 2시안 검토", wed).title, "2시안 검토");
+
+  // Time ranges must not steal 반 from words like 반찬/반납/반복.
+  assert.deepEqual(seoul("2시~3시 반찬 만들기", wed), { due: "2026-11-25T14:00", title: "반찬 만들기", minutes: 60, rule: null });
+  assert.deepEqual(seoul("오후 2시~3시 반납", wed), { due: "2026-11-25T14:00", title: "반납", minutes: 60, rule: null });
+  assert.deepEqual(seoul("2시 반~3시 반 회의", wed), { due: "2026-11-25T14:30", title: "회의", minutes: 60, rule: null });
+  assert.deepEqual(seoul("2시반~3시반 회의", wed), { due: "2026-11-25T14:30", title: "회의", minutes: 60, rule: null });
+  assert.deepEqual(seoul("3시반에 회의", wed), { due: "2026-11-25T15:30", title: "회의", minutes: null, rule: null });
+  assert.deepEqual(seoul("3시쯤에 전화", wed), { due: "2026-11-25T15:00", title: "전화", minutes: null, rule: null });
+});
+
+test("월마다/일마다 parse as monthly/daily rather than Monday/Sunday while weekday lists stay accurate", () => {
+  assert.equal(parse("월마다 정산").recurrence_rule, "FREQ=MONTHLY");
+  assert.equal(parse("월마다 정산").title, "정산");
+  assert.equal(parse("일마다 기록").recurrence_rule, "FREQ=DAILY");
+  assert.equal(parse("일마다 기록").title, "기록");
+  assert.equal(parse("달마다 회비 납부").recurrence_rule, "FREQ=MONTHLY");
+  assert.equal(parse("주마다 회고").recurrence_rule, "FREQ=WEEKLY");
+  assert.equal(parse("년마다 검진").recurrence_rule, "FREQ=YEARLY");
+  assert.equal(parse("완료 후 월마다 필터 교체").recurrence_rule, "FREQ=MONTHLY");
+  assert.equal(parse("완료 후 월마다 필터 교체").recurrence_mode, "completion");
+  assert.equal(parse("생일마다 케이크").recurrence_rule, null);
+  assert.equal(parse("생일마다 케이크").title, "생일마다 케이크");
+
+  // Explicit weekday rules and middle-dot lists continue to produce weekly BYDAY rules.
+  assert.equal(parse("월요일마다 회의").recurrence_rule, "FREQ=WEEKLY;BYDAY=MO");
+  assert.equal(parse("일요일마다 청소").recurrence_rule, "FREQ=WEEKLY;BYDAY=SU");
+  assert.equal(parse("월·수마다 운동").recurrence_rule, "FREQ=WEEKLY;BYDAY=MO,WE");
+  assert.equal(parse("매주 월·수·금 운동").recurrence_rule, "FREQ=WEEKLY;BYDAY=MO,WE,FR");
+  assert.equal(parse("매주 월 회의").recurrence_rule, "FREQ=WEEKLY;BYDAY=MO");
+});
+
+test("standalone 다음 주, 주말, single-digit dotted dates, trailing 까지, and date-paired time-of-day keywords", () => {
+  // Reference: Wednesday 2026-11-25 10:00 KST (ISO week 2026-11-23..2026-11-29).
+  const wed = "2026-11-25T10:00";
+  assert.deepEqual(seoul("다음 주 보고서 작성", wed), { due: "2026-11-30T00:00", title: "보고서 작성", minutes: null, rule: null });
+  assert.deepEqual(seoul("다음주에 병원", wed), { due: "2026-11-30T00:00", title: "병원", minutes: null, rule: null });
+  assert.deepEqual(seoul("다음주까지 제출", wed), { due: "2026-11-30T00:00", title: "제출", minutes: null, rule: null });
+  assert.deepEqual(seoul("next week review", wed), { due: "2026-11-30T00:00", title: "review", minutes: null, rule: null });
+  assert.equal(parse("다음주의 계획").due_at, null);
+
+  // Standalone 주말 -> upcoming Saturday (2026-11-28), or today if already Saturday (2026-11-28).
+  assert.deepEqual(seoul("주말 대청소", wed), { due: "2026-11-28T00:00", title: "대청소", minutes: null, rule: null });
+  assert.deepEqual(seoul("주말에 등산", wed), { due: "2026-11-28T00:00", title: "등산", minutes: null, rule: null });
+  assert.deepEqual(seoul("주말 등산", "2026-11-28T10:00"), { due: "2026-11-28T00:00", title: "등산", minutes: null, rule: null });
+  assert.equal(parse("주말의 영화").due_at, null);
+  assert.equal(parse("주말농장 방문").due_at, null);
+
+  // Single-digit dotted/slashed/dashed dates and trailing 까지/에, while ignoring version numbers.
+  assert.deepEqual(seoul("2026.5.3 어린이날 준비", wed), { due: "2026-05-03T00:00", title: "어린이날 준비", minutes: null, rule: null });
+  assert.deepEqual(seoul("2026-12-25까지 카드 발송", wed), { due: "2026-12-25T00:00", title: "카드 발송", minutes: null, rule: null });
+  assert.deepEqual(seoul("2026.5.3에 병원", wed), { due: "2026-05-03T00:00", title: "병원", minutes: null, rule: null });
+  assert.equal(parse("2026.5.3.1 배포").due_at, null);
+  assert.equal(parse("v2026.5.3 릴리즈").due_at, null);
+
+  // Date-paired time-of-day keywords apply natural default times without stealing standalone or meal titles.
+  assert.deepEqual(seoul("내일 아침 조깅", wed), { due: "2026-11-26T09:00", title: "조깅", minutes: null, rule: null });
+  assert.deepEqual(seoul("오늘 점심 미팅", wed), { due: "2026-11-25T12:00", title: "미팅", minutes: null, rule: null });
+  assert.deepEqual(seoul("내일 저녁 운동", wed), { due: "2026-11-26T19:00", title: "운동", minutes: null, rule: null });
+  assert.deepEqual(seoul("오늘 밤 산책", wed), { due: "2026-11-25T21:00", title: "산책", minutes: null, rule: null });
+  assert.deepEqual(seoul("내일 아침에 회의", wed), { due: "2026-11-26T09:00", title: "회의", minutes: null, rule: null });
+  assert.deepEqual(seoul("오늘 저녁까지 보고서", wed), { due: "2026-11-25T19:00", title: "보고서", minutes: null, rule: null });
+  assert.deepEqual(seoul("다음 주 오전 회의", wed), { due: "2026-11-30T09:00", title: "회의", minutes: null, rule: null });
+  assert.deepEqual(seoul("주말 오후 독서", wed), { due: "2026-11-28T14:00", title: "독서", minutes: null, rule: null });
+
+  // Standalone titles and meal phrases stay intact.
+  assert.equal(parse("아침 운동").due_at, null);
+  assert.equal(parse("아침 운동").title, "아침 운동");
+  assert.equal(parse("점심 약속").due_at, null);
+  assert.equal(parse("점심 약속").title, "점심 약속");
+  assert.deepEqual(seoul("오늘 저녁 먹기", wed), { due: "2026-11-25T00:00", title: "저녁 먹기", minutes: null, rule: null });
+  assert.deepEqual(seoul("오늘 아침 식사", wed), { due: "2026-11-25T00:00", title: "아침 식사", minutes: null, rule: null });
+  assert.deepEqual(seoul("오늘 점심", wed), { due: "2026-11-25T00:00", title: "점심", minutes: null, rule: null });
+  assert.deepEqual(seoul("내일까지 저녁 장보기", wed), { due: "2026-11-26T00:00", title: "저녁 장보기", minutes: null, rule: null });
+
+  // Token offsets stay aligned with normalized text.
+  const analysis = analyzeTask({ text: "내일 아침 조깅", now: "2026-11-25T01:00:00Z", timezone: "Asia/Seoul" });
+  assert.deepEqual(
+    analysis.tokens.map((t) => [t.kind, analysis.text.slice(t.start, t.end)]),
+    [["date", "내일"], ["time", "아침"]],
+  );
+
+  // Quoted project/tag names containing punctuation or spaces round-trip cleanly.
+  for (const name of ["UI/UX", "운동·건강", "Q1-목표", "주말 계획", "A&B"]) {
+    const parsedProj = analyzeTask({ text: `회의 #"${name}"`, timezone: "Asia/Seoul" });
+    assert.equal(parsedProj.task.project, name);
+    assert.equal(parsedProj.task.title, "회의");
+
+    const parsedTag = analyzeTask({ text: `회의 @"${name}"`, timezone: "Asia/Seoul" });
+    assert.deepEqual(parsedTag.task.tags, [name]);
+    assert.equal(parsedTag.task.title, "회의");
+  }
+});

@@ -3,7 +3,7 @@ import { recordStorage } from '@/features/sync/storage';
 import { requestWidgetUpdate, type WidgetTaskHandler } from 'react-native-android-widget';
 
 import widgetQuickAdd from '../../../modules/widget-quick-add';
-import { periodProgress } from '@/data/habits';
+import { isOverdue, planOverdueMove, rescheduledOccurrence, rescheduledOverdueFields } from '@/data/overdue';
 import {
   completedFocusEnd, defaultFocusPrefs, FOCUS_LIMITS, type FocusPrefs, MIN_RECORD_SECONDS, normalizeFocusPrefs, STOPWATCH_MAX_SECONDS,
 } from '@/features/focus/model';
@@ -11,9 +11,9 @@ import { EMPTY_SESSION_MOD, type FocusSessionMod, setFocusSessionMod } from '@/f
 import { endLinkedRest } from '@/features/focus/rest';
 import { dayKindOn, habitApplies, parseWeek } from '@/features/dayType/model';
 import { nextCheckIn } from '@/features/habits/checkIn';
+import { dayTarget, periodProgress } from '@/features/habits/goal';
 import { habitDisplayOrder, type HabitPlacementInfo } from '@/features/habits/layout';
 import { orderByIds } from '@/features/habits/order';
-import { dayTarget } from '@/features/habits/goal';
 import { habitDayStatus, showsToday } from '@/features/habits/schedule';
 import { cancelHabitAlert, cancelOccurrence } from '@/features/reminders/cancel';
 import { completeOccurrence } from '@/features/reminders/complete';
@@ -21,18 +21,18 @@ import { type AccentId, accentPalette, DEFAULT_ACCENT, parseAccent } from '@/fea
 import { DEFAULT_PERSONAL_PREFS, parsePersonalPrefs, type StartOfWeek, type TimeFormat } from '@/features/settings/prefs';
 import { cancelAlert, scheduleAlert } from '@/lib/alerts';
 import { ApiFailure, api } from '@/lib/api';
-import { deviceTimeZone, dueBucket, dueMinutes, instantFor, logicalToday, sameInstant, Temporal, today as todayInZone } from '@/lib/dates';
+import { deviceTimeZone, instantFor, logicalDayStart, logicalToday, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import { countByDate } from '@/lib/occurrences';
-import { analyzeTask, type Habit, nextOccurrence, type Priority, type Task } from '@/lib/shared';
+import { analyzeTask, type Habit, movedOccurrenceSlot, nextOccurrence, type Priority, type Task } from '@/lib/shared';
 
 import {
-  adjustCalendar, CALENDAR_RANGE, type CalendarCell, calendarDateLabel, calendarDateRows, calendarGrid,
-  focusState, habitToday, snapshotTasks, staleFocusFinish, todayOverview, todayWidgetItems, upcomingRows,
-  type WidgetDoneToday, type WidgetFocus, type WidgetHabit, type WidgetSnapshot, type WidgetTask, widgetRows,
+  adjustCalendar, CALENDAR_RANGE, calendarDateLabel, calendarDateRows, calendarGrid,
+  focusState, habitToday, snapshotTasks, staleFocusFinish, stopFocusFinish, todayOverview, todayWidgetItems,
+  upcomingRows, type WidgetDoneToday, type WidgetFocus, type WidgetHabit, type WidgetSnapshot, type WidgetTask, widgetRows,
 } from './items';
 import { externalChange } from './events';
-import { readSnapshot, withTask, writeSnapshot } from './store';
+import { changePendingAdds, type PendingQuickAdd, readPendingAdds, readSnapshot, withTask, writeSnapshot } from './store';
 import { ACTIONS, type WidgetName, WIDGETS } from './names';
 import { calendarWidget, focusWidget, habitsWidget, quickAddWidget, todayWidget, upcomingWidget } from './widgets';
 
@@ -40,7 +40,6 @@ const ACCENT_KEY = 'dayframe-accent';
 const FOCUS_PREFS_KEY = 'dayframe-focus-prefs';
 const FOCUS_MOD_KEY = 'dayframe-focus-session-mod';
 const PERSONAL_PREFS_KEY = 'dayframe-personal-prefs-v1';
-const PENDING_ADDS_KEY = 'dayframe-widget-pending-adds';
 
 function syncOverlayAccent(accent: AccentId): void {
   try {
@@ -124,39 +123,15 @@ function formatWidgetClock(text: string, timeFormat: TimeFormat): string {
   return `${String(hour).padStart(2, '0')}:${minute}`;
 }
 
-function calendarGridForWeekStart(
-  now: number,
-  timeZone: string,
-  offset: number,
-  counts: Record<string, number>,
-  startOfWeek: StartOfWeek,
-): { title: string; weeks: (CalendarCell | null)[][] } {
-  if (startOfWeek !== 'sunday') {
-    return calendarGrid(now, timeZone, offset, counts);
-  }
-  const today = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(timeZone).toPlainDate();
-  const month = today.toPlainYearMonth().add({ months: offset });
-  const first = month.toPlainDate({ day: 1 });
-  const cells: (CalendarCell | null)[] = Array.from({ length: first.dayOfWeek % 7 }, () => null);
-  for (let day = 1; day <= month.daysInMonth; day++) {
-    const date = month.toPlainDate({ day });
-    cells.push({ date: date.toString(), day, today: date.equals(today), count: counts[date.toString()] ?? 0, weekend: date.dayOfWeek >= 6 });
-  }
-  while (cells.length % 7) cells.push(null);
-  const weeks = Array.from({ length: cells.length / 7 }, (_, row) => cells.slice(row * 7, row * 7 + 7));
-  return { title: (month.year === today.year ? '' : month.year + '년 ') + month.month + '월', weeks };
-}
-
 /** The picture of one widget, drawn from the snapshot at this moment. */
 export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.now(), prefs: WidgetRenderPrefs = DEFAULT_WIDGET_PREFS) {
   const zone = deviceTimeZone();
   const { signedIn, notice } = snapshot;
-  const logicalNow = prefs.dayStartHour > 0 ? now - prefs.dayStartHour * 3_600_000 : now;
-  const { accent, timeFormat, startOfWeek } = prefs;
+  const { accent, timeFormat, startOfWeek, dayStartHour } = prefs;
 
   switch (name) {
     case WIDGETS.upcoming: {
-      const rows = upcomingRows(snapshot.tasks, logicalNow, zone, nextOccurrence).map((row) =>
+      const rows = upcomingRows(snapshot.tasks, now, zone, nextOccurrence, dayStartHour).map((row) =>
         row.kind === 'task' ? { ...row, when: formatWidgetClock(row.when, timeFormat) } : row);
       return upcomingWidget({ rows, signedIn, stamp: now, notice, accent });
     }
@@ -164,22 +139,20 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
       return habitsWidget({
         signedIn, notice, accent,
         rows: (snapshot.habits ?? []).map((habit) => {
-          const today = habitToday(habit, logicalNow);
+          const today = habitToday(habit, now, dayStartHour);
           const weekly = habit.cadence === 'weekly';
           const label = (weekly ? '이번 주 ' : '') + today.progress + '/' + habit.target_count;
           return { id: habit.id, name: habit.name, label, ratio: today.todayCount / dayTarget(habit), date: today.date };
         }),
       });
     case WIDGETS.focus: {
-      const state = focusState(snapshot.focus, now, zone);
-      const logicalDay = logicalToday(zone, prefs.dayStartHour, Temporal.Instant.fromEpochMilliseconds(now)).toString();
-      const sameLogicalDay = snapshot.focus?.date === logicalDay;
+      const state = focusState(snapshot.focus, now, zone, dayStartHour);
       return focusWidget({
         signedIn, notice, accent,
         running: state.running,
         endsAt: state.endsAt ? formatWidgetClock(state.endsAt, timeFormat) : null,
-        count: sameLogicalDay ? snapshot.focus!.count : 0,
-        minutes: sameLogicalDay ? Math.round(snapshot.focus!.seconds / 60) : 0,
+        count: state.count,
+        minutes: state.minutes,
         plannedMinutes: state.running ? Math.round(state.running.plannedSeconds / 60) : null,
         presets: prefs.focusPresets,
         primaryMinutes: prefs.focusPrimaryMinutes,
@@ -189,25 +162,25 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
       return quickAddWidget({ accent, focusMinutes: prefs.focusPrimaryMinutes, notice });
     case WIDGETS.calendar: {
       const offset = snapshot.calendarOffset ?? 0;
-      const grid = calendarGridForWeekStart(logicalNow, zone, offset, snapshot.calendar ?? {}, startOfWeek);
+      const grid = calendarGrid(now, zone, offset, snapshot.calendar ?? {}, dayStartHour, startOfWeek);
       const selectedDate = snapshot.calendarSelectedDate ?? null;
       const selectedRows = selectedDate
-        ? calendarDateRows(snapshot.tasks, selectedDate, logicalNow, nextOccurrence, timeFormat)
+        ? calendarDateRows(snapshot.tasks, selectedDate, now, nextOccurrence, timeFormat, dayStartHour)
         : undefined;
       return calendarWidget({
         signedIn, ...grid, stamp: now, canBack: offset > -CALENDAR_RANGE.back, canAhead: offset < CALENDAR_RANGE.ahead,
-        startOfWeek, accent,
+        startOfWeek, accent, notice,
         selectedDate,
         selectedDateLabel: selectedDate ? calendarDateLabel(selectedDate) : null,
         selectedRows,
       });
     }
     default: {
-      const rows = widgetRows(snapshot.tasks, logicalNow).map((row) => ({
+      const rows = widgetRows(snapshot.tasks, now, dayStartHour).map((row) => ({
         ...row,
         when: formatWidgetClock(row.when, timeFormat),
       }));
-      const overview = todayOverview(rows, snapshot.doneToday, logicalNow, zone);
+      const overview = todayOverview(rows, snapshot.doneToday, now, zone, dayStartHour);
       return todayWidget({
         items: todayWidgetItems(rows),
         subtitle: overview.subtitle,
@@ -316,7 +289,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
     const [tasks, projects, completions] = await timeout(Promise.all([
       api.openTasks(),
       api.projects().catch(() => []),
-      api.completionsSince(todayDate.toZonedDateTime(zone).toInstant().toString()).catch(() => []),
+      api.completionsSince(logicalDayStart(todayDate, zone, prefs.dayStartHour).toString()).catch(() => []),
     ]));
     const projectMap = new Map(projects.map((p) => [p.id, p.name]));
     const childCounts = new Map<string, number>();
@@ -407,27 +380,45 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
 
 // Check-ins reach the server in the order they were tapped, so a later count never lands before an earlier one.
 let habitWrites: Promise<unknown> = Promise.resolve();
+const habitTapSeq = new Map<string, number>();
+const habitInFlight = new Map<string, number>();
+const habitConfirmed = new Map<string, WidgetHabit>();
 
 async function checkInHabit(id: string): Promise<void> {
   const prefs = await readWidgetPrefs();
   // The next count is worked out inside the queue from the newest snapshot, so two quick taps make two check-ins.
-  const tap: { habit?: WidgetHabit; date?: string; next?: ReturnType<typeof nextCheckIn> } = {};
+  const tap: {
+    habit?: WidgetHabit;
+    after?: WidgetHabit;
+    date?: string;
+    next?: ReturnType<typeof nextCheckIn>;
+    seq?: number;
+  } = {};
   await update((current) => {
     const habit = current.habits?.find((item) => item.id === id);
     if (!habit) return current;
-    const logicalNow = prefs.dayStartHour > 0 ? Date.now() - prefs.dayStartHour * 3_600_000 : Date.now();
-    const today = habitToday(habit, logicalNow);
+    const today = habitToday(habit, Date.now(), prefs.dayStartHour);
     const next = nextCheckIn(habit, today.todayCount, today.progress);
     const delta = next.count - today.todayCount;
-    Object.assign(tap, { habit, date: today.date, next });
+    const after: WidgetHabit = {
+      ...habit,
+      date: today.date,
+      todayCount: next.count,
+      progress: Math.max(0, today.progress + delta),
+    };
+    const seq = (habitTapSeq.get(id) ?? 0) + 1;
+    habitTapSeq.set(id, seq);
+    const inFlight = habitInFlight.get(id) ?? 0;
+    if (inFlight === 0) habitConfirmed.set(id, habit);
+    habitInFlight.set(id, inFlight + 1);
+    Object.assign(tap, { habit, after, date: today.date, next, seq });
     return {
       ...current, notice: null,
-      habits: current.habits?.map((item) => (item.id !== id ? item
-        : { ...item, date: today.date, todayCount: next.count, progress: Math.max(0, today.progress + delta) })),
+      habits: current.habits?.map((item) => (item.id !== id ? item : after)),
     };
   });
-  const { habit, date, next } = tap;
-  if (!habit || !date || !next) return;
+  const { habit, after, date, next, seq } = tap;
+  if (!habit || !after || !date || !next || seq === undefined) return;
   const write = habitWrites.then(async () => {
     if (next.status === null) await api.deleteHabitLog(id, date);
     else await api.setHabitLog(id, date, { status: next.status, count: next.count });
@@ -435,12 +426,29 @@ async function checkInHabit(id: string): Promise<void> {
   habitWrites = write.catch(() => {});
   try {
     await write;
+    habitConfirmed.set(id, after);
     // A goal met here needs no reminder later today.
     if (next.count >= dayTarget(habit)) await cancelHabitAlert(id, date);
     externalChange();
   } catch {
-    // Put the figures back so the widget never shows a check the server does not have.
-    await update((current) => ({ ...current, notice: '연결되지 않아 기록하지 못했습니다', habits: current.habits?.map((item) => (item.id === id ? habit : item)) }));
+    // Only roll back when this was the latest queued tap; otherwise wait for the newer tap to settle
+    // without flickering backwards. Roll back to the last server-confirmed state rather than an unconfirmed tap.
+    if (habitTapSeq.get(id) === seq) {
+      const rollback = habitConfirmed.get(id) ?? habit;
+      await update((current) => ({
+        ...current,
+        notice: '연결되지 않아 기록하지 못했습니다',
+        habits: current.habits?.map((item) => (item.id === id ? rollback : item)),
+      }));
+    }
+  } finally {
+    const remaining = Math.max(0, (habitInFlight.get(id) ?? 1) - 1);
+    if (remaining === 0) {
+      habitInFlight.delete(id);
+      habitConfirmed.delete(id);
+    } else {
+      habitInFlight.set(id, remaining);
+    }
   }
 }
 
@@ -520,14 +528,13 @@ async function startFocus(minutes: number): Promise<void> {
   externalChange();
 }
 
-async function stopFocus(id: string): Promise<void> {
+async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
   const running = (await readSnapshot()).focus?.running;
-  const end = running && running.id === id ? Date.parse(running.startedAt) + running.plannedSeconds * 1000 : Infinity;
+  const matched = running && running.id === id ? running : null;
+  const pause = matched ? await readFocusMod(id) : { pausedAt: null, pausedMs: 0 };
+  const finish = stopFocusFinish(matched, pause, Date.now());
   try {
-    // A round whose time already ran out counts as done, not as given up.
-    await api.finishFocus(id, end <= Date.now()
-      ? { status: 'completed', ended_at: new Date(end).toISOString() }
-      : { status: 'cancelled', ended_at: new Date().toISOString() });
+    await api.finishFocus(id, { status: finish.status, ended_at: new Date(finish.endedAt).toISOString() });
   } catch {
     await update((current) => ({ ...current, notice: '연결되지 않아 중단하지 못했습니다' }));
     return;
@@ -536,7 +543,28 @@ async function stopFocus(id: string): Promise<void> {
   await cancelAlert('rest');
   setFocusSessionMod(EMPTY_SESSION_MOD);
   await recordStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
-  await update((current) => ({ ...current, notice: null, focus: current.focus ? { ...current.focus, running: null } : null }));
+  const zone = deviceTimeZone();
+  const today = logicalToday(zone, prefs.dayStartHour).toString();
+  const counted = finish.status === 'completed' && matched
+    && logicalToday(zone, prefs.dayStartHour, Temporal.Instant.from(matched.startedAt)).toString() === today;
+  const addedSeconds = counted && matched ? Math.max(0, (finish.endedAt - Date.parse(matched.startedAt)) / 1000) : 0;
+  await update((current) => {
+    const prev = current.focus;
+    if (!prev) return { ...current, notice: null, focus: null };
+    const sameDay = prev.date === today;
+    return {
+      ...current,
+      notice: null,
+      focus: counted
+        ? {
+          date: today,
+          running: null,
+          count: (sameDay ? prev.count : 0) + 1,
+          seconds: (sameDay ? prev.seconds : 0) + addedSeconds,
+        }
+        : { ...prev, running: null },
+    };
+  });
   externalChange();
 }
 
@@ -560,9 +588,9 @@ async function extendFocus(id: string, addSeconds: number): Promise<void> {
       : current.focus,
   }));
 
-  const nextEndMs = Date.parse(running.startedAt) + nextPlannedSeconds * 1000;
+  const nextEndMs = Date.parse(running.startedAt) + nextPlannedSeconds * 1000 + existingMod.pausedMs;
   const totalMinutes = Math.round(nextPlannedSeconds / 60);
-  if (nextEndMs > Date.now()) {
+  if (existingMod.pausedAt === null && nextEndMs > Date.now()) {
     await scheduleAlert('focus', nextEndMs, `집중 ${totalMinutes}분 완료`, `${totalMinutes >= 50 ? 10 : 5}분 쉬어 가세요.`);
   }
   // The break alert the app scheduled with the round would now ring early; the app sets it again when the break starts.
@@ -625,40 +653,6 @@ function resolveQuickAddDate(
   return { due_at: instantFor(todayDate, null, zone), all_day: true };
 }
 
-/** A widget quick add the server has not taken yet, kept until it does (retried by retryPendingQuickAdds). */
-interface PendingQuickAdd {
-  /** The task id, the same on every try, so a try that did reach the server is not added twice. */
-  id: string;
-  text: string;
-  defaultDate: string;
-  priority: number | null;
-  /** When it was typed: "내일" and the default date mean the day it was typed, not the day it is retried. */
-  at: string;
-}
-
-let pendingAddsQueue: Promise<unknown> = Promise.resolve();
-
-function changePendingAdds(change: (items: PendingQuickAdd[]) => PendingQuickAdd[]): Promise<void> {
-  const run = pendingAddsQueue.then(async () => {
-    let items: PendingQuickAdd[] = [];
-    try {
-      const raw = await AsyncStorage.getItem(PENDING_ADDS_KEY);
-      const parsed: unknown = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(parsed)) {
-        items = parsed.filter((item): item is PendingQuickAdd => !!item && typeof item.id === 'string'
-          && typeof item.text === 'string' && typeof item.defaultDate === 'string' && typeof item.at === 'string');
-      }
-    } catch {
-      // A malformed list is dropped.
-    }
-    const next = change(items);
-    if (next.length) await AsyncStorage.setItem(PENDING_ADDS_KEY, JSON.stringify(next));
-    else await AsyncStorage.removeItem(PENDING_ADDS_KEY);
-  });
-  pendingAddsQueue = run.catch(() => {});
-  return run.catch(() => {});
-}
-
 /** A failure worth trying again later: no connection, the server busy or down, or the session briefly expired. */
 function retryable(error: unknown): boolean {
   if (!(error instanceof ApiFailure)) return true;
@@ -686,16 +680,8 @@ let retryingAdds: Promise<void> | null = null;
 export function retryPendingQuickAdds(): Promise<void> {
   retryingAdds ??= (async () => {
     try {
-      await pendingAddsQueue;
-      const raw = await AsyncStorage.getItem(PENDING_ADDS_KEY).catch(() => null);
-      if (!raw) return;
-      let items: PendingQuickAdd[] = [];
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        if (Array.isArray(parsed)) items = parsed as PendingQuickAdd[];
-      } catch {
-        // changePendingAdds below drops a malformed list.
-      }
+      const items = await readPendingAdds();
+      if (!items.length) return;
       const prefs = await readWidgetPrefs();
       const settled = new Set<string>();
       for (const item of items) {
@@ -926,32 +912,45 @@ async function postponeTask(id: string, occurrence: string, prefs: WidgetRenderP
   }
 }
 
-/**
- * Where 오늘로 puts an overdue task: today at its own time, or all-day today when that time has already passed.
- * A repeating task keeps its time: turning it all-day would rewrite the whole series, so only the server's
- * reschedule (which moves just this occurrence) touches it.
- */
-function rescheduledOverdueFields(
-  task: Pick<Task, 'due_at' | 'all_day' | 'timezone' | 'recurrence_rule'>,
-  nowMs: number,
-): { due_at: string; all_day: boolean } {
-  const targetDay = todayInZone(task.timezone);
-  const candidate = instantFor(targetDay, dueMinutes(task), task.timezone);
-  if (!task.all_day && !task.recurrence_rule && Date.parse(candidate) < nowMs) {
-    return { due_at: instantFor(targetDay, null, task.timezone), all_day: true };
-  }
-  return { due_at: candidate, all_day: task.all_day };
-}
-
-async function rescheduleOverdueTasks(): Promise<void> {
+async function rescheduleOverdueTasks(prefs: WidgetRenderPrefs): Promise<void> {
   const before = await readSnapshot();
   const nowMs = Date.now();
+  const zone = deviceTimeZone();
+  const shift = prefs.dayStartHour;
   await update((current) => {
+    const plan = planOverdueMove(
+      current.tasks.map((task) => ({ ...task, recurrence_local_time: task.recurrence_local_time ?? null })),
+      nowMs,
+      shift,
+      zone,
+    );
+    const patches = new Map(plan.patches.map((item) => [item.id, item.patch]));
     let calendar = current.calendar;
     const nextTasks = current.tasks.map((task) => {
-      if (dueBucket(task) !== 'overdue') return task;
-      const moved = rescheduledOverdueFields(task, nowMs);
-      const nextTask: WidgetTask = { ...task, ...moved };
+      const patch = patches.get(task.id);
+      let nextTask: WidgetTask | null = null;
+      if (patch?.preserve_recurrence) {
+        nextTask = {
+          ...task,
+          due_at: patch.due_at,
+          occurrence_at: movedOccurrenceSlot(
+            {
+              ...task,
+              occurrence_at: task.occurrence_at ?? null,
+              recurrence_anchor_at: task.recurrence_anchor_at ?? null,
+              recurrence_local_time: task.recurrence_local_time ?? null,
+            },
+            patch.due_at,
+          ),
+        };
+      } else if (patch) {
+        nextTask = { ...task, ...patch, ...(patch.all_day && !task.all_day ? { occurrence_at: null } : {}) };
+      } else if (plan.useRpc && isOverdue(task, nowMs, shift)) {
+        nextTask = task.recurrence_rule
+          ? { ...task, due_at: rescheduledOccurrence({ ...task, recurrence_local_time: task.recurrence_local_time ?? null }, nowMs, shift) }
+          : { ...task, ...rescheduledOverdueFields(task, nowMs, shift) };
+      }
+      if (!nextTask) return task;
       calendar = adjustCalendar(calendar, task, nextTask);
       return nextTask;
     }).sort((a, b) => Date.parse(a.due_at!) - Date.parse(b.due_at!));
@@ -959,17 +958,15 @@ async function rescheduleOverdueTasks(): Promise<void> {
   });
 
   try {
-    const pastWallClock = (await api.openTasks()).filter((task) => (
-      dueBucket(task) === 'overdue' && !task.all_day && !task.recurrence_rule && rescheduledOverdueFields(task, nowMs).all_day
-    ));
-    for (const task of pastWallClock) {
+    const plan = planOverdueMove(await api.openTasks(), nowMs, shift, zone);
+    for (const { id, patch } of plan.patches) {
       try {
-        await api.updateTask(task.id, rescheduledOverdueFields(task, nowMs));
+        await api.updateTask(id, patch);
       } catch (error) {
-        if (!(error instanceof ApiFailure && error.status === 404)) throw error;
+        if (!(error instanceof ApiFailure && (error.status === 404 || error.status === 409))) throw error;
       }
     }
-    await api.rescheduleOverdue();
+    if (plan.useRpc) await api.rescheduleOverdue();
     await fetched(await readSnapshot(), false);
     externalChange();
   } catch {
@@ -982,6 +979,91 @@ async function rescheduleOverdueTasks(): Promise<void> {
   }
 }
 
+async function completeWidgetTask(id: string, occurrence: string, prefs: WidgetRenderPrefs): Promise<void> {
+  if (!id) return;
+  const zone = deviceTimeZone();
+  const todayDate = logicalToday(zone, prefs.dayStartHour).toString();
+  let previous: WidgetTask | undefined;
+  // Persist the optimistic removal inside the serialized update queue so rapid taps on other tasks
+  // never read a stale snapshot and flicker this task back onto the widget.
+  await update((current) => {
+    previous = current.tasks.find((task) => task.id === id);
+    if (!previous) return current;
+    return {
+      ...current,
+      notice: null,
+      tasks: current.tasks.filter((task) => task.id !== id),
+      calendar: adjustCalendar(current.calendar, previous, null),
+      doneToday: {
+        date: todayDate,
+        count: (current.doneToday?.date === todayDate ? current.doneToday.count : 0) + 1,
+      },
+    };
+  });
+  if (!previous) return;
+  const removed = previous;
+
+  const outcome = await completeOccurrence(id, occurrence);
+  if (outcome.status === 'failed') {
+    // Roll back only this task so concurrent completions of other tasks remain intact.
+    await update((current) => {
+      const exists = current.tasks.some((task) => task.id === id);
+      const restoredTasks = exists
+        ? current.tasks
+        : [...current.tasks, removed].sort((a, b) => Date.parse(a.due_at!) - Date.parse(b.due_at!));
+      const doneToday = current.doneToday?.date === todayDate && current.doneToday.count > 0
+        ? { date: todayDate, count: current.doneToday.count - 1 }
+        : current.doneToday;
+      return {
+        ...current,
+        notice: '연결되지 않아 완료하지 못했습니다',
+        tasks: restoredTasks,
+        calendar: exists ? current.calendar : adjustCalendar(current.calendar, undefined, removed),
+        ...(doneToday ? { doneToday } : {}),
+      };
+    });
+    return;
+  }
+
+  const completedAt = outcome.status === 'done' ? outcome.completedAt : undefined;
+  const completedDate = completedAt
+    ? logicalToday(zone, prefs.dayStartHour, Temporal.Instant.from(completedAt)).toString()
+    : undefined;
+  const snapshot = await update((current) => {
+    const active = outcome.task && !outcome.task.completed_at ? {
+      ...outcome.task,
+      ...(removed.projectName ? { projectName: removed.projectName } : {}),
+      ...(removed.subtaskLabel ? { subtaskLabel: removed.subtaskLabel } : {}),
+    } : null;
+    const nextItems = active ? snapshotTasks([active], Date.now()) : [];
+    const tasks = nextItems.length
+      ? [...current.tasks.filter((task) => task.id !== id), ...nextItems].sort((a, b) => Date.parse(a.due_at!) - Date.parse(b.due_at!))
+      : current.tasks;
+    let doneToday = current.doneToday;
+    if (outcome.status === 'gone' && doneToday?.date === todayDate && doneToday.count > 0) {
+      doneToday = { date: todayDate, count: doneToday.count - 1 };
+    } else if (completedDate && completedDate !== todayDate) {
+      doneToday = { date: completedDate, count: (doneToday?.date === completedDate ? doneToday.count : 0) + 1 };
+    }
+    return {
+      ...current,
+      notice: null,
+      tasks,
+      calendar: active ? adjustCalendar(current.calendar, undefined, active) : current.calendar,
+      ...(doneToday ? { doneToday } : {}),
+    };
+  });
+
+  const running = snapshot.focus?.running;
+  if (completedAt && running?.taskId === id && Date.parse(completedAt) >= Date.parse(running.startedAt)) {
+    await completeFocus(running.id, prefs, Date.parse(completedAt));
+  } else if (completedAt && !running) {
+    await endLinkedRest(id, Date.parse(completedAt));
+  }
+  await cancelOccurrence(id, occurrence);
+  externalChange();
+}
+
 export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetAction, clickAction, clickActionData, renderWidget }) => {
   if (widgetAction === 'WIDGET_DELETED') return;
   const name = widgetInfo.widgetName as WidgetName;
@@ -989,17 +1071,7 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
   const prefs = await readWidgetPrefs();
   if (widgetAction === 'WIDGET_CLICK') {
     if (clickAction === ACTIONS.complete) {
-      const id = String(data.id ?? '');
-      const occurrence = String(data.occurrence ?? '');
-      // The row leaves at once; the server is told afterwards.
-      const before = await readSnapshot();
-      renderWidget(drawWidget(name, { ...before, notice: null, tasks: before.tasks.filter((task) => task.id !== id) }, Date.now(), prefs));
-      const outcome = await completeOccurrence(id, occurrence);
-      if (outcome.status === 'failed') await update((current) => ({ ...current, notice: '연결되지 않아 완료하지 못했습니다' }));
-      else {
-        await widgetTaskChanged(id, outcome.task, outcome.status === 'done' ? outcome.completedAt : undefined);
-        await cancelOccurrence(id, occurrence);
-      }
+      await completeWidgetTask(String(data.id ?? ''), String(data.occurrence ?? ''), prefs);
     } else if (clickAction === ACTIONS.habit) await checkInHabit(String(data.id ?? ''));
     else if (clickAction === ACTIONS.startFocus) {
       const rawMinutes = Number(data.minutes);
@@ -1009,7 +1081,7 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
         ? Math.round(rawMinutes)
         : prefs.focusPrimaryMinutes;
       await startFocus(validMinutes);
-    } else if (clickAction === ACTIONS.stopFocus) await stopFocus(String(data.id ?? ''));
+    } else if (clickAction === ACTIONS.stopFocus) await stopFocus(String(data.id ?? ''), prefs);
     else if (clickAction === ACTIONS.extendFocus) {
       await extendFocus(String(data.id ?? ''), Number(data.addSeconds) || 300);
     } else if (clickAction === ACTIONS.completeFocus) {
@@ -1021,7 +1093,7 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
     } else if (clickAction === ACTIONS.postpone) {
       await postponeTask(String(data.id ?? ''), String(data.occurrence ?? ''), prefs);
     } else if (clickAction === ACTIONS.rescheduleOverdue) {
-      await rescheduleOverdueTasks();
+      await rescheduleOverdueTasks(prefs);
     } else if (clickAction === ACTIONS.calendarSelect) {
       const date = String(data.date ?? '').trim();
       if (date) {

@@ -34,7 +34,9 @@ import { deleteProjectMeta, patchProjectMeta, PROJECT_COLORS, PROJECT_ICONS, set
 import { CompletedEntriesCard } from '@/features/tasks/CompletedEntriesCard';
 import { type CompletedEntry, completedEntryKey } from '@/features/tasks/CompletedTaskRow';
 import { TagManageSheet } from '@/features/tasks/TagManageSheet';
-import { deleteSavedFilter, pinnedSavedFilters, type SavedFilter, toggleSavedFilterPin, useSavedFilters } from '@/features/tasks/savedFilters';
+import {
+  deleteSavedFilter, pinnedSavedFilters, renameFilter, type SavedFilter, toggleSavedFilterPin, useSavedFilters,
+} from '@/features/tasks/savedFilters';
 import { positionsFor, TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { TemplatesSheet } from '@/features/tasks/TemplatesSheet';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
@@ -42,7 +44,7 @@ import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { api } from '@/lib/api';
 import { useMinute } from '@/lib/clock';
-import { deviceTimeZone, dueDate, formatDate, logicalToday, Temporal } from '@/lib/dates';
+import { deviceTimeZone, dueDate, formatDate, logicalDateForInstant, logicalDayStart, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { usePersistentState } from '@/lib/persist';
@@ -58,6 +60,27 @@ type SortMode = 'manual' | 'smart' | 'schedule' | 'priority' | 'title';
 type ListFilter = 'all' | 'due' | 'undated' | 'priority' | 'checklist';
 
 const VIEW_PREFIX = 'view:';
+const SAVED_FILTER_ICONS: IconName[] = ['filter', 'star', 'flag', 'calendar', 'clock', 'zap', 'bookmark', 'inbox'];
+const QUICK_FILTER_LABELS: Record<string, string> = {
+  overdue: '기한 지남',
+  today: '오늘',
+  week: '이번 주',
+  p1: '우선순위 높음',
+  repeating: '반복',
+  checklist: '체크리스트',
+  stale: '미룬 일',
+  unscheduled: '날짜 없음',
+};
+
+function describeSavedFilter(filter: SavedFilter): string {
+  const parts: string[] = [];
+  for (const key of filter.quickFilters) {
+    parts.push(QUICK_FILTER_LABELS[key] ?? key);
+  }
+  if (filter.query.trim()) parts.push(filter.query.trim());
+  if (filter.includeCompleted) parts.push('완료 포함');
+  return parts.join(' · ');
+}
 
 const sortLabels: Record<SortMode, string> = {
   manual: '직접 정렬',
@@ -125,9 +148,9 @@ export default function Inbox() {
   const [doneWindow, setDoneWindow] = usePersistentState<DoneWindow>('dayframe-list-done-window', '7', isDoneWindow);
   const [pickingDoneWindow, setPickingDoneWindow] = useState(false);
 
-  // Inbox rapid-triage sheet state.
-  const [triageIds, setTriageIds] = useState<string[] | null>(null);
-  const [triageIndex, setTriageIndex] = useState(0);
+  // Inbox rapid-triage sheet state (remaining ID queue avoids stalling when the list mutates mid-triage).
+  const [triageQueue, setTriageQueue] = useState<string[] | null>(null);
+  const [triageStartCount, setTriageStartCount] = useState(0);
 
   const nowMs = useMinute() * 60_000;
   const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(nowMs), [nowMs]);
@@ -159,7 +182,15 @@ export default function Inbox() {
   const [managingSection, setManagingSection] = useState<Section | null>(null);
   const [confirmSectionDelete, setConfirmSectionDelete] = useState<Section | null>(null);
   const [confirmFilterDelete, setConfirmFilterDelete] = useState<SavedFilter | null>(null);
+  const [editingFilter, setEditingFilter] = useState<SavedFilter | null>(null);
+  const [filterEditName, setFilterEditName] = useState('');
+  const [filterEditIcon, setFilterEditIcon] = useState<IconName>('filter');
   const [managingTags, setManagingTags] = useState(false);
+
+  const projectReorderQueue = useRef(Promise.resolve());
+  const projectReorderSeq = useRef(0);
+  const sectionReorderQueue = useRef(Promise.resolve());
+  const sectionReorderSeq = useRef(0);
 
   // Pinned projects sort first in the chip strip and "All" grouping; within each group, follow server position.
   const orderedProjects = useMemo(() => orderProjects(projects ?? [], projectMeta), [projects, projectMeta]);
@@ -202,12 +233,29 @@ export default function Inbox() {
 
   const sortTasks = useCallback((list: Task[]) => {
     const copy = [...list];
-    if (sort === 'smart') return copy.sort((a, b) => bySmartRank(a, b, { nowMs, subtaskProgress }));
+    if (sort === 'smart') return copy.sort((a, b) => bySmartRank(a, b, { nowMs, subtaskProgress, dayStartHour: prefs.dayStartHour }));
     if (sort === 'priority') return copy.sort(byPriority);
     if (sort === 'title') return copy.sort(byTitle);
     if (sort === 'schedule' || ((effectiveScope === 'all' || !!activeSavedFilter) && sort === 'manual')) return copy.sort(bySchedule);
     return copy.sort(byPosition);
-  }, [sort, effectiveScope, activeSavedFilter, nowMs, subtaskProgress]);
+  }, [sort, effectiveScope, activeSavedFilter, nowMs, subtaskProgress, prefs.dayStartHour]);
+
+  const savedFilterCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    if (savedFilters.length === 0) return map;
+    const filterCtx = { subtaskProgress, nowMs, dayStartHour: prefs.dayStartHour };
+    const searchCtx = { projectNames, tagNames, subtaskProgress, nowMs, dayStartHour: prefs.dayStartHour };
+    for (const filter of savedFilters) {
+      const pool = filter.quickFilters.length > 0
+        ? applyQuickFilters(allOpenTasks, filter.quickFilters, filterCtx)
+        : allOpenTasks;
+      const matched = filter.query.trim()
+        ? searchTasks(pool, filter.query, searchCtx)
+        : pool;
+      map.set(filter.id, withoutNestedSubtasks(matched).length);
+    }
+    return map;
+  }, [savedFilters, allOpenTasks, subtaskProgress, nowMs, prefs.dayStartHour, projectNames, tagNames]);
 
   const scopeRoots = useMemo(() => {
     if (activeSavedFilter) {
@@ -282,6 +330,14 @@ export default function Inbox() {
       .sort((a, b) => Date.parse(b.completed_at ?? '') - Date.parse(a.completed_at ?? ''));
   }, [completedAll, selected]);
 
+  const hasAnyCompletedInScope = useMemo(() => {
+    if (activeSavedFilter || isChecklistProject) return false;
+    const targetProjectId = selected?.id ?? null;
+    return (completedAll ?? []).some(
+      (task) => !task.parent_task_id && !!task.completed_at && (effectiveScope === 'all' || task.project_id === targetProjectId),
+    );
+  }, [activeSavedFilter, isChecklistProject, completedAll, effectiveScope, selected]);
+
   const completedInScope = useMemo(() => {
     if (activeSavedFilter) {
       if (!activeSavedFilter.includeCompleted) return [];
@@ -303,8 +359,9 @@ export default function Inbox() {
     }
     const targetProjectId = selected?.id ?? null;
     const days = doneWindow === 'all' ? null : doneWindow === 'today' ? 1 : Number(doneWindow);
-    const since = days === null ? 0
-      : Temporal.PlainDate.from(todayKey).subtract({ days: days - 1 }).toZonedDateTime(zone).epochMilliseconds;
+    const since = days === null
+      ? 0
+      : logicalDayStart(Temporal.PlainDate.from(todayKey).subtract({ days: days - 1 }), zone, prefs.dayStartHour).epochMilliseconds;
     return (completedAll ?? [])
       .filter((task) => !task.parent_task_id
         && (effectiveScope === 'all' || task.project_id === targetProjectId)
@@ -320,12 +377,14 @@ export default function Inbox() {
   const completedEntries = useMemo<CompletedEntry[]>(() => completedInScope.flatMap((task) => (task.completed_at ? [{
     key: completedEntryKey(task.id, task.completed_at), task, completedAt: task.completed_at, isRecurring: false,
   }] : [])), [completedInScope]);
-  // When it was done, and outside a single list which list it was on.
+  // When it was done (respecting dayStartHour), and outside a single list which list it was on.
   const completedMeta = useCallback((entry: CompletedEntry) => {
-    const day = formatDate(Temporal.Instant.from(entry.completedAt).toZonedDateTimeISO(zone).toPlainDate(), nowDate);
+    const logicalDay = logicalDateForInstant(entry.completedAt, zone, prefs.dayStartHour);
+    const day = logicalDay ? formatDate(logicalDay, nowDate) : '';
     const list = !selected && entry.task.project_id ? projectNames.get(entry.task.project_id) : undefined;
-    return list ? `${day} · #${list}` : day;
-  }, [zone, nowDate, selected, projectNames]);
+    if (day && list) return `${day} · #${list}`;
+    return day || (list ? `#${list}` : undefined);
+  }, [zone, prefs.dayStartHour, nowDate, selected, projectNames]);
 
   const projectProgress = useMemo(() => {
     if (!selected || selectedMeta?.showProgress === false) return null;
@@ -468,18 +527,49 @@ export default function Inbox() {
     showToast(`#${removedName} 목록을 삭제했습니다.`);
   };
 
+  const openEditSavedFilter = (target: SavedFilter) => {
+    setSavedViewMenu(false);
+    setFilterEditName(target.name);
+    const currentIcon = savedFilterIcon(target.icon);
+    setFilterEditIcon(SAVED_FILTER_ICONS.includes(currentIcon) ? currentIcon : 'filter');
+    setEditingFilter(target);
+  };
+
+  const saveEditedFilter = () => {
+    if (!editingFilter) return;
+    const trimmed = filterEditName.trim();
+    if (!trimmed) return;
+    haptic.success();
+    renameFilter(editingFilter.id, trimmed, filterEditIcon);
+    setEditingFilter(null);
+    showToast(`‘${trimmed}’ 필터를 수정했습니다.`);
+  };
+
   // The drawer opens a list, a saved filter, 미분류 or 전체 here (`scope`), or 새 목록 (`create`); `at` differs on every tap,
-  // so the same list can be opened twice. Applied while rendering (as 예정 does with its links), then cleared.
+  // so the same list can be opened twice. Local modal/filter state updates cleanly while the external scope preference
+  // write and URL param cleanup run in an effect.
   const params = useLocalSearchParams<{ scope?: string; create?: string; at?: string }>();
   const [appliedLink, setAppliedLink] = useState('');
   if (params.at && params.at !== appliedLink) {
     setAppliedLink(params.at);
-    if (params.scope) selectScope(params.scope);
-    if (params.create === '1') openCreate();
+    if (params.scope) {
+      setListFilter('all');
+      setChecklistDoneCollapsed(false);
+    }
+    if (params.create === '1') {
+      setProjectName('');
+      setProjectColor(PROJECT_COLORS[(projects?.length ?? 0) % PROJECT_COLORS.length]);
+      setProjectIcon('hash');
+      setEditor({ mode: 'create' });
+    }
   }
+  const appliedScopeLinkRef = useRef('');
   useEffect(() => {
-    if (params.at && params.at === appliedLink) router.setParams({ scope: undefined, create: undefined, at: undefined });
-  }, [params.at, appliedLink]);
+    if (!params.at || params.at === appliedScopeLinkRef.current) return;
+    appliedScopeLinkRef.current = params.at;
+    if (params.scope) setScope(params.scope);
+    router.setParams({ scope: undefined, create: undefined, at: undefined });
+  }, [params.at, params.scope, setScope]);
 
   const samePinProjects = useMemo(() => {
     if (!selected) return [];
@@ -491,28 +581,38 @@ export default function Inbox() {
   const canMoveProjectUp = selectedProjectGroupIndex > 0;
   const canMoveProjectDown = selectedProjectGroupIndex >= 0 && selectedProjectGroupIndex < samePinProjects.length - 1;
 
-  const moveSelectedProject = async (delta: -1 | 1) => {
+  const moveSelectedProject = (delta: -1 | 1) => {
     if (!selected) return;
-    const idx = samePinProjects.findIndex((p) => p.id === selected.id);
+    const currentList = queryClient.getQueryData<Project[]>(keys.projects) ?? (projects ?? []);
+    const ordered = orderProjects(currentList, projectMeta);
+    const pinnedFlag = Boolean(projectMeta[selected.id]?.pinned);
+    const group = ordered.filter((p) => Boolean(projectMeta[p.id]?.pinned) === pinnedFlag);
+    const idx = group.findIndex((p) => p.id === selected.id);
     const target = idx + delta;
-    if (idx < 0 || target < 0 || target >= samePinProjects.length) return;
-    const nextGroup = [...samePinProjects];
+    if (idx < 0 || target < 0 || target >= group.length) return;
+    const nextGroup = [...group];
     [nextGroup[idx], nextGroup[target]] = [nextGroup[target], nextGroup[idx]];
     const updates = nextGroup
       .map((p, i) => ({ id: p.id, position: (i + 1) * 1024, prev: p.position }))
       .filter((u) => u.position !== u.prev);
+    if (updates.length === 0) return;
     const posMap = new Map(updates.map((u) => [u.id, u.position]));
     queryClient.setQueryData<Project[]>(keys.projects, (list) =>
       list?.map((p) => (posMap.has(p.id) ? { ...p, position: posMap.get(p.id)! } : p)),
     );
     haptic.tap();
-    try {
-      for (const u of updates) await api.updateProject(u.id, { position: u.position });
-      await queryClient.invalidateQueries({ queryKey: keys.projects });
-    } catch {
-      await queryClient.invalidateQueries({ queryKey: keys.projects });
-      showToast('목록 순서를 변경하지 못했습니다.', { tone: 'error' });
-    }
+    const seq = ++projectReorderSeq.current;
+    projectReorderQueue.current = projectReorderQueue.current.then(async () => {
+      try {
+        for (const u of updates) await api.updateProject(u.id, { position: u.position });
+        if (projectReorderSeq.current === seq) {
+          await queryClient.invalidateQueries({ queryKey: keys.projects });
+        }
+      } catch {
+        await queryClient.invalidateQueries({ queryKey: keys.projects });
+        showToast('목록 순서를 변경하지 못했습니다.', { tone: 'error' });
+      }
+    });
   };
 
   const resetProjectChecklist = () => {
@@ -560,58 +660,76 @@ export default function Inbox() {
   const canMoveSectionUp = managingSectionIndex > 0;
   const canMoveSectionDown = managingSectionIndex >= 0 && managingSectionIndex < projectSections.length - 1;
 
-  const moveSection = async (section: Section, delta: -1 | 1) => {
-    const idx = projectSections.findIndex((s) => s.id === section.id);
+  const moveSection = (section: Section, delta: -1 | 1) => {
+    if (!selected) return;
+    const currentSections = (queryClient.getQueryData<Section[]>(keys.sections) ?? (sections ?? []))
+      .filter((s) => s.project_id === selected.id)
+      .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name, 'ko'));
+    const idx = currentSections.findIndex((s) => s.id === section.id);
     const target = idx + delta;
-    if (idx < 0 || target < 0 || target >= projectSections.length) return;
-    const reordered = [...projectSections];
+    if (idx < 0 || target < 0 || target >= currentSections.length) return;
+    const reordered = [...currentSections];
     [reordered[idx], reordered[target]] = [reordered[target], reordered[idx]];
     const updates = reordered
       .map((s, i) => ({ id: s.id, position: (i + 1) * 1024, prev: s.position }))
       .filter((u) => u.position !== u.prev);
+    if (updates.length === 0) return;
     const posMap = new Map(updates.map((u) => [u.id, u.position]));
     queryClient.setQueryData<Section[]>(keys.sections, (list) =>
       list?.map((s) => (posMap.has(s.id) ? { ...s, position: posMap.get(s.id)! } : s)),
     );
     haptic.tap();
-    try {
-      for (const u of updates) await api.updateSection(u.id, { position: u.position });
-      await queryClient.invalidateQueries({ queryKey: keys.sections });
-    } catch {
-      await queryClient.invalidateQueries({ queryKey: keys.sections });
-      showToast('섹션 순서를 변경하지 못했습니다.', { tone: 'error' });
-    }
+    const seq = ++sectionReorderSeq.current;
+    sectionReorderQueue.current = sectionReorderQueue.current.then(async () => {
+      try {
+        for (const u of updates) await api.updateSection(u.id, { position: u.position });
+        if (sectionReorderSeq.current === seq) {
+          await queryClient.invalidateQueries({ queryKey: keys.sections });
+        }
+      } catch {
+        await queryClient.invalidateQueries({ queryKey: keys.sections });
+        showToast('섹션 순서를 변경하지 못했습니다.', { tone: 'error' });
+      }
+    });
   };
 
-  // Inbox rapid-triage helpers.
+  // Inbox rapid-triage helpers: track remaining task IDs so mid-triage mutations never stall the index.
   const openTriage = () => {
     if (scopeRoots.length === 0) return;
     haptic.tap();
-    setTriageIds(scopeRoots.map((t) => t.id));
-    setTriageIndex(0);
+    setTriageQueue(scopeRoots.map((t) => t.id));
+    setTriageStartCount(scopeRoots.length);
   };
 
   const closeTriage = () => {
-    setTriageIds(null);
-    setTriageIndex(0);
+    setTriageQueue(null);
+    setTriageStartCount(0);
   };
 
-  const triageTask = triageIds && triageIndex < triageIds.length ? byId.get(triageIds[triageIndex]) ?? null : null;
-  const triageTotal = triageIds?.length ?? 0;
+  const remainingTriage = useMemo(
+    () => (triageQueue ? triageQueue.filter((id) => byId.has(id)) : null),
+    [triageQueue, byId],
+  );
+  const triageTask = remainingTriage && remainingTriage.length > 0 ? byId.get(remainingTriage[0]) ?? null : null;
+  const triageTotal = Math.max(triageStartCount, remainingTriage?.length ?? 0);
+  const triageStep = remainingTriage
+    ? Math.min(triageTotal, Math.max(1, triageTotal - remainingTriage.length + 1))
+    : 0;
   const triageSaturday = useMemo(() => nowDate.add({ days: (6 - nowDate.dayOfWeek + 7) % 7 || 7 }), [nowDate]);
 
-  const advanceTriage = useCallback(() => {
-    if (!triageIds) return;
-    let next = triageIndex + 1;
-    while (next < triageIds.length && !byId.has(triageIds[next])) next += 1;
-    if (next >= triageIds.length) {
-      setTriageIds(null);
-      setTriageIndex(0);
-      showToast('미분류 정리를 마쳤습니다.');
+  const advanceTriage = useCallback((finishedId?: string) => {
+    if (!triageQueue) return;
+    const currentId = finishedId ?? remainingTriage?.[0];
+    const nextQueue = triageQueue.filter((id) => id !== currentId && byId.has(id));
+    if (nextQueue.length === 0) {
+      setTriageQueue(null);
+      setTriageStartCount(0);
+      // Defer if the final item raised an Undo toast (complete/delete), so the safety net is never clobbered (UX law 5).
+      showToast('미분류 정리를 마쳤습니다.', { deferIfAction: true });
     } else {
-      setTriageIndex(next);
+      setTriageQueue(nextQueue);
     }
-  }, [triageIds, triageIndex, byId]);
+  }, [triageQueue, remainingTriage, byId]);
 
   const title = effectiveScope === 'all'
     ? '전체'
@@ -639,7 +757,7 @@ export default function Inbox() {
 
   const anySheetOpen = pickingSort || projectMenu || savedViewMenu || listMenu || pickingSavedFilter || showTemplates || pickingDoneWindow
     || !!editor || !!sectionEditor || !!managingSection || confirmDelete
-    || !!confirmSectionDelete || !!confirmFilterDelete || managingTags || !!triageIds
+    || !!confirmSectionDelete || !!confirmFilterDelete || !!editingFilter || managingTags || !!triageQueue
     || !!sheets.scheduling || !!sheets.menu;
 
   const cursor = useListCursor(visibleTasks, taskIdOf, {
@@ -735,13 +853,29 @@ export default function Inbox() {
           saveSection();
           return true;
         }
+        if (editingFilter) {
+          saveEditedFilter();
+          return true;
+        }
       }
       return false;
     },
-    { priority: KEY_PRIORITY.sheet, enabled: isFocused && (!!editor || !!sectionEditor) },
+    { priority: KEY_PRIORITY.sheet, enabled: isFocused && (!!editor || !!sectionEditor || !!editingFilter) },
   );
 
   const triageDueDate = triageTask ? dueDate(triageTask) : null;
+  const activeSavedFilterCriteria = activeSavedFilter ? describeSavedFilter(activeSavedFilter) : '';
+  const deleteProjectMessage = (() => {
+    if (!selected) return '삭제한 목록은 되돌릴 수 없습니다.';
+    const openCount = counts.get(selected.id) ?? 0;
+    const doneCount = projectCompletedRoots.length;
+    if (openCount > 0 && doneCount > 0) {
+      return `할 일 ${openCount}개와 완료 기록 ${doneCount}개가 함께 삭제됩니다. 되돌릴 수 없습니다.`;
+    }
+    if (openCount > 0) return `할 일 ${openCount}개가 함께 삭제됩니다. 되돌릴 수 없습니다.`;
+    if (doneCount > 0) return `완료 기록 ${doneCount}개가 함께 삭제됩니다. 되돌릴 수 없습니다.`;
+    return '삭제한 목록은 되돌릴 수 없습니다.';
+  })();
 
   return (
     <TaskSelectionContext.Provider value={selection}><Screen>
@@ -771,23 +905,39 @@ export default function Inbox() {
             const isSelected = selected?.id === project.id;
             const label = project.name + (counts.get(project.id) ? ' ' + counts.get(project.id) : '');
             return (
-              <View key={project.id} style={styles.projectChipWrap}>
+              <Pressable
+                key={project.id}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                accessibilityHint="길게 눌러 목록 관리"
+                accessibilityState={{ selected: isSelected }}
+                delayLongPress={350}
+                onPress={() => {
+                  haptic.tap();
+                  selectScope(project.id);
+                }}
+                onLongPress={() => {
+                  haptic.medium();
+                  selectScope(project.id);
+                  setProjectMenu(true);
+                }}
+                style={({ pressed }) => [styles.projectChipWrap, pressed && { opacity: 0.72 }]}>
                 <Chip
                   icon={meta?.icon ?? 'hash'}
                   color={listColor(meta?.color, isDark)}
                   label={meta?.pinned ? '· ' + label : label}
-                  selected={isSelected}
-                  onPress={() => selectScope(project.id)} />
-              </View>
+                  selected={isSelected} />
+              </Pressable>
             );
           })}
           {pinnedViews.map((view) => {
             const viewScope = VIEW_PREFIX + view.id;
+            const viewCount = savedFilterCounts.get(view.id) ?? 0;
             return (
               <Chip
                 key={view.id}
                 icon={savedFilterIcon(view.icon)}
-                label={view.name}
+                label={viewCount ? `${view.name} ${viewCount}` : view.name}
                 selected={effectiveScope === viewScope}
                 onPress={() => selectScope(viewScope)} />
             );
@@ -801,6 +951,16 @@ export default function Inbox() {
             style={{ width: 32, height: 32, backgroundColor: colors.surfaceMuted }} />
         </View>
       </View>
+
+      {activeSavedFilter ? (
+        <View style={styles.progressRow}>
+          <Icon name={savedFilterIcon(activeSavedFilter.icon)} size={13} color={colors.textFaint} />
+          <Txt variant="caption" tone="muted" numberOfLines={1} style={{ flex: 1 }}>
+            {activeSavedFilterCriteria || '조건 없음'}
+          </Txt>
+          <Txt variant="caption" tone="faint" tabular>{scopeRoots.length}개</Txt>
+        </View>
+      ) : null}
 
       {projectProgress ? (
         <View style={styles.progressRow} accessibilityLabel={`진행 ${projectProgress.done}/${projectProgress.total}`}>
@@ -822,7 +982,7 @@ export default function Inbox() {
           {filterOptions.map((option) => (
             <FilterPill
               key={option.value} label={option.label}
-              count={option.value === 'due' ? filterCounts.due : undefined}
+              count={filterCounts[option.value]}
               selected={listFilter === option.value}
               onPress={() => selectFilter(option.value)} />
           ))}
@@ -898,6 +1058,7 @@ export default function Inbox() {
               ) : null}
               {projectSections.map((section) => {
                 const sectionTasks = tasksBySection.get(section.id) ?? [];
+                if (listFilter !== 'all' && sectionTasks.length === 0) return null;
                 const collapsed = !selectedIds && collapsedSections.has(section.id);
                 return (
                   <SectionCard key={section.id} header={(
@@ -937,12 +1098,14 @@ export default function Inbox() {
                   </SectionCard>
                 );
               })}
-              <Pressable
-                accessibilityRole="button" accessibilityLabel="새 섹션 추가" onPress={openCreateSection}
-                style={({ pressed }) => [styles.addSectionBtn, { opacity: pressed ? 0.6 : 1 }]}>
-                <Icon name="plus" size={15} color={colors.textFaint} />
-                <Txt variant="smallStrong" tone="muted">섹션 추가</Txt>
-              </Pressable>
+              {listFilter === 'all' ? (
+                <Pressable
+                  accessibilityRole="button" accessibilityLabel="새 섹션 추가" onPress={openCreateSection}
+                  style={({ pressed }) => [styles.addSectionBtn, { opacity: pressed ? 0.6 : 1 }]}>
+                  <Icon name="plus" size={15} color={colors.textFaint} />
+                  <Txt variant="smallStrong" tone="muted">섹션 추가</Txt>
+                </Pressable>
+              ) : null}
             </>
           ) : tasks.length ? (
             <>
@@ -1019,6 +1182,24 @@ export default function Inbox() {
                   <Txt variant="caption" tone="faint">{doneWindowLabel}</Txt>
                 </Pressable>
               ) : undefined} />
+          ) : !selectedIds && hasAnyCompletedInScope ? (
+            <SectionCard
+              folded
+              header={(
+                <View style={styles.emptyCompletedHeader}>
+                  <Txt variant="smallStrong" tone="faint" tabular style={{ flex: 1 }}>완료 0</Txt>
+                  <Pressable
+                    accessibilityRole="button" accessibilityLabel={`완료한 일 표시 기간 ${doneWindowLabel}`} hitSlop={10}
+                    onPress={() => {
+                      haptic.tap();
+                      setPickingDoneWindow(true);
+                    }}
+                    style={({ pressed }) => [styles.doneWindowBtn, { opacity: pressed ? 0.5 : 1 }]}>
+                    <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>{doneWindowLabel}</Txt>
+                    <Icon name="chevron-down" size={12} color={colors.accentText} />
+                  </Pressable>
+                </View>
+              )} />
           ) : null}
           </View>
         </ScrollView>
@@ -1092,16 +1273,21 @@ export default function Inbox() {
 
       <Sheet visible={pickingSavedFilter} onClose={() => setPickingSavedFilter(false)} title="저장된 필터">
         <PlainScroll style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
-          {savedFilters.map((filter) => (
-            <Row
-              key={filter.id} icon={savedFilterIcon(filter.icon)} label={filter.name}
-              trailing={effectiveScope === VIEW_PREFIX + filter.id ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-              onPress={() => {
-                haptic.tap();
-                setPickingSavedFilter(false);
-                selectScope(VIEW_PREFIX + filter.id);
-              }} />
-          ))}
+          {savedFilters.map((filter) => {
+            const criteria = describeSavedFilter(filter);
+            const matchCount = savedFilterCounts.get(filter.id) ?? 0;
+            const detail = criteria ? `${criteria} · ${matchCount}개` : `${matchCount}개`;
+            return (
+              <Row
+                key={filter.id} icon={savedFilterIcon(filter.icon)} label={filter.name} detail={detail}
+                trailing={effectiveScope === VIEW_PREFIX + filter.id ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+                onPress={() => {
+                  haptic.tap();
+                  setPickingSavedFilter(false);
+                  selectScope(VIEW_PREFIX + filter.id);
+                }} />
+            );
+          })}
         </PlainScroll>
       </Sheet>
 
@@ -1109,22 +1295,22 @@ export default function Inbox() {
         visible={showTemplates} onClose={() => setShowTemplates(false)}
         projectId={selected?.id ?? null} />
 
-      <Sheet visible={!!triageIds} onClose={closeTriage} title="미분류 정리">
+      <Sheet visible={!!triageQueue} onClose={closeTriage} title="미분류 정리">
         {triageTask ? (
           <View style={{ gap: space.md }}>
             <View style={{ gap: 6 }}>
               <View style={styles.progressHeader}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <ProjectPie value={triageTotal > 0 ? (triageIndex + 1) / triageTotal : 1} size={16} />
+                  <ProjectPie value={triageTotal > 0 ? triageStep / triageTotal : 1} size={16} />
                   <Txt variant="caption" tone="muted" tabular>
-                    {Math.min(triageIndex + 1, triageTotal)}/{triageTotal}
+                    {triageStep}/{triageTotal}
                   </Txt>
                 </View>
-                <Pressable hitSlop={8} onPress={advanceTriage}>
+                <Pressable hitSlop={8} onPress={() => advanceTriage(triageTask.id)}>
                   <Txt variant="caption" tone="muted">건너뛰기</Txt>
                 </Pressable>
               </View>
-              <ProgressBar value={triageTotal > 0 ? (triageIndex + 1) / triageTotal : 1} height={4} />
+              <ProgressBar value={triageTotal > 0 ? triageStep / triageTotal : 1} height={4} />
             </View>
 
             <View style={[styles.triageCard, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
@@ -1197,20 +1383,22 @@ export default function Inbox() {
               <Button
                 label="완료" kind="secondary" icon="check" style={{ flex: 1 }}
                 onPress={() => {
+                  const id = triageTask.id;
                   flow.complete(triageTask);
-                  advanceTriage();
+                  advanceTriage(id);
                 }} />
               <Button
                 label="삭제" kind="danger" icon="trash-2" style={{ flex: 1 }}
                 onPress={() => {
+                  const id = triageTask.id;
                   flow.remove(triageTask);
-                  advanceTriage();
+                  advanceTriage(id);
                 }} />
               <Button
-                label={triageIndex + 1 >= triageTotal ? '마치기' : '다음'}
-                icon={triageIndex + 1 >= triageTotal ? 'check-circle' : 'arrow-right'}
+                label={(remainingTriage?.length ?? 0) <= 1 ? '마치기' : '다음'}
+                icon={(remainingTriage?.length ?? 0) <= 1 ? 'check-circle' : 'arrow-right'}
                 style={{ flex: 1.2 }}
-                onPress={advanceTriage} />
+                onPress={() => advanceTriage(triageTask.id)} />
             </View>
           </View>
         ) : (
@@ -1308,16 +1496,12 @@ export default function Inbox() {
           {canMoveProjectUp ? (
             <Row
               icon="arrow-up" label="위로 이동"
-              onPress={() => {
-                void moveSelectedProject(-1);
-              }} />
+              onPress={() => moveSelectedProject(-1)} />
           ) : null}
           {canMoveProjectDown ? (
             <Row
               icon="arrow-down" label="아래로 이동"
-              onPress={() => {
-                void moveSelectedProject(1);
-              }} />
+              onPress={() => moveSelectedProject(1)} />
           ) : null}
           <Divider style={{ marginVertical: space.xs }} />
           <Row
@@ -1332,6 +1516,14 @@ export default function Inbox() {
       <Sheet visible={savedViewMenu && !!activeSavedFilter} onClose={() => setSavedViewMenu(false)} title={activeSavedFilter?.name ?? ''}>
         {activeSavedFilter ? (
           <>
+            {activeSavedFilterCriteria ? (
+              <Txt variant="small" tone="muted" style={{ marginBottom: space.sm }}>
+                {activeSavedFilterCriteria} · {scopeRoots.length}개
+              </Txt>
+            ) : null}
+            <Row
+              icon="edit-2" label="필터 편집"
+              onPress={() => openEditSavedFilter(activeSavedFilter)} />
             <Row
               icon="bookmark" label={activeSavedFilter.pinned ? '고정 해제' : '목록에 고정'}
               onPress={() => {
@@ -1350,6 +1542,45 @@ export default function Inbox() {
               }} />
           </>
         ) : null}
+      </Sheet>
+
+      <Sheet visible={!!editingFilter} onClose={() => setEditingFilter(null)} title="필터 편집">
+        <View style={{ gap: space.md }}>
+          <TextInput
+            value={filterEditName} onChangeText={setFilterEditName} autoFocus maxLength={60}
+            placeholder="필터 이름" placeholderTextColor={colors.textFaint}
+            returnKeyType="done" onSubmitEditing={saveEditedFilter} accessibilityLabel="필터 이름"
+            style={[type.body, styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text }]} />
+          <View style={{ gap: 6 }}>
+            <Txt variant="caption" tone="muted">아이콘</Txt>
+            <View style={styles.iconGrid}>
+              {SAVED_FILTER_ICONS.map((ic) => {
+                const active = filterEditIcon === ic;
+                return (
+                  <Pressable
+                    key={ic} accessibilityRole="button" accessibilityLabel={'아이콘 ' + ic}
+                    onPress={() => {
+                      haptic.tap();
+                      setFilterEditIcon(ic);
+                    }}
+                    style={[
+                      styles.iconPick,
+                      {
+                        borderColor: active ? colors.accent : colors.border,
+                        backgroundColor: active ? colors.accentSoft : 'transparent',
+                      },
+                    ]}>
+                    <Icon name={ic} size={17} color={active ? colors.accentText : colors.textMuted} />
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', gap: space.sm }}>
+            <Button label="취소" kind="secondary" onPress={() => setEditingFilter(null)} style={{ flex: 1 }} />
+            <Button label="저장" disabled={!filterEditName.trim()} onPress={saveEditedFilter} style={{ flex: 1 }} />
+          </View>
+        </View>
       </Sheet>
 
       <Sheet visible={!!managingSection} onClose={() => setManagingSection(null)} title={managingSection?.name ?? ''}>
@@ -1373,7 +1604,7 @@ export default function Inbox() {
             icon="arrow-up" label="위로 이동"
             onPress={() => {
               if (!managingSection) return;
-              void moveSection(managingSection, -1);
+              moveSection(managingSection, -1);
             }} />
         ) : null}
         {canMoveSectionDown ? (
@@ -1381,7 +1612,7 @@ export default function Inbox() {
             icon="arrow-down" label="아래로 이동"
             onPress={() => {
               if (!managingSection) return;
-              void moveSection(managingSection, 1);
+              moveSection(managingSection, 1);
             }} />
         ) : null}
         <Row
@@ -1501,9 +1732,7 @@ export default function Inbox() {
       <ConfirmSheet
         visible={confirmDelete && !!selected}
         title={`#${selected?.name ?? ''} 목록을 삭제할까요?`}
-        message={counts.get(selected?.id ?? null)
-          ? `할 일 ${counts.get(selected?.id ?? null)}개가 함께 삭제됩니다.`
-          : '삭제한 목록은 되돌릴 수 없습니다.'}
+        message={deleteProjectMessage}
         onConfirm={() => {
           haptic.warning();
           deleteSelected();
@@ -1590,5 +1819,11 @@ const styles = StyleSheet.create({
   },
   completedToggle: {
     flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingVertical: space.sm,
+  },
+  emptyCompletedHeader: {
+    flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, minHeight: 38, gap: space.sm,
+  },
+  doneWindowBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 3, paddingVertical: space.xs, paddingHorizontal: 4,
   },
 });

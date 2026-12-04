@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 import { api } from '@/lib/api';
 import { env, isConfigured } from '@/lib/env';
 
-import { newestRelease, fromGithubRelease, type InstalledApp, isTrustedApkUrl, readableNotes, type ReleaseInfo } from './version';
+import { fetchGithubRelease, type InstalledApp, isTrustedApkUrl, newestRelease, readableNotes, type ReleaseInfo } from './version';
 
 export function installedApp(): InstalledApp {
   const build = Number(Application.nativeBuildVersion);
@@ -27,13 +27,7 @@ async function fromBackend(): Promise<ReleaseInfo | null> {
 }
 
 async function fromGithub(): Promise<ReleaseInfo | null> {
-  if (!env.githubRepo) return null;
-  const response = await fetch('https://api.github.com/repos/' + env.githubRepo + '/releases/latest', {
-    headers: { Accept: 'application/vnd.github+json' },
-  });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error('GitHub releases responded with ' + response.status);
-  return fromGithubRelease(await response.json(), env.githubRepo);
+  return fetchGithubRelease(env.githubRepo);
 }
 
 /** An older backend row must not hide a newly published GitHub APK. */
@@ -44,5 +38,6 @@ export async function fetchLatestRelease(): Promise<ReleaseInfo | null> {
     github.status === 'fulfilled' ? github.value : null,
   );
   if (!result && github.status === 'rejected') throw github.reason;
+  if (!result && backend.status === 'rejected') throw backend.reason;
   return result;
 }

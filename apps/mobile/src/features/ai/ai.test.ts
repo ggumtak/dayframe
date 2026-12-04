@@ -6,17 +6,18 @@ import { Temporal } from '@js-temporal/polyfill';
 import type { FocusSession, Habit, HabitLog, Task, TaskCompletion } from '../../lib/shared';
 import { AiError, classifyStatus, describeHttpFailure, describeInvalid, isRetryable, scrubSecrets, shouldRetryWithoutFallback } from './errors.ts';
 import { AI_MODELS, cleanKey, DEFAULT_MODEL, estimateCostUsd, hasServerFallback, isModelId, looksLikeKey, maskKey, usageLine } from './models.ts';
-import { blockChanges, checkPlan, collectCandidates, planWindow, type PlanCandidate } from './plan.ts';
+import { blockChanges, checkPlan, collectCandidates, planWindow, planWindowForDay, type PlanCandidate } from './plan.ts';
 import {
-  BREAKDOWN_SYSTEM, breakdownUser, COMMAND_SYSTEM, commandUser, DIARY_PROMPT_SYSTEM, diaryPromptUser,
-  MISTAKE_ORGANIZE_SYSTEM, mistakeOrganizeUser, ORGANIZE_SYSTEM, organizeUser, PLAN_SYSTEM, planUser, REVIEW_SYSTEM, reviewUser,
+  BREAKDOWN_SYSTEM, breakdownUser, buildCommandTaskTree, collectCommandTaskIds, COMMAND_SYSTEM, commandUser,
+  DIARY_PROMPT_SYSTEM, diaryPromptUser, MISTAKE_ORGANIZE_SYSTEM, mistakeOrganizeUser, ORGANIZE_SYSTEM, organizeUser,
+  PLAN_SYSTEM, planUser, REVIEW_SYSTEM, reviewUser,
 } from './prompts.ts';
-import { gatherWeek, reviewRange } from './review.ts';
+import { formatReviewCopyText, gatherWeek, reviewRange } from './review.ts';
 import {
   breakdownSchema, commandSchema, diaryPromptSchema, mistakeOrganizeSchema, organizeSchema, parseBreakdown,
   parseCommandReply, parseDiaryPrompts, parseOrganized, parseOrganizedMistakeWeek, parseRawPlan, parseReview, planSchema,
 } from './schemas.ts';
-import { describeNow, formatHHMM, formatKoreanDate, nowContext, parseHHMM, parseIsoDate, roundUp } from './time.ts';
+import { describeNow, formatHHMM, formatKoreanDate, formatTimeRange, nowContext, parseHHMM, parseIsoDate, roundUp } from './time.ts';
 
 const TZ = 'Asia/Seoul';
 const TODAY = Temporal.PlainDate.from('2026-11-24');
@@ -157,11 +158,12 @@ test('organize schema limits lists to the existing names', () => {
   assert.deepEqual(schema.properties.tasks.items.properties.list, { anyOf: [{ type: 'string', enum: ['업무', '개인'] }, { type: 'null' }] });
 });
 
-test('organized tasks are cleaned, and unknown lists and bad values are dropped', () => {
+test('organized tasks are cleaned, keep nullable dates when undated, and drop unknown lists/bad values', () => {
   const result = parseOrganized({
     tasks: [
       { title: '  치과   예약 전화 ', date: '2026-11-25', time: '10:00', list: '개인', priority: 2, duration_minutes: 15, subtasks: ['번호 찾기', ''] },
       { title: '보고서 초안', date: '2026-13-01', time: null, list: '회사', priority: 9, duration_minutes: -5, subtasks: 'x' },
+      { title: '언젠가 책 읽기', date: null, time: null, list: null, priority: 4, duration_minutes: null, subtasks: [] },
       { title: '운동', date: null, time: '19:00', list: null, priority: 3, duration_minutes: null, subtasks: [] },
       { title: '', date: null },
       'nonsense',
@@ -169,7 +171,8 @@ test('organized tasks are cleaned, and unknown lists and bad values are dropped'
   }, ['업무', '개인'], TODAY);
   assert.deepEqual(result, [
     { title: '치과 예약 전화', date: '2026-11-25', minutes: 600, list: '개인', priority: 2, durationMinutes: 15, subtasks: ['번호 찾기'] },
-    { title: '보고서 초안', date: '2026-11-24', minutes: null, list: null, priority: 4, durationMinutes: null, subtasks: [] },
+    { title: '보고서 초안', date: null, minutes: null, list: null, priority: 4, durationMinutes: null, subtasks: [] },
+    { title: '언젠가 책 읽기', date: null, minutes: null, list: null, priority: 4, durationMinutes: null, subtasks: [] },
     { title: '운동', date: '2026-11-24', minutes: 1140, list: null, priority: 3, durationMinutes: null, subtasks: [] },
   ]);
   assert.equal(parseOrganized({ nope: [] }, [], TODAY), null);
@@ -679,4 +682,95 @@ test('free request chat applies only a resolved request for new entries and neve
   assert.equal(reply('apply', [{ ...add, time: '31:90' }])?.autoAdd, undefined);
   assert.equal(reply('apply', [{ ...addHabit, habit_after: 'ghost' }])?.autoAdd, undefined);
   assert.equal(reply('apply', [{ ...addHabit, habit_weekdays: [1, 9] }])?.autoAdd, undefined);
+});
+
+test('nowContext and formatTimeRange honor dayStartHour and explicit start–end ranges', () => {
+  const lateNight = Temporal.ZonedDateTime.from({ year: 2026, month: 11, day: 25, hour: 1, minute: 30, timeZone: TZ }).toInstant();
+  const logical = nowContext(lateNight, TZ, 3);
+  assert.equal(logical.date, '2026-11-24');
+  assert.equal(logical.weekday, '화요일');
+  assert.equal(logical.time, '01:30');
+
+  assert.equal(formatTimeRange(19 * 60 + 35, 60, '12h'), '오후 7:35–8:35');
+  assert.equal(formatTimeRange(11 * 60 + 30, 60, '12h'), '오전 11:30–오후 12:30');
+  assert.equal(formatTimeRange(19 * 60 + 35, 60, '24h'), '19:35–20:35');
+});
+
+test('planning supports dayStartHour and planning tomorrow past dayEnd', () => {
+  assert.deepEqual(planWindowForDay(540, 1320, 1315, 'today'), null);
+  assert.deepEqual(planWindowForDay(540, 1320, 1315, 'tomorrow'), { start: 540, end: 1320 });
+
+  const lateNight = Temporal.ZonedDateTime.from({ year: 2026, month: 11, day: 25, hour: 1, minute: 30, timeZone: TZ }).toInstant();
+  const tasks = [
+    task({ id: 'd24', title: '어제 밤 일', due_at: at('2026-11-24', null), all_day: true }),
+    task({ id: 'd25', title: '내일 오전 회의', due_at: at('2026-11-25', 10 * 60) }),
+    task({ id: 'd26', title: '모레 일', due_at: at('2026-11-26', null), all_day: true }),
+  ];
+  // With dayStartHour=3, 2026-11-25 01:30 is still logical 2026-11-24!
+  const todayCandidates = collectCandidates(tasks, lateNight, 40, 3, 'today');
+  assert.deepEqual(todayCandidates.map((c) => c.id), ['d24']);
+
+  const tomorrowCandidates = collectCandidates(tasks, lateNight, 40, 3, 'tomorrow');
+  assert.deepEqual(tomorrowCandidates.map((c) => c.id), ['d25', 'd24']);
+  assert.equal(tomorrowCandidates.find((c) => c.id === 'd25')?.fixedMinutes, 10 * 60);
+});
+
+test('gatherWeek respects dayStartHour and formatReviewCopyText produces clean Korean summary', () => {
+  const range = reviewRange(TODAY); // 2026-11-18 ~ 2026-11-24
+  // Completed at 2026-11-25 01:20 KST -> belongs to logical 2026-11-24 when dayStartHour=3.
+  const lateDoneAt = Temporal.ZonedDateTime.from({ year: 2026, month: 11, day: 25, hour: 1, minute: 20, timeZone: TZ }).toInstant().toString();
+  const facts = gatherWeek({
+    range,
+    timeZone: TZ,
+    dayStartHour: 3,
+    completions: [{ task: task({ title: '야근 마무리' }), completed_at: lateDoneAt, occurrence_due_at: null }],
+    openTasks: [],
+    habits: [],
+    habitLogs: new Map(),
+    focusSessions: [],
+    listNames: new Map(),
+  });
+  assert.deepEqual(facts.completed, [{ title: '야근 마무리', date: '2026-11-24', list: null }]);
+
+  const copy = formatReviewCopyText(range, {
+    headline: '꾸준히 흐름을 지킨 한 주였습니다.',
+    wins: ['매일 30분 집중을 지켰습니다.'],
+    slipped: ['저녁 일정이 자주 밀렸습니다.'],
+    patterns: ['오전 집중도가 높았습니다.'],
+    suggestions: [{ title: '중요한 일은 오전에 배치하기', asTask: true }],
+  });
+  assert.match(copy, /^주간 돌아보기 · 11월 18일 \(수\) ~ 11월 24일 \(화\)/);
+  assert.match(copy, /꾸준히 흐름을 지킨 한 주였습니다\./);
+  assert.match(copy, /다음 주 제안\n- 중요한 일은 오전에 배치하기/);
+});
+
+test('hierarchical command task tree nests subtasks and mistakeOrganizeUser keeps >400-char text intact', () => {
+  const parent = task({ id: 'p1', title: '발표 준비', priority: 1, due_at: at('2026-11-24', null), all_day: true, position: 1024 });
+  const sub2 = task({ id: 's2', parent_task_id: 'p1', title: '리허설', priority: 4, position: 2048 });
+  const sub1 = task({ id: 's1', parent_task_id: 'p1', title: '슬라이드 초안', priority: 4, position: 1024 });
+  const tree = buildCommandTaskTree([sub2, parent, sub1], (t) => ({
+    id: t.id, title: t.title, dueDate: null, dueMinutes: null, durationMinutes: null, priority: t.priority, list: null, reminder: null,
+  }));
+  assert.equal(tree.length, 1);
+  assert.deepEqual(tree[0]?.subtasks?.map((s) => s.id), ['s1', 's2']);
+  assert.deepEqual(collectCommandTaskIds(tree), ['p1', 's1', 's2']);
+
+  const prompt = commandUser('발표 준비 하위 작업 확인해줘', nowContext(NOW, TZ), {
+    listNames: [],
+    tasks: tree,
+    habits: [],
+  });
+  assert.match(prompt, /id=p1 \| title=발표 준비/);
+  assert.match(prompt, /  sub: id=s1 \| parent=p1 \| title=슬라이드 초안/);
+  assert.match(prompt, /  sub: id=s2 \| parent=p1 \| title=리허설/);
+
+  const longMistake = '가나다라마바사아자차카타파하 '.repeat(60).trim(); // ~900 chars > 400
+  assert.ok(longMistake.length > 800);
+  const mistakeMsg = mistakeOrganizeUser(
+    nowContext(NOW, TZ),
+    '2026-11-28',
+    [{ id: 'm-long', date: '2026-11-24', rawText: longMistake }],
+    [],
+  );
+  assert.ok(mistakeMsg.includes(longMistake), 'raw mistake text past 400 chars must not be truncated');
 });

@@ -2,47 +2,74 @@ import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { Divider, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { useHabitDetails, useHabits } from '@/data/habits';
 import { dayTypes, kindOfDate } from '@/features/dayType/store';
+import { useFocusStatus } from '@/features/focus/runtime';
+import { countPendingRoutines, routineLockDeadlines } from '@/features/focusGuard/routineLock';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitDisplayOrder } from '@/features/habits/layout';
 import { habitDayStatus } from '@/features/habits/schedule';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { formatDuration, logicalToday } from '@/lib/dates';
+import { useMinute } from '@/lib/clock';
+import { formatDuration, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import type { HabitLog } from '@/lib/shared';
 import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
 
 import guard from '../../../modules/focus-app-guard';
-import { type PlanHabit, routineBarChoices, runPhaseLabel, stepLabel, WAKE_ANCHOR } from './plan';
+import { followingCounts, type PlanHabit, routineBarChoices, runPhaseLabel, stepLabel, WAKE_ANCHOR } from './plan';
 import {
-  finishRunStep, planHabits, routinePauseAvailable, routineRunsAvailable, startRoutineRun, stepsFrom, stopRoutineRun, toggleRoutinePause,
-  useRoutineRun, useRunClock,
+  appendRoutineRun, finishRunStep, queuedRoutineIds, routinePauseAvailable, routineRunsAvailable, skipRunStep,
+  startAllOpenRoutines, startRoutineRun, stopRoutineRun, switchRoutineRun, toggleRoutinePause, useRoutineRun,
+  useRunClock,
 } from './run';
 
-/** Today's habits as the routine planner sees them, kept live from the loaded habits and their logs. */
-function useLivePlanHabits(): PlanHabit[] {
-  const { data: habits } = useHabits();
-  const live = useMemo(() => (habits ?? []).filter((habit) => !habit.archived_at), [habits]);
+const ACTION_HIT_SLOP = { top: 6, bottom: 6, left: 2, right: 2 } as const;
+
+/** Today's habits as the routine planner sees them plus pending routine-lock count (weekly-met aware). */
+function useRoutineBarData(): { habits: PlanHabit[]; pendingCount: number } {
+  const { data: rawHabits } = useHabits();
+  const live = useMemo(() => (rawHabits ?? []).filter((habit) => !habit.archived_at), [rawHabits]);
   const details = useHabitDetails(live);
   const meta = useHabitMetaMap();
-  const { dayStartHour } = usePersonalPrefs();
+  const { dayStartHour, startOfWeek } = usePersonalPrefs();
   const dayTypeState = dayTypes.useValue();
   const kindOf = useMemo(() => kindOfDate(dayTypeState), [dayTypeState]);
-  return useMemo(() => habitDisplayOrder(live, (id) => meta[id], (habits ?? []).map((habit) => habit.id)).map((habit) => {
-    const date = logicalToday(habit.timezone, dayStartHour).toString();
-    const log = details.get(habit.id)?.logs.find((item) => item.log_date === date);
-    const info = meta[habit.id];
-    return {
-      id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes, pomodoro: info?.pomodoro,
-      open: habitDayStatus(habit, info, log, date, kindOf(date)) === 'open',
-    };
-  }), [live, habits, details, meta, dayStartHour, kindOf]);
+  const minute = useMinute();
+  const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(minute * 60_000), [minute]);
+
+  const habits = useMemo(
+    () => habitDisplayOrder(live, (id) => meta[id], (rawHabits ?? []).map((habit) => habit.id)).map((habit) => {
+      const date = logicalToday(habit.timezone, dayStartHour, nowInstant).toString();
+      const log = details.get(habit.id)?.logs.find((item) => item.log_date === date);
+      const info = meta[habit.id];
+      return {
+        id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes, pomodoro: info?.pomodoro,
+        open: habitDayStatus(habit, info, log, date, kindOf(date)) === 'open',
+      };
+    }),
+    [live, rawHabits, details, meta, dayStartHour, nowInstant, kindOf],
+  );
+
+  const pendingCount = useMemo(() => {
+    const logsByHabitId = new Map<string, readonly HabitLog[]>();
+    for (const habit of live) logsByHabitId.set(habit.id, details.get(habit.id)?.logs ?? []);
+    return countPendingRoutines(live, meta, logsByHabitId, nowInstant, dayStartHour, startOfWeek, kindOf);
+  }, [live, details, meta, nowInstant, dayStartHour, startOfWeek, kindOf]);
+
+  return { habits, pendingCount };
 }
 
 const startWakeRoutine = () => {
   haptic.tap();
   router.navigate({ pathname: '/habits', params: { after: WAKE_ANCHOR, chainRun: String(Date.now()) } });
+};
+
+const openFocusBlock = () => {
+  haptic.tap();
+  router.push('/focus-block');
 };
 
 /** A compact icon-and-label action of the running routine; `accent` is outlined in the accent, never filled. */
@@ -53,7 +80,7 @@ function RunAction({ icon, label, a11y, accent = false, onPress }: {
   const tint = accent ? colors.accentText : colors.textMuted;
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel={a11y} hitSlop={6} onPress={onPress}
+      accessibilityRole="button" accessibilityLabel={a11y} hitSlop={ACTION_HIT_SLOP} onPress={onPress}
       style={({ pressed }) => [
         styles.action,
         { borderColor: accent ? colors.accent : 'transparent', backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
@@ -65,79 +92,292 @@ function RunAction({ icon, label, a11y, accent = false, onPress }: {
 }
 
 /**
- * One compact line for routines (오늘, 집중), shown only when there is one to run today: the 기상 루틴 while any of it
- * is open (`wake`), and app-linked routine runs where the device has the routine engine. While a run is going it shows
- * the routine, its live clock, 완료 and 종료.
+ * One compact line for routines (오늘, 집중), shown only when there is one to run today or when day-long
+ * routine-lock mode (방해금지 · 앱 차단 유지) is actively holding. While a run is going it shows the routine, its live
+ * clock, 일시정지, 건너뛰기, 이어서, 완료 and 종료 (with confirmation).
  */
 export function RoutineBar({ wake = true }: { wake?: boolean }) {
   const { colors } = useTheme();
   const run = useRoutineRun();
   const clock = useRunClock(run);
-  const habits = useLivePlanHabits();
+  const { habits, pendingCount } = useRoutineBarData();
   const meta = useHabitMetaMap();
+  const { onBreak, rest } = useFocusStatus();
+  const onLongBreak = onBreak && rest?.long === true;
+  const {
+    focusQuiet,
+    focusQuietBreaks,
+    focusQuietUntilRoutinesDone,
+    focusBlockUntilRoutinesDone,
+  } = usePersonalPrefs();
   const [choosing, setChoosing] = useState(false);
-  const { wakeOpen, startable } = routineBarChoices(habits, { wake, appRuns: routineRunsAvailable() });
+  const [continuing, setContinuing] = useState(false);
+  const [confirmStop, setConfirmStop] = useState(false);
+  const appRuns = routineRunsAvailable();
+
+  const { wakeOpen, startable } = useMemo(
+    () => routineBarChoices(habits, { wake, appRuns }),
+    [habits, wake, appRuns],
+  );
+
+  // Memoize open choices and follower counts once from `habits` instead of recomputing per row during render.
+  const choiceRows = useMemo(() => {
+    if (!choosing) return [];
+    const counts = followingCounts(habits);
+    return habits
+      .filter((habit) => habit.open)
+      .map((habit) => {
+        const following = counts.get(habit.id) ?? 0;
+        const detail = [meta[habit.id]?.appLabel, stepLabel(habit), following > 0 ? `이어서 ${following}개` : null]
+          .filter(Boolean).join(' · ');
+        return { habit, detail };
+      });
+  }, [choosing, habits, meta]);
+
+  const otherOpenHabits = useMemo(
+    () => (run.active ? habits.filter((habit) => habit.open && habit.id !== run.id) : []),
+    [habits, run.active, run.id],
+  );
+
+  const continueRows = useMemo(() => {
+    if (!continuing || !run.active) return [];
+    const counts = followingCounts(habits);
+    const queued = queuedRoutineIds(run);
+    return otherOpenHabits.map((habit) => {
+      const following = counts.get(habit.id) ?? 0;
+      const isQueued = queued.has(habit.id);
+      const detail = [
+        isQueued ? '이미 예정됨' : null,
+        meta[habit.id]?.appLabel,
+        stepLabel(habit),
+        following > 0 ? `이어서 ${following}개` : null,
+      ].filter(Boolean).join(' · ');
+      return { habit, detail, isQueued };
+    });
+  }, [continuing, run, habits, otherOpenHabits, meta]);
+
+  const lockCue = useMemo(() => {
+    const { quietUntil, blockUntil } = routineLockDeadlines({
+      quietMode: focusQuiet,
+      quietUntilDone: focusQuietUntilRoutinesDone,
+      quietDuringBreaks: focusQuietBreaks,
+      blockUntilDone: focusBlockUntilRoutinesDone,
+      pendingRoutines: pendingCount,
+      onLongBreak,
+      dayEndMs: 1,
+      nowMs: 0,
+    });
+    const quietActive = quietUntil > 0 && !!guard?.setDayQuietUntil;
+    const blockActive = blockUntil > 0 && !!guard?.setDayBlockUntil;
+    if (!quietActive && !blockActive) return null;
+    const modeLabel = quietActive && blockActive
+      ? '방해금지 · 앱 차단 유지 중'
+      : quietActive
+        ? '방해금지 유지 중'
+        : '앱 차단 유지 중';
+    return {
+      icon: (blockActive ? 'shield' : 'moon') as IconName,
+      label: `${modeLabel} · 루틴 ${pendingCount}개 남음`,
+    };
+  }, [
+    focusQuiet,
+    focusQuietUntilRoutinesDone,
+    focusQuietBreaks,
+    focusBlockUntilRoutinesDone,
+    pendingCount,
+    onLongBreak,
+  ]);
 
   if (run.active) {
     const timed = run.endsAt > 0;
     const paused = run.pausedAt > 0;
+    const hasNextStep = run.index + 1 < run.total;
     // Two lines: the routine and its clock, then where the run stands and its actions, so neither the name nor the
     // status is cut to a few letters at 360 dp. 완료 is outlined: the FAB stays the screen's one filled button.
     return (
-      <View style={[styles.bar, styles.runBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <View style={styles.line}>
-          <Icon name={paused ? 'pause-circle' : 'play-circle'} size={16} color={paused ? colors.textMuted : colors.accentText} />
-          <Txt variant="smallStrong" numberOfLines={1} style={styles.text}>{run.name}</Txt>
-          <Txt
-            variant="smallStrong" tone={paused ? 'muted' : 'default'} tabular
-            accessibilityLabel={(paused ? '일시정지, ' : '') + (timed ? `${formatDuration(clock)} 남음` : `${formatDuration(clock)} 지남`)}>
-            {formatDuration(clock)}
+      <>
+        <View style={[styles.bar, styles.runBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={styles.line}>
+            <Icon name={paused ? 'pause-circle' : 'play-circle'} size={16} color={paused ? colors.textMuted : colors.accentText} />
+            <Txt variant="smallStrong" numberOfLines={1} style={styles.text}>{run.name}</Txt>
+            <Txt
+              variant="smallStrong" tone={paused ? 'muted' : 'default'} tabular
+              accessibilityLabel={(paused ? '일시정지, ' : '') + (timed ? `${formatDuration(clock)} 남음` : `${formatDuration(clock)} 지남`)}>
+              {formatDuration(clock)}
+            </Txt>
+          </View>
+          <Txt variant="meta" tone="muted" numberOfLines={1} tabular style={styles.status}>
+            {(paused ? '일시정지 · ' : '') + (runPhaseLabel(run) ? runPhaseLabel(run) + ' · ' : '') + `루틴 ${run.index + 1}/${run.total}`
+                + (run.next ? ` · 다음 ${run.next}` : '')}
           </Txt>
-        </View>
-        <Txt variant="meta" tone="muted" numberOfLines={1} tabular style={styles.status}>
-          {(paused ? '일시정지 · ' : '') + (runPhaseLabel(run) ? runPhaseLabel(run) + ' · ' : '') + `루틴 ${run.index + 1}/${run.total}`
-              + (run.next ? ` · 다음 ${run.next}` : '')}
-        </Txt>
-        <View style={styles.actions}>
-          {routinePauseAvailable() ? (
+          <View style={styles.actions}>
+            {routinePauseAvailable() ? (
+              <RunAction
+                icon={paused ? 'play' : 'pause'} label={paused ? '재개' : '일시정지'} a11y={paused ? '루틴 다시 시작' : '루틴 일시정지'}
+                onPress={() => { haptic.tap(); toggleRoutinePause(paused); }} />
+            ) : null}
+            {hasNextStep ? (
+              <RunAction
+                icon="skip-forward" label="건너뛰기" a11y={`${run.name} 건너뛰기`}
+                onPress={() => { haptic.tap(); skipRunStep(run); }} />
+            ) : null}
+            {appRuns && otherOpenHabits.length > 0 ? (
+              <RunAction
+                icon="plus" label="이어서" a11y="다음 루틴 이어서 실행"
+                onPress={() => { haptic.tap(); setContinuing(true); }} />
+            ) : null}
             <RunAction
-              icon={paused ? 'play' : 'pause'} label={paused ? '다시 시작' : '일시정지'} a11y={paused ? '루틴 다시 시작' : '루틴 일시정지'}
-              onPress={() => { haptic.tap(); toggleRoutinePause(paused); }} />
-          ) : null}
-          <RunAction
-            icon="check" label="완료" a11y={run.name + ' 완료'} accent
-            onPress={() => { haptic.success(); finishRunStep(); }} />
-          <RunAction icon="square" label="종료" a11y="루틴 종료" onPress={() => { haptic.tap(); stopRoutineRun(); }} />
+              icon="check" label="완료" a11y={run.name + ' 완료'} accent
+              onPress={() => { haptic.success(); finishRunStep(); }} />
+            <RunAction
+              icon="square" label="종료" a11y="루틴 종료"
+              onPress={() => { haptic.tap(); setConfirmStop(true); }} />
+          </View>
         </View>
-      </View>
+        <Sheet visible={continuing} onClose={() => setContinuing(false)} title="다음 루틴 이어서 실행">
+          <ScrollView style={{ maxHeight: 380 }}>
+            {continueRows.map(({ habit, detail, isQueued }) => (
+              <View key={habit.id} style={styles.continueRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${habit.name} 뒤에 이어붙이기`}
+                  onPress={() => {
+                    setContinuing(false);
+                    if (appendRoutineRun(habit.id)) haptic.success();
+                  }}
+                  style={({ pressed }) => [styles.continueMain, pressed && { backgroundColor: colors.surfaceMuted }]}>
+                  <Icon name={isQueued ? 'check' : 'plus'} size={18} color={isQueued ? colors.textFaint : colors.textMuted} />
+                  <View style={styles.continueText}>
+                    <Txt variant="body" numberOfLines={1}>{habit.name}</Txt>
+                    <Txt variant="small" tone="muted" numberOfLines={1}>
+                      {isQueued ? detail : (detail ? `뒤에 이어붙이기 · ${detail}` : '뒤에 이어붙이기')}
+                    </Txt>
+                  </View>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${habit.name} 지금 바로 전환`}
+                  hitSlop={ACTION_HIT_SLOP}
+                  onPress={() => {
+                    setContinuing(false);
+                    if (switchRoutineRun(habit.id)) haptic.success();
+                  }}
+                  style={({ pressed }) => [
+                    styles.barAlt,
+                    { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
+                  ]}>
+                  <Icon name="play" size={12} color={colors.accentText} />
+                  <Txt variant="metaStrong" tone="accent">전환</Txt>
+                </Pressable>
+              </View>
+            ))}
+            {continueRows.length ? null : <Txt tone="muted">이어서 실행할 루틴이 남아 있지 않아요.</Txt>}
+          </ScrollView>
+        </Sheet>
+        <ConfirmSheet
+          visible={confirmStop}
+          title="루틴을 종료할까요?"
+          message={run.next ? `진행 중인 ‘${run.name}’과 남은 루틴이 중단됩니다.` : `진행 중인 ‘${run.name}’ 루틴이 중단됩니다.`}
+          confirmLabel="종료"
+          confirmKind="danger"
+          icon="square"
+          onConfirm={() => {
+            haptic.warning();
+            stopRoutineRun();
+          }}
+          onClose={() => setConfirmStop(false)}
+        />
+      </>
     );
   }
 
-  if (!wakeOpen && !startable.length) return null;
-  const label = wakeOpen ? '기상 루틴' : '루틴 시작';
-  const left = wakeOpen || startable.length;
-  // Read when the sheet opens, so it lists what is still open at that moment.
-  const choices = choosing ? planHabits().filter((habit) => habit.open) : [];
+  const hasIdleLaunch = wakeOpen > 0 || startable.length > 0;
+  if (!hasIdleLaunch && !lockCue) return null;
+
+  const lockRow = lockCue ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${lockCue.label}, 설정 열기`}
+      onPress={openFocusBlock}
+      style={({ pressed }) => [
+        hasIdleLaunch ? styles.lockCue : styles.bar,
+        !hasIdleLaunch && { backgroundColor: colors.surface, borderColor: colors.border },
+        pressed && { opacity: 0.7 },
+      ]}>
+      <Icon name={lockCue.icon} size={14} color={colors.accentText} />
+      <Txt variant="meta" tone="muted" numberOfLines={1} tabular style={styles.text}>{lockCue.label}</Txt>
+      <Icon name="chevron-right" size={14} color={colors.textFaint} />
+    </Pressable>
+  ) : null;
+
   return (
     <>
-      <Pressable
-        accessibilityRole="button" accessibilityLabel={`${label}, ${left}개 남음`}
-        onPress={() => {
-          if (startable.length) {
-            haptic.tap();
-            setChoosing(true);
-          } else {
-            startWakeRoutine();
-          }
-        }}
-        style={({ pressed }) => [styles.bar, { backgroundColor: colors.surface, borderColor: colors.border, opacity: pressed ? 0.7 : 1 }]}>
-        <Icon name={wakeOpen ? 'sunrise' : 'play-circle'} size={16} color={colors.accentText} />
-        <Txt variant="smallStrong" numberOfLines={1}>{label}</Txt>
-        <Txt variant="small" tone="faint" tabular style={styles.text} numberOfLines={1}>{`${left}개 남음`}</Txt>
-        <Icon name="chevron-right" size={16} color={colors.textFaint} />
-      </Pressable>
+      {hasIdleLaunch ? (
+        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          {wakeOpen ? (
+            <View style={[styles.barInner, styles.splitBar]}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`기상 루틴 바로 시작, ${wakeOpen}개 남음`}
+                onPress={startWakeRoutine}
+                style={({ pressed }) => [styles.barMain, pressed && { opacity: 0.7 }]}>
+                <Icon name="sunrise" size={16} color={colors.accentText} />
+                <Txt variant="smallStrong" numberOfLines={1}>기상 루틴</Txt>
+                <Txt variant="small" tone="faint" tabular style={styles.text} numberOfLines={1}>{`${wakeOpen}개 남음`}</Txt>
+                {!startable.length ? <Icon name="chevron-right" size={16} color={colors.textFaint} /> : null}
+              </Pressable>
+              {startable.length ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="다른 루틴 선택"
+                  hitSlop={ACTION_HIT_SLOP}
+                  onPress={() => {
+                    haptic.tap();
+                    setChoosing(true);
+                  }}
+                  style={({ pressed }) => [
+                    styles.barAlt,
+                    { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
+                  ]}>
+                  <Txt variant="metaStrong" tone="muted">다른 루틴</Txt>
+                  <Icon name="chevron-down" size={13} color={colors.textFaint} />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : (
+            <Pressable
+              accessibilityRole="button" accessibilityLabel={`루틴 시작, ${startable.length}개 남음`}
+              onPress={() => {
+                haptic.tap();
+                setChoosing(true);
+              }}
+              style={({ pressed }) => [styles.barInner, pressed && { opacity: 0.7 }]}>
+              <Icon name="play-circle" size={16} color={colors.accentText} />
+              <Txt variant="smallStrong" numberOfLines={1}>루틴 시작</Txt>
+              <Txt variant="small" tone="faint" tabular style={styles.text} numberOfLines={1}>{`${startable.length}개 남음`}</Txt>
+              <Icon name="chevron-right" size={16} color={colors.textFaint} />
+            </Pressable>
+          )}
+          {lockRow ? (
+            <>
+              <Divider />
+              {lockRow}
+            </>
+          ) : null}
+        </View>
+      ) : lockRow}
       <Sheet visible={choosing} onClose={() => setChoosing(false)} title="어느 루틴부터 시작할까요?">
         <ScrollView style={{ maxHeight: 380 }}>
+          {choiceRows.length >= 2 ? (
+            <Row
+              icon="layers"
+              label="오늘 남은 루틴 모두 연속 실행"
+              detail={`${choiceRows.length}개 순서대로`}
+              onPress={() => {
+                setChoosing(false);
+                if (startAllOpenRoutines()) haptic.success();
+              }} />
+          ) : null}
           {wakeOpen ? (
             <Row
               icon="sunrise" label="기상 루틴" detail={`${wakeOpen}개 남음`}
@@ -146,20 +386,15 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
                 startWakeRoutine();
               }} />
           ) : null}
-          {choices.map((habit) => {
-            const following = stepsFrom(habit.id).length - 1;
-            const detail = [meta[habit.id]?.appLabel, stepLabel(habit), following > 0 ? `이어서 ${following}개` : null]
-              .filter(Boolean).join(' · ');
-            return (
-              <Row
-                key={habit.id} icon="play" label={habit.name} detail={detail}
-                onPress={() => {
-                  setChoosing(false);
-                  if (startRoutineRun(habit.id)) haptic.success();
-                }} />
-            );
-          })}
-          {choices.length || wakeOpen ? null : <Txt tone="muted">오늘 할 루틴이 남아 있지 않아요.</Txt>}
+          {choiceRows.map(({ habit, detail }) => (
+            <Row
+              key={habit.id} icon="play" label={habit.name} detail={detail}
+              onPress={() => {
+                setChoosing(false);
+                if (startRoutineRun(habit.id)) haptic.success();
+              }} />
+          ))}
+          {choiceRows.length || wakeOpen ? null : <Txt tone="muted">오늘 할 루틴이 남아 있지 않아요.</Txt>}
         </ScrollView>
         {guard?.listenerEnabled && !guard.listenerEnabled() ? (
           <Txt variant="small" tone="muted">다른 앱 알림을 숨기려면 설정 &gt; 앱 차단 · 루틴 허용 앱에서 알림 접근을 허용해 주세요.</Txt>
@@ -170,19 +405,43 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
 }
 
 const styles = StyleSheet.create({
+  card: {
+    marginHorizontal: CARD_INSET, marginBottom: CARD_GAP,
+    borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden',
+  },
   bar: {
     flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44,
     marginHorizontal: CARD_INSET, marginBottom: CARD_GAP, paddingHorizontal: space.md, paddingVertical: 6,
     borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth,
   },
+  barInner: {
+    flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44,
+    paddingHorizontal: space.md, paddingVertical: 6,
+  },
+  lockCue: {
+    flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 34,
+    paddingHorizontal: space.md, paddingVertical: 6,
+  },
+  splitBar: { paddingRight: space.sm },
+  barMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 32, minWidth: 0 },
+  barAlt: {
+    flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 30, paddingHorizontal: 10,
+    borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, flexShrink: 0,
+  },
   text: { flex: 1 },
-  runBar: { flexDirection: 'column', alignItems: 'stretch', gap: 2, paddingTop: space.sm, paddingBottom: 6 },
+  runBar: { flexDirection: 'column', alignItems: 'stretch', gap: 2, paddingTop: space.sm, paddingBottom: 8 },
   line: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   // Under the name, past the icon (16 + gap).
   status: { marginLeft: 16 + space.sm },
-  actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: space.xs, marginTop: 2 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: space.sm, marginTop: 4 },
   action: {
     flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32, paddingHorizontal: 10,
     borderRadius: radius.pill, borderWidth: 1,
   },
+  continueRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 52, paddingVertical: 4 },
+  continueMain: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44, minWidth: 0,
+    paddingVertical: space.xs, paddingHorizontal: space.xs, borderRadius: radius.sm,
+  },
+  continueText: { flex: 1, minWidth: 0, gap: 1 },
 });

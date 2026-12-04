@@ -7,12 +7,16 @@ const CLOCK_BODY = /^(\d{1,2})(?::(\d{1,2})?|\s*시(?:\s*(?:(\d{1,2})\s*분?|(�
 
 /**
  * Reads a typed clock time as minutes after midnight, or null when it is not one. Accepts 24-hour ("17:30",
- * "1730", "930", "9"), prefix Korean/AM/PM ("오후 5:30", "오후 5시 반", "저녁 7시", "낮 12시", "새벽 2시",
- * "아침 8시", "오전 12시"), and suffix ("5:30 오후", "5시 오후", "5:30pm", "5pm") forms.
+ * "1730", "930", "9"), named times ("정오", "자정", "noon", "midnight"), prefix Korean/AM/PM ("오후 5:30",
+ * "오후 5시 반", "저녁 7시", "낮 12시", "새벽 2시", "아침 8시", "오전 12시"), and suffix ("5:30 오후",
+ * "5시 오후", "5:30pm", "5pm") forms.
  */
 export function parseTimeInput(text: string): number | null {
   const trimmed = text.trim();
   if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (trimmed === '정오' || lower === 'noon') return 12 * 60;
+  if (trimmed === '자정' || lower === 'midnight') return 0;
 
   const prefix = PREFIX_PERIOD.exec(trimmed);
   const suffix = !prefix ? SUFFIX_PERIOD.exec(trimmed) : null;

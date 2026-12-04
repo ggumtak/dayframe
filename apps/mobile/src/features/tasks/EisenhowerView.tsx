@@ -64,16 +64,17 @@ export function EisenhowerView({
   const { model, sheets } = useTaskListModel();
   // Long press on a task: multi-select within the matrix (Android back, a view switch or leaving the tab end it).
   const selection = useTaskSelection();
+  const { clear: clearSelection } = selection;
   const nowMs = useMinute() * 60_000;
   const [scope, setScope] = usePersistentState<MatrixScope>('dayframe-matrix-scope', 'near', isMatrixScope);
   // The quadrant opened on its own, or null for the grid. Not persisted: the matrix always opens as the grid.
   const [enlarged, setEnlarged] = useState<EisenhowerQuadrant | null>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
 
-  const effectiveNowMs = useMemo(() => {
-    const shift = Math.max(0, Math.min(5, Math.round(dayStartHour)));
-    return nowMs - shift * 3_600_000;
-  }, [nowMs, dayStartHour]);
+  const changeScope = useCallback((next: MatrixScope) => {
+    clearSelection();
+    setScope(next);
+  }, [clearSelection, setScope]);
 
   const scopedRoots = useMemo(() => {
     if (scope === 'all') return roots;
@@ -91,41 +92,49 @@ export function EisenhowerView({
   const grouped = useMemo(() => {
     const map: Record<EisenhowerQuadrant, Task[]> = { q1: [], q2: [], q3: [], q4: [] };
     for (const task of scopedRoots) {
-      map[classifyEisenhower(task, effectiveNowMs)].push(task);
+      map[classifyEisenhower(task, nowMs, dayStartHour)].push(task);
     }
     for (const key of QUADRANT_KEYS) {
-      map[key].sort((a, b) => bySmartRank(a, b, { nowMs, subtaskProgress }));
+      map[key].sort((a, b) => bySmartRank(a, b, { nowMs, subtaskProgress, dayStartHour }));
     }
     return map;
-  }, [scopedRoots, subtaskProgress, nowMs, effectiveNowMs]);
+  }, [scopedRoots, subtaskProgress, nowMs, dayStartHour]);
 
-  // The rows on screen, in reading order, for the keyboard cursor and the batch bar's 전체 선택.
-  const flatTasks = useMemo(
+  // Visible rows on screen in reading order (keyboard cursor follows only rendered rows).
+  const visibleTasks = useMemo(
     () => (enlarged ? grouped[enlarged] : QUADRANTS.flatMap((q) => grouped[q.key].slice(0, CARD_ROWS))),
+    [enlarged, grouped],
+  );
+
+  // All tasks in the current matrix view so BatchBar's 전체 선택 never skips rows beyond CARD_ROWS.
+  const allScopedTasks = useMemo(
+    () => (enlarged ? grouped[enlarged] : QUADRANTS.flatMap((q) => grouped[q.key])),
     [enlarged, grouped],
   );
 
   const enlarge = useCallback((key: EisenhowerQuadrant) => {
     haptic.tap();
+    clearSelection();
     setEnlarged(key);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
-  }, []);
+  }, [clearSelection]);
   const backToGrid = useCallback(() => {
     haptic.tap();
+    clearSelection();
     setEnlarged(null);
-  }, []);
+  }, [clearSelection]);
 
-  // Android back leaves the enlarged quadrant first (a selection, registered later, is cleared before it).
+  // Android back clears an active selection first (via useTaskSelection), then leaves the enlarged quadrant.
   useFocusEffect(useCallback(() => {
-    if (!enlarged) return undefined;
+    if (!enlarged || selection.selecting) return undefined;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       setEnlarged(null);
       return true;
     });
     return () => back.remove();
-  }, [enlarged]));
+  }, [enlarged, selection.selecting]));
 
-  const cursor = useListCursor(flatTasks, taskId, {
+  const cursor = useListCursor(visibleTasks, taskId, {
     enabled: keyboardActive,
     scrollRef,
     estimatedRowHeight: 64,
@@ -135,24 +144,28 @@ export function EisenhowerView({
     quickAdd.open({ parentTaskId: task.id });
   }, [quickAdd]);
   const addTo = useCallback((meta: QuadrantMeta) => {
+    // Undated Q4 tasks are filtered out in 'near' (이번 주) scope, so reveal 'all' before opening QuickAdd.
+    if (meta.key === 'q4' && scope === 'near') {
+      changeScope('all');
+    }
     quickAdd.open({ initialText: meta.quickAddText, dueToday: meta.dueToday });
-  }, [quickAdd]);
+  }, [quickAdd, scope, changeScope]);
 
   const handleBeforeKey = useCallback((event: HardwareKeyEvent): boolean => {
     if (event.editing || event.modal) return false;
     if (enlarged && !selection.selecting && matchesCombo(event, 'escape')) {
-      if (!event.repeat) setEnlarged(null);
+      if (!event.repeat) backToGrid();
       return true;
     }
     if (matchesCombo(event, 'shift+a')) {
       if (!event.repeat) {
         haptic.tap();
-        setScope(scope === 'near' ? 'all' : 'near');
+        changeScope(scope === 'near' ? 'all' : 'near');
       }
       return true;
     }
     return false;
-  }, [enlarged, scope, selection.selecting, setScope]);
+  }, [enlarged, scope, selection.selecting, backToGrid, changeScope]);
 
   useTaskShortcuts(cursor, {
     enabled: keyboardActive && !sheets.scheduling && !sheets.menu,
@@ -174,10 +187,10 @@ export function EisenhowerView({
         <View style={styles.scopeRow}>
           <Chip
             label="이번 주" accessibilityLabel="이번 주 할 일만 보기" selected={scope === 'near'}
-            onPress={() => setScope('near')} />
+            onPress={() => changeScope('near')} />
           <Chip
             label="전체" accessibilityLabel="전체 할 일 보기" selected={scope === 'all'}
-            onPress={() => setScope('all')} />
+            onPress={() => changeScope('all')} />
         </View>
 
         {enlarged ? (() => {
@@ -231,7 +244,7 @@ export function EisenhowerView({
                         <AddButton meta={meta} color={tone.text} onAdd={addTo} />
                       </View>
                       {shown.length ? (
-                        <TaskRows model={model} tasks={shown} focusedTaskId={cursor.focusedId} onSurface hideProject />
+                        <TaskRows model={model} tasks={shown} focusedTaskId={cursor.focusedId} onSurface hideProject variant="matrix" />
                       ) : (
                         <Txt variant="small" tone="faint" style={styles.empty}>할 일 없음</Txt>
                       )}
@@ -252,7 +265,7 @@ export function EisenhowerView({
           </View>
         )}
       </ScrollView>
-      <SelectionBatchBar selection={selection} inView={flatTasks} />
+      <SelectionBatchBar selection={selection} inView={allScopedTasks} />
       <TaskListSheets sheets={sheets} />
     </TaskSelectionContext.Provider>
   );

@@ -15,7 +15,7 @@ import { isConfigured } from '@/lib/env';
 import type { NewTaskDate, User } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
-import { clearLocalData, queryClient } from './client';
+import { clearLocalData, queryClient, resumePendingWritesIfReady, setClaimedAccount, trackSessionClaim } from './client';
 import { keys } from './keys';
 
 export interface Account { id: string; email: string | null }
@@ -49,6 +49,7 @@ function claimLocalData(account: Account, metadata?: unknown): Promise<void> {
     await bindPreferences(account.id, previous, metadata);
     if (previous !== account.id) await AsyncStorage.setItem(ACCOUNT_KEY, account.id);
   });
+  trackSessionClaim(claim);
   ownership = claim.catch(() => {});
   return claim;
 }
@@ -61,7 +62,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useRecordSync(account?.id);
 
   useEffect(() => {
-    if (!isConfigured) return;
+    if (!isConfigured) {
+      setClaimedAccount(null);
+      return;
+    }
     let active = true;
     let settled = false;
     let request = 0;
@@ -72,15 +76,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (next) {
         void claimLocalData(next, metadata).then(() => {
           if (!active || version !== request) return;
+          setClaimedAccount(next.id);
           setAccount((current) => (current?.id === next.id && current.email === next.email ? current : next));
           setLoading(false);
+          resumePendingWritesIfReady();
         }).catch(() => {
           if (!active || version !== request) return;
+          setClaimedAccount(null);
           setAccount(null);
           setLoading(false);
           showToast('계정 기록을 열지 못했습니다. 앱을 다시 열어 주세요.', { tone: 'error' });
         });
       } else {
+        setClaimedAccount(null);
         setAccount(null);
         setLoading(false);
       }
@@ -96,11 +104,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (session) apply({ id: session.user.id, email: session.user.email ?? null }, session.user.user_metadata);
       else if (event === 'SIGNED_OUT') {
         const version = ++request;
+        setClaimedAccount(null);
         const cleanup = ownership.then(async () => {
           const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
           if (previous) await detachRecords(previous);
           await unbindPreferences();
         });
+        trackSessionClaim(cleanup);
         ownership = cleanup.catch(() => {});
         void Promise.all([clearReminders(), saveWidget(null)]).catch(() => {});
         void cleanup.finally(() => {
@@ -122,6 +132,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const value = useMemo<SessionValue>(() => ({
     account, isLoading,
     signOut: async () => {
+      setClaimedAccount(null);
       const cleanup = ownership.then(async () => {
         const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
         await detachRecords(previous);
@@ -129,6 +140,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await clearLocalData();
         await AsyncStorage.removeItem(ACCOUNT_KEY);
       });
+      trackSessionClaim(cleanup);
       ownership = cleanup.catch(() => {});
       await cleanup;
       // Alerts and the widget must not keep showing this account's tasks.

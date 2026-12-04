@@ -11,6 +11,8 @@ import { radius, space, type, useTheme } from '@/theme';
 
 type Stage = { kind: 'list' } | { kind: 'actions'; tag: Tag } | { kind: 'rename'; tag: Tag } | { kind: 'confirm'; tag: Tag };
 
+const normalizeTagDraft = (raw: string) => raw.trim().replace(/^@+/, '').trim();
+
 /**
  * 태그 관리, shared by the drawer, 검색 and (Phase 5) 목록's ⋯ menu: every tag, then for one tag 이름 변경 or 태그 삭제.
  * Deleting a tag takes it off every task and cannot be undone, so it asks first (UX law 5). Pass `tag` to open straight
@@ -31,13 +33,27 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
   }
 
   const sorted = [...(tags ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-  const back = () => (tag ? onClose() : setStage({ kind: 'list' }));
+  const normalizedDraft = normalizeTagDraft(draft);
+
+  const stepBack = () => {
+    if (stage.kind === 'rename' || stage.kind === 'confirm') {
+      setStage({ kind: 'actions', tag: stage.tag });
+      return;
+    }
+    if (stage.kind === 'actions' && !tag) {
+      setStage({ kind: 'list' });
+      return;
+    }
+    onClose();
+  };
+
+  const finish = () => (tag ? onClose() : setStage({ kind: 'list' }));
 
   const saveRename = (target: Tag) => {
-    const name = draft.trim().replace(/^@/, '');
+    const name = normalizeTagDraft(draft);
     if (!name) return;
     if (name === target.name) {
-      back();
+      stepBack();
       return;
     }
     if ((tags ?? []).some((item) => item.id !== target.id && item.name.toLowerCase() === name.toLowerCase())) {
@@ -47,14 +63,14 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
     haptic.success();
     actions.rename(target.id, name);
     showToast(`태그 이름을 @${name}${josa(name, '으로/로')} 바꿨습니다.`);
-    back();
+    finish();
   };
 
   const remove = (target: Tag) => {
     haptic.warning();
     actions.remove(target.id);
     showToast(`@${target.name} 태그를 삭제했습니다.`);
-    back();
+    finish();
   };
 
   const title = stage.kind === 'list' ? '태그 관리'
@@ -62,7 +78,7 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
       : stage.kind === 'confirm' ? `@${stage.tag.name} 삭제` : '@' + stage.tag.name;
 
   return (
-    <Sheet visible={visible} onClose={onClose} title={title}>
+    <Sheet visible={visible} onClose={stepBack} title={title}>
       {stage.kind === 'list' ? (
         sorted.length ? (
           <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
@@ -86,6 +102,7 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
               setStage({ kind: 'rename', tag: stage.tag });
             }} />
           <Row icon="trash-2" label="태그 삭제" tone="danger" onPress={() => setStage({ kind: 'confirm', tag: stage.tag })} />
+          {!tag ? <Row icon="arrow-left" label="태그 목록" onPress={stepBack} /> : null}
         </>
       ) : stage.kind === 'rename' ? (
         <View style={{ gap: space.md }}>
@@ -95,8 +112,8 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
             returnKeyType="done" onSubmitEditing={() => saveRename(stage.tag)} accessibilityLabel="새 태그 이름"
             style={[type.body, styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text }]} />
           <View style={{ flexDirection: 'row', gap: space.sm }}>
-            <Button label="취소" kind="secondary" onPress={back} style={{ flex: 1 }} />
-            <Button label="저장" disabled={!draft.trim()} onPress={() => saveRename(stage.tag)} style={{ flex: 1 }} />
+            <Button label="취소" kind="secondary" onPress={stepBack} style={{ flex: 1 }} />
+            <Button label="저장" disabled={!normalizedDraft} onPress={() => saveRename(stage.tag)} style={{ flex: 1 }} />
           </View>
         </View>
       ) : (
@@ -104,7 +121,7 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
           <Txt tone="muted" style={{ marginBottom: space.lg }}>할 일에서 이 태그가 빠집니다. 되돌릴 수 없습니다.</Txt>
           <View style={{ gap: space.sm }}>
             <Button label="삭제" kind="danger" onPress={() => remove(stage.tag)} />
-            <Button label="취소" kind="secondary" onPress={back} />
+            <Button label="취소" kind="secondary" onPress={stepBack} />
           </View>
         </>
       )}

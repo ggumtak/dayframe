@@ -98,7 +98,14 @@ export async function bindRecords(id: string, previous: string | null) {
       recordKeys.forEach(k => raw.set(k, null));
       const saved = await recordDisk.multiGet(recordKeys.map(k => shadow(id, k)));
       for (const [i, [, data]] of saved.entries()) {
-        if (data !== null) raw.set(recordKeys[i], JSON.parse(data) as string | null);
+        if (data !== null) {
+          try {
+            const parsed: unknown = JSON.parse(data);
+            if (typeof parsed === 'string' || parsed === null) raw.set(recordKeys[i], parsed);
+          } catch {
+            console.warn(`[recordStorage] Ignoring corrupt shadow entry for ${recordKeys[i]}`);
+          }
+        }
       }
       const restored: [string, string][] = [];
       raw.forEach((v,k) => { if (v !== null) restored.push([k,v]); });
@@ -110,10 +117,16 @@ export async function bindRecords(id: string, previous: string | null) {
     const prefix = basePrefix(id);
     const keys = (await recordDisk.getAllKeys()).filter(k => k.startsWith(prefix));
     const base = new Map<string, Row>();
-    for (const [, value] of await recordDisk.multiGet(keys)) {
+    for (const [storageKey, value] of await recordDisk.multiGet(keys)) {
       if (value) {
-        const row = JSON.parse(value) as Row;
-        base.set(row.record_key, row);
+        try {
+          const row = JSON.parse(value) as Partial<Row> | null;
+          if (row && typeof row.record_key === 'string' && typeof row.revision === 'number') {
+            base.set(row.record_key, row as Row);
+          }
+        } catch {
+          console.warn(`[recordStorage] Ignoring corrupt base row for ${storageKey}`);
+        }
       }
     }
     if (marker === null && previous === id) await recordDisk.setItem(ownerKey,id);
@@ -122,16 +135,20 @@ export async function bindRecords(id: string, previous: string | null) {
   });
 }
 
+const widgetRecordKeys = ['dayframe-focus-session-mod', 'dayframe-focus-rest-v1'] as const;
+
 // A home-screen widget can run in a second JS runtime while the app sleeps.
 export async function reloadWidgetRecord(id: string) {
   const r = replica;
-  const key = 'dayframe-focus-session-mod';
   if (!r || r.id !== id) return;
-  const before = r.raw.get(key);
-  const raw = await recordStorage.getItem(key);
-  if (replica === r && r.raw.get(key) === before && raw !== before) {
-    remember(r,key,raw);
-    publish(key,raw);
+  for (const key of widgetRecordKeys) {
+    if (replica !== r) return;
+    const before = r.raw.get(key);
+    const raw = await recordStorage.getItem(key);
+    if (replica === r && r.raw.get(key) === before && raw !== before) {
+      remember(r, key, raw);
+      publish(key, raw);
+    }
   }
 }
 

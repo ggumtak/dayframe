@@ -6,8 +6,10 @@ const chunkSize = 180_000;
 const marker = '~dayframe-record-parts:';
 const counts = new Map<string, number>();
 const partKey = (key: string, index: number) => 'record-parts/' + key + '/' + index;
-function count(raw: string | null) {
-  return raw?.startsWith(marker) ? Number(raw.slice(marker.length)) : 0;
+function count(raw: string | null): number {
+  if (!raw?.startsWith(marker)) return 0;
+  const parsed = Number(raw.slice(marker.length));
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
 }
 
 async function multiGet(keys: readonly string[]): Promise<[string, string | null][]> {
@@ -25,7 +27,10 @@ async function multiGet(keys: readonly string[]): Promise<[string, string | null
     const text: string[] = [];
     for (let i = 0; i < size; i++) {
       const part = values.get(partKey(key,i));
-      if (part == null) throw new Error('Missing account record part');
+      if (part == null) {
+        console.warn(`[recordDisk] Missing record part ${i}/${size} for ${key}; falling back to empty.`);
+        return [key, null];
+      }
       text.push(part);
     }
     return [key,text.join('')];

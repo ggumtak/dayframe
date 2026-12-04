@@ -11,7 +11,7 @@ import {
   canSelfUpdate, cleanUpDownloadedApk, downloadApk, hasInstallPermission, installApk, openInstallPermissionSettings, UpdateError,
 } from './installer';
 import { downloadOta, isOtaAvailable, otaEnabled, restartIntoUpdate, runningUpdateDate } from './ota';
-import { type InstalledApp, isNewer, isRequired, type ReleaseInfo, type UpdateFailure } from './version';
+import { computeCheckFailed, type InstalledApp, isNewer, isRequired, type ReleaseInfo, type UpdateFailure } from './version';
 
 export type UpdatePhase =
   | { name: 'idle' }
@@ -20,7 +20,7 @@ export type UpdatePhase =
   | { name: 'installing' }
   | { name: 'error'; message: string };
 
-/** The over-the-air side of "업데이트 확인": checked first, before any APK. */
+/** The over-the-air side of "업데이트 확인": checked alongside any APK release. */
 export type OtaPhase = 'idle' | 'checking' | 'downloading' | 'ready' | 'failed';
 
 interface UpdateValue {
@@ -117,15 +117,14 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     resume.current = download;
   });
 
-  /** Over-the-air first: it needs no install. Only when there is none for this build is a new APK looked for. */
+  /** Checks both OTA and APK releases so a pending OTA never hides a newer or mandatory APK. */
   const check = async () => {
     if (checking.current || abort.current || phase.name === 'permission' || phase.name === 'installing') return;
     setPhase({ name: 'idle' });
-    // A downloaded update is the answer already; restarting applies it.
-    if (ota === 'ready') return;
     checking.current = true;
+    let otaFailed = false;
     try {
-      if (otaEnabled && ota !== 'checking' && ota !== 'downloading') {
+      if (otaEnabled && ota !== 'ready' && ota !== 'checking' && ota !== 'downloading') {
         try {
           setOta('checking');
           if (await isOtaAvailable()) {
@@ -134,16 +133,23 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
               setOta('ready');
               setOtaCheckedAt(Date.now());
               haptic.success();
-              return;
+            } else {
+              setOta('idle');
             }
+          } else {
+            setOta('idle');
           }
-          setOta('idle');
         } catch {
+          otaFailed = true;
           setOta('failed');
         }
         setOtaCheckedAt(Date.now());
       }
-      await query.refetch();
+      const refetched = await query.refetch();
+      // A clean APK version check clears a transient OTA error so it does not poison `checkFailed`.
+      if (otaFailed && !refetched.isError) {
+        setOta('idle');
+      }
     } finally {
       checking.current = false;
     }
@@ -172,7 +178,8 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
   const value: UpdateValue = {
     installed, runningUpdateDate: updateDate, release, available, required: !!release && available && isRequired(release, installed),
     isChecking: query.isFetching || ota === 'checking' || ota === 'downloading',
-    checkFailed: query.isError || ota === 'failed', lastChecked: Math.max(query.dataUpdatedAt, otaCheckedAt), phase, ota, action,
+    checkFailed: computeCheckFailed({ queryIsError: query.isError, queryIsSuccess: query.isSuccess, ota }),
+    lastChecked: Math.max(query.dataUpdatedAt, otaCheckedAt), phase, ota, action,
     check: () => void check(),
     start,
     cancel: () => {

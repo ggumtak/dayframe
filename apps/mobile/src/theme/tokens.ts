@@ -71,8 +71,8 @@ const darkBase: BaseColors = {
   control: '#858B99',
   // Off-white, not #FFFFFF: pure white on a dark page halates.
   text: '#F2F4F8',
-  textMuted: '#A6ADBC',
-  textFaint: '#7E8594',
+  textMuted: '#B5BCCB',
+  textFaint: '#9299A8',
   // Accent fills are light in the dark mode, so the ink on them is the canvas.
   onAccent: '#121316',
   danger: '#F67472',

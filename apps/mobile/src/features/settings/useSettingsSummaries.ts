@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { useConnections } from '@/data/connections';
+import { useHabits } from '@/data/habits';
 import { useNewTaskDate, useSession } from '@/data/session';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_MODELS } from '@/features/ai/models';
@@ -44,6 +45,7 @@ export function useSettingsSummaries(): Partial<Record<SettingsScreenId, string>
   const tabBar = useTabBarConfig();
   const focus = useFocusPrefs();
   const [newTaskDate] = useNewTaskDate();
+  const { data: habits } = useHabits();
   const reminders = useReminderSettings();
   const overrides = useReminderOverrides();
   const aiKey = useAiKeyStatus();
@@ -55,7 +57,9 @@ export function useSettingsSummaries(): Partial<Record<SettingsScreenId, string>
   const guardOn = useGuardEnabled();
   const { account } = useSession();
 
-  const habitAlerts = Object.keys(overrides.habits).length;
+  const habitAlerts = habits
+    ? habits.filter((habit) => !habit.archived_at && Boolean(overrides.habits[habit.id])).length
+    : Object.keys(overrides.habits).length;
   const modelName = AI_MODELS.find((model) => model.id === aiPrefs.model)?.name;
 
   return {

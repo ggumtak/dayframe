@@ -3,9 +3,16 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Icon, Txt } from '@/components/ui';
 import type { TimeFormat } from '@/features/settings/prefs';
-import { formatTime, Temporal } from '@/lib/dates';
+import { dueMinutes, formatTime } from '@/lib/dates';
 import type { Task } from '@/lib/shared';
 import { space, useTheme } from '@/theme';
+
+function previewMinutes(task: Task): number | null {
+  if (task.all_day) return null;
+  const match = task.recurrence_local_time ? /^(\d{2}):(\d{2})/.exec(task.recurrence_local_time) : null;
+  if (match) return Number(match[1]) * 60 + Number(match[2]);
+  return dueMinutes(task);
+}
 
 /**
  * One task as it will fall on a later date of its repeat (예정, and 할 일 on a day ahead): shown for planning, not
@@ -13,7 +20,7 @@ import { space, useTheme } from '@/theme';
  */
 export function RepeatPreview({ task, timeFormat, isLast }: { task: Task; timeFormat: TimeFormat; isLast?: boolean }) {
   const { colors } = useTheme();
-  const at = task.due_at && !task.all_day ? Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone) : null;
+  const minutes = previewMinutes(task);
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={task.title + ' 반복 예정'}
@@ -23,8 +30,14 @@ export function RepeatPreview({ task, timeFormat, isLast }: { task: Task; timeFo
         <Icon name="repeat" size={11} color={colors.textFaint} />
       </View>
       <View style={[styles.previewBody, { borderBottomColor: colors.border }, isLast && { borderBottomWidth: 0 }]}>
-        <Txt tone="muted" numberOfLines={1}>{task.title}</Txt>
-        {at ? <Txt variant="small" tone="faint" tabular>{formatTime(at.hour * 60 + at.minute, timeFormat)}</Txt> : null}
+        <Txt variant="taskTitle" tone="muted" numberOfLines={2} style={styles.title}>{task.title}</Txt>
+        {minutes !== null ? (
+          <View style={styles.trailWrap}>
+            <Txt variant="small" tone="faint" tabular numberOfLines={1} style={styles.trail}>
+              {formatTime(minutes, timeFormat)}
+            </Txt>
+          </View>
+        ) : null}
       </View>
     </Pressable>
   );
@@ -32,6 +45,15 @@ export function RepeatPreview({ task, timeFormat, isLast }: { task: Task; timeFo
 
 const styles = StyleSheet.create({
   preview: { flexDirection: 'row', alignItems: 'flex-start', paddingLeft: space.lg },
-  previewIcon: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center', marginTop: 12, marginRight: space.md },
-  previewBody: { flex: 1, gap: 3, paddingVertical: 11, paddingRight: space.lg, borderBottomWidth: StyleSheet.hairlineWidth },
+  previewIcon: {
+    width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderStyle: 'dashed',
+    alignItems: 'center', justifyContent: 'center', marginTop: 11, marginRight: space.md,
+  },
+  previewBody: {
+    flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: space.sm,
+    paddingVertical: 11, paddingRight: space.lg, minHeight: 44, borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  title: { flex: 1 },
+  trailWrap: { minHeight: 22, justifyContent: 'center', flexShrink: 0 },
+  trail: { textAlign: 'right' },
 });

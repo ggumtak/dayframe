@@ -112,3 +112,34 @@ test('suggestForToday recommends in-progress checklists and high-priority items 
   const later = suggestForToday([nextMonth, inProgress], new Map([...progress, ['meet', { open: 2, completed: 1, total: 3 }]]), nowMs, 5);
   assert.deepEqual(later.map((s) => s.task.id), ['in-prog']);
 });
+
+test('smart ranking, Eisenhower quadrants, staleness, and suggestions respect dayStartHour after midnight', () => {
+  // 2026-11-24 01:00 KST: calendar today is Nov 24, logical today with dayStartHour=2 is still Nov 23.
+  const lateNightMs = Date.parse('2026-11-24T01:00:00+09:00');
+  const nov23P1 = makeTask('nov23-p1', { priority: 1, due_at: '2026-11-23T00:00:00+09:00', all_day: true });
+  const nov24P1 = makeTask('nov24-p1', { priority: 1, due_at: '2026-11-24T00:00:00+09:00', all_day: true });
+  const nov22P4 = makeTask('nov22-p4', { priority: 4, due_at: '2026-11-22T00:00:00+09:00', all_day: true });
+
+  // Under dayStartHour=0, Nov 23 is overdue (+53) while Nov 24 is today (+32); under dayStartHour=2,
+  // Nov 23 is today (+32) and Nov 24 is tomorrow (+16).
+  assert.equal(computeUrgencyScore(nov23P1, { nowMs: lateNightMs, dayStartHour: 0 }), 153);
+  assert.equal(computeUrgencyScore(nov23P1, { nowMs: lateNightMs, dayStartHour: 2 }), 132);
+  assert.equal(computeUrgencyScore(nov24P1, { nowMs: lateNightMs, dayStartHour: 2 }), 116);
+  assert.ok(bySmartRank(nov23P1, nov24P1, { nowMs: lateNightMs, dayStartHour: 2 }) < 0);
+
+  // Eisenhower: Nov 24 is upcoming (Q2) while logical today is Nov 23, whereas Nov 23 is still today (Q1).
+  assert.equal(classifyEisenhower(nov24P1, lateNightMs, 0), 'q1');
+  assert.equal(classifyEisenhower(nov24P1, lateNightMs, 2), 'q2');
+  assert.equal(classifyEisenhower(nov23P1, lateNightMs, 2), 'q1');
+  assert.equal(classifyEisenhower(nov22P4, lateNightMs, 2), 'q3');
+
+  // suggestForToday: Nov 23 is logical today (skipped), Nov 24 is logical tomorrow (suggested!).
+  const nov24P4 = makeTask('nov24-p4', { priority: 4, due_at: '2026-11-24T00:00:00+09:00', all_day: true });
+  const nov25P4 = makeTask('nov25-p4', { priority: 4, due_at: '2026-11-25T00:00:00+09:00', all_day: true });
+  const suggested = suggestForToday([nov23P1, nov24P4, nov25P4], new Map(), lateNightMs, 5, 2);
+  assert.deepEqual(suggested.map((s) => s.task.id), ['nov24-p4']);
+
+  // isStaleTask: a task due on Nov 23 is NOT overdue at 01:00 Nov 24 when dayStartHour=2 (even with staleDays=0).
+  assert.equal(isStaleTask(nov23P1, lateNightMs, 0, 0), true);
+  assert.equal(isStaleTask(nov23P1, lateNightMs, 0, 2), false);
+});

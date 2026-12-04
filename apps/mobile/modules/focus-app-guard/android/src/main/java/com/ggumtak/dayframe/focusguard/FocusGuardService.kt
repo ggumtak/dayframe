@@ -165,7 +165,10 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
       pkg = pkg, now = now, interactive = interactive, locked = locked, settleUntil = settleUntil,
       exempt = exempt(now),
       run = run,
-      block = BlockList(selected(), scopes, prefs.getLong("until", 0L), routine, routineUntil),
+      block = BlockList(
+        selected(), scopes, prefs.getLong("until", 0L), routine, routineUntil,
+        dayBlockUntil = prefs.getLong("dayBlockUntil", 0L),
+      ),
       lastBlocked = lastBlocked, lastBlockedAt = lastBlockedAt,
       cls = cls, helpers = helpers, lastApp = lastApp, own = packageName,
     )
@@ -188,7 +191,7 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
     lastBlocked = pkg
     lastBlockedAt = now
     // Cover first, in the same frame as the event, then home underneath so the app stops in the background.
-    runCatching { overlay.show(pkg, run, routine = verdict.reason == "run-not-allowed") }
+    runCatching { overlay.show(pkg, run, reason = verdict.reason) }
     performGlobalAction(GLOBAL_ACTION_HOME)
   }
 

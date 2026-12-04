@@ -1,5 +1,5 @@
 import { onlineManager } from '@tanstack/react-query';
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { View } from 'react-native';
 
 import { Button, Divider, Row, Sheet, Txt } from '@/components/ui';
@@ -8,13 +8,39 @@ import { keys } from '@/data/keys';
 import { useProfile, useSession } from '@/data/session';
 import { useAbout } from '@/features/diagnostics/useAbout';
 import { useScreenContext } from '@/features/keyboard';
+import { syncPreferences } from '@/features/settings/accountPreferences';
+import { type Fields, safeFields } from '@/features/settings/preferenceFields';
 import { InfoRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
+import { syncFetchJson } from '@/features/sync/http';
+import { exchangeRecords, reloadWidgetRecord } from '@/features/sync/storage';
 import { useRecordSyncStatus } from '@/features/sync/useRecordSync';
+import { redrawWidgets } from '@/features/widget/render';
 import { api, errorMessage } from '@/lib/api';
+import { auth } from '@/lib/auth';
 import { deviceTimeZone } from '@/lib/dates';
+import { env } from '@/lib/env';
 import { withJosa } from '@/lib/josa';
 import { showToast } from '@/lib/toast';
 import { space } from '@/theme';
+
+const WRITE_RESUME_TIMEOUT_MS = 8_000;
+const STALLED_RESUME_TIMEOUT_MS = 4_000;
+const MANUAL_SYNC_TIMEOUT_MS = 15_000;
+const MAX_RECORD_EXCHANGE_ROUNDS = 10;
+
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise.then((value) => ({ timedOut: false as const, value })),
+      new Promise<{ timedOut: true }>((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 /** 계정: who is signed in, the account's time zone, how sync stands, and 로그아웃. */
 export default function Account() {
@@ -28,7 +54,17 @@ export default function Account() {
   const stalled = useWritesStalled();
   const about = useAbout();
   const records = useRecordSyncStatus();
+  const stalledRef = useRef(stalled);
+  const syncAbortRef = useRef<AbortController | null>(null);
   useScreenContext('settings');
+
+  useEffect(() => {
+    stalledRef.current = stalled;
+  }, [stalled]);
+
+  useEffect(() => () => {
+    syncAbortRef.current?.abort();
+  }, []);
 
   const zone = profile?.timezone ?? deviceTimeZone();
   const device = deviceTimeZone();
@@ -59,15 +95,115 @@ export default function Account() {
       showToast('오프라인 상태에서는 동기화할 수 없습니다.', { tone: 'error' });
       return;
     }
+    const controller = new AbortController();
+    syncAbortRef.current?.abort();
+    syncAbortRef.current = controller;
     setSyncing(true);
     try {
-      await resumeWrites();
-      await queryClient.refetchQueries({ predicate: (query) => query.queryKey[0] !== keys.update[0] });
+      // Bound resumeWrites so a stalled 5xx mutation retrying with backoff never hangs manual sync forever.
+      const resumeResult = await withTimeout(
+        resumeWrites(),
+        stalledRef.current ? STALLED_RESUME_TIMEOUT_MS : WRITE_RESUME_TIMEOUT_MS,
+      );
+      if (controller.signal.aborted) return;
+
+      const accountId = account?.id;
+      const refetchTask = withTimeout(
+        queryClient.refetchQueries(
+          { predicate: (query) => query.queryKey[0] !== keys.update[0] },
+          { throwOnError: true },
+        ),
+        MANUAL_SYNC_TIMEOUT_MS,
+      );
+
+      const prefsTask = accountId
+        ? syncPreferences(accountId, async (patch?: Fields) => {
+          const user = await syncFetchJson<{ id?: string; user_metadata?: unknown }>({
+            url: env.supabaseUrl + '/auth/v1/user',
+            method: patch ? 'PUT' : 'GET',
+            apikey: env.supabaseKey,
+            body: patch ? JSON.stringify({ data: patch }) : undefined,
+            accountId,
+            signal: controller.signal,
+            timeoutMs: MANUAL_SYNC_TIMEOUT_MS,
+            errorLabel: 'Account preferences unavailable',
+            getSession: () => auth.getSession(),
+            refreshSession: () => auth.refreshSession(),
+          });
+          if (user?.id !== accountId) throw new Error('Session changed');
+          return safeFields(user.user_metadata);
+        }).then((changed) => {
+          if (!controller.signal.aborted && changed?.some((key) =>
+            ['dayframe-accent', 'dayframe-focus-prefs', 'dayframe-personal-prefs-v1'].includes(key))) {
+            return redrawWidgets();
+          }
+        })
+        : Promise.resolve();
+
+      const recordsTask = accountId
+        ? (async () => {
+          await reloadWidgetRecord(accountId);
+          for (let round = 0; round < MAX_RECORD_EXCHANGE_ROUNDS; round += 1) {
+            if (controller.signal.aborted) break;
+            const more = await exchangeRecords(accountId, (known, changes) => syncFetchJson({
+              url: env.supabaseUrl + '/rest/v1/rpc/dayframe_exchange_records',
+              method: 'POST',
+              apikey: env.supabaseKey,
+              body: JSON.stringify({ known, changes }),
+              accountId,
+              signal: controller.signal,
+              timeoutMs: MANUAL_SYNC_TIMEOUT_MS,
+              errorLabel: 'Record exchange failed',
+              getSession: () => auth.getSession(),
+              refreshSession: () => auth.refreshSession(),
+            }));
+            if (!more) break;
+          }
+        })()
+        : Promise.resolve();
+
+      const [refetchSettled, prefsSettled, recordsSettled] = await Promise.allSettled([
+        refetchTask,
+        prefsTask,
+        recordsTask,
+      ]);
+      if (controller.signal.aborted) return;
+
+      if (refetchSettled.status === 'rejected') {
+        showToast(errorMessage(refetchSettled.reason), { tone: 'error' });
+        return;
+      }
+      if (refetchSettled.value.timedOut) {
+        showToast('동기화 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.', { tone: 'error' });
+        return;
+      }
+      if (recordsSettled.status === 'rejected') {
+        showToast(errorMessage(recordsSettled.reason), { tone: 'error' });
+        return;
+      }
+      if (prefsSettled.status === 'rejected') {
+        showToast(errorMessage(prefsSettled.reason), { tone: 'error' });
+        return;
+      }
+
+      const remainingWrites = queryClient.getMutationCache().getAll()
+        .filter((mutation) => mutation.state.status === 'pending')
+        .length;
+      if (resumeResult.timedOut || stalledRef.current || remainingWrites > 0) {
+        showToast('일부 변경사항의 동기화가 지연되고 있습니다. 자동으로 다시 시도합니다.', { tone: 'error' });
+        return;
+      }
+
       showToast('동기화를 완료했습니다.');
     } catch (error) {
-      showToast(errorMessage(error), { tone: 'error' });
+      if (!controller.signal.aborted) {
+        showToast(errorMessage(error), { tone: 'error' });
+      }
     } finally {
-      setSyncing(false);
+      if (syncAbortRef.current === controller) {
+        syncAbortRef.current = null;
+        if (!controller.signal.aborted) setSyncing(false);
+      }
     }
   };
 

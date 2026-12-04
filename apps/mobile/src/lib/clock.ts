@@ -22,6 +22,8 @@ function subscribe(listener: () => void) {
       if (state === 'active') check();
     });
   }
+  // Catch up immediately on mount or resubscribe after all listeners unsubscribed.
+  check();
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0 && timer) {

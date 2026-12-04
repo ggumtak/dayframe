@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { IconButton, Txt } from '@/components/ui';
 import { useLayout } from '@/lib/layoutContext';
-import { elevation, radius, space, type, useTheme } from '@/theme';
+import { elevation, radius, space, type, useMotion, useTheme } from '@/theme';
 
 import { sectionsForContext } from './catalog';
 import { useKeyboard, useKeyHandler } from './manager';
@@ -38,7 +38,7 @@ function KeycapPill({ combo }: { combo: string }) {
   );
 }
 
-function ShortcutRow({ entry, showDivider }: { entry: ShortcutEntry; showDivider: boolean }) {
+export function ShortcutRow({ entry, showDivider }: { entry: ShortcutEntry; showDivider: boolean }) {
   const { colors } = useTheme();
   return (
     <View
@@ -86,6 +86,7 @@ export function ShortcutSectionBlock({ section, isCurrent }: { section: Shortcut
 
 function ShortcutHelpOverlay() {
   const { colors } = useTheme();
+  const { reduced } = useMotion();
   const insets = useSafeAreaInsets();
   const { sheet } = useLayout();
   const { screenContext, helpOpen, closeHelp } = useKeyboard();
@@ -112,8 +113,8 @@ function ShortcutHelpOverlay() {
       ? Math.max(0, Math.min(maxScroll, unclamped))
       : Math.max(0, unclamped);
     scrollYRef.current = nextY;
-    scrollRef.current?.scrollTo({ y: nextY, animated: true });
-  }, []);
+    scrollRef.current?.scrollTo({ y: nextY, animated: !reduced });
+  }, [reduced]);
 
   const handleKey = useCallback(
     (event: HardwareKeyEvent): boolean => {
@@ -172,7 +173,7 @@ function ShortcutHelpOverlay() {
       ]}
       pointerEvents="box-none"
       accessibilityViewIsModal>
-      <Animated.View entering={FadeIn.duration(140)} style={StyleSheet.absoluteFill}>
+      <Animated.View entering={reduced ? undefined : FadeIn.duration(140)} style={StyleSheet.absoluteFill}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="키보드 단축키 닫기"
@@ -181,11 +182,11 @@ function ShortcutHelpOverlay() {
       </Animated.View>
 
       <Animated.View
-        entering={FadeInDown.duration(180)}
+        entering={reduced ? undefined : FadeInDown.duration(180)}
         style={[
           styles.dialog,
           {
-            backgroundColor: colors.surface,
+            backgroundColor: colors.surfaceElevated,
             borderColor: colors.border,
             maxHeight: cardMaxHeight,
           },

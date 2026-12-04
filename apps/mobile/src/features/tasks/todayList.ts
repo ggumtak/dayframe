@@ -1,5 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+import { logicalToday } from '../../lib/dayMath.ts';
 import type { Priority, Task } from '../../lib/shared.ts';
 import type { ChainStatus } from './taskChain.ts';
 
@@ -67,8 +68,6 @@ export function splitToday(
   dayOffset = 0,
 ): { overdue: Task[]; due: Task[] } {
   const now = Temporal.Instant.fromEpochMilliseconds(nowMs);
-  const shift = Math.max(0, Math.min(5, Math.round(dayStartHour)));
-  const effectiveNow = shift > 0 ? now.subtract({ hours: shift }) : now;
   const todayByZone = new Map<string, Temporal.PlainDate>();
   const buckets = new Map<string, 'overdue' | 'today'>();
   for (const task of tasks) {
@@ -77,7 +76,7 @@ export function splitToday(
     let todayDate = todayByZone.get(task.timezone);
     if (!todayDate) {
       try {
-        todayDate = effectiveNow.toZonedDateTimeISO(task.timezone).toPlainDate().add({ days: dayOffset });
+        todayDate = logicalToday(task.timezone, dayStartHour, now).add({ days: dayOffset });
       } catch {
         continue;
       }
@@ -143,13 +142,13 @@ export function groupByTimeOfDay(overdue: readonly Task[], due: readonly Task[])
     groups.push({ key: 'time-overdue', projectId: null, title: '기한 지남', icon: 'alert-circle', danger: true, overdue: [...overdue], due: [] });
   }
   if (morning.length > 0) {
-    groups.push({ key: 'time-morning', projectId: null, title: '오전', icon: 'sunrise', quickAddText: '오늘 오전 9시 ', overdue: [], due: morning });
+    groups.push({ key: 'time-morning', projectId: null, title: '오전', icon: 'sunrise', quickAddText: '오전 9시 ', overdue: [], due: morning });
   }
   if (afternoon.length > 0) {
-    groups.push({ key: 'time-afternoon', projectId: null, title: '오후', icon: 'sun', quickAddText: '오늘 오후 2시 ', overdue: [], due: afternoon });
+    groups.push({ key: 'time-afternoon', projectId: null, title: '오후', icon: 'sun', quickAddText: '오후 2시 ', overdue: [], due: afternoon });
   }
   if (evening.length > 0) {
-    groups.push({ key: 'time-evening', projectId: null, title: '저녁', icon: 'moon', quickAddText: '오늘 저녁 7시 ', overdue: [], due: evening });
+    groups.push({ key: 'time-evening', projectId: null, title: '저녁', icon: 'moon', quickAddText: '저녁 7시 ', overdue: [], due: evening });
   }
   if (allDay.length > 0) {
     groups.push({ key: 'time-allday', projectId: null, title: '종일', icon: 'calendar', overdue: [], due: allDay });

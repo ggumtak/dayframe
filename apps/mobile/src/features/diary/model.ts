@@ -69,15 +69,15 @@ export function parseDiaryMap(raw: string): DiaryMap {
     if (!parsePlainDate(key) || !isRecord(item)) continue;
     if (typeof item.content !== 'string') continue;
     const content = item.content.slice(0, MAX_DIARY_CHARS);
-    if (!content.trim()) continue;
+    const otherTexts = Array.isArray(item.otherTexts)
+      ? item.otherTexts.filter((v): v is string => typeof v === 'string' && !!v.trim() && v !== content)
+      : [];
+    if (!content.trim() && otherTexts.length === 0) continue;
     const createdAt = typeof item.createdAt === 'string' && item.createdAt ? item.createdAt : new Date(0).toISOString();
     const updatedAt = typeof item.updatedAt === 'string' && item.updatedAt ? item.updatedAt : createdAt;
     const promptUsed = typeof item.promptUsed === 'string' && item.promptUsed.trim()
       ? item.promptUsed.trim().slice(0, 300)
       : null;
-    const otherTexts = Array.isArray(item.otherTexts)
-      ? item.otherTexts.filter((v): v is string => typeof v === 'string' && !!v.trim() && v !== content)
-      : [];
     result[key] = { date: key, content, promptUsed, createdAt, updatedAt, ...(otherTexts.length ? { otherTexts } : {}) };
   }
   return result;
@@ -85,7 +85,8 @@ export function parseDiaryMap(raw: string): DiaryMap {
 
 /**
  * Saves or updates a day's thought diary. Whitespace-only content clears the day cleanly so empty pages
- * do not leave phantom dots on the calendar.
+ * do not leave phantom dots on the calendar — unless unresolved conflict copies (`otherTexts`) remain,
+ * in which case those copies are preserved until explicitly dismissed.
  */
 export function upsertDiaryEntry(
   map: DiaryMap,
@@ -99,6 +100,17 @@ export function upsertDiaryEntry(
   const existing = map[date];
   if (!bounded.trim()) {
     if (!existing) return map;
+    if (existing.otherTexts?.length) {
+      if (existing.content === '') return map;
+      return {
+        ...map,
+        [date]: {
+          ...existing,
+          content: '',
+          updatedAt: nowIso,
+        },
+      };
+    }
     const next = { ...map };
     delete next[date];
     return next;
@@ -135,6 +147,11 @@ export function clearDiaryOtherTexts(map: DiaryMap, date: string, index?: number
     ? []
     : existing.otherTexts.filter((_, i) => i !== index);
   if (remaining.length === existing.otherTexts.length) return map;
+  if (remaining.length === 0 && !existing.content.trim()) {
+    const next = { ...map };
+    delete next[date];
+    return next;
+  }
   const { otherTexts: _removed, ...rest } = existing;
   return {
     ...map,
@@ -167,10 +184,76 @@ export function daysBetweenDates(later: Temporal.PlainDate, earlier: Temporal.Pl
   return earlier.until(later, { largestUnit: 'day' }).days;
 }
 
+export interface DiaryJumpPlan {
+  streamBottomIso: string | null;
+  loadedDays: number;
+  toEnd: boolean;
+}
+
+/**
+ * Computes the stream anchor and loaded window size needed to jump cleanly to `targetIso`
+ * (whether inside the current window, within inline expansion distance, or far in the past).
+ */
+export function planDiaryDateJump(
+  targetIso: string,
+  today: Temporal.PlainDate,
+  currentStreamBottomIso: string | null,
+  currentLoadedDays: number,
+  bounds: { initialDays: number; pageSize: number; maxInlineExpandDays: number; maxStreamDays: number },
+): DiaryJumpPlan | null {
+  const targetDate = parsePlainDate(targetIso);
+  if (!targetDate) return null;
+  const todayIso = today.toString();
+  if (targetIso === todayIso && currentStreamBottomIso === null) {
+    return { streamBottomIso: null, loadedDays: currentLoadedDays, toEnd: true };
+  }
+  const currentBottom = currentStreamBottomIso ? (parsePlainDate(currentStreamBottomIso) ?? today) : today;
+  const diffFromBottom = daysBetweenDates(currentBottom, targetDate);
+  if (diffFromBottom >= 0 && diffFromBottom < currentLoadedDays) {
+    return { streamBottomIso: currentStreamBottomIso, loadedDays: currentLoadedDays, toEnd: diffFromBottom === 0 };
+  }
+  if (diffFromBottom >= currentLoadedDays && diffFromBottom <= bounds.maxInlineExpandDays) {
+    return {
+      streamBottomIso: currentStreamBottomIso,
+      loadedDays: Math.min(bounds.maxStreamDays, diffFromBottom + bounds.pageSize),
+      toEnd: false,
+    };
+  }
+  if (targetIso === todayIso) {
+    return { streamBottomIso: null, loadedDays: bounds.initialDays, toEnd: true };
+  }
+  const diffFromToday = daysBetweenDates(today, targetDate);
+  if (diffFromToday >= 0 && diffFromToday <= bounds.maxInlineExpandDays) {
+    const needed = diffFromToday < bounds.initialDays
+      ? bounds.initialDays
+      : Math.min(bounds.maxStreamDays, diffFromToday + bounds.pageSize);
+    return { streamBottomIso: null, loadedDays: needed, toEnd: diffFromToday === 0 };
+  }
+  return { streamBottomIso: targetIso, loadedDays: bounds.initialDays, toEnd: true };
+}
+
+/**
+ * Resolves the target index inside `streamDates` after a `scrollToIndexFailed` recovery, accounting
+ * for older days prepended while waiting so the retry never lands 14 days off.
+ */
+export function resolveScrollTargetIndex(
+  streamDates: readonly string[],
+  targetIso: string | null,
+  failedIndex: number,
+  lengthDelta = 0,
+): number {
+  if (streamDates.length === 0) return -1;
+  if (targetIso) {
+    const exact = streamDates.indexOf(targetIso);
+    if (exact >= 0) return exact;
+  }
+  return Math.max(0, Math.min(streamDates.length - 1, failedIndex + lengthDelta));
+}
+
 export function diaryDatesSet(map: DiaryMap): Set<string> {
   const set = new Set<string>();
   for (const [date, entry] of Object.entries(map)) {
-    if (entry.content.trim().length > 0) set.add(date);
+    if (entry.content.trim().length > 0 || (entry.otherTexts?.length ?? 0) > 0) set.add(date);
   }
   return set;
 }
@@ -184,6 +267,28 @@ export function searchDiaryEntries(map: DiaryMap, query: string): DiaryEntry[] {
     || entry.date.includes(needle)
     || (entry.promptUsed?.toLowerCase().includes(needle) ?? false),
   );
+}
+
+export interface DiarySearchSnippet {
+  before: string;
+  match: string;
+  after: string;
+}
+
+/** Extracts a concise snippet centered around the first match of `query` in `content` for search highlighting. */
+export function extractDiarySearchSnippet(content: string, query: string, radiusChars = 48): DiarySearchSnippet {
+  const normalized = content.replace(/\s+/g, ' ').trim();
+  const needle = query.trim();
+  if (!needle) return { before: normalized, match: '', after: '' };
+  const idx = normalized.toLowerCase().indexOf(needle.toLowerCase());
+  if (idx < 0) return { before: normalized, match: '', after: '' };
+  const start = Math.max(0, idx - radiusChars);
+  const end = Math.min(normalized.length, idx + needle.length + radiusChars);
+  return {
+    before: (start > 0 ? '…' : '') + normalized.slice(start, idx),
+    match: normalized.slice(idx, idx + needle.length),
+    after: normalized.slice(idx + needle.length, end) + (end < normalized.length ? '…' : ''),
+  };
 }
 
 /** Recent short excerpts from other dates so AI prompts feel fresh and avoid repeating the same theme. */
@@ -231,10 +336,10 @@ export function formatCurrentHHMM(instant: Temporal.Instant, timeZone: string): 
   return `${String(zdt.hour).padStart(2, '0')}:${String(zdt.minute).padStart(2, '0')}`;
 }
 
-export type DiaryQuickInsertKind = 'arrow' | 'nextLineArrow' | 'timestamp';
+export type DiaryQuickInsertKind = 'arrow' | 'nextLineArrow' | 'bullet' | 'timestamp';
 
 /**
- * Inserts a one-tap writing token (`->`, newline `->`, or `HH:MM` moment timestamp) at the exact
+ * Inserts a one-tap writing token (`->`, newline `->`, `- ` bullet, or `HH:MM` moment timestamp) at the exact
  * cursor/selection range while keeping spacing clean and honoring `MAX_DIARY_CHARS`.
  */
 export function applyDiaryQuickInsert(
@@ -255,6 +360,9 @@ export function applyDiaryQuickInsert(
   } else if (kind === 'nextLineArrow') {
     const atLineStart = before.length === 0 || before.endsWith('\n');
     snippet = atLineStart ? '-> ' : '\n-> ';
+  } else if (kind === 'bullet') {
+    const atLineStart = before.length === 0 || before.endsWith('\n');
+    snippet = atLineStart ? '- ' : '\n- ';
   } else {
     const stamp = `${hhmm}\n`;
     if (before.length === 0 || before.endsWith('\n\n')) snippet = stamp;
@@ -419,6 +527,54 @@ export function formatReviewWeekRange(saturday: Temporal.PlainDate): string {
 export function formatSaturdayTitle(saturday: Temporal.PlainDate, today: Temporal.PlainDate): string {
   const base = `${saturday.month}월 ${saturday.day}일 (토)`;
   return saturday.year === today.year ? base : `${saturday.year}년 ${base}`;
+}
+
+export interface ReviewWeekOption {
+  weekSaturday: string;
+  entryCount: number;
+  reviewedCount: number;
+  hasCommitment: boolean;
+  isCurrent: boolean;
+}
+
+/**
+ * Builds the sorted list of selectable Saturday review weeks for the week-picker sheet:
+ * the most recent `recentCount` weeks plus any older weeks that have recorded mistakes or commitments.
+ */
+export function buildReviewWeekOptions(
+  state: MistakeStoreState,
+  currentSaturday: Temporal.PlainDate,
+  recentCount = 8,
+): ReviewWeekOption[] {
+  const normalizedCurrent = weekSaturdayFor(currentSaturday);
+  const currentIso = normalizedCurrent.toString();
+  const weekSet = new Set<string>();
+  for (let i = 0; i < Math.max(1, recentCount); i += 1) {
+    weekSet.add(shiftReviewWeek(normalizedCurrent, -i).toString());
+  }
+  const counts = new Map<string, { entryCount: number; reviewedCount: number }>();
+  for (const entry of state.entries) {
+    if (entry.weekSaturday <= currentIso) weekSet.add(entry.weekSaturday);
+    const cur = counts.get(entry.weekSaturday) ?? { entryCount: 0, reviewedCount: 0 };
+    cur.entryCount += 1;
+    if (entry.reviewed) cur.reviewedCount += 1;
+    counts.set(entry.weekSaturday, cur);
+  }
+  for (const [sat, meta] of Object.entries(state.reviews)) {
+    if (sat <= currentIso && meta.weeklyCommitment.trim()) weekSet.add(sat);
+  }
+  return [...weekSet]
+    .sort((a, b) => (a > b ? -1 : a < b ? 1 : 0))
+    .map((weekSaturday) => {
+      const c = counts.get(weekSaturday);
+      return {
+        weekSaturday,
+        entryCount: c?.entryCount ?? 0,
+        reviewedCount: c?.reviewedCount ?? 0,
+        hasCommitment: Boolean(state.reviews[weekSaturday]?.weeklyCommitment.trim()),
+        isCurrent: weekSaturday === currentIso,
+      };
+    });
 }
 
 const VALID_AI_STATUSES = new Set<MistakeAiStatus>(['pending', 'organizing', 'done', 'error']);
@@ -752,6 +908,13 @@ export function applyOrganizedWeek(
       continue;
     }
     const split = items.length > 1;
+    // Never silently drop long user text if the model omitted or truncated `rawPart` during split.
+    const combinedRawPartsLen = split
+      ? items.reduce((sum, ai) => sum + (ai.rawPart?.trim().length ?? 0), 0)
+      : entry.rawText.length;
+    const rawPartsTruncated = split
+      && entry.rawText.length > 400
+      && combinedRawPartsLen < entry.rawText.length * 0.5;
     items.forEach((ai, idx) => {
       const organizedFields = {
         aiStatus: 'done' as const,
@@ -762,7 +925,9 @@ export function applyOrganizedWeek(
         aiOrganizedAt: nowIso,
       };
       const rawText = split
-        ? (ai.rawPart?.trim() || ai.summary).slice(0, MAX_MISTAKE_RAW_CHARS)
+        ? (idx === 0 && (rawPartsTruncated || !ai.rawPart?.trim())
+          ? entry.rawText
+          : (ai.rawPart?.trim() || ai.summary).slice(0, MAX_MISTAKE_RAW_CHARS))
         : entry.rawText;
       if (idx === 0) {
         pieces.push({ entry: { ...entry, ...organizedFields, rawText }, order: ai.order, sourceId: entry.id });
@@ -912,9 +1077,40 @@ export function diaryEndRoom(keyboardFreeHeight: number): number {
   return keyboardFreeHeight > 0 ? Math.round((1 - CARET_COMFORT_LINE) * keyboardFreeHeight) : 0;
 }
 
-/** True when nothing after the caret starts a new line, so the caret sits on the entry's last line. */
-export function caretOnLastLine(text: string, selectionEnd: number): boolean {
-  return selectionEnd >= 0 && !text.slice(selectionEnd).includes('\n');
+const DEFAULT_LAST_LINE_UNITS = 18;
+const EDITOR_FONT_SIZE = 16;
+
+function visualWidthUnits(str: string): number {
+  let units = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    units += str.charCodeAt(i) >= 0x1100 ? 1 : 0.55;
+  }
+  return units;
+}
+
+/**
+ * True when the caret sits on the entry's last visual line: no newline follows it, and inside a
+ * long soft-wrapped paragraph the caret is estimated to be on the final wrapped visual line (or at
+ * the very end of the text).
+ */
+export function caretOnLastLine(text: string, selectionEnd: number, editorWidthPx?: number): boolean {
+  if (selectionEnd < 0) return false;
+  const clamped = Math.min(text.length, selectionEnd);
+  const tail = text.slice(clamped);
+  if (tail.includes('\n')) return false;
+  if (tail.length === 0) return true;
+  const lastNewline = clamped > 0 ? text.lastIndexOf('\n', clamped - 1) : -1;
+  const paragraph = text.slice(lastNewline + 1);
+  const offsetInParagraph = clamped - (lastNewline + 1);
+  const lineCapacity = editorWidthPx && editorWidthPx > 0
+    ? Math.max(8, (editorWidthPx / EDITOR_FONT_SIZE) * 0.95)
+    : DEFAULT_LAST_LINE_UNITS;
+  const paraUnits = visualWidthUnits(paragraph);
+  if (paraUnits <= lineCapacity) return true;
+  const caretUnits = visualWidthUnits(paragraph.slice(0, offsetInParagraph));
+  const lastLineIndex = Math.floor((paraUnits - 0.001) / lineCapacity);
+  const caretLineIndex = Math.floor(caretUnits / lineCapacity);
+  return caretLineIndex >= lastLineIndex;
 }
 
 /**

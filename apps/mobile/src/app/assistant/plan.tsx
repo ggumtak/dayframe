@@ -1,71 +1,123 @@
 import { useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
-import { Button, EmptyState, Icon, Loading, safeBack, Txt } from '@/components/ui';
+import { Button, Chip, EmptyState, Icon, Loading, safeBack, Txt } from '@/components/ui';
 import { useTasks } from '@/data/tasks';
 import { runAi } from '@/features/ai/client';
 import { AiErrorView, AiLoading, AiScreen, formatClockMinutes, KeyGate, NoteCard, TimeStepper, Toggle, UsageLine } from '@/features/ai/components';
-import { blockChanges, type CheckedPlan, checkPlan, collectCandidates, planWindow } from '@/features/ai/plan';
+import {
+  blockChanges, type CheckedPlan, checkPlan, collectCandidates, type PlanTargetDay, planWindowForDay,
+} from '@/features/ai/plan';
 import { setAiPrefs, useAiPrefs } from '@/features/ai/prefs';
 import { PLAN_SYSTEM, planUser } from '@/features/ai/prompts';
 import { planSchema, type RawPlan } from '@/features/ai/schemas';
-import { nowContext } from '@/features/ai/time';
+import { formatKoreanDate, formatTimeRange, nowContext, roundUp } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
-import { deviceTimeZone, formatDurationMinutes, formatTime, instantFor, Temporal } from '@/lib/dates';
+import { deviceTimeZone, formatDurationMinutes, formatTime, instantFor, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
-/** 하루 계획: today's open tasks laid out from now to the end of the day; "적용" sets their times, with one undo. */
+/** 하루 계획: open tasks laid out into the day window; "적용" sets their times, with one undo. */
 export default function Plan() {
   const { colors } = useTheme();
   const zone = deviceTimeZone();
-  const { timeFormat } = usePersonalPrefs();
+  const { timeFormat, dayStartHour } = usePersonalPrefs();
   const { data: tasks, isPending } = useTasks();
   const flow = useTaskFlow();
   const prefs = useAiPrefs();
   const request = useAiRequest<RawPlan>();
+  const [targetDay, setTargetDay] = useState<PlanTargetDay>('today');
   const [plan, setPlan] = useState<CheckedPlan | null>(null);
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  const [postponedIds, setPostponedIds] = useState<Set<string>>(new Set());
+  const [windowControlsOpen, setWindowControlsOpen] = useState(false);
 
   const [nowInstant, setNowInstant] = useState(() => Temporal.Now.instant());
-  const now = useMemo(() => nowContext(nowInstant, zone), [nowInstant, zone]);
-  const candidates = useMemo(() => collectCandidates(tasks ?? [], nowInstant), [tasks, nowInstant]);
-  const span = useMemo(() => planWindow(prefs.dayStart, prefs.dayEnd, now.minutes), [prefs.dayStart, prefs.dayEnd, now.minutes]);
+  const now = useMemo(() => nowContext(nowInstant, zone, dayStartHour), [nowInstant, zone, dayStartHour]);
+  const logicalTodayDate = useMemo(() => logicalToday(zone, dayStartHour, nowInstant), [zone, dayStartHour, nowInstant]);
+  const planDate = useMemo(
+    () => (targetDay === 'tomorrow' ? logicalTodayDate.add({ days: 1 }) : logicalTodayDate),
+    [logicalTodayDate, targetDay],
+  );
+  const candidates = useMemo(
+    () => collectCandidates(tasks ?? [], nowInstant, 40, dayStartHour, targetDay),
+    [tasks, nowInstant, dayStartHour, targetDay],
+  );
+  const span = useMemo(
+    () => planWindowForDay(prefs.dayStart, prefs.dayEnd, now.minutes, targetDay),
+    [prefs.dayStart, prefs.dayEnd, now.minutes, targetDay],
+  );
   const liveOpenById = useMemo(
     () => new Map((tasks ?? []).filter((task) => !task.completed_at).map((task) => [task.id, task])),
     [tasks],
   );
 
-  const propose = async () => {
+  // When today's remaining time drops under 15m, compute a concrete extension target if before 24:00.
+  const extendedEnd = Math.min(24 * 60, Math.max(prefs.dayEnd + 60, roundUp(now.minutes + 60, 30)));
+  const canExtendToday = targetDay === 'today'
+    && prefs.dayEnd < 24 * 60
+    && extendedEnd - Math.max(prefs.dayStart, roundUp(now.minutes, 5)) >= 15;
+
+  const switchTargetDay = (next: PlanTargetDay) => {
+    if (next === targetDay) return;
+    haptic.tap();
+    request.cancel();
+    setTargetDay(next);
+    setPlan(null);
+    setSkipped(new Set());
+    setPostponedIds(new Set());
+    setWindowControlsOpen(false);
+    setNowInstant(Temporal.Now.instant());
+  };
+
+  const propose = async (overrideDay?: PlanTargetDay, overrideEnd?: number) => {
+    const day = overrideDay ?? targetDay;
+    const end = overrideEnd ?? prefs.dayEnd;
     const instant = Temporal.Now.instant();
     setNowInstant(instant);
-    const currentNow = nowContext(instant, zone);
-    const asked = collectCandidates(tasks ?? [], instant);
-    const askedWindow = planWindow(prefs.dayStart, prefs.dayEnd, currentNow.minutes);
-    if (!askedWindow || !asked.length) {
-      showToast(!asked.length ? '오늘 배치할 할 일이 없습니다.' : '오늘 남은 시간이 부족합니다.');
+    const currentNow = nowContext(instant, zone, dayStartHour);
+    const asked = collectCandidates(tasks ?? [], instant, 40, dayStartHour, day);
+    const askedWindow = planWindowForDay(prefs.dayStart, end, currentNow.minutes, day);
+    if (!asked.length) {
+      showToast(day === 'tomorrow' ? '내일 배치할 할 일이 없습니다.' : '오늘 배치할 할 일이 없습니다.');
+      return;
+    }
+    if (!askedWindow) {
+      setWindowControlsOpen(true);
+      showToast('오늘 남은 시간이 부족합니다. 종료 시간을 늘리거나 내일 계획을 세워 보세요.');
       return;
     }
     setSkipped(new Set());
+    setPostponedIds(new Set());
+    const dateForPlan = day === 'tomorrow'
+      ? logicalToday(zone, dayStartHour, instant).add({ days: 1 })
+      : logicalToday(zone, dayStartHour, instant);
+    const targetDateLabel = day === 'tomorrow' ? `${dateForPlan.toString()} (내일)` : undefined;
     const result = await request.run((signal) => runAi({
-      feature: 'plan', system: PLAN_SYSTEM, user: planUser(currentNow, askedWindow, asked),
+      feature: 'plan', system: PLAN_SYSTEM, user: planUser(currentNow, askedWindow, asked, targetDateLabel),
       schema: planSchema(asked.map((candidate) => candidate.id)), effort: 'medium', signal,
     }));
-    if (result) setPlan(checkPlan(result.data, asked, askedWindow));
+    if (result) {
+      setPlan(checkPlan(result.data, asked, askedWindow));
+      setWindowControlsOpen(false);
+    }
   };
 
   const chosen = plan?.blocks.filter((block) => !skipped.has(block.candidate.id) && liveOpenById.has(block.candidate.id)) ?? [];
   const changing = chosen.filter((block) => blockChanges(block).time || blockChanges(block).duration);
+  const movableLeftOut = (plan?.leftOut ?? []).filter(
+    ({ candidate }) => liveOpenById.has(candidate.id) && !postponedIds.has(candidate.id),
+  );
 
   const apply = () => {
     if (!changing.length) return;
-    const date = nowInstant.toZonedDateTimeISO(zone).toPlainDate();
+    const date = planDate;
     const undo: (() => void)[] = [];
     let appliedCount = 0;
     for (const block of changing) {
@@ -74,7 +126,7 @@ export default function Plan() {
       const { time, duration } = blockChanges(block);
       const dueAt = instantFor(date, block.start, zone);
       if (time && task.recurrence_rule && task.due_at) {
-        // Only today's occurrence moves; the series keeps its usual time.
+        // Only this occurrence moves; the series keeps its usual time.
         flow.update(task.id, { due_at: dueAt, expected_due_at: task.due_at, preserve_recurrence: true });
         const previous = task.due_at;
         undo.push(() => flow.update(task.id, { due_at: previous, expected_due_at: dueAt, preserve_recurrence: true }));
@@ -106,27 +158,141 @@ export default function Plan() {
     safeBack();
   };
 
+  const postponeLeftOut = () => {
+    if (!movableLeftOut.length) return;
+    const nextDay = planDate.add({ days: 1 });
+    const undos: (() => void)[] = [];
+    const movedIds: string[] = [];
+    for (const { candidate } of movableLeftOut) {
+      const live = liveOpenById.get(candidate.id);
+      if (!live) continue;
+      undos.push(flow.reschedule(live, nextDay, undefined, { silent: true }));
+      movedIds.push(live.id);
+    }
+    if (!movedIds.length) return;
+    setPostponedIds((prev) => new Set([...prev, ...movedIds]));
+    haptic.success();
+    const dayWord = targetDay === 'today' ? '내일' : '다음 날';
+    showToast(`제외된 ${movedIds.length}개를 ${dayWord}로 미뤘습니다.`, {
+      actionLabel: '실행 취소',
+      onAction: () => {
+        undos.forEach((undo) => undo());
+        setPostponedIds((prev) => {
+          const next = new Set(prev);
+          movedIds.forEach((id) => next.delete(id));
+          return next;
+        });
+      },
+    });
+  };
+
   const { state } = request;
   const preview = state.status === 'done' && plan;
 
-  const footer = state.status === 'loading' || state.status === 'error' || !candidates.length || !span ? undefined : preview ? (
+  const noRoomRecovery = !span && targetDay === 'today' ? (
+    <View style={[styles.recoveryBox, { backgroundColor: colors.surfaceMuted }]}>
+      <View style={styles.recoveryHead}>
+        <Icon name="moon" size={16} color={colors.textMuted} />
+        <Txt variant="small" style={{ flex: 1 }}>
+          오늘 남은 시간이 부족합니다. 종료 시간을 늘리거나 내일 계획을 세울 수 있습니다.
+        </Txt>
+      </View>
+      <View style={styles.recoveryActions}>
+        {canExtendToday ? (
+          <Chip
+            icon="clock"
+            label={`종료 ${formatClockMinutes(extendedEnd, timeFormat)}로 늘리기`}
+            onPress={() => {
+              setAiPrefs({ dayEnd: extendedEnd });
+              if (preview) void propose('today', extendedEnd);
+            }}
+          />
+        ) : null}
+        <Chip
+          icon="sunrise"
+          label="내일 계획 세우기"
+          onPress={() => switchTargetDay('tomorrow')}
+        />
+      </View>
+    </View>
+  ) : null;
+
+  const footer = state.status === 'loading' || state.status === 'error' ? undefined : preview ? (
     <View style={{ flexDirection: 'row', gap: space.sm }}>
-      <Button label="다시 만들기" kind="secondary" icon="refresh-cw" onPress={() => void propose()} style={{ flex: 1 }} />
+      {span ? (
+        <Button label="다시 만들기" kind="secondary" icon="refresh-cw" onPress={() => void propose()} style={{ flex: 1 }} />
+      ) : (
+        <Button label="내일 계획" kind="secondary" icon="sunrise" onPress={() => switchTargetDay('tomorrow')} style={{ flex: 1 }} />
+      )}
       <Button label={changing.length ? `적용 (${changing.length})` : '변경할 항목 없음'} icon="check" disabled={!changing.length} onPress={apply} style={{ flex: 1.4 }} />
     </View>
-  ) : (
-    <Button label="계획 세우기" leading={<AiIcon size={16} color={colors.onAccent} />} onPress={() => void propose()} />
+  ) : !candidates.length || !span ? undefined : (
+    <Button label={targetDay === 'tomorrow' ? '내일 계획 세우기' : '계획 세우기'} leading={<AiIcon size={16} color={colors.onAccent} />} onPress={() => void propose()} />
   );
 
   let body;
   if (isPending) body = <Loading />;
-  else if (state.status === 'loading') body = <AiLoading message="오늘 남은 시간에 할 일을 배치하고 있습니다" onCancel={request.cancel} />;
-  else if (state.status === 'error') body = <AiErrorView kind={state.kind} detail={state.detail} onRetry={() => void propose()} />;
-  else if (preview) {
+  else if (state.status === 'loading') {
+    body = (
+      <AiLoading
+        message={targetDay === 'tomorrow' ? '내일 시간에 할 일을 배치하고 있습니다' : '오늘 남은 시간에 할 일을 배치하고 있습니다'}
+        onCancel={request.cancel}
+      />
+    );
+  } else if (state.status === 'error') {
+    body = (
+      <AiErrorView
+        kind={state.kind}
+        detail={state.detail}
+        onRetry={() => void propose()}
+        secondaryAction={{ label: '시간 설정으로 돌아가기', onPress: () => request.reset() }}
+      />
+    );
+  } else if (preview) {
+    const showWindowControls = windowControlsOpen || !span;
     body = (
       <>
         {plan.note ? <NoteCard icon="sun">{plan.note}</NoteCard> : null}
-        {plan.blocks.length ? <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ marginTop: space.md }}>일정</Txt> : null}
+
+        {/* Inline time-window control directly accessible on preview */}
+        <View style={[styles.windowCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={showWindowControls ? '활동 시간 접기' : '활동 시간 조정'}
+            accessibilityState={{ expanded: showWindowControls }}
+            onPress={() => {
+              haptic.tap();
+              setWindowControlsOpen((prev) => !prev);
+            }}
+            style={styles.windowHeader}>
+            <Icon name="clock" size={14} color={colors.textMuted} />
+            <Txt variant="small" tone="muted" tabular style={{ flex: 1 }}>
+              {`${targetDay === 'tomorrow' ? '내일' : '오늘'} · ${formatClockMinutes(prefs.dayStart, timeFormat)}–${formatClockMinutes(prefs.dayEnd, timeFormat)}`}
+            </Txt>
+            <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>
+              {showWindowControls ? '접기' : '시간 조정'}
+            </Txt>
+            <Icon name={showWindowControls ? 'chevron-up' : 'chevron-down'} size={14} color={colors.accentText} />
+          </Pressable>
+          {showWindowControls ? (
+            <View style={{ gap: space.sm, marginTop: space.sm }}>
+              <TimeStepper label="시작 시간" value={prefs.dayStart} min={0} max={prefs.dayEnd - 60} onChange={(dayStart) => setAiPrefs({ dayStart })} />
+              <TimeStepper label="종료 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
+              {noRoomRecovery}
+              {span ? (
+                <Button
+                  label="이 시간으로 다시 만들기"
+                  kind="secondary"
+                  icon="refresh-cw"
+                  onPress={() => void propose()}
+                  style={{ minHeight: 40 }}
+                />
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+
+        {plan.blocks.length ? <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ marginTop: space.sm }}>일정</Txt> : null}
         {plan.blocks.map((block) => {
           const alive = liveOpenById.has(block.candidate.id);
           const on = alive && !skipped.has(block.candidate.id);
@@ -143,77 +309,128 @@ export default function Plan() {
                     return next;
                   });
                 }} />
-              <View style={{ width: 88 }}>
-                <Txt variant="smallStrong">{formatTime(block.start, timeFormat)}</Txt>
-                <Txt variant="caption" tone="faint">{formatDurationMinutes(block.minutes)}</Txt>
-              </View>
-              <View style={{ flex: 1, gap: 2 }}>
+              <View style={{ flex: 1, gap: 3 }}>
+                <View style={styles.blockTimeRow}>
+                  <Txt variant="smallStrong" tone={on ? 'accent' : 'muted'} tabular>
+                    {formatTimeRange(block.start, block.minutes, timeFormat)}
+                  </Txt>
+                  <Txt variant="caption" tone="faint" tabular>
+                    {formatDurationMinutes(block.minutes)}
+                  </Txt>
+                  {!alive ? <Txt variant="caption" tone="faint">· 완료되었거나 삭제됨</Txt>
+                    : block.fixed ? <Txt variant="caption" tone="muted">· 기존 시간 유지</Txt>
+                      : block.candidate.overdue ? <Txt variant="caption" tone="danger">· 지연</Txt> : null}
+                </View>
                 <Txt variant="body" numberOfLines={2}>
                   <PriorityMark priority={block.candidate.priority} />
                   {block.candidate.title}
                 </Txt>
-                {!alive ? <Txt variant="caption" tone="faint">완료되었거나 삭제됨</Txt>
-                  : block.fixed ? <Txt variant="caption" tone="muted">기존 시간 유지</Txt>
-                    : block.candidate.overdue ? <Txt variant="caption" tone="danger">지연</Txt> : null}
               </View>
             </View>
           );
         })}
+
         {plan.leftOut.length ? (
           <>
             <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ marginTop: space.lg }}>제외</Txt>
-            {plan.leftOut.map(({ candidate, reason }) => (
-              <View key={candidate.id} style={[styles.left, { backgroundColor: colors.surfaceMuted }]}>
-                <Icon name="corner-down-right" size={14} color={colors.textFaint} />
-                <View style={{ flex: 1 }}>
-                  <Txt variant="small">{candidate.title}</Txt>
-                  {reason ? <Txt variant="caption" tone="muted">{reason}</Txt> : null}
+            {plan.leftOut.map(({ candidate, reason }) => {
+              const moved = postponedIds.has(candidate.id);
+              return (
+                <View key={candidate.id} style={[styles.left, { backgroundColor: colors.surfaceMuted, opacity: moved ? 0.55 : 1 }]}>
+                  <Icon name={moved ? 'check' : 'corner-down-right'} size={14} color={colors.textFaint} />
+                  <View style={{ flex: 1 }}>
+                    <Txt variant="small">{candidate.title}</Txt>
+                    {moved ? (
+                      <Txt variant="caption" tone="accent">{targetDay === 'today' ? '내일로 미룸' : '다음 날로 미룸'}</Txt>
+                    ) : reason ? (
+                      <Txt variant="caption" tone="muted">{reason}</Txt>
+                    ) : null}
+                  </View>
                 </View>
-              </View>
-            ))}
+              );
+            })}
+            {movableLeftOut.length > 0 ? (
+              <Button
+                label={targetDay === 'today'
+                  ? `제외된 ${movableLeftOut.length}개 내일로 미루기`
+                  : `제외된 ${movableLeftOut.length}개 다음 날로 미루기`}
+                kind="secondary"
+                icon="calendar"
+                onPress={postponeLeftOut}
+                style={{ marginTop: space.xs }}
+              />
+            ) : null}
           </>
         ) : null}
         <UsageLine result={state.result} />
       </>
     );
-  } else if (!candidates.length) {
-    body = <EmptyState title="오늘 할 일 없음" />;
   } else {
     body = (
       <>
-        <TimeStepper label="시작 시간" value={prefs.dayStart} min={0} max={prefs.dayEnd - 60} onChange={(dayStart) => setAiPrefs({ dayStart })} />
-        <TimeStepper label="종료 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
-        {!span ? (
-          <NoteCard icon="moon">오늘 남은 시간이 부족합니다. 종료 시간을 늦춰 보세요.</NoteCard>
-        ) : (
-          <Txt variant="caption" tone="faint">{formatClockMinutes(span.start, timeFormat)} ~ {formatClockMinutes(span.end, timeFormat)} 배치</Txt>
-        )}
-        <View style={{ gap: 6, marginTop: space.sm }}>
-          {candidates.map((candidate) => (
-            <View key={candidate.id} style={styles.candidate}>
-              <Txt variant="small" style={{ flex: 1 }} numberOfLines={1}>
-                <PriorityMark priority={candidate.priority} />
-                {candidate.title}
-              </Txt>
-              <Txt variant="caption" tone={candidate.overdue ? 'danger' : 'faint'}>
-                {candidate.fixedMinutes !== null ? formatTime(candidate.fixedMinutes, timeFormat) : candidate.overdue ? '지연' : '오늘'}
-              </Txt>
-            </View>
-          ))}
+        <View style={styles.dayToggleRow}>
+          <Chip label="오늘" selected={targetDay === 'today'} onPress={() => switchTargetDay('today')} />
+          <Chip
+            label={`내일 · ${formatKoreanDate(logicalTodayDate.add({ days: 1 }))}`}
+            selected={targetDay === 'tomorrow'}
+            onPress={() => switchTargetDay('tomorrow')}
+          />
         </View>
+        {!candidates.length ? (
+          <EmptyState title={targetDay === 'tomorrow' ? '내일 배치할 할 일 없음' : '오늘 할 일 없음'} />
+        ) : (
+          <>
+            <TimeStepper label="시작 시간" value={prefs.dayStart} min={0} max={prefs.dayEnd - 60} onChange={(dayStart) => setAiPrefs({ dayStart })} />
+            <TimeStepper label="종료 시간" value={prefs.dayEnd} min={prefs.dayStart + 60} max={24 * 60} onChange={(dayEnd) => setAiPrefs({ dayEnd })} />
+            {noRoomRecovery ?? (
+              span ? (
+                <Txt variant="caption" tone="faint" tabular>
+                  {formatClockMinutes(span.start, timeFormat)}–{formatClockMinutes(span.end, timeFormat)} 배치
+                </Txt>
+              ) : null
+            )}
+            <View style={{ gap: 6, marginTop: space.sm }}>
+              {candidates.map((candidate) => (
+                <View key={candidate.id} style={styles.candidate}>
+                  <Txt variant="small" style={{ flex: 1 }} numberOfLines={1}>
+                    <PriorityMark priority={candidate.priority} />
+                    {candidate.title}
+                  </Txt>
+                  <Txt variant="caption" tone={candidate.overdue ? 'danger' : 'faint'} tabular>
+                    {candidate.fixedMinutes !== null
+                      ? formatTime(candidate.fixedMinutes, timeFormat)
+                      : candidate.overdue
+                        ? '지연'
+                        : targetDay === 'tomorrow' ? '예정' : '오늘'}
+                  </Txt>
+                </View>
+              ))}
+            </View>
+          </>
+        )}
       </>
     );
   }
 
   return (
-    <AiScreen title="AI 하루 계획" footer={footer}>
+    <AiScreen
+      title="AI 하루 계획"
+      subtitle={targetDay === 'tomorrow' ? `내일 · ${formatKoreanDate(planDate)}` : undefined}
+      footer={footer}>
       <KeyGate>{body}</KeyGate>
     </AiScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  block: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, borderBottomWidth: StyleSheet.hairlineWidth },
+  dayToggleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  recoveryBox: { borderRadius: radius.md, padding: space.md, gap: space.sm },
+  recoveryHead: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
+  recoveryActions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  windowCard: { borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, padding: space.md },
+  windowHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  block: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingVertical: space.md, borderBottomWidth: StyleSheet.hairlineWidth },
+  blockTimeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   left: { flexDirection: 'row', gap: space.sm, alignItems: 'flex-start', padding: space.md, borderRadius: radius.md },
   candidate: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 28 },
 });

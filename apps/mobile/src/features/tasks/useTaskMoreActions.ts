@@ -2,12 +2,11 @@ import * as Clipboard from 'expo-clipboard';
 import { useMemo } from 'react';
 
 import type { IconName } from '@/components/ui';
-import { useSubtaskProgress, useTagNames, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { useSubtaskProgress, useTagNames, useTaskIndex } from '@/data/tasks';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, dueBucket, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { josa } from '@/lib/josa';
 import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
@@ -41,7 +40,6 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
 }): TaskMoreAction[] {
   const prefs = usePersonalPrefs();
   const flow = useTaskFlow();
-  const actions = useTaskActions();
   const quickAdd = useQuickAdd();
   const { children } = useTaskIndex();
   const { completedChildren } = useSubtaskProgress();
@@ -59,7 +57,8 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
     const list: TaskMoreAction[] = [];
 
     // 오늘의 핵심 and 오늘 저녁 are about today: offered for a task of today (or overdue, which 할 일 shows today).
-    const ofToday = isMit || isEvening || dueBucket(task) === 'today' || dueBucket(task) === 'overdue';
+    const bucket = dueBucket(task, prefs.dayStartHour);
+    const ofToday = isMit || isEvening || bucket === 'today' || bucket === 'overdue';
     if (isRoot && ofToday) {
       list.push({
         key: 'mit', icon: 'star', label: isMit ? '오늘의 핵심 해제' : '오늘의 핵심 고정', active: isMit, stays: true,
@@ -129,15 +128,7 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
       key: 'duplicate', icon: 'copy', label: '할 일 복제',
       run: () => {
         close();
-        const copyId = flow.duplicate(task, { openSubtasks: openSubs, completedSubtasks: doneSubs, tagNames: tagNames.get(task.id) });
-        const count = openSubs.length + doneSubs.length;
-        // Replaces `duplicate`'s own toast with the same words plus an undo, which deletes the copy (and its subtasks).
-        showToast(count
-          ? `‘${task.title}’${josa(task.title, '와/과')} 하위 작업 ${count}개를 복제했습니다.`
-          : `‘${task.title}’${josa(task.title, '을/를')} 복제했습니다.`, {
-          actionLabel: '실행 취소',
-          onAction: () => actions.remove(copyId),
-        });
+        flow.duplicate(task, { openSubtasks: openSubs, completedSubtasks: doneSubs, tagNames: tagNames.get(task.id) });
       },
     });
     list.push({
@@ -151,5 +142,5 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
       },
     });
     return list;
-  }, [task, children, completedChildren, dailyFocus, close, onBreakdown, quickAdd, flow, actions, tagNames]);
+  }, [task, children, completedChildren, dailyFocus, close, onBreakdown, quickAdd, flow, tagNames, prefs.dayStartHour]);
 }

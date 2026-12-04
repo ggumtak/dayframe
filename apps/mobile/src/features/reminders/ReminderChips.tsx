@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { Button, Chip, Icon, Txt } from '@/components/ui';
@@ -11,7 +11,8 @@ import { haptic } from '@/lib/haptics';
 import { radius, space, type, useTheme } from '@/theme';
 
 import {
-  alertPreview, allDayLeadDays, allDayLeadLabel, allDayLeads, joinLead, type LeadParts, leadLabel, reminderSummary, splitLead, timedLeads,
+  alertPreview, allDayLeadDays, allDayLeadLabel, allDayLeads, DAY_MINUTES, joinLead, type LeadParts, leadLabel,
+  reminderSummary, splitLead, timedLeads,
 } from './lead';
 import { requestReminderPermission } from './notify';
 import { setHabitReminder, setTaskReminder, type TaskReminder, useReminderOverrides } from './overrides';
@@ -56,12 +57,16 @@ export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = 
     router.push('/settings/reminders');
   };
   const isPreset = (value: number) => typeof own === 'number' && (allDay ? allDayLeadDays(own) === allDayLeadDays(value) : own === value);
-  const customValue = !allDay && typeof own === 'number' && !timedLeads.includes(own) ? own : null;
+  const customValue = typeof own === 'number'
+    ? (allDay
+      ? (!allDayLeads.some((preset) => allDayLeadDays(preset) === allDayLeadDays(own)) ? allDayLeadDays(own) * DAY_MINUTES : null)
+      : (!timedLeads.includes(own) ? own : null))
+    : null;
   const fallback = reminderSummary(undefined, settings, allDay, timeFormat).label;
   const allDayBlocked = allDay && settings.allDayHour === null;
 
   // The preview follows what is on screen: the draft while editing, else the saved choice.
-  const shown = draft ? joinLead(draft) : own;
+  const shown = draft ? (allDay ? draft.days * DAY_MINUTES : joinLead(draft)) : own;
   const at = !settings.enabled || shown === 'off' || !dueAt ? null
     : alertTime({ all_day: allDay, timezone }, dueAt, settings, shown);
   const preview = alertPreview(at, timezone, openedAt, repeats, timeFormat);
@@ -75,12 +80,27 @@ export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = 
             key={value} label={allDay ? allDayLeadLabel(value, settings.allDayHour!, timeFormat) : leadLabel(value)}
             selected={!draft && isPreset(value)} onPress={() => pick(value)} />
         ))}
-        {allDay ? null : (
+        {allDayBlocked ? null : (
           <Chip
-            icon="sliders" label={customValue !== null && !draft ? leadLabel(customValue) : '직접 지정'} selected={customValue !== null || !!draft}
+            icon="sliders"
+            label={customValue !== null && !draft
+              ? (allDay ? allDayLeadLabel(customValue, settings.allDayHour!, timeFormat) : leadLabel(customValue))
+              : '직접 지정'}
+            selected={customValue !== null || !!draft}
             onPress={() => {
               haptic.tap();
-              setDraft((open) => (open ? null : splitLead(customValue ?? (typeof own === 'number' ? own : settings.leadMinutes))));
+              setDraft((open) => {
+                if (open) return null;
+                if (allDay) {
+                  const seedDays = customValue !== null
+                    ? allDayLeadDays(customValue)
+                    : typeof own === 'number'
+                      ? allDayLeadDays(own)
+                      : 3;
+                  return { days: seedDays, hours: 0, minutes: 0 };
+                }
+                return splitLead(customValue ?? (typeof own === 'number' ? own : settings.leadMinutes));
+              });
             }} />
         )}
         <Chip icon="bell-off" label="끄기" selected={own === 'off' && !draft} onPress={() => pick('off')} />
@@ -88,22 +108,43 @@ export function TaskReminderPicker({ taskId, allDay, dueAt, timezone, repeats = 
 
       {draft ? (
         <View style={[styles.editor, { backgroundColor: colors.surfaceMuted }]}>
-          <View style={{ flexDirection: 'row', gap: space.sm }}>
-            <LeadStepper
-              unit="일" value={draft.days} max={30} step={1}
-              onChange={(days) => setDraft({
-                days,
-                hours: days >= 30 ? 0 : draft.hours,
-                minutes: days >= 30 ? 0 : draft.minutes,
-              })} />
-            <LeadStepper
-              unit="시간" value={draft.hours} max={draft.days >= 30 ? 0 : 23} step={1}
-              onChange={(hours) => setDraft({ ...draft, hours })} />
-            <LeadStepper
-              unit="분" value={draft.minutes} max={draft.days >= 30 ? 0 : 55} step={5}
-              onChange={(minutes) => setDraft({ ...draft, minutes })} />
-          </View>
-          <Button label={joinLead(draft) === 0 ? '정시로 적용' : leadLabel(joinLead(draft)) + '으로 적용'} onPress={() => pick(joinLead(draft))} style={{ minHeight: 42 }} />
+          {allDay ? (
+            <>
+              <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
+                <LeadStepper
+                  unit="일 전" value={draft.days} max={30} step={1}
+                  onChange={(days) => setDraft({ days, hours: 0, minutes: 0 })} />
+              </View>
+              <Button
+                label={draft.days === 0
+                  ? '당일로 적용'
+                  : allDayLeadLabel(draft.days * DAY_MINUTES, settings.allDayHour!, timeFormat) + '으로 적용'}
+                onPress={() => pick(draft.days * DAY_MINUTES)}
+                style={{ minHeight: 42 }} />
+            </>
+          ) : (
+            <>
+              <View style={{ flexDirection: 'row', gap: space.sm }}>
+                <LeadStepper
+                  unit="일" value={draft.days} max={30} step={1}
+                  onChange={(days) => setDraft({
+                    days,
+                    hours: days >= 30 ? 0 : draft.hours,
+                    minutes: days >= 30 ? 0 : draft.minutes,
+                  })} />
+                <LeadStepper
+                  unit="시간" value={draft.hours} max={draft.days >= 30 ? 0 : 23} step={1}
+                  onChange={(hours) => setDraft({ ...draft, hours })} />
+                <LeadStepper
+                  unit="분" value={draft.minutes} max={draft.days >= 30 ? 0 : 59} step={5}
+                  onChange={(minutes) => setDraft({ ...draft, minutes })} />
+              </View>
+              <Button
+                label={joinLead(draft) === 0 ? '정시로 적용' : leadLabel(joinLead(draft)) + '으로 적용'}
+                onPress={() => pick(joinLead(draft))}
+                style={{ minHeight: 42 }} />
+            </>
+          )}
         </View>
       ) : null}
 
@@ -134,19 +175,59 @@ function SettingsLine({ text, onOpenSettings }: { text: string; onOpenSettings: 
   );
 }
 
-/** One column of the custom lead: a unit with − and + around its value. */
+/** One column of the custom lead: a unit with −, direct numeric input (`number-pad`), and +. */
 function LeadStepper({ unit, value, max, step, onChange }: {
   unit: string; value: number; max: number; step: number; onChange: (value: number) => void;
 }) {
   const { colors } = useTheme();
+  const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+  const draftRef = useRef(String(value));
+  const focusedRef = useRef(false);
+  const latestRef = useRef({ max, value, onChange });
+
+  useEffect(() => {
+    latestRef.current = { max, value, onChange };
+  });
+
+  useEffect(() => () => {
+    if (!focusedRef.current) return;
+    focusedRef.current = false;
+    const { max: hi, value: cur, onChange: emit } = latestRef.current;
+    const digits = draftRef.current.replace(/[^0-9]/g, '');
+    if (!digits) return;
+    const next = Math.max(0, Math.min(hi, Math.round(Number(digits))));
+    if (next !== cur) emit(next);
+  }, []);
+
   const atMin = value <= 0;
   const atMax = value >= max;
+
+  const commit = (raw: string) => {
+    const digits = raw.replace(/[^0-9]/g, '');
+    const next = digits ? Math.max(0, Math.min(max, Math.round(Number(digits)))) : value;
+    draftRef.current = String(next);
+    setDraft(String(next));
+    if (next !== value) onChange(next);
+  };
+
+  const finishEdit = () => {
+    if (!focusedRef.current) return;
+    focusedRef.current = false;
+    setFocused(false);
+    commit(draftRef.current);
+  };
+
   const change = (delta: number) => {
     haptic.tap();
     // Steps land on multiples of `step`, so a stored 7 goes to 10 or 5.
     const next = delta > 0 ? Math.floor(value / step) * step + step : Math.ceil(value / step) * step - step;
-    onChange(Math.max(0, Math.min(max, next)));
+    const clamped = Math.max(0, Math.min(max, next));
+    draftRef.current = String(clamped);
+    setDraft(String(clamped));
+    onChange(clamped);
   };
+
   return (
     <View style={{ flex: 1, alignItems: 'center', gap: 6 }}>
       <Txt variant="caption" tone="muted">{unit}</Txt>
@@ -158,9 +239,39 @@ function LeadStepper({ unit, value, max, step, onChange }: {
             styles.stepBtn,
             { backgroundColor: colors.surface, opacity: atMin ? 0.35 : pressed ? 0.7 : 1 },
           ]}>
-          <Icon name="minus" size={16} color={atMin ? colors.textFaint : colors.text} />
+          <Icon name="minus" size={15} color={atMin ? colors.textFaint : colors.text} />
         </Pressable>
-        <Txt variant="bodyStrong" tabular style={styles.stepValue} accessibilityLabel={value + unit}>{value}</Txt>
+        <TextInput
+          value={focused ? draft : String(value)}
+          editable={max > 0}
+          selectTextOnFocus
+          keyboardType="number-pad"
+          returnKeyType="done"
+          maxLength={2}
+          accessibilityLabel={unit}
+          onFocus={() => {
+            focusedRef.current = true;
+            draftRef.current = String(value);
+            setFocused(true);
+            setDraft(String(value));
+          }}
+          onChangeText={(next) => {
+            const digits = next.replace(/[^0-9]/g, '');
+            draftRef.current = digits;
+            setDraft(digits);
+            if (digits) {
+              const clamped = Math.max(0, Math.min(max, Number(digits)));
+              onChange(clamped);
+            }
+          }}
+          onSubmitEditing={() => commit(draftRef.current)}
+          onEndEditing={finishEdit}
+          onBlur={finishEdit}
+          style={[
+            type.bodyStrong,
+            styles.stepInput,
+            { backgroundColor: colors.surface, borderColor: focused ? colors.accent : colors.border, color: max > 0 ? colors.text : colors.textFaint },
+          ]} />
         <Pressable
           accessibilityRole="button" accessibilityLabel={unit + ' 늘리기'} accessibilityState={{ disabled: atMax }}
           disabled={atMax} hitSlop={4} onPress={() => change(1)}
@@ -168,7 +279,7 @@ function LeadStepper({ unit, value, max, step, onChange }: {
             styles.stepBtn,
             { backgroundColor: colors.surface, opacity: atMax ? 0.35 : pressed ? 0.7 : 1 },
           ]}>
-          <Icon name="plus" size={16} color={atMax ? colors.textFaint : colors.text} />
+          <Icon name="plus" size={15} color={atMax ? colors.textFaint : colors.text} />
         </Pressable>
       </View>
     </View>
@@ -214,8 +325,10 @@ export function HabitReminderTimeChips({ value, onChange }: { value: string | nu
   const parsed = customOpen ? parseTimeInput(text) : null;
 
   const openCustom = () => {
-    const seed = parseHHMM(value) ?? 9 * 60;
-    setText(timeInputText(seed, timeFormat));
+    if (!customOpen) {
+      const seed = parseHHMM(value) ?? 9 * 60;
+      setText(timeInputText(seed, timeFormat));
+    }
     setCustomOpen((open) => !open);
   };
 
@@ -238,7 +351,7 @@ export function HabitReminderTimeChips({ value, onChange }: { value: string | nu
         {isCustom ? (
           <Chip
             icon="clock" label={timeLabel(value, timeFormat)} selected={!customOpen}
-            onPress={() => setCustomOpen((open) => !open)} />
+            onPress={openCustom} />
         ) : null}
         {times.map((time) => (
           <Chip
@@ -286,9 +399,18 @@ export function HabitReminderChips({ habitId }: { habitId: string }) {
 
 const styles = StyleSheet.create({
   editor: { borderRadius: radius.md, padding: space.md, gap: space.md },
-  stepperRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  stepBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  stepValue: { minWidth: 24, textAlign: 'center' },
+  stepperRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  stepBtn: { width: 30, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  stepInput: {
+    minWidth: 32,
+    height: 34,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    paddingHorizontal: 4,
+    paddingVertical: 0,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+  },
   customRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   customInput: { flex: 1, minHeight: 42, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.md },
 });

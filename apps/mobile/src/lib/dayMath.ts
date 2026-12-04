@@ -9,12 +9,23 @@ type PlainDate = Temporal.PlainDate;
 
 /**
  * The logical "today" date when a user shifts their day boundary past midnight.
- * With `dayStartHour = 2`, 00:00–01:59 still counts as yesterday's "today".
+ * With `dayStartHour = 2`, 00:00–01:59 local wall time still counts as yesterday's "today",
+ * including across DST spring-forward and fall-back transitions.
  */
 export function logicalToday(timeZone: string, dayStartHour = 0, now: Temporal.Instant = Temporal.Now.instant()): PlainDate {
   const shift = clampDayStart(dayStartHour);
-  if (shift === 0) return now.toZonedDateTimeISO(timeZone).toPlainDate();
-  return now.subtract({ hours: shift }).toZonedDateTimeISO(timeZone).toPlainDate();
+  const zoned = now.toZonedDateTimeISO(timeZone);
+  return shift > 0 && zoned.hour < shift ? zoned.toPlainDate().subtract({ days: 1 }) : zoned.toPlainDate();
+}
+
+/** The logical calendar date an ISO instant falls on in `timeZone`, respecting `dayStartHour`, or null if malformed. */
+export function logicalDateForInstant(iso: string, timeZone: string, dayStartHour = 0): PlainDate | null {
+  if (!iso) return null;
+  try {
+    return logicalToday(timeZone, dayStartHour, Temporal.Instant.from(iso));
+  } catch {
+    return null;
+  }
 }
 
 /** The hour the day boundary sits at, 0–5. */
@@ -49,4 +60,33 @@ export function dueMinutes(task: Pick<Task, 'due_at' | 'timezone' | 'all_day'>):
 export function instantFor(date: PlainDate, minutes: number | null, timeZone: string): string {
   const time = minutes === null ? undefined : Temporal.PlainTime.from({ hour: Math.floor(minutes / 60), minute: minutes % 60 });
   return date.toZonedDateTime({ timeZone, plainTime: time }).toInstant().toString();
+}
+
+export type DueBucket = 'none' | 'overdue' | 'today' | 'upcoming';
+
+/** Classifies a task's due date relative to the logical "today" in the task's time zone. */
+export function dueBucket(
+  task: Pick<Task, 'due_at' | 'timezone'>,
+  dayStartHour = 0,
+  now: Temporal.Instant = Temporal.Now.instant(),
+): DueBucket {
+  const date = dueDate(task);
+  if (!date) return 'none';
+  const order = Temporal.PlainDate.compare(date, logicalToday(task.timezone, dayStartHour, now));
+  return order < 0 ? 'overdue' : order === 0 ? 'today' : 'upcoming';
+}
+
+/** True once a timed task's moment has passed, or an all-day task is dated before logical today. */
+export function isPastDue(
+  task: Pick<Task, 'due_at' | 'timezone' | 'all_day'>,
+  dayStartHour = 0,
+  now: Temporal.Instant = Temporal.Now.instant(),
+): boolean {
+  if (!task.due_at) return false;
+  if (task.all_day) return dueBucket(task, dayStartHour, now) === 'overdue';
+  try {
+    return Temporal.Instant.compare(Temporal.Instant.from(task.due_at), now) < 0;
+  } catch {
+    return false;
+  }
 }

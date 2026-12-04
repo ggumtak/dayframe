@@ -256,7 +256,7 @@ export function HabitWeekdaysPicker({
   const conflictWarning = chosen && days && chosen.every((day) => weekdayKind(day, week) !== days)
     ? `고른 요일은 보통 ${DAY_KIND_LABEL[days]}이 아니라 나오지 않을 수 있어요.`
     : chosen && cadence === 'weekly' && target && target > chosen.length
-      ? `주 ${target}일 목표인데 고른 요일이 ${chosen.length}일뿐이에요.`
+      ? `주 ${target}회 목표인데 고른 요일이 ${chosen.length}일뿐이에요.`
       : null;
 
   return (

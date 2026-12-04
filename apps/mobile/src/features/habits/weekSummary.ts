@@ -1,5 +1,6 @@
 import type { Temporal } from '@js-temporal/polyfill';
 
+import type { StartOfWeek } from '../settings/prefs.ts';
 import type { Habit, HabitLog } from '@/lib/shared';
 
 import { dayMet, logsByDate, periodProgress } from './goal.ts';
@@ -35,6 +36,7 @@ export function weekHabitSummary<H extends SummaryHabit>(
   firstDay: Temporal.PlainDate,
   today: Temporal.PlainDate,
   scheduled: (habit: H, date: string) => boolean = () => true,
+  startOfWeek: StartOfWeek = firstDay.dayOfWeek === 7 ? 'sunday' : 'monday',
 ): { bars: WeekBar<H>[]; pct: number } {
   if (!habits.length) return { bars: [], pct: 0 };
   const todayKey = today.toString();
@@ -73,7 +75,7 @@ export function weekHabitSummary<H extends SummaryHabit>(
     if (habit.cadence !== 'weekly' || todayKey < habit.start_date) return;
     const target = Math.max(1, habit.target_count);
     eligibleTotal += target;
-    metTotal += Math.min(target, periodProgress(habit, logsFor(habit), todayKey));
+    metTotal += Math.min(target, periodProgress(habit, logsFor(habit), todayKey, startOfWeek));
   });
 
   return { bars, pct: eligibleTotal > 0 ? Math.round((metTotal / eligibleTotal) * 100) : 0 };

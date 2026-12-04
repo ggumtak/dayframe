@@ -37,6 +37,8 @@ export interface FocusPrefs {
   longBreakMinutes: number;
   roundsBeforeLongBreak: number;
   timerMinutes: number;
+  /** Automatically starts the next Pomodoro focus round when a break finishes. */
+  autoNextFocus: boolean;
 }
 
 export const defaultFocusPrefs: FocusPrefs = {
@@ -46,6 +48,7 @@ export const defaultFocusPrefs: FocusPrefs = {
   longBreakMinutes: 15,
   roundsBeforeLongBreak: 4,
   timerMinutes: 25,
+  autoNextFocus: true,
 };
 
 export function clampInt(value: number, min: number, max: number, fallback: number): number {
@@ -63,6 +66,7 @@ export function normalizeFocusPrefs(raw: Partial<FocusPrefs> | null | undefined)
     longBreakMinutes: clampInt(input.longBreakMinutes ?? defaultFocusPrefs.longBreakMinutes, FOCUS_LIMITS.longBreak.min, FOCUS_LIMITS.longBreak.max, defaultFocusPrefs.longBreakMinutes),
     roundsBeforeLongBreak: clampInt(input.roundsBeforeLongBreak ?? defaultFocusPrefs.roundsBeforeLongBreak, FOCUS_LIMITS.rounds.min, FOCUS_LIMITS.rounds.max, defaultFocusPrefs.roundsBeforeLongBreak),
     timerMinutes: clampInt(input.timerMinutes ?? defaultFocusPrefs.timerMinutes, FOCUS_LIMITS.focus.min, FOCUS_LIMITS.focus.max, defaultFocusPrefs.timerMinutes),
+    autoNextFocus: typeof input.autoNextFocus === 'boolean' ? input.autoNextFocus : defaultFocusPrefs.autoNextFocus,
   };
 }
 
@@ -137,4 +141,54 @@ export function weeklyFocusStats(
   });
   const maxMinutes = Math.max(1, ...days.map((d) => d.minutes));
   return { days, totalSeconds, totalCount, maxMinutes };
+}
+
+export interface FocusRestState {
+  endsAt: number;
+  nextSessionId?: string;
+  seconds: number;
+  long: boolean;
+  /** Automatically starts the next Pomodoro focus round when this break finishes (default true). */
+  autoNextFocus?: boolean;
+  /** Focus duration in minutes to preserve when auto-cycling into the next Pomodoro round. */
+  nextFocusMinutes?: number;
+  taskId?: string;
+  habitId?: string;
+  sessionStartedAt?: string;
+}
+
+/** Grace window for an expired break to still auto-start the next Pomodoro round after cold start. */
+export const REST_EXPIRED_GRACE_MS = 30 * 60_000;
+
+/** Parses persisted Pomodoro break state, preserving switched `taskId`/`habitId` even when `sessionStartedAt` is absent. */
+export function parseFocusRestState(raw: string, now = Date.now()): FocusRestState | null {
+  const parsed = JSON.parse(raw) as Partial<FocusRestState> | null;
+  if (
+    !parsed
+    || typeof parsed.endsAt !== 'number'
+    || !Number.isFinite(parsed.endsAt)
+    || typeof parsed.seconds !== 'number'
+    || !Number.isFinite(parsed.seconds)
+    || typeof parsed.long !== 'boolean'
+  ) {
+    return null;
+  }
+  const autoNextFocus = parsed.autoNextFocus !== false;
+  if (parsed.endsAt <= now && (!autoNextFocus || now - parsed.endsAt > REST_EXPIRED_GRACE_MS)) {
+    return null;
+  }
+  const hasTaskId = typeof parsed.taskId === 'string' && parsed.taskId.length > 0;
+  const hasSessionStartedAt = typeof parsed.sessionStartedAt === 'string' && Number.isFinite(Date.parse(parsed.sessionStartedAt));
+  return {
+    endsAt: parsed.endsAt,
+    ...(typeof parsed.nextSessionId === 'string' ? { nextSessionId: parsed.nextSessionId } : {}),
+    seconds: Math.max(1, parsed.seconds),
+    long: parsed.long,
+    autoNextFocus,
+    ...(typeof parsed.nextFocusMinutes === 'number' && Number.isFinite(parsed.nextFocusMinutes) && parsed.nextFocusMinutes >= 1
+      ? { nextFocusMinutes: Math.round(parsed.nextFocusMinutes) } : {}),
+    ...(hasTaskId ? { taskId: parsed.taskId } : {}),
+    ...(hasTaskId && hasSessionStartedAt ? { sessionStartedAt: parsed.sessionStartedAt } : {}),
+    ...(!hasTaskId && typeof parsed.habitId === 'string' && parsed.habitId ? { habitId: parsed.habitId } : {}),
+  };
 }

@@ -5,6 +5,7 @@ import { AppState } from 'react-native';
 import { auth } from '@/lib/auth';
 import { env } from '@/lib/env';
 
+import { syncFetchJson } from './http';
 import { exchangeRecords, onRecordEdit, reloadWidgetRecord } from './storage';
 
 let status = '연결 대기';
@@ -32,17 +33,17 @@ export function useRecordSync(id?: string) {
       try {
         do {
           again = false;
-          const more = await exchangeRecords(id, async (known, changes) => {
-            const { data } = await auth.getSession();
-            if (controller.signal.aborted || data.session?.user.id !== id) throw new Error('Session changed');
-            const response = await fetch(env.supabaseUrl + '/rest/v1/rpc/dayframe_exchange_records', {
-              method: 'POST', signal: controller.signal,
-              headers: { apikey: env.supabaseKey, Authorization: 'Bearer ' + data.session.access_token, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ known, changes }),
-            });
-            if (!response.ok) throw new Error('Record exchange failed');
-            return response.json();
-          });
+          const more = await exchangeRecords(id, (known, changes) => syncFetchJson({
+            url: env.supabaseUrl + '/rest/v1/rpc/dayframe_exchange_records',
+            method: 'POST',
+            apikey: env.supabaseKey,
+            body: JSON.stringify({ known, changes }),
+            accountId: id,
+            signal: controller.signal,
+            errorLabel: 'Record exchange failed',
+            getSession: () => auth.getSession(),
+            refreshSession: () => auth.refreshSession(),
+          }));
           again ||= more;
         } while (again && !controller.signal.aborted && AppState.currentState !== 'background');
         if (!controller.signal.aborted) setStatus('최근 확인 ' + new Date().toLocaleTimeString('ko-KR'));

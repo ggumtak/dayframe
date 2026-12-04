@@ -79,14 +79,16 @@ test('the planner rings a day early, skips alerts already past, and keeps later 
   // Due tomorrow 18:00 with a two-day lead: the alert would have been yesterday, so nothing fires late.
   const soon = { ...task, due_at: '2026-11-25T09:00:00Z' };
   assert.deepEqual(planReminders([soon], defaultReminderSettings, now, daily, { leadFor: () => 2880 }), []);
-  // A daily repeat skips the passed alert but still holds the following ones.
+  // A daily repeat skips the passed alert and still holds the full set of following ones.
   const repeating = { ...soon, recurrence_rule: 'FREQ=DAILY' };
   assert.deepEqual(planReminders([repeating], defaultReminderSettings, now, daily, { leadFor: () => 2880 }).map((item) => kst(item.at)),
-    ['2026-11-24 18:00', '2026-11-25 18:00', '2026-11-26 18:00']);
-  // An all-day task set to the day before rings at the settings hour of that day.
+    ['2026-11-24 18:00', '2026-11-25 18:00', '2026-11-26 18:00', '2026-11-27 18:00']);
+  // An all-day task set to N days before rings at the settings hour of that day.
   const allDay = { ...task, all_day: true, due_at: '2026-11-26T15:00:00Z' };
   assert.deepEqual(planReminders([allDay], defaultReminderSettings, now, daily, { leadFor: () => 1440 }).map((item) => kst(item.at)), ['2026-11-26 09:00']);
   assert.deepEqual(planReminders([allDay], defaultReminderSettings, now, daily, { leadFor: () => 30 }).map((item) => kst(item.at)), ['2026-11-27 09:00']);
+  const nextWeekAllDay = { ...task, all_day: true, due_at: '2026-11-29T15:00:00Z' }; // 2026-11-30 in Seoul
+  assert.deepEqual(planReminders([nextWeekAllDay], defaultReminderSettings, now, daily, { leadFor: () => 5 * 1440 }).map((item) => kst(item.at)), ['2026-11-25 09:00']);
 });
 
 test('taskReminderBadge shows upcoming alerts, hides past/overdue ones, and keeps default all-day rows quiet', () => {

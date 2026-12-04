@@ -10,13 +10,18 @@ import { AppState, Platform } from 'react-native';
 
 import { recordError } from '@/features/diagnostics/errorLog';
 import { markSynced } from '@/features/diagnostics/lastSync';
-import { ApiFailure, errorMessage, shouldRetryWrite, STALLED_WRITE_FAILURES, writeRetryDelay, WriteStallTracker } from '@/lib/api';
+import { clearPendingQuickAdds } from '@/features/widget/store';
+import {
+  ApiFailure, errorMessage, MutationAbortedError, shouldRetryWrite, STALLED_WRITE_FAILURES, writeRetryDelay, WriteStallTracker,
+} from '@/lib/api';
 import { auth } from '@/lib/auth';
+import { isConfigured } from '@/lib/env';
 import { resetAccountLocalStores } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
 
 import { keys } from './keys';
 import { serializePersistedClient } from './persistTrim';
+import { SessionClaimGate, SettleQueue } from './settleQueue';
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 
@@ -36,6 +41,9 @@ function handleFailure(error: unknown) {
 /** Reads that reach the Dayframe server (the app-update check may answer from GitHub instead). */
 const fromServer = (queryKey: readonly unknown[]) => queryKey[0] !== keys.update[0];
 
+/** Mutations explicitly cancelled by `clearLocalData()` so their in-flight or retrying promises never leak across accounts. */
+const cancelledMutations = new WeakSet<object>();
+
 export const queryClient = new QueryClient({
   queryCache: new QueryCache({
     onSuccess: (_data, query) => {
@@ -48,13 +56,17 @@ export const queryClient = new QueryClient({
     },
   }),
   mutationCache: new MutationCache({
-    onSuccess: () => markSynced(),
+    onSuccess: (_data, _variables, _context, mutation) => {
+      if (cancelledMutations.has(mutation)) return;
+      markSynced();
+    },
     onError: (error, _variables, _context, mutation) => {
+      if (error instanceof MutationAbortedError || cancelledMutations.has(mutation)) return;
       handleFailure(error);
       recordError(error, 'write', (mutation.options.mutationKey ?? []).join(' '));
-      showToast(errorMessage(error), { tone: 'error' });
-      // Optimistic edits may no longer match the server, so reload what the screen shows.
-      void queryClient.invalidateQueries();
+      if (!mutation.options.meta?.silentError) showToast(errorMessage(error), { tone: 'error' });
+      // Optimistic edits may no longer match the server, so reload what the screen shows (without hitting GitHub).
+      void invalidateAppQueries();
     },
   }),
   defaultOptions: {
@@ -66,13 +78,17 @@ export const queryClient = new QueryClient({
     mutations: {
       gcTime: WEEK,
       // A queued write is dropped only when the server answers that no retry can change (a 4xx other than
-      // 401 and 429). Unreachable (Wi-Fi without internet looks "connected"), timed out, 5xx and 429 keep
-      // waiting with backoff; 401 waits for the owner to sign in again.
+      // 401 and 429), or when the account was cleared. Unreachable (Wi-Fi without internet looks "connected"),
+      // timed out, 5xx and 429 keep waiting with backoff; 401 waits for the owner to sign in again.
       retry: (_count, error) => shouldRetryWrite(error),
       retryDelay: (attempt, error) => writeRetryDelay(attempt, error),
     },
   },
 });
+
+/** Invalidates every server-backed app query without re-triggering the external GitHub update check. */
+export const invalidateAppQueries = () =>
+  queryClient.invalidateQueries({ predicate: (query) => fromServer(query.queryKey) });
 
 // A write the server keeps answering with a 5xx retries forever and never reaches `onError`. After
 // STALLED_WRITE_FAILURES answers in a row it is logged once and the tab bar shows "동기화 지연" until it lands.
@@ -81,6 +97,7 @@ let writesStalled = false;
 const stallListeners = new Set<() => void>();
 
 queryClient.getMutationCache().subscribe((event) => {
+  if (event.mutation && cancelledMutations.has(event.mutation)) return;
   if (event.type === 'updated' && event.action.type === 'failed') {
     const { mutation } = event;
     const error = event.action.error;
@@ -129,6 +146,7 @@ export const persistOptions: Omit<PersistQueryClientOptions, 'queryClient'> = {
 };
 
 type Key = readonly unknown[];
+const settleQueue = new SettleQueue();
 
 /** Stops in-flight reads from landing on top of an optimistic edit. */
 export const hold = (...queryKeys: Key[]) =>
@@ -136,25 +154,58 @@ export const hold = (...queryKeys: Key[]) =>
 
 /**
  * Reloads from the server once the last queued write has landed. Reloading between queued writes
- * would briefly undo the optimistic edits of the ones still waiting.
+ * would briefly undo the optimistic edits of the ones still waiting, so intermediate invalidation keys
+ * are accumulated and flushed together when the final write settles.
  */
-export const settle = (...queryKeys: Key[]) => (queryClient.isMutating({ mutationKey: ['write'] }) > 1
-  ? undefined
-  : Promise.all(queryKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey }))));
+export const settle = (...queryKeys: Key[]) => {
+  const keysToInvalidate = settleQueue.collect(queryClient.isMutating({ mutationKey: ['write'] }), ...queryKeys);
+  if (!keysToInvalidate) return undefined;
+  return Promise.all(keysToInvalidate.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+};
+
+const sessionGate = new SessionClaimGate(isConfigured);
+let writesHydrated = false;
+let resumingCount = 0;
+
+/** Registers an in-flight `claimLocalData` / sign-out cleanup so `resumeWrites()` never races it. */
+export function trackSessionClaim(claim: Promise<unknown>): void {
+  sessionGate.trackClaim(claim);
+}
+
+/** Updates the active claimed account (or null on sign-out) and opens the initial startup gate. */
+export function setClaimedAccount(accountId: string | null): void {
+  sessionGate.setAccount(accountId);
+}
 
 /** Sends the writes left over from the last run, oldest first, then refreshes what the screens show. */
 export async function resumeWrites(): Promise<void> {
-  const pending = queryClient.getMutationCache().getAll().filter((mutation) => mutation.state.status === 'pending');
-  if (pending.length > 0) {
-    // The restored lists already carry these writes' optimistic edits. Marking them fresh stops screens from
-    // refetching on mount, which would show the server's state from before the writes, until the reload below.
-    const now = Date.now();
-    for (const query of queryClient.getQueryCache().getAll()) {
-      if (query.state.data !== undefined) query.setState({ dataUpdatedAt: now, isInvalidated: false });
+  writesHydrated = true;
+  resumingCount += 1;
+  try {
+    const accountAtStart = await sessionGate.waitReady();
+    if (!accountAtStart) return;
+    const pending = queryClient.getMutationCache().getAll().filter((mutation) => mutation.state.status === 'pending');
+    if (pending.length > 0) {
+      // The restored lists already carry these writes' optimistic edits. Marking them fresh stops screens from
+      // refetching on mount, which would show the server's state from before the writes, until the reload below.
+      const now = Date.now();
+      for (const query of queryClient.getQueryCache().getAll()) {
+        if (query.state.data !== undefined) query.setState({ dataUpdatedAt: now, isInvalidated: false });
+      }
     }
+    await Promise.all(pending.map((mutation) => mutation.continue().catch(() => {})));
+    if (sessionGate.claimedAccountId !== accountAtStart) return;
+    await invalidateAppQueries();
+  } finally {
+    resumingCount = Math.max(0, resumingCount - 1);
   }
-  await Promise.all(pending.map((mutation) => mutation.continue().catch(() => {})));
-  await queryClient.invalidateQueries();
+}
+
+/** Resumes any pending writes after a sign-in that happened after initial cache hydration. */
+export function resumePendingWritesIfReady(): void {
+  if (!writesHydrated || resumingCount > 0 || !sessionGate.claimedAccountId) return;
+  const hasPending = queryClient.getMutationCache().getAll().some((mutation) => mutation.state.status === 'pending');
+  if (hasPending) void resumeWrites();
 }
 
 /** Number of optimistic writes currently in flight or queued while offline. */
@@ -164,7 +215,31 @@ export function usePendingWriteCount(): number {
 
 /** Forgets one account's data before another signs in on the same device. */
 export async function clearLocalData(): Promise<void> {
+  const abortedError = new MutationAbortedError();
+  const mutations = queryClient.getMutationCache().getAll();
+  for (const mutation of mutations) {
+    cancelledMutations.add(mutation);
+    // Neutralize any active/retrying Retryer so a sleeping backoff timer never runs under another account or loops on 401.
+    mutation.setOptions({
+      ...mutation.options,
+      retry: false,
+      mutationFn: () => Promise.reject(abortedError),
+      onSuccess: undefined,
+      onError: undefined,
+      onSettled: undefined,
+    });
+  }
   queryClient.getMutationCache().clear();
+  for (const mutation of mutations) {
+    if (mutation.state.isPaused) void mutation.continue().catch(() => {});
+  }
+  settleQueue.clear();
+  stalls.clear();
+  if (writesStalled) {
+    writesStalled = false;
+    stallListeners.forEach((listener) => listener());
+  }
+  await queryClient.cancelQueries();
   queryClient.clear();
-  await Promise.all([AsyncStorage.removeItem(CACHE_KEY), resetAccountLocalStores()]);
+  await Promise.all([AsyncStorage.removeItem(CACHE_KEY), clearPendingQuickAdds(), resetAccountLocalStores()]);
 }

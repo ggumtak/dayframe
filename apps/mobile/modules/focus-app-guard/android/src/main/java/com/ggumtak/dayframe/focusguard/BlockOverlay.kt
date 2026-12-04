@@ -28,8 +28,8 @@ internal class BlockOverlay(private val service: AccessibilityService) {
 
   private var view: View? = null
 
-  /** `routine`: closed by a routine run (else by a pomodoro or a chosen routine of the habit runner). */
-  fun show(blocked: String, run: RunGuard, routine: Boolean) {
+  /** `reason`: why the app was closed (`"run-not-allowed"`, `"routines-pending"`, `"pomodoro"`, or `"routine-*"`). */
+  fun show(blocked: String, run: RunGuard, reason: String) {
     dismiss()
     val wm = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
     val night = (service.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -37,16 +37,25 @@ internal class BlockOverlay(private val service: AccessibilityService) {
     val density = service.resources.displayMetrics.density
     fun dp(value: Int) = (value * density + 0.5f).toInt()
 
+    val isRun = reason == "run-not-allowed"
+    val isDayLock = reason == "routines-pending"
     val own = service.packageName
-    val target = if (routine) run.stepApp?.takeIf { it.isNotEmpty() } ?: own else own
+    val target = if (isRun) run.stepApp?.takeIf { it.isNotEmpty() } ?: own else own
     val targetLabel = if (target == own) "Dayframe" else label(target)
     val detail = buildString {
       append(label(blocked))
-      if (routine && run.stepName.isNotEmpty()) append(" · 지금 루틴 ").append(run.stepName)
+      when {
+        isRun && run.stepName.isNotEmpty() -> append(" · 지금 루틴 ").append(run.stepName)
+        isDayLock -> append(" · 오늘 남은 루틴 완료 후 열려요")
+      }
     }
 
     val title = TextView(service).apply {
-      text = if (routine) "루틴 중에는 열 수 없는 앱이에요" else "집중 중에는 열 수 없는 앱이에요"
+      text = when {
+        isRun -> "루틴 중에는 열 수 없는 앱이에요"
+        isDayLock -> "오늘 루틴을 마칠 때까지 열 수 없어요"
+        else -> "집중 중에는 열 수 없는 앱이에요"
+      }
       textSize = 20f
       typeface = Typeface.DEFAULT_BOLD
       setTextColor(tone.text)
@@ -125,6 +134,6 @@ internal class BlockOverlay(private val service: AccessibilityService) {
   private companion object {
     // background / surface / border / text / textMuted / accent (블루) / onAccent, light and dark.
     val LIGHT = Tone(0xFFF3F4F6.toInt(), 0xFFFDFDFE.toInt(), 0xFFE2E5EC.toInt(), 0xFF181A20.toInt(), 0xFF464C5C.toInt(), 0xFF3B66F0.toInt(), 0xFFFEFEFF.toInt())
-    val DARK = Tone(0xFF121316.toInt(), 0xFF1C1D22.toInt(), 0xFF323540.toInt(), 0xFFF2F4F8.toInt(), 0xFFA6ADBC.toInt(), 0xFF638CFF.toInt(), 0xFF121316.toInt())
+    val DARK = Tone(0xFF121316.toInt(), 0xFF1C1D22.toInt(), 0xFF323540.toInt(), 0xFFF2F4F8.toInt(), 0xFFB5BCCB.toInt(), 0xFF638CFF.toInt(), 0xFF121316.toInt())
   }
 }

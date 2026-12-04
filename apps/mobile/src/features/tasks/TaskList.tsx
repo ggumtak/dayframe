@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
-import { memo, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, type TextInputInstance, type TextStyle, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
 
@@ -16,7 +16,7 @@ import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
-import { radius, space, type, useTheme } from '@/theme';
+import { radius, space, type, useMotion, useTheme } from '@/theme';
 
 import { useDailyFocus } from './mitStore';
 import { ScheduleSheet } from './ScheduleSheet';
@@ -132,15 +132,51 @@ export function useTaskListModel(): { model: TaskListModel; sheets: TaskListShee
  */
 export function TaskListSheets({ sheets, onStartSelect }: { sheets: TaskListSheetState; onStartSelect?: (task: Task) => void }) {
   const { scheduling, menu, setScheduling, setMenu, reschedule } = sheets;
+  const { sheetDuration } = useMotion();
   const [breakdown, setBreakdown] = useState<Task | null>(null);
+  const deferTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selection = useContext(TaskSelectionContext);
   const startSelect = onStartSelect ?? selection?.start;
   const subtaskMenu = menu?.parent_task_id ? menu : null;
   const taskMenu = menu && !menu.parent_task_id ? menu : null;
+
+  useEffect(() => () => {
+    if (deferTimer.current) {
+      clearTimeout(deferTimer.current);
+      deferTimer.current = null;
+    }
+  }, []);
+
+  // Wait for TaskMenu's Modal to unmount before opening another Modal so Android never drops or freezes stacked Modals.
+  const deferFromMenu = useCallback((openNext: () => void) => {
+    if (deferTimer.current) {
+      clearTimeout(deferTimer.current);
+      deferTimer.current = null;
+    }
+    if (sheetDuration > 0) {
+      deferTimer.current = setTimeout(() => {
+        deferTimer.current = null;
+        openNext();
+      }, sheetDuration + 20);
+    } else {
+      requestAnimationFrame(openNext);
+    }
+  }, [sheetDuration]);
+
+  const handleScheduleFromMenu = useCallback((task: Task) => {
+    deferFromMenu(() => setScheduling(task));
+  }, [deferFromMenu, setScheduling]);
+
+  const handleBreakdownFromMenu = useCallback((task: Task) => {
+    deferFromMenu(() => setBreakdown(task));
+  }, [deferFromMenu]);
+
   return (
     <>
       <ScheduleSheet task={scheduling} onClose={() => setScheduling(null)} onPick={reschedule} />
-      <TaskMenu task={taskMenu} onClose={() => setMenu(null)} onSchedule={setScheduling} onStartSelect={startSelect} onBreakdown={setBreakdown} />
+      <TaskMenu
+        task={taskMenu} onClose={() => setMenu(null)} onSchedule={handleScheduleFromMenu}
+        onStartSelect={startSelect} onBreakdown={handleBreakdownFromMenu} />
       <SubtaskMenu task={subtaskMenu} onClose={() => setMenu(null)} />
       {breakdown ? <AiBreakdownSheet task={breakdown} visible onClose={() => setBreakdown(null)} /> : null}
     </>
@@ -227,7 +263,7 @@ export interface TaskRowsProps {
   /** Task currently highlighted by keyboard navigation. */
   focusedTaskId?: string | null;
   /** `today`: the quiet 오늘 row (title + time); see `TaskRow`. */
-  variant?: 'default' | 'today';
+  variant?: 'default' | 'today' | 'matrix';
   /** 오늘's 지금 task: its row carries the `지금` badge. */
   nowTaskId?: string | null;
 }
@@ -302,7 +338,7 @@ export function useTaskRowRenderers({
         onPress={nested ? setMenu : open} onComplete={complete} onSchedule={setScheduling} onPostpone={postpone} onDelete={remove}
         onLongPress={inSortable && !nested ? undefined : hold}
         isSubtask={nested || !!task.parent_task_id}
-        swipeEnabled={!selecting} onSurface={onSurface} focused={focusedTaskId === task.id} variant={variant} />
+        swipeEnabled={!selecting && variant !== 'matrix'} onSurface={onSurface} focused={focusedTaskId === task.id} variant={variant} />
     );
   };
 
@@ -371,6 +407,7 @@ export const TaskRows = memo(function TaskRows({
   focusedTaskId, variant, nowTaskId,
 }: TaskRowsProps) {
   const { colors } = useTheme();
+  const { reduced } = useMotion();
   const selection = useContext(TaskSelectionContext);
   const selecting = (selectedIds !== undefined ? selectedIds : selection?.selectedIds ?? null) !== null;
   const allowSort = (!!sortable || !!onOrderChange) && tasks.length > 1 && !selecting;
@@ -403,7 +440,10 @@ export const TaskRows = memo(function TaskRows({
       <View>
         {tasks.map((task, index) => (
           <Animated.View
-            key={task.id} layout={LinearTransition.duration(180)} entering={FadeIn.duration(160)} exiting={FadeOut.duration(140)}
+            key={task.id}
+            layout={reduced ? undefined : LinearTransition.duration(180)}
+            entering={reduced ? undefined : FadeIn.duration(160)}
+            exiting={reduced ? undefined : FadeOut.duration(140)}
             style={{ backgroundColor: rowBackground }}>
             {renderTask(task, index === tasks.length - 1)}
           </Animated.View>

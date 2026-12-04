@@ -1,5 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+import { dueDate, logicalToday } from './dayMath.ts';
 import type { Priority, Task } from './shared';
 import { isStaleTask } from './smart.ts';
 
@@ -38,6 +39,8 @@ export function isChosungQuery(word: string): boolean {
 /** Lower-cased and with spaces removed, so "보고 서" still finds "보고서". */
 export const foldText = (text: string): string => text.toLowerCase().replace(/\s+/g, '');
 
+const normalizeExactName = (text: string): string => text.trim().toLowerCase().replace(/\s+/g, ' ');
+
 /** Matches `needle` against `target` by folded substring OR Korean chosung sequence. */
 export function matchScore(target: string, needle: string): number {
   if (!target || !needle) return 0;
@@ -68,14 +71,20 @@ export const isQuickFilterKey = (value: string): value is QuickFilterKey =>
   (QUICK_FILTER_KEYS as readonly string[]).includes(value);
 
 export interface ParsedSearchQuery {
+  /** First positive priority filter (`p1`–`p4`), or null when none; see `priorities` for multi-priority union. */
   priority: Priority | null;
+  /** Deduplicated positive priorities (`p1 p2` matches tasks with priority 1 OR 2). */
+  priorities: Priority[];
   excludePriorities: Priority[];
   projectTerms: string[];
   excludeProjectTerms: string[];
   tagTerms: string[];
   excludeTagTerms: string[];
+  /** Deterministic last-wins `due:*` filter (`due:today due:week` resolves to `'week'`). */
   dueFilter: SearchDueFilter | null;
   hasSubtasks: boolean;
+  hasNote: boolean;
+  isRecurring: boolean;
   words: string[];
 }
 
@@ -93,12 +102,14 @@ function unquoteStructuredTerm(rawTerm: string): string {
 }
 
 /**
- * Splits a search input into structured filters (`#project`, `@tag`, `#"my list"`, `@"my tag"`, `p1`–`p4`,
- * `due:today|overdue|week|none`, `has:subtasks`, and `-p4` / `-#project` / `-@tag` negations) and free-text terms.
+ * Splits a search input into structured filters (`#project`, `@tag`, `#"my list"`, `@"my tag"`, `p1`–`p4` union,
+ * `due:today|overdue|week|none` last-wins, `has:subtasks`, `has:note`, `is:recurring`, and `-p4` / `-#project` /
+ * `-@tag` negations) and free-text terms.
  */
 export function parseSearchQuery(raw: string): ParsedSearchQuery {
   const tokens = raw.trim().match(SEARCH_TOKEN_RE) ?? [];
   let priority: Priority | null = null;
+  const priorities: Priority[] = [];
   const excludePriorities: Priority[] = [];
   const projectTerms: string[] = [];
   const excludeProjectTerms: string[] = [];
@@ -106,12 +117,16 @@ export function parseSearchQuery(raw: string): ParsedSearchQuery {
   const excludeTagTerms: string[] = [];
   let dueFilter: SearchDueFilter | null = null;
   let hasSubtasks = false;
+  let hasNote = false;
+  let isRecurring = false;
   const words: string[] = [];
 
   for (const token of tokens) {
     const pMatch = /^p([1-4])$/i.exec(token);
-    if (pMatch && priority === null) {
-      priority = Number(pMatch[1]) as Priority;
+    if (pMatch) {
+      const p = Number(pMatch[1]) as Priority;
+      if (!priorities.includes(p)) priorities.push(p);
+      if (priority === null) priority = p;
       continue;
     }
     const negPMatch = /^-p([1-4])$/i.exec(token);
@@ -141,12 +156,20 @@ export function parseSearchQuery(raw: string): ParsedSearchQuery {
       continue;
     }
     const dueMatch = /^due:(today|overdue|week|none)$/i.exec(token);
-    if (dueMatch && dueFilter === null) {
+    if (dueMatch) {
       dueFilter = dueMatch[1].toLowerCase() as SearchDueFilter;
       continue;
     }
     if (/^has:subtasks?$/i.test(token)) {
       hasSubtasks = true;
+      continue;
+    }
+    if (/^has:notes?$/i.test(token)) {
+      hasNote = true;
+      continue;
+    }
+    if (/^is:(?:recurring|repeating)$/i.test(token)) {
+      isRecurring = true;
       continue;
     }
     const word = token.length >= 2 && token.startsWith('"') && token.endsWith('"')
@@ -156,6 +179,7 @@ export function parseSearchQuery(raw: string): ParsedSearchQuery {
   }
   return {
     priority,
+    priorities,
     excludePriorities,
     projectTerms,
     excludeProjectTerms,
@@ -163,6 +187,8 @@ export function parseSearchQuery(raw: string): ParsedSearchQuery {
     excludeTagTerms,
     dueFilter,
     hasSubtasks,
+    hasNote,
+    isRecurring,
     words,
   };
 }
@@ -178,17 +204,10 @@ export interface SearchContext {
 }
 
 function taskDueDayDelta(task: Pick<Task, 'due_at' | 'timezone'>, nowMs: number, dayStartHour: number): number | null {
-  if (!task.due_at) return null;
-  try {
-    const dueDate = Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone).toPlainDate();
-    const nowInstant = Temporal.Instant.fromEpochMilliseconds(nowMs);
-    const shift = Math.max(0, Math.min(5, Math.round(dayStartHour)));
-    const refInstant = shift > 0 ? nowInstant.subtract({ hours: shift }) : nowInstant;
-    const taskToday = refInstant.toZonedDateTimeISO(task.timezone).toPlainDate();
-    return taskToday.until(dueDate, { largestUnit: 'days' }).days;
-  } catch {
-    return null;
-  }
+  const date = dueDate(task);
+  if (!date) return null;
+  const taskToday = logicalToday(task.timezone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(nowMs));
+  return taskToday.until(date, { largestUnit: 'days' }).days;
 }
 
 function matchesDueFilter(task: Task, dueFilter: SearchDueFilter, nowMs: number, dayStartHour: number): boolean {
@@ -198,6 +217,21 @@ function matchesDueFilter(task: Task, dueFilter: SearchDueFilter, nowMs: number,
   if (dueFilter === 'overdue') return delta < 0;
   if (dueFilter === 'today') return delta === 0;
   return delta >= 0 && delta <= 7;
+}
+
+/**
+ * Matches a `#project` or `@tag` filter term against `candidate`.
+ * When `term` exactly matches a known project/tag name in context, only that exact name matches
+ * (so `#업무` does not pull in `#업무 프로젝트` and `@집` does not pull in `@집중`).
+ * Otherwise falls back to prefix/substring/chosung `matchScore` so partial typing and chosung still work.
+ */
+function structuredNameScore(candidate: string, term: string, knownExact: Set<string>): number {
+  if (!candidate) return 0;
+  const normTerm = normalizeExactName(term);
+  if (knownExact.has(normTerm)) {
+    return normalizeExactName(candidate) === normTerm ? 100 : 0;
+  }
+  return matchScore(candidate, term);
 }
 
 export interface QuickFilterContext {
@@ -216,7 +250,7 @@ export function matchesQuickFilter(task: Task, filter: QuickFilterKey, context: 
   if (filter === 'p1') return task.priority === 1;
   if (filter === 'repeating') return !!task.recurrence_rule;
   if (filter === 'checklist') return (context.subtaskProgress?.get(task.id)?.total ?? 0) > 0;
-  if (filter === 'stale') return isStaleTask(task, nowMs, 14);
+  if (filter === 'stale') return isStaleTask(task, nowMs, 14, dayStartHour);
   return !task.due_at;
 }
 
@@ -234,13 +268,119 @@ export function applyQuickFilters(
   return tasks.filter((task) => active.every((f) => matchesQuickFilter(task, f, context)));
 }
 
+export type SearchMatchSource = 'notes' | 'tag' | 'project';
+
+export interface SearchMatchCue {
+  source: SearchMatchSource;
+  /** Matched excerpt (centered note snippet, tag name, or project name). */
+  excerpt: string;
+  /** Quiet 1-line Korean cue ready for display (e.g. "메모 · …회사 간식도 사기…"). */
+  text: string;
+}
+
+/** Finds the `[start, end)` span of `needle` inside whitespace-collapsed `text`, supporting folded and chosung queries. */
+function findMatchSpan(compact: string, needle: string): [number, number] | null {
+  const trimmed = needle.trim();
+  if (!trimmed) return null;
+  const directIdx = compact.toLowerCase().indexOf(trimmed.toLowerCase());
+  if (directIdx >= 0) return [directIdx, directIdx + trimmed.length];
+
+  const foldedNeedle = foldText(trimmed);
+  if (!foldedNeedle) return null;
+
+  const indexMap: number[] = [];
+  let folded = '';
+  for (let i = 0; i < compact.length; i++) {
+    const ch = compact[i];
+    if (!/\s/.test(ch)) {
+      indexMap.push(i);
+      folded += ch.toLowerCase();
+    }
+  }
+  const foldedIdx = folded.indexOf(foldedNeedle);
+  if (foldedIdx >= 0) {
+    return [indexMap[foldedIdx], indexMap[foldedIdx + foldedNeedle.length - 1] + 1];
+  }
+  if (isChosungQuery(foldedNeedle)) {
+    const chosung = extractChosung(compact);
+    const chosungIdx = chosung.indexOf(foldedNeedle);
+    if (chosungIdx >= 0 && chosungIdx + foldedNeedle.length - 1 < indexMap.length) {
+      return [indexMap[chosungIdx], indexMap[chosungIdx + foldedNeedle.length - 1] + 1];
+    }
+  }
+  return null;
+}
+
+function extractNoteExcerpt(notes: string, needle: string, maxLength: number): string {
+  const compact = notes.replace(/\s+/g, ' ').trim();
+  if (compact.length <= maxLength) return compact;
+  const span = findMatchSpan(compact, needle);
+  if (!span) return compact.slice(0, maxLength).trimEnd() + '…';
+  const [matchStart, matchEnd] = span;
+  const matchLen = matchEnd - matchStart;
+  const pad = Math.max(0, Math.floor((maxLength - matchLen) / 2));
+  let start = Math.max(0, matchStart - pad);
+  let end = Math.min(compact.length, start + maxLength);
+  if (end - start < maxLength) start = Math.max(0, end - maxLength);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < compact.length ? '…' : '';
+  return prefix + compact.slice(start, end).trim() + suffix;
+}
+
 /**
- * Searches tasks with structured `#project`, `@tag`, `p1`–`p4`, `due:*`, `has:subtasks`, negations (`-p4`, `-#project`, `-@tag`),
+ * Returns a quiet 1-line cue explaining why `task` matched `rawQuery` when at least one free-text term
+ * matched the task's notes, tags, or project rather than its title. Returns `null` when all free-text terms
+ * already match the title (or when there are no free-text terms).
+ */
+export function matchSnippet(
+  task: Pick<Task, 'id' | 'title' | 'notes' | 'project_id'>,
+  rawQuery: string,
+  context: Pick<SearchContext, 'projectNames' | 'tagNames'>,
+  maxLength = 48,
+): SearchMatchCue | null {
+  const { words } = parseSearchQuery(rawQuery);
+  if (words.length === 0) return null;
+  const nonTitleWords = words.filter((word) => matchScore(task.title, word) === 0);
+  if (nonTitleWords.length === 0) return null;
+
+  const projectName = task.project_id ? context.projectNames.get(task.project_id) ?? '' : '';
+  const tags = context.tagNames.get(task.id) ?? [];
+
+  let best: { source: SearchMatchSource; score: number; excerpt: string } | null = null;
+  const consider = (source: SearchMatchSource, score: number, excerpt: string) => {
+    if (score <= 0) return;
+    if (!best || score > best.score) best = { source, score, excerpt };
+  };
+
+  for (const word of nonTitleWords) {
+    if (task.notes) {
+      const noteHit = matchScore(task.notes, word);
+      if (noteHit > 0) consider('notes', noteHit + 2, extractNoteExcerpt(task.notes, word, maxLength));
+    }
+    for (const tag of tags) {
+      const tagHit = matchScore(tag, word);
+      if (tagHit > 0) consider('tag', tagHit + 1, tag);
+    }
+    if (projectName) {
+      const projectHit = matchScore(projectName, word);
+      if (projectHit > 0) consider('project', projectHit, projectName);
+    }
+  }
+
+  if (!best) return null;
+  const chosen: { source: SearchMatchSource; score: number; excerpt: string } = best;
+  const prefix = chosen.source === 'notes' ? '메모 · ' : chosen.source === 'tag' ? '태그 · ' : '목록 · ';
+  return { source: chosen.source, excerpt: chosen.excerpt, text: prefix + chosen.excerpt };
+}
+
+/**
+ * Searches tasks with structured `#project`, `@tag`, `p1`–`p4` (union), `due:*` (last-wins),
+ * `has:subtasks`, `has:note`, `is:recurring`, negations (`-p4`, `-#project`, `-@tag`),
  * plus Korean chosung matching, returning matches ranked by relevance (exact title > prefix > title > chosung > project/tag > notes).
  */
 export function searchTasks(tasks: Task[], rawQuery: string, context: SearchContext): Task[] {
   const parsed = parseSearchQuery(rawQuery);
-  const hasFilters = parsed.priority !== null
+  const hasFilters = parsed.priorities.length > 0
     || parsed.excludePriorities.length > 0
     || parsed.projectTerms.length > 0
     || parsed.excludeProjectTerms.length > 0
@@ -248,6 +388,8 @@ export function searchTasks(tasks: Task[], rawQuery: string, context: SearchCont
     || parsed.excludeTagTerms.length > 0
     || parsed.dueFilter !== null
     || parsed.hasSubtasks
+    || parsed.hasNote
+    || parsed.isRecurring
     || parsed.words.length > 0;
   if (!hasFilters) return [];
 
@@ -261,9 +403,26 @@ export function searchTasks(tasks: Task[], rawQuery: string, context: SearchCont
     }
   }
 
+  const knownProjects = new Set<string>();
+  if (parsed.projectTerms.length > 0 || parsed.excludeProjectTerms.length > 0) {
+    for (const name of context.projectNames.values()) {
+      const norm = normalizeExactName(name);
+      if (norm) knownProjects.add(norm);
+    }
+  }
+  const knownTags = new Set<string>();
+  if (parsed.tagTerms.length > 0 || parsed.excludeTagTerms.length > 0) {
+    for (const list of context.tagNames.values()) {
+      for (const name of list) {
+        const norm = normalizeExactName(name);
+        if (norm) knownTags.add(norm);
+      }
+    }
+  }
+
   const ranked: { task: Task; score: number }[] = [];
   for (const task of tasks) {
-    if (parsed.priority !== null && task.priority !== parsed.priority) continue;
+    if (parsed.priorities.length > 0 && !parsed.priorities.includes(task.priority)) continue;
     if (parsed.excludePriorities.length > 0 && parsed.excludePriorities.includes(task.priority)) continue;
 
     if (parsed.dueFilter !== null && !matchesDueFilter(task, parsed.dueFilter, nowMs, dayStartHour)) continue;
@@ -274,28 +433,41 @@ export function searchTasks(tasks: Task[], rawQuery: string, context: SearchCont
         : fallbackParents!.has(task.id);
       if (!hasSubs) continue;
     }
+    if (parsed.hasNote && !task.notes?.trim()) continue;
+    if (parsed.isRecurring && !task.recurrence_rule) continue;
 
     const projectName = task.project_id ? context.projectNames.get(task.project_id) ?? '' : '';
     const tags = context.tagNames.get(task.id) ?? [];
 
+    let structuredBonus = 0;
     if (parsed.projectTerms.length > 0) {
-      const ok = parsed.projectTerms.every((term) => matchScore(projectName, term) > 0);
+      let ok = true;
+      for (const term of parsed.projectTerms) {
+        const hit = structuredNameScore(projectName, term, knownProjects);
+        if (hit <= 0) { ok = false; break; }
+        structuredBonus += hit * 0.2;
+      }
       if (!ok) continue;
     }
     if (parsed.excludeProjectTerms.length > 0) {
-      const excluded = parsed.excludeProjectTerms.some((term) => projectName && matchScore(projectName, term) > 0);
+      const excluded = parsed.excludeProjectTerms.some((term) => structuredNameScore(projectName, term, knownProjects) > 0);
       if (excluded) continue;
     }
     if (parsed.tagTerms.length > 0) {
-      const ok = parsed.tagTerms.every((term) => tags.some((tag) => matchScore(tag, term) > 0));
+      let ok = true;
+      for (const term of parsed.tagTerms) {
+        const hit = tags.reduce((best, tag) => Math.max(best, structuredNameScore(tag, term, knownTags)), 0);
+        if (hit <= 0) { ok = false; break; }
+        structuredBonus += hit * 0.2;
+      }
       if (!ok) continue;
     }
     if (parsed.excludeTagTerms.length > 0) {
-      const excluded = parsed.excludeTagTerms.some((term) => tags.some((tag) => matchScore(tag, term) > 0));
+      const excluded = parsed.excludeTagTerms.some((term) => tags.some((tag) => structuredNameScore(tag, term, knownTags) > 0));
       if (excluded) continue;
     }
 
-    let score = parsed.priority !== null ? 10 : 0;
+    let score = (parsed.priorities.length > 0 ? 10 : 0) + structuredBonus;
     let matchedAll = true;
     for (const word of parsed.words) {
       const titleHit = matchScore(task.title, word);

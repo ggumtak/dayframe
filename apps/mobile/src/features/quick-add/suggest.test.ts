@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  activeMention, applyMention, applyPriority, applyProject, applyScheduleWord, matchNames, parseChecklistLines, removeTokens, toggleTag,
+  activeMention, applyMention, applyPresetTokens, applyPriority, applyProject, applyScheduleWord, clearDuration, formatMention,
+  matchNames, parseChecklistEntries, parseChecklistLines, removeChecklistEntry, removeTokens, toggleTag,
 } from './suggest.ts';
 
 test('activeMention detects bare or partial #project and @tag at the end of input', () => {
@@ -28,11 +29,22 @@ test('matchNames puts prefix matches before substring matches', () => {
   assert.deepEqual(matchNames(['회사', '건강'], ''), ['회사', '건강']);
 });
 
-test('applyMention quotes names with spaces and preserves trailing text when mid-sentence', () => {
+test('formatMention quotes names with whitespace or non-word punctuation (parser round-trip verified in tests/parser.test.ts)', () => {
+  assert.equal(formatMention('#', '건강'), '#건강');
+  assert.equal(formatMention('@', 'work_1'), '@work_1');
+  for (const name of ['UI/UX', '운동·건강', 'Q1-목표', '주말 계획', 'A&B']) {
+    assert.equal(formatMention('#', name), `#"${name}"`);
+    assert.equal(formatMention('@', name), `@"${name}"`);
+  }
+});
+
+test('applyMention quotes names with spaces or punctuation and preserves trailing text when mid-sentence', () => {
   const m1 = activeMention('장보기 #집')!;
   assert.equal(applyMention('장보기 #집', m1, '집안일'), '장보기 #집안일 ');
   const m2 = activeMention('장보기 #주말')!;
   assert.equal(applyMention('장보기 #주말', m2, '주말 계획'), '장보기 #"주말 계획" ');
+  const m3 = activeMention('시안 #UI')!;
+  assert.equal(applyMention('시안 #UI', m3, 'UI/UX'), '시안 #"UI/UX" ');
 
   const mid = activeMention('운동 #건 내일 오후 7시', 5)!;
   assert.equal(applyMention('운동 #건 내일 오후 7시', mid, '건강'), '운동 #건강 내일 오후 7시');
@@ -45,16 +57,25 @@ test('applyMention quotes names with spaces and preserves trailing text when mid
 test('applyProject sets, replaces, quotes, or clears #project tokens', () => {
   assert.equal(applyProject('운동', '건강', []), '운동 #건강 ');
   assert.equal(applyProject('운동', '주말 계획', []), '운동 #"주말 계획" ');
+  assert.equal(applyProject('운동', '운동·건강', []), '운동 #"운동·건강" ');
+  assert.equal(applyProject('회의', 'Q1-목표', []), '회의 #"Q1-목표" ');
   const tokens = [{ kind: 'project' as const, start: 3, end: 6, text: '#건강' }];
   assert.equal(applyProject('운동 #건강 내일', '업무', tokens), '운동 #업무 내일 ');
   assert.equal(applyProject('운동 #건강 내일', null, tokens), '운동 내일 ');
 });
 
-test('toggleTag adds missing @tag and removes existing @tag', () => {
+test('toggleTag adds missing @tag (quoting punctuation) and removes existing @tag', () => {
   assert.equal(toggleTag('보고서', '집중', []), '보고서 @집중 ');
   assert.equal(toggleTag('보고서', '핵심 업무', []), '보고서 @"핵심 업무" ');
+  assert.equal(toggleTag('보고서', 'UI/UX', []), '보고서 @"UI/UX" ');
   const tokens = [{ kind: 'tag' as const, start: 4, end: 7, text: '@집중' }];
   assert.equal(toggleTag('보고서 @집중 내일', '집중', tokens), '보고서 내일 ');
+  const quotedText = '보고서 @"UI/UX" 내일';
+  const quotedTokens = [
+    { kind: 'tag' as const, start: 4, end: 12, text: '@"UI/UX"' },
+    { kind: 'date' as const, start: 13, end: 15, text: '내일' },
+  ];
+  assert.equal(toggleTag(quotedText, 'UI/UX', quotedTokens), '보고서 내일 ');
 });
 
 test('applyPriority replaces existing priority or clears it for P4', () => {
@@ -76,6 +97,44 @@ test('applyScheduleWord swaps an existing date, duration, or recurrence token cl
   assert.equal(applyScheduleWord('운동하기', '내일', 'date', [], 2), '운동하기 내일 ');
 });
 
+test('applyPresetTokens replaces all conflicting tokens in multi-token presets without duplicates', () => {
+  const current = '오늘 오후 2시 회의 p2';
+  const lineTokens = [
+    { kind: 'date' as const, start: 0, end: 2, text: '오늘' },
+    { kind: 'time' as const, start: 3, end: 8, text: '오후 2시' },
+    { kind: 'priority' as const, start: 12, end: 14, text: 'p2' },
+  ];
+  const preset = '내일 오전 9시 p1';
+  const presetTokens = [
+    { kind: 'date' as const, start: 3, end: 5, text: '내일' },
+    { kind: 'time' as const, start: 6, end: 11, text: '오전 9시' },
+    { kind: 'priority' as const, start: 12, end: 14, text: 'p1' },
+  ];
+  assert.equal(applyPresetTokens(current, preset, lineTokens, presetTokens), '회의 내일 오전 9시 p1 ');
+});
+
+test('clearDuration strips explicit duration tokens and trims time-range endpoints cleanly', () => {
+  const explicit = '독서 30분간 내일';
+  const explicitTokens = [
+    { kind: 'duration' as const, start: 3, end: 7, text: '30분간' },
+    { kind: 'date' as const, start: 8, end: 10, text: '내일' },
+  ];
+  assert.equal(clearDuration(explicit, explicitTokens), '독서 내일 ');
+
+  for (const [sample, rangeText, expected] of [
+    ['2시~3시 회의', '2시~3시', '2시 회의'],
+    ['2~3시 회의', '2~3시', '2시 회의'],
+    ['오후 2~4시 회의', '오후 2~4시', '오후 2시 회의'],
+    ['14:00-15:00 회의', '14:00-15:00', '14:00 회의'],
+    ['2-3pm meeting', '2-3pm', '2pm meeting'],
+    ['from 2pm to 3pm meeting', 'from 2pm to 3pm', '2pm meeting'],
+  ] as const) {
+    const start = sample.indexOf(rangeText);
+    const tokens = [{ kind: 'time' as const, start, end: start + rangeText.length, text: rangeText }];
+    assert.equal(clearDuration(sample, tokens), expected, sample);
+  }
+});
+
 test('removeTokens strips matching parsed tokens cleanly', () => {
   const text = '내일 오후 7시 운동 #건강 @외출 p1';
   const tokens = [
@@ -90,7 +149,7 @@ test('removeTokens strips matching parsed tokens cleanly', () => {
   assert.equal(removeTokens(text, tokens, (t) => t.kind === 'priority'), '내일 오후 7시 운동 #건강 @외출 ');
 });
 
-test('parseChecklistLines strips bullets, checkboxes, numbers, and blank lines', () => {
+test('parseChecklistLines and removeChecklistEntry keep exact line indices past blank or bullet-only lines', () => {
   const pasted = `
     - [ ] 우유 사기
     - [x] 계란 사기
@@ -101,4 +160,14 @@ test('parseChecklistLines strips bullets, checkboxes, numbers, and blank lines',
     과일
   `;
   assert.deepEqual(parseChecklistLines(pasted), ['우유 사기', '계란 사기', '빵', '세제', '휴지', '과일']);
+
+  const withEmptyBullet = '장보기\n-\n1.\n우유\n빵';
+  const entries = parseChecklistEntries(withEmptyBullet);
+  assert.deepEqual(entries, [
+    { lineIndex: 0, text: '장보기' },
+    { lineIndex: 3, text: '우유' },
+    { lineIndex: 4, text: '빵' },
+  ]);
+  const afterRemovingMilk = removeChecklistEntry(withEmptyBullet, entries[1].lineIndex);
+  assert.deepEqual(parseChecklistLines(afterRemovingMilk), ['장보기', '빵']);
 });

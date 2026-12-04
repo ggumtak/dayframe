@@ -2,6 +2,7 @@
 // Pure (Temporal + type imports only), tested with node:test.
 import { Temporal } from '@js-temporal/polyfill';
 
+import { logicalToday } from '../../lib/dayMath.ts';
 import type { Priority, Task } from '../../lib/shared';
 import type { RawPlan } from './schemas.ts';
 import { roundUp } from './time.ts';
@@ -12,7 +13,7 @@ export interface PlanCandidate {
   priority: Priority;
   /** The task's own estimate, if it has one. */
   durationMinutes: number | null;
-  /** A time already set for later today: the plan keeps it. */
+  /** A time already set for later on the target day: the plan keeps it. */
   fixedMinutes: number | null;
   overdue: boolean;
   /** YYYY-MM-DD the task was due. */
@@ -22,15 +23,30 @@ export interface PlanCandidate {
 }
 
 export interface PlanWindow {
-  /** Minutes after midnight, already moved past "now". */
+  /** Minutes after midnight, already moved past "now" when planning today. */
   start: number;
   end: number;
 }
+
+export type PlanTargetDay = 'today' | 'tomorrow';
 
 /** 하루 시작 / 하루 끝 as set on the screen, narrowed to what is still ahead of `nowMinutes`. */
 export function planWindow(dayStart: number, dayEnd: number, nowMinutes: number): PlanWindow | null {
   const start = Math.max(dayStart, roundUp(nowMinutes, 5));
   return dayEnd - start >= 15 ? { start, end: dayEnd } : null;
+}
+
+/** Planning window for either the rest of today or the full tomorrow window. */
+export function planWindowForDay(
+  dayStart: number,
+  dayEnd: number,
+  nowMinutes: number,
+  targetDay: PlanTargetDay = 'today',
+): PlanWindow | null {
+  if (targetDay === 'tomorrow') {
+    return dayEnd - dayStart >= 15 ? { start: dayStart, end: dayEnd } : null;
+  }
+  return planWindow(dayStart, dayEnd, nowMinutes);
 }
 
 function zoned(task: Task): Temporal.ZonedDateTime | null {
@@ -43,26 +59,37 @@ function zoned(task: Task): Temporal.ZonedDateTime | null {
 }
 
 /**
- * Today's open work: top-level tasks due today or earlier. Repeating all-day tasks are left out, since giving
- * one a time would change every future occurrence, not just today's.
+ * Open work to schedule: top-level tasks due on `targetDay` or earlier (respecting `dayStartHour`).
+ * Repeating all-day tasks are left out, since giving one a time would change every future occurrence.
  */
-export function collectCandidates(tasks: Task[], now: Temporal.Instant, max = 40): PlanCandidate[] {
+export function collectCandidates(
+  tasks: Task[],
+  now: Temporal.Instant,
+  max = 40,
+  dayStartHour = 0,
+  targetDay: PlanTargetDay = 'today',
+): PlanCandidate[] {
   const result: PlanCandidate[] = [];
   for (const task of tasks) {
     if (task.completed_at || task.parent_task_id) continue;
     const at = zoned(task);
     if (!at) continue;
-    const today = now.toZonedDateTimeISO(task.timezone).toPlainDate();
+    const today = logicalToday(task.timezone, dayStartHour, now);
+    const target = targetDay === 'tomorrow' ? today.add({ days: 1 }) : today;
     const date = at.toPlainDate();
-    const order = Temporal.PlainDate.compare(date, today);
+    const order = Temporal.PlainDate.compare(date, target);
     if (order > 0) continue;
     if (task.recurrence_rule && task.all_day) continue;
     const minutes = task.all_day ? null : at.hour * 60 + at.minute;
-    const nowMinutes = now.toZonedDateTimeISO(task.timezone);
-    const fixed = order === 0 && minutes !== null && minutes >= nowMinutes.hour * 60 + nowMinutes.minute ? minutes : null;
+    const fixed = targetDay === 'tomorrow'
+      ? (order === 0 && minutes !== null ? minutes : null)
+      : (order === 0 && minutes !== null && Temporal.Instant.compare(at.toInstant(), now) >= 0 ? minutes : null);
+    const overdue = targetDay === 'tomorrow'
+      ? Temporal.PlainDate.compare(date, today) < 0
+      : (order < 0 || (minutes !== null && fixed === null));
     result.push({
       id: task.id, title: task.title, priority: task.priority, durationMinutes: task.duration_minutes, fixedMinutes: fixed,
-      overdue: order < 0 || (minutes !== null && fixed === null), dueDate: date.toString(), notes: task.notes?.trim() || null, task,
+      overdue, dueDate: date.toString(), notes: task.notes?.trim() || null, task,
     });
   }
   result.sort((a, b) => a.priority - b.priority || (a.fixedMinutes ?? 9999) - (b.fixedMinutes ?? 9999) || a.dueDate.localeCompare(b.dueDate));

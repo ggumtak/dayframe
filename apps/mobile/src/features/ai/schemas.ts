@@ -66,7 +66,7 @@ export function organizeSchema(listNames: string[], today: Temporal.PlainDate): 
   const json = obj({
     tasks: arr(obj({
       title: str('Short task title in Korean, as the owner would write it.'),
-      date: nullable(str('YYYY-MM-DD. Defaults to today unless the memo specifies another day.')),
+      date: nullable(str('YYYY-MM-DD when the memo specifies or implies a day, otherwise null.')),
       time: nullable(str('24-hour HH:MM, only when the memo names a time.')),
       list: names.length ? nullable({ type: 'string', enum: names }) : { type: 'null' },
       priority: { type: 'integer', enum: [1, 2, 3, 4], description: '1 highest, 4 none.' },
@@ -85,7 +85,8 @@ export function parseOrganized(raw: unknown, listNames: string[], today: Tempora
     const title = cleanText(item.title);
     if (!title) continue;
     const minutes = parseHHMM(item.time);
-    const date = parseIsoDate(item.date)?.toString() ?? today.toString();
+    const parsedDate = parseIsoDate(item.date)?.toString() ?? null;
+    const date = parsedDate ?? (minutes !== null ? today.toString() : null);
     const listName = typeof item.list === 'string' ? listNames.find((name) => sameText(name, item.list as string)) ?? null : null;
     const priority = wholeIn(item.priority, 1, 4) ?? 4;
     const subtasks = list(item.subtasks).map((sub) => cleanText(sub)).filter((sub): sub is string => !!sub).slice(0, 20);

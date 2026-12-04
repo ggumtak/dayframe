@@ -11,9 +11,12 @@ import {
 } from 'react';
 import { Keyboard, Platform } from 'react-native';
 
+import { isDrawerOpen } from '@/features/drawer';
+import { getPersonalPrefs } from '@/features/settings/prefsStore';
+
 import HardwareKeys, { type NativeKeyEvent } from '../../../modules/hardware-keys';
 
-import { normalizeWebEvent } from './normalize';
+import { isSingleKeyShortcut, normalizeWebEvent } from './normalize';
 import {
   type HardwareKeyEvent,
   KEY_PRIORITY,
@@ -154,14 +157,20 @@ export function KeyboardProvider({ children }: { children: ReactNode }) {
 
     const entries = Array.from(handlersRef.current.values());
     const modal =
+      rawEvent.modal ||
       helpOpenRef.current ||
       paletteOpenRef.current ||
+      isDrawerOpen() ||
       entries.some((entry) => entry.priority >= KEY_PRIORITY.sheet);
     const event: HardwareKeyEvent = rawEvent.modal === modal ? rawEvent : { ...rawEvent, modal };
+    const blockSingleKey = !event.editing && isSingleKeyShortcut(event) && !getPersonalPrefs().singleKeyShortcuts;
 
     entries.sort((a, b) => (b.priority !== a.priority ? b.priority - a.priority : b.order - a.order));
 
     for (const entry of entries) {
+      if (blockSingleKey && entry.priority < KEY_PRIORITY.sheet) {
+        continue;
+      }
       if (entry.handler(event) === true) {
         return true;
       }

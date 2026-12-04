@@ -4,11 +4,12 @@ import '@/data/focus';
 import '@/data/habits';
 import '@/data/tasks';
 
+import { onlineManager } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -16,16 +17,17 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppDrawer } from '@/components/AppDrawer';
 import { ToastHost } from '@/components/ToastHost';
 import { EmptyState } from '@/components/ui';
-import { persistOptions, queryClient, resumeWrites } from '@/data/client';
+import { persistOptions, queryClient, resumeWrites, useWritesStalled } from '@/data/client';
 import { SessionProvider, useSession } from '@/data/session';
 import { CrashScreen } from '@/features/diagnostics/CrashScreen';
 import { installGlobalErrorHandlers } from '@/features/diagnostics/errorLog';
 import { preloadDiaryStores } from '@/features/diary/store';
+import { useDrawerOpen } from '@/features/drawer';
 import { FocusLiveNotificationBridge, FocusLiveTopBar, useFocusTopBarVisible } from '@/features/focus/FocusLiveTopBar';
 import { useRoutineReconcile } from '@/features/routineRun/useRoutineReconcile';
 import { FocusRuntimeProvider } from '@/features/focus/runtime';
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
-import { QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { FAB_SIZE, QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
 import { purgeRetiredRecords } from '@/features/sync/purgeRetired';
 import { UpdateProvider } from '@/features/update/useUpdate';
@@ -33,9 +35,13 @@ import { isConfigured } from '@/lib/env';
 import { LayoutProvider, TopChromeInsetContext, useLayout } from '@/lib/layoutContext';
 import { keepPhonesPortrait } from '@/lib/orientation';
 import { runSelfCheck } from '@/lib/selfCheck';
-import { ThemeProvider, useTheme } from '@/theme';
+import { space, ThemeProvider, useTheme } from '@/theme';
 
 import { HardwareKeyScope } from '../../modules/hardware-keys';
+
+const TASK_TOOLBAR_HEIGHT = 52;
+const BATCH_BAR_CLEARANCE = 116;
+const TAB_STATUS_BANNER_HEIGHT = 24;
 
 installGlobalErrorHandlers();
 preloadDiaryStores();
@@ -116,22 +122,41 @@ function SignedInShell() {
 
 function SignedInToast() {
   const { fabHidden } = useQuickAdd();
+  const drawerOpen = useDrawerOpen();
   const segments = useSegments() as readonly string[];
-  const { column } = useLayout();
+  const { column, twoPane } = useLayout();
+  const online = useSyncExternalStore(
+    (notify) => onlineManager.subscribe(notify),
+    () => onlineManager.isOnline(),
+    () => true,
+  );
+  const stalled = useWritesStalled();
   const inTabs = segments[0] === '(tabs)';
+  const onTodayTab = inTabs && (segments[1] === undefined || segments[1] === 'index');
   const onDiaryTab = inTabs && segments[1] === 'diary';
   const onFocusTab = inTabs && segments[1] === 'focus';
+  const onTaskDetail = segments[0] === 'task';
   // Focus hides the FAB for a distraction-free timer, not a BatchBar; only multi-select lifts toasts above BatchBar.
   const liftedForBatchBar = fabHidden && !onFocusTab;
+  const tabStatusBannerHeight = inTabs && (!online || stalled) ? TAB_STATUS_BANNER_HEIGHT : 0;
   const bottomOffset = inTabs
-    ? (liftedForBatchBar ? TAB_BAR_HEIGHT + 92 : TAB_BAR_HEIGHT)
-    : (liftedForBatchBar ? 92 : 0);
-  const rightInset = column.inset + (inTabs && !fabHidden && !onDiaryTab ? 70 : 0);
+    ? TAB_BAR_HEIGHT + tabStatusBannerHeight
+    : onTaskDetail
+      ? TASK_TOOLBAR_HEIGHT
+      : 0;
+  const bottomInset = liftedForBatchBar ? BATCH_BAR_CLEARANCE : 0;
+  // In two-pane Today layout the FAB lives inside the left list pane, so align the toast to the same pane.
+  const paneFrame = twoPane && onTodayTab ? twoPane : null;
+  const fabVisible = inTabs && !fabHidden && !onDiaryTab && !drawerOpen;
+  const leftInset = paneFrame ? paneFrame.inset : column.inset;
+  const rightInset = (paneFrame ? paneFrame.inset + paneFrame.sideWidth : column.inset)
+    + (fabVisible ? FAB_SIZE + space.md : 0);
   return (
     <ToastHost
       bottomOffset={bottomOffset}
+      bottomInset={bottomInset}
       rightInset={rightInset}
-      leftInset={column.inset}
+      leftInset={leftInset}
     />
   );
 }
