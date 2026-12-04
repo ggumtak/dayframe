@@ -14,6 +14,7 @@ import { showHabitUndoToast } from '@/features/habits/HabitCard';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
 import { deleteHabitMeta, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { Heatmap, heatmapWidth } from '@/features/habits/Heatmap';
+import { habitTimeGroup } from '@/features/habits/layout';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { HabitReminderChips } from '@/features/reminders/ReminderChips';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -141,6 +142,12 @@ export default function HabitDetail() {
   const removeHabit = () => {
     if (!habit) return;
     setConfirm(false);
+    // Habits set to start after this one keep their place: they now start after what it started after, in its group,
+    // instead of pointing at a habit that is gone.
+    const group = habitTimeGroup(habit.id, (key) => habitMeta[key], new Set((habits ?? []).map((item) => item.id)));
+    for (const [followerId, info] of Object.entries(habitMeta)) {
+      if (info?.after === habit.id && followerId !== habit.id) setHabitMeta(followerId, { after: habitMeta[habit.id]?.after, timeOfDay: group });
+    }
     deleteHabitMeta(habit.id);
     actions.remove(habit.id);
     safeBack();

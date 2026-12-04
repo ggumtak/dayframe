@@ -11,6 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { SortLiftContext } from '@/components/SortableList';
 import { ToastHost } from '@/components/ToastHost';
 import { openDrawer } from '@/features/drawer/store';
 import { useKeyHandler } from '@/features/keyboard/manager';
@@ -318,8 +319,11 @@ export function SectionCard({ children, style, title, titleTone, count, action, 
   flush?: boolean;
 }) {
   const { colors } = useTheme();
+  // Raised over the cards beside it while a row of its sortable list is lifted (SortableList), so the row is drawn
+  // over the card above or below it rather than under.
+  const [lifted, setLifted] = useState(false);
   return (
-    <OnCardContext.Provider value>
+    <OnCardContext.Provider value><SortLiftContext.Provider value={setLifted}>
       <View
         style={[
           styles.sectionCard,
@@ -327,6 +331,7 @@ export function SectionCard({ children, style, title, titleTone, count, action, 
           (header || title) ? styles.sectionCardHeaded : null,
           flush && { marginHorizontal: 0 },
           style,
+          lifted && styles.liftedCard,
         ]}>
         {header ?? (title ? (
           <View style={styles.cardHeader}>
@@ -338,7 +343,7 @@ export function SectionCard({ children, style, title, titleTone, count, action, 
         ) : null)}
         {children}
       </View>
-    </OnCardContext.Provider>
+    </SortLiftContext.Provider></OnCardContext.Provider>
   );
 }
 
@@ -720,6 +725,7 @@ const styles = StyleSheet.create({
   },
   // A header line (no background of its own) fills the top corners, so it needs less room above it.
   sectionCardHeaded: { paddingTop: 4 },
+  liftedCard: { zIndex: 1 },
   cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 38 },
   divider: { height: StyleSheet.hairlineWidth },
   skeletonList: { paddingTop: space.xs },

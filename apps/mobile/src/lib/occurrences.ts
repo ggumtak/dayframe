@@ -67,6 +67,19 @@ export function occurrenceDates(
   return dates;
 }
 
+/**
+ * The repeating tasks whose later occurrences fall on `date` (a day after today), not counting a task actually due that
+ * day: what 할 일 shows as previews for a day ahead, as 예정 does.
+ */
+export function repeatsOn<T extends OccurrenceTask>(tasks: readonly T[], date: Temporal.PlainDate, next: NextOccurrence): T[] {
+  return tasks.filter((task) => {
+    if (!task.recurrence_rule || !task.due_at) return false;
+    const due = Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone).toPlainDate();
+    if (Temporal.PlainDate.compare(due, date) >= 0) return false;
+    return occurrenceDates(task, date, date, next).length > 0;
+  });
+}
+
 /** How many tasks fall on each date in [from, to], keyed "YYYY-MM-DD". */
 export function countByDate(tasks: OccurrenceTask[], from: Temporal.PlainDate, to: Temporal.PlainDate, next: NextOccurrence): Record<string, number> {
   const counts: Record<string, number> = {};

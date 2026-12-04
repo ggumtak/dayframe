@@ -1,6 +1,6 @@
 import { focusManager, onlineManager, useQueries } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { queryClient } from '@/data/client';
 import { useFocusSessions } from '@/data/focus';
@@ -9,6 +9,7 @@ import { periodProgress, useHabits } from '@/data/habits';
 import type { DayKind } from '@/features/dayType/model';
 import { dayTypes, kindOfDate } from '@/features/dayType/store';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { habitDisplayOrder } from '@/features/habits/layout';
 import { type HabitDayStatus, habitDayStatus, type HabitSchedule, scheduledOn, showsToday } from '@/features/habits/schedule';
 import { useDoneToday, useProjects, useSubtaskProgress, useTaskIndex, useTasks } from '@/data/tasks';
 import { type FocusSessionMod, STOPWATCH_MAX_SECONDS, useFocusSessionMod } from '@/features/focus/prefs';
@@ -22,7 +23,9 @@ import { countByDate } from '@/lib/occurrences';
 import { type Habit, type HabitLog, nextOccurrence, type Task } from '@/lib/shared';
 
 import { type HabitReminderInfo, listenForReminders, requestReminderPermission, syncReminders } from './notify';
-import { useReminderOverrides } from './overrides';
+import { useFinishPendingDeletes } from '@/features/tasks/pendingDeletes';
+
+import { useReminderOverrides, useReminderOverridesReady } from './overrides';
 import { useReminderSettings } from './settings';
 
 type AlertHabit = WidgetHabit & { status: HabitDayStatus; offDates: string[] };
@@ -70,6 +73,8 @@ function focusFigures(
  * holds and the home-screen widgets. Renders nothing.
  */
 export function BackgroundSync() {
+  // Deletes an earlier run left waiting behind an undo toast are finished now (tasks/pendingDeletes).
+  useFinishPendingDeletes();
   const { tasks, children } = useTaskIndex();
   // Nothing is synced until the task list has really loaded; an empty list would withdraw every alert.
   const loaded = useTasks().data !== undefined;
@@ -78,8 +83,15 @@ export function BackgroundSync() {
   const doneTodayItems = useDoneToday();
   const settings = useReminderSettings();
   const overrides = useReminderOverrides();
+  // Alerts are planned only from the saved timing: from the empty default before it is read, a cold start would
+  // schedule every task's alert at the default lead.
+  const overridesReady = useReminderOverridesReady();
   const { data: allHabits } = useHabits();
-  const habits = (allHabits ?? []).filter((habit) => !habit.archived_at);
+  const habitMeta = useHabitMetaMap();
+  // The widget lists them as the 습관 tab does: by time group, each habit followed by the ones set to start after it.
+  const habits = useMemo(() => habitDisplayOrder(
+    (allHabits ?? []).filter((habit) => !habit.archived_at), (id) => habitMeta[id], (allHabits ?? []).map((habit) => habit.id),
+  ), [allHabits, habitMeta]);
   const habitLogs = useQueries({
     queries: habits.map((habit) => ({ queryKey: keys.habitLogs(habit.id), queryFn: () => api.habitLogs(habit.id) })),
   });
@@ -87,7 +99,6 @@ export function BackgroundSync() {
   const { dayStartHour } = usePersonalPrefs();
   const focusMod = useFocusSessionMod();
 
-  const habitMeta = useHabitMetaMap();
   const dayState = dayTypes.useValue();
   const kindOf = kindOfDate(dayState);
   const habitsReady = allHabits !== undefined && habitLogs.every((query) => query.data !== undefined);
@@ -123,7 +134,7 @@ export function BackgroundSync() {
   });
 
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || !overridesReady) return;
     const timer = setTimeout(() => {
       const {
         tasks: list, children: kids, subtaskProgress: progressMap, projects: groups, doneToday: doneInfo,
@@ -168,7 +179,7 @@ export function BackgroundSync() {
       }, { overrides: own, habits: habitAlerts });
     }, 800);
     return () => clearTimeout(timer);
-  }, [loaded, signature]);
+  }, [loaded, overridesReady, signature]);
 
   // Widget quick adds that could not reach the server are sent once the app has a signed-in task list.
   useEffect(() => {

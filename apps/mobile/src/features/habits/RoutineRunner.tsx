@@ -45,12 +45,19 @@ function isSettledItem(item: RoutineRunnerItem): boolean {
   return dayMet(item.habit, log);
 }
 
-function canRun(item: RoutineRunnerItem, items: RoutineRunnerItem[], justCompleted?: string): boolean {
+/**
+ * Whether a step can be done now: it is not skipped or rested today, and the habit it follows is out of the way:
+ * done, skipped or rested today, skipped in this run (`skipped`), or not part of the run. A skipped habit does not
+ * hold up the ones after it, as in the app-linked run (routineRun/plan.ts).
+ */
+function canRun(item: RoutineRunnerItem, items: RoutineRunnerItem[], justCompleted?: string, skipped?: ReadonlySet<string>): boolean {
   const log = item.logs.find(l => l.log_date === item.date);
   if (log && log.status !== 'completed') return false;
-  if (!item.parent || item.parent === justCompleted) return true;
+  if (!item.parent || item.parent === justCompleted || skipped?.has(item.parent)) return true;
   const parent = items.find(i => i.habit.id === item.parent);
-  return !!parent && isSettledItem(parent);
+  if (!parent || isSettledItem(parent)) return true;
+  const parentLog = parent.logs.find(l => l.log_date === parent.date);
+  return parentLog?.status === 'skipped' || parentLog?.status === 'frozen';
 }
 
 /**
@@ -152,7 +159,7 @@ function RoutineRunnerBody({
       if (!entry) return false;
       const id = entry.item.habit.id;
       if (id === justCompletedId) return false;
-      if (entry.settled || !canRun(entry.item, orderedItems, justCompletedId)) return false;
+      if (entry.settled || !canRun(entry.item, orderedItems, justCompletedId, skipSet)) return false;
       if (skipSet.has(id)) return false;
       return true;
     };
@@ -166,7 +173,7 @@ function RoutineRunnerBody({
   };
 
   const jumpTo = (index: number) => {
-    if (index < 0 || index >= states.length || !canRun(states[index].item, orderedItems)) return;
+    if (index < 0 || index >= states.length || !canRun(states[index].item, orderedItems, undefined, skippedIds)) return;
     haptic.tap();
     resetTimer();
     setFinished(false);

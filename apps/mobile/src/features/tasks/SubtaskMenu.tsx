@@ -6,6 +6,7 @@ import { Divider, Row, Sheet, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { hideTasks, unhideTasks, useTagNames, useTaskActions, useTaskIndex, withDescendants } from '@/data/tasks';
+import { deferDelete } from './pendingDeletes';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
@@ -44,14 +45,18 @@ export function usePromoteSubtask() {
     });
     const hidden = [...withDescendants(open, task.id)];
     hideTasks(hidden);
+    // The copy exists already; the original is deleted when the toast closes, or on the next start if the app is
+    // closed first (never left as a duplicate).
+    const pending = deferDelete([task.id], actions.remove);
     showToast(`‘${task.title}’${josa(task.title, '을/를')} 상위 할 일로 분리했습니다.`, {
       actionLabel: '실행 취소',
       // Deleting the copy takes its nested copies with it (the server cascades).
       onAction: () => {
+        pending.undo();
         unhideTasks(hidden);
         actions.remove(copyId);
       },
-      onDismiss: () => actions.remove(task.id),
+      onDismiss: pending.commit,
     });
   }, [actions, tagNames, byId]);
 }

@@ -12,6 +12,7 @@ import type { Habit, HabitLog } from '@/lib/shared';
 import { space, type, useTheme } from '@/theme';
 
 import { checkInLabel, checkInMessage, nextCheckIn } from './checkIn';
+import { habitLook } from './display';
 import { dayMet, dayTarget } from './goal';
 import { HabitAdjustSheet, showHabitUndoToast } from './HabitCard';
 import { useHabitMetaMap } from './habitMeta';
@@ -239,7 +240,7 @@ export function TodayHabits({ habits, details, dates, asList = false, afterTasks
       key={day.habit.id} day={day} isLast={index === shown.length - 1} hairlineAbove={index === 0 && afterTasks}
       onLongPress={day.adjust} />
   ) : (
-    <HabitCircle key={day.habit.id} habit={day.habit} emoji={habitMeta[day.habit.id]?.emoji}
+    <HabitCircle key={day.habit.id} habit={day.habit} emoji={habitLook(day.habit.name, habitMeta[day.habit.id]).emoji}
       ratio={day.ratio} settled={day.settled} weeklyGoalMet={day.weeklyGoalMet} readOnly={day.readOnly}
       onPress={day.press} onLongPress={day.adjust} />
   ));

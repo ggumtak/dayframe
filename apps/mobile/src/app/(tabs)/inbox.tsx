@@ -139,7 +139,7 @@ export default function Inbox() {
   useTabScrollTop('inbox', scrollRef);
 
   // Held rows lock the list's ScrollView while they move and scroll it near the edges (SortableList).
-  const { context: sortScroll, scrollEnabled, onScroll } = useSortScroll(scrollRef);
+  const { context: sortScroll, scrollEnabled, onScroll, onLayout: onScrollLayout, onContentSizeChange } = useSortScroll(scrollRef);
 
   // Selection belongs to this screen: Android back leaves it first, and switching tabs ends it (and brings the FAB back).
   const selection = useTaskSelection();
@@ -826,6 +826,8 @@ export default function Inbox() {
           scrollEventThrottle={16}
           scrollEnabled={scrollEnabled}
           onScroll={onScroll}
+          onLayout={onScrollLayout}
+          onContentSizeChange={onContentSizeChange}
           contentContainerStyle={{ paddingBottom: selectedIds ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
           <View style={styles.cards}>
@@ -1023,7 +1025,8 @@ export default function Inbox() {
             }} />
         ) : null}
         <Row
-          icon="sliders" label="보기 옵션" detail={sort !== 'manual' ? sortLabels[sort] : undefined}
+          icon="sliders" label="보기 옵션"
+          detail={activeSavedFilter && sort === 'manual' ? sortLabels.schedule : sort !== 'manual' ? sortLabels[sort] : undefined}
           onPress={() => {
             setListMenu(false);
             setPickingSort(true);
@@ -1228,12 +1231,14 @@ export default function Inbox() {
       </Sheet>
 
       <Sheet visible={pickingSort} onClose={() => setPickingSort(false)} title="보기 옵션">
-        {(['manual', 'smart', 'schedule', 'priority', 'title'] as SortMode[]).map((option) => (
+        {/* A saved filter mixes lists, so it has no order of its own to drag: 직접 정렬 is not offered there, and the
+            schedule order it then shows is the one checked. */}
+        {(['manual', 'smart', 'schedule', 'priority', 'title'] as SortMode[]).filter((option) => !(activeSavedFilter && option === 'manual')).map((option) => (
           <Row
             key={option}
             icon={option === 'manual' ? 'menu' : option === 'smart' ? 'zap' : option === 'schedule' ? 'calendar' : option === 'priority' ? 'flag' : 'type'}
             label={sortLabels[option]}
-            trailing={sort === option ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+            trailing={(activeSavedFilter && sort === 'manual' ? 'schedule' : sort) === option ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
             onPress={() => {
               haptic.tap();
               setSort(option);

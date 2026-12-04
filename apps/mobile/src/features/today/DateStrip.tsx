@@ -17,8 +17,10 @@ const DAY_SWIPE = 40;
  * edge (the drawer opens from ☰ only).
  */
 export function DaySwipe({ onStep, children }: { onStep: (days: 1 | -1) => void; children: ReactNode }) {
+  // Taken only past 28 dp sideways: a finger holding the 출근 chip (long press: the calendar of days) or a date that
+  // drifts a little stays a hold or a tap and never turns the day.
   const gesture = useMemo(() => Gesture.Pan()
-    .activeOffsetX([-16, 16]).failOffsetY([-14, 14])
+    .activeOffsetX([-28, 28]).failOffsetY([-14, 14])
     .runOnJS(true)
     .onEnd((event, success) => {
       if (!success || Math.abs(event.translationX) < DAY_SWIPE) return;

@@ -1,3 +1,5 @@
+import type { Temporal } from '@js-temporal/polyfill';
+
 import type { Task, TaskPatch } from '../../lib/shared.ts';
 
 // Pure: how to put a task's schedule back after a move (no React Native), so it can be tested with node:test.
@@ -36,4 +38,27 @@ export function scheduleUndo(before: ScheduleFields, current: ScheduleFields | u
       recurrence_local_time: before.recurrence_local_time,
     },
   };
+}
+
+/**
+ * How a new time for a repeating task lands when only this occurrence is meant (the timeline, 오늘 정리's 자동 배치):
+ * `occurrence` moves this one only (the server's `preserve_recurrence`); `refuse` for an all-day series, which the
+ * server cannot time for one day without timing every day; `series` otherwise (one-offs, no new time, or the whole
+ * series asked for, as in the date sheet).
+ */
+export function timeChangeScope(
+  task: Pick<Task, 'recurrence_rule' | 'due_at' | 'all_day'>, timeChanged: boolean, minutes: number | null | undefined,
+  occurrenceOnly: boolean,
+): 'series' | 'occurrence' | 'refuse' {
+  if (!occurrenceOnly || !timeChanged || !task.recurrence_rule || !task.due_at || minutes === null || minutes === undefined) return 'series';
+  return task.all_day ? 'refuse' : 'occurrence';
+}
+
+/**
+ * Where 내일 (the swipe, the menu) puts a task: the day after its own date when that is still ahead (a task shown on a
+ * later day of 할 일 moves one day on from there), otherwise tomorrow.
+ */
+export function postponeTarget(taskDate: Temporal.PlainDate | null, today: Temporal.PlainDate): Temporal.PlainDate {
+  const from = taskDate && taskDate.until(today, { largestUnit: 'days' }).days < 0 ? taskDate : today;
+  return from.add({ days: 1 });
 }

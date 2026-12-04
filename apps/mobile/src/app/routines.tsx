@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -92,6 +92,9 @@ export default function Routines() {
   const actions = useHabitActions();
   const [category, setCategory] = useState(galleryCategories[0].title);
   const scrollRef = useRef<ScrollViewInstance>(null);
+  const added = useRef(new Set<string>());
+  // Once the list has the new habit, `owned` speaks for it (and a habit deleted since can be added again).
+  useEffect(() => { added.current.clear(); }, [habits]);
   const owned = useMemo(
     () => new Set((habits ?? []).filter((habit) => !habit.archived_at).map((habit) => routineKey(habit.name))),
     [habits],
@@ -119,10 +122,12 @@ export default function Routines() {
   }, [owned]);
 
   const quickAdd = useCallback((routine: Routine) => {
-    if (owned.has(routineKey(routine.name))) {
+    // `owned` only catches up once the new habit is in the list, so a quick second tap is caught here.
+    if (owned.has(routineKey(routine.name)) || added.current.has(routineKey(routine.name))) {
       showToast('이미 추가된 습관입니다.');
       return;
     }
+    added.current.add(routineKey(routine.name));
     const timeOfDay = inferTimeOfDay(routine);
     const id = actions.create({
       name: routine.name,
@@ -141,6 +146,7 @@ export default function Routines() {
       actionLabel: '실행 취소',
       onAction: () => {
         haptic.light();
+        added.current.delete(routineKey(routine.name));
         deleteHabitMeta(id);
         actions.remove(id);
       },

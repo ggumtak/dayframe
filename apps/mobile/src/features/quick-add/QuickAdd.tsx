@@ -42,6 +42,7 @@ import { elevation, radius, space, type, useTheme } from '@/theme';
 
 import { HighlightInput, type PillPalette } from './HighlightInput';
 import { parseErrorMessage } from './messages';
+import { onShownDay } from './shownDay';
 import {
   activeMention, applyMention, applyPriority, applyProject, applyScheduleWord, matchNames, parseChecklistLines,
   removeTokens, toggleTag,
@@ -293,7 +294,11 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
   }, [defaults.dueDate, todayDate]);
   const defaultLabel = datePhrase(defaultDate, todayDate);
-  const draftPlainDate = draft?.due_at ? dueDate({ due_at: draft.due_at, timezone }) : (defaultsToToday && !undated ? defaultDate : null);
+  /** The day 할 일 shows when it is not today (a time typed without a date goes there), else null. */
+  const shownDay = defaults.dueDate ? defaultDate : null;
+  const typedDate = !!analysis?.tokens.some((token) => token.kind === 'date');
+  const draftDue = onShownDay(draft?.due_at ?? null, draft?.all_day ?? true, typedDate, shownDay, timezone);
+  const draftPlainDate = draftDue ? dueDate({ due_at: draftDue, timezone }) : (defaultsToToday && !undated ? defaultDate : null);
 
   useEffect(() => {
     const length = defaults.initialText?.length ?? 0;
@@ -390,7 +395,13 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     if (!plainText) {
       try {
         const res = analyzeTask({ text: rawLine, timezone });
-        if (res.task.title) parsedLine = res.task;
+        if (res.task.title) {
+          // On another day of 할 일, a time typed without a date is on that day.
+          parsedLine = {
+            ...res.task,
+            due_at: onShownDay(res.task.due_at, res.task.all_day, res.tokens.some((token) => token.kind === 'date'), shownDay, timezone),
+          };
+        }
       } catch {
         // Fall back to plain title when line contains non-schedule text.
       }
@@ -504,7 +515,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
     const title = plainTitle || parsed!.title;
     const fallbackToday = !(parsed?.due_at) && defaultsToToday && !undated;
-    const due_at = fallbackToday ? instantFor(defaultDate, null, timezone) : parsed?.due_at ?? null;
+    const parsedDue = onShownDay(parsed?.due_at ?? null, parsed?.all_day ?? true, typedDate, shownDay, timezone);
+    const due_at = fallbackToday ? instantFor(defaultDate, null, timezone) : parsedDue;
     const allDay = fallbackToday ? true : (parsed?.all_day ?? true);
     const isTimed = !!due_at && !allDay;
     const matchedProj = parsed?.project ? projects?.find((p) => p.name.toLowerCase() === parsed.project!.toLowerCase()) : undefined;

@@ -176,9 +176,12 @@ function describeAction(
     const reminder = action.habitReminderTime && action.habitReminderTime !== 'off'
       ? `${formatClock(action.habitReminderTime, timeFormat)} 알림`
       : null;
+    // Adding one more habit by a name already in use makes two habits; say so before it is applied.
+    const title = action.title?.trim();
+    const taken = !!title && [...habitById.values()].some((habit) => habit.name.trim() === title);
     return {
       title: action.title ?? '새 습관',
-      detail: [cadence, reminder].filter(Boolean).join(' · '),
+      detail: [cadence, reminder, taken ? '같은 이름의 습관 있음' : null].filter(Boolean).join(' · '),
       priority: null,
       subtasks: [],
       danger: false,

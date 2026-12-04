@@ -44,6 +44,19 @@ export function habitLook(name: string, stored?: HabitLook): HabitLook {
   return presetLook(name) ?? NO_LOOK;
 }
 
+/**
+ * The ids of habits that share their name with another of `habits` (two "안키 25분"). They are separate habits and are
+ * listed as such; where they are listed, they also show when they began, so they can be told apart.
+ */
+export function sharedNameIds(habits: readonly { id: string; name: string }[]): Set<string> {
+  const byName = new Map<string, Set<string>>();
+  for (const habit of habits) {
+    const key = habit.name.trim();
+    byName.set(key, (byName.get(key) ?? new Set()).add(habit.id));
+  }
+  return new Set([...byName.values()].filter((group) => group.size > 1).flatMap((group) => [...group]));
+}
+
 /** "11월 1일 시작" in the given year, "2025년 11월 1일 시작" otherwise; the raw text when it is not a YYYY-MM-DD date. */
 export function startDateLabel(isoDate: string, currentYear: number): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate);

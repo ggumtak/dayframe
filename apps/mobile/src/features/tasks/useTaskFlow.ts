@@ -4,14 +4,19 @@ import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { hideTasks, nextDueAfterComplete, nextPosition, unhideTasks, useTaskActions, withDescendants } from '@/data/tasks';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
-import { dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
+import { dueDate, dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
+import { datePhrase } from '@/lib/occurrences';
 import { josa } from '@/lib/josa';
 import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
-import { scheduleUndo } from './scheduleUndo';
+import { completionPlan } from './completionPlan';
+import { deferDelete } from './pendingDeletes';
+import { postponeTarget, scheduleUndo, timeChangeScope } from './scheduleUndo';
 import { followersOf } from './taskChain';
 import { taskLinks } from './taskLinks';
+
+export { timeChangeScope };
 
 /** Formats minutes past midnight as `HH:MM:00` for `recurrence_local_time`. */
 export function localTimeString(minutes: number): string {
@@ -39,14 +44,9 @@ export function toMarkdownChecklist(task: Task, openSubtasks: Task[], completedS
   return lines.join('\n');
 }
 
-/** Every open task nested under `id` (not `id` itself). */
-function openTasksUnder(openTasks: Task[], id: string): Task[] {
-  const ids = withDescendants(openTasks, id);
-  ids.delete(id);
-  return openTasks.filter((item) => ids.has(item.id));
-}
-
 export interface RescheduleOptions {
+  /** A repeating task gets the new time for this occurrence only (see `timeChangeScope`). */
+  occurrenceOnly?: boolean;
   durationMinutes?: number | null;
   toastMessage?: string;
   /** No toast: the caller shows one of its own (for a batch, or with its own wording) and runs the returned undo. */
@@ -73,17 +73,14 @@ export function useTaskFlow() {
 
   /** `onUndo` runs after the toast's 실행 취소 has reopened the task, for a screen that showed it as done. */
   const complete = useCallback((task: Task, options?: { onUndo?: () => void }) => {
-    const completedChildren = (queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [])
-      .filter((item) => item.parent_task_id === task.id);
-    // A one-off parent takes its open subtasks with it, so none is left loose in 미분류; one undo reopens them all.
+    // A one-off parent takes its open subtasks with it, so none is left loose in 미분류; a recurring checklist (weekly
+    // packing, a review) resets its completed subtasks for the next round. One undo puts all of it back.
     const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
-    const openDescendants = task.recurrence_rule ? [] : openTasksUnder(openTasks, task.id);
-    actions.complete(task);
-    for (const child of openDescendants) actions.complete(child);
-    if (task.recurrence_rule) {
-      // Recurring checklists (e.g. weekly packing/review) automatically reset completed subtasks for the next cycle.
-      for (const child of completedChildren) actions.reopen(child);
-    }
+    const plan = completionPlan([task], openTasks, queryClient.getQueryData<Task[]>(keys.completedTasks) ?? []);
+    const openDescendants = plan.complete.slice(1);
+    const completedChildren = plan.reopen;
+    for (const item of plan.complete) actions.complete(item);
+    for (const child of completedChildren) actions.reopen(child);
     const next = nextDueAfterComplete(task);
     const when = next ? formatDue({ due_at: next, timezone: task.timezone, all_day: task.all_day }, getPersonalPrefs().timeFormat) : null;
     const message = !task.recurrence_rule
@@ -100,6 +97,8 @@ export function useTaskFlow() {
       onAction: () => {
         uncomplete(task, task.due_at);
         for (const child of openDescendants) uncomplete(child, child.due_at);
+        // The checklist's subtasks were reopened for the next round: checked again, as they were.
+        for (const child of completedChildren) actions.complete(child);
         options?.onUndo?.();
       },
     });
@@ -109,10 +108,15 @@ export function useTaskFlow() {
     // Hide now, delete when the toast leaves, so "undo" never has to recreate anything.
     const ids = [...withDescendants(queryClient.getQueryData<Task[]>(keys.tasks) ?? [], task.id)];
     hideTasks(ids);
+    // Remembered until the toast closes, so a delete cut short by the app closing is finished on the next start.
+    const pending = deferDelete([task.id], actions.remove);
     showToast(ids.length > 1 ? `하위 작업 ${ids.length - 1}개와 함께 삭제했습니다.` : '삭제했습니다.', {
       actionLabel: '실행 취소',
-      onAction: () => unhideTasks(ids),
-      onDismiss: () => actions.remove(task.id),
+      onAction: () => {
+        pending.undo();
+        unhideTasks(ids);
+      },
+      onDismiss: pending.commit,
     });
   }, [actions]);
 
@@ -157,13 +161,20 @@ export function useTaskFlow() {
     let movedDueAt: string | null = null;
     let movedAllDay = task.all_day;
     let usedPreserve = false;
+    const scope = date ? timeChangeScope(task, timeChanged, minutes, !!options?.occurrenceOnly) : 'series';
+    if (scope === 'refuse') {
+      showToast('반복하는 종일 할 일은 이날만 시간을 정할 수 없어요.');
+      return () => {};
+    }
 
-    if (date && task.recurrence_rule && task.due_at && !timeChanged) {
+    if (date && task.recurrence_rule && task.due_at && (!timeChanged || scope === 'occurrence')) {
       usedPreserve = true;
-      movedDueAt = task.recurrence_local_time
-        ? date.toZonedDateTime({ timeZone: task.timezone, plainTime: task.recurrence_local_time }).toInstant().toString()
-        : instantFor(date, currentMinutes, task.timezone);
-      movedAllDay = currentMinutes === null;
+      movedDueAt = scope === 'occurrence'
+        ? instantFor(date, minutes ?? null, task.timezone)
+        : task.recurrence_local_time
+          ? date.toZonedDateTime({ timeZone: task.timezone, plainTime: task.recurrence_local_time }).toInstant().toString()
+          : instantFor(date, currentMinutes, task.timezone);
+      movedAllDay = scope === 'occurrence' ? false : currentMinutes === null;
       actions.update(task.id, { due_at: movedDueAt, expected_due_at: task.due_at, preserve_recurrence: true });
       if (durationChanged) {
         actions.update(task.id, { duration_minutes: options?.durationMinutes ?? null });
@@ -235,7 +246,10 @@ export function useTaskFlow() {
   }, [actions]);
 
   const postpone = useCallback((task: Task) => {
-    reschedule(task, logicalToday(task.timezone, getPersonalPrefs().dayStartHour).add({ days: 1 }), undefined, { toastMessage: '내일로 옮겼습니다.' });
+    const today = logicalToday(task.timezone, getPersonalPrefs().dayStartHour);
+    const target = postponeTarget(dueDate(task), today);
+    const word = datePhrase(target, today);
+    reschedule(task, target, undefined, { toastMessage: `${word}${josa(word, '으로/로')} 옮겼습니다.` });
   }, [reschedule]);
 
   const skipOccurrence = useCallback((task: Task) => {

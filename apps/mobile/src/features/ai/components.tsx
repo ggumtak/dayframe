@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { type ReactNode, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, EmptyState, Header, Icon, type IconName, IconButton, Loading, safeBack, Screen, Txt } from '@/components/ui';
@@ -29,10 +29,14 @@ export function AiScreen({ title, subtitle, right, children, footer, scroll = tr
       <Header
         title={title} subtitle={subtitle} right={right}
         left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
-      {scroll ? (
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>{children}</ScrollView>
-      ) : <View style={{ flex: 1 }}>{children}</View>}
-      {footer && hasKey ? <View style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background, paddingBottom: space.lg + insets.bottom }]}>{footer}</View> : null}
+      {/* Edge to edge, Android no longer shrinks the window for the keyboard: the body and the pinned footer (an input
+          and 보내기 on 자유 부탁) move up above it here, as on the task screen. */}
+      <KeyboardAvoidingView behavior="padding" style={styles.fill}>
+        {scroll ? (
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>{children}</ScrollView>
+        ) : <View style={styles.fill}>{children}</View>}
+        {footer && hasKey ? <View style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background, paddingBottom: space.lg + insets.bottom }]}>{footer}</View> : null}
+      </KeyboardAvoidingView>
     </Screen>
   );
 }
@@ -174,6 +178,7 @@ export function NoteCard({ icon = 'message-circle', children }: { icon?: IconNam
 }
 
 const styles = StyleSheet.create({
+  fill: { flex: 1 },
   stepper: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.md, paddingLeft: space.md, minHeight: 48 },
   body: { paddingHorizontal: space.lg, paddingBottom: space.xxl, gap: space.md, flexGrow: 1 },
   footer: { paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.lg, borderTopWidth: StyleSheet.hairlineWidth, gap: space.sm },

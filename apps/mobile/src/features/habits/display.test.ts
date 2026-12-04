@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { habitLook, presetLook, startDateLabel } from './display.ts';
+import { habitLook, presetLook, sharedNameIds, startDateLabel } from './display.ts';
 import { routineGroups } from './routines.ts';
 
 test('presetLook finds a gallery preset by name, ignoring spaces and case', () => {
@@ -31,4 +31,13 @@ test('startDateLabel formats like the rest of the app and drops this year', () =
   assert.equal(startDateLabel('2026-11-01', 2026), '11월 1일 시작');
   assert.equal(startDateLabel('2025-03-09', 2026), '2025년 3월 9일 시작');
   assert.equal(startDateLabel('soon', 2026), 'soon 시작');
+});
+
+test('sharedNameIds names every habit whose name another habit also has, and nothing else', () => {
+  const habits = [
+    { id: 'a', name: '안키 25분' }, { id: 'b', name: '안키 25분 ' }, { id: 'c', name: '안키 25분' },
+    { id: 'd', name: '낮잠' }, { id: 'd', name: '낮잠' },
+  ];
+  assert.deepEqual([...sharedNameIds(habits)].sort(), ['a', 'b', 'c']);
+  assert.equal(sharedNameIds([]).size, 0);
 });

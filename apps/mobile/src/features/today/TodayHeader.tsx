@@ -38,13 +38,14 @@ export function TodayHeader({
   const { colors } = useTheme();
   const weekday = weekdayName(date);
   const spoken = `${date.month}월 ${date.day}일 ${weekday}요일`;
-  // On a narrow phone another day's bar also holds 오늘: the date reads 12/4 금 and the day chip keeps only its icon.
+  // Another day's bar also holds 오늘, so its date reads 12/4 금; on a narrow phone the day chip keeps only its icon.
   const { width } = useWindowDimensions();
+  const shortDate = !isToday;
   const compact = !isToday && width < 400;
   return (
     <View>
       <Header
-        menu title="할 일" subtitle={compact ? `${date.month}/${date.day} ${weekday}` : `${date.month}월 ${date.day}일 ${weekday}`}
+        menu title="할 일" subtitle={shortDate ? `${date.month}/${date.day} ${weekday}` : `${date.month}월 ${date.day}일 ${weekday}`}
         titleLabel={`할 일, ${isToday ? '오늘, ' : ''}${spoken}`}
         onSubtitlePress={onPickDate} subtitleLabel={`${spoken}, 날짜 고르기`}
         accessory={(

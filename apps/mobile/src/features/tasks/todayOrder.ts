@@ -74,11 +74,15 @@ export const isHabitKey = (key: string) => key.startsWith(HABIT_KEY_PREFIX);
 
 /**
  * The 직접 정렬 order to save after a drop: everything on screen in its displayed order (`visibleIds`), with the slots of
- * the list that was dragged (`droppedIds`) taken by its new order. Tasks no longer on screen are forgotten. Habits not on
- * screen now (not scheduled for today, skipped) keep their place from the `previous` order, right after the key they
- * followed there, so a habit of every other day comes back where the owner put it; they are few, so the order stays small.
+ * the list that was dragged (`droppedIds`) taken by its new order. Keys of the `previous` order that are not on screen
+ * keep their place, right after the key they followed there: habits (not scheduled for the day shown, skipped) and the
+ * tasks `kept` says still exist (open tasks of other days: one order serves every day 할 일 shows, so a drop on
+ * tomorrow must not wipe today's). Tasks that are gone (completed, deleted) are forgotten, so the order stays small.
  */
-export function orderAfterDrop(visibleIds: readonly string[], droppedIds: readonly string[], previous: readonly string[] = []): string[] {
+export function orderAfterDrop(
+  visibleIds: readonly string[], droppedIds: readonly string[], previous: readonly string[] = [],
+  kept: (key: string) => boolean = () => false,
+): string[] {
   const seen = new Set<string>();
   const unique = visibleIds.filter((id) => (seen.has(id) ? false : (seen.add(id), true)));
   const missing = droppedIds.filter((id) => !seen.has(id));
@@ -89,7 +93,7 @@ export function orderAfterDrop(visibleIds: readonly string[], droppedIds: readon
   for (const key of previous) {
     if (present.has(key)) {
       anchor = key;
-    } else if (isHabitKey(key) && !after.get(anchor)?.includes(key)) {
+    } else if (isHabitKey(key) || kept(key)) {
       after.set(anchor, [...(after.get(anchor) ?? []), key]);
       present.add(key);
     }
