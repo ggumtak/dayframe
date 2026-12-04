@@ -56,3 +56,22 @@ test('daily and weekly habits share one %, future days and days before a start a
 test('no habits, no bars', () => {
   assert.deepEqual(weekHabitSummary([], () => [], monday, wednesday), { bars: [], pct: 0 });
 });
+
+test('a day a habit is not for is no miss, and a habit not for today still counts on the days it was for', () => {
+  // Work days only: Monday and Tuesday done, Wednesday (set as a day off) not for it, and no auto mark yet.
+  const workOnly = { ...daily, id: 'work' };
+  const restOnly = { ...daily, id: 'rest' };
+  const logs: Record<string, HabitLog[]> = { work: [log('work', '2026-11-23'), log('work', '2026-11-24')], rest: [log('rest', '2026-11-25')] };
+  const isWork = (date: string) => date !== '2026-11-25';
+  const scheduled = (habit: { id: string }, date: string) => (habit.id === 'work' ? isWork(date) : !isWork(date));
+  const { bars, pct } = weekHabitSummary([workOnly, restOnly], (habit) => logs[habit.id], monday, wednesday, scheduled);
+  assert.equal(pct, 100);
+  assert.deepEqual(bars.slice(0, 3).map((bar) => [bar.met, bar.eligible]), [[1, 1], [1, 1], [1, 1]]);
+  // Checked in on a day it was not for: on that day's bar, never a miss in the %.
+  const extra = { work: [...logs.work, log('work', '2026-11-25')], rest: logs.rest };
+  const withExtra = weekHabitSummary([workOnly, restOnly], (habit) => extra[habit.id], monday, wednesday, scheduled);
+  assert.equal(withExtra.pct, 100);
+  assert.deepEqual([withExtra.bars[2].met, withExtra.bars[2].eligible], [2, 2]);
+  // Without the schedule (as before), the work habit's day off read as a miss.
+  assert.equal(weekHabitSummary([workOnly], (habit) => logs[habit.id], monday, wednesday).pct, 67);
+});

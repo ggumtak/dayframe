@@ -13,7 +13,7 @@ import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habi
 import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitGroups, habitTimeGroup, placeHabits } from '@/features/habits/layout';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
-import { habitDayStatus, type HabitKindFilter, habitsTabView, weekdaysLabel } from '@/features/habits/schedule';
+import { habitDayStatus, type HabitKindFilter, habitsTabView, scheduledOn, weekdaysLabel } from '@/features/habits/schedule';
 import { routineSteps, WAKE } from '@/features/habits/chain';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
@@ -21,7 +21,7 @@ import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
 import { DAY_KIND_LABEL, habitApplies } from '@/features/dayType/model';
-import { useDayKind } from '@/features/dayType/store';
+import { dayTypes, kindOfDate, useDayKind } from '@/features/dayType/store';
 import { deviceTimeZone, logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
@@ -83,7 +83,11 @@ export default function Habits() {
   const offByWeekday = (habit: Habit) => habitApplies(habitMeta[habit.id]?.days, dayKind);
   const restingTitle = kindFilter !== 'all' || resting.some(offByWeekday) ? '오늘 아닌 습관'
     : dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관';
-  const details = useHabitDetails(habits);
+  // Today's habits and those listed apart: the week strip counts each on the days it is for (not only today's).
+  const kept = useMemo(() => [...habits, ...resting], [habits, resting]);
+  const details = useHabitDetails(kept);
+  const dayTypeState = dayTypes.useValue();
+  const kindOf = useMemo(() => kindOfDate(dayTypeState), [dayTypeState]);
 
   const habitDateFor = (habit: Habit) => logicalToday(habit.timezone, prefs.dayStartHour).toString();
 
@@ -98,8 +102,11 @@ export default function Habits() {
   const nowKey = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
   const nowDay = useMemo(() => Temporal.PlainDate.from(nowKey), [nowKey]);
   const { bars: weeklySummary, pct: weeklyPct } = useMemo(
-    () => weekHabitSummary(habits, (habit) => details.get(habit.id)?.logs ?? NO_LOGS, weekStart(nowDay, prefs.startOfWeek), nowDay),
-    [habits, details, nowDay, prefs.startOfWeek],
+    () => weekHabitSummary(
+      kept, (habit) => details.get(habit.id)?.logs ?? NO_LOGS, weekStart(nowDay, prefs.startOfWeek), nowDay,
+      (habit, date) => scheduledOn(habit, habitMeta[habit.id], date, kindOf(date)),
+    ),
+    [kept, details, nowDay, prefs.startOfWeek, habitMeta, kindOf],
   );
 
   const selectedBar = useMemo(
