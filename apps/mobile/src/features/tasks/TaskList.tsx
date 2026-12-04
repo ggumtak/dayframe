@@ -453,7 +453,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: space.lg, paddingRight: space.lg,
     minHeight: 38, paddingVertical: 5, borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  addSubInput: { flex: 1, paddingVertical: 4 },
+  addSubInput: { flex: 1, paddingVertical: 4, textAlignVertical: 'center' },
   addSubSubmit: {
     width: 28, height: 28, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center',
   },

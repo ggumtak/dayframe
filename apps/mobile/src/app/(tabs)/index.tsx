@@ -1,9 +1,9 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, RefreshControl, type ScrollViewInstance, Share, StyleSheet, View,
+  KeyboardAvoidingView, type ScrollViewInstance, Share, StyleSheet, View,
 } from 'react-native';
-import { ScrollView } from 'react-native-gesture-handler';
+import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import Animated, { FadeIn, SlideInLeft, SlideInRight } from 'react-native-reanimated';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
@@ -25,7 +25,7 @@ import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor,
   useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
-import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { FAB_CLEARANCE, FAB_MARGIN, FAB_SIZE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { RoutineBar } from '@/features/routineRun/RoutineBar';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
@@ -104,11 +104,13 @@ export default function Today() {
   const [planning, setPlanning] = useState(false);
   const [planInitialTab, setPlanInitialTab] = useState<'overdue' | 'suggest' | undefined>(undefined);
   const selection = useTaskSelection();
-  const { selectedIds } = selection;
+  const { selectedIds, selecting } = selection;
   const [refreshing, setRefreshing] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
   // Sortable rows lock this ScrollView while one is held (Android would otherwise take the finger for scrolling).
-  const { context: sortScroll, scrollEnabled, onScroll, onLayout: onScrollLayout, onContentSizeChange } = useSortScroll(scrollRef);
+  const { context: sortScroll, scrollEnabled, onScroll, onLayout: onScrollLayout, onContentSizeChange, resetScroll } = useSortScroll(scrollRef, {
+    edgeInsets: { bottom: selecting ? 0 : FAB_SIZE + FAB_MARGIN },
+  });
   useTabScrollTop('index', scrollRef);
   const { data: projects } = useProjects();
 
@@ -121,6 +123,9 @@ export default function Today() {
   // it was picked on, so the screen is back on today after midnight (or the day-start hour) and on every cold start.
   const [picked, setPicked] = useState<{ day: string; on: string } | null>(null);
   const dayIso = picked && picked.on === todayIso ? picked.day : todayIso;
+  useEffect(() => {
+    resetScroll();
+  }, [dayIso, mainView, resetScroll]);
   const day = useMemo(() => Temporal.PlainDate.from(dayIso), [dayIso]);
   const isToday = dayIso === todayIso;
   // 오늘의 핵심 and 저녁 marks are today's: another day's rows do not wear them.
@@ -187,9 +192,6 @@ export default function Today() {
   // The + button adds to the day shown.
   useScreenDefaults({ dueToday: true, dueDate: isToday ? undefined : dayIso });
 
-  // Selection mode: Android back clears the selection first, and leaving the tab clears it (useTaskSelection).
-  const { selecting } = selection;
-
   const smartNowMs = sort === 'smart' ? minute * 60_000 : 0;
   const savedOrder = todayOrder.useValue();
   // In 직접 정렬 the list waits (a moment, on a cold start) for the saved order, rather than drawing the automatic one and
@@ -238,6 +240,21 @@ export default function Today() {
   const links = taskLinks.useValue();
   const { chain, waitLabels } = useMemo(() => {
     const habitById = new Map(activeHabits.map(habit => [habit.id, habit]));
+    const doneTaskIds = new Set(done.map((item) => item.completion.task.id));
+    // Ignore orphan links whose parent was deleted, archived, or not scheduled today so they never hijack 지금.
+    const activeLinks: Record<string, TaskLink> = {};
+    for (const task of allVisibleToday) {
+      const link = links[task.id];
+      if (!link) continue;
+      if (link.kind === 'habit') {
+        const status = habitStatus.get(link.id);
+        if (habitById.has(link.id) && (status === 'open' || status === 'done')) {
+          activeLinks[task.id] = link;
+        }
+      } else if (byId.has(link.id) || doneTaskIds.has(link.id)) {
+        activeLinks[task.id] = link;
+      }
+    }
     const blocks = (link: TaskLink) => {
       // A habit skipped today, or not for today, holds nothing up.
       if (link.kind === 'habit') return habitStatus.get(link.id) === 'open';
@@ -245,16 +262,16 @@ export default function Today() {
       const parent = byId.get(link.id);
       return !!parent && !(parent.recurrence_rule && dueBucket(parent) === 'upcoming');
     };
-    const chain = chainStatuses(allVisibleToday.map(taskId), links, blocks);
+    const chain = chainStatuses(allVisibleToday.map(taskId), activeLinks, blocks);
     const waitLabels = new Map<string, string>();
     for (const [id, status] of chain) {
-      const link = links[id];
+      const link = activeLinks[id];
       if (status !== 'waiting' || !link) continue;
       const name = link.kind === 'habit' ? habitById.get(link.id)?.name : byId.get(link.id)?.title;
       if (name) waitLabels.set(id, name + ' 완료 후');
     }
     return { chain, waitLabels };
-  }, [activeHabits, habitStatus, byId, allVisibleToday, links]);
+  }, [activeHabits, habitStatus, byId, done, allVisibleToday, links]);
 
   const manual = sort === 'manual';
   // Grouped views keep their sections: pinned MITs above the groups, 저녁 below them.
@@ -275,8 +292,8 @@ export default function Today() {
   // The flat list: today's tasks and (오늘 화면 습관 표시 = 할 일 목록) its habits, one sortable order. Selection shows the
   // tasks alone.
   const todayEntries = useMemo(
-    () => grouped ? [] : arrangeTodayEntries(todayList, selecting ? NO_HABITS : listHabits, manual ? savedOrder : null),
-    [grouped, todayList, selecting, listHabits, manual, savedOrder],
+    () => grouped ? [] : arrangeTodayEntries(todayList, selecting ? NO_HABITS : listHabits, manual ? savedOrder : null, links),
+    [grouped, todayList, selecting, listHabits, manual, savedOrder, links],
   );
 
   // Every row of the list view in the order it is shown, folded groups included (a drop saves the whole order).
@@ -306,6 +323,18 @@ export default function Today() {
     setSort(next);
     if (next === 'manual' && grouping !== 'none') setGrouping('none');
   }, [setSort, grouping, setGrouping]);
+  const resetManualOrder = useCallback(() => {
+    const previousOrder = todayOrder.get();
+    todayOrder.set([]);
+    setSort('schedule');
+    showToast('기본 순서로 되돌렸습니다.', {
+      actionLabel: '실행 취소',
+      onAction: () => {
+        todayOrder.set(previousOrder);
+        setSort('manual');
+      },
+    });
+  }, [setSort]);
 
   const visibleListTasks = useMemo(() => {
     if (mainView !== 'list') return [];
@@ -539,7 +568,7 @@ export default function Today() {
         onContentSizeChange={onContentSizeChange}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} enabled={scrollEnabled} tintColor={colors.accent} colors={[colors.accent]} />}>
         {isError && tasks.length === 0 ? (
           <EmptyState
             icon="cloud-off" title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."
@@ -661,24 +690,23 @@ export default function Today() {
       </Sheet>
       <DayKindCalendarSheet visible={dayKindsOpen} onClose={() => setDayKindsOpen(false)} initial={day} />
 
-      {menuOpen ? (
-        <TodayMenu
-          visible onClose={() => setMenuOpen(false)}
-          view={mainView} views={twoPane ? ['list', 'matrix'] : ['list', 'timeline', 'matrix']} onView={switchView}
-          grouping={grouping} onGrouping={setGrouping} sort={sort} onSort={chooseSort}
-          habitsPosition={prefs.todayHabitsPosition} onHabitsPosition={(todayHabitsPosition) => setPersonalPrefs({ todayHabitsPosition })}
-          hasHabits={hasHabits}
-          onSearch={() => router.push('/search')}
-          onPlan={() => openPlanning()}
-          onDefer={isToday && nowHour >= 18 && remaining > 0 ? deferRemainingToTomorrow : undefined}
-          onSelect={mainView === 'list' && (selecting || allVisibleToday.length > 1) ? () => {
-            haptic.tap();
-            if (selecting) clearSelection();
-            else selection.enter();
-          } : undefined}
-          selecting={selecting}
-          onShare={shareToday} dayLabel={dayLabel} />
-      ) : null}
+      <TodayMenu
+        visible={menuOpen} onClose={() => setMenuOpen(false)}
+        view={mainView} views={twoPane ? ['list', 'matrix'] : ['list', 'timeline', 'matrix']} onView={switchView}
+        grouping={grouping} onGrouping={setGrouping} sort={sort} onSort={chooseSort}
+        onResetManualOrder={sort === 'manual' ? resetManualOrder : undefined}
+        habitsPosition={prefs.todayHabitsPosition} onHabitsPosition={(todayHabitsPosition) => setPersonalPrefs({ todayHabitsPosition })}
+        hasHabits={hasHabits}
+        onSearch={() => router.push('/search')}
+        onPlan={() => openPlanning()}
+        onDefer={isToday && nowHour >= 18 && remaining > 0 ? deferRemainingToTomorrow : undefined}
+        onSelect={mainView === 'list' && (selecting || allVisibleToday.length > 1) ? () => {
+          haptic.tap();
+          if (selecting) clearSelection();
+          else selection.enter();
+        } : undefined}
+        selecting={selecting}
+        onShare={shareToday} dayLabel={dayLabel} />
     </Screen></TaskSelectionContext.Provider>
   );
 }

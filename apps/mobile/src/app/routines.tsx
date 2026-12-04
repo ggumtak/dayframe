@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Chip, Header, Icon, IconButton, safeBack, Screen, Txt } from '@/components/ui';
 import { useHabitActions, useHabits } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
-import { deleteHabitMeta, type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
+import { type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
 import { galleryCategories, type Routine, routineGroups, routineKey, routineLabel } from '@/features/habits/routines';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { deviceTimeZone } from '@/lib/dates';
@@ -147,7 +147,6 @@ export default function Routines() {
       onAction: () => {
         haptic.light();
         added.current.delete(routineKey(routine.name));
-        deleteHabitMeta(id);
         actions.remove(id);
       },
     });

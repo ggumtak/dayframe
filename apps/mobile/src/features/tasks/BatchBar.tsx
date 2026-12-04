@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
 import { Chip, Divider, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
@@ -8,10 +9,12 @@ import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { hideTasks, unhideTasks, useProjects, useSections, useTaskActions, useTaskIndex, withDescendants } from '@/data/tasks';
 import { AiBreakdownSheet } from '@/features/ai';
+import { orderProjects } from '@/features/drawer/model';
 import { useStartTaskFocus } from '@/features/focus/runtime';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
-import { getPersonalPrefs } from '@/features/settings/prefsStore';
+import { setTaskReminder } from '@/features/reminders/overrides';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, dueMinutes, formatDurationMinutes, instantFor, logicalToday, type PlainDate, weekdayName } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
@@ -19,12 +22,16 @@ import type { Priority, Task, TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { elevation, radius, space, useTheme } from '@/theme';
 
-import { completionPlan } from './completionPlan';
-import { deferDelete } from './pendingDeletes';
 import { changesAny, deletePlan, type FieldSnapshot, resolveSelected, snapshotFields } from './batchUndo';
+import { completionPlan } from './completionPlan';
+import { listColor } from './listColors';
+import { deferDelete } from './pendingDeletes';
 import { priorityLabel } from './priority';
 import { PriorityPicker } from './PriorityPicker';
+import { useProjectMetaMap } from './projectMeta';
 import { ScheduleSheet } from './ScheduleSheet';
+import type { TaskLink } from './taskChain';
+import { taskLinks } from './taskLinks';
 import { type TaskMoreAction, useTaskMoreActions } from './useTaskMoreActions';
 import { schedulePatch, useTaskFlow } from './useTaskFlow';
 import type { TaskSelection } from './useTaskSelection';
@@ -76,7 +83,10 @@ export function BatchBar({
   onSelectAll: () => void;
   onCancel: () => void;
 }) {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { dayStartHour } = usePersonalPrefs();
+  const projectMeta = useProjectMetaMap();
   const { setFabHidden } = useQuickAdd();
   const flow = useTaskFlow();
   const actions = useTaskActions();
@@ -96,7 +106,7 @@ export function BatchBar({
   const single = count === 1 ? selected[0] : null;
   const everything = allSelected ?? (count > 0 && count === totalCount);
   const movable = selected.filter((task) => !task.parent_task_id);
-  const now = logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour);
+  const now = logicalToday(deviceTimeZone(), dayStartHour);
   const tomorrow = now.add({ days: 1 });
   const isWeekendToday = now.dayOfWeek >= 6;
   const weekend = now.add({ days: (6 - now.dayOfWeek + 7) % 7 || 7 });
@@ -173,6 +183,11 @@ export function BatchBar({
               expected_due_at: current?.due_at ?? entry.movedDueAt ?? entry.previous.due_at,
               preserve_recurrence: true,
             });
+            if (entry.previous.occurrence_at) {
+              queryClient.setQueryData<Task[]>(keys.tasks, (list) => list?.map((item) => (
+                item.id === entry.id ? { ...item, occurrence_at: entry.previous.occurrence_at } : item
+              )));
+            }
           } else {
             const revertPatch: TaskPatch = {
               due_at: entry.previous.due_at,
@@ -245,8 +260,25 @@ export function BatchBar({
     haptic.warning();
     const allOpen = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const { rootIds, hiddenIds } = deletePlan(selected, (id) => withDescendants(allOpen, id));
+    const deletedSet = new Set(hiddenIds);
     hideTasks(hiddenIds);
     const pending = deferDelete(rootIds, actions.remove);
+    const commitDelete = () => {
+      pending.commit();
+      taskLinks.set((previous) => {
+        let changed = false;
+        const next: Record<string, TaskLink> = {};
+        for (const [ownerId, link] of Object.entries(previous)) {
+          if (deletedSet.has(ownerId) || (link.kind === 'task' && deletedSet.has(link.id))) {
+            changed = true;
+            continue;
+          }
+          next[ownerId] = link;
+        }
+        return changed ? next : previous;
+      });
+      for (const id of hiddenIds) setTaskReminder(id, null);
+    };
     setSheet(null);
     const nested = hiddenIds.length - rootIds.length;
     showToast(
@@ -259,7 +291,7 @@ export function BatchBar({
           pending.undo();
           unhideTasks(hiddenIds);
         },
-        onDismiss: pending.commit,
+        onDismiss: commitDelete,
       },
     );
     onCancel();
@@ -403,7 +435,12 @@ export function BatchBar({
 
   return (
     <>
-      <View style={[styles.wrap, { backgroundColor: colors.surface, borderColor: colors.border }, elevation(colors, 2)]}>
+      <View
+        style={[
+          styles.wrap,
+          { backgroundColor: colors.surface, borderColor: colors.border, paddingBottom: Math.max(insets.bottom, space.sm) },
+          elevation(colors, 2),
+        ]}>
         <View style={styles.topRow}>
           <Txt variant="smallStrong" tabular>{count}개 선택됨</Txt>
           <View style={{ flex: 1 }} />
@@ -468,11 +505,15 @@ export function BatchBar({
       <Sheet visible={sheet === 'move'} onClose={() => setSheet(null)} title={single ? '옮길 목록' : `옮길 목록 선택 (${movable.length}개)`}>
         <ScrollView style={{ maxHeight: 380 }}>
           <Row icon="inbox" label="미분류" onPress={() => batchMove(null, null, '미분류')} />
-          {(projects ?? []).map((project) => {
-            const projSections = (sections ?? []).filter((s) => s.project_id === project.id);
+          {orderProjects(projects ?? [], projectMeta).map((project) => {
+            const projSections = (sections ?? []).filter((s) => s.project_id === project.id).sort((a, b) => a.position - b.position);
+            const meta = projectMeta[project.id];
             return (
               <View key={project.id}>
-                <Row icon="hash" label={project.name} onPress={() => batchMove(project.id, null, '#' + project.name)} />
+                <Row
+                  leading={<Icon name={meta?.icon ?? 'hash'} size={20} color={listColor(meta?.color, isDark) ?? colors.textMuted} />}
+                  label={project.name}
+                  onPress={() => batchMove(project.id, null, '#' + project.name)} />
                 {projSections.map((section) => (
                   <View key={section.id} style={{ paddingLeft: space.xl }}>
                     <Row
@@ -510,12 +551,11 @@ export function BatchBar({
 
       <ScheduleSheet
         task={scheduling}
-        onClose={() => {
-          // The full date sheet applies its own changes (with undo) and then closes: the selection has done its job.
-          setScheduling(null);
+        onClose={() => setScheduling(null)}
+        onPick={(task, date, minutes, options) => {
+          flow.reschedule(task, date, minutes, options);
           onCancel();
-        }}
-        onPick={flow.reschedule} />
+        }} />
 
       {breakdown ? (
         <AiBreakdownSheet
@@ -555,7 +595,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, paddingVertical: 10,
   },
   actions: {
-    flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 8,
+    flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8,
   },
   btn: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 4 },
 });

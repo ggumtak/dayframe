@@ -1,9 +1,9 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Pressable, RefreshControl, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, View,
+  KeyboardAvoidingView, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, View,
 } from 'react-native';
-import { ScrollView } from 'react-native-gesture-handler';
+import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import Svg, { Circle } from 'react-native-svg';
 
 import { EmptyList } from '@/components/art';
@@ -23,9 +23,10 @@ import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
 import { orderProjects } from '@/features/drawer/model';
-import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { FAB_CLEARANCE, FAB_MARGIN, FAB_SIZE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
+import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { LIST_COLORS, listColor, listColorEntry } from '@/features/tasks/listColors';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
@@ -138,12 +139,14 @@ export default function Inbox() {
   const scrollRef = useRef<ScrollViewInstance>(null);
   useTabScrollTop('inbox', scrollRef);
 
-  // Held rows lock the list's ScrollView while they move and scroll it near the edges (SortableList).
-  const { context: sortScroll, scrollEnabled, onScroll, onLayout: onScrollLayout, onContentSizeChange } = useSortScroll(scrollRef);
-
   // Selection belongs to this screen: Android back leaves it first, and switching tabs ends it (and brings the FAB back).
   const selection = useTaskSelection();
   const { selectedIds, toggle: toggleSelect, start: startSelect, clear: clearSelection } = selection;
+
+  // Held rows lock the list's ScrollView while they move and scroll it near the edges (SortableList).
+  const {
+    context: sortScroll, scrollEnabled, onScroll, onLayout: onScrollLayout, onContentSizeChange, resetScroll,
+  } = useSortScroll(scrollRef, { edgeInsets: { bottom: selectedIds ? 0 : FAB_SIZE + FAB_MARGIN } });
 
   const [editor, setEditor] = useState<{ mode: 'create' } | { mode: 'rename'; id: string } | null>(null);
   const [projectName, setProjectName] = useState('');
@@ -183,6 +186,11 @@ export default function Inbox() {
   const selectedMeta = selected ? projectMeta[selected.id] : undefined;
   const isChecklistProject = !!selected && !!selectedMeta?.checklistMode;
 
+  useEffect(() => {
+    resetScroll(0);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [effectiveScope, resetScroll]);
+
   useScreenDefaults({ projectId: selected?.id ?? null });
 
   const projectSections = useMemo(
@@ -207,12 +215,12 @@ export default function Inbox() {
       const pool = activeSavedFilter.quickFilters.length > 0
         ? applyQuickFilters(allOpenTasks, activeSavedFilter.quickFilters, filterCtx)
         : allOpenTasks;
-      if (activeSavedFilter.query.trim()) {
-        return searchTasks(pool, activeSavedFilter.query, {
+      const matched = activeSavedFilter.query.trim()
+        ? searchTasks(pool, activeSavedFilter.query, {
           projectNames, tagNames, subtaskProgress, nowMs, dayStartHour: prefs.dayStartHour,
-        });
-      }
-      return pool;
+        })
+        : pool;
+      return withoutNestedSubtasks(matched);
     }
     if (effectiveScope === 'all') return roots;
     return roots.filter((task) => task.project_id === (selected?.id ?? null));
@@ -630,7 +638,8 @@ export default function Inbox() {
   );
 
   const anySheetOpen = pickingSort || projectMenu || savedViewMenu || listMenu || pickingSavedFilter || showTemplates || pickingDoneWindow
-    || !!editor || !!sectionEditor || !!managingSection || confirmDelete || !!triageIds
+    || !!editor || !!sectionEditor || !!managingSection || confirmDelete
+    || !!confirmSectionDelete || !!confirmFilterDelete || managingTags || !!triageIds
     || !!sheets.scheduling || !!sheets.menu;
 
   const cursor = useListCursor(visibleTasks, taskIdOf, {
@@ -749,7 +758,7 @@ export default function Inbox() {
       <View style={styles.chipStripRow}>
         <PlainScroll
           horizontal showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingLeft: space.lg, paddingRight: space.sm, gap: space.sm, paddingBottom: space.xs }}
+          contentContainerStyle={{ paddingLeft: space.lg, paddingRight: space.md, gap: space.sm, alignItems: 'center' }}
           style={{ flex: 1 }}>
           <Chip
             icon="layers" label={'전체' + (roots.length ? ' ' + roots.length : '')} selected={effectiveScope === 'all'}
@@ -784,7 +793,8 @@ export default function Inbox() {
             );
           })}
         </PlainScroll>
-        <View style={{ paddingLeft: space.xs, paddingRight: space.md, paddingBottom: space.xs }}>
+        <View style={[styles.addListWrap, { backgroundColor: colors.background }]}>
+          <View style={[styles.chipStripDivider, { backgroundColor: colors.border }]} />
           <IconButton
             name="plus" label="새 목록 만들기" size={18} color={colors.textMuted}
             onPress={openCreate}
@@ -821,6 +831,7 @@ export default function Inbox() {
 
       {isLoading ? <Loading /> : (
         <SortScrollContext.Provider value={sortScroll}>
+        <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView
           ref={scrollRef}
           scrollEventThrottle={16}
@@ -828,8 +839,9 @@ export default function Inbox() {
           onScroll={onScroll}
           onLayout={onScrollLayout}
           onContentSizeChange={onContentSizeChange}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: selectedIds ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
+          refreshControl={<RefreshControl enabled={scrollEnabled} refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
           <View style={styles.cards}>
           {tasks.length === 0 && listFilter !== 'all' ? (
             <EmptyState
@@ -1010,6 +1022,7 @@ export default function Inbox() {
           ) : null}
           </View>
         </ScrollView>
+        </KeyboardAvoidingView>
         </SortScrollContext.Provider>
       )}
 
@@ -1320,13 +1333,14 @@ export default function Inbox() {
         {activeSavedFilter ? (
           <>
             <Row
-              icon="bookmark" label="고정 해제"
+              icon="bookmark" label={activeSavedFilter.pinned ? '고정 해제' : '목록에 고정'}
               onPress={() => {
                 const target = activeSavedFilter;
+                const willPin = !target.pinned;
                 setSavedViewMenu(false);
-                selectScope('inbox');
+                haptic.tap();
                 toggleSavedFilterPin(target.id);
-                showToast(`‘${target.name}’ 고정을 해제했습니다.`);
+                showToast(willPin ? `‘${target.name}’ 필터를 목록에 고정했습니다.` : `‘${target.name}’ 고정을 해제했습니다.`);
               }} />
             <Row
               icon="trash-2" label="필터 삭제" tone="danger"
@@ -1484,17 +1498,17 @@ export default function Inbox() {
         </View>
       </Sheet>
 
-      <Sheet visible={confirmDelete && !!selected} onClose={() => setConfirmDelete(false)} title={`#${selected?.name ?? ''} 삭제`}>
-        <Txt tone="muted" style={{ marginBottom: space.lg }}>
-          {counts.get(selected?.id ?? null)
-            ? `할 일 ${counts.get(selected?.id ?? null)}개가 함께 삭제됩니다.`
-            : '삭제한 목록은 되돌릴 수 없습니다.'}
-        </Txt>
-        <View style={{ gap: space.sm }}>
-          <Button label="삭제" kind="danger" onPress={deleteSelected} />
-          <Button label="취소" kind="secondary" onPress={() => setConfirmDelete(false)} />
-        </View>
-      </Sheet>
+      <ConfirmSheet
+        visible={confirmDelete && !!selected}
+        title={`#${selected?.name ?? ''} 목록을 삭제할까요?`}
+        message={counts.get(selected?.id ?? null)
+          ? `할 일 ${counts.get(selected?.id ?? null)}개가 함께 삭제됩니다.`
+          : '삭제한 목록은 되돌릴 수 없습니다.'}
+        onConfirm={() => {
+          haptic.warning();
+          deleteSelected();
+        }}
+        onClose={() => setConfirmDelete(false)} />
 
       <TaskListSheets sheets={sheets} onStartSelect={startSelect} />
     </Screen></TaskSelectionContext.Provider>
@@ -1544,7 +1558,9 @@ function FilterPill({ label, count, selected, onPress }: { label: string; count?
 
 const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center' },
-  chipStripRow: { flexDirection: 'row', alignItems: 'center' },
+  chipStripRow: { flexDirection: 'row', alignItems: 'center', paddingBottom: space.xs },
+  addListWrap: { flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: space.sm, paddingLeft: space.xs, paddingRight: space.md },
+  chipStripDivider: { width: StyleSheet.hairlineWidth, height: 18 },
   projectChipWrap: { flexDirection: 'row', alignItems: 'center' },
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingTop: 2, paddingBottom: space.xs },
   progressHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

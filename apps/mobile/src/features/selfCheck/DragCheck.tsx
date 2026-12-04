@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocalSearchParams } from 'expo-router';
-import { KeyboardAvoidingView, RefreshControl, type ScrollViewInstance, StyleSheet, View } from 'react-native';
-import { ScrollView } from 'react-native-gesture-handler';
+import { KeyboardAvoidingView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { SortScrollContext, sortableTrace, useSortScroll } from '@/components/SortableList';
 import { SectionCard } from '@/components/ui';
@@ -101,7 +101,7 @@ function DragCheckSurface({ run }: { run: number }) {
             onMomentumScrollEnd={({ nativeEvent }) => log(`scroll run=${run} y=${Math.round(nativeEvent.contentOffset.y)}`)}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.content}
-            refreshControl={<RefreshControl refreshing={false} onRefresh={() => {}} tintColor={colors.accent} colors={[colors.accent]} />}>
+            refreshControl={<RefreshControl enabled={scrollEnabled} refreshing={false} onRefresh={() => {}} tintColor={colors.accent} colors={[colors.accent]} />}>
             <View style={styles.cards}>
               {/* A card above the list, as 지난 일 sits above 할 일's list: the lifted row must draw over it. */}
               <SectionCard title="Earlier" />

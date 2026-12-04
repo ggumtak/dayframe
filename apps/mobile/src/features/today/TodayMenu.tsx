@@ -62,7 +62,7 @@ function ChipGroup<T extends string>({ title, options, value, labels, icons, onC
  * closes the sheet first.
  */
 export function TodayMenu({
-  visible, onClose, view, views, onView, grouping, onGrouping, sort, onSort, habitsPosition, onHabitsPosition, hasHabits,
+  visible, onClose, view, views, onView, grouping, onGrouping, sort, onSort, onResetManualOrder, habitsPosition, onHabitsPosition, hasHabits,
   onSearch, onPlan, onDefer, onSelect, selecting, onShare, dayLabel = '오늘',
 }: {
   /** The day 할 일 shows, as a word (오늘, 내일, 12월 5일), for 공유. */
@@ -76,6 +76,8 @@ export function TodayMenu({
   onGrouping: (grouping: TodayGrouping) => void;
   sort: TodaySort;
   onSort: (sort: TodaySort) => void;
+  /** Resets a saved 직접 정렬 order back to automatic schedule sorting. */
+  onResetManualOrder?: () => void;
   habitsPosition: TodayHabitsPosition;
   onHabitsPosition: (position: TodayHabitsPosition) => void;
   hasHabits: boolean;
@@ -90,6 +92,11 @@ export function TodayMenu({
 }) {
   const { colors } = useTheme();
   const [arrangeOpen, setArrangeOpen] = useState(false);
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) setArrangeOpen(false);
+  }
   const run = (action: () => void) => () => {
     onClose();
     action();
@@ -99,6 +106,9 @@ export function TodayMenu({
     timeline: { label: '타임라인', icon: 'clock' },
     matrix: { label: '매트릭스', icon: 'grid' },
   };
+  const arrangeSummary = grouping === 'none'
+    ? sortLabels[sort]
+    : `${sortLabels[sort]} · ${groupLabels[grouping]}`;
 
   return (
     <Sheet visible={visible} onClose={onClose}>
@@ -119,6 +129,7 @@ export function TodayMenu({
           <>
             <Row
               icon="sliders" label="그룹·정렬"
+              detail={arrangeOpen ? undefined : arrangeSummary}
               trailing={<Icon name={arrangeOpen ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textFaint} />}
               onPress={() => {
                 haptic.tap();
@@ -132,6 +143,11 @@ export function TodayMenu({
                 <ChipGroup
                   title="정렬" options={['schedule', 'smart', 'priority', 'manual'] as const} value={sort}
                   labels={sortLabels} icons={sortIcons} onChange={onSort} />
+                {sort === 'manual' && onResetManualOrder ? (
+                  <View style={styles.chips}>
+                    <Chip icon="rotate-ccw" label="기본 순서로 되돌리기" onPress={run(onResetManualOrder)} />
+                  </View>
+                ) : null}
                 {hasHabits ? (
                   <ChipGroup
                     title="습관" options={TODAY_HABITS_POSITIONS} value={habitsPosition}

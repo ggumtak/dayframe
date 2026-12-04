@@ -242,14 +242,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const ticking = (!!running && !isPaused) || onBreak;
 
   // Hydrate target from a persisted break on cold start so the UI shows what the next round is attached to.
-  const hydratedRestRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (running || !rest) return;
-    if (hydratedRestRef.current === rest.endsAt) return;
-    hydratedRestRef.current = rest.endsAt;
+  const [hydratedRestEndsAt, setHydratedRestEndsAt] = useState<number | null>(null);
+  if (!running && rest && hydratedRestEndsAt !== rest.endsAt) {
+    setHydratedRestEndsAt(rest.endsAt);
     if (rest.taskId) setTargetState({ kind: 'task', id: rest.taskId });
     else if (rest.habitId) setTargetState({ kind: 'habit', id: rest.habitId });
-  }, [running, rest]);
+  }
 
   // Keep `rest.nextFocusMinutes` aligned when Pomodoro default duration changes during a break without an override.
   const prevFocusMinutesRef = useRef(prefs.focusMinutes);

@@ -28,27 +28,42 @@ export function usePromoteSubtask() {
   return useCallback((task: Task) => {
     haptic.success();
     const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
-    const completedParent = (queryClient.getQueryData<Task[]>(keys.completedTasks) ?? []).find((item) => item.id === task.parent_task_id);
+    const completed = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
+    const completedParent = completed.find((item) => item.id === task.parent_task_id);
     const owner = (task.parent_task_id ? byId.get(task.parent_task_id) : undefined) ?? completedParent;
     const input = promotedSubtaskInput(task, owner, rootSiblingsIn(open, owner?.project_id ?? null));
     const copyId = actions.create({ input, tagNames: tagNames.get(task.id) });
     // The server never changes a task's parent, so the original goes once the toast does (hidden until then) and
     // anything nested under it moves along under the copy.
     const nested = open.filter((item) => item.parent_task_id === task.id);
-    for (const child of nested) actions.create({
-      input: {
-        title: child.title, notes: child.notes, priority: child.priority, timezone: child.timezone, position: child.position,
-        parent_task_id: copyId,
-        ...(child.due_at ? { due_at: child.due_at, all_day: child.all_day } : {}),
-        ...(child.duration_minutes ? { duration_minutes: child.duration_minutes } : {}),
-      },
-    });
+    for (const child of nested) {
+      actions.create({
+        input: {
+          title: child.title,
+          notes: child.notes,
+          priority: child.priority,
+          timezone: child.timezone,
+          position: child.position,
+          parent_task_id: copyId,
+          ...(child.due_at ? { due_at: child.due_at, all_day: child.all_day } : {}),
+          ...(child.recurrence_rule ? { recurrence_rule: child.recurrence_rule, recurrence_mode: child.recurrence_mode } : {}),
+          ...(child.recurrence_local_time ? { recurrence_local_time: child.recurrence_local_time } : {}),
+          ...(child.duration_minutes ? { duration_minutes: child.duration_minutes } : {}),
+        },
+        tagNames: tagNames.get(child.id),
+      });
+    }
+    const completedNested = completed.filter((item) => item.parent_task_id === task.id);
     const hidden = [...withDescendants(open, task.id)];
     hideTasks(hidden);
     // The copy exists already; the original is deleted when the toast closes, or on the next start if the app is
     // closed first (never left as a duplicate).
     const pending = deferDelete([task.id], actions.remove);
-    showToast(`‘${task.title}’${josa(task.title, '을/를')} 상위 할 일로 분리했습니다.`, {
+    const baseMessage = `‘${task.title}’${josa(task.title, '을/를')} 상위 할 일로 분리했습니다.`;
+    const message = completedNested.length > 0
+      ? `${baseMessage} (완료된 하위 작업 ${completedNested.length}개 제외)`
+      : baseMessage;
+    showToast(message, {
       actionLabel: '실행 취소',
       // Deleting the copy takes its nested copies with it (the server cascades).
       onAction: () => {
@@ -66,11 +81,24 @@ export function usePromoteSubtask() {
  * Never the parent's TaskMenu, and nothing here deletes without an undo.
  */
 export function SubtaskMenu({ task, onClose }: { task: Task | null; onClose: () => void }) {
-  if (!task) return null;
-  return <SubtaskMenuContent key={task.id} task={task} onClose={onClose} />;
+  const [lastTask, setLastTask] = useState<Task | null>(task);
+  const [openId, setOpenId] = useState(0);
+  const [wasOpen, setWasOpen] = useState(!!task);
+  if (task && !wasOpen) {
+    setWasOpen(true);
+    setOpenId((n) => n + 1);
+    setLastTask(task);
+  } else if (!task && wasOpen) {
+    setWasOpen(false);
+  } else if (task && lastTask?.id !== task.id) {
+    setOpenId((n) => n + 1);
+    setLastTask(task);
+  }
+  if (!lastTask) return null;
+  return <SubtaskMenuContent key={`${lastTask.id}-${openId}`} visible={!!task} task={lastTask} onClose={onClose} />;
 }
 
-function SubtaskMenuContent({ task: opened, onClose }: { task: Task; onClose: () => void }) {
+function SubtaskMenuContent({ visible, task: opened, onClose }: { visible: boolean; task: Task; onClose: () => void }) {
   const { colors } = useTheme();
   const flow = useTaskFlow();
   const actions = useTaskActions();
@@ -132,11 +160,11 @@ function SubtaskMenuContent({ task: opened, onClose }: { task: Task; onClose: ()
       }
       return true;
     },
-    { priority: KEY_PRIORITY.sheet },
+    { priority: KEY_PRIORITY.sheet, enabled: visible },
   );
 
   return (
-    <Sheet visible onClose={onClose}>
+    <Sheet visible={visible} onClose={onClose}>
       <View style={styles.head}>
         <Txt variant="heading" numberOfLines={2}>{task.title}</Txt>
         {parent ? <Txt variant="small" tone="muted" numberOfLines={1}>{'↑ ' + parent.title}</Txt> : null}

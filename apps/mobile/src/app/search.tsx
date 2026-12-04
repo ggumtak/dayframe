@@ -2,9 +2,10 @@ import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput,
+  KeyboardAvoidingView, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput,
   type TextInputInstance, View,
 } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
 
 import { EmptySearch } from '@/components/art';
 import {
@@ -15,6 +16,7 @@ import {
 } from '@/data/tasks';
 import { KEY_PRIORITY, matchesCombo, useInputCapture, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { listColor } from '@/features/tasks/listColors';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { saveFilter } from '@/features/tasks/savedFilters';
@@ -35,6 +37,7 @@ import { CARD_GAP, CARD_INSET, fontFamily, radius, space, type, useTheme } from 
 const RECENT_KEY = 'dayframe-recent-searches-v1';
 const MAX_RECENT = 10;
 const taskId = (task: Task) => task.id;
+const formatSearchToken = (prefix: '#' | '@', name: string) => (/\s/.test(name) ? `${prefix}"${name}"` : `${prefix}${name}`);
 
 const SMART_VIEW_ICONS: IconName[] = ['filter', 'star', 'flag', 'calendar', 'clock', 'zap', 'bookmark', 'inbox'];
 
@@ -83,7 +86,13 @@ export default function Search() {
 
   // The drawer's tags open this screen on `@tag` (`q`).
   const params = useLocalSearchParams<{ q?: string }>();
-  const [query, setQuery] = useState(() => (typeof params.q === 'string' ? params.q : ''));
+  const paramQuery = typeof params.q === 'string' ? params.q : undefined;
+  const [appliedParamQuery, setAppliedParamQuery] = useState(paramQuery);
+  const [query, setQuery] = useState(() => paramQuery ?? '');
+  if (paramQuery !== appliedParamQuery) {
+    setAppliedParamQuery(paramQuery);
+    if (paramQuery !== undefined) setQuery(paramQuery);
+  }
   const [quickFilters, setQuickFilters] = useState<Set<QuickFilterKey>>(() => new Set());
   const [includeCompleted, setIncludeCompleted] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
@@ -170,8 +179,8 @@ export default function Search() {
   const results = useMemo(() => {
     if (!active) return [];
     const pool = quickFilters.size > 0 ? applyQuickFilters(tasks, quickFilters, filterCtx) : tasks;
-    if (query.trim()) return searchTasks(pool, query, searchCtx);
-    return [...pool].sort(bySchedule);
+    const matched = query.trim() ? searchTasks(pool, query, searchCtx) : [...pool].sort(bySchedule);
+    return withoutNestedSubtasks(matched);
   }, [active, query, quickFilters, tasks, filterCtx, searchCtx]);
 
   const completedResults = useMemo(() => {
@@ -359,17 +368,23 @@ export default function Search() {
             accessibilityLabel="검색어"
             placeholderTextColor={colors.textFaint} returnKeyType="search" autoCorrect={false}
             style={[{ fontFamily, flex: 1, minWidth: 0, color: colors.text, fontSize: 15, paddingVertical: 10 }, Platform.select({ web: { outlineStyle: 'none' } as object, default: {} })]} />
-          {active ? (
+          {query.length > 0 || quickFilters.size > 0 ? (
             <IconButton
-              name="x" label="지우기" size={18} color={colors.textMuted}
-              onPress={clearAllFilters} />
+              name="x"
+              label={query.length > 0 ? '검색어 지우기' : '필터 지우기'}
+              size={18}
+              color={colors.textMuted}
+              onPress={() => {
+                if (query.length > 0) setQuery('');
+                else setQuickFilters(new Set());
+              }} />
           ) : null}
         </View>
       </View>
 
       {active ? (
         <View style={{ gap: 6, paddingBottom: space.sm }}>
-          <ScrollView
+          <PlainScroll
             horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ paddingHorizontal: space.lg, gap: 6 }}>
             {filterMeta.map((item) => {
@@ -386,7 +401,7 @@ export default function Search() {
                   onPress={() => toggleQuickFilter(item.key)} />
               );
             })}
-          </ScrollView>
+          </PlainScroll>
           <View style={{ paddingHorizontal: space.lg, flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' }}>
             <Chip
               icon="check-circle" label="완료 포함" selected={includeCompleted}
@@ -469,9 +484,9 @@ export default function Search() {
                           color={listColor(meta?.color, isDark)}
                           label={`${project.name}${count ? ' ' + count : ''}`}
                           onPress={() => {
-                            const q = '#' + project.name + ' ';
-                            setQuery(q);
-                            recordRecent('#' + project.name);
+                            const token = formatSearchToken('#', project.name);
+                            setQuery(token + ' ');
+                            recordRecent(token);
                           }} />
                       );
                     })}
@@ -488,8 +503,9 @@ export default function Search() {
                         key={tag.id} accessibilityRole="button" accessibilityLabel={`@${tag.name} 태그 검색`}
                         onPress={() => {
                           haptic.tap();
-                          setQuery('@' + tag.name);
-                          recordRecent('@' + tag.name);
+                          const token = formatSearchToken('@', tag.name);
+                          setQuery(token + ' ');
+                          recordRecent(token);
                         }}
                         onLongPress={() => {
                           haptic.medium();

@@ -1,7 +1,7 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { BackHandler, Pressable, RefreshControl, type ScrollViewInstance, StyleSheet, View } from 'react-native';
-import { ScrollView } from 'react-native-gesture-handler';
+import { BackHandler, Pressable, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { QuadrantIcon } from '@/components/QuadrantIcon';
 import { Chip, Icon, IconButton, Txt } from '@/components/ui';
@@ -33,14 +33,14 @@ interface QuadrantMeta {
   /** What screen readers hear: the word plus what puts a task there. */
   a11y: string;
   quickAddText: string;
-  dueToday?: boolean;
+  dueToday: boolean;
 }
 
 const QUADRANTS: QuadrantMeta[] = [
   { key: 'q1', title: '먼저', a11y: '먼저 (중요하고 오늘까지)', quickAddText: '오늘 p1 ', dueToday: true },
-  { key: 'q2', title: '계획', a11y: '계획 (중요, 여유 있음)', quickAddText: 'p2 ' },
+  { key: 'q2', title: '계획', a11y: '계획 (중요, 여유 있음)', quickAddText: 'p2 ', dueToday: false },
   { key: 'q3', title: '오늘', a11y: '오늘 (오늘까지)', quickAddText: '오늘 ', dueToday: true },
-  { key: 'q4', title: '나중에', a11y: '나중에', quickAddText: '' },
+  { key: 'q4', title: '나중에', a11y: '나중에', quickAddText: '', dueToday: false },
 ];
 
 /**
@@ -185,7 +185,7 @@ export function EisenhowerView({
           const tone = quadrantTone(colors, meta.key);
           const items = grouped[meta.key];
           return (
-            <View style={[styles.enlarged, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View style={[styles.enlarged, { backgroundColor: colors.surface, borderColor: colors.border }, items.length > 0 && styles.cardBottomPad]}>
               <View style={[styles.cardHead, { backgroundColor: tone.soft }]}>
                 <IconButton name="arrow-left" label="매트릭스로 돌아가기" size={20} color={tone.text} onPress={backToGrid} />
                 <View style={styles.cardTitle} accessible accessibilityRole="header" accessibilityLabel={`${meta.a11y} ${items.length}개`}>
@@ -212,7 +212,13 @@ export function EisenhowerView({
                   const shown = items.slice(0, CARD_ROWS);
                   const more = items.length - shown.length;
                   return (
-                    <View key={meta.key} style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                    <View
+                      key={meta.key}
+                      style={[
+                        styles.card,
+                        { backgroundColor: colors.surface, borderColor: colors.border },
+                        shown.length > 0 && more === 0 && styles.cardBottomPad,
+                      ]}>
                       <View style={[styles.cardHead, { backgroundColor: tone.soft }]}>
                         <Pressable
                           accessibilityRole="button" accessibilityLabel={`${meta.a11y} ${items.length}개, 크게 보기`}
@@ -267,9 +273,13 @@ const styles = StyleSheet.create({
   scopeRow: { flexDirection: 'row', gap: space.sm, paddingHorizontal: space.lg, paddingBottom: space.sm },
   grid: { paddingHorizontal: CARD_INSET, gap: CARD_GAP },
   gridRow: { flexDirection: 'row', gap: CARD_GAP },
-  card: { flex: 1, minWidth: 0, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
-  enlarged: { marginHorizontal: CARD_INSET, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
-  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, paddingRight: 4 },
+  card: { flex: 1, minWidth: 0, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth },
+  cardBottomPad: { paddingBottom: 6 },
+  enlarged: { marginHorizontal: CARD_INSET, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth },
+  cardHead: {
+    flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, paddingRight: 4,
+    borderTopLeftRadius: radius.card, borderTopRightRadius: radius.card,
+  },
   cardTitle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
   cardTitlePad: { paddingLeft: space.md },
   headTitle: { fontWeight: '700' },
@@ -277,5 +287,6 @@ const styles = StyleSheet.create({
   empty: { paddingHorizontal: space.md, paddingVertical: space.lg, textAlign: 'center' },
   more: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 40, borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomLeftRadius: radius.card, borderBottomRightRadius: radius.card,
   },
 });
