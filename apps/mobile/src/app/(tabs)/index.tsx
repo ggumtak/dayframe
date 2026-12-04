@@ -270,11 +270,12 @@ export default function Today() {
   // 지금 belongs to today only.
   const nowTaskId = isToday ? nowTask?.id ?? null : null;
 
-  // A drop saves the order of every row on screen and switches to 직접 정렬, which then shows exactly that order.
+  // A drop saves the order of every row on screen and switches to 직접 정렬, which then shows exactly that order. Open
+  // tasks of other days keep their saved places (one order serves every day).
   const saveOrder = useCallback((dropped: string[]) => {
-    todayOrder.set((previous) => orderAfterDrop(shownOrder, dropped, previous));
+    todayOrder.set((previous) => orderAfterDrop(shownOrder, dropped, previous, (key) => byId.has(key)));
     setSort('manual');
-  }, [shownOrder, setSort]);
+  }, [shownOrder, setSort, byId]);
   const reorderToday = useCallback((rows: Task[]) => saveOrder(rows.map(taskId)), [saveOrder]);
   const reorderEntries = useCallback((entries: TodayListEntry[]) => saveOrder(entries.map((entry) => entry.key)), [saveOrder]);
   // 직접 정렬 is the one order of the flat list; chosen from the menu while grouped, it shows that list.
