@@ -123,6 +123,8 @@ export default function Today() {
   const dayIso = picked && picked.on === todayIso ? picked.day : todayIso;
   const day = useMemo(() => Temporal.PlainDate.from(dayIso), [dayIso]);
   const isToday = dayIso === todayIso;
+  // 오늘의 핵심 and 저녁 marks are today's: another day's rows do not wear them.
+  const dayModel = useMemo(() => (isToday ? listModel : { ...listModel, isMit: undefined, isEvening: undefined }), [isToday, listModel]);
   const dayOffset = date.until(day, { largestUnit: 'days' }).days;
   const dayLabel = dayWord(day, dayOffset);
   const [direction, setDirection] = useState<1 | -1>(1);
@@ -501,7 +503,7 @@ export default function Today() {
             onToggle={selecting ? undefined : () => toggleTodayGroupFold('overdue-rows', todayIso)}
             onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue} />
         )}>
-        {selecting || overdueOpen ? <TaskRows model={listModel} onOrderChange={reorderToday} tasks={overdue} variant="today"
+        {selecting || overdueOpen ? <TaskRows model={dayModel} onOrderChange={reorderToday} tasks={overdue} variant="today"
           selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} /> : null}
       </SectionCard>
     ) : (
@@ -555,19 +557,19 @@ export default function Today() {
                 {mitList.length ? (
                   <SectionCard>
                     <TaskRows
-                      model={listModel} onOrderChange={reorderToday} tasks={mitList} variant="today" nowTaskId={nowTaskId}
+                      model={dayModel} onOrderChange={reorderToday} tasks={mitList} variant="today" nowTaskId={nowTaskId}
                       selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                   </SectionCard>
                 ) : null}
                 {displayGroups.length ? (
                   <TodayGroups
-                    groups={displayGroups} model={listModel} selectedIds={selectedIds} onToggleSelect={toggleSelect} onStartSelect={startSelect}
+                    groups={displayGroups} model={dayModel} selectedIds={selectedIds} onToggleSelect={toggleSelect} onStartSelect={startSelect}
                     focusedTaskId={cursor.focusedId} todayIso={todayIso} onOrderChange={reorderToday} nowTaskId={nowTaskId} />
                 ) : null}
                 {eveningTasks.length ? (
                   <SectionCard title="저녁" titleTone="faint">
                     <TaskRows
-                      model={listModel} onOrderChange={reorderToday} tasks={eveningTasks} variant="today" nowTaskId={nowTaskId}
+                      model={dayModel} onOrderChange={reorderToday} tasks={eveningTasks} variant="today" nowTaskId={nowTaskId}
                       selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                   </SectionCard>
                 ) : null}
@@ -582,12 +584,12 @@ export default function Today() {
                   <Txt variant="body" tone="muted" style={styles.emptyLine}>{emptyLine}</Txt>
                 ) : selecting ? (
                   <TaskRows
-                    model={listModel} tasks={todayList} variant="today" nowTaskId={nowTaskId}
+                    model={dayModel} tasks={todayList} variant="today" nowTaskId={nowTaskId}
                     selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                 ) : (
                   // Tasks and habit rows in one order: hold and drag moves any of them among the others.
                   <TodayList
-                    habitsReadOnly={habitsReadOnly} entries={todayEntries} model={listModel} habitDetails={habitDetails} habitDates={habitDates}
+                    habitsReadOnly={habitsReadOnly} entries={todayEntries} model={dayModel} habitDetails={habitDetails} habitDates={habitDates}
                     onReorder={reorderEntries} onStartSelect={startSelect} nowTaskId={nowTaskId} focusedTaskId={cursor.focusedId} />
                 )}
               </SectionCard>
@@ -675,7 +677,7 @@ export default function Today() {
             else selection.enter();
           } : undefined}
           selecting={selecting}
-          onShare={shareToday} />
+          onShare={shareToday} dayLabel={dayLabel} />
       ) : null}
     </Screen></TaskSelectionContext.Provider>
   );

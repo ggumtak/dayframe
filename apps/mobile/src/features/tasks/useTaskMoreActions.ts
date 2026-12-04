@@ -5,7 +5,7 @@ import type { IconName } from '@/components/ui';
 import { useSubtaskProgress, useTagNames, useTaskActions, useTaskIndex } from '@/data/tasks';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { deviceTimeZone, logicalToday } from '@/lib/dates';
+import { deviceTimeZone, dueBucket, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import type { Task } from '@/lib/shared';
@@ -58,7 +58,9 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
     const isEvening = dailyFocus.isEvening(task.id);
     const list: TaskMoreAction[] = [];
 
-    if (isRoot) {
+    // 오늘의 핵심 and 오늘 저녁 are about today: offered for a task of today (or overdue, which 할 일 shows today).
+    const ofToday = isMit || isEvening || dueBucket(task) === 'today' || dueBucket(task) === 'overdue';
+    if (isRoot && ofToday) {
       list.push({
         key: 'mit', icon: 'star', label: isMit ? '오늘의 핵심 해제' : '오늘의 핵심 고정', active: isMit, stays: true,
         run: () => {
@@ -86,6 +88,8 @@ export function useTaskMoreActions(task: Task | null, { close, onBreakdown }: {
           });
         },
       });
+    }
+    if (isRoot) {
       list.push({
         key: 'addSubtask', icon: 'corner-down-right', label: '하위 작업 추가',
         run: () => {
