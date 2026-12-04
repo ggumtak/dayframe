@@ -16,7 +16,10 @@ const workdays: Weekday[] = ["MO", "TU", "WE", "TH", "FR"];
 const weekend: Weekday[] = ["SA", "SU"];
 const enDay = "(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)";
 const koDay = "[월화수목금토일](?:요일)?";
-const koList = "(?:" + koDay + ")(?:(?:\\s*[,/]\\s*|\\s+(?:및\\s+)?|(?=[월화수목금토일]))" + koDay + ")*";
+const koListSep = "(?:\\s*[,/·]\\s*|\\s+(?:및\\s+)?|(?=[월화수목금토일]))";
+const koList = "(?:" + koDay + ")(?:" + koListSep + koDay + ")*";
+// Without "매주"/"격주", a single bare character like "월마다" or "일마다" means month/day, not Monday/Sunday.
+const koEveryDayList = "(?:" + koDay + "(?:" + koListSep + koDay + ")+|[월화수목금토일]요일)";
 const enList = enDay + "(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s+)" + enDay + ")*";
 const koPeriod = "오전|오후|아침|저녁|밤|새벽|낮";
 const left = "(?<![\\p{L}\\p{N}_])";
@@ -124,10 +127,12 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
     (comp, list, bang) => setRecurrence("WEEKLY", 2, list ? koDays(list) : [], compMode(comp, bang)));
   consume(new RegExp(left + koComp + "매주\\s*(" + koList + ")(?:\\s*마다|에)?(!)?" + koRight, "gu"), "recurrence",
     (comp, list, bang) => setRecurrence("WEEKLY", 1, koDays(list!), compMode(comp, bang)));
-  consume(new RegExp(left + koComp + "(" + koList + ")\\s*마다(!)?" + koRight, "gu"), "recurrence",
+  consume(new RegExp(left + koComp + "(" + koEveryDayList + ")\\s*마다(!)?" + koRight, "gu"), "recurrence",
     (comp, list, bang) => setRecurrence("WEEKLY", 1, koDays(list!), compMode(comp, bang)));
   consume(new RegExp(left + koComp + "(\\d{1,2})\\s*(일|주|개월|달|년)\\s*마다(!)?" + koRight, "gu"), "recurrence",
     (comp, count, unit, bang) => setRecurrence(frequencies[unit![0]], Number(count), [], compMode(comp, bang)));
+  consume(new RegExp(left + koComp + "(일|주|달|월|년|해)\\s*마다(!)?" + koRight, "gu"), "recurrence",
+    (comp, unit, bang) => setRecurrence(frequencies[unit!], 1, [], compMode(comp, bang)));
   consume(new RegExp(left + enComp + "\\s+(?:(\\d+)\\s+)?(days?|weeks?|months?|years?)" + right + "|"
       + left + "(daily|weekly|monthly|yearly|annually)(!)?" + right, "giu"), "recurrence",
     (bang, count, unit, shorthand, shortBang) =>
@@ -154,20 +159,22 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
     explicitDate = date;
   }
   const baseMonday = today.subtract({ days: today.dayOfWeek - 1 });
-  consume(new RegExp(left + "(?:이번\\s*주말(?:에|까지)?" + koRight + "|this\\s+weekend" + right + ")", "giu"), "date",
+  consume(new RegExp(left + "(?:다음\\s*주말(?:에|까지)?" + koRight + "|next\\s+weekend" + right + ")", "giu"), "date",
+    () => setDate(baseMonday.add({ days: 12 })));
+  consume(new RegExp(left + "(?:(?:이번\\s*)?주말(?:에|까지)?" + koRight + "|this\\s+weekend" + right + ")", "giu"), "date",
     () => {
-      // Saturday of the current week, or today if already Sunday? Use upcoming Saturday (or today if Sat/Sun).
+      // Upcoming Saturday of the current week, or today if already Saturday/Sunday.
       const daysToSat = today.dayOfWeek <= 6 ? 6 - today.dayOfWeek : 0;
       setDate(today.add({ days: daysToSat }));
     });
-  consume(new RegExp(left + "(?:다음\\s*주말(?:에|까지)?" + koRight + "|next\\s+weekend" + right + ")", "giu"), "date",
-    () => setDate(baseMonday.add({ days: 12 })));
   consume(new RegExp(left + "(?:이번\\s*달\\s*말일?|월말)(?:에|까지)?" + koRight + "|"
     + left + "end\\s+of\\s+(?:this\\s+)?month" + right, "giu"), "date",
     () => setDate(today.with({ day: today.daysInMonth })));
   consume(new RegExp(left + "(?:다음\\s*주\\s*(" + koDay + ")(?:에|까지)?" + koRight
     + "|next\\s+week\\s+(" + enDay + ")" + right + "|next\\s+(" + enDay + ")" + right + ")", "giu"), "date",
     (kr, enWeek, en) => setDate(baseMonday.add({ days: 7 + week.indexOf(weekday(kr ?? enWeek ?? en!)) })));
+  consume(new RegExp(left + "(?:다음\\s*주(?:에|까지)?" + koRight + "|next\\s+week" + right + ")", "giu"), "date",
+    () => setDate(baseMonday.add({ days: 7 })));
   consume(new RegExp(left + "(?:이번\\s*주\\s*(" + koDay + ")(?:에|까지)?" + koRight
     + "|this\\s+(?:week\\s+)?(" + enDay + ")" + right + ")", "giu"), "date",
     (kr, en) => setDate(baseMonday.add({ days: week.indexOf(weekday(kr ?? en!)) })));
@@ -210,8 +217,8 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
         }
       }
     });
-  consume(new RegExp(left + "(\\d{4})[-./](\\d{2})[-./](\\d{2})" + right, "gu"), "date",
-    (y, m, d) => setDate(Temporal.PlainDate.from(`${y}-${m}-${d}`)));
+  consume(new RegExp(left + "(\\d{4})([-./])(\\d{1,2})\\2(\\d{1,2})(?![-./]\\d)(?:(?:에|까지)" + koRight + "|" + right + ")", "gu"), "date",
+    (y, _sep, m, d) => setDate(Temporal.PlainDate.from({ year: Number(y), month: Number(m), day: Number(d) }, { overflow: "reject" })));
 
   // `open` marks an hour written without 오전/오후 or am/pm; it is stored as the morning reading until
   // the rest of the entry is known. `midnight` marks 자정/midnight, which ends a named date.
@@ -277,9 +284,13 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
     }
     rangeEnd = { minutes: minutesOf(last.time), open: last.open };
   }
-  const koClock = (hour: string) => "(?:(" + koPeriod + ")\\s*)?(\\d{1,2})" + hour + "(?:\\s*(\\d{1,2})\\s*분|\\s*(반))?";
-  const koHour = "\\s*시(?!간|리즈|즌)";
-  consume(new RegExp(left + koClock("(?:" + koHour + ")?") + "\\s*(?:~|-|–|부터)\\s*" + koClock(koHour)
+  const koHalf = "\\s*(반)(?=(?:쯤|경)?(?:에|까지|부터)?(?:$|[^가-힣]))";
+  const koParticleAhead = "(?:(?:쯤|경)?(?:에|까지|부터)|쯤|경)(?=$|[^가-힣])";
+  const koBareHour = "\\s*시(?=$|[^가-힣]|반(?=(?:쯤|경)?(?:에|까지|부터)?(?:$|[^가-힣]))|" + koParticleAhead + ")";
+  const koPeriodHour = "\\s*시(?!간|리즈|즌)";
+  const koClock = (hour: string) =>
+    "(?:(" + koPeriod + ")\\s*)?(\\d{1,2})" + hour + "(?:\\s*(\\d{1,2})\\s*분|" + koHalf + ")?";
+  consume(new RegExp(left + koClock("(?:" + koBareHour + ")?") + "\\s*(?:~|-|–|부터)\\s*" + koClock(koBareHour)
     + "(?:쯤|경)?(?:에|까지)?(?=$|\\s|[,.!?]|[가-힣])", "gu"), "time",
     (p1, h1, m1, half1, p2, h2, m2, half2) =>
       setRange([h1!, half1 ? "30" : m1, p1], [h2!, half2 ? "30" : m2, p2]));
@@ -287,12 +298,12 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
     + right, "giu"), "time", (h1, m1, p1, h2, m2, p2) => setRange([h1!, m1, p1], [h2!, m2, p2]));
   consume(new RegExp(left + "(?:at\\s+|from\\s+)?(\\d{1,2}):(\\d{2})\\s*(?:-|–|~|to)\\s*(\\d{1,2}):(\\d{2})" + right, "giu"), "time",
     (h1, m1, h2, m2) => setRange([h1!, m1, undefined], [h2!, m2, undefined]));
-  consume(new RegExp(left + "(?:(" + koPeriod + ")\\s*)?(\\d{1,2})\\s*시(?!간|리즈|즌)"
-    + "(?:\\s*(\\d{1,2})\\s*분|\\s*(반)(?=(?:쯤|경)?(?:에|까지|부터)?(?:$|[^가-힣])))?(?:쯤|경)?(?:에|까지|부터)?(?=$|\\s|[,.!?]|[가-힣])", "gu"), "time",
-    (period, hour, minute, half) => setTime(hour!, half ? "30" : minute, period));
-  consume(new RegExp(left + "(?:at\\s+)?(\\d{1,2})(?::(\\d{1,2}))?\\s*(am|pm)" + right, "giu"), "time",
+  consume(new RegExp(left + "(?:(" + koPeriod + ")\\s*(\\d{1,2})" + koPeriodHour + "|(\\d{1,2})" + koBareHour + ")"
+    + "(?:\\s*(\\d{1,2})\\s*분|" + koHalf + ")?(?:쯤|경)?(?:에|까지|부터)?(?=$|\\s|[,.!?]|[가-힣])", "gu"), "time",
+    (period, periodHour, bareHour, minute, half) => setTime((periodHour ?? bareHour)!, half ? "30" : minute, period));
+  consume(new RegExp(left + "(?:at\\s+)?(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)" + right, "giu"), "time",
     (hour, minute, period) => setTime(hour!, minute, period));
-  consume(new RegExp(left + "(?:(" + koPeriod + ")\\s*|at\\s+)?(\\d{1,2}):(\\d{1,2})" + right, "giu"), "time",
+  consume(new RegExp(left + "(?:(" + koPeriod + ")\\s*|at\\s+)?(\\d{1,2}):(\\d{2})(?:(?:에|까지)" + koRight + "|" + right + ")", "giu"), "time",
     (period, hour, minute) => setTime(hour!, minute, period));
   consume(new RegExp(left + "(정오|자정)(?:까지)?" + koRight + "|" + left + "(?:at\\s+)?(noon|midnight)" + right, "giu"), "time",
     (kr, en) => {
@@ -300,6 +311,35 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
       setTime("12", undefined, noon ? "pm" : "am");
       clock.midnight = !noon;
     });
+
+  // Date-paired Korean time-of-day keywords ("오늘 아침 조깅", "내일 저녁 운동", "오늘 밤 산책") when no explicit clock
+  // was given, without stealing standalone titles ("아침 운동", "점심 약속") or meal phrases ("오늘 저녁 먹기").
+  const koTimeOfDay: Record<string, [string, string]> = {
+    아침: ["9", "am"], 오전: ["9", "am"], 점심: ["12", "pm"], 오후: ["2", "pm"], 저녁: ["7", "pm"], 밤: ["9", "pm"],
+  };
+  const mealContinuations = /^(?:식사|먹|메뉴|밥|요리|준비|장보기|약속)/u;
+  if (!clock.time && explicitDate) {
+    const dateToken = tokens.find((token) => token.kind === "date");
+    if (dateToken && !/(?:에|까지)$/.test(dateToken.text)) {
+      const afterDate = remaining.slice(dateToken.end);
+      const todMatch = /^(\s+)(아침|오전|점심|오후|저녁|밤)(에|까지)?(?=$|\s|[,.!?])/u.exec(afterDate);
+      if (todMatch) {
+        const [full, lead, word, particle] = todMatch;
+        const tokenStart = dateToken.end + lead.length;
+        const tokenEnd = dateToken.end + full.length;
+        const restAfter = remaining.slice(tokenEnd).trimStart();
+        const candidateRemaining = remaining.slice(0, tokenStart) + " ".repeat(tokenEnd - tokenStart) + remaining.slice(tokenEnd);
+        const hasTitleLeft = candidateRemaining.replace(/\s+/g, " ").trim().length > 0;
+        const isMealNoun = !particle && (word === "아침" || word === "점심" || word === "저녁") && mealContinuations.test(restAfter);
+        if (!isMealNoun && (hasTitleLeft || options.draft || Boolean(particle))) {
+          const [hour, period] = koTimeOfDay[word];
+          setTime(hour, "00", period);
+          tokens.push({ kind: "time", start: tokenStart, end: tokenEnd, text: remaining.slice(tokenStart, tokenEnd) });
+          remaining = candidateRemaining;
+        }
+      }
+    }
+  }
 
   const title = remaining.replace(/\s+/g, " ").trim();
   if ((!title && !options.draft) || title.length > 500) throw new InvalidSchedule("Task title must have 1–500 characters");

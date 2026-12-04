@@ -5,18 +5,19 @@ import { acceptRecordRestore, recordStorage } from '@/features/sync/storage';
 import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
-import { queryClient } from '@/data/client';
+import { invalidateAppQueries } from '@/data/client';
 import { writePreference } from '@/features/settings/accountPreferences';
 import { preferenceKeys } from '@/features/settings/preferenceFields';
 import { appInfo } from '@/features/diagnostics/appInfo';
-import { api, ApiFailure, isUnreachable } from '@/lib/api';
+import { api, ApiFailure, rejectsField } from '@/lib/api';
 import { uuid } from '@/lib/ids';
 import { reloadAccountLocalStores } from '@/lib/localStore';
 import type { HabitLog, Project, Section, Tag } from '@/lib/shared';
 
 import {
-  type BackupFile, type BackupServerData, backupFileName, buildBackup, habitLogInputFor, isDeviceStoreKey, parseBackup,
-  type ParseResult, plannedSecondsFor, planRestore, planSize, type RestorePlan, type ServerSnapshot, taskInputFor,
+  type BackupFile, type BackupServerData, backupFileName, buildBackup, completeTaskInputFor, habitLogInputFor,
+  isAbortingRestoreError, isDeviceStoreKey, parseBackup, type ParseResult, plannedSecondsFor, planRestore, planSize,
+  profilePatchFor, type RestorePlan, type ServerSnapshot, taskInputFor,
 } from './format';
 
 const FOLDER_KEY = 'dayframe-backup-folder';
@@ -133,7 +134,7 @@ async function attempt(run: () => Promise<unknown>, tally: { done: number; skipp
     tally.done += 1;
     return true;
   } catch (error) {
-    if (isUnreachable(error) || (error instanceof ApiFailure && (error.status >= 500 || error.status === 401 || error.status === 429))) throw error;
+    if (isAbortingRestoreError(error)) throw error;
     if (!(error instanceof ApiFailure && error.status === 409)) tally.skipped += 1;
     return false;
   }
@@ -148,7 +149,7 @@ async function createNamed<T extends Project | Section | Tag>(
     return row;
   } catch (error) {
     if (error instanceof ApiFailure && error.status === 409) return findExisting();
-    if (isUnreachable(error) || (error instanceof ApiFailure && error.status >= 500)) throw error;
+    if (isAbortingRestoreError(error)) throw error;
     tally.skipped += 1;
     return undefined;
   }
@@ -179,9 +180,16 @@ async function restoreServer(plan: RestorePlan, serverTaskIds: Set<string>, serv
   for (const task of plan.tasks) {
     const created = await attempt(async () => {
       const row = await api.createTask(taskInputFor(task, plan, taskIds));
-      // Completed one-off tasks come back completed. The server keeps a completion time within the last 30 days.
+      // Completed one-off tasks come back completed; fall back without `completed_at` if rejected by the server.
       if (task.completed_at && !task.recurrence_rule) {
-        await api.completeTask(row.id, { request_id: uuid(), expected_updated_at: row.updated_at, completed_at: task.completed_at });
+        const requestId = uuid();
+        const input = completeTaskInputFor(task.completed_at, row.updated_at, requestId);
+        try {
+          await api.completeTask(row.id, input);
+        } catch (error) {
+          if (!input.completed_at || !rejectsField(error, 'completed_at')) throw error;
+          await api.completeTask(row.id, { request_id: requestId, expected_updated_at: row.updated_at });
+        }
       }
     }, tally);
     if (created) taskIds.add(task.id);
@@ -224,23 +232,12 @@ async function restoreServer(plan: RestorePlan, serverTaskIds: Set<string>, serv
 }
 
 /**
- * Restores a checked backup: device settings first, then every server row that is missing, with its own ID where
- * the API allows one (lists, sections and tags are matched by name or created anew). Nothing on the server is
- * changed or deleted, so running it twice adds nothing the second time.
+ * Restores a checked backup: verifies server reachability and auth first, restores missing server rows and
+ * profile fields, and only then applies device settings so an offline or unauthenticated attempt never
+ * mutates local storage. Nothing on the server is deleted, so running it twice adds nothing the second time.
  */
 export async function restoreBackup(backup: BackupFile): Promise<RestoreResult> {
-  const devicePairs = Object.entries(backup.device).filter(([key]) => isDeviceStoreKey(key));
-  if (devicePairs.length) {
-    const deviceOnly = devicePairs.filter(([key]) => !recordKeys.includes(key));
-    if (deviceOnly.length) await AsyncStorage.multiSet(deviceOnly);
-    await Promise.all(devicePairs.filter(([key]) => recordKeys.includes(key)).map(([key,raw]) => recordStorage.setItem(key,raw)));
-    for (const [key, value] of devicePairs) {
-      if (preferenceKeys.includes(key)) await writePreference(key, value);
-    }
-    devicePairs.forEach(([key,raw]) => { if (recordKeys.includes(key)) acceptRecordRestore(key,raw); });
-    await reloadAccountLocalStores();
-  }
-
+  // Verify auth & server reachability before modifying any local or remote state.
   const current = await serverData();
   const snapshot: ServerSnapshot = {
     projects: current.projects, sections: current.sections, tags: current.tags, tasks: current.tasks, task_tags: current.task_tags,
@@ -250,6 +247,24 @@ export async function restoreBackup(backup: BackupFile): Promise<RestoreResult> 
   const tally = planSize(plan) > 0
     ? await restoreServer(plan, new Set(current.tasks.map((task) => task.id)), new Set(current.habits.map((habit) => habit.id)))
     : { done: 0, skipped: 0 };
-  await queryClient.invalidateQueries();
+
+  const profilePatch = profilePatchFor(backup.server.profile, current.profile);
+  if (profilePatch) {
+    await attempt(() => api.updateMe(profilePatch), tally);
+  }
+
+  const devicePairs = Object.entries(backup.device).filter(([key]) => isDeviceStoreKey(key));
+  if (devicePairs.length) {
+    const deviceOnly = devicePairs.filter(([key]) => !recordKeys.includes(key));
+    if (deviceOnly.length) await AsyncStorage.multiSet(deviceOnly);
+    await Promise.all(devicePairs.filter(([key]) => recordKeys.includes(key)).map(([key, raw]) => recordStorage.setItem(key, raw)));
+    for (const [key, value] of devicePairs) {
+      if (preferenceKeys.includes(key)) await writePreference(key, value);
+    }
+    devicePairs.forEach(([key, raw]) => { if (recordKeys.includes(key)) acceptRecordRestore(key, raw); });
+    await reloadAccountLocalStores();
+  }
+
+  await invalidateAppQueries();
   return { restored: tally.done + devicePairs.length, skipped: tally.skipped, deviceRestored: devicePairs.length > 0 };
 }

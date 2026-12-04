@@ -7,11 +7,30 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { type PlainDate, Temporal, weekdayLabels } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { leadingBlanks } from '@/lib/yearView';
-import { space, type, useMotion, useTheme } from '@/theme';
+import { radius, space, type, useMotion, useTheme } from '@/theme';
 
 import { Icon, type IconName, Txt } from './ui';
 
-export type DayMark = 'done' | 'partial' | 'skipped';
+export type DayMark = 'done' | 'partial' | 'skipped' | 'frozen' | 'missed';
+
+export interface DayDotMeta {
+  /** Real scheduled open tasks on this date (renders solid dots). */
+  real?: number;
+  /** Repeat-preview-only occurrences on this date (renders hollow dots). */
+  preview?: number;
+  /** Overdue open tasks on this date (renders danger red dot). */
+  overdue?: boolean;
+}
+
+type DotKind = 'overdue' | 'real' | 'preview';
+
+const MARK_A11Y: Record<DayMark, string> = {
+  done: ', 완료',
+  partial: ', 일부 완료',
+  frozen: ', 쉬어감',
+  skipped: ', 건너뜀',
+  missed: ', 미완료',
+};
 
 const SWIPE_DISTANCE = 44;
 const SWIPE_FLICK_VELOCITY = 450;
@@ -35,7 +54,23 @@ function NavButton({ name, label, disabled, onPress }: {
 }
 
 /** A month grid respecting `startOfWeek` with horizontal swipe month navigation and optional workload density dots. */
-export function MonthCalendar({ initial, month: shownMonth, selected, today, marks, dots, dotCounts, dotA11y, min, max, onSelect, onLongPress, onMonthChange }: {
+export function MonthCalendar({
+  initial,
+  month: shownMonth,
+  selected,
+  today,
+  marks,
+  dots,
+  dotCounts,
+  dayDots,
+  dotA11y,
+  selectTodayOnJump,
+  min,
+  max,
+  onSelect,
+  onLongPress,
+  onMonthChange,
+}: {
   initial: PlainDate;
   /**
    * Optional: the month to show, for a screen that holds it itself (e.g. to jump to a month from elsewhere).
@@ -47,10 +82,20 @@ export function MonthCalendar({ initial, month: shownMonth, selected, today, mar
   marks?: Map<string, DayMark>;
   /** Days with something on them, shown as a small dot under the date. */
   dots?: Set<string>;
-  /** Optional item counts per YYYY-MM-DD date, shown as 1–3 density dots under the date. */
+  /** Optional item counts per YYYY-MM-DD date, shown as 1–2 density dots under the date. */
   dotCounts?: Map<string, number>;
+  /**
+   * Optional structured per-date dot metadata distinguishing real tasks (solid dot), repeat previews
+   * (hollow dot), and overdue items (danger red dot). Takes precedence over `dotCounts`/`dots` when set.
+   */
+  dayDots?: Map<string, DayDotMeta>;
   /** Screen-reader suffix when a day has dots (defaults to ", 일정 N개"). */
   dotA11y?: (count: number) => string;
+  /**
+   * Whether tapping "오늘" also selects `today` via `onSelect` (defaults to `true` when `selected` prop is passed,
+   * and `false` for mark-toggle calendars like habit logs where `selected` is omitted).
+   */
+  selectTodayOnJump?: boolean;
   min?: PlainDate;
   max?: PlainDate;
   onSelect?: (date: PlainDate) => void;
@@ -88,7 +133,21 @@ export function MonthCalendar({ initial, month: shownMonth, selected, today, mar
   const canPrevYear = !minMonth || pickYear > minMonth.year;
   const canNextYear = !maxMonth || pickYear < maxMonth.year;
   const todayMonth = today.toPlainYearMonth();
-  const showTodayButton = !month.equals(todayMonth) && !isMonthOutOfRange(todayMonth);
+  const isTodaySelected = !!selected && Temporal.PlainDate.compare(selected, today) === 0;
+  const isTodayInRange = (!min || Temporal.PlainDate.compare(today, min) >= 0)
+    && (!max || Temporal.PlainDate.compare(today, max) <= 0);
+  const shouldSelectToday = selectTodayOnJump ?? (selected !== undefined);
+  const showTodayButton = !isMonthOutOfRange(todayMonth)
+    && (!month.equals(todayMonth) || (shouldSelectToday && isTodayInRange && !!selected && !isTodaySelected));
+
+  const handleTodayPress = () => {
+    haptic.tap();
+    setPicking(false);
+    setMonth(todayMonth);
+    if (shouldSelectToday && onSelect && isTodayInRange && !isTodaySelected) {
+      onSelect(today);
+    }
+  };
 
   const navRef = useRef({ month, canPrev, canNext, setMonth });
   useEffect(() => {
@@ -124,7 +183,7 @@ export function MonthCalendar({ initial, month: shownMonth, selected, today, mar
     }), []);
   /* eslint-enable react-hooks/refs */
 
-  const showDots = !!(dots || dotCounts);
+  const showDots = !!(dots || dotCounts || dayDots);
   const entering = reduced ? undefined : FadeIn.duration(140);
 
   return (
@@ -145,7 +204,12 @@ export function MonthCalendar({ initial, month: shownMonth, selected, today, mar
         </Pressable>
         <View style={styles.navSideRight}>
           {showTodayButton ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="이번 달로 이동" hitSlop={8} onPress={() => setMonth(todayMonth)}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={shouldSelectToday && onSelect ? '오늘 선택' : '이번 달로 이동'}
+              hitSlop={8}
+              onPress={handleTodayPress}
+              style={({ pressed }) => [styles.todayButton, pressed && { backgroundColor: colors.surfaceMuted }]}>
               <Txt variant="smallStrong" tone="accent">오늘</Txt>
             </Pressable>
           ) : null}
@@ -194,7 +258,7 @@ export function MonthCalendar({ initial, month: shownMonth, selected, today, mar
         {names.map((name) => (
           <Txt
             key={name} variant="caption"
-            style={[styles.cell, { color: colors.textFaint }]}>
+            style={[styles.weekdayCell, { color: colors.textFaint }]}>
             {name}
           </Txt>
         ))}
@@ -212,21 +276,65 @@ export function MonthCalendar({ initial, month: shownMonth, selected, today, mar
                   const isToday = Temporal.PlainDate.compare(today, date) === 0;
                   const disabled = (!onSelect && !onLongPress) || (!!min && Temporal.PlainDate.compare(date, min) < 0)
                     || (!!max && Temporal.PlainDate.compare(date, max) > 0);
-                  // Habit marks: a done day is a thin accent ring (DESIGN.md rule 3: the selected day is the only filled
-                  // accent cell), a partial day a light accent tint; today is a neutral ring and bold, not a colour.
+                  // Habit marks unified with Heatmap: done = accent ring (selected is the only filled accent cell),
+                  // partial = light accent ramp, frozen = soft accent wash + ramp outline, skipped = dashed neutral
+                  // outline, missed = muted fill. Today keeps a solid ink ring and bold numerals.
                   const done = mark === 'done' && !isSelected;
+                  const frozen = mark === 'frozen' && !isSelected;
+                  const skipped = mark === 'skipped' && !isSelected;
                   const fill = isSelected ? colors.accent
-                    : mark === 'partial' ? colors.accentRamp[0] : mark === 'skipped' ? colors.surfaceMuted : 'transparent';
-                  const foreground = isSelected ? colors.onAccent : done ? colors.accentText
-                    : disabled && onSelect ? colors.textFaint : colors.text;
-                  const count = dotCounts ? (dotCounts.get(key) ?? 0) : (dots?.has(key) ? 1 : 0);
-                  // How busy a day is: one grey dot, two from three items. Neutral, so red still means only overdue.
-                  const dotNum = count >= 3 ? 2 : count >= 1 ? 1 : 0;
-                  const dotColor = colors.textMuted;
+                    : mark === 'partial' ? colors.accentRamp[0]
+                    : frozen ? colors.accentSoft
+                    : mark === 'missed' ? colors.surfaceMuted
+                    : 'transparent';
+                  const foreground = isSelected ? colors.onAccent
+                    : (done || frozen) ? colors.accentText
+                    : skipped ? colors.textMuted
+                    : mark === 'missed' ? colors.textFaint
+                    : disabled && onSelect ? colors.textFaint
+                    : colors.text;
+                  const fontWeight = isToday || done || isSelected ? '700' : (mark === 'partial' || frozen) ? '600' : '400';
+
+                  let dotKinds: DotKind[] = [];
+                  let dotCount = 0;
+                  let dotSuffix = '';
+                  if (dayDots) {
+                    const meta = dayDots.get(key);
+                    const real = meta?.real ?? 0;
+                    const preview = meta?.preview ?? 0;
+                    const overdue = !!meta?.overdue;
+                    dotCount = real + preview;
+                    if (overdue) {
+                      dotKinds = real >= 3 ? ['overdue', 'overdue'] : ['overdue'];
+                    } else if (real > 0) {
+                      dotKinds = real >= 3 ? ['real', 'real'] : preview > 0 ? ['real', 'preview'] : ['real'];
+                    } else if (preview > 0) {
+                      dotKinds = preview >= 3 ? ['preview', 'preview'] : ['preview'];
+                    }
+                    if (dotCount > 0) {
+                      dotSuffix = dotA11y
+                        ? dotA11y(dotCount)
+                        : overdue
+                          ? `, 기한 지난 일정 ${real || dotCount}개`
+                          : real > 0 && preview > 0
+                            ? `, 일정 ${real}개, 반복 예정 ${preview}개`
+                            : real > 0
+                              ? `, 일정 ${real}개`
+                              : `, 반복 예정 ${preview}개`;
+                    }
+                  } else {
+                    dotCount = dotCounts ? (dotCounts.get(key) ?? 0) : (dots?.has(key) ? 1 : 0);
+                    dotKinds = dotCount >= 3 ? ['real', 'real'] : dotCount >= 1 ? ['real'] : [];
+                    if (dotCount > 0) {
+                      dotSuffix = dotA11y ? dotA11y(dotCount) : `, 일정 ${dotCount}개`;
+                    }
+                  }
+                  const markSuffix = mark ? MARK_A11Y[mark] : '';
+
                   return (
                     <Pressable
                       key={column} disabled={disabled} accessibilityRole="button"
-                      accessibilityLabel={`${date.month}월 ${date.day}일${count ? (dotA11y ? dotA11y(count) : ', 일정 ' + count + '개') : ''}`}
+                      accessibilityLabel={`${date.month}월 ${date.day}일${markSuffix}${dotSuffix}`}
                       accessibilityState={{ selected: isSelected, disabled }}
                       delayLongPress={350}
                       onPress={onSelect ? () => {
@@ -245,16 +353,25 @@ export function MonthCalendar({ initial, month: shownMonth, selected, today, mar
                               styles.day,
                               { backgroundColor: pressed && !disabled && !isSelected ? colors.surfaceMuted : fill },
                               done && { borderWidth: 1.5, borderColor: colors.accent },
-                              isToday && !isSelected && { borderWidth: 1.5, borderColor: colors.text },
+                              frozen && { borderWidth: 1, borderColor: colors.accentRamp[1] },
+                              skipped && { borderWidth: 1, borderStyle: 'dashed', borderColor: colors.control },
+                              isToday && !isSelected && { borderWidth: 1.5, borderStyle: 'solid', borderColor: colors.text },
                             ]}>
-                            <Text style={[type.small as TextStyle, styles.tabular, { color: foreground, fontWeight: isToday || done ? '700' : '400' }]}>
+                            <Text style={[type.small as TextStyle, styles.tabular, { color: foreground, fontWeight }]}>
                               {date.day}
                             </Text>
                           </View>
                           {showDots ? (
                             <View style={styles.dotRow}>
-                              {dotNum > 0 ? Array.from({ length: dotNum }, (_, i) => (
-                                <View key={i} style={[styles.dot, { backgroundColor: dotColor }]} />
+                              {dotKinds.length > 0 ? dotKinds.map((kind, i) => (
+                                <View
+                                  key={i}
+                                  style={
+                                    kind === 'preview'
+                                      ? [styles.dotHollow, { borderColor: colors.textFaint }]
+                                      : [styles.dot, { backgroundColor: kind === 'overdue' ? colors.danger : colors.textMuted }]
+                                  }
+                                />
                               )) : <View style={[styles.dot, { backgroundColor: 'transparent' }]} />}
                             </View>
                           ) : null}
@@ -282,16 +399,19 @@ const styles = StyleSheet.create({
   navSideRight: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 },
   navButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   navButtonDisabled: { opacity: 0.35 },
+  todayButton: { minHeight: 36, paddingHorizontal: 8, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   week: { flexDirection: 'row' },
-  cell: { flex: 1, alignItems: 'center', justifyContent: 'center', textAlign: 'center', paddingVertical: 3 },
+  weekdayCell: { flex: 1, textAlign: 'center', paddingVertical: 4 },
+  cell: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingVertical: 4 },
   day: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   tabular: { fontVariant: ['tabular-nums'] },
-  dotRow: { flexDirection: 'row', gap: 2, marginTop: 2, height: 4, alignItems: 'center' },
+  dotRow: { flexDirection: 'row', gap: 2.5, marginTop: 2, height: 5, alignItems: 'center' },
   dot: { width: 4, height: 4, borderRadius: 2 },
+  dotHollow: { width: 5, height: 5, borderRadius: 2.5, borderWidth: 1.2, backgroundColor: 'transparent' },
   title: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6 },
   picker: { borderWidth: 1, borderRadius: 12, padding: space.sm, marginBottom: space.sm },
   pickerYear: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   months: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between' },
-  monthCell: { width: '23%', height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  monthCell: { width: '23%', height: 42, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   monthCellDisabled: { opacity: 0.4 },
 });

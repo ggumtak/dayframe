@@ -2,6 +2,7 @@ import { onlineManager } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
+import { syncFetchJson } from '@/features/sync/http';
 import { redrawWidgets } from '@/features/widget/render';
 import { auth } from '@/lib/auth';
 import { env } from '@/lib/env';
@@ -17,17 +18,18 @@ export function usePreferenceSync(id: string | undefined) {
     const controller = new AbortController();
     let debounce: ReturnType<typeof setTimeout>;
     const exchange = async (patch?: Fields) => {
-      const { data } = await auth.getSession();
-      if (controller.signal.aborted || data.session?.user.id !== id) throw new Error('Session changed');
-      const response = await fetch(env.supabaseUrl + '/auth/v1/user', {
+      const user = await syncFetchJson<{ id?: string; user_metadata?: unknown }>({
+        url: env.supabaseUrl + '/auth/v1/user',
         method: patch ? 'PUT' : 'GET',
-        headers: { apikey: env.supabaseKey, Authorization: 'Bearer ' + data.session.access_token, 'Content-Type': 'application/json' },
+        apikey: env.supabaseKey,
         body: patch ? JSON.stringify({ data: patch }) : undefined,
+        accountId: id,
         signal: controller.signal,
+        errorLabel: 'Account preferences unavailable',
+        getSession: () => auth.getSession(),
+        refreshSession: () => auth.refreshSession(),
       });
-      if (!response.ok) throw new Error('Account preferences unavailable');
-      const user = await response.json();
-      if (user.id !== id) throw new Error('Session changed');
+      if (user?.id !== id) throw new Error('Session changed');
       return safeFields(user.user_metadata);
     };
     const refresh = () => {

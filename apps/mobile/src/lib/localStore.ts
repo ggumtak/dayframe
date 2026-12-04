@@ -105,6 +105,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
         try {
           stored = parse(raw);
         } catch {
+          console.warn(`[localStore] Corrupt data for ${key}; falling back to initial value.`);
           if (changedBeforeLoad && mergeOnHydrate) {
             recordStorage.setItem(key, serialize(value)).catch(() => {});
           }
@@ -178,6 +179,16 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     await recordStorage.removeItem(key).catch(() => {});
   };
 
+  const safeParse = (raw: string | null): T => {
+    if (raw === null) return initial;
+    try {
+      return parse(raw);
+    } catch {
+      console.warn(`[localStore] Corrupt data for ${key}; falling back to initial value.`);
+      return initial;
+    }
+  };
+
   const reload = async (): Promise<void> => {
     resetGeneration += 1;
     reloadGeneration += 1;
@@ -188,12 +199,12 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     try {
       const raw = await recordStorage.getItem(key);
       if (gen !== reloadGeneration) return;
-      const next = raw === null ? initial : parse(raw);
+      const next = safeParse(raw);
       if (equals(next, value)) return;
       value = next;
       notify();
     } catch {
-      // Keep existing state if storage cannot be read or parsed.
+      // Keep existing state if storage itself cannot be read.
     }
   };
 
@@ -205,12 +216,12 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
 
   const store: LocalStore<T> = { get, set, subscribe, useValue, useHydrated, reset, reload };
   if (accountScoped) {
-    onRecordChange(key, raw => {
+    onRecordChange(key, (raw) => {
       resetGeneration += 1;
       reloadGeneration += 1;
       loaded = hydrated = true;
       changedBeforeLoad = false;
-      const next = raw === null ? initial : parse(raw);
+      const next = safeParse(raw);
       if (!equals(value, next)) {
         value = next;
         notify();

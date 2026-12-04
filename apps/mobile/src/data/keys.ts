@@ -5,13 +5,17 @@ export const keys = {
   tags: ['tags'] as const,
   tasks: ['tasks', 'open'] as const,
   completedTasks: ['tasks', 'completed'] as const,
-  /** Everything checked off on one calendar day, repeating occurrences included. */
-  doneOn: (date: string) => ['tasks', 'done', date] as const,
+  /** Everything checked off on one logical day, repeating occurrences included. */
+  doneOn: (date: string, dayStartHour?: number) => (dayStartHour === undefined
+    ? (['tasks', 'done', date] as const)
+    : (['tasks', 'done', date, dayStartHour] as const)),
   done: ['tasks', 'done'] as const,
   taskTags: ['task-tags'] as const,
   habits: ['habits'] as const,
   habitLogs: (id: string) => ['habit-logs', id] as const,
-  habitStats: (id: string) => ['habit-stats', id] as const,
+  habitStats: (id: string, through?: string) => (through === undefined
+    ? (['habit-stats', id] as const)
+    : (['habit-stats', id, through] as const)),
   focus: ['focus-sessions'] as const,
   update: ['app-update'] as const,
   connections: ['mcp-connections'] as const,
@@ -27,6 +31,7 @@ export const writes = {
   reorderTasks: ['write', 'task', 'reorder'] as const,
   rescheduleOverdue: ['write', 'task', 'reschedule-overdue'] as const,
   setTaskTags: ['write', 'task', 'tags'] as const,
+  attachTagByName: ['write', 'task', 'attach-tag-by-name'] as const,
   createProject: ['write', 'project', 'create'] as const,
   updateProject: ['write', 'project', 'update'] as const,
   deleteProject: ['write', 'project', 'delete'] as const,

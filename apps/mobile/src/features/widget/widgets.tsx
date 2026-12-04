@@ -507,6 +507,7 @@ export interface CalendarWidgetProps {
   selectedDate?: string | null;
   selectedDateLabel?: string | null;
   selectedRows?: WidgetRow[];
+  notice?: string | null;
   accent?: AccentId;
 }
 
@@ -562,7 +563,7 @@ function CalendarAgendaRow({ row, palette }: { row: WidgetRow; palette: Palette 
 
 function Calendar({
   signedIn, title, weeks, stamp, canBack, canAhead, startOfWeek = 'monday',
-  selectedDate, selectedDateLabel, selectedRows, palette,
+  selectedDate, selectedDateLabel, selectedRows, notice, palette,
 }: CalendarWidgetProps & { palette: Palette }) {
   const weekdays = startOfWeek === 'sunday' ? SUNDAY_FIRST_DAYS : MONDAY_FIRST_DAYS;
   const hasAgenda = Boolean(selectedDate);
@@ -574,6 +575,9 @@ function Calendar({
       <FlexWidget style={{ width: 'match_parent', flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 8, paddingBottom: 4 }}>
         <FlexWidget clickAction="OPEN_URI" clickActionData={{ uri: 'dayframe:///upcoming?view=month&at=' + stamp }} style={{ flex: 1 }}>
           <TextWidget text={title} style={{ fontSize: 17, fontWeight: '800', color: palette.text }} />
+          {notice ? (
+            <TextWidget text={notice} maxLines={1} truncate="END" style={{ fontSize: 11, color: palette.danger, marginTop: 1 }} />
+          ) : null}
         </FlexWidget>
         <NavButton label="이전 달" direction={-1} enabled={canBack} palette={palette} />
         <SvgWidget

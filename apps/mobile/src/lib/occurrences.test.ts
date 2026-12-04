@@ -3,7 +3,8 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
-import { countByDate, datePhrase, occurrenceDates, repeatsOn } from './occurrences.ts';
+import { countByDate, datePhrase, type NextOccurrence, occurrenceDates, repeatsOn } from './occurrences.ts';
+import { nextOccurrence as realNextOccurrence } from './shared.ts';
 
 // A stand-in for the backend's recurrence engine (tested in the root suite), kept local so this app test
 // needs only the app's own packages: daily, weekly, and monthly rules step cleanly with optional INTERVAL.
@@ -101,4 +102,99 @@ test('a day ahead lists the repeats that will fall on it, not tasks actually due
   assert.deepEqual(repeatsOn([daily, mwf], Temporal.PlainDate.from('2026-11-25'), nextOccurrence).map((task) => task.id), ['daily', 'mwf']);
   // Across a year end.
   assert.deepEqual(repeatsOn([daily], Temporal.PlainDate.from('2027-01-02'), nextOccurrence).map((task) => task.id), ['daily']);
+});
+
+test('years-old monthly and yearly repeats fast-forward in O(1) while preserving phase and month-end clamping', () => {
+  let calls = 0;
+  const countedNext: NextOccurrence = (...args) => {
+    calls += 1;
+    return realNextOccurrence(...args);
+  };
+
+  // 15-year-old monthly-last-day task: previously exhausted maxSteps=120 and disappeared completely.
+  const monthEnd = {
+    ...base,
+    id: 'month-end',
+    due_at: '2011-02-28T00:00:00Z',
+    recurrence_anchor_at: '2011-02-28T00:00:00Z',
+    recurrence_rule: 'FREQ=MONTHLY;BYMONTHDAY=-1',
+  };
+  const q1 = occurrenceDates(
+    monthEnd,
+    Temporal.PlainDate.from('2027-01-01'),
+    Temporal.PlainDate.from('2027-04-30'),
+    countedNext,
+  );
+  assert.deepEqual(q1.map(String), ['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30']);
+  assert.ok(calls <= 6, `expected O(1) fast-forward, got ${calls} nextOccurrence calls`);
+
+  // Leap year February clamping for BYMONTHDAY=-1 from a distant anchor.
+  calls = 0;
+  const leapFeb = occurrenceDates(
+    monthEnd,
+    Temporal.PlainDate.from('2028-02-01'),
+    Temporal.PlainDate.from('2028-03-31'),
+    countedNext,
+  );
+  assert.deepEqual(leapFeb.map(String), ['2028-02-29', '2028-03-31']);
+  assert.ok(calls <= 4, `expected O(1) fast-forward, got ${calls} nextOccurrence calls`);
+
+  // 31st-of-month (non-lastDay) skips short months and preserves phase with INTERVAL=3 across 16 years.
+  calls = 0;
+  const quarterly31 = {
+    ...base,
+    id: 'q31',
+    due_at: '2011-01-31T00:00:00Z',
+    recurrence_anchor_at: '2011-01-31T00:00:00Z',
+    recurrence_rule: 'FREQ=MONTHLY;INTERVAL=3',
+  };
+  const year2027 = occurrenceDates(
+    quarterly31,
+    Temporal.PlainDate.from('2027-01-01'),
+    Temporal.PlainDate.from('2027-12-31'),
+    countedNext,
+  );
+  // Jan 2011 + 3k months -> Jan, Apr (no 31), Jul, Oct of every year.
+  assert.deepEqual(year2027.map(String), ['2027-01-31', '2027-07-31', '2027-10-31']);
+  assert.ok(calls <= 6, `expected O(1) fast-forward, got ${calls} nextOccurrence calls`);
+
+  // Decades-old leap-day yearly repeat jumps directly to the next leap year.
+  calls = 0;
+  const leapYear = {
+    ...base,
+    id: 'leap',
+    due_at: '2000-02-29T00:00:00Z',
+    recurrence_anchor_at: '2000-02-29T00:00:00Z',
+    recurrence_rule: 'FREQ=YEARLY',
+  };
+  const leap2028 = occurrenceDates(
+    leapYear,
+    Temporal.PlainDate.from('2028-01-01'),
+    Temporal.PlainDate.from('2028-12-31'),
+    countedNext,
+  );
+  assert.deepEqual(leap2028.map(String), ['2028-02-29']);
+  assert.ok(calls <= 4, `expected O(1) fast-forward, got ${calls} nextOccurrence calls`);
+
+  // Completion-mode monthly starting on Jan 31 clamps to the 28th after crossing Feb, even across years.
+  const completionMonthly = {
+    ...base,
+    id: 'comp-month',
+    due_at: '2020-01-31T00:00:00Z',
+    recurrence_rule: 'FREQ=MONTHLY',
+    recurrence_mode: 'completion' as const,
+  };
+  assert.deepEqual(
+    occurrenceDates(
+      completionMonthly,
+      Temporal.PlainDate.from('2027-03-01'),
+      Temporal.PlainDate.from('2027-05-31'),
+      realNextOccurrence,
+    ).map(String),
+    ['2027-03-28', '2027-04-28', '2027-05-28'],
+  );
+
+  // Malformed due_at returns empty safely without throwing.
+  assert.deepEqual(occurrenceDates({ ...base, due_at: 'invalid-iso', recurrence_rule: 'FREQ=DAILY' }, ...nov, realNextOccurrence), []);
+  assert.deepEqual(repeatsOn([{ ...base, due_at: 'invalid-iso', recurrence_rule: 'FREQ=DAILY' }], nov[0], realNextOccurrence), []);
 });

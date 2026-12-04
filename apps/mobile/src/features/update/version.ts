@@ -111,6 +111,56 @@ export function isStaleApk(
   return typeof cached.modifiedAt === 'number' && now - cached.modifiedAt > APK_CACHE_MAX_AGE_MS;
 }
 
+export const GITHUB_RELEASE_TIMEOUT_MS = 10_000;
+
+/** Fetches GitHub's latest release with an AbortController timeout so slow networks never hang update checks. */
+export async function fetchGithubRelease(
+  repo: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = GITHUB_RELEASE_TIMEOUT_MS,
+): Promise<ReleaseInfo | null> {
+  if (!repo) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl('https://api.github.com/repos/' + repo + '/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json' },
+      signal: controller.signal,
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error('GitHub releases responded with ' + response.status);
+    return fromGithubRelease(await response.json(), repo);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Decides which update prompt should take precedence. A newer or mandatory APK always wins over a
+ * pending OTA update so an older runtime's OTA never hides a required native release.
+ */
+export function resolveUpdateMode(state: {
+  available: boolean;
+  required: boolean;
+  otaReady: boolean;
+}): 'apk' | 'ota' | 'none' {
+  if (state.available || state.required) return 'apk';
+  if (state.otaReady) return 'ota';
+  return 'none';
+}
+
+/**
+ * Computes whether the update check should be reported as failed. A transient OTA manifest error must
+ * not poison `checkFailed` once the APK release check itself has succeeded cleanly.
+ */
+export function computeCheckFailed(state: {
+  queryIsError: boolean;
+  queryIsSuccess: boolean;
+  ota: 'idle' | 'checking' | 'downloading' | 'ready' | 'failed';
+}): boolean {
+  return state.queryIsError || (state.ota === 'failed' && !state.queryIsSuccess);
+}
+
 export type UpdateFailure = 'untrusted' | 'download' | 'wrong-app' | 'wrong-signer' | 'not-newer' | 'unreadable' | 'cancelled' | 'restart';
 
 export class UpdateError extends Error {

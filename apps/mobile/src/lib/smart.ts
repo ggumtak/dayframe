@@ -1,30 +1,8 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+import { dueBucket, dueDate, dueMinutes, logicalToday } from './dayMath.ts';
 import { occurrenceDates, type NextOccurrence } from './occurrences.ts';
 import type { Priority, Task } from './shared';
-
-function zoned(task: Pick<Task, 'due_at' | 'timezone'>): Temporal.ZonedDateTime | null {
-  if (!task.due_at) return null;
-  try {
-    return Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone);
-  } catch {
-    return null;
-  }
-}
-
-const dueDate = (task: Pick<Task, 'due_at' | 'timezone'>): Temporal.PlainDate | null => zoned(task)?.toPlainDate() ?? null;
-const dueMinutes = (task: Pick<Task, 'due_at' | 'timezone' | 'all_day'>): number | null => {
-  const at = task.all_day ? null : zoned(task);
-  return at ? at.hour * 60 + at.minute : null;
-};
-const localToday = (timeZone: string, nowMs: number): Temporal.PlainDate =>
-  Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(timeZone).toPlainDate();
-const dueBucketAt = (task: Pick<Task, 'due_at' | 'timezone'>, nowMs: number): 'none' | 'overdue' | 'today' | 'upcoming' => {
-  const date = dueDate(task);
-  if (!date) return 'none';
-  const order = Temporal.PlainDate.compare(date, localToday(task.timezone, nowMs));
-  return order < 0 ? 'overdue' : order === 0 ? 'today' : 'upcoming';
-};
 
 export interface SubtaskProgress {
   open: number;
@@ -36,6 +14,7 @@ export type EisenhowerQuadrant = 'q1' | 'q2' | 'q3' | 'q4';
 
 export interface SmartScoreContext {
   nowMs?: number;
+  dayStartHour?: number;
   subtaskProgress?: Map<string, SubtaskProgress>;
 }
 
@@ -45,19 +24,20 @@ const PRIORITY_WEIGHT: Record<Priority, number> = { 1: 100, 2: 60, 3: 28, 4: 0 }
  * Computes an actionable urgency + importance score.
  *
  * - Priority sets the primary tier (P1=100, P2=60, P3=28, P4=0).
- * - Due proximity boosts tasks due soon or today.
+ * - Due proximity boosts tasks due soon or today (respecting `dayStartHour`).
  * - Overdue urgency uses a capped logarithmic curve so a 30-day stale P4 task does not bury today's P1.
  * - Partially completed checklists (Zeigarnik effect) get a small momentum bonus to encourage finishing.
  */
 export function computeUrgencyScore(task: Task, context: SmartScoreContext = {}): number {
   const nowMs = context.nowMs ?? Date.now();
+  const dayStartHour = context.dayStartHour ?? 0;
   let score = PRIORITY_WEIGHT[task.priority] ?? 0;
 
   if (task.due_at) {
     const dueMs = Date.parse(task.due_at);
-    const taskToday = Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(task.timezone).toPlainDate();
     const date = dueDate(task);
     if (date) {
+      const taskToday = logicalToday(task.timezone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(nowMs));
       const dayDelta = taskToday.until(date).days;
       if (dayDelta < 0) {
         // Capped logarithmic overdue boost: 1 day late = +52, 7 days = +66, 30 days = +75 (never overwhelms P1 today).
@@ -107,11 +87,11 @@ export function bySmartRank(a: Task, b: Task, context: SmartScoreContext = {}): 
  * Detects aging tasks that have sat untouched for `staleDays` (default 14 days),
  * either unscheduled in the backlog or overdue, so the user can consciously act or drop them.
  */
-export function isStaleTask(task: Task, nowMs = Date.now(), staleDays = 14): boolean {
+export function isStaleTask(task: Task, nowMs = Date.now(), staleDays = 14, dayStartHour = 0): boolean {
   if (task.completed_at) return false;
   const thresholdMs = staleDays * 86_400_000;
   if (task.due_at) {
-    const bucket = dueBucketAt(task, nowMs);
+    const bucket = dueBucket(task, dayStartHour, Temporal.Instant.fromEpochMilliseconds(nowMs));
     if (bucket !== 'overdue') return false;
     return nowMs - Date.parse(task.due_at) >= thresholdMs;
   }
@@ -126,13 +106,17 @@ export function isStaleTask(task: Task, nowMs = Date.now(), staleDays = 14): boo
  * - Q3 (Urgent, Less Important): P3/P4 and due today or overdue
  * - Q4 (Neither): P3/P4 and upcoming or unscheduled
  */
-export function classifyEisenhower(task: Pick<Task, 'priority' | 'due_at' | 'timezone'>, referenceNowMs = Date.now()): EisenhowerQuadrant {
+export function classifyEisenhower(
+  task: Pick<Task, 'priority' | 'due_at' | 'timezone'>,
+  referenceNowMs = Date.now(),
+  dayStartHour = 0,
+): EisenhowerQuadrant {
   const important = task.priority <= 2;
   const date = dueDate(task);
   let urgent = false;
   if (date) {
-    const localToday = Temporal.Instant.fromEpochMilliseconds(referenceNowMs).toZonedDateTimeISO(task.timezone).toPlainDate();
-    urgent = Temporal.PlainDate.compare(date, localToday) <= 0;
+    const taskToday = logicalToday(task.timezone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(referenceNowMs));
+    urgent = Temporal.PlainDate.compare(date, taskToday) <= 0;
   }
   if (important && urgent) return 'q1';
   if (important) return 'q2';
@@ -233,28 +217,29 @@ export interface TodaySuggestion {
 
 /**
  * Recommends up to `limit` root tasks to pull into Today: ones with no date, and ones due tomorrow.
- * Tasks already on today, overdue, or deliberately
- * scheduled further ahead are left alone.
+ * Tasks already on today, overdue, or deliberately scheduled further ahead are left alone.
  */
 export function suggestForToday(
   openRoots: Task[],
   subtaskProgress: Map<string, SubtaskProgress>,
   nowMs = Date.now(),
   limit = 6,
+  dayStartHour = 0,
 ): TodaySuggestion[] {
+  const nowInstant = Temporal.Instant.fromEpochMilliseconds(nowMs);
   const candidates: { task: Task; score: number; reason: string }[] = [];
   for (const task of openRoots) {
-    const bucket = dueBucketAt(task, nowMs);
+    const bucket = dueBucket(task, dayStartHour, nowInstant);
     if (bucket === 'today' || bucket === 'overdue') continue;
     const progress = subtaskProgress.get(task.id);
     const inProgress = !!progress && progress.completed > 0 && progress.open > 0;
-    const taskToday = localToday(task.timezone, nowMs);
     const date = dueDate(task);
-    const tomorrow = date ? taskToday.until(date).days === 1 : false;
+    const taskToday = date ? logicalToday(task.timezone, dayStartHour, nowInstant) : null;
+    const tomorrow = date && taskToday ? taskToday.until(date).days === 1 : false;
     // A task set for a later day was put there on purpose (an appointment next month must not be offered
     // for today just because part of its checklist is ticked). Only tomorrow's work is worth pulling forward.
     if (date && !tomorrow) continue;
-    const stale = !task.due_at && isStaleTask(task, nowMs, 10);
+    const stale = !task.due_at && isStaleTask(task, nowMs, 10, dayStartHour);
 
     let score = 0;
     let reason = '';

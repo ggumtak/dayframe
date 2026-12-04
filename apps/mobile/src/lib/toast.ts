@@ -8,13 +8,39 @@ export interface Toast {
   onDismiss?: () => void;
 }
 
+export interface ShowToastOptions extends Omit<Toast, 'id' | 'message'> {
+  /**
+   * When true and an action toast is currently on screen (and this toast has no action or error of its own),
+   * queue it to show after the active action toast ends instead of clobbering the user's Undo button.
+   */
+  deferIfAction?: boolean;
+}
+
 /** What every `ToastHost` renders: the current toast and which host (the top-most mounted one) shows it. */
 export interface ToastSnapshot {
   toast: Toast | null;
   hostId: number | null;
 }
 
+/** Legacy default export kept for compatibility. */
 export const TOAST_DURATION = 4200;
+/** Action toasts (e.g. 실행 취소) stay up longer so the user has comfortable time to tap. */
+export const TOAST_ACTION_DURATION = 5500;
+/** Error toasts stay long enough to read without rushing. */
+export const TOAST_ERROR_DURATION = 4500;
+/** Plain confirmations exit briskly instead of lingering. */
+export const TOAST_PLAIN_DURATION = 2800;
+
+function hasAction(toast: Pick<Toast, 'actionLabel' | 'onAction'> | null | undefined): boolean {
+  return Boolean(toast?.actionLabel && toast?.onAction);
+}
+
+/** Display duration in milliseconds for a given toast kind. */
+export function toastDurationFor(toast: Pick<Toast, 'tone' | 'actionLabel' | 'onAction'>): number {
+  if (hasAction(toast)) return TOAST_ACTION_DURATION;
+  if (toast.tone === 'error') return TOAST_ERROR_DURATION;
+  return TOAST_PLAIN_DURATION;
+}
 
 /*
  * One small store for the app's single toast. Hosts (the root one and one inside each visible Sheet, whose RN Modal
@@ -22,6 +48,7 @@ export const TOAST_DURATION = 4200;
  * unmounting (a sheet closing) and is shown by the next host down.
  */
 let snapshot: ToastSnapshot = { toast: null, hostId: null };
+let deferredToast: Toast | null = null;
 let counter = 0;
 let hostCounter = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -44,19 +71,14 @@ function clearTimer(): void {
   }
 }
 
-/** Takes the current toast off screen; `dismissed` runs its `onDismiss` (it expired or was replaced). */
-function close(dismissed: boolean): Toast | null {
-  const active = snapshot.toast;
-  clearTimer();
-  if (active) emit({ toast: null, hostId: topHost() });
-  if (dismissed) active?.onDismiss?.();
-  return active;
+function dropDeferred(): void {
+  if (!deferredToast) return;
+  const dropped = deferredToast;
+  deferredToast = null;
+  dropped.onDismiss?.();
 }
 
-/** Shows a short message from anywhere, including outside React (query caches, timers). */
-export function showToast(message: string, options: Omit<Toast, 'id' | 'message'> = {}): void {
-  const toast: Toast = { id: ++counter, message, ...options };
-  close(true);
+function present(toast: Toast): void {
   if (hosts.length === 0) {
     toast.onDismiss?.();
     return;
@@ -64,22 +86,55 @@ export function showToast(message: string, options: Omit<Toast, 'id' | 'message'
   emit({ toast, hostId: topHost() });
   timer = setTimeout(() => {
     timer = null;
-    close(true);
-  }, TOAST_DURATION);
+    close(true, true);
+  }, toastDurationFor(toast));
+}
+
+function flushDeferredIfIdle(): void {
+  if (snapshot.toast !== null || !deferredToast) return;
+  const next = deferredToast;
+  deferredToast = null;
+  present(next);
+}
+
+/** Takes the current toast off screen; `dismissed` runs its `onDismiss` (it expired or was replaced). */
+function close(dismissed: boolean, flushDeferred: boolean): Toast | null {
+  const active = snapshot.toast;
+  clearTimer();
+  if (active) emit({ toast: null, hostId: topHost() });
+  if (dismissed) active?.onDismiss?.();
+  if (flushDeferred) flushDeferredIfIdle();
+  return active;
+}
+
+/** Shows a short message from anywhere, including outside React (query caches, timers). */
+export function showToast(message: string, options: ShowToastOptions = {}): void {
+  const { deferIfAction = false, ...rest } = options;
+  const toast: Toast = { id: ++counter, message, ...rest };
+  const isPlain = !hasAction(toast) && toast.tone !== 'error';
+  if (deferIfAction && isPlain && hosts.length > 0 && hasAction(snapshot.toast)) {
+    dropDeferred();
+    deferredToast = toast;
+    return;
+  }
+  dropDeferred();
+  close(true, false);
+  present(toast);
 }
 
 /** Runs the current toast's action (its button or a keyboard shortcut); false when it has none. */
 export function triggerActiveToastAction(): boolean {
   const active = snapshot.toast;
-  if (!active || !active.actionLabel || !active.onAction) return false;
-  close(false);
-  active.onAction();
+  if (!active || !hasAction(active)) return false;
+  close(false, false);
+  active.onAction?.();
+  flushDeferredIfIdle();
   return true;
 }
 
 /** Hides the current toast now, running its `onDismiss`. */
 export function dismissToast(): void {
-  close(true);
+  close(true, true);
 }
 
 export function getToastSnapshot(): ToastSnapshot {

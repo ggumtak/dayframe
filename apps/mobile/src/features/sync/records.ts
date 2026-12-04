@@ -34,9 +34,18 @@ export const domainOf = (key: string) => key.startsWith(dayPrefix) ? diaryKey : 
 export function unpack(key: string, raw: string | null): Record<string, Json> {
   if (raw === null) return {};
   if (plain.has(key)) return { [key]: raw };
-  const value = JSON.parse(raw) as Json;
+  let value: Json;
+  try {
+    value = JSON.parse(raw) as Json;
+  } catch {
+    console.warn(`[records] Ignoring corrupt JSON for ${key}`);
+    return {};
+  }
   if (key !== diaryKey) return { [key]: value };
-  if (!obj(value)) throw new Error('Invalid diary');
+  if (!obj(value)) {
+    console.warn(`[records] Ignoring non-object diary payload for ${key}`);
+    return {};
+  }
   return Object.fromEntries(Object.entries(value).map(([date, entry]) => [dayPrefix + date, entry]));
 }
 
@@ -82,6 +91,12 @@ function mergeValue(base: Json | undefined, local: Json | undefined, remote: Jso
   return local;
 }
 
+function reviewTimestamp(value: Obj): string | null {
+  if (typeof value.createdAt === 'string' && value.createdAt.trim()) return value.createdAt;
+  if (typeof value.generatedAt === 'string' && value.generatedAt.trim()) return value.generatedAt;
+  return null;
+}
+
 export function mergeRecord(key: string, base: Json, local: Json, remote: Json): Json {
   if (same(local,remote) || same(remote,base)) return local;
   if (same(local,base)) return remote;
@@ -103,7 +118,12 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
     return local.date > remote.date ? local : remote;
   }
   if (key === 'dayframe-ai-review-v1' && obj(local) && obj(remote)) {
-    return String(remote.createdAt) > String(local.createdAt) ? remote : local;
+    const localTs = reviewTimestamp(local);
+    const remoteTs = reviewTimestamp(remote);
+    if (remoteTs && !localTs) return remote;
+    if (localTs && !remoteTs) return local;
+    if (localTs && remoteTs) return remoteTs > localTs ? remote : local;
+    return local;
   }
   if (key.startsWith('dayframe-focus-') && key !== 'dayframe-focus-meta-v1') return local;
   return mergeValue(base ?? undefined,local,remote) ?? null;

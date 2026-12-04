@@ -6,7 +6,8 @@ import { Temporal } from '@js-temporal/polyfill';
 import { completedFocusEnd, STOPWATCH_MAX_SECONDS } from '../focus/model.ts';
 import {
   adjustCalendar, buildWidgetMeta, calendarDateLabel, calendarDateRows, calendarGrid, focusState, habitToday,
-  snapshotTasks, staleFocusFinish, todayOverview, todayWidgetItems, upcomingRows, widgetDate, widgetRows, type WidgetTask,
+  snapshotTasks, staleFocusFinish, stopFocusFinish, todayOverview, todayWidgetItems, upcomingRows, widgetDate,
+  widgetRows, type WidgetTask,
 } from './items.ts';
 
 // Local stand-in for the backend recurrence engine so this mobile unit test only depends on apps/mobile packages.
@@ -62,15 +63,19 @@ test('todayOverview and todayWidgetItems separate overdue days and track today p
   assert.equal(cleanOverview.subtitle, '11월 21일 (토) · 오늘 2/4 완료');
 });
 
-test('the snapshot drops finished and far-off tasks but keeps tomorrow for after midnight', () => {
+test('the snapshot keeps tasks across the displayed calendar range (> 8 days out) and drops finished or far-off tasks', () => {
   const kept = snapshotTasks([
     task('done', '2026-11-21T10:00:00Z', { completed_at: '2026-11-21T08:00:00Z' }),
     task('tomorrow', '2026-11-22T01:00:00Z'),
     task('next week', '2026-11-28T01:00:00Z'),
     task('next month', '2026-12-25T01:00:00Z'),
+    task('two months ahead', '2027-01-31T01:00:00Z'),
+    task('far future', '2027-04-01T01:00:00Z'),
   ], now);
-  assert.deepEqual(kept.map((item) => item.title), ['tomorrow', 'next week']);
+  assert.deepEqual(kept.map((item) => item.title), ['tomorrow', 'next week', 'next month', 'two months ahead']);
   assert.equal('completed_at' in kept[0], false);
+  // Calendar date rows > 8 days out now show up instead of being truncated.
+  assert.deepEqual(calendarDateRows(kept, '2026-12-25', now).map((row) => row.title), ['next month']);
   // After midnight in Seoul, tomorrow's task becomes today's.
   assert.deepEqual(widgetRows(kept, Date.parse('2026-11-21T16:00:00Z')).map((row) => row.title), ['tomorrow']);
   assert.equal(widgetDate(now, 'Asia/Seoul'), '11월 21일 (토)');
@@ -114,6 +119,35 @@ test('habit and focus figures roll over with the day', () => {
   assert.equal(focusState(focus, Date.parse('2026-11-21T16:00:00Z'), 'Asia/Seoul').count, 0);
 });
 
+test('widgets honor dayStartHour after midnight without delaying timed-task overdue checks', () => {
+  // 2026-11-22 01:30 KST (= 2026-11-21T16:30:00Z) with dayStartHour = 3 -> logical today is still 2026-11-21!
+  const afterMidnight = Date.parse('2026-11-21T16:30:00Z');
+  assert.equal(widgetDate(afterMidnight, 'Asia/Seoul', 3), '11월 21일 (토)');
+
+  const tasks = [
+    task('오늘 종일', '2026-11-20T15:00:00Z', { all_day: true }), // 11/21 all-day
+    task('내일 일정', '2026-11-21T15:00:00Z', { all_day: true }), // 11/22 all-day
+  ];
+  const rowsAfterMidnight = widgetRows(tasks, afterMidnight, 3);
+  assert.deepEqual(rowsAfterMidnight.map((row) => [row.title, row.overdueDay]), [['오늘 종일', false]]);
+
+  // Calendar grid highlights 11/21 as today after midnight when dayStartHour = 3.
+  const grid = calendarGrid(afterMidnight, 'Asia/Seoul', 0, {}, 3);
+  assert.equal(grid.weeks.flat().find((cell) => cell?.today)?.date, '2026-11-21');
+
+  // Habit & Focus still stay on 2026-11-21 after midnight when dayStartHour = 3.
+  const habit = { id: 'h', name: '물', cadence: 'daily' as const, target_count: 8, timezone: 'Asia/Seoul', date: '2026-11-21', todayCount: 5, progress: 5 };
+  assert.deepEqual(habitToday(habit, afterMidnight, 3), { date: '2026-11-21', todayCount: 5, progress: 5 });
+  const focus = { running: null, date: '2026-11-21', count: 2, seconds: 3000 };
+  assert.equal(focusState(focus, afterMidnight, 'Asia/Seoul', 3).count, 2);
+
+  // At 14:00 KST with dayStartHour = 3, a task due at 12:30 KST MUST already be marked overdue!
+  const afternoon = Date.parse('2026-11-21T05:00:00Z'); // 14:00 KST
+  const lunchTask = [task('점심', '2026-11-21T03:30:00Z')]; // 12:30 KST
+  assert.equal(widgetRows(lunchTask, afternoon, 3)[0]?.overdue, true);
+  assert.equal(calendarDateRows(lunchTask, '2026-11-21', afternoon, undefined, '12h', 3)[0]?.overdue, true);
+});
+
 test('the calendar widget lays a month out Monday-first and marks today and busy days', () => {
   const grid = calendarGrid(now, 'Asia/Seoul', 0, { '2026-11-21': 2, '2026-11-30': 1 });
   assert.equal(grid.title, '11월');
@@ -123,6 +157,9 @@ test('the calendar widget lays a month out Monday-first and marks today and busy
   assert.deepEqual([today?.date, today?.count, today?.weekend], ['2026-11-21', 2, true]);
   assert.equal(grid.weeks[5][0]?.date, '2026-11-30');
   assert.equal(calendarGrid(now, 'Asia/Seoul', 2, {}).title, '2027년 1월');
+  // Sunday-first places Nov 1 (Sunday) at column 0.
+  const sunGrid = calendarGrid(now, 'Asia/Seoul', 0, {}, 0, 'sunday');
+  assert.equal(sunGrid.weeks[0][0]?.day, 1);
 });
 
 test('adjustCalendar updates cached day counts when tasks are completed from a widget', () => {
@@ -204,4 +241,29 @@ test('a stale session: completed at its planned end, a stopwatch cancelled, a pa
   assert.equal(staleFocusFinish(stopwatch, noPause, start + 60 * 60_000), null);
   assert.deepEqual(staleFocusFinish(stopwatch, noPause, start + 9 * 3_600_000),
     { status: 'cancelled', endedAt: start + STOPWATCH_MAX_SECONDS * 1000 });
+});
+
+test('widget 중단 (stopFocusFinish) honors paused time and never falsely completes a paused or resumed round', () => {
+  const startedAt = '2026-11-21T09:00:00Z';
+  const start = Date.parse(startedAt);
+  const run = { id: 's', startedAt, plannedSeconds: 25 * 60 };
+  const noPause = { pausedAt: null, pausedMs: 0 };
+
+  // Stopped early without pause -> cancelled at wall now.
+  assert.deepEqual(stopFocusFinish(run, noPause, start + 10 * 60_000), { status: 'cancelled', endedAt: start + 10 * 60_000 });
+  // Stopped after planned end without pause -> completed at plannedEnd.
+  assert.deepEqual(stopFocusFinish(run, noPause, start + 30 * 60_000), { status: 'completed', endedAt: start + 25 * 60_000 });
+  // Paused for 15m and resumed -> at minute 30 only 15m net focused, so stopping MUST cancel at start + 15m (not complete!).
+  assert.deepEqual(stopFocusFinish(run, { pausedAt: null, pausedMs: 15 * 60_000 }, start + 30 * 60_000),
+    { status: 'cancelled', endedAt: start + 15 * 60_000 });
+  // Paused for 15m and resumed -> at minute 45 net focus reached 30m >= 25m -> completed at plannedEnd.
+  assert.deepEqual(stopFocusFinish(run, { pausedAt: null, pausedMs: 15 * 60_000 }, start + 45 * 60_000),
+    { status: 'completed', endedAt: start + 25 * 60_000 });
+  // Still paused at minute 10 and stopped at minute 40 -> cancelled at minute 10 (excluding the 30m pause).
+  assert.deepEqual(stopFocusFinish(run, { pausedAt: start + 10 * 60_000, pausedMs: 0 }, start + 40 * 60_000),
+    { status: 'cancelled', endedAt: start + 10 * 60_000 });
+  // Stopwatch stopped after 5m pause at minute 20 -> cancelled at minute 15.
+  const stopwatch = { ...run, plannedSeconds: STOPWATCH_MAX_SECONDS };
+  assert.deepEqual(stopFocusFinish(stopwatch, { pausedAt: null, pausedMs: 5 * 60_000 }, start + 20 * 60_000),
+    { status: 'cancelled', endedAt: start + 15 * 60_000 });
 });

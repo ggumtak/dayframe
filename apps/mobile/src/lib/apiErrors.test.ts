@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  ApiFailure, isPermanentFailure, isServerError, isUnreachable, rejectsField, shouldRetryWrite, STALLED_WRITE_FAILURES,
-  WRITE_RETRY_CAP_MS, writeRetryDelay, WriteStallTracker,
+  ApiFailure, isPermanentFailure, isServerError, isUnreachable, MutationAbortedError, rejectsField, shouldRetryWrite,
+  STALLED_WRITE_FAILURES, WRITE_RETRY_CAP_MS, writeRetryDelay, WriteStallTracker,
 } from './apiErrors.ts';
 
 test('queued writes are dropped only for answers no retry can change', () => {
@@ -15,8 +15,10 @@ test('queued writes are dropped only for answers no retry can change', () => {
   assert.equal(shouldRetryWrite(new ApiFailure(401, 'UNAUTHORIZED', 'x')), true);
   assert.equal(shouldRetryWrite(new ApiFailure(400, 'INVALID_INPUT', 'x')), false);
   assert.equal(shouldRetryWrite(new ApiFailure(409, 'CONFLICT', 'x')), false);
+  assert.equal(shouldRetryWrite(new MutationAbortedError()), false);
   assert.equal(isPermanentFailure(new ApiFailure(401, 'UNAUTHORIZED', 'x')), true);
   assert.equal(isUnreachable(new Error('timeout')), true);
+  assert.equal(isUnreachable(new MutationAbortedError()), false);
 });
 
 test('a rejected field is recognised from the validation message', () => {
@@ -35,6 +37,10 @@ test('a write the server keeps failing is reported once, after the eighth 5xx in
   assert.equal(tracker.stalled, true);
   assert.equal(tracker.failed(1, server), false, 'logged only once');
   tracker.settled(1);
+  assert.equal(tracker.stalled, false);
+  for (let i = 0; i < STALLED_WRITE_FAILURES; i += 1) tracker.failed(2, server);
+  assert.equal(tracker.stalled, true);
+  tracker.clear();
   assert.equal(tracker.stalled, false);
 });
 

@@ -9,23 +9,57 @@ export type NextOccurrence = (
   allDay: boolean, localTime?: string | null, mode?: 'schedule' | 'completion',
 ) => string;
 
-const SIMPLE_FAST_FORWARD = /^FREQ=(DAILY|WEEKLY)(?:;INTERVAL=([1-9]\d*))?(?:;BYDAY=[A-Z,]+)?$/;
+const SIMPLE_FAST_FORWARD =
+  /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)(?:;INTERVAL=([1-9]\d*))?(?:;BYDAY=[A-Z,]+|(;BYMONTHDAY=-1))?$/;
 
 /**
- * Advances `after` by whole rule cycles (`interval` days for DAILY, `interval * 7` days for WEEKLY)
- * to just before `from`, preserving series phase and wall-clock time while skipping distant empty spans.
+ * Advances `after` by whole rule cycles (`interval` days for DAILY, `interval * 7` days for WEEKLY,
+ * `interval` months for MONTHLY, `interval` years for YEARLY) to strictly before `from`, preserving
+ * series phase, wall-clock time, and month-end (`BYMONTHDAY=-1`) clamping while skipping distant spans.
  */
-function fastForwardAfter(rule: string, timezone: string, after: Temporal.Instant, from: Temporal.PlainDate): Temporal.Instant {
+function fastForwardAfter(
+  rule: string,
+  timezone: string,
+  after: Temporal.Instant,
+  from: Temporal.PlainDate,
+  mode?: 'schedule' | 'completion',
+): Temporal.Instant {
   const match = SIMPLE_FAST_FORWARD.exec(rule);
   if (!match) return after;
-  const afterZoned = after.toZonedDateTimeISO(timezone);
-  const gapDays = afterZoned.toPlainDate().until(from).days;
-  if (gapDays <= 1) return after;
+  const freq = match[1];
   const interval = Number(match[2] ?? 1);
-  const cycleDays = match[1] === 'DAILY' ? interval : interval * 7;
-  const cycles = Math.floor((gapDays - 1) / cycleDays);
+  const lastDay = Boolean(match[3]);
+  const afterZoned = after.toZonedDateTimeISO(timezone);
+  const afterDate = afterZoned.toPlainDate();
+
+  if (freq === 'DAILY' || freq === 'WEEKLY') {
+    const gapDays = afterDate.until(from).days;
+    if (gapDays <= 1) return after;
+    const cycleDays = freq === 'DAILY' ? interval : interval * 7;
+    const cycles = Math.floor((gapDays - 1) / cycleDays);
+    if (cycles <= 0) return after;
+    return afterZoned.add({ days: cycles * cycleDays }).toInstant();
+  }
+
+  if (freq === 'MONTHLY') {
+    // In completion mode without BYMONTHDAY=-1, stepping through shorter months permanently clamps days > 28.
+    // Let those initial steps clamp naturally; once day <= 28, whole-cycle jumps are exact.
+    if (mode === 'completion' && !lastDay && afterDate.day > 28) return after;
+    const gapMonths = (from.year - afterDate.year) * 12 + (from.month - afterDate.month);
+    if (gapMonths <= 1) return after;
+    const cycles = Math.floor((gapMonths - 1) / interval);
+    if (cycles <= 0) return after;
+    const jumped = afterZoned.add({ months: cycles * interval });
+    return (lastDay ? jumped.with({ day: jumped.daysInMonth }) : jumped).toInstant();
+  }
+
+  // YEARLY
+  if (mode === 'completion' && afterDate.month === 2 && afterDate.day === 29) return after;
+  const gapYears = from.year - afterDate.year;
+  if (gapYears <= 1) return after;
+  const cycles = Math.floor((gapYears - 1) / interval);
   if (cycles <= 0) return after;
-  return afterZoned.add({ days: cycles * cycleDays }).toInstant();
+  return afterZoned.add({ years: cycles * interval }).toInstant();
 }
 
 /**
@@ -45,7 +79,12 @@ export function occurrenceDates(
   const dates: Temporal.PlainDate[] = [];
   let at: string | null = task.due_at;
   for (let count = 0; at && count < maxSteps; count++) {
-    const date = Temporal.Instant.from(at).toZonedDateTimeISO(task.timezone).toPlainDate();
+    let date: Temporal.PlainDate;
+    try {
+      date = Temporal.Instant.from(at).toZonedDateTimeISO(task.timezone).toPlainDate();
+    } catch {
+      break;
+    }
     if (Temporal.PlainDate.compare(date, to) > 0) break;
     if (Temporal.PlainDate.compare(date, from) >= 0) dates.push(date);
     if (!task.recurrence_rule) break;
@@ -56,7 +95,7 @@ export function occurrenceDates(
         after = Temporal.Instant.from(task.occurrence_at);
       }
       if (Temporal.PlainDate.compare(date, from) < 0) {
-        after = fastForwardAfter(task.recurrence_rule, task.timezone, after, from);
+        after = fastForwardAfter(task.recurrence_rule, task.timezone, after, from, task.recurrence_mode);
       }
       at = next(task.recurrence_rule, task.timezone, task.recurrence_anchor_at ?? task.due_at, after,
         task.all_day, task.recurrence_local_time, task.recurrence_mode);
@@ -74,7 +113,12 @@ export function occurrenceDates(
 export function repeatsOn<T extends OccurrenceTask>(tasks: readonly T[], date: Temporal.PlainDate, next: NextOccurrence): T[] {
   return tasks.filter((task) => {
     if (!task.recurrence_rule || !task.due_at) return false;
-    const due = Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone).toPlainDate();
+    let due: Temporal.PlainDate;
+    try {
+      due = Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone).toPlainDate();
+    } catch {
+      return false;
+    }
     if (Temporal.PlainDate.compare(due, date) >= 0) return false;
     return occurrenceDates(task, date, date, next).length > 0;
   });

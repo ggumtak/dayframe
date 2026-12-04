@@ -1,5 +1,7 @@
+import { ApiFailure, isUnreachable } from '../../lib/apiErrors.ts';
 import type {
-  FocusSession, Habit, HabitLog, HabitLogInput, Project, Section, Tag, Task, TaskCompletion, TaskInput, TaskTag, User,
+  CompleteTaskInput, FocusSession, Habit, HabitLog, HabitLogInput, Project, Section, Tag, Task, TaskCompletion, TaskInput,
+  TaskTag, User, UserPatch,
 } from '../../lib/shared.ts';
 import { retiredRecordKeys } from '../sync/records.ts';
 
@@ -32,13 +34,15 @@ export interface BackupFile {
   device: Record<string, string>;
 }
 
-// Rows that belong to the session or to this install, never to a backup: the sign-in, the query cache (which also
-// holds queued writes), the owner check, the widget's snapshot and the log stores themselves, and the routines not yet
-// recorded (`ROUTINE_PENDING_KEY`: restored, they would be recorded twice). The retired quest rows are neither
-// written to a new backup nor restored from an old one.
+// Rows that belong to the session, to this install, or to transient local queues, never to a backup: the sign-in,
+// the query cache (which also holds queued writes), the owner check, the widget's snapshot and pending quick-add
+// queue, pending undo deletes, active focus pause/rest state, OS permission prompts, diagnostic logs, and routines
+// not yet recorded (`ROUTINE_PENDING_KEY`: restored, they would be recorded twice). Retired quest rows are excluded.
 const DEVICE_EXCLUDED = new Set([
-  'dayframe-query-cache', 'dayframe-account', 'dayframe-widget', 'dayframe-error-log', 'dayframe-last-sync',
-  'dayframe-backup-folder', 'dayframe-routine-pending-v1', ...retiredRecordKeys,
+  'dayframe-query-cache', 'dayframe-account', 'dayframe-widget', 'dayframe-widget-pending-adds',
+  'dayframe-error-log', 'dayframe-last-sync', 'dayframe-backup-folder', 'dayframe-routine-pending-v1',
+  'dayframe-pending-deletes-v1', 'dayframe-focus-session-mod', 'dayframe-focus-rest-v1',
+  'dayframe-notification-permission-asked', ...retiredRecordKeys,
 ]);
 
 /** AsyncStorage keys a backup carries. */
@@ -229,3 +233,40 @@ export function habitLogInputFor(log: HabitLog): HabitLogInput {
 
 /** Planned length inside what the API accepts (1 minute to 8 hours). */
 export const plannedSecondsFor = (session: FocusSession): number => Math.max(60, Math.min(28_800, Math.round(session.planned_seconds || 60)));
+
+/** Errors that must abort a restore rather than silently skipping rows (network loss, 5xx, auth expiry, rate limit). */
+export function isAbortingRestoreError(error: unknown): boolean {
+  return isUnreachable(error)
+    || (error instanceof ApiFailure && (error.status >= 500 || error.status === 401 || error.status === 429));
+}
+
+/** Profile fields from a backup that should be restored onto the signed-in account, or null when nothing differs. */
+export function profilePatchFor(backupProfile: User | null, currentProfile: User | null): UserPatch | null {
+  if (!backupProfile) return null;
+  const patch: UserPatch = {};
+  if (typeof backupProfile.display_name === 'string' && backupProfile.display_name !== currentProfile?.display_name) {
+    patch.display_name = backupProfile.display_name;
+  }
+  if (typeof backupProfile.timezone === 'string' && backupProfile.timezone.trim() && backupProfile.timezone !== currentProfile?.timezone) {
+    patch.timezone = backupProfile.timezone;
+  }
+  if ((backupProfile.new_task_date === 'today' || backupProfile.new_task_date === 'none')
+    && backupProfile.new_task_date !== currentProfile?.new_task_date) {
+    patch.new_task_date = backupProfile.new_task_date;
+  }
+  return Object.keys(patch).length > 0 ? patch : null;
+}
+
+/** Builds a `completeTask` payload for a restored completed task, omitting `completed_at` if malformed. */
+export function completeTaskInputFor(
+  completedAt: string | null | undefined,
+  expectedUpdatedAt: string,
+  requestId: string,
+): CompleteTaskInput {
+  const validTimestamp = typeof completedAt === 'string' && completedAt.trim().length > 0 && !Number.isNaN(Date.parse(completedAt));
+  return {
+    request_id: requestId,
+    expected_updated_at: expectedUpdatedAt,
+    ...(validTimestamp ? { completed_at: completedAt } : {}),
+  };
+}

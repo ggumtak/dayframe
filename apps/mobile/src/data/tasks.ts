@@ -7,22 +7,36 @@ import { api, ApiFailure, rejectsField } from '@/lib/api';
 import { deviceTimeZone, dueDate, logicalDayStart, logicalToday, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import {
-  movedOccurrenceSlot, nextOccurrence, occurrenceFloor, type Project, type Section, type SectionInput, type SectionPatch,
+  movedOccurrenceSlot, type Project, type Section, type SectionInput, type SectionPatch,
   type CompleteTaskInput, type Tag, type Task, type TaskCompletion, type TaskInput, type TaskPatch, type TaskTag, type User,
 } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
 
 import { hold, queryClient, settle } from './client';
 import { keys, writes } from './keys';
+import {
+  applyOptimisticTaskPatch, applyOptimisticTaskTags, hasOtherPendingTaskMutation, logicalDayWindow, nextDueAfterComplete,
+} from './optimistic';
 import { isOverdue, planOverdueMove, rescheduledOccurrence, rescheduledOverdueFields } from './overdue';
+
+export { nextDueAfterComplete };
 
 // One shared scope makes every write run in the order the user made it, online or after a reconnect.
 const scope = { id: 'dayframe-writes' };
-const refresh = (...queryKeys: readonly (readonly unknown[])[]) =>
-  Promise.all(queryKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 const editTasks = (edit: (tasks: Task[]) => Task[]) =>
   queryClient.setQueryData<Task[]>(keys.tasks, (tasks) => (tasks ? edit(tasks) : tasks));
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** True when another queued/in-flight mutation targets `taskId`, so this `onSuccess` must not clobber newer optimistic edits. */
+function hasPendingTaskWrite(taskId: string): boolean {
+  if (queryClient.isMutating({ mutationKey: ['write'] }) <= 1) return false;
+  const mutations = queryClient.getMutationCache().getAll().map((mutation) => ({
+    mutationKey: mutation.options.mutationKey,
+    status: mutation.state.status,
+    variables: mutation.state.variables,
+  }));
+  return hasOtherPendingTaskMutation(mutations, taskId);
+}
 
 async function ensureProject(name: string): Promise<Project> {
   const find = (list: Project[] | undefined) => list?.find((project) => sameName(project.name, name));
@@ -101,7 +115,10 @@ queryClient.setMutationDefaults(writes.createTask, {
     };
     editTasks((tasks) => [...tasks.filter((task) => task.id !== vars.id), draft]);
   },
-  onSuccess: (task: Task) => editTasks((tasks) => tasks.map((item) => (item.id === task.id ? task : item))),
+  onSuccess: (task: Task) => {
+    if (hasPendingTaskWrite(task.id)) return;
+    editTasks((tasks) => tasks.map((item) => (item.id === task.id ? task : item)));
+  },
   onSettled: () => settle(keys.tasks, keys.taskTags, keys.projects, keys.tags),
 });
 
@@ -112,16 +129,13 @@ queryClient.setMutationDefaults(writes.updateTask, {
   mutationFn: (vars: UpdateTaskVars) => api.updateTask(vars.id, vars.patch),
   onMutate: async (vars: UpdateTaskVars) => {
     await hold(keys.tasks);
-    const { patch } = vars;
     // Mirrors the server: a one-time move remembers the slot it left; any other schedule edit starts afresh.
-    editTasks((tasks) => tasks.map((task) => {
-      if (task.id !== vars.id) return task;
-      if (patch.preserve_recurrence) return { ...task, due_at: patch.due_at, occurrence_at: movedOccurrenceSlot(task, patch.due_at) };
-      const reanchors = 'due_at' in patch || 'recurrence_rule' in patch || 'timezone' in patch;
-      return { ...task, ...patch, ...(reanchors ? { occurrence_at: null } : {}) };
-    }));
+    editTasks((tasks) => tasks.map((task) => (task.id === vars.id ? applyOptimisticTaskPatch(task, vars.patch) : task)));
   },
-  onSuccess: (task: Task) => editTasks((tasks) => tasks.map((item) => (item.id === task.id ? task : item))),
+  onSuccess: (task: Task) => {
+    if (hasPendingTaskWrite(task.id)) return;
+    editTasks((tasks) => tasks.map((item) => (item.id === task.id ? task : item)));
+  },
   onSettled: () => settle(keys.tasks),
 });
 
@@ -133,22 +147,6 @@ export interface CompleteTaskVars {
   occurrence_due_at: string | null;
   /** When it was checked off, so a completion that waited offline keeps its own time. Absent in older queued writes. */
   completed_at?: string;
-}
-
-/** Where a repeating task moves when its current occurrence is completed; the server applies the same rule. */
-export function nextDueAfterComplete(task: Task): string | null {
-  if (!task.recurrence_rule || !task.recurrence_anchor_at) return null;
-  try {
-    const mode = task.recurrence_mode ?? 'schedule';
-    const now = Temporal.Now.instant();
-    const floor = mode === 'completion' ? now : occurrenceFloor(task, now);
-    return nextOccurrence(
-      task.recurrence_rule, task.timezone, task.recurrence_anchor_at,
-      floor, task.all_day, task.recurrence_local_time, mode,
-    );
-  } catch {
-    return null;
-  }
 }
 
 queryClient.setMutationDefaults(writes.completeTask, {
@@ -187,7 +185,7 @@ queryClient.setMutationDefaults(writes.completeTask, {
     const existing = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === vars.id);
     // Shown under 오늘's 완료됨 at once; the server's list replaces it when the write lands.
     if (existing) {
-      queryClient.setQueryData<TaskCompletion[]>(doneTodayKey(), (list) => list && [
+      queryClient.setQueryData<TaskCompletion[]>(doneKeyFor(completedAt), (list) => list && [
         { task: { ...existing, completed_at: existing.recurrence_rule ? null : completedAt }, completed_at: completedAt, occurrence_due_at: existing.due_at },
         ...list,
       ]);
@@ -197,7 +195,7 @@ queryClient.setMutationDefaults(writes.completeTask, {
     editTasks((tasks) => tasks.flatMap((task) => {
       if (task.id !== vars.id) return [task];
       if (!task.recurrence_rule || !task.recurrence_anchor_at) return [];
-      const due_at = nextDueAfterComplete(task);
+      const due_at = nextDueAfterComplete(task, completedAt);
       if (!due_at) return [task];
       const mode = task.recurrence_mode ?? 'schedule';
       return [{ ...task, due_at, occurrence_at: null, ...(mode === 'completion' ? { recurrence_anchor_at: due_at } : {}) }];
@@ -207,6 +205,32 @@ queryClient.setMutationDefaults(writes.completeTask, {
         ? [completedOneOff, ...list.filter((item) => item.id !== completedOneOff.id)]
         : list));
     }
+  },
+  onSuccess: (result: TaskCompletion | null, vars: CompleteTaskVars) => {
+    if (!result) return;
+    if (!hasPendingTaskWrite(result.task.id)) {
+      if (result.task.completed_at) {
+        editTasks((tasks) => tasks.filter((item) => item.id !== result.task.id));
+        queryClient.setQueryData<Task[]>(keys.completedTasks, (list) => (list
+          ? [result.task, ...list.filter((item) => item.id !== result.task.id)]
+          : list));
+      } else {
+        editTasks((tasks) => tasks.map((item) => (item.id === result.task.id ? result.task : item)));
+      }
+    }
+    const optimisticAt = vars.completed_at ?? result.completed_at;
+    queryClient.setQueriesData<TaskCompletion[]>({ queryKey: keys.done }, (list) => {
+      if (!list) return list;
+      let replaced = false;
+      const updated = list.map((item) => {
+        if (!replaced && item.task.id === result.task.id && sameInstant(item.completed_at, optimisticAt)) {
+          replaced = true;
+          return result;
+        }
+        return item;
+      });
+      return updated;
+    });
   },
   onSettled: () => settle(keys.tasks, keys.completedTasks, keys.done),
 });
@@ -220,7 +244,10 @@ queryClient.setMutationDefaults(writes.reopenTask, {
     editTasks((tasks) => [...tasks.filter((item) => item.id !== task.id), { ...task, completed_at: null }]);
     queryClient.setQueryData<Task[]>(keys.completedTasks, (tasks) => tasks?.filter((item) => item.id !== task.id));
   },
-  onSuccess: (task: Task) => editTasks((tasks) => [...tasks.filter((item) => item.id !== task.id), task]),
+  onSuccess: (task: Task) => {
+    if (hasPendingTaskWrite(task.id)) return;
+    editTasks((tasks) => [...tasks.filter((item) => item.id !== task.id), task]);
+  },
   onSettled: () => settle(keys.tasks, keys.completedTasks, keys.done),
 });
 
@@ -345,10 +372,7 @@ queryClient.setMutationDefaults(writes.setTaskTags, {
   },
   onMutate: async (vars: SetTaskTagsVars) => {
     await hold(keys.taskTags);
-    queryClient.setQueryData<TaskTag[]>(keys.taskTags, (links) => links && [
-      ...links.filter((link) => link.task_id !== vars.taskId || !vars.detach.includes(link.tag_id)),
-      ...vars.attach.map((tag_id) => ({ user_id: '', task_id: vars.taskId, tag_id })),
-    ]);
+    queryClient.setQueryData<TaskTag[]>(keys.taskTags, (links) => links && applyOptimisticTaskTags(links, vars));
   },
   onSettled: () => settle(keys.taskTags),
 });
@@ -429,20 +453,27 @@ queryClient.setMutationDefaults(writes.deleteProject, {
   scope,
   mutationFn: (id: string) => api.deleteProject(id),
   onMutate: async (id: string) => {
-    await hold(keys.projects, keys.sections, keys.tasks);
+    await hold(keys.projects, keys.sections, keys.tasks, keys.completedTasks, keys.done);
     queryClient.setQueryData<Project[]>(keys.projects, (list) => list?.filter((project) => project.id !== id));
     queryClient.setQueryData<Section[]>(keys.sections, (list) => list?.filter((section) => section.project_id !== id));
-    editTasks((tasks) => {
-      const dropped = new Set<string>();
-      for (const task of tasks) {
-        if (task.project_id === id) {
-          for (const item of withDescendants(tasks, task.id)) dropped.add(item);
-        }
+    const pool = [
+      ...(queryClient.getQueryData<Task[]>(keys.tasks) ?? []),
+      ...(queryClient.getQueryData<Task[]>(keys.completedTasks) ?? []),
+    ];
+    const dropped = new Set<string>();
+    for (const task of pool) {
+      if (task.project_id === id) {
+        for (const item of withDescendants(pool, task.id)) dropped.add(item);
       }
-      return tasks.filter((task) => !dropped.has(task.id));
-    });
+    }
+    editTasks((tasks) => tasks.filter((task) => !dropped.has(task.id)));
+    queryClient.setQueryData<Task[]>(keys.completedTasks, (tasks) => tasks?.filter((task) => !dropped.has(task.id)));
+    queryClient.setQueriesData<TaskCompletion[]>(
+      { queryKey: keys.done },
+      (list) => list?.filter((item) => item.task.project_id !== id && !dropped.has(item.task.id)),
+    );
   },
-  onSettled: () => settle(keys.projects, keys.sections, keys.tasks, keys.taskTags, keys.completedTasks),
+  onSettled: () => settle(keys.projects, keys.sections, keys.tasks, keys.taskTags, keys.completedTasks, keys.done),
 });
 
 queryClient.setMutationDefaults(writes.createTag, {
@@ -484,15 +515,45 @@ queryClient.setMutationDefaults(writes.deleteTag, {
   onSettled: () => settle(keys.tags, keys.taskTags),
 });
 
-/** Creates the tag if needed and attaches it. Needs a connection, since a new tag has no ID to queue against. */
+export interface AttachTagByNameVars { taskId: string; name: string }
+
+queryClient.setMutationDefaults(writes.attachTagByName, {
+  scope,
+  retry: false,
+  networkMode: 'always',
+  meta: { silentError: true },
+  mutationFn: async ({ taskId, name }: AttachTagByNameVars) => {
+    const tag = await ensureTag(name);
+    await api.attachTag(taskId, tag.id);
+    return tag;
+  },
+  onSuccess: (tag: Tag, { taskId }: AttachTagByNameVars) => {
+    queryClient.setQueryData<TaskTag[]>(keys.taskTags, (links) => links && applyOptimisticTaskTags(links, {
+      taskId, attach: [tag.id], detach: [],
+    }));
+  },
+  onSettled: () => settle(keys.tags, keys.taskTags),
+});
+
+/** Creates the tag if needed and attaches it, serialized inside `dayframe-writes` behind any pending task creation. */
 export async function attachTagByName(taskId: string, name: string): Promise<void> {
-  const tag = await ensureTag(name);
-  await api.attachTag(taskId, tag.id);
-  await refresh(keys.tags, keys.taskTags);
+  const mutation = queryClient.getMutationCache().build<Tag, Error, AttachTagByNameVars, unknown>(queryClient, {
+    mutationKey: writes.attachTagByName,
+  });
+  await mutation.execute({ taskId, name });
 }
 
-/** The owner's "today", which starts at their day-start hour rather than midnight. */
-const doneTodayKey = () => keys.doneOn(logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString());
+/** The owner's logical day key (including `dayStartHour`) for a completion instant. */
+function doneKeyFor(completedAt?: string) {
+  const shift = getPersonalPrefs().dayStartHour;
+  let instant: Temporal.Instant;
+  try {
+    instant = completedAt ? Temporal.Instant.from(completedAt) : Temporal.Now.instant();
+  } catch {
+    instant = Temporal.Now.instant();
+  }
+  return keys.doneOn(logicalToday(deviceTimeZone(), shift, instant).toString(), shift);
+}
 
 export interface DoneToday {
   completion: TaskCompletion;
@@ -521,10 +582,10 @@ export function useDoneOn(isoDate?: string): DoneToday[] {
   const date = isoDate ? Temporal.PlainDate.from(isoDate) : today;
   const ahead = Temporal.PlainDate.compare(date, today) > 0;
   const past = Temporal.PlainDate.compare(date, today) < 0;
-  const endMs = past ? logicalDayStart(date.add({ days: 1 }), zone, shift).epochMilliseconds : Infinity;
+  const { startMs, endMs } = logicalDayWindow(date, zone, shift, past);
   const { data: open } = useTasks();
   const { data } = useQuery({
-    queryKey: keys.doneOn(date.toString()),
+    queryKey: keys.doneOn(date.toString(), shift),
     queryFn: () => api.completionsSince(logicalDayStart(date, zone, shift).toString()),
     meta: { persist: false },
     enabled: !ahead,
@@ -535,7 +596,8 @@ export function useDoneOn(isoDate?: string): DoneToday[] {
     const seen = new Set<string>();
     const list: DoneToday[] = [];
     for (const completion of ahead ? [] : data ?? []) {
-      if (Date.parse(completion.completed_at) >= endMs) continue;
+      const completedMs = Date.parse(completion.completed_at);
+      if (completedMs < startMs || completedMs >= endMs) continue;
       if (hiddenIds.has(completion.task.id)) continue;
       if (dismissed.has(completionDismissKey(completion.task.id, completion.completed_at))) continue;
       const now = current.get(completion.task.id);
@@ -547,7 +609,7 @@ export function useDoneOn(isoDate?: string): DoneToday[] {
       seen.add(completion.task.id);
     }
     return list;
-  }, [data, open, version, dismissed, ahead, endMs]);
+  }, [data, open, version, dismissed, ahead, startMs, endMs]);
 }
 
 /** Open tasks, minus any that are hidden behind a pending "undo delete". */

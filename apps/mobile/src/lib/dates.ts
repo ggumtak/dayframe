@@ -3,10 +3,13 @@ import { getCalendars } from 'expo-localization';
 
 import type { StartOfWeek, TimeFormat } from '@/features/settings/prefs';
 
-import { dueDate, dueMinutes } from './dayMath';
+import { dueDate, dueMinutes, logicalToday } from './dayMath';
 import { recurrence, type RecurrenceMode, type Task } from './shared';
 
-export { clampDayStart, dueDate, dueMinutes, instantFor, logicalDayStart, logicalToday } from './dayMath';
+export {
+  clampDayStart, dueBucket, type DueBucket, dueDate, dueMinutes, instantFor, isPastDue, logicalDateForInstant,
+  logicalDayStart, logicalToday,
+} from './dayMath';
 
 export { Temporal };
 export type PlainDate = Temporal.PlainDate;
@@ -45,22 +48,6 @@ export const weekdayLabels = (startOfWeek: StartOfWeek = 'monday'): readonly str
 export const weekStart = (date: PlainDate, startOfWeek: StartOfWeek = 'monday'): PlainDate =>
   date.subtract({ days: startOfWeek === 'sunday' ? date.dayOfWeek % 7 : date.dayOfWeek - 1 });
 
-export type DueBucket = 'none' | 'overdue' | 'today' | 'upcoming';
-
-export function dueBucket(task: Pick<Task, 'due_at' | 'timezone'>): DueBucket {
-  const date = dueDate(task);
-  if (!date) return 'none';
-  const order = Temporal.PlainDate.compare(date, today(task.timezone));
-  return order < 0 ? 'overdue' : order === 0 ? 'today' : 'upcoming';
-}
-
-/** True once a timed task's moment has passed, even if it is still dated today. */
-export function isPastDue(task: Pick<Task, 'due_at' | 'timezone' | 'all_day'>): boolean {
-  if (!task.due_at) return false;
-  if (task.all_day) return dueBucket(task) === 'overdue';
-  return Temporal.Instant.compare(Temporal.Instant.from(task.due_at), Temporal.Now.instant()) < 0;
-}
-
 export function formatTime(minutes: number, timeFormat: TimeFormat = '12h'): string {
   const hour = Math.floor(minutes / 60);
   const minute = minutes % 60;
@@ -83,11 +70,15 @@ export function formatDate(date: PlainDate, reference: PlainDate): string {
 }
 
 /** "오늘 오후 7:00", "내일", "11월 25일 (수)" — or null when the task has no schedule. */
-export function formatDue(task: Pick<Task, 'due_at' | 'timezone' | 'all_day'>, timeFormat: TimeFormat = '12h'): string | null {
+export function formatDue(
+  task: Pick<Task, 'due_at' | 'timezone' | 'all_day'>,
+  timeFormat: TimeFormat = '12h',
+  dayStartHour = 0,
+): string | null {
   const date = dueDate(task);
   if (!date) return null;
   const minutes = dueMinutes(task);
-  const day = formatDate(date, today(task.timezone));
+  const day = formatDate(date, logicalToday(task.timezone, dayStartHour));
   return minutes === null ? day : day + ' ' + formatTime(minutes, timeFormat);
 }
 

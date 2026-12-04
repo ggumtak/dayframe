@@ -102,6 +102,17 @@ test('light task titles, secondary text and small labels remain readable on ever
   }
 });
 
+test('dark task titles, secondary text and small labels remain readable on every dark and selected surface', () => {
+  for (const palette of ACCENTS) {
+    const c = colorsFor(true, palette.id);
+    for (const page of [c.background, c.surface, c.surfaceElevated, c.surfaceMuted, c.accentSoft]) {
+      assert.ok(ratio(c.text, page) >= 12, `${palette.label} dark text on ${page}: ${ratio(c.text, page).toFixed(2)}`);
+      assert.ok(ratio(c.textMuted, page) >= 7, `${palette.label} dark textMuted on ${page}: ${ratio(c.textMuted, page).toFixed(2)}`);
+      assert.ok(ratio(c.textFaint, page) >= 4.5, `${palette.label} dark textFaint on ${page}: ${ratio(c.textFaint, page).toFixed(2)}`);
+    }
+  }
+});
+
 test('dark mode is tuned on its own: desaturated red, off-white text, no pure black or white anywhere', () => {
   const light = colorsFor(false, 'blue');
   const dark = colorsFor(true, 'blue');

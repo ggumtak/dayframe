@@ -1,6 +1,10 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+import { dueDate } from './dayMath.ts';
 import { type NextOccurrence, type OccurrenceTask, occurrenceDates } from './occurrences.ts';
+import type { Task } from './shared.ts';
+
+export type YearCountTask = OccurrenceTask & Partial<Pick<Task, 'parent_task_id'>>;
 
 /** How busy a day reads in the year view: 0 = nothing, 1 = 1–2 tasks, 2 = 3–4, 3 = 5 or more. */
 export type BusyLevel = 0 | 1 | 2 | 3;
@@ -10,19 +14,46 @@ export function busyLevel(count: number): BusyLevel {
 }
 
 /**
- * Open tasks per date of `year`, keyed "YYYY-MM-DD": each task's due date plus the dates its repeat will fall on.
+ * Open tasks per date of `year`, keyed "YYYY-MM-DD": each task's real due date plus current/future repeat
+ * previews inside `year`, skipping past repeat previews (`date < today`) and subtasks nested under a parent
+ * due on the same day — matching Month view's counting rules.
  * Passes a full-year step budget (370) so daily repeating tasks stay visible across every day of the year.
  */
-export function yearCounts(tasks: OccurrenceTask[], year: number, next: NextOccurrence): Map<string, number> {
+export function yearCounts(
+  tasks: readonly YearCountTask[],
+  year: number,
+  next: NextOccurrence,
+  today?: Temporal.PlainDate,
+): Map<string, number> {
   const from = Temporal.PlainDate.from({ year, month: 1, day: 1 });
   const to = Temporal.PlainDate.from({ year, month: 12, day: 31 });
-  const counts = new Map<string, number>();
+  const days = new Map<string, { real: YearCountTask[]; previews: number }>();
+
   for (const task of tasks) {
+    const due = dueDate(task)?.toString();
+    if (!due) continue;
+    const refToday = today ?? Temporal.Now.plainDateISO(task.timezone);
     for (const date of occurrenceDates(task, from, to, next, 370)) {
       const key = date.toString();
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+      // A repeat's slots before today are not coming up any more; what is still open there is its real due day.
+      if (key !== due && Temporal.PlainDate.compare(date, refToday) < 0) continue;
+      const entry = days.get(key) ?? { real: [], previews: 0 };
+      if (key === due) entry.real.push(task);
+      else entry.previews += 1;
+      days.set(key, entry);
     }
   }
+
+  const counts = new Map<string, number>();
+  days.forEach((entry, key) => {
+    let realCount = entry.real.length;
+    if (realCount > 1) {
+      const realIds = new Set(entry.real.map((task) => task.id));
+      realCount = entry.real.filter((task) => !task.parent_task_id || !realIds.has(task.parent_task_id)).length;
+    }
+    const total = realCount + entry.previews;
+    if (total > 0) counts.set(key, total);
+  });
   return counts;
 }
 

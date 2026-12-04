@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { FocusSession, Habit, HabitLog, Project, Section, Tag, Task } from '../../lib/shared.ts';
+import { ApiFailure } from '../../lib/apiErrors.ts';
+import type { FocusSession, Habit, HabitLog, Project, Section, Tag, Task, User } from '../../lib/shared.ts';
 import {
-  type BackupServerData, backupFileName, buildBackup, habitLogInputFor, isDeviceStoreKey, parseBackup, planRestore, planSize,
-  plannedSecondsFor, type ServerSnapshot, taskInputFor,
+  type BackupServerData, backupFileName, buildBackup, completeTaskInputFor, habitLogInputFor, isAbortingRestoreError,
+  isDeviceStoreKey, parseBackup, planRestore, planSize, plannedSecondsFor, profilePatchFor, type ServerSnapshot, taskInputFor,
 } from './format.ts';
 
 const base = { user_id: 'u', created_at: '2026-11-01T00:00:00Z' };
@@ -29,15 +30,20 @@ const empty: BackupServerData = {
 };
 const emptyServer: ServerSnapshot = { projects: [], sections: [], tags: [], tasks: [], task_tags: [], habits: [], habit_logs: [], focus_sessions: [] };
 
-test('device rows exclude the sign-in, the query cache and install-only rows', () => {
+test('device rows exclude the sign-in, the query cache, transient queues and install-only rows', () => {
   assert.equal(isDeviceStoreKey('dayframe-personal-prefs-v1'), true);
   assert.equal(isDeviceStoreKey('dayframe-theme'), true);
   assert.equal(isDeviceStoreKey('dayframe-auth'), false);
   assert.equal(isDeviceStoreKey('dayframe-auth-code-verifier'), false);
   assert.equal(isDeviceStoreKey('dayframe-query-cache'), false);
   assert.equal(isDeviceStoreKey('dayframe-error-log'), false);
-  // Routines not yet recorded would be recorded again from a restored backup.
+  // Transient local queues and runtime state must not leak across devices.
   assert.equal(isDeviceStoreKey('dayframe-routine-pending-v1'), false);
+  assert.equal(isDeviceStoreKey('dayframe-widget-pending-adds'), false);
+  assert.equal(isDeviceStoreKey('dayframe-pending-deletes-v1'), false);
+  assert.equal(isDeviceStoreKey('dayframe-focus-session-mod'), false);
+  assert.equal(isDeviceStoreKey('dayframe-focus-rest-v1'), false);
+  assert.equal(isDeviceStoreKey('dayframe-notification-permission-asked'), false);
   assert.equal(isDeviceStoreKey('other-app'), false);
   // The retired quest rows: an old backup that still carries them restores everything else.
   assert.equal(isDeviceStoreKey('dayframe-rpg-state-v1'), false);
@@ -122,4 +128,36 @@ test('check-ins and focus lengths are kept inside what the API accepts', () => {
   assert.deepEqual(habitLogInputFor(log('h', '2026-11-01', { status: 'skipped', count: 3 })), { status: 'skipped', count: 0 });
   assert.equal(plannedSecondsFor({ ...focus('f'), planned_seconds: 10 }), 60);
   assert.equal(plannedSecondsFor({ ...focus('f'), planned_seconds: 99_999 }), 28_800);
+});
+
+test('401, 429, 5xx, and network errors abort restore instead of being swallowed', () => {
+  assert.equal(isAbortingRestoreError(new ApiFailure(401, 'UNAUTHORIZED', 'expired')), true);
+  assert.equal(isAbortingRestoreError(new ApiFailure(429, 'RATE_LIMITED', 'slow down')), true);
+  assert.equal(isAbortingRestoreError(new ApiFailure(503, 'SERVER', 'down')), true);
+  assert.equal(isAbortingRestoreError(new TypeError('network failed')), true);
+  assert.equal(isAbortingRestoreError(new ApiFailure(400, 'INVALID_INPUT', 'bad row')), false);
+  assert.equal(isAbortingRestoreError(new ApiFailure(404, 'NOT_FOUND', 'gone')), false);
+  assert.equal(isAbortingRestoreError(new ApiFailure(409, 'CONFLICT', 'exists')), false);
+});
+
+test('profilePatchFor restores differing profile fields and skips unchanged ones', () => {
+  const current: User = { id: 'u1', display_name: null, timezone: 'UTC', new_task_date: 'today', created_at: base.created_at };
+  const backup: User = { id: 'u1', display_name: '민수', timezone: 'Asia/Seoul', new_task_date: 'none', created_at: base.created_at };
+  assert.deepEqual(profilePatchFor(backup, current), {
+    display_name: '민수', timezone: 'Asia/Seoul', new_task_date: 'none',
+  });
+  assert.equal(profilePatchFor(backup, backup), null);
+  assert.equal(profilePatchFor(null, current), null);
+});
+
+test('completeTaskInputFor keeps valid completed_at and omits malformed timestamps', () => {
+  assert.deepEqual(completeTaskInputFor('2026-11-20T10:00:00Z', '2026-11-28T00:00:00Z', 'req-1'), {
+    request_id: 'req-1', expected_updated_at: '2026-11-28T00:00:00Z', completed_at: '2026-11-20T10:00:00Z',
+  });
+  assert.deepEqual(completeTaskInputFor('not-a-date', '2026-11-28T00:00:00Z', 'req-2'), {
+    request_id: 'req-2', expected_updated_at: '2026-11-28T00:00:00Z',
+  });
+  assert.deepEqual(completeTaskInputFor('', '2026-11-28T00:00:00Z', 'req-3'), {
+    request_id: 'req-3', expected_updated_at: '2026-11-28T00:00:00Z',
+  });
 });
