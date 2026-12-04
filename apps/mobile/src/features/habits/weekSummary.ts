@@ -24,14 +24,17 @@ export interface WeekBar<H> {
 
 /**
  * The 습관 tab's week: one bar per day and the week's %. A day counts only the habits it asked for: not before a
- * habit started, not a skipped or frozen day, and a weekly habit only on a day it was ticked (its other days are
- * not misses). In the %, a weekly habit is scored by its week instead: check-ins so far against its target.
+ * habit started, not a skipped or frozen day, not a day the habit is not for (`scheduled`: 출근 / 쉬는 날, 요일 지정;
+ * checked in there anyway, it shows on that day's bar but is no miss elsewhere), and a weekly habit only on a day it
+ * was ticked (its other days are not misses). In the %, a weekly habit is scored by its week instead: check-ins so far
+ * against its target. Pass every habit the view keeps, not only today's: each day asks its own.
  */
 export function weekHabitSummary<H extends SummaryHabit>(
   habits: H[],
   logsFor: (habit: H) => HabitLog[],
   firstDay: Temporal.PlainDate,
   today: Temporal.PlainDate,
+  scheduled: (habit: H, date: string) => boolean = () => true,
 ): { bars: WeekBar<H>[]; pct: number } {
   if (!habits.length) return { bars: [], pct: 0 };
   const todayKey = today.toString();
@@ -53,11 +56,12 @@ export function weekHabitSummary<H extends SummaryHabit>(
       if (log?.status === 'skipped' || log?.status === 'frozen') return;
       const isMet = dayMet(habit, log);
       const weekly = habit.cadence === 'weekly';
-      if (weekly && !isMet) return;
+      const due = scheduled(habit, key);
+      if ((weekly || !due) && !isMet) return;
       eligible += 1;
       if (isMet) met += 1;
       eligibleHabits.push({ habit, met: isMet, log });
-      if (!future && !weekly) {
+      if (!future && !weekly && due) {
         eligibleTotal += 1;
         if (isMet) metTotal += 1;
       }

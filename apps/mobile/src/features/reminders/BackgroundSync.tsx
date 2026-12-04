@@ -1,6 +1,6 @@
 import { focusManager, onlineManager, useQueries } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { queryClient } from '@/data/client';
 import { useFocusSessions } from '@/data/focus';
@@ -9,6 +9,7 @@ import { periodProgress, useHabits } from '@/data/habits';
 import type { DayKind } from '@/features/dayType/model';
 import { dayTypes, kindOfDate } from '@/features/dayType/store';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { habitDisplayOrder } from '@/features/habits/layout';
 import { type HabitDayStatus, habitDayStatus, type HabitSchedule, scheduledOn, showsToday } from '@/features/habits/schedule';
 import { useDoneToday, useProjects, useSubtaskProgress, useTaskIndex, useTasks } from '@/data/tasks';
 import { type FocusSessionMod, STOPWATCH_MAX_SECONDS, useFocusSessionMod } from '@/features/focus/prefs';
@@ -79,7 +80,11 @@ export function BackgroundSync() {
   const settings = useReminderSettings();
   const overrides = useReminderOverrides();
   const { data: allHabits } = useHabits();
-  const habits = (allHabits ?? []).filter((habit) => !habit.archived_at);
+  const habitMeta = useHabitMetaMap();
+  // The widget lists them as the 습관 tab does: by time group, each habit followed by the ones set to start after it.
+  const habits = useMemo(() => habitDisplayOrder(
+    (allHabits ?? []).filter((habit) => !habit.archived_at), (id) => habitMeta[id], (allHabits ?? []).map((habit) => habit.id),
+  ), [allHabits, habitMeta]);
   const habitLogs = useQueries({
     queries: habits.map((habit) => ({ queryKey: keys.habitLogs(habit.id), queryFn: () => api.habitLogs(habit.id) })),
   });
@@ -87,7 +92,6 @@ export function BackgroundSync() {
   const { dayStartHour } = usePersonalPrefs();
   const focusMod = useFocusSessionMod();
 
-  const habitMeta = useHabitMetaMap();
   const dayState = dayTypes.useValue();
   const kindOf = kindOfDate(dayState);
   const habitsReady = allHabits !== undefined && habitLogs.every((query) => query.data !== undefined);

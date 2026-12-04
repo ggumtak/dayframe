@@ -18,6 +18,7 @@ import { DayKindCalendarSheet } from '@/features/dayType/DayKindSettings';
 import { dayTypes, kindOfDate } from '@/features/dayType/store';
 import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { habitDisplayOrder } from '@/features/habits/layout';
 import { habitDayStatus, habitsCheckableOn, showsToday } from '@/features/habits/schedule';
 import { TodayHabits } from '@/features/habits/TodayHabits';
 import {
@@ -104,7 +105,7 @@ export default function Today() {
   const [refreshing, setRefreshing] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
   // Sortable rows lock this ScrollView while one is held (Android would otherwise take the finger for scrolling).
-  const { metrics: scrollMetrics, context: sortScroll, scrollEnabled, onScroll } = useSortScroll(scrollRef);
+  const { context: sortScroll, scrollEnabled, onScroll, onLayout: onScrollLayout, onContentSizeChange } = useSortScroll(scrollRef);
   useTabScrollTop('index', scrollRef);
   const { data: projects } = useProjects();
 
@@ -146,15 +147,18 @@ export default function Today() {
   const habitMeta = useHabitMetaMap();
   const { startedHabits, habitDates } = useMemo(() => {
     const habitDates = new Map<string, string>();
-    const startedHabits = (habitData ?? []).filter(habit => {
-      if (habit.archived_at) return false;
+    // The habits' own order is the one the 습관 tab lists them in: by time group, each habit followed by the ones set to
+    // start after it (layout.ts).
+    const all = habitData ?? [];
+    const live = habitDisplayOrder(all.filter(habit => !habit.archived_at), id => habitMeta[id], all.map(habit => habit.id));
+    const startedHabits = live.filter(habit => {
       const on = habitDates.get(habit.timezone)
         ?? logicalToday(habit.timezone, prefs.dayStartHour, nowInstant).add({ days: dayOffset }).toString();
       habitDates.set(habit.timezone, on);
       return habit.start_date <= on;
     });
     return { startedHabits, habitDates };
-  }, [habitData, prefs.dayStartHour, nowInstant, dayOffset]);
+  }, [habitData, habitMeta, prefs.dayStartHour, nowInstant, dayOffset]);
   const habitDetails = useHabitDetails(startedHabits);
   useDayTypeFreezes(startedHabits, habitDetails, todayIso);
   // How each habit stands today (schedule.ts): off for this kind of day, excused (건너뛰기 / 쉬어가기), done or open.
@@ -503,9 +507,8 @@ export default function Today() {
         scrollEventThrottle={16}
         scrollEnabled={scrollEnabled}
         onScroll={onScroll}
-        onContentSizeChange={(_w, h) => scrollRef.current?.measureInWindow((_x, _y, _width, height) => {
-          scrollMetrics.current.max = Math.max(0, h - height);
-        })}
+        onLayout={onScrollLayout}
+        onContentSizeChange={onContentSizeChange}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>

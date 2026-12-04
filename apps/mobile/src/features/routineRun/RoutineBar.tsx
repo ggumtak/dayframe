@@ -6,6 +6,7 @@ import { Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { useHabitDetails, useHabits } from '@/data/habits';
 import { useDayKind } from '@/features/dayType/store';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { habitDisplayOrder } from '@/features/habits/layout';
 import { habitDayStatus } from '@/features/habits/schedule';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, formatDuration, logicalToday } from '@/lib/dates';
@@ -27,7 +28,7 @@ function useLivePlanHabits(): PlanHabit[] {
   const meta = useHabitMetaMap();
   const { dayStartHour } = usePersonalPrefs();
   const dayKind = useDayKind(logicalToday(deviceTimeZone(), dayStartHour).toString());
-  return useMemo(() => live.map((habit) => {
+  return useMemo(() => habitDisplayOrder(live, (id) => meta[id], (habits ?? []).map((habit) => habit.id)).map((habit) => {
     const date = logicalToday(habit.timezone, dayStartHour).toString();
     const log = details.get(habit.id)?.logs.find((item) => item.log_date === date);
     const info = meta[habit.id];
@@ -35,7 +36,7 @@ function useLivePlanHabits(): PlanHabit[] {
       id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes, pomodoro: info?.pomodoro,
       open: habitDayStatus(habit, info, log, date, dayKind) === 'open',
     };
-  }), [live, details, meta, dayStartHour, dayKind]);
+  }), [live, habits, details, meta, dayStartHour, dayKind]);
 }
 
 const startWakeRoutine = () => {

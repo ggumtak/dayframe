@@ -56,10 +56,51 @@ adb shell cat /sdcard/window.xml > "$out/window-after-tap.xml"
 adb exec-out screencap -p > "$out/after-tap.png"
 grep -q 'content-desc="로그인으로 전환"' "$out/window-after-tap.xml" || fail "Tapping the sign-up toggle did not update the screen."
 
-# Long-press drag on 할 일's rows, with real touches from outside the app (in-app injection is refused). It runs early,
-# so a later flaky check cannot hide it, and fails the run at the end. A link opens, in the app's own stack, the
-# production rows (ScrollView, SectionCard, SortableList, TaskRow with its swipe, habit rows) with sample
-# items Alpha…Delta (tasks) and Echo, Foxtrot (habits); each run starts from that order at the top of the list.
+# The updater's download path needs the network, so a miss here is reported without failing the run.
+for _ in $(seq 1 10); do
+  adb logcat -d > "$out/logcat.txt"
+  if grep -q "DAYFRAME_SELF_CHECK_DOWNLOAD" "$out/logcat.txt"; then break; fi
+  sleep 2
+done
+grep "DAYFRAME_SELF_CHECK_DOWNLOAD" "$out/logcat.txt" | tail -1 || true
+grep -q "DAYFRAME_SELF_CHECK_DOWNLOAD ok" "$out/logcat.txt" || echo "::warning::The on-device download check did not complete; see the smoke-test artifact."
+
+# Ctrl+Backspace / Ctrl+Delete: injected key events must be taken before the IME and delete a word, while plain
+# Backspace and Ctrl+Z still reach the field. "skipped" (the emulator would not take injected keys) only warns.
+for _ in $(seq 1 10); do
+  adb logcat -d > "$out/logcat.txt"
+  if grep -q "DAYFRAME_SELF_CHECK_KEYS" "$out/logcat.txt"; then break; fi
+  sleep 1
+done
+grep "DAYFRAME_SELF_CHECK_KEYS" "$out/logcat.txt" | tail -1 || true
+grep -q "DAYFRAME_SELF_CHECK_KEYS fail" "$out/logcat.txt" && fail "Ctrl+Backspace word deletion did not pass on the device."
+grep -q "DAYFRAME_SELF_CHECK_KEYS ok" "$out/logcat.txt" || echo "::warning::The on-device Ctrl+Backspace check did not run; see the smoke-test artifact."
+
+# Alerts and the home-screen widget: a task alert scheduled by the app's own code must appear, and the
+# widget must be registered with the system.
+for _ in $(seq 1 15); do
+  adb logcat -d > "$out/logcat.txt"
+  if grep -q "DAYFRAME_SELF_CHECK_BACKGROUND" "$out/logcat.txt"; then break; fi
+  sleep 2
+done
+grep "DAYFRAME_SELF_CHECK_BACKGROUND" "$out/logcat.txt" | tail -1 || true
+adb shell dumpsys notification --noredact > "$out/notifications.txt" || true
+adb shell dumpsys appwidget > "$out/appwidget.txt" || true
+adb exec-out screencap -p > "$out/after-alert.png"
+# Judged right after the drag check below (it fails the run then, unchanged), so a miss here still lets the drag check
+# run and report on the same device.
+alert_failure=""
+grep -q "DAYFRAME_SELF_CHECK_BACKGROUND ok" "$out/logcat.txt" || alert_failure="The on-device alert and widget check did not pass."
+[[ -n "$alert_failure" ]] || grep -q "Dayframe 알림 점검" "$out/notifications.txt" || alert_failure="The test alert is not in the notification shade."
+[[ -n "$alert_failure" ]] || grep -q "com.ggumtak.dayframe" "$out/appwidget.txt" || alert_failure="The home-screen widget is not registered."
+echo "--- Widget providers"
+grep -A2 "com.ggumtak.dayframe" "$out/appwidget.txt" | head -6 || true
+
+# Long-press drag on 할 일's rows, with real touches from outside the app (in-app injection is refused). It runs once
+# the alert check is done (so the two do not compete for the device) but before that check is judged and before the
+# slower checks (so none of them can hide it); its failures fail the run at the end. A link opens, in the app's own stack, the production rows (ScrollView,
+# SectionCard, SortableList, TaskRow with its swipe, habit rows) with 16 sample rows: Alpha…Delta (tasks), Echo, Foxtrot
+# (habits), then Golf…Papa; each run starts from that order at the top of the list.
 drag_lines() { adb logcat -d -s ReactNativeJS:V | grep "DAYFRAME_SELF_CHECK_DRAG" | grep -v " trace " || true; }
 open_drag() {
   adb shell am start -W -a android.intent.action.VIEW -d "dayframe://self-check-drag?run=$1" -n "$package/.MainActivity" > /dev/null
@@ -107,6 +148,19 @@ long_drag() {
     adb shell input draganddrop "$x" "$y" "$tx" "$ty" 1200 || true
   fi
 }
+# Holds the finger down at $1,$2, waits past the long press, moves to $3,$4 (an edge of the list), stays there 2.5 s for
+# the list to scroll by itself, lifts.
+edge_drag() {
+  local x=$1 y=$2 tx=$3 ty=$4 cmd step
+  cmd="input motionevent DOWN $x $y; sleep 0.6"
+  for step in 1 2 3 4 5 6; do
+    cmd+="; input motionevent MOVE $(( x + (tx - x) * step / 6 )) $(( y + (ty - y) * step / 6 ))"
+  done
+  cmd+="; sleep 2.5; input motionevent MOVE $tx $ty; input motionevent UP $tx $ty"
+  adb shell "$cmd" || true
+}
+# The number after `$2=` in run $1's drop line.
+drop_field() { drag_lines | grep "drop run=$1 " | tail -1 | grep -o "$2=[0-9]*" | cut -d= -f2; }
 if open_drag 1; then
   adb shell uiautomator dump /sdcard/drag.xml > /dev/null
   adb shell cat /sdcard/drag.xml > "$out/drag.xml"
@@ -119,6 +173,13 @@ if open_drag 1; then
     long_drag "$ax" "$ay" "$ax" "$(( cy + ch * 3 / 10 ))"
     drag_expect 1 "drop run=1 order=b,c,a,d,e,f" "hold run=1" "long press + drag moves the first row below the third"
     adb exec-out screencap -p > "$out/drag-after.png"
+    # The lifted row's card is raised over the cards beside it (drawn over "Earlier" above and "Done" below); the drawing
+    # itself is only in the screenshots, this asserts the card was told.
+    if adb logcat -d -s ReactNativeJS:V | grep -q "DAYFRAME_SELF_CHECK_DRAG trace run=1 lift card=yes"; then
+      echo "Drag check: the lifted row's card is raised over its neighbours — ok"
+    else
+      drag_failures+=("the lifted row's card was not raised over its neighbours")
+    fi
     # (b) Hold Bravo and lift without moving: the hold action, no new order.
     open_drag 2 || drag_failures+=("run 2 did not open")
     if (( has_motionevent )); then
@@ -139,6 +200,42 @@ if open_drag 1; then
     open_drag 5 || drag_failures+=("run 5 did not open")
     long_drag "$ex" "$ey" "$ex" "$(( by - bh * 3 / 10 ))"
     drag_expect 5 "drop run=5 order=a,e,b,c,d,f" "" "a habit row is dragged among the task rows"
+    # (f) and (g): a row held at an edge of the list scrolls it, and lands near that end. The list (16 rows) sits in a
+    # viewport between a fixed bar and a fixed footer, as on 할 일.
+    if (( has_motionevent )) && read -r _ lt lh ll lr < <(row_of drag-check-list); then
+      lb=$(( lt + lh / 2 )); lt=$(( lt - lh / 2 )); lx=$(( (ll + lr) / 2 ))
+      echo "List viewport (px): top $lt, bottom $lb"
+      # (f) Scroll down a few rows, hold a row in the middle and keep it at the top edge: the list scrolls back up.
+      open_drag 6 || drag_failures+=("run 6 did not open")
+      adb shell input swipe "$lx" "$(( lt + 300 ))" "$lx" "$(( lt + 60 ))" 600 || true
+      sleep 1.5
+      before="$(drag_lines | grep "scroll run=6 " | tail -1 | grep -o 'y=[0-9]*' | cut -d= -f2)"
+      edge_drag "$lx" "$(( lt + 200 ))" "$lx" "$(( lt + 12 ))" &
+      sleep 2.5
+      adb exec-out screencap -p > "$out/drag-top-edge.png"
+      wait
+      drag_expect 6 "drop run=6 " "" "a row held at the top edge is dropped"
+      index="$(drop_field 6 index)"; after="$(drop_field 6 scrollY)"
+      echo "Top edge: scroll ${before:-?} -> ${after:-?}, landed at index ${index:-?}"
+      if [[ -z "$before" || -z "$after" || -z "$index" ]] || (( before < 100 || after > before - 80 || index > 1 )); then
+        drag_failures+=("holding a row at the top edge did not scroll the list up and land it at the top (scroll ${before:-?} -> ${after:-?}, index ${index:-?})")
+      else
+        echo "Drag check: a row held at the top edge scrolls the list up — ok"
+      fi
+      # (g) From the top, hold Bravo at the bottom edge: the list scrolls down and the row lands near the end.
+      open_drag 7 || drag_failures+=("run 7 did not open")
+      edge_drag "$bx" "$by" "$bx" "$(( lb - 12 ))"
+      drag_expect 7 "drop run=7 " "" "a row held at the bottom edge is dropped"
+      index="$(drop_field 7 index)"; count="$(drop_field 7 count)"; after="$(drop_field 7 scrollY)"
+      echo "Bottom edge: scroll 0 -> ${after:-?}, landed at index ${index:-?} of ${count:-?}"
+      if [[ -z "$after" || -z "$index" || -z "$count" ]] || (( after < 100 || index < count - 4 )); then
+        drag_failures+=("holding a row at the bottom edge did not scroll the list down and land it near the end (scroll ${after:-?}, index ${index:-?}/${count:-?})")
+      else
+        echo "Drag check: a row held at the bottom edge scrolls the list down — ok"
+      fi
+    else
+      drag_failures+=("the list viewport was not found for the edge scroll cases")
+    fi
   else
     drag_failures+=("the sample rows were not found on screen")
   fi
@@ -148,45 +245,10 @@ fi
 adb logcat -d > "$out/logcat-drag.txt"
 echo "--- Drag check log"
 grep "DAYFRAME_SELF_CHECK_DRAG" "$out/logcat-drag.txt" | sed 's/.*DAYFRAME_SELF_CHECK_DRAG/DRAG/' | tail -200 || true
+[[ -z "$alert_failure" ]] || fail "$alert_failure"
 # Reported at the very end, so the checks below still run when a drag case fails.
 
 
-# The updater's download path needs the network, so a miss here is reported without failing the run.
-for _ in $(seq 1 10); do
-  adb logcat -d > "$out/logcat.txt"
-  if grep -q "DAYFRAME_SELF_CHECK_DOWNLOAD" "$out/logcat.txt"; then break; fi
-  sleep 2
-done
-grep "DAYFRAME_SELF_CHECK_DOWNLOAD" "$out/logcat.txt" | tail -1 || true
-grep -q "DAYFRAME_SELF_CHECK_DOWNLOAD ok" "$out/logcat.txt" || echo "::warning::The on-device download check did not complete; see the smoke-test artifact."
-
-# Ctrl+Backspace / Ctrl+Delete: injected key events must be taken before the IME and delete a word, while plain
-# Backspace and Ctrl+Z still reach the field. "skipped" (the emulator would not take injected keys) only warns.
-for _ in $(seq 1 10); do
-  adb logcat -d > "$out/logcat.txt"
-  if grep -q "DAYFRAME_SELF_CHECK_KEYS" "$out/logcat.txt"; then break; fi
-  sleep 1
-done
-grep "DAYFRAME_SELF_CHECK_KEYS" "$out/logcat.txt" | tail -1 || true
-grep -q "DAYFRAME_SELF_CHECK_KEYS fail" "$out/logcat.txt" && fail "Ctrl+Backspace word deletion did not pass on the device."
-grep -q "DAYFRAME_SELF_CHECK_KEYS ok" "$out/logcat.txt" || echo "::warning::The on-device Ctrl+Backspace check did not run; see the smoke-test artifact."
-
-# Alerts and the home-screen widget: a task alert scheduled by the app's own code must appear, and the
-# widget must be registered with the system.
-for _ in $(seq 1 15); do
-  adb logcat -d > "$out/logcat.txt"
-  if grep -q "DAYFRAME_SELF_CHECK_BACKGROUND" "$out/logcat.txt"; then break; fi
-  sleep 2
-done
-grep "DAYFRAME_SELF_CHECK_BACKGROUND" "$out/logcat.txt" | tail -1 || true
-adb shell dumpsys notification --noredact > "$out/notifications.txt" || true
-adb shell dumpsys appwidget > "$out/appwidget.txt" || true
-adb exec-out screencap -p > "$out/after-alert.png"
-grep -q "DAYFRAME_SELF_CHECK_BACKGROUND ok" "$out/logcat.txt" || fail "The on-device alert and widget check did not pass."
-grep -q "Dayframe 알림 점검" "$out/notifications.txt" || fail "The test alert is not in the notification shade."
-grep -q "com.ggumtak.dayframe" "$out/appwidget.txt" || fail "The home-screen widget is not registered."
-echo "--- Widget providers"
-grep -A2 "com.ggumtak.dayframe" "$out/appwidget.txt" | head -6 || true
 
 # Verify that the signed APK exposes the opt-in service to Android's accessibility settings.
 adb shell cmd package query-services --brief -a android.accessibilityservice.AccessibilityService -p "$package" > "$out/focus-guard.txt"
