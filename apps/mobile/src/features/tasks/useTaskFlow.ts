@@ -10,9 +10,11 @@ import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/li
 import { showToast } from '@/lib/toast';
 
 import { completionPlan } from './completionPlan';
-import { scheduleUndo } from './scheduleUndo';
+import { scheduleUndo, timeChangeScope } from './scheduleUndo';
 import { followersOf } from './taskChain';
 import { taskLinks } from './taskLinks';
+
+export { timeChangeScope };
 
 /** Formats minutes past midnight as `HH:MM:00` for `recurrence_local_time`. */
 export function localTimeString(minutes: number): string {
@@ -41,6 +43,8 @@ export function toMarkdownChecklist(task: Task, openSubtasks: Task[], completedS
 }
 
 export interface RescheduleOptions {
+  /** A repeating task gets the new time for this occurrence only (see `timeChangeScope`). */
+  occurrenceOnly?: boolean;
   durationMinutes?: number | null;
   toastMessage?: string;
   /** No toast: the caller shows one of its own (for a batch, or with its own wording) and runs the returned undo. */
@@ -150,13 +154,20 @@ export function useTaskFlow() {
     let movedDueAt: string | null = null;
     let movedAllDay = task.all_day;
     let usedPreserve = false;
+    const scope = date ? timeChangeScope(task, timeChanged, minutes, !!options?.occurrenceOnly) : 'series';
+    if (scope === 'refuse') {
+      showToast('반복하는 종일 할 일은 이날만 시간을 정할 수 없어요.');
+      return () => {};
+    }
 
-    if (date && task.recurrence_rule && task.due_at && !timeChanged) {
+    if (date && task.recurrence_rule && task.due_at && (!timeChanged || scope === 'occurrence')) {
       usedPreserve = true;
-      movedDueAt = task.recurrence_local_time
-        ? date.toZonedDateTime({ timeZone: task.timezone, plainTime: task.recurrence_local_time }).toInstant().toString()
-        : instantFor(date, currentMinutes, task.timezone);
-      movedAllDay = currentMinutes === null;
+      movedDueAt = scope === 'occurrence'
+        ? instantFor(date, minutes ?? null, task.timezone)
+        : task.recurrence_local_time
+          ? date.toZonedDateTime({ timeZone: task.timezone, plainTime: task.recurrence_local_time }).toInstant().toString()
+          : instantFor(date, currentMinutes, task.timezone);
+      movedAllDay = scope === 'occurrence' ? false : currentMinutes === null;
       actions.update(task.id, { due_at: movedDueAt, expected_due_at: task.due_at, preserve_recurrence: true });
       if (durationChanged) {
         actions.update(task.id, { duration_minutes: options?.durationMinutes ?? null });

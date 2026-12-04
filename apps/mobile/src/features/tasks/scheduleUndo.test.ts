@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { scheduleUndo } from './scheduleUndo.ts';
+import { scheduleUndo, timeChangeScope } from './scheduleUndo.ts';
 
 const oneOff = {
   due_at: '2026-11-30T00:00:00Z', all_day: true, recurrence_rule: null, recurrence_mode: 'schedule' as const,
@@ -42,4 +42,16 @@ test('a repeating task whose series changed (new time, cleared repeat) gets its 
 
 test('a task gone from the open list still gets a full patch', () => {
   assert.equal(scheduleUndo(weekly, undefined).patch.recurrence_rule, weekly.recurrence_rule);
+});
+
+test('a new time from the timeline or 자동 배치 moves only this occurrence of a repeat; an all-day series is refused', () => {
+  const timedRepeat = { recurrence_rule: 'FREQ=DAILY', due_at: '2026-12-04T10:00:00Z', all_day: false };
+  const allDayRepeat = { ...timedRepeat, all_day: true };
+  const oneOffTask = { ...timedRepeat, recurrence_rule: null };
+  assert.equal(timeChangeScope(timedRepeat, true, 600, true), 'occurrence');
+  assert.equal(timeChangeScope(allDayRepeat, true, 600, true), 'refuse');
+  assert.equal(timeChangeScope(oneOffTask, true, 600, true), 'series');
+  // The date sheet changes the series time, as before; and no new time is no change of scope.
+  assert.equal(timeChangeScope(allDayRepeat, true, 600, false), 'series');
+  assert.equal(timeChangeScope(timedRepeat, false, undefined, true), 'series');
 });

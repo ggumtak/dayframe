@@ -82,8 +82,9 @@ export function PlanDaySheet({
     for (const task of openRoots) {
       const d = dueDate(task);
       if (!d || Temporal.PlainDate.compare(d, now) !== 0) continue;
+      // An all-day repeat cannot be timed for one day only (useTaskFlow.timeChangeScope): it stays all-day.
       if (task.all_day) {
-        allDayToday.push(task);
+        if (!task.recurrence_rule) allDayToday.push(task);
       } else {
         const start = dueMinutes(task);
         if (start !== null) timedBlocks.push({ start, duration: task.duration_minutes ?? 30 });
@@ -126,7 +127,7 @@ export function PlanDaySheet({
   const applyAutoSlots = () => {
     if (!autoSlotPlan.length) return;
     haptic.success();
-    const undos = autoSlotPlan.map((item) => flow.reschedule(item.task, now, item.minutes, { silent: true }));
+    const undos = autoSlotPlan.map((item) => flow.reschedule(item.task, now, item.minutes, { silent: true, occurrenceOnly: true }));
     showToast(`오늘 할 일 ${autoSlotPlan.length}개를 빈 시간에 배치했습니다.`, {
       actionLabel: '실행 취소',
       onAction: runAll(undos),

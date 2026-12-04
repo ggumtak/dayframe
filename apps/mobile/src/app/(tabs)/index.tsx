@@ -50,7 +50,7 @@ import {
 } from '@/features/tasks/todayList';
 import { weekDays } from '@/features/tasks/weekNav';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
-import { useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { timeChangeScope, useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { DateStrip, DaySwipe } from '@/features/today/DateStrip';
 import { TodayHeader } from '@/features/today/TodayHeader';
@@ -475,7 +475,10 @@ export default function Today() {
   };
 
   const rescheduleOnTimeline = (task: Task, minutes: number) => {
-    const undo = flow.reschedule(task, day, minutes, { silent: true });
+    // A repeating task moves on the timeline for this day only; an all-day series cannot, and says so.
+    const refused = timeChangeScope(task, true, minutes, true) === 'refuse';
+    const undo = flow.reschedule(task, day, minutes, { silent: true, occurrenceOnly: true });
+    if (refused) return;
     const label = formatTime(minutes, prefs.timeFormat);
     showToast(`‘${task.title}’${josa(task.title, '을/를')} ${label}${josa(label, '으로/로')} 옮겼습니다.`, {
       actionLabel: '실행 취소',

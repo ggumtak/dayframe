@@ -37,3 +37,17 @@ export function scheduleUndo(before: ScheduleFields, current: ScheduleFields | u
     },
   };
 }
+
+/**
+ * How a new time for a repeating task lands when only this occurrence is meant (the timeline, 오늘 정리's 자동 배치):
+ * `occurrence` moves this one only (the server's `preserve_recurrence`); `refuse` for an all-day series, which the
+ * server cannot time for one day without timing every day; `series` otherwise (one-offs, no new time, or the whole
+ * series asked for, as in the date sheet).
+ */
+export function timeChangeScope(
+  task: Pick<Task, 'recurrence_rule' | 'due_at' | 'all_day'>, timeChanged: boolean, minutes: number | null | undefined,
+  occurrenceOnly: boolean,
+): 'series' | 'occurrence' | 'refuse' {
+  if (!occurrenceOnly || !timeChanged || !task.recurrence_rule || !task.due_at || minutes === null || minutes === undefined) return 'series';
+  return task.all_day ? 'refuse' : 'occurrence';
+}
