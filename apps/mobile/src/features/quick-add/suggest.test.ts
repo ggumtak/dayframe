@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { analyzeTask } from '../../lib/shared.ts';
 import {
   activeMention, applyMention, applyPresetTokens, applyPriority, applyProject, applyScheduleWord, clearDuration, formatMention,
   matchNames, parseChecklistEntries, parseChecklistLines, removeChecklistEntry, removeTokens, toggleTag,
@@ -30,21 +29,12 @@ test('matchNames puts prefix matches before substring matches', () => {
   assert.deepEqual(matchNames(['회사', '건강'], ''), ['회사', '건강']);
 });
 
-test('formatMention quotes names with whitespace or non-word punctuation and round-trips through parser.ts', () => {
+test('formatMention quotes names with whitespace or non-word punctuation (parser round-trip verified in tests/parser.test.ts)', () => {
   assert.equal(formatMention('#', '건강'), '#건강');
   assert.equal(formatMention('@', 'work_1'), '@work_1');
   for (const name of ['UI/UX', '운동·건강', 'Q1-목표', '주말 계획', 'A&B']) {
-    const proj = formatMention('#', name);
-    assert.equal(proj, `#"${name}"`);
-    const parsedProj = analyzeTask({ text: `회의 ${proj}`, timezone: 'Asia/Seoul' });
-    assert.equal(parsedProj.task.project, name);
-    assert.equal(parsedProj.task.title, '회의');
-
-    const tag = formatMention('@', name);
-    assert.equal(tag, `@"${name}"`);
-    const parsedTag = analyzeTask({ text: `회의 ${tag}`, timezone: 'Asia/Seoul' });
-    assert.deepEqual(parsedTag.task.tags, [name]);
-    assert.equal(parsedTag.task.title, '회의');
+    assert.equal(formatMention('#', name), `#"${name}"`);
+    assert.equal(formatMention('@', name), `@"${name}"`);
   }
 });
 
@@ -81,7 +71,10 @@ test('toggleTag adds missing @tag (quoting punctuation) and removes existing @ta
   const tokens = [{ kind: 'tag' as const, start: 4, end: 7, text: '@집중' }];
   assert.equal(toggleTag('보고서 @집중 내일', '집중', tokens), '보고서 내일 ');
   const quotedText = '보고서 @"UI/UX" 내일';
-  const quotedTokens = analyzeTask({ text: quotedText, timezone: 'Asia/Seoul' }).tokens;
+  const quotedTokens = [
+    { kind: 'tag' as const, start: 4, end: 12, text: '@"UI/UX"' },
+    { kind: 'date' as const, start: 13, end: 15, text: '내일' },
+  ];
   assert.equal(toggleTag(quotedText, 'UI/UX', quotedTokens), '보고서 내일 ');
 });
 
@@ -104,39 +97,41 @@ test('applyScheduleWord swaps an existing date, duration, or recurrence token cl
   assert.equal(applyScheduleWord('운동하기', '내일', 'date', [], 2), '운동하기 내일 ');
 });
 
-test('applyPresetTokens replaces all conflicting tokens in multi-token presets without parse errors', () => {
-  const tz = 'Asia/Seoul';
+test('applyPresetTokens replaces all conflicting tokens in multi-token presets without duplicates', () => {
   const current = '오늘 오후 2시 회의 p2';
-  const lineTokens = analyzeTask({ text: current, timezone: tz }).tokens;
+  const lineTokens = [
+    { kind: 'date' as const, start: 0, end: 2, text: '오늘' },
+    { kind: 'time' as const, start: 3, end: 8, text: '오후 2시' },
+    { kind: 'priority' as const, start: 12, end: 14, text: 'p2' },
+  ];
   const preset = '내일 오전 9시 p1';
-  const presetTokens = analyzeTask({ text: '작업 ' + preset, timezone: tz }, { draft: true }).tokens;
-  const next = applyPresetTokens(current, preset, lineTokens, presetTokens);
-  const parsed = analyzeTask({ text: next, timezone: tz });
-  assert.equal(parsed.task.title, '회의');
-  assert.equal(parsed.task.priority, 1);
-  assert.ok(parsed.task.due_at && !parsed.task.all_day);
+  const presetTokens = [
+    { kind: 'date' as const, start: 3, end: 5, text: '내일' },
+    { kind: 'time' as const, start: 6, end: 11, text: '오전 9시' },
+    { kind: 'priority' as const, start: 12, end: 14, text: 'p1' },
+  ];
+  assert.equal(applyPresetTokens(current, preset, lineTokens, presetTokens), '회의 내일 오전 9시 p1 ');
 });
 
 test('clearDuration strips explicit duration tokens and trims time-range endpoints cleanly', () => {
-  const tz = 'Asia/Seoul';
   const explicit = '독서 30분간 내일';
-  assert.equal(clearDuration(explicit, analyzeTask({ text: explicit, timezone: tz }).tokens), '독서 내일 ');
+  const explicitTokens = [
+    { kind: 'duration' as const, start: 3, end: 7, text: '30분간' },
+    { kind: 'date' as const, start: 8, end: 10, text: '내일' },
+  ];
+  assert.equal(clearDuration(explicit, explicitTokens), '독서 내일 ');
 
-  for (const [sample, expectedTitle] of [
-    ['2시~3시 회의', '회의'],
-    ['2~3시 회의', '회의'],
-    ['오후 2~4시 회의', '회의'],
-    ['14:00-15:00 회의', '회의'],
-    ['2-3pm meeting', 'meeting'],
-    ['from 2pm to 3pm meeting', 'meeting'],
+  for (const [sample, rangeText, expected] of [
+    ['2시~3시 회의', '2시~3시', '2시 회의'],
+    ['2~3시 회의', '2~3시', '2시 회의'],
+    ['오후 2~4시 회의', '오후 2~4시', '오후 2시 회의'],
+    ['14:00-15:00 회의', '14:00-15:00', '14:00 회의'],
+    ['2-3pm meeting', '2-3pm', '2pm meeting'],
+    ['from 2pm to 3pm meeting', 'from 2pm to 3pm', '2pm meeting'],
   ] as const) {
-    const initial = analyzeTask({ text: sample, timezone: tz });
-    assert.ok(initial.task.duration_minutes && initial.task.duration_minutes > 0, sample);
-    const cleared = clearDuration(sample, initial.tokens);
-    const reparsed = analyzeTask({ text: cleared, timezone: tz });
-    assert.equal(reparsed.task.title, expectedTitle, sample);
-    assert.equal(reparsed.task.duration_minutes, null, sample + ' -> ' + cleared);
-    assert.ok(reparsed.task.due_at && !reparsed.task.all_day, sample + ' keeps start time');
+    const start = sample.indexOf(rangeText);
+    const tokens = [{ kind: 'time' as const, start, end: start + rangeText.length, text: rangeText }];
+    assert.equal(clearDuration(sample, tokens), expected, sample);
   }
 });
 

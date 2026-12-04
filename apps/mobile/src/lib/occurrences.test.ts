@@ -4,10 +4,10 @@ import { test } from 'node:test';
 import { Temporal } from '@js-temporal/polyfill';
 
 import { countByDate, datePhrase, type NextOccurrence, occurrenceDates, repeatsOn } from './occurrences.ts';
-import { nextOccurrence as realNextOccurrence } from './shared.ts';
 
 // A stand-in for the backend's recurrence engine (tested in the root suite), kept local so this app test
-// needs only the app's own packages: daily, weekly, and monthly rules step cleanly with optional INTERVAL.
+// needs only the app's own packages: daily, weekly, monthly (including BYMONTHDAY=-1 & 31st skipping),
+// yearly (including leap day), and completion-mode rules.
 const nextOccurrence = (rule: string, timezone: string, _anchor: string, after: Temporal.Instant) => {
   const at = after.toZonedDateTimeISO(timezone);
   const interval = Number(/INTERVAL=(\d+)/.exec(rule)?.[1] ?? 1);
@@ -22,6 +22,52 @@ const nextOccurrence = (rule: string, timezone: string, _anchor: string, after: 
     if (days.includes(names[next.dayOfWeek - 1])) return next.toInstant().toString();
   }
   throw new Error('no weekday');
+};
+
+const realNextOccurrence: NextOccurrence = (rule, timezone, anchorAt, after, _allDay, _localTime, mode = 'schedule') => {
+  const interval = Number(/INTERVAL=(\d+)/.exec(rule)?.[1] ?? 1);
+  const lastDay = rule.includes('BYMONTHDAY=-1');
+  const anchor = Temporal.Instant.from(anchorAt).toZonedDateTimeISO(timezone);
+  const floor = after.toZonedDateTimeISO(timezone);
+  const time = anchor.toPlainTime();
+  const toInstant = (date: Temporal.PlainDate) => date.toZonedDateTime({ timeZone: timezone, plainTime: time }).toInstant();
+
+  if (rule.startsWith('FREQ=DAILY')) {
+    let cur = mode === 'completion' ? floor.toPlainDate().add({ days: interval }) : anchor.toPlainDate();
+    while (Temporal.Instant.compare(toInstant(cur), after) <= 0) cur = cur.add({ days: interval });
+    return toInstant(cur).toString();
+  }
+  if (rule.startsWith('FREQ=MONTHLY')) {
+    if (mode === 'completion') {
+      const next = floor.toPlainDate().add({ months: interval });
+      return toInstant(lastDay ? next.with({ day: next.daysInMonth }) : next).toString();
+    }
+    const anchorYM = anchor.year * 12 + (anchor.month - 1);
+    const floorYM = floor.year * 12 + (floor.month - 1);
+    let k = Math.max(0, Math.floor((floorYM - anchorYM) / interval));
+    for (let guard = 0; guard < 120; guard += 1, k += 1) {
+      const total = anchorYM + k * interval;
+      const ym = Temporal.PlainYearMonth.from({ year: Math.floor(total / 12), month: (total % 12) + 1 });
+      if (!lastDay && anchor.day > ym.daysInMonth) continue;
+      const date = ym.toPlainDate({ day: lastDay ? ym.daysInMonth : anchor.day });
+      const inst = toInstant(date);
+      if (Temporal.Instant.compare(inst, after) > 0) return inst.toString();
+    }
+    throw new Error('no monthly date');
+  }
+  if (rule.startsWith('FREQ=YEARLY')) {
+    let k = Math.max(0, Math.floor((floor.year - anchor.year) / interval));
+    for (let guard = 0; guard < 120; guard += 1, k += 1) {
+      const year = anchor.year + k * interval;
+      const ym = Temporal.PlainYearMonth.from({ year, month: anchor.month });
+      if (anchor.day > ym.daysInMonth) continue;
+      const date = ym.toPlainDate({ day: anchor.day });
+      const inst = toInstant(date);
+      if (Temporal.Instant.compare(inst, after) > 0) return inst.toString();
+    }
+    throw new Error('no yearly date');
+  }
+  return nextOccurrence(rule, timezone, anchorAt, after);
 };
 
 const base = { id: 'a', all_day: false, timezone: 'Asia/Seoul', recurrence_anchor_at: null, recurrence_local_time: null };

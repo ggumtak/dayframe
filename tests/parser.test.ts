@@ -565,4 +565,15 @@ test("standalone 다음 주, 주말, single-digit dotted dates, trailing 까지,
     analysis.tokens.map((t) => [t.kind, analysis.text.slice(t.start, t.end)]),
     [["date", "내일"], ["time", "아침"]],
   );
+
+  // Quoted project/tag names containing punctuation or spaces round-trip cleanly.
+  for (const name of ["UI/UX", "운동·건강", "Q1-목표", "주말 계획", "A&B"]) {
+    const parsedProj = analyzeTask({ text: `회의 #"${name}"`, timezone: "Asia/Seoul" });
+    assert.equal(parsedProj.task.project, name);
+    assert.equal(parsedProj.task.title, "회의");
+
+    const parsedTag = analyzeTask({ text: `회의 @"${name}"`, timezone: "Asia/Seoul" });
+    assert.deepEqual(parsedTag.task.tags, [name]);
+    assert.equal(parsedTag.task.title, "회의");
+  }
 });

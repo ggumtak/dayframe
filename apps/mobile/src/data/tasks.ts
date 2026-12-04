@@ -7,7 +7,7 @@ import { api, ApiFailure, rejectsField } from '@/lib/api';
 import { deviceTimeZone, dueDate, logicalDayStart, logicalToday, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import {
-  movedOccurrenceSlot, type Project, type Section, type SectionInput, type SectionPatch,
+  movedOccurrenceSlot, nextOccurrence, occurrenceFloor, type Project, type Section, type SectionInput, type SectionPatch,
   type CompleteTaskInput, type Tag, type Task, type TaskCompletion, type TaskInput, type TaskPatch, type TaskTag, type User,
 } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
@@ -15,11 +15,15 @@ import type { SubtaskProgress } from '@/lib/smart';
 import { hold, queryClient, settle } from './client';
 import { keys, writes } from './keys';
 import {
-  applyOptimisticTaskPatch, applyOptimisticTaskTags, hasOtherPendingTaskMutation, logicalDayWindow, nextDueAfterComplete,
+  applyOptimisticTaskPatch, applyOptimisticTaskTags, hasOtherPendingTaskMutation, logicalDayWindow, nextDueAfterCompleteWith,
 } from './optimistic';
 import { isOverdue, planOverdueMove, rescheduledOccurrence, rescheduledOverdueFields } from './overdue';
 
-export { nextDueAfterComplete };
+const scheduleEngine = { occurrenceFloor, nextOccurrence };
+
+export function nextDueAfterComplete(task: Task, completedAt?: string): string | null {
+  return nextDueAfterCompleteWith(task, scheduleEngine, completedAt);
+}
 
 // One shared scope makes every write run in the order the user made it, online or after a reconnect.
 const scope = { id: 'dayframe-writes' };
@@ -130,7 +134,7 @@ queryClient.setMutationDefaults(writes.updateTask, {
   onMutate: async (vars: UpdateTaskVars) => {
     await hold(keys.tasks);
     // Mirrors the server: a one-time move remembers the slot it left; any other schedule edit starts afresh.
-    editTasks((tasks) => tasks.map((task) => (task.id === vars.id ? applyOptimisticTaskPatch(task, vars.patch) : task)));
+    editTasks((tasks) => tasks.map((task) => (task.id === vars.id ? applyOptimisticTaskPatch(task, vars.patch, movedOccurrenceSlot) : task)));
   },
   onSuccess: (task: Task) => {
     if (hasPendingTaskWrite(task.id)) return;

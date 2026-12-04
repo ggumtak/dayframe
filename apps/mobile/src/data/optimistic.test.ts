@@ -7,8 +7,23 @@ import type { Habit, HabitLog, HabitStats, Task, TaskTag } from '../lib/shared.t
 import { writes } from './keys.ts';
 import {
   applyOptimisticHabitLog, applyOptimisticHabitStats, applyOptimisticTaskPatch, applyOptimisticTaskTags,
-  hasOtherPendingTaskMutation, logicalDayWindow, nextDueAfterComplete,
+  hasOtherPendingTaskMutation, logicalDayWindow, nextDueAfterCompleteWith, type OptimisticScheduleEngine,
 } from './optimistic.ts';
+
+// Local stand-in for backend schedule.ts (tested in root suite), so mobile tests need only apps/mobile packages.
+const stubEngine: Pick<OptimisticScheduleEngine, 'occurrenceFloor' | 'nextOccurrence'> = {
+  occurrenceFloor: (task, at) => {
+    const due = task.due_at ? Temporal.Instant.from(task.due_at) : at;
+    return Temporal.Instant.compare(due, at) > 0 ? due : at;
+  },
+  nextOccurrence: (rule, timezone, _anchorAt, after, allDay) => {
+    const interval = Number(/INTERVAL=(\d+)/.exec(rule)?.[1] ?? 1);
+    const zoned = after.toZonedDateTimeISO(timezone);
+    const nextDate = zoned.toPlainDate().add({ days: interval });
+    if (allDay) return nextDate.toZonedDateTime({ timeZone: timezone }).toInstant().toString();
+    return nextDate.toZonedDateTime({ timeZone: timezone, plainTime: Temporal.PlainTime.from({ hour: 9, minute: 0 }) }).toInstant().toString();
+  },
+};
 
 const baseTask = (over: Partial<Task> = {}): Task => ({
   id: 't1',
@@ -43,7 +58,7 @@ test('applyOptimisticTaskPatch sets recurrence_anchor_at when recurrence is adde
   assert.equal(recurring.occurrence_at, null);
 
   // Completing before server refetch can now compute the next occurrence instead of returning null.
-  const nextDue = nextDueAfterComplete(recurring, '2026-11-20T01:00:00Z');
+  const nextDue = nextDueAfterCompleteWith(recurring, stubEngine, '2026-11-20T01:00:00Z');
   assert.equal(nextDue, '2026-11-21T00:00:00Z');
 
   // Removing recurrence clears recurrence_anchor_at and resets recurrence_mode to schedule.
@@ -56,7 +71,7 @@ test('applyOptimisticTaskPatch sets recurrence_anchor_at when recurrence is adde
   assert.equal(cleared.recurrence_local_time, null);
 });
 
-test('nextDueAfterComplete uses completedAt (not wall clock now) for completion-mode repeats', () => {
+test('nextDueAfterCompleteWith uses completedAt (not wall clock now) for completion-mode repeats', () => {
   const task = baseTask({
     due_at: '2026-11-10T00:00:00Z',
     all_day: true,
@@ -64,8 +79,17 @@ test('nextDueAfterComplete uses completedAt (not wall clock now) for completion-
     recurrence_mode: 'completion',
     recurrence_anchor_at: '2026-11-10T00:00:00Z',
   });
+  let receivedAfter: Temporal.Instant | null = null;
+  const spyEngine: Pick<OptimisticScheduleEngine, 'occurrenceFloor' | 'nextOccurrence'> = {
+    ...stubEngine,
+    nextOccurrence: (rule, timezone, anchorAt, after, allDay, localTime, mode) => {
+      receivedAfter = after;
+      return stubEngine.nextOccurrence(rule, timezone, anchorAt, after, allDay, localTime, mode);
+    },
+  };
   // Completed offline on Nov 12 -> next occurrence must be 3 days after Nov 12 (Nov 15), regardless of current date.
-  const nextDue = nextDueAfterComplete(task, '2026-11-12T05:00:00Z');
+  const nextDue = nextDueAfterCompleteWith(task, spyEngine, '2026-11-12T05:00:00Z');
+  assert.equal((receivedAfter as Temporal.Instant | null)?.toString(), '2026-11-12T05:00:00Z');
   assert.ok(nextDue);
   const dueDate = Temporal.Instant.from(nextDue).toZonedDateTimeISO('Asia/Seoul').toPlainDate().toString();
   assert.equal(dueDate, '2026-11-15');

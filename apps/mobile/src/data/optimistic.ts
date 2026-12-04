@@ -2,18 +2,40 @@ import { Temporal } from '@js-temporal/polyfill';
 
 import { periodProgress, periodStart } from '../features/habits/goal.ts';
 import { logicalDayStart } from '../lib/dayMath.ts';
-import {
-  movedOccurrenceSlot, nextOccurrence, occurrenceFloor,
-  type Habit, type HabitLog, type HabitLogStatus, type HabitStats, type Task, type TaskPatch, type TaskTag,
+import type {
+  Habit, HabitLog, HabitLogStatus, HabitStats, RecurrenceMode, Task, TaskPatch, TaskTag,
 } from '../lib/shared.ts';
 import { writes } from './keys.ts';
 
-// Pure optimistic cache reducers and guards for tasks and habits, kept free of React Native for node:test.
+// Pure optimistic cache reducers and guards for tasks and habits, kept free of React Native and backend runtime
+// imports so `apps/mobile` node:test runs with only `apps/mobile/node_modules`.
+
+export interface OptimisticScheduleEngine {
+  movedOccurrenceSlot: (task: Task, dueAt: string) => string | null;
+  occurrenceFloor: (task: Task, at: Temporal.Instant) => Temporal.Instant;
+  nextOccurrence: (
+    rule: string,
+    timezone: string,
+    anchorAt: string,
+    after: Temporal.Instant,
+    allDay: boolean,
+    localTime: string | null,
+    mode?: RecurrenceMode,
+  ) => string;
+}
 
 /** Mirrors the server's task-update trigger, keeping `recurrence_anchor_at` and `occurrence_at` accurate offline. */
-export function applyOptimisticTaskPatch(task: Task, patch: TaskPatch): Task {
+export function applyOptimisticTaskPatch(
+  task: Task,
+  patch: TaskPatch,
+  movedOccurrenceSlot?: (task: Task, dueAt: string) => string | null,
+): Task {
   if (patch.preserve_recurrence) {
-    return { ...task, due_at: patch.due_at, occurrence_at: movedOccurrenceSlot(task, patch.due_at) };
+    return {
+      ...task,
+      due_at: patch.due_at,
+      occurrence_at: movedOccurrenceSlot ? movedOccurrenceSlot(task, patch.due_at) : (task.occurrence_at ?? task.due_at),
+    };
   }
   const next: Task = { ...task, ...patch };
   const reanchors = 'due_at' in patch || 'recurrence_rule' in patch || 'timezone' in patch;
@@ -36,7 +58,11 @@ export function applyOptimisticTaskPatch(task: Task, patch: TaskPatch): Task {
  * Where a repeating task moves when its current occurrence is completed; mirrors the server's completion rule.
  * Uses `completedAt` (when supplied) for completion-mode repeats so offline or backdated completions match the server.
  */
-export function nextDueAfterComplete(task: Task, completedAt?: string): string | null {
+export function nextDueAfterCompleteWith(
+  task: Task,
+  engine: Pick<OptimisticScheduleEngine, 'occurrenceFloor' | 'nextOccurrence'>,
+  completedAt?: string,
+): string | null {
   if (!task.recurrence_rule || !task.recurrence_anchor_at) return null;
   try {
     const mode = task.recurrence_mode ?? 'schedule';
@@ -46,8 +72,8 @@ export function nextDueAfterComplete(task: Task, completedAt?: string): string |
     } catch {
       at = Temporal.Now.instant();
     }
-    const floor = mode === 'completion' ? at : occurrenceFloor(task, at);
-    return nextOccurrence(
+    const floor = mode === 'completion' ? at : engine.occurrenceFloor(task, at);
+    return engine.nextOccurrence(
       task.recurrence_rule, task.timezone, task.recurrence_anchor_at,
       floor, task.all_day, task.recurrence_local_time, mode,
     );
