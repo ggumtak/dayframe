@@ -32,7 +32,8 @@ function go(target: DrawerTarget) {
   const at = String(Date.now());
   switch (target.kind) {
     case 'today':
-      router.navigate('/');
+      // The list, even when 매트릭스 (its own row below) was the last view shown there.
+      router.navigate({ pathname: '/', params: { view: 'list', at } });
       return;
     case 'upcoming':
       router.navigate('/upcoming');
