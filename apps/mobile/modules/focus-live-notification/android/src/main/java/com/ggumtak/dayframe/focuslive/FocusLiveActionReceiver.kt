@@ -39,7 +39,7 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
       return
     }
     if (intent?.action == ACTION_ROUTINE_DISMISS) {
-      runCatching { FocusLiveRenderer.dismiss(context) }
+      runCatching { FocusLiveRenderer.dismiss(context, routine = true) }
       return
     }
     val action = intent?.getStringExtra(EXTRA_ACTION) ?: return

@@ -33,11 +33,12 @@ export interface BackupFile {
 }
 
 // Rows that belong to the session or to this install, never to a backup: the sign-in, the query cache (which also
-// holds queued writes), the owner check, the widget's snapshot and the log stores themselves. The retired quest rows
-// are neither written to a new backup nor restored from an old one.
+// holds queued writes), the owner check, the widget's snapshot and the log stores themselves, and the routines not yet
+// recorded (`ROUTINE_PENDING_KEY`: restored, they would be recorded twice). The retired quest rows are neither
+// written to a new backup nor restored from an old one.
 const DEVICE_EXCLUDED = new Set([
   'dayframe-query-cache', 'dayframe-account', 'dayframe-widget', 'dayframe-error-log', 'dayframe-last-sync',
-  'dayframe-backup-folder', ...retiredRecordKeys,
+  'dayframe-backup-folder', 'dayframe-routine-pending-v1', ...retiredRecordKeys,
 ]);
 
 /** AsyncStorage keys a backup carries. */

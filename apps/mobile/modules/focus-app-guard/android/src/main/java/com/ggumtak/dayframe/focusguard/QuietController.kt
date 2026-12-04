@@ -43,6 +43,7 @@ internal object QuietController {
   /** The owner's Do Not Disturb policy, saved while Dayframe's quiet policy is in place. */
   private const val KEY_SAVED_POLICY = "savedPolicy"
   private const val KEY_SPAN_PAUSES = "spanPauses"
+  private const val KEY_RELEASE_BLOCKED = "releaseBlocked"
   private const val MIRROR_CLEAR_DELAY_MS = 2_000L
   private val main = android.os.Handler(android.os.Looper.getMainLooper())
   /** Where an earlier build kept the titles of what it put away; never written any more, removed on sight. */
@@ -113,7 +114,8 @@ internal object QuietController {
     if (prefs.contains(KEY_LEGACY_HIDDEN)) prefs.edit().remove(KEY_LEGACY_HIDDEN).apply()
     val now = System.currentTimeMillis()
     val until = quietUntil(app, now)
-    val active = until > now
+    // 끄기 ends the stretch at once, also in the middle of a session: hidden ones back, alerts cleared, DND off.
+    val active = until > now && mode(app) != QuietMode.OFF
     val wasActive = prefs.getLong(KEY_SINCE, 0L) != 0L
     if (active && !wasActive) {
       // What is in the list as the stretch begins is left alone unless it alerts again.
@@ -131,7 +133,15 @@ internal object QuietController {
     mirrorReady = mirror
     syncDnd(app, prefs, active && (mode == QuietMode.DND || mirror))
     if (active) {
-      if (mode != QuietMode.OFF) RoutineNotificationListener.rebindIfNeeded(app, now)
+      // Switched mid-session: 전부 조용히 has no alerts of Dayframe's and needs nothing put away (Do Not Disturb holds
+      // everything back), so what the other way had done is undone now rather than at the end.
+      val switched = GuardRules.midSession(mode, mirror)
+      if (switched.clearAlerts) MirrorNotices.clearAll(app)
+      if (switched.restoreHidden) {
+        val restored = runCatching { HiddenNotices.restore(app) }.getOrDefault(0)
+        if (restored > 0) log(app, now, "RESTORED $restored (mode dnd)")
+      }
+      RoutineNotificationListener.rebindIfNeeded(app, now)
       scheduleDisarm(app, until)
       return
     }
@@ -142,9 +152,26 @@ internal object QuietController {
     }
     // The originals come back into the list as Android re-ranks them once Do Not Disturb is off; Dayframe's alerts
     // stay a moment longer so there is never a gap with neither, and stay if a new stretch has begun meanwhile.
-    main.postDelayed({ if (quietUntil(app) <= System.currentTimeMillis()) MirrorNotices.clearAll(app) }, MIRROR_CLEAR_DELAY_MS)
+    main.postDelayed({ if (!isQuiet(app, System.currentTimeMillis())) MirrorNotices.clearAll(app) }, MIRROR_CLEAR_DELAY_MS)
     val restored = runCatching { HiddenNotices.restore(app) }.getOrDefault(0)
     if (restored > 0) log(app, now, "RESTORED $restored")
+  }
+
+  /** Whether a quiet stretch is on now: a focus stretch or a run, and the setting is not 끄기. */
+  private fun isQuiet(context: Context, now: Long): Boolean = quietUntil(context, now) > now && mode(context) != QuietMode.OFF
+
+  /**
+   * Dayframe turned Do Not Disturb on and cannot turn it off: its access (방해 금지 접근 / 알림 접근) was taken away
+   * meanwhile. It is turned off, and the owner's own rules put back, as soon as access is given again. Once the owner
+   * has turned it off themselves it still counts before Android 15 while their own rules are not back yet.
+   */
+  fun stuck(context: Context): Boolean {
+    val prefs = prefs(context)
+    if (!prefs.getBoolean(KEY_DND, false)) return false
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+    if (runCatching { manager.isNotificationPolicyAccessGranted }.getOrDefault(false)) return false
+    return manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL ||
+      (Build.VERSION.SDK_INT < 35 && prefs.getString(KEY_SAVED_POLICY, null) != null)
   }
 
   /** Whether the stretch in progress uses Do Not Disturb with Dayframe's alerts for allowed apps (set by `sync`). */
@@ -183,8 +210,16 @@ internal object QuietController {
       restorePolicy(manager, prefs)
       return
     }
-    prefs.edit().putBoolean(KEY_DND, false).apply()
-    if (!granted) return
+    if (!granted) {
+      // Access was taken away while Dayframe had Do Not Disturb on: nothing can be switched now. The flag stays, so
+      // the next sync (any app start, notification access reconnecting, a restart, an update) finishes the job.
+      if (!prefs.getBoolean(KEY_RELEASE_BLOCKED, false)) {
+        prefs.edit().putBoolean(KEY_RELEASE_BLOCKED, true).apply()
+        log(app, System.currentTimeMillis(), "DND_RELEASE_BLOCKED no-access " + describeDnd(manager))
+      }
+      return
+    }
+    prefs.edit().putBoolean(KEY_DND, false).remove(KEY_RELEASE_BLOCKED).apply()
     // From Android 15 (API 35) this only ends the mode this app started. Before that it is global, so it is
     // skipped unless the phone is still in the state this app put it in.
     if (Build.VERSION.SDK_INT >= 35 || manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_PRIORITY) {
@@ -250,6 +285,8 @@ internal object QuietController {
   private fun restorePolicy(manager: NotificationManager, prefs: SharedPreferences) {
     val saved = prefs.getString(KEY_SAVED_POLICY, null) ?: return
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      // Kept until it is really back, so access taken away meanwhile only delays putting it back.
+      if (!runCatching { manager.isNotificationPolicyAccessGranted }.getOrDefault(false)) return
       runCatching {
         val json = org.json.JSONObject(saved)
         manager.notificationPolicy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -300,11 +337,15 @@ internal object QuietController {
     val quietUntil = quietUntil(listener, now)
     val manager = listener.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
     val dndOn = manager != null && manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
-    if (quietUntil > now && mirrorReady && mode(listener) == QuietMode.HIDE && dndOn) {
-      mirror(listener, sbn, ranking, now)
-      return
+    val ours = prefs(listener).getBoolean(KEY_DND, false)
+    when (GuardRules.posted(quietUntil > now, mode(listener), dndOn, ours, mirrorReady)) {
+      PostedRoute.MIRROR -> mirror(listener, sbn, ranking, now)
+      // The owner's own Do Not Disturb is on: it is theirs, and it decides alone what comes through.
+      PostedRoute.OWNER_DND -> if (sbn.packageName != listener.packageName) {
+        runCatching { GuardLog.notification(listener, now, sbn.packageName, "kept", "owner-dnd") }
+      }
+      PostedRoute.HIDE_RULES -> hide(listener, sbn, now)
     }
-    hide(listener, sbn, now)
   }
 
   /** 허용 앱 알림만 받기 through Do Not Disturb: alerts in place of allowed apps; everything else stays silent. */
@@ -410,10 +451,8 @@ internal object QuietController {
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
   )
 
-  private fun scheduleDisarm(context: Context, at: Long) {
-    val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-    runCatching { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, disarmIntent(context)) }
-  }
+  // Exact: this is often the only thing that ends a quiet stretch while the phone is locked.
+  private fun scheduleDisarm(context: Context, at: Long) = RoutineEngine.scheduleExact(context, at, disarmIntent(context))
 
   private fun cancelDisarm(context: Context) {
     val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return

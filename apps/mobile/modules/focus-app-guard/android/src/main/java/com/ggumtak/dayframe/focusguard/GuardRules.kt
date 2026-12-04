@@ -157,7 +157,10 @@ internal object GuardRules {
   /** A routine of the habit runner keeps its chosen apps closed at most this long after it was last set. */
   const val ROUTINE_SCOPE_MS = 3 * 60 * 60_000L
 
-  /** The longest a pomodoro deadline (a paused one is "forever") is taken at its word. */
+  /**
+   * The longest a pomodoro deadline is taken at its word. A paused one lasts an hour from the pause (`PAUSE_GUARD_MS`
+   * in deadline.ts, as `ROUTINE_PAUSE_MS`); builds before that sent "forever" for a pause.
+   */
   const val FOCUS_HOLD_MS = 6 * 60 * 60_000L
 
   /**
@@ -203,6 +206,27 @@ internal object GuardRules {
     return if (restSeconds > 0L) PomodoroNext(done = false, resting = true, round = round, keepRound = true)
     else PomodoroNext(done = false, resting = false, round = round + 1, keepRound = true)
   }
+
+  /**
+   * What happens to a notification as it is posted. Through Do Not Disturb only when Dayframe turned it on (`ours`):
+   * the owner's own Do Not Disturb is theirs and decides alone, so Dayframe neither alerts in place of an app nor
+   * puts anything away while it is on. With Dayframe's Do Not Disturb but no alert channel that may pass it, the
+   * notification is put away (the fallback). Otherwise the hide rules (`notice`) decide.
+   */
+  fun posted(quiet: Boolean, mode: QuietMode, dndOn: Boolean, ours: Boolean, mirrorReady: Boolean): PostedRoute = when {
+    !quiet || mode != QuietMode.HIDE || !dndOn -> PostedRoute.HIDE_RULES
+    !ours -> PostedRoute.OWNER_DND
+    mirrorReady -> PostedRoute.MIRROR
+    else -> PostedRoute.HIDE_RULES
+  }
+
+  /**
+   * While a quiet stretch is on, what the other way had done is undone at once when the setting changes mid-session:
+   * Dayframe's alerts go when it no longer alerts in place of apps (전부 조용히, or the fallback), and what was put
+   * away comes back under 전부 조용히 (Do Not Disturb holds everything back). 끄기 ends the stretch itself.
+   */
+  fun midSession(mode: QuietMode, mirror: Boolean): MidSession =
+    MidSession(clearAlerts = !mirror, restoreHidden = mode == QuietMode.DND)
 
   /** Until when a run's routine keeps apps closed: its timer plus grace, or a cap for one that waits for "완료". */
   fun runArmedUntil(startedAt: Long, endsAt: Long): Long = when {
@@ -366,6 +390,17 @@ internal data class MirrorInput(
 
 /** What is done and why, e.g. HIGH / "allowed". */
 internal data class MirrorVerdict(val action: MirrorAction, val reason: String)
+
+internal enum class PostedRoute {
+  /** Dayframe alerts in place of an allowed app (`GuardRules.mirror`). */
+  MIRROR,
+  /** The owner's own Do Not Disturb is on: left alone. */
+  OWNER_DND,
+  /** The hide rules decide (`GuardRules.notice`). */
+  HIDE_RULES,
+}
+
+internal data class MidSession(val clearAlerts: Boolean, val restoreHidden: Boolean)
 
 /**
  * What follows a 뽀모도로 phase: `done` (the routine is complete), else the next phase (`resting`, focus `round`).

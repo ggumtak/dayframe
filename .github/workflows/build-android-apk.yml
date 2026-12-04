@@ -335,6 +335,12 @@ jobs:
       SUPABASE_URL: ${{ vars.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
     steps:
+      # Only for the Supabase project the app is built against (apps/mobile/release.config.json).
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: apps/mobile/release.config.json
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@v4
         with:
           name: dayframe-apk
@@ -345,6 +351,26 @@ jobs:
           [[ "$version" =~ ^([0-9]+)\.([0-9]{1,2})\.([0-9]{1,2})$ ]]
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
           echo "ANDROID_VERSION_CODE=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))" >> "$GITHUB_ENV"
+
+      # The release is recorded in the project the app asks (/app/version), taken from release.config.json as
+      # scripts/updates/publish.mjs takes it. Checked before anything is published, so a release never goes out
+      # unrecorded: the SUPABASE_URL variable, when set, must name the same project, and the service-role key is required.
+      - name: Check the release record settings
+        run: |
+          url="$(jq -r '.supabaseUrl // ""' apps/mobile/release.config.json | sed -E 's#/+$##')"
+          if [[ ! "$url" =~ ^https://.+ ]]; then
+            echo "::error::apps/mobile/release.config.json names no Supabase project to record the release in."
+            exit 1
+          fi
+          if [[ -n "$SUPABASE_URL" && "$(sed -E 's#/+$##' <<< "$SUPABASE_URL")" != "$url" ]]; then
+            echo "::error::The SUPABASE_URL variable ($SUPABASE_URL) differs from apps/mobile/release.config.json ($url), the project the app asks for updates."
+            exit 1
+          fi
+          if [[ -z "$SUPABASE_SERVICE_ROLE_KEY" ]]; then
+            echo "::error::Set the SUPABASE_SERVICE_ROLE_KEY repository secret: without it this release cannot be recorded for /app/version. Nothing has been published."
+            exit 1
+          fi
+          echo "RELEASE_SUPABASE_URL=$url" >> "$GITHUB_ENV"
 
       - name: Publish the GitHub Release
         env:
@@ -368,16 +394,15 @@ jobs:
           [[ "$(< android-runtime-version.txt)" =~ ^[0-9a-f]{40}$ ]]
           gh release upload "$RELEASE_TAG" android-runtime-version.txt --clobber
 
-      # Optional: lets the backend's /app/version report this release (and a minimum supported version).
-      # Without it the app still finds the update through the GitHub Releases API.
+      # Lets the backend's /app/version report this release (and a minimum supported version). The app also asks the
+      # GitHub Releases API, so this is what still offers the update when GitHub cannot be reached or rate-limits it.
       - name: Record the release in Supabase
-        if: env.SUPABASE_SERVICE_ROLE_KEY != '' && env.SUPABASE_URL != ''
         run: |
           notes="$(gh release view "$RELEASE_TAG" --json body --jq .body)"
           jq -n --arg version "$APP_VERSION" --argjson code "$ANDROID_VERSION_CODE" --arg notes "$notes" \
             --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/dayframe.apk" \
             '{latest_version: $version, version_code: $code, min_supported_version: "1.0.0", release_notes: $notes,
               apk_download_url: $url, published_at: (now | todate)}' > release.json
-          curl --fail-with-body -sS -X POST "$SUPABASE_URL/rest/v1/app_releases?on_conflict=version_code" \
+          curl --fail-with-body -sS -X POST "$RELEASE_SUPABASE_URL/rest/v1/app_releases?on_conflict=version_code" \
             -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
             -H "Content-Type: application/json" -H "Prefer: resolution=merge-duplicates" --data @release.json

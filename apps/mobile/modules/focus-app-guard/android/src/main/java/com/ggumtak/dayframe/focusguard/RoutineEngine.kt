@@ -360,10 +360,7 @@ internal object RoutineEngine {
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
   )
 
-  private fun schedulePauseExpiry(context: Context, at: Long) {
-    val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-    runCatching { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pauseExpiryIntent(context, pausedAt)) }
-  }
+  private fun schedulePauseExpiry(context: Context, at: Long) = scheduleExact(context, at, pauseExpiryIntent(context, pausedAt))
 
   private fun cancelPauseExpiry(context: Context) {
     val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
@@ -441,13 +438,36 @@ internal object RoutineEngine {
     return state.toString()
   }
 
-  /** The routines finished since the app last asked, oldest first. Asking empties the list. */
+  /**
+   * The routines finished since the app last asked, oldest first. Asking empties the list (app builds before
+   * `pendingDone` / `ackDone`).
+   */
   @Synchronized
   fun drainDone(context: Context): String {
     val prefs = prefs(context)
     val done = prefs.getString("done", "[]") ?: "[]"
     if (done != "[]") prefs.edit().remove("done").apply()
     return done
+  }
+
+  /**
+   * What was done and not yet kept by the app, oldest first, left in place: the app stores it on its side first and
+   * then removes it here with `ackDone`, so a process killed in between loses nothing (it is read again, and the app
+   * drops what it already holds).
+   */
+  @Synchronized
+  fun pendingDone(context: Context): String = prefs(context).getString("done", "[]") ?: "[]"
+
+  /** The app has kept the first `count` entries of `pendingDone`; anything recorded since stays. */
+  @Synchronized
+  fun ackDone(context: Context, count: Int) {
+    if (count <= 0) return
+    val prefs = prefs(context)
+    val done = runCatching { JSONArray(prefs.getString("done", "[]")) }.getOrElse { JSONArray() }
+    val rest = JSONArray()
+    for (i in count until done.length()) rest.put(done.get(i))
+    prefs.edit().apply { if (rest.length() == 0) remove("done") else putString("done", rest.toString()) }.commit()
+    runCatching { GuardLog.mark(context, System.currentTimeMillis(), "DONE_KEPT n=$count left=${rest.length()}") }
   }
 
   /** After a restart the alarm is gone and nothing is in front any more, so the run is ended. */
@@ -515,14 +535,22 @@ internal object RoutineEngine {
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
   )
 
-  private fun scheduleAlarm(context: Context, at: Long) {
+  private fun scheduleAlarm(context: Context, at: Long) = scheduleExact(context, at, alarmIntent(context, at))
+
+  /**
+   * Every alarm of this module: exact (on time also with the phone locked and idle) wherever Android allows it,
+   * which the app's USE_EXACT_ALARM does; else as close as Android lets it be. An alarm that ends something armed
+   * (a routine, a pause, a quiet stretch) must never wait for the phone to wake up for other reasons.
+   */
+  internal fun scheduleExact(context: Context, at: Long, intent: PendingIntent) {
     val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-    val intent = alarmIntent(context, at)
     val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()
-    runCatching {
+    val set = runCatching {
       if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
       else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
-    }.onFailure { runCatching { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent) } }
+    }.isSuccess
+    if (!set) runCatching { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent) }
+    if (!exact || !set) runCatching { GuardLog.mark(context, System.currentTimeMillis(), "ALARM_INEXACT at=$at") }
   }
 
   private fun cancelAlarm(context: Context) {

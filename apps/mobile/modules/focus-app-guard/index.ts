@@ -28,6 +28,10 @@ interface FocusGuard {
   routineState?(): string;
   /** JSON list of routines finished since the last call: `[{ id, startedAt, endedAt, seconds }]`. */
   routineDrain?(): string;
+  /** The same list, left in place until `routineAck` (missing before this build). */
+  routinePending?(): string;
+  /** The app has stored the first `count` entries of `routinePending`; they are removed. */
+  routineAck?(count: number): void;
   /** JSON: the guard's view of the run and its last decisions, for the copied error report (missing before this build). */
   guardLog?(): string;
   /** 집중 · 루틴 중 알림: `hide`, `dnd` or `off` (missing before this build). */
@@ -39,6 +43,8 @@ interface FocusGuard {
    * `hide` (no Do Not Disturb access: other apps' notifications are put away as they arrive), `dnd` or `off`.
    */
   quietStatus?(): 'mirror' | 'hide' | 'dnd' | 'off';
+  /** Dayframe turned Do Not Disturb on and lost 방해 금지 접근 before it could turn it off (missing before this build). */
+  quietStuck?(): boolean;
   /** Whether Dayframe's alerts for allowed apps may pass Do Not Disturb (needs 방해 금지 접근, Android 9+). */
   mirrorReady?(): boolean;
   /** Opens the phone's own Do Not Disturb settings (its per-app exceptions). */

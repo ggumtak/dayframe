@@ -30,6 +30,15 @@ const readMirror = (): boolean => {
   }
 };
 
+/** Dayframe left Do Not Disturb on and can no longer turn it off (방해 금지 접근 taken back). */
+const readStuck = (): boolean => {
+  try {
+    return guard?.quietStuck?.() ?? false;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * 집중 · 루틴 중 알림: one setting for focus sessions and routine runs, shown in 집중 설정 and in 앱 차단 · 루틴
  * 허용 앱 alike. 허용 앱 알림만 받기 needs 알림 접근 (to see what arrives) and 방해 금지 접근 (to let Dayframe's alerts
@@ -42,6 +51,7 @@ export function QuietSetting() {
   const [connected, setConnected] = useState(() => guard?.listenerConnected?.() ?? true);
   const [dndAccess, setDndAccess] = useState(() => dnd?.hasAccess() ?? false);
   const [mirror, setMirror] = useState(readMirror);
+  const [stuck, setStuck] = useState(readStuck);
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') return;
@@ -49,14 +59,18 @@ export function QuietSetting() {
       setConnected(guard?.listenerConnected?.() ?? true);
       setDndAccess(dnd?.hasAccess() ?? false);
       setMirror(readMirror());
+      setStuck(readStuck());
     });
     return () => sub.remove();
   }, []);
 
-  const needsListener = focusQuiet === 'hide' && !!guard?.openListenerSettings && (!listening || !connected);
+  const needsListener = !stuck && focusQuiet === 'hide' && !!guard?.openListenerSettings && (!listening || !connected);
   // Without 방해 금지 접근 Dayframe cannot alert through Do Not Disturb, nor (without notification access) switch it.
-  const needsDnd = !!dnd && ((focusQuiet === 'hide' && !mirror) || (focusQuiet === 'dnd' && !listening && !dndAccess));
-  const description = needsListener
+  const needsDnd = !!dnd
+    && (stuck || (focusQuiet === 'hide' && !mirror) || (focusQuiet === 'dnd' && !listening && !dndAccess));
+  const description = stuck
+    ? '방해금지 권한이 꺼져서 Dayframe이 바꾼 방해금지를 되돌리지 못했어요. 권한을 다시 허용하면 바로 되돌려요.'
+    : needsListener
     ? (listening
       ? '알림 접근이 허용돼 있지만 연결되지 않았어요. 알림 접근에서 껐다가 다시 켜 주세요.'
       : '이 휴대폰에서 알림 접근을 한 번 허용하면 켜져요.')

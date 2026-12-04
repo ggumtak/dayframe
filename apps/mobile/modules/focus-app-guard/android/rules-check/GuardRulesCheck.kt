@@ -152,6 +152,21 @@ fun main() {
   check("pomodoro: 계속 ends after the cap", GuardRules.pomodoroNext(false, 9, 0, 300, GuardRules.POMODORO_STEP_MS).done, true)
   check("pomodoro: a break never ends it", GuardRules.pomodoroNext(true, 9, 0, 300, GuardRules.POMODORO_STEP_MS).done, false)
 
+  // A posted notification: through Do Not Disturb only when Dayframe turned it on.
+  val hide = QuietMode.HIDE
+  check("posted: Dayframe's DND, alerts may pass", GuardRules.posted(true, hide, dndOn = true, ours = true, mirrorReady = true), PostedRoute.MIRROR)
+  check("posted: owner's own DND is left alone", GuardRules.posted(true, hide, dndOn = true, ours = false, mirrorReady = true), PostedRoute.OWNER_DND)
+  check("posted: owner's DND, no alert channel", GuardRules.posted(true, hide, dndOn = true, ours = false, mirrorReady = false), PostedRoute.OWNER_DND)
+  check("posted: Dayframe's DND, alerts may not pass", GuardRules.posted(true, hide, dndOn = true, ours = true, mirrorReady = false), PostedRoute.HIDE_RULES)
+  check("posted: no DND (fallback)", GuardRules.posted(true, hide, dndOn = false, ours = false, mirrorReady = false), PostedRoute.HIDE_RULES)
+  check("posted: not quiet", GuardRules.posted(false, hide, dndOn = true, ours = true, mirrorReady = true), PostedRoute.HIDE_RULES)
+  check("posted: 전부 조용히", GuardRules.posted(true, QuietMode.DND, dndOn = true, ours = true, mirrorReady = false), PostedRoute.HIDE_RULES)
+  check("posted: 끄기", GuardRules.posted(true, QuietMode.OFF, dndOn = true, ours = true, mirrorReady = true), PostedRoute.HIDE_RULES)
+  // Switched mid-session.
+  check("switch: to 전부 조용히", GuardRules.midSession(QuietMode.DND, mirror = false), MidSession(clearAlerts = true, restoreHidden = true))
+  check("switch: to 허용 앱만, alerts pass", GuardRules.midSession(hide, mirror = true), MidSession(clearAlerts = false, restoreHidden = false))
+  check("switch: to 허용 앱만, fallback", GuardRules.midSession(hide, mirror = false), MidSession(clearAlerts = true, restoreHidden = false))
+
   check("mode: unknown id is hide", QuietMode.of("x"), QuietMode.HIDE)
   check("mode: dnd id", QuietMode.of("dnd"), QuietMode.DND)
   println(if (failures == 0) "ALL OK" else "$failures FAILED")

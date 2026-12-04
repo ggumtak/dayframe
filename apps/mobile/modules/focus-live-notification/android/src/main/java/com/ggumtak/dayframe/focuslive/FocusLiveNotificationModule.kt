@@ -81,7 +81,7 @@ class FocusLiveNotificationModule : Module() {
     }
 
     Function("dismiss") {
-      runCatching { FocusLiveRenderer.dismiss(context) }
+      runCatching { FocusLiveRenderer.dismiss(context, routine = false) }
     }
 
     // The app's accent as it is now, so a routine run's notification (drawn without JavaScript) matches it.
