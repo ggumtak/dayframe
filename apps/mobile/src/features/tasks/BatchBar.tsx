@@ -20,6 +20,7 @@ import { showToast } from '@/lib/toast';
 import { elevation, radius, space, useTheme } from '@/theme';
 
 import { completionPlan } from './completionPlan';
+import { deferDelete } from './pendingDeletes';
 import { changesAny, deletePlan, type FieldSnapshot, resolveSelected, snapshotFields } from './batchUndo';
 import { priorityLabel } from './priority';
 import { PriorityPicker } from './PriorityPicker';
@@ -245,6 +246,7 @@ export function BatchBar({
     const allOpen = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const { rootIds, hiddenIds } = deletePlan(selected, (id) => withDescendants(allOpen, id));
     hideTasks(hiddenIds);
+    const pending = deferDelete(rootIds, actions.remove);
     setSheet(null);
     const nested = hiddenIds.length - rootIds.length;
     showToast(
@@ -253,10 +255,11 @@ export function BatchBar({
         : `${count}개 삭제했습니다.`,
       {
         actionLabel: '실행 취소',
-        onAction: () => unhideTasks(hiddenIds),
-        onDismiss: () => {
-          for (const id of rootIds) actions.remove(id);
+        onAction: () => {
+          pending.undo();
+          unhideTasks(hiddenIds);
         },
+        onDismiss: pending.commit,
       },
     );
     onCancel();

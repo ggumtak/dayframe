@@ -23,6 +23,8 @@ import { countByDate } from '@/lib/occurrences';
 import { type Habit, type HabitLog, nextOccurrence, type Task } from '@/lib/shared';
 
 import { type HabitReminderInfo, listenForReminders, requestReminderPermission, syncReminders } from './notify';
+import { useFinishPendingDeletes } from '@/features/tasks/pendingDeletes';
+
 import { useReminderOverrides, useReminderOverridesReady } from './overrides';
 import { useReminderSettings } from './settings';
 
@@ -71,6 +73,8 @@ function focusFigures(
  * holds and the home-screen widgets. Renders nothing.
  */
 export function BackgroundSync() {
+  // Deletes an earlier run left waiting behind an undo toast are finished now (tasks/pendingDeletes).
+  useFinishPendingDeletes();
   const { tasks, children } = useTaskIndex();
   // Nothing is synced until the task list has really loaded; an empty list would withdraw every alert.
   const loaded = useTasks().data !== undefined;

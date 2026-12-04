@@ -11,6 +11,7 @@ import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/li
 import { showToast } from '@/lib/toast';
 
 import { completionPlan } from './completionPlan';
+import { deferDelete } from './pendingDeletes';
 import { postponeTarget, scheduleUndo, timeChangeScope } from './scheduleUndo';
 import { followersOf } from './taskChain';
 import { taskLinks } from './taskLinks';
@@ -107,10 +108,15 @@ export function useTaskFlow() {
     // Hide now, delete when the toast leaves, so "undo" never has to recreate anything.
     const ids = [...withDescendants(queryClient.getQueryData<Task[]>(keys.tasks) ?? [], task.id)];
     hideTasks(ids);
+    // Remembered until the toast closes, so a delete cut short by the app closing is finished on the next start.
+    const pending = deferDelete([task.id], actions.remove);
     showToast(ids.length > 1 ? `하위 작업 ${ids.length - 1}개와 함께 삭제했습니다.` : '삭제했습니다.', {
       actionLabel: '실행 취소',
-      onAction: () => unhideTasks(ids),
-      onDismiss: () => actions.remove(task.id),
+      onAction: () => {
+        pending.undo();
+        unhideTasks(ids);
+      },
+      onDismiss: pending.commit,
     });
   }, [actions]);
 
