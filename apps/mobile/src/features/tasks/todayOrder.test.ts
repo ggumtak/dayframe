@@ -3,7 +3,8 @@ import { test } from 'node:test';
 
 import type { TaskLinks } from './taskChain.ts';
 import {
-  arrangeToday, arrangeTodayEntries, manualRank, orderAfterDrop, type TodayArrangement, withSectionOrder,
+  arrangeToday, arrangeTodayEntries, manualRank, orderAfterDrop, repositionInTodayOrder, syncHabitsInTodayOrder,
+  type TodayArrangement, withSectionOrder,
 } from './todayOrder.ts';
 
 const rows = (...ids: string[]) => ids.map((id) => ({ id }));
@@ -131,4 +132,53 @@ test('a drop on another day keeps the order of today\'s tasks (one order for eve
   saved = orderAfterDrop(['x', 'y'], ['x', 'y'], saved, (key) => open.has(key));
   assert.ok(!saved.includes('a'));
   assert.deepEqual(keysOf(arrangeTodayEntries(rows('b', 'c'), [], saved)), ['c', 'b']);
+});
+
+test('repositionInTodayOrder moves a habit and its subtree right after its new parent', () => {
+  // User report: moved after anytime routine, then re-linked after afternoon routine -> must escape anytime!
+  const order = ['t1', 'habit:anytime', 'habit:nap', 'habit:stretch', 't2', 'habit:anki'];
+  const moved = repositionInTodayOrder(order, 'habit:nap', 'habit:anki', ['habit:stretch']);
+  assert.deepEqual(moved, ['t1', 'habit:anytime', 't2', 'habit:anki', 'habit:nap', 'habit:stretch']);
+  // Inserts a newly linked key directly after an existing parent even if not yet in order.
+  assert.deepEqual(
+    repositionInTodayOrder(['t1', 'habit:anki', 't2'], 'habit:fresh', 'habit:anki'),
+    ['t1', 'habit:anki', 'habit:fresh', 't2'],
+  );
+});
+
+test('repositionInTodayOrder removes stale keys when unlinked or when parent is absent', () => {
+  const order = ['t1', 'habit:anytime', 'habit:nap', 'habit:stretch', 't2'];
+  assert.deepEqual(repositionInTodayOrder(order, 'habit:nap', null, ['habit:stretch']), ['t1', 'habit:anytime', 't2']);
+  assert.deepEqual(repositionInTodayOrder(order, 'habit:nap', 'habit:notInOrder', ['habit:stretch']), ['t1', 'habit:anytime', 't2']);
+  // Never fabricates a manual order out of an empty order.
+  assert.deepEqual(repositionInTodayOrder([], 'habit:nap', 'habit:anki'), []);
+});
+
+test('syncHabitsInTodayOrder updates habit slots in-place without disturbing tasks', () => {
+  const order = ['t1', 'habit:b', 't2', 'habit:a', 'habit:c', 't3'];
+  assert.deepEqual(
+    syncHabitsInTodayOrder(order, ['a', 'c', 'b', 'notPresent']),
+    ['t1', 'habit:a', 't2', 'habit:c', 'habit:b', 't3'],
+  );
+  assert.deepEqual(syncHabitsInTodayOrder(['t1', 't2'], ['a', 'b']), ['t1', 't2']);
+});
+
+test('automatic arrangeTodayEntries places tasks linked to a habit (and their task chain) directly after that habit', () => {
+  const links: TaskLinks = {
+    afterH1: { kind: 'habit', id: 'h1' },
+    afterT: { kind: 'task', id: 'afterH1' },
+    afterH1Second: { kind: 'habit', id: 'h1' },
+    afterMissingHabit: { kind: 'habit', id: 'gone' },
+  };
+  const entries = arrangeTodayEntries(
+    rows('free1', 'afterT', 'afterH1', 'afterH1Second', 'free2', 'afterMissingHabit'),
+    habits('h1', 'h2'),
+    null,
+    links,
+  );
+  assert.deepEqual(keysOf(entries), [
+    'free1', 'free2', 'afterMissingHabit',
+    'habit:h1', 'afterH1', 'afterT', 'afterH1Second',
+    'habit:h2',
+  ]);
 });

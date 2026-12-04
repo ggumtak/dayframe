@@ -87,6 +87,8 @@ export default function Focus() {
   };
   const [confirmCancelSessionId, setConfirmCancelSessionId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [inspectedBarDate, setInspectedBarDate] = useState<string | null>(null);
+  const [showAllRecent, setShowAllRecent] = useState(false);
   const [pickedRecord, setPickedRecord] = useState<FocusSession | null>(null);
   const [confirmRecordDelete, setConfirmRecordDelete] = useState<FocusSession | null>(null);
   /**
@@ -188,7 +190,7 @@ export default function Focus() {
   const selectPickerItem = (item: PickerItem) => {
     if (item.kind === 'task') {
       setTarget({ kind: 'task', id: item.task.id });
-      if (item.task.duration_minutes && item.task.duration_minutes <= FOCUS_LIMITS.focus.max) {
+      if (prefs.mode !== 'stopwatch' && item.task.duration_minutes && item.task.duration_minutes <= FOCUS_LIMITS.focus.max) {
         // Keep task duration session-local so it never overwrites the user's persisted Pomodoro/timer defaults.
         setDurationOverride(item.task.duration_minutes);
       } else {
@@ -253,7 +255,15 @@ export default function Focus() {
   const tipX = SIZE / 2 + r * Math.cos(tipAngle);
   const tipY = SIZE / 2 + r * Math.sin(tipAngle);
 
-  const recent = (sessions ?? []).filter((session) => session.status !== 'running' && !isFalseStart(session)).slice(0, 5);
+  const allRecent = useMemo(
+    () => (sessions ?? []).filter((session) => session.status !== 'running' && !isFalseStart(session)),
+    [sessions],
+  );
+  const recent = useMemo(
+    () => (showAllRecent ? allRecent.slice(0, 30) : allRecent.slice(0, 5)),
+    [allRecent, showAllRecent],
+  );
+  const inspectedBar = inspectedBarDate ? weekly.days.find((bar) => bar.date === inspectedBarDate) ?? null : null;
   const canConfigure = !running && !onBreak && prefs.mode !== 'stopwatch';
 
   const goalMinutes = personalPrefs.focusDailyGoalMinutes;
@@ -591,8 +601,10 @@ export default function Focus() {
                   </View>
                 ) : null}
 
-                <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
-                  <Chip icon="link" label={targetName ?? '연결'} accessibilityLabel={targetName ?? '할 일이나 습관 연결'} tone={target ? 'set' : undefined} onPress={() => setPicking(true)} style={{ maxWidth: 260 }} />
+                <View style={styles.targetChipRow}>
+                  <Chip
+                    icon="link" label={targetName ?? '연결'} accessibilityLabel={targetName ?? '할 일이나 습관 연결'}
+                    tone={target ? 'set' : undefined} onPress={() => setPicking(true)} style={{ flexShrink: 1 }} />
                   {target ? <Chip icon="x" label="해제" onPress={() => setTarget(null)} /> : null}
                 </View>
                 <View style={{ alignSelf: 'stretch', gap: space.sm }}>
@@ -663,24 +675,42 @@ export default function Focus() {
           </Card>
         ) : null}
 
-        {weekly.totalCount > 0 || recent.length > 0 ? (
+        {weekly.totalCount > 0 || allRecent.length > 0 ? (
           <View style={{ alignSelf: 'stretch' }}>
             <FoldHeader title="집중 기록" open={historyOpen} onToggle={() => setHistoryOpen(!historyOpen)} label="집중 기록" />
           </View>
         ) : null}
         {historyOpen && weekly.totalCount > 0 ? (
           <View style={[styles.block, { borderTopColor: colors.border }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
               <Txt variant="eyebrow" tone="muted" accessibilityRole="header">최근 7일</Txt>
-              <Txt variant="smallStrong" tone="muted" tabular>{formatMinutes(weekly.totalSeconds)}</Txt>
+              <Txt variant="smallStrong" tone={inspectedBar ? 'accent' : 'muted'} tabular numberOfLines={1}>
+                {inspectedBar
+                  ? (() => {
+                    const d = Temporal.PlainDate.from(inspectedBar.date);
+                    return `${d.month}월 ${d.day}일 (${inspectedBar.weekday}) · ${inspectedBar.minutes}분${inspectedBar.count > 0 ? ` (${inspectedBar.count}회)` : ''}`;
+                  })()
+                  : formatMinutes(weekly.totalSeconds)}
+              </Txt>
             </View>
             <View style={styles.chart} accessibilityLabel={`최근 7일 집중 ${formatMinutes(weekly.totalSeconds)}`}>
               {weekly.days.map((bar) => {
                 const height = bar.minutes > 0 ? Math.max(8, Math.round((bar.minutes / weekly.maxMinutes) * 64)) : 4;
+                const inspected = inspectedBarDate ? bar.date === inspectedBarDate : bar.isToday;
+                const showValue = inspectedBarDate ? inspected : (bar.isToday && bar.minutes > 0);
                 return (
-                  <View key={bar.date} style={styles.barCol}>
-                    <Txt variant="caption" tone={bar.isToday ? 'default' : 'faint'} tabular numberOfLines={1} style={{ height: 14 }}>
-                      {bar.isToday && bar.minutes > 0 ? `${bar.minutes}분` : ''}
+                  <Pressable
+                    key={bar.date}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${bar.weekday}요일 ${bar.minutes}분`}
+                    accessibilityState={{ selected: inspected }}
+                    onPress={() => {
+                      haptic.tap();
+                      setInspectedBarDate((prev) => (prev === bar.date ? null : bar.date));
+                    }}
+                    style={({ pressed }) => [styles.barCol, pressed && { opacity: 0.7 }]}>
+                    <Txt variant="caption" tone={inspected ? 'accent' : 'faint'} tabular numberOfLines={1} style={{ height: 14 }}>
+                      {showValue ? `${bar.minutes}분` : ''}
                     </Txt>
                     <View style={styles.barTrack}>
                       <View
@@ -690,14 +720,17 @@ export default function Focus() {
                             height,
                             backgroundColor: bar.minutes === 0
                               ? colors.surfaceMuted
-                              : bar.isToday ? colors.accent : colors.accentRamp[1],
+                              : inspected ? colors.accent : colors.accentRamp[1],
                           },
                         ]} />
                     </View>
-                    <Txt variant="caption" tone={bar.isToday ? 'default' : 'muted'} style={{ fontWeight: bar.isToday ? '700' : '500' }}>
+                    <Txt
+                      variant="caption"
+                      tone={inspected ? 'accent' : bar.isToday ? 'default' : 'muted'}
+                      style={{ fontWeight: inspected || bar.isToday ? '700' : '500' }}>
                       {bar.weekday}
                     </Txt>
-                  </View>
+                  </Pressable>
                 );
               })}
             </View>
@@ -714,7 +747,7 @@ export default function Focus() {
                 <Pressable
                   key={session.id} accessibilityRole="button" accessibilityLabel={(nameOf(session) ?? '자유 집중') + ' 기록 보기'}
                   onPress={() => setPickedRecord(session)}
-                  style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.md, opacity: pressed ? 0.6 : 1 })}>
+                  style={({ pressed }) => [styles.recentRow, pressed && { opacity: 0.6 }]}>
                   <Icon
                     name={session.status === 'completed' ? 'check-circle' : 'x-circle'} size={18}
                     color={session.status === 'completed' ? colors.textMuted : colors.textFaint} />
@@ -728,6 +761,13 @@ export default function Focus() {
                 </Pressable>
               );
             })}
+            {allRecent.length > 5 ? (
+              <Button
+                label={showAllRecent ? '접기' : `더 보기 (${Math.min(allRecent.length, 30) - 5}개 더)`}
+                kind="ghost"
+                onPress={() => setShowAllRecent((v) => !v)}
+                style={{ minHeight: 40 }} />
+            ) : null}
           </View>
         ) : null}
       </ScrollView>
@@ -764,9 +804,9 @@ export default function Focus() {
               <MinuteControl
                 label="긴 휴식" value={prefs.longBreakMinutes} min={FOCUS_LIMITS.longBreak.min} max={FOCUS_LIMITS.longBreak.max} step={5}
                 onChange={(longBreakMinutes) => setFocusPrefs({ longBreakMinutes })} />
-              <View style={styles.controlRow}>
-                <Txt variant="bodyStrong" style={{ flex: 1 }}>긴 휴식 주기</Txt>
-                <View style={{ flexDirection: 'row', gap: 6 }}>
+              <View style={{ gap: space.sm }}>
+                <Txt variant="bodyStrong">긴 휴식 주기</Txt>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                   {roundChoices.map((count) => (
                     <Chip
                       key={count} label={`${count}세트`} selected={prefs.roundsBeforeLongBreak === count}
@@ -896,9 +936,18 @@ export default function Focus() {
           const started = Temporal.Instant.from(pickedRecord.started_at).toZonedDateTimeISO(timeZone);
           const seconds = pickedRecord.ended_at
             ? (new Date(pickedRecord.ended_at).getTime() - new Date(pickedRecord.started_at).getTime()) / 1000 : 0;
+          const completed = pickedRecord.status === 'completed';
           return (
             <View style={{ gap: space.sm }}>
-              <Txt variant="bodyStrong">{nameOf(pickedRecord) ?? '자유 집중'}</Txt>
+              <View style={styles.recordHead}>
+                <Txt variant="bodyStrong" style={{ flex: 1 }}>{nameOf(pickedRecord) ?? '자유 집중'}</Txt>
+                <View style={[styles.statusBadge, { backgroundColor: completed ? colors.accentSoft : colors.surfaceMuted }]}>
+                  <Icon name={completed ? 'check-circle' : 'x-circle'} size={13} color={completed ? colors.accentText : colors.textMuted} />
+                  <Txt variant="caption" tone={completed ? 'accent' : 'muted'} style={{ fontWeight: '700' }}>
+                    {completed ? '완료됨' : '중단됨'}
+                  </Txt>
+                </View>
+              </View>
               <Txt tone="muted" tabular style={{ marginBottom: space.md }}>
                 {`${started.month}월 ${started.day}일 ${formatTime(started.hour * 60 + started.minute, personalPrefs.timeFormat)} · ${formatMinutes(seconds)}`}
               </Txt>
@@ -934,7 +983,7 @@ const styles = StyleSheet.create({
   dialStack: { alignSelf: 'stretch', alignItems: 'center', gap: space.lg },
   dialRow: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: space.xl },
   controlsSide: { flex: 1, alignItems: 'center', gap: space.lg },
-  controlRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  targetChipRow: { flexDirection: 'row', gap: space.sm, alignItems: 'center', justifyContent: 'center', maxWidth: '100%' },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   overrideNote: {
     flexDirection: 'row',
@@ -948,6 +997,16 @@ const styles = StyleSheet.create({
   barCol: { flex: 1, alignItems: 'center', gap: 4 },
   barTrack: { height: 64, justifyContent: 'flex-end', width: '100%', alignItems: 'center' },
   barFill: { width: 22, borderRadius: 6 },
+  recentRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52 },
+  recordHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',

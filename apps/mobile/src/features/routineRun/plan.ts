@@ -64,7 +64,7 @@ export function routineBarChoices(
       if (root.after === WAKE_ANCHOR) for (const step of runSteps(root.id, habits)) wakeIds.add(step.id);
     }
   }
-  const configured = appRuns && habits.some((habit) => !!habit.app || !!habit.minutes);
+  const configured = appRuns && habits.some((habit) => !!habit.app || !!habit.minutes || !!normalizePomodoro(habit.pomodoro));
   return { wakeOpen: wakeIds.size, startable: configured ? habits.filter((habit) => habit.open) : [] };
 }
 

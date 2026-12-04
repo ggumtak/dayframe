@@ -79,10 +79,18 @@ export function placeHabits<H extends { id: string }>(
   }
   const exists = new Set([...byId.keys(), ...known]);
   const group = new Map(unique.map((habit) => [habit.id, habitTimeGroup(habit.id, infoOf, exists)]));
-  // A habit hangs under the one it follows only when that one is listed here in the same group.
+  // A habit hangs under the nearest ancestor listed here in the same group (passing over archived/unlisted middle steps).
   const parentOf = (id: string): string | undefined => {
-    const parent = infoOf(id)?.after;
-    return parent && parent !== id && byId.has(parent) && group.get(parent) === group.get(id) ? parent : undefined;
+    const seen = new Set([id]);
+    let cursor = infoOf(id)?.after;
+    while (cursor && cursor !== WAKE && !byId.has(cursor) && !seen.has(cursor)) {
+      if (!exists.has(cursor) && !infoOf(cursor)) return undefined;
+      seen.add(cursor);
+      cursor = infoOf(cursor)?.after;
+    }
+    return cursor && cursor !== WAKE && cursor !== id && byId.has(cursor) && group.get(cursor) === group.get(id)
+      ? cursor
+      : undefined;
   };
   const children = new Map<string, H[]>();
   for (const habit of unique) {
@@ -123,6 +131,8 @@ export function habitDisplayOrder<H extends { id: string }>(habits: readonly H[]
 export interface HabitGroup<H> {
   key: HabitTimeOfDay;
   items: H[];
+  /** Placed entries preserving each item's resolved `parent` link for chain display. */
+  entries: PlacedHabit<H>[];
 }
 
 /**
@@ -134,7 +144,10 @@ export function habitGroups<H extends { id: string }>(
 ): { groups: HabitGroup<H>[]; timed: boolean } {
   const kept = placed.filter((entry) => shown(entry.habit));
   const groups = TIME_GROUP_ORDER
-    .map((key) => ({ key, items: kept.filter((entry) => entry.group === key).map((entry) => entry.habit) }))
+    .map((key) => {
+      const entries = kept.filter((entry) => entry.group === key);
+      return { key, items: entries.map((entry) => entry.habit), entries };
+    })
     .filter((entry) => entry.items.length > 0);
   return { groups, timed: kept.some((entry) => entry.group !== 'anytime') };
 }

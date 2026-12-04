@@ -8,6 +8,7 @@ import { Button, Divider, Icon, IconButton, Row, Sheet, Txt, useOnCard } from '@
 import { useHabitActions } from '@/data/habits';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { onWeekday } from '@/features/dayType/model';
+import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -15,6 +16,7 @@ import type { Habit, HabitLog, HabitLogStatus, HabitStats } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
+import { WAKE } from './chain';
 import { checkInLabel, checkInMessage, nextCheckIn } from './checkIn';
 import { habitLook, startDateLabel } from './display';
 import { dayMet, dayState, dayTarget, logsByDate, outsideHabit, periodProgress, weekDates } from './goal';
@@ -248,6 +250,7 @@ function CheckIn({ progress, target, done, onPress, onLongPress, label }: {
     <Pressable
       accessibilityRole="checkbox" aria-checked={done || (progress > 0 ? 'mixed' : false)}
       accessibilityLabel={label} accessibilityHint="길게 눌러 기록 조절이나 건너뛰기를 선택할 수 있습니다" hitSlop={6}
+      delayLongPress={350}
       onLongPress={onLongPress}
       onPress={() => {
         scale.set(withSequence(withTiming(0.86, { duration: 80 }), withSpring(1, { damping: 8, stiffness: 300 })));
@@ -280,12 +283,16 @@ function CheckIn({ progress, target, done, onPress, onLongPress, label }: {
  * `date` (today in the habit's time zone, passed by the screen) rolls over, so a check-in always lands on
  * the current day.
  */
-export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, date, focused, isLast, sharedName }: {
+export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, date, focused, isLast, sharedName, parentName, indented }: {
   habit: Habit; logs: HabitLog[]; stats?: HabitStats; meta?: HabitMeta; date?: string; focused?: boolean;
   /** The last of its card: no hairline under it. */
   isLast?: boolean;
   /** Another habit has the same name: show when this one began, so the two can be told apart. */
   sharedName?: boolean;
+  /** Name of the habit this one chains after (for a subtle ↳ cue). */
+  parentName?: string;
+  /** True when directly following its parent inside the same card: subtle title indent. */
+  indented?: boolean;
 }) {
   const { colors } = useTheme();
   const onCard = useOnCard();
@@ -309,6 +316,20 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
   // Keep the weekly total separate from the control for today.
   const streakText = streak > 1 ? `${streak}${weekly ? '주' : '일'}` : '';
   const weekdayText = weekdaysLabel(meta?.weekdays, prefs.startOfWeek);
+  const chainText = meta?.after === WAKE ? '기상 후' : parentName ? `↳ ${parentName} 다음` : '';
+  const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
+  const durationText = pomodoro
+    ? `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
+    : meta?.minutes
+      ? minutesLabel(meta.minutes)
+      : '';
+  const quietMeta = [
+    chainText,
+    durationText,
+    meta?.appLabel ?? '',
+    weekdayText,
+    sharedName ? startDateLabel(habit.start_date, day.year) : '',
+  ].filter(Boolean).join(' · ');
 
   const checkIn = () => {
     // Protect completed multi-count habits from accidental wipe to 0: open the adjust sheet instead.
@@ -339,22 +360,27 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
             focused && { backgroundColor: colors.surfaceMuted },
           ]}>
           <View style={{ flex: 1, gap: space.sm }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-              {look.emoji ? (
-                <Txt accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.emoji}>{look.emoji}</Txt>
-              ) : null}
-              <Txt variant="bodyStrong" numberOfLines={1} style={{ flexShrink: 1 }}>{habit.name}</Txt>
-              {sharedName ? <Txt variant="meta" tone="faint" numberOfLines={1}>{startDateLabel(habit.start_date, day.year)}</Txt> : null}
-              {weekdayText ? <Txt variant="meta" tone="faint">{weekdayText}</Txt> : null}
-              {weekly ? <Txt variant="meta" tone="muted" tabular>{`이번 주 ${progress}/${habit.target_count}${weeklyGoalMet ? ' ✓' : ''}`}</Txt> : null}
-              {/* Skipped or rested today: off 오늘's list (schedule.ts), so say so here where it is still listed. */}
-              {todayLog?.status === 'skipped' || todayLog?.status === 'frozen' ? (
-                <Txt variant="meta" tone="faint">{todayLog.status === 'skipped' ? '건너뜀' : '쉬어감'}</Txt>
-              ) : null}
-              {streakText ? (
-                <Txt
-                  variant="meta" tone="faint" tabular accessibilityLabel={`${streakText} 연속`}>
-                  {streakText}
+            <View style={{ gap: 2 }}>
+              <View style={[styles.titleRow, indented && styles.indented]}>
+                {look.emoji ? (
+                  <Txt accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.emoji}>{look.emoji}</Txt>
+                ) : null}
+                <Txt variant="bodyStrong" numberOfLines={1} style={{ flexShrink: 1 }}>{habit.name}</Txt>
+                {weekly ? <Txt variant="meta" tone="muted" tabular>{`이번 주 ${progress}/${habit.target_count}${weeklyGoalMet ? ' ✓' : ''}`}</Txt> : null}
+                {/* Skipped or rested today: off 오늘's list (schedule.ts), so say so here where it is still listed. */}
+                {todayLog?.status === 'skipped' || todayLog?.status === 'frozen' ? (
+                  <Txt variant="meta" tone="faint">{todayLog.status === 'skipped' ? '건너뜀' : '쉬어감'}</Txt>
+                ) : null}
+                {streakText ? (
+                  <Txt
+                    variant="meta" tone="faint" tabular accessibilityLabel={`${streakText} 연속`}>
+                    {streakText}
+                  </Txt>
+                ) : null}
+              </View>
+              {quietMeta ? (
+                <Txt variant="meta" tone="muted" numberOfLines={1} style={indented ? styles.indented : undefined}>
+                  {quietMeta}
                 </Txt>
               ) : null}
             </View>
@@ -417,7 +443,11 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
             </View>
           </View>
           <CheckIn
-            progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn} onLongPress={() => setMenu(true)}
+            progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
+            onLongPress={() => {
+              haptic.medium();
+              setMenu(true);
+            }}
             label={checkInLabel(habit, done, weeklyGoalMet)} />
         </View>
       </Pressable>
@@ -439,6 +469,8 @@ const styles = StyleSheet.create({
   },
   // Inside the 습관 card: the card's own inset instead of the page's.
   onCard: { paddingHorizontal: space.lg },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  indented: { paddingLeft: space.sm },
   emoji: { fontSize: 17, lineHeight: 22 },
   todayLabel: { fontWeight: '700' },
   dot: { width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },

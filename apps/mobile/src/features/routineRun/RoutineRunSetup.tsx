@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { Button, Chip, Icon, Sheet, Txt } from '@/components/ui';
 import type { HabitMeta } from '@/features/habits/habitMeta';
@@ -38,10 +38,12 @@ export function RoutineRunSetup({ value, onChange }: { value: RunSetup; onChange
   return (
     <View style={{ gap: space.sm }}>
       <Txt variant="eyebrow" tone="muted" accessibilityRole="header">루틴 실행</Txt>
-      <View style={styles.row}>
-        <Chip icon="smartphone" label={value.app ? value.appLabel || value.app : '실행할 앱 고르기'} selected={!!value.app} onPress={() => setPicking(true)} />
-        {value.app ? <Chip icon="x" label="앱 연결 해제" onPress={() => set({ app: undefined, appLabel: undefined })} /> : null}
-      </View>
+      {Platform.OS === 'android' ? (
+        <View style={styles.row}>
+          <Chip icon="smartphone" label={value.app ? value.appLabel || value.app : '실행할 앱 고르기'} selected={!!value.app} onPress={() => setPicking(true)} />
+          {value.app ? <Chip icon="x" label="앱 연결 해제" onPress={() => set({ app: undefined, appLabel: undefined })} /> : null}
+        </View>
+      ) : null}
       <View style={styles.row}>
         <Chip label="직접 완료" selected={!pomodoro && !minutes} onPress={() => set({ minutes: undefined, pomodoro: undefined })} />
         {durationChips(saved, minutes).map((chip) => chip.removable ? (
@@ -56,7 +58,12 @@ export function RoutineRunSetup({ value, onChange }: { value: RunSetup; onChange
             onPress={() => set({ minutes: chip.minutes, pomodoro: undefined })} />
         ))}
         <Chip icon="plus" label="직접 입력" onPress={() => setEntering(true)} />
-        <Chip icon="clock" label="뽀모도로" selected={!!pomodoro} onPress={() => setPomodoro(pomodoro ?? POMODORO_PATTERNS[0])} />
+        <Chip
+          icon="clock"
+          label="뽀모도로"
+          selected={!!pomodoro}
+          onPress={() => (pomodoro ? set({ pomodoro: undefined }) : setPomodoro(POMODORO_PATTERNS[0]))}
+        />
       </View>
       {pomodoro ? (
         <>
@@ -78,13 +85,15 @@ export function RoutineRunSetup({ value, onChange }: { value: RunSetup; onChange
         </>
       ) : null}
       <Txt variant="small" tone="muted">{help}</Txt>
-      <AppPickerSheet
-        visible={picking} title="루틴을 시작하면 열 앱" selected={value.app ? [value.app] : []}
-        onPick={(app) => {
-          set({ app: app.package, appLabel: app.label });
-          setPicking(false);
-        }}
-        onClose={() => setPicking(false)} />
+      {Platform.OS === 'android' ? (
+        <AppPickerSheet
+          visible={picking} title="루틴을 시작하면 열 앱" selected={value.app ? [value.app] : []}
+          onPick={(app) => {
+            set({ app: app.package, appLabel: app.label });
+            setPicking(false);
+          }}
+          onClose={() => setPicking(false)} />
+      ) : null}
       <DurationEntrySheet
         visible={entering} onClose={() => setEntering(false)}
         onAdd={(entered) => {

@@ -10,6 +10,8 @@ import { CARD_INSET, radius, useTheme } from '@/theme';
 
 /** How far (dp) a sideways swipe on the app bar or the strip must travel to move one day. */
 const DAY_SWIPE = 40;
+/** Horizontal velocity (dp/s) for a quick flick to move one day even before reaching `DAY_SWIPE`. */
+const DAY_FLICK_VELOCITY = 450;
 
 /**
  * Moves one day with a sideways swipe over its children (할 일's app bar and date strip): right to left is the next
@@ -23,9 +25,14 @@ export function DaySwipe({ onStep, children }: { onStep: (days: 1 | -1) => void;
     .activeOffsetX([-28, 28]).failOffsetY([-14, 14])
     .runOnJS(true)
     .onEnd((event, success) => {
-      if (!success || Math.abs(event.translationX) < DAY_SWIPE) return;
+      if (!success) return;
+      const step: 1 | -1 | 0 =
+        event.translationX <= -DAY_SWIPE || (event.translationX < 0 && event.velocityX < -DAY_FLICK_VELOCITY) ? 1
+          : event.translationX >= DAY_SWIPE || (event.translationX > 0 && event.velocityX > DAY_FLICK_VELOCITY) ? -1
+            : 0;
+      if (!step) return;
       haptic.tap();
-      onStep(event.translationX < 0 ? 1 : -1);
+      onStep(step);
     }), [onStep]);
   return (
     <GestureDetector gesture={gesture}>

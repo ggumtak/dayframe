@@ -127,6 +127,21 @@ export function deleteDiaryEntry(map: DiaryMap, date: string): DiaryMap {
   return next;
 }
 
+/** Dismisses sync-conflict alternate texts for a diary day (all of them, or one by index). */
+export function clearDiaryOtherTexts(map: DiaryMap, date: string, index?: number): DiaryMap {
+  const existing = map[date];
+  if (!existing?.otherTexts?.length) return map;
+  const remaining = index === undefined
+    ? []
+    : existing.otherTexts.filter((_, i) => i !== index);
+  if (remaining.length === existing.otherTexts.length) return map;
+  const { otherTexts: _removed, ...rest } = existing;
+  return {
+    ...map,
+    [date]: remaining.length > 0 ? { ...rest, otherTexts: remaining } : rest,
+  };
+}
+
 /** All non-empty entries sorted newest date first. */
 export function sortedDiaryEntries(map: DiaryMap): DiaryEntry[] {
   return Object.values(map)

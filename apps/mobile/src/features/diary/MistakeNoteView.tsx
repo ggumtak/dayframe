@@ -16,6 +16,7 @@ import {
 import { useWritingInput } from './useWritingInput';
 import { AiIcon } from '@/components/AiIcon';
 import { Checkbox } from '@/components/Checkbox';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Divider, EmptyState, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
 import { ErrorDetail, UsageLine } from '@/features/ai/components';
 import { AI_ERROR_TEXT, type AiErrorKind } from '@/features/ai/errors';
@@ -543,20 +544,11 @@ export function MistakeNoteView({
               const hasDifferentRaw = !!entry.aiSummary && entry.aiSummary.trim() !== entry.rawText.trim();
               const rawExpanded = expandedRawIds.has(entry.id);
               const metaParts = [dayMeta, entry.aiCategory].filter(Boolean).join(' · ');
-              const prevRepeated = idx > 0 && weekEntries[idx - 1].aiRepeated;
-              const showDivider = idx > 0 && !entry.aiRepeated && !prevRepeated;
 
               return (
                 <View key={entry.id}>
-                  {showDivider ? <Divider /> : null}
-                  <View
-                    style={[
-                      styles.entryRow,
-                      entry.aiRepeated && [
-                        styles.repeatedEntryCard,
-                        { backgroundColor: colors.dangerSoft, borderLeftColor: colors.danger },
-                      ],
-                    ]}>
+                  {idx > 0 ? <Divider /> : null}
+                  <View style={styles.entryRow}>
                     <View style={styles.entryHeaderRow}>
                       <View style={styles.checkboxWrap}>
                         <Checkbox
@@ -598,9 +590,9 @@ export function MistakeNoteView({
                     <View style={styles.entryBody}>
                       <View style={styles.entryMetaLine}>
                         {entry.aiRepeated ? (
-                          <View style={[styles.repeatBadge, { backgroundColor: colors.danger }]}>
-                            <Icon name="repeat" size={11} color={colors.onDanger} />
-                            <Txt variant="caption" style={[styles.repeatBadgeText, { color: colors.onDanger }]}>
+                          <View style={[styles.repeatBadge, { backgroundColor: colors.dangerSoft }]}>
+                            <Icon name="repeat" size={11} color={colors.danger} />
+                            <Txt variant="caption" tone="danger" style={styles.repeatBadgeText}>
                               반복 실수
                             </Txt>
                           </View>
@@ -768,15 +760,13 @@ export function MistakeNoteView({
       </Sheet>
 
       {/* Confirm Delete Sheet */}
-      <Sheet visible={!!confirmDelete} onClose={() => setConfirmDelete(null)} title="기록을 삭제할까요?">
-        <Txt tone="muted" style={{ marginBottom: space.lg }}>
-          삭제한 실수 기록은 되돌릴 수 없습니다.
-        </Txt>
-        <View style={{ gap: space.sm }}>
-          <Button label="삭제" kind="danger" onPress={handleConfirmDelete} />
-          <Button label="취소" kind="secondary" onPress={() => setConfirmDelete(null)} />
-        </View>
-      </Sheet>
+      <ConfirmSheet
+        visible={!!confirmDelete}
+        title="기록을 삭제할까요?"
+        message="삭제한 실수 기록은 되돌릴 수 없습니다."
+        onConfirm={handleConfirmDelete}
+        onClose={() => setConfirmDelete(null)}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -897,12 +887,6 @@ const styles = StyleSheet.create({
   entryRow: {
     paddingVertical: space.md,
     gap: space.xs,
-  },
-  repeatedEntryCard: {
-    borderLeftWidth: 3,
-    borderRadius: radius.md,
-    paddingHorizontal: space.md,
-    marginVertical: 4,
   },
   entryHeaderRow: {
     flexDirection: 'row',

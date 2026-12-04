@@ -39,11 +39,16 @@ export default function DataSettings() {
         <LinkRow icon="copy" label="오류 기록 복사" detail={`${about.errorCount}개`} onPress={about.copyLog} />
       </SettingsGroup>
 
-      <Sheet visible={!!backup.pending} onClose={backup.cancel} title="백업을 가져올까요?">
+      <Sheet
+        visible={!!backup.pending}
+        onClose={() => {
+          if (!backup.importing) backup.cancel();
+        }}
+        title="백업을 가져올까요?">
         <Txt tone="muted" style={{ marginBottom: space.lg }}>{backup.pending}</Txt>
         <View style={{ gap: space.sm }}>
-          <Button label="가져오기" kind="secondary" icon="download" loading={backup.importing} onPress={backup.confirm} />
-          <Button label="취소" kind="ghost" disabled={backup.importing} onPress={backup.cancel} />
+          <Button label="가져오기" kind="primary" icon="download" loading={backup.importing} onPress={backup.confirm} />
+          <Button label="취소" kind="secondary" disabled={backup.importing} onPress={backup.cancel} />
         </View>
       </Sheet>
     </SettingsPage>

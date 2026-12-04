@@ -6,25 +6,28 @@ import { EmptyState, Icon, Loading, safeBack, Txt } from '@/components/ui';
 import { useTaskIndex } from '@/data/tasks';
 import { BreakdownPanel } from '@/features/ai/Breakdown';
 import { AiScreen, KeyGate } from '@/features/ai/components';
+import { breakdownRoute } from '@/features/ai/routes';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { formatDue } from '@/lib/dates';
 import type { Task } from '@/lib/shared';
-import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { space, useTheme } from '@/theme';
 
 function Picker({ tasks, subtasks }: { tasks: Task[]; subtasks: Map<string, Task[]> }) {
   const { colors } = useTheme();
+  const { timeFormat } = usePersonalPrefs();
   const sorted = useMemo(() => tasks.slice().sort((a, b) => a.priority - b.priority
     || (a.due_at ?? '9999').localeCompare(b.due_at ?? '9999')).slice(0, 60), [tasks]);
   if (!sorted.length) return <EmptyState title="할 일 없음" />;
   return (
     <>
       {sorted.map((task) => {
-        const due = formatDue(task);
+        const due = formatDue(task, timeFormat);
         const subs = subtasks.get(task.id)?.length ?? 0;
         return (
           <Pressable
             key={task.id} accessibilityRole="button" accessibilityLabel={`${task.title} 쪼개기`}
-            onPress={() => router.setParams({ taskId: task.id })}
+            onPress={() => router.push(breakdownRoute(task.id) as never)}
             style={({ pressed }) => [styles.pick, { borderBottomColor: colors.border }, pressed && { opacity: 0.6 }]}>
             <View style={{ flex: 1 }}>
               <Txt variant="body" numberOfLines={2}>

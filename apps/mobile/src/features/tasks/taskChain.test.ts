@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { afterParents, canFollowTask, chainStatuses, followersOf, type TaskLinks } from './taskChain.ts';
+import { afterParents, canFollowTask, chainStatuses, followersOf, taskDescendantIds, type TaskLinks } from './taskChain.ts';
 
 const links: TaskLinks = {
   japanese: { kind: 'habit', id: 'meditate' },
@@ -36,4 +36,16 @@ test('a follower sits right after its task, and a list without followers is retu
 test('followers are found for a task or a habit', () => {
   assert.deepEqual(followersOf('meditate', ['review', 'japanese'], links), ['japanese']);
   assert.deepEqual(followersOf('japanese', ['review', 'japanese'], links), ['review']);
+});
+
+test('taskDescendantIds collects nested task followers depth-first and ignores loops', () => {
+  const chain: TaskLinks = {
+    b: { kind: 'task', id: 'a' },
+    c: { kind: 'task', id: 'b' },
+    d: { kind: 'task', id: 'a' },
+    h: { kind: 'habit', id: 'a' },
+  };
+  assert.deepEqual(taskDescendantIds('a', chain), ['b', 'c', 'd']);
+  const loop: TaskLinks = { a: { kind: 'task', id: 'b' }, b: { kind: 'task', id: 'a' }, c: { kind: 'task', id: 'b' } };
+  assert.deepEqual(taskDescendantIds('a', loop), ['b', 'c']);
 });

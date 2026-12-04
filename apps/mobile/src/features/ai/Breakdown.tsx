@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { Button, Loading, Sheet, Txt } from '@/components/ui';
-import { nextPosition, useCompletedTasks, useTaskIndex } from '@/data/tasks';
-import { useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { nextPosition, useCompletedTasks, useTaskActions, useTaskIndex } from '@/data/tasks';
 import { deviceTimeZone, formatDurationMinutes } from '@/lib/dates';
+import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, useTheme } from '@/theme';
@@ -27,7 +27,7 @@ interface Draft extends BreakdownStep {
  */
 export function BreakdownPanel({ task, onDone, maxHeight, inSheet }: { task: Task; onDone: () => void; maxHeight?: number; inSheet?: boolean }) {
   const { colors } = useTheme();
-  const flow = useTaskFlow();
+  const taskActions = useTaskActions();
   const { children } = useTaskIndex();
   const { data: completed, isLoading: completedLoading } = useCompletedTasks();
   const { ready: keyReady, hasKey } = useAiKeyStatus();
@@ -62,15 +62,23 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet }: { task: Tas
     if (!chosen.length) return;
     const zone = deviceTimeZone();
     const base = nextPosition([...open, ...done]);
+    const createdIds: string[] = [];
     chosen.forEach((step, index) => {
-      flow.create({
+      const subId = taskActions.create({
         input: {
           title: step.title.trim(), priority: 4, timezone: zone, position: base + index * 1024, parent_task_id: task.id,
           ...(step.minutes ? { duration_minutes: step.minutes } : {}),
         },
       });
+      createdIds.push(subId);
     });
-    showToast(`하위 작업 ${chosen.length}개를 추가했습니다.`);
+    haptic.success();
+    showToast(`하위 작업 ${chosen.length}개를 추가했습니다.`, {
+      actionLabel: '실행 취소',
+      onAction: () => {
+        createdIds.forEach((id) => taskActions.remove(id));
+      },
+    });
     onDone();
   };
 

@@ -28,7 +28,9 @@ export default function TodaySettings() {
   const { colors } = useTheme();
   useScreenContext('settings');
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const usualWeek = Object.keys(dayTypes.useValue().week).length === 0;
+  const dayState = dayTypes.useValue();
+  const usualWeek = Object.keys(dayState.week).length === 0;
+  const customDaysCount = Object.keys(dayState.kinds).length;
 
   return (
     <SettingsPage title="할 일 · 시간 기준">
@@ -69,7 +71,9 @@ export default function TodaySettings() {
           <Txt variant="small" tone="muted">고르지 않은 요일은 쉬는 날이에요.</Txt>
         </View>
         <Row
-          icon="calendar" label="날짜별 출근 · 쉬는 날" onPress={() => setCalendarOpen(true)}
+          icon="calendar" label="날짜별 출근 · 쉬는 날"
+          detail={customDaysCount > 0 ? `직접 지정 ${customDaysCount}일` : undefined}
+          onPress={() => setCalendarOpen(true)}
           trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />} />
       </SettingsGroup>
 
@@ -86,11 +90,11 @@ export default function TodaySettings() {
 
       <ResetDefaults
         screen="할 일 · 시간 기준"
-        items={['하루 시작 시각', '주 시작 요일', '시간 표시 형식', '출근하는 요일', '습관 표시', '할 일 탭 빨간 점']}
-        isDefault={groupIsDefault(prefs, 'today') && usualWeek}
+        items={['하루 시작 시각', '주 시작 요일', '시간 표시 형식', '출근하는 요일', '날짜별 출근 · 쉬는 날', '습관 표시', '할 일 탭 빨간 점']}
+        isDefault={groupIsDefault(prefs, 'today') && usualWeek && customDaysCount === 0}
         onReset={() => {
           setPersonalPrefs(groupDefaults('today'));
-          dayTypes.set((previous) => ({ ...previous, week: {} }));
+          dayTypes.set((previous) => ({ ...previous, week: {}, kinds: {} }));
           redrawSoon();
           showToast('할 일 · 시간 기준을 기본값으로 되돌렸습니다.');
         }} />

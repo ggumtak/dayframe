@@ -5,17 +5,21 @@ import Svg, { Circle } from 'react-native-svg';
 
 import { useSortableRow } from '@/components/SortableList';
 import { Icon, SectionCard, Txt, useRowBackground } from '@/components/ui';
-import { periodProgress, useHabitActions, type useHabitDetails } from '@/data/habits';
+import { periodProgress, useHabitActions, type useHabitDetails, useHabits } from '@/data/habits';
+import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { space, type, useTheme } from '@/theme';
 
+import { WAKE } from './chain';
 import { checkInLabel, checkInMessage, nextCheckIn } from './checkIn';
-import { habitLook } from './display';
+import { habitLook, sharedNameIds, startDateLabel } from './display';
 import { dayMet, dayTarget } from './goal';
 import { HabitAdjustSheet, showHabitUndoToast } from './HabitCard';
-import { useHabitMetaMap } from './habitMeta';
+import { HABIT_TIME_GROUPS, useHabitMetaMap } from './habitMeta';
+import { habitTimeGroup } from './layout';
 import { weekdaysLabel } from './schedule';
 
 const SIZE = 40;
@@ -70,7 +74,7 @@ function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, readOnly, on
           </View>
         ) : null}
       </View>
-      <Txt variant="smallStrong" style={styles.habitName}>{habit.name}</Txt>
+      <Txt variant="smallStrong" numberOfLines={2} style={styles.habitName}>{habit.name}</Txt>
       {weeklyGoalMet ? <Txt variant="caption" tone="muted">주간 달성</Txt> : null}
     </Pressable>
   );
@@ -81,8 +85,9 @@ export interface HabitDay {
   habit: Habit;
   date: string;
   settled: boolean;
-  /** The quiet count on a list row: 매일, 월·수·금, 주 0/1회, 2/3회. */
+  /** Quiet meta on a list row (chain, duration, weekdays, multi-count/weekly, time group); empty for plain daily rows. */
   countLabel: string;
+  emoji?: string;
   todayCount: number;
   ratio: number;
   weeklyGoalMet: boolean;
@@ -101,10 +106,17 @@ export interface HabitDay {
 export function useHabitDays(
   habits: Habit[], details: ReturnType<typeof useHabitDetails>, dates: ReadonlyMap<string, string>, readOnly = false,
 ) {
+  const { data: allHabits } = useHabits();
   const habitMeta = useHabitMetaMap();
   const { startOfWeek } = usePersonalPrefs();
   const actions = useHabitActions();
   const [adjusting, setAdjusting] = useState<{ habit: Habit; date: string; todayLog?: HabitLog } | null>(null);
+
+  const universe = allHabits ?? habits;
+  const nameById = new Map(universe.map((item) => [item.id, item.name]));
+  const knownIds = new Set(universe.map((item) => item.id));
+  const twins = sharedNameIds(habits);
+  const currentYear = Temporal.Now.plainDateISO().year;
 
   const days = new Map<string, HabitDay>();
   for (const habit of habits) {
@@ -140,15 +152,33 @@ export function useHabitDays(
         actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
       });
     };
-    // 요일 지정 shows in front (월·화 · 주 0/1회); a daily habit set to some weekdays reads 월·수·금, not 매일.
-    const weekdays = weekdaysLabel(habitMeta[habit.id]?.weekdays, startOfWeek);
+
+    const meta = habitMeta[habit.id];
+    const emoji = habitLook(habit.name, meta).emoji;
+    const chainPart = meta?.after === WAKE
+      ? '기상 후'
+      : meta?.after && nameById.has(meta.after)
+        ? `↳ ${nameById.get(meta.after)}`
+        : '';
+    const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
+    const durationPart = pomodoro
+      ? `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
+      : meta?.minutes
+        ? minutesLabel(meta.minutes)
+        : '';
+    const weekdays = weekdaysLabel(meta?.weekdays, startOfWeek);
     // A day ahead has no progress to show: only how often, never a misleading 0/1.
     const goal = readOnly ? (weekly ? `주 ${habit.target_count}회` : isMultiDaily ? `${habit.target_count}회` : '')
       : weekly ? `주 ${Math.min(progress, habit.target_count)}/${habit.target_count}회`
         : isMultiDaily ? `${todayCount}/${habit.target_count}회` : '';
+    const group = habitTimeGroup(habit.id, (id) => habitMeta[id], knownIds);
+    const groupLabel = group !== 'anytime' ? HABIT_TIME_GROUPS.find((item) => item.key === group)?.label ?? '' : '';
+    const twinPart = twins.has(habit.id) ? (groupLabel || startDateLabel(habit.start_date, currentYear)) : '';
+    const timePart = !chainPart && !twinPart ? groupLabel : '';
+
     days.set(habit.id, {
-      habit, date, settled, todayCount, ratio: todayCount / dayTarget(habit),
-      countLabel: [weekdays, goal].filter(Boolean).join(' · ') || '매일',
+      habit, date, settled, emoji, todayCount, ratio: todayCount / dayTarget(habit),
+      countLabel: [chainPart, durationPart, weekdays, goal, twinPart, timePart].filter(Boolean).join(' · '),
       weeklyGoalMet: weekly && progress >= habit.target_count, press, adjust, readOnly,
     });
   }
@@ -199,16 +229,25 @@ export function HabitListRow({ day, isLast, hairlineAbove = false, onLongPress }
           isLast && { borderBottomWidth: 0 },
           hairlineAbove && { borderTopWidth: StyleSheet.hairlineWidth },
         ]}>
-        <Text
-          numberOfLines={1}
-          style={[
-            type.taskTitle as TextStyle, taskTitleFace, styles.listTitle,
-            { color: settled || readOnly ? colors.textFaint : colors.text },
-            settled && { textDecorationLine: 'line-through' },
-          ]}>
-          {habit.name}
-        </Text>
-        <Txt variant="small" tone="muted" tabular>{day.countLabel}</Txt>
+        <View style={styles.listTitleWrap}>
+          {day.emoji ? (
+            <Text accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.listEmoji}>
+              {day.emoji}
+            </Text>
+          ) : null}
+          <Text
+            numberOfLines={1}
+            style={[
+              type.taskTitle as TextStyle, taskTitleFace, styles.listTitle,
+              { color: settled || readOnly ? colors.textFaint : colors.text },
+              settled && { textDecorationLine: 'line-through' },
+            ]}>
+            {habit.name}
+          </Text>
+        </View>
+        {day.countLabel ? (
+          <Txt variant="small" tone="muted" tabular numberOfLines={1} style={styles.listMeta}>{day.countLabel}</Txt>
+        ) : null}
       </View>
     </Pressable>
   );
@@ -263,10 +302,13 @@ const styles = StyleSheet.create({
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, paddingVertical: 11, paddingRight: space.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  listTitleWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
+  listEmoji: { fontSize: 15, lineHeight: 20 },
   listTitle: { flex: 1 },
+  listMeta: { maxWidth: '46%', flexShrink: 1 },
   readOnly: { opacity: 0.5 },
   habitName: { textAlign: 'center' },
-  habit: { width: 78, gap: space.xs, alignItems: 'center' },
+  habit: { width: 84, gap: space.xs, alignItems: 'center' },
   circle: { width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center' },
   check: { position: 'absolute', right: 0, bottom: 0, width: 15, height: 15, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   emoji: { fontSize: 18, lineHeight: 22, textAlign: 'center' },

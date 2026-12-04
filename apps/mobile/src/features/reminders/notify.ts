@@ -6,6 +6,8 @@ import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notificat
 import { nextCheckIn } from '@/features/habits/checkIn';
 import { dayMet, periodProgress } from '@/features/habits/goal';
 import { accentPalette, DEFAULT_ACCENT } from '@/features/settings/palettes';
+import type { TimeFormat } from '@/features/settings/prefs';
+import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { widgetHabitChanged, widgetTaskChanged } from '@/features/widget/render';
 import { api } from '@/lib/api';
 import { describeRecurrence, deviceTimeZone, formatDate, formatTime, logicalToday, Temporal } from '@/lib/dates';
@@ -88,9 +90,10 @@ export interface ReminderContext {
 /** What the alert says: the time, repeat and project, then notes and open subtasks, with 완료 · 15분 뒤 · 내일로 buttons. */
 export function reminderContent(
   task: Task, occurrence: string, settings: ReminderSettings, context: ReminderContext, lead: number = settings.leadMinutes, at?: number,
+  timeFormat: TimeFormat = getPersonalPrefs().timeFormat,
 ): Notifications.NotificationContentInput {
   const due = Temporal.Instant.from(occurrence).toZonedDateTimeISO(task.timezone);
-  const time = formatTime(due.hour * 60 + due.minute);
+  const time = formatTime(due.hour * 60 + due.minute, timeFormat);
   const dueDay = due.toPlainDate();
   const alertDay = at === undefined ? dueDay : Temporal.Instant.fromEpochMilliseconds(at).toZonedDateTimeISO(task.timezone).toPlainDate();
   const when = task.all_day ? formatDate(dueDay, alertDay) + ' · 종일'
@@ -119,11 +122,12 @@ export interface HabitReminderInfo extends HabitReminderInput { name: string; pr
  */
 export async function syncReminders(
   tasks: Task[], settings: ReminderSettings, context: ReminderContext,
-  extra: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[] } = {},
+  extra: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[]; timeFormat?: TimeFormat } = {},
 ): Promise<void> {
   await prepareReminders();
   const byId = new Map(tasks.map((task) => [task.id, task]));
   const own = extra.overrides?.tasks ?? {};
+  const timeFormat = extra.timeFormat ?? getPersonalPrefs().timeFormat;
   const granted = (await reminderPermission()) === 'granted';
   const now = Date.now();
   const stepRepeat = (task: { id: string }, after: string) => {
@@ -138,7 +142,10 @@ export async function syncReminders(
   const wanted = new Map<string, { item: { at: number }; content: Notifications.NotificationContentInput; signature: string; channel: string }>(
     planned.map((item) => {
       const lead = own[item.taskId];
-      const content = reminderContent(byId.get(item.taskId)!, item.occurrence, settings, context, typeof lead === 'number' ? lead : settings.leadMinutes, item.at);
+      const content = reminderContent(
+        byId.get(item.taskId)!, item.occurrence, settings, context,
+        typeof lead === 'number' ? lead : settings.leadMinutes, item.at, timeFormat,
+      );
       return [item.id, { item, content, signature: signature(item, content), channel: CHANNEL }] as const;
     }));
 

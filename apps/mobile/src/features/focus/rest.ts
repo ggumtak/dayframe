@@ -18,16 +18,24 @@ export interface FocusRestState {
 }
 
 const REST_KEY = 'dayframe-focus-rest-v1';
+/** Grace window for an expired break to still auto-start the next Pomodoro round after cold start. */
+const EXPIRED_GRACE_MS = 30 * 60_000;
 
 function parseRest(raw: string): FocusRestState | null {
   const parsed = JSON.parse(raw) as Partial<FocusRestState> | null;
   if (
     !parsed
     || typeof parsed.endsAt !== 'number'
+    || !Number.isFinite(parsed.endsAt)
     || typeof parsed.seconds !== 'number'
+    || !Number.isFinite(parsed.seconds)
     || typeof parsed.long !== 'boolean'
-    || parsed.endsAt <= Date.now()
   ) {
+    return null;
+  }
+  const autoNextFocus = parsed.autoNextFocus !== false;
+  const now = Date.now();
+  if (parsed.endsAt <= now && (!autoNextFocus || now - parsed.endsAt > EXPIRED_GRACE_MS)) {
     return null;
   }
   return {
@@ -35,7 +43,7 @@ function parseRest(raw: string): FocusRestState | null {
     ...(typeof parsed.nextSessionId === 'string' ? { nextSessionId: parsed.nextSessionId } : {}),
     seconds: Math.max(1, parsed.seconds),
     long: parsed.long,
-    autoNextFocus: parsed.autoNextFocus !== false,
+    autoNextFocus,
     ...(typeof parsed.nextFocusMinutes === 'number' && Number.isFinite(parsed.nextFocusMinutes) && parsed.nextFocusMinutes >= 1
       ? { nextFocusMinutes: Math.round(parsed.nextFocusMinutes) } : {}),
     ...(typeof parsed.taskId === 'string' && typeof parsed.sessionStartedAt === 'string' && Number.isFinite(Date.parse(parsed.sessionStartedAt))

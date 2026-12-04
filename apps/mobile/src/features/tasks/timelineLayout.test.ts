@@ -8,6 +8,7 @@ import {
   hourRowHeight,
   sliceIntervalByHour,
   snapMinutesFromDrag,
+  snapMinutesFromOffsets,
 } from './timelineLayout.ts';
 
 test('12:10 to 12:40 occupies strictly 10..40 minutes of hour 12 (16.67% left, 50% width)', () => {
@@ -91,4 +92,44 @@ test('snapMinutesFromDrag maps horizontal delta to minutes and vertical delta to
   assert.equal(snapMinutesFromDrag(12 * 60 + 10, 150, 56, 300, 56, 10, 0), 13 * 60 + 40);
   // Clamps to minMinutes
   assert.equal(snapMinutesFromDrag(6 * 60 + 10, -200, -100, 300, 56, 10, 6 * 60), 6 * 60);
+});
+
+test('snapMinutesFromOffsets maps dragged Y accurately across variable-height hour rows', () => {
+  const visibleHours = [11, 12, 13, 14, 15];
+  const heightsByHour = new Map<number, number>([
+    [11, BASE_HOUR_HEIGHT], // 0..56
+    [12, hourRowHeight(3, true)], // 56..208 (height 152: 3 tracks + focus strip)
+    [13, hourRowHeight(2, false)], // 208..300 (height 92)
+    [14, BASE_HOUR_HEIGHT], // 300..356
+    [15, BASE_HOUR_HEIGHT], // 356..412
+  ]);
+  const { offsets } = computeHourOffsets(visibleHours, heightsByHour);
+
+  // Starting from center of tall hour 12 (y=132): +70 still stays in hour 12 (202 < 208)
+  assert.equal(snapMinutesFromOffsets({
+    startMinutes: 12 * 60 + 10, deltaX: 0, deltaY: 70, laneWidth: 300, visibleHours, offsets, heightsByHour, minMinutes: 11 * 60,
+  }), 12 * 60 + 10);
+
+  // +85 crosses into hour 13 (217 in [208, 300)) and +150px right adds +30m -> 13:40
+  assert.equal(snapMinutesFromOffsets({
+    startMinutes: 12 * 60 + 10, deltaX: 150, deltaY: 85, laneWidth: 300, visibleHours, offsets, heightsByHour, minMinutes: 11 * 60,
+  }), 13 * 60 + 40);
+
+  // +190 crosses hour 13 (92dp) into hour 14 (322 in [300, 356)) -> 14:10
+  assert.equal(snapMinutesFromOffsets({
+    startMinutes: 12 * 60 + 10, deltaX: 0, deltaY: 190, laneWidth: 300, visibleHours, offsets, heightsByHour, minMinutes: 11 * 60,
+  }), 14 * 60 + 10);
+
+  // Starting from a lower track inside tall hour 12 (startRowOffset = 110 -> y=166): +50 crosses into hour 13 (216)
+  assert.equal(snapMinutesFromOffsets({
+    startMinutes: 12 * 60 + 10, deltaX: 0, deltaY: 50, laneWidth: 300, visibleHours, offsets, heightsByHour, startRowOffset: 110, minMinutes: 11 * 60,
+  }), 13 * 60 + 10);
+
+  // Clamps cleanly at top (minMinutes) and bottom (23:50)
+  assert.equal(snapMinutesFromOffsets({
+    startMinutes: 12 * 60 + 20, deltaX: -200, deltaY: -500, laneWidth: 300, visibleHours, offsets, heightsByHour, minMinutes: 11 * 60,
+  }), 11 * 60);
+  assert.equal(snapMinutesFromOffsets({
+    startMinutes: 12 * 60 + 20, deltaX: 0, deltaY: 2000, laneWidth: 300, visibleHours, offsets, heightsByHour, minMinutes: 11 * 60,
+  }), 15 * 60 + 20);
 });

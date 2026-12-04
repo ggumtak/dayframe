@@ -29,6 +29,14 @@ export default [
     { fill: { label: 'Anthropic 키', value: KEY } }, { click: { label: '저장' } }, { wait: 300 }, { click: { label: '연결 확인' } }, { wait: 400 },
   ] },
   { name: 'ai-hub', path: '/assistant', steps: saveKey() },
+  { name: 'ai-ask-preview', path: '/assistant', steps: [
+    ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '내일 오후 3시 치과 예약 추가해줘' } },
+    { click: { label: '자유 부탁' } }, { wait: 600 },
+  ] },
+  { name: 'ai-ask-delete-habit', path: '/assistant', steps: [
+    ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '이불 빨래 습관 삭제해줘' } },
+    { click: { label: '자유 부탁' } }, { wait: 600 },
+  ] },
   { name: 'ai-organize-need-key', path: '/assistant/organize' },
   { name: 'ai-organize-input', path: '/assistant', steps: [...saveKey(), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }] },
   { name: 'ai-organize-preview', path: '/assistant', steps: [

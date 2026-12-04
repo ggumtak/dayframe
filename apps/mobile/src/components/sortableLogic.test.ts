@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  classifyRelease, EDGE_SPEED_MAX, EDGE_SPEED_MIN, EDGE_ZONE, edgeScrollStep, HOLD_SLOP, nextScroll, HOLD_TOLERANCE, isPressBlocked, leftHold, moveItem, settleDistance, slotFor, TAP_GUARD_MS, travelOf,
+  applyEdgeInsets, clampDragOffset, classifyRelease, DRAG_BOUND_OVERSHOOT, EDGE_SPEED_MAX, EDGE_SPEED_MIN, EDGE_START_SLOP, EDGE_ZONE, edgeScrollStep, HOLD_SLOP, HOLD_TOLERANCE, isListBoundaryReached, isPressBlocked, leftHold, moveItem, nextScroll, settleDistance, slotFor, TAP_GUARD_MS, travelOf,
 } from './sortableLogic.ts';
 
 const rows = [50, 50, 80, 50];
@@ -26,6 +26,13 @@ test('settleDistance is the sum of the rows passed over', () => {
   assert.equal(settleDistance(rows, 1, 1), 0);
   assert.equal(settleDistance(rows, 1, 3), 80 + 50);
   assert.equal(settleDistance(rows, 2, 0), -(50 + 50));
+});
+
+test('clampDragOffset bounds lifted row visual travel near list ends', () => {
+  assert.equal(clampDragOffset(rows, 1, rows.length, 0), 0);
+  assert.equal(clampDragOffset(rows, 1, rows.length, -500), -50 - DRAG_BOUND_OVERSHOOT);
+  assert.equal(clampDragOffset(rows, 1, rows.length, 500), 80 + 50 + DRAG_BOUND_OVERSHOOT);
+  assert.equal(clampDragOffset([], 0, 0, 100), 0);
 });
 
 test('a release that never moved is a hold; a moved one is a drop', () => {
@@ -76,6 +83,10 @@ test('a finger may wander up to HOLD_TOLERANCE before the pick-up, more than the
 });
 
 test('a row held near an edge of the list scrolls it, faster towards the edge, capped', () => {
+  assert.equal(EDGE_ZONE, 88);
+  assert.equal(EDGE_SPEED_MIN, 3.0);
+  assert.equal(EDGE_SPEED_MAX, 15.5);
+  assert.equal(EDGE_START_SLOP, 4);
   const top = 100;
   const bottom = 500;
   assert.equal(edgeScrollStep(300, top, bottom), 0); // the middle
@@ -90,6 +101,39 @@ test('a row held near an edge of the list scrolls it, faster towards the edge, c
   assert.ok(edgeScrollStep(bottom - 5, top, bottom) > edgeScrollStep(bottom - 50, top, bottom));
   // A frame shorter than two zones splits in half rather than scrolling everywhere.
   assert.equal(edgeScrollStep(150, 100, 200), 0);
+});
+
+test('applyEdgeInsets shrinks usable viewport edges without inverting short viewports', () => {
+  assert.deepEqual(applyEdgeInsets(100, 700, { top: 20, bottom: 64 }), { top: 120, bottom: 636 });
+  assert.deepEqual(applyEdgeInsets(100, 200, { top: 60, bottom: 60 }), { top: 100, bottom: 200 });
+  assert.deepEqual(applyEdgeInsets(100, 700), { top: 100, bottom: 700 });
+});
+
+test('isListBoundaryReached stops auto-scroll once the first or last slot is comfortably inside the viewport', () => {
+  // Still scrolling down to reveal off-screen last slot -> must keep scrolling.
+  assert.equal(isListBoundaryReached({
+    step: 8, slot: 15, count: 16, rawDistance: 700, minOffset: -74, maxOffset: 668,
+    boundarySlotY: 440, top: 100, bottom: 460, margin: 88,
+  }), false);
+  // Last slot has scrolled cleanly inside viewport and row hit bottom bound -> stop scrolling into sibling cards.
+  assert.equal(isListBoundaryReached({
+    step: 8, slot: 15, count: 16, rawDistance: 700, minOffset: -74, maxOffset: 668,
+    boundarySlotY: 360, top: 100, bottom: 460, margin: 88,
+  }), true);
+  // Top boundary: stops only once slot 0 is cleanly below top + margin.
+  assert.equal(isListBoundaryReached({
+    step: -8, slot: 0, count: 16, rawDistance: -300, minOffset: -254, maxOffset: 500,
+    boundarySlotY: 140, top: 100, bottom: 460, margin: 88,
+  }), false);
+  assert.equal(isListBoundaryReached({
+    step: -8, slot: 0, count: 16, rawDistance: -300, minOffset: -254, maxOffset: 500,
+    boundarySlotY: 192, top: 100, bottom: 460, margin: 88,
+  }), true);
+  // Never stops while still on an interior slot.
+  assert.equal(isListBoundaryReached({
+    step: 8, slot: 8, count: 16, rawDistance: 700, minOffset: -74, maxOffset: 668,
+    boundarySlotY: 200, top: 100, bottom: 460, margin: 88,
+  }), false);
 });
 
 test('auto-scroll stops at the ends of the content', () => {

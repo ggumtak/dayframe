@@ -4,12 +4,12 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { useHabitDetails, useHabits } from '@/data/habits';
-import { useDayKind } from '@/features/dayType/store';
+import { dayTypes, kindOfDate } from '@/features/dayType/store';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitDisplayOrder } from '@/features/habits/layout';
 import { habitDayStatus } from '@/features/habits/schedule';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { deviceTimeZone, formatDuration, logicalToday } from '@/lib/dates';
+import { formatDuration, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
 
@@ -27,16 +27,17 @@ function useLivePlanHabits(): PlanHabit[] {
   const details = useHabitDetails(live);
   const meta = useHabitMetaMap();
   const { dayStartHour } = usePersonalPrefs();
-  const dayKind = useDayKind(logicalToday(deviceTimeZone(), dayStartHour).toString());
+  const dayTypeState = dayTypes.useValue();
+  const kindOf = useMemo(() => kindOfDate(dayTypeState), [dayTypeState]);
   return useMemo(() => habitDisplayOrder(live, (id) => meta[id], (habits ?? []).map((habit) => habit.id)).map((habit) => {
     const date = logicalToday(habit.timezone, dayStartHour).toString();
     const log = details.get(habit.id)?.logs.find((item) => item.log_date === date);
     const info = meta[habit.id];
     return {
       id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes, pomodoro: info?.pomodoro,
-      open: habitDayStatus(habit, info, log, date, dayKind) === 'open',
+      open: habitDayStatus(habit, info, log, date, kindOf(date)) === 'open',
     };
-  }), [live, habits, details, meta, dayStartHour, dayKind]);
+  }), [live, habits, details, meta, dayStartHour, kindOf]);
 }
 
 const startWakeRoutine = () => {

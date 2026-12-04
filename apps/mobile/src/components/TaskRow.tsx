@@ -1,5 +1,5 @@
 import Feather from '@expo/vector-icons/Feather';
-import { type ComponentProps, memo, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { type ComponentProps, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
 import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, {
@@ -12,14 +12,14 @@ import type { Density, SwipeAction as SwipeActionKind, SwipeRightSecondary } fro
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { priorityMark, taskA11yLabel } from '@/features/tasks/priority';
 import { TaskWaitContext } from '@/features/tasks/taskLinks';
-import { dueBucket, dueMinutes, formatDue, formatTime, isPastDue } from '@/lib/dates';
+import { dueBucket, dueMinutes, formatDue, formatTime } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
 import { fontFamily, priorityMarkStyle, priorityTone, space, type, useTheme } from '@/theme';
 
 import { Checkbox } from './Checkbox';
-import { useSortableRow } from './SortableList';
+import { registerOpenSwipe, unregisterOpenSwipe, useSortableRow } from './SortableList';
 import { SelectBox, useOnCard } from './ui';
 
 type AnySwipeAction = SwipeActionKind | SwipeRightSecondary;
@@ -160,10 +160,13 @@ export const TaskRow = memo(function TaskRow({
   const startTaskFocus = useStartTaskFocus();
   const metrics = DENSITY_METRICS[prefs.density];
   const swipe = useRef<SwipeableMethods>(null);
+  const swipeToken = useMemo(() => ({ close: () => swipe.current?.close() }), []);
   const [checked, setChecked] = useState(false);
   const finishing = useRef(false);
   const finishTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const swipeActionLock = useRef(false);
+  const swipeLockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** The completion a pending `finishTimer` will run, so unmounting early (a view switch right after a tick) still runs it. */
   const pendingComplete = useRef<(() => void) | null>(null);
   const settleOpacity = useSharedValue(1);
@@ -179,8 +182,11 @@ export const TaskRow = memo(function TaskRow({
   // Entering selection (or a drag starting) with the row swiped open puts it back first.
   const swipeOff = !swipeEnabled || !!selectable || sortable.dragging;
   useEffect(() => {
-    if (swipeOff) swipe.current?.close();
-  }, [swipeOff]);
+    if (swipeOff) {
+      swipe.current?.close();
+      unregisterOpenSwipe(swipeToken);
+    }
+  }, [swipeOff, swipeToken]);
 
   const clearTimers = useCallback(() => {
     if (finishTimer.current) {
@@ -191,9 +197,14 @@ export const TaskRow = memo(function TaskRow({
       clearTimeout(resetTimer.current);
       resetTimer.current = null;
     }
+    if (swipeLockTimer.current) {
+      clearTimeout(swipeLockTimer.current);
+      swipeLockTimer.current = null;
+    }
   }, []);
 
   useEffect(() => () => {
+    unregisterOpenSwipe(swipeToken);
     const pending = finishTimer.current ? pendingComplete.current : null;
     pendingComplete.current = null;
     clearTimers();
@@ -204,7 +215,7 @@ export const TaskRow = memo(function TaskRow({
         // The row is gone; nothing to restore.
       }
     }
-  }, [clearTimers]);
+  }, [clearTimers, swipeToken]);
 
   // If the same row instance receives a different task or updated occurrence, restore visual state.
   useEffect(() => {
@@ -219,8 +230,8 @@ export const TaskRow = memo(function TaskRow({
   const due = formatDue(task, prefs.timeFormat);
   // 오늘: a task that starts after another one says so where its time would be.
   const waitLabel = useContext(TaskWaitContext).get(task.id);
-  const late = isPastDue(task);
   const bucket = dueBucket(task);
+  const overdue = bucket === 'overdue';
 
   const subtaskCount = subtaskProgress?.total ?? 0;
   const subtaskLabel = subtaskProgress
@@ -263,6 +274,15 @@ export const TaskRow = memo(function TaskRow({
 
   const runFocus = useCallback(() => (onFocus ?? startTaskFocus)(task), [onFocus, startTaskFocus, task]);
 
+  const lockSwipeAction = useCallback(() => {
+    swipeActionLock.current = true;
+    if (swipeLockTimer.current) clearTimeout(swipeLockTimer.current);
+    swipeLockTimer.current = setTimeout(() => {
+      swipeLockTimer.current = null;
+      swipeActionLock.current = false;
+    }, 350);
+  }, []);
+
   const swipeVisual = (kind: AnySwipeAction): {
     key: AnySwipeAction; icon: SwipeIconName; label: string; color: string; foreground: string;
   } | null => {
@@ -285,28 +305,35 @@ export const TaskRow = memo(function TaskRow({
   };
 
   const executeSwipeAction = useCallback((kind: AnySwipeAction) => {
+    if (swipeActionLock.current) return;
     if (kind === 'complete') {
       if (checked || finishing.current) return;
+      lockSwipeAction();
       haptic.success();
       finish();
     } else if (kind === 'tomorrow') {
       const handler = onPostpone ?? onSchedule;
       if (!handler) return;
+      lockSwipeAction();
       haptic.tap();
       handler(task);
     } else if (kind === 'schedule') {
-      onSchedule?.(task);
+      if (!onSchedule) return;
+      lockSwipeAction();
+      onSchedule(task);
     } else if (kind === 'focus') {
+      lockSwipeAction();
       haptic.tap();
       runFocus();
     } else if (kind === 'delete') {
       if (!onDelete) return;
+      lockSwipeAction();
       haptic.warning();
       onDelete(task);
     }
-  }, [checked, finish, onDelete, onPostpone, onSchedule, runFocus, task]);
+  }, [checked, finish, lockSwipeAction, onDelete, onPostpone, onSchedule, runFocus, task]);
 
-  // Default rows (DESIGN.md rule 19): the date or time (red when overdue) and at most one faint item, the list name,
+  // Default rows (DESIGN.md rule 19): the date or time (red only for past days) and at most one faint item, the list name,
   // which the caller passes only where the screen mixes lists. Duration, repeat, tags, reminder and note live in the
   // task screen.
   const meta: {
@@ -318,8 +345,8 @@ export const TaskRow = memo(function TaskRow({
     const timeOnly = hideDate && minutes !== null;
     meta.push({
       key: 'due', text: timeOnly ? formatTime(minutes, prefs.timeFormat) : due,
-      color: late ? colors.danger : colors.textMuted,
-      weight: late ? '600' : undefined,
+      color: overdue ? colors.danger : colors.textMuted,
+      weight: overdue ? '600' : undefined,
       tabular: true,
     });
   }
@@ -332,7 +359,7 @@ export const TaskRow = memo(function TaskRow({
   const subtaskTone = subtasksExpanded ? colors.textMuted : colors.textFaint;
   const today = variant === 'today';
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
-  const todayTrail = !today ? null : waitLabel ? { text: waitLabel, color: colors.textFaint } : bucket === 'overdue' && due
+  const todayTrail = !today ? null : waitLabel ? { text: waitLabel, color: colors.textFaint } : overdue && due
     ? { text: withoutWeekday(due), color: colors.danger }
     : bucket === 'today' && minutes !== null
       ? { text: formatTime(minutes, prefs.timeFormat), color: colors.textMuted }
@@ -374,6 +401,7 @@ export const TaskRow = memo(function TaskRow({
           disabled={!onToggleSubtasks} hitSlop={8}
           onPress={(event) => {
             event.stopPropagation();
+            if (sortable.pressBlocked()) return;
             haptic.tap();
             onToggleSubtasks?.(task);
           }}>
@@ -434,6 +462,7 @@ export const TaskRow = memo(function TaskRow({
             ) : (
               <Checkbox
                 checked={checked} priority={task.priority} label={task.title + ' 완료'}
+                canPress={() => !sortable.pressBlocked()}
                 onPress={() => {
                   if (!sortable.pressBlocked()) finish();
                 }} />
@@ -495,6 +524,7 @@ export const TaskRow = memo(function TaskRow({
                     hitSlop={10}
                     onPress={(event) => {
                       event.stopPropagation();
+                      if (sortable.pressBlocked()) return;
                       haptic.tap();
                       onToggleSubtasks(task);
                     }}
@@ -526,9 +556,16 @@ export const TaskRow = memo(function TaskRow({
   // The Swipeable stays mounted when swiping is off (selection mode, a held row) so the row is not remounted mid-touch.
   return (
     <Swipeable
-      ref={swipe} friction={1.6} overshootFriction={8} leftThreshold={LEFT_THRESHOLD} rightThreshold={RIGHT_THRESHOLD}
+      ref={swipe} friction={1.25} overshootFriction={8} leftThreshold={LEFT_THRESHOLD} rightThreshold={RIGHT_THRESHOLD}
       enabled={!swipeOff}
-      dragOffsetFromLeft={SWIPE_ACTIVE_OFFSET} dragOffsetFromRight={-SWIPE_ACTIVE_OFFSET}
+      dragOffsetFromLeft={leftAction ? SWIPE_ACTIVE_OFFSET : 9999}
+      dragOffsetFromRight={rightActions.length > 0 ? -SWIPE_ACTIVE_OFFSET : -9999}
+      onSwipeableOpenStartDrag={() => {
+        registerOpenSwipe(swipeToken);
+      }}
+      onSwipeableClose={() => {
+        unregisterOpenSwipe(swipeToken);
+      }}
       renderLeftActions={leftAction ? (_progress, translation) => (
         <SwipeSide translation={translation} side="left" threshold={LEFT_THRESHOLD} style={[styles.complete, { backgroundColor: leftAction.color }]}>
           <SwipeIconMotion translation={translation} side="left" threshold={LEFT_THRESHOLD}>
@@ -545,14 +582,17 @@ export const TaskRow = memo(function TaskRow({
               translation={translation} threshold={RIGHT_THRESHOLD}
               onPress={() => {
                 swipe.current?.close();
+                unregisterOpenSwipe(swipeToken);
                 executeSwipeAction(item.key);
               }} />
           ))}
         </SwipeSide>
       ) : undefined}
       onSwipeableWillOpen={(direction) => {
+        registerOpenSwipe(swipeToken);
         if (direction !== 'right' || !leftAction) return;
         swipe.current?.close();
+        unregisterOpenSwipe(swipeToken);
         executeSwipeAction(leftAction.key);
       }}>
       {row}

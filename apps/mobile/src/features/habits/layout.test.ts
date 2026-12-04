@@ -152,3 +152,24 @@ test('an unknown stored time of day reads as 언제든', () => {
   const meta = { odd: { timeOfDay: 'noon' as unknown as HabitTimeOfDay } };
   assert.equal(habitTimeGroup('odd', infoFrom(meta), new Set(['odd'])), 'anytime');
 });
+
+test('archived middle step keeps live descendant right after live grandparent and exposes parent in habitGroups', () => {
+  const meta: Record<string, Info> = {
+    root: { timeOfDay: 'morning' },
+    archivedMid: { after: 'root', timeOfDay: 'morning' },
+    tail: { after: 'archivedMid', timeOfDay: 'morning' },
+    other: { timeOfDay: 'morning' },
+  };
+  const placed = placeHabits(rows('tail', 'other', 'root'), infoFrom(meta), ['archivedMid']);
+  assert.deepEqual(placed.map((entry) => [entry.habit.id, entry.group, entry.parent]), [
+    ['other', 'morning', undefined],
+    ['root', 'morning', undefined],
+    ['tail', 'morning', 'root'],
+  ]);
+  const { groups } = habitGroups(placed, () => true);
+  assert.deepEqual(groups[0].entries.map((entry) => [entry.habit.id, entry.parent]), [
+    ['other', undefined],
+    ['root', undefined],
+    ['tail', 'root'],
+  ]);
+});

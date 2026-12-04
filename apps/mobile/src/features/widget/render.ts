@@ -344,10 +344,15 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
         stored<{ kinds?: Record<string, 'work' | 'rest'>; week?: unknown }>('dayframe-day-type-v1', {}),
         stored<string[]>('dayframe-habit-order-v1', []),
       ]);
-      const everyHabit = (await timeout(api.habits())).filter((h) => !h.archived_at);
+      const allHabits = await timeout(api.habits());
+      const everyHabit = allHabits.filter((h) => !h.archived_at);
       const kindOn = (h: Habit) => dayKindOn(logicalToday(h.timezone, prefs.dayStartHour).toString(), dayType.kinds ?? {}, parseWeek(dayType.week));
       // Listed as the 습관 tab lists them: by time group, each habit followed by the ones set to start after it.
-      const ordered = habitDisplayOrder(orderByIds(everyHabit, Array.isArray(habitIds) ? habitIds : []), (id) => habitMeta[id]);
+      const ordered = habitDisplayOrder(
+        orderByIds(everyHabit, Array.isArray(habitIds) ? habitIds : []),
+        (id) => habitMeta[id],
+        allHabits.map((h) => h.id),
+      );
       const activeHabits = ordered.filter((h) => habitApplies(habitMeta[h.id]?.days, kindOn(h)));
       const logsList = await timeout(Promise.all(activeHabits.map((h) => api.habitLogs(h.id).catch(() => []))));
       // A habit skipped or rested today, or not set for today's weekday, is off 오늘's list and the widget (schedule.ts).

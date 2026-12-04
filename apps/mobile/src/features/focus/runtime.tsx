@@ -1,9 +1,8 @@
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { router } from 'expo-router';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { AppState, Platform, View } from 'react-native';
 
-import { Button, IconButton, Sheet, Txt } from '@/components/ui';
+import { Button, Sheet, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { useFocusActions, useFocusSessions } from '@/data/focus';
 import { periodProgress, useHabitActions, useHabits } from '@/data/habits';
@@ -20,14 +19,15 @@ import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { cancelAlert, scheduleAlert, setQuietAlerts } from '@/lib/alerts';
 import { api } from '@/lib/api';
 import { useMinute } from '@/lib/clock';
-import { deviceTimeZone, formatDuration, formatMinutes, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
+import { deviceTimeZone, formatMinutes, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { josa } from '@/lib/josa';
 import { createLocalStore, registerAccountStoreReset } from '@/lib/localStore';
 import type { FocusSession, Habit, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import FocusLiveNotification from '../../../modules/focus-live-notification';
-import { radius, space, useMotion, useTheme } from '@/theme';
+import { space } from '@/theme';
 
 import { completedFocusEnd, MIN_RECORD_SECONDS } from './model';
 import { openChain } from '@/features/habits/openChain';
@@ -40,8 +40,6 @@ import { guard, guardSettings } from '@/features/focusGuard/settings';
 import { type FocusRestState, restStore } from './rest';
 import { TaskFocusCompletion } from './TaskFocusCompletion';
 
-export const MINI_BAR_HEIGHT = 54;
-
 export type FocusTarget = { kind: 'task' | 'habit'; id: string } | null;
 
 export interface StartForOptions {
@@ -51,6 +49,8 @@ export interface StartForOptions {
   minutes?: number | null;
   autoStart?: boolean;
 }
+
+type RestOutcome = 'resting' | 'restarted' | 'skipped' | 'none';
 
 interface ActiveSessionMeta {
   id: string;
@@ -241,6 +241,26 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const isActive = !!running || onBreak;
   const ticking = (!!running && !isPaused) || onBreak;
 
+  // Hydrate target from a persisted break on cold start so the UI shows what the next round is attached to.
+  const hydratedRestRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (running || !rest) return;
+    if (hydratedRestRef.current === rest.endsAt) return;
+    hydratedRestRef.current = rest.endsAt;
+    if (rest.taskId) setTargetState({ kind: 'task', id: rest.taskId });
+    else if (rest.habitId) setTargetState({ kind: 'habit', id: rest.habitId });
+  }, [running, rest]);
+
+  // Keep `rest.nextFocusMinutes` aligned when Pomodoro default duration changes during a break without an override.
+  const prevFocusMinutesRef = useRef(prefs.focusMinutes);
+  useEffect(() => {
+    if (prevFocusMinutesRef.current === prefs.focusMinutes) return;
+    prevFocusMinutesRef.current = prefs.focusMinutes;
+    if (onBreak && durationOverride === null) {
+      restStore.set((prev) => (prev ? { ...prev, nextFocusMinutes: prefs.focusMinutes } : prev));
+    }
+  }, [onBreak, durationOverride, prefs.focusMinutes]);
+
   const activeSessionPrefs = useMemo<FocusPrefs>(() => {
     if (!running) return prefs;
     if (meta.active?.id === running.id) return meta.active.prefs;
@@ -387,7 +407,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const progress = periodProgress(habit, resolvedLogs, date);
     const next = nextCheckIn(habit, todayCount, progress);
     if (next.status === null) {
-      showToast(`‘${habit.name}’은 이미 오늘 목표를 달성했습니다.`);
+      showToast(`‘${habit.name}’${josa(habit.name, '은/는')} 이미 오늘 목표를 달성했습니다.`);
       return;
     }
     if (next.reaches) haptic.success();
@@ -423,25 +443,43 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const setTarget = useCallback((next: FocusTarget) => {
     setTargetState(next);
     if (!next) setDurationOverrideState(null);
-  }, []);
+    if (!running) {
+      restStore.set((prev) => {
+        if (!prev) return prev;
+        const { taskId: _taskId, habitId: _habitId, sessionStartedAt: _startedAt, ...base } = prev;
+        return {
+          ...base,
+          ...(next?.kind === 'task' ? { taskId: next.id } : next?.kind === 'habit' ? { habitId: next.id } : {}),
+        };
+      });
+    }
+  }, [running]);
 
   const setDurationOverride = useCallback((minutes: number | null) => {
-    setDurationOverrideState(clampDurationMinutes(minutes));
-  }, []);
+    const clamped = clampDurationMinutes(minutes);
+    setDurationOverrideState(clamped);
+    if (!running) {
+      restStore.set((prev) => (prev ? { ...prev, nextFocusMinutes: clamped ?? prefs.focusMinutes } : prev));
+    }
+  }, [running, prefs.focusMinutes]);
 
-  const start = useCallback((override?: { target?: FocusTarget; minutes?: number | null; mode?: FocusMode; sessionId?: string }) => {
+  const start = useCallback((override?: { target?: FocusTarget; minutes?: number | null; mode?: FocusMode; sessionId?: string; roundsBefore?: number }) => {
     haptic.medium();
     endRest();
     setFocusSessionMod(EMPTY_SESSION_MOD);
     const useMode = override?.mode ?? prefs.mode;
     const useTarget = override && 'target' in override ? (override.target ?? null) : target;
-    const useMinutes = override && 'minutes' in override ? clampDurationMinutes(override.minutes) : durationOverride;
     const isStopwatch = useMode === 'stopwatch';
+    if (isStopwatch) setDurationOverrideState(null);
+    const useMinutes = isStopwatch
+      ? null
+      : (override && 'minutes' in override ? clampDurationMinutes(override.minutes) : durationOverride);
     const mins = useMinutes ?? (useMode === 'pomodoro' ? prefs.focusMinutes : prefs.timerMinutes);
     const seconds = isStopwatch ? STOPWATCH_MAX_SECONDS : mins * 60;
     const runPrefs: FocusPrefs = { ...prefs, mode: useMode };
     pendingStartMetaRef.current = { mode: useMode, prefs: runPrefs };
-    if (!isStopwatch) scheduleRunningAlert(seconds, seconds, runPrefs, pomodoroRoundsToday);
+    const roundsBefore = override?.roundsBefore ?? pomodoroRoundsToday;
+    if (!isStopwatch) scheduleRunningAlert(seconds, seconds, runPrefs, roundsBefore);
     actions.start({
       id: override?.sessionId,
       planned_seconds: seconds,
@@ -466,9 +504,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   }, [actions, durationOverride, endRest, personalPrefs.focusQuiet, pomodoroRoundsToday, prefs, scheduleRunningAlert, target]);
 
   /** Starts the break earned by a round that ended at `from` (the round's own end, not when the app noticed it). */
-  const beginRest = useCallback((runPrefs: FocusPrefs, roundsBefore: number, from: number, session: FocusSession) => {
+  const beginRest = useCallback((runPrefs: FocusPrefs, roundsBefore: number, from: number, session: FocusSession): RestOutcome => {
     const earned = nextBreak(runPrefs, roundsBefore);
-    if (!earned) return;
+    if (!earned) return 'none';
     const endsAt = from + earned.seconds * 1000;
     // Both devices finishing the same break must enqueue the same next round.
     const tail = (parseInt(session.id.slice(-8), 16) + 1) >>> 0;
@@ -483,9 +521,10 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     // If the round and its break both ended shortly before waking up (within 30 min), auto-continue into next focus.
     if (endsAt <= nowMs) {
       if (nowMs - endsAt <= 30 * 60_000) {
-        start({ mode: 'pomodoro', target: nextTarget, minutes: nextFocusMinutes, sessionId: nextSessionId });
+        start({ mode: 'pomodoro', target: nextTarget, minutes: nextFocusMinutes, sessionId: nextSessionId, roundsBefore: roundsBefore + 1 });
+        return 'restarted';
       }
-      return;
+      return 'skipped';
     }
     restStore.set({
       nextSessionId, endsAt,
@@ -497,11 +536,13 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       ...(session.habit_id ? { habitId: session.habit_id } : {}),
     });
     void scheduleRestAlert(endsAt, earned.long);
+    return 'resting';
   }, [start]);
 
   const finishedRestEndsAtRef = useRef<number | null>(null);
   const latestRef = useRef({
     running,
+    sessionsLoaded,
     activeMod,
     isRunningStopwatch,
     breakEndsAt,
@@ -517,6 +558,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     latestRef.current = {
       running,
+      sessionsLoaded,
       activeMod,
       isRunningStopwatch,
       breakEndsAt,
@@ -554,15 +596,17 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
             showToast('집중을 마쳤어요. 연결한 루틴을 시작해요.', state.finishToastOptions(session));
             return;
           }
-          showToast(
-            runPrefs.mode === 'pomodoro'
-              ? `${formatMinutes(planned)} 집중을 마쳤습니다. 휴식을 시작합니다.`
-              : `${formatMinutes(planned)} 타이머가 끝났습니다.`,
-            state.finishToastOptions(session),
-          );
-          state.beginRest(runPrefs, state.pomodoroRoundsToday, endsAt, session);
+          const restOutcome = state.beginRest(runPrefs, state.pomodoroRoundsToday, endsAt, session);
+          const message = restOutcome === 'resting'
+            ? `${formatMinutes(planned)} 집중을 마쳤습니다. 휴식을 시작합니다.`
+            : restOutcome === 'restarted'
+              ? `${formatMinutes(planned)} 집중과 휴식을 마쳐 다음 집중을 시작했습니다.`
+              : restOutcome === 'skipped'
+                ? `${formatMinutes(planned)} 집중을 마쳤습니다.`
+                : `${formatMinutes(planned)} 타이머가 끝났습니다.`;
+          showToast(message, state.finishToastOptions(session));
         }
-      } else if (!session && state.breakEndsAt !== null && time >= state.breakEndsAt) {
+      } else if (state.sessionsLoaded && !session && state.breakEndsAt !== null && time >= state.breakEndsAt) {
         if (finishedRestEndsAtRef.current === state.breakEndsAt) return;
         finishedRestEndsAtRef.current = state.breakEndsAt;
         const finishedRest = state.rest;
@@ -603,7 +647,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       clearInterval(timer);
       appSub?.remove();
     };
-  }, [ticking]);
+  }, [ticking, sessionsLoaded]);
 
   // Only keep the screen awake while a focus session is actively running and the user opted in.
   const shouldKeepAwake = !!running && !isPaused && personalPrefs.focusKeepAwake;
@@ -621,7 +665,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       : options.habitId
         ? { kind: 'habit', id: options.habitId }
         : null;
-    const clampedMinutes = clampDurationMinutes(options.minutes);
+    const clampedMinutes = prefs.mode === 'stopwatch' ? null : clampDurationMinutes(options.minutes);
     const autoStart = Boolean(options.autoStart);
 
     if (running) {
@@ -630,12 +674,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    setTargetState(nextTarget);
-    setDurationOverrideState(clampedMinutes);
+    setTarget(nextTarget);
+    setDurationOverride(clampedMinutes);
     if (autoStart) {
       start({ target: nextTarget, minutes: clampedMinutes });
     }
-  }, [running, start]);
+  }, [prefs.mode, running, setDurationOverride, setTarget, start]);
 
   const effectiveNow = activeMod.pausedAt ?? now;
   const elapsed = running
@@ -694,10 +738,10 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const taskCompleted = options?.taskCompletedAt !== undefined;
     if (!taskCompleted) haptic.light();
     const startedMs = new Date(running.started_at).getTime();
-    const now = Date.now();
+    const nowMs = Date.now();
     const end = completedFocusEnd({
       startedAt: running.started_at, plannedSeconds: running.planned_seconds + (isRunningStopwatch ? 0 : activeMod.extraSeconds),
-    }, activeMod, Math.min(options?.taskCompletedAt ?? now, now), isRunningStopwatch);
+    }, activeMod, Math.min(options?.taskCompletedAt ?? nowMs, nowMs), isRunningStopwatch);
     const sessionNetSeconds = (end - startedMs) / 1000;
     // A run of under a minute is a false start, not focus: it earns no record, round or break.
     const counts = status === 'completed' && sessionNetSeconds >= MIN_RECORD_SECONDS;
@@ -737,12 +781,13 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const netElapsedMs = Math.max(1000, (activeMod.pausedAt ?? Date.now()) - startedMs - activeMod.pausedMs);
       stop(netElapsedMs / 1000 >= MIN_RECORD_SECONDS ? 'completed' : 'cancelled', { skipRest: true });
     }
+    const nextMinutes = prefs.mode === 'stopwatch' ? null : next.minutes;
     setTargetState(next.nextTarget);
-    setDurationOverrideState(next.minutes);
+    setDurationOverrideState(nextMinutes);
     if (next.autoStart) {
-      start({ target: next.nextTarget, minutes: next.minutes });
+      start({ target: next.nextTarget, minutes: nextMinutes });
     }
-  }, [activeMod.pausedAt, activeMod.pausedMs, activePendingSwitch, running, start, stop]);
+  }, [activeMod.pausedAt, activeMod.pausedMs, activePendingSwitch, prefs.mode, running, start, stop]);
 
   const statusValue = useMemo<FocusStatusValue>(() => ({
     running,
@@ -812,8 +857,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
             <Txt tone="muted">
               {`현재 ‘${currentSwitchName}’ 집중이 진행 중입니다. `}
               {switchWillSave
-                ? `지금까지 ${formatMinutes(netSeconds)} 집중을 기록하고 ‘${nextSwitchName}’으로 전환할까요?`
-                : `현재 세션을 취소하고 ‘${nextSwitchName}’으로 전환할까요?`}
+                ? `지금까지 ${formatMinutes(netSeconds)} 집중을 기록하고 ‘${nextSwitchName}’${josa(nextSwitchName, '으로/로')} 전환할까요?`
+                : `현재 세션을 취소하고 ‘${nextSwitchName}’${josa(nextSwitchName, '으로/로')} 전환할까요?`}
             </Txt>
             <Button
               label={switchWillSave ? '기록하고 전환' : (activePendingSwitch?.autoStart ? '전환하고 시작' : '대상 전환')}
@@ -877,125 +922,3 @@ export function useFocusRuntime(): FocusRuntimeValue {
   const clock = useContext(FocusClockContext);
   return useMemo(() => ({ ...status, ...clock }), [status, clock]);
 }
-
-/**
- * Sleek floating/docked mini-bar rendered above the bottom tab bar whenever a focus session or rest break
- * is active and the user is browsing another tab.
- */
-export function GlobalFocusMiniBar({ hidden = false }: { hidden?: boolean }) {
-  const { colors } = useTheme();
-  const { reduced } = useMotion();
-  const { running, isPaused, isRunningStopwatch, activeMode, rest, onBreak, targetName, shown, ratio, togglePause, endRest } = useFocusRuntime();
-
-  if (hidden || (!running && !onBreak)) return null;
-
-  const title = onBreak
-    ? (rest?.long ? '긴 휴식 중' : '휴식 중')
-    : (targetName ?? modeLabel(activeMode));
-  const stateLabel = onBreak
-    ? '휴식'
-    : isPaused
-      ? '일시정지'
-      : isRunningStopwatch
-        ? '측정 중'
-        : '집중 중';
-  const accentColor = isPaused ? colors.accentRamp[1] : colors.accent;
-  const pct = Math.max(0, Math.min(100, ratio * 100));
-
-  return (
-    <View style={[styles.miniBarWrap, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
-      <View style={[styles.progressTrack, { backgroundColor: colors.surfaceMuted }]}>
-        <View style={[styles.progressFill, { width: `${pct}%`, backgroundColor: accentColor }]} />
-      </View>
-      <View style={styles.miniBarContent}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${title} ${stateLabel} ${formatDuration(shown)}, 집중 탭으로 이동`}
-          onPress={() => {
-            haptic.tap();
-            router.navigate('/focus');
-          }}
-          style={({ pressed }) => [
-            styles.miniBarMain,
-            pressed && { opacity: 0.72 },
-            pressed && !reduced && styles.miniPressed,
-          ]}>
-          <View style={[styles.statusDot, { backgroundColor: accentColor }]} />
-          <Txt variant="bodyStrong" tabular style={styles.miniTime}>
-            {formatDuration(shown)}
-          </Txt>
-          <View style={styles.miniMeta}>
-            <Txt variant="smallStrong" numberOfLines={1}>{title}</Txt>
-            <Txt variant="caption" tone="muted" numberOfLines={1}>{stateLabel}</Txt>
-          </View>
-        </Pressable>
-        {running ? (
-          <IconButton
-            name={isPaused ? 'play' : 'pause'}
-            label={isPaused ? '집중 이어하기' : '집중 일시정지'}
-            size={18}
-            color={colors.text}
-            onPress={togglePause}
-            style={{ width: 36, height: 36, backgroundColor: colors.surfaceMuted }}
-          />
-        ) : (
-          <IconButton
-            name="x"
-            label="휴식 종료"
-            size={18}
-            color={colors.textMuted}
-            onPress={() => {
-              haptic.tap();
-              endRest();
-            }}
-            style={{ width: 36, height: 36, backgroundColor: colors.surfaceMuted }}
-          />
-        )}
-      </View>
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  miniBarWrap: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  progressTrack: {
-    height: 2.5,
-    width: '100%',
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: 2.5,
-  },
-  miniBarContent: {
-    height: MINI_BAR_HEIGHT - 2.5,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: space.lg,
-    gap: space.sm,
-  },
-  miniBarMain: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    minHeight: 40,
-  },
-  miniPressed: {
-    transform: [{ scale: 0.99 }],
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: radius.pill,
-  },
-  miniTime: {
-    letterSpacing: -0.4,
-    minWidth: 52,
-  },
-  miniMeta: {
-    flex: 1,
-    gap: 1,
-  },
-});

@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { Button, Chip, Icon, IconButton, Row, Segmented, Sheet, Txt } from '@/components/ui';
+import { AppSwitch, Button, Chip, Icon, IconButton, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import type { TimeFormat } from '@/features/settings/prefs';
-import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { describeRecurrence, deviceTimeZone, dueMinutes, formatDue, instantFor, Temporal, today } from '@/lib/dates';
+import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
+import { describeRecurrence, deviceTimeZone, dueMinutes, formatDue, instantFor, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { nextOccurrence, recurrence, type RecurrenceMode, type Task, type TaskPatch } from '@/lib/shared';
 import { radius, space, useTheme } from '@/theme';
@@ -47,16 +47,21 @@ export function buildRRule(frequency: Freq, interval: number, weekdays: DayCode[
 
 /**
  * The schedule fields for giving a task a repeat (or taking it away), keeping its time of day. A task without a date
- * starts repeating from today, all day. Null when nothing would change.
+ * starts repeating from logical today, all day. Null when nothing would change.
  */
-export function repeatPatch(task: Task, rule: string | null, mode: RecurrenceMode): TaskPatch | null {
+export function repeatPatch(
+  task: Task,
+  rule: string | null,
+  mode: RecurrenceMode,
+  dayStartHour: number = getPersonalPrefs().dayStartHour,
+): TaskPatch | null {
   if (rule === task.recurrence_rule && mode === task.recurrence_mode) return null;
   if (!rule) return { recurrence_rule: null, recurrence_mode: 'schedule', recurrence_local_time: null };
   const minutes = dueMinutes(task);
   return task.due_at
     ? { recurrence_rule: rule, recurrence_mode: mode, recurrence_local_time: task.all_day || minutes === null ? null : localTimeString(minutes) }
     : {
-      due_at: instantFor(today(task.timezone), null, task.timezone), all_day: true,
+      due_at: instantFor(logicalToday(task.timezone, dayStartHour), null, task.timezone), all_day: true,
       recurrence_rule: rule, recurrence_mode: mode, recurrence_local_time: null,
     };
 }
@@ -69,11 +74,12 @@ function previewNextOccurrence(
   allDay: boolean,
   localTime: string | null,
   timeFormat: TimeFormat,
+  dayStartHour: number,
 ): string | null {
   if (!rule) return null;
   try {
     const now = Temporal.Now.instant();
-    const anchorAt = dueAt ?? instantFor(today(timezone), null, timezone);
+    const anchorAt = dueAt ?? instantFor(logicalToday(timezone, dayStartHour), null, timezone);
     const floor = mode === 'completion'
       ? now
       : dueAt && Temporal.Instant.compare(Temporal.Instant.from(dueAt), now) > 0
@@ -100,10 +106,21 @@ export function RepeatSheet({
   onClose: () => void;
   onSelect: (rule: string | null, mode: RecurrenceMode) => void;
 }) {
-  if (!visible) return null;
+  const [everOpened, setEverOpened] = useState(visible);
+  const [openId, setOpenId] = useState(0);
+  const [wasOpen, setWasOpen] = useState(visible);
+  if (visible && !wasOpen) {
+    setEverOpened(true);
+    setWasOpen(true);
+    setOpenId((n) => n + 1);
+  } else if (!visible && wasOpen) {
+    setWasOpen(false);
+  }
+  if (!everOpened) return null;
   return (
-    <Sheet visible onClose={onClose} title="반복 설정">
+    <Sheet visible={visible} onClose={onClose} title="반복 설정">
       <RepeatPicker
+        key={openId}
         currentRule={currentRule} currentMode={currentMode}
         dueAt={dueAt} timezone={timezone} allDay={allDay} localTime={localTime}
         onSelect={onSelect} />
@@ -145,7 +162,7 @@ function RepeatPickerContent({
   onSelect: (rule: string | null, mode: RecurrenceMode) => void;
 }) {
   const { colors } = useTheme();
-  const { timeFormat } = usePersonalPrefs();
+  const { timeFormat, dayStartHour } = usePersonalPrefs();
   const initialParsed = (() => {
     if (!currentRule) return { frequency: 'WEEKLY' as Freq, interval: 1, weekdays: [] as DayCode[], lastDay: false };
     try {
@@ -168,12 +185,12 @@ function RepeatPickerContent({
   const unitLabel = frequency === 'DAILY' ? '일' : frequency === 'WEEKLY' ? '주' : frequency === 'MONTHLY' ? '개월' : '년';
 
   const presetNextPreview = useMemo(
-    () => previewNextOccurrence(currentRule, mode, timezone, dueAt, allDay, localTime, timeFormat),
-    [currentRule, mode, timezone, dueAt, allDay, localTime, timeFormat],
+    () => previewNextOccurrence(currentRule, mode, timezone, dueAt, allDay, localTime, timeFormat, dayStartHour),
+    [currentRule, mode, timezone, dueAt, allDay, localTime, timeFormat, dayStartHour],
   );
   const customNextPreview = useMemo(
-    () => previewNextOccurrence(customRule, mode, timezone, dueAt, allDay, localTime, timeFormat),
-    [customRule, mode, timezone, dueAt, allDay, localTime, timeFormat],
+    () => previewNextOccurrence(customRule, mode, timezone, dueAt, allDay, localTime, timeFormat, dayStartHour),
+    [customRule, mode, timezone, dueAt, allDay, localTime, timeFormat, dayStartHour],
   );
 
   const toggleDay = (code: DayCode) => {
@@ -181,25 +198,35 @@ function RepeatPickerContent({
     setWeekdays((prev) => (prev.includes(code) ? prev.filter((item) => item !== code) : [...prev, code]));
   };
 
+  const toggleCompletionMode = (next: boolean) => {
+    haptic.tap();
+    setMode(next ? 'completion' : 'schedule');
+  };
+
   return (
     <View>
-      <View style={{ marginBottom: space.md }}>
-        <Segmented<RecurrenceMode>
-          value={mode} onChange={setMode}
-          options={[
-            { value: 'schedule', label: '일정 기준', icon: 'calendar' },
-            { value: 'completion', label: '완료일 기준', icon: 'check-circle' },
-          ]} />
-      </View>
-
-      <View style={{ marginBottom: space.md }}>
+      <View style={{ marginBottom: space.sm }}>
         <Segmented<'presets' | 'custom'>
           value={tab} onChange={setTab}
           options={[{ value: 'presets', label: '빠른 선택', icon: 'repeat' }, { value: 'custom', label: '직접 설정', icon: 'sliders' }]} />
       </View>
 
+      <Pressable
+        accessibilityRole="switch"
+        accessibilityLabel="완료일 기준 반복"
+        accessibilityState={{ checked: mode === 'completion' }}
+        onPress={() => toggleCompletionMode(mode !== 'completion')}
+        style={[styles.modeRow, { borderBottomColor: colors.border }]}>
+        <Icon name="check-circle" size={16} color={mode === 'completion' ? colors.accentText : colors.textMuted} />
+        <View style={{ flex: 1 }}>
+          <Txt variant="smallStrong">완료일 기준</Txt>
+          <Txt variant="meta" tone="muted">완료한 날부터 다음 일정을 계산해요</Txt>
+        </View>
+        <AppSwitch label="완료일 기준" value={mode === 'completion'} onValueChange={toggleCompletionMode} />
+      </Pressable>
+
       {tab === 'presets' ? (
-        <View style={{ gap: space.sm }}>
+        <View style={{ gap: space.sm, marginTop: space.sm }}>
           {presetNextPreview ? (
             <View style={[styles.previewRow, { backgroundColor: colors.surfaceMuted }]}>
               <Icon name="calendar" size={14} color={colors.textMuted} />
@@ -207,10 +234,12 @@ function RepeatPickerContent({
               <Txt variant="smallStrong" tabular>{presetNextPreview}</Txt>
             </View>
           ) : null}
-          <ScrollView style={{ maxHeight: 330 }}>
+          <ScrollView style={{ maxHeight: 330 }} showsVerticalScrollIndicator={false}>
             {repeatOptions.map((item) => {
               const active = currentRule === item.rule && (item.rule === null || currentMode === mode);
-              const label = item.rule && mode === 'completion' ? '완료 후 ' + item.label : item.label;
+              const label = item.rule && mode === 'completion'
+                ? (describeRecurrence(item.rule, 'completion') ?? item.label)
+                : item.label;
               return (
                 <Row
                   key={item.label} icon={item.rule ? 'repeat' : 'slash'} label={label} detail={item.detail}
@@ -221,86 +250,100 @@ function RepeatPickerContent({
           </ScrollView>
         </View>
       ) : (
-        <View style={{ gap: space.md }}>
-          <View style={{ flexDirection: 'row', gap: 6 }}>
-            {([
-              { value: 'DAILY', label: '일' },
-              { value: 'WEEKLY', label: '주' },
-              { value: 'MONTHLY', label: '개월' },
-              { value: 'YEARLY', label: '년' },
-            ] as { value: Freq; label: string }[]).map((opt) => (
-              <Chip
-                key={opt.value} label={opt.label} selected={frequency === opt.value}
-                onPress={() => setFrequency(opt.value)} style={{ flex: 1, justifyContent: 'center' }} />
-            ))}
-          </View>
+        <ScrollView style={{ maxHeight: 400, marginTop: space.md }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <View style={{ gap: space.md }}>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              {([
+                { value: 'DAILY', label: '일' },
+                { value: 'WEEKLY', label: '주' },
+                { value: 'MONTHLY', label: '개월' },
+                { value: 'YEARLY', label: '년' },
+              ] as { value: Freq; label: string }[]).map((opt) => (
+                <Chip
+                  key={opt.value} label={opt.label} selected={frequency === opt.value}
+                  onPress={() => setFrequency(opt.value)} style={{ flex: 1, justifyContent: 'center' }} />
+              ))}
+            </View>
 
-          <View style={styles.intervalRow}>
-            <Txt variant="bodyStrong" style={{ flex: 1 }}>반복 간격</Txt>
-            <IconButton
-              name="minus" label="간격 줄이기" size={18}
-              onPress={() => setInterval((n) => Math.max(1, n - 1))}
-              style={{ backgroundColor: colors.surfaceMuted, width: 36, height: 36 }} />
-            <Txt variant="bodyStrong" tabular style={{ minWidth: 64, textAlign: 'center' }}>{interval}{unitLabel}마다</Txt>
-            <IconButton
-              name="plus" label="간격 늘리기" size={18}
-              onPress={() => setInterval((n) => Math.min(52, n + 1))}
-              style={{ backgroundColor: colors.surfaceMuted, width: 36, height: 36 }} />
-          </View>
+            <View style={styles.intervalRow}>
+              <Txt variant="bodyStrong" style={{ flex: 1 }}>반복 간격</Txt>
+              <IconButton
+                name="minus" label="간격 줄이기" size={18}
+                onPress={() => setInterval((n) => Math.max(1, n - 1))}
+                style={{ backgroundColor: colors.surfaceMuted, width: 36, height: 36 }} />
+              <Txt variant="bodyStrong" tabular style={{ minWidth: 64, textAlign: 'center' }}>{interval}{unitLabel}마다</Txt>
+              <IconButton
+                name="plus" label="간격 늘리기" size={18}
+                onPress={() => setInterval((n) => Math.min(52, n + 1))}
+                style={{ backgroundColor: colors.surfaceMuted, width: 36, height: 36 }} />
+            </View>
 
-          {frequency === 'WEEKLY' ? (
-            <View style={{ gap: space.sm }}>
-              <Txt variant="caption" tone="muted">반복 요일</Txt>
-              <View style={{ flexDirection: 'row', gap: 6 }}>
-                {WEEKDAYS.map((day) => {
-                  const active = weekdays.includes(day.code);
-                  return (
-                    <Pressable
-                      key={day.code} accessibilityRole="checkbox" accessibilityLabel={day.label + '요일'} accessibilityState={{ checked: active }}
-                      onPress={() => toggleDay(day.code)}
-                      style={[
-                        styles.dayBtn,
-                        {
-                          backgroundColor: active ? colors.accent : colors.surfaceMuted,
-                          borderColor: active ? colors.accent : colors.border,
-                        },
-                      ]}>
-                      <Txt variant="smallStrong" style={{ color: active ? colors.onAccent : colors.text }}>{day.label}</Txt>
-                    </Pressable>
-                  );
-                })}
+            {frequency === 'WEEKLY' ? (
+              <View style={{ gap: space.sm }}>
+                <Txt variant="caption" tone="muted">반복 요일</Txt>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {WEEKDAYS.map((day) => {
+                    const active = weekdays.includes(day.code);
+                    return (
+                      <Pressable
+                        key={day.code} accessibilityRole="checkbox" accessibilityLabel={day.label + '요일'} accessibilityState={{ checked: active }}
+                        onPress={() => toggleDay(day.code)}
+                        style={[
+                          styles.dayBtn,
+                          {
+                            backgroundColor: active ? colors.accent : colors.surfaceMuted,
+                            borderColor: active ? colors.accent : colors.border,
+                          },
+                        ]}>
+                        <Txt variant="smallStrong" style={{ color: active ? colors.onAccent : colors.text }}>{day.label}</Txt>
+                      </Pressable>
+                    );
+                  })}
+                </View>
               </View>
-            </View>
-          ) : null}
-
-          {frequency === 'MONTHLY' ? (
-            <Row
-              icon="calendar" label="매월 말일"
-              trailing={<Icon name={lastDay ? 'check-circle' : 'circle'} size={20} color={lastDay ? colors.accentText : colors.textFaint} />}
-              onPress={() => {
-                haptic.tap();
-                setLastDay((prev) => !prev);
-              }} />
-          ) : null}
-
-          <View style={[styles.preview, { backgroundColor: colors.surfaceMuted }]}>
-            <View style={styles.previewLine}>
-              <Icon name="repeat" size={15} color={colors.textMuted} />
-              <Txt variant="smallStrong">{describeRecurrence(customRule, mode) ?? customRule}</Txt>
-            </View>
-            {customNextPreview ? (
-              <Txt variant="meta" tone="muted" tabular>다음 반복: {customNextPreview}</Txt>
             ) : null}
-          </View>
 
-          <Button label="반복 적용" onPress={() => onSelect(customRule, mode)} />
-        </View>
+            {frequency === 'MONTHLY' ? (
+              <Row
+                icon="calendar" label="매월 말일"
+                trailing={<Icon name={lastDay ? 'check-circle' : 'circle'} size={20} color={lastDay ? colors.accentText : colors.textFaint} />}
+                onPress={() => {
+                  haptic.tap();
+                  setLastDay((prev) => !prev);
+                }} />
+            ) : null}
+
+            <View style={[styles.preview, { backgroundColor: colors.surfaceMuted }]}>
+              <View style={styles.previewLine}>
+                <Icon name="repeat" size={15} color={colors.textMuted} />
+                <Txt variant="smallStrong">{describeRecurrence(customRule, mode) ?? customRule}</Txt>
+              </View>
+              {customNextPreview ? (
+                <Txt variant="meta" tone="muted" tabular>다음 반복: {customNextPreview}</Txt>
+              ) : null}
+            </View>
+
+            <View style={{ gap: space.xs }}>
+              <Button label="반복 적용" onPress={() => onSelect(customRule, mode)} />
+              {currentRule ? (
+                <Button label="반복 해제" kind="ghost" icon="slash" onPress={() => onSelect(null, 'schedule')} style={{ minHeight: 42 }} />
+              ) : null}
+            </View>
+          </View>
+        </ScrollView>
       )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  modeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingVertical: space.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   intervalRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   dayBtn: {
     flex: 1, height: 38, borderRadius: radius.md, borderWidth: 1, alignItems: 'center', justifyContent: 'center',

@@ -16,8 +16,10 @@ const BORDER_WIDTH = 1.8;
  * completed item that has settled: a quiet grey square with a check. The multi-select mark is round (`SelectBox`), so the
  * two never look alike.
  */
-export function Checkbox({ checked, done, size = 20, priority = 4, onPress, label }: {
+export function Checkbox({ checked, done, size = 20, priority = 4, onPress, label, canPress }: {
   checked: boolean; done?: boolean; size?: number; priority?: PriorityLevel; onPress: () => void; label: string;
+  /** Optional guard (e.g. a sortable list's tap guard): when false, skips press animation, haptic and `onPress`. */
+  canPress?: () => boolean;
 }) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
@@ -49,12 +51,14 @@ export function Checkbox({ checked, done, size = 20, priority = 4, onPress, labe
     <Pressable
       accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked }} hitSlop={10}
       onPressIn={() => {
+        if (canPress && !canPress()) return;
         if (!reduced) scale.set(withTiming(0.88, { duration: 70 }));
       }}
       onPressOut={() => {
         if (!reduced) scale.set(withSpring(1, SPRING_SNAPPY));
       }}
       onPress={() => {
+        if (canPress && !canPress()) return;
         if (!reduced) {
           scale.set(withSequence(withTiming(0.82, { duration: 80 }), withSpring(1, { damping: 9, stiffness: 320 })));
         }

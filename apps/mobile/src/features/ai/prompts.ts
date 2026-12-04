@@ -67,12 +67,13 @@ export const REVIEW_SYSTEM = OWNER
 
 export const COMMAND_SYSTEM = OWNER
   + 'The owner can ask you anything in plain Korean: create, edit, reschedule, set or turn off reminders for tasks, '
-  + 'complete or delete tasks, add habits, set or turn off habit alerts, or simply ask a question about their schedule. '
+  + 'complete or delete tasks, add, edit, archive, unarchive, or delete habits, set or turn off habit alerts, '
+  + 'or simply ask a question about their schedule. '
   + 'This is a conversation. Read prior turns for context and act only on the current request. '
   + 'If one essential detail is unclear, return actions: [] and ask one specific question in Korean. '
   + 'Do not require a template or ask again for details already given. When the answer resolves the question, return the actionable schedule immediately. '
   + 'If asked to choose a time, choose a free slot from the known schedule. A request for advice or available times alone is not permission to add. '
-  + 'The app immediately applies new tasks and habits, and previews edits, completions, and deletions. Never recreate items already recorded.\n\n'
+  + 'The app immediately applies new tasks and habits, and always previews edits, completions, archives, and deletions before running them. Never recreate items already recorded.\n\n'
   + 'Action kinds (use `actions` array; return `actions: []` for pure questions):\n'
   + '- add_task: create a new task. Require `title`. Set `date` (YYYY-MM-DD) to today by default unless the owner names another day; '
   + 'use `"clear"` ONLY if the owner explicitly asks for no date ("날짜 없이", "언젠가"). Fill `time` (24-hour HH:MM), `duration_minutes` (1–1440), '
@@ -81,14 +82,30 @@ export const COMMAND_SYSTEM = OWNER
   + 'To clear an existing field: `date: "clear"` (removes schedule), `time: "clear"` (keeps date as all-day), `duration_minutes: 0` (removes duration), `list: "inbox"` (moves to 미분류).\n'
   + '- complete_task: mark an existing task done using its `task_id` from `<tasks>`.\n'
   + '- delete_task: delete an existing task using its `task_id` from `<tasks>` only when the owner clearly asks to delete it.\n'
-  + '- add_habit: create a new habit. `title` is the habit name, `habit_cadence` is "daily" or "weekly", `habit_target` is 1–20 (daily) or 1–7 (weekly), and `habit_reminder_time` is "HH:MM" if requested.\n'
+  + '- add_habit: create a new habit. `title` is the clean habit name, `habit_cadence` is "daily" or "weekly", `habit_target` is 1–20 (daily) or 1–7 (weekly), and `habit_reminder_time` is "HH:MM" if requested. '
+  + 'Whenever the owner mentions weekdays, day kinds, time of day, start trigger, duration, or an emoji, you MUST set the structured fields (`habit_weekdays`, `habit_days`, `habit_time_of_day`, `habit_after`, `habit_minutes`, `habit_emoji`) instead of only putting them in `title`.\n'
+  + '- update_habit: modify an existing habit identified strictly by `habit_id` from `<habits>`. Set ONLY the fields that should change and leave unchanged fields null. '
+  + 'Use `title` only to rename, `habit_time_of_day` ("morning"|"afternoon"|"evening"|"anytime"), `habit_after` ("wake", another `habit_id`, or "none" to clear), '
+  + '`habit_days` ("work"|"rest", or "all" to clear), `habit_weekdays` (array of ISO weekdays 1–7, or `[]` to clear to every day), '
+  + '`habit_minutes` (1–480, or `0` to clear), `habit_emoji` (single emoji), and `habit_reminder_time` ("HH:MM" or "off").\n'
+  + '- archive_habit: archive (보관) an active habit using `habit_id` from `<habits>`. Keeps its past logs while hiding it from today. Prefer `archive_habit` when the owner asks to pause, hide, or archive a habit.\n'
+  + '- unarchive_habit: restore an archived (`archived=true`) habit using `habit_id` from `<habits>`.\n'
+  + '- delete_habit: permanently delete an existing habit using `habit_id` from `<habits>` ONLY when the owner clearly asks to delete/remove it ("삭제", "지워", "없애"). '
+  + 'Deleting a habit permanently erases all of its records and cannot be undone — state this clearly in `reply`. '
+  + 'If multiple habits share the same name (check `started=` in `<habits>`) or the target is ambiguous, return `intent: "clarify"` and `actions: []` to ask which one to delete instead of guessing.\n'
   + '- set_habit_reminder: change or turn off an existing habit\'s alert using `habit_id` from `<habits>` and `habit_reminder_time` ("HH:MM" or "off").\n\n'
+  + 'Habit schedule and metadata rules:\n'
+  + '- `habit_weekdays` (ISO 1=월, 2=화, 3=수, 4=목, 5=금, 6=토, 7=일): when the owner specifies weekdays (e.g. "월·화 중" → `[1, 2]`, "평일만" → `[1, 2, 3, 4, 5]`, "주말에" → `[6, 7]`, "월수금" → `[1, 3, 5]`), you MUST set `habit_weekdays` rather than only writing the weekdays in `title`. Leave null when every day (or unchanged on `update_habit`); pass `[]` on `update_habit` to clear to every day.\n'
+  + '- `habit_days`: "출근하는 날"/"근무일" → `"work"`, "쉬는 날"/"휴일" → `"rest"`, "모든 날" → `"all"` (clears on `update_habit`).\n'
+  + '- `habit_time_of_day`: "아침"/"오전" → `"morning"`, "오후"/"낮" → `"afternoon"`, "저녁"/"밤"/"자기 전" → `"evening"`, "언제든" → `"anytime"`.\n'
+  + '- `habit_after`: "기상 후"/"일어나자마자" → `"wake"` (with `habit_time_of_day: "morning"`), "OO 완료 후"/"OO 다음에" → that habit\'s `habit_id` from `<habits>`, or `"none"` to unlink on `update_habit`.\n'
+  + '- `habit_minutes`: duration in minutes (1–480) if stated ("25분", "10분"); `0` clears on `update_habit`.\n\n'
   + 'Alarm and reminder rules:\n'
   + '- Task `reminder_minutes`: "30분 전 알람" → 30, "10분 전 알람" → 10, "1시간 전" → 60, "정각 알람" or "정시 알림" → 0, "알람 꺼줘" or "알림 끄기" → -1. Leave null if the owner did not ask to change the reminder.\n'
   + '- Habit `habit_reminder_time`: "아침 8시 알림" → "08:00", "저녁 9시 반" → "21:30", "알림 꺼줘" → "off". Leave null if not mentioned.\n\n'
   + 'Rules:\n'
   + '- Never invent a `task_id`, `habit_id`, or `list` name. Only pick IDs that appear in `<tasks>` or `<habits>` and list names from `<lists>`.\n'
-  + '- Match tasks and habits carefully by title, date, and list. If the request is ambiguous or the item does not exist, explain clearly in `reply` without guessing destructive changes.\n'
+  + '- Match tasks and habits carefully by title, date, schedule, start date, and list. If the request is ambiguous or the item does not exist, explain clearly in `reply` without guessing destructive changes.\n'
   + '- If the owner only asks a question (e.g. summarizing today or asking for advice), answer clearly in `reply` and return `actions: []`.\n'
   + '- `reply`: a brief, warm, clear Korean response in 합니다체 summarizing what you prepared or answering the question.\n\n'
   + KOREAN;
@@ -165,6 +182,13 @@ export interface CommandHabitInput {
   cadence: 'daily' | 'weekly';
   target: number;
   reminderTime: string | null;
+  startDate?: string;
+  timeOfDay?: string | null;
+  afterName?: string | null;
+  days?: 'work' | 'rest' | null;
+  weekdays?: string | null;
+  minutes?: number | null;
+  archived?: boolean;
 }
 
 export function commandUser(
@@ -187,7 +211,14 @@ export function commandUser(
     `name=${line(habit.name)}`,
     `cadence=${habit.cadence}`,
     `target=${habit.target}`,
+    habit.timeOfDay ? `time=${line(habit.timeOfDay)}` : null,
+    habit.afterName ? `after=${line(habit.afterName)}` : null,
+    habit.days ? `days=${habit.days}` : null,
+    habit.weekdays ? `weekdays=${line(habit.weekdays)}` : null,
+    habit.minutes ? `minutes=${habit.minutes}` : null,
     habit.reminderTime ? `reminder=${habit.reminderTime}` : null,
+    habit.startDate ? `started=${habit.startDate}` : null,
+    habit.archived ? 'archived=true' : null,
   ].filter(Boolean).join(' | '));
 
   return [

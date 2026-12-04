@@ -1,13 +1,13 @@
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
-import { type ComponentProps, createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { type ComponentProps, createContext, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, type PressableProps, type StyleProp, StyleSheet, Switch, Text, type TextProps,
   type TextStyle, View, type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
-  cancelAnimation, useAnimatedStyle, useDerivedValue, useSharedValue, withRepeat, withSequence, withSpring, withTiming,
+  cancelAnimation, Extrapolation, interpolate, useAnimatedStyle, useDerivedValue, useSharedValue, withRepeat, withSequence, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -320,10 +320,20 @@ export function SectionCard({ children, style, title, titleTone, count, action, 
 }) {
   const { colors } = useTheme();
   // Raised over the cards beside it while a row of its sortable list is lifted (SortableList), so the row is drawn
-  // over the card above or below it rather than under.
+  // over the card above or below it rather than under. Ref-counted so concurrent or unmounting rows never drop it early.
+  const liftCountRef = useRef(0);
   const [lifted, setLifted] = useState(false);
+  const onLift = useCallback((next: boolean) => {
+    if (next) {
+      liftCountRef.current += 1;
+      if (liftCountRef.current === 1) setLifted(true);
+    } else {
+      liftCountRef.current = Math.max(0, liftCountRef.current - 1);
+      if (liftCountRef.current === 0) setLifted(false);
+    }
+  }, []);
   return (
-    <OnCardContext.Provider value><SortLiftContext.Provider value={setLifted}>
+    <OnCardContext.Provider value><SortLiftContext.Provider value={onLift}>
       <View
         style={[
           styles.sectionCard,
@@ -487,6 +497,35 @@ export function ProgressBar({ value, color, height = 6 }: { value: number; color
 }
 
 /**
+ * Freezes a Sheet's title and body while `visible` is false during its slide-down exit animation, so sheets driven by
+ * nullable selection state (e.g. `visible={!!picked} title={picked?.title}`) never collapse or flash empty titles.
+ */
+const FrozenSheetContent = memo(
+  function FrozenSheetContent({
+    drag, title, children, grabberColor,
+  }: {
+    visible: boolean;
+    drag: ReturnType<typeof Gesture.Pan>;
+    title?: string;
+    children: ReactNode;
+    grabberColor: string;
+  }) {
+    return (
+      <>
+        <GestureDetector gesture={drag}>
+          <View style={[styles.handleArea, !title && styles.handleAreaUntitled]}>
+            <View style={[styles.grabber, { backgroundColor: grabberColor }, !title && styles.grabberUntitled]} />
+            {title ? <Txt variant="heading" style={{ marginBottom: space.md }}>{title}</Txt> : null}
+          </View>
+        </GestureDetector>
+        {children}
+      </>
+    );
+  },
+  (_prev, next) => !next.visible,
+);
+
+/**
  * A bottom sheet that slides up smoothly and dismisses by dragging its handle down or tapping the backdrop. It never
  * grows past the window (with the keyboard up, its scroll view shrinks instead) and, on a tablet, is at most
  * `SHEET_MAX` wide and centred.
@@ -498,10 +537,16 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
   const { sheet } = useLayout();
   const [rendered, setRendered] = useState(visible);
   const sheetHeightRef = useRef(DEFAULT_SHEET_HEIGHT);
+  const sheetHeight = useSharedValue(DEFAULT_SHEET_HEIGHT);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dismissedByDrag = useSharedValue(false);
+  const dismissedByDrag = useRef(false);
+  const latestRef = useRef({ onClose, reduced });
   const backdropOpacity = useSharedValue(visible && reduced ? 1 : 0);
   const translateY = useSharedValue(visible && reduced ? 0 : DEFAULT_SHEET_HEIGHT);
+
+  useEffect(() => {
+    latestRef.current = { onClose, reduced };
+  });
 
   if (visible && !rendered) setRendered(true);
   if (!visible && rendered && sheetDuration === 0) setRendered(false);
@@ -512,7 +557,7 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
       closeTimer.current = null;
     }
     if (visible) {
-      dismissedByDrag.set(false);
+      dismissedByDrag.current = false;
       backdropOpacity.set(reduced ? 1 : withTiming(1, TIMING_FAST));
       translateY.set(reduced ? 0 : withTiming(0, TIMING_SHEET));
       return;
@@ -535,7 +580,7 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
         closeTimer.current = null;
       }
     };
-  }, [visible, rendered, reduced, sheetDuration, backdropOpacity, translateY, dismissedByDrag]);
+  }, [visible, rendered, reduced, sheetDuration, backdropOpacity, translateY]);
 
   useKeyHandler(
     (event) => {
@@ -548,32 +593,42 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
     { priority: KEY_PRIORITY.sheet, enabled: visible },
   );
 
-  const drag = Gesture.Pan()
+  // Gesture builder registers touch callbacks; refs are read only during touch events.
+  /* eslint-disable react-hooks/refs */
+  const drag = useMemo(() => Gesture.Pan()
+    .activeOffsetY(4)
     .runOnJS(true)
     .onBegin(() => {
-      dismissedByDrag.set(false);
+      dismissedByDrag.current = false;
     })
     .onUpdate((event) => {
       translateY.set(Math.max(0, event.translationY));
     })
-    .onEnd((event) => {
-      if (event.translationY > 72 || event.velocityY > 650) {
-        dismissedByDrag.set(true);
+    .onEnd((event, success) => {
+      if (success && (event.translationY > 72 || event.velocityY > 650)) {
+        dismissedByDrag.current = true;
         haptic.tap();
-        onClose();
+        latestRef.current.onClose();
       } else {
-        translateY.set(reduced ? 0 : withSpring(0, SPRING_GENTLE));
+        translateY.set(latestRef.current.reduced ? 0 : withSpring(0, SPRING_GENTLE));
       }
     })
     .onFinalize(() => {
-      if (!dismissedByDrag.get()) {
-        translateY.set(reduced ? 0 : withSpring(0, SPRING_GENTLE));
+      if (!dismissedByDrag.current) {
+        translateY.set(latestRef.current.reduced ? 0 : withSpring(0, SPRING_GENTLE));
       }
-    });
+    }), [translateY]);
+  /* eslint-enable react-hooks/refs */
 
-  const backdropStyle = useAnimatedStyle(() => ({
-    opacity: backdropOpacity.value,
-  }));
+  const backdropStyle = useAnimatedStyle(() => {
+    const dragFactor = interpolate(
+      translateY.value,
+      [0, Math.max(sheetHeight.value, DEFAULT_SHEET_HEIGHT)],
+      [1, 0],
+      Extrapolation.CLAMP,
+    );
+    return { opacity: backdropOpacity.value * dragFactor };
+  });
 
   const sheetMotion = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],
@@ -591,7 +646,10 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
             <Animated.View
               onLayout={(event) => {
                 const h = event.nativeEvent.layout.height;
-                if (h > 0) sheetHeightRef.current = h;
+                if (h > 0) {
+                  sheetHeightRef.current = h;
+                  sheetHeight.set(h);
+                }
               }}
               style={[
                 styles.sheet,
@@ -601,13 +659,11 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
                 sheet.maxWidth === undefined ? null : { maxWidth: sheet.maxWidth, width: '100%', alignSelf: 'center' },
                 sheetMotion,
               ]}>
-              <GestureDetector gesture={drag}>
-                <View style={styles.handleArea}>
-                  <View style={[styles.grabber, { backgroundColor: colors.border }]} />
-                  {title ? <Txt variant="heading" style={{ marginBottom: space.md }}>{title}</Txt> : null}
-                </View>
-              </GestureDetector>
-              {children}
+              {rendered ? (
+                <FrozenSheetContent visible={visible} drag={drag} title={title} grabberColor={colors.border}>
+                  {children}
+                </FrozenSheetContent>
+              ) : null}
             </Animated.View>
           </KeyboardAvoidingView>
           {/* A sheet's Modal covers the root toast host, so undo toasts raised here show above the sheet. */}
@@ -725,7 +781,7 @@ const styles = StyleSheet.create({
   },
   // A header line (no background of its own) fills the top corners, so it needs less room above it.
   sectionCardHeaded: { paddingTop: 4 },
-  liftedCard: { zIndex: 1 },
+  liftedCard: { zIndex: 10 },
   cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 38 },
   divider: { height: StyleSheet.hairlineWidth },
   skeletonList: { paddingTop: space.xs },
@@ -746,8 +802,10 @@ const styles = StyleSheet.create({
   sheet: {
     borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, paddingHorizontal: space.lg, paddingTop: space.sm, flexShrink: 1,
   },
-  handleArea: { paddingTop: 2 },
+  handleArea: { paddingTop: 6, minHeight: 32 },
+  handleAreaUntitled: { paddingTop: 8, paddingBottom: space.md, minHeight: 36, justifyContent: 'center' },
   grabber: { alignSelf: 'center', width: 28, height: 4, borderRadius: 2, marginBottom: space.md },
+  grabberUntitled: { marginBottom: 0 },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52 },
   selectBox: { borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
 });

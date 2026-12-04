@@ -15,9 +15,10 @@ import { useProfile } from '@/data/session';
 import { useTasks } from '@/data/tasks';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { TAB_BAR_HEIGHT } from '@/features/quick-add/QuickAdd';
+import { getPreference } from '@/features/settings/accountPreferences';
 import { parsePersonalPrefs } from '@/features/settings/prefs';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
-import { isTabName, TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
+import { isTabName, parseTabBar, TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { todayBadgeVisible } from '@/features/settings/todayBadge';
 import { useMinute } from '@/lib/clock';
@@ -28,6 +29,7 @@ import { useMotion, useTheme } from '@/theme';
 
 const PERSONAL_PREFS_KEY = 'dayframe-personal-prefs-v1';
 const LAST_TAB_KEY = 'dayframe-last-tab-v1';
+const TAB_BAR_KEY = 'dayframe-tab-bar-v1';
 
 /**
  * A small red dot on the 오늘 icon while anything is overdue (DESIGN.md rule 21: a dot, never a number). Hidden when
@@ -97,11 +99,12 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   const pendingWrites = usePendingWriteCount();
   const stalled = useWritesStalled();
   const config = useTabBarConfig();
+  const visibleNames = useMemo(() => visibleTabs(config), [config]);
   // The bar follows the order and visibility chosen in 설정 → 탭 바; hidden tabs stay registered as screens.
   const routes = useMemo(() => {
     const byName = new Map(state.routes.map((route) => [route.name, route]));
-    return visibleTabs(config).flatMap((name) => byName.get(name) ?? []);
-  }, [config, state.routes]);
+    return visibleNames.flatMap((name) => byName.get(name) ?? []);
+  }, [visibleNames, state.routes]);
 
   const focusedRoute = state.routes[state.index];
   const focusedKey = focusedRoute?.key;
@@ -121,7 +124,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   useEffect(() => {
     if (startupSettledRef.current) return;
     let active = true;
-    AsyncStorage.multiGet([PERSONAL_PREFS_KEY, LAST_TAB_KEY])
+    AsyncStorage.multiGet([PERSONAL_PREFS_KEY, LAST_TAB_KEY, TAB_BAR_KEY])
       .then((entries) => {
         if (!active || userNavigatedRef.current || startupSettledRef.current) return;
         startupSettledRef.current = true;
@@ -132,9 +135,12 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
         const startupTab = inMemoryStartup !== 'index'
           ? inMemoryStartup
           : parsePersonalPrefs(stored[PERSONAL_PREFS_KEY]).startupTab;
-        const targetTab: TabName = startupTab === 'last'
+        const resolvedBar = parseTabBar(getPreference(TAB_BAR_KEY) ?? stored[TAB_BAR_KEY]);
+        const allowedTabs = visibleTabs(resolvedBar);
+        const candidate: TabName = startupTab === 'last'
           ? (isTabName(stored[LAST_TAB_KEY]) ? stored[LAST_TAB_KEY] : 'index')
           : startupTab;
+        const targetTab: TabName = allowedTabs.includes(candidate) ? candidate : 'index';
         if (targetTab === 'index') return;
         const targetRoute = stateRef.current.routes.find((route) => route.name === targetTab);
         if (targetRoute) navigateRef.current(targetRoute.key);
@@ -147,13 +153,13 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
     };
   }, []);
 
-  // Persist the last visited tab so `startupTab: 'last'` resumes where the user left off.
+  // Persist the last visited visible tab so `startupTab: 'last'` resumes on an active bar tab.
   useEffect(() => {
     if (!startupSettledRef.current) return;
-    if (isTabName(focusedName)) {
+    if (isTabName(focusedName) && visibleNames.includes(focusedName)) {
       recordStorage.setItem(LAST_TAB_KEY, focusedName).catch(() => {});
     }
-  }, [focusedName]);
+  }, [focusedName, visibleNames]);
 
   return (
     <View>

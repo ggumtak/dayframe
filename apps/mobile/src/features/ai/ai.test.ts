@@ -321,7 +321,16 @@ test('default model is Sonnet 5.5 and listed first', () => {
 
 // ---------------------------------------------------------------------------------------------- 자유 부탁
 
-test('command schema pins task ids, habit ids, and list names (including inbox)', () => {
+const EMPTY_HABIT_META = {
+  habitTimeOfDay: null,
+  habitAfter: null,
+  habitDays: null,
+  habitWeekdays: null,
+  habitMinutes: null,
+  habitEmoji: null,
+} as const;
+
+test('command schema pins task ids, habit ids, habit_after, weekdays, and list names (including inbox)', () => {
   const populated = commandSchema({ listNames: ['업무', '개인'], taskIds: ['t1', 't2'], habitIds: ['h1'], today: TODAY });
   assert.equal(populated.rootKey, 'actions');
   const props = (populated.json as { properties: { actions: { items: { properties: Record<string, unknown> } } } })
@@ -329,6 +338,17 @@ test('command schema pins task ids, habit ids, and list names (including inbox)'
   assert.deepEqual(props.task_id, { anyOf: [{ type: 'string', enum: ['t1', 't2'] }, { type: 'null' }] });
   assert.deepEqual(props.habit_id, { anyOf: [{ type: 'string', enum: ['h1'] }, { type: 'null' }] });
   assert.deepEqual(props.list, { anyOf: [{ type: 'string', enum: ['inbox', '업무', '개인'] }, { type: 'null' }] });
+  assert.deepEqual(
+    (props.habit_after as { anyOf: { enum?: string[] }[] }).anyOf[0].enum,
+    ['none', 'wake', 'h1'],
+  );
+  assert.deepEqual(props.habit_weekdays, {
+    anyOf: [{ type: 'array', items: { type: 'integer', enum: [1, 2, 3, 4, 5, 6, 7] } }, { type: 'null' }],
+  });
+  const kinds = (props.kind as { enum: string[] }).enum;
+  for (const expected of ['update_habit', 'archive_habit', 'unarchive_habit', 'delete_habit']) {
+    assert.ok(kinds.includes(expected), `missing kind ${expected}`);
+  }
 
   const empty = commandSchema({ listNames: [], taskIds: [], habitIds: [], today: TODAY });
   const emptyProps = (empty.json as { properties: { actions: { items: { properties: Record<string, unknown> } } } })
@@ -336,12 +356,16 @@ test('command schema pins task ids, habit ids, and list names (including inbox)'
   assert.deepEqual(emptyProps.task_id, { type: 'null' });
   assert.deepEqual(emptyProps.habit_id, { type: 'null' });
   assert.deepEqual(emptyProps.list, { anyOf: [{ type: 'string', enum: ['inbox'] }, { type: 'null' }] });
+  assert.deepEqual(
+    (emptyProps.habit_after as { anyOf: { enum?: string[] }[] }).anyOf[0].enum,
+    ['none', 'wake'],
+  );
 });
 
-test('parseCommandReply validates all 6 action kinds, normalizes fields, and drops invalid entries', () => {
-  const ctx = { listNames: ['업무', '개인'], taskIds: ['t1', 't2', 't3'], habitIds: ['h1'], today: TODAY };
+test('parseCommandReply validates all action kinds, normalizes fields, and drops invalid entries', () => {
+  const ctx = { listNames: ['업무', '개인'], taskIds: ['t1', 't2', 't3'], habitIds: ['h1', 'h2'], today: TODAY };
   const parsed = parseCommandReply({
-    reply: '요청하신 6가지를 준비했습니다.',
+    reply: '요청하신 내용을 준비했습니다.',
     actions: [
       // add_task with time only -> defaults date to today; reminder 30m
       {
@@ -380,23 +404,23 @@ test('parseCommandReply validates all 6 action kinds, normalizes fields, and dro
   }, ctx);
 
   assert.ok(parsed);
-  assert.equal(parsed.reply, '요청하신 6가지를 준비했습니다.');
+  assert.equal(parsed.reply, '요청하신 내용을 준비했습니다.');
   assert.equal(parsed.actions.length, 7);
 
   assert.deepEqual(parsed.actions[0], {
     kind: 'add_task', taskId: null, habitId: null, title: '치과 예약', date: '2026-11-24', minutes: 900,
     durationMinutes: 60, priority: 2, list: '개인', notes: '보험증 챙기기', subtasks: ['접수'],
-    reminderMinutes: 30, habitCadence: null, habitTarget: null, habitReminderTime: null,
+    reminderMinutes: 30, habitCadence: null, habitTarget: null, habitReminderTime: null, ...EMPTY_HABIT_META,
   });
   assert.deepEqual(parsed.actions[1], {
     kind: 'update_task', taskId: 't1', habitId: null, title: null, date: 'clear', minutes: null,
     durationMinutes: 'clear', priority: null, list: 'inbox', notes: null, subtasks: [],
-    reminderMinutes: 'off', habitCadence: null, habitTarget: null, habitReminderTime: null,
+    reminderMinutes: 'off', habitCadence: null, habitTarget: null, habitReminderTime: null, ...EMPTY_HABIT_META,
   });
   assert.deepEqual(parsed.actions[2], {
     kind: 'update_task', taskId: 't2', habitId: null, title: null, date: null, minutes: 'clear',
     durationMinutes: null, priority: null, list: null, notes: null, subtasks: [],
-    reminderMinutes: 0, habitCadence: null, habitTarget: null, habitReminderTime: null,
+    reminderMinutes: 0, habitCadence: null, habitTarget: null, habitReminderTime: null, ...EMPTY_HABIT_META,
   });
   assert.equal(parsed.actions[3].kind, 'complete_task');
   assert.equal(parsed.actions[3].taskId, 't2');
@@ -405,12 +429,12 @@ test('parseCommandReply validates all 6 action kinds, normalizes fields, and dro
   assert.deepEqual(parsed.actions[5], {
     kind: 'add_habit', taskId: null, habitId: null, title: '물 마시기', date: null, minutes: null,
     durationMinutes: null, priority: null, list: null, notes: null, subtasks: [],
-    reminderMinutes: null, habitCadence: 'daily', habitTarget: 8, habitReminderTime: '08:05',
+    reminderMinutes: null, habitCadence: 'daily', habitTarget: 8, habitReminderTime: '08:05', ...EMPTY_HABIT_META,
   });
   assert.deepEqual(parsed.actions[6], {
     kind: 'set_habit_reminder', taskId: null, habitId: 'h1', title: null, date: null, minutes: null,
     durationMinutes: null, priority: null, list: null, notes: null, subtasks: [],
-    reminderMinutes: null, habitCadence: null, habitTarget: null, habitReminderTime: 'off',
+    reminderMinutes: null, habitCadence: null, habitTarget: null, habitReminderTime: 'off', ...EMPTY_HABIT_META,
   });
 
   // Pure question reply with no actions is valid
@@ -438,6 +462,82 @@ test('parseCommandReply validates all 6 action kinds, normalizes fields, and dro
   assert.equal(many!.actions.length, 20);
 });
 
+test('parseCommandReply handles add_habit metadata, update_habit, archive_habit, unarchive_habit, and delete_habit', () => {
+  const ctx = { listNames: [], taskIds: [], habitIds: ['h1', 'h2'], today: TODAY };
+  const parsed = parseCommandReply({
+    intent: 'suggest',
+    reply: '습관 변경 사항을 준비했습니다.',
+    actions: [
+      // add_habit with full metadata (weekdays unsorted + duplicates, after existing habit)
+      {
+        kind: 'add_habit', title: '이불 빨래', habit_cadence: 'weekly', habit_target: 1,
+        habit_time_of_day: 'morning', habit_after: 'h1', habit_days: 'rest',
+        habit_weekdays: [2, 1, 2], habit_minutes: 40, habit_emoji: '🧺', habit_reminder_time: '09:00',
+      },
+      // add_habit ignores clear sentinels ('all', 'none', [], 0)
+      {
+        kind: 'add_habit', title: '스트레칭', habit_cadence: 'daily', habit_target: 1,
+        habit_after: 'none', habit_days: 'all', habit_weekdays: [], habit_minutes: 0, habit_emoji: '너무 긴 문자열입니다',
+      },
+      // update_habit with metadata changes + clears
+      {
+        kind: 'update_habit', habit_id: 'h1', title: '물 2L 마시기', habit_time_of_day: 'afternoon',
+        habit_after: 'none', habit_days: 'all', habit_weekdays: [], habit_minutes: 0, habit_emoji: '💧',
+        habit_reminder_time: 'off',
+      },
+      // update_habit chaining to h1 + setting weekdays (all 7 days -> 'clear')
+      { kind: 'update_habit', habit_id: 'h2', habit_after: 'h1', habit_weekdays: [1, 2, 3, 4, 5, 6, 7], habit_minutes: 25 },
+      // update_habit self-link only -> dropped (no valid change)
+      { kind: 'update_habit', habit_id: 'h1', habit_after: 'h1' },
+      // update_habit zero change -> dropped
+      { kind: 'update_habit', habit_id: 'h1', title: '  ', habit_minutes: 999, habit_weekdays: [9] },
+      // update_habit unknown habit_id -> dropped
+      { kind: 'update_habit', habit_id: 'ghost', title: '수정' },
+      // archive / unarchive / delete valid + hallucinated
+      { kind: 'archive_habit', habit_id: 'h1' },
+      { kind: 'archive_habit', habit_id: 'ghost' },
+      { kind: 'unarchive_habit', habit_id: 'h2' },
+      { kind: 'unarchive_habit', habit_id: 'ghost' },
+      { kind: 'delete_habit', habit_id: 'h2' },
+      { kind: 'delete_habit', habit_id: 'ghost' },
+    ],
+  }, ctx);
+
+  assert.ok(parsed);
+  assert.equal(parsed.autoAdd, undefined);
+  assert.equal(parsed.actions.length, 7);
+
+  assert.deepEqual(parsed.actions[0], {
+    kind: 'add_habit', taskId: null, habitId: null, title: '이불 빨래', date: null, minutes: null,
+    durationMinutes: null, priority: null, list: null, notes: null, subtasks: [], reminderMinutes: null,
+    habitCadence: 'weekly', habitTarget: 1, habitReminderTime: '09:00',
+    habitTimeOfDay: 'morning', habitAfter: 'h1', habitDays: 'rest', habitWeekdays: [1, 2], habitMinutes: 40, habitEmoji: '🧺',
+  });
+  assert.deepEqual(parsed.actions[1], {
+    kind: 'add_habit', taskId: null, habitId: null, title: '스트레칭', date: null, minutes: null,
+    durationMinutes: null, priority: null, list: null, notes: null, subtasks: [], reminderMinutes: null,
+    habitCadence: 'daily', habitTarget: 1, habitReminderTime: null, ...EMPTY_HABIT_META,
+  });
+  assert.deepEqual(parsed.actions[2], {
+    kind: 'update_habit', taskId: null, habitId: 'h1', title: '물 2L 마시기', date: null, minutes: null,
+    durationMinutes: null, priority: null, list: null, notes: null, subtasks: [], reminderMinutes: null,
+    habitCadence: null, habitTarget: null, habitReminderTime: 'off',
+    habitTimeOfDay: 'afternoon', habitAfter: 'none', habitDays: 'all', habitWeekdays: 'clear', habitMinutes: 'clear', habitEmoji: '💧',
+  });
+  assert.deepEqual(parsed.actions[3], {
+    kind: 'update_habit', taskId: null, habitId: 'h2', title: null, date: null, minutes: null,
+    durationMinutes: null, priority: null, list: null, notes: null, subtasks: [], reminderMinutes: null,
+    habitCadence: null, habitTarget: null, habitReminderTime: null,
+    habitTimeOfDay: null, habitAfter: 'h1', habitDays: null, habitWeekdays: 'clear', habitMinutes: 25, habitEmoji: null,
+  });
+  assert.equal(parsed.actions[4].kind, 'archive_habit');
+  assert.equal(parsed.actions[4].habitId, 'h1');
+  assert.equal(parsed.actions[5].kind, 'unarchive_habit');
+  assert.equal(parsed.actions[5].habitId, 'h2');
+  assert.equal(parsed.actions[6].kind, 'delete_habit');
+  assert.equal(parsed.actions[6].habitId, 'h2');
+});
+
 // ---------------------------------------------------------------------------------------------- prompts
 
 test('system prompts are stable strings with no time or data in them', () => {
@@ -448,6 +548,11 @@ test('system prompts are stable strings with no time or data in them', () => {
     assert.ok(!/\d{4}-\d{2}-\d{2}/.test(system));
     assert.match(system, /Korean/);
   }
+  assert.match(COMMAND_SYSTEM, /delete_habit/);
+  assert.match(COMMAND_SYSTEM, /archive_habit/);
+  assert.match(COMMAND_SYSTEM, /unarchive_habit/);
+  assert.match(COMMAND_SYSTEM, /update_habit/);
+  assert.match(COMMAND_SYSTEM, /habit_weekdays/);
 });
 
 test('diary prompt schema deduplicates, trims and rejects empty replies', () => {
@@ -509,13 +614,24 @@ test('user messages carry now, the data and the owner\'s text inside tags', () =
     tasks: [{
       id: 't1', title: '보고서', dueDate: '2026-11-24', dueMinutes: 600, durationMinutes: 60, priority: 1, list: '업무', reminder: 15,
     }],
-    habits: [{ id: 'h1', name: '물 마시기', cadence: 'daily', target: 8, reminderTime: '08:00' }],
+    habits: [
+      { id: 'h1', name: '물 마시기', cadence: 'daily', target: 8, reminderTime: '08:00' },
+      {
+        id: 'h2', name: '이불 빨래', cadence: 'weekly', target: 1, reminderTime: null,
+        startDate: '2026-11-01', timeOfDay: 'morning', afterName: '기상 후', days: 'rest',
+        weekdays: '월·화', minutes: 30, archived: true,
+      },
+    ],
   });
   assert.match(command, /user: 치과 넣어줘\nassistant: 어느 날로 할까요/);
   assert.match(command, /^지금: 2026-11-24/);
   assert.match(command, /<lists>업무, 개인<\/lists>/);
   assert.match(command, /id=t1 \| title=보고서 \| due=2026-11-24 10:00 \| duration=60 \| priority=1 \| list=업무 \| reminder=15m/);
   assert.match(command, /id=h1 \| name=물 마시기 \| cadence=daily \| target=8 \| reminder=08:00/);
+  assert.match(
+    command,
+    /id=h2 \| name=이불 빨래 \| cadence=weekly \| target=1 \| time=morning \| after=기상 후 \| days=rest \| weekdays=월·화 \| minutes=30 \| started=2026-11-01 \| archived=true/,
+  );
   assert.equal(command.match(/<\/request>/g)!.length, 1);
 
   const diaryMsg = diaryPromptUser(
@@ -539,14 +655,28 @@ test('user messages carry now, the data and the owner\'s text inside tags', () =
   assert.match(mistakeMsg, /- 2026-11-21 \[소통\]: 급하게 결론 내림/);
 });
 
-test('free request chat applies only a resolved request for new entries', () => {
-  const context = { listNames: [], taskIds: ['t1'], habitIds: [], today: TODAY };
+test('free request chat applies only a resolved request for new entries and never auto-applies deletes/edits/archives', () => {
+  const context = { listNames: [], taskIds: ['t1'], habitIds: ['h1'], today: TODAY };
   const add = { kind: 'add_task', title: '치과', date: '2026-12-01', time: '15:00' };
-  const reply = (intent: string, actions: unknown[]) => parseCommandReply({ intent, reply: '치과 일정', actions }, context);
+  const addHabit = {
+    kind: 'add_habit', title: '이불 빨래', habit_cadence: 'weekly', habit_target: 1,
+    habit_weekdays: [1, 2], habit_time_of_day: 'morning', habit_after: 'wake',
+  };
+  const reply = (intent: string, actions: unknown[]) => parseCommandReply({ intent, reply: '요청 처리', actions }, context);
   assert.equal(reply('apply', [add])?.autoAdd, true);
+  assert.equal(reply('apply', [addHabit])?.autoAdd, true);
+  assert.equal(reply('apply', [add, addHabit])?.autoAdd, true);
   assert.deepEqual(reply('clarify', [add])?.actions, []);
   assert.deepEqual(reply('answer', [add])?.actions, []);
   assert.equal(reply('suggest', [add])?.autoAdd, undefined);
   assert.equal(reply('apply', [add, { kind: 'delete_task', task_id: 't1' }])?.autoAdd, undefined);
+  assert.equal(reply('apply', [{ kind: 'delete_habit', habit_id: 'h1' }])?.autoAdd, undefined);
+  assert.equal(reply('apply', [addHabit, { kind: 'delete_habit', habit_id: 'h1' }])?.autoAdd, undefined);
+  assert.equal(reply('apply', [{ kind: 'archive_habit', habit_id: 'h1' }])?.autoAdd, undefined);
+  assert.equal(reply('apply', [{ kind: 'unarchive_habit', habit_id: 'h1' }])?.autoAdd, undefined);
+  assert.equal(reply('apply', [{ kind: 'update_habit', habit_id: 'h1', habit_weekdays: [1, 2] }])?.autoAdd, undefined);
+  assert.equal(reply('apply', [{ kind: 'set_habit_reminder', habit_id: 'h1', habit_reminder_time: '09:00' }])?.autoAdd, undefined);
   assert.equal(reply('apply', [{ ...add, time: '31:90' }])?.autoAdd, undefined);
+  assert.equal(reply('apply', [{ ...addHabit, habit_after: 'ghost' }])?.autoAdd, undefined);
+  assert.equal(reply('apply', [{ ...addHabit, habit_weekdays: [1, 9] }])?.autoAdd, undefined);
 });

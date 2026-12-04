@@ -124,3 +124,63 @@ export function snapMinutesFromDrag(
   const snapped = Math.round(raw / snapMinutes) * snapMinutes;
   return Math.max(minMinutes, Math.min(24 * 60 - snapMinutes, snapped));
 }
+
+/**
+ * Converts a 2D drag (`deltaX` = minutes within hour, `deltaY` = vertical travel including scroll delta) into a
+ * snapped minute-of-day using `computeHourOffsets`, handling variable-height multi-track and focus hour rows accurately.
+ */
+export function snapMinutesFromOffsets({
+  startMinutes,
+  deltaX,
+  deltaY,
+  laneWidth,
+  visibleHours,
+  offsets,
+  heightsByHour,
+  startRowOffset,
+  snapMinutes = 10,
+  minMinutes = 0,
+}: {
+  startMinutes: number;
+  deltaX: number;
+  deltaY: number;
+  laneWidth: number;
+  visibleHours: readonly number[];
+  offsets: ReadonlyMap<number, number>;
+  heightsByHour: ReadonlyMap<number, number>;
+  /** Center Y of the dragged bar inside its starting hour row (defaults to row center). */
+  startRowOffset?: number;
+  snapMinutes?: number;
+  minMinutes?: number;
+}): number {
+  const safeLane = Math.max(60, laneWidth);
+  const startHour = Math.floor(startMinutes / 60);
+  const startOffset = offsets.get(startHour);
+  if (visibleHours.length === 0 || startOffset === undefined) {
+    return snapMinutesFromDrag(startMinutes, deltaX, deltaY, laneWidth, BASE_HOUR_HEIGHT, snapMinutes, minMinutes);
+  }
+  const startHeight = heightsByHour.get(startHour) ?? BASE_HOUR_HEIGHT;
+  const anchorInRow = startRowOffset ?? startHeight / 2;
+  const targetY = startOffset + anchorInRow + deltaY;
+
+  let targetHour = visibleHours[visibleHours.length - 1];
+  const firstHour = visibleHours[0];
+  const firstTop = offsets.get(firstHour) ?? 0;
+  if (targetY < firstTop) {
+    targetHour = firstHour;
+  } else {
+    for (const hour of visibleHours) {
+      const top = offsets.get(hour) ?? 0;
+      const height = heightsByHour.get(hour) ?? BASE_HOUR_HEIGHT;
+      if (targetY < top + height) {
+        targetHour = hour;
+        break;
+      }
+    }
+  }
+
+  const minuteDelta = (deltaX / safeLane) * 60;
+  const raw = targetHour * 60 + (startMinutes % 60) + minuteDelta;
+  const snapped = Math.round(raw / snapMinutes) * snapMinutes;
+  return Math.max(minMinutes, Math.min(24 * 60 - snapMinutes, snapped));
+}

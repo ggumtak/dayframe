@@ -1,8 +1,9 @@
 import * as Clipboard from 'expo-clipboard';
-import { type RefObject, useMemo, useState } from 'react';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
 
-import { Button, Chip, Icon, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, Icon, IconButton, Sheet, Txt } from '@/components/ui';
+import { useWritingInput } from '@/features/diary/useWritingInput';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
@@ -27,7 +28,9 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
   const { colors } = useTheme();
   const all = insights.useValue();
   const [kind, setKind] = useState<InsightKind>('insight');
-  const [draft, setDraft] = useState('');
+  const draftRef = useRef('');
+  const [canSave, setCanSave] = useState(false);
+  const composer = useWritingInput('');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<InsightKind | null>(null);
   const [open, setOpen] = useState<Insight | null>(null);
@@ -38,10 +41,12 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
   );
 
   const save = () => {
-    const item = addInsight(kind, draft);
+    const item = addInsight(kind, draftRef.current);
     if (!item) return;
     haptic.success();
-    setDraft('');
+    draftRef.current = '';
+    composer.replaceText('');
+    setCanSave(false);
     showToast(`${INSIGHT_KIND_LABEL[kind]}을 남겼어요.`);
   };
 
@@ -56,12 +61,18 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
           ))}
         </View>
         <TextInput
-          value={draft} onChangeText={setDraft} multiline scrollEnabled={false} textAlignVertical="top" maxLength={MAX_INSIGHT_CHARS}
+          {...composer.inputProps}
+          onChangeText={(next) => {
+            draftRef.current = next;
+            composer.typedText(next);
+            setCanSave(Boolean(next.trim()));
+          }}
+          multiline scrollEnabled={false} textAlignVertical="top" maxLength={MAX_INSIGHT_CHARS}
           placeholder={kind === 'insight' ? '오래 남겨 두고 싶은 깨달음' : '앞으로 지킬 다짐'} placeholderTextColor={colors.textFaint}
           accessibilityLabel={kind === 'insight' ? '깨달음 입력' : '다짐 입력'}
           style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
         <View style={styles.actions}>
-          <Button label="남기기" kind="secondary" disabled={!draft.trim()} onPress={save} style={styles.compact} />
+          <Button label="남기기" kind="secondary" disabled={!canSave} onPress={save} style={styles.compact} />
         </View>
       </View>
 
@@ -74,10 +85,18 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
             ))}
           </View>
           {all.length > 5 ? (
-            <TextInput
-              value={query} onChangeText={setQuery} placeholder="찾기" placeholderTextColor={colors.textFaint}
-              accessibilityLabel="깨달음 찾기" autoCorrect={false}
-              style={[styles.search, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
+            <View style={[styles.searchBox, { backgroundColor: colors.surfaceMuted }]}>
+              <Icon name="search" size={16} color={colors.textFaint} />
+              <TextInput
+                value={query} onChangeText={setQuery} placeholder="찾기" placeholderTextColor={colors.textFaint}
+                accessibilityLabel="깨달음 찾기" autoCorrect={false} returnKeyType="search"
+                style={[styles.searchInput, { color: colors.text }]} />
+              {query ? (
+                <IconButton
+                  name="x" label="검색어 지우기" size={16} color={colors.textFaint}
+                  onPress={() => setQuery('')} style={styles.clearBtn} />
+              ) : null}
+            </View>
           ) : null}
         </View>
       ) : null}
@@ -116,37 +135,69 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
 
 function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => void }) {
   const { colors } = useTheme();
-  const [text, setText] = useState(item?.text ?? '');
-  const [seen, setSeen] = useState(item?.id);
-  if (item?.id !== seen) {
-    setSeen(item?.id);
-    setText(item?.text ?? '');
-  }
+  const draftRef = useRef(item?.text ?? '');
+  const editor = useWritingInput(item?.text ?? '');
+  const replaceText = editor.replaceText;
+
+  useEffect(() => {
+    const next = item?.text ?? '';
+    draftRef.current = next;
+    replaceText(next);
+  }, [item?.id, item?.text, replaceText]);
+
+  const pendingTextPatch = (): Partial<Pick<Insight, 'text'>> => {
+    if (!item) return {};
+    const trimmed = draftRef.current.trim();
+    return trimmed && trimmed !== item.text ? { text: trimmed } : {};
+  };
+
   const close = () => {
-    if (item && text.trim() && text.trim() !== item.text) updateInsight(item.id, { text });
+    if (item) {
+      const patch = pendingTextPatch();
+      if (patch.text) updateInsight(item.id, patch);
+    }
     onClose();
   };
+
   return (
     <Sheet visible={!!item} onClose={close} title={item ? INSIGHT_KIND_LABEL[item.kind] : ''}>
       {item ? (
         <View style={{ gap: space.md }}>
           <TextInput
-            value={text} onChangeText={setText} multiline scrollEnabled={false} textAlignVertical="top" maxLength={MAX_INSIGHT_CHARS}
+            {...editor.inputProps}
+            onChangeText={(next) => {
+              draftRef.current = next;
+              editor.typedText(next);
+            }}
+            multiline scrollEnabled={false} textAlignVertical="top" maxLength={MAX_INSIGHT_CHARS}
             accessibilityLabel="내용 고치기"
             style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
           <View style={styles.row}>
-            <Chip icon="bookmark" label={item.pinned ? '고정 해제' : '맨 위에 고정'} selected={!!item.pinned}
-              onPress={() => { updateInsight(item.id, { pinned: !item.pinned }); onClose(); }} />
-            <Chip label={item.kind === 'insight' ? '다짐으로 바꾸기' : '깨달음으로 바꾸기'}
-              onPress={() => { updateInsight(item.id, { kind: item.kind === 'insight' ? 'resolve' : 'insight' }); onClose(); }} />
-            <Chip icon="copy" label="복사" onPress={() => {
-              void Clipboard.setStringAsync(item.text).then(() => showToast('복사했어요.')).catch(() => showToast('복사하지 못했어요.'));
-            }} />
-            <Chip icon="trash-2" label="삭제" onPress={() => {
-              const removed = removeInsight(item.id);
-              onClose();
-              if (removed) showToast('삭제했어요.', { actionLabel: '실행 취소', onAction: () => restoreInsight(removed) });
-            }} />
+            <Chip
+              icon="bookmark" label={item.pinned ? '고정 해제' : '맨 위에 고정'} selected={!!item.pinned}
+              onPress={() => {
+                updateInsight(item.id, { ...pendingTextPatch(), pinned: !item.pinned });
+                onClose();
+              }} />
+            <Chip
+              label={item.kind === 'insight' ? '다짐으로 바꾸기' : '깨달음으로 바꾸기'}
+              onPress={() => {
+                updateInsight(item.id, { ...pendingTextPatch(), kind: item.kind === 'insight' ? 'resolve' : 'insight' });
+                onClose();
+              }} />
+            <Chip
+              icon="copy" label="복사"
+              onPress={() => {
+                const textToCopy = draftRef.current.trim() || item.text;
+                void Clipboard.setStringAsync(textToCopy).then(() => showToast('복사했어요.')).catch(() => showToast('복사하지 못했어요.'));
+              }} />
+            <Chip
+              icon="trash-2" label="삭제" tone="danger"
+              onPress={() => {
+                const removed = removeInsight(item.id);
+                onClose();
+                if (removed) showToast('삭제했어요.', { actionLabel: '실행 취소', onAction: () => restoreInsight(removed) });
+              }} />
           </View>
           <Button label="완료" kind="ghost" onPress={close} />
         </View>
@@ -162,7 +213,16 @@ const styles = StyleSheet.create({
     ...(type.body as object), fontFamily, fontSize: 15, lineHeight: 22, minHeight: 96,
     borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm,
   },
-  search: { minHeight: 40, borderRadius: radius.md, paddingHorizontal: space.md, fontFamily, fontSize: 15 },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    minHeight: 40,
+    borderRadius: radius.md,
+    paddingHorizontal: space.md,
+  },
+  searchInput: { flex: 1, fontFamily, fontSize: 15, paddingVertical: 8 },
+  clearBtn: { width: 28, height: 28, borderRadius: 14 },
   actions: { flexDirection: 'row', justifyContent: 'flex-end' },
   compact: { minHeight: 40, paddingHorizontal: space.lg },
   item: { paddingVertical: space.md, gap: 6 },

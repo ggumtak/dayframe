@@ -34,20 +34,33 @@ let currentMod: FocusSessionMod = EMPTY_SESSION_MOD;
 let modLoaded = false;
 const modListeners = new Set<() => void>();
 
+function normalizeSessionMod(raw: string | null): FocusSessionMod {
+  if (!raw) return EMPTY_SESSION_MOD;
+  try {
+    const parsed = JSON.parse(raw) as Partial<FocusSessionMod> | null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.id !== 'string' || !parsed.id) {
+      return EMPTY_SESSION_MOD;
+    }
+    return {
+      id: parsed.id,
+      pausedAt: typeof parsed.pausedAt === 'number' && Number.isFinite(parsed.pausedAt) ? parsed.pausedAt : null,
+      pausedMs: typeof parsed.pausedMs === 'number' && Number.isFinite(parsed.pausedMs) && parsed.pausedMs >= 0 ? parsed.pausedMs : 0,
+      extraSeconds: typeof parsed.extraSeconds === 'number' && Number.isFinite(parsed.extraSeconds) && parsed.extraSeconds >= 0 ? parsed.extraSeconds : 0,
+    };
+  } catch {
+    return EMPTY_SESSION_MOD;
+  }
+}
+
 function ensureModLoaded() {
   if (modLoaded) return;
   modLoaded = true;
   recordStorage.getItem(MOD_KEY)
     .then((raw) => {
       if (!raw) return;
-      const parsed = JSON.parse(raw) as Partial<FocusSessionMod>;
-      if (typeof parsed.id === 'string') {
-        currentMod = {
-          id: parsed.id,
-          pausedAt: typeof parsed.pausedAt === 'number' ? parsed.pausedAt : null,
-          pausedMs: typeof parsed.pausedMs === 'number' ? parsed.pausedMs : 0,
-          extraSeconds: typeof parsed.extraSeconds === 'number' ? parsed.extraSeconds : 0,
-        };
+      const next = normalizeSessionMod(raw);
+      if (next.id) {
+        currentMod = next;
         modListeners.forEach((listener) => listener());
       }
     })
@@ -56,7 +69,7 @@ function ensureModLoaded() {
 
 onRecordChange(MOD_KEY, raw => {
   modLoaded = true;
-  currentMod = raw ? JSON.parse(raw) : EMPTY_SESSION_MOD;
+  currentMod = normalizeSessionMod(raw);
   modListeners.forEach(listener => listener());
 });
 

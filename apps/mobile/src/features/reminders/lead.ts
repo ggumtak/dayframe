@@ -1,5 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+import type { TimeFormat } from '../settings/prefs.ts';
 import type { Task } from '../../lib/shared.ts';
 
 import type { ReminderSettings } from './plan.ts';
@@ -48,26 +49,36 @@ export const leadAhead = (lead: number) => amount(lead) + ' 후';
 /** An all-day task's alert moves only by whole days, so a lead left over from when it had a time keeps ringing on its day. */
 export const allDayLeadDays = (lead: number) => Math.floor(clampLead(lead) / DAY_MINUTES);
 
-export const hourLabel = (hour: number) => (hour < 12 ? '오전 ' : '오후 ') + (hour % 12 || 12) + '시';
-
-export function clockLabel(minutes: number): string {
-  const hour = Math.floor(minutes / 60);
-  return (hour < 12 ? '오전 ' : '오후 ') + (hour % 12 || 12) + ':' + String(minutes % 60).padStart(2, '0');
+export function hourLabel(hour: number, timeFormat: TimeFormat = '12h'): string {
+  if (timeFormat === '24h') return String(hour).padStart(2, '0') + ':00';
+  return (hour < 12 ? '오전 ' : '오후 ') + (hour % 12 || 12) + '시';
 }
 
-/** "오전 9시", "하루 전 오전 9시", "3일 전 오전 9시". */
-export function allDayLeadLabel(lead: number, hour: number): string {
+export function clockLabel(minutes: number, timeFormat: TimeFormat = '12h'): string {
+  const hour = Math.floor(minutes / 60);
+  const mm = String(minutes % 60).padStart(2, '0');
+  if (timeFormat === '24h') return String(hour).padStart(2, '0') + ':' + mm;
+  return (hour < 12 ? '오전 ' : '오후 ') + (hour % 12 || 12) + ':' + mm;
+}
+
+/** "오전 9시", "하루 전 오전 9시", "3일 전 오전 9시" (or "09:00", "하루 전 09:00" in 24h mode). */
+export function allDayLeadLabel(lead: number, hour: number, timeFormat: TimeFormat = '12h'): string {
   const days = allDayLeadDays(lead);
-  return (days === 0 ? '' : days === 1 ? '하루 전 ' : days + '일 전 ') + hourLabel(hour);
+  return (days === 0 ? '' : days === 1 ? '하루 전 ' : days + '일 전 ') + hourLabel(hour, timeFormat);
 }
 
 /** What a task's alert is set to, in a few words, and whether it rings at all. */
-export function reminderSummary(own: TaskReminder | undefined, settings: ReminderSettings, allDay: boolean): { label: string; off: boolean } {
+export function reminderSummary(
+  own: TaskReminder | undefined,
+  settings: ReminderSettings,
+  allDay: boolean,
+  timeFormat: TimeFormat = '12h',
+): { label: string; off: boolean } {
   if (!settings.enabled) return { label: '알림 꺼짐', off: true };
   if (own === 'off') return { label: '알림 끔', off: true };
   if (allDay) {
     if (settings.allDayHour === null) return { label: '알림 없음', off: true };
-    return { label: allDayLeadLabel(typeof own === 'number' ? own : 0, settings.allDayHour), off: false };
+    return { label: allDayLeadLabel(typeof own === 'number' ? own : 0, settings.allDayHour, timeFormat), off: false };
   }
   const lead = typeof own === 'number' ? own : settings.leadMinutes;
   return { label: lead === 0 ? '정시 알림' : leadLabel(lead), off: false };
@@ -113,12 +124,18 @@ export function taskReminderBadge(
 }
 
 /** "11월 24일 오후 5:45에 알림" for an alert at `at`, noting when that moment has already gone (alerts never fire late). */
-export function alertPreview(at: number | null, timeZone: string, now: number, repeats = false): string | null {
+export function alertPreview(
+  at: number | null,
+  timeZone: string,
+  now: number,
+  repeats = false,
+  timeFormat: TimeFormat = '12h',
+): string | null {
   if (at === null) return null;
   const local = Temporal.Instant.fromEpochMilliseconds(at).toZonedDateTimeISO(timeZone);
   const thisYear = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(timeZone).year;
   const day = (local.year === thisYear ? '' : local.year + '년 ') + local.month + '월 ' + local.day + '일';
-  const text = day + ' ' + clockLabel(local.hour * 60 + local.minute) + '에 알림';
+  const text = day + ' ' + clockLabel(local.hour * 60 + local.minute, timeFormat) + '에 알림';
   if (at > now) return text;
   return text + (repeats ? ' · 이미 지난 시각이어서 다음 반복부터 울립니다' : ' · 이미 지난 시각이어서 울리지 않습니다');
 }

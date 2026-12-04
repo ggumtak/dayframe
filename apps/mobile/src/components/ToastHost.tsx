@@ -69,7 +69,7 @@ export function ToastHost({ bottomOffset = 0, rightInset = 0, leftInset = 0 }: {
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: 'absolute', left: space.lg, right: space.lg, alignItems: 'flex-start' },
+  wrap: { position: 'absolute', left: space.lg, right: space.lg, alignItems: 'center' },
   toast: {
     flexDirection: 'row', alignItems: 'center', gap: space.md, borderRadius: radius.md, paddingHorizontal: space.lg,
     minHeight: 58, paddingVertical: space.sm, maxWidth: 520, width: '100%',

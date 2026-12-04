@@ -1,0 +1,112 @@
+import { WAKE } from './chain.ts';
+import type { HabitMeta, HabitTimeOfDay } from './habitMeta.ts';
+import { type HabitPlacementInfo, habitTimeGroup, TIME_GROUP_ORDER } from './layout.ts';
+
+/**
+ * Pure planning helpers for habit chains when a habit is edited, archived, or deleted.
+ * Free of React Native so `node:test` can verify every re-linking and cycle-breaking edge case directly.
+ */
+
+const validGroup = (value: unknown): HabitTimeOfDay | undefined =>
+  (TIME_GROUP_ORDER as readonly unknown[]).includes(value) ? (value as HabitTimeOfDay) : undefined;
+
+/**
+ * All habit ids whose `after` chain leads to `rootId` (excluding `rootId` itself), in depth-first parent-before-child
+ * order so a moved chain keeps its internal order when repositioned as a block. Cycle-safe.
+ */
+export function descendantIds(
+  rootId: string,
+  metaMap: Readonly<Record<string, HabitPlacementInfo | undefined>>,
+): string[] {
+  const children = new Map<string, string[]>();
+  for (const [id, info] of Object.entries(metaMap)) {
+    const parent = info?.after;
+    if (!parent || parent === WAKE || parent === id) continue;
+    const list = children.get(parent) ?? [];
+    list.push(id);
+    children.set(parent, list);
+  }
+  const result: string[] = [];
+  const visited = new Set<string>([rootId]);
+  const visit = (id: string) => {
+    for (const child of children.get(id) ?? []) {
+      if (visited.has(child)) continue;
+      visited.add(child);
+      result.push(child);
+      visit(child);
+    }
+  };
+  visit(rootId);
+  return result;
+}
+
+/** True when pointing `childId.after = candidateParent` (with `removedId` gone) would not create a cycle. */
+function isAcyclicParent(
+  childId: string,
+  candidateParent: string,
+  removedId: string,
+  metaMap: Readonly<Record<string, HabitPlacementInfo | undefined>>,
+): boolean {
+  const seen = new Set<string>([childId, removedId]);
+  let cursor: string | undefined = candidateParent;
+  while (cursor && cursor !== WAKE) {
+    if (seen.has(cursor)) return false;
+    seen.add(cursor);
+    cursor = metaMap[cursor]?.after;
+  }
+  return true;
+}
+
+/**
+ * Computes the `HabitMeta` patches to apply to followers when `habitId` is deleted (or archived):
+ * - Direct children re-link to `metaMap[habitId]?.after`, guarding against self-loops, N-cycles, and dangling targets.
+ * - Direct children AND all deeper descendants have their fallback `timeOfDay` refreshed to the resolved group so no
+ *   descendant drifts back to stale `anytime` metadata.
+ */
+export function planHabitDelete(
+  habitId: string,
+  metaMap: Readonly<Record<string, HabitPlacementInfo | undefined>>,
+  knownIds: Iterable<string> = [],
+): Record<string, Partial<HabitMeta>> {
+  const directChildren = Object.entries(metaMap)
+    .filter(([id, info]) => id !== habitId && info?.after === habitId)
+    .map(([id]) => id);
+  if (!directChildren.length) return {};
+
+  const known = new Set(knownIds);
+  const infoOf = (id: string) => metaMap[id];
+  const resolvedGroup = habitTimeGroup(habitId, infoOf, known);
+  const rawParent = metaMap[habitId]?.after;
+  const directSet = new Set(directChildren);
+  const updates: Record<string, Partial<HabitMeta>> = {};
+
+  for (const childId of directChildren) {
+    let nextAfter: string | undefined;
+    let brokeCycle = false;
+    if (rawParent === WAKE) {
+      nextAfter = WAKE;
+    } else if (rawParent && rawParent !== habitId) {
+      const targetExists = known.has(rawParent) || !!metaMap[rawParent];
+      if (targetExists) {
+        if (rawParent !== childId && isAcyclicParent(childId, rawParent, habitId, metaMap)) {
+          nextAfter = rawParent;
+        } else {
+          brokeCycle = true;
+        }
+      }
+    }
+    const childGroup: HabitTimeOfDay = nextAfter === WAKE
+      ? 'morning'
+      : brokeCycle
+        ? (validGroup(metaMap[childId]?.timeOfDay) ?? resolvedGroup)
+        : resolvedGroup;
+
+    updates[childId] = { after: nextAfter, timeOfDay: childGroup };
+    for (const descId of descendantIds(childId, metaMap)) {
+      if (descId === habitId || directSet.has(descId)) continue;
+      updates[descId] = { timeOfDay: childGroup };
+    }
+  }
+
+  return updates;
+}

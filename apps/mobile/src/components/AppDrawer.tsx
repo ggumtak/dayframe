@@ -1,5 +1,5 @@
 import { type Href, router, useSegments } from 'expo-router';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -77,10 +77,17 @@ function DrawerOverlay({ open, onHidden }: { open: boolean; onHidden: () => void
   const width = Math.min(MAX_WIDTH, Math.round(windowWidth * 0.84));
   // 0 = hidden off the left edge, 1 = fully open.
   const progress = useSharedValue(0);
+  const closingBySwipe = useRef(false);
+  const openRef = useRef(open);
   const [managingTags, setManagingTags] = useState(false);
 
   useEffect(() => {
+    openRef.current = open;
+  }, [open]);
+
+  useEffect(() => {
     if (open) {
+      closingBySwipe.current = false;
       progress.set(reduced ? 1 : withTiming(1, { duration: OPEN_MS }));
       return;
     }
@@ -110,49 +117,64 @@ function DrawerOverlay({ open, onHidden }: { open: boolean; onHidden: () => void
     return true;
   }, { priority: KEY_PRIORITY.sheet, enabled: open && !managingTags });
 
-  // A swipe to the left on the panel pushes it away; vertical moves stay with its scroll view.
-  const swipe = Gesture.Pan()
+  // A swipe to the left anywhere on the drawer or scrim pushes it away; vertical moves stay with its scroll view.
+  // Gesture builder methods register touch callbacks; refs are read only during touch events.
+  /* eslint-disable react-hooks/refs */
+  const swipe = useMemo(() => Gesture.Pan()
+    .enabled(open && !managingTags)
     .runOnJS(true)
     .activeOffsetX(-14)
     .failOffsetY([-14, 14])
-    .onUpdate((event) => {
-      progress.set(Math.max(0, Math.min(1, 1 + event.translationX / width)));
+    .onBegin(() => {
+      closingBySwipe.current = false;
     })
-    .onEnd((event) => {
-      if (event.translationX < -width * 0.3 || event.velocityX < -600) {
+    .onUpdate((event) => {
+      progress.set(Math.max(0, Math.min(1, 1 + event.translationX / Math.max(1, width))));
+    })
+    .onEnd((event, success) => {
+      if (success && (event.translationX < -width * 0.3 || event.velocityX < -600)) {
+        closingBySwipe.current = true;
         haptic.tap();
         closeDrawer();
       } else {
-        progress.set(withTiming(1, { duration: 140 }));
+        progress.set(reduced ? 1 : withTiming(1, { duration: 140 }));
       }
-    });
+    })
+    .onFinalize((_event, success) => {
+      if (!success && !closingBySwipe.current && openRef.current) {
+        progress.set(reduced ? 1 : withTiming(1, { duration: 140 }));
+      }
+    }), [open, managingTags, width, progress, reduced]);
+  /* eslint-enable react-hooks/refs */
 
   const scrim = useAnimatedStyle(() => ({ opacity: progress.value }));
   const panel = useAnimatedStyle(() => ({ transform: [{ translateX: (progress.value - 1) * width }] }));
 
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents={open ? 'auto' : 'none'}>
-      <Animated.View style={[StyleSheet.absoluteFill, scrim]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="메뉴 닫기" onPress={closeDrawer}
-          style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay }]} />
-      </Animated.View>
+    <>
       <GestureDetector gesture={swipe}>
-        <Animated.View
-          accessibilityViewIsModal
-          style={[
-            styles.panel,
-            {
-              width, backgroundColor: colors.surfaceElevated, paddingTop: insets.top, paddingBottom: insets.bottom,
-              borderRightColor: colors.border, borderRightWidth: isDark ? StyleSheet.hairlineWidth : 0,
-            },
-            elevation(colors, 2),
-            panel,
-          ]}>
-          <DrawerContent onManageTags={() => setManagingTags(true)} />
-        </Animated.View>
+        <View collapsable={false} style={StyleSheet.absoluteFill} pointerEvents={open ? 'auto' : 'none'}>
+          <Animated.View style={[StyleSheet.absoluteFill, scrim]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="메뉴 닫기" onPress={closeDrawer}
+              style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay }]} />
+          </Animated.View>
+          <Animated.View
+            accessibilityViewIsModal
+            style={[
+              styles.panel,
+              {
+                width, backgroundColor: colors.surfaceElevated, paddingTop: insets.top, paddingBottom: insets.bottom,
+                borderRightColor: colors.border, borderRightWidth: isDark ? StyleSheet.hairlineWidth : 0,
+              },
+              elevation(colors, 2),
+              panel,
+            ]}>
+            <DrawerContent onManageTags={() => setManagingTags(true)} />
+          </Animated.View>
+        </View>
       </GestureDetector>
       <TagManageSheet visible={managingTags} onClose={() => setManagingTags(false)} />
-    </View>
+    </>
   );
 }
 

@@ -12,7 +12,11 @@ import { space } from '@/theme';
 
 /** One of the screen's two parts: blocking apps while focusing, and the apps a routine run lets through. */
 function Section({ title }: { title: string }) {
-  return <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ marginTop: space.sm }}>{title}</Txt>;
+  return (
+    <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ marginTop: space.sm, paddingHorizontal: space.xs }}>
+      {title}
+    </Txt>
+  );
 }
 
 /** 앱 차단 · 루틴 허용 앱 (Android): what is blocked while focusing, and what a routine run allows and hides. */
@@ -69,7 +73,9 @@ export default function FocusBlock() {
           <Txt variant="small" tone="muted">루틴을 실행하는 동안에는 루틴에 연결한 앱과 여기 고른 앱만 열려요. 이 앱에서 연 카메라·사진 선택·공유 화면과 전화, 홈 화면, 설정, 시계는 언제나 열려요. 집중·루틴 중에도 이 앱들의 알림은 와요.</Txt>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
             {allowed.map(app => (
-              <Chip key={app.package} icon="x" label={app.label} selected
+              <Chip
+                key={app.package} icon="x" label={app.label} selected
+                accessibilityLabel={`${app.label} 허용 앱에서 제거`}
                 onPress={() => routineApps.set(list => list.filter(item => item.package !== app.package))} />
             ))}
             <Chip icon="plus" label="앱 추가" onPress={() => setPicking(true)} />
