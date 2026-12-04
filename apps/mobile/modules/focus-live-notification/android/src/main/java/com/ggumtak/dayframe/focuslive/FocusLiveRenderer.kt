@@ -95,6 +95,7 @@ internal object FocusLiveRenderer {
   private const val CHANNEL_NAME = "실시간 집중 타이머"
   private const val CATEGORY_STOPWATCH = "stopwatch"
   private const val NOTIFICATION_ID = 42077
+  private const val ROUTINE_NOTIFICATION_ID = 42078
   private const val REQ_OPEN_FOCUS = 42100
   private const val REQ_ACTION_TOGGLE = 42101
   private const val REQ_ACTION_EXTEND = 42102
@@ -136,31 +137,61 @@ internal object FocusLiveRenderer {
   private val chipNeedsText: Boolean
     get() = isSamsung && Build.VERSION.SDK_INT == Build.VERSION_CODES.BAKLAVA
 
+  /**
+   * A focus timer and a routine run each have their own notification and saved state (a "slot"), so ending one
+   * never takes the other's notification or pill away. The timer pill shows the slot drawn last, and the other one
+   * when that ends.
+   */
+  private fun slotPrefs(context: Context, routine: Boolean): SharedPreferences =
+    if (routine) context.getSharedPreferences("focus-live-routine", Context.MODE_PRIVATE) else prefs(context)
+
+  private fun notificationId(routine: Boolean) = if (routine) ROUTINE_NOTIFICATION_ID else NOTIFICATION_ID
+
+  /**
+   * What a slot shows now. Builds before the two slots kept a routine run in the focus timer's: a routine found there
+   * (an update installed mid-run) is read as nothing, and taken down when the routine's own is.
+   */
+  private fun loadSlot(app: Context, routine: Boolean): LiveState? =
+    LiveState.load(slotPrefs(app, routine))?.takeIf { it.routine == routine }
+
   @Synchronized
   fun show(context: Context, state: LiveState) {
     val app = context.applicationContext
-    state.save(prefs(app))
+    state.save(slotPrefs(app, state.routine))
     post(app, state)
     FocusOverlay.show(app, state)
   }
 
-  /** Called by the minute alarm: redraws what was last shown, if it is still showing. */
+  /** Called by the minute alarm and when the accent changes: redraws whatever is still showing. */
   @Synchronized
   fun redraw(context: Context) {
     val app = context.applicationContext
-    val state = LiveState.load(prefs(app)) ?: return
-    val running = !state.isPaused && (!state.isCountdown || state.targetEpochMs > System.currentTimeMillis())
-    if (!running) return
-    post(app, state)
+    for (routine in listOf(false, true)) {
+      val saved = loadSlot(app, routine) ?: continue
+      // A routine's notification is drawn without JavaScript: it takes the accent the app saved last.
+      val state = if (routine) saved.copy(accentColor = lastAccent(app)) else saved
+      val running = !state.isPaused && (!state.isCountdown || state.targetEpochMs > System.currentTimeMillis())
+      if (running) post(app, state)
+    }
   }
 
+  /** Takes down the focus timer's notification (`routine` false) or the routine run's, never the other one. */
   @Synchronized
-  fun dismiss(context: Context) {
+  fun dismiss(context: Context, routine: Boolean = false) {
     val app = context.applicationContext
-    prefs(app).edit().putBoolean(LiveState.KEY_SHOWN, false).apply()
-    FocusOverlay.hide(app)
-    cancelTick(app)
-    NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID)
+    slotPrefs(app, routine).edit().putBoolean(LiveState.KEY_SHOWN, false).apply()
+    NotificationManagerCompat.from(app).cancel(notificationId(routine))
+    if (routine && LiveState.load(prefs(app))?.routine == true) {
+      prefs(app).edit().putBoolean(LiveState.KEY_SHOWN, false).apply()
+      NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID)
+    }
+    val other = loadSlot(app, !routine)
+    if (other != null) {
+      FocusOverlay.show(app, if (other.routine) other.copy(accentColor = lastAccent(app)) else other)
+    } else {
+      FocusOverlay.hide(app)
+      cancelTick(app)
+    }
   }
 
   private fun ensureChannel(ctx: Context) {
@@ -291,7 +322,7 @@ internal object FocusLiveRenderer {
     if (liveChip) {
       lastPromotable = runCatching { notification.hasPromotableCharacteristics() }.getOrNull()
     }
-    NotificationManagerCompat.from(ctx).notify(NOTIFICATION_ID, notification)
+    NotificationManagerCompat.from(ctx).notify(notificationId(state.routine), notification)
   }
 
   /** Android 17's timer template: the system itself counts the critical metric down in the status-bar chip. */
@@ -471,7 +502,7 @@ internal object FocusLiveRenderer {
     val prefs = prefs(app)
     if (hex.isBlank() || prefs.getString("accentColor", null) == hex) return
     prefs.edit().putString("accentColor", hex).apply()
-    if (prefs.getBoolean(LiveState.KEY_SHOWN, false)) runCatching { redraw(app) }
+    runCatching { redraw(app) }
   }
 
   /** The last accent colour JavaScript used, so a routine's notification matches the app's theme ("" before any). */

@@ -147,7 +147,17 @@ async function checkRoutineRun(): Promise<void> {
     }
     FocusGuard.routineDone?.();
     const after = state();
-    const done = parseDone(FocusGuard.routineDrain());
+    // What was finished stays with the engine until the app says it has kept it, oldest first.
+    const pending = FocusGuard.routinePending ? parseDone(FocusGuard.routinePending()) : null;
+    let keptOk = true;
+    if (pending && FocusGuard.routineAck) {
+      FocusGuard.routineAck(1);
+      const rest = parseDone(FocusGuard.routinePending?.());
+      keptOk = pending.length === 2 && rest.length === 1 && rest[0].id === 'self-check-b';
+    }
+    const drained = parseDone(FocusGuard.routineDrain());
+    keptOk = keptOk && drained.length === (pending ? 1 : 2);
+    const done = pending ?? drained;
 
     // A 뽀모도로 routine of two focus rounds with a break between goes focus → break → focus by its own alarms, then
     // completes: two focus rounds kept as rounds, and one entry that checks the habit in. Android fires an app's
@@ -169,9 +179,11 @@ async function checkRoutineRun(): Promise<void> {
     if (!pomodoroOk) FocusGuard.routineStop?.();
 
     const ok = apps > 0 && first.active && first.index === 0 && first.endsAt > 0 && second.active && second.index === 1
-      && second.endsAt === 0 && !after.active && done.length === 2 && done[0].id === 'self-check-a' && pauseOk && pomodoroOk;
+      && second.endsAt === 0 && !after.active && done.length === 2 && done[0].id === 'self-check-a' && pauseOk && pomodoroOk
+      && keptOk;
     console.log(`DAYFRAME_SELF_CHECK_ROUTINE ${ok ? 'ok' : 'fail'} apps=${apps} first=${first.index}/${first.total} `
       + `pausedAndResumed=${pauseOk} movedOnByAlarm=${second.index === 1} ended=${!after.active} recorded=${done.length} `
+      + `keptUntilAck=${keptOk} `
       + `pomodoro=${pomodoroOk} phases=${[...phases].join(',')} pomodoroRecorded=${pomodoroDone.length}`);
   } catch (error) {
     console.log('DAYFRAME_SELF_CHECK_ROUTINE fail: ' + (error instanceof Error ? error.message : String(error)));

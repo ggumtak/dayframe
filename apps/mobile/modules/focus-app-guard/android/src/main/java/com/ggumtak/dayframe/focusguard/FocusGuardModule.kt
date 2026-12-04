@@ -23,6 +23,12 @@ class FocusGuardModule : Module() {
 
     OnCreate {
       RoutineEngine.onChange = { if (observing) runCatching { sendEvent(EVENT_ROUTINE, mapOf("at" to System.currentTimeMillis().toDouble())) } }
+      // Every start of the app puts Do Not Disturb and hidden notifications right: after a force stop or a deep
+      // sleep the alarms that would have ended a quiet stretch are gone, and nothing else may run before this.
+      runCatching {
+        GuardLog.mark(context, System.currentTimeMillis(), "APP_START sync")
+        QuietController.sync(context)
+      }
     }
     OnStartObserving(EVENT_ROUTINE) { observing = true }
     OnStopObserving(EVENT_ROUTINE) { observing = false }
@@ -43,7 +49,8 @@ class FocusGuardModule : Module() {
       guardPrefs(context).edit().putStringSet("apps", apps.toSet()).putStringSet("scopes", scopes.toSet()).apply()
     }
     Function("setFocusUntil") { until: Double ->
-      // A paused pomodoro is "until further notice"; kept for a few hours at most, should the app never say it ended.
+      // A paused pomodoro blocks for an hour from the pause (`PAUSE_GUARD_MS` in deadline.ts); any deadline is kept
+      // for a few hours at most, should the app never say the session ended.
       val capped = minOf(until.toLong(), System.currentTimeMillis() + GuardRules.FOCUS_HOLD_MS)
       guardPrefs(context).edit().putLong("until", capped).apply()
     }
@@ -103,8 +110,20 @@ class FocusGuardModule : Module() {
     Function("routineDrain") {
       RoutineEngine.drainDone(context)
     }
+    Function("routinePending") {
+      RoutineEngine.pendingDone(context)
+    }
+    Function("routineAck") { count: Int ->
+      RoutineEngine.ackDone(context, count)
+    }
     Function("listenerEnabled") {
       NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    }
+    // Dayframe turned Do Not Disturb on and lost the access to turn it off. Asked on every return to the settings,
+    // so access given back meanwhile finishes the release first.
+    Function("quietStuck") {
+      QuietController.sync(context)
+      QuietController.stuck(context)
     }
     // How 집중 · 루틴 중 알림 works on this phone now: "mirror" (Do Not Disturb + Dayframe alerts for allowed apps),
     // "hide" (fallback: put away as they arrive), "dnd" or "off".

@@ -146,6 +146,7 @@ export const api = {
   habitStats: (id: string) => request<HabitStats>('/habits/' + id + '/stats'),
 
   focusSessions: () => all<FocusSession>('/focus-sessions'),
+  focusSession: (id: string) => request<FocusSession>('/focus-sessions/' + id),
   startFocus: (input: FocusInput) => json<FocusSession>('/focus-sessions', 'POST', input),
   finishFocus: (id: string, input: FinishFocusInput) => json<FocusSession>('/focus-sessions/' + id + '/finish', 'POST', input),
   deleteFocus: (id: string) => request<void>('/focus-sessions/' + id, { method: 'DELETE' }),
