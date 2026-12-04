@@ -1,7 +1,7 @@
 import {
   createContext, type ReactNode, type RefObject, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore,
 } from 'react';
-import { type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance, StyleSheet, View, type ViewInstance } from 'react-native';
+import { type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { type SharedValue, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 
@@ -135,8 +135,6 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
   const { active, target, offset, heights, sizesRef } = drag;
   const scroll = useContext(SortScrollContext);
   const liftCard = useContext(SortLiftContext);
-  /** The row's own view, measured at pick-up to place the list's frame in the finger's coordinates. */
-  const rowRef = useRef<ViewInstance>(null);
   const edgeTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const pointer = useRef({ held: false, y: 0, startY: 0, translation: 0, startScroll: 0, maxTravel: 0 });
   const scrollLocked = useRef(false);
@@ -273,36 +271,30 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
         };
         liftCard?.(true);
         trace?.(`lift card=${liftCard ? 'yes' : 'no'}`);
-        // Edge auto-scroll. The list's visible frame is measured in window coordinates and moved into the finger's
-        // (Gesture Handler's absolute coordinates, which on Android can differ from the window's by the status bar)
-        // through the row itself: its top is at the finger's absolute y minus the finger's y within the row.
+        // Edge auto-scroll: the list's visible frame, in window coordinates, which are the finger's too (the emulator
+        // check measured them equal). Not measured through the row: inside a scrolled list Android reports the row's
+        // window position without the scroll, which put the frame a whole scroll away (the list ran the wrong way).
         const scrollView = scroll?.ref.current;
-        const row = rowRef.current;
-        if (!scrollView || !row) return;
-        const fingerInRow = event.y;
-        const fingerAbs = event.absoluteY;
-        row.measureInWindow((_rx, rowTop) => {
-          scrollView.measureInWindow((_x, top, _width, height) => {
-            const shift = fingerAbs - fingerInRow - rowTop;
-            const frame = { top: top + shift, bottom: top + height + shift };
-            trace?.(`edge frame top=${Math.round(frame.top)} bottom=${Math.round(frame.bottom)} shift=${Math.round(shift)} max=${Math.round(scroll.metrics.current.max)}`);
-            if (!pointer.current.held || !isLifted.current || height <= 0) return;
-            edgeTimer.current = setInterval(() => {
-              const { y, translation, startScroll, maxTravel } = pointer.current;
-              // Not before the row has been moved: a row picked up inside a zone does not set the list off.
-              if (maxTravel < HOLD_SLOP || !isLifted.current) return;
-              const metrics = scroll.metrics.current;
-              const step = edgeScrollStep(y, frame.top, frame.bottom);
-              if (!step) return;
-              const next = nextScroll(metrics.y, step, metrics.max);
-              if (next === metrics.y) return;
-              metrics.y = next;
-              // Programmatic scrolling works while `scrollEnabled` is false; only the finger is ignored.
-              scrollView.scrollTo({ y: next, animated: false });
-              // The row stays under the finger while the list moves under it.
-              moveRow(translation + next - startScroll);
-            }, 16);
-          });
+        if (!scrollView) return;
+        scrollView.measureInWindow((_x, top, _width, height) => {
+          const frame = { top, bottom: top + height };
+          trace?.(`edge frame top=${Math.round(frame.top)} bottom=${Math.round(frame.bottom)} finger=${Math.round(pointer.current.y)} scrollY=${Math.round(scroll.metrics.current.y)} max=${Math.round(scroll.metrics.current.max)}`);
+          if (!pointer.current.held || !isLifted.current || height <= 0) return;
+          edgeTimer.current = setInterval(() => {
+            const { y, translation, startScroll, maxTravel } = pointer.current;
+            // Not before the row has been moved: a row picked up inside a zone does not set the list off.
+            if (maxTravel < HOLD_SLOP || !isLifted.current) return;
+            const metrics = scroll.metrics.current;
+            const step = edgeScrollStep(y, frame.top, frame.bottom);
+            if (!step) return;
+            const next = nextScroll(metrics.y, step, metrics.max);
+            if (next === metrics.y) return;
+            metrics.y = next;
+            // Programmatic scrolling works while `scrollEnabled` is false; only the finger is ignored.
+            scrollView.scrollTo({ y: next, animated: false });
+            // The row stays under the finger while the list moves under it.
+            moveRow(translation + next - startScroll);
+          }, 16);
         });
       })
       .onUpdate((event) => {
@@ -424,7 +416,7 @@ function SortableRow({ index, count, drag, guard, enabled, onCancelDrop, onSched
     <Animated.View onLayout={measure} style={[style, lifted]}>
       <SortableHandleContext.Provider value={handlePan}>
         <GestureDetector gesture={pan}>
-          <View ref={rowRef} collapsable={false}>{children}</View>
+          <View collapsable={false}>{children}</View>
         </GestureDetector>
       </SortableHandleContext.Provider>
       {detail}

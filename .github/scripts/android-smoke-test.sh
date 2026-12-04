@@ -87,15 +87,18 @@ grep "DAYFRAME_SELF_CHECK_BACKGROUND" "$out/logcat.txt" | tail -1 || true
 adb shell dumpsys notification --noredact > "$out/notifications.txt" || true
 adb shell dumpsys appwidget > "$out/appwidget.txt" || true
 adb exec-out screencap -p > "$out/after-alert.png"
-grep -q "DAYFRAME_SELF_CHECK_BACKGROUND ok" "$out/logcat.txt" || fail "The on-device alert and widget check did not pass."
-grep -q "Dayframe 알림 점검" "$out/notifications.txt" || fail "The test alert is not in the notification shade."
-grep -q "com.ggumtak.dayframe" "$out/appwidget.txt" || fail "The home-screen widget is not registered."
+# Judged right after the drag check below (it fails the run then, unchanged), so a miss here still lets the drag check
+# run and report on the same device.
+alert_failure=""
+grep -q "DAYFRAME_SELF_CHECK_BACKGROUND ok" "$out/logcat.txt" || alert_failure="The on-device alert and widget check did not pass."
+[[ -n "$alert_failure" ]] || grep -q "Dayframe 알림 점검" "$out/notifications.txt" || alert_failure="The test alert is not in the notification shade."
+[[ -n "$alert_failure" ]] || grep -q "com.ggumtak.dayframe" "$out/appwidget.txt" || alert_failure="The home-screen widget is not registered."
 echo "--- Widget providers"
 grep -A2 "com.ggumtak.dayframe" "$out/appwidget.txt" | head -6 || true
 
 # Long-press drag on 할 일's rows, with real touches from outside the app (in-app injection is refused). It runs once
-# the alert check is done (so the two do not compete for the device) and before the slower checks (so they cannot hide
-# it); its failures fail the run at the end. A link opens, in the app's own stack, the production rows (ScrollView,
+# the alert check is done (so the two do not compete for the device) but before that check is judged and before the
+# slower checks (so none of them can hide it); its failures fail the run at the end. A link opens, in the app's own stack, the production rows (ScrollView,
 # SectionCard, SortableList, TaskRow with its swipe, habit rows) with 16 sample rows: Alpha…Delta (tasks), Echo, Foxtrot
 # (habits), then Golf…Papa; each run starts from that order at the top of the list.
 drag_lines() { adb logcat -d -s ReactNativeJS:V | grep "DAYFRAME_SELF_CHECK_DRAG" | grep -v " trace " || true; }
@@ -242,6 +245,7 @@ fi
 adb logcat -d > "$out/logcat-drag.txt"
 echo "--- Drag check log"
 grep "DAYFRAME_SELF_CHECK_DRAG" "$out/logcat-drag.txt" | sed 's/.*DAYFRAME_SELF_CHECK_DRAG/DRAG/' | tail -200 || true
+[[ -z "$alert_failure" ]] || fail "$alert_failure"
 # Reported at the very end, so the checks below still run when a drag case fails.
 
 
