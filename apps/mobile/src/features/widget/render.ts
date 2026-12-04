@@ -11,6 +11,7 @@ import { EMPTY_SESSION_MOD, type FocusSessionMod, setFocusSessionMod } from '@/f
 import { endLinkedRest } from '@/features/focus/rest';
 import { dayKindOn, habitApplies, parseWeek } from '@/features/dayType/model';
 import { nextCheckIn } from '@/features/habits/checkIn';
+import { habitDisplayOrder, type HabitPlacementInfo } from '@/features/habits/layout';
 import { orderByIds } from '@/features/habits/order';
 import { dayTarget } from '@/features/habits/goal';
 import { habitDayStatus, showsToday } from '@/features/habits/schedule';
@@ -329,7 +330,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
 
     let freshHabits: WidgetHabit[] | undefined;
     if (includeHabits) {
-      // The same habits as 오늘 shows: today's kind of day (출근 / 쉬는 날), in the owner's own order.
+      // The same habits as 오늘 shows: today's kind of day (출근 / 쉬는 날), in the same order.
       const stored = async <T>(key: string, fallback: T): Promise<T> => {
         try {
           const raw = await recordStorage.getItem(key);
@@ -339,14 +340,15 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
         }
       };
       const [habitMeta, dayType, habitIds] = await Promise.all([
-        stored<Record<string, { days?: 'work' | 'rest'; weekdays?: number[] } | undefined>>('dayframe-habit-meta-v1', {}),
+        stored<Record<string, (HabitPlacementInfo & { days?: 'work' | 'rest'; weekdays?: number[] }) | undefined>>('dayframe-habit-meta-v1', {}),
         stored<{ kinds?: Record<string, 'work' | 'rest'>; week?: unknown }>('dayframe-day-type-v1', {}),
         stored<string[]>('dayframe-habit-order-v1', []),
       ]);
       const everyHabit = (await timeout(api.habits())).filter((h) => !h.archived_at);
       const kindOn = (h: Habit) => dayKindOn(logicalToday(h.timezone, prefs.dayStartHour).toString(), dayType.kinds ?? {}, parseWeek(dayType.week));
-      const activeHabits = orderByIds(everyHabit.filter((h) => habitApplies(habitMeta[h.id]?.days, kindOn(h))),
-        Array.isArray(habitIds) ? habitIds : []);
+      // Listed as the 습관 tab lists them: by time group, each habit followed by the ones set to start after it.
+      const ordered = habitDisplayOrder(orderByIds(everyHabit, Array.isArray(habitIds) ? habitIds : []), (id) => habitMeta[id]);
+      const activeHabits = ordered.filter((h) => habitApplies(habitMeta[h.id]?.days, kindOn(h)));
       const logsList = await timeout(Promise.all(activeHabits.map((h) => api.habitLogs(h.id).catch(() => []))));
       // A habit skipped or rested today, or not set for today's weekday, is off 오늘's list and the widget (schedule.ts).
       freshHabits = activeHabits.flatMap((habit, idx) => {

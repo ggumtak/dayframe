@@ -5,6 +5,8 @@ import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { getDayKind } from '@/features/dayType/store';
 import { getHabitMetaMap } from '@/features/habits/habitMeta';
+import { habitOrder, orderByIds } from '@/features/habits/habitOrder';
+import { habitDisplayOrder } from '@/features/habits/layout';
 import { habitDayStatus } from '@/features/habits/schedule';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday } from '@/lib/dates';
@@ -100,7 +102,9 @@ export function planHabits(): PlanHabit[] {
   const habits = queryClient.getQueryData<Habit[]>(keys.habits) ?? [];
   const meta = getHabitMetaMap();
   const prefs = getPersonalPrefs();
-  return habits.filter((habit) => !habit.archived_at).map((habit) => {
+  // The cache holds the server's order (newest first); a run, like every list, goes in the order the habits are listed.
+  const live = orderByIds(habits.filter((habit) => !habit.archived_at), habitOrder.get());
+  return habitDisplayOrder(live, (id) => meta[id], habits.map((habit) => habit.id)).map((habit) => {
     const date = logicalToday(habit.timezone, prefs.dayStartHour).toString();
     const log = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(habit.id))?.find((item) => item.log_date === date);
     const info = meta[habit.id];

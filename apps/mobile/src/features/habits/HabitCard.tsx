@@ -16,7 +16,7 @@ import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
 import { checkInLabel, checkInMessage, nextCheckIn } from './checkIn';
-import { habitLook } from './display';
+import { habitLook, startDateLabel } from './display';
 import { dayMet, dayState, dayTarget, logsByDate, outsideHabit, periodProgress, weekDates } from './goal';
 import type { HabitMeta } from './habitMeta';
 import { weekdaysLabel } from './schedule';
@@ -280,10 +280,12 @@ function CheckIn({ progress, target, done, onPress, onLongPress, label }: {
  * `date` (today in the habit's time zone, passed by the screen) rolls over, so a check-in always lands on
  * the current day.
  */
-export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, date, focused, isLast }: {
+export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, date, focused, isLast, sharedName }: {
   habit: Habit; logs: HabitLog[]; stats?: HabitStats; meta?: HabitMeta; date?: string; focused?: boolean;
   /** The last of its card: no hairline under it. */
   isLast?: boolean;
+  /** Another habit has the same name: show when this one began, so the two can be told apart. */
+  sharedName?: boolean;
 }) {
   const { colors } = useTheme();
   const onCard = useOnCard();
@@ -342,6 +344,7 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
                 <Txt accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.emoji}>{look.emoji}</Txt>
               ) : null}
               <Txt variant="bodyStrong" numberOfLines={1} style={{ flexShrink: 1 }}>{habit.name}</Txt>
+              {sharedName ? <Txt variant="meta" tone="faint" numberOfLines={1}>{startDateLabel(habit.start_date, day.year)}</Txt> : null}
               {weekdayText ? <Txt variant="meta" tone="faint">{weekdayText}</Txt> : null}
               {weekly ? <Txt variant="meta" tone="muted" tabular>{`이번 주 ${progress}/${habit.target_count}${weeklyGoalMet ? ' ✓' : ''}`}</Txt> : null}
               {/* Skipped or rested today: off 오늘's list (schedule.ts), so say so here where it is still listed. */}

@@ -7,9 +7,11 @@ import {
 } from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
+import { sharedNameIds, startDateLabel } from '@/features/habits/display';
 import { logsByDate, periodProgress } from '@/features/habits/goal';
 import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habits/HabitCard';
 import { HABIT_TIME_GROUPS, type HabitTimeOfDay, useHabitMetaMap } from '@/features/habits/habitMeta';
+import { habitGroups, habitTimeGroup, placeHabits } from '@/features/habits/layout';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
 import { habitDayStatus, type HabitKindFilter, habitsTabView, weekdaysLabel } from '@/features/habits/schedule';
 import { routineSteps, WAKE } from '@/features/habits/chain';
@@ -64,15 +66,23 @@ export default function Habits() {
   const dayKind = useDayKind(todayKey);
   // What to list: 전체, or the habits of one kind of day. Only a view: no day's kind changes.
   const [kindFilter, setKindFilter] = useState<HabitKindFilter>('all');
+  const archived = useMemo(() => (data ?? []).filter((habit) => !!habit.archived_at), [data]);
+  // Every live habit in the order it is listed: by time group, each followed by the habits set to start after it
+  // (layout.ts, the same order as 할 일, the routine runs and the widget).
+  const placed = useMemo(
+    () => placeHabits((data ?? []).filter((habit) => !habit.archived_at), (id) => habitMeta[id], archived.map((habit) => habit.id)),
+    [data, archived, habitMeta],
+  );
+  // Two habits with one name are two habits: each row of them also says when it began.
+  const sharedNames = useMemo(() => sharedNameIds(placed.map((entry) => entry.habit)), [placed]);
   const { main: habits, apart: resting } = useMemo(
-    () => habitsTabView((data ?? []).filter((habit) => !habit.archived_at), (habit) => habitMeta[habit.id], todayKey, dayKind, kindFilter),
-    [data, habitMeta, dayKind, todayKey, kindFilter],
+    () => habitsTabView(placed.map((entry) => entry.habit), (habit) => habitMeta[habit.id], todayKey, dayKind, kindFilter),
+    [placed, habitMeta, dayKind, todayKey, kindFilter],
   );
   // Off today only for its weekdays (not for 출근 / 쉬는 날): the section is then 오늘 아닌 습관.
   const offByWeekday = (habit: Habit) => habitApplies(habitMeta[habit.id]?.days, dayKind);
   const restingTitle = kindFilter !== 'all' || resting.some(offByWeekday) ? '오늘 아닌 습관'
     : dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관';
-  const archived = useMemo(() => (data ?? []).filter((habit) => !!habit.archived_at), [data]);
   const details = useHabitDetails(habits);
 
   const habitDateFor = (habit: Habit) => logicalToday(habit.timezone, prefs.dayStartHour).toString();
@@ -97,16 +107,15 @@ export default function Habits() {
     [selectedDayKey, weeklySummary],
   );
 
-  const hasTimeGroups = habits.some((h) => (habitMeta[h.id]?.timeOfDay ?? 'anytime') !== 'anytime');
+  // A habit set to start after another is in that habit's group, right after it; never a row of its own elsewhere.
+  const { groups: timeGroups, timed: hasTimeGroups } = useMemo(() => {
+    const shown = new Set(habits.map((habit) => habit.id));
+    return habitGroups(placed, (habit) => shown.has(habit.id));
+  }, [placed, habits]);
   const groupedHabits = useMemo(() => {
     if (!hasTimeGroups) return [{ key: 'anytime' as HabitTimeOfDay, label: '', icon: 'clock' as const, items: habits }];
-    return HABIT_TIME_GROUPS
-      .map((group) => ({
-        ...group,
-        items: habits.filter((h) => (habitMeta[h.id]?.timeOfDay ?? 'anytime') === group.key),
-      }))
-      .filter((group) => group.items.length > 0);
-  }, [habits, habitMeta, hasTimeGroups]);
+    return timeGroups.map((group) => ({ ...HABIT_TIME_GROUPS.find((item) => item.key === group.key)!, items: group.items }));
+  }, [habits, timeGroups, hasTimeGroups]);
 
   const runnerItems = useMemo<RoutineRunnerItem[]>(() => {
     if (!runnerGroup && !anchor) return [];
@@ -388,7 +397,7 @@ export default function Habits() {
                     <HabitCard
                       key={habit.id} habit={habit} logs={details.get(habit.id)?.logs ?? NO_LOGS} stats={details.get(habit.id)?.stats}
                       meta={habitMeta[habit.id]} date={habitDateFor(habit)} focused={cursor.focusedId === habit.id}
-                      isLast={index === group.items.length - 1} />
+                      isLast={index === group.items.length - 1} sharedName={sharedNames.has(habit.id)} />
                   ))}
                 </SectionCard>
               ))}
@@ -404,7 +413,10 @@ export default function Habits() {
                 {resting.map((habit) => (
                   <Row
                     key={habit.id} icon={offByWeekday(habit) ? 'calendar' : dayKind === 'work' ? 'coffee' : 'briefcase'} label={habit.name}
-                    detail={weekdaysLabel(habitMeta[habit.id]?.weekdays, prefs.startOfWeek) || undefined}
+                    detail={[
+                      sharedNames.has(habit.id) ? startDateLabel(habit.start_date, Number(todayKey.slice(0, 4))) : '',
+                      weekdaysLabel(habitMeta[habit.id]?.weekdays, prefs.startOfWeek),
+                    ].filter(Boolean).join(' · ') || undefined}
                     trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
                     onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
                 ))}
@@ -482,7 +494,7 @@ export default function Habits() {
 
       <RoutineRunner
         key={anchor ? chainRun : runnerGroup}
-        group={anchor ? (anchor === WAKE ? 'morning' : habitMeta[anchor]?.timeOfDay ?? 'anytime') : runnerGroup}
+        group={anchor ? (anchor === WAKE ? 'morning' : habitTimeGroup(anchor, (id) => habitMeta[id], new Set((data ?? []).map((habit) => habit.id)))) : runnerGroup}
         visible={isFocused && !!(anchor || runnerGroup) && runnerItems.length > 0 && !runnerItems.some(i => details.get(i.habit.id)?.logsPending)}
         title={anchor === WAKE ? '기상 후 루틴' : anchor ? '이어지는 루틴' : runnerGroup ? ROUTINE_TITLES[runnerGroup] : '오늘의 루틴'}
         items={runnerItems}
