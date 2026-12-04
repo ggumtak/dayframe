@@ -1,9 +1,9 @@
 import { useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 
 import { Button, Chip, Header, Icon, IconButton, safeBack, Screen, Segmented, Sheet, Txt } from '@/components/ui';
-import { useHabitActions } from '@/data/habits';
+import { useHabitActions, useHabits } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
 import { type HabitMeta, type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
@@ -54,12 +54,22 @@ export default function NewHabit() {
   // Saved beside the habit once it exists, like 습관 상세's 알림.
   const [reminder, setReminder] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  const [sameName, setSameName] = useState(false);
+  const saved = useRef(false);
+  const { data: habits } = useHabits();
   const fromGallery = !!one(params.name);
   const max = cadence === 'weekly' ? 7 : 20;
   const ready = name.trim().length > 0;
 
-  const save = () => {
-    if (!ready) return;
+  const save = (sameNameOk = false) => {
+    // One habit per save: a second tap (or Enter) while the screen closes must not make a second habit.
+    if (!ready || saved.current) return;
+    const trimmed = name.trim();
+    if (!sameNameOk && (habits ?? []).some((habit) => !habit.archived_at && habit.name.trim() === trimmed)) {
+      setSameName(true);
+      return;
+    }
+    saved.current = true;
     const id = actions.create({ name: name.trim(), cadence, target_count: Math.min(target, max), timezone: deviceTimeZone() });
     const meta = {
       after, days, weekdays, app: run.app, appLabel: run.appLabel, minutes: run.minutes, pomodoro: run.pomodoro, timeOfDay: timeOfDay !== 'anytime' ? timeOfDay : undefined, emoji: look.emoji, color: look.color, quote: quote.trim() || undefined,
@@ -112,7 +122,7 @@ export default function NewHabit() {
       }
       return false;
     },
-    { priority: KEY_PRIORITY.screen, enabled: isFocused && !picking },
+    { priority: KEY_PRIORITY.screen, enabled: isFocused && !picking && !sameName },
   );
 
   return (
@@ -131,7 +141,7 @@ export default function NewHabit() {
             </Pressable>
             <TextInput
               value={name} onChangeText={setName} placeholder="습관 이름" placeholderTextColor={colors.textFaint} autoFocus={!fromGallery} maxLength={120}
-              returnKeyType="done" onSubmitEditing={save} accessibilityLabel="습관 이름"
+              returnKeyType="done" onSubmitEditing={() => save()} accessibilityLabel="습관 이름"
               style={[type.body, { flex: 1, minHeight: 52, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.text, paddingHorizontal: space.lg }]} />
           </View>
           {fromGallery ? null : (
@@ -186,9 +196,19 @@ export default function NewHabit() {
             </View>
           </View>
 
-          <Button label="습관 만들기" onPress={save} disabled={!ready} />
+          <Button label="습관 만들기" onPress={() => save()} disabled={!ready} />
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <Sheet visible={sameName} onClose={() => setSameName(false)} title={`‘${name.trim()}’ 습관이 이미 있습니다`}>
+        <View style={{ gap: space.sm }}>
+          <Button label="하나 더 만들기" kind="secondary" onPress={() => {
+            setSameName(false);
+            save(true);
+          }} />
+          <Button label="취소" kind="ghost" onPress={() => setSameName(false)} />
+        </View>
+      </Sheet>
 
       <Sheet visible={picking} onClose={() => setPicking(false)} title="아이콘">
         <View style={{ gap: space.lg }}>
