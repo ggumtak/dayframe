@@ -4,13 +4,14 @@ import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { hideTasks, nextDueAfterComplete, nextPosition, unhideTasks, useTaskActions, withDescendants } from '@/data/tasks';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
-import { dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
+import { dueDate, dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
+import { datePhrase } from '@/lib/occurrences';
 import { josa } from '@/lib/josa';
 import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import { completionPlan } from './completionPlan';
-import { scheduleUndo, timeChangeScope } from './scheduleUndo';
+import { postponeTarget, scheduleUndo, timeChangeScope } from './scheduleUndo';
 import { followersOf } from './taskChain';
 import { taskLinks } from './taskLinks';
 
@@ -239,7 +240,10 @@ export function useTaskFlow() {
   }, [actions]);
 
   const postpone = useCallback((task: Task) => {
-    reschedule(task, logicalToday(task.timezone, getPersonalPrefs().dayStartHour).add({ days: 1 }), undefined, { toastMessage: '내일로 옮겼습니다.' });
+    const today = logicalToday(task.timezone, getPersonalPrefs().dayStartHour);
+    const target = postponeTarget(dueDate(task), today);
+    const word = datePhrase(target, today);
+    reschedule(task, target, undefined, { toastMessage: `${word}${josa(word, '으로/로')} 옮겼습니다.` });
   }, [reschedule]);
 
   const skipOccurrence = useCallback((task: Task) => {
