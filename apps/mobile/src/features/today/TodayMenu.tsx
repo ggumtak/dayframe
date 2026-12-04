@@ -63,8 +63,10 @@ function ChipGroup<T extends string>({ title, options, value, labels, icons, onC
  */
 export function TodayMenu({
   visible, onClose, view, views, onView, grouping, onGrouping, sort, onSort, habitsPosition, onHabitsPosition, hasHabits,
-  onSearch, onPlan, onDefer, onSelect, selecting, onShare,
+  onSearch, onPlan, onDefer, onSelect, selecting, onShare, dayLabel = '오늘',
 }: {
+  /** The day 할 일 shows, as a word (오늘, 내일, 12월 5일), for 공유. */
+  dayLabel?: string;
   visible: boolean;
   onClose: () => void;
   view: TodayView;
@@ -140,7 +142,7 @@ export function TodayMenu({
           </>
         ) : null}
         {onSelect ? <Row icon="check-square" label={selecting ? '선택 취소' : '여러 개 선택'} onPress={run(onSelect)} /> : null}
-        <Row icon="share-2" label="오늘 공유" onPress={run(onShare)} />
+        <Row icon="share-2" label={`${dayLabel} 공유`} onPress={run(onShare)} />
       </ScrollView>
     </Sheet>
   );

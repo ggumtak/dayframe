@@ -116,3 +116,19 @@ test('a drop keeps the places of habits not shown today, and forgets tasks that 
   // Without a previous order nothing is added.
   assert.deepEqual(orderAfterDrop(['a', 'habit:h'], ['habit:h', 'a']), ['habit:h', 'a']);
 });
+
+test('a drop on another day keeps the order of today\'s tasks (one order for every day)', () => {
+  // Today the owner arranged c, a, b; later, on tomorrow (x, y), drags y above x.
+  let saved = orderAfterDrop(['a', 'b', 'c'], ['c', 'a', 'b'], []);
+  const open = new Set(['a', 'b', 'c', 'x', 'y']);
+  saved = orderAfterDrop(['x', 'y'], ['y', 'x'], saved, (key) => open.has(key));
+  assert.deepEqual(saved, ['c', 'a', 'b', 'y', 'x']);
+  assert.ok(['a', 'b', 'c'].every((key) => saved.includes(key)), 'today\'s tasks are remembered');
+  // Today comes back in the order it was left in.
+  assert.deepEqual(keysOf(arrangeTodayEntries(rows('a', 'b', 'c'), [], saved)), ['c', 'a', 'b']);
+  // A task that is gone (completed) is forgotten at the next drop.
+  open.delete('a');
+  saved = orderAfterDrop(['x', 'y'], ['x', 'y'], saved, (key) => open.has(key));
+  assert.ok(!saved.includes('a'));
+  assert.deepEqual(keysOf(arrangeTodayEntries(rows('b', 'c'), [], saved)), ['c', 'b']);
+});

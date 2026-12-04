@@ -27,6 +27,8 @@ export interface LocalStore<T> {
   set: (next: T | ((prev: T) => T)) => void;
   subscribe: (listener: () => void) => () => void;
   useValue: () => T;
+  /** Whether the stored value has been read (or replaced): before that `useValue` gives `initial`. */
+  useHydrated: () => boolean;
   reset: () => Promise<void>;
   /** Re-reads AsyncStorage and updates in-memory state (e.g. after restoring a backup). */
   reload: () => Promise<void>;
@@ -91,6 +93,8 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
       .then((raw) => {
         if (gen !== resetGeneration) return;
         hydrated = true;
+        // Listeners hear of it once the value below is in place (a microtask runs after this handler).
+        void Promise.resolve().then(notify);
         if (raw === null) {
           if (changedBeforeLoad && mergeOnHydrate) {
             recordStorage.setItem(key, serialize(value)).catch(() => {});
@@ -120,7 +124,9 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
         notify();
       })
       .catch(() => {
-        if (gen === resetGeneration) hydrated = true;
+        if (gen !== resetGeneration) return;
+        hydrated = true;
+        notify();
       });
   };
 
@@ -191,7 +197,13 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     }
   };
 
-  const store: LocalStore<T> = { get, set, subscribe, useValue, reset, reload };
+  const getHydrated = () => hydrated;
+  const useHydrated = (): boolean => {
+    ensureLoaded();
+    return useSyncExternalStore(subscribe, getHydrated, getHydrated);
+  };
+
+  const store: LocalStore<T> = { get, set, subscribe, useValue, useHydrated, reset, reload };
   if (accountScoped) {
     onRecordChange(key, raw => {
       resetGeneration += 1;

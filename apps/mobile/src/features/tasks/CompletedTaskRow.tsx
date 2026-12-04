@@ -6,6 +6,7 @@ import { Icon, SelectBox, Txt, useRowBackground } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { hideTasks, unhideTasks, useTaskActions, withDescendants } from '@/data/tasks';
+import { deferDelete } from '@/features/tasks/pendingDeletes';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import type { Task } from '@/lib/shared';
@@ -153,15 +154,15 @@ export function useCompletedEntryActions() {
     const plan = { ...planned, hiddenIds: [...new Set([...planned.hiddenIds, ...alsoHide])] };
     if (plan.hiddenIds.length) hideTasks(plan.hiddenIds);
     if (plan.dismissKeys.length) dismissCompletions(plan.dismissKeys);
+    const pending = deferDelete(plan.rootIds, actions.remove);
     showToast(completedDeleteMessage(entries.length), {
       actionLabel: '실행 취소',
       onAction: () => {
+        pending.undo();
         if (plan.hiddenIds.length) unhideTasks(plan.hiddenIds);
         if (plan.dismissKeys.length) restoreDismissedCompletions(plan.dismissKeys);
       },
-      onDismiss: () => {
-        for (const id of plan.rootIds) actions.remove(id);
-      },
+      onDismiss: pending.commit,
     });
   }, [actions]);
 

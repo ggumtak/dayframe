@@ -23,7 +23,9 @@ import { countByDate } from '@/lib/occurrences';
 import { type Habit, type HabitLog, nextOccurrence, type Task } from '@/lib/shared';
 
 import { type HabitReminderInfo, listenForReminders, requestReminderPermission, syncReminders } from './notify';
-import { useReminderOverrides } from './overrides';
+import { useFinishPendingDeletes } from '@/features/tasks/pendingDeletes';
+
+import { useReminderOverrides, useReminderOverridesReady } from './overrides';
 import { useReminderSettings } from './settings';
 
 type AlertHabit = WidgetHabit & { status: HabitDayStatus; offDates: string[] };
@@ -71,6 +73,8 @@ function focusFigures(
  * holds and the home-screen widgets. Renders nothing.
  */
 export function BackgroundSync() {
+  // Deletes an earlier run left waiting behind an undo toast are finished now (tasks/pendingDeletes).
+  useFinishPendingDeletes();
   const { tasks, children } = useTaskIndex();
   // Nothing is synced until the task list has really loaded; an empty list would withdraw every alert.
   const loaded = useTasks().data !== undefined;
@@ -79,6 +83,9 @@ export function BackgroundSync() {
   const doneTodayItems = useDoneToday();
   const settings = useReminderSettings();
   const overrides = useReminderOverrides();
+  // Alerts are planned only from the saved timing: from the empty default before it is read, a cold start would
+  // schedule every task's alert at the default lead.
+  const overridesReady = useReminderOverridesReady();
   const { data: allHabits } = useHabits();
   const habitMeta = useHabitMetaMap();
   // The widget lists them as the 습관 tab does: by time group, each habit followed by the ones set to start after it.
@@ -127,7 +134,7 @@ export function BackgroundSync() {
   });
 
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || !overridesReady) return;
     const timer = setTimeout(() => {
       const {
         tasks: list, children: kids, subtaskProgress: progressMap, projects: groups, doneToday: doneInfo,
@@ -172,7 +179,7 @@ export function BackgroundSync() {
       }, { overrides: own, habits: habitAlerts });
     }, 800);
     return () => clearTimeout(timer);
-  }, [loaded, signature]);
+  }, [loaded, overridesReady, signature]);
 
   // Widget quick adds that could not reach the server are sent once the app has a signed-in task list.
   useEffect(() => {

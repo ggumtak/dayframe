@@ -18,6 +18,7 @@ import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
+import { RepeatPreview } from '@/features/tasks/RepeatPreview';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
@@ -26,7 +27,7 @@ import { weekDays, weekRangeLabel } from '@/features/tasks/weekNav';
 import { TaskSelectionContext, useTaskSelection, useTaskSelectionContext } from '@/features/tasks/useTaskSelection';
 import { useMinute } from '@/lib/clock';
 import {
-  deviceTimeZone, dueDate, formatDate, formatTime, logicalToday, Temporal, weekdayName,
+  deviceTimeZone, dueDate, formatDate, logicalToday, Temporal, weekdayName,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { gridColumns } from '@/lib/layout';
@@ -532,7 +533,7 @@ export default function Upcoming() {
                     action={Temporal.PlainDate.compare(date, now) >= 0 ? <AddButton date={date} onPress={() => addOn(date)} /> : undefined}>
                     {day.real.length ? <TaskRows model={model} tasks={day.real} hideDate focusedTaskId={weekCursor.focusedId} /> : null}
                     {day.previews.map((task, index) => (
-                      <Preview key={task.id + '-' + day.key} task={task} timeFormat={prefs.timeFormat} isLast={index === day.previews.length - 1} />
+                      <RepeatPreview key={task.id + '-' + day.key} task={task} timeFormat={prefs.timeFormat} isLast={index === day.previews.length - 1} />
                     ))}
                   </SectionCard>
                 );
@@ -589,9 +590,6 @@ const styles = StyleSheet.create({
   calendarCard: { paddingHorizontal: space.xs, paddingVertical: space.xs },
   addBtn: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', marginRight: -space.sm },
   monthBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: CARD_INSET + space.lg, paddingVertical: space.sm },
-  preview: { flexDirection: 'row', alignItems: 'flex-start', paddingLeft: space.lg },
-  previewIcon: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center', marginTop: 12, marginRight: space.md },
-  previewBody: { flex: 1, gap: 3, paddingVertical: 11, paddingRight: space.lg, borderBottomWidth: StyleSheet.hairlineWidth },
   // A day with nothing on it: one quiet line on the canvas between the cards, no card of its own.
   freeDay: { flexDirection: 'row', alignItems: 'center', minHeight: 36, paddingLeft: CARD_INSET + space.lg, paddingRight: CARD_INSET + space.sm },
   day: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 4 },
@@ -599,26 +597,6 @@ const styles = StyleSheet.create({
   dotRow: { flexDirection: 'row', gap: 2, height: 4, alignItems: 'center' },
   dot: { width: 4, height: 4, borderRadius: 2 },
 });
-
-/** One task as it will fall on a later date of its repeat: shown for planning, opened to edit the task. */
-function Preview({ task, timeFormat, isLast }: { task: Task; timeFormat: TimeFormat; isLast?: boolean }) {
-  const { colors } = useTheme();
-  const at = task.due_at && !task.all_day ? Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone) : null;
-  return (
-    <Pressable
-      accessibilityRole="button" accessibilityLabel={task.title + ' 반복 예정'}
-      onPress={() => router.push({ pathname: '/task/[id]', params: { id: task.id } })}
-      style={({ pressed }) => [styles.preview, { opacity: pressed ? 0.6 : 1 }]}>
-      <View style={[styles.previewIcon, { borderColor: colors.border }]}>
-        <Icon name="repeat" size={11} color={colors.textFaint} />
-      </View>
-      <View style={[styles.previewBody, { borderBottomColor: colors.border }, isLast && { borderBottomWidth: 0 }]}>
-        <Txt tone="muted" numberOfLines={1}>{task.title}</Txt>
-        {at ? <Txt variant="small" tone="faint" tabular>{formatTime(at.hour * 60 + at.minute, timeFormat)}</Txt> : null}
-      </View>
-    </Pressable>
-  );
-}
 
 /**
  * A month at a glance. Density dots mark workload per day (repeats included); swipe left/right to change months.
@@ -809,7 +787,7 @@ function MonthView({
                 action={<AddButton date={date} onPress={() => onAdd(date)} />}>
                 {entry.real.length ? <TaskRows model={model} tasks={entry.real} hideDate focusedTaskId={cursor.focusedId} /> : null}
                 {entry.previews.map((task, index) => (
-                  <Preview key={task.id + '-' + key} task={task} timeFormat={timeFormat} isLast={index === entry.previews.length - 1} />
+                  <RepeatPreview key={task.id + '-' + key} task={task} timeFormat={timeFormat} isLast={index === entry.previews.length - 1} />
                 ))}
                 {entry.real.length + entry.previews.length === 0 ? (
                   <Txt variant="small" tone="muted" style={{ paddingHorizontal: space.lg, paddingVertical: space.sm }}>이 날은 예정된 할 일이 없습니다.</Txt>

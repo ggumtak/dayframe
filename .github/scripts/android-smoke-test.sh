@@ -93,6 +93,14 @@ alert_failure=""
 grep -q "DAYFRAME_SELF_CHECK_BACKGROUND ok" "$out/logcat.txt" || alert_failure="The on-device alert and widget check did not pass."
 [[ -n "$alert_failure" ]] || grep -q "Dayframe 알림 점검" "$out/notifications.txt" || alert_failure="The test alert is not in the notification shade."
 [[ -n "$alert_failure" ]] || grep -q "com.ggumtak.dayframe" "$out/appwidget.txt" || alert_failure="The home-screen widget is not registered."
+# When the alert did not show, keep what decides how its alarm was set: whether the app may set exact alarms (else
+# expo-notifications falls back to an inexact one, which Android may hold back for minutes) and the alarm queue.
+if [[ -n "$alert_failure" ]]; then
+  adb shell cmd appops get "$package" SCHEDULE_EXACT_ALARM > "$out/exact-alarm.txt" 2>&1 || true
+  adb shell dumpsys alarm > "$out/alarms.txt" 2>&1 || true
+  echo "Exact alarms: $(tr -d '\r' < "$out/exact-alarm.txt" | head -1)"
+  grep -B2 -A6 "$package" "$out/alarms.txt" | head -30 || true
+fi
 echo "--- Widget providers"
 grep -A2 "com.ggumtak.dayframe" "$out/appwidget.txt" | head -6 || true
 
