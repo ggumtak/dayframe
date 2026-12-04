@@ -14,7 +14,9 @@ import type { Habit, HabitLog } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import guard from '../../../modules/focus-app-guard';
-import { IDLE_RUN, parseRunState, type PlanHabit, runClockSeconds, type RunState, runSteps, type RunStep } from './plan';
+import {
+  allOpenRunSteps, IDLE_RUN, parseRunState, type PlanHabit, runClockSeconds, type RunState, runSteps, type RunStep,
+} from './plan';
 import { routineApps } from './store';
 
 /** True on an APK that has the routine engine (2.2.0 and later). */
@@ -134,13 +136,23 @@ export function stepsFrom(habitId: string): RunStep[] {
   return runSteps(habitId, planHabits());
 }
 
-/** Starts a run at `habitId`. False, with a message on screen, when nothing could be started. */
-export function startRoutineRun(habitId: string): boolean {
+/** IDs of steps known to be currently running or queued in the active run. */
+export function queuedRoutineIds(run: RunState): Set<string> {
+  const ids = new Set<string>();
+  if (!run.active) return ids;
+  ids.add(run.id);
+  const currentIdx = activeSteps.findIndex((step) => step.id === run.id);
+  if (currentIdx >= 0) {
+    for (const step of activeSteps.slice(currentIdx)) ids.add(step.id);
+  }
+  return ids;
+}
+
+function launchRunSteps(steps: RunStep[]): boolean {
   if (!guard?.routineStart) {
     showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
     return false;
   }
-  const steps = stepsFrom(habitId);
   if (!steps.length) {
     showToast('오늘 할 루틴이 남아 있지 않아요.');
     return false;
@@ -161,6 +173,76 @@ export function startRoutineRun(habitId: string): boolean {
     });
   }
   return true;
+}
+
+/** Starts a run at `habitId`. False, with a message on screen, when nothing could be started. */
+export function startRoutineRun(habitId: string): boolean {
+  if (!guard?.routineStart) {
+    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
+    return false;
+  }
+  return launchRunSteps(stepsFrom(habitId));
+}
+
+/** Starts all open routines today in display order as one continuous native run. */
+export function startAllOpenRoutines(): boolean {
+  if (!guard?.routineStart) {
+    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
+    return false;
+  }
+  return launchRunSteps(allOpenRunSteps(planHabits()));
+}
+
+/**
+ * Appends `habitId` (and its chain) to the end of the active native run with zero interruption to the current step,
+ * timer, or Do Not Disturb state.
+ */
+export function appendRoutineRun(habitId: string): boolean {
+  if (!guard?.routineAppend) {
+    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
+    return false;
+  }
+  const steps = stepsFrom(habitId);
+  if (!steps.length) {
+    showToast('오늘 할 루틴이 남아 있지 않아요.');
+    return false;
+  }
+  const currentIdx = state.active ? activeSteps.findIndex((step) => step.id === state.id) : -1;
+  const queuedIds = queuedRoutineIds(state);
+  const toAdd = state.active ? steps.filter((step) => !queuedIds.has(step.id)) : steps;
+  if (state.active && !toAdd.length) {
+    showToast('이미 이어서 실행할 목록에 들어 있어요.');
+    return false;
+  }
+  const prevTotal = state.active ? state.total : 0;
+  followAllowedApps();
+  try {
+    guard.routineAppend(JSON.stringify(steps));
+  } catch {
+    showToast('루틴을 이어 붙이지 못했어요.', { tone: 'error' });
+    return false;
+  }
+  if (!state.active) {
+    activeSteps = steps;
+  } else if (currentIdx >= 0) {
+    activeSteps = [...activeSteps, ...toAdd];
+  }
+  refreshRun();
+  if (prevTotal > 0 && state.active && state.total === prevTotal) {
+    showToast('이미 이어서 실행할 목록에 들어 있어요.');
+    return false;
+  }
+  const name = steps[0].name;
+  showToast(`‘${name}’ 루틴을 뒤에 이어 붙였어요.`);
+  return true;
+}
+
+/**
+ * Switches immediately to `habitId` (and its chain) without ending the run first, so Do Not Disturb / quiet mode
+ * stays continuously active across the transition.
+ */
+export function switchRoutineRun(habitId: string): boolean {
+  return startRoutineRun(habitId);
 }
 
 export function finishRunStep(): void {

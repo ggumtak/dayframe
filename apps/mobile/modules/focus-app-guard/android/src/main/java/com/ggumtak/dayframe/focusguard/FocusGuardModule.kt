@@ -74,6 +74,9 @@ class FocusGuardModule : Module() {
     Function("routineStart") { stepsJson: String, allowed: List<String> ->
       RoutineEngine.start(context, stepsJson, allowed)
     }
+    Function("routineAppend") { stepsJson: String ->
+      RoutineEngine.appendSteps(context, stepsJson)
+    }
     Function("routineAllow") { allowed: List<String> ->
       RoutineEngine.setCommon(context, allowed)
     }
@@ -97,6 +100,22 @@ class FocusGuardModule : Module() {
     // The focus stretch in progress ends at this instant (0: none, paused, or on a break).
     Function("setFocusQuietUntil") { until: Double ->
       QuietController.setFocusUntil(context, until.toLong())
+    }
+    // Keep notifications quiet until today's remaining routines are done (0: off, done, or long break).
+    Function("setDayQuietUntil") { until: Double ->
+      QuietController.setDayQuietUntil(context, until.toLong())
+    }
+    // Keep chosen apps blocked until today's remaining routines are done (0: off, done, or long break).
+    Function("setDayBlockUntil") { until: Double ->
+      val now = System.currentTimeMillis()
+      val raw = until.toLong()
+      val capped = if (raw <= now) 0L else minOf(raw, now + GuardRules.DAY_LOCK_MAX_MS)
+      val prefs = guardPrefs(context)
+      if (prefs.getLong("dayBlockUntil", 0L) != capped) {
+        prefs.edit().putLong("dayBlockUntil", capped).apply()
+        runCatching { GuardLog.mark(context, now, if (capped > 0L) "DAY_BLOCK until $capped" else "DAY_BLOCK none") }
+      }
+      if (capped == 0L) FocusGuardService.dismissBlock()
     }
     Function("routineDone") {
       RoutineEngine.completeCurrent(context)

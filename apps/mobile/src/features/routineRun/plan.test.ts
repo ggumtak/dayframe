@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { WAKE } from '../habits/chain.ts';
 import {
-  followingCounts, IDLE_RUN, parseDone, parseRunState, routineBarChoices, runClockSeconds, runPhaseLabel, runSteps, stepLabel, stepLengthLabel, WAKE_ANCHOR,
+  allOpenRunSteps, followingCounts, IDLE_RUN, parseDone, parseRunState, routineBarChoices, runClockSeconds, runPhaseLabel, runSteps, stepLabel, stepLengthLabel, WAKE_ANCHOR,
 } from './plan.ts';
 
 test('a run goes from the chosen routine down its chain, passing over what is not open today', () => {
@@ -31,6 +31,22 @@ test('a run goes from the chosen routine down its chain, passing over what is no
   // A loop made by two phones at once ends instead of running forever.
   const loop = [{ id: 'a', name: 'a', after: 'b', open: true }, { id: 'b', name: 'b', after: 'a', open: true }];
   assert.deepEqual(runSteps('a', loop).map((step) => step.id), ['a', 'b']);
+});
+
+test('allOpenRunSteps chains every open habit in display order without duplicates', () => {
+  const habits = [
+    { id: 'meditate', name: '명상하기', minutes: 10, open: true },
+    { id: 'gym', name: '헬스장', open: false },
+    { id: 'write', name: '글쓰기', app: 'com.notes', pomodoro: { focus: 25, rest: 5, rounds: 2 }, open: true },
+    { id: 'meditate', name: '명상하기', minutes: 10, open: true },
+    { id: 'read', name: '독서', open: true },
+  ];
+  assert.deepEqual(allOpenRunSteps(habits), [
+    { id: 'meditate', name: '명상하기', app: '', seconds: 600 },
+    { id: 'write', name: '글쓰기', app: 'com.notes', seconds: 0, focus: 1500, rest: 300, rounds: 2 },
+    { id: 'read', name: '독서', app: '', seconds: 0 },
+  ]);
+  assert.deepEqual(allOpenRunSteps([{ id: 'gym', name: '헬스장', open: false }]), []);
 });
 
 test('lengths read naturally', () => {

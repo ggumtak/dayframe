@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { Button, Card, Chip, Header, Icon, IconButton, safeBack, Screen, Txt } from '@/components/ui';
+import { Button, Card, Chip, Divider, Header, Icon, IconButton, safeBack, Screen, Txt } from '@/components/ui';
 import { QuietSetting } from '@/features/focusGuard/QuietSetting';
 import { apps, guard, guardSettings, scopes } from '@/features/focusGuard/settings';
 import { useScreenContext } from '@/features/keyboard';
 import { AppPickerSheet } from '@/features/routineRun/AppPicker';
 import { routineApps } from '@/features/routineRun/store';
+import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
+import { ToggleRow } from '@/features/settings/SettingsKit';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, space, useTheme } from '@/theme';
@@ -27,6 +29,7 @@ export default function FocusBlock() {
   const { colors } = useTheme();
   useScreenContext('settings');
   const settings = guardSettings.useValue();
+  const { focusBlockUntilRoutinesDone } = usePersonalPrefs();
   const [enabled, setEnabled] = useState(() => guard?.isEnabled() ?? false);
   const allowed = routineApps.useValue();
   const [picking, setPicking] = useState(false);
@@ -113,6 +116,14 @@ export default function FocusBlock() {
             ))}
           </View>
           <Txt variant="small" tone="muted">뽀모도로는 짧은 휴식까지 유지되고, 긴 휴식·종료 시 풀려요.</Txt>
+          <Divider />
+          <ToggleRow
+            label="오늘 루틴 완료까지 계속 차단"
+            value={focusBlockUntilRoutinesDone}
+            description={focusBlockUntilRoutinesDone
+              ? '오늘 루틴을 다 마칠 때까지 차단해요 (긴 휴식 제외).'
+              : '뽀모도로·루틴을 실행할 때만 차단해요.'}
+            onValueChange={(next) => setPersonalPrefs({ focusBlockUntilRoutinesDone: next })} />
         </Card>
 
         <Section title="허용 앱 · 집중 · 루틴 중 알림" />

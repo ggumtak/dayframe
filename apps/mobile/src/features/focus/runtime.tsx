@@ -1,6 +1,6 @@
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform, View } from 'react-native';
 
 import { Button, Sheet, Txt } from '@/components/ui';
@@ -37,6 +37,7 @@ import { dnd } from '@/features/focusDnd/native';
 import { quietDeadline } from '@/features/focusGuard/quietDeadline';
 import { guardDeadline } from '@/features/focusGuard/deadline';
 import { guard, guardSettings } from '@/features/focusGuard/settings';
+import { useRoutineLockSync } from '@/features/focusGuard/useRoutineLockSync';
 
 import { type FocusRestState, restStore } from './rest';
 import { TaskFocusCompletion } from './TaskFocusCompletion';
@@ -250,6 +251,12 @@ interface PendingTaskComplete {
   completedAt: number;
 }
 
+/** Syncs day-long routine locks without re-running habit queries on FocusRuntimeProvider's 500ms clock ticks. */
+const RoutineLockBridge = memo(function RoutineLockBridge({ onLongBreak }: { onLongBreak: boolean }) {
+  useRoutineLockSync(onLongBreak);
+  return null;
+});
+
 export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const { data: sessions } = useFocusSessions();
   const { data: habits } = useHabits();
@@ -291,6 +298,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const isRunningStopwatch = !!running && running.planned_seconds === STOPWATCH_MAX_SECONDS;
   const breakEndsAt = rest?.endsAt ?? null;
   const onBreak = !running && breakEndsAt !== null;
+  const onLongBreak = onBreak && rest?.long === true && breakEndsAt > now;
   const isActive = !!running || onBreak;
   const ticking = (!!running && !isPaused) || onBreak;
 
@@ -1089,6 +1097,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     <FocusStatusContext.Provider value={statusValue}>
       <FocusClockContext.Provider value={clockValue}>
         {children}
+        <RoutineLockBridge onLongBreak={onLongBreak} />
         {linkedTaskId && linkedSince ? (
           <TaskFocusCompletion taskId={linkedTaskId} startedAt={linkedSince} onComplete={finishLinkedTask} />
         ) : null}

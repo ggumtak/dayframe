@@ -171,6 +171,51 @@ internal object RoutineEngine {
     begin(app)
   }
 
+  private fun stepsToJson(list: List<RoutineStep>): String {
+    val array = JSONArray()
+    for (step in list) {
+      val item = JSONObject()
+        .put("id", step.id)
+        .put("name", step.name)
+        .put("app", step.app ?: "")
+        .put("seconds", step.seconds)
+      if (step.pomodoro) {
+        item.put("focus", step.focus).put("rest", step.rest).put("rounds", step.rounds)
+      }
+      array.put(item)
+    }
+    return array.toString()
+  }
+
+  /**
+   * Appends routines to the active run without interrupting the current step, timer, or quiet mode.
+   * Upcoming steps already queued with the same id are deduplicated.
+   */
+  @Synchronized
+  fun appendSteps(context: Context, stepsJson: String) {
+    val app = context.applicationContext
+    load(app)
+    val parsed = parseSteps(stepsJson)
+    if (parsed.isEmpty()) return
+    if (!isActive(app)) {
+      start(app, stepsJson, common.toList())
+      return
+    }
+    val queuedIds = steps.drop(index).mapTo(mutableSetOf()) { it.id }
+    val toAdd = mutableListOf<RoutineStep>()
+    for (step in parsed) {
+      if (queuedIds.add(step.id)) toAdd.add(step)
+    }
+    if (toAdd.isEmpty()) return
+    steps = steps + toAdd
+    prefs(app).edit().putString("steps", stepsToJson(steps)).apply()
+    current()?.let { showNotification(app, it) }
+    FocusGuardService.refresh()
+    syncQuiet(app)
+    runCatching { GuardLog.mark(app, System.currentTimeMillis(), "ROUTINE_APPEND +${toAdd.size} total=${steps.size}") }
+    runCatching { onChange?.invoke() }
+  }
+
   /**
    * The 허용 앱 list changed, or finished loading (the app reads it from storage only after it starts). Kept with or
    * without a run, for focus sessions' notifications; a run in progress follows it at once.

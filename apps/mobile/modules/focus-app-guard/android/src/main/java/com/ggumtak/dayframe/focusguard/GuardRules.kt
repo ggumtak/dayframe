@@ -26,13 +26,14 @@ internal data class RunGuard(
   val userAllowed: Set<String> = emptySet(),
 )
 
-/** The chosen apps closed during a pomodoro (`focusUntil`) or a chosen routine of the habit runner (`routine`). */
+/** The chosen apps closed during a pomodoro (`focusUntil`), a chosen routine (`routine`), or while today's routines remain (`dayBlockUntil`). */
 internal data class BlockList(
   val apps: Set<String>,
   val scopes: Set<String>,
   val focusUntil: Long,
   val routine: String,
   val routineUntil: Long,
+  val dayBlockUntil: Long = 0L,
 )
 
 /**
@@ -178,6 +179,9 @@ internal object GuardRules {
   /** The longest a focus stretch keeps notifications quiet: a stopwatch's 8-hour ceiling, plus room for pauses. */
   const val FOCUS_QUIET_MAX_MS = 9 * 60 * 60_000L
 
+  /** The longest a "until today's routines are done" lock is taken at its word, so a killed app cannot lock past the day. */
+  const val DAY_LOCK_MAX_MS = 24 * 60 * 60_000L
+
   /**
    * Helper screens that no intent query finds on every phone (AOSP / Pixel and Samsung), kept in this one place.
    * Most are not launchable and so never closed anyway; they are listed so the rule reads the same everywhere.
@@ -282,6 +286,7 @@ internal object GuardRules {
     if (block.routine.isNotEmpty() && block.routine in block.scopes && input.now < block.routineUntil) {
       return GuardVerdict(GuardDecision.BLOCK, "routine-" + block.routine)
     }
+    if (input.now < block.dayBlockUntil) return GuardVerdict(GuardDecision.BLOCK, "routines-pending")
     return GuardVerdict(GuardDecision.ALLOW, "nothing-running")
   }
 

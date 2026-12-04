@@ -45,7 +45,7 @@ const readStuck = (): boolean => {
  * through Do Not Disturb); without the second it falls back to putting notifications away, and says so.
  */
 export function QuietSetting() {
-  const { focusQuiet, focusQuietBreaks } = usePersonalPrefs();
+  const { focusQuiet, focusQuietBreaks, focusQuietUntilRoutinesDone } = usePersonalPrefs();
   const [listening, setListening] = useState(() => guard?.listenerEnabled?.() ?? false);
   // Allowed in 알림 접근 is not the same as connected; an older app build cannot tell, so it counts as connected.
   const [connected, setConnected] = useState(() => guard?.listenerConnected?.() ?? true);
@@ -99,12 +99,20 @@ export function QuietSetting() {
           }} />
       ) : null}
       {focusQuiet === 'off' ? null : (
-        <ToggleRow
-          label="휴식 · 일시정지 중에도 숨기기" value={focusQuietBreaks}
-          description={focusQuietBreaks
-            ? '휴식과 일시정지(최대 1시간) 중에도 알림을 숨겨요.'
-            : '휴식과 일시정지 중에는 알림이 평소대로 와요.'}
-          onValueChange={(next) => setPersonalPrefs({ focusQuietBreaks: next })} />
+        <>
+          <ToggleRow
+            label="휴식 · 일시정지 중에도 숨기기" value={focusQuietBreaks}
+            description={focusQuietBreaks
+              ? '휴식과 일시정지(최대 1시간) 중에도 알림을 숨겨요.'
+              : '휴식과 일시정지 중에는 알림이 평소대로 와요.'}
+            onValueChange={(next) => setPersonalPrefs({ focusQuietBreaks: next })} />
+          <ToggleRow
+            label="오늘 루틴 완료까지 유지" value={focusQuietUntilRoutinesDone}
+            description={focusQuietUntilRoutinesDone
+              ? '오늘 예정된 루틴을 다 마칠 때까지 알림 숨김을 유지해요.'
+              : '집중이나 루틴을 실행할 때만 알림을 숨겨요.'}
+            onValueChange={(next) => setPersonalPrefs({ focusQuietUntilRoutinesDone: next })} />
+        </>
       )}
       {focusQuiet !== 'off' && guard?.openZenSettings ? (
         <LinkRow

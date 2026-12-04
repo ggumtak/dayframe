@@ -92,6 +92,10 @@ export interface PersonalPrefs {
   focusQuiet: FocusQuiet;
   /** 휴식 · 일시정지 중에도 숨기기: `focusQuiet` lasts the whole focus session, through pauses (capped) and breaks. */
   focusQuietBreaks: boolean;
+  /** 오늘 루틴 완료까지 유지: keeps `focusQuiet` active while any of today's routines remain open (except long break). */
+  focusQuietUntilRoutinesDone: boolean;
+  /** 오늘 루틴 완료까지 계속 차단: blocks chosen apps while any of today's routines remain open (except long break). */
+  focusBlockUntilRoutinesDone: boolean;
   /**
    * The sound as a focus round or a break ends: a soft chime at media volume with earphones only, the
    * notification sound, or none.
@@ -124,6 +128,8 @@ export const DEFAULT_PERSONAL_PREFS: PersonalPrefs = {
   focusDnd: true,
   focusQuiet: 'hide',
   focusQuietBreaks: false,
+  focusQuietUntilRoutinesDone: false,
+  focusBlockUntilRoutinesDone: false,
   focusSound: 'earphones',
   focusOverlay: true,
   singleKeyShortcuts: true,
@@ -211,6 +217,14 @@ export function normalizePersonalPrefs(value: unknown): PersonalPrefs {
     focusDnd: bool(source.focusDnd, DEFAULT_PERSONAL_PREFS.focusDnd),
     focusQuiet: oneOf(source.focusQuiet, FOCUS_QUIET_MODES, DEFAULT_PERSONAL_PREFS.focusQuiet),
     focusQuietBreaks: bool(source.focusQuietBreaks, DEFAULT_PERSONAL_PREFS.focusQuietBreaks),
+    focusQuietUntilRoutinesDone: bool(
+      source.focusQuietUntilRoutinesDone,
+      DEFAULT_PERSONAL_PREFS.focusQuietUntilRoutinesDone,
+    ),
+    focusBlockUntilRoutinesDone: bool(
+      source.focusBlockUntilRoutinesDone,
+      DEFAULT_PERSONAL_PREFS.focusBlockUntilRoutinesDone,
+    ),
     focusSound: oneOf(source.focusSound, FOCUS_SOUNDS, DEFAULT_PERSONAL_PREFS.focusSound),
     focusOverlay: bool(source.focusOverlay, DEFAULT_PERSONAL_PREFS.focusOverlay),
     singleKeyShortcuts: bool(source.singleKeyShortcuts, DEFAULT_PERSONAL_PREFS.singleKeyShortcuts),
@@ -239,7 +253,10 @@ export function mergePersonalPrefs(current: PersonalPrefs, patch: Partial<Person
 export const PREF_GROUPS = {
   today: ['dayStartHour', 'startOfWeek', 'timeFormat', 'todayHabitsPosition', 'todayBadgeMode'],
   gestures: ['quickAddDefaultProjectId', 'quickAddKeepOpen', 'quickAddPresets', 'swipeLeft', 'swipeRightPrimary', 'swipeRightSecondary'],
-  focus: ['focusDailyGoalMinutes', 'focusKeepAwake', 'focusQuiet', 'focusQuietBreaks', 'focusSound', 'focusOverlay'],
+  focus: [
+    'focusDailyGoalMinutes', 'focusKeepAwake', 'focusQuiet', 'focusQuietBreaks',
+    'focusQuietUntilRoutinesDone', 'focusBlockUntilRoutinesDone', 'focusSound', 'focusOverlay',
+  ],
   appearance: ['density'],
   tabBar: ['startupTab'],
   keyboard: ['singleKeyShortcuts'],

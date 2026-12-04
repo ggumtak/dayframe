@@ -34,6 +34,13 @@ function childrenMap(habits: readonly PlanHabit[]): Map<string, PlanHabit[]> {
   return children;
 }
 
+function toRunStep(habit: PlanHabit): RunStep {
+  const pomodoro = habit.pomodoro ? normalizePomodoro(habit.pomodoro) : null;
+  return pomodoro
+    ? { id: habit.id, name: habit.name, app: habit.app ?? '', seconds: 0, focus: pomodoro.focus * 60, rest: pomodoro.rest * 60, rounds: pomodoro.rounds ?? 0 }
+    : { id: habit.id, name: habit.name, app: habit.app ?? '', seconds: Math.max(0, Math.round((habit.minutes ?? 0) * 60)) };
+}
+
 /**
  * The routines a run goes through when started at `startId`: that habit, then whatever is set to start after
  * it, and so on down the chain. Habits that are not open today are passed over, but the chain goes on through
@@ -48,15 +55,25 @@ export function runSteps(startId: string, habits: readonly PlanHabit[]): RunStep
     const habit = byId.get(id);
     if (!habit || seen.has(id)) return;
     seen.add(id);
-    if (habit.open) {
-      const pomodoro = habit.pomodoro ? normalizePomodoro(habit.pomodoro) : null;
-      steps.push(pomodoro
-        ? { id: habit.id, name: habit.name, app: habit.app ?? '', seconds: 0, focus: pomodoro.focus * 60, rest: pomodoro.rest * 60, rounds: pomodoro.rounds ?? 0 }
-        : { id: habit.id, name: habit.name, app: habit.app ?? '', seconds: Math.max(0, Math.round((habit.minutes ?? 0) * 60)) });
-    }
+    if (habit.open) steps.push(toRunStep(habit));
     for (const next of children.get(id) ?? []) visit(next.id);
   };
   visit(startId);
+  return steps;
+}
+
+/**
+ * All open habits today in display order as a single continuous run (deduplicated by id).
+ * Used for "오늘 남은 루틴 모두 연속 실행".
+ */
+export function allOpenRunSteps(habits: readonly PlanHabit[]): RunStep[] {
+  const steps: RunStep[] = [];
+  const seen = new Set<string>();
+  for (const habit of habits) {
+    if (!habit.open || seen.has(habit.id)) continue;
+    seen.add(habit.id);
+    steps.push(toRunStep(habit));
+  }
   return steps;
 }
 
