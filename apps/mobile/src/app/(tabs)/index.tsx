@@ -470,7 +470,8 @@ export default function Today() {
 
   const addAt = (minutes: number) => {
     const clock = String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
-    quickAdd.open({ dueToday: true, dueDate: isToday ? undefined : dayIso, initialText: clock + ' ' });
+    // The slot's day, today included: a time already past today stays today rather than becoming tomorrow.
+    quickAdd.open({ dueToday: true, dueDate: dayIso, initialText: clock + ' ' });
   };
 
   const rescheduleOnTimeline = (task: Task, minutes: number) => {
