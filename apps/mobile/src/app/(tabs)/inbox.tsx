@@ -1025,7 +1025,8 @@ export default function Inbox() {
             }} />
         ) : null}
         <Row
-          icon="sliders" label="보기 옵션" detail={sort !== 'manual' ? sortLabels[sort] : undefined}
+          icon="sliders" label="보기 옵션"
+          detail={activeSavedFilter && sort === 'manual' ? sortLabels.schedule : sort !== 'manual' ? sortLabels[sort] : undefined}
           onPress={() => {
             setListMenu(false);
             setPickingSort(true);
@@ -1230,12 +1231,14 @@ export default function Inbox() {
       </Sheet>
 
       <Sheet visible={pickingSort} onClose={() => setPickingSort(false)} title="보기 옵션">
-        {(['manual', 'smart', 'schedule', 'priority', 'title'] as SortMode[]).map((option) => (
+        {/* A saved filter mixes lists, so it has no order of its own to drag: 직접 정렬 is not offered there, and the
+            schedule order it then shows is the one checked. */}
+        {(['manual', 'smart', 'schedule', 'priority', 'title'] as SortMode[]).filter((option) => !(activeSavedFilter && option === 'manual')).map((option) => (
           <Row
             key={option}
             icon={option === 'manual' ? 'menu' : option === 'smart' ? 'zap' : option === 'schedule' ? 'calendar' : option === 'priority' ? 'flag' : 'type'}
             label={sortLabels[option]}
-            trailing={sort === option ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+            trailing={(activeSavedFilter && sort === 'manual' ? 'schedule' : sort) === option ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
             onPress={() => {
               haptic.tap();
               setSort(option);
