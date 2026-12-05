@@ -151,10 +151,10 @@ test('routineLockDeadlines handles toggles, long break vs short break, quietMode
   // Pomodoro long break with quietDuringBreaks = false: BOTH quiet and block release.
   assert.deepEqual(routineLockDeadlines({ ...base, onLongBreak: true }), { quietUntil: 0, blockUntil: 0 });
 
-  // Pomodoro long break with quietDuringBreaks = true: quiet stays locked, block still releases.
+  // Pomodoro long break always releases BOTH quiet and block, even with quietDuringBreaks = true.
   assert.deepEqual(
     routineLockDeadlines({ ...base, onLongBreak: true, quietDuringBreaks: true }),
-    { quietUntil: dayEndMs, blockUntil: 0 },
+    { quietUntil: 0, blockUntil: 0 },
   );
 
   // All routines completed (pendingRoutines === 0): both release immediately.

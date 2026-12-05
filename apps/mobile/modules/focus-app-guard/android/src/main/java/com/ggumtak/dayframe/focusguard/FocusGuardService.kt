@@ -167,7 +167,7 @@ class FocusGuardService : AccessibilityService(), SharedPreferences.OnSharedPref
       run = run,
       block = BlockList(
         selected(), scopes, prefs.getLong("until", 0L), routine, routineUntil,
-        dayBlockUntil = prefs.getLong("dayBlockUntil", 0L),
+        dayBlockUntil = if (RoutineEngine.isOnLongBreak(this)) 0L else prefs.getLong("dayBlockUntil", 0L),
       ),
       lastBlocked = lastBlocked, lastBlockedAt = lastBlockedAt,
       cls = cls, helpers = helpers, lastApp = lastApp, own = packageName,

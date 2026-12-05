@@ -36,8 +36,14 @@ import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/Routine
 import { habitDayStatus, type HabitKindFilter, habitsTabView, scheduledOn, weekdaysLabel } from '@/features/habits/schedule';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { useFocusPrefs } from '@/features/focus/prefs';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
 import type { PomodoroSubject } from '@/features/routineRun/durations';
+import type { LongBreakRule } from '@/features/routineRun/plan';
+import {
+  clearGroupProgress, formatGroupItemBreakdown, formatGroupProgressSummary, getGroupProgress,
+  useTodayPomodoroProgress,
+} from '@/features/routineRun/pomodoroProgress';
 import {
   type PomodoroRotationGroup, pomodoroRotations, rotationSummaryLabel,
 } from '@/features/routineRun/rotations';
@@ -379,14 +385,28 @@ export default function Habits() {
     setRotationSeedSubjects(undefined);
   }, []);
 
+  const focusPrefs = useFocusPrefs();
+  const longBreakRule = useMemo<LongBreakRule>(() => ({
+    focusMinutes: focusPrefs.focusMinutes,
+    shortBreakMinutes: focusPrefs.shortBreakMinutes,
+    longBreakMinutes: focusPrefs.longBreakMinutes,
+    roundsBeforeLongBreak: focusPrefs.roundsBeforeLongBreak,
+  }), [
+    focusPrefs.focusMinutes,
+    focusPrefs.shortBreakMinutes,
+    focusPrefs.longBreakMinutes,
+    focusPrefs.roundsBeforeLongBreak,
+  ]);
+  const pomodoroProgress = useTodayPomodoroProgress(todayKey);
+
   const launchRotation = useCallback((group: PomodoroRotationGroup) => {
-    if (routineRunsAvailable() && startRotationRun(group)) {
+    if (routineRunsAvailable() && startRotationRun(group, longBreakRule)) {
       haptic.success();
       return;
     }
     haptic.tap();
     setActiveRotationRun(group);
-  }, []);
+  }, [longBreakRule]);
 
   const handleCreateRotationFromSelection = useCallback((selectedActive: Habit[]) => {
     const subjects: PomodoroSubject[] = selectedActive.map((habit) => {
@@ -942,56 +962,86 @@ export default function Habits() {
                   <Txt variant="smallStrong" tone="accent">추가</Txt>
                 </Pressable>
               )}>
-              {savedRotations.map((group, index) => (
-                <View
-                  key={group.id}
-                  style={[
-                    styles.rotationRow,
-                    {
-                      borderBottomColor: colors.border,
-                      borderBottomWidth: index === savedRotations.length - 1 ? 0 : StyleSheet.hairlineWidth,
-                    },
-                  ]}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`${group.name} 편집, ${rotationSummaryLabel(group)}`}
-                    onPress={() => openEditRotation(group)}
-                    style={({ pressed }) => [styles.rotationMain, pressed && { opacity: 0.7 }]}>
-                    <View style={[styles.rotationIconWrap, { backgroundColor: colors.accentSoft }]}>
-                      <Icon name="repeat" size={16} color={colors.accentText} />
-                    </View>
-                    <View style={styles.rotationText}>
-                      <Txt variant="bodyStrong" numberOfLines={1}>{group.name}</Txt>
-                      <Txt variant="meta" tone="muted" numberOfLines={1}>{rotationSummaryLabel(group)}</Txt>
-                    </View>
-                  </Pressable>
-                  <View style={styles.rotationActions}>
-                    <IconButton
-                      name="sliders"
-                      label={`${group.name} 편집`}
-                      size={16}
-                      color={colors.textMuted}
-                      onPress={() => openEditRotation(group)}
-                      style={styles.rotationEditBtn}
-                    />
+              {savedRotations.map((group, index) => {
+                const progress = getGroupProgress(pomodoroProgress, todayKey, group);
+                const progressSummary = formatGroupProgressSummary(progress);
+                const breakdown = formatGroupItemBreakdown(group, progress);
+                const actionLabel = progress.isPartial ? '이어서' : '시작';
+                return (
+                  <View
+                    key={group.id}
+                    style={[
+                      styles.rotationRow,
+                      {
+                        borderBottomColor: colors.border,
+                        borderBottomWidth: index === savedRotations.length - 1 ? 0 : StyleSheet.hairlineWidth,
+                      },
+                    ]}>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`${group.name} 시작`}
-                      hitSlop={6}
-                      onPress={() => launchRotation(group)}
-                      style={({ pressed }) => [
-                        styles.rotationPlayBtn,
-                        {
-                          borderColor: colors.accent,
-                          backgroundColor: pressed ? colors.accentSoft : colors.surface,
-                        },
-                      ]}>
-                      <Icon name="play" size={12} color={colors.accentText} />
-                      <Txt variant="metaStrong" tone="accent">시작</Txt>
+                      accessibilityLabel={`${group.name} 편집, ${progressSummary || rotationSummaryLabel(group)}`}
+                      onPress={() => openEditRotation(group)}
+                      style={({ pressed }) => [styles.rotationMain, pressed && { opacity: 0.7 }]}>
+                      <View style={[styles.rotationIconWrap, { backgroundColor: colors.accentSoft }]}>
+                        <Icon name="repeat" size={16} color={colors.accentText} />
+                      </View>
+                      <View style={styles.rotationText}>
+                        <Txt variant="bodyStrong" numberOfLines={1}>{group.name}</Txt>
+                        <Txt variant="meta" tone="muted" numberOfLines={1}>{rotationSummaryLabel(group)}</Txt>
+                        {progressSummary ? (
+                          <Txt
+                            variant="meta"
+                            tone={progress.isPartial ? 'accent' : 'muted'}
+                            tabular
+                            numberOfLines={1}>
+                            {breakdown ? `${progressSummary} (${breakdown})` : progressSummary}
+                          </Txt>
+                        ) : null}
+                      </View>
                     </Pressable>
+                    <View style={styles.rotationActions}>
+                      {progress.completedSlots > 0 ? (
+                        <IconButton
+                          name="rotate-ccw"
+                          label={`${group.name} 오늘 세트 초기화`}
+                          size={15}
+                          color={colors.textFaint}
+                          onPress={() => {
+                            haptic.tap();
+                            const linkedIds = group.items.flatMap((item) => (item.habitId ? [item.habitId] : []));
+                            clearGroupProgress(todayKey, group.id, linkedIds);
+                            showToast(`‘${group.name}’ 오늘 세트 기록을 초기화했어요.`);
+                          }}
+                          style={styles.rotationEditBtn}
+                        />
+                      ) : null}
+                      <IconButton
+                        name="sliders"
+                        label={`${group.name} 편집`}
+                        size={16}
+                        color={colors.textMuted}
+                        onPress={() => openEditRotation(group)}
+                        style={styles.rotationEditBtn}
+                      />
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${group.name} ${actionLabel}`}
+                        hitSlop={6}
+                        onPress={() => launchRotation(group)}
+                        style={({ pressed }) => [
+                          styles.rotationPlayBtn,
+                          {
+                            borderColor: colors.accent,
+                            backgroundColor: pressed ? colors.accentSoft : colors.surface,
+                          },
+                        ]}>
+                        <Icon name="play" size={12} color={colors.accentText} />
+                        <Txt variant="metaStrong" tone="accent">{actionLabel}</Txt>
+                      </Pressable>
+                    </View>
                   </View>
-                </View>
-              ))}
+                );
+              })}
             </SectionCard>
           ) : null}
           {resting.length ? (

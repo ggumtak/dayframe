@@ -110,7 +110,7 @@ export function QuietSetting() {
             icon="pause-circle"
             label="휴식 · 일시정지 중에도 숨기기" value={focusQuietBreaks}
             description={focusQuietBreaks
-              ? '휴식과 일시정지(최대 1시간) 중에도 알림을 숨겨요.'
+              ? '짧은 휴식과 일시정지(최대 1시간) 중에도 알림을 숨기고, 긴 휴식엔 자동으로 풀려요.'
               : '휴식과 일시정지 중에는 알림이 평소대로 와요.'}
             onValueChange={(next) => setPersonalPrefs({ focusQuietBreaks: next })} />
           <Divider />
@@ -118,7 +118,7 @@ export function QuietSetting() {
             icon="check-square"
             label="오늘 루틴 완료까지 유지" value={focusQuietUntilRoutinesDone}
             description={focusQuietUntilRoutinesDone
-              ? '오늘 예정된 루틴을 다 마칠 때까지 알림 숨김을 유지해요.'
+              ? '오늘 예정된 루틴을 다 마칠 때까지 유지하며, 긴 휴식엔 자동으로 풀려요.'
               : '집중이나 루틴을 실행할 때만 알림을 숨겨요.'}
             onValueChange={(next) => setPersonalPrefs({ focusQuietUntilRoutinesDone: next })} />
         </>

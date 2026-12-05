@@ -24,15 +24,16 @@ export function quietDeadline(
   session: { started_at: string; planned_seconds: number } | null,
   mod: { pausedAt: number | null; pausedMs: number; extraSeconds: number },
   isStopwatch: boolean,
-  earned: { seconds: number } | null,
-  rest: { endsAt: number } | null,
+  earned: { seconds: number; long?: boolean } | null,
+  rest: { endsAt: number; long?: boolean } | null,
 ): number {
   if (!enabled) return 0;
   if (!spanBreaks) return dndDeadline(true, session, mod, isStopwatch);
   if (session) {
     if (mod.pausedAt !== null) return mod.pausedAt + PAUSE_QUIET_MS;
     const end = dndDeadline(true, session, mod, isStopwatch);
-    return earned ? end + earned.seconds * 1000 + BREAK_GRACE_MS : end;
+    // Long breaks always release DND / quiet mode (matching app-blocking in deadline.ts).
+    return earned && !earned.long ? end + earned.seconds * 1000 + BREAK_GRACE_MS : end;
   }
-  return rest ? rest.endsAt + BREAK_GRACE_MS : 0;
+  return rest && !rest.long ? rest.endsAt + BREAK_GRACE_MS : 0;
 }

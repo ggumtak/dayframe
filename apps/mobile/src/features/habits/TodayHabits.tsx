@@ -12,7 +12,14 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { closeOtherOpenSwipe, registerOpenSwipe, unregisterOpenSwipe, useSortableRow } from '@/components/SortableList';
 import { Icon, type IconName, SectionCard, Txt, useRowBackground } from '@/components/ui';
 import { periodProgress, useHabitActions, type useHabitDetails, useHabits } from '@/data/habits';
+import { useFocusPrefs } from '@/features/focus/prefs';
+import { useStartHabitFocus } from '@/features/focus/runtime';
 import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
+import type { LongBreakRule } from '@/features/routineRun/plan';
+import {
+  formatHabitSetBadge, getHabitSetProgress, habitPlannedTotalSets, pomodoroProgressStore,
+} from '@/features/routineRun/pomodoroProgress';
+import { routineRunsAvailable, startRoutineRun } from '@/features/routineRun/run';
 import type { SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday, Temporal } from '@/lib/dates';
@@ -171,7 +178,7 @@ export interface HabitDay {
   settled: boolean;
   /** Quiet meta on a list row (chain, duration, weekdays, multi-count/weekly, time group); empty for plain daily rows. */
   countLabel: string;
-  /** Dedicated progress/goal pill (`3/8회`, `주 2/3회`) pinned on the right so long titles never truncate it. */
+  /** Dedicated progress/goal pill (`3/8회`, `주 2/3회`, `1/3세트`) pinned on the right so long titles never truncate it. */
   goalLabel: string;
   /** Quiet secondary metadata (`기상 후 · 25분 · 평일`) shown beneath the title when present. */
   metaLabel: string;
@@ -198,6 +205,7 @@ export function useHabitDays(
 ) {
   const { data: allHabits } = useHabits();
   const habitMeta = useHabitMetaMap();
+  const pomodoroProgress = pomodoroProgressStore.useValue();
   const { startOfWeek, dayStartHour } = usePersonalPrefs();
   const actions = useHabitActions();
   const [adjusting, setAdjusting] = useState<{ habit: Habit; date: string; todayLog?: HabitLog } | null>(null);
@@ -262,6 +270,11 @@ export function useHabitDays(
         ? `↳ ${nameById.get(meta.after)}`
         : '';
     const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
+    const totalSets = habitPlannedTotalSets(meta?.pomodoro);
+    const setProgress = !readOnly && !settled
+      ? getHabitSetProgress(pomodoroProgress, date, habit.id, totalSets)
+      : null;
+    const partialSetBadge = formatHabitSetBadge(setProgress);
     const durationPart = pomodoro
       ? pomodoro.subjects && pomodoro.subjects.length >= 2
         ? `${pomodoro.focus}/${pomodoro.rest} 교차 (${pomodoro.subjects.length}과목)`
@@ -271,17 +284,21 @@ export function useHabitDays(
         : '';
     const weekdays = weekdaysLabel(meta?.weekdays, startOfWeek);
     // A day ahead has no progress to show: only how often, never a misleading 0/1.
-    const goalLabel = readOnly ? (weekly ? `주 ${habit.target_count}회` : isMultiDaily ? `${habit.target_count}회` : '')
+    const baseGoalLabel = readOnly ? (weekly ? `주 ${habit.target_count}회` : isMultiDaily ? `${habit.target_count}회` : '')
       : weekly ? `주 ${Math.min(progress, habit.target_count)}/${habit.target_count}회`
         : isMultiDaily ? `${todayCount}/${habit.target_count}회` : '';
+    const goalLabel = baseGoalLabel || partialSetBadge;
+    const extraSetMeta = baseGoalLabel && partialSetBadge ? partialSetBadge : '';
     const group = habitTimeGroup(habit.id, (id) => habitMeta[id], knownIds);
     const groupLabel = group !== 'anytime' ? HABIT_TIME_GROUPS.find((item) => item.key === group)?.label ?? '' : '';
     const twinPart = twins.has(habit.id) ? (groupLabel || startDateLabel(habit.start_date, currentYear)) : '';
     const timePart = !chainPart && !twinPart ? groupLabel : '';
-    const metaLabel = [chainPart, durationPart, weekdays, twinPart, timePart].filter(Boolean).join(' · ');
+    const metaLabel = [chainPart, extraSetMeta, durationPart, weekdays, twinPart, timePart].filter(Boolean).join(' · ');
+    const countRatio = todayCount / dayTarget(habit);
+    const setRatio = setProgress && setProgress.isPartial ? setProgress.completedSets / setProgress.totalSets : 0;
 
     days.set(habit.id, {
-      habit, date, settled, emoji, todayCount, ratio: todayCount / dayTarget(habit),
+      habit, date, settled, emoji, todayCount, ratio: Math.max(countRatio, setRatio),
       goalLabel,
       metaLabel,
       countLabel: [metaLabel, goalLabel].filter(Boolean).join(' · '),
@@ -317,6 +334,19 @@ export function HabitListRow({ day, isLast, hairlineAbove = false }: {
   const { colors, taskTitleFace } = useTheme();
   const rowBackground = useRowBackground();
   const prefs = usePersonalPrefs();
+  const focusPrefs = useFocusPrefs();
+  const startHabitFocus = useStartHabitFocus();
+  const longBreakRule = useMemo<LongBreakRule>(() => ({
+    focusMinutes: focusPrefs.focusMinutes,
+    shortBreakMinutes: focusPrefs.shortBreakMinutes,
+    longBreakMinutes: focusPrefs.longBreakMinutes,
+    roundsBeforeLongBreak: focusPrefs.roundsBeforeLongBreak,
+  }), [
+    focusPrefs.focusMinutes,
+    focusPrefs.shortBreakMinutes,
+    focusPrefs.longBreakMinutes,
+    focusPrefs.roundsBeforeLongBreak,
+  ]);
   const { dragging, pressBlocked } = useSortableRow();
   const { habit, settled, todayCount, ratio, readOnly, goalLabel, metaLabel } = day;
   const showPartial = !settled && !readOnly && ratio > 0;
@@ -373,17 +403,18 @@ export function HabitListRow({ day, isLast, hairlineAbove = false }: {
     if (key === 'complete') {
       day.press();
     } else if (key === 'focus') {
-      haptic.tap();
-      router.navigate({
-        pathname: '/focus',
-        params: { habitId: habit.id, title: habit.name, autostart: '1', at: String(Date.now()) },
-      });
+      if (routineRunsAvailable()) {
+        if (startRoutineRun(habit.id, longBreakRule, { includeStartIfDone: true })) haptic.success();
+      } else {
+        haptic.tap();
+        startHabitFocus(habit);
+      }
     } else if (key === 'adjust') {
       day.adjust();
     } else if (key === 'skip') {
       day.skip();
     }
-  }, [day, habit.id, habit.name, lockSwipeAction, readOnly]);
+  }, [day, habit, lockSwipeAction, longBreakRule, readOnly, startHabitFocus]);
 
   const leftAction = mapSwipeVisual(prefs.swipeLeft, false);
   const rightCandidates = [
@@ -470,7 +501,7 @@ export function HabitListRow({ day, isLast, hairlineAbove = false }: {
             {goalLabel ? (
               <Txt
                 variant="smallStrong"
-                tone={!readOnly && !settled && (todayCount > 0 || day.weeklyGoalMet) ? 'accent' : 'muted'}
+                tone={!readOnly && !settled && (todayCount > 0 || ratio > 0 || day.weeklyGoalMet) ? 'accent' : 'muted'}
                 tabular
                 style={styles.listGoal}>
                 {goalLabel}

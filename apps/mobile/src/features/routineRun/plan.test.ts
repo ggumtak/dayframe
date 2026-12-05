@@ -376,3 +376,71 @@ test('allOpenRunSteps respects cumulative focus-time budget across mixed timed, 
   );
   assert.equal(exactEnd.some((step) => isBreakStepId(step.id)), false);
 });
+
+test('expandRotationSteps startSlot and runSteps completedSetsByHabit resume only the remaining Pomodoro sets', () => {
+  const resumedRotation = expandRotationSteps(
+    [
+      { name: '영어', habitId: 'en' },
+      { name: '일본어', habitId: 'jp' },
+    ],
+    { focus: 25, rest: 5, repeatMode: 'cycles', cycles: 3, fallbackHabitId: '', startSlot: 2 },
+  );
+  // 2 of 6 slots already done (cycle 1 complete) -> resumes with 영어 (2바퀴) .. 일본어 (3바퀴) (4 focus slots + 3 breaks)
+  assert.deepEqual(
+    resumedRotation.map((step) => ({ id: step.id, name: step.name })),
+    [
+      { id: 'en', name: '영어 (2바퀴)' },
+      { id: '__break__:2', name: '휴식' },
+      { id: 'jp', name: '일본어 (2바퀴)' },
+      { id: '__break__:3', name: '휴식' },
+      { id: 'en', name: '영어 (3바퀴)' },
+      { id: '__break__:4', name: '휴식' },
+      { id: 'jp', name: '일본어 (3바퀴)' },
+    ],
+  );
+
+  // Starting on odd slot (1 of 6 done -> 영어 1 done, 일본어 1 next) preserves alternation order!
+  const oddResume = expandRotationSteps(
+    [{ name: '영어' }, { name: '일본어' }],
+    { focus: 25, rest: 5, repeatMode: 'cycles', cycles: 2, fallbackHabitId: '', startSlot: 1, syntheticIdPrefix: '__slot__:g1:' },
+  );
+  assert.deepEqual(
+    oddResume.filter((step) => !isBreakStepId(step.id)).map((step) => ({ id: step.id, name: step.name })),
+    [
+      { id: '__slot__:g1:1', name: '일본어' },
+      { id: '__slot__:g1:2', name: '영어 (2바퀴)' },
+      { id: '__slot__:g1:3', name: '일본어 (2바퀴)' },
+    ],
+  );
+
+  // Single-subject finite Pomodoro habit with 1 of 3 sets done today -> runs only (2/3) and (3/3)
+  const rule = { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, roundsBeforeLongBreak: 4 };
+  const habits = [
+    { id: 'eng', name: '영어 공부', pomodoro: { focus: 25, rest: 5, rounds: 3 }, open: true },
+    { id: 'done', name: '완료된 루틴', minutes: 10, open: false },
+  ];
+  const remainingSingle = runSteps('eng', habits, {
+    longBreak: rule,
+    completedSetsByHabit: new Map([['eng', 1]]),
+  });
+  assert.deepEqual(
+    remainingSingle.map((step) => ({ id: step.id, name: step.name })),
+    [
+      { id: 'eng', name: '영어 공부 (2/3)' },
+      { id: '__break__:all-0-1', name: '휴식' },
+      { id: 'eng', name: '영어 공부 (3/3)' },
+    ],
+  );
+
+  // Without longBreak rule, rounds shrinks to remaining count (3 - 1 = 2)
+  const remainingCompact = runSteps('eng', habits, { completedSetsByHabit: new Map([['eng', 1]]) });
+  assert.equal(remainingCompact[0]?.rounds, 2);
+
+  // includeStartIfDone allows explicitly starting a habit even if already checked off today
+  assert.equal(runSteps('done', habits).length, 0);
+  assert.deepEqual(
+    runSteps('done', habits, { includeStartIfDone: true }).map((step) => step.id),
+    ['done'],
+  );
+});
+

@@ -8,13 +8,19 @@ import { Button, Card, Chip, Divider, Icon, IconButton, ProgressBar, Txt } from 
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { PomodoroBreakPopup, showBreakPopup } from '@/features/focus/PomodoroBreakPopup';
 import { useFocusPrefs } from '@/features/focus/prefs';
+import { setRoutineRunnerLongBreak } from '@/features/focusGuard/longBreakStore';
 import { guard } from '@/features/focusGuard/settings';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import type { PomodoroSubject } from '@/features/routineRun/durations';
 import type { LongBreakRule } from '@/features/routineRun/plan';
+import {
+  buildStopSummaryToast, clearGroupProgress, getGroupProgressToday, getHabitProgressToday,
+  groupPlannedByItem, groupPlannedTotalSlots, habitPlannedTotalSets, recordGroupSlotDone, recordHabitSetDone,
+  rotationItemKey,
+} from '@/features/routineRun/pomodoroProgress';
 import type { PomodoroRotationGroup } from '@/features/routineRun/rotationsModel';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { formatDuration, logicalToday } from '@/lib/dates';
+import { deviceTimeZone, formatDuration, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
 import type { Habit, HabitLog } from '@/lib/shared';
@@ -185,7 +191,17 @@ function RoutineRunnerBody({
   const [cycleCount, setCycleCount] = useState(1);
   const [betweenHabitRest, setBetweenHabitRest] = useState<BetweenHabitRest | null>(null);
   const [repeatFocusSeconds, setRepeatFocusSeconds] = useState(0);
-  const [completedFocusSlots, setCompletedFocusSlots] = useState(0);
+  const todayKey = logicalToday(deviceTimeZone(), dayStartHour).toString();
+  const [completedFocusSlots, setCompletedFocusSlots] = useState(() => {
+    if (!rotation) return 0;
+    const progress = getGroupProgressToday(todayKey, rotation);
+    if (rotation.repeatMode === 'cycles' && progress.isComplete) {
+      const linkedIds = rotation.items.flatMap((item) => (item.habitId ? [item.habitId] : []));
+      clearGroupProgress(todayKey, rotation.id, linkedIds);
+      return 0;
+    }
+    return progress.completedSlots;
+  });
 
   const [finished, setFinished] = useState(() => {
     if (isStandaloneRotation) return !rotationTimerFor({ ...rotation, longBreak: longBreakRule });
@@ -194,11 +210,22 @@ function RoutineRunnerBody({
   });
 
   // Built-in step timer state (supports countdown, stopwatch, single Pomodoro, and multi-subject rotation Pomodoro).
-  const [timerMode, setTimerMode] = useState<TimerMode | null>(() => (
-    rotation
-      ? rotationTimerFor({ ...rotation, longBreak: longBreakRule })
-      : defaultTimerFor(initialActive[initialStepIndex]?.meta, { longBreak: longBreakRule })
-  ));
+  const [timerMode, setTimerMode] = useState<TimerMode | null>(() => {
+    if (rotation) {
+      return rotationTimerFor({ ...rotation, longBreak: longBreakRule, startSlot: completedFocusSlots });
+    }
+    const startItem = initialActive[initialStepIndex];
+    if (!startItem) return null;
+    const totalSets = habitPlannedTotalSets(startItem.meta?.pomodoro);
+    const doneSets = totalSets
+      ? (getHabitProgressToday(startItem.date, startItem.habit.id, totalSets)?.completedSets ?? 0)
+      : 0;
+    const isMulti = (startItem.meta?.pomodoro?.subjects?.length ?? 0) >= 2;
+    return defaultTimerFor(startItem.meta, {
+      longBreak: longBreakRule,
+      ...(doneSets > 0 ? (isMulti ? { startSlot: doneSets } : { startRound: doneSets + 1 }) : {}),
+    });
+  });
   const [timerRunning, setTimerRunning] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
 
@@ -245,7 +272,7 @@ function RoutineRunnerBody({
     return dayMet(habit, log);
   };
 
-  const checkInLinkedSubject = (subject: PomodoroSubject) => {
+  const checkInLinkedSubject = (subject: PomodoroSubject, completedForSubject?: number, totalForSubject?: number) => {
     const habitId = subject.habitId;
     if (!habitId) return;
     const inStates = states.find((entry) => entry.item.habit.id === habitId);
@@ -256,6 +283,17 @@ function RoutineRunnerBody({
     const todayLog = logs.find((item) => item.log_date === date);
     if (dayMet(habit, todayLog)) return;
     if (todayLog?.status === 'skipped' || todayLog?.status === 'frozen') return;
+    // Defer single-count completion until all finite planned sets for this habit in the group are done.
+    if (
+      habit.cadence === 'daily'
+      && habit.target_count === 1
+      && totalForSubject !== undefined
+      && totalForSubject > 1
+      && completedForSubject !== undefined
+      && completedForSubject < totalForSubject
+    ) {
+      return;
+    }
     const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
     const nextCount = habit.cadence === 'weekly' ? 1 : Math.min(habit.target_count, todayCount + 1);
     actions.setLog({ habitId: habit.id, date, status: 'completed', count: nextCount }, false);
@@ -268,8 +306,21 @@ function RoutineRunnerBody({
     setElapsedMs(0);
   };
 
-  const initTimerFor = (meta?: HabitMeta, autoStart = false, fallbackMode: TimerMode | null = null) => {
-    const nextMode = defaultTimerFor(meta, { longBreak: longBreakRule }) ?? fallbackMode;
+  const initTimerFor = (
+    meta?: HabitMeta,
+    autoStart = false,
+    fallbackMode: TimerMode | null = null,
+    habitRef?: { id: string; date: string },
+  ) => {
+    const totalSets = habitPlannedTotalSets(meta?.pomodoro);
+    const doneSets = habitRef && totalSets
+      ? (getHabitProgressToday(habitRef.date, habitRef.id, totalSets)?.completedSets ?? 0)
+      : 0;
+    const isMulti = (meta?.pomodoro?.subjects?.length ?? 0) >= 2;
+    const nextMode = defaultTimerFor(meta, {
+      longBreak: longBreakRule,
+      ...(doneSets > 0 ? (isMulti ? { startSlot: doneSets } : { startRound: doneSets + 1 }) : {}),
+    }) ?? fallbackMode;
     setBetweenHabitRest(null);
     setTimerMode(nextMode);
     setElapsedMs(0);
@@ -324,7 +375,10 @@ function RoutineRunnerBody({
     if (!entry) return;
     setStepIndex(index);
     setCurrentHabitId(entry.item.habit.id);
-    initTimerFor(entry.item.meta, options?.autoStart ?? false, options?.fallbackMode ?? null);
+    initTimerFor(entry.item.meta, options?.autoStart ?? false, options?.fallbackMode ?? null, {
+      id: entry.item.habit.id,
+      date: entry.item.date,
+    });
   };
 
   const advanceRepeatAll = (fromIndex: number, autoStart: boolean, fallbackMode: TimerMode | null = null) => {
@@ -484,7 +538,40 @@ function RoutineRunnerBody({
     const result = advanceTimerPhase(activeMode);
     if (result.completedSubject) {
       setCompletedFocusSlots((count) => count + 1);
-      checkInLinkedSubject(result.completedSubject);
+      let completedForSubject: number | undefined;
+      let totalForSubject: number | undefined;
+      if (rotation) {
+        const itemKey = rotationItemKey(result.completedSubject);
+        const totalSlots = groupPlannedTotalSlots(rotation);
+        const totalByItem = groupPlannedByItem(rotation);
+        const updated = recordGroupSlotDone({
+          date: todayKey,
+          groupId: rotation.id,
+          itemKey,
+          totalSlots,
+          totalByItem,
+        });
+        completedForSubject = updated.groups[rotation.id]?.completedByItem[itemKey];
+        totalForSubject = totalByItem?.[itemKey];
+        if (result.completedSubject.habitId && totalForSubject && totalForSubject > 1) {
+          recordHabitSetDone({
+            date: todayKey,
+            habitId: result.completedSubject.habitId,
+            totalSets: totalForSubject,
+          });
+        }
+      } else if (current) {
+        const totalSets = habitPlannedTotalSets(current.item.meta?.pomodoro);
+        if (totalSets && totalSets > 1) {
+          recordHabitSetDone({ date: current.item.date, habitId: current.item.habit.id, totalSets });
+        }
+      }
+      checkInLinkedSubject(result.completedSubject, completedForSubject, totalForSubject);
+    } else if (activeMode.kind === 'pomodoro' && activeMode.phase === 'focus' && current) {
+      const totalSets = habitPlannedTotalSets(current.item.meta?.pomodoro);
+      if (totalSets && totalSets > 1) {
+        recordHabitSetDone({ date: current.item.date, habitId: current.item.habit.id, totalSets });
+      }
     }
 
     if (result.action === 'next_phase') {
@@ -745,6 +832,8 @@ function RoutineRunnerBody({
     const fresh = rotationTimerFor({ ...rotation, longBreak: longBreakRule });
     if (!fresh) return;
     haptic.tap();
+    const linkedIds = rotation.items.flatMap((item) => (item.habitId ? [item.habitId] : []));
+    clearGroupProgress(todayKey, rotation.id, linkedIds);
     setCompletedFocusSlots(0);
     setTimerMode(fresh);
     setElapsedMs(0);
@@ -752,11 +841,31 @@ function RoutineRunnerBody({
     setFinished(false);
   };
 
+  const handleClose = () => {
+    if (!finished) {
+      if (rotation) {
+        const progress = getGroupProgressToday(todayKey, rotation);
+        if (progress.completedSlots > 0) {
+          const summary = buildStopSummaryToast(progress.completedSlots, progress.remainingSlots);
+          if (summary) showToast(summary);
+        }
+      } else if (current) {
+        const totalSets = habitPlannedTotalSets(current.item.meta?.pomodoro);
+        const progress = totalSets ? getHabitProgressToday(current.item.date, current.item.habit.id, totalSets) : null;
+        if (progress?.isPartial) {
+          const summary = buildStopSummaryToast(progress.completedSets, progress.remainingSets);
+          if (summary) showToast(summary);
+        }
+      }
+    }
+    onClose();
+  };
+
   useKeyHandler(
     (event) => {
       if (event.editing) return false;
       if (matchesCombo(event, 'escape')) {
-        if (!event.repeat) onClose();
+        if (!event.repeat) handleClose();
         return true;
       }
       if (finished) {
@@ -809,6 +918,11 @@ function RoutineRunnerBody({
   const isMultiDaily = !!current && current.item.habit.cadence === 'daily' && current.item.habit.target_count > 1;
   const isPomodoroRest = timerMode?.kind === 'pomodoro' && timerMode.phase === 'rest';
   const isPomodoroLongRest = isPomodoroRest && timerMode.isLongRest === true;
+  const runnerOnLongBreak = !finished && (isPomodoroLongRest || betweenHabitRest?.isLong === true);
+  useEffect(() => {
+    setRoutineRunnerLongBreak(runnerOnLongBreak);
+    return () => setRoutineRunnerLongBreak(false);
+  }, [runnerOnLongBreak]);
   const restTitle = isPomodoroLongRest ? '긴 휴식' : '휴식';
 
   const progressRatio = useMemo(() => {
@@ -849,7 +963,7 @@ function RoutineRunnerBody({
   const showFinishedView = finished || (!isStandaloneRotation && !current);
 
   return (
-    <Modal visible animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible animationType="slide" onRequestClose={handleClose} statusBarTranslucent>
       <GestureHandlerRootView style={styles.root}>
         <View style={[styles.root, { backgroundColor: colors.background, paddingTop: insets.top, paddingBottom: insets.bottom }]}>
           <View style={[styles.column, column.maxWidth ? { maxWidth: column.maxWidth } : null]}>
@@ -886,7 +1000,7 @@ function RoutineRunnerBody({
                   <Txt variant="metaStrong" tone={repeatAll ? 'accent' : 'muted'}>전체 반복</Txt>
                 </Pressable>
               ) : null}
-              <IconButton name="x" label="루틴 닫기" onPress={onClose} color={colors.textMuted} />
+              <IconButton name="x" label="루틴 닫기" onPress={handleClose} color={colors.textMuted} />
             </View>
 
             <View style={{ paddingHorizontal: space.lg }}>

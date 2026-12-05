@@ -33,11 +33,17 @@ import { space } from '@/theme';
 import { completedFocusEnd, MIN_RECORD_SECONDS } from './model';
 import { chimeTimes } from '@/features/focus/chimes';
 import { dnd } from '@/features/focusDnd/native';
+import { useRoutineRunnerLongBreak } from '@/features/focusGuard/longBreakStore';
 import { quietDeadline } from '@/features/focusGuard/quietDeadline';
 import { guardDeadline } from '@/features/focusGuard/deadline';
 import { guard, guardSettings } from '@/features/focusGuard/settings';
 import { useRoutineLockSync } from '@/features/focusGuard/useRoutineLockSync';
+import { getHabitMetaMap } from '@/features/habits/habitMeta';
+import { isLongBreakStepId } from '@/features/routineRun/plan';
+import { getHabitProgressToday, habitPlannedTotalSets, recordHabitSetDone } from '@/features/routineRun/pomodoroProgress';
+import { useRoutineRun } from '@/features/routineRun/run';
 
+import { resolveHabitFocusLaunch, resolveTaskFocusLaunch } from './focusLaunch';
 import { showBreakPopup } from './PomodoroBreakPopup';
 import { type FocusRestState, restStore } from './rest';
 import { TaskFocusCompletion } from './TaskFocusCompletion';
@@ -48,7 +54,11 @@ export interface StartForOptions {
   taskId?: string | null;
   habitId?: string | null;
   title?: string;
+  mode?: FocusMode;
   minutes?: number | null;
+  shortBreakMinutes?: number | null;
+  targetRounds?: number | null;
+  totalRounds?: number | null;
   autoStart?: boolean;
 }
 
@@ -63,6 +73,8 @@ interface ActiveSessionMeta {
   id: string;
   mode: FocusMode;
   prefs: FocusPrefs;
+  remainingRounds?: number;
+  totalRounds?: number;
   targetOverride?: TargetOverride;
 }
 
@@ -109,11 +121,19 @@ const metaStore = createLocalStore<FocusMetaStoreState>({
     }
     const rawActive = parsed.active;
     const targetOverride = rawActive ? parseTargetOverride(rawActive.targetOverride) : undefined;
+    const remainingRounds = rawActive && typeof rawActive.remainingRounds === 'number' && Number.isFinite(rawActive.remainingRounds) && rawActive.remainingRounds >= 1
+      ? Math.floor(rawActive.remainingRounds)
+      : undefined;
+    const totalRounds = rawActive && typeof rawActive.totalRounds === 'number' && Number.isFinite(rawActive.totalRounds) && rawActive.totalRounds >= 1
+      ? Math.floor(rawActive.totalRounds)
+      : undefined;
     const active: ActiveSessionMeta | null = rawActive && typeof rawActive.id === 'string' && isFocusMode(rawActive.mode)
       ? {
         id: rawActive.id,
         mode: rawActive.mode,
         prefs: normalizeFocusPrefs(rawActive.prefs),
+        ...(remainingRounds !== undefined ? { remainingRounds } : {}),
+        ...(totalRounds !== undefined ? { totalRounds } : {}),
         ...(targetOverride ? { targetOverride } : {}),
       }
       : null;
@@ -131,12 +151,19 @@ function pruneModes(modes: Record<string, FocusMode>): Record<string, FocusMode>
   return Object.fromEntries(entries.slice(entries.length - MAX_RECORDED_MODES));
 }
 
-function recordSessionMeta(id: string, mode: FocusMode, prefs: FocusPrefs) {
+function recordSessionMeta(
+  id: string,
+  mode: FocusMode,
+  prefs: FocusPrefs,
+  roundsMeta?: { remainingRounds?: number; totalRounds?: number },
+) {
   metaStore.set((prev) => ({
     active: {
       id,
       mode,
       prefs,
+      ...(roundsMeta?.remainingRounds !== undefined ? { remainingRounds: roundsMeta.remainingRounds } : {}),
+      ...(roundsMeta?.totalRounds !== undefined ? { totalRounds: roundsMeta.totalRounds } : {}),
       ...(prev.active?.id === id && prev.active.targetOverride ? { targetOverride: prev.active.targetOverride } : {}),
     },
     modes: pruneModes({ ...prev.modes, [id]: mode }),
@@ -199,7 +226,14 @@ export interface FocusStatusValue {
   nameOf: (session: Pick<FocusSession, 'task_id' | 'habit_id'>) => string | undefined;
   setTarget: (next: FocusTarget) => void;
   setDurationOverride: (minutes: number | null) => void;
-  start: (override?: { target?: FocusTarget; minutes?: number | null; mode?: FocusMode }) => void;
+  start: (override?: {
+    target?: FocusTarget;
+    minutes?: number | null;
+    mode?: FocusMode;
+    shortBreakMinutes?: number | null;
+    targetRounds?: number | null;
+    totalRounds?: number | null;
+  }) => void;
   startFor: (options: StartForOptions) => void;
   togglePause: () => void;
   extendFiveMin: () => void;
@@ -242,7 +276,11 @@ interface PendingSwitch {
   forSessionId: string;
   nextTarget: FocusTarget;
   title?: string;
+  mode?: FocusMode;
   minutes: number | null;
+  shortBreakMinutes?: number | null;
+  targetRounds?: number | null;
+  totalRounds?: number | null;
   autoStart: boolean;
 }
 
@@ -255,7 +293,10 @@ interface PendingTaskComplete {
 
 /** Syncs day-long routine locks without re-running habit queries on FocusRuntimeProvider's 500ms clock ticks. */
 const RoutineLockBridge = memo(function RoutineLockBridge({ onLongBreak }: { onLongBreak: boolean }) {
-  useRoutineLockSync(onLongBreak);
+  const routineRun = useRoutineRun();
+  const runnerLongBreak = useRoutineRunnerLongBreak();
+  const routineLongBreak = routineRun.active && isLongBreakStepId(routineRun.id);
+  useRoutineLockSync(onLongBreak || routineLongBreak || runnerLongBreak);
   return null;
 });
 
@@ -282,7 +323,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const [pickTargetPending, setPickTargetPending] = useState(false);
   const finishedRef = useRef(new Set<string>());
   const handledTaskCompletionsRef = useRef(new Set<string>());
-  const pendingStartMetaRef = useRef<{ mode: FocusMode; prefs: FocusPrefs } | null>(null);
+  const pendingStartMetaRef = useRef<{
+    mode: FocusMode;
+    prefs: FocusPrefs;
+    remainingRounds?: number;
+    totalRounds?: number;
+  } | null>(null);
   const lastLinkedTitleRef = useRef<{ id: string; title: string } | null>(null);
 
   const timeZone = deviceTimeZone();
@@ -341,7 +387,10 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const pending = pendingStartMetaRef.current;
     if (pending) {
       pendingStartMetaRef.current = null;
-      recordSessionMeta(running.id, pending.mode, pending.prefs);
+      recordSessionMeta(running.id, pending.mode, pending.prefs, {
+        remainingRounds: pending.remainingRounds,
+        totalRounds: pending.totalRounds,
+      });
       return;
     }
     const inferredMode: FocusMode = running.planned_seconds === STOPWATCH_MAX_SECONDS
@@ -570,7 +619,16 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     }
   }, [running, prefs.focusMinutes]);
 
-  const start = useCallback((override?: { target?: FocusTarget; minutes?: number | null; mode?: FocusMode; sessionId?: string; roundsBefore?: number }) => {
+  const start = useCallback((override?: {
+    target?: FocusTarget;
+    minutes?: number | null;
+    mode?: FocusMode;
+    shortBreakMinutes?: number | null;
+    targetRounds?: number | null;
+    totalRounds?: number | null;
+    sessionId?: string;
+    roundsBefore?: number;
+  }) => {
     haptic.medium();
     endRest();
     setFocusSessionMod(EMPTY_SESSION_MOD);
@@ -583,10 +641,43 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       : (override && 'minutes' in override ? clampDurationMinutes(override.minutes) : durationOverride);
     const mins = useMinutes ?? (useMode === 'pomodoro' ? prefs.focusMinutes : prefs.timerMinutes);
     const seconds = isStopwatch ? STOPWATCH_MAX_SECONDS : mins * 60;
-    const runPrefs: FocusPrefs = { ...prefs, mode: useMode };
-    pendingStartMetaRef.current = { mode: useMode, prefs: runPrefs };
+    const customShortBreak = typeof override?.shortBreakMinutes === 'number'
+      && Number.isFinite(override.shortBreakMinutes)
+      && override.shortBreakMinutes >= FOCUS_LIMITS.shortBreak.min
+      ? clampInt(override.shortBreakMinutes, FOCUS_LIMITS.shortBreak.min, FOCUS_LIMITS.shortBreak.max, prefs.shortBreakMinutes)
+      : null;
+    const runPrefs: FocusPrefs = {
+      ...prefs,
+      mode: useMode,
+      ...(customShortBreak !== null ? { shortBreakMinutes: customShortBreak } : {}),
+    };
+    const remainingRounds = useMode === 'pomodoro'
+      && typeof override?.targetRounds === 'number'
+      && Number.isFinite(override.targetRounds)
+      && override.targetRounds >= 1
+      ? Math.floor(override.targetRounds)
+      : undefined;
+    const totalRounds = remainingRounds !== undefined
+      ? (typeof override?.totalRounds === 'number' && Number.isFinite(override.totalRounds) && override.totalRounds >= remainingRounds
+        ? Math.floor(override.totalRounds)
+        : remainingRounds)
+      : undefined;
+    pendingStartMetaRef.current = {
+      mode: useMode,
+      prefs: runPrefs,
+      ...(remainingRounds !== undefined ? { remainingRounds } : {}),
+      ...(totalRounds !== undefined ? { totalRounds } : {}),
+    };
     const roundsBefore = override?.roundsBefore ?? pomodoroRoundsToday;
-    if (!isStopwatch) scheduleRunningAlert(seconds, seconds, runPrefs, roundsBefore);
+    if (!isStopwatch) {
+      // Final round of a finite Pomodoro habit earns no trailing rest alert.
+      scheduleRunningAlert(
+        seconds,
+        seconds,
+        remainingRounds === 1 ? { ...runPrefs, mode: 'timer' } : runPrefs,
+        roundsBefore,
+      );
+    }
     actions.start({
       id: override?.sessionId,
       planned_seconds: seconds,
@@ -617,6 +708,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     from: number,
     session: FocusSession,
     effectiveTarget?: FocusTarget,
+    roundsMeta?: { remainingRounds?: number; totalRounds?: number },
   ): RestOutcome => {
     const earned = nextBreak(runPrefs, roundsBefore);
     if (!earned) return 'none';
@@ -638,7 +730,16 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     // If the round and its break both ended shortly before waking up (within 30 min), auto-continue into next focus.
     if (endsAt <= nowMs) {
       if (runPrefs.autoNextFocus && !taskMissing && nowMs - endsAt <= 30 * 60_000) {
-        start({ mode: 'pomodoro', target: resolvedTarget, minutes: nextFocusMinutes, sessionId: nextSessionId, roundsBefore: roundsBefore + 1 });
+        start({
+          mode: 'pomodoro',
+          target: resolvedTarget,
+          minutes: nextFocusMinutes,
+          shortBreakMinutes: runPrefs.shortBreakMinutes,
+          targetRounds: roundsMeta?.remainingRounds ?? null,
+          totalRounds: roundsMeta?.totalRounds ?? null,
+          sessionId: nextSessionId,
+          roundsBefore: roundsBefore + 1,
+        });
         return 'restarted';
       }
       return 'skipped';
@@ -651,6 +752,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       long: earned.long,
       autoNextFocus,
       nextFocusMinutes,
+      shortBreakMinutes: runPrefs.shortBreakMinutes,
+      ...(roundsMeta?.remainingRounds !== undefined ? { remainingRounds: roundsMeta.remainingRounds } : {}),
+      ...(roundsMeta?.totalRounds !== undefined ? { totalRounds: roundsMeta.totalRounds } : {}),
       ...(resolvedTarget?.kind === 'task' ? { taskId: resolvedTarget.id, sessionStartedAt: session.started_at } : {}),
       ...(resolvedTarget?.kind === 'habit' ? { habitId: resolvedTarget.id } : {}),
     });
@@ -662,6 +766,25 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     });
     return 'resting';
   }, [byId, start, tasksLoaded]);
+
+  const recordHabitPomodoroRound = useCallback((
+    effectiveTarget: FocusTarget,
+    explicitTotalRounds?: number,
+  ): { completedSets: number; totalSets: number } | null => {
+    if (effectiveTarget?.kind !== 'habit') return null;
+    const habit = habits?.find((item) => item.id === effectiveTarget.id);
+    const habitMeta = getHabitMetaMap()[effectiveTarget.id];
+    const totalSets = explicitTotalRounds ?? habitPlannedTotalSets(habitMeta?.pomodoro);
+    if (!totalSets || totalSets <= 1) return null;
+    const date = logicalToday(habit?.timezone ?? timeZone, personalPrefs.dayStartHour).toString();
+    const updated = recordHabitSetDone({ date, habitId: effectiveTarget.id, totalSets });
+    const entry = updated.habits[effectiveTarget.id];
+    return entry ? { completedSets: entry.completedSets, totalSets: entry.totalSets } : null;
+  }, [habits, personalPrefs.dayStartHour, timeZone]);
+
+  const activeRoundsMeta = running && meta.active?.id === running.id
+    ? { remainingRounds: meta.active.remainingRounds, totalRounds: meta.active.totalRounds }
+    : undefined;
 
   const finishedRestEndsAtRef = useRef<number | null>(null);
   const latestRef = useRef({
@@ -677,9 +800,11 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     activeTarget,
     actions,
     activeSessionPrefs,
+    activeRoundsMeta,
     pomodoroRoundsToday,
     start,
     beginRest,
+    recordHabitPomodoroRound,
     finishToastOptions,
     scheduleRunningAlert,
   });
@@ -697,9 +822,11 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       activeTarget,
       actions,
       activeSessionPrefs,
+      activeRoundsMeta,
       pomodoroRoundsToday,
       start,
       beginRest,
+      recordHabitPomodoroRound,
       finishToastOptions,
       scheduleRunningAlert,
     };
@@ -756,22 +883,42 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
             habit_id: effectiveTarget?.kind === 'habit' ? effectiveTarget.id : null,
           };
           const netEnd = Math.max(new Date(session.started_at).getTime() + 1000, endsAt - state.activeMod.pausedMs);
+          const runPrefs = state.activeSessionPrefs;
+          const roundsMeta = state.activeRoundsMeta;
           state.actions.finish({ id: session.id, status: 'completed', ended_at: new Date(netEnd).toISOString() });
           setFocusSessionMod(EMPTY_SESSION_MOD);
           clearActiveSessionMeta(session.id);
           haptic.success();
-          const runPrefs = state.activeSessionPrefs;
-          const restOutcome = state.beginRest(runPrefs, state.pomodoroRoundsToday, endsAt, session, effectiveTarget);
+          const setProgress = runPrefs.mode === 'pomodoro'
+            ? state.recordHabitPomodoroRound(effectiveTarget, roundsMeta?.totalRounds)
+            : null;
+          const nextRemaining = roundsMeta?.remainingRounds !== undefined
+            ? roundsMeta.remainingRounds - 1
+            : undefined;
+          const finishedFiniteTarget = nextRemaining !== undefined && nextRemaining <= 0;
+          const restOutcome: RestOutcome = finishedFiniteTarget
+            ? 'skipped'
+            : state.beginRest(
+              runPrefs,
+              state.pomodoroRoundsToday,
+              endsAt,
+              session,
+              effectiveTarget,
+              nextRemaining !== undefined ? { remainingRounds: nextRemaining, totalRounds: roundsMeta?.totalRounds } : undefined,
+            );
           if (restOutcome !== 'resting' && restOutcome !== 'restarted') {
             void cancelAlert('rest');
           }
-          const message = restOutcome === 'resting'
-            ? `${formatMinutes(planned)} 집중을 마쳤습니다. 휴식을 시작합니다.`
-            : restOutcome === 'restarted'
-              ? `${formatMinutes(planned)} 집중과 휴식을 마쳐 다음 집중을 시작했습니다.`
-              : restOutcome === 'skipped'
-                ? `${formatMinutes(planned)} 집중을 마쳤습니다.`
-                : `${formatMinutes(planned)} 타이머가 끝났습니다.`;
+          const setDetail = setProgress ? ` (${setProgress.completedSets}/${setProgress.totalSets}세트)` : '';
+          const message = finishedFiniteTarget
+            ? `목표 뽀모도로 세트를 모두 마쳤습니다.${setDetail}`
+            : restOutcome === 'resting'
+              ? `${formatMinutes(planned)} 집중을 마쳤습니다.${setDetail} 휴식을 시작합니다.`
+              : restOutcome === 'restarted'
+                ? `${formatMinutes(planned)} 집중과 휴식을 마쳐 다음 집중을 시작했습니다.`
+                : restOutcome === 'skipped'
+                  ? `${formatMinutes(planned)} 집중을 마쳤습니다.${setDetail}`
+                  : `${formatMinutes(planned)} 타이머가 끝났습니다.`;
           showToast(message, state.finishToastOptions(effectiveSession));
         }
       } else if (state.sessionsLoaded && !session && state.breakEndsAt !== null && time >= state.breakEndsAt) {
@@ -802,6 +949,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
             mode: 'pomodoro',
             target: nextTarget,
             minutes: finishedRest?.nextFocusMinutes ?? null,
+            shortBreakMinutes: finishedRest?.shortBreakMinutes ?? null,
+            targetRounds: finishedRest?.remainingRounds ?? null,
+            totalRounds: finishedRest?.totalRounds ?? null,
           });
           showBreakPopup({ event: 'end', long: wasLong, detail: '다음 집중을 자동으로 시작합니다' });
           showToast(
@@ -844,19 +994,37 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       : options.habitId
         ? { kind: 'habit', id: options.habitId }
         : null;
-    const clampedMinutes = prefs.mode === 'stopwatch' ? null : clampDurationMinutes(options.minutes);
+    const effectiveMode = options.mode ?? prefs.mode;
+    const clampedMinutes = effectiveMode === 'stopwatch' ? null : clampDurationMinutes(options.minutes);
     const autoStart = Boolean(options.autoStart);
 
     if (running) {
       if (targetsEqual(activeTarget, nextTarget)) return;
-      setPendingSwitch({ forSessionId: running.id, nextTarget, title: options.title, minutes: clampedMinutes, autoStart });
+      setPendingSwitch({
+        forSessionId: running.id,
+        nextTarget,
+        title: options.title,
+        mode: options.mode,
+        minutes: clampedMinutes,
+        shortBreakMinutes: options.shortBreakMinutes,
+        targetRounds: options.targetRounds,
+        totalRounds: options.totalRounds,
+        autoStart,
+      });
       return;
     }
 
     setTarget(nextTarget);
     setDurationOverride(clampedMinutes);
     if (autoStart) {
-      start({ target: nextTarget, minutes: clampedMinutes });
+      start({
+        target: nextTarget,
+        mode: options.mode,
+        minutes: clampedMinutes,
+        shortBreakMinutes: options.shortBreakMinutes,
+        targetRounds: options.targetRounds,
+        totalRounds: options.totalRounds,
+      });
     }
   }, [activeTarget, prefs.mode, running, setDurationOverride, setTarget, start]);
 
@@ -964,28 +1132,43 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       task_id: effectiveTarget?.kind === 'task' ? effectiveTarget.id : null,
       habit_id: effectiveTarget?.kind === 'habit' ? effectiveTarget.id : null,
     };
+    const roundsMeta = activeRoundsMeta;
     actions.finish({ id: running.id, status: counts ? 'completed' : 'cancelled', ended_at: endedAt });
     setFocusSessionMod(EMPTY_SESSION_MOD);
     clearActiveSessionMeta(running.id);
     setPendingTaskComplete(null);
+    const setProgress = counts && activeSessionPrefs.mode === 'pomodoro'
+      ? recordHabitPomodoroRound(effectiveTarget, roundsMeta?.totalRounds)
+      : null;
+    const nextRemaining = counts && roundsMeta?.remainingRounds !== undefined
+      ? roundsMeta.remainingRounds - 1
+      : undefined;
+    const finishedFiniteTarget = nextRemaining !== undefined && nextRemaining <= 0;
+    const nextRoundsMeta = nextRemaining !== undefined && nextRemaining > 0
+      ? { remainingRounds: nextRemaining, totalRounds: roundsMeta?.totalRounds }
+      : undefined;
     if (silent) {
-      if (!taskCompleted && counts && !isRunningStopwatch && !options?.skipRest) {
-        beginRest(activeSessionPrefs, pomodoroRoundsToday, Date.now(), running, effectiveTarget);
+      if (!taskCompleted && counts && !isRunningStopwatch && !options?.skipRest && !finishedFiniteTarget) {
+        beginRest(activeSessionPrefs, pomodoroRoundsToday, Date.now(), running, effectiveTarget, nextRoundsMeta);
       }
       return; // Keep the linked task's undo toast or habit check-in toast without a duplicate focus toast.
     }
     if (counts) {
+      const setDetail = setProgress ? ` (${setProgress.completedSets}/${setProgress.totalSets}세트)` : '';
       showToast(
-        `${formatMinutes(sessionNetSeconds)} 집중을 기록했습니다.`,
+        `${formatMinutes(sessionNetSeconds)} 집중을 기록했습니다.${setDetail}`,
         finishToastOptions(effectiveSession),
       );
-      if (!isRunningStopwatch && !options?.skipRest) {
-        beginRest(activeSessionPrefs, pomodoroRoundsToday, Date.now(), running, effectiveTarget);
+      if (!isRunningStopwatch && !options?.skipRest && !finishedFiniteTarget) {
+        beginRest(activeSessionPrefs, pomodoroRoundsToday, Date.now(), running, effectiveTarget, nextRoundsMeta);
       }
     } else if (status === 'completed') {
       showToast('1분 미만 집중은 기록되지 않습니다.');
     }
-  }, [actions, activeMod, activeSessionPrefs, activeTarget, beginRest, finishToastOptions, isRunningStopwatch, pomodoroRoundsToday, running]);
+  }, [
+    actions, activeMod, activeRoundsMeta, activeSessionPrefs, activeTarget, beginRest,
+    finishToastOptions, isRunningStopwatch, pomodoroRoundsToday, recordHabitPomodoroRound, running,
+  ]);
 
   const completeFromPill = useCallback(() => {
     if (!running || finishedRef.current.has(running.id)) return;
@@ -1048,13 +1231,18 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       completedPomodoro = willComplete && !isRunningStopwatch && activeMode === 'pomodoro';
       stop(willComplete ? 'completed' : 'cancelled', { skipRest: true });
     }
-    const nextMinutes = prefs.mode === 'stopwatch' ? null : next.minutes;
+    const effectiveMode = next.mode ?? prefs.mode;
+    const nextMinutes = effectiveMode === 'stopwatch' ? null : next.minutes;
     setTargetState(next.nextTarget);
     setDurationOverrideState(nextMinutes);
     if (next.autoStart) {
       start({
         target: next.nextTarget,
+        mode: next.mode,
         minutes: nextMinutes,
+        shortBreakMinutes: next.shortBreakMinutes,
+        targetRounds: next.targetRounds,
+        totalRounds: next.totalRounds,
         roundsBefore: pomodoroRoundsToday + (completedPomodoro ? 1 : 0),
       });
     }
@@ -1230,12 +1418,45 @@ export function useFocusStatus(): FocusStatusValue {
   return ctx;
 }
 
-/** Task-list actions start in place; the mini timer opens the full Focus tab on demand. */
+/** Task-list actions start in place honoring the task's configured duration as a countdown timer when set. */
 export function useStartTaskFocus() {
   const { startFor } = useFocusStatus();
-  return useCallback((task: Task) => startFor({
-    taskId: task.id, title: task.title, minutes: task.duration_minutes, autoStart: true,
-  }), [startFor]);
+  return useCallback((task: Task) => {
+    const launch = resolveTaskFocusLaunch(task);
+    startFor({
+      taskId: task.id,
+      title: task.title,
+      mode: launch.mode,
+      minutes: launch.minutes,
+      autoStart: true,
+    });
+  }, [startFor]);
+}
+
+/** Starts focus in place for a habit honoring its configured timer duration or Pomodoro settings & remaining sets. */
+export function useStartHabitFocus() {
+  const { startFor } = useFocusStatus();
+  const { dayStartHour } = usePersonalPrefs();
+  return useCallback((habit: Habit) => {
+    const info = getHabitMetaMap()[habit.id];
+    const date = logicalToday(habit.timezone, dayStartHour).toString();
+    const totalSets = habitPlannedTotalSets(info?.pomodoro);
+    const completed = getHabitProgressToday(date, habit.id, totalSets)?.completedSets ?? 0;
+    const launch = resolveHabitFocusLaunch(info, completed);
+    startFor({
+      habitId: habit.id,
+      title: habit.name,
+      mode: launch.mode,
+      minutes: launch.minutes,
+      shortBreakMinutes: launch.shortBreakMinutes,
+      targetRounds: launch.remainingSets,
+      totalRounds: launch.totalSets,
+      autoStart: true,
+    });
+    if (launch.resumedFromSets > 0 && launch.remainingSets !== null && launch.totalSets !== null) {
+      showToast(`‘${habit.name}’ 남은 ${launch.remainingSets}세트 이어서 집중해요 (${launch.resumedFromSets}/${launch.totalSets}세트 완료).`);
+    }
+  }, [dayStartHour, startFor]);
 }
 
 /** Full live focus runtime including the 500ms timer clock values. */

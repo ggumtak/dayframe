@@ -13,6 +13,9 @@ import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { onWeekday } from '@/features/dayType/model';
 import { useReminderOverrides } from '@/features/reminders/overrides';
 import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
+import {
+  formatHabitSetBadge, getHabitSetProgress, habitPlannedTotalSets, useTodayPomodoroProgress,
+} from '@/features/routineRun/pomodoroProgress';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -421,6 +424,7 @@ export const HabitCard = memo(function HabitCard({
     () => periodProgress(habit, logs, activeDate, prefs.startOfWeek),
     [habit, logs, activeDate, prefs.startOfWeek],
   );
+  const pomodoroProgress = useTodayPomodoroProgress(activeDate);
   const done = dayMet(habit, todayLog);
   const weekly = habit.cadence === 'weekly';
   const weeklyGoalMet = weekly && progress >= habit.target_count;
@@ -431,10 +435,13 @@ export const HabitCard = memo(function HabitCard({
   const look = habitLook(habit.name, meta);
   const streakText = streak > 1 ? `${streak}${weekly ? '주' : '일'} 연속` : '';
   const isExcused = todayLog?.status === 'skipped' || todayLog?.status === 'frozen';
-  const hasStatusRow = weekly || isExcused || !!streakText;
   const weekdayText = weekdaysLabel(meta?.weekdays, prefs.startOfWeek);
   const chainText = meta?.after === WAKE ? '기상 후' : parentName ? `↳ ${parentName} 다음` : '';
   const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
+  const totalSets = habitPlannedTotalSets(meta?.pomodoro);
+  const setProgress = !done ? getHabitSetProgress(pomodoroProgress, activeDate, habit.id, totalSets) : null;
+  const partialSetBadge = formatHabitSetBadge(setProgress);
+  const hasStatusRow = weekly || isExcused || !!streakText || !!partialSetBadge;
   const durationText = pomodoro
     ? (pomodoro.subjects && pomodoro.subjects.length >= 2
       ? `${pomodoro.focus}/${pomodoro.rest} 교차 (${pomodoro.subjects.length}과목)`
@@ -601,6 +608,12 @@ export const HabitCard = memo(function HabitCard({
               </View>
               {hasStatusRow ? (
                 <View style={[styles.statusRow, indented && styles.indented]}>
+                  {partialSetBadge ? (
+                    <View style={[styles.statusBadge, { backgroundColor: colors.accentSoft }]}>
+                      <Icon name="clock" size={10} color={colors.accentText} />
+                      <Txt variant="metaStrong" tone="accent" tabular>{partialSetBadge}</Txt>
+                    </View>
+                  ) : null}
                   {weekly ? (
                     weeklyGoalMet ? (
                       <View style={[styles.statusBadge, { backgroundColor: colors.accentSoft }]}>

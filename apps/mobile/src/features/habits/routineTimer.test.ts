@@ -307,3 +307,39 @@ test('rotationTimerFor tracks cumulative focus seconds across mixed per-subject 
   assert.equal(phaseDurationSeconds(hr2.nextMode), 900);
   assert.equal(timerPhaseLabel(hr2.nextMode), '긴 휴식');
 });
+
+test('defaultTimerFor startRound and rotationTimerFor startSlot resume at the exact remaining round/subject', () => {
+  const resumedSingle = defaultTimerFor({ pomodoro: { focus: 25, rest: 5, rounds: 4 } }, { startRound: 3 });
+  assert.equal(resumedSingle?.kind, 'pomodoro');
+  if (resumedSingle?.kind !== 'pomodoro') return;
+  assert.equal(resumedSingle.round, 3);
+  assert.equal(resumedSingle.rounds, 4);
+  assert.equal(timerPhaseLabel(resumedSingle), '집중 3/4');
+
+  // Resuming rotation group at slot 3 (out of 2 subjects × 3 cycles = 6 slots):
+  // slot 3 = index 1 (일본어), cycle 2 -> only 3 slots remain before complete_step!
+  const resumedRotation = rotationTimerFor({
+    items: [{ name: '영어' }, { name: '일본어' }],
+    focus: 25,
+    rest: 0,
+    repeatMode: 'cycles',
+    cycles: 3,
+    startSlot: 3,
+  })!;
+  assert.equal(resumedRotation.kind, 'pomodoro');
+  if (resumedRotation.kind !== 'pomodoro') return;
+  assert.equal(resumedRotation.subjectIndex, 1);
+  assert.equal(resumedRotation.cycle, 2);
+  assert.equal(timerPhaseLabel(resumedRotation), '2/3바퀴 · 2/2');
+
+  // Remaining 3 focus slots: slot 3 (일본어) -> slot 4 (영어) -> slot 5 (일본어) -> complete_step
+  const step1 = advanceTimerPhase(resumedRotation);
+  assert.equal(step1.action, 'next_phase');
+  if (step1.action !== 'next_phase') return;
+  const step2 = advanceTimerPhase(step1.nextMode);
+  assert.equal(step2.action, 'next_phase');
+  if (step2.action !== 'next_phase') return;
+  const step3 = advanceTimerPhase(step2.nextMode);
+  assert.equal(step3.action, 'complete_step');
+});
+

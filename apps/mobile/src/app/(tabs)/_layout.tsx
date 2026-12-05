@@ -240,7 +240,7 @@ export default function TabsLayout() {
   // Loads the profile once per session, which also sets a new account's time zone.
   useProfile();
   return (
-    <Tabs screenOptions={{ headerShown: false }} tabBar={(props) => <TabBar {...props} />}>
+    <Tabs backBehavior="history" screenOptions={{ headerShown: false }} tabBar={(props) => <TabBar {...props} />}>
       <Tabs.Screen name="index" options={{ title: TAB_LABELS.index }} />
       <Tabs.Screen name="inbox" options={{ title: TAB_LABELS.inbox }} />
       <Tabs.Screen name="upcoming" options={{ title: TAB_LABELS.upcoming }} />

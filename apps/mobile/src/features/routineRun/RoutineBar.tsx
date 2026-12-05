@@ -8,6 +8,7 @@ import { useHabitDetails, useHabits } from '@/data/habits';
 import { dayTypes, kindOfDate } from '@/features/dayType/store';
 import { useFocusPrefs } from '@/features/focus/prefs';
 import { useFocusStatus } from '@/features/focus/runtime';
+import { useRoutineRunnerLongBreak } from '@/features/focusGuard/longBreakStore';
 import { countPendingRoutines, routineLockDeadlines } from '@/features/focusGuard/routineLock';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitDisplayOrder } from '@/features/habits/layout';
@@ -15,9 +16,10 @@ import { RoutineRunner } from '@/features/habits/RoutineRunner';
 import { habitDayStatus } from '@/features/habits/schedule';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
-import { formatDuration, logicalToday, Temporal } from '@/lib/dates';
+import { deviceTimeZone, formatDuration, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { HabitLog } from '@/lib/shared';
+import { showToast } from '@/lib/toast';
 import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
 
 import guard from '../../../modules/focus-app-guard';
@@ -25,6 +27,10 @@ import {
   followingCounts, isBreakStepId, isLongBreakStepId, type LongBreakRule, type PlanHabit,
   routineBarChoices, runPhaseLabel, stepLabel, WAKE_ANCHOR,
 } from './plan';
+import {
+  clearGroupProgress, formatGroupItemBreakdown, formatGroupProgressSummary, formatHabitSetBadge,
+  getGroupProgress, getHabitSetProgress, habitPlannedTotalSets, useTodayPomodoroProgress,
+} from './pomodoroProgress';
 import { type PomodoroRotationGroup, pomodoroRotations, rotationSummaryLabel } from './rotations';
 import { RotationSheet } from './RotationSheet';
 import {
@@ -122,13 +128,17 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
     focusPrefs.longBreakMinutes,
     focusPrefs.roundsBeforeLongBreak,
   ]);
-  const onLongBreak = onBreak && rest?.long === true;
+  const runnerLongBreak = useRoutineRunnerLongBreak();
+  const onLongBreak = (onBreak && rest?.long === true) || (run.active && isLongBreakStepId(run.id)) || runnerLongBreak;
   const {
+    dayStartHour,
     focusQuiet,
     focusQuietBreaks,
     focusQuietUntilRoutinesDone,
     focusBlockUntilRoutinesDone,
   } = usePersonalPrefs();
+  const todayKey = logicalToday(deviceTimeZone(), dayStartHour).toString();
+  const pomodoroProgress = useTodayPomodoroProgress(todayKey);
   const [choosing, setChoosing] = useState(false);
   const [continuing, setContinuing] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
@@ -160,11 +170,14 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
       .filter((habit) => habit.open)
       .map((habit) => {
         const following = counts.get(habit.id) ?? 0;
-        const detail = [meta[habit.id]?.appLabel, stepLabel(habit), following > 0 ? `이어서 ${following}개` : null]
+        const setBadge = formatHabitSetBadge(
+          getHabitSetProgress(pomodoroProgress, todayKey, habit.id, habitPlannedTotalSets(habit.pomodoro)),
+        );
+        const detail = [setBadge || null, meta[habit.id]?.appLabel, stepLabel(habit), following > 0 ? `이어서 ${following}개` : null]
           .filter(Boolean).join(' · ');
         return { habit, detail };
       });
-  }, [choosing, habits, meta]);
+  }, [choosing, habits, meta, pomodoroProgress, todayKey]);
 
   const otherOpenHabits = useMemo(
     () => (run.active ? habits.filter((habit) => habit.open && habit.id !== run.id) : []),
@@ -178,15 +191,19 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
     return otherOpenHabits.map((habit) => {
       const following = counts.get(habit.id) ?? 0;
       const isQueued = queued.has(habit.id);
+      const setBadge = formatHabitSetBadge(
+        getHabitSetProgress(pomodoroProgress, todayKey, habit.id, habitPlannedTotalSets(habit.pomodoro)),
+      );
       const detail = [
         isQueued ? '이미 예정됨' : null,
+        setBadge || null,
         meta[habit.id]?.appLabel,
         stepLabel(habit),
         following > 0 ? `이어서 ${following}개` : null,
       ].filter(Boolean).join(' · ');
       return { habit, detail, isQueued };
     });
-  }, [continuing, run, habits, otherOpenHabits, meta]);
+  }, [continuing, run, habits, otherOpenHabits, meta, pomodoroProgress, todayKey]);
 
   const lockCue = useMemo(() => {
     const { quietUntil, blockUntil } = routineLockDeadlines({
@@ -429,36 +446,64 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
           {savedRotations.length > 0 ? (
             <>
               <Txt variant="eyebrow" tone="muted" style={styles.sheetSectionHead}>번갈아 뽀모도로</Txt>
-              {savedRotations.map((group) => (
-                <View key={group.id} style={styles.rotationRow}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`${group.name}, ${rotationSummaryLabel(group)}`}
-                    onPress={() => {
-                      setChoosing(false);
-                      launchRotation(group);
-                    }}
-                    style={({ pressed }) => [styles.continueMain, pressed && { backgroundColor: colors.surfaceMuted }]}>
-                    <Icon name="repeat" size={18} color={colors.accentText} />
-                    <View style={styles.continueText}>
-                      <Txt variant="body" numberOfLines={1}>{group.name}</Txt>
-                      <Txt variant="small" tone="muted" numberOfLines={1}>{rotationSummaryLabel(group)}</Txt>
-                    </View>
-                  </Pressable>
-                  <IconButton
-                    name="sliders"
-                    size={16}
-                    label={`${group.name} 편집`}
-                    color={colors.textFaint}
-                    onPress={() => {
-                      haptic.tap();
-                      setChoosing(false);
-                      setEditingRotation(group);
-                      setRotationSheetOpen(true);
-                    }}
-                  />
-                </View>
-              ))}
+              {savedRotations.map((group) => {
+                const progress = getGroupProgress(pomodoroProgress, todayKey, group);
+                const progressSummary = formatGroupProgressSummary(progress);
+                const breakdown = formatGroupItemBreakdown(group, progress);
+                return (
+                  <View key={group.id} style={styles.rotationRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${group.name}, ${progressSummary || rotationSummaryLabel(group)}`}
+                      onPress={() => {
+                        setChoosing(false);
+                        launchRotation(group);
+                      }}
+                      style={({ pressed }) => [styles.continueMain, pressed && { backgroundColor: colors.surfaceMuted }]}>
+                      <Icon name="repeat" size={18} color={colors.accentText} />
+                      <View style={styles.continueText}>
+                        <Txt variant="body" numberOfLines={1}>{group.name}</Txt>
+                        <Txt variant="small" tone="muted" numberOfLines={1}>{rotationSummaryLabel(group)}</Txt>
+                        {progressSummary ? (
+                          <Txt
+                            variant="meta"
+                            tone={progress.isPartial ? 'accent' : 'muted'}
+                            tabular
+                            numberOfLines={1}>
+                            {breakdown ? `${progressSummary} (${breakdown})` : progressSummary}
+                          </Txt>
+                        ) : null}
+                      </View>
+                    </Pressable>
+                    {progress.completedSlots > 0 ? (
+                      <IconButton
+                        name="rotate-ccw"
+                        size={15}
+                        label={`${group.name} 오늘 세트 초기화`}
+                        color={colors.textFaint}
+                        onPress={() => {
+                          haptic.tap();
+                          const linkedIds = group.items.flatMap((item) => (item.habitId ? [item.habitId] : []));
+                          clearGroupProgress(todayKey, group.id, linkedIds);
+                          showToast(`‘${group.name}’ 오늘 세트 기록을 초기화했어요.`);
+                        }}
+                      />
+                    ) : null}
+                    <IconButton
+                      name="sliders"
+                      size={16}
+                      label={`${group.name} 편집`}
+                      color={colors.textFaint}
+                      onPress={() => {
+                        haptic.tap();
+                        setChoosing(false);
+                        setEditingRotation(group);
+                        setRotationSheetOpen(true);
+                      }}
+                    />
+                  </View>
+                );
+              })}
             </>
           ) : null}
           {habits.length >= 2 ? (

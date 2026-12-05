@@ -152,6 +152,12 @@ export interface FocusRestState {
   autoNextFocus?: boolean;
   /** Focus duration in minutes to preserve when auto-cycling into the next Pomodoro round. */
   nextFocusMinutes?: number;
+  /** Custom short-break duration in minutes for a habit-launched Pomodoro run. */
+  shortBreakMinutes?: number;
+  /** Remaining finite Pomodoro rounds left after this break (absent: endless). */
+  remainingRounds?: number;
+  /** Total configured finite Pomodoro rounds for this run (used for progress recording). */
+  totalRounds?: number;
   taskId?: string;
   habitId?: string;
   sessionStartedAt?: string;
@@ -187,6 +193,12 @@ export function parseFocusRestState(raw: string, now = Date.now()): FocusRestSta
     autoNextFocus,
     ...(typeof parsed.nextFocusMinutes === 'number' && Number.isFinite(parsed.nextFocusMinutes) && parsed.nextFocusMinutes >= 1
       ? { nextFocusMinutes: Math.round(parsed.nextFocusMinutes) } : {}),
+    ...(typeof parsed.shortBreakMinutes === 'number' && Number.isFinite(parsed.shortBreakMinutes) && parsed.shortBreakMinutes >= 1
+      ? { shortBreakMinutes: Math.round(parsed.shortBreakMinutes) } : {}),
+    ...(typeof parsed.remainingRounds === 'number' && Number.isFinite(parsed.remainingRounds) && parsed.remainingRounds >= 1
+      ? { remainingRounds: Math.floor(parsed.remainingRounds) } : {}),
+    ...(typeof parsed.totalRounds === 'number' && Number.isFinite(parsed.totalRounds) && parsed.totalRounds >= 1
+      ? { totalRounds: Math.floor(parsed.totalRounds) } : {}),
     ...(hasTaskId ? { taskId: parsed.taskId } : {}),
     ...(hasTaskId && hasSessionStartedAt ? { sessionStartedAt: parsed.sessionStartedAt } : {}),
     ...(!hasTaskId && typeof parsed.habitId === 'string' && parsed.habitId ? { habitId: parsed.habitId } : {}),

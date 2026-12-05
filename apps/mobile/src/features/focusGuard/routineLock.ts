@@ -96,13 +96,13 @@ export interface RoutineLockDeadlines {
 
 /**
  * Computes the native deadlines for day-long quiet mode and chosen-app blocking.
- * Releases immediately during a Pomodoro long break (unless `quietDuringBreaks` holds quiet mode), when all of
- * today's routines are completed/excused, when toggled off, or once the logical day ends.
+ * Always releases immediately during a Pomodoro long break, when all of today's routines are completed/excused,
+ * when toggled off, or once the logical day ends.
  */
 export function routineLockDeadlines(input: RoutineLockInput): RoutineLockDeadlines {
   const hasPending = input.pendingRoutines > 0 && input.dayEndMs > input.nowMs;
   const quietUntil =
-    hasPending && input.quietMode !== 'off' && input.quietUntilDone && !(input.onLongBreak && !input.quietDuringBreaks)
+    hasPending && input.quietMode !== 'off' && input.quietUntilDone && !input.onLongBreak
       ? input.dayEndMs
       : 0;
   const blockUntil =

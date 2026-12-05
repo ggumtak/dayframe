@@ -5,11 +5,12 @@ import { queryClient } from '@/data/client';
 import { useHabitActions } from '@/data/habits';
 import { keys } from '@/data/keys';
 import { dayMet } from '@/features/habits/goal';
+import { getHabitMetaMap } from '@/features/habits/habitMeta';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { recordStorage } from '@/features/sync/storage';
 import { api } from '@/lib/api';
 import { ApiFailure } from '@/lib/apiErrors';
-import { logicalToday, Temporal } from '@/lib/dates';
+import { deviceTimeZone, logicalToday, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import type { Habit, HabitLog } from '@/lib/shared';
@@ -17,8 +18,11 @@ import { showToast } from '@/lib/toast';
 
 import guard from '../../../modules/focus-app-guard';
 import { addDone, parsePending, type PendingDone, plannedSeconds, prunePending, reconcileCheckpoint } from './pending';
-import { isBreakStepId, parseDone } from './plan';
-import { followAllowedApps, refreshRun } from './run';
+import { isBreakStepId, isSyntheticSlotStepId, parseDone } from './plan';
+import { habitPlannedTotalSets, recordGroupSlotDone, recordHabitSetDone } from './pomodoroProgress';
+import {
+  type ActiveRunStepMeta, followAllowedApps, isRoutineRunActive, loadActiveRunMeta, refreshRun, saveActiveRunMeta,
+} from './run';
 
 /** Device-only (never in a backup, see backup/format.ts): restoring it would record the same routines again. */
 export const ROUTINE_PENDING_KEY = 'dayframe-routine-pending-v1';
@@ -63,8 +67,11 @@ async function sendFocus(entry: PendingDone): Promise<PendingDone> {
   let next = entry;
   if (!next.focusStarted) {
     try {
+      const attachHabit = Boolean(next.id) && !isSyntheticSlotStepId(next.id);
       await api.startFocus({
-        id: next.focusId, habit_id: next.id, planned_seconds: plannedSeconds(next),
+        id: next.focusId,
+        ...(attachHabit ? { habit_id: next.id } : {}),
+        planned_seconds: plannedSeconds(next),
         started_at: new Date(next.startedAt).toISOString(),
       });
       next = { ...next, focusStarted: true };
@@ -90,9 +97,10 @@ async function sendFocus(entry: PendingDone): Promise<PendingDone> {
 
 /**
  * Records what a routine run finished while JavaScript slept: each routine is checked in on the day it ended,
- * and the time spent on it is kept as focus time. Runs when the app starts, comes back in front, or is told by
- * the engine that a routine just ended. What cannot be sent yet (offline, habits not loaded, the focus timer
- * running) stays in a stored queue and is tried again each time; each part is sent once.
+ * partial Pomodoro set counts are persisted for rotation groups & multi-round habits, and the time spent on it is
+ * kept as focus time. Runs when the app starts, comes back in front, or is told by the engine that a routine just
+ * ended. What cannot be sent yet (offline, habits not loaded, the focus timer running) stays in a stored queue and
+ * is tried again each time; each part is sent once.
  */
 export function useRoutineReconcile(): void {
   const habitActions = useHabitActions();
@@ -118,7 +126,12 @@ export function useRoutineReconcile(): void {
       try {
         refreshRun();
         const initialQueue = await takeFromEngine(await readQueue());
-        if (cancelled || !initialQueue.length) return;
+        let activeMeta = await loadActiveRunMeta();
+        if (cancelled) return;
+        if (!initialQueue.length) {
+          if (!isRoutineRunActive() && activeMeta) saveActiveRunMeta(null);
+          return;
+        }
         const habits = queryClient.getQueryData<Habit[]>(keys.habits)
           ?? await queryClient.fetchQuery({ queryKey: keys.habits, queryFn: api.habits }).catch(() => null);
         // Habits not loaded (offline on a cold start): everything waits, nothing is given up.
@@ -126,31 +139,82 @@ export function useRoutineReconcile(): void {
         const names: string[] = [];
         let focusWritten = false;
         const processed: PendingDone[] = [];
+        const dayStartHour = getPersonalPrefs().dayStartHour;
+        const metaMap = getHabitMetaMap();
         for (let i = 0; i < initialQueue.length; i += 1) {
           let entry = initialQueue[i];
           if (isBreakStepId(entry.id)) {
             await writeQueue(reconcileCheckpoint(processed, initialQueue, i, Date.now())).catch(() => {});
             continue;
           }
-          const habit = habits.find((item) => item.id === entry.id);
+          const isSyntheticSlot = isSyntheticSlotStepId(entry.id);
+          const habit = isSyntheticSlot ? undefined : habits.find((item) => item.id === entry.id);
           // The habit is gone: drop it cleanly from the checkpoint without mutating `initialQueue`.
-          if (!habit) {
+          if (!isSyntheticSlot && !habit) {
             await writeQueue(reconcileCheckpoint(processed, initialQueue, i, Date.now())).catch(() => {});
             continue;
           }
           if (!entry.checked) {
-            const date = logicalToday(habit.timezone, getPersonalPrefs().dayStartHour, Temporal.Instant.fromEpochMilliseconds(entry.endedAt)).toString();
-            const logs = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(habit.id))
-              ?? await queryClient.fetchQuery({ queryKey: keys.habitLogs(habit.id), queryFn: () => api.habitLogs(habit.id) }).catch(() => null);
-            if (logs) {
-              const log = logs.find((item) => item.log_date === date);
-              if (!dayMet(habit, log)) {
-                const count = (log?.status === 'completed' ? log.count : 0) + 1;
-                // Queued with the app's other writes, which go out when the phone is back online.
-                tools.current.habitActions.setLog({ habitId: habit.id, date, status: 'completed', count }, false);
+            let matchedStep: ActiveRunStepMeta | undefined;
+            if (activeMeta) {
+              const matchIdx = activeMeta.focusSteps.findIndex(
+                (step, idx) => idx >= activeMeta!.consumedFocusSteps && step.stepId === entry.id,
+              );
+              if (matchIdx >= 0) {
+                matchedStep = activeMeta.focusSteps[matchIdx];
+                activeMeta = { ...activeMeta, consumedFocusSteps: matchIdx + 1 };
+                saveActiveRunMeta(activeMeta);
               }
+            }
+            const date = logicalToday(
+              habit?.timezone ?? deviceTimeZone(),
+              dayStartHour,
+              Temporal.Instant.fromEpochMilliseconds(entry.endedAt),
+            ).toString();
+            if (activeMeta?.kind === 'rotation' && activeMeta.groupId && matchedStep?.itemKey) {
+              recordGroupSlotDone({
+                date,
+                groupId: activeMeta.groupId,
+                itemKey: matchedStep.itemKey,
+                totalSlots: activeMeta.groupTotalSlots ?? null,
+                totalByItem: activeMeta.groupTotalByItem,
+              });
+            }
+            if (isSyntheticSlot) {
               entry = { ...entry, checked: true };
-              names.push(habit.name);
+            } else if (habit) {
+              const habitTotalSets = matchedStep?.totalSetsForHabit
+                ?? habitPlannedTotalSets(metaMap[habit.id]?.pomodoro);
+              let completedHabitSets: number | null = null;
+              if (habitTotalSets && habitTotalSets > 1) {
+                const updated = recordHabitSetDone({ date, habitId: habit.id, totalSets: habitTotalSets });
+                completedHabitSets = updated.habits[habit.id]?.completedSets ?? null;
+              }
+              const deferSingleCountCheckIn = habit.cadence === 'daily'
+                && habit.target_count === 1
+                && habitTotalSets !== null
+                && habitTotalSets > 1
+                && completedHabitSets !== null
+                && completedHabitSets < habitTotalSets
+                && matchedStep?.isFinalSetForHabit !== true;
+
+              if (deferSingleCountCheckIn) {
+                // Keep the habit open with its partial set count (e.g. 1/3세트) until the remaining sets finish.
+                entry = { ...entry, checked: true };
+              } else {
+                const logs = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(habit.id))
+                  ?? await queryClient.fetchQuery({ queryKey: keys.habitLogs(habit.id), queryFn: () => api.habitLogs(habit.id) }).catch(() => null);
+                if (logs) {
+                  const log = logs.find((item) => item.log_date === date);
+                  if (!dayMet(habit, log)) {
+                    const count = (log?.status === 'completed' ? log.count : 0) + 1;
+                    // Queued with the app's other writes, which go out when the phone is back online.
+                    tools.current.habitActions.setLog({ habitId: habit.id, date, status: 'completed', count }, false);
+                  }
+                  entry = { ...entry, checked: true };
+                  names.push(habit.name);
+                }
+              }
             }
           }
           // Written as one finished session, straight to the server: put through the focus timer's own queue it
@@ -164,7 +228,11 @@ export function useRoutineReconcile(): void {
           // Persist progress against the immutable `initialQueue` snapshot so a killed process never sends a part twice.
           await writeQueue(reconcileCheckpoint(processed, initialQueue, i, Date.now())).catch(() => {});
         }
-        await writeQueue(prunePending(processed, Date.now())).catch(() => {});
+        const remainingQueue = prunePending(processed, Date.now());
+        await writeQueue(remainingQueue).catch(() => {});
+        if (!isRoutineRunActive() && remainingQueue.length === 0 && activeMeta) {
+          saveActiveRunMeta(null);
+        }
         if (focusWritten) void queryClient.invalidateQueries({ queryKey: keys.focus });
         if (!cancelled && names.length) {
           const uniqueNames = [...new Set(names)];
