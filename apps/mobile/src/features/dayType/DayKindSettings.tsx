@@ -67,7 +67,17 @@ export function WorkWeekPicker() {
  * 하루 유형 관리: lets the owner create and delete custom day categories (e.g. 짱, 주간, 비번) alongside
  * the built-in 출근하는 날 / 쉬는 날. Permanent delete asks via ConfirmSheet and cleans up dates, weekdays, and habits.
  */
-export function DayKindManageSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+export function DayKindManageSheet({
+  visible,
+  onClose,
+  onCreated,
+  onDeleted,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  onCreated?: (created: CustomDayKind) => void;
+  onDeleted?: (id: string) => void;
+}) {
   const { colors } = useTheme();
   const { height: windowHeight } = useWindowDimensions();
   const { custom } = dayTypes.useValue();
@@ -85,6 +95,7 @@ export function DayKindManageSheet({ visible, onClose }: { visible: boolean; onC
     if (result.created) {
       haptic.success();
       setName('');
+      onCreated?.(result.created);
       showToast(`‘${result.created.label}’ 유형을 추가했어요.`);
       return;
     }
@@ -189,8 +200,10 @@ export function DayKindManageSheet({ visible, onClose }: { visible: boolean; onC
         message="이 유형으로 지정된 날짜는 요일 기본값으로 돌아가고, 연결된 습관은 모든 날로 바뀝니다."
         onConfirm={() => {
           if (!deleteTarget) return;
+          const id = deleteTarget.id;
           const label = deleteTarget.label;
-          removeCustomDayKind(deleteTarget.id);
+          removeCustomDayKind(id);
+          onDeleted?.(id);
           setDeleteTarget(null);
           haptic.medium();
           showToast(`‘${label}’ 유형을 삭제했습니다.`);

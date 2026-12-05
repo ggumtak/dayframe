@@ -3,7 +3,8 @@ import { test } from 'node:test';
 
 import {
   APK_CACHE_MAX_AGE_MS, compareVersions, computeCheckFailed, fetchGithubRelease, fromGithubRelease, isNewer, isRequired,
-  isStaleApk, isTrustedApkUrl, newestRelease, parseVersion, readableNotes, resolveUpdateMode, updateDateLabel, versionCodeOf,
+  isStaleApk, isTrustedApkUrl, newestRelease, OTA_BACKGROUND_STALE_MS, parseVersion, readableNotes, resolveUpdateMode,
+  shouldRunBackgroundOtaCheck, updateBannerKey, updateDateLabel, versionCodeOf,
 } from './version.ts';
 
 test('versions parse and compare numerically', () => {
@@ -142,4 +143,36 @@ test('ota failure does not poison checkFailed once the APK version check succeed
   assert.equal(computeCheckFailed({ queryIsError: true, queryIsSuccess: false, ota: 'idle' }), true);
   assert.equal(computeCheckFailed({ queryIsError: false, queryIsSuccess: false, ota: 'failed' }), true);
   assert.equal(computeCheckFailed({ queryIsError: false, queryIsSuccess: true, ota: 'idle' }), false);
+});
+
+test('shouldRunBackgroundOtaCheck respects enabled state, active work, pending OTA, and cooldown', () => {
+  const base = {
+    enabled: true,
+    ota: 'idle' as const,
+    pending: false,
+    startupRunning: false,
+    inFlight: false,
+    lastCheckedAt: 0,
+    now: 100_000,
+  };
+  assert.equal(shouldRunBackgroundOtaCheck(base), true);
+  assert.equal(shouldRunBackgroundOtaCheck({ ...base, enabled: false }), false);
+  assert.equal(shouldRunBackgroundOtaCheck({ ...base, pending: true }), false);
+  assert.equal(shouldRunBackgroundOtaCheck({ ...base, startupRunning: true }), false);
+  assert.equal(shouldRunBackgroundOtaCheck({ ...base, inFlight: true }), false);
+  assert.equal(shouldRunBackgroundOtaCheck({ ...base, ota: 'ready' }), false);
+  assert.equal(shouldRunBackgroundOtaCheck({ ...base, ota: 'checking' }), false);
+  assert.equal(shouldRunBackgroundOtaCheck({ ...base, ota: 'downloading' }), false);
+  assert.equal(shouldRunBackgroundOtaCheck({ ...base, ota: 'failed' }), true);
+  assert.equal(shouldRunBackgroundOtaCheck({ ...base, lastCheckedAt: base.now - OTA_BACKGROUND_STALE_MS + 1 }), false);
+  assert.equal(shouldRunBackgroundOtaCheck({ ...base, lastCheckedAt: base.now - OTA_BACKGROUND_STALE_MS }), true);
+});
+
+test('updateBannerKey distinguishes each APK version and OTA update id', () => {
+  assert.equal(updateBannerKey('apk', '3.1.3', null), 'apk:3.1.3');
+  assert.equal(updateBannerKey('apk', null, null), null);
+  assert.equal(updateBannerKey('ota', null, 'u-1'), 'ota:u-1');
+  assert.equal(updateBannerKey('ota', null, 'u-2'), 'ota:u-2');
+  assert.equal(updateBannerKey('ota', null, null), 'ota');
+  assert.equal(updateBannerKey('none', '3.1.3', 'u-1'), null);
 });

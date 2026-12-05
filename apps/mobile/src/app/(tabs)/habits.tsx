@@ -739,6 +739,15 @@ export default function Habits() {
                     setKindFilter(opt.id);
                   }} />
               ))}
+              <Chip
+                icon="plus"
+                label="유형 관리"
+                selected={false}
+                accessibilityLabel="하루 유형 추가 및 관리"
+                onPress={() => {
+                  haptic.tap();
+                  setDayKindManageOpen(true);
+                }} />
             </View>
             {!selecting ? (
               <PasteBanner accept="habits" flush locationLabel={pasteLoc} onPaste={() => pasteHabits()} />

@@ -7,25 +7,27 @@ import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { Icon, IconButton, Txt } from '@/components/ui';
 import { space, useTheme } from '@/theme';
 
-import { useOtaPending } from './ota';
+import { useOtaPending, useOtaPendingId } from './ota';
 import { releaseQuery, useUpdate } from './useUpdate';
-import { resolveUpdateMode } from './version';
+import { resolveUpdateMode, updateBannerKey } from './version';
 
-/** A quiet one-line notice that a newer release exists. Tapping it opens the app-update screen. */
+/** A quiet one-line notice that a newer release or OTA update exists. Tapping it opens the app-update screen. */
 export function UpdateBanner() {
   const { colors } = useTheme();
-  const { available, required, release, ota } = useUpdate();
+  const { available, required, release, ota, checkOtaSilently } = useUpdate();
+  const otaPendingId = useOtaPendingId();
   const otaReady = useOtaPending() || ota === 'ready';
   const mode = resolveUpdateMode({ available, required, otaReady });
   const client = useQueryClient();
   useFocusEffect(useCallback(() => {
     void client.fetchQuery(releaseQuery).catch(() => {});
-  }, [client]));
+    checkOtaSilently();
+  }, [client, checkOtaSilently]));
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const key = mode === 'apk' ? (release?.version ?? null) : mode === 'ota' ? 'ota' : null;
+  const key = updateBannerKey(mode, release?.version, otaPendingId);
   if (!key || (!required && dismissed === key)) return null;
   const showOta = mode === 'ota';
-  const title = showOta ? '업데이트 준비됨' : required ? '업데이트 필요' : `새 버전 ${key}`;
+  const title = showOta ? '새 업데이트 준비됨' : required ? '업데이트 필요' : `새 버전 ${release?.version}`;
   return (
     <Animated.View entering={FadeInUp.duration(200)} exiting={FadeOutUp.duration(160)} style={styles.wrap}>
       <Pressable
@@ -38,7 +40,7 @@ export function UpdateBanner() {
             {title}
           </Txt>
         </View>
-        <Txt variant="smallStrong" tone={required ? 'danger' : 'accent'}>{showOta ? '재시작 안내' : '업데이트'}</Txt>
+        <Txt variant="smallStrong" tone={required ? 'danger' : 'accent'}>업데이트</Txt>
       </Pressable>
       {required ? null : (
         <IconButton

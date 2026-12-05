@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Button, Chip, Divider, Icon, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import { useHabits } from '@/data/habits';
+import { DayKindManageSheet } from '@/features/dayType/DayKindSettings';
 import { allDayKinds, dayKindLabel, dayKindShortLabel, normalizeWeekdays, weekdayKind } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -251,26 +252,56 @@ const DAY_SEGMENT_OPTIONS: { value: DaySegmentValue; label: string }[] = [
   { value: 'rest', label: '쉬는 날' },
 ];
 
-/** Which days the habit shows up on. Uses wrapping chips whenever user-created day categories exist. */
+/** Which days the habit shows up on. Always offers direct access to create/delete custom day categories. */
 export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days']; onChange: (days: HabitMeta['days']) => void }) {
+  const { colors } = useTheme();
   const { custom } = dayTypes.useValue();
+  const [manageOpen, setManageOpen] = useState(false);
   const options = allDayKinds(custom);
+  const header = (
+    <View style={styles.daysHead}>
+      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">나오는 날</Txt>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="하루 유형 관리"
+        hitSlop={8}
+        onPress={() => {
+          haptic.tap();
+          setManageOpen(true);
+        }}
+        style={({ pressed }) => [styles.daysManageBtn, { opacity: pressed ? 0.6 : 1 }]}>
+        <Icon name="plus" size={13} color={colors.accentText} />
+        <Txt variant="smallStrong" tone="accent">유형 관리</Txt>
+      </Pressable>
+    </View>
+  );
+  const manageSheet = (
+    <DayKindManageSheet
+      visible={manageOpen}
+      onClose={() => setManageOpen(false)}
+      onCreated={(created) => onChange(created.id)}
+      onDeleted={(id) => {
+        if (value === id) onChange(undefined);
+      }}
+    />
+  );
   if (custom.length === 0 && (value === undefined || value === 'work' || value === 'rest')) {
     const segmentValue: DaySegmentValue = value === 'work' ? 'work' : value === 'rest' ? 'rest' : 'all';
     return (
       <View style={{ gap: space.sm }}>
-        <Txt variant="eyebrow" tone="muted" accessibilityRole="header">나오는 날</Txt>
+        {header}
         <Segmented<DaySegmentValue>
           value={segmentValue}
           options={DAY_SEGMENT_OPTIONS}
           onChange={(next) => onChange(next === 'all' ? undefined : next)}
         />
+        {manageSheet}
       </View>
     );
   }
   return (
     <View style={{ gap: space.sm }}>
-      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">나오는 날</Txt>
+      {header}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         <Chip
           label="모든 날"
@@ -293,6 +324,7 @@ export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days'];
           />
         ))}
       </View>
+      {manageSheet}
     </View>
   );
 }
@@ -464,6 +496,8 @@ const styles = StyleSheet.create({
     marginBottom: space.sm,
   },
   pickerGroupHead: { paddingTop: space.sm, paddingBottom: 2 },
+  daysHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
+  daysManageBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingVertical: 2 },
   weekdayHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   weekdays: { flexDirection: 'row', gap: 6 },
   weekday: { flex: 1, height: 38, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },

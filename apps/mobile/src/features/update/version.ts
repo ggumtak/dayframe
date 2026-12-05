@@ -149,6 +149,43 @@ export function resolveUpdateMode(state: {
   return 'none';
 }
 
+export const OTA_BACKGROUND_STALE_MS = 60_000;
+export const OTA_BACKGROUND_POLL_MS = 5 * 60_000;
+
+/**
+ * Decides whether a silent background OTA check should run now. Skips while expo-updates' launch
+ * check or another check is running, once an update is already ready, or within the cooldown window.
+ */
+export function shouldRunBackgroundOtaCheck(state: {
+  enabled: boolean;
+  ota: 'idle' | 'checking' | 'downloading' | 'ready' | 'failed';
+  pending: boolean;
+  startupRunning: boolean;
+  inFlight: boolean;
+  lastCheckedAt: number;
+  now: number;
+  cooldownMs?: number;
+}): boolean {
+  if (!state.enabled || state.pending || state.startupRunning || state.inFlight) return false;
+  if (state.ota === 'ready' || state.ota === 'checking' || state.ota === 'downloading') return false;
+  const cooldown = state.cooldownMs ?? OTA_BACKGROUND_STALE_MS;
+  if (state.lastCheckedAt > 0 && state.now - state.lastCheckedAt < cooldown) return false;
+  return true;
+}
+
+/**
+ * Stable per-update key for dismissing the Today banner without hiding a subsequent OTA or APK release.
+ */
+export function updateBannerKey(
+  mode: 'apk' | 'ota' | 'none',
+  releaseVersion: string | null | undefined,
+  otaUpdateId: string | null | undefined,
+): string | null {
+  if (mode === 'apk') return releaseVersion ? `apk:${releaseVersion}` : null;
+  if (mode === 'ota') return otaUpdateId ? `ota:${otaUpdateId}` : 'ota';
+  return null;
+}
+
 /**
  * Computes whether the update check should be reported as failed. A transient OTA manifest error must
  * not poison `checkFailed` once the APK release check itself has succeeded cleanly.

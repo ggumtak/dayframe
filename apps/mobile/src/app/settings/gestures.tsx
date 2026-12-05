@@ -44,11 +44,11 @@ export default function GestureSettings() {
     const token = presetInput.trim().slice(0, 40);
     if (!token) return;
     if (prefs.quickAddPresets.includes(token)) {
-      showToast('이미 등록된 칩입니다.');
+      showToast('이미 등록된 버튼입니다.');
       return;
     }
     if (prefs.quickAddPresets.length >= MAX_QUICK_ADD_PRESETS) {
-      showToast(`빠른 입력 칩은 최대 ${MAX_QUICK_ADD_PRESETS}개까지 등록할 수 있습니다.`);
+      showToast(`빠른 입력 버튼은 최대 ${MAX_QUICK_ADD_PRESETS}개까지 등록할 수 있습니다.`);
       return;
     }
     haptic.tap();
@@ -82,24 +82,24 @@ export default function GestureSettings() {
         <Divider />
         <View style={styles.presetBlock}>
           <View style={styles.labelRow}>
-            <Txt variant="body">빠른 입력 칩</Txt>
+            <Txt variant="body">빠른 입력 버튼</Txt>
             <Txt variant="caption" tone="faint" tabular>{prefs.quickAddPresets.length}/{MAX_QUICK_ADD_PRESETS}</Txt>
           </View>
           {prefs.quickAddPresets.length > 0 ? (
             <View style={styles.chips}>
               {prefs.quickAddPresets.map((token) => (
                 <Chip
-                  key={token} icon="x" label={token} tone="set" accessibilityLabel={`${token} 칩 빼기`}
+                  key={token} icon="x" label={token} tone="set" accessibilityLabel={`${token} 버튼 빼기`}
                   onPress={() => setPersonalPrefs({ quickAddPresets: prefs.quickAddPresets.filter((item) => item !== token) })} />
               ))}
             </View>
           ) : (
-            <Txt variant="small" tone="faint">등록된 칩 없음</Txt>
+            <Txt variant="small" tone="faint">등록된 버튼 없음</Txt>
           )}
           <View style={styles.presetInputRow}>
             <TextInput
               value={presetInput} onChangeText={setPresetInput} onSubmitEditing={addPreset} returnKeyType="done" maxLength={40}
-              accessibilityLabel="빠른 입력 칩 추가" placeholder="#업무, 오후 2시, 15분간" placeholderTextColor={colors.textFaint}
+              accessibilityLabel="빠른 입력 버튼 추가" placeholder="#업무, 오후 2시, 15분간" placeholderTextColor={colors.textFaint}
               style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text, fontFamily }]} />
             <Button
               label="추가" kind="secondary" style={styles.addBtn} onPress={addPreset}
@@ -107,7 +107,7 @@ export default function GestureSettings() {
           </View>
           {!presetsAreDefault ? (
             <Button
-              label="기본 칩 복원" kind="ghost" icon="rotate-ccw" style={styles.resetPresets}
+              label="기본 버튼 복원" kind="ghost" icon="rotate-ccw" style={styles.resetPresets}
               onPress={() => setPersonalPrefs({ quickAddPresets: [...DEFAULT_QUICK_ADD_PRESETS] })} />
           ) : null}
         </View>
@@ -146,7 +146,7 @@ export default function GestureSettings() {
 
       <ResetDefaults
         screen="빠른 추가 · 제스처"
-        items={['기본 마감일', '기본 목록', '연속 추가', '빠른 입력 칩', '스와이프', '진동 피드백']}
+        items={['기본 마감일', '기본 목록', '연속 추가', '빠른 입력 버튼', '스와이프', '진동 피드백']}
         isDefault={groupIsDefault({ ...prefs, quickAddDefaultProjectId: activeProjectId }, 'gestures') && newTaskDate === 'today' && hapticsOn}
         onReset={() => {
           setPersonalPrefs(groupDefaults('gestures'));

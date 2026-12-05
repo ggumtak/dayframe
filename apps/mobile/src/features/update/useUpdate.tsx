@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { keys } from '@/data/keys';
@@ -10,8 +10,13 @@ import { fetchLatestRelease, installedApp } from './check';
 import {
   canSelfUpdate, cleanUpDownloadedApk, downloadApk, hasInstallPermission, installApk, openInstallPermissionSettings, UpdateError,
 } from './installer';
-import { downloadOta, isOtaAvailable, otaEnabled, restartIntoUpdate, runningUpdateDate } from './ota';
-import { computeCheckFailed, type InstalledApp, isNewer, isRequired, type ReleaseInfo, type UpdateFailure } from './version';
+import {
+  downloadOta, isOtaAvailable, otaEnabled, restartIntoUpdate, runningUpdateDate, useOtaPending, useOtaStartupRunning,
+} from './ota';
+import {
+  computeCheckFailed, type InstalledApp, isNewer, isRequired, OTA_BACKGROUND_POLL_MS, type ReleaseInfo,
+  shouldRunBackgroundOtaCheck, type UpdateFailure,
+} from './version';
 
 export type UpdatePhase =
   | { name: 'idle' }
@@ -38,6 +43,8 @@ interface UpdateValue {
   /** Whether "update now" can download and install the release on this device. */
   action: 'install' | 'none';
   check: () => void;
+  /** Quietly checks and downloads an OTA update in the background without flashing errors or spinners. */
+  checkOtaSilently: () => void;
   start: () => void;
   cancel: () => void;
   /** Restarts into the downloaded over-the-air update. */
@@ -66,17 +73,26 @@ const UpdateContext = createContext<UpdateValue | null>(null);
 export function UpdateProvider({ children }: { children: ReactNode }) {
   const installed = useMemo(() => installedApp(), []);
   const updateDate = useMemo(() => runningUpdateDate(), []);
+  const otaPending = useOtaPending();
+  const otaStartupRunning = useOtaStartupRunning();
   const query = useQuery({
-    ...releaseQuery, refetchInterval: 5 * 60_000, refetchIntervalInBackground: false,
+    ...releaseQuery, refetchInterval: OTA_BACKGROUND_POLL_MS, refetchIntervalInBackground: false,
   });
   const release = query.data ?? null;
   const [phase, setPhase] = useState<UpdatePhase>({ name: 'idle' });
   const [ota, setOta] = useState<OtaPhase>('idle');
   const [otaCheckedAt, setOtaCheckedAt] = useState(0);
   const checking = useRef(false);
+  const otaBgChecking = useRef(false);
+  const lastOtaBgCheckAt = useRef(0);
+  const otaStateRef = useRef({ ota, pending: otaPending, startupRunning: otaStartupRunning });
   const abort = useRef<AbortController | null>(null);
   const available = !!release && isNewer(release, installed);
   const action: UpdateValue['action'] = available && canSelfUpdate && release?.apkUrl ? 'install' : 'none';
+
+  useEffect(() => {
+    otaStateRef.current = { ota, pending: otaPending, startupRunning: otaStartupRunning };
+  }, [ota, otaPending, otaStartupRunning]);
 
   // A previous APK update may have left its download in the cache; remove it once start-up has settled,
   // but never while a download started in the meantime is writing that same file.
@@ -86,6 +102,57 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     }, 5000);
     return () => clearTimeout(timer);
   }, []);
+
+  /** Quietly checks for an OTA update in the background and downloads it so the Today banner surfaces automatically. */
+  const checkOtaSilently = useCallback(() => {
+    const now = Date.now();
+    const { ota: currentOta, pending, startupRunning } = otaStateRef.current;
+    if (!shouldRunBackgroundOtaCheck({
+      enabled: otaEnabled,
+      ota: currentOta,
+      pending,
+      startupRunning,
+      inFlight: checking.current || otaBgChecking.current,
+      lastCheckedAt: lastOtaBgCheckAt.current,
+      now,
+    })) return;
+    otaBgChecking.current = true;
+    lastOtaBgCheckAt.current = now;
+    void (async () => {
+      try {
+        if (await isOtaAvailable()) {
+          if (await downloadOta()) {
+            setOta('ready');
+            setOtaCheckedAt(Date.now());
+          }
+        }
+      } catch {
+        // Transient background errors stay silent so Settings' checkFailed is not poisoned.
+      } finally {
+        otaBgChecking.current = false;
+      }
+    })();
+  }, []);
+
+  // Run a quiet OTA check once launch settles, whenever the app returns to the foreground, and every 5 minutes.
+  useEffect(() => {
+    if (!otaEnabled || otaStartupRunning) return;
+    checkOtaSilently();
+  }, [otaStartupRunning, checkOtaSilently]);
+
+  useEffect(() => {
+    if (!otaEnabled) return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') checkOtaSilently();
+    });
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') checkOtaSilently();
+    }, OTA_BACKGROUND_POLL_MS);
+    return () => {
+      subscription.remove();
+      clearInterval(timer);
+    };
+  }, [checkOtaSilently]);
 
   const download = async (target: ReleaseInfo) => {
     const controller = new AbortController();
@@ -124,7 +191,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     checking.current = true;
     let otaFailed = false;
     try {
-      if (otaEnabled && ota !== 'ready' && ota !== 'checking' && ota !== 'downloading') {
+      if (otaEnabled && !otaBgChecking.current && !otaStateRef.current.pending && ota !== 'ready' && ota !== 'checking' && ota !== 'downloading') {
         try {
           setOta('checking');
           if (await isOtaAvailable()) {
@@ -143,7 +210,9 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
           otaFailed = true;
           setOta('failed');
         }
-        setOtaCheckedAt(Date.now());
+        const checkedNow = Date.now();
+        lastOtaBgCheckAt.current = checkedNow;
+        setOtaCheckedAt(checkedNow);
       }
       const refetched = await query.refetch();
       // A clean APK version check clears a transient OTA error so it does not poison `checkFailed`.
@@ -181,6 +250,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     checkFailed: computeCheckFailed({ queryIsError: query.isError, queryIsSuccess: query.isSuccess, ota }),
     lastChecked: Math.max(query.dataUpdatedAt, otaCheckedAt), phase, ota, action,
     check: () => void check(),
+    checkOtaSilently,
     start,
     cancel: () => {
       abort.current?.abort();
