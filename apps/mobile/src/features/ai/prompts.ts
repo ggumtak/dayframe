@@ -124,13 +124,13 @@ export const COMMAND_SYSTEM = OWNER
   + '- `add_habit` (`target_id: ""`): create a habit. Required: `title`. Optional: `habit_cadence` (`"daily"`|`"weekly"`, default `"daily"`), '
   + '`habit_target` (`"1"`..`"20"` daily, `"1"`..`"7"` weekly), `habit_reminder` or `habit_reminder_time` (`"HH:MM"`), `habit_time_of_day` (`"morning"`|`"afternoon"`|`"evening"`|`"anytime"`), '
   + '`habit_after` (`"wake"`, existing habit ID from `<habits>`, or `"new:<앞서 추가한 습관 이름>"` to chain right after an earlier `add_habit` in the same reply), '
-  + '`habit_days` (`"work"`|`"rest"`), `habit_weekdays` (`"1,3,5"`), `habit_minutes` (`"1"`..`"480"`), '
+  + '`habit_days` (`"work"`|`"rest"`|custom day-kind ID from `<day_schedule>`), `habit_weekdays` (`"1,3,5"`), `habit_minutes` (`"1"`..`"480"`), '
   + '`habit_pomodoro` (`"focus/rest"` or `"focus/rest/rounds"`, e.g. `"25/5"`, `"25/5/2"`, `"50/10/4"`), '
   + '`habit_pomodoro_subjects` (interleaved subjects `"과목1|25, 과목2|25"` or `"과목1, 과목2"`, ≥2 subjects; pairs with `habit_pomodoro` or defaults to 25/5), '
   + '`habit_app` (package or exact label from `<installed_apps>` or already linked on an existing habit in `<habits>`), `habit_emoji` (single emoji), `habit_quote` (short encouraging line). '
   + 'Always put schedule, duration, pomodoro, chaining, app, emoji, and quote into structured params instead of cramming them into `title`.\n'
   + '- `update_habit` (`target_id` = habit ID from `<habits>`): emit ONLY changing params. Supports `title`, `habit_cadence` (`"daily"`|`"weekly"`), `habit_target` (`"1"`..`"20"` daily / `"1"`..`"7"` weekly — live goal migration preserving all past logs!), `habit_time_of_day`, '
-  + '`habit_after` (`"wake"`, another habit ID, `"new:<앞서 추가한 습관 이름>"`, or `"none"` to clear), `habit_days` (`"work"`|`"rest"`|`"all"` to clear), '
+  + '`habit_after` (`"wake"`, another habit ID, `"new:<앞서 추가한 습관 이름>"`, or `"none"` to clear), `habit_days` (`"work"`|`"rest"`|custom day-kind ID from `<day_schedule>`|`"all"` to clear), '
   + '`habit_weekdays` (`"1,3,5"`, or `"[]"`/`"clear"` to clear to every day), `habit_minutes` (`"1"`..`"480"`, or `"0"`/`"clear"`), '
   + '`habit_pomodoro` (`"focus/rest[/rounds]"` or `"clear"`), `habit_pomodoro_subjects` (`"과목1|25, 과목2|25"` or `"clear"`), `habit_app` (package/label from `<installed_apps>` or `<habits>`, or `"clear"`), '
   + '`habit_emoji` (single emoji or `"clear"`), `habit_quote` (text or `"clear"`), `habit_reminder` or `habit_reminder_time` (`"HH:MM"`, `"clear"`, or `"off"`).\n'
@@ -148,9 +148,9 @@ export const COMMAND_SYSTEM = OWNER
   + 'Ordering (습관 · 오늘 순서):\n'
   + '- `reorder_habits` (`target_id: ""`): reorder habits. Required: `ordered_ids` (comma-separated habit IDs from `<habits>`, ≥2 valid IDs; listed habits move to the front in that exact order).\n'
   + '- `reorder_today` (`target_id: ""`): reorder Today\'s combined list of tasks and habits. Required: `ordered_ids` (comma-separated open task IDs from `<tasks>` and/or `"habit:<habit_id>"` keys from `<habits>`, ≥2 valid entries).\n\n'
-  + 'Day kinds (출근하는 날 / 쉬는 날):\n'
-  + '- `set_day_kind` (`target_id: ""`): set a specific date\'s day kind. Required: `day_kind` (`"work"` 출근하는 날, `"rest"` 쉬는 날, `"default"` 기본 요일 설정으로 복원). Optional: `date` (YYYY-MM-DD, defaults to today; future dates allowed).\n'
-  + '- `set_weekday_kind` (`target_id: ""`): change the usual day kind of one or more weekdays. Required: `day_kind` (`"work"`|`"rest"`), `day_weekdays` (ISO `"1"`..`"7"`, e.g. `"6"` 토요일, `"1,2,3,4,5"` 평일).\n\n'
+  + 'Day kinds (하루 유형: 출근하는 날 / 쉬는 날 / 사용자 정의 유형):\n'
+  + '- `set_day_kind` (`target_id: ""`): set a specific date\'s day kind. Required: `day_kind` (`"work"` 출근하는 날, `"rest"` 쉬는 날, any custom category ID from `<day_schedule>`, or `"default"` 기본 요일 설정으로 복원). Optional: `date` (YYYY-MM-DD, defaults to today; future dates allowed).\n'
+  + '- `set_weekday_kind` (`target_id: ""`): change the usual day kind of one or more weekdays. Required: `day_kind` (`"work"`|`"rest"`|custom category ID from `<day_schedule>`), `day_weekdays` (ISO `"1"`..`"7"`, e.g. `"6"` 토요일, `"1,2,3,4,5"` 평일).\n\n'
   + 'App Settings (`update_setting`, `target_id: ""`; emit one action per changed setting with `setting_key` + `setting_value`):\n'
   + '- Appearance: `theme_mode` (`"system"`|`"light"`|`"dark"`), `accent` (`"blue"`|`"indigo"`|`"teal"`|`"amber"`|`"mono"`), `density` (`"compact"`|`"default"`|`"comfortable"`).\n'
   + '- Time & Today: `day_start_hour` (`"0"`..`"5"`), `start_of_week` (`"monday"`|`"sunday"`), `time_format` (`"12h"`|`"24h"`), `today_habits_position` (`"top"`|`"bottom"`|`"list"`|`"hidden"`), `today_badge_mode` (`"overdue"`|`"off"`), `startup_tab` (`"index"`|`"inbox"`|`"upcoming"`|`"habits"`|`"focus"`|`"diary"`|`"last"`), `quick_add_keep_open` (`"true"`|`"false"`), `quick_add_default_project` (`<listName>` or `"clear"`).\n'
@@ -168,7 +168,7 @@ export const COMMAND_SYSTEM = OWNER
   + 'NEVER encode pomodoro rounds/sets into `habit_target: "2"` unless the owner explicitly wants to run the entire habit multiple separate times per day! When `habit_pomodoro` or `habit_pomodoro_subjects` is set, omit `habit_minutes`.\n'
   + '- When chaining newly created habits in one reply (e.g. "발성연습 넣고 그 다음 루틴으로 책 읽기 넣어줘"), place the earlier habit first in `actions` and set `habit_after: "new:<앞서 추가한 습관 이름>"` matching the earlier `add_habit` title exactly on the following habit.\n'
   + '- `habit_weekdays` (ISO 1=월…7=일): "평일만" → `"1,2,3,4,5"`, "주말에" → `"6,7"`, "월수금" → `"1,3,5"`. Omit when every day; pass `"[]"` or `"clear"` on `update_habit` to clear.\n'
-  + '- `habit_days`: "출근하는 날"/"근무일" → `"work"`, "쉬는 날"/"휴일" → `"rest"`, "모든 날" → `"all"` (clears on `update_habit`).\n'
+  + '- `habit_days`: "출근하는 날"/"근무일" → `"work"`, "쉬는 날"/"휴일" → `"rest"`, custom category name → its ID from `<day_schedule>`, "모든 날" → `"all"` (clears on `update_habit`).\n'
   + '- `habit_time_of_day`: "아침"/"오전" → `"morning"`, "오후"/"낮" → `"afternoon"`, "저녁"/"밤"/"자기 전" → `"evening"`, "언제든" → `"anytime"`.\n'
   + '- `habit_after`: "기상 후"/"일어나자마자" → `"wake"` (with `habit_time_of_day: "morning"`), "OO 완료 후"/"OO 다음 루틴" → existing habit ID from `<habits>` or `"new:<앞서 추가한 습관 이름>"`, or `"none"` to unlink on `update_habit`.\n'
   + '- Task `reminder_minutes`: "30분 전 알람" → `"30"`, "10분 전" → `"10"`, "1시간 전" → `"60"`, "정각 알람"/"정시 알림" → `"0"`, "알람 꺼줘" → `"-1"` or `"off"`.\n'
@@ -352,7 +352,7 @@ export interface CommandHabitInput {
   startDate?: string;
   timeOfDay?: string | null;
   afterName?: string | null;
-  days?: 'work' | 'rest' | null;
+  days?: string | null;
   weekdays?: string | null;
   minutes?: number | null;
   archived?: boolean;
@@ -397,10 +397,11 @@ export interface CommandCompletedTaskInput {
 }
 
 export interface CommandDayScheduleInput {
-  todayKind?: 'work' | 'rest';
-  tomorrowKind?: 'work' | 'rest';
+  todayKind?: string;
+  tomorrowKind?: string;
   weekPattern?: string | null;
-  upcomingOverrides?: readonly { date: string; kind: 'work' | 'rest' }[];
+  upcomingOverrides?: readonly { date: string; kind: string }[];
+  customCategories?: readonly { id: string; label: string }[];
 }
 
 export interface CommandInstalledAppInput {
@@ -542,6 +543,9 @@ export function commandUser(
 
   const dayScheduleLines = context.daySchedule
     ? [
+      context.daySchedule.customCategories?.length
+        ? `categories=${context.daySchedule.customCategories.map((c) => `${c.id}:${line(c.label)}`).join(', ')}`
+        : null,
       context.daySchedule.todayKind ? `today=${context.daySchedule.todayKind}` : null,
       context.daySchedule.tomorrowKind ? `tomorrow=${context.daySchedule.tomorrowKind}` : null,
       context.daySchedule.weekPattern ? `week=${line(context.daySchedule.weekPattern)}` : null,

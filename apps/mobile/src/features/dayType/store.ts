@@ -1,33 +1,36 @@
+import { clearHabitDayKind } from '@/features/habits/habitMeta';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
+import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 
 import {
-  type DayKind, dayKindOn, isDayKind, KEEP_PAST_DAYS, parseWeek, shiftDate, type WeekPattern, withDayKind, withWeekdayKind,
+  allDayKinds,
+  type CustomDayKind,
+  type DayKind,
+  type DayKindIcon,
+  type DayKindOption,
+  dayKindOn,
+  type DayTypeState,
+  EMPTY_DAY_TYPE_STATE,
+  KEEP_PAST_DAYS,
+  parseDayTypeState,
+  shiftDate,
+  type WeekPattern,
+  withAddedCustomDayKind,
+  withDayKind,
+  withRemovedCustomDayKind,
+  withWeekdayKind,
 } from './model';
 
-export interface DayTypeState {
-  /** The days the owner set by hand, by ISO date (past, today or ahead). Other days follow `week`. */
-  kinds: Record<string, DayKind>;
-  /** Frozen habit logs written for days a habit sits out ("habitId|date"), so only those are ever taken back. */
-  auto: string[];
-  /** The owner's usual week (ISO weekday → kind); weekdays left out are 월–금 출근, 토·일 쉬는 날. */
-  week: Partial<Record<number, DayKind>>;
-}
+export type { DayTypeState };
 
 export const dayTypes = createLocalStore<DayTypeState>({
-  key: 'dayframe-day-type-v1', initial: { kinds: {}, auto: [], week: {} }, accountScoped: true,
-  // Older builds stored only `kinds` and `auto`; a build that does not know `week` keeps reading those two.
-  parse: raw => {
-    const value = JSON.parse(raw) as Partial<DayTypeState> | null;
-    const kinds: Record<string, DayKind> = {};
-    for (const [date, kind] of Object.entries(value?.kinds ?? {})) if (isDayKind(kind)) kinds[date] = kind;
-    return {
-      kinds,
-      auto: Array.isArray(value?.auto) ? value.auto.filter((key): key is string => typeof key === 'string') : [],
-      week: parseWeek(value?.week),
-    };
-  },
+  key: 'dayframe-day-type-v1',
+  initial: EMPTY_DAY_TYPE_STATE,
+  accountScoped: true,
+  // Older builds stored only `kinds` and `auto`; a build that does not know `week` or `custom` keeps reading what it knows.
+  parse: parseDayTypeState,
 });
 
 const todayIso = () => logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString();
@@ -57,6 +60,27 @@ export function setWeekdayKind(weekday: number, kind: DayKind): void {
   });
 }
 
+/** Creates a new custom day category (e.g. 짱, 주간, 비번). */
+export function addCustomDayKind(
+  label: string,
+  icon?: DayKindIcon,
+): { created: CustomDayKind | null; reason?: 'empty' | 'duplicate' | 'limit' } {
+  let outcome: { created: CustomDayKind | null; reason?: 'empty' | 'duplicate' | 'limit' } = { created: null };
+  const id = `c_${uuid().slice(0, 8)}`;
+  dayTypes.set((previous) => {
+    const res = withAddedCustomDayKind(previous, { id, label, icon });
+    outcome = { created: res.created, reason: res.reason };
+    return res.state;
+  });
+  return outcome;
+}
+
+/** Deletes a custom day category and resets dates, weekdays, and habits referencing it back to defaults. */
+export function removeCustomDayKind(id: string): void {
+  dayTypes.set((previous) => withRemovedCustomDayKind(previous, id));
+  clearHabitDayKind(id);
+}
+
 export function recordAutoFreezes(added: string[], removed: string[]): void {
   const current = new Set(dayTypes.get().auto);
   if (added.every((key) => current.has(key)) && !removed.some((key) => current.has(key))) return;
@@ -69,14 +93,19 @@ export function recordAutoFreezes(added: string[], removed: string[]): void {
 }
 
 /** The kind of a date by the one rule (`dayKindOn`) and the stored state. */
-export const kindOfDate = (state: Pick<DayTypeState, 'kinds' | 'week'>) => (isoDate: string): DayKind =>
-  dayKindOn(isoDate, state.kinds, state.week);
+export const kindOfDate = (state: Pick<DayTypeState, 'kinds' | 'week'> & { custom?: readonly CustomDayKind[] }) => (isoDate: string): DayKind =>
+  dayKindOn(isoDate, state.kinds, state.week, state.custom);
 
 export const getDayKind = (isoDate: string): DayKind => kindOfDate(dayTypes.get())(isoDate);
 
 export function useDayKind(isoDate: string): DayKind {
   const state = dayTypes.useValue();
-  return dayKindOn(isoDate, state.kinds, state.week);
+  return dayKindOn(isoDate, state.kinds, state.week, state.custom);
+}
+
+export function useDayKinds(): DayKindOption[] {
+  const state = dayTypes.useValue();
+  return allDayKinds(state.custom);
 }
 
 export type { WeekPattern };

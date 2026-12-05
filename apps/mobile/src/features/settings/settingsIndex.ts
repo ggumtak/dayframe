@@ -78,8 +78,9 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'today', label: '하루 시작 시각', keywords: ['자정', '새벽', '야행성', '날짜 바뀜', 'day start'] },
   { screen: 'today', label: '주 시작 요일', keywords: ['월요일', '일요일', '달력', 'week'] },
   { screen: 'today', label: '시간 표시 형식', keywords: ['12시간', '24시간', '오전 오후', 'time format'] },
+  { screen: 'today', label: '하루 유형 관리', keywords: ['카테고리', '출근', '쉬는 날', '근무', '교대', '비번', '주간', '야간', '유형 추가', '유형 삭제'] },
   { screen: 'today', label: '출근하는 요일', keywords: ['출근', '쉬는 날', '근무', '휴일', '주말', '요일', 'work day'] },
-  { screen: 'today', label: '날짜별 출근 · 쉬는 날', keywords: ['출근', '쉬는 날', '휴가', '연차', '근무표', '달력', '미리'] },
+  { screen: 'today', label: '날짜별 출근 · 쉬는 날', keywords: ['출근', '쉬는 날', '휴가', '연차', '근무표', '달력', '미리', '하루 유형'] },
   { screen: 'today', label: '할 일 화면 습관 표시', keywords: ['습관 위치', '동그라미', '습관 숨기기'] },
   { screen: 'today', label: '할 일 탭 빨간 점', keywords: ['배지', '뱃지', '지난 일', '기한 지남', 'badge'] },
 

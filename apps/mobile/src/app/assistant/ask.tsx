@@ -88,7 +88,7 @@ import {
   commandSchema,
 } from '@/features/ai/schemas';
 import { nowContext, parseHHMM, parseIsoDate } from '@/features/ai/time';
-import { DAY_KIND_LABEL, dayKindOn, normalizeWeekdays, weekdayKind } from '@/features/dayType/model';
+import { dayKindLabel, dayKindOn, isDayKind, normalizeWeekdays, weekdayKind } from '@/features/dayType/model';
 import { dayTypes, setDayKind, setWeekdayKind } from '@/features/dayType/store';
 import { getDiaryMap, removeDiaryEntry, saveDiaryContent } from '@/features/diary/store';
 import { FOCUS_LIMITS, setFocusPrefs, useFocusPrefs } from '@/features/focus/prefs';
@@ -236,11 +236,10 @@ const TIME_GROUP_LABEL: Record<HabitTimeOfDay, string> = {
   anytime: '언제든',
 };
 
-const HABIT_DAYS_LABEL: Record<'all' | 'work' | 'rest', string> = {
-  all: '모든 날',
-  work: DAY_KIND_LABEL.work,
-  rest: DAY_KIND_LABEL.rest,
-};
+function formatHabitDaysLabel(days: string): string {
+  if (days === 'all') return '모든 날';
+  return dayKindLabel(days, dayTypes.get().custom);
+}
 
 const HABIT_LOG_LABEL: Record<'completed' | 'skipped' | 'frozen' | 'clear', string> = {
   completed: '완료',
@@ -773,7 +772,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const cadence = action.habitCadence === 'weekly' ? `주 ${action.habitTarget ?? 1}회` : `매일 ${action.habitTarget ?? 1}회`;
     const afterLabel = describeHabitAfter(action.habitAfter, habitById);
     const timeLabel = !afterLabel && action.habitTimeOfDay ? TIME_GROUP_LABEL[action.habitTimeOfDay] : null;
-    const daysLabel = action.habitDays === 'work' || action.habitDays === 'rest' ? HABIT_DAYS_LABEL[action.habitDays] : null;
+    const daysLabel = action.habitDays && action.habitDays !== 'all' ? formatHabitDaysLabel(action.habitDays) : null;
     const weekdaysText = Array.isArray(action.habitWeekdays) ? weekdaysLabel(action.habitWeekdays, startOfWeek) || null : null;
     const pomodoroText = action.habitPomodoro && action.habitPomodoro !== 'clear'
       ? formatPomodoroDisplay(action.habitPomodoro)
@@ -821,7 +820,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     if (action.habitTimeOfDay && (!action.habitAfter || action.habitAfter === 'none')) {
       parts.push(TIME_GROUP_LABEL[action.habitTimeOfDay]);
     }
-    if (action.habitDays) parts.push(HABIT_DAYS_LABEL[action.habitDays]);
+    if (action.habitDays) parts.push(formatHabitDaysLabel(action.habitDays));
     if (action.habitWeekdays === 'clear') {
       parts.push('모든 요일');
     } else if (Array.isArray(action.habitWeekdays)) {
@@ -913,8 +912,8 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
   if (action.kind === 'set_day_kind') {
     const dateObj = action.date && action.date !== 'clear' ? parseIsoDate(action.date) : null;
     const dateLabel = dateObj ? formatDate(dateObj, now) : '오늘';
-    const kindText = action.dayKind === 'work' || action.dayKind === 'rest'
-      ? DAY_KIND_LABEL[action.dayKind]
+    const kindText = action.dayKind && action.dayKind !== 'default'
+      ? dayKindLabel(action.dayKind, dayTypes.get().custom)
       : '기본 요일 설정으로 복원';
     return {
       title: `${dateLabel} 하루 유형`,
@@ -927,7 +926,9 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
 
   if (action.kind === 'set_weekday_kind') {
     const daysLabel = action.dayWeekdays?.length ? formatWeekdayNames(action.dayWeekdays, startOfWeek) : '요일';
-    const kindText = action.dayKind === 'work' || action.dayKind === 'rest' ? DAY_KIND_LABEL[action.dayKind] : '';
+    const kindText = action.dayKind && action.dayKind !== 'default'
+      ? dayKindLabel(action.dayKind, dayTypes.get().custom)
+      : '';
     return {
       title: `${daysLabel} 기본 설정`,
       detail: kindText || null,
@@ -1691,7 +1692,7 @@ export default function AskAssistant() {
   const contextDaySchedule = useMemo<CommandDayScheduleInput>(() => {
     const tomorrowIso = now.add({ days: 1 }).toString();
     const weekSummary = [1, 2, 3, 4, 5, 6, 7]
-      .map((day) => `${weekdayShortName(day)}=${weekdayKind(day, dayTypeState.week)}`)
+      .map((day) => `${weekdayShortName(day)}=${weekdayKind(day, dayTypeState.week, dayTypeState.custom)}`)
       .join(', ');
     const upcomingOverrides = Object.entries(dayTypeState.kinds)
       .filter(([date]) => date >= todayIso)
@@ -1699,10 +1700,13 @@ export default function AskAssistant() {
       .slice(0, 14)
       .map(([date, kind]) => ({ date, kind }));
     return {
-      todayKind: dayKindOn(todayIso, dayTypeState.kinds, dayTypeState.week),
-      tomorrowKind: dayKindOn(tomorrowIso, dayTypeState.kinds, dayTypeState.week),
+      todayKind: dayKindOn(todayIso, dayTypeState.kinds, dayTypeState.week, dayTypeState.custom),
+      tomorrowKind: dayKindOn(tomorrowIso, dayTypeState.kinds, dayTypeState.week, dayTypeState.custom),
       weekPattern: weekSummary,
       upcomingOverrides,
+      ...(dayTypeState.custom.length > 0
+        ? { customCategories: dayTypeState.custom.map((item) => ({ id: item.id, label: item.label })) }
+        : {}),
     };
   }, [now, todayIso, dayTypeState]);
 
@@ -2702,7 +2706,9 @@ export default function AskAssistant() {
           } else if (action.habitTimeOfDay) {
             metaPatch.timeOfDay = action.habitTimeOfDay;
           }
-          if (action.habitDays === 'work' || action.habitDays === 'rest') metaPatch.days = action.habitDays;
+          if (action.habitDays && action.habitDays !== 'all' && isDayKind(action.habitDays, dayTypes.get().custom)) {
+            metaPatch.days = action.habitDays;
+          }
           if (Array.isArray(action.habitWeekdays)) {
             const normalized = normalizeWeekdays(action.habitWeekdays);
             if (normalized) metaPatch.weekdays = normalized;
@@ -2814,7 +2820,7 @@ export default function AskAssistant() {
           if (action.habitDays === 'all') {
             metaPatch.days = undefined;
             hasMetaChange = true;
-          } else if (action.habitDays === 'work' || action.habitDays === 'rest') {
+          } else if (action.habitDays && isDayKind(action.habitDays, dayTypes.get().custom)) {
             metaPatch.days = action.habitDays;
             hasMetaChange = true;
           }
@@ -2968,7 +2974,7 @@ export default function AskAssistant() {
           setDayKind(targetDate, action.dayKind === 'default' ? null : action.dayKind);
           undoSteps.push(() => setDayKind(targetDate, prevOverride));
           appliedCount += 1;
-        } else if (action.kind === 'set_weekday_kind' && (action.dayKind === 'work' || action.dayKind === 'rest') && action.dayWeekdays?.length) {
+        } else if (action.kind === 'set_weekday_kind' && action.dayKind && action.dayKind !== 'default' && isDayKind(action.dayKind, dayTypes.get().custom) && action.dayWeekdays?.length) {
           const prevState = dayTypes.get();
           const prevWeek = { ...prevState.week };
           const prevKinds = { ...prevState.kinds };
@@ -3425,6 +3431,7 @@ export default function AskAssistant() {
           today: currentToday,
           taskLinks: taskLinksMap,
           installedApps: availableApps,
+          dayKinds: dayTypeState.custom.map((item) => ({ id: item.id, label: item.label })),
         }),
         effort: 'medium',
         signal,

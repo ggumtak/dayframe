@@ -12,7 +12,8 @@ import {
 } from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabitLogs, useHabits, useHabitStats } from '@/data/habits';
 import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
-import { DAY_KIND_LABEL } from '@/features/dayType/model';
+import { dayKindLabel } from '@/features/dayType/model';
+import { dayTypes } from '@/features/dayType/store';
 import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
 import { WAKE } from '@/features/habits/chain';
 import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn } from '@/features/habits/checkIn';
@@ -501,10 +502,11 @@ export default function HabitDetail() {
     : meta?.minutes
       ? minutesLabel(meta.minutes)
       : '';
+  const { custom: customDayKinds } = dayTypes.useValue();
   const summaryItems = [
     groupLabel,
     meta?.after === WAKE ? '기상 후' : parentHabit ? `↳ ${parentHabit.name}` : '',
-    meta?.days ? DAY_KIND_LABEL[meta.days] : '',
+    meta?.days ? dayKindLabel(meta.days, customDayKinds) : '',
     weekdaysLabel(meta?.weekdays, prefs.startOfWeek),
     runSummary,
     meta?.appLabel ?? '',

@@ -36,7 +36,7 @@ export interface CopiedTaskItem {
 
 export interface CopiedHabitMeta {
   timeOfDay?: HabitTimeOfDay;
-  days?: 'work' | 'rest';
+  days?: string;
   weekdays?: number[];
   app?: string;
   appLabel?: string;
@@ -78,8 +78,8 @@ export interface TaskPasteTarget {
 export interface HabitPasteTarget {
   /** Explicit time-of-day group (e.g. 'morning' | 'afternoon' | 'evening' | 'anytime'); undefined = keep original. */
   timeOfDay?: HabitTimeOfDay;
-  /** Active day-kind filter ('all' | 'work' | 'rest'): 'work'/'rest' overrides `meta.days`; 'all'/undefined keeps original. */
-  dayKindFilter?: 'all' | 'work' | 'rest';
+  /** Active day-kind filter ('all' | built-in or custom DayKind): specific kind overrides `meta.days`; 'all'/undefined keeps original. */
+  dayKindFilter?: string;
   /** Device timezone fallback. */
   timezone: string;
 }
@@ -124,7 +124,7 @@ const HABIT_TIME_LABELS: Record<HabitTimeOfDay, string> = {
   anytime: '언제든',
 };
 
-const DAY_KIND_LABELS: Record<'work' | 'rest', string> = {
+const DAY_KIND_LABELS: Record<string, string> = {
   work: '출근하는 날',
   rest: '쉬는 날',
 };
@@ -140,7 +140,7 @@ function cloneHabitMeta(meta?: CopiedHabitMeta): CopiedHabitMeta {
   if (!meta) return {};
   const copy: CopiedHabitMeta = {};
   if (meta.timeOfDay && meta.timeOfDay !== 'anytime') copy.timeOfDay = meta.timeOfDay;
-  if (meta.days === 'work' || meta.days === 'rest') copy.days = meta.days;
+  if (typeof meta.days === 'string' && meta.days.trim() && meta.days !== 'all') copy.days = meta.days;
   if (meta.weekdays && meta.weekdays.length > 0) copy.weekdays = [...meta.weekdays];
   if (meta.app) copy.app = meta.app;
   if (meta.appLabel) copy.appLabel = meta.appLabel;
@@ -320,7 +320,7 @@ export function resolveHabitPasteSpec(
     else meta.timeOfDay = target.timeOfDay;
   }
 
-  if (target.dayKindFilter === 'work' || target.dayKindFilter === 'rest') {
+  if (target.dayKindFilter && target.dayKindFilter !== 'all') {
     meta.days = target.dayKindFilter;
   }
 
@@ -351,7 +351,8 @@ export function pasteLocationLabel(opts: {
   timeSlot?: TaskPasteTimeSlot;
   listName?: string;
   timeOfDay?: HabitTimeOfDay;
-  dayKindFilter?: 'all' | 'work' | 'rest';
+  dayKindFilter?: string;
+  dayKindLabel?: string;
 }): string {
   const parts: string[] = [];
 
@@ -371,8 +372,9 @@ export function pasteLocationLabel(opts: {
     parts.push(HABIT_TIME_LABELS[opts.timeOfDay]);
   }
 
-  if (opts.dayKindFilter === 'work' || opts.dayKindFilter === 'rest') {
-    parts.push(DAY_KIND_LABELS[opts.dayKindFilter]);
+  if (opts.dayKindFilter && opts.dayKindFilter !== 'all') {
+    const label = opts.dayKindLabel?.trim() || DAY_KIND_LABELS[opts.dayKindFilter];
+    if (label) parts.push(label);
   }
 
   return parts.join(' · ');

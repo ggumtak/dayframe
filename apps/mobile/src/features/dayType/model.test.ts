@@ -5,8 +5,10 @@ import { Temporal } from '@js-temporal/polyfill';
 
 import { logicalToday } from '../../lib/dayMath.ts';
 import {
-  autoKey, dayKindOn, defaultDayKind, freezePlan, habitApplies, isoWeekday, KEEP_PAST_DAYS, normalizeWeekdays, onWeekday,
-  parseWeek, releaseDatesFromAuto, shiftDate, weekdayKind, withDayKind, withWeekdayKind,
+  allDayKinds, autoKey, dayKindCellBadge, dayKindLabel, dayKindOn, defaultDayKind, EMPTY_DAY_TYPE_STATE,
+  freezePlan, habitApplies, isoWeekday, KEEP_PAST_DAYS, nextDayKind, normalizeWeekdays, onWeekday,
+  parseDayTypeState, parseWeek, releaseDatesFromAuto, shiftDate, weekdayKind, withAddedCustomDayKind,
+  withDayKind, withRemovedCustomDayKind, withWeekdayKind,
 } from './model.ts';
 
 test('weekdays are work days until the owner says otherwise', () => {
@@ -134,4 +136,70 @@ test('a stored week keeps only weekdays 1–7 with a known kind', () => {
   assert.deepEqual(parseWeek({ 1: 'rest', 8: 'rest', 2: 'holiday', 6: 'work' }), { 1: 'rest', 6: 'work' });
   assert.deepEqual(parseWeek(null), {});
   assert.deepEqual(parseWeek('x'), {});
+});
+
+test('custom day categories (e.g. 짱 · 주간 · 비번) can be created, parsed, scheduled, frozen, and deleted cleanly', () => {
+  let state = EMPTY_DAY_TYPE_STATE;
+  const r1 = withAddedCustomDayKind(state, { id: 'c_jjang', label: '짱', icon: 'shield' });
+  assert.equal(r1.created?.label, '짱');
+  state = r1.state;
+
+  const r2 = withAddedCustomDayKind(state, { id: 'c_day', label: '주간', icon: 'sun' });
+  state = r2.state;
+  const r3 = withAddedCustomDayKind(state, { id: 'c_off', label: '비번', icon: 'moon' });
+  state = r3.state;
+
+  // Rejects duplicates (case-insensitive & built-in labels) and empty strings.
+  assert.equal(withAddedCustomDayKind(state, { id: 'c_dup', label: '짱' }).reason, 'duplicate');
+  assert.equal(withAddedCustomDayKind(state, { id: 'c_dup2', label: '출근' }).reason, 'duplicate');
+  assert.equal(withAddedCustomDayKind(state, { id: 'c_empty', label: '   ' }).reason, 'empty');
+
+  assert.deepEqual(allDayKinds(state.custom).map((o) => o.shortLabel), ['출근', '쉬는 날', '짱', '주간', '비번']);
+  assert.equal(dayKindLabel('c_jjang', state.custom), '짱');
+  assert.equal(dayKindCellBadge('work', state.custom), null);
+  assert.equal(dayKindCellBadge('c_jjang', state.custom), '짱');
+  assert.equal(dayKindCellBadge('c_day', state.custom), '주간');
+  assert.equal(nextDayKind('rest', state.custom), 'c_jjang');
+  assert.equal(nextDayKind('c_off', state.custom), 'work');
+
+  // Schedule dates and weekdays using custom kinds and round-trip via parseDayTypeState.
+  state = {
+    ...state,
+    kinds: { '2026-12-05': 'c_jjang', '2026-12-06': 'c_day', '2026-12-07': 'c_off' },
+    week: { 1: 'c_day' },
+  };
+  const parsed = parseDayTypeState(JSON.stringify({
+    ...state,
+    kinds: { ...state.kinds, '2026-12-08': 'deleted_id' },
+    week: { ...state.week, 2: 'deleted_id' },
+  }));
+  assert.equal(parsed.kinds['2026-12-05'], 'c_jjang');
+  assert.equal(parsed.kinds['2026-12-08'], undefined);
+  assert.equal(parsed.week[1], 'c_day');
+  assert.equal(parsed.week[2], undefined);
+
+  assert.equal(dayKindOn('2026-12-05', parsed.kinds, parsed.week, parsed.custom), 'c_jjang');
+  assert.equal(dayKindOn('2026-12-14', parsed.kinds, parsed.week, parsed.custom), 'c_day'); // Monday follows week[1]
+
+  // Freeze plan respects custom categories just like work/rest.
+  const habits = [
+    { id: 'h_off', cadence: 'daily' as const, start_date: '2026-12-01', days: 'c_off' },
+    { id: 'h_all', cadence: 'daily' as const, start_date: '2026-12-01', days: undefined },
+  ];
+  const plan = freezePlan(
+    habits,
+    ['2026-12-05', '2026-12-07'],
+    (date) => dayKindOn(date, parsed.kinds, parsed.week, parsed.custom),
+    () => undefined,
+    new Set(),
+  );
+  assert.deepEqual(plan.freeze, [{ habitId: 'h_off', date: '2026-12-05' }]);
+
+  // Deleting a custom category cleans its date overrides and weekday pattern, falling back cleanly.
+  const afterDelete = withRemovedCustomDayKind(parsed, 'c_day');
+  assert.equal(afterDelete.custom.some((c) => c.id === 'c_day'), false);
+  assert.equal(afterDelete.kinds['2026-12-06'], undefined);
+  assert.equal(afterDelete.kinds['2026-12-05'], 'c_jjang');
+  assert.equal(afterDelete.week[1], undefined);
+  assert.equal(dayKindOn('2026-12-06', afterDelete.kinds, afterDelete.week, afterDelete.custom), 'rest'); // Sunday default
 });

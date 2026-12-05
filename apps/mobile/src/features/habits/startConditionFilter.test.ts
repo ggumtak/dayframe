@@ -26,4 +26,11 @@ test('isCompatibleParentDays covers all 9 combinations of childDays x parentDays
       `childDays=${String(childDays)}, parentDays=${String(parentDays)}`,
     );
   }
+
+  // Custom day categories (e.g. 짱, 주간, 비번) follow the same rule.
+  assert.equal(isCompatibleParentDays('c_jjang', undefined), true);
+  assert.equal(isCompatibleParentDays('c_jjang', 'c_jjang'), true);
+  assert.equal(isCompatibleParentDays('c_jjang', 'c_off'), false);
+  assert.equal(isCompatibleParentDays('c_jjang', 'work'), false);
+  assert.equal(isCompatibleParentDays(undefined, 'c_jjang'), true);
 });

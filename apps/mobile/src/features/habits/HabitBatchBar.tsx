@@ -7,7 +7,8 @@ import { Button, Chip, Divider, Icon, type IconName, Row, Sheet, Txt } from '@/c
 import { queryClient } from '@/data/client';
 import { useHabitActions } from '@/data/habits';
 import { keys } from '@/data/keys';
-import { DAY_KIND_LABEL, normalizeWeekdays } from '@/features/dayType/model';
+import { normalizeWeekdays } from '@/features/dayType/model';
+import { useDayKinds } from '@/features/dayType/store';
 import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
@@ -36,12 +37,6 @@ interface PlacementSnapshot {
   timeOfDay: HabitTimeOfDay | undefined;
   after: string | undefined;
 }
-
-const DAY_CHOICES: { value: HabitMeta['days']; label: string }[] = [
-  { value: undefined, label: '모든 날' },
-  { value: 'work', label: DAY_KIND_LABEL.work },
-  { value: 'rest', label: DAY_KIND_LABEL.rest },
-];
 
 const WEEKDAYS_PRESET = [1, 2, 3, 4, 5];
 const WEEKEND_PRESET = [6, 7];
@@ -146,6 +141,7 @@ export function HabitBatchBar({
   const { setFabHidden } = useQuickAdd();
   const habitActions = useHabitActions();
   const habitMeta = useHabitMetaMap();
+  const dayKinds = useDayKinds();
   const reminderOverrides = useReminderOverrides();
 
   const [sheet, setSheet] = useState<SheetKind>(null);
@@ -650,13 +646,22 @@ export function HabitBatchBar({
               ) : null}
             </View>
             <View style={styles.chipRow}>
-              {DAY_CHOICES.map((choice) => (
+              <Chip
+                label="모든 날"
+                selected={!(daysMixed && !daysTouched) && draftDays === undefined}
+                onPress={() => {
+                  setDraftDays(undefined);
+                  setDaysMixed(false);
+                  setDaysTouched(true);
+                }}
+              />
+              {dayKinds.map((choice) => (
                 <Chip
-                  key={choice.label}
+                  key={choice.id}
                   label={choice.label}
-                  selected={!(daysMixed && !daysTouched) && draftDays === choice.value}
+                  selected={!(daysMixed && !daysTouched) && draftDays === choice.id}
                   onPress={() => {
-                    setDraftDays(choice.value);
+                    setDraftDays(choice.id);
                     setDaysMixed(false);
                     setDaysTouched(true);
                   }}
