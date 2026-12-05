@@ -64,6 +64,9 @@ interface FocusLiveNotificationNativeModule {
   earphonesConnected?(): boolean;
   /** Plays the chime now if earphones are connected; returns whether it played. */
   previewChime?(rising: boolean): boolean;
+  /** Missing on builds made before 3.1.1. Schedules exact Android break start/end heads-up + overlay popups. */
+  setBreakBanners?(json: string): void;
+  showBreakBanner?(title: string, badge: string, subtitle: string, isStart: boolean): void;
   /** The timer pill over other apps: whether 다른 앱 위에 표시 is allowed, the owner's switch, the settings page. */
   overlayAllowed?(): boolean;
   setOverlayEnabled?(enabled: boolean): void;

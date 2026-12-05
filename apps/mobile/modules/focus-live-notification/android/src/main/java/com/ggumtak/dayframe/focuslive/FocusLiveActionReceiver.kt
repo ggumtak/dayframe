@@ -22,13 +22,32 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
       runCatching { FocusLiveRenderer.redraw(context) }
       return
     }
+    if (intent?.action == ACTION_BREAK_BANNER) {
+      runCatching {
+        FocusBreakBanner.show(
+          context = context,
+          title = intent.getStringExtra("title").orEmpty(),
+          badge = intent.getStringExtra("badge").orEmpty(),
+          subtitle = intent.getStringExtra("subtitle").orEmpty(),
+          isStart = intent.getBooleanExtra("isStart", true),
+          postNotification = true,
+          onlyWhenBackground = true,
+        )
+      }
+      return
+    }
+    if (intent?.action == ACTION_BREAK_BANNER_ALARM) {
+      runCatching { FocusBreakBanner.onAlarm(context) }
+      return
+    }
     // A routine run is drawn for its engine (focus-app-guard), which reaches this module only by broadcast.
     if (intent?.action == ACTION_ROUTINE_SHOW) {
       runCatching {
         val timed = intent.getBooleanExtra("timed", false)
         val paused = intent.getBooleanExtra("paused", false)
+        val isBreak = intent.getBooleanExtra("isBreak", false)
         FocusLiveRenderer.show(context, LiveState(
-          phase = if (paused) "paused" else "focus", isCountdown = timed,
+          phase = if (paused) "paused" else if (isBreak) "break" else "focus", isCountdown = timed,
           targetEpochMs = intent.getLongExtra("target", System.currentTimeMillis()),
           pausedText = if (paused) intent.getStringExtra("pausedText").orEmpty() else "",
           title = intent.getStringExtra("title").orEmpty(), badgeText = intent.getStringExtra("badge").orEmpty(),
@@ -60,5 +79,7 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
     const val ACTION_CHIME = "com.ggumtak.dayframe.focuslive.CHIME"
     const val ACTION_ROUTINE_SHOW = "com.ggumtak.dayframe.focuslive.ROUTINE_SHOW"
     const val ACTION_ROUTINE_DISMISS = "com.ggumtak.dayframe.focuslive.ROUTINE_DISMISS"
+    const val ACTION_BREAK_BANNER = "com.ggumtak.dayframe.focuslive.BREAK_BANNER"
+    const val ACTION_BREAK_BANNER_ALARM = "com.ggumtak.dayframe.focuslive.BREAK_BANNER_ALARM"
   }
 }

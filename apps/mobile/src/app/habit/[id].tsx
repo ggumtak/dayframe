@@ -30,8 +30,11 @@ import { HabitDaysPicker, HabitWeekdaysPicker, StartCondition } from '@/features
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { useReminderOverrides } from '@/features/reminders/overrides';
 import { HabitReminderChips } from '@/features/reminders/ReminderChips';
+import { useFocusPrefs } from '@/features/focus/prefs';
 import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
+import type { LongBreakRule } from '@/features/routineRun/plan';
 import { RoutineRunSetup } from '@/features/routineRun/RoutineRunSetup';
+import { routineRunsAvailable, startSingleRoutineRun } from '@/features/routineRun/run';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -239,8 +242,25 @@ export default function HabitDetail() {
     toggle(date);
   };
 
+  const focusPrefs = useFocusPrefs();
+  const longBreakRule = useMemo<LongBreakRule>(() => ({
+    focusMinutes: focusPrefs.focusMinutes,
+    shortBreakMinutes: focusPrefs.shortBreakMinutes,
+    longBreakMinutes: focusPrefs.longBreakMinutes,
+    roundsBeforeLongBreak: focusPrefs.roundsBeforeLongBreak,
+  }), [
+    focusPrefs.focusMinutes,
+    focusPrefs.shortBreakMinutes,
+    focusPrefs.longBreakMinutes,
+    focusPrefs.roundsBeforeLongBreak,
+  ]);
+
   const openFocus = () => {
     if (!habit) return;
+    if (routineRunsAvailable()) {
+      if (startSingleRoutineRun(habit.id, longBreakRule)) haptic.success();
+      return;
+    }
     haptic.tap();
     router.navigate({
       pathname: '/focus',

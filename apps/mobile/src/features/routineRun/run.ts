@@ -160,16 +160,19 @@ export function refreshRun(): void {
   const prev = state;
   syncedAtByState.set(next, now);
   state = next;
-  if (prev.active && next.active && prev.id !== next.id) {
-    const prevBreak = isBreakStepId(prev.id);
-    const nextBreak = isBreakStepId(next.id);
+  if (prev.active && next.active) {
+    const prevBreak = isBreakStepId(prev.id) || prev.phase === 'rest';
+    const nextBreak = isBreakStepId(next.id) || next.phase === 'rest';
     if (!prevBreak && nextBreak) {
       const minutes = next.endsAt > now ? Math.max(1, Math.round((next.endsAt - now) / 60_000)) : undefined;
+      const nextDetail = isBreakStepId(next.id)
+        ? (next.next ? `다음: ${next.next}` : undefined)
+        : (next.name ? `${next.name} · 잠시 숨을 고르고 쉬어 가세요` : undefined);
       showBreakPopup({
         event: 'start',
         long: isLongBreakStepId(next.id),
         minutes,
-        detail: next.next ? `다음: ${next.next}` : undefined,
+        detail: nextDetail,
       });
     } else if (prevBreak && !nextBreak) {
       showBreakPopup({
@@ -261,8 +264,19 @@ export function planHabits(): PlanHabit[] {
     const date = logicalToday(habit.timezone, prefs.dayStartHour).toString();
     const log = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(habit.id))?.find((item) => item.log_date === date);
     const info = meta[habit.id];
+    const rawPomodoro = info?.pomodoro;
+    const pomodoro = rawPomodoro?.subjects?.length
+      ? {
+          ...rawPomodoro,
+          subjects: rawPomodoro.subjects.map((sub) => {
+            if (sub.app || !sub.habitId) return sub;
+            const subApp = meta[sub.habitId]?.app;
+            return subApp ? { ...sub, app: subApp } : sub;
+          }),
+        }
+      : rawPomodoro;
     return {
-      id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes, pomodoro: info?.pomodoro,
+      id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes, pomodoro,
       open: habitDayStatus(habit, info, log, date, getDayKind(date)) === 'open',
     };
   });
@@ -296,13 +310,14 @@ function buildRoutineRunMeta(steps: readonly RunStep[], habits: readonly PlanHab
 export function stepsFrom(
   habitId: string,
   longBreak?: LongBreakRule,
-  extra?: Pick<RunPlanOptions, 'completedSetsByHabit' | 'includeStartIfDone'>,
+  extra?: Pick<RunPlanOptions, 'completedSetsByHabit' | 'includeStartIfDone' | 'singleOnly'>,
 ): RunStep[] {
   const completedSetsByHabit = extra?.completedSetsByHabit ?? getCompletedSetsByHabit(todayKeyNow());
   return runSteps(habitId, planHabits(), {
     ...(longBreak ? { longBreak } : {}),
     completedSetsByHabit,
     ...(extra?.includeStartIfDone ? { includeStartIfDone: true } : {}),
+    ...(extra?.singleOnly ? { singleOnly: true } : {}),
   });
 }
 
@@ -362,7 +377,7 @@ function launchRunSteps(steps: RunStep[], meta: ActiveRunMeta | null = null): bo
 export function startRoutineRun(
   habitId: string,
   longBreak: LongBreakRule = DEFAULT_LONG_BREAK,
-  options?: { includeStartIfDone?: boolean },
+  options?: { includeStartIfDone?: boolean; singleOnly?: boolean },
 ): boolean {
   if (!guard?.routineStart) {
     showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
@@ -375,6 +390,7 @@ export function startRoutineRun(
     longBreak,
     completedSetsByHabit,
     ...(options?.includeStartIfDone ? { includeStartIfDone: true } : {}),
+    ...(options?.singleOnly ? { singleOnly: true } : {}),
   });
   const ok = launchRunSteps(steps, buildRoutineRunMeta(steps, habits, today));
   if (ok) {
@@ -386,6 +402,14 @@ export function startRoutineRun(
     }
   }
   return ok;
+}
+
+/** Starts only `habitId` (launching its linked app & timer/Pomodoro) without chaining into its `after` followers. */
+export function startSingleRoutineRun(
+  habitId: string,
+  longBreak: LongBreakRule = DEFAULT_LONG_BREAK,
+): boolean {
+  return startRoutineRun(habitId, longBreak, { includeStartIfDone: true, singleOnly: true });
 }
 
 /** Starts all open routines today in display order as one continuous native run. */

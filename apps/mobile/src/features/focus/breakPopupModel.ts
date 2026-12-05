@@ -49,3 +49,63 @@ export function buildBreakPopupContent(payload: BreakPopupPayload): BreakPopupCo
     subtitle: customDetail ?? '다시 집중을 시작할 시간이에요',
   };
 }
+
+export interface ScheduledBreakBanner {
+  at: number;
+  title: string;
+  badge: string;
+  subtitle: string;
+  isStart: boolean;
+}
+
+/**
+ * Computes exact upcoming native break start/end banners for Android's `FocusBreakBanner` alarm scheduler
+ * while a Focus tab Pomodoro round or break is running (returns `[]` for timer/stopwatch/paused/final finite round).
+ */
+export function breakBannerSchedule(
+  session: { started_at: string; planned_seconds: number } | null,
+  mode: string,
+  mod: { pausedAt: number | null; pausedMs: number; extraSeconds: number },
+  earned: { minutes: number; seconds: number; long: boolean } | null,
+  rest: { endsAt: number; long: boolean; autoNextFocus?: boolean } | null,
+  nowMs: number,
+  options?: { autoNextFocus?: boolean; isFinalFiniteRound?: boolean },
+): ScheduledBreakBanner[] {
+  const banners: ScheduledBreakBanner[] = [];
+  if (session) {
+    if (mode !== 'pomodoro' || mod.pausedAt !== null || !earned || options?.isFinalFiniteRound) return [];
+    const breakStartsAt = Date.parse(session.started_at) + mod.pausedMs + (session.planned_seconds + mod.extraSeconds) * 1000;
+    const startContent = buildBreakPopupContent({ event: 'start', long: earned.long, minutes: earned.minutes });
+    banners.push({
+      at: breakStartsAt,
+      title: startContent.title,
+      badge: startContent.badge ?? '',
+      subtitle: startContent.subtitle,
+      isStart: true,
+    });
+    const endDetail = options?.autoNextFocus !== false
+      ? '다음 집중을 자동으로 시작합니다'
+      : '준비되면 다음 집중을 시작해 보세요';
+    const endContent = buildBreakPopupContent({ event: 'end', long: earned.long, detail: endDetail });
+    banners.push({
+      at: breakStartsAt + earned.seconds * 1000,
+      title: endContent.title,
+      badge: '',
+      subtitle: endContent.subtitle,
+      isStart: false,
+    });
+  } else if (rest) {
+    const endDetail = rest.autoNextFocus !== false
+      ? '다음 집중을 자동으로 시작합니다'
+      : '준비되면 다음 집중을 시작해 보세요';
+    const endContent = buildBreakPopupContent({ event: 'end', long: rest.long, detail: endDetail });
+    banners.push({
+      at: rest.endsAt,
+      title: endContent.title,
+      badge: '',
+      subtitle: endContent.subtitle,
+      isStart: false,
+    });
+  }
+  return banners.filter((item) => item.at > nowMs);
+}

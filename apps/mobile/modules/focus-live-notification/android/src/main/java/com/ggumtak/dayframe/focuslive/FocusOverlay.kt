@@ -58,6 +58,8 @@ internal object FocusOverlay {
   @Volatile private var appVisible = false
   @Volatile private var lifecycleWatched = false
 
+  internal val isAppVisible: Boolean get() = appVisible
+
   private var view: LinearLayout? = null
   private var params: WindowManager.LayoutParams? = null
   private var chrono: Chronometer? = null

@@ -9,13 +9,17 @@ import { useSortableRow } from '@/components/SortableList';
 import { Button, Divider, Icon, IconButton, Row, SelectBox, Sheet, Txt, useOnCard } from '@/components/ui';
 import { useHabitActions } from '@/data/habits';
 import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
+import { useFocusPrefs } from '@/features/focus/prefs';
+import { useStartHabitFocus } from '@/features/focus/runtime';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { onWeekday } from '@/features/dayType/model';
 import { useReminderOverrides } from '@/features/reminders/overrides';
 import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
+import type { LongBreakRule } from '@/features/routineRun/plan';
 import {
   formatHabitSetBadge, getHabitSetProgress, habitPlannedTotalSets, useTodayPomodoroProgress,
 } from '@/features/routineRun/pomodoroProgress';
+import { routineRunsAvailable, startSingleRoutineRun } from '@/features/routineRun/run';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -71,6 +75,18 @@ export function HabitAdjustSheet({
   const { colors } = useTheme();
   const { sheetDuration } = useMotion();
   const { dayStartHour } = usePersonalPrefs();
+  const focusPrefs = useFocusPrefs();
+  const longBreakRule = useMemo<LongBreakRule>(() => ({
+    focusMinutes: focusPrefs.focusMinutes,
+    shortBreakMinutes: focusPrefs.shortBreakMinutes,
+    longBreakMinutes: focusPrefs.longBreakMinutes,
+    roundsBeforeLongBreak: focusPrefs.roundsBeforeLongBreak,
+  }), [
+    focusPrefs.focusMinutes,
+    focusPrefs.shortBreakMinutes,
+    focusPrefs.longBreakMinutes,
+    focusPrefs.roundsBeforeLongBreak,
+  ]);
   const reminderOverrides = useReminderOverrides();
   const actions = useHabitActions();
   const [deleteTarget, setDeleteTarget] = useState<Habit | null>(null);
@@ -264,8 +280,12 @@ export function HabitAdjustSheet({
                   icon="clock"
                   label="집중 시작"
                   onPress={() => {
-                    haptic.tap();
                     onClose();
+                    if (routineRunsAvailable()) {
+                      if (startSingleRoutineRun(habit.id, longBreakRule)) haptic.success();
+                      return;
+                    }
+                    haptic.tap();
                     router.navigate({
                       pathname: '/focus',
                       params: { habitId: habit.id, title: habit.name, autostart: '1', at: String(Date.now()) },
@@ -413,6 +433,19 @@ export const HabitCard = memo(function HabitCard({
   const onCard = useOnCard();
   const { pressBlocked } = useSortableRow();
   const prefs = usePersonalPrefs();
+  const focusPrefs = useFocusPrefs();
+  const startHabitFocus = useStartHabitFocus();
+  const longBreakRule = useMemo<LongBreakRule>(() => ({
+    focusMinutes: focusPrefs.focusMinutes,
+    shortBreakMinutes: focusPrefs.shortBreakMinutes,
+    longBreakMinutes: focusPrefs.longBreakMinutes,
+    roundsBeforeLongBreak: focusPrefs.roundsBeforeLongBreak,
+  }), [
+    focusPrefs.focusMinutes,
+    focusPrefs.shortBreakMinutes,
+    focusPrefs.longBreakMinutes,
+    focusPrefs.roundsBeforeLongBreak,
+  ]);
   const actions = useHabitActions();
   const [menu, setMenu] = useState(false);
   const activeDate = date ?? logicalToday(habit.timezone, prefs.dayStartHour).toString();
@@ -484,6 +517,16 @@ export const HabitCard = memo(function HabitCard({
     showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
       actions.setLog({ habitId: habit.id, date: activeDate, status: prevStatus, count: prevCount });
     });
+  };
+
+  const startSingle = () => {
+    if (pressBlocked()) return;
+    if (routineRunsAvailable()) {
+      if (startSingleRoutineRun(habit.id, longBreakRule)) haptic.success();
+    } else {
+      haptic.tap();
+      startHabitFocus(habit);
+    }
   };
 
   const highlightBg = selectable && selected
@@ -597,66 +640,91 @@ export const HabitCard = memo(function HabitCard({
             (isLast || part === 'header') && { borderBottomWidth: 0 },
             highlightBg,
           ]}>
-          {selectable ? <SelectBox selected={!!selected} size={22} /> : null}
-          <View style={styles.leftCol}>
-            <View style={{ gap: 4 }}>
-              <View style={[styles.titleRow, indented && styles.indented]}>
-                {look.emoji ? (
-                  <Txt accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.emoji}>{look.emoji}</Txt>
-                ) : null}
-                <Txt variant="bodyStrong" numberOfLines={1} style={styles.titleText}>{habit.name}</Txt>
-              </View>
-              {hasStatusRow ? (
-                <View style={[styles.statusRow, indented && styles.indented]}>
-                  {partialSetBadge ? (
-                    <View style={[styles.statusBadge, { backgroundColor: colors.accentSoft }]}>
-                      <Icon name="clock" size={10} color={colors.accentText} />
-                      <Txt variant="metaStrong" tone="accent" tabular>{partialSetBadge}</Txt>
-                    </View>
+          <View style={styles.cardTopRow}>
+            {selectable ? <SelectBox selected={!!selected} size={22} /> : null}
+            <View style={styles.leftCol}>
+              <View style={{ gap: 4 }}>
+                <View style={[styles.titleRow, indented && styles.indented]}>
+                  {look.emoji ? (
+                    <Txt accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.emoji}>{look.emoji}</Txt>
                   ) : null}
-                  {weekly ? (
-                    weeklyGoalMet ? (
-                      <View style={[styles.statusBadge, { backgroundColor: colors.accentSoft }]}>
-                        <Icon name="check" size={11} color={colors.accentText} />
-                        <Txt variant="metaStrong" tone="accent" tabular>{`이번 주 ${progress}/${habit.target_count}회`}</Txt>
-                      </View>
-                    ) : (
-                      <Txt variant="meta" tone="muted" tabular>{`이번 주 ${progress}/${habit.target_count}회`}</Txt>
-                    )
-                  ) : null}
-                  {/* Skipped or rested today: off 오늘's list (schedule.ts), so say so clearly here. */}
-                  {isExcused ? (
-                    <View style={[styles.statusBadge, { backgroundColor: colors.surfaceMuted }]}>
-                      <Icon name={todayLog.status === 'skipped' ? 'skip-forward' : 'pause'} size={10} color={colors.textMuted} />
-                      <Txt variant="meta" tone="muted">{todayLog.status === 'skipped' ? '건너뜀' : '쉬어감'}</Txt>
-                    </View>
-                  ) : null}
-                  {streakText ? (
-                    <View style={styles.streakBadge} accessible accessibilityLabel={streakText}>
-                      <Icon name="trending-up" size={12} color={colors.textFaint} />
-                      <Txt variant="meta" tone="faint" tabular>{streakText}</Txt>
-                    </View>
-                  ) : null}
+                  <Txt variant="bodyStrong" numberOfLines={1} style={styles.titleText}>{habit.name}</Txt>
                 </View>
-              ) : null}
-              {quietMeta ? (
-                <Txt variant="meta" tone="faint" numberOfLines={1} style={indented ? styles.indented : undefined}>
-                  {quietMeta}
-                </Txt>
-              ) : null}
+                {hasStatusRow ? (
+                  <View style={[styles.statusRow, indented && styles.indented]}>
+                    {partialSetBadge ? (
+                      <View style={[styles.statusBadge, { backgroundColor: colors.accentSoft }]}>
+                        <Icon name="clock" size={10} color={colors.accentText} />
+                        <Txt variant="metaStrong" tone="accent" tabular>{partialSetBadge}</Txt>
+                      </View>
+                    ) : null}
+                    {weekly ? (
+                      weeklyGoalMet ? (
+                        <View style={[styles.statusBadge, { backgroundColor: colors.accentSoft }]}>
+                          <Icon name="check" size={11} color={colors.accentText} />
+                          <Txt variant="metaStrong" tone="accent" tabular>{`이번 주 ${progress}/${habit.target_count}회`}</Txt>
+                        </View>
+                      ) : (
+                        <Txt variant="meta" tone="muted" tabular>{`이번 주 ${progress}/${habit.target_count}회`}</Txt>
+                      )
+                    ) : null}
+                    {/* Skipped or rested today: off 오늘's list (schedule.ts), so say so clearly here. */}
+                    {isExcused ? (
+                      <View style={[styles.statusBadge, { backgroundColor: colors.surfaceMuted }]}>
+                        <Icon name={todayLog.status === 'skipped' ? 'skip-forward' : 'pause'} size={10} color={colors.textMuted} />
+                        <Txt variant="meta" tone="muted">{todayLog.status === 'skipped' ? '건너뜀' : '쉬어감'}</Txt>
+                      </View>
+                    ) : null}
+                    {streakText ? (
+                      <View style={styles.streakBadge} accessible accessibilityLabel={streakText}>
+                        <Icon name="trending-up" size={12} color={colors.textFaint} />
+                        <Txt variant="meta" tone="faint" tabular>{streakText}</Txt>
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
+                {quietMeta ? (
+                  <Txt variant="meta" tone="faint" numberOfLines={1} style={indented ? styles.indented : undefined}>
+                    {quietMeta}
+                  </Txt>
+                ) : null}
+              </View>
             </View>
-            {part === 'all' ? weekStripNode : null}
+            {selectable ? null : (
+              <View style={styles.cardActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${habit.name} 단일 시작`}
+                  hitSlop={6}
+                  onPress={(event) => {
+                    event.stopPropagation();
+                    startSingle();
+                  }}
+                  style={({ pressed }) => [
+                    styles.singleStartBtn,
+                    {
+                      borderColor: colors.border,
+                      backgroundColor: pressed ? colors.surfaceMuted : 'transparent',
+                    },
+                  ]}>
+                  <Icon name="play" size={12} color={done ? colors.textFaint : colors.accentText} />
+                </Pressable>
+                <CheckIn
+                  progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
+                  onLongPress={() => {
+                    if (pressBlocked()) return;
+                    haptic.medium();
+                    setMenu(true);
+                  }}
+                  label={checkInLabel(habit, done, weeklyGoalMet)} />
+              </View>
+            )}
           </View>
-          {selectable ? null : (
-            <CheckIn
-              progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
-              onLongPress={() => {
-                if (pressBlocked()) return;
-                haptic.medium();
-                setMenu(true);
-              }}
-              label={checkInLabel(habit, done, weeklyGoalMet)} />
-          )}
+          {part === 'all' ? (
+            <View style={selectable ? styles.weekStripSelectIndent : undefined}>
+              {weekStripNode}
+            </View>
+          ) : null}
         </View>
       </Pressable>
       <HabitAdjustSheet
@@ -672,8 +740,24 @@ export const HabitCard = memo(function HabitCard({
 
 const styles = StyleSheet.create({
   card: {
-    flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, paddingHorizontal: space.xs,
+    gap: space.sm, paddingVertical: space.md, paddingHorizontal: space.xs,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  cardTopRow: {
+    flexDirection: 'row', alignItems: 'center', gap: space.md,
+  },
+  cardActions: {
+    flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 0,
+  },
+  singleStartBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingLeft: 1,
+    flexShrink: 0,
   },
   cardSplitTop: {
     paddingBottom: space.xs,
