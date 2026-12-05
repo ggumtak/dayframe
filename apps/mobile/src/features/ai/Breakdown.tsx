@@ -5,6 +5,7 @@ import { Button, Loading, Sheet, Txt } from '@/components/ui';
 import { nextPosition, useCompletedTasks, useTaskActions, useTaskIndex } from '@/data/tasks';
 import { deviceTimeZone, formatDurationMinutes } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { registerAccountStoreReset } from '@/lib/localStore';
 import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, useTheme } from '@/theme';
@@ -22,39 +23,90 @@ interface Draft extends BreakdownStep {
   include: boolean;
 }
 
+function toDrafts(steps: BreakdownStep[]): Draft[] {
+  return steps.map((step, index) => ({ ...step, key: index, include: true }));
+}
+
+const cachedBreakdownDrafts = new Map<string, { result: AiResult<BreakdownStep[]>; drafts: Draft[] }>();
+
+registerAccountStoreReset(() => {
+  cachedBreakdownDrafts.clear();
+});
+
 /**
  * 큰 일 쪼개기 for one task: asks as soon as it mounts, shows the steps to tick and rename, and adds the
  * chosen ones as subtasks. Used by AiBreakdownSheet and the /assistant/breakdown screen.
  */
-export function BreakdownPanel({ task, onDone, maxHeight, inSheet }: { task: Task; onDone: () => void; maxHeight?: number; inSheet?: boolean }) {
+export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }: {
+  task: Task; onDone: () => void; maxHeight?: number; inSheet?: boolean; channelKey?: string;
+}) {
   const { colors } = useTheme();
   const taskActions = useTaskActions();
   const { children } = useTaskIndex();
   const { data: completed, isLoading: completedLoading } = useCompletedTasks();
   const { ready: keyReady, hasKey } = useAiKeyStatus();
-  const request = useAiRequest<BreakdownStep[]>();
-  const [drafts, setDrafts] = useState<Draft[] | null>(null);
-  const [lastResult, setLastResult] = useState<Pick<AiResult<BreakdownStep[]>, 'model' | 'usage'> | null>(null);
+  const request = useAiRequest<BreakdownStep[]>(channelKey);
+  const { state } = request;
+  const [draftEdits, setDraftEdits] = useState<{ result: AiResult<BreakdownStep[]>; drafts: Draft[] } | null>(() => {
+    if (state.status !== 'done' || !channelKey) return null;
+    const cached = cachedBreakdownDrafts.get(channelKey);
+    return cached && cached.result === state.result ? cached : null;
+  });
+  const [fallbackDrafts, setFallbackDrafts] = useState<Draft[] | null>(null);
+  const [fallbackUsage, setFallbackUsage] = useState<Pick<AiResult<BreakdownStep[]>, 'model' | 'usage'> | null>(null);
   const [priorError, setPriorError] = useState<{ kind: AiErrorKind; detail: string | null } | null>(null);
+
+  const baseDrafts = useMemo(() => {
+    if (state.status !== 'done') return null;
+    const cached = channelKey ? cachedBreakdownDrafts.get(channelKey) : undefined;
+    if (cached && cached.result === state.result) return cached.drafts;
+    return toDrafts(state.result.data);
+  }, [channelKey, state]);
+
+  const currentDrafts = state.status === 'done'
+    ? (draftEdits && draftEdits.result === state.result ? draftEdits.drafts : baseDrafts)
+    : null;
+  const drafts = currentDrafts ?? fallbackDrafts;
+  const usageToShow = state.status === 'done' ? state.result : fallbackUsage;
+
+  const updateDrafts = (updater: (prev: Draft[] | null) => Draft[] | null) => {
+    if (state.status === 'done') {
+      const next = updater(currentDrafts);
+      if (next) {
+        const entry = { result: state.result, drafts: next };
+        if (channelKey) cachedBreakdownDrafts.set(channelKey, entry);
+        setDraftEdits(entry);
+      } else {
+        if (channelKey) cachedBreakdownDrafts.delete(channelKey);
+        setDraftEdits(null);
+      }
+      return;
+    }
+    setFallbackDrafts((prev) => updater(prev));
+  };
 
   const open = useMemo(() => children.get(task.id) ?? [], [children, task.id]);
   const done = useMemo(() => (completed ?? []).filter((item) => item.parent_task_id === task.id), [completed, task.id]);
   const existing = useMemo(() => [...open, ...done].map((item) => item.title), [open, done]);
 
   const ask = async (isRetry = false) => {
-    if (isRetry && request.state.status === 'error') {
-      setPriorError({ kind: request.state.kind, detail: request.state.detail });
-    } else if (!isRetry) {
+    if (isRetry) {
+      if (state.status === 'error') setPriorError({ kind: state.kind, detail: state.detail });
+      if (drafts) setFallbackDrafts(drafts);
+      if (usageToShow) setFallbackUsage(usageToShow);
+    } else {
       setPriorError(null);
     }
+    if (channelKey) cachedBreakdownDrafts.delete(channelKey);
+    setDraftEdits(null);
     const result = await request.run((signal) => runAi({
       feature: 'breakdown', system: BREAKDOWN_SYSTEM, user: breakdownUser(task.title, task.notes, existing),
       schema: breakdownSchema(existing), effort: 'low', signal,
     }));
     if (result) {
       setPriorError(null);
-      setLastResult({ model: result.model, usage: result.usage });
-      setDrafts(result.data.map((step, index) => ({ ...step, key: index, include: true })));
+      setFallbackDrafts(null);
+      setFallbackUsage({ model: result.model, usage: result.usage });
     }
   };
 
@@ -62,8 +114,16 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet }: { task: Tas
   const asked = useRef(false);
   useEffect(() => {
     if (asked.current || !keyReady || !hasKey || completedLoading) return;
-    asked.current = true;
-    void ask(false);
+    if (state.status !== 'idle') {
+      asked.current = true;
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (asked.current) return;
+      asked.current = true;
+      void ask(false);
+    }, 0);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keyReady, hasKey, completedLoading]);
 
@@ -71,6 +131,7 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet }: { task: Tas
     request.cancel();
     // If we already had a previous step (drafts or an error view being retried), return to it instead of exiting.
     if (drafts || priorError) return;
+    if (channelKey) cachedBreakdownDrafts.delete(channelKey);
     onDone();
   };
 
@@ -97,17 +158,19 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet }: { task: Tas
         createdIds.forEach((id) => taskActions.remove(id));
       },
     });
+    if (channelKey) {
+      cachedBreakdownDrafts.delete(channelKey);
+      request.reset();
+    }
     onDone();
   };
 
-  const { state } = request;
   const activeError = state.status === 'error'
     ? { kind: state.kind, detail: state.detail }
     : state.status === 'idle' && !drafts && priorError
       ? priorError
       : null;
   const showDrafts = Boolean(drafts) && state.status !== 'loading' && !activeError;
-  const usageToShow = state.status === 'done' ? state.result : lastResult;
 
   const stepsContent = drafts ? (
     <>
@@ -116,7 +179,7 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet }: { task: Tas
           <View style={styles.toggleWrap}>
             <Toggle
               on={draft.include} label={`${draft.title} 포함`}
-              onPress={() => setDrafts((list) => list?.map((item) => (item.key === draft.key ? { ...item, include: !item.include } : item)) ?? null)} />
+              onPress={() => updateDrafts((list) => list?.map((item) => (item.key === draft.key ? { ...item, include: !item.include } : item)) ?? null)} />
           </View>
           <TextInput
             value={draft.title}
@@ -126,7 +189,7 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet }: { task: Tas
             textAlignVertical="top"
             onChangeText={(raw) => {
               const title = raw.replace(/\r?\n/g, ' ');
-              setDrafts((list) => list?.map((item) => (item.key === draft.key ? { ...item, title } : item)) ?? null);
+              updateDrafts((list) => list?.map((item) => (item.key === draft.key ? { ...item, title } : item)) ?? null);
             }}
             style={[styles.input, { color: colors.text, fontFamily }]} />
           {draft.minutes ? (

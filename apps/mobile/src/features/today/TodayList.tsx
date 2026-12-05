@@ -11,12 +11,12 @@ export type TodayListEntry = TodayEntry<Task, Habit>;
 
 /**
  * 오늘's one sortable list: its tasks and, with 오늘 화면 습관 표시 = 할 일 목록, its habits, in one order (todayOrder.ts).
- * Hold and drag moves any row among all the others; hold and release selects a task (multi-select) or opens a habit's
- * HabitAdjustSheet. Taps, swipes and subtasks are those of `TaskRows` and `TodayHabits`. Not for selection mode, which
- * shows the tasks alone (`TaskRows`).
+ * Hold and drag moves any row among all the others; hold and release selects a task (multi-select), while habit rows
+ * only drag to reorder. Taps, swipes and subtasks are those of `TaskRows` and `TodayHabits`. Not for selection mode,
+ * which shows the tasks alone (`TaskRows`).
  */
 export const TodayList = memo(function TodayList({
-  entries, model, habitDetails, habitDates, onReorder, onStartSelect, onHoldHabit, nowTaskId, focusedTaskId, habitsReadOnly = false, hideDate = false,
+  entries, model, habitDetails, habitDates, onReorder, onStartSelect, nowTaskId, focusedTaskId, habitsReadOnly = false, hideDate = false,
 }: {
   /** A day ahead: habit rows are shown, not checked in (they still move in the order). */
   habitsReadOnly?: boolean;
@@ -29,8 +29,6 @@ export const TodayList = memo(function TodayList({
   onReorder: (entries: TodayListEntry[], moved: TodayListEntry) => void;
   /** A task held and released in place (multi-select with it). Left out, the screen's `TaskSelectionContext`. */
   onStartSelect?: (task: Task) => void;
-  /** A habit held and released in place; HabitAdjustSheet by default. */
-  onHoldHabit?: (habit: Habit) => void;
   nowTaskId?: string | null;
   focusedTaskId?: string | null;
 }) {
@@ -43,11 +41,10 @@ export const TodayList = memo(function TodayList({
   const shown = entries.filter((entry) => entry.kind === 'task' || days.has(entry.habit.id));
   const last = shown.length - 1;
 
+  const canHoldEntry = useCallback((entry: TodayListEntry) => entry.kind === 'task', []);
   const holdEntry = useCallback((entry: TodayListEntry) => {
     if (entry.kind === 'task') hold(entry.task);
-    else if (onHoldHabit) onHoldHabit(entry.habit);
-    else days.get(entry.habit.id)?.adjust();
-  }, [hold, onHoldHabit, days]);
+  }, [hold]);
 
   return (
     <>
@@ -57,7 +54,7 @@ export const TodayList = memo(function TodayList({
           ? renderRow(entry.task, index === last)
           : <HabitListRow day={days.get(entry.habit.id) as HabitDay} isLast={index === last} />}
         renderDetail={(entry, index) => (entry.kind === 'task' ? renderSubtasks(entry.task, index === last) : null)}
-        onReorder={onReorder} onHold={holdEntry} />
+        onReorder={onReorder} onHold={holdEntry} canHoldItem={canHoldEntry} />
       {sheet}
     </>
   );

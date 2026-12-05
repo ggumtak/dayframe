@@ -20,6 +20,10 @@ import {
   useSectionActions, useSections, useSubtaskProgress, useTagNames, useTaskActions, useTaskIndex,
 } from '@/data/tasks';
 import {
+  clipboardSummaryLabel, pasteLocationLabel, pasteTasksFromClipboard, useItemClipboard,
+} from '@/features/clipboard/itemClipboard';
+import { PasteBanner } from '@/features/clipboard/PasteBanner';
+import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
 import { orderProjects } from '@/features/drawer/model';
@@ -164,11 +168,11 @@ export default function Inbox() {
 
   // Selection belongs to this screen: Android back leaves it first, and switching tabs ends it (and brings the FAB back).
   const selection = useTaskSelection();
-  const { selectedIds, toggle: toggleSelect, start: startSelect, clear: clearSelection } = selection;
+  const { selectedIds, selecting, toggle: toggleSelect, start: startSelect, clear: clearSelection } = selection;
 
   // Held rows lock the list's ScrollView while they move and scroll it near the edges (SortableList).
   const {
-    context: sortScroll, scrollEnabled, onScroll, onLayout: onScrollLayout, onContentSizeChange, resetScroll,
+    context: sortScroll, scrollEnabled, onScroll, onScrollBeginDrag, onLayout: onScrollLayout, onContentSizeChange, resetScroll,
   } = useSortScroll(scrollRef, { edgeInsets: { bottom: selectedIds ? 0 : FAB_SIZE + FAB_MARGIN } });
 
   const [editor, setEditor] = useState<{ mode: 'create' } | { mode: 'rename'; id: string } | null>(null);
@@ -223,6 +227,21 @@ export default function Inbox() {
   }, [effectiveScope, resetScroll]);
 
   useScreenDefaults({ projectId: selected?.id ?? null });
+
+  const clipboard = useItemClipboard();
+  const canPasteTasks = !activeSavedFilter && clipboard?.kind === 'tasks' && clipboard.items.length > 0;
+  const pasteTargetProjectId = selected ? selected.id : null;
+  const pasteLoc = useMemo(
+    () => (activeSavedFilter ? '' : pasteLocationLabel({ listName: selected ? selected.name : '미분류' })),
+    [activeSavedFilter, selected],
+  );
+  const handlePaste = useCallback(() => {
+    if (!canPasteTasks) return;
+    pasteTasksFromClipboard(
+      { projectId: pasteTargetProjectId, timezone: zone },
+      { create: taskActions.create, remove: taskActions.remove, locationLabel: pasteLoc },
+    );
+  }, [canPasteTasks, pasteTargetProjectId, zone, taskActions.create, taskActions.remove, pasteLoc]);
 
   const projectSections = useMemo(
     () => (selected ? (sections ?? []).filter((s) => s.project_id === selected.id).sort((a, b) => a.position - b.position || a.name.localeCompare(b.name, 'ko')) : []),
@@ -877,6 +896,10 @@ export default function Inbox() {
     return '삭제한 목록은 되돌릴 수 없습니다.';
   })();
 
+  const moreActive = selecting
+    || listFilter !== 'all'
+    || (activeSavedFilter ? sort !== 'manual' && sort !== 'schedule' : sort !== 'manual');
+
   return (
     <TaskSelectionContext.Provider value={selection}><Screen>
       <Header
@@ -884,7 +907,13 @@ export default function Inbox() {
         right={(
           <View style={styles.headerActions}>
             <IconButton name="search" label="검색" onPress={() => router.push('/search')} color={colors.textMuted} />
-            <IconButton name="more-horizontal" label="더 보기" onPress={() => setListMenu(true)} color={colors.textMuted} />
+            <IconButton
+              name="more-horizontal" label="더 보기"
+              onPress={() => {
+                haptic.tap();
+                setListMenu(true);
+              }}
+              color={moreActive ? colors.accentText : colors.textMuted} />
             <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
           </View>
         )} />
@@ -989,6 +1018,10 @@ export default function Inbox() {
         </PlainScroll>
       ) : null}
 
+      {!selecting && !activeSavedFilter ? (
+        <PasteBanner accept="tasks" locationLabel={pasteLoc} onPaste={handlePaste} />
+      ) : null}
+
       {isLoading ? <Loading /> : (
         <SortScrollContext.Provider value={sortScroll}>
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
@@ -997,6 +1030,7 @@ export default function Inbox() {
           scrollEventThrottle={16}
           scrollEnabled={scrollEnabled}
           onScroll={onScroll}
+          onScrollBeginDrag={onScrollBeginDrag}
           onLayout={onScrollLayout}
           onContentSizeChange={onContentSizeChange}
           keyboardShouldPersistTaps="handled"
@@ -1210,6 +1244,16 @@ export default function Inbox() {
       <SelectionBatchBar selection={selection} inView={visibleTasks} />
 
       <Sheet visible={listMenu} onClose={() => setListMenu(false)}>
+        {canPasteTasks && clipboard ? (
+          <Row
+            icon="clipboard"
+            label={`${clipboardSummaryLabel(clipboard)} 붙여넣기`}
+            detail={pasteLoc || undefined}
+            onPress={() => {
+              setListMenu(false);
+              handlePaste();
+            }} />
+        ) : null}
         {savedFilters.length > 0 ? (
           <Row
             icon="filter" label="저장된 필터"
@@ -1225,13 +1269,14 @@ export default function Inbox() {
             setListMenu(false);
             setPickingSort(true);
           }} />
-        {tasks.length > 0 ? (
+        {selecting || tasks.length > 0 ? (
           <Row
-            icon="check-square" label="여러 개 선택"
+            icon="check-square" label={selecting ? '선택 취소' : '여러 개 선택'}
             onPress={() => {
               haptic.tap();
               setListMenu(false);
-              selection.enter();
+              if (selecting) clearSelection();
+              else selection.enter();
             }} />
         ) : null}
         {effectiveScope === 'inbox' && scopeRoots.length >= 2 ? (

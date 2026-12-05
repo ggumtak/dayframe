@@ -1,12 +1,12 @@
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
 import { Button, Chip, Icon, safeBack, Sheet, Txt } from '@/components/ui';
 import { nextPosition, useProjects, useTaskActions, useTasks } from '@/data/tasks';
-import { runAi } from '@/features/ai/client';
+import { type AiResult, runAi } from '@/features/ai/client';
 import { AiErrorView, AiLoading, AiScreen, KeyGate, Toggle, UsageLine } from '@/features/ai/components';
 import { PRIORITY_LABEL } from '@/features/ai/labels';
 import { ORGANIZE_SYSTEM, organizeUser } from '@/features/ai/prompts';
@@ -20,6 +20,7 @@ import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
 import { deviceTimeZone, formatDate, formatDurationMinutes, formatTime, instantFor, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { registerAccountStoreReset } from '@/lib/localStore';
 import type { Priority } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
@@ -169,6 +170,20 @@ function EditSheet({ draft, lists, now, onClose, onSave }: {
   );
 }
 
+const ORGANIZE_CHANNEL = 'organize';
+
+function toDrafts(tasks: OrganizedTask[]): Draft[] {
+  return tasks.map((task, index) => ({ ...task, key: index, include: true }));
+}
+
+let lastOrganizeMemo = '';
+let cachedOrganizeDrafts: { result: AiResult<OrganizedTask[]>; drafts: Draft[] } | null = null;
+
+registerAccountStoreReset(() => {
+  lastOrganizeMemo = '';
+  cachedOrganizeDrafts = null;
+});
+
 /** 메모 정리: free text in, a preview of tasks out; nothing is created until "N개 추가". */
 export default function Organize() {
   const { colors } = useTheme();
@@ -178,27 +193,71 @@ export default function Organize() {
   const { data: projects } = useProjects();
   const { data: openTasks } = useTasks();
   const taskActions = useTaskActions();
-  const request = useAiRequest<OrganizedTask[]>();
+  const request = useAiRequest<OrganizedTask[]>(ORGANIZE_CHANNEL);
   // Quick add's "AI로 정리" brings along whatever was typed there.
   const { text: carried } = useLocalSearchParams<{ text?: string }>();
-  const [memo, setMemo] = useState(typeof carried === 'string' ? carried : '');
-  const [drafts, setDrafts] = useState<Draft[] | null>(null);
+  const carriedText = typeof carried === 'string' ? carried : '';
+  const [memo, setMemo] = useState(() => carriedText || (request.state.status !== 'idle' ? lastOrganizeMemo : ''));
+  const [draftEdits, setDraftEdits] = useState<{ result: AiResult<OrganizedTask[]>; drafts: Draft[] } | null>(() => {
+    if (request.state.status !== 'done') return null;
+    if (cachedOrganizeDrafts && cachedOrganizeDrafts.result === request.state.result) return cachedOrganizeDrafts;
+    return null;
+  });
   const [editing, setEditing] = useState<Draft | null>(null);
+
+  const appliedCarriedRef = useRef(false);
+  useEffect(() => {
+    if (!carriedText || appliedCarriedRef.current) return;
+    appliedCarriedRef.current = true;
+    if (request.state.status === 'done' || request.state.status === 'error') {
+      cachedOrganizeDrafts = null;
+      request.reset();
+    }
+    // Reset any stale finished/error result once on mount when launched from quick add with new text.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [carriedText]);
+
+  const { state } = request;
+  const baseDrafts = useMemo(() => {
+    if (state.status !== 'done') return null;
+    if (cachedOrganizeDrafts && cachedOrganizeDrafts.result === state.result) return cachedOrganizeDrafts.drafts;
+    return toDrafts(state.result.data);
+  }, [state]);
+
+  const drafts: Draft[] | null = state.status === 'done'
+    ? (draftEdits && draftEdits.result === state.result ? draftEdits.drafts : baseDrafts)
+    : null;
+
+  const updateDrafts = (updater: (prev: Draft[] | null) => Draft[] | null) => {
+    if (state.status !== 'done') return;
+    const current = draftEdits && draftEdits.result === state.result ? draftEdits.drafts : baseDrafts;
+    const next = updater(current);
+    if (next) {
+      const entry = { result: state.result, drafts: next };
+      cachedOrganizeDrafts = entry;
+      setDraftEdits(entry);
+    } else {
+      cachedOrganizeDrafts = null;
+      setDraftEdits(null);
+    }
+  };
 
   const listNames = useMemo(() => (projects ?? []).slice().sort((a, b) => a.position - b.position).map((project) => project.name), [projects]);
   const chosen = drafts?.filter((draft) => draft.include) ?? [];
 
   const organize = async () => {
-    const text = memo.trim();
+    const text = memo.trim() || lastOrganizeMemo.trim();
     if (!text) return;
+    lastOrganizeMemo = text;
+    cachedOrganizeDrafts = null;
+    setDraftEdits(null);
     const instant = Temporal.Now.instant();
     const currentToday = logicalToday(zone, dayStartHour, instant);
-    const result = await request.run((signal) => runAi({
+    await request.run((signal) => runAi({
       feature: 'organize', system: ORGANIZE_SYSTEM,
       user: organizeUser(text, nowContext(instant, zone, dayStartHour), listNames),
       schema: organizeSchema(listNames, currentToday), effort: 'low', signal,
     }));
-    if (result) setDrafts(result.data.map((task, index) => ({ ...task, key: index, include: true })));
   };
 
   const paste = async () => {
@@ -243,15 +302,26 @@ export default function Organize() {
         createdIds.forEach((id) => taskActions.remove(id));
       },
     });
+    lastOrganizeMemo = '';
+    cachedOrganizeDrafts = null;
+    setDraftEdits(null);
+    request.reset();
     safeBack();
   };
 
-  const { state } = request;
   const preview = state.status === 'done' && drafts;
 
   const footer = state.status === 'loading' || state.status === 'error' ? undefined : preview ? (
     <View style={{ flexDirection: 'row', gap: space.sm }}>
-      <Button label="다시 쓰기" kind="secondary" onPress={() => { setDrafts(null); request.reset(); }} style={{ flex: 1 }} />
+      <Button
+        label="다시 쓰기"
+        kind="secondary"
+        onPress={() => {
+          cachedOrganizeDrafts = null;
+          setDraftEdits(null);
+          request.reset();
+        }}
+        style={{ flex: 1 }} />
       <Button label={chosen.length ? `${chosen.length}개 추가` : '선택한 할 일 없음'} icon="plus" disabled={!chosen.length} onPress={add} style={{ flex: 2 }} />
     </View>
   ) : (
@@ -278,7 +348,7 @@ export default function Organize() {
             {drafts.map((draft) => (
               <DraftRow
                 key={draft.key} draft={draft} now={now} timeFormat={timeFormat} onEdit={() => setEditing(draft)}
-                onToggle={() => setDrafts((list) => list?.map((item) => (item.key === draft.key ? { ...item, include: !item.include } : item)) ?? null)} />
+                onToggle={() => updateDrafts((list) => list?.map((item) => (item.key === draft.key ? { ...item, include: !item.include } : item)) ?? null)} />
             ))}
             <UsageLine result={state.result} />
           </>
@@ -306,7 +376,7 @@ export default function Organize() {
       </KeyGate>
       <EditSheet
         draft={editing} lists={listNames} now={now} onClose={() => setEditing(null)}
-        onSave={(next) => setDrafts((list) => list?.map((item) => (item.key === next.key ? next : item)) ?? null)} />
+        onSave={(next) => updateDrafts((list) => list?.map((item) => (item.key === next.key ? next : item)) ?? null)} />
     </AiScreen>
   );
 }

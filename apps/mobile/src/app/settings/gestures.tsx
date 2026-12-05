@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
-import { Button, Chip, Segmented, Txt } from '@/components/ui';
+import { Button, Chip, Divider, type IconName, Txt } from '@/components/ui';
 import { useNewTaskDate } from '@/data/session';
 import { useProjects } from '@/data/tasks';
 import { useScreenContext } from '@/features/keyboard';
@@ -13,6 +13,11 @@ import { haptic, setHapticsEnabled, useHapticsEnabled } from '@/lib/haptics';
 import type { NewTaskDate } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, useTheme } from '@/theme';
+
+const NEW_TASK_DATE_OPTIONS: readonly { value: NewTaskDate; label: string; icon: IconName }[] = [
+  { value: 'today', label: '오늘', icon: 'sun' },
+  { value: 'none', label: '없음', icon: 'list' },
+];
 
 /** 빠른 추가 · 제스처: what a new task starts with, what swiping a task does, and touch feedback. */
 export default function GestureSettings() {
@@ -28,6 +33,10 @@ export default function GestureSettings() {
   // A default list that was deleted reads as 미분류.
   const activeProjectId = !prefs.quickAddDefaultProjectId ? null
     : !projects || sortedProjects.some((project) => project.id === prefs.quickAddDefaultProjectId) ? prefs.quickAddDefaultProjectId : null;
+  const projectOptions = useMemo<{ value: string | null; label: string; icon: IconName }[]>(() => [
+    { value: null, label: '미분류', icon: 'inbox' },
+    ...sortedProjects.map((project) => ({ value: project.id, label: project.name, icon: 'hash' as const })),
+  ], [sortedProjects]);
   const presetsAreDefault = prefs.quickAddPresets.length === DEFAULT_QUICK_ADD_PRESETS.length
     && prefs.quickAddPresets.every((item, index) => item === DEFAULT_QUICK_ADD_PRESETS[index]);
 
@@ -49,31 +58,29 @@ export default function GestureSettings() {
 
   return (
     <SettingsPage title="빠른 추가 · 제스처">
-      <SettingsGroup title="빠른 추가">
-        <View style={styles.block}>
-          <Txt variant="body">기본 마감일</Txt>
-          <Segmented<NewTaskDate>
-            value={newTaskDate} onChange={setNewTaskDate}
-            options={[
-              { value: 'today', label: '오늘', icon: 'sun' },
-              { value: 'none', label: '없음', icon: 'list' },
-            ]} />
-        </View>
-        <View style={styles.block}>
-          <Txt variant="body">기본 목록</Txt>
-          <View style={styles.chips}>
-            <Chip label="미분류" selected={activeProjectId === null} onPress={() => setPersonalPrefs({ quickAddDefaultProjectId: null })} />
-            {sortedProjects.map((project) => (
-              <Chip
-                key={project.id} label={project.name} icon="hash" selected={activeProjectId === project.id}
-                onPress={() => setPersonalPrefs({ quickAddDefaultProjectId: project.id })} />
-            ))}
-          </View>
-        </View>
+      <SettingsGroup title="빠른 추가" list>
+        <ChoiceBlock<NewTaskDate>
+          inline
+          icon="calendar"
+          label="기본 마감일"
+          options={NEW_TASK_DATE_OPTIONS}
+          value={newTaskDate}
+          onChange={setNewTaskDate} />
+        <Divider />
+        <ChoiceBlock<string | null>
+          icon="folder"
+          label="기본 목록"
+          inline={false}
+          options={projectOptions}
+          value={activeProjectId}
+          onChange={(quickAddDefaultProjectId) => setPersonalPrefs({ quickAddDefaultProjectId })} />
+        <Divider />
         <ToggleRow
+          icon="plus-circle"
           label="연속 추가" description="켜 두면 할 일을 추가한 뒤에도 입력창이 열려 있어요."
           value={prefs.quickAddKeepOpen} onValueChange={(quickAddKeepOpen) => setPersonalPrefs({ quickAddKeepOpen })} />
-        <View style={styles.block}>
+        <Divider />
+        <View style={styles.presetBlock}>
           <View style={styles.labelRow}>
             <Txt variant="body">빠른 입력 칩</Txt>
             <Txt variant="caption" tone="faint" tabular>{prefs.quickAddPresets.length}/{MAX_QUICK_ADD_PRESETS}</Txt>
@@ -106,24 +113,30 @@ export default function GestureSettings() {
         </View>
       </SettingsGroup>
 
-      <SettingsGroup title="할 일 스와이프">
+      <SettingsGroup title="할 일 스와이프" list>
         <ChoiceBlock
+          icon="arrow-right"
           label="오른쪽 스와이프" options={SWIPE_RIGHT_OPTIONS} value={prefs.swipeLeft}
           description="바로 실행되고, 실행 취소할 수 있어요."
           onChange={(swipeLeft) => setPersonalPrefs({ swipeLeft })} />
+        <Divider />
         <ChoiceBlock
+          icon="arrow-left"
           label="왼쪽 스와이프 · 첫 번째 버튼" options={SWIPE_BUTTON_1_OPTIONS} value={prefs.swipeRightPrimary}
           disabled={prefs.swipeRightSecondary === 'none' ? [] : [prefs.swipeRightSecondary as typeof prefs.swipeRightPrimary]}
           onChange={(swipeRightPrimary) => setPersonalPrefs({ swipeRightPrimary })} />
+        <Divider />
         <ChoiceBlock
+          icon="chevrons-left"
           label="왼쪽 스와이프 · 두 번째 버튼" options={SWIPE_BUTTON_2_OPTIONS} value={prefs.swipeRightSecondary}
           disabled={prefs.swipeRightPrimary === 'none' ? [] : [prefs.swipeRightPrimary as typeof prefs.swipeRightSecondary]}
           description="첫 번째 버튼과 같은 동작은 고를 수 없어요."
           onChange={(swipeRightSecondary) => setPersonalPrefs({ swipeRightSecondary })} />
       </SettingsGroup>
 
-      <SettingsGroup title="촉감">
+      <SettingsGroup title="촉감" list>
         <ToggleRow
+          icon="smartphone"
           label="진동 피드백" value={hapticsOn}
           onValueChange={(next) => {
             setHapticsEnabled(next);
@@ -146,7 +159,7 @@ export default function GestureSettings() {
 }
 
 const styles = StyleSheet.create({
-  block: { gap: space.sm },
+  presetBlock: { paddingVertical: space.md, gap: space.sm },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
   presetInputRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
@@ -154,3 +167,4 @@ const styles = StyleSheet.create({
   addBtn: { minHeight: 42, paddingHorizontal: space.md },
   resetPresets: { alignSelf: 'flex-start', minHeight: 36, paddingHorizontal: space.sm },
 });
+

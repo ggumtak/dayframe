@@ -13,4 +13,6 @@
     <color name="dayframe_focus_pill">#25272E</color>
     <color name="dayframe_focus_pill_border">#323540</color>
     <color name="dayframe_focus_track">#2C2F38</color>
+    <color name="dayframe_focus_danger">#F67472</color>
+    <color name="dayframe_focus_on_danger">#121316</color>
 </resources>

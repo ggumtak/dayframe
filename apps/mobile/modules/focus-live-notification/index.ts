@@ -1,6 +1,6 @@
 import { requireOptionalNativeModule } from 'expo';
 
-export type FocusLiveAction = 'pause' | 'resume' | 'extend5' | 'stop' | 'endRest';
+export type FocusLiveAction = 'pause' | 'resume' | 'extend5' | 'stop' | 'complete' | 'cancel' | 'endRest';
 
 export interface FocusLiveNotificationPayload {
   /** 'focus' | 'paused' | 'break' */

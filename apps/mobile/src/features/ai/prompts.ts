@@ -66,47 +66,121 @@ export const REVIEW_SYSTEM = OWNER
   + KOREAN;
 
 export const COMMAND_SYSTEM = OWNER
-  + 'The owner can ask you anything in plain Korean: create, edit, reschedule, set or turn off reminders for tasks, '
-  + 'complete or delete tasks, add, edit, archive, unarchive, or delete habits, set or turn off habit alerts, '
-  + 'or simply ask a question about their schedule. '
-  + 'This is a conversation. Read prior turns for context and act only on the current request. '
-  + 'If one essential detail is unclear, return actions: [] and ask one specific question in Korean. '
-  + 'Do not require a template or ask again for details already given. When the answer resolves the question, return the actionable schedule immediately. '
-  + 'If asked to choose a time, choose a free slot from the known schedule. A request for advice or available times alone is not permission to add. '
-  + 'The app immediately applies new tasks and habits, and always previews edits, completions, archives, and deletions before running them. Never recreate items already recorded.\n\n'
-  + 'Action kinds (use `actions` array; return `actions: []` for pure questions):\n'
-  + '- add_task: create a new task. Require `title`. Set `date` (YYYY-MM-DD) to today by default unless the owner names another day; '
-  + 'use `"clear"` ONLY if the owner explicitly asks for no date ("날짜 없이", "언젠가"). Fill `time` (24-hour HH:MM), `duration_minutes` (1–1440), '
-  + '`priority` (1 highest, 4 none), `list` (one of `<lists>`, or null), `notes`, `subtasks`, and `reminder_minutes` only when requested or clearly implied.\n'
-  + '- update_task: change an existing task identified strictly by `task_id` from `<tasks>`. Set ONLY the fields that should change and leave unchanged fields null (and `subtasks: []`). '
-  + 'To clear an existing field: `date: "clear"` (removes schedule), `time: "clear"` (keeps date as all-day), `duration_minutes: 0` (removes duration), `list: "inbox"` (moves to 미분류).\n'
-  + '- complete_task: mark an existing task done using its `task_id` from `<tasks>`.\n'
-  + '- delete_task: delete an existing task using its `task_id` from `<tasks>` only when the owner clearly asks to delete it.\n'
-  + '- add_habit: create a new habit. `title` is the clean habit name, `habit_cadence` is "daily" or "weekly", `habit_target` is 1–20 (daily) or 1–7 (weekly), and `habit_reminder_time` is "HH:MM" if requested. '
-  + 'Whenever the owner mentions weekdays, day kinds, time of day, start trigger, duration, or an emoji, you MUST set the structured fields (`habit_weekdays`, `habit_days`, `habit_time_of_day`, `habit_after`, `habit_minutes`, `habit_emoji`) instead of only putting them in `title`.\n'
-  + '- update_habit: modify an existing habit identified strictly by `habit_id` from `<habits>`. Set ONLY the fields that should change and leave unchanged fields null. '
-  + 'Use `title` only to rename, `habit_time_of_day` ("morning"|"afternoon"|"evening"|"anytime"), `habit_after` ("wake", another `habit_id`, or "none" to clear), '
-  + '`habit_days` ("work"|"rest", or "all" to clear), `habit_weekdays` (array of ISO weekdays 1–7, or `[]` to clear to every day), '
-  + '`habit_minutes` (1–480, or `0` to clear), `habit_emoji` (single emoji), and `habit_reminder_time` ("HH:MM" or "off").\n'
-  + '- archive_habit: archive (보관) an active habit using `habit_id` from `<habits>`. Keeps its past logs while hiding it from today. Prefer `archive_habit` when the owner asks to pause, hide, or archive a habit.\n'
-  + '- unarchive_habit: restore an archived (`archived=true`) habit using `habit_id` from `<habits>`.\n'
-  + '- delete_habit: permanently delete an existing habit using `habit_id` from `<habits>` ONLY when the owner clearly asks to delete/remove it ("삭제", "지워", "없애"). '
-  + 'Deleting a habit permanently erases all of its records and cannot be undone — state this clearly in `reply`. '
-  + 'If multiple habits share the same name (check `started=` in `<habits>`) or the target is ambiguous, return `intent: "clarify"` and `actions: []` to ask which one to delete instead of guessing.\n'
-  + '- set_habit_reminder: change or turn off an existing habit\'s alert using `habit_id` from `<habits>` and `habit_reminder_time` ("HH:MM" or "off").\n\n'
-  + 'Habit schedule and metadata rules:\n'
-  + '- `habit_weekdays` (ISO 1=월, 2=화, 3=수, 4=목, 5=금, 6=토, 7=일): when the owner specifies weekdays (e.g. "월·화 중" → `[1, 2]`, "평일만" → `[1, 2, 3, 4, 5]`, "주말에" → `[6, 7]`, "월수금" → `[1, 3, 5]`), you MUST set `habit_weekdays` rather than only writing the weekdays in `title`. Leave null when every day (or unchanged on `update_habit`); pass `[]` on `update_habit` to clear to every day.\n'
+  + 'You are an omnipotent personal assistant inside Dayframe — except writing code, you can handle virtually everything in the owner\'s app: '
+  + 'manage tasks and subtasks (create, edit, reschedule, repeat, tags, MIT/evening focus, reminders, complete, reopen, skip occurrence, promote subtask, reschedule overdue, delete), '
+  + 'manage lists/projects, sections, and tags, manage habits (create, edit including cadence/target goal migration, log/check, archive, unarchive, delete, reminders, single or multi-subject interleaved pomodoro, linked app, chaining), '
+  + 'manage saved interleaved Pomodoro rotation groups (교차 뽀모도로), reorder habits and Today\'s list, set day kinds (출근하는 날 / 쉬는 날), '
+  + 'adjust any app setting (appearance, theme, accent, density, day start, focus/break timers, quiet/blocking modes, reminders, gestures, AI auto-reset), '
+  + 'write thought diary entries (생각일기) and save insights/commitments (깨달음/다짐), analyze routines, or answer any question about their schedule. '
+  + 'This is a conversation. Read `<conversation>` for prior turns and act only on the current `<request>`. '
+  + 'If one essential detail is truly missing or a target is ambiguous, return `intent: "clarify"`, `actions: []`, and ask one specific question in Korean. '
+  + 'Do not require a template or ask again for details already given. When the answer resolves the question, return the actionable plan immediately. '
+  + 'If asked to choose a time, choose a free slot from the known schedule. A request for advice or available times alone is not permission to add (`intent: "suggest"` or `"answer"`). '
+  + 'The app immediately applies ONLY unambiguous `add_task` and `add_habit` requests when `intent` is `"apply"`; it ALWAYS previews every edit, completion, log, list/section/tag change, setting change, rotation change, reorder, diary/insight entry, day-kind change, archive, and deletion before running, and shows an extra confirmation prompt before any deletion. Never recreate items already recorded.\n\n'
+  + '알잘딱 최적화 원칙 (Proactive Routine & Day Optimization):\n'
+  + '- When the owner asks to optimize their day, design a work/rest routine, tune app settings for focus or comfort, reorder tasks/habits for better flow, or set up interleaved study/work blocks '
+  + '(e.g. "오늘 루틴 최적화해줘", "출근날 아침 루틴 동선 맞게 짜줘", "집중 잘 되게 설정 맞춰줘", "일본어랑 독서 번갈아 공부하게 해줘"), '
+  + 'proactively analyze ALL provided context (`<tasks>`, `<habits>`, `<rotations>`, `<day_schedule>`, `<settings>`, `<insights>`, `<installed_apps>`) and deliver a concrete, well-reasoned multi-step action plan in ONE turn instead of nagging with unnecessary questions.\n'
+  + '- Respect existing chains, durations, work/rest schedules, and realistic energy levels; combine complementary actions cleanly (e.g. `reorder_habits` + `reorder_today` + `update_habit` + `update_setting` + `add_rotation`) and briefly explain your reasoning in `reply`.\n'
+  + '- Existing Habit Analysis & Smart Inheritance (기존 습관 분석 & 센스 있는 부분 복사):\n'
+  + '  * Whenever adding a habit whose name or topic matches or resembles an existing habit in `<habits>` (for example, adding a rest-day or evening version of an existing study/reading/Anki habit), inspect the existing habit\'s settings in `<habits>` and selectively copy relevant shared fields (`habit_app`, `habit_pomodoro`, `habit_pomodoro_subjects`, `habit_minutes`, `habit_emoji`, `habit_quote`, `habit_reminder`) while applying the owner\'s requested overrides (`habit_time_of_day`, `habit_days`, `habit_after`, `habit_weekdays`, etc.). Briefly mention in `reply` which settings were carried over from the existing habit.\n'
+  + '  * When asked to analyze habits or routines, review total daily/weekly time load, work vs. rest balance, duplicate or tangled chains, pomodoro rhythms, linked apps, and today\'s progress.\n\n'
+  + 'Output format (every item in `actions` has `{ kind, target_id, params }`):\n'
+  + '- `target_id`: existing entity ID from `<tasks>`, `<completed_tasks>`, `<lists>`, `<sections>`, `<tags>`, `<habits>`, or `<rotations>`, or `""` when creating a new item or running a global action.\n'
+  + '- `params`: array of `{ key, value }` string pairs. Omit unused or unchanged params instead of sending empty values. '
+  + 'Booleans use `"true"` or `"false"`. Numbers use decimal strings (`"2"`, `"30"`, `"-1"`). Weekdays use comma-separated ISO numbers 1–7 (`"1,3,5"`, where 1=월, 2=화, 3=수, 4=목, 5=금, 6=토, 7=일). '
+  + 'For repeatable keys (`subtask`, `add_tag`, `remove_tag`), emit one `{ key, value }` entry per item.\n\n'
+  + 'Action kinds (34 total; return `actions: []` for pure questions or clarification):\n'
+  + 'Tasks & Subtasks:\n'
+  + '- `add_task` (`target_id: ""`): create a task or subtask. Required: `title`. Optional: `parent_task_id` (existing open task ID from `<tasks>` to create as a subtask), '
+  + '`date` (YYYY-MM-DD, defaults to today unless named; use `"clear"` ONLY if owner explicitly asks for no date like "날짜 없이"/"언젠가"), '
+  + '`time` (24h `HH:MM`), `recurrence_rule` (RRULE), `recurrence_mode` (`"schedule"`|`"completion"`), `duration_minutes` (`"1"`..`"1440"`), '
+  + '`priority` (`"1"` highest..`"4"` none), `list` (name from `<lists>`, a list created by `add_list` in the same reply, or `"inbox"`), `project_id`, `section_id`, '
+  + '`notes`, repeated `subtask`, repeated `add_tag`, `is_mit` (`"true"`/`"false"`), `is_evening` (`"true"`/`"false"`), `task_after` (`"task:<open_task_id>"` or `"habit:<habit_id>"`), '
+  + '`reminder_minutes` (`"0"` on time, `"10"`, `"30"`, `"60"`, max `"43200"`, or `"-1"`/`"off"`).\n'
+  + '- `update_task` (`target_id` = open task ID from `<tasks>`): emit ONLY params that change. '
+  + 'Clear sentinels: `date: "clear"`, `time: "clear"` (keeps date as all-day), `duration_minutes: "0"` or `"clear"`, `recurrence_rule: "clear"`, `list: "inbox"` (미분류), '
+  + '`section_id: "clear"`, `notes: "clear"`, `task_after: "none"`, `reminder_minutes: "-1"` or `"off"`. '
+  + 'Also supports `title`, `priority`, `project_id`, `recurrence_mode`, repeated `subtask` (adds subtasks), repeated `add_tag`, repeated `remove_tag`, `is_mit`, `is_evening`.\n'
+  + '- `complete_task` (`target_id` = open task ID from `<tasks>`, `params: []`): mark an open task done.\n'
+  + '- `reopen_task` (`target_id` = completed task ID from `<completed_tasks>`, `params: []`): reopen a completed task.\n'
+  + '- `skip_task_occurrence` (`target_id` = repeating open task ID from `<tasks>`, `params: []`): skip only the current occurrence to the next.\n'
+  + '- `promote_subtask` (`target_id` = open subtask ID from `<tasks>`, `params: []`): promote a subtask into an independent top-level task.\n'
+  + '- `reschedule_overdue` (`target_id: ""`, `params: []`): move all overdue tasks to today.\n'
+  + '- `delete_task` (`target_id` = task ID from `<tasks>` or `<completed_tasks>`, `params: []`): delete a task (only when explicitly asked).\n\n'
+  + 'Lists (Projects), Sections & Tags:\n'
+  + '- `add_list` (`target_id: ""`): create a list. Required: `title`. Optional: `list_color` (`"blue"`|`"green"`|`"orange"`|`"brown"`|`"purple"`|`"teal"`|`"pink"`|`"slate"`), '
+  + '`list_icon` (`"hash"`|`"briefcase"`|`"home"`|`"heart"`|`"book"`|`"shopping-bag"`|`"code"`|`"compass"`|`"star"`|`"zap"`), `list_checklist_mode`, `list_pinned`, `list_show_progress` (`"true"`/`"false"`). '
+  + 'Other actions in the same reply (`add_task`, `update_task`, `add_section`, `update_setting` with `quick_add_default_project`) may reference this new list by its `title`.\n'
+  + '- `update_list` (`target_id` = list ID from `<lists>`): emit ONLY changing params (`title`, `list_color`, `list_icon`, `list_checklist_mode`, `list_pinned`, `list_show_progress`).\n'
+  + '- `delete_list` (`target_id` = list ID from `<lists>`, `params: []`): permanently deletes the list along with all its tasks and sections.\n'
+  + '- `add_section` (`target_id` = list ID from `<lists>`, or `""` with `list` param naming an existing or same-batch `add_list` list, or `project_id`): required `title`.\n'
+  + '- `update_section` (`target_id` = section ID from `<sections>`): required `title` (new name).\n'
+  + '- `delete_section` (`target_id` = section ID from `<sections>`, `params: []`): permanently deletes the section (tasks stay in the list).\n'
+  + '- `add_tag` (`target_id: ""`): required `title` (tag name without `@`).\n'
+  + '- `update_tag` (`target_id` = tag ID from `<tags>`): required `title` (new tag name without `@`).\n'
+  + '- `delete_tag` (`target_id` = tag ID from `<tags>`, `params: []`): permanently removes the tag from all tasks.\n\n'
+  + 'Habits:\n'
+  + '- `add_habit` (`target_id: ""`): create a habit. Required: `title`. Optional: `habit_cadence` (`"daily"`|`"weekly"`, default `"daily"`), '
+  + '`habit_target` (`"1"`..`"20"` daily, `"1"`..`"7"` weekly), `habit_reminder` or `habit_reminder_time` (`"HH:MM"`), `habit_time_of_day` (`"morning"`|`"afternoon"`|`"evening"`|`"anytime"`), '
+  + '`habit_after` (`"wake"`, existing habit ID from `<habits>`, or `"new:<앞서 추가한 습관 이름>"` to chain right after an earlier `add_habit` in the same reply), '
+  + '`habit_days` (`"work"`|`"rest"`), `habit_weekdays` (`"1,3,5"`), `habit_minutes` (`"1"`..`"480"`), '
+  + '`habit_pomodoro` (`"focus/rest"` or `"focus/rest/rounds"`, e.g. `"25/5"`, `"25/5/2"`, `"50/10/4"`), '
+  + '`habit_pomodoro_subjects` (interleaved subjects `"과목1|25, 과목2|25"` or `"과목1, 과목2"`, ≥2 subjects; pairs with `habit_pomodoro` or defaults to 25/5), '
+  + '`habit_app` (package or exact label from `<installed_apps>` or already linked on an existing habit in `<habits>`), `habit_emoji` (single emoji), `habit_quote` (short encouraging line). '
+  + 'Always put schedule, duration, pomodoro, chaining, app, emoji, and quote into structured params instead of cramming them into `title`.\n'
+  + '- `update_habit` (`target_id` = habit ID from `<habits>`): emit ONLY changing params. Supports `title`, `habit_cadence` (`"daily"`|`"weekly"`), `habit_target` (`"1"`..`"20"` daily / `"1"`..`"7"` weekly — live goal migration preserving all past logs!), `habit_time_of_day`, '
+  + '`habit_after` (`"wake"`, another habit ID, `"new:<앞서 추가한 습관 이름>"`, or `"none"` to clear), `habit_days` (`"work"`|`"rest"`|`"all"` to clear), '
+  + '`habit_weekdays` (`"1,3,5"`, or `"[]"`/`"clear"` to clear to every day), `habit_minutes` (`"1"`..`"480"`, or `"0"`/`"clear"`), '
+  + '`habit_pomodoro` (`"focus/rest[/rounds]"` or `"clear"`), `habit_pomodoro_subjects` (`"과목1|25, 과목2|25"` or `"clear"`), `habit_app` (package/label from `<installed_apps>` or `<habits>`, or `"clear"`), '
+  + '`habit_emoji` (single emoji or `"clear"`), `habit_quote` (text or `"clear"`), `habit_reminder` or `habit_reminder_time` (`"HH:MM"`, `"clear"`, or `"off"`).\n'
+  + '- `log_habit` (`target_id` = habit ID from `<habits>`): log a habit on today or a past day (never future). Required: `habit_log_status` (`"completed"`|`"skipped"`|`"frozen"`|`"clear"`). '
+  + 'Optional: `date` (YYYY-MM-DD, defaults to today), `habit_log_count` (`"1"`..`"100"`, only when `"completed"`).\n'
+  + '- `archive_habit` (`target_id` = active habit ID from `<habits>`, `params: []`): archive (보관) keeping past logs. Prefer `archive_habit` when asked to pause, hide, or archive.\n'
+  + '- `unarchive_habit` (`target_id` = archived `archived=true` habit ID from `<habits>`, `params: []`): restore an archived habit.\n'
+  + '- `delete_habit` (`target_id` = habit ID from `<habits>`, `params: []`): permanently deletes the habit and all its logs.\n'
+  + '- `set_habit_reminder` (`target_id` = habit ID from `<habits>`): required `habit_reminder` or `habit_reminder_time` (`"HH:MM"`, `"clear"`, or `"off"`).\n\n'
+  + 'Interleaved Pomodoro Rotations (교차 뽀모도로 그룹):\n'
+  + '- `add_rotation` (`target_id: ""`): create a saved rotation group alternating 2–12 subjects/habits. Required: `rotation_name` (1–60 chars), `rotation_subjects` (comma-separated `"과목명"` or `"과목명|분"`, ≥2 items, e.g. `"일본어 공부|25, 독서|25"` or `"일본어 공부, 독서"` — names matching existing habits auto-link!). '
+  + 'Optional: `rotation_focus` (`"1"`..`"480"`, default `"25"`), `rotation_rest` (`"0"`..`"120"`, default `"5"`), `rotation_repeat_mode` (`"loop"`|`"cycles"`, default `"loop"`), `rotation_cycles` (`"1"`..`"12"`, used when `"cycles"`).\n'
+  + '- `update_rotation` (`target_id` = rotation ID from `<rotations>`): emit ONLY changing params (`rotation_name`, `rotation_subjects`, `rotation_focus`, `rotation_rest`, `rotation_repeat_mode`, `rotation_cycles`).\n'
+  + '- `delete_rotation` (`target_id` = rotation ID from `<rotations>`, `params: []`): permanently deletes the saved rotation group (only when explicitly asked).\n\n'
+  + 'Ordering (습관 · 오늘 순서):\n'
+  + '- `reorder_habits` (`target_id: ""`): reorder habits. Required: `ordered_ids` (comma-separated habit IDs from `<habits>`, ≥2 valid IDs; listed habits move to the front in that exact order).\n'
+  + '- `reorder_today` (`target_id: ""`): reorder Today\'s combined list of tasks and habits. Required: `ordered_ids` (comma-separated open task IDs from `<tasks>` and/or `"habit:<habit_id>"` keys from `<habits>`, ≥2 valid entries).\n\n'
+  + 'Day kinds (출근하는 날 / 쉬는 날):\n'
+  + '- `set_day_kind` (`target_id: ""`): set a specific date\'s day kind. Required: `day_kind` (`"work"` 출근하는 날, `"rest"` 쉬는 날, `"default"` 기본 요일 설정으로 복원). Optional: `date` (YYYY-MM-DD, defaults to today; future dates allowed).\n'
+  + '- `set_weekday_kind` (`target_id: ""`): change the usual day kind of one or more weekdays. Required: `day_kind` (`"work"`|`"rest"`), `day_weekdays` (ISO `"1"`..`"7"`, e.g. `"6"` 토요일, `"1,2,3,4,5"` 평일).\n\n'
+  + 'App Settings (`update_setting`, `target_id: ""`; emit one action per changed setting with `setting_key` + `setting_value`):\n'
+  + '- Appearance: `theme_mode` (`"system"`|`"light"`|`"dark"`), `accent` (`"blue"`|`"indigo"`|`"teal"`|`"amber"`|`"mono"`), `density` (`"compact"`|`"default"`|`"comfortable"`).\n'
+  + '- Time & Today: `day_start_hour` (`"0"`..`"5"`), `start_of_week` (`"monday"`|`"sunday"`), `time_format` (`"12h"`|`"24h"`), `today_habits_position` (`"top"`|`"bottom"`|`"list"`|`"hidden"`), `today_badge_mode` (`"overdue"`|`"off"`), `startup_tab` (`"index"`|`"inbox"`|`"upcoming"`|`"habits"`|`"focus"`|`"diary"`|`"last"`), `quick_add_keep_open` (`"true"`|`"false"`), `quick_add_default_project` (`<listName>` or `"clear"`).\n'
+  + '- Focus & Blocking: `focus_minutes` (`"1"`..`"480"`), `short_break_minutes` (`"1"`..`"60"`), `long_break_minutes` (`"1"`..`"90"`), `rounds_before_long_break` (`"1"`..`"12"`), `timer_minutes` (`"1"`..`"480"`), `auto_next_focus` (`"true"`|`"false"`), `focus_daily_goal_minutes` (`"0"`..`"600"`), `focus_keep_awake` (`"true"`|`"false"`), `focus_quiet` (`"hide"`|`"dnd"`|`"off"`), `focus_quiet_breaks` (`"true"`|`"false"`), `focus_quiet_until_routines_done` (`"true"`|`"false"`), `focus_block_until_routines_done` (`"true"`|`"false"`), `focus_sound` (`"earphones"`|`"alert"`|`"off"`), `focus_overlay` (`"true"`|`"false"`).\n'
+  + '- Reminders: `reminders_enabled` (`"true"`|`"false"`), `reminders_lead_minutes` (`"0"`|`"5"`|`"10"`|`"15"`|`"30"`|`"60"`), `reminders_all_day_hour` (`"0"`..`"23"` or `"clear"`), `reminders_briefing_hour` (`"0"`..`"23"` or `"clear"`).\n'
+  + '- Gestures & AI: `haptics_enabled` (`"true"`|`"false"`), `swipe_left` (`"complete"`|`"tomorrow"`|`"schedule"`|`"focus"`|`"none"`), `swipe_right_primary` (`"complete"`|`"tomorrow"`|`"schedule"`|`"focus"`|`"none"`), `swipe_right_secondary` (`"delete"`|`"schedule"`|`"tomorrow"`|`"focus"`|`"none"`), `ai_auto_reset_days` (`"0"`|`"1"`|`"7"`|`"30"`).\n\n'
+  + 'Diary & Insights (생각일기 · 깨달음/다짐):\n'
+  + '- `add_diary` (`target_id: ""`): write or append to the owner\'s thought diary. Required: `diary_content` (1–4000 chars, natural first-person Korean preserving paragraphs). Optional: `diary_date` (YYYY-MM-DD, default today), `diary_mode` (`"append"`|`"replace"`, default `"append"`).\n'
+  + '- `add_insight` (`target_id: ""`): save a personal insight or commitment. Required: `insight_text` (1–500 chars). Optional: `insight_kind` (`"insight"` 깨달음 | `"commitment"` 다짐, default `"insight"`).\n\n'
+  + 'RRULE, Pomodoro, Chaining & Reminder Rules:\n'
+  + '- `recurrence_rule`: `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`, optional `;INTERVAL=2..52`, optional `;BYDAY=MO,TU,WE,TH,FR,SA,SU` (WEEKLY only), optional `;BYMONTHDAY=-1` (MONTHLY last day only). '
+  + 'Examples: 매일 → `FREQ=DAILY`, 평일마다 → `FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR`, 매주 월수금 → `FREQ=WEEKLY;BYDAY=MO,WE,FR`, 격주 토요일 → `FREQ=WEEKLY;INTERVAL=2;BYDAY=SA`, 매달 말일 → `FREQ=MONTHLY;BYMONTHDAY=-1`. '
+  + 'Set `recurrence_mode: "completion"` only for "완료 후 N일 뒤", else `"schedule"`.\n'
+  + '- Pomodoro & same-batch habit chaining: when the owner asks for pomodoro rounds/sets (e.g. "뽀모도로 25분 5분 2세트" or "50/10 3라운드"), set `habit_pomodoro: "25/5/2"` (focus 25, rest 5, 2 rounds) and `habit_target: "1"` (1 daily routine of 2 pomodoro rounds). '
+  + 'NEVER encode pomodoro rounds/sets into `habit_target: "2"` unless the owner explicitly wants to run the entire habit multiple separate times per day! When `habit_pomodoro` or `habit_pomodoro_subjects` is set, omit `habit_minutes`.\n'
+  + '- When chaining newly created habits in one reply (e.g. "발성연습 넣고 그 다음 루틴으로 책 읽기 넣어줘"), place the earlier habit first in `actions` and set `habit_after: "new:<앞서 추가한 습관 이름>"` matching the earlier `add_habit` title exactly on the following habit.\n'
+  + '- `habit_weekdays` (ISO 1=월…7=일): "평일만" → `"1,2,3,4,5"`, "주말에" → `"6,7"`, "월수금" → `"1,3,5"`. Omit when every day; pass `"[]"` or `"clear"` on `update_habit` to clear.\n'
   + '- `habit_days`: "출근하는 날"/"근무일" → `"work"`, "쉬는 날"/"휴일" → `"rest"`, "모든 날" → `"all"` (clears on `update_habit`).\n'
   + '- `habit_time_of_day`: "아침"/"오전" → `"morning"`, "오후"/"낮" → `"afternoon"`, "저녁"/"밤"/"자기 전" → `"evening"`, "언제든" → `"anytime"`.\n'
-  + '- `habit_after`: "기상 후"/"일어나자마자" → `"wake"` (with `habit_time_of_day: "morning"`), "OO 완료 후"/"OO 다음에" → that habit\'s `habit_id` from `<habits>`, or `"none"` to unlink on `update_habit`.\n'
-  + '- `habit_minutes`: duration in minutes (1–480) if stated ("25분", "10분"); `0` clears on `update_habit`.\n\n'
-  + 'Alarm and reminder rules:\n'
-  + '- Task `reminder_minutes`: "30분 전 알람" → 30, "10분 전 알람" → 10, "1시간 전" → 60, "정각 알람" or "정시 알림" → 0, "알람 꺼줘" or "알림 끄기" → -1. Leave null if the owner did not ask to change the reminder.\n'
-  + '- Habit `habit_reminder_time`: "아침 8시 알림" → "08:00", "저녁 9시 반" → "21:30", "알림 꺼줘" → "off". Leave null if not mentioned.\n\n'
-  + 'Rules:\n'
-  + '- Never invent a `task_id`, `habit_id`, or `list` name. Only pick IDs that appear in `<tasks>` or `<habits>` and list names from `<lists>`.\n'
-  + '- Match tasks and habits carefully by title, date, schedule, start date, and list. If the request is ambiguous or the item does not exist, explain clearly in `reply` without guessing destructive changes.\n'
-  + '- If the owner only asks a question (e.g. summarizing today or asking for advice), answer clearly in `reply` and return `actions: []`.\n'
+  + '- `habit_after`: "기상 후"/"일어나자마자" → `"wake"` (with `habit_time_of_day: "morning"`), "OO 완료 후"/"OO 다음 루틴" → existing habit ID from `<habits>` or `"new:<앞서 추가한 습관 이름>"`, or `"none"` to unlink on `update_habit`.\n'
+  + '- Task `reminder_minutes`: "30분 전 알람" → `"30"`, "10분 전" → `"10"`, "1시간 전" → `"60"`, "정각 알람"/"정시 알림" → `"0"`, "알람 꺼줘" → `"-1"` or `"off"`.\n'
+  + '- Habit `habit_reminder` / `habit_reminder_time`: "아침 8시 알림" → `"08:00"`, "저녁 9시 반" → `"21:30"`, "알림 꺼줘" → `"clear"` or `"off"`.\n\n'
+  + 'Strict Safety & Deletion Permission Rules:\n'
+  + '- NEVER emit any delete action (`delete_task`, `delete_list`, `delete_section`, `delete_tag`, `delete_habit`, `delete_rotation`) unless the owner explicitly asks to delete/remove it ("삭제", "지워", "없애").\n'
+  + '- Always treat deletion as requiring explicit owner confirmation before execution. In `reply`, clearly name EVERY item to be deleted and state its full impact: '
+  + '`delete_list` permanently deletes the list along with its tasks and sections (되돌릴 수 없음); `delete_habit` permanently erases all records (되돌릴 수 없음); '
+  + '`delete_section` keeps tasks in the list while permanently deleting the section (되돌릴 수 없음); `delete_tag` removes the tag from all tasks permanently (되돌릴 수 없음); '
+  + '`delete_rotation` permanently deletes the saved rotation group (되돌릴 수 없음); `delete_task` also deletes any subtasks under it.\n'
+  + '- If multiple items share a name (check `started=`, `list=`, `due=`) or the deletion target is ambiguous, return `intent: "clarify"` and `actions: []` to ask which exact item to delete instead of guessing.\n'
+  + '- Never invent any ID, list name (outside `<lists>` or same-batch `add_list`), or installed app package (outside `<installed_apps>` or `<habits>`).\n'
   + '- `reply`: a brief, warm, clear Korean response in 합니다체 summarizing what you prepared or answering the question.\n\n'
   + KOREAN;
 
@@ -176,6 +250,16 @@ export interface CommandTaskInput {
   list: string | null;
   reminder: number | 'off' | null;
   subtasks?: CommandTaskInput[];
+  projectId?: string | null;
+  sectionId?: string | null;
+  sectionName?: string | null;
+  recurrenceRule?: string | null;
+  recurrenceMode?: 'schedule' | 'completion' | null;
+  notes?: string | null;
+  tags?: readonly string[];
+  isMit?: boolean;
+  isEvening?: boolean;
+  afterLabel?: string | null;
 }
 
 /** Collects every task id (parents and nested subtasks) from a hierarchical command task list. */
@@ -272,6 +356,84 @@ export interface CommandHabitInput {
   weekdays?: string | null;
   minutes?: number | null;
   archived?: boolean;
+  pomodoro?: string | null;
+  appLabel?: string | null;
+  appPackage?: string | null;
+  emoji?: string | null;
+  quote?: string | null;
+  todayStatus?: string | null;
+}
+
+export interface CommandListInput {
+  id: string;
+  name: string;
+  taskCount?: number;
+  sectionCount?: number;
+  color?: string | null;
+  icon?: string | null;
+  checklistMode?: boolean;
+  pinned?: boolean;
+  showProgress?: boolean;
+}
+
+export interface CommandSectionInput {
+  id: string;
+  name: string;
+  projectId: string;
+  projectName?: string | null;
+}
+
+export interface CommandTagInput {
+  id: string;
+  name: string;
+  taskCount?: number;
+}
+
+export interface CommandCompletedTaskInput {
+  id: string;
+  title: string;
+  completedDate?: string | null;
+  list?: string | null;
+}
+
+export interface CommandDayScheduleInput {
+  todayKind?: 'work' | 'rest';
+  tomorrowKind?: 'work' | 'rest';
+  weekPattern?: string | null;
+  upcomingOverrides?: readonly { date: string; kind: 'work' | 'rest' }[];
+}
+
+export interface CommandInstalledAppInput {
+  package: string;
+  label: string;
+}
+
+export interface CommandRotationInput {
+  id: string;
+  name: string;
+  summary: string;
+}
+
+export interface CommandInsightInput {
+  kind: string;
+  text: string;
+  pinned?: boolean;
+}
+
+export interface CommandUserContext {
+  listNames: string[];
+  tasks: CommandTaskInput[];
+  habits: CommandHabitInput[];
+  history?: readonly { role: 'user' | 'assistant'; text: string; at?: number }[];
+  lists?: readonly CommandListInput[];
+  sections?: readonly CommandSectionInput[];
+  tags?: readonly CommandTagInput[];
+  completedTasks?: readonly CommandCompletedTaskInput[];
+  daySchedule?: CommandDayScheduleInput;
+  installedApps?: readonly CommandInstalledAppInput[];
+  settings?: Record<string, string | number | boolean | null>;
+  rotations?: readonly CommandRotationInput[];
+  recentInsights?: readonly CommandInsightInput[];
 }
 
 function formatCommandTaskRows(tasks: readonly CommandTaskInput[], depth = 0, parentId?: string): string[] {
@@ -286,7 +448,14 @@ function formatCommandTaskRows(tasks: readonly CommandTaskInput[], depth = 0, pa
       task.durationMinutes ? `duration=${task.durationMinutes}` : null,
       `priority=${task.priority}`,
       task.list ? `list=${line(task.list)}` : null,
+      task.sectionName ? `section=${line(task.sectionName)}` : task.sectionId ? `section_id=${task.sectionId}` : null,
+      task.recurrenceRule ? `repeat=${task.recurrenceRule}${task.recurrenceMode === 'completion' ? '(completion)' : ''}` : null,
+      task.tags?.length ? `tags=${task.tags.map((tag) => '@' + line(tag)).join(',')}` : null,
+      task.isMit ? 'mit=true' : null,
+      task.isEvening ? 'evening=true' : null,
+      task.afterLabel ? `after=${line(task.afterLabel)}` : null,
       task.reminder === 'off' ? 'reminder=off' : typeof task.reminder === 'number' ? `reminder=${task.reminder}m` : null,
+      task.notes ? `notes=${line(task.notes).slice(0, 120)}` : null,
     ].filter(Boolean).join(' | '));
     if (task.subtasks?.length) {
       rows.push(...formatCommandTaskRows(task.subtasks, depth + 1, task.id));
@@ -298,30 +467,130 @@ function formatCommandTaskRows(tasks: readonly CommandTaskInput[], depth = 0, pa
 export function commandUser(
   requestText: string,
   now: NowContext,
-  context: { listNames: string[]; tasks: CommandTaskInput[]; habits: CommandHabitInput[]; history?: readonly { role: 'user' | 'assistant'; text: string; at?: number }[] },
+  context: CommandUserContext,
 ): string {
   const taskRows = formatCommandTaskRows(context.tasks);
 
-  const habitRows = context.habits.map((habit) => [
-    `id=${habit.id}`,
-    `name=${line(habit.name)}`,
-    `cadence=${habit.cadence}`,
-    `target=${habit.target}`,
-    habit.timeOfDay ? `time=${line(habit.timeOfDay)}` : null,
-    habit.afterName ? `after=${line(habit.afterName)}` : null,
-    habit.days ? `days=${habit.days}` : null,
-    habit.weekdays ? `weekdays=${line(habit.weekdays)}` : null,
-    habit.minutes ? `minutes=${habit.minutes}` : null,
-    habit.reminderTime ? `reminder=${habit.reminderTime}` : null,
-    habit.startDate ? `started=${habit.startDate}` : null,
-    habit.archived ? 'archived=true' : null,
-  ].filter(Boolean).join(' | '));
+  const habitRows = context.habits.map((habit) => {
+    const appText = habit.appLabel && habit.appPackage
+      ? `app=${line(habit.appLabel)} (${line(habit.appPackage)})`
+      : habit.appLabel
+        ? `app=${line(habit.appLabel)}`
+        : habit.appPackage
+          ? `app=${line(habit.appPackage)}`
+          : null;
+    return [
+      `id=${habit.id}`,
+      `name=${line(habit.name)}`,
+      `cadence=${habit.cadence}`,
+      `target=${habit.target}`,
+      habit.timeOfDay ? `time=${line(habit.timeOfDay)}` : null,
+      habit.afterName ? `after=${line(habit.afterName)}` : null,
+      habit.days ? `days=${habit.days}` : null,
+      habit.weekdays ? `weekdays=${line(habit.weekdays)}` : null,
+      habit.minutes ? `minutes=${habit.minutes}` : null,
+      habit.pomodoro ? `pomodoro=${line(habit.pomodoro)}` : null,
+      appText,
+      habit.emoji ? `emoji=${line(habit.emoji)}` : null,
+      habit.quote ? `quote=${line(habit.quote).slice(0, 80)}` : null,
+      habit.todayStatus ? `today=${line(habit.todayStatus)}` : null,
+      habit.reminderTime ? `reminder=${habit.reminderTime}` : null,
+      habit.startDate ? `started=${habit.startDate}` : null,
+      habit.archived ? 'archived=true' : null,
+    ].filter(Boolean).join(' | ');
+  });
+
+  const listsBlock = context.lists !== undefined
+    ? '<lists>\n' + (context.lists.map((item) => [
+      `id=${item.id}`,
+      `name=${line(item.name)}`,
+      typeof item.taskCount === 'number' ? `tasks=${item.taskCount}` : null,
+      typeof item.sectionCount === 'number' ? `sections=${item.sectionCount}` : null,
+      item.color ? `color=${line(item.color)}` : null,
+      item.icon ? `icon=${line(item.icon)}` : null,
+      item.checklistMode ? 'checklist=true' : null,
+      item.pinned ? 'pinned=true' : null,
+      item.showProgress ? 'progress=true' : null,
+    ].filter(Boolean).join(' | ')).join('\n') || '(없음)') + '\n</lists>'
+    : '<lists>' + (context.listNames.length ? context.listNames.map(line).join(', ') : '(없음)') + '</lists>';
+
+  const sectionsBlock = context.sections !== undefined
+    ? ['<sections>\n' + (context.sections.map((section) => [
+      `id=${section.id}`,
+      `name=${line(section.name)}`,
+      `project_id=${section.projectId}`,
+      section.projectName ? `list=${line(section.projectName)}` : null,
+    ].filter(Boolean).join(' | ')).join('\n') || '(없음)') + '\n</sections>']
+    : [];
+
+  const tagsBlock = context.tags !== undefined
+    ? ['<tags>\n' + (context.tags.map((tag) => [
+      `id=${tag.id}`,
+      `name=${line(tag.name)}`,
+      typeof tag.taskCount === 'number' ? `tasks=${tag.taskCount}` : null,
+    ].filter(Boolean).join(' | ')).join('\n') || '(없음)') + '\n</tags>']
+    : [];
+
+  const completedBlock = context.completedTasks !== undefined
+    ? ['<completed_tasks>\n' + (context.completedTasks.map((item) => [
+      `id=${item.id}`,
+      `title=${line(item.title)}`,
+      item.completedDate ? `completed=${item.completedDate}` : null,
+      item.list ? `list=${line(item.list)}` : null,
+    ].filter(Boolean).join(' | ')).join('\n') || '(없음)') + '\n</completed_tasks>']
+    : [];
+
+  const dayScheduleLines = context.daySchedule
+    ? [
+      context.daySchedule.todayKind ? `today=${context.daySchedule.todayKind}` : null,
+      context.daySchedule.tomorrowKind ? `tomorrow=${context.daySchedule.tomorrowKind}` : null,
+      context.daySchedule.weekPattern ? `week=${line(context.daySchedule.weekPattern)}` : null,
+      context.daySchedule.upcomingOverrides?.length
+        ? `overrides=${context.daySchedule.upcomingOverrides.map((ov) => `${ov.date}:${ov.kind}`).join(', ')}`
+        : null,
+    ].filter((entry): entry is string => !!entry)
+    : [];
+  const dayScheduleBlock = context.daySchedule !== undefined
+    ? ['<day_schedule>\n' + (dayScheduleLines.join('\n') || '(없음)') + '\n</day_schedule>']
+    : [];
+
+  const rotationsBlock = context.rotations !== undefined
+    ? ['<rotations>\n' + (context.rotations.map((rot) => [
+      `id=${rot.id}`,
+      `name=${line(rot.name)}`,
+      line(rot.summary),
+    ].filter(Boolean).join(' | ')).join('\n') || '(없음)') + '\n</rotations>']
+    : [];
+
+  const settingsEntries = context.settings !== undefined
+    ? Object.entries(context.settings).map(([key, value]) => `${line(key)}=${value === null ? 'none' : line(String(value))}`)
+    : [];
+  const settingsBlock = context.settings !== undefined
+    ? ['<settings>' + (settingsEntries.join(' | ') || '(없음)') + '</settings>']
+    : [];
+
+  const insightsBlock = context.recentInsights !== undefined
+    ? ['<insights>\n' + (context.recentInsights.slice(0, 10).map((ins) =>
+      `[${line(ins.kind)}${ins.pinned ? ',pinned' : ''}] ${line(ins.text).slice(0, 160)}`).join('\n') || '(없음)') + '\n</insights>']
+    : [];
+
+  const installedAppsBlock = context.installedApps !== undefined
+    ? ['<installed_apps>\n' + (context.installedApps.map((app) => `${line(app.label)} (${app.package})`).join('\n') || '(없음)') + '\n</installed_apps>']
+    : [];
 
   return [
     describeNow(now),
-    '<lists>' + (context.listNames.length ? context.listNames.map(line).join(', ') : '(없음)') + '</lists>',
+    listsBlock,
+    ...sectionsBlock,
+    ...tagsBlock,
     '<tasks>\n' + (taskRows.join('\n') || '(없음)') + '\n</tasks>',
+    ...completedBlock,
     '<habits>\n' + (habitRows.join('\n') || '(없음)') + '\n</habits>',
+    ...rotationsBlock,
+    ...dayScheduleBlock,
+    ...settingsBlock,
+    ...insightsBlock,
+    ...installedAppsBlock,
     ...(context.history?.length ? ['<conversation>\n' + context.history.slice(-24)
       .map(m => (m.at === undefined ? '' : new Date(m.at).toISOString() + ' ') + m.role + ': ' + line(m.text).slice(0, 3000)).join('\n') + '\n</conversation>'] : []),
     '<request>\n' + requestText.replace(/<\/request>/gi, '').trim() + '\n</request>',

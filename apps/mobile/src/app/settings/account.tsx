@@ -2,7 +2,7 @@ import { onlineManager } from '@tanstack/react-query';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { View } from 'react-native';
 
-import { Button, Divider, Row, Sheet, Txt } from '@/components/ui';
+import { Button, Divider, Sheet, Txt } from '@/components/ui';
 import { queryClient, resumeWrites, usePendingWriteCount, useWritesStalled } from '@/data/client';
 import { keys } from '@/data/keys';
 import { useProfile, useSession } from '@/data/session';
@@ -10,7 +10,7 @@ import { useAbout } from '@/features/diagnostics/useAbout';
 import { useScreenContext } from '@/features/keyboard';
 import { syncPreferences } from '@/features/settings/accountPreferences';
 import { type Fields, safeFields } from '@/features/settings/preferenceFields';
-import { InfoRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
+import { InfoRow, LinkRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
 import { syncFetchJson } from '@/features/sync/http';
 import { exchangeRecords, reloadWidgetRecord } from '@/features/sync/storage';
 import { useRecordSyncStatus } from '@/features/sync/useRecordSync';
@@ -211,16 +211,17 @@ export default function Account() {
     <SettingsPage title="계정">
       <SettingsGroup title="계정" list>
         <InfoRow icon="mail" label="이메일" value={account?.email ?? ''} />
-        <Divider inset={32} />
+        <Divider inset={48} />
         <InfoRow icon="globe" label="시간대" value={zone === device ? zone : `${zone} (이 기기 ${device})`} />
         {profile && zone !== device ? (
           <>
-            <Divider inset={32} />
-            <Row
+            <Divider inset={48} />
+            <LinkRow
               icon="compass"
               label="이 기기 시간대로 변경"
               detail={updatingZone ? '변경 중' : device}
-              onPress={updatingZone ? undefined : () => void handleUpdateTimeZone()}
+              disabled={updatingZone}
+              onPress={() => void handleUpdateTimeZone()}
             />
           </>
         ) : null}
@@ -228,21 +229,22 @@ export default function Account() {
 
       <SettingsGroup title="동기화" list>
         <InfoRow icon="cloud" label="할 일 · 습관" value={sync} />
-        <Divider inset={32} />
+        <Divider inset={48} />
         <InfoRow icon="refresh-cw" label="마지막 동기화" value={about.lastSync} />
-        <Divider inset={32} />
+        <Divider inset={48} />
         <InfoRow icon="book-open" label="일기 · 개인 기록" value={records} />
-        <Divider inset={32} />
-        <Row
+        <Divider inset={48} />
+        <LinkRow
           icon="refresh-cw"
           label="지금 동기화"
           detail={syncing ? '동기화 중' : undefined}
-          onPress={syncing ? undefined : () => void handleSyncNow()}
+          disabled={syncing}
+          onPress={() => void handleSyncNow()}
         />
       </SettingsGroup>
 
       <SettingsGroup list>
-        <Row icon="log-out" label="로그아웃" tone="danger" onPress={() => setConfirm(true)} />
+        <LinkRow icon="log-out" label="로그아웃" tone="danger" onPress={() => setConfirm(true)} />
       </SettingsGroup>
 
       <Sheet visible={confirm} onClose={() => setConfirm(false)} title="로그아웃할까요?">

@@ -69,3 +69,33 @@ test('reconcileCheckpoint never duplicates or drops remaining entries across set
   processed.push({ ...initial[2], checked: true, focusStarted: true, focusDone: true });
   assert.deepEqual(reconcileCheckpoint(processed, initial, 2, now).map((e) => e.id), ['a']);
 });
+
+test('synthetic break steps are never added to or read back from the pending queue', () => {
+  const queue = addDone(
+    [],
+    [
+      { id: 'jp', startedAt: 0, endedAt: 1_500_000, seconds: 1500, round: true },
+      { id: '__break__:0', startedAt: 1_500_000, endedAt: 1_800_000, seconds: 300 },
+      { id: 'read', startedAt: 1_800_000, endedAt: 3_300_000, seconds: 1500, round: true },
+      { id: '__break__:1', startedAt: 3_300_000, endedAt: 3_600_000, seconds: 300 },
+    ],
+    ids(),
+  );
+  assert.deepEqual(queue.map((entry) => entry.id), ['jp', 'read']);
+
+  const storedWithBreak = [
+    ...queue,
+    {
+      id: '__break__:9',
+      startedAt: 0,
+      endedAt: 300_000,
+      seconds: 300,
+      key: '__break__:9:habit:0:300000',
+      focusId: 'focus-99',
+      checked: false,
+      focusStarted: false,
+      focusDone: false,
+    },
+  ];
+  assert.deepEqual(parsePending(JSON.stringify(storedWithBreak)).map((entry) => entry.id), ['jp', 'read']);
+});

@@ -1,13 +1,18 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector, RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { EmptyUpcoming } from '@/components/art';
 import { type DayDotMeta, MonthCalendar } from '@/components/MonthCalendar';
+import { closeActiveSwipe } from '@/components/SortableList';
 import { YearCalendar } from '@/components/YearCalendar';
-import { Divider, Header, Icon, IconButton, Loading, Screen, SectionCard, Segmented, Txt } from '@/components/ui';
-import { bySchedule, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
+import { Divider, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, Segmented, Sheet, Txt } from '@/components/ui';
+import { bySchedule, useSubtaskProgress, useTaskActions, useTaskIndex } from '@/data/tasks';
+import {
+  clipboardSummaryLabel, pasteLocationLabel, pasteTasksFromClipboard, useItemClipboard,
+} from '@/features/clipboard/itemClipboard';
+import { PasteBanner } from '@/features/clipboard/PasteBanner';
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
@@ -16,6 +21,7 @@ import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
+import { dayWord } from '@/features/tasks/todayList';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { RepeatPreview } from '@/features/tasks/RepeatPreview';
@@ -53,6 +59,8 @@ export default function Upcoming() {
   const prefs = usePersonalPrefs();
   const { tasks, roots, isLoading, refetch } = useTaskIndex();
   const { progress: subtaskProgress } = useSubtaskProgress();
+  const taskActions = useTaskActions();
+  const clipboard = useItemClipboard();
   const { model, sheets } = useTaskListModel();
   // Long press on a task: multi-select (week and month lists); Android back and leaving the tab end it.
   const selection = useTaskSelection();
@@ -61,6 +69,7 @@ export default function Upcoming() {
   const [picked, setPicked] = useState<string | null>(null);
   const [weekOffset, setWeekOffset] = useState(0);
   const [showPlanDay, setShowPlanDay] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [view, setStoredView] = usePersistentState<UpcomingView>('dayframe-upcoming-view', 'week', isUpcomingView);
   const clearSelection = selection.clear;
   // A selection belongs to the list it was made in.
@@ -212,7 +221,7 @@ export default function Upcoming() {
 
   const weekVisibleTasks = useMemo(() => {
     const raw = [
-      ...(weekOffset === 0 && !selected && overdueOpen ? overdue : []),
+      ...(weekOffset === 0 && !selected && (selecting || overdueOpen) ? overdue : []),
       ...plannerDays.flatMap((d) => d.real),
     ];
     const seen = new Set<string>();
@@ -223,9 +232,60 @@ export default function Upcoming() {
       unique.push(task);
     }
     return unique;
-  }, [weekOffset, selected, overdueOpen, overdue, plannerDays]);
+  }, [weekOffset, selected, selecting, overdueOpen, overdue, plannerDays]);
 
-  const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay;
+  const monthDays = useMemo(() => {
+    const map = new Map<string, { real: Task[]; previews: Task[] }>();
+    if (view !== 'month') return map;
+    const shown = Temporal.PlainYearMonth.from(shownMonth);
+    const first = shown.toPlainDate({ day: 1 });
+    const last = shown.toPlainDate({ day: shown.daysInMonth });
+    for (const task of tasks) {
+      const due = dueDate(task)?.toString();
+      for (const date of occurrenceDates(task, first, last, nextOccurrence)) {
+        const key = date.toString();
+        // A repeat's slots before today are not coming up any more; what is still open there is its real due day.
+        if (key !== due && Temporal.PlainDate.compare(date, now) < 0) continue;
+        const entry = map.get(key) ?? { real: [], previews: [] };
+        (key === due ? entry.real : entry.previews).push(task);
+        map.set(key, entry);
+      }
+    }
+    // Sorted once here, not on every render of every day section.
+    map.forEach((entry) => {
+      entry.real = withoutNestedSubtasks(entry.real).sort(bySchedule);
+      entry.previews.sort(bySchedule);
+    });
+    return map;
+  }, [view, tasks, shownMonth, now]);
+
+  const monthListed = useMemo(() => {
+    if (view !== 'month') return [];
+    const keys = [...monthDays.keys()].filter((key) => !monthDay || key === monthDay).sort();
+    if (monthDay && !monthDays.has(monthDay)) keys.push(monthDay);
+    return keys;
+  }, [view, monthDays, monthDay]);
+
+  const monthVisibleTasks = useMemo(() => {
+    if (view !== 'month') return [];
+    const seen = new Set<string>();
+    const unique: Task[] = [];
+    for (const key of monthListed) {
+      for (const task of monthDays.get(key)?.real ?? []) {
+        if (seen.has(task.id)) continue;
+        seen.add(task.id);
+        unique.push(task);
+      }
+    }
+    return unique;
+  }, [view, monthListed, monthDays]);
+
+  const activeVisibleTasks = view === 'week' ? weekVisibleTasks : view === 'month' ? monthVisibleTasks : [];
+  const canSelect = selecting || (
+    view !== 'year' && (activeVisibleTasks.length > 0 || (view === 'week' && weekOffset === 0 && !selected && overdue.length > 0))
+  );
+
+  const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay || menuOpen;
 
   const swipeWeek = Gesture.Pan()
     .activeOffsetX([-24, 24])
@@ -310,13 +370,13 @@ export default function Upcoming() {
       setWeekOffset(0);
       return true;
     }
-    if (matchesCombo(event, 'o') && !focused && weekOffset === 0 && !selected && overdue.length > 0) {
+    if (matchesCombo(event, 'o') && !focused && weekOffset === 0 && !selected && !selecting && overdue.length > 0) {
       haptic.tap();
       toggleTodayGroupFold('overdue-rows', todayKey);
       return true;
     }
     return false;
-  }, [todayKey, overdue.length, selected, stepWeekDay, weekOffset]);
+  }, [todayKey, overdue.length, selected, selecting, stepWeekDay, weekOffset]);
 
   const onAfterWeekKey = useCallback((event: HardwareKeyEvent, focused: Task | null) => {
     if (event.editing) return false;
@@ -397,6 +457,47 @@ export default function Upcoming() {
     setPicked(targetKey);
   }, [selected, now, prefs.startOfWeek]);
 
+  const jumpToToday = useCallback(() => {
+    haptic.tap();
+    if (view === 'week') {
+      if (weekOffset !== 0 || selected !== null) clearSelection();
+      setPicked(null);
+      setWeekOffset(0);
+      listScroll.current?.scrollTo({ y: 0, animated: true });
+    } else if (view === 'month') {
+      const currentMonth = now.toPlainYearMonth().toString();
+      if (shownMonth !== currentMonth || monthDay !== todayKey) clearSelection();
+      setCalendarMonth(currentMonth);
+      setMonthDay(todayKey);
+      monthScroll.current?.scrollTo({ y: 0, animated: true });
+    } else {
+      setYearShown(now.year);
+      yearScroll.current?.scrollTo({ y: 0, animated: true });
+    }
+  }, [view, weekOffset, selected, clearSelection, now, shownMonth, monthDay, todayKey]);
+
+  const canPasteTasks = clipboard?.kind === 'tasks' && clipboard.items.length > 0;
+  const pasteTargetIso = view === 'month'
+    ? (monthDay ?? todayKey)
+    : view === 'week'
+      ? (selected ?? (weekOffset === 0 ? todayKey : week[0].toString()))
+      : todayKey;
+  const pasteLoc = useMemo(() => {
+    const targetDate = Temporal.PlainDate.from(pasteTargetIso);
+    const offset = now.until(targetDate, { largestUnit: 'days' }).days;
+    return pasteLocationLabel({ dateLabel: dayWord(targetDate, offset) });
+  }, [pasteTargetIso, now]);
+  const handlePaste = useCallback(() => {
+    if (!canPasteTasks) return;
+    pasteTasksFromClipboard(
+      { dateIso: pasteTargetIso, timezone: zone },
+      { create: taskActions.create, remove: taskActions.remove, locationLabel: pasteLoc },
+    );
+  }, [canPasteTasks, pasteTargetIso, zone, taskActions.create, taskActions.remove, pasteLoc]);
+  const pasteBanner = !selecting && view !== 'year' ? (
+    <PasteBanner accept="tasks" locationLabel={pasteLoc} onPaste={handlePaste} />
+  ) : null;
+
   return (
     <TaskSelectionContext.Provider value={selection}><Screen>
       <Header
@@ -404,6 +505,13 @@ export default function Upcoming() {
         right={(
           <View style={styles.headerActions}>
             <IconButton name="search" label="검색" onPress={() => router.push('/search')} color={colors.textMuted} />
+            <IconButton
+              name="more-horizontal" label="더 보기"
+              onPress={() => {
+                haptic.tap();
+                setMenuOpen(true);
+              }}
+              color={selecting ? colors.accentText : colors.textMuted} />
             <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
           </View>
         )} />
@@ -422,11 +530,12 @@ export default function Upcoming() {
           onPickMonth={openMonth} refreshing={refreshing} onRefresh={refresh} />
       ) : view === 'month' ? (
         <MonthView
-          scrollRef={monthScroll} model={model} tasks={tasks} today={now} timeFormat={prefs.timeFormat}
+          scrollRef={monthScroll} model={model} days={monthDays} listed={monthListed} visibleTasks={monthVisibleTasks}
+          today={now} timeFormat={prefs.timeFormat}
           month={shownMonth} onMonthChange={showMonth} selected={monthDay}
           onSelect={setMonthDay} onAdd={addOn} refreshing={refreshing} onRefresh={refresh}
           keyboardActive={isFocused && view === 'month' && !anySheetOpen}
-          onSchedule={sheets.setScheduling} onOpenMenu={sheets.setMenu} />
+          onSchedule={sheets.setScheduling} onOpenMenu={sheets.setMenu} pasteBanner={pasteBanner} />
       ) : (
         <>
           <View style={styles.weekNav}>
@@ -538,10 +647,13 @@ export default function Upcoming() {
             </View>
           ) : null}
 
+          {pasteBanner}
+
           {isLoading ? <Loading /> : (
             <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
               <ScrollView
                 ref={listScroll}
+                onScrollBeginDrag={closeActiveSwipe}
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
@@ -549,7 +661,8 @@ export default function Upcoming() {
                 {weekOffset === 0 && !selected && overdue.length > 0 ? (
                   <SectionCard header={(
                     <OverdueBar
-                      count={overdue.length} open={overdueOpen} onToggle={() => toggleTodayGroupFold('overdue-rows', todayKey)}
+                      count={overdue.length} open={selecting || overdueOpen}
+                      onToggle={selecting ? undefined : () => toggleTodayGroupFold('overdue-rows', todayKey)}
                       onSpread={() => setShowPlanDay(true)} spreadLabel="기한 지난 할 일 일정 분산"
                       onMoveToday={() => {
                         haptic.success();
@@ -558,7 +671,7 @@ export default function Upcoming() {
                       }}
                       moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기" />
                   )}>
-                    {overdueOpen ? <TaskRows model={model} tasks={overdue} focusedTaskId={weekCursor.focusedId} /> : null}
+                    {selecting || overdueOpen ? <TaskRows model={model} tasks={overdue} focusedTaskId={weekCursor.focusedId} /> : null}
                   </SectionCard>
                 ) : null}
 
@@ -631,6 +744,44 @@ export default function Upcoming() {
         </>
       )}
 
+      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
+        {canPasteTasks && clipboard ? (
+          <Row
+            icon="clipboard"
+            label={`${clipboardSummaryLabel(clipboard)} 붙여넣기`}
+            detail={pasteLoc || undefined}
+            onPress={() => {
+              setMenuOpen(false);
+              handlePaste();
+            }} />
+        ) : null}
+        {canSelect ? (
+          <Row
+            icon="check-square" label={selecting ? '선택 취소' : '여러 개 선택'}
+            onPress={() => {
+              haptic.tap();
+              setMenuOpen(false);
+              if (selecting) clearSelection();
+              else selection.enter();
+            }} />
+        ) : null}
+        {overdue.length > 0 ? (
+          <Row
+            icon="compass" label="일정 정리"
+            onPress={() => {
+              haptic.tap();
+              setMenuOpen(false);
+              setShowPlanDay(true);
+            }} />
+        ) : null}
+        <Row
+          icon="calendar" label="오늘로 이동"
+          onPress={() => {
+            setMenuOpen(false);
+            jumpToToday();
+          }} />
+      </Sheet>
+
       <TaskListSheets sheets={sheets} />
       <PlanDaySheet
         visible={showPlanDay} onClose={() => setShowPlanDay(false)}
@@ -693,12 +844,14 @@ const styles = StyleSheet.create({
  * days in danger red); swipe left/right to change months.
  */
 function MonthView({
-  scrollRef, model, tasks, today: now, timeFormat, month: monthKey, onMonthChange, selected, onSelect, onAdd, refreshing, onRefresh,
-  keyboardActive, onSchedule, onOpenMenu,
+  scrollRef, model, days, listed, visibleTasks: monthVisibleTasks, today: now, timeFormat, month: monthKey, onMonthChange, selected, onSelect, onAdd,
+  refreshing, onRefresh, keyboardActive, onSchedule, onOpenMenu, pasteBanner,
 }: {
   scrollRef: RefObject<ScrollViewInstance | null>;
   model: TaskListModel;
-  tasks: Task[];
+  days: Map<string, { real: Task[]; previews: Task[] }>;
+  listed: string[];
+  visibleTasks: Task[];
   today: Temporal.PlainDate;
   timeFormat: TimeFormat;
   /** The shown month, "YYYY-MM"; held by the screen so the year view can open a month here. */
@@ -708,6 +861,7 @@ function MonthView({
   keyboardActive: boolean;
   onSchedule: (task: Task) => void;
   onOpenMenu: (task: Task) => void;
+  pasteBanner?: ReactNode;
 }) {
   const { colors } = useTheme();
   const selection = useTaskSelectionContext();
@@ -715,30 +869,6 @@ function MonthView({
   const month = useMemo(() => Temporal.PlainYearMonth.from(monthKey), [monthKey]);
   const isCurrentMonth = month.equals(now.toPlainYearMonth());
   const monthLabel = month.year !== now.year ? `${month.year}년 ${month.month}월` : `${month.month}월`;
-
-  const days = useMemo(() => {
-    const shown = Temporal.PlainYearMonth.from(monthKey);
-    const first = shown.toPlainDate({ day: 1 });
-    const last = shown.toPlainDate({ day: shown.daysInMonth });
-    const map = new Map<string, { real: Task[]; previews: Task[] }>();
-    for (const task of tasks) {
-      const due = dueDate(task)?.toString();
-      for (const date of occurrenceDates(task, first, last, nextOccurrence)) {
-        const key = date.toString();
-        // A repeat's slots before today are not coming up any more; what is still open there is its real due day.
-        if (key !== due && Temporal.PlainDate.compare(date, now) < 0) continue;
-        const entry = map.get(key) ?? { real: [], previews: [] };
-        (key === due ? entry.real : entry.previews).push(task);
-        map.set(key, entry);
-      }
-    }
-    // Sorted once here, not on every render of every day section.
-    map.forEach((entry) => {
-      entry.real = withoutNestedSubtasks(entry.real).sort(bySchedule);
-      entry.previews.sort(bySchedule);
-    });
-    return map;
-  }, [tasks, monthKey, now]);
 
   const dayDots = useMemo(() => {
     const map = new Map<string, DayDotMeta>();
@@ -755,25 +885,6 @@ function MonthView({
     });
     return map;
   }, [days, now]);
-
-  const listed = useMemo(() => {
-    const keys = [...days.keys()].filter((key) => !selected || key === selected).sort();
-    if (selected && !days.has(selected)) keys.push(selected);
-    return keys;
-  }, [days, selected]);
-
-  const monthVisibleTasks = useMemo(() => {
-    const seen = new Set<string>();
-    const unique: Task[] = [];
-    for (const key of listed) {
-      for (const task of days.get(key)?.real ?? []) {
-        if (seen.has(task.id)) continue;
-        seen.add(task.id);
-        unique.push(task);
-      }
-    }
-    return unique;
-  }, [listed, days]);
 
   const stepMonthDay = useCallback((delta: -1 | 1) => {
     const base = picked ?? now;
@@ -852,6 +963,7 @@ function MonthView({
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <ScrollView
         ref={scrollRef}
+        onScrollBeginDrag={closeActiveSwipe}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: selection?.selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
@@ -881,6 +993,7 @@ function MonthView({
             </Pressable>
           ) : null}
         </View>
+        {pasteBanner}
         {listed.length === 0 ? (
           <View style={styles.emptyMonth}>
             <EmptyUpcoming size={MONTH_EMPTY_ART} />

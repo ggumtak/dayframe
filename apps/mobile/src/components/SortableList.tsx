@@ -249,8 +249,12 @@ interface Guard {
   end: () => void;
 }
 
-function SortableRow({ itemKey, index, count, drag, guard, enabled, isSettlingDrop, onCancelDrop, onScheduleDrop, onMeasure, onHold, detail, children }: {
+function SortableRow({ itemKey, index, count, drag, guard, enabled, draggable, minSlot, isSettlingDrop, onCancelDrop, onScheduleDrop, onMeasure, onHold, detail, children }: {
   itemKey: string; index: number; count: number; drag: Drag; guard: Guard; enabled: boolean;
+  /** False for non-draggable rows such as section headers; they still measure and shift during drags. */
+  draggable: boolean;
+  /** Lowest slot index a lifted row may settle in (`1` when index 0 is a non-draggable leading header). */
+  minSlot: number;
   /** True while a prior drop is still sliding/committing so a rapid drag cannot discard it. */
   isSettlingDrop: () => boolean;
   /** Moves with the row but sits outside its long-press detector (a task's inline subtasks). */
@@ -339,9 +343,9 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, isSettlingDr
   }, [guard, index, stopEdgeScroll, unlockScroll, clearHold]);
 
   const moveRow = (rawDistance: number) => {
-    const distance = clampDragOffset(sizesRef.current, index, count, rawDistance);
+    const distance = clampDragOffset(sizesRef.current, index, count, rawDistance, DRAG_BOUND_OVERSHOOT, minSlot);
     offset.set(distance);
-    const slot = slotFor(sizesRef.current, index, count, distance);
+    const slot = slotFor(sizesRef.current, index, count, distance, minSlot);
     trace?.(`hold update row=${index} distance=${Math.round(distance)} slot=${slot} sizes=${sizesRef.current.map(Math.round).join('/')}`);
     if (slot !== slotRef.current) {
       slotRef.current = slot;
@@ -357,8 +361,8 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, isSettlingDr
     target.set(-1);
   };
 
-  const canDrag = enabled && count > 1;
-  const canHoldOnly = enabled && count <= 1 && !!onHold;
+  const canDrag = enabled && draggable && count > minSlot + 1;
+  const canHoldOnly = enabled && draggable && !canDrag && !!onHold;
 
   // Gesture builder methods register these handlers. Their refs are read only during touch events.
   // `runOnJS(true)`: every callback runs on the JS thread, so it may touch React state and refs directly.
@@ -496,7 +500,7 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, isSettlingDr
             }
             const sizes = sizesRef.current;
             const rawDistance = translation + (metrics.y - startScroll);
-            const firstSettle = settleDistance(sizes, index, 0);
+            const firstSettle = settleDistance(sizes, index, minSlot);
             const lastSettle = settleDistance(sizes, index, count - 1);
             const boundarySlotY = pointer.current.startY + (step < 0 ? firstSettle : lastSettle) - (metrics.y - startScroll);
             if (isListBoundaryReached({
@@ -510,6 +514,7 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, isSettlingDr
               top: effective.top,
               bottom: effective.bottom,
               margin: boundaryMargin,
+              minSlot,
             })) {
               clearAutoScrolling();
               edgeRaf.current = requestAnimationFrame(tick);
@@ -604,8 +609,8 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, isSettlingDr
   // Built once per row position, not on every render: the screen re-renders while a row is held (the scroll lock is
   // React state), and a gesture rebuilt then would push a fresh config to the native handler in the middle of the touch.
   /* eslint-disable react-hooks/exhaustive-deps */
-  const pan = useMemo(() => buildPan(false), [canDrag, canHoldOnly, index, count, trace]);
-  const handlePan = useMemo(() => buildPan(true), [canDrag, index, count, trace]);
+  const pan = useMemo(() => buildPan(false), [canDrag, canHoldOnly, index, count, minSlot, trace]);
+  const handlePan = useMemo(() => buildPan(true), [canDrag, index, count, minSlot, trace]);
   /* eslint-enable react-hooks/exhaustive-deps, react-hooks/refs */
 
   const style = useAnimatedStyle(() => {
@@ -657,11 +662,15 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, isSettlingDr
 
   return (
     <Animated.View onLayout={measure} style={[style, lifted]}>
-      <SortableHandleContext.Provider value={handlePan}>
-        <GestureDetector gesture={pan}>
-          <View collapsable={false}>{children}</View>
-        </GestureDetector>
-      </SortableHandleContext.Provider>
+      {draggable ? (
+        <SortableHandleContext.Provider value={handlePan}>
+          <GestureDetector gesture={pan}>
+            <View collapsable={false}>{children}</View>
+          </GestureDetector>
+        </SortableHandleContext.Provider>
+      ) : (
+        <View collapsable={false}>{children}</View>
+      )}
       {detail}
     </Animated.View>
   );
@@ -672,7 +681,7 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, isSettlingDr
  * in place calls `onHold` instead (the task lists enter multi-select with it). Rows read the tap guard and the
  * drag state through `useSortableRow`.
  */
-export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReorder, onHold, enabled = true }: {
+export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReorder, onHold, canHoldItem, canDragItem, enabled = true }: {
   items: T[];
   keyOf: (item: T) => string;
   /** The part of the row a long press picks up. */
@@ -685,6 +694,14 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
   onReorder: (items: T[], moved: T) => void;
   /** Long press and release in place; long press and move still drags. */
   onHold?: (item: T) => void;
+  /** Optional filter deciding which items respond to `onHold`; other items still drag to reorder. */
+  canHoldItem?: (item: T) => boolean;
+  /**
+   * Optional filter deciding which items can be picked up and dragged (defaults to all items). Non-draggable rows
+   * (such as section headers) do not intercept touch gestures, still animate out of the way during drags, and when
+   * index 0 is non-draggable, dragged items cannot land above index 0 (`minSlot = 1`).
+   */
+  canDragItem?: (item: T) => boolean;
   enabled?: boolean;
 }) {
   const active = useSharedValue(-1);
@@ -696,11 +713,12 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
   const drag: Drag = { active, target, offset, heights, sizesRef };
   const keys = items.map(keyOf);
   const order = keys.join('|');
+  const minSlot = canDragItem && items.length > 0 && !canDragItem(items[0]) ? 1 : 0;
   const dropTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fallbackResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDrop = useRef<{ fromKey: string; toKey: string } | null>(null);
   const dropCommitted = useRef(false);
-  const latest = useRef({ items, keys, onReorder });
+  const latest = useRef({ items, keys, onReorder, minSlot });
 
   // The tap guard and drag flag live outside React state, so holding a row re-renders only the rows that listen.
   const [{ guard, rowState }] = useState(() => {
@@ -732,7 +750,7 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
   });
 
   useLayoutEffect(() => {
-    latest.current = { items, keys, onReorder };
+    latest.current = { items, keys, onReorder, minSlot };
   });
 
   const clearTimers = useCallback(() => {
@@ -761,9 +779,9 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
       clearTimeout(dropTimer.current);
       dropTimer.current = null;
     }
-    const { items: currentItems, keys: currentKeys, onReorder: reorder } = latest.current;
+    const { items: currentItems, keys: currentKeys, onReorder: reorder, minSlot: currentMinSlot } = latest.current;
     const resolved = resolvePendingMove(currentKeys, pending.fromKey, pending.toKey);
-    if (!resolved) {
+    if (!resolved || resolved.from < currentMinSlot || resolved.to < currentMinSlot) {
       resetTransforms();
       return false;
     }
@@ -836,8 +854,8 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
 
   const scheduleDrop = useCallback((from: number, to: number) => {
     clearTimers();
-    const currentKeys = latest.current.keys;
-    if (from === to || from < 0 || to < 0 || from >= currentKeys.length || to >= currentKeys.length) {
+    const { keys: currentKeys, minSlot: currentMinSlot } = latest.current;
+    if (from === to || from < currentMinSlot || to < currentMinSlot || from >= currentKeys.length || to >= currentKeys.length) {
       pendingDrop.current = null;
       fallbackResetTimer.current = setTimeout(() => {
         fallbackResetTimer.current = null;
@@ -857,11 +875,14 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
       <View>
         {items.map((item, index) => {
           const itemKey = keys[index];
+          const itemDraggable = !canDragItem || canDragItem(item);
           return (
             <SortableRow
               key={itemKey} itemKey={itemKey} index={index} count={items.length} drag={drag} guard={guard} enabled={enabled}
+              draggable={itemDraggable} minSlot={minSlot}
               isSettlingDrop={isSettlingDrop} onCancelDrop={cancelDrop} onScheduleDrop={scheduleDrop} onMeasure={measureRow}
-              onHold={onHold ? () => onHold(item) : undefined} detail={renderDetail?.(item, index)}>
+              onHold={itemDraggable && onHold && (!canHoldItem || canHoldItem(item)) ? () => onHold(item) : undefined}
+              detail={renderDetail?.(item, index)}>
               {renderItem(item, index)}
             </SortableRow>
           );

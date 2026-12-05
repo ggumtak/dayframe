@@ -1,6 +1,6 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type FlatList, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { BackHandler, type FlatList, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Divider, Header, IconButton, Row, Screen, Segmented, Sheet } from '@/components/ui';
@@ -50,6 +50,7 @@ export default function DiaryTab() {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [deleteTargetDateIso, setDeleteTargetDateIso] = useState<string | null>(null);
+  const [insightSelecting, setInsightSelecting] = useState(false);
 
   const thoughtListRef = useRef<FlatList<string>>(null);
   const mistakeScrollRef = useRef<ScrollViewInstance>(null);
@@ -85,8 +86,10 @@ export default function DiaryTab() {
     const validParamDate = typeof params.date === 'string' && parsePlainDate(params.date) ? params.date : null;
     if (isDiarySection(params.section)) {
       setSectionOverride(params.section);
+      if (params.section !== 'insight') setInsightSelecting(false);
     } else if (validParamDate) {
       setSectionOverride('thought');
+      setInsightSelecting(false);
     }
     if (validParamDate) {
       setPinnedDateIso(validParamDate === todayIso ? null : validParamDate);
@@ -98,9 +101,24 @@ export default function DiaryTab() {
   const handleChangeSection = useCallback((next: DiarySection) => {
     thoughtActionsRef.current?.flush();
     mistakeFlushRef.current?.();
+    setInsightSelecting(false);
     setSectionOverride(null);
     setSection(next);
   }, [setSection]);
+
+  const handleExitInsightSelecting = useCallback(() => {
+    setInsightSelecting(false);
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    if (activeSection !== 'insight' || !insightSelecting) return undefined;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setInsightSelecting(false);
+      return true;
+    });
+    return () => back.remove();
+  }, [activeSection, insightSelecting]));
+  useFocusEffect(useCallback(() => () => setInsightSelecting(false), []));
 
   const thoughtTabScrollRef = useRef<{ scrollTo: () => void }>({
     scrollTo: () => {
@@ -180,8 +198,9 @@ export default function DiaryTab() {
   }, []);
 
   // Hide ⋯ when the active section has no menu actions (empty insight list or empty current mistake week).
+  const insightCount = insightList.length;
   const menuHasItems = activeSection === 'thought'
-    || (activeSection === 'insight' ? insightList.length > 0 : activeWeekEntries.length > 0 || !isViewingCurrentWeek);
+    || (activeSection === 'insight' ? (insightSelecting || insightCount > 0) : activeWeekEntries.length > 0 || !isViewingCurrentWeek);
 
   const handleDeleteCurrentDiary = useCallback(() => {
     if (!deleteTargetDateIso) return;
@@ -227,6 +246,13 @@ export default function DiaryTab() {
         if (!event.repeat) setCalendarOpen(true);
         return true;
       }
+      if (activeSection === 'insight' && matchesCombo(event, 'v')) {
+        if (!event.repeat && (insightSelecting || insightCount > 0)) {
+          haptic.tap();
+          setInsightSelecting((prev) => !prev);
+        }
+        return true;
+      }
       return false;
     },
     { priority: KEY_PRIORITY.screen, enabled: isFocused },
@@ -239,7 +265,12 @@ export default function DiaryTab() {
         right={(
           <View style={styles.headerActions}>
             {menuHasItems ? (
-              <IconButton name="more-horizontal" label="더 보기" color={colors.textMuted} onPress={handleOpenMenu} />
+              <IconButton
+                name="more-horizontal"
+                label="더 보기"
+                color={activeSection === 'insight' && insightSelecting ? colors.accentText : colors.textMuted}
+                onPress={handleOpenMenu}
+              />
             ) : null}
             <IconButton name="settings" label="설정" color={colors.textMuted} onPress={() => router.push('/settings')} />
           </View>
@@ -268,7 +299,11 @@ export default function DiaryTab() {
           actionsRef={thoughtActionsRef}
         />
       ) : activeSection === 'insight' ? (
-        <InsightView scrollRef={insightScrollRef} />
+        <InsightView
+          scrollRef={insightScrollRef}
+          selecting={insightSelecting}
+          onExitSelecting={handleExitInsightSelecting}
+        />
       ) : (
         <MistakeNoteView
           today={today}
@@ -339,16 +374,31 @@ export default function DiaryTab() {
             ) : null}
           </>
         ) : activeSection === 'insight' ? (
-          <Row
-            icon="copy"
-            label="깨달음 전체 복사"
-            onPress={() => {
-              setMenuOpen(false);
-              const text = sortInsights(insights.get())
-                .map(item => `[${INSIGHT_KIND_LABEL[item.kind]}] ${item.text}`).join('\n\n');
-              void copyText(text || '기록 없음', '깨달음을 복사했습니다.');
-            }}
-          />
+          <>
+            {insightSelecting || insightCount > 0 ? (
+              <Row
+                icon="check-square"
+                label={insightSelecting ? '선택 취소' : '여러 개 선택'}
+                onPress={() => {
+                  setMenuOpen(false);
+                  haptic.tap();
+                  setInsightSelecting((prev) => !prev);
+                }}
+              />
+            ) : null}
+            {insightCount > 0 ? (
+              <Row
+                icon="copy"
+                label="깨달음 전체 복사"
+                onPress={() => {
+                  setMenuOpen(false);
+                  const text = sortInsights(insights.get())
+                    .map(item => `[${INSIGHT_KIND_LABEL[item.kind]}] ${item.text}`).join('\n\n');
+                  void copyText(text || '기록 없음', '깨달음을 복사했습니다.');
+                }}
+              />
+            ) : null}
+          </>
         ) : (
           <>
             {activeWeekEntries.length > 0 ? (

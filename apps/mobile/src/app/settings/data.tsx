@@ -1,6 +1,6 @@
 import { View } from 'react-native';
 
-import { Button, Divider, Row, Sheet, Txt } from '@/components/ui';
+import { Button, Divider, Sheet, Txt } from '@/components/ui';
 import { useBackup } from '@/features/backup/useBackup';
 import { useAbout } from '@/features/diagnostics/useAbout';
 import { useScreenContext } from '@/features/keyboard';
@@ -18,24 +18,26 @@ export default function DataSettings() {
   return (
     <SettingsPage title="데이터 · 백업 · 동기화">
       <SettingsGroup title="백업" list note="할 일·습관·일기와 설정을 한 파일로 저장하고 복원해요.">
-        <Row
+        <LinkRow
           icon="upload" label="백업 내보내기" detail={backup.exporting ? '저장 중' : undefined}
-          onPress={backup.exporting ? undefined : backup.exportNow} />
-        <Divider inset={32} />
-        <Row
+          disabled={backup.exporting}
+          onPress={backup.exportNow} />
+        <Divider inset={48} />
+        <LinkRow
           icon="download" label="백업 가져오기" detail={backup.importing ? '복원 중' : undefined}
-          onPress={backup.importing ? undefined : backup.pick} />
+          disabled={backup.importing}
+          onPress={backup.pick} />
       </SettingsGroup>
 
       <SettingsGroup title="동기화" list>
         <InfoRow icon="refresh-cw" label="마지막 동기화" value={about.lastSync} />
-        <Divider inset={32} />
+        <Divider inset={48} />
         <InfoRow icon="book-open" label="일기 · 개인 기록" value={records} />
       </SettingsGroup>
 
       <SettingsGroup title="기록" list>
         <LinkRow icon="check-circle" label="완료한 일" href="/completed" />
-        <Divider inset={32} />
+        <Divider inset={48} />
         <LinkRow icon="copy" label="오류 기록 복사" detail={`${about.errorCount}개`} onPress={about.copyLog} />
       </SettingsGroup>
 

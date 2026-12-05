@@ -8,8 +8,9 @@ import { Checkbox } from '@/components/Checkbox';
 import { SortableList } from '@/components/SortableList';
 import { TaskRow } from '@/components/TaskRow';
 import { useRowBackground } from '@/components/ui';
-import { nextPosition, useProjects, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
+import { nextPosition, useProjects, useSubtaskProgress, useTagNames, useTaskIndex } from '@/data/tasks';
 import { AiBreakdownSheet } from '@/features/ai';
+import { copyTasksToClipboard } from '@/features/clipboard/itemClipboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
@@ -133,6 +134,8 @@ export function useTaskListModel(): { model: TaskListModel; sheets: TaskListShee
 export function TaskListSheets({ sheets, onStartSelect }: { sheets: TaskListSheetState; onStartSelect?: (task: Task) => void }) {
   const { scheduling, menu, setScheduling, setMenu, reschedule } = sheets;
   const { sheetDuration } = useMotion();
+  const { children } = useTaskIndex();
+  const tagNames = useTagNames();
   const [breakdown, setBreakdown] = useState<Task | null>(null);
   const deferTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selection = useContext(TaskSelectionContext);
@@ -171,12 +174,19 @@ export function TaskListSheets({ sheets, onStartSelect }: { sheets: TaskListShee
     deferFromMenu(() => setBreakdown(task));
   }, [deferFromMenu]);
 
+  const handleCopyFromMenu = useCallback((task: Task) => {
+    copyTasksToClipboard([task], {
+      tagsOf: (id) => tagNames.get(id) ?? [],
+      childrenOf: (id) => children.get(id) ?? [],
+    });
+  }, [tagNames, children]);
+
   return (
     <>
       <ScheduleSheet task={scheduling} onClose={() => setScheduling(null)} onPick={reschedule} />
       <TaskMenu
         task={taskMenu} onClose={() => setMenu(null)} onSchedule={handleScheduleFromMenu}
-        onStartSelect={startSelect} onBreakdown={handleBreakdownFromMenu} />
+        onStartSelect={startSelect} onBreakdown={handleBreakdownFromMenu} onCopy={handleCopyFromMenu} />
       <SubtaskMenu task={subtaskMenu} onClose={() => setMenu(null)} />
       {breakdown ? <AiBreakdownSheet task={breakdown} visible onClose={() => setBreakdown(null)} /> : null}
     </>

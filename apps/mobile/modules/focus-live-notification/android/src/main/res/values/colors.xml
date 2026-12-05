@@ -21,4 +21,7 @@
     <color name="dayframe_focus_pill_border">#E2E5EC</color>
     <!-- surfaceMuted: the empty part of the progress line and of the pill's ring. -->
     <color name="dayframe_focus_track">#EBEDF2</color>
+    <!-- danger, onDanger: stop button mark and the overlay drag-to-dismiss target. -->
+    <color name="dayframe_focus_danger">#CB292C</color>
+    <color name="dayframe_focus_on_danger">#FEFEFF</color>
 </resources>

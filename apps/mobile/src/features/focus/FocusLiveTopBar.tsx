@@ -1,8 +1,10 @@
 import { router, useSegments } from 'expo-router';
-import { useEffect, useMemo, useRef } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  cancelAnimation, FadeInUp, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming,
+  cancelAnimation, FadeIn, FadeInUp, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withRepeat,
+  withSequence, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
@@ -11,10 +13,16 @@ import { Icon, Txt } from '@/components/ui';
 import { formatDuration } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
-import { radius, space, useMotion, useTheme } from '@/theme';
+import { registerAccountStoreReset } from '@/lib/localStore';
+import { showToast } from '@/lib/toast';
+import { elevation, radius, space, SPRING_GENTLE, SPRING_SNAPPY, useMotion, useTheme } from '@/theme';
 
 import FocusLiveNotification, { type FocusLiveAction } from '../../../modules/focus-live-notification';
 import { buildFocusLivePayload, liveNotificationSyncKey } from './liveNotificationModel';
+import {
+  DISMISS_TARGET_BOTTOM_OFFSET, DISMISS_TARGET_SIZE, focusPillSessionKey, isInsideDismissZone,
+  isPillDismissedForSession, PILL_AUTO_COLLAPSE_MS, shouldResetDismissedPill, togglePillExpanded,
+} from './pillModel';
 import { useFocusRuntime, useFocusStatus } from './runtime';
 
 const RING_SIZE = 20;
@@ -25,21 +33,86 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 /** Full-screen modal routes presented above the root stack own their own top safe-area inset. */
 const MODAL_ROUTES: ReadonlySet<string> = new Set(['habit/new']);
 
+/** Session key for which the user dismissed the in-app floating pill (cleared on Focus tab visit or new session). */
+let dismissedPillKey: string | null = null;
+const dismissedListeners = new Set<() => void>();
+
+function subscribeDismissedPill(listener: () => void): () => void {
+  dismissedListeners.add(listener);
+  return () => {
+    dismissedListeners.delete(listener);
+  };
+}
+
+function getDismissedPillKey(): string | null {
+  return dismissedPillKey;
+}
+
+function setDismissedPillKey(next: string | null): void {
+  if (dismissedPillKey === next) return;
+  dismissedPillKey = next;
+  dismissedListeners.forEach((listener) => listener());
+}
+
+registerAccountStoreReset(() => {
+  setDismissedPillKey(null);
+});
+
+interface PillDragState {
+  active: boolean;
+  overTarget: boolean;
+}
+
+let pillDragState: PillDragState = { active: false, overTarget: false };
+const dragListeners = new Set<() => void>();
+
+function subscribePillDrag(listener: () => void): () => void {
+  dragListeners.add(listener);
+  return () => {
+    dragListeners.delete(listener);
+  };
+}
+
+function getPillDragState(): PillDragState {
+  return pillDragState;
+}
+
+function setPillDragState(active: boolean, overTarget: boolean): void {
+  if (pillDragState.active === active && pillDragState.overTarget === overTarget) return;
+  pillDragState = { active, overTarget };
+  dragListeners.forEach((listener) => listener());
+}
+
 /**
  * Non-ticking visibility check used by `Screen` so pages remove duplicate `insets.top` padding whenever the
  * top-left live timer bar is shown (without re-rendering every 500ms).
  */
 export function useFocusTopBarVisible(): boolean {
-  const { isActive } = useFocusStatus();
+  const { isActive, running, rest } = useFocusStatus();
   const segments = useSegments() as readonly string[];
+  const dismissedKey = useSyncExternalStore(
+    subscribeDismissedPill,
+    getDismissedPillKey,
+    getDismissedPillKey,
+  );
   const onFocusTab = segments[0] === '(tabs)' && segments[1] === 'focus';
   const onModalRoute = MODAL_ROUTES.has(segments.join('/'));
-  return isActive && !onFocusTab && !onModalRoute;
+  const sessionKey = focusPillSessionKey(running, rest);
+
+  useEffect(() => {
+    if (shouldResetDismissedPill(dismissedKey, sessionKey, onFocusTab)) {
+      setDismissedPillKey(null);
+    }
+  }, [dismissedKey, sessionKey, onFocusTab]);
+
+  if (!isActive || onFocusTab || onModalRoute) return false;
+  if (isPillDismissedForSession(dismissedKey, sessionKey)) return false;
+  return true;
 }
 
 /**
  * Keeps Android's native live ongoing Chronometer notification (status bar + notification shade) in sync
- * with the active focus timer or break, and handles quick-action button taps directly from the shade.
+ * with the active focus timer or break, and handles quick-action button taps directly from the shade or overlay.
  */
 export function FocusLiveNotificationBridge() {
   if (Platform.OS !== 'android' || !FocusLiveNotification) return null;
@@ -50,7 +123,7 @@ function FocusLiveNotificationBridgeInner() {
   const { colors } = useTheme();
   const {
     running, activeMod, isRunningStopwatch, activeMode, rest, targetName, now,
-    togglePause, extendFiveMin, stop, endRest,
+    togglePause, extendFiveMin, stop, completeFromPill, endRest,
   } = useFocusRuntime();
 
   // A routine run's notification is drawn without JavaScript, in the accent saved here.
@@ -58,9 +131,13 @@ function FocusLiveNotificationBridgeInner() {
     FocusLiveNotification?.setAccent?.(colors.accent);
   }, [colors.accent]);
 
-  const handlersRef = useRef({ togglePause, extendFiveMin, stop, endRest, isPaused: activeMod.pausedAt !== null });
+  const handlersRef = useRef({
+    togglePause, extendFiveMin, stop, completeFromPill, endRest, isPaused: activeMod.pausedAt !== null,
+  });
   useEffect(() => {
-    handlersRef.current = { togglePause, extendFiveMin, stop, endRest, isPaused: activeMod.pausedAt !== null };
+    handlersRef.current = {
+      togglePause, extendFiveMin, stop, completeFromPill, endRest, isPaused: activeMod.pausedAt !== null,
+    };
   });
 
   useEffect(() => {
@@ -71,6 +148,8 @@ function FocusLiveNotificationBridgeInner() {
       else if (action === 'resume' && h.isPaused) h.togglePause();
       else if (action === 'extend5') h.extendFiveMin();
       else if (action === 'stop') h.stop('completed');
+      else if (action === 'complete') h.completeFromPill();
+      else if (action === 'cancel') h.stop('completed', { skipRest: true });
       else if (action === 'endRest') h.endRest();
     });
     return () => {
@@ -115,7 +194,8 @@ function FocusLiveNotificationBridgeInner() {
 
 /**
  * Clock-app-inspired top-left live timer pill rendered above non-Focus screens whenever a Pomodoro, Timer,
- * Stopwatch, or Rest break is active: an elevated neutral pill with an accent progress ring.
+ * Stopwatch, or Rest break is active: compact by default, expands horizontally on body tap to reveal check/stop/open
+ * controls, and can be dragged down to the bottom target to hide for the current session.
  */
 export function FocusLiveTopBar() {
   const visible = useFocusTopBarVisible();
@@ -123,14 +203,98 @@ export function FocusLiveTopBar() {
   return <FocusLiveTopBarInner />;
 }
 
+/** Root-level bottom-center drop target displayed while the in-app floating focus pill is being dragged. */
+export function FocusPillDismissZone() {
+  const dragState = useSyncExternalStore(subscribePillDrag, getPillDragState, getPillDragState);
+  return (
+    <View pointerEvents="none" style={styles.dismissOverlay}>
+      {dragState.active ? <FocusPillDismissTarget overTarget={dragState.overTarget} /> : null}
+    </View>
+  );
+}
+
+function FocusPillDismissTarget({ overTarget }: { overTarget: boolean }) {
+  const { colors } = useTheme();
+  const { reduced } = useMotion();
+  const insets = useSafeAreaInsets();
+  const scale = useSharedValue(1);
+
+  useEffect(() => {
+    const next = overTarget ? 1.18 : 1;
+    scale.set(reduced ? next : withSpring(next, SPRING_SNAPPY));
+  }, [overTarget, reduced, scale]);
+
+  const circleAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+
+  return (
+    <Animated.View
+      entering={reduced ? undefined : FadeIn.duration(140)}
+      exiting={reduced ? undefined : FadeOut.duration(120)}
+      style={[
+        styles.dismissAnchor,
+        { bottom: insets.bottom + DISMISS_TARGET_BOTTOM_OFFSET },
+      ]}>
+      <Animated.View
+        style={[
+          styles.dismissCircle,
+          elevation(colors, 2),
+          {
+            backgroundColor: overTarget ? colors.danger : colors.surfaceElevated,
+            borderColor: overTarget ? colors.danger : colors.border,
+          },
+          circleAnimatedStyle,
+        ]}>
+        <Icon name="x" size={24} color={overTarget ? colors.onDanger : colors.textMuted} />
+      </Animated.View>
+      <Txt
+        variant="caption"
+        tone={overTarget ? 'danger' : 'muted'}
+        style={[styles.dismissCaption, overTarget && styles.dismissCaptionActive]}>
+        숨기기
+      </Txt>
+    </Animated.View>
+  );
+}
+
 function FocusLiveTopBarInner() {
   const { colors } = useTheme();
   const { reduced } = useMotion();
   const insets = useSafeAreaInsets();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const { column } = useLayout();
   const {
-    running, isPaused, activeMode, rest, onBreak, targetName, shown, ratio, togglePause, endRest,
+    running, isPaused, activeMode, rest, onBreak, targetName, activeTarget, shown, ratio,
+    togglePause, stop, completeFromPill, endRest, extendBreak,
   } = useFocusRuntime();
+
+  const [expanded, setExpanded] = useState(false);
+  const [collapseTick, setCollapseTick] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const sessionKey = focusPillSessionKey(running, rest);
+
+  // Collapse if the active session switches (e.g., focus round finishes and enters a break).
+  const prevSessionKeyRef = useRef(sessionKey);
+  useEffect(() => {
+    if (prevSessionKeyRef.current !== sessionKey) {
+      prevSessionKeyRef.current = sessionKey;
+      setExpanded(false);
+    }
+  }, [sessionKey]);
+
+  // Auto-collapse expanded controls after 5 seconds of inactivity.
+  useEffect(() => {
+    if (!expanded) return;
+    const timer = setTimeout(() => setExpanded(false), PILL_AUTO_COLLAPSE_MS);
+    return () => clearTimeout(timer);
+  }, [expanded, collapseTick]);
+
+  // Always clear the root drag target if the pill unmounts mid-drag (e.g., timer finishes).
+  useEffect(() => () => {
+    setPillDragState(false, false);
+  }, []);
 
   const shouldPulse = !!running && !isPaused && !reduced;
   const pulse = useSharedValue(1);
@@ -150,6 +314,134 @@ function FocusLiveTopBarInner() {
     return () => cancelAnimation(pulse);
   }, [shouldPulse, pulse]);
   const dotStyle = useAnimatedStyle(() => ({ opacity: pulse.value }));
+
+  const translateX = useSharedValue(0);
+  const translateY = useSharedValue(0);
+  const dragScale = useSharedValue(1);
+  const wasOverTargetRef = useRef(false);
+  const dragMetaRef = useRef({
+    screenWidth,
+    screenHeight,
+    insetsBottom: insets.bottom,
+    sessionKey,
+    reduced,
+  });
+  useEffect(() => {
+    dragMetaRef.current = {
+      screenWidth,
+      screenHeight,
+      insetsBottom: insets.bottom,
+      sessionKey,
+      reduced,
+    };
+  }, [screenWidth, screenHeight, insets.bottom, sessionKey, reduced]);
+
+  // Gesture callbacks run on JS thread and read refs only during active touch events.
+  /* eslint-disable react-hooks/refs */
+  const panGesture = useMemo(() => Gesture.Pan()
+    .minDistance(8)
+    .runOnJS(true)
+    .onStart(() => {
+      wasOverTargetRef.current = false;
+      setExpanded(false);
+      setIsDragging(true);
+      setPillDragState(true, false);
+      dragScale.set(dragMetaRef.current.reduced ? 1 : withTiming(1.04, { duration: 120 }));
+    })
+    .onUpdate((event) => {
+      translateX.set(event.translationX);
+      translateY.set(event.translationY);
+      const meta = dragMetaRef.current;
+      const over = isInsideDismissZone(
+        { x: event.absoluteX, y: event.absoluteY },
+        meta.screenWidth,
+        meta.screenHeight,
+        meta.insetsBottom,
+      );
+      if (over !== wasOverTargetRef.current) {
+        wasOverTargetRef.current = over;
+        setPillDragState(true, over);
+        if (over) haptic.tap();
+      }
+    })
+    .onEnd((event, success) => {
+      const meta = dragMetaRef.current;
+      const over = success && isInsideDismissZone(
+        { x: event.absoluteX, y: event.absoluteY },
+        meta.screenWidth,
+        meta.screenHeight,
+        meta.insetsBottom,
+      );
+      wasOverTargetRef.current = false;
+      setIsDragging(false);
+      setPillDragState(false, false);
+      dragScale.set(meta.reduced ? 1 : withTiming(1, { duration: 120 }));
+      if (over && meta.sessionKey) {
+        haptic.light();
+        setDismissedPillKey(meta.sessionKey);
+        showToast('집중 미니 바를 숨겼습니다. 집중 탭에서 다시 볼 수 있어요.');
+        return;
+      }
+      translateX.set(meta.reduced ? 0 : withSpring(0, SPRING_GENTLE));
+      translateY.set(meta.reduced ? 0 : withSpring(0, SPRING_GENTLE));
+    })
+    .onFinalize((_event, success) => {
+      if (!success) {
+        const meta = dragMetaRef.current;
+        wasOverTargetRef.current = false;
+        setIsDragging(false);
+        setPillDragState(false, false);
+        dragScale.set(meta.reduced ? 1 : withTiming(1, { duration: 120 }));
+        translateX.set(meta.reduced ? 0 : withSpring(0, SPRING_GENTLE));
+        translateY.set(meta.reduced ? 0 : withSpring(0, SPRING_GENTLE));
+      }
+    }), [dragScale, translateX, translateY]);
+  /* eslint-enable react-hooks/refs */
+
+  const dragStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: translateX.value },
+      { translateY: translateY.value },
+      { scale: dragScale.value },
+    ],
+  }));
+
+  const handleToggleExpand = useCallback(() => {
+    haptic.tap();
+    setExpanded((prev) => togglePillExpanded(prev, isDragging));
+  }, [isDragging]);
+
+  const handleOpenFocus = useCallback(() => {
+    haptic.tap();
+    setExpanded(false);
+    router.navigate('/focus');
+  }, []);
+
+  const handleComplete = useCallback(() => {
+    setExpanded(false);
+    completeFromPill();
+  }, [completeFromPill]);
+
+  const handleCancel = useCallback(() => {
+    setExpanded(false);
+    stop('completed', { skipRest: true });
+  }, [stop]);
+
+  const handlePauseToggle = useCallback(() => {
+    togglePause();
+    if (expanded) setCollapseTick((t) => t + 1);
+  }, [expanded, togglePause]);
+
+  const handleEndRest = useCallback(() => {
+    haptic.tap();
+    setExpanded(false);
+    endRest();
+  }, [endRest]);
+
+  const handleExtendBreak = useCallback(() => {
+    extendBreak(5);
+    setCollapseTick((t) => t + 1);
+  }, [extendBreak]);
 
   if (!running && !onBreak) return null;
 
@@ -179,6 +471,7 @@ function FocusLiveTopBarInner() {
   const ringArc = onBreak ? colors.accentText : isPaused ? colors.textFaint : colors.accent;
   const actionBg = onBreak ? colors.surfaceElevated : colors.surfaceMuted;
   const actionIconColor = colors.accentText;
+  const buttonHitSlop = expanded ? 4 : 8;
 
   return (
     <View
@@ -189,95 +482,174 @@ function FocusLiveTopBarInner() {
           paddingTop: insets.top + 6,
           paddingHorizontal: space.lg + column.inset,
         },
+        isDragging && styles.hostDragging,
       ]}>
-      <Animated.View
-        entering={reduced ? undefined : FadeInUp.duration(180)}
-        style={[
-          styles.pill,
-          {
-            backgroundColor: pillBg,
-            borderColor: pillBorder,
-            shadowColor: colors.shadow,
-          },
-        ]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${accessSummary}, 집중 화면 열기`}
-          onPress={() => {
-            haptic.tap();
-            router.navigate('/focus');
-          }}
-          style={({ pressed }) => [styles.pillMain, pressed && { opacity: 0.78 }]}>
-          <View style={styles.ringWrap}>
-            <Svg width={RING_SIZE} height={RING_SIZE}>
-              <Circle
-                cx={RING_SIZE / 2}
-                cy={RING_SIZE / 2}
-                r={RING_RADIUS}
-                stroke={ringTrack}
-                strokeWidth={RING_STROKE}
-                fill="none"
-              />
-              <Circle
-                cx={RING_SIZE / 2}
-                cy={RING_SIZE / 2}
-                r={RING_RADIUS}
-                stroke={ringArc}
-                strokeWidth={RING_STROKE}
-                strokeDasharray={`${RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`}
-                strokeDashoffset={strokeDashoffset}
-                strokeLinecap="round"
-                fill="none"
-                transform={`rotate(-90 ${RING_SIZE / 2} ${RING_SIZE / 2})`}
-              />
-            </Svg>
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                styles.ringDot,
-                { backgroundColor: ringArc },
-                dotStyle,
-              ]}
-            />
-          </View>
-          <Txt variant="smallStrong" tabular style={[styles.timeText, { color: timeColor }]}>
-            {timeDisplay}
-          </Txt>
-          <View style={[styles.sep, { backgroundColor: pillBorder }]} />
-          <Txt variant="caption" numberOfLines={1} style={[styles.labelText, { color: labelColor }]}>
-            {label}
-          </Txt>
-        </Pressable>
+      <GestureDetector gesture={panGesture}>
+        <Animated.View style={[styles.dragWrap, dragStyle]}>
+          <Animated.View
+            entering={reduced ? undefined : FadeInUp.duration(180)}
+            layout={reduced ? undefined : LinearTransition.duration(200)}
+            style={[
+              styles.pill,
+              {
+                backgroundColor: pillBg,
+                borderColor: pillBorder,
+                shadowColor: colors.shadow,
+              },
+              isDragging && styles.pillDragging,
+            ]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${accessSummary}, ${expanded ? '컨트롤 접기' : '컨트롤 펼치기'}`}
+              accessibilityState={{ expanded }}
+              onPress={handleToggleExpand}
+              style={({ pressed }) => [styles.pillMain, pressed && { opacity: 0.78 }]}>
+              <View style={styles.ringWrap}>
+                <Svg width={RING_SIZE} height={RING_SIZE}>
+                  <Circle
+                    cx={RING_SIZE / 2}
+                    cy={RING_SIZE / 2}
+                    r={RING_RADIUS}
+                    stroke={ringTrack}
+                    strokeWidth={RING_STROKE}
+                    fill="none"
+                  />
+                  <Circle
+                    cx={RING_SIZE / 2}
+                    cy={RING_SIZE / 2}
+                    r={RING_RADIUS}
+                    stroke={ringArc}
+                    strokeWidth={RING_STROKE}
+                    strokeDasharray={`${RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`}
+                    strokeDashoffset={strokeDashoffset}
+                    strokeLinecap="round"
+                    fill="none"
+                    transform={`rotate(-90 ${RING_SIZE / 2} ${RING_SIZE / 2})`}
+                  />
+                </Svg>
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.ringDot,
+                    { backgroundColor: ringArc },
+                    dotStyle,
+                  ]}
+                />
+              </View>
+              <Txt variant="smallStrong" tabular style={[styles.timeText, { color: timeColor }]}>
+                {timeDisplay}
+              </Txt>
+              <View style={[styles.sep, { backgroundColor: pillBorder }]} />
+              <Txt variant="caption" numberOfLines={1} style={[styles.labelText, { color: labelColor }]}>
+                {label}
+              </Txt>
+            </Pressable>
 
-        {running ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={isPaused ? '집중 이어하기' : '집중 일시정지'}
-            hitSlop={8}
-            onPress={togglePause}
-            style={({ pressed }) => [
-              styles.microBtn,
-              { backgroundColor: actionBg, opacity: pressed ? 0.72 : 1 },
-            ]}>
-            <Icon name={isPaused ? 'play' : 'pause'} size={14} color={actionIconColor} />
-          </Pressable>
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="휴식 종료"
-            hitSlop={8}
-            onPress={() => {
-              haptic.tap();
-              endRest();
-            }}
-            style={({ pressed }) => [
-              styles.microBtn,
-              { backgroundColor: actionBg, opacity: pressed ? 0.72 : 1 },
-            ]}>
-            <Icon name="x" size={14} color={actionIconColor} />
-          </Pressable>
-        )}
-      </Animated.View>
+            <View style={styles.actionsRow}>
+              {running ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={isPaused ? '집중 이어하기' : '집중 일시정지'}
+                    hitSlop={buttonHitSlop}
+                    onPress={handlePauseToggle}
+                    style={({ pressed }) => [
+                      styles.microBtn,
+                      { backgroundColor: actionBg, opacity: pressed ? 0.72 : 1 },
+                    ]}>
+                    <Icon name={isPaused ? 'play' : 'pause'} size={14} color={actionIconColor} />
+                  </Pressable>
+                  {expanded ? (
+                    <Animated.View
+                      entering={reduced ? undefined : FadeIn.duration(160)}
+                      exiting={reduced ? undefined : FadeOut.duration(120)}
+                      layout={reduced ? undefined : LinearTransition.duration(200)}
+                      style={styles.extraActions}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={activeTarget ? '집중 마치고 완료' : '집중 완료'}
+                        hitSlop={buttonHitSlop}
+                        onPress={handleComplete}
+                        style={({ pressed }) => [
+                          styles.microBtn,
+                          { backgroundColor: colors.accentSoft, opacity: pressed ? 0.72 : 1 },
+                        ]}>
+                        <Icon name="check" size={14} color={colors.accentText} />
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="집중 정지"
+                        hitSlop={buttonHitSlop}
+                        onPress={handleCancel}
+                        style={({ pressed }) => [
+                          styles.microBtn,
+                          { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.72 : 1 },
+                        ]}>
+                        <Icon name="square" size={12} color={colors.danger} />
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="집중 화면 열기"
+                        hitSlop={buttonHitSlop}
+                        onPress={handleOpenFocus}
+                        style={({ pressed }) => [
+                          styles.microBtn,
+                          { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.72 : 1 },
+                        ]}>
+                        <Icon name="maximize-2" size={13} color={colors.textMuted} />
+                      </Pressable>
+                    </Animated.View>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="휴식 종료"
+                    hitSlop={buttonHitSlop}
+                    onPress={handleEndRest}
+                    style={({ pressed }) => [
+                      styles.microBtn,
+                      { backgroundColor: actionBg, opacity: pressed ? 0.72 : 1 },
+                    ]}>
+                    <Icon name="x" size={14} color={actionIconColor} />
+                  </Pressable>
+                  {expanded ? (
+                    <Animated.View
+                      entering={reduced ? undefined : FadeIn.duration(160)}
+                      exiting={reduced ? undefined : FadeOut.duration(120)}
+                      layout={reduced ? undefined : LinearTransition.duration(200)}
+                      style={styles.extraActions}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="휴식 5분 연장"
+                        hitSlop={buttonHitSlop}
+                        onPress={handleExtendBreak}
+                        style={({ pressed }) => [
+                          styles.microBtn,
+                          { backgroundColor: actionBg, opacity: pressed ? 0.72 : 1 },
+                        ]}>
+                        <Icon name="plus" size={14} color={actionIconColor} />
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="집중 화면 열기"
+                        hitSlop={buttonHitSlop}
+                        onPress={handleOpenFocus}
+                        style={({ pressed }) => [
+                          styles.microBtn,
+                          { backgroundColor: actionBg, opacity: pressed ? 0.72 : 1 },
+                        ]}>
+                        <Icon name="maximize-2" size={13} color={colors.textMuted} />
+                      </Pressable>
+                    </Animated.View>
+                  ) : null}
+                </>
+              )}
+            </View>
+          </Animated.View>
+        </Animated.View>
+      </GestureDetector>
     </View>
   );
 }
@@ -287,6 +659,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
     paddingBottom: 6,
     alignItems: 'flex-start',
+    zIndex: 1000,
+    overflow: 'visible',
+  },
+  hostDragging: {
+    zIndex: 1001,
+    elevation: 16,
+  },
+  dragWrap: {
+    maxWidth: '100%',
+    alignSelf: 'flex-start',
   },
   pill: {
     flexDirection: 'row',
@@ -302,6 +684,12 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.16,
     shadowRadius: 6,
     elevation: 3,
+  },
+  pillDragging: {
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.24,
+    shadowRadius: 14,
+    elevation: 16,
   },
   pillMain: {
     flexDirection: 'row',
@@ -343,6 +731,18 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     minWidth: 0,
   },
+  actionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
+  extraActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
   microBtn: {
     minWidth: 36,
     minHeight: 36,
@@ -350,5 +750,36 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+  },
+  dismissOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    zIndex: 999,
+    elevation: 15,
+  },
+  dismissAnchor: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  dismissCircle: {
+    width: DISMISS_TARGET_SIZE,
+    height: DISMISS_TARGET_SIZE,
+    borderRadius: DISMISS_TARGET_SIZE / 2,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dismissCaption: {
+    position: 'absolute',
+    top: DISMISS_TARGET_SIZE + 8,
+    fontWeight: '600',
+  },
+  dismissCaptionActive: {
+    fontWeight: '700',
   },
 });

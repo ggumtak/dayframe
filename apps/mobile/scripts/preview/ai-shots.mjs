@@ -37,6 +37,25 @@ export default [
     ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '이불 빨래 습관 삭제해줘' } },
     { click: { label: '자유 부탁' } }, { wait: 600 },
   ] },
+  { name: 'ai-ask-delete-list-confirm', path: '/assistant', steps: [
+    ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '업무 목록 삭제해줘' } },
+    { click: { label: '자유 부탁' } }, { wait: 600 },
+    { click: { label: '선택한 1개 삭제 확인' } }, { wait: 400 },
+  ] },
+  { name: 'ai-ask-pomodoro-chain', path: '/assistant', steps: [
+    ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '아침 발성연습 뽀모도로 25/5 2세트 넣고 다음 루틴으로 독서 연결해줘' } },
+    { click: { label: '자유 부탁' } }, { wait: 600 },
+  ] },
+  { name: 'ai-ask-manage-sheet', path: '/assistant', steps: [
+    ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '내일 오후 3시 치과 예약 추가해줘' } },
+    { click: { label: '자유 부탁' } }, { wait: 600 },
+    { click: { label: '대화 관리' } }, { wait: 400 },
+  ] },
+  { name: 'ai-hub-with-chat', path: '/assistant', steps: [
+    ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '내일 오후 3시 치과 예약 추가해줘' } },
+    { click: { label: '자유 부탁' } }, { wait: 600 },
+    { click: { label: '뒤로' } }, { wait: 400 },
+  ] },
   { name: 'ai-organize-need-key', path: '/assistant/organize' },
   { name: 'ai-organize-input', path: '/assistant', steps: [...saveKey(), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }] },
   { name: 'ai-organize-preview', path: '/assistant', steps: [

@@ -3,10 +3,29 @@ import { type ReactNode, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import {
-  AppSwitch, Button, Card, Chip, Header, Icon, type IconName, IconButton, safeBack, Screen, Sheet, Txt,
+  AppSwitch, Button, Card, Divider, Header, Icon, type IconName, IconButton, Row, safeBack, Screen, Segmented, Sheet, Txt,
 } from '@/components/ui';
 import { haptic } from '@/lib/haptics';
-import { CARD_INSET, space, useTheme } from '@/theme';
+import { CARD_INSET, radius, space, useTheme } from '@/theme';
+
+function IconTile({ name, tone = 'default' }: { name: IconName; tone?: 'default' | 'accent' | 'danger' }) {
+  const { colors } = useTheme();
+  const backgroundColor = tone === 'accent'
+    ? colors.accentSoft
+    : tone === 'danger'
+      ? colors.dangerSoft
+      : colors.surfaceMuted;
+  const color = tone === 'accent'
+    ? colors.accentText
+    : tone === 'danger'
+      ? colors.danger
+      : colors.textMuted;
+  return (
+    <View style={[styles.iconTile, { backgroundColor }]}>
+      <Icon name={name} size={17} color={color} />
+    </View>
+  );
+}
 
 /** A pushed settings screen: title with a back arrow, and its groups in a scroll view. */
 export function SettingsPage({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
@@ -24,19 +43,26 @@ export function SettingsPage({ title, children, right }: { title: string; childr
   );
 }
 
-/** A named group of settings in one card; `list` packs rows edge to edge (link rows), otherwise blocks get room. */
+/** A named group of settings in one card; `list` packs rows edge to edge with dividers, otherwise blocks get room. */
 export function SettingsGroup({ title, children, note, list }: { title?: string; children: ReactNode; note?: string; list?: boolean }) {
   return (
-    <View style={{ gap: space.sm }}>
+    <View style={styles.group}>
       {title ? <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={styles.groupTitle}>{title}</Txt> : null}
       <Card style={list ? styles.listCard : styles.card}>{children}</Card>
-      {note ? <Txt variant="small" tone="muted" style={styles.groupTitle}>{note}</Txt> : null}
+      {note ? <Txt variant="small" tone="muted" style={styles.groupNote}>{note}</Txt> : null}
     </View>
   );
 }
 
-/** A setting with a few named values: its label, the values as chips, and an optional line under them. */
-export function ChoiceBlock<T extends string | number | null>({ label, description, options, value, onChange, disabled }: {
+/**
+ * A setting with named values.
+ * Short 2-option controls (or `inline`) render as a compact segmented control; everything else renders as a clean
+ * key-value picker row that opens a bottom sheet with checkmarked rows.
+ */
+export function ChoiceBlock<T extends string | number | null>({
+  icon, label, description, options, value, onChange, disabled, inline,
+}: {
+  icon?: IconName;
   label: string;
   description?: string;
   options: readonly { value: T; label: string; icon?: IconName }[];
@@ -44,56 +70,144 @@ export function ChoiceBlock<T extends string | number | null>({ label, descripti
   onChange: (value: T) => void;
   /** Values that cannot be chosen right now (taken by another setting). */
   disabled?: readonly T[];
+  /** Force inline segmented control (`true`) or key-value sheet picker (`false`). */
+  inline?: boolean;
 }) {
-  return (
-    <View style={styles.block} accessibilityRole="radiogroup" accessibilityLabel={label}>
-      <Txt variant="body">{label}</Txt>
-      <View style={styles.chips}>
-        {options.map((option) => {
-          const off = !!disabled?.includes(option.value) && option.value !== value;
-          return (
-            <Chip
-              key={String(option.value)} label={option.label} icon={option.icon} selected={!off && value === option.value}
-              disabled={off} onPress={() => onChange(option.value)} />
-          );
-        })}
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+
+  const allShort = options.length === 2 && options.every((option) => Array.from(option.label).length <= 5);
+  const useInline = inline ?? (allShort && !disabled?.length);
+
+  if (useInline) {
+    const activeIndex = Math.max(0, options.findIndex((option) => option.value === value));
+    return (
+      <View style={styles.inlineBlock}>
+        <View style={styles.inlineHeader}>
+          {icon ? <IconTile name={icon} /> : null}
+          <View style={styles.inlineLabelCol}>
+            <Txt variant="body">{label}</Txt>
+            {description ? <Txt variant="small" tone="muted">{description}</Txt> : null}
+          </View>
+        </View>
+        <Segmented<string>
+          value={String(activeIndex)}
+          onChange={(indexStr) => {
+            const picked = options[Number(indexStr)];
+            if (picked && !disabled?.includes(picked.value)) onChange(picked.value);
+          }}
+          options={options.map((option, index) => ({
+            value: String(index),
+            label: option.label,
+            icon: option.icon,
+          }))}
+        />
       </View>
-      {description ? <Txt variant="small" tone="muted">{description}</Txt> : null}
-    </View>
+    );
+  }
+
+  const current = options.find((option) => option.value === value);
+  const currentLabel = current?.label ?? '';
+  const isMutedValue = value === 'off' || value === 'none' || value === 'hidden' || value === null
+    || currentLabel === '끄기' || currentLabel === '숨김' || currentLabel === '없음';
+
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={currentLabel ? `${label}, ${currentLabel}` : label}
+        onPress={() => {
+          haptic.tap();
+          setOpen(true);
+        }}
+        style={({ pressed }) => [
+          styles.choiceRow,
+          pressed && { backgroundColor: colors.surfaceMuted },
+        ]}>
+        {icon ? <IconTile name={icon} /> : null}
+        <View style={styles.choiceBody}>
+          <View style={styles.choiceMain}>
+            <Txt variant="body" style={styles.choiceLabel}>{label}</Txt>
+            <View style={styles.choiceTrailing}>
+              <View style={[styles.valueBadge, { backgroundColor: isMutedValue ? colors.surfaceMuted : colors.accentSoft }]}>
+                <Txt variant="smallStrong" tone={isMutedValue ? 'muted' : 'accent'} numberOfLines={1}>
+                  {currentLabel}
+                </Txt>
+              </View>
+              <Icon name="chevron-right" size={16} color={colors.textFaint} />
+            </View>
+          </View>
+          {description ? <Txt variant="small" tone="muted">{description}</Txt> : null}
+        </View>
+      </Pressable>
+
+      <Sheet visible={open} title={label} onClose={() => setOpen(false)}>
+        <ScrollView style={styles.sheetList} bounces={false}>
+          {options.map((option, index) => {
+            const selected = option.value === value;
+            const off = !!disabled?.includes(option.value) && !selected;
+            return (
+              <View key={String(option.value)} style={off ? styles.disabledOption : undefined}>
+                {index > 0 ? <Divider /> : null}
+                <Row
+                  icon={option.icon}
+                  label={option.label}
+                  detail={off ? '다른 동작에서 사용 중' : undefined}
+                  trailing={selected ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+                  onPress={off ? undefined : () => {
+                    haptic.tap();
+                    onChange(option.value);
+                    setOpen(false);
+                  }}
+                />
+              </View>
+            );
+          })}
+        </ScrollView>
+        {description ? <Txt variant="small" tone="muted" style={styles.sheetDesc}>{description}</Txt> : null}
+      </Sheet>
+    </>
   );
 }
 
 /** An on/off setting; the whole line toggles it. */
-export function ToggleRow({ label, description, value, onValueChange }: {
-  label: string; description?: string; value: boolean; onValueChange: (next: boolean) => void;
+export function ToggleRow({ icon, label, description, value, onValueChange }: {
+  icon?: IconName; label: string; description?: string; value: boolean; onValueChange: (next: boolean) => void;
 }) {
+  const { colors } = useTheme();
   return (
-    <View style={{ gap: 2 }}>
-      <Pressable
-        accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value }}
-        onPress={() => {
-          haptic.tap();
-          onValueChange(!value);
-        }}
-        style={styles.toggleRow}>
-        <Txt variant="body" style={{ flex: 1 }}>{label}</Txt>
-        <AppSwitch label={label} value={value} onValueChange={onValueChange} />
-      </Pressable>
-      {description ? <Txt variant="small" tone="muted">{description}</Txt> : null}
-    </View>
+    <Pressable
+      accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value }}
+      onPress={() => {
+        haptic.tap();
+        onValueChange(!value);
+      }}
+      style={({ pressed }) => [
+        styles.toggleRow,
+        pressed && { backgroundColor: colors.surfaceMuted },
+      ]}>
+      {icon ? <IconTile name={icon} /> : null}
+      <View style={styles.toggleBody}>
+        <Txt variant="body">{label}</Txt>
+        {description ? <Txt variant="small" tone="muted">{description}</Txt> : null}
+      </View>
+      <AppSwitch label={label} value={value} onValueChange={onValueChange} />
+    </Pressable>
   );
 }
 
 /**
- * A row that opens a screen: icon, its name, and under the name what it is set to now (one line, cut at the end), so
- * a long name never pushes the value off a narrow phone.
+ * A row that opens a screen: rounded icon tile, its name, and under the name what it is set to now (one line, cut at
+ * the end), so a long name never pushes the value off a narrow phone.
  */
-export function LinkRow({ icon, leading, label, detail, href, onPress, navigate, external }: {
+export function LinkRow({ icon, leading, label, detail, href, onPress, navigate, external, tone = 'default', disabled }: {
   icon?: IconName; leading?: ReactNode; label: string; detail?: string; href?: Href; onPress?: () => void;
   /** For a tab: go to it inside the tab navigator instead of pushing a second copy. */
   navigate?: boolean;
   /** Opens something outside the app (the phone's settings). */
   external?: boolean;
+  tone?: 'default' | 'danger';
+  disabled?: boolean;
 }) {
   const { colors } = useTheme();
   const open = onPress ?? (() => {
@@ -103,24 +217,33 @@ export function LinkRow({ icon, leading, label, detail, href, onPress, navigate,
   });
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel={detail ? `${label}, ${detail}` : label} onPress={open}
-      style={({ pressed }) => [styles.link, pressed && { backgroundColor: colors.surfaceMuted }]}>
-      {leading ?? (icon ? <Icon name={icon} size={20} color={colors.textMuted} /> : null)}
+      accessibilityRole="button"
+      accessibilityLabel={detail ? `${label}, ${detail}` : label}
+      accessibilityState={disabled ? { disabled: true } : undefined}
+      disabled={disabled}
+      onPress={open}
+      style={({ pressed }) => [
+        styles.link,
+        pressed && !disabled && { backgroundColor: colors.surfaceMuted },
+        disabled && styles.disabledRow,
+      ]}>
+      {leading ?? (icon ? <IconTile name={icon} tone={tone} /> : null)}
       <View style={styles.linkText}>
-        <Txt variant="body" numberOfLines={1}>{label}</Txt>
+        <Txt variant="body" tone={tone === 'danger' ? 'danger' : 'default'} numberOfLines={1}>{label}</Txt>
         {detail ? <Txt variant="small" tone="muted" numberOfLines={1}>{detail}</Txt> : null}
       </View>
-      <Icon name={external ? 'external-link' : 'chevron-right'} size={18} color={colors.textFaint} />
+      {tone === 'danger' ? null : (
+        <Icon name={external ? 'external-link' : 'chevron-right'} size={17} color={colors.textFaint} />
+      )}
     </Pressable>
   );
 }
 
 /** A plain value line (no action): a name and its value on the right. */
 export function InfoRow({ icon, label, value }: { icon?: IconName; label: string; value: string }) {
-  const { colors } = useTheme();
   return (
     <View style={styles.info} accessible accessibilityLabel={`${label} ${value}`}>
-      {icon ? <Icon name={icon} size={20} color={colors.textMuted} /> : null}
+      {icon ? <IconTile name={icon} /> : null}
       <Txt variant="body" style={{ flexShrink: 0 }}>{label}</Txt>
       <Txt variant="small" tone="muted" numberOfLines={1} style={styles.infoValue} selectable>{value}</Txt>
     </View>
@@ -165,14 +288,64 @@ export function ResetDefaults({ screen, items, isDefault, onReset }: {
 }
 
 const styles = StyleSheet.create({
-  groupTitle: { paddingHorizontal: space.xs },
-  card: { paddingVertical: space.md, gap: space.md },
-  listCard: { paddingVertical: space.xs },
-  block: { gap: space.sm },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44 },
-  link: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 56, paddingVertical: space.sm },
-  linkText: { flex: 1, gap: 1 },
-  info: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48 },
+  group: { gap: 6 },
+  groupTitle: { paddingHorizontal: space.xs, paddingBottom: 2 },
+  groupNote: { paddingHorizontal: space.xs, paddingTop: 2 },
+  card: { paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.md },
+  listCard: { paddingHorizontal: space.lg, paddingVertical: space.xs },
+  iconTile: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  inlineBlock: { paddingVertical: space.sm, gap: space.xs },
+  inlineHeader: { flexDirection: 'row', alignItems: 'center', gap: space.lg },
+  inlineLabelCol: { flex: 1, minWidth: 0, gap: 2 },
+  choiceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.lg,
+    minHeight: 54,
+    paddingVertical: space.sm,
+    paddingHorizontal: space.sm,
+    marginHorizontal: -space.sm,
+    borderRadius: radius.sm,
+  },
+  choiceBody: { flex: 1, minWidth: 0, gap: 3 },
+  choiceMain: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
+  choiceLabel: { flex: 1, minWidth: 88 },
+  choiceTrailing: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, maxWidth: '52%' },
+  valueBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, flexShrink: 1 },
+  sheetList: { maxHeight: 400 },
+  sheetDesc: { paddingTop: space.md, paddingBottom: space.xs },
+  disabledOption: { opacity: 0.45 },
+  toggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.lg,
+    minHeight: 52,
+    paddingVertical: space.sm,
+    paddingHorizontal: space.sm,
+    marginHorizontal: -space.sm,
+    borderRadius: radius.sm,
+  },
+  toggleBody: { flex: 1, minWidth: 0, gap: 2 },
+  link: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.lg,
+    minHeight: 58,
+    paddingVertical: space.sm,
+    paddingHorizontal: space.sm,
+    marginHorizontal: -space.sm,
+    borderRadius: radius.sm,
+  },
+  disabledRow: { opacity: 0.5 },
+  linkText: { flex: 1, minWidth: 0, gap: 2 },
+  info: { flexDirection: 'row', alignItems: 'center', gap: space.lg, minHeight: 50, paddingVertical: space.sm },
   infoValue: { flex: 1, textAlign: 'right' },
 });
+

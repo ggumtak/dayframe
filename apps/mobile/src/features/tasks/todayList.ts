@@ -156,6 +156,49 @@ export function groupByTimeOfDay(overdue: readonly Task[], due: readonly Task[])
   return groups;
 }
 
+export type TodayTimeSlot = 'all' | 'morning' | 'afternoon' | 'evening';
+export type TaskTimeBucket = 'morning' | 'afternoon' | 'evening' | 'allday';
+
+/**
+ * Classifies a task into 오전 (00–11), 오후 (12–17), 저녁 (18–23 or marked 오늘 저녁), or 종일.
+ * Untimed tasks may inherit a bucket from a linked morning/afternoon/evening habit via `linkedBucket`.
+ */
+export function taskTimeBucket(
+  task: Task,
+  eveningIds?: ReadonlySet<string>,
+  linkedBucket?: (task: Task) => 'morning' | 'afternoon' | 'evening' | null,
+): TaskTimeBucket {
+  if (eveningIds?.has(task.id)) return 'evening';
+  const { minutes } = dueParts(task);
+  if (minutes !== null) {
+    if (minutes < 12 * 60) return 'morning';
+    if (minutes < 18 * 60) return 'afternoon';
+    return 'evening';
+  }
+  const linked = linkedBucket?.(task) ?? null;
+  if (linked === 'morning' || linked === 'afternoon' || linked === 'evening') return linked;
+  return 'allday';
+}
+
+/** Filters tasks for the selected time-of-day tab (`전체 · 오전 · 오후 · 저녁`). */
+export function filterTasksByTimeSlot(
+  tasks: readonly Task[],
+  slot: TodayTimeSlot,
+  eveningIds?: ReadonlySet<string>,
+  linkedBucket?: (task: Task) => 'morning' | 'afternoon' | 'evening' | null,
+): Task[] {
+  if (slot === 'all') return [...tasks];
+  return tasks.filter((task) => taskTimeBucket(task, eveningIds, linkedBucket) === slot);
+}
+
+/** Default QuickAdd time prefill matching the active time-of-day tab. */
+export function timeSlotQuickAddPrefill(slot: TodayTimeSlot): string | undefined {
+  if (slot === 'morning') return '오전 9시 ';
+  if (slot === 'afternoon') return '오후 2시 ';
+  if (slot === 'evening') return '저녁 7시 ';
+  return undefined;
+}
+
 const prioritySpecs: { priority: Priority; key: string; title: string; quickAddText?: string }[] = [
   { priority: 1, key: 'prio-1', title: '!!! 높음', quickAddText: '!!! ' },
   { priority: 2, key: 'prio-2', title: '!! 중간', quickAddText: '!! ' },

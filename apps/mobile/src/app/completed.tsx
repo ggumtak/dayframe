@@ -7,6 +7,8 @@ import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { EmptyDone, EmptySearch, OfflineArt } from '@/components/art';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { closeActiveSwipe } from '@/components/SortableList';
 import {
   Button, Chip, EMPTY_ART, EmptyState, Header, Icon, IconButton, Loading, Row, safeBack, Screen, SectionCard, Sheet, Txt,
 } from '@/components/ui';
@@ -88,6 +90,7 @@ export default function Completed() {
   const [pageState, setPageState] = useState<{ key: string; count: number }>({ key: filterKey, count: PAGE });
   const shown = pageState.key === filterKey ? pageState.count : PAGE;
   const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null);
+  const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
   const [inspecting, setInspecting] = useState<LogbookEntry | null>(null);
   const searchInput = useRef<TextInputInstance>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -266,7 +269,7 @@ export default function Completed() {
   );
   const allSelected = selecting && shownEntries.length > 0 && shownEntries.every((entry) => selectedIds.has(entry.key));
 
-  const anySheetOpen = !!inspecting || pickingProject;
+  const anySheetOpen = !!inspecting || pickingProject || confirmDeleteSelected;
   const cursor = useListCursor(shownEntries, entryIdOf, {
     enabled: isFocused && !anySheetOpen && !selecting,
     scrollRef,
@@ -296,6 +299,14 @@ export default function Completed() {
         }
       },
     });
+  };
+
+  const deleteSelectedEntries = () => {
+    if (selectedEntries.length === 0) return;
+    haptic.warning();
+    const targets = [...selectedEntries];
+    setSelectedIds(null);
+    completed.remove(targets);
   };
 
   const toggleSelect = (entryId: string) => {
@@ -333,7 +344,23 @@ export default function Completed() {
         }
         return true;
       }
-      if (event.editing || selecting) return false;
+      if (event.editing) return false;
+      if (selecting) {
+        if (matchesCombo(event, 'mod+a')) {
+          if (!event.repeat) {
+            haptic.tap();
+            setSelectedIds(allSelected ? new Set() : new Set(shownEntries.map((entry) => entry.key)));
+          }
+          return true;
+        }
+        if (matchesCombo(event, 'delete') || matchesCombo(event, 'backspace')) {
+          if (!event.repeat && selectedEntries.length > 0) {
+            setConfirmDeleteSelected(true);
+          }
+          return true;
+        }
+        return false;
+      }
 
       if (matchesCombo(event, '/')) {
         searchInput.current?.focus();
@@ -465,6 +492,7 @@ export default function Completed() {
 
           <ScrollView
             ref={scrollRef}
+            onScrollBeginDrag={closeActiveSwipe}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ paddingBottom: selecting ? space.xxl * 3 : space.xxl * 2, flexGrow: 1 }}
             refreshControl={<RefreshControl refreshing={query.isRefetching || completionsQuery.isRefetching} onRefresh={() => void refreshAll()} tintColor={colors.accent} colors={[colors.accent]} />}>
@@ -536,12 +564,7 @@ export default function Completed() {
                 kind="danger"
                 icon="trash-2"
                 disabled={selectedEntries.length === 0}
-                onPress={() => {
-                  haptic.warning();
-                  const targets = [...selectedEntries];
-                  setSelectedIds(null);
-                  completed.remove(targets);
-                }}
+                onPress={deleteSelectedEntries}
                 style={styles.selectActionBtn}
               />
             </View>
@@ -589,6 +612,13 @@ export default function Completed() {
       <CompletedInspectSheet
         entry={inspecting} onClose={() => setInspecting(null)}
         onReopen={completed.reopen} onDelete={(entry) => completed.remove([entry])} />
+
+      <ConfirmSheet
+        visible={confirmDeleteSelected}
+        title={selectedEntries.length === 1 ? '완료 기록 삭제' : `완료 기록 ${selectedEntries.length}개 삭제`}
+        message="선택한 완료 기록을 삭제합니다."
+        onConfirm={deleteSelectedEntries}
+        onClose={() => setConfirmDeleteSelected(false)} />
     </Screen>
   );
 }

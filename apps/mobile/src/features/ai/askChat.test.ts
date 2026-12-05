@@ -1,0 +1,320 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { askChatKey, type Json, mergeRecord } from '../sync/records.ts';
+import {
+  type AskChatState,
+  AUTO_RESET_OPTIONS,
+  type ChatMessage,
+  type ChatRoom,
+  createInitialAskChatState,
+  DAY_MS,
+  DEFAULT_ROOM_ID,
+  DEFAULT_ROOM_TITLE,
+  deriveRoomTitle,
+  getActiveRoomFromState,
+  LEGACY_ROOM_TITLE,
+  MAX_ROOMS,
+  mergeAskChatState,
+  parseAskChatState,
+  shouldAutoResetRoom,
+  withAppendedMessages,
+  withAutoResetApplied,
+  withAutoResetDays,
+  withClearedRoom,
+  withDeletedRoom,
+  withNewRoom,
+  withSwitchedRoom,
+} from './askChatModel.ts';
+import { AI_ERROR_TEXT } from './errors.ts';
+
+function msg(id: string, at: number, role: 'user' | 'assistant', text: string, status?: ChatMessage['status']): ChatMessage {
+  return status ? { id, at, role, text, status } : { id, at, role, text };
+}
+
+function room(id: string, updatedAt: number, messages: ChatMessage[], title = DEFAULT_ROOM_TITLE, createdAt = updatedAt): ChatRoom {
+  return { id, title, createdAt, updatedAt, messages };
+}
+
+test('deriveRoomTitle picks the first non-empty user message and truncates cleanly around 26 chars', () => {
+  assert.equal(deriveRoomTitle([]), DEFAULT_ROOM_TITLE);
+  assert.equal(deriveRoomTitle([msg('a1', 1, 'assistant', '안녕하세요')]), DEFAULT_ROOM_TITLE);
+  assert.equal(deriveRoomTitle([msg('a1', 1, 'assistant', '안녕하세요')], LEGACY_ROOM_TITLE), LEGACY_ROOM_TITLE);
+  assert.equal(
+    deriveRoomTitle([
+      msg('u0', 1, 'user', '   \n  '),
+      msg('u1', 2, 'user', '내일   오후 3시\n치과 예약'),
+      msg('u2', 3, 'user', '두 번째 메시지'),
+    ]),
+    '내일 오후 3시 치과 예약',
+  );
+
+  const long = '내일 오후 3시에 치과 예약 추가하고 30분 전 알람도 꼭 맞춰줘';
+  const derived = deriveRoomTitle([msg('u1', 1, 'user', long)]);
+  assert.ok(Array.from(derived).length <= 26, `expected <= 26 chars, got ${derived}`);
+  assert.ok(derived.endsWith('…'));
+
+  const emojiLong = '🦷'.repeat(30);
+  const derivedEmoji = deriveRoomTitle([msg('u1', 1, 'user', emojiLong)]);
+  assert.equal(Array.from(derivedEmoji).length, 26);
+  assert.ok(derivedEmoji.endsWith('…'));
+  assert.ok(!derivedEmoji.includes('\uFFFD'));
+});
+
+test('parseAskChatState seamlessly migrates legacy v1 ChatMessage[] arrays without data loss', () => {
+  const legacy = [
+    msg('m2', 2000, 'assistant', '치과 일정을 추가했어요.'),
+    msg('m1', 1000, 'user', '내일 3시 치과 추가해줘'),
+    { id: 'bad', at: 'nope', role: 'user', text: 'corrupt' },
+  ];
+  const parsed = parseAskChatState(JSON.stringify(legacy));
+  assert.equal(parsed.version, 2);
+  assert.equal(parsed.activeRoomId, DEFAULT_ROOM_ID);
+  assert.equal(parsed.autoResetDays, 0);
+  assert.equal(parsed.rooms.length, 1);
+  assert.equal(parsed.rooms[0].id, DEFAULT_ROOM_ID);
+  assert.equal(parsed.rooms[0].title, '내일 3시 치과 추가해줘');
+  assert.equal(parsed.rooms[0].createdAt, 1000);
+  assert.equal(parsed.rooms[0].updatedAt, 2000);
+  assert.deepEqual(parsed.rooms[0].messages.map((m) => m.id), ['m1', 'm2']);
+
+  // Assistant-only legacy history falls back to '이전 대화'.
+  const assistantOnly = parseAskChatState(JSON.stringify([msg('a1', 500, 'assistant', '반영했어요.')]));
+  assert.equal(assistantOnly.rooms[0].title, LEGACY_ROOM_TITLE);
+
+  // Empty legacy array initializes a clean default room.
+  const emptyLegacy = parseAskChatState('[]');
+  assert.equal(emptyLegacy.rooms.length, 1);
+  assert.equal(emptyLegacy.rooms[0].title, DEFAULT_ROOM_TITLE);
+  assert.deepEqual(emptyLegacy.rooms[0].messages, []);
+});
+
+test('parseAskChatState parses v2 state, preserves message status, normalizes invalid fields, and handles corrupt input', () => {
+  const v2: AskChatState = {
+    version: 2,
+    activeRoomId: 'r2',
+    autoResetDays: 7,
+    lastAutoResetAt: 9_000,
+    rooms: [
+      room('r1', 1000, [msg('m1', 1000, 'user', '첫 방'), msg('m2', 1100, 'assistant', '완료', 'applied')], '첫 방'),
+      room('r2', 2000, [msg('m3', 2000, 'assistant', '제안', 'pending')], '둘째 방'),
+    ],
+  };
+  const parsed = parseAskChatState(JSON.stringify(v2));
+  assert.equal(parsed.activeRoomId, 'r2');
+  assert.equal(parsed.autoResetDays, 7);
+  assert.equal(parsed.lastAutoResetAt, 9_000);
+  assert.deepEqual(parsed.rooms.map((r) => r.id), ['r2', 'r1']);
+  assert.equal(parsed.rooms[1].messages[1].status, 'applied');
+  assert.equal(parsed.rooms[0].messages[0].status, 'pending');
+
+  // Unknown activeRoomId & invalid autoResetDays fall back cleanly.
+  const repaired = parseAskChatState(JSON.stringify({
+    version: 2,
+    activeRoomId: 'missing',
+    autoResetDays: 99,
+    rooms: [room('r1', 500, [msg('m1', 500, 'user', '안녕')], '안녕')],
+  }));
+  assert.equal(repaired.activeRoomId, 'r1');
+  assert.equal(repaired.autoResetDays, 0);
+
+  // Corrupt inputs never throw.
+  for (const bad of ['{broken', 'null', '42', '"hello"', '{"version":1,"rooms":[]}', '{"version":2,"rooms":"bad"}']) {
+    const fallback = parseAskChatState(bad);
+    assert.equal(fallback.version, 2);
+    assert.equal(fallback.rooms.length, 1);
+    assert.equal(fallback.activeRoomId, DEFAULT_ROOM_ID);
+  }
+});
+
+test('mergeAskChatState merges rooms and messages by id and preserves newest activeRoomId and autoResetDays', () => {
+  const saved: AskChatState = {
+    version: 2,
+    activeRoomId: 'r1',
+    autoResetDays: 7,
+    lastAutoResetAt: 500,
+    rooms: [
+      room('r1', 1000, [msg('m1', 1000, 'user', '이전 질문')], '이전 질문', 1000),
+      room('r2', 800, [msg('m2', 800, 'user', '둘째 방')], '둘째 방', 800),
+    ],
+  };
+
+  // Case 1: Early append to same room before hydration keeps saved autoResetDays (7) and merges messages.
+  const currentAppend: AskChatState = {
+    version: 2,
+    activeRoomId: 'r1',
+    autoResetDays: 0,
+    rooms: [
+      room('r1', 2000, [msg('m3', 2000, 'user', '새 질문')], '새 질문', 2000),
+    ],
+  };
+  const merged1 = mergeAskChatState(saved, currentAppend);
+  assert.equal(merged1.autoResetDays, 7);
+  assert.equal(merged1.activeRoomId, 'r1');
+  assert.equal(merged1.rooms.length, 2);
+  assert.deepEqual(merged1.rooms.find((r) => r.id === 'r1')?.messages.map((m) => m.id), ['m1', 'm3']);
+
+  // Case 2: Early autoResetDays change before hydration does not resurrect untouched placeholder default room.
+  const currentPrefOnly: AskChatState = {
+    ...createInitialAskChatState(0),
+    autoResetDays: 30,
+  };
+  const merged2 = mergeAskChatState(saved, currentPrefOnly);
+  assert.equal(merged2.autoResetDays, 30);
+  assert.equal(merged2.activeRoomId, 'r1');
+  assert.deepEqual(merged2.rooms.map((r) => r.id), ['r1', 'r2']);
+
+  // Case 3: Early new room before hydration wins activeRoomId because it is newer.
+  const currentNewRoom: AskChatState = {
+    version: 2,
+    activeRoomId: 'r3',
+    autoResetDays: 0,
+    lastAutoResetAt: 3000,
+    rooms: [room('r3', 3000, [msg('m4', 3000, 'user', '최신 방')], '최신 방', 3000)],
+  };
+  const merged3 = mergeAskChatState(saved, currentNewRoom);
+  assert.equal(merged3.activeRoomId, 'r3');
+  assert.equal(merged3.autoResetDays, 7);
+  assert.equal(merged3.lastAutoResetAt, 3000);
+  assert.deepEqual(merged3.rooms.map((r) => r.id), ['r3', 'r1', 'r2']);
+});
+
+test('shouldAutoResetRoom and withAutoResetApplied respect autoResetDays boundaries', () => {
+  const baseTime = 1_700_000_000_000;
+  const active = room('r1', baseTime, [msg('m1', baseTime, 'user', '안녕')], '안녕');
+  const empty = room('r2', baseTime, []);
+
+  assert.equal(shouldAutoResetRoom(active, 0, baseTime + 100 * DAY_MS), false);
+  assert.equal(shouldAutoResetRoom(empty, 1, baseTime + 10 * DAY_MS), false);
+  assert.equal(shouldAutoResetRoom(active, 1, baseTime + DAY_MS - 1), false);
+  assert.equal(shouldAutoResetRoom(active, 1, baseTime + DAY_MS), true);
+  assert.equal(shouldAutoResetRoom(active, 7, baseTime + 7 * DAY_MS - 1), false);
+  assert.equal(shouldAutoResetRoom(active, 7, baseTime + 7 * DAY_MS), true);
+  assert.equal(shouldAutoResetRoom(active, 30, baseTime + 30 * DAY_MS), true);
+
+  const state: AskChatState = {
+    version: 2,
+    activeRoomId: 'r1',
+    rooms: [active],
+    autoResetDays: 7,
+  };
+  const notYet = withAutoResetApplied(state, 'r-new', baseTime + 6 * DAY_MS);
+  assert.equal(notYet.didReset, false);
+  assert.equal(notYet.state, state);
+
+  const dueAt = baseTime + 7 * DAY_MS;
+  const reset = withAutoResetApplied(state, 'r-new', dueAt);
+  assert.equal(reset.didReset, true);
+  assert.equal(reset.state.activeRoomId, 'r-new');
+  assert.equal(reset.state.lastAutoResetAt, dueAt);
+  assert.equal(reset.state.rooms.length, 2);
+  assert.equal(reset.state.rooms[0].id, 'r-new');
+  assert.equal(reset.state.rooms[1].id, 'r1');
+});
+
+test('withAppendedMessages appends to active or background rooms and derives title once', () => {
+  let state = createInitialAskChatState(0);
+  state = withAppendedMessages(state, DEFAULT_ROOM_ID, [
+    msg('m1', 1000, 'user', '치과 예약 넣어줘'),
+    msg('m2', 1001, 'assistant', '반영했어요.', 'applied'),
+  ]);
+  assert.equal(state.rooms[0].title, '치과 예약 넣어줘');
+  assert.equal(state.rooms[0].createdAt, 1000);
+  assert.equal(state.rooms[0].updatedAt, 1001);
+
+  // Subsequent messages keep the initial derived title.
+  state = withAppendedMessages(state, DEFAULT_ROOM_ID, [msg('m3', 2000, 'user', '다른 할 일도 추가')]);
+  assert.equal(state.rooms[0].title, '치과 예약 넣어줘');
+
+  // Switch to a new room, then append to the old room in the background without switching activeRoomId.
+  state = withNewRoom(state, 'room-2', 3000);
+  assert.equal(state.activeRoomId, 'room-2');
+  state = withAppendedMessages(state, DEFAULT_ROOM_ID, [msg('m4', 4000, 'assistant', '백그라운드 완료', 'applied')]);
+  assert.equal(state.activeRoomId, 'room-2');
+  assert.equal(state.rooms.find((r) => r.id === DEFAULT_ROOM_ID)?.messages.length, 4);
+});
+
+test('withNewRoom reuses an already empty active room and trims oldest rooms past MAX_ROOMS', () => {
+  const initial = createInitialAskChatState(0);
+  const reused = withNewRoom(initial, 'room-unused', 1000);
+  assert.equal(reused.activeRoomId, DEFAULT_ROOM_ID);
+  assert.equal(reused.rooms.length, 1);
+
+  let state = initial;
+  for (let i = 1; i <= MAX_ROOMS + 5; i += 1) {
+    state = withNewRoom(state, `room-${i}`, i * 1000);
+    state = withAppendedMessages(state, state.activeRoomId, [msg(`m-${i}`, i * 1000 + 1, 'user', `대화 ${i}`)]);
+  }
+  assert.equal(state.rooms.length, MAX_ROOMS);
+  assert.ok(state.rooms.some((r) => r.id === state.activeRoomId));
+  // Oldest rooms should have been trimmed while the newest room survives.
+  assert.ok(state.rooms.some((r) => r.id === `room-${MAX_ROOMS + 5}`));
+  assert.ok(!state.rooms.some((r) => r.id === DEFAULT_ROOM_ID));
+});
+
+test('withDeletedRoom, withClearedRoom, withSwitchedRoom, and withAutoResetDays maintain valid invariants', () => {
+  let state = createInitialAskChatState(0);
+  state = withAppendedMessages(state, DEFAULT_ROOM_ID, [msg('m1', 1000, 'user', '방 1')]);
+  state = withNewRoom(state, 'r2', 2000);
+  state = withAppendedMessages(state, 'r2', [msg('m2', 2001, 'user', '방 2')]);
+  state = withAutoResetDays(state, 7);
+  assert.equal(state.autoResetDays, 7);
+
+  // Switch to an existing room vs missing room.
+  state = withSwitchedRoom(state, DEFAULT_ROOM_ID);
+  assert.equal(state.activeRoomId, DEFAULT_ROOM_ID);
+  assert.equal(withSwitchedRoom(state, 'non-existent'), state);
+
+  // Clear active room resets messages and title while preserving sibling room.
+  state = withClearedRoom(state, DEFAULT_ROOM_ID, 3000);
+  const cleared = getActiveRoomFromState(state);
+  assert.equal(cleared.id, DEFAULT_ROOM_ID);
+  assert.equal(cleared.title, DEFAULT_ROOM_TITLE);
+  assert.deepEqual(cleared.messages, []);
+  assert.equal(state.rooms.length, 2);
+
+  // Delete active room switches to remaining room.
+  state = withDeletedRoom(state, DEFAULT_ROOM_ID, 'fallback-1', 4000);
+  assert.equal(state.activeRoomId, 'r2');
+  assert.equal(state.rooms.length, 1);
+
+  // Delete last remaining room creates fresh fallback room.
+  state = withDeletedRoom(state, 'r2', 'fallback-2', 5000);
+  assert.equal(state.activeRoomId, 'fallback-2');
+  assert.equal(state.rooms.length, 1);
+  assert.equal(state.rooms[0].title, DEFAULT_ROOM_TITLE);
+
+  assert.deepEqual(AUTO_RESET_OPTIONS.map((o) => o.days), [0, 1, 7, 30]);
+});
+
+test('AskChatState merges cleanly through sync records.ts 3-way merge by room and message id', () => {
+  const base: AskChatState = {
+    version: 2,
+    activeRoomId: 'r1',
+    autoResetDays: 0,
+    rooms: [room('r1', 1000, [msg('m1', 1000, 'user', '공통 질문')], '공통 질문', 1000)],
+  };
+  const local = withAppendedMessages(base, 'r1', [msg('m2', 2000, 'assistant', '기기 A 답장', 'applied')]);
+  const remote = withNewRoom(base, 'r2', 3000);
+  const remoteWithMsg = withAppendedMessages(remote, 'r2', [msg('m3', 3001, 'user', '기기 B 새 방')]);
+
+  const mergedJson = mergeRecord(
+    askChatKey,
+    base as unknown as Json,
+    local as unknown as Json,
+    remoteWithMsg as unknown as Json,
+  );
+  const reparsed = parseAskChatState(JSON.stringify(mergedJson));
+  assert.equal(reparsed.rooms.length, 2);
+  assert.deepEqual(reparsed.rooms.find((r) => r.id === 'r1')?.messages.map((m) => m.id), ['m1', 'm2']);
+  assert.deepEqual(reparsed.rooms.find((r) => r.id === 'r2')?.messages.map((m) => m.id), ['m3']);
+});
+
+test('bad_request error copy gives actionable guidance instead of asking to update the app', () => {
+  assert.equal(AI_ERROR_TEXT.bad_request.title, '요청을 처리할 수 없습니다');
+  assert.equal(
+    AI_ERROR_TEXT.bad_request.message,
+    '요청 형식에 문제가 있었습니다. 내용을 조금 바꾸거나 다시 시도해 주세요.',
+  );
+  assert.ok(!AI_ERROR_TEXT.bad_request.message.includes('업데이트'));
+});

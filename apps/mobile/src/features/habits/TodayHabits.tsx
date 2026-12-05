@@ -1,17 +1,24 @@
-import { useState } from 'react';
+import { router } from 'expo-router';
+import { type ComponentProps, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
+import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
+import Animated, {
+  Extrapolation, interpolate, type SharedValue, useAnimatedReaction, useAnimatedStyle,
+} from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
+import { scheduleOnRN } from 'react-native-worklets';
 
-import { useSortableRow } from '@/components/SortableList';
-import { Icon, SectionCard, Txt, useRowBackground } from '@/components/ui';
+import { closeOtherOpenSwipe, registerOpenSwipe, unregisterOpenSwipe, useSortableRow } from '@/components/SortableList';
+import { Icon, type IconName, SectionCard, Txt, useRowBackground } from '@/components/ui';
 import { periodProgress, useHabitActions, type useHabitDetails, useHabits } from '@/data/habits';
 import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
+import type { SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
-import { space, type, useTheme } from '@/theme';
+import { fontFamily, space, type, useTheme } from '@/theme';
 
 import { WAKE } from './chain';
 import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn } from './checkIn';
@@ -27,10 +34,82 @@ const STROKE = 1.5;
 const R = (SIZE - STROKE * 2) / 2;
 const LENGTH = 2 * Math.PI * R;
 
-const ROW_MARK_SIZE = 21;
-const ROW_MARK_STROKE = 2;
-const ROW_MARK_R = (ROW_MARK_SIZE - ROW_MARK_STROKE) / 2;
-const ROW_MARK_CIRC = 2 * Math.PI * ROW_MARK_R;
+/** Matches `Checkbox.tsx` visual metrics (20×20 rounded square, radius 5, border 1.8) across 할 일 and 목록. */
+const ROW_CHECK_SIZE = 20;
+const ROW_CHECK_RADIUS = Math.round(ROW_CHECK_SIZE * 0.25);
+const ROW_CHECK_BORDER = 1.8;
+const ROW_CHECK_INNER = ROW_CHECK_SIZE - ROW_CHECK_BORDER * 2;
+const CHECK_HIT_SLOP = { top: 6, bottom: 6, left: 6, right: 2 } as const;
+
+const SWIPE_LEFT_THRESHOLD = 72;
+const SWIPE_RIGHT_THRESHOLD = 40;
+const SWIPE_ACTIVE_OFFSET = 14;
+
+type AnySwipeAction = SwipeActionKind | SwipeRightSecondary;
+type HabitSwipeKey = 'complete' | 'focus' | 'adjust' | 'skip';
+
+interface HabitSwipeVisual {
+  key: HabitSwipeKey;
+  icon: IconName;
+  label: string;
+  color: string;
+  foreground: string;
+}
+
+function triggerSwipeThresholdHaptic() {
+  haptic.tap();
+}
+
+function SwipeIconMotion({ translation, side, threshold, children }: {
+  translation: SharedValue<number>; side: 'left' | 'right'; threshold: number; children: ReactNode;
+}) {
+  const anim = useAnimatedStyle(() => {
+    const dist = side === 'left' ? translation.value : -translation.value;
+    if (dist <= 0) return { opacity: 0, transform: [{ scale: 0.75 }] };
+    return {
+      opacity: interpolate(dist, [0, threshold * 0.7, threshold], [0.55, 0.92, 1], Extrapolation.CLAMP),
+      transform: [{ scale: interpolate(dist, [0, threshold * 0.85, threshold], [0.75, 1, 1.1], Extrapolation.CLAMP) }],
+    };
+  }, [side, threshold, translation]);
+  return <Animated.View style={anim}>{children}</Animated.View>;
+}
+
+function SwipeSide({ translation, side, threshold, style, children }: {
+  translation: SharedValue<number>; side: 'left' | 'right'; threshold: number;
+  style: ComponentProps<typeof Animated.View>['style']; children: ReactNode;
+}) {
+  useAnimatedReaction(
+    () => (side === 'left' ? translation.value >= threshold : translation.value <= -threshold),
+    (crossed, prev) => {
+      if (crossed && !prev) {
+        scheduleOnRN(triggerSwipeThresholdHaptic);
+      }
+    },
+    [side, threshold, translation],
+  );
+  const shown = useAnimatedStyle(() => {
+    const dist = side === 'left' ? translation.value : -translation.value;
+    if (dist <= 0) return { opacity: 0 };
+    return {
+      opacity: interpolate(dist, [0, threshold * 0.45, threshold], [0.45, 0.9, 1], Extrapolation.CLAMP),
+    };
+  }, [side, threshold, translation]);
+  return <Animated.View style={[style, shown]}>{children}</Animated.View>;
+}
+
+function SwipeActionButton({ icon, label, color, foreground, translation, threshold, onPress }: {
+  icon: IconName; label: string; color: string; foreground: string;
+  translation: SharedValue<number>; threshold: number; onPress: () => void;
+}) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={[styles.swipeAction, { backgroundColor: color }]}>
+      <SwipeIconMotion translation={translation} side="right" threshold={threshold}>
+        <Icon name={icon} size={20} color={foreground} />
+      </SwipeIconMotion>
+      <Text style={[styles.swipeActionLabel, { color: foreground }]}>{label}</Text>
+    </Pressable>
+  );
+}
 
 /**
  * One habit as a 40 px circle: its emoji (or first letter) inside a ring. A thin `control` ring while nothing is
@@ -104,6 +183,8 @@ export interface HabitDay {
   press: () => void;
   /** A hold: HabitAdjustSheet (set today's count, skip, undo). */
   adjust: () => void;
+  /** Marks today as skipped with a 1-tap 실행 취소 undo toast. */
+  skip: () => void;
   /** A day ahead (할 일 on a later date): shown, not checked in. */
   readOnly: boolean;
 }
@@ -145,6 +226,16 @@ export function useHabitDays(
       haptic.medium();
       setAdjusting({ habit, date, todayLog });
     };
+    const skip = () => {
+      if (readOnly) return;
+      const prevStatus = todayLog?.status ?? null;
+      const prevCount = todayLog?.count ?? 0;
+      haptic.tap();
+      actions.setLog({ habitId: habit.id, date, status: 'skipped', count: 0 });
+      showHabitUndoToast(`‘${habit.name}’ ${dateLabel} 건너뛰었습니다.`, () => {
+        actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
+      });
+    };
     const press = () => {
       if (readOnly) return;
       if (isMultiDaily && settled) {
@@ -172,7 +263,9 @@ export function useHabitDays(
         : '';
     const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
     const durationPart = pomodoro
-      ? `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
+      ? pomodoro.subjects && pomodoro.subjects.length >= 2
+        ? `${pomodoro.focus}/${pomodoro.rest} 교차 (${pomodoro.subjects.length}과목)`
+        : `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
       : meta?.minutes
         ? minutesLabel(meta.minutes)
         : '';
@@ -192,7 +285,7 @@ export function useHabitDays(
       goalLabel,
       metaLabel,
       countLabel: [metaLabel, goalLabel].filter(Boolean).join(' · '),
-      weeklyGoalMet: weekly && progress >= habit.target_count, press, adjust, readOnly,
+      weeklyGoalMet: weekly && progress >= habit.target_count, press, adjust, skip, readOnly,
     });
   }
 
@@ -212,58 +305,149 @@ export function useHabitDays(
 }
 
 /**
- * A habit as a row of 오늘's list, laid out like a task row of 오늘 (TaskRow, variant today): 22 dp mark slot, 44 dp, inset
- * hairline under the title, the title in the task face and a done title in the faint grey. The mark stays a ring
- * (DESIGN.md) and shows a subtle progress arc for partially completed multi-count habits. In a `SortableList` leave
- * out `onLongPress`: the list's hold takes its place.
+ * A habit as a row of 오늘's list, laid out like a task row of 오늘 (TaskRow, variant today): 22 dp mark slot, 46 dp, inset
+ * hairline under the title, the title in the task face and a done title in the faint grey. Uses the same rounded-square
+ * checkbox language as `Checkbox.tsx` (with a proportional bottom fill for partially completed multi-count habits).
+ * Tapping the left checkbox checks in; tapping the body opens `/habit/[id]` (even on read-only future days); swiping
+ * obeys the user's personal swipe actions.
  */
-export function HabitListRow({ day, isLast, hairlineAbove = false, onLongPress }: {
-  day: HabitDay; isLast: boolean; hairlineAbove?: boolean; onLongPress?: () => void;
+export function HabitListRow({ day, isLast, hairlineAbove = false }: {
+  day: HabitDay; isLast: boolean; hairlineAbove?: boolean;
 }) {
   const { colors, taskTitleFace } = useTheme();
   const rowBackground = useRowBackground();
-  const { pressBlocked } = useSortableRow();
+  const prefs = usePersonalPrefs();
+  const { dragging, pressBlocked } = useSortableRow();
   const { habit, settled, todayCount, ratio, readOnly, goalLabel, metaLabel } = day;
-  const showArc = !settled && !readOnly && ratio > 0;
-  const half = ROW_MARK_SIZE / 2;
+  const showPartial = !settled && !readOnly && ratio > 0;
+  const swipe = useRef<SwipeableMethods>(null);
+  const swipeToken = useMemo(() => ({ close: () => swipe.current?.close() }), []);
+  const swipeActionLock = useRef(false);
+  const swipeLockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  return (
-    <Pressable
-      accessibilityRole="checkbox" accessibilityLabel={readOnly ? habit.name : checkInLabel(habit, settled, day.weeklyGoalMet)}
-      accessibilityState={{ checked: settled ? true : todayCount > 0 ? 'mixed' : false, disabled: readOnly }}
-      onPress={() => {
-        if (!pressBlocked()) day.press();
-      }}
-      onLongPress={onLongPress} delayLongPress={350}
-      style={({ pressed }) => [styles.listRow, { backgroundColor: pressed ? colors.surfaceMuted : rowBackground }]}>
-      <View style={[styles.listMark, readOnly && styles.readOnly]}>
-        {settled ? (
-          <Icon name="check-circle" size={ROW_MARK_SIZE} color={colors.accent} />
-        ) : showArc ? (
-          <Svg width={ROW_MARK_SIZE} height={ROW_MARK_SIZE}>
-            <Circle cx={half} cy={half} r={ROW_MARK_R} fill="none" stroke={colors.border} strokeWidth={ROW_MARK_STROKE} />
-            <Circle
-              cx={half}
-              cy={half}
-              r={ROW_MARK_R}
-              fill="none"
-              stroke={colors.accent}
-              strokeWidth={ROW_MARK_STROKE}
-              strokeLinecap="round"
-              strokeDasharray={`${ROW_MARK_CIRC * Math.min(1, ratio)} ${ROW_MARK_CIRC}`}
-              transform={`rotate(-90 ${half} ${half})`}
-            />
-          </Svg>
-        ) : (
-          <Icon name="circle" size={ROW_MARK_SIZE} color={colors.control} />
-        )}
-      </View>
-      <View
-        style={[
+  const swipeOff = readOnly || dragging;
+  useEffect(() => {
+    if (swipeOff) {
+      swipe.current?.close();
+      unregisterOpenSwipe(swipeToken);
+    }
+  }, [swipeOff, swipeToken]);
+
+  useEffect(() => () => {
+    unregisterOpenSwipe(swipeToken);
+    if (swipeLockTimer.current) {
+      clearTimeout(swipeLockTimer.current);
+      swipeLockTimer.current = null;
+    }
+  }, [swipeToken]);
+
+  const lockSwipeAction = useCallback(() => {
+    swipeActionLock.current = true;
+    if (swipeLockTimer.current) clearTimeout(swipeLockTimer.current);
+    swipeLockTimer.current = setTimeout(() => {
+      swipeLockTimer.current = null;
+      swipeActionLock.current = false;
+    }, 350);
+  }, []);
+
+  const mapSwipeVisual = (kind: AnySwipeAction, allowSkip: boolean): HabitSwipeVisual | null => {
+    if (kind === 'none') return null;
+    if (kind === 'complete') {
+      return { key: 'complete', icon: 'check', label: '완료', color: colors.accent, foreground: colors.onAccent };
+    }
+    if (kind === 'focus') {
+      return { key: 'focus', icon: 'play', label: '집중', color: colors.accent, foreground: colors.onAccent };
+    }
+    if (kind === 'schedule' || kind === 'tomorrow') {
+      return { key: 'adjust', icon: 'sliders', label: '조절', color: colors.textMuted, foreground: colors.background };
+    }
+    if (kind === 'delete' && allowSkip) {
+      return { key: 'skip', icon: 'skip-forward', label: '건너뛰기', color: colors.textMuted, foreground: colors.background };
+    }
+    return null;
+  };
+
+  const executeSwipeAction = useCallback((key: HabitSwipeKey) => {
+    if (swipeActionLock.current || readOnly) return;
+    lockSwipeAction();
+    if (key === 'complete') {
+      day.press();
+    } else if (key === 'focus') {
+      haptic.tap();
+      router.navigate({
+        pathname: '/focus',
+        params: { habitId: habit.id, title: habit.name, autostart: '1', at: String(Date.now()) },
+      });
+    } else if (key === 'adjust') {
+      day.adjust();
+    } else if (key === 'skip') {
+      day.skip();
+    }
+  }, [day, habit.id, habit.name, lockSwipeAction, readOnly]);
+
+  const leftAction = mapSwipeVisual(prefs.swipeLeft, false);
+  const rightCandidates = [
+    mapSwipeVisual(prefs.swipeRightPrimary, true),
+    mapSwipeVisual(prefs.swipeRightSecondary, true),
+  ].filter((item): item is HabitSwipeVisual => item !== null);
+  const seenRightKeys = new Set<HabitSwipeKey>();
+  const rightActions = rightCandidates.filter((item) => {
+    if (seenRightKeys.has(item.key)) return false;
+    seenRightKeys.add(item.key);
+    return true;
+  });
+
+  const partialFillHeight = Math.max(3, Math.round(ROW_CHECK_INNER * Math.min(1, ratio)));
+
+  const row = (
+    <View style={[styles.listRow, { backgroundColor: rowBackground }]}>
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityLabel={readOnly ? habit.name : checkInLabel(habit, settled, day.weeklyGoalMet)}
+        accessibilityState={{ checked: settled ? true : todayCount > 0 ? 'mixed' : false, disabled: readOnly }}
+        disabled={readOnly}
+        hitSlop={CHECK_HIT_SLOP}
+        onPressIn={() => closeOtherOpenSwipe(swipeToken)}
+        onPress={() => {
+          if (!pressBlocked()) day.press();
+        }}
+        style={({ pressed }) => [styles.listCheck, pressed && !readOnly && { backgroundColor: colors.surfaceMuted }]}>
+        <View style={[styles.listMark, readOnly && styles.readOnly]}>
+          <View
+            style={[
+              styles.listCheckbox,
+              settled
+                ? { borderColor: colors.accent, backgroundColor: colors.accent }
+                : showPartial
+                  ? { borderColor: colors.accent, backgroundColor: colors.accentSoft }
+                  : { borderColor: colors.control, backgroundColor: 'transparent' },
+            ]}>
+            {settled ? (
+              <Icon name="check" size={14} color={colors.onAccent} />
+            ) : showPartial ? (
+              <View
+                pointerEvents="none"
+                style={[styles.listCheckFill, { height: partialFillHeight, backgroundColor: colors.accent }]}
+              />
+            ) : null}
+          </View>
+        </View>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${habit.name} 자세히 보기`}
+        onPressIn={() => closeOtherOpenSwipe(swipeToken)}
+        onPress={() => {
+          if (pressBlocked()) return;
+          haptic.tap();
+          router.push({ pathname: '/habit/[id]', params: { id: habit.id } });
+        }}
+        style={({ pressed }) => [
           styles.listBody,
           { borderColor: colors.border },
           isLast && { borderBottomWidth: 0 },
           hairlineAbove && { borderTopWidth: StyleSheet.hairlineWidth },
+          pressed && { backgroundColor: colors.surfaceMuted },
         ]}>
         <View style={styles.listContent}>
           <View style={styles.listTopRow}>
@@ -297,16 +481,82 @@ export function HabitListRow({ day, isLast, hairlineAbove = false, onLongPress }
             <Txt variant="meta" tone="faint" numberOfLines={1}>{metaLabel}</Txt>
           ) : null}
         </View>
-      </View>
-    </Pressable>
+      </Pressable>
+    </View>
+  );
+
+  if (!leftAction && rightActions.length === 0) return row;
+
+  return (
+    <Swipeable
+      ref={swipe}
+      friction={1.25}
+      overshootFriction={8}
+      leftThreshold={SWIPE_LEFT_THRESHOLD}
+      rightThreshold={SWIPE_RIGHT_THRESHOLD}
+      enabled={!swipeOff}
+      dragOffsetFromLeft={leftAction ? SWIPE_ACTIVE_OFFSET : 9999}
+      dragOffsetFromRight={rightActions.length > 0 ? -SWIPE_ACTIVE_OFFSET : -9999}
+      onSwipeableOpenStartDrag={() => {
+        registerOpenSwipe(swipeToken);
+      }}
+      onSwipeableClose={() => {
+        unregisterOpenSwipe(swipeToken);
+      }}
+      renderLeftActions={leftAction ? (_progress, translation) => (
+        <SwipeSide
+          translation={translation}
+          side="left"
+          threshold={SWIPE_LEFT_THRESHOLD}
+          style={[styles.swipeComplete, { backgroundColor: leftAction.color }]}>
+          <SwipeIconMotion translation={translation} side="left" threshold={SWIPE_LEFT_THRESHOLD}>
+            <Icon name={leftAction.icon} size={22} color={leftAction.foreground} />
+          </SwipeIconMotion>
+          <Text style={[styles.swipeActionLabel, { color: leftAction.foreground }]}>{leftAction.label}</Text>
+        </SwipeSide>
+      ) : undefined}
+      renderRightActions={rightActions.length > 0 ? (_progress, translation) => (
+        <SwipeSide
+          translation={translation}
+          side="right"
+          threshold={SWIPE_RIGHT_THRESHOLD}
+          style={styles.swipeActions}>
+          {rightActions.map((item) => (
+            <SwipeActionButton
+              key={item.key}
+              icon={item.icon}
+              label={item.label}
+              color={item.color}
+              foreground={item.foreground}
+              translation={translation}
+              threshold={SWIPE_RIGHT_THRESHOLD}
+              onPress={() => {
+                swipe.current?.close();
+                unregisterOpenSwipe(swipeToken);
+                executeSwipeAction(item.key);
+              }}
+            />
+          ))}
+        </SwipeSide>
+      ) : undefined}
+      onSwipeableWillOpen={(direction) => {
+        registerOpenSwipe(swipeToken);
+        if (direction !== 'right' || !leftAction) return;
+        swipe.current?.close();
+        unregisterOpenSwipe(swipeToken);
+        executeSwipeAction(leftAction.key);
+      }}>
+      {row}
+    </Swipeable>
   );
 }
 
 /**
  * Today's habits in 오늘: a "습관" card with one row of circles, scrolling sideways when they overflow, or with
  * `asList` one row per habit that reads as part of the task list (the grouped views; the flat list mixes them into its
- * own sortable rows, TodayList). A tap checks in exactly as the habit card does (with 실행 취소); a long press opens
- * HabitAdjustSheet, as on the card. Nothing when there are no habits.
+ * own sortable rows, TodayList). In circle mode a tap checks in (with 실행 취소) and a long press opens
+ * HabitAdjustSheet; in list mode the left checkbox checks in and the row body opens `/habit/[id]`. Nothing when there
+ * are no habits.
  */
 export function TodayHabits({ habits, details, dates, asList = false, afterTasks = false, readOnly = false }: {
   habits: Habit[];
@@ -326,8 +576,7 @@ export function TodayHabits({ habits, details, dates, asList = false, afterTasks
   const doneCount = shown.filter((day) => day.settled).length;
   const rows = shown.map((day, index) => asList ? (
     <HabitListRow
-      key={day.habit.id} day={day} isLast={index === shown.length - 1} hairlineAbove={index === 0 && afterTasks}
-      onLongPress={day.adjust} />
+      key={day.habit.id} day={day} isLast={index === shown.length - 1} hairlineAbove={index === 0 && afterTasks} />
   ) : (
     <HabitCircle key={day.habit.id} habit={day.habit} emoji={habitLook(day.habit.name, habitMeta[day.habit.id]).emoji}
       ratio={day.ratio} settled={day.settled} weeklyGoalMet={day.weeklyGoalMet} readOnly={day.readOnly}
@@ -346,10 +595,21 @@ export function TodayHabits({ habits, details, dates, asList = false, afterTasks
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingHorizontal: space.lg, paddingTop: 2, paddingBottom: space.sm },
-  listRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.lg },
-  listMark: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center', marginRight: space.md },
+  listRow: { flexDirection: 'row', alignItems: 'center' },
+  listCheck: { paddingLeft: space.lg, paddingRight: space.md, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
+  listMark: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center' },
+  listCheckbox: {
+    width: ROW_CHECK_SIZE,
+    height: ROW_CHECK_SIZE,
+    borderRadius: ROW_CHECK_RADIUS,
+    borderWidth: ROW_CHECK_BORDER,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  listCheckFill: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   listBody: {
-    flex: 1, minHeight: 44, justifyContent: 'center', paddingVertical: 10, paddingRight: space.lg,
+    flex: 1, minHeight: 46, justifyContent: 'center', paddingVertical: 10, paddingRight: space.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   listContent: { gap: 2, minWidth: 0 },
@@ -358,6 +618,10 @@ const styles = StyleSheet.create({
   listEmoji: { fontSize: 15, lineHeight: 20 },
   listTitle: { flex: 1 },
   listGoal: { flexShrink: 0 },
+  swipeComplete: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: space.xl },
+  swipeActions: { flexDirection: 'row' },
+  swipeAction: { width: 76, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  swipeActionLabel: { fontFamily, fontSize: 12, fontWeight: '600' },
   readOnly: { opacity: 0.5 },
   habitName: { textAlign: 'center' },
   habit: { width: 84, gap: space.xs, alignItems: 'center' },

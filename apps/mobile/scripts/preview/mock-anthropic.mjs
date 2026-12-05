@@ -147,10 +147,32 @@ function review(user) {
   };
 }
 
+function parseCommandLists(user) {
+  const block = /<lists>([\s\S]*?)<\/lists>/.exec(user)?.[1]?.trim() ?? '';
+  if (!block || block === '(없음)') return [];
+  if (block.includes('id=')) {
+    return block.split('\n').map((row) => ({
+      id: /(?:^| \| )id=([^|]*?)(?: \||$)/.exec(row)?.[1]?.trim() ?? null,
+      name: /(?:^| \| )name=([^|]*?)(?: \||$)/.exec(row)?.[1]?.trim() ?? null,
+    })).filter((item) => item.name);
+  }
+  return block.split(', ').map((name) => name.trim()).filter((name) => name && name !== '(없음)').map((name) => ({ id: null, name }));
+}
+
+function commandAction(kind, targetId = '', entries = []) {
+  return {
+    kind,
+    target_id: targetId ?? '',
+    params: entries
+      .filter(([, value]) => value !== null && value !== undefined && value !== '')
+      .map(([key, value]) => ({ key, value: String(value) })),
+  };
+}
+
 function command(user) {
   const { date } = readNow(user);
-  const lists = /<lists>(.*)<\/lists>/.exec(user)?.[1]?.split(', ').filter((name) => name && name !== '(없음)') ?? [];
-  const list = (name) => (lists.includes(name) ? name : null);
+  const lists = parseCommandLists(user);
+  const list = (name) => (lists.some((item) => item.name === name) ? name : null);
   const taskRows = (/<tasks>\n([\s\S]*?)\n<\/tasks>/.exec(user)?.[1] ?? '').split('\n').filter((row) => row && row !== '(없음)');
   const firstTask = taskRows.length ? {
     id: /(?:^| \| )id=([^|]*?)(?: \||$)/.exec(taskRows[0])?.[1]?.trim() ?? null,
@@ -163,28 +185,17 @@ function command(user) {
   })).filter((habit) => habit.id);
   const requestText = /<request>\n([\s\S]*?)\n<\/request>/.exec(user)?.[1]?.trim() ?? '';
 
-  const emptyAction = {
-    task_id: null,
-    habit_id: null,
-    title: null,
-    date: null,
-    time: null,
-    duration_minutes: null,
-    priority: null,
-    list: null,
-    notes: null,
-    subtasks: [],
-    reminder_minutes: null,
-    habit_cadence: null,
-    habit_target: null,
-    habit_reminder_time: null,
-    habit_time_of_day: null,
-    habit_after: null,
-    habit_days: null,
-    habit_weekdays: null,
-    habit_minutes: null,
-    habit_emoji: null,
-  };
+  if (/목록/.test(requestText) && /삭제|지워|없애/.test(requestText)) {
+    const matchedList = lists.find((item) => item.id && item.name && requestText.includes(item.name))
+      ?? lists.find((item) => item.id);
+    if (matchedList?.id) {
+      return {
+        intent: 'suggest',
+        reply: `#${matchedList.name} 목록을 삭제할 준비를 했습니다. 목록 안의 할 일과 섹션이 함께 삭제되며 되돌릴 수 없습니다.`,
+        actions: [commandAction('delete_list', matchedList.id)],
+      };
+    }
+  }
 
   if (/삭제|지워|없애/.test(requestText)) {
     const matchedHabit = habits.find((habit) => habit.name && requestText.includes(habit.name))
@@ -193,37 +204,51 @@ function command(user) {
       return {
         intent: 'suggest',
         reply: `‘${matchedHabit.name}’ 습관을 삭제할 준비를 했습니다. 삭제하면 모든 기록이 함께 사라지며 되돌릴 수 없습니다.`,
-        actions: [{
-          ...emptyAction,
-          kind: 'delete_habit',
-          habit_id: matchedHabit.id,
-        }],
+        actions: [commandAction('delete_habit', matchedHabit.id)],
       };
     }
   }
 
+  if (/뽀모도로|포모도로/.test(requestText) || /다음 루틴|연결/.test(requestText)) {
+    return {
+      intent: 'suggest',
+      reply: '아침 발성연습(뽀모도로 25/5 2회)과 이어지는 독서 습관을 준비했습니다.',
+      actions: [
+        commandAction('add_habit', '', [
+          ['title', '발성연습'],
+          ['habit_cadence', 'daily'],
+          ['habit_target', '1'],
+          ['habit_time_of_day', 'morning'],
+          ['habit_pomodoro', '25/5/2'],
+        ]),
+        commandAction('add_habit', '', [
+          ['title', '독서 20분'],
+          ['habit_cadence', 'daily'],
+          ['habit_target', '1'],
+          ['habit_after', 'new:발성연습'],
+          ['habit_minutes', '20'],
+        ]),
+      ],
+    };
+  }
+
   const actions = [
-    {
-      ...emptyAction,
-      kind: 'add_task',
-      title: '치과 예약',
-      date: addDays(date, 1),
-      time: '15:00',
-      duration_minutes: 60,
-      priority: 2,
-      list: list('개인'),
-      reminder_minutes: 30,
-    },
+    commandAction('add_task', '', [
+      ['title', '치과 예약'],
+      ['date', addDays(date, 1)],
+      ['time', '15:00'],
+      ['duration_minutes', '60'],
+      ['priority', '2'],
+      ['list', list('개인')],
+      ['reminder_minutes', '30'],
+    ]),
   ];
 
   if (firstTask?.id) {
-    actions.push({
-      ...emptyAction,
-      kind: 'update_task',
-      task_id: firstTask.id,
-      time: '14:00',
-      reminder_minutes: 15,
-    });
+    actions.push(commandAction('update_task', firstTask.id, [
+      ['time', '14:00'],
+      ['reminder_minutes', '15'],
+    ]));
   }
 
   return {

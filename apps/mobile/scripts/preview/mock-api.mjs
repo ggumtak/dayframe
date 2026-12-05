@@ -204,25 +204,79 @@ export function createMockApi() {
     }
     if (collections[resource]) {
       const list = collections[resource]();
+      const sameNorm = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
       if (parts.length === 1 && method === 'GET') {
         const project = params.get('project_id');
         const items = list.filter((row) => !project || row.project_id === project);
         return ok(page(resource === 'tags' ? [...items].sort((a, b) => a.name.localeCompare(b.name)) : resource === 'habits' ? items : [...items].sort(byPosition), params));
       }
       if (parts.length === 1 && method === 'POST') {
-        if (list.some((row) => row.name?.trim().toLowerCase() === String(body?.name ?? '').trim().toLowerCase() && resource !== 'sections')) {
+        const cleanName = typeof body?.name === 'string' ? body.name.trim() : '';
+        if (!cleanName) return problem(400, 'INVALID_INPUT', 'Name is required');
+        if (resource === 'sections') {
+          if (!body?.project_id || !db.projects.some((p) => p.id === body.project_id)) {
+            return problem(400, 'INVALID_REFERENCE', 'Project not found');
+          }
+          if (list.some((row) => row.project_id === body.project_id && sameNorm(row.name, cleanName))) {
+            return problem(409, 'CONFLICT', 'Already exists');
+          }
+          const inProject = list.filter((row) => row.project_id === body.project_id);
+          const row = owned({ position: inProject.length, ...body, name: cleanName });
+          list.push(row);
+          return ok(row, 201);
+        }
+        if (list.some((row) => sameNorm(row.name, cleanName))) {
           return problem(409, 'CONFLICT', 'Already exists');
         }
-        const row = owned({ position: list.length, ...body });
+        const row = resource === 'tags'
+          ? owned({ name: cleanName })
+          : owned({ position: list.length, ...body, name: cleanName });
         list.push(row);
         return ok(row, 201);
       }
       const row = list.find((r) => r.id === key);
       if (parts.length === 2 && method === 'GET') return row ? ok(row) : notFoundItem();
-      if (parts.length === 2 && method === 'PATCH') return row ? ok(Object.assign(row, body)) : notFoundItem();
+      if (parts.length === 2 && method === 'PATCH') {
+        if (!row) return notFoundItem();
+        const patch = { ...body };
+        if (typeof patch.name === 'string') {
+          const cleanName = patch.name.trim();
+          if (!cleanName) return problem(400, 'INVALID_INPUT', 'Name is required');
+          const dup = resource === 'sections'
+            ? list.some((item) => item.id !== row.id && item.project_id === row.project_id && sameNorm(item.name, cleanName))
+            : list.some((item) => item.id !== row.id && sameNorm(item.name, cleanName));
+          if (dup) return problem(409, 'CONFLICT', 'Already exists');
+          patch.name = cleanName;
+        }
+        return ok(Object.assign(row, patch));
+      }
       if (parts.length === 2 && method === 'DELETE') {
         const index = list.indexOf(row);
         if (index >= 0) list.splice(index, 1);
+        if (resource === 'projects') {
+          db.sections = db.sections.filter((s) => s.project_id !== key);
+          const dropped = new Set(db.tasks.filter((t) => t.project_id === key).map((t) => t.id));
+          for (let grew = true; grew;) {
+            grew = false;
+            for (const task of db.tasks) {
+              if (task.parent_task_id && dropped.has(task.parent_task_id) && !dropped.has(task.id)) {
+                dropped.add(task.id);
+                grew = true;
+              }
+            }
+          }
+          db.tasks = db.tasks.filter((t) => !dropped.has(t.id));
+          db.taskTags = db.taskTags.filter((link) => !dropped.has(link.task_id));
+          db.completions = db.completions.filter((c) => c.task.project_id !== key && !dropped.has(c.task.id));
+        } else if (resource === 'sections') {
+          for (const task of db.tasks) {
+            if (task.section_id === key) task.section_id = null;
+          }
+        } else if (resource === 'tags') {
+          db.taskTags = db.taskTags.filter((link) => link.tag_id !== key);
+        } else if (resource === 'habits') {
+          db.habitLogs = db.habitLogs.filter((log) => log.habit_id !== key);
+        }
         return noContent();
       }
     }
@@ -283,7 +337,19 @@ export function createMockApi() {
         return ok(task);
       }
       if (method === 'DELETE') {
-        db.tasks = db.tasks.filter((t) => t.id !== key && t.parent_task_id !== key);
+        const dropped = new Set([key]);
+        for (let grew = true; grew;) {
+          grew = false;
+          for (const item of db.tasks) {
+            if (item.parent_task_id && dropped.has(item.parent_task_id) && !dropped.has(item.id)) {
+              dropped.add(item.id);
+              grew = true;
+            }
+          }
+        }
+        db.tasks = db.tasks.filter((t) => !dropped.has(t.id));
+        db.taskTags = db.taskTags.filter((link) => !dropped.has(link.task_id));
+        db.completions = db.completions.filter((c) => !dropped.has(c.task.id));
         return noContent();
       }
     }

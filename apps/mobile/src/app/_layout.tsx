@@ -23,7 +23,7 @@ import { CrashScreen } from '@/features/diagnostics/CrashScreen';
 import { installGlobalErrorHandlers } from '@/features/diagnostics/errorLog';
 import { preloadDiaryStores } from '@/features/diary/store';
 import { useDrawerOpen } from '@/features/drawer';
-import { FocusLiveNotificationBridge, FocusLiveTopBar, useFocusTopBarVisible } from '@/features/focus/FocusLiveTopBar';
+import { FocusLiveNotificationBridge, FocusLiveTopBar, FocusPillDismissZone, useFocusTopBarVisible } from '@/features/focus/FocusLiveTopBar';
 import { useRoutineReconcile } from '@/features/routineRun/useRoutineReconcile';
 import { FocusRuntimeProvider } from '@/features/focus/runtime';
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
@@ -110,6 +110,7 @@ function SignedInShell() {
       <View style={{ flex: 1 }}>
         <Routes signedIn />
       </View>
+      <FocusPillDismissZone />
       <AppDrawer />
       <BackgroundSync />
       <SignedInToast />

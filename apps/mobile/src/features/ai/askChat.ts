@@ -2,35 +2,136 @@ import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 import { askChatKey } from '@/features/sync/records';
 
-export interface ChatMessage {
-  id: string;
-  at: number;
-  role: 'user' | 'assistant';
-  text: string;
-}
+import {
+  type AskChatState,
+  AUTO_RESET_OPTIONS,
+  type AutoResetDays,
+  type ChatMessage,
+  type ChatMessageStatus,
+  type ChatRoom,
+  createInitialAskChatState,
+  DEFAULT_ROOM_ID,
+  DEFAULT_ROOM_TITLE,
+  getActiveRoomFromState,
+  getRoomByIdFromState,
+  MAX_ROOMS,
+  mergeAskChatState,
+  parseAskChatState,
+  withAppendedMessages,
+  withAutoResetApplied,
+  withAutoResetDays,
+  withClearedRoom,
+  withDeletedRoom,
+  withNewRoom,
+  withSwitchedRoom,
+} from './askChatModel';
+import { clearAskRoomRuntime, isAskRoomBusy, registerAskRoomSwitcher } from './askRuntime';
 
-function orderedMessages(messages: ChatMessage[]) {
-  return messages.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
-}
+export type { AskChatState, AutoResetDays, ChatMessage, ChatMessageStatus, ChatRoom };
+export { AUTO_RESET_OPTIONS, DEFAULT_ROOM_ID, DEFAULT_ROOM_TITLE, MAX_ROOMS };
 
-export const askChat = createLocalStore<ChatMessage[]>({
+export type NewChatMessage = Pick<ChatMessage, 'role' | 'text' | 'status'>;
+
+export const askChat = createLocalStore<AskChatState>({
   key: askChatKey,
-  initial: [],
+  initial: createInitialAskChatState(0),
   accountScoped: true,
-  parse(raw) {
-    const data: unknown = JSON.parse(raw);
-    if (!Array.isArray(data)) return [];
-    return orderedMessages(data.filter((m): m is ChatMessage => !!m && typeof m.id === 'string'
-      && Number.isFinite(m.at) && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string'));
-  },
-  mergeOnHydrate(saved, current) {
-    return orderedMessages([...new Map([...saved, ...current].map(m => [m.id, m])).values()]);
-  },
+  parse: parseAskChatState,
+  mergeOnHydrate: mergeAskChatState,
 });
 
-export function appendChat(...messages: Pick<ChatMessage, 'role' | 'text'>[]) {
-  askChat.set(previous => {
-    const at = Math.max(Date.now(), (previous.at(-1)?.at ?? 0) + 1);
-    return [...previous, ...messages.map((message, index) => ({ ...message, id: uuid(), at: at + index }))];
+export function getActiveRoom(state: AskChatState = askChat.get()): ChatRoom {
+  return getActiveRoomFromState(state);
+}
+
+export function getRoomById(roomId: string, state: AskChatState = askChat.get()): ChatRoom | undefined {
+  return getRoomByIdFromState(state, roomId);
+}
+
+function stampMessages(room: ChatRoom | undefined, messages: readonly NewChatMessage[]): ChatMessage[] {
+  const lastAt = room?.messages.at(-1)?.at ?? 0;
+  const baseAt = Math.max(Date.now(), lastAt + 1);
+  return messages.map((message, index) => ({
+    id: uuid(),
+    at: baseAt + index,
+    role: message.role,
+    text: message.text,
+    ...(message.status ? { status: message.status } : {}),
+  }));
+}
+
+/** Appends messages to a specific room (safe for background completion after switching rooms). */
+export function appendChatToRoom(roomId: string, ...messages: NewChatMessage[]): void {
+  if (messages.length === 0) return;
+  askChat.set((previous) => {
+    const stamped = stampMessages(getRoomByIdFromState(previous, roomId), messages);
+    return withAppendedMessages(previous, roomId, stamped);
   });
 }
+
+/** Appends messages to the currently active room. */
+export function appendChat(...messages: NewChatMessage[]): void {
+  if (messages.length === 0) return;
+  askChat.set((previous) => {
+    const active = getActiveRoomFromState(previous);
+    const stamped = stampMessages(active, messages);
+    return withAppendedMessages(previous, active.id, stamped);
+  });
+}
+
+/** Starts a new chat room (or reuses the active room if it is already empty) and returns it. */
+export function createChatRoom(): ChatRoom {
+  const id = uuid();
+  const nowMs = Date.now();
+  askChat.set((previous) => withNewRoom(previous, id, nowMs));
+  return getActiveRoom();
+}
+
+/** Switches the active room to `roomId` when it exists. */
+export function switchChatRoom(roomId: string): void {
+  askChat.set((previous) => withSwitchedRoom(previous, roomId));
+}
+
+/** Deletes a room and clears any transient background runtime state associated with it. */
+export function deleteChatRoom(roomId: string): void {
+  clearAskRoomRuntime(roomId);
+  const fallbackId = uuid();
+  const nowMs = Date.now();
+  askChat.set((previous) => withDeletedRoom(previous, roomId, fallbackId, nowMs));
+}
+
+/** Clears all messages inside `roomId` (defaults to the active room) and resets its runtime state. */
+export function clearChatRoom(roomId?: string): void {
+  const targetId = roomId ?? getActiveRoom().id;
+  clearAskRoomRuntime(targetId);
+  const nowMs = Date.now();
+  askChat.set((previous) => withClearedRoom(previous, targetId, nowMs));
+}
+
+/** Updates the periodic auto-reset interval (`0 | 1 | 7 | 30` days). */
+export function setAutoResetDays(days: AutoResetDays): void {
+  askChat.set((previous) => withAutoResetDays(previous, days));
+}
+
+/**
+ * Starts a fresh room when the active room exceeded `autoResetDays` and has no active/pending background request.
+ * Returns `true` if a new room was created.
+ */
+export function checkAndApplyAutoReset(nowMs = Date.now()): boolean {
+  const current = askChat.get();
+  const active = getActiveRoomFromState(current);
+  if (isAskRoomBusy(active.id)) return false;
+
+  let didReset = false;
+  const newRoomId = uuid();
+  askChat.set((previous) => {
+    const activeNow = getActiveRoomFromState(previous);
+    if (isAskRoomBusy(activeNow.id)) return previous;
+    const outcome = withAutoResetApplied(previous, newRoomId, nowMs);
+    didReset = outcome.didReset;
+    return outcome.state;
+  });
+  return didReset;
+}
+
+registerAskRoomSwitcher(switchChatRoom);

@@ -19,6 +19,7 @@ import { space } from '@/theme';
 import FocusLiveNotification from '../../../modules/focus-live-notification';
 
 const ROUND_CHOICES: readonly number[] = [2, 3, 4, 6];
+const ROUND_OPTIONS = ROUND_CHOICES.map((count) => ({ value: count, label: `${count}세트` }));
 const TIMER_LENGTHS = ['focusMinutes', 'shortBreakMinutes', 'longBreakMinutes', 'roundsBeforeLongBreak', 'timerMinutes'] as const;
 
 /**
@@ -37,33 +38,46 @@ export default function FocusSettings() {
 
   return (
     <SettingsPage title="집중 타이머 · 소리 · 알림">
-      <SettingsGroup title="뽀모도로">
-        <MinuteControl
-          plainLabel
-          label="집중 시간" value={focus.focusMinutes} min={FOCUS_LIMITS.focus.min} max={FOCUS_LIMITS.focus.max} step={5}
-          onChange={(focusMinutes) => setFocusPrefs({ focusMinutes })} />
-        <MinuteControl
-          plainLabel
-          label="짧은 휴식" value={focus.shortBreakMinutes} min={FOCUS_LIMITS.shortBreak.min} max={FOCUS_LIMITS.shortBreak.max} step={1}
-          onChange={(shortBreakMinutes) => setFocusPrefs({ shortBreakMinutes })} />
-        <MinuteControl
-          plainLabel
-          label="긴 휴식" value={focus.longBreakMinutes} min={FOCUS_LIMITS.longBreak.min} max={FOCUS_LIMITS.longBreak.max} step={5}
-          onChange={(longBreakMinutes) => setFocusPrefs({ longBreakMinutes })} />
+      <SettingsGroup title="뽀모도로" list>
+        <View style={styles.stepperRow}>
+          <MinuteControl
+            plainLabel
+            label="집중 시간" value={focus.focusMinutes} min={FOCUS_LIMITS.focus.min} max={FOCUS_LIMITS.focus.max} step={5}
+            onChange={(focusMinutes) => setFocusPrefs({ focusMinutes })} />
+        </View>
+        <Divider />
+        <View style={styles.stepperRow}>
+          <MinuteControl
+            plainLabel
+            label="짧은 휴식" value={focus.shortBreakMinutes} min={FOCUS_LIMITS.shortBreak.min} max={FOCUS_LIMITS.shortBreak.max} step={1}
+            onChange={(shortBreakMinutes) => setFocusPrefs({ shortBreakMinutes })} />
+        </View>
+        <Divider />
+        <View style={styles.stepperRow}>
+          <MinuteControl
+            plainLabel
+            label="긴 휴식" value={focus.longBreakMinutes} min={FOCUS_LIMITS.longBreak.min} max={FOCUS_LIMITS.longBreak.max} step={5}
+            onChange={(longBreakMinutes) => setFocusPrefs({ longBreakMinutes })} />
+        </View>
+        <Divider />
         <ChoiceBlock
-          label="긴 휴식 주기" options={ROUND_CHOICES.map((count) => ({ value: count, label: `${count}세트` }))}
+          icon="repeat"
+          label="긴 휴식 주기" options={ROUND_OPTIONS}
           value={focus.roundsBeforeLongBreak} onChange={(roundsBeforeLongBreak) => setFocusPrefs({ roundsBeforeLongBreak })} />
       </SettingsGroup>
 
-      <SettingsGroup title="타이머">
-        <MinuteControl
-          plainLabel
-          label="기본 시간" value={focus.timerMinutes} min={FOCUS_LIMITS.focus.min} max={FOCUS_LIMITS.focus.max} step={5}
-          onChange={(timerMinutes) => setFocusPrefs({ timerMinutes })} />
+      <SettingsGroup title="타이머" list>
+        <View style={styles.stepperRow}>
+          <MinuteControl
+            plainLabel
+            label="기본 시간" value={focus.timerMinutes} min={FOCUS_LIMITS.focus.min} max={FOCUS_LIMITS.focus.max} step={5}
+            onChange={(timerMinutes) => setFocusPrefs({ timerMinutes })} />
+        </View>
       </SettingsGroup>
 
-      <SettingsGroup title="하루">
+      <SettingsGroup title="하루" list>
         <ChoiceBlock
+          icon="target"
           label="하루 집중 목표" options={FOCUS_GOAL_OPTIONS} value={prefs.focusDailyGoalMinutes}
           onChange={(focusDailyGoalMinutes) => setPersonalPrefs({ focusDailyGoalMinutes })} />
         <Divider />
@@ -72,32 +86,48 @@ export default function FocusSettings() {
           onPress={() => setEditingIdeas(true)} />
       </SettingsGroup>
 
-      <SettingsGroup title="집중하는 동안">
+      <SettingsGroup title="집중하는 동안" list>
         <ToggleRow
+          icon="sun"
           label="화면 켜짐 유지" value={prefs.focusKeepAwake}
           onValueChange={(focusKeepAwake) => setPersonalPrefs({ focusKeepAwake })} />
+        <Divider />
         <QuietSetting />
         {Platform.OS === 'android' ? (
-          about.openChipSettings ? (
-            <LinkRow icon="clock" label="상태바 타이머" detail={about.chip} onPress={about.openChipSettings} external />
-          ) : (
-            <InfoRow icon="clock" label="상태바 타이머" value={about.chip} />
-          )
+          <>
+            <Divider />
+            {about.openChipSettings ? (
+              <LinkRow icon="clock" label="상태바 타이머" detail={about.chip} onPress={about.openChipSettings} external />
+            ) : (
+              <InfoRow icon="clock" label="상태바 타이머" value={about.chip} />
+            )}
+          </>
         ) : null}
-        {FocusLiveNotification?.setOverlayEnabled ? <FocusOverlayRow value={prefs.focusOverlay} /> : null}
+        {FocusLiveNotification?.setOverlayEnabled ? (
+          <>
+            <Divider />
+            <FocusOverlayRow value={prefs.focusOverlay} />
+          </>
+        ) : null}
       </SettingsGroup>
 
-      <SettingsGroup title="끝날 때 소리">
+      <SettingsGroup title="끝날 때 소리" list>
         <ChoiceBlock
+          icon="volume-2"
           label="집중과 휴식이 끝날 때" options={FOCUS_SOUND_OPTIONS} value={prefs.focusSound}
           description={prefs.focusSound === 'earphones'
             ? '이어폰을 꼈을 때만 미디어 볼륨으로 작게 울려요. 알림은 소리 없이 짧게 진동해요.'
             : prefs.focusSound === 'alert' ? '알림 소리와 진동으로 알려요.' : '소리 없이 짧게 진동해요.'}
           onChange={(focusSound) => setPersonalPrefs({ focusSound })} />
         {prefs.focusSound === 'earphones' && FocusLiveNotification?.previewChime ? (
-          <Button label="미리 듣기" icon="headphones" kind="ghost" style={{ alignSelf: 'flex-start' }} onPress={() => {
-            if (!FocusLiveNotification?.previewChime?.(true)) showToast('이어폰을 연결하면 들려요.');
-          }} />
+          <>
+            <Divider />
+            <View style={styles.previewWrap}>
+              <Button label="미리 듣기" icon="headphones" kind="ghost" style={{ alignSelf: 'flex-start' }} onPress={() => {
+                if (!FocusLiveNotification?.previewChime?.(true)) showToast('이어폰을 연결하면 들려요.');
+              }} />
+            </View>
+          </>
         ) : null}
       </SettingsGroup>
 
@@ -133,24 +163,30 @@ function FocusOverlayRow({ value }: { value: boolean }) {
   }, []);
   const needsAccess = value && !granted;
   return (
-    <View style={styles.block}>
+    <View>
       <ToggleRow
+        icon="layers"
         label="다른 앱 위에 타이머" value={value} onValueChange={(focusOverlay) => setPersonalPrefs({ focusOverlay })}
         description={needsAccess
           ? '이 휴대폰에서 ‘다른 앱 위에 표시’를 한 번 허용하면 켜져요.'
           : '다른 앱을 쓰는 동안 타이머가 왼쪽 위에 작게 떠요.'} />
       {needsAccess ? (
-        <Button
-          label="다른 앱 위에 표시 허용" kind="secondary"
-          onPress={() => {
-            try { FocusLiveNotification?.openOverlaySettings?.(); }
-            catch { showToast('휴대폰 설정의 ‘다른 앱 위에 표시’에서 Dayframe을 켜 주세요.'); }
-          }} />
+        <View style={styles.actionWrap}>
+          <Button
+            label="다른 앱 위에 표시 허용" kind="secondary"
+            onPress={() => {
+              try { FocusLiveNotification?.openOverlaySettings?.(); }
+              catch { showToast('휴대폰 설정의 ‘다른 앱 위에 표시’에서 Dayframe을 켜 주세요.'); }
+            }} />
+        </View>
       ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  block: { gap: space.sm },
+  stepperRow: { paddingVertical: space.md },
+  actionWrap: { paddingTop: space.xs, paddingBottom: space.md },
+  previewWrap: { paddingVertical: space.xs },
 });
+

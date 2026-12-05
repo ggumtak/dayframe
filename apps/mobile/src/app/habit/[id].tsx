@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,6 +11,7 @@ import {
   Button, Card, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, safeBack, Screen, SectionCard, Segmented, Sheet, Txt,
 } from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabitLogs, useHabits, useHabitStats } from '@/data/habits';
+import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
 import { DAY_KIND_LABEL } from '@/features/dayType/model';
 import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
 import { WAKE } from '@/features/habits/chain';
@@ -19,20 +20,22 @@ import { habitLook, startDateLabel } from '@/features/habits/display';
 import { dayMet, dayTarget, logsByDate, periodProgress } from '@/features/habits/goal';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
+import { changeHabitGoal } from '@/features/habits/habitGoalChange';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
-import { HABIT_TIME_GROUPS, relinkUnarchivedHabit, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
+import { getHabitMetaMap, HABIT_TIME_GROUPS, relinkUnarchivedHabit, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { Heatmap } from '@/features/habits/Heatmap';
 import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdaysLabel } from '@/features/habits/schedule';
 import { HabitDaysPicker, HabitWeekdaysPicker, StartCondition } from '@/features/habits/StartCondition';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { useReminderOverrides } from '@/features/reminders/overrides';
 import { HabitReminderChips } from '@/features/reminders/ReminderChips';
 import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
 import { RoutineRunSetup } from '@/features/routineRun/RoutineRunSetup';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import type { HabitLogStatus } from '@/lib/shared';
+import type { HabitCadence, HabitLogStatus } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, radius, space, type, useTheme } from '@/theme';
 
@@ -117,15 +120,33 @@ export default function HabitDetail() {
   const { data: logs } = useHabitLogs(id);
   const { data: stats } = useHabitStats(id);
   const habitMeta = useHabitMetaMap();
+  const reminderOverrides = useReminderOverrides();
   const actions = useHabitActions();
   const habit = habits?.find((item) => item.id === id);
-  const [tab, setTab] = useState<'records' | 'settings'>('records');
+  const [tab, setTab] = useState<'settings' | 'records'>('settings');
   const [name, setName] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   // The look being edited in the sheet; null while the sheet is closed.
   const [editing, setEditing] = useState<(HabitLook & { quote: string }) | null>(null);
   const [daySheetDate, setDaySheetDate] = useState<PlainDate | null>(null);
   const [shownMonth, setShownMonth] = useState<Temporal.PlainYearMonth | null>(null);
+  const goalKey = habit ? `${habit.id}:${habit.cadence}:${habit.target_count}` : '';
+  const [syncedGoalKey, setSyncedGoalKey] = useState(goalKey);
+  const [draftCadence, setDraftCadence] = useState<HabitCadence>(habit?.cadence ?? 'daily');
+  const [draftTarget, setDraftTarget] = useState<number>(habit?.target_count ?? 1);
+  const [savingGoal, setSavingGoal] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => () => {
+    mountedRef.current = false;
+  }, []);
+
+  if (habit && goalKey !== syncedGoalKey) {
+    setSyncedGoalKey(goalKey);
+    setDraftCadence(habit.cadence);
+    setDraftTarget(habit.target_count);
+    setSavingGoal(false);
+  }
 
   const day = useMemo(
     () => (habit ? logicalToday(habit.timezone, prefs.dayStartHour) : null),
@@ -248,6 +269,45 @@ export default function HabitDetail() {
     safeBack();
   };
 
+  const handleCadenceChange = (nextCadence: HabitCadence) => {
+    if (!habit || savingGoal) return;
+    const nextMax = nextCadence === 'weekly' ? 7 : Math.max(20, habit.target_count);
+    setDraftCadence(nextCadence);
+    setDraftTarget((current) => Math.max(1, Math.min(current, nextMax)));
+  };
+
+  const resetGoalDraft = () => {
+    if (!habit || savingGoal) return;
+    setDraftCadence(habit.cadence);
+    setDraftTarget(habit.target_count);
+  };
+
+  const applyGoal = async () => {
+    if (!habit || savingGoal) return;
+    const targetHabit = habit;
+    const nextCadence = draftCadence;
+    const nextTarget = draftTarget;
+    setSavingGoal(true);
+    try {
+      const result = await changeHabitGoal(targetHabit, { cadence: nextCadence, target_count: nextTarget });
+      if (result.migrated) {
+        haptic.success();
+        showToast(`‘${targetHabit.name}’ 목표를 ${nextCadence === 'daily' ? '매일' : '매주'} ${nextTarget}회로 바꿨습니다.`);
+        if (mountedRef.current) {
+          router.replace({ pathname: '/habit/[id]', params: { id: result.id } });
+        }
+      } else if (mountedRef.current) {
+        setDraftCadence(targetHabit.cadence);
+        setDraftTarget(targetHabit.target_count);
+        setSavingGoal(false);
+      }
+    } catch {
+      haptic.warning();
+      showToast('목표를 바꾸지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.', { tone: 'error' });
+      if (mountedRef.current) setSavingGoal(false);
+    }
+  };
+
   useKeyHandler(
     (event) => {
       if (event.editing || event.modal || !habit || !day) return false;
@@ -282,7 +342,7 @@ export default function HabitDetail() {
       }
       return false;
     },
-    { priority: KEY_PRIORITY.screen, enabled: isFocused && !!habit && name === null && editing === null && !confirm && daySheetDate === null },
+    { priority: KEY_PRIORITY.screen, enabled: isFocused && !!habit && !savingGoal && name === null && editing === null && !confirm && daySheetDate === null },
   );
 
   useKeyHandler(
@@ -321,7 +381,7 @@ export default function HabitDetail() {
     { priority: KEY_PRIORITY.sheet, enabled: isFocused && !!habit && (name !== null || editing !== null) },
   );
 
-  if (isLoading) return <Screen><Loading /></Screen>;
+  if (isLoading || (savingGoal && !habit)) return <Screen><Loading /></Screen>;
   if (!habit || !day) {
     return (
       <Screen>
@@ -415,7 +475,9 @@ export default function HabitDetail() {
   const parentHabit = meta?.after && meta.after !== WAKE ? (habits ?? []).find((item) => item.id === meta.after) : undefined;
   const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
   const runSummary = pomodoro
-    ? `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
+    ? pomodoro.subjects && pomodoro.subjects.length >= 2
+      ? `${pomodoro.focus}/${pomodoro.rest} 교차 (${pomodoro.subjects.length}과목)`
+      : `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
     : meta?.minutes
       ? minutesLabel(meta.minutes)
       : '';
@@ -427,11 +489,20 @@ export default function HabitDetail() {
     runSummary,
     meta?.appLabel ?? '',
   ].filter(Boolean);
+  const goalMax = draftCadence === 'weekly' ? 7 : Math.max(20, habit.target_count);
+  const goalDirty = draftCadence !== habit.cadence || draftTarget !== habit.target_count;
+  const canDecreaseGoal = draftTarget > 1 && !savingGoal;
+  const canIncreaseGoal = draftTarget < goalMax && !savingGoal;
 
   return (
     <Screen>
       <Header
         title={habit.name}
+        titleLabel={`${habit.name}, 이름 바꾸기`}
+        onTitlePress={() => {
+          haptic.tap();
+          setName(habit.name);
+        }}
         left={(
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
             <IconButton name="arrow-left" label="뒤로" onPress={safeBack} />
@@ -512,7 +583,7 @@ export default function HabitDetail() {
           <Segmented
             value={tab}
             onChange={setTab}
-            options={[{ value: 'records', label: '기록' }, { value: 'settings', label: '설정' }]}
+            options={[{ value: 'settings', label: '설정' }, { value: 'records', label: '기록' }]}
           />
 
           {tab === 'records' ? (
@@ -586,12 +657,79 @@ export default function HabitDetail() {
               {!habit.archived_at ? (
                 <>
                   <Card style={{ gap: space.md }}>
-                    <StartCondition
-                      id={habit.id}
-                      time={habitMeta[habit.id]?.timeOfDay ?? 'anytime'}
-                      after={habitMeta[habit.id]?.after}
-                      onChange={(timeOfDay, after) => setHabitMeta(habit.id, { timeOfDay, after })}
-                    />
+                    <View style={{ gap: space.sm }}>
+                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">주기</Txt>
+                      <Segmented<HabitCadence>
+                        value={draftCadence}
+                        onChange={handleCadenceChange}
+                        options={[{ value: 'daily', label: '매일' }, { value: 'weekly', label: '매주' }]}
+                      />
+                    </View>
+                    <Divider />
+                    <View style={styles.targetRow}>
+                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ flex: 1 }}>목표</Txt>
+                      <View style={styles.targetControls}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="목표 줄이기"
+                          accessibilityState={{ disabled: !canDecreaseGoal }}
+                          disabled={!canDecreaseGoal}
+                          hitSlop={8}
+                          onPress={() => {
+                            haptic.tap();
+                            setDraftTarget((current) => Math.max(1, current - 1));
+                          }}
+                          style={({ pressed }) => [
+                            styles.stepperBtn,
+                            {
+                              backgroundColor: colors.surfaceMuted,
+                              opacity: !canDecreaseGoal ? 0.35 : pressed ? 0.7 : 1,
+                            },
+                          ]}>
+                          <Icon name="minus" size={20} color={canDecreaseGoal ? colors.text : colors.textFaint} />
+                        </Pressable>
+                        <Txt variant="heading" tabular style={styles.targetValue} accessibilityLiveRegion="polite">
+                          {draftTarget}회
+                        </Txt>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="목표 늘리기"
+                          accessibilityState={{ disabled: !canIncreaseGoal }}
+                          disabled={!canIncreaseGoal}
+                          hitSlop={8}
+                          onPress={() => {
+                            haptic.tap();
+                            setDraftTarget((current) => Math.min(goalMax, current + 1));
+                          }}
+                          style={({ pressed }) => [
+                            styles.stepperBtn,
+                            {
+                              backgroundColor: colors.surfaceMuted,
+                              opacity: !canIncreaseGoal ? 0.35 : pressed ? 0.7 : 1,
+                            },
+                          ]}>
+                          <Icon name="plus" size={20} color={canIncreaseGoal ? colors.text : colors.textFaint} />
+                        </Pressable>
+                      </View>
+                    </View>
+                    {goalDirty ? (
+                      <View style={styles.goalActions}>
+                        <Button
+                          label="취소"
+                          kind="ghost"
+                          disabled={savingGoal}
+                          onPress={resetGoalDraft}
+                          style={styles.goalActionBtn}
+                        />
+                        <Button
+                          label="적용"
+                          kind="primary"
+                          loading={savingGoal}
+                          onPress={applyGoal}
+                          style={styles.goalActionBtn}
+                        />
+                      </View>
+                    ) : null}
                   </Card>
 
                   <Card style={{ gap: space.md }}>
@@ -600,15 +738,27 @@ export default function HabitDetail() {
                     <HabitWeekdaysPicker
                       value={habitMeta[habit.id]?.weekdays}
                       days={habitMeta[habit.id]?.days}
-                      cadence={habit.cadence}
-                      target={habit.target_count}
+                      cadence={draftCadence}
+                      target={draftTarget}
                       onChange={(weekdays) => setHabitMeta(habit.id, { weekdays })}
+                    />
+                  </Card>
+
+                  <Card style={{ gap: space.md }}>
+                    <StartCondition
+                      id={habit.id}
+                      time={habitMeta[habit.id]?.timeOfDay ?? 'anytime'}
+                      after={habitMeta[habit.id]?.after}
+                      days={habitMeta[habit.id]?.days}
+                      onChange={(timeOfDay, after) => setHabitMeta(habit.id, { timeOfDay, after })}
                     />
                   </Card>
 
                   <Card style={{ gap: space.md }}>
                     <RoutineRunSetup
                       value={habitMeta[habit.id] ?? {}}
+                      habitName={habit.name}
+                      excludeHabitId={habit.id}
                       onChange={({ app, appLabel, minutes, pomodoro: nextPomo }) =>
                         setHabitMeta(habit.id, { app, appLabel, minutes, pomodoro: nextPomo })}
                     />
@@ -647,8 +797,13 @@ export default function HabitDetail() {
                   ) : (
                     <Row icon="clock" label="집중 시작" onPress={openFocus} />
                   )}
-                  <Row icon="edit-2" label="이름 바꾸기" onPress={() => setName(habit.name)} />
                   <Row icon="smile" label="아이콘과 응원 문구" onPress={openLook} />
+                  <Row
+                    icon="copy"
+                    label="습관 복사"
+                    detail="다른 시간대·날에 붙여넣기"
+                    onPress={() => copyHabitsToClipboard([habit], getHabitMetaMap(), (hid) => reminderOverrides.habits[hid] ?? null)}
+                  />
                   {habit.archived_at ? null : (
                     <Row
                       icon="archive" label="보관"
@@ -769,6 +924,7 @@ export default function HabitDetail() {
             <Row
               icon="pause-circle"
               label="쉬어가기"
+              detail="연속 기록·달성률 모두 유지"
               trailing={daySheetLog?.status === 'frozen' ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
               onPress={() => {
                 haptic.tap();
@@ -781,6 +937,7 @@ export default function HabitDetail() {
             <Row
               icon="skip-forward"
               label="건너뛰기"
+              detail="달성률 제외 · 연속 기록은 초기화"
               trailing={daySheetLog?.status === 'skipped' ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
               onPress={() => {
                 haptic.tap();
@@ -869,4 +1026,9 @@ const styles = StyleSheet.create({
   stepperBtn: {
     width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center',
   },
+  targetRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  targetControls: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  targetValue: { minWidth: 52, textAlign: 'center' },
+  goalActions: { flexDirection: 'row', gap: space.sm, paddingTop: space.xs },
+  goalActionBtn: { flex: 1, minHeight: 42 },
 });
