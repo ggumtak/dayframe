@@ -43,6 +43,7 @@ import { isLongBreakStepId } from '@/features/routineRun/plan';
 import { getHabitProgressToday, habitPlannedTotalSets, recordHabitSetDone } from '@/features/routineRun/pomodoroProgress';
 import { useRoutineRun } from '@/features/routineRun/run';
 
+import { breakBannerSchedule } from './breakPopupModel';
 import { resolveHabitFocusLaunch, resolveTaskFocusLaunch } from './focusLaunch';
 import { showBreakPopup } from './PomodoroBreakPopup';
 import { type FocusRestState, restStore } from './rest';
@@ -488,6 +489,26 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (sessionsLoaded || chimeJson !== '[]') FocusLiveNotification?.setChimes?.(chimeJson);
   }, [sessionsLoaded, chimeJson]);
 
+  const breakBannerJson = useMemo(() => {
+    const isFinalFiniteRound = running && meta.active?.id === running.id && meta.active.remainingRounds === 1;
+    return JSON.stringify(
+      breakBannerSchedule(
+        running,
+        activeMode,
+        activeMod,
+        nextBreak(activeSessionPrefs, pomodoroRoundsToday),
+        rest,
+        0,
+        { autoNextFocus: activeSessionPrefs.autoNextFocus, isFinalFiniteRound: Boolean(isFinalFiniteRound) },
+      ),
+    );
+  }, [running, meta.active, activeMode, activeMod, activeSessionPrefs, pomodoroRoundsToday, rest]);
+  useEffect(() => {
+    if (sessionsLoaded || breakBannerJson !== '[]') {
+      try { FocusLiveNotification?.setBreakBanners?.(breakBannerJson); } catch { /* Older APK without break banners. */ }
+    }
+  }, [sessionsLoaded, breakBannerJson]);
+
   const nameOf = useCallback(
     (session: Pick<FocusSession, 'task_id' | 'habit_id'>) => (session.task_id
       ? byId.get(session.task_id)?.title
@@ -782,9 +803,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     return entry ? { completedSets: entry.completedSets, totalSets: entry.totalSets } : null;
   }, [habits, personalPrefs.dayStartHour, timeZone]);
 
-  const activeRoundsMeta = running && meta.active?.id === running.id
-    ? { remainingRounds: meta.active.remainingRounds, totalRounds: meta.active.totalRounds }
-    : undefined;
+  const activeRoundsMeta = useMemo(
+    () => (running && meta.active?.id === running.id
+      ? { remainingRounds: meta.active.remainingRounds, totalRounds: meta.active.totalRounds }
+      : undefined),
+    [meta.active, running],
+  );
 
   const finishedRestEndsAtRef = useRef<number | null>(null);
   const latestRef = useRef({

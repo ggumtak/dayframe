@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -8,6 +8,7 @@ import { haptic } from '@/lib/haptics';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import { elevation, radius, space, useMotion, useTheme } from '@/theme';
 
+import FocusLiveNotification from '../../../modules/focus-live-notification';
 import {
   BREAK_POPUP_DURATION_MS, type BreakPopupContent, type BreakPopupPayload, buildBreakPopupContent,
 } from './breakPopupModel';
@@ -46,8 +47,21 @@ function clearDismissTimer(): void {
 export function showBreakPopup(payload: BreakPopupPayload): void {
   clearDismissTimer();
   const id = nextId++;
-  currentEntry = { id, content: buildBreakPopupContent(payload) };
+  const content = buildBreakPopupContent(payload);
+  currentEntry = { id, content };
   notify();
+  if (Platform.OS === 'android') {
+    try {
+      FocusLiveNotification?.showBreakBanner?.(
+        content.title,
+        content.badge ?? '',
+        content.subtitle,
+        content.event === 'start',
+      );
+    } catch {
+      // Older APK without native break banner falls back cleanly to in-app popup + scheduled alerts.
+    }
+  }
   dismissTimer = setTimeout(() => {
     dismissTimer = null;
     if (currentEntry?.id === id) {

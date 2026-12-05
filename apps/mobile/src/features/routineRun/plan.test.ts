@@ -442,5 +442,18 @@ test('expandRotationSteps startSlot and runSteps completedSetsByHabit resume onl
     runSteps('done', habits, { includeStartIfDone: true }).map((step) => step.id),
     ['done'],
   );
+
+  // singleOnly starts only the requested habit (preserving its linked app & timer/Pomodoro) without chaining into followers
+  const chain = [
+    { id: 'first', name: '명상', app: 'com.calm.app', minutes: 10, open: true },
+    { id: 'second', name: '영어', after: 'first', app: 'com.duolingo', minutes: 25, open: true },
+  ];
+  assert.deepEqual(runSteps('first', chain).map((step) => ({ id: step.id, app: step.app })), [
+    { id: 'first', app: 'com.calm.app' },
+    { id: 'second', app: 'com.duolingo' },
+  ]);
+  assert.deepEqual(runSteps('first', chain, { singleOnly: true }), [
+    { id: 'first', name: '명상', app: 'com.calm.app', seconds: 600 },
+  ]);
 });
 

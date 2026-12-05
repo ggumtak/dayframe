@@ -109,6 +109,24 @@ class FocusLiveNotificationModule : Module() {
       FocusChime.play(context, rising)
     }
 
+    // Scheduled and immediate break start/end heads-up alerts + floating popups over other apps (FocusBreakBanner).
+    Function("setBreakBanners") { json: String ->
+      runCatching { FocusBreakBanner.setScheduled(context, json) }
+    }
+    Function("showBreakBanner") { title: String, badge: String, subtitle: String, isStart: Boolean ->
+      runCatching {
+        FocusBreakBanner.show(
+          context = context,
+          title = title,
+          badge = badge,
+          subtitle = subtitle,
+          isStart = isStart,
+          postNotification = true,
+          onlyWhenBackground = true,
+        )
+      }
+    }
+
     // The timer pill over other apps (FocusOverlay).
     Function("overlayAllowed") {
       FocusOverlay.allowed(context)

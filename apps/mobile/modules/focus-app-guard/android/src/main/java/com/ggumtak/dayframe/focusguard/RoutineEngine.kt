@@ -45,6 +45,7 @@ internal object RoutineEngine {
   private const val LIVE_RECEIVER = "com.ggumtak.dayframe.focuslive.FocusLiveActionReceiver"
   private const val LIVE_SHOW = "com.ggumtak.dayframe.focuslive.ROUTINE_SHOW"
   private const val LIVE_DISMISS = "com.ggumtak.dayframe.focuslive.ROUTINE_DISMISS"
+  private const val LIVE_BREAK_BANNER = "com.ggumtak.dayframe.focuslive.BREAK_BANNER"
   private const val REQ_STEP_END = 42300
 
   /** Told when a run starts, moves on or ends, so the app's screens can follow while it is awake. */
@@ -294,6 +295,7 @@ internal object RoutineEngine {
     val now = System.currentTimeMillis()
     // A late alarm (Doze) does not stretch the round that ended.
     val phaseEnd = minOf(now, endsAt.takeIf { it > 0L } ?: now)
+    val wasResting = resting
     val next = GuardRules.pomodoroNext(resting, round, step.rounds, step.rest, now - startedAt)
     if (next.keepRound) recordDone(context, step, phaseStartedAt, phaseEnd, step.focus, round = true)
     if (next.done) {
@@ -313,9 +315,28 @@ internal object RoutineEngine {
     cancelAlarm(context)
     scheduleAlarm(context, endsAt)
     showNotification(context, step)
-    buzz(context)
     FocusGuardService.refresh()
     syncQuiet(context)
+    buzz(context)
+    if (!wasResting && resting) {
+      val mins = ((step.rest + 30L) / 60L).coerceAtLeast(1L)
+      sendBreakBanner(
+        context = context,
+        title = "쉬는 시간 시작",
+        badge = "${mins}분",
+        subtitle = if (step.name.isNotBlank()) "${step.name} · 잠시 숨을 고르고 쉬어 가세요" else "잠시 숨을 고르고 눈을 쉬어 가세요",
+        isStart = true,
+      )
+    } else if (wasResting && !resting) {
+      sendBreakBanner(
+        context = context,
+        title = "쉬는 시간 끝",
+        badge = "",
+        subtitle = if (step.name.isNotBlank()) "‘${step.name}’ 집중을 시작합니다" else "다시 집중을 시작할 시간이에요",
+        isStart = false,
+      )
+      step.app?.let { launch(context, it) }
+    }
     runCatching { GuardLog.mark(context, now, if (resting) "POMODORO_BREAK after $round" else "POMODORO_FOCUS $round") }
     runCatching { onChange?.invoke() }
   }
@@ -436,6 +457,7 @@ internal object RoutineEngine {
 
   private fun begin(context: Context) {
     val step = current() ?: return
+    val prevStep = steps.getOrNull(index - 1)
     clearPause(context)
     startedAt = System.currentTimeMillis()
     if (step.pomodoro) {
@@ -456,6 +478,32 @@ internal object RoutineEngine {
     showNotification(context, step)
     FocusGuardService.refresh()
     syncQuiet(context)
+    if (step.isBreakStep) {
+      buzz(context)
+      val mins = ((step.seconds + 30L) / 60L).coerceAtLeast(1L)
+      val nextName = steps.getOrNull(index + 1)?.name
+      val subtitle = when {
+        !nextName.isNullOrBlank() -> "다음: $nextName"
+        step.isLongBreakStep -> "잠시 자리에서 일어나 스트레칭해 보세요"
+        else -> "잠시 숨을 고르고 눈을 쉬어 가세요"
+      }
+      sendBreakBanner(
+        context = context,
+        title = if (step.isLongBreakStep) "긴 휴식 시작" else "쉬는 시간 시작",
+        badge = "${mins}분",
+        subtitle = subtitle,
+        isStart = true,
+      )
+    } else if (prevStep?.isBreakStep == true) {
+      buzz(context)
+      sendBreakBanner(
+        context = context,
+        title = if (prevStep.isLongBreakStep) "긴 휴식 끝" else "쉬는 시간 끝",
+        badge = "",
+        subtitle = if (step.name.isNotBlank()) "‘${step.name}’ 시작" else "다시 집중을 시작할 시간이에요",
+        isStart = false,
+      )
+    }
     step.app?.let { launch(context, it) }
     runCatching { onChange?.invoke() }
   }
@@ -549,10 +597,22 @@ internal object RoutineEngine {
     }
   }
 
+  private fun sendBreakBanner(context: Context, title: String, badge: String, subtitle: String, isStart: Boolean) {
+    val intent = Intent(LIVE_BREAK_BANNER).setComponent(ComponentName(context.packageName, LIVE_RECEIVER))
+      .putExtra("title", title)
+      .putExtra("badge", badge)
+      .putExtra("subtitle", subtitle)
+      .putExtra("isStart", isStart)
+    context.sendBroadcast(intent)
+  }
+
   private fun showNotification(context: Context, step: RoutineStep) {
     val next = steps.getOrNull(index + 1)?.name
-    // A 뽀모도로 routine shows its phase: "집중 2회차" (of 4: "집중 2/4") or "휴식".
+    val isBreak = (step.pomodoro && resting) || step.isBreakStep
+    // A 뽀모도로 or break step shows its phase: "집중 2회차" (of 4: "집중 2/4"), "휴식", or "긴 휴식".
     val phase = when {
+      step.isLongBreakStep -> "긴 휴식"
+      step.isBreakStep -> "휴식"
       !step.pomodoro -> null
       resting -> "휴식"
       step.rounds > 0 -> "집중 $round/${step.rounds}"
@@ -565,6 +625,7 @@ internal object RoutineEngine {
       .putExtra("subtitle", if (next != null) "다음: $next" else "마지막 루틴")
       .putExtra("timed", endsAt > 0)
       .putExtra("target", if (endsAt > 0) endsAt else startedAt)
+      .putExtra("isBreak", isBreak)
     if (pausedAt != 0L) {
       // A stopped clock: the time left of a timed routine, or the time spent so far on one that waits for 완료.
       intent.putExtra("paused", true).putExtra("pausedText", clockText(if (endsAt > 0) remaining else pausedAt - startedAt))

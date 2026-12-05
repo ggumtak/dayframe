@@ -19,7 +19,7 @@ import type { LongBreakRule } from '@/features/routineRun/plan';
 import {
   formatHabitSetBadge, getHabitSetProgress, habitPlannedTotalSets, pomodoroProgressStore,
 } from '@/features/routineRun/pomodoroProgress';
-import { routineRunsAvailable, startRoutineRun } from '@/features/routineRun/run';
+import { routineRunsAvailable, startRoutineRun, startSingleRoutineRun } from '@/features/routineRun/run';
 import type { SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday, Temporal } from '@/lib/dates';
@@ -464,55 +464,86 @@ export function HabitListRow({ day, isLast, hairlineAbove = false }: {
           </View>
         </View>
       </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${habit.name} 자세히 보기`}
-        onPressIn={() => closeOtherOpenSwipe(swipeToken)}
-        onPress={() => {
-          if (pressBlocked()) return;
-          haptic.tap();
-          router.push({ pathname: '/habit/[id]', params: { id: habit.id } });
-        }}
-        style={({ pressed }) => [
-          styles.listBody,
+      <View
+        style={[
+          styles.listBodyWrap,
           { borderColor: colors.border },
           isLast && { borderBottomWidth: 0 },
           hairlineAbove && { borderTopWidth: StyleSheet.hairlineWidth },
-          pressed && { backgroundColor: colors.surfaceMuted },
         ]}>
-        <View style={styles.listContent}>
-          <View style={styles.listTopRow}>
-            <View style={styles.listTitleWrap}>
-              {day.emoji ? (
-                <Text accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.listEmoji}>
-                  {day.emoji}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${habit.name} 자세히 보기`}
+          onPressIn={() => closeOtherOpenSwipe(swipeToken)}
+          onPress={() => {
+            if (pressBlocked()) return;
+            haptic.tap();
+            router.push({ pathname: '/habit/[id]', params: { id: habit.id } });
+          }}
+          style={({ pressed }) => [
+            styles.listBody,
+            readOnly && { paddingRight: space.lg },
+            pressed && { backgroundColor: colors.surfaceMuted },
+          ]}>
+          <View style={styles.listContent}>
+            <View style={styles.listTopRow}>
+              <View style={styles.listTitleWrap}>
+                {day.emoji ? (
+                  <Text accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.listEmoji}>
+                    {day.emoji}
+                  </Text>
+                ) : null}
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    type.taskTitle as TextStyle, taskTitleFace, styles.listTitle,
+                    { color: settled || readOnly ? colors.textFaint : colors.text },
+                    settled && { textDecorationLine: 'line-through' },
+                  ]}>
+                  {habit.name}
                 </Text>
+              </View>
+              {goalLabel ? (
+                <Txt
+                  variant="smallStrong"
+                  tone={!readOnly && !settled && (todayCount > 0 || ratio > 0 || day.weeklyGoalMet) ? 'accent' : 'muted'}
+                  tabular
+                  style={styles.listGoal}>
+                  {goalLabel}
+                </Txt>
               ) : null}
-              <Text
-                numberOfLines={1}
-                style={[
-                  type.taskTitle as TextStyle, taskTitleFace, styles.listTitle,
-                  { color: settled || readOnly ? colors.textFaint : colors.text },
-                  settled && { textDecorationLine: 'line-through' },
-                ]}>
-                {habit.name}
-              </Text>
             </View>
-            {goalLabel ? (
-              <Txt
-                variant="smallStrong"
-                tone={!readOnly && !settled && (todayCount > 0 || ratio > 0 || day.weeklyGoalMet) ? 'accent' : 'muted'}
-                tabular
-                style={styles.listGoal}>
-                {goalLabel}
-              </Txt>
+            {metaLabel ? (
+              <Txt variant="meta" tone="faint" numberOfLines={1}>{metaLabel}</Txt>
             ) : null}
           </View>
-          {metaLabel ? (
-            <Txt variant="meta" tone="faint" numberOfLines={1}>{metaLabel}</Txt>
-          ) : null}
-        </View>
-      </Pressable>
+        </Pressable>
+        {!readOnly ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${habit.name} 단일 시작`}
+            hitSlop={6}
+            onPressIn={() => closeOtherOpenSwipe(swipeToken)}
+            onPress={() => {
+              if (pressBlocked()) return;
+              if (routineRunsAvailable()) {
+                if (startSingleRoutineRun(habit.id, longBreakRule)) haptic.success();
+              } else {
+                haptic.tap();
+                startHabitFocus(habit);
+              }
+            }}
+            style={({ pressed }) => [
+              styles.singleStartBtn,
+              {
+                borderColor: colors.border,
+                backgroundColor: pressed ? colors.surfaceMuted : 'transparent',
+              },
+            ]}>
+            <Icon name="play" size={11} color={settled ? colors.textFaint : colors.accentText} />
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 
@@ -639,9 +670,25 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   listCheckFill: { position: 'absolute', left: 0, right: 0, bottom: 0 },
-  listBody: {
-    flex: 1, minHeight: 46, justifyContent: 'center', paddingVertical: 10, paddingRight: space.lg,
+  listBodyWrap: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  listBody: {
+    flex: 1, minHeight: 46, justifyContent: 'center', paddingVertical: 10, paddingRight: space.xs,
+    minWidth: 0,
+  },
+  singleStartBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingLeft: 1,
+    marginLeft: space.xs,
+    marginRight: space.md,
+    flexShrink: 0,
   },
   listContent: { gap: 2, minWidth: 0 },
   listTopRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },

@@ -193,6 +193,8 @@ export interface RunPlanOptions {
   completedSetsByHabit?: ReadonlyMap<string, number>;
   /** Include the starting habit even when already completed today (e.g., explicit swipe-to-focus on a done habit). */
   includeStartIfDone?: boolean;
+  /** Run only the selected habit without chaining into its `after` followers. */
+  singleOnly?: boolean;
 }
 
 function completedSetsFor(habitId: string, options?: RunPlanOptions): number {
@@ -362,7 +364,9 @@ export function runSteps(startId: string, habits: readonly PlanHabit[], options?
     if (!habit || seen.has(id)) return;
     seen.add(id);
     if (habit.open || (options?.includeStartIfDone && id === startId)) openHabits.push(habit);
-    for (const next of children.get(id) ?? []) visit(next.id);
+    if (!options?.singleOnly) {
+      for (const next of children.get(id) ?? []) visit(next.id);
+    }
   };
   visit(startId);
   return planOpenHabits(openHabits, options);

@@ -35,8 +35,8 @@ import { type PomodoroRotationGroup, pomodoroRotations, rotationSummaryLabel } f
 import { RotationSheet } from './RotationSheet';
 import {
   appendRoutineRun, finishRunStep, queuedRoutineIds, routinePauseAvailable, routineRunsAvailable, skipRunStep,
-  startAllOpenRoutines, startRotationRun, startRoutineRun, stopRoutineRun, switchRoutineRun, toggleRoutinePause,
-  useRoutineRun, useRunClock,
+  startAllOpenRoutines, startRotationRun, startRoutineRun, startSingleRoutineRun, stopRoutineRun, switchRoutineRun,
+  toggleRoutinePause, useRoutineRun, useRunClock,
 } from './run';
 
 const ACTION_HIT_SLOP = { top: 6, bottom: 6, left: 2, right: 2 } as const;
@@ -175,7 +175,7 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
         );
         const detail = [setBadge || null, meta[habit.id]?.appLabel, stepLabel(habit), following > 0 ? `이어서 ${following}개` : null]
           .filter(Boolean).join(' · ');
-        return { habit, detail };
+        return { habit, detail, following };
       });
   }, [choosing, habits, meta, pomodoroProgress, todayKey]);
 
@@ -540,13 +540,38 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
                 startWakeRoutine();
               }} />
           ) : null}
-          {visibleChoiceRows.map(({ habit, detail }) => (
-            <Row
-              key={habit.id} icon="play" label={habit.name} detail={detail}
-              onPress={() => {
-                setChoosing(false);
-                if (startRoutineRun(habit.id, longBreakRule)) haptic.success();
-              }} />
+          {visibleChoiceRows.map(({ habit, detail, following }) => (
+            <View key={habit.id} style={styles.continueRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={following > 0 ? `${habit.name}부터 이어서 시작` : `${habit.name} 시작`}
+                onPress={() => {
+                  setChoosing(false);
+                  if (startRoutineRun(habit.id, longBreakRule)) haptic.success();
+                }}
+                style={({ pressed }) => [styles.continueMain, pressed && { backgroundColor: colors.surfaceMuted }]}>
+                <Icon name="play" size={18} color={colors.textMuted} />
+                <View style={styles.continueText}>
+                  <Txt variant="body" numberOfLines={1}>{habit.name}</Txt>
+                  {detail ? <Txt variant="small" tone="muted" numberOfLines={1}>{detail}</Txt> : null}
+                </View>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${habit.name} 단일 시작`}
+                hitSlop={ACTION_HIT_SLOP}
+                onPress={() => {
+                  setChoosing(false);
+                  if (startSingleRoutineRun(habit.id, longBreakRule)) haptic.success();
+                }}
+                style={({ pressed }) => [
+                  styles.barAlt,
+                  { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
+                ]}>
+                <Icon name="play" size={12} color={colors.accentText} />
+                <Txt variant="metaStrong" tone="accent">단일</Txt>
+              </Pressable>
+            </View>
           ))}
           {visibleChoiceRows.length || wakeOpen || savedRotations.length || habits.length >= 2 ? null : (
             <Txt tone="muted">오늘 할 루틴이 남아 있지 않아요.</Txt>
