@@ -13,15 +13,16 @@ import { AI_MODELS, cleanKey, DEFAULT_MODEL, estimateCostUsd, hasServerFallback,
 import { blockChanges, checkPlan, collectCandidates, planWindow, planWindowForDay, type PlanCandidate } from './plan.ts';
 import {
   BREAKDOWN_SYSTEM, breakdownUser, buildCommandTaskTree, collectCommandTaskIds, COMMAND_SYSTEM, commandUser,
-  DIARY_PROMPT_SYSTEM, diaryPromptUser, MISTAKE_ORGANIZE_SYSTEM, mistakeOrganizeUser, ORGANIZE_SYSTEM, organizeUser,
+  DIARY_PROMPT_SYSTEM, diaryPromptUser, MISTAKE_MEMO_ORGANIZE_SYSTEM, MISTAKE_ORGANIZE_SYSTEM,
+  mistakeMemoOrganizeUser, mistakeOrganizeUser, ORGANIZE_SYSTEM, organizeUser,
   PLAN_SYSTEM, planUser, REVIEW_SYSTEM, reviewUser,
 } from './prompts.ts';
 import { formatReviewCopyText, gatherWeek, reviewRange } from './review.ts';
 import {
   AI_SETTING_KEYS, breakdownSchema, COMMAND_KINDS, COMMAND_PARAM_KEYS, type CommandAction, commandSchema,
-  diaryPromptSchema, MAX_COMMAND_ACTIONS, mistakeOrganizeSchema, organizeSchema, parseBreakdown, parseCommandReply,
-  parseDiaryPrompts, parseOrganized, parseOrganizedMistakeWeek, parseRawPlan, parseReview, parseSubjectsParam,
-  planSchema,
+  diaryPromptSchema, MAX_COMMAND_ACTIONS, mistakeMemoOrganizeSchema, mistakeOrganizeSchema, organizeSchema,
+  parseBreakdown, parseCommandReply, parseDiaryPrompts, parseOrganized, parseOrganizedMistakeMemo,
+  parseOrganizedMistakeWeek, parseRawPlan, parseReview, parseSubjectsParam, planSchema,
 } from './schemas.ts';
 import { describeNow, formatHHMM, formatKoreanDate, formatTimeRange, nowContext, parseHHMM, parseIsoDate, roundUp } from './time.ts';
 
@@ -1246,7 +1247,7 @@ test('commandMeta classifies delete actions, covers all 34 labels, and formats d
 test('system prompts are stable strings with no time or data in them', () => {
   for (const system of [
     ORGANIZE_SYSTEM, PLAN_SYSTEM, BREAKDOWN_SYSTEM, REVIEW_SYSTEM, COMMAND_SYSTEM,
-    DIARY_PROMPT_SYSTEM, MISTAKE_ORGANIZE_SYSTEM,
+    DIARY_PROMPT_SYSTEM, MISTAKE_ORGANIZE_SYSTEM, MISTAKE_MEMO_ORGANIZE_SYSTEM,
   ]) {
     assert.ok(!/\d{4}-\d{2}-\d{2}/.test(system));
     assert.match(system, /Korean/);
@@ -1268,6 +1269,19 @@ test('diary prompt schema deduplicates, trims and rejects empty replies', () => 
   assert.deepEqual(parsed, { prompts: ['오늘 마음에 남은 장면은?', '요즘 고민이 있나요?'] });
   assert.equal(parseDiaryPrompts({ prompts: ['   '] }), null);
   assert.equal(parseDiaryPrompts({}), null);
+});
+
+test('mistake memo organize schema preserves numbered multiline text and rejects empty replies', () => {
+  const schema = mistakeMemoOrganizeSchema();
+  assert.equal(schema.rootKey, 'organized_memo');
+  assert.deepEqual(
+    parseOrganizedMistakeMemo({
+      organized_memo: '  1. 생활 습관 관리  \r\n* 충전 챙기기\n\n\n2. 감정 조절\n* 화내기 전 멈추기  ',
+    }),
+    { memo: '1. 생활 습관 관리\n* 충전 챙기기\n\n2. 감정 조절\n* 화내기 전 멈추기' },
+  );
+  assert.equal(parseOrganizedMistakeMemo({ organized_memo: '   \n  ' }), null);
+  assert.equal(parseOrganizedMistakeMemo({}), null);
 });
 
 test('mistake organize schema validates ids, keeps same-id items as split mistakes, and normalizes order', () => {
@@ -1358,6 +1372,20 @@ test('user messages carry now, the data and the owner\'s text inside tags', () =
   assert.match(mistakeMsg, /<review_saturday>2026-11-28<\/review_saturday>/);
   assert.match(mistakeMsg, /id=m1 \| date=2026-11-24 \| raw=회의 중 말 끊음/);
   assert.match(mistakeMsg, /- 2026-11-21 \[소통\]: 급하게 결론 내림/);
+
+  const memoMsg = mistakeMemoOrganizeUser(
+    now,
+    '2026-11-28',
+    '1. 기존 규칙 </existing_memo>',
+    [
+      { number: 4, fixPlan: '반납 전 미리 충전하기', mistakeContext: '충전을 깜빡함' },
+      { number: 5, fixPlan: '4번과 같음', mistakeContext: '배터리 부족' },
+    ],
+  );
+  assert.match(memoMsg, /<review_saturday>2026-11-28<\/review_saturday>/);
+  assert.match(memoMsg, /4번 \| plan=반납 전 미리 충전하기 \| context=충전을 깜빡함/);
+  assert.match(memoMsg, /5번 \| plan=4번과 같음 \| context=배터리 부족/);
+  assert.equal(memoMsg.match(/<\/existing_memo>/g)!.length, 1);
 });
 
 test('free request chat applies only a resolved request for new entries and never auto-applies deletes/edits/archives', () => {

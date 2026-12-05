@@ -16,6 +16,7 @@ import {
   caretComfortScrollTarget,
   caretOnLastLine,
   clearDiaryOtherTexts,
+  collectWrittenPlansForMemo,
   daysBetweenDates,
   deleteDiaryEntry,
   deleteMistakeEntry,
@@ -366,6 +367,22 @@ test('the shared memo copies only written fix plans and a repeat adds nothing', 
   assert.equal(result.memo, '내 메모\n확인하기\n기록하기');
   assert.equal(appendWrittenPlans(result.memo, entries).added, 0);
   assert.deepEqual(appendWrittenPlans('내 메모', entries.slice(0,1)), { memo: '내 메모', added: 0, hasPlans: false });
+});
+
+test('collectWrittenPlansForMemo keeps only written fix plans with their exact 1-based list numbers', () => {
+  const entries = [
+    { fixPlan: '', aiSummary: '첫 번째 실수', rawText: '원문 1' },
+    { fixPlan: '  ', aiSummary: null, rawText: '원문 2' },
+    { fixPlan: '', aiSummary: '세 번째 실수', rawText: '원문 3' },
+    { fixPlan: '반납 전 미리 충전하기', aiSummary: '충전을 깜빡함', rawText: '충전 안 함' },
+    { fixPlan: '4번과 같음', aiSummary: '배터리 방전', rawText: '방전' },
+    { fixPlan: '4번과 같음', aiSummary: null, rawText: '또 충전 잊음' },
+  ];
+  assert.deepEqual(collectWrittenPlansForMemo(entries), [
+    { number: 4, fixPlan: '반납 전 미리 충전하기', mistakeContext: '충전을 깜빡함' },
+    { number: 5, fixPlan: '4번과 같음', mistakeContext: '배터리 방전' },
+    { number: 6, fixPlan: '4번과 같음', mistakeContext: '또 충전 잊음' },
+  ]);
 });
 
 test('cached diary encoding follows edits, deletes and alternate text without changing disk format', () => {

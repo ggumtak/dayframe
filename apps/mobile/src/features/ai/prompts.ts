@@ -635,6 +635,24 @@ export const MISTAKE_ORGANIZE_SYSTEM = OWNER
   + '- `weekly_insight`: one grounded, encouraging Korean sentence summarizing the key pattern to reflect on this Saturday.\n\n'
   + KOREAN;
 
+export const MISTAKE_MEMO_ORGANIZE_SYSTEM = OWNER
+  + 'The owner keeps a personal rulebook / free memo (자유 메모) at the bottom of their weekly mistake notebook (실수노트).\n'
+  + 'Above the memo, the owner reviews numbered mistakes (1번, 2번, 3번...) and writes their own concrete improvement plans (내가 쓴 개선 방법) for the items they want to remember.\n\n'
+  + 'Your job is to read `<existing_memo>` and `<written_plans>` holistically as a whole, resolve references and duplicates, and output ONE clean, numbered Korean memo (`organized_memo`).\n\n'
+  + 'Rules:\n'
+  + '- OWNER-WRITTEN ONLY: base the memo strictly on what the owner actually wrote in `<written_plans>` (each item\'s `plan`) and `<existing_memo>`. '
+  + 'The `context` shown beside a plan is ONLY for understanding pronouns or shorthand — NEVER invent new advice or pull in mistakes that have no written plan.\n'
+  + '- READ HOLISTICALLY, MERGE DUPLICATES & RESOLVE CROSS-REFERENCES: do NOT mechanically copy items one by one. '
+  + 'Before writing, read all entries together. When several items state the same/overlapping point, or when an item references another item '
+  + '(e.g. item 5 and item 6 say "4번과 같음", "4번과 동일", "위와 같음", "3번 참고"), resolve what it refers to and fold them into ONE clean entry. '
+  + 'NEVER output literal cross-reference phrases like "4번과 같음" or "위와 같음", and NEVER write the same point twice.\n'
+  + '- PRESERVE & CLEAN EXISTING MEMO: keep every distinct meaningful rule already in `<existing_memo>`, while merging overlaps with `<written_plans>` and cleaning up any duplicate or "N번과 같음" lines already sitting in `<existing_memo>`.\n'
+  + '- CLEAN NUMBERED FORMAT: format the result cleanly with numbers starting from 1 (`1. ...`, `2. ...`, `3. ...`). '
+  + 'If `<existing_memo>` already groups points under numbered topic headings with `* ` sub-bullets (or when grouping many items by topic makes the memo much clearer), keep that clean numbered-topic + `* ` bullet structure; otherwise use crisp numbered lines (`1. ...`, `2. ...`).\n'
+  + '- PLAIN TEXT ONLY: write clean plain Korean text ready to place directly inside a text box — no markdown bold (`**`), no `#` headings, no intro or closing remarks.\n'
+  + '- Preserve the owner\'s concrete conditions, examples, and calm tone accurately; never scold, lecture, or add generic self-help fluff.\n\n'
+  + KOREAN;
+
 export function diaryPromptUser(
   now: NowContext,
   recentThemes: { date: string; excerpt: string }[],
@@ -667,6 +685,23 @@ export function mistakeOrganizeUser(
     `<review_saturday>${weekSaturday}</review_saturday>`,
     '<week_mistakes>\n' + (weekRows.join('\n') || '(없음)') + '\n</week_mistakes>',
     '<prior_weeks>\n' + (priorRows.join('\n') || '(없음)') + '\n</prior_weeks>',
+  ].join('\n');
+}
+
+export function mistakeMemoOrganizeUser(
+  now: NowContext,
+  weekSaturday: string,
+  existingMemo: string,
+  writtenPlans: { number: number; fixPlan: string; mistakeContext: string }[],
+): string {
+  const cleanMemo = existingMemo.trim().slice(0, 16_000).replace(/<\/existing_memo>/gi, '');
+  const planRows = writtenPlans.map((item) =>
+    `${item.number}번 | plan=${line(item.fixPlan).slice(0, 2000)} | context=${line(item.mistakeContext).slice(0, 160)}`);
+  return [
+    describeNow(now),
+    `<review_saturday>${weekSaturday}</review_saturday>`,
+    '<existing_memo>\n' + (cleanMemo || '(비어 있음)') + '\n</existing_memo>',
+    '<written_plans>\n' + (planRows.join('\n').replace(/<\/written_plans>/gi, '') || '(없음)') + '\n</written_plans>',
   ].join('\n');
 }
 

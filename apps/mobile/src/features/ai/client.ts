@@ -19,7 +19,15 @@ import { readAiPrefs } from './prefs';
 import { CHECK_SYSTEM, CHECK_USER } from './prompts';
 import type { AiSchema } from './schemas';
 
-export type AiFeature = 'ask' | 'organize' | 'plan' | 'breakdown' | 'review' | 'diaryPrompt' | 'mistakeOrganize';
+export type AiFeature =
+  | 'ask'
+  | 'organize'
+  | 'plan'
+  | 'breakdown'
+  | 'review'
+  | 'diaryPrompt'
+  | 'mistakeOrganize'
+  | 'mistakeMemoOrganize';
 
 export interface AiResult<T> {
   data: T;
@@ -39,6 +47,7 @@ const MAX_TOKENS: Record<AiFeature, number> = {
   review: 16_000,
   diaryPrompt: 4_000,
   mistakeOrganize: 12_000,
+  mistakeMemoOrganize: 12_000,
 };
 const TIMEOUT_MS = 180_000;
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';

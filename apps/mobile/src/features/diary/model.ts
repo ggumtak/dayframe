@@ -1031,6 +1031,27 @@ export function appendWrittenPlans(memo: string, entries: readonly Pick<MistakeE
   };
 }
 
+export interface WrittenPlanForMemo {
+  /** 1-based visible position in the week's review list so references like "4번과 같음" resolve accurately. */
+  number: number;
+  fixPlan: string;
+  mistakeContext: string;
+}
+
+/** Collects only entries where the owner actually wrote a fix plan, keeping each entry's visible list number. */
+export function collectWrittenPlansForMemo(
+  entries: readonly Pick<MistakeEntry, 'fixPlan' | 'aiSummary' | 'rawText'>[],
+): WrittenPlanForMemo[] {
+  const out: WrittenPlanForMemo[] = [];
+  entries.forEach((entry, idx) => {
+    const fixPlan = entry.fixPlan.trim();
+    if (!fixPlan) return;
+    const mistakeContext = (entry.aiSummary ?? entry.rawText).replace(/\s+/g, ' ').trim().slice(0, 160);
+    out.push({ number: idx + 1, fixPlan, mistakeContext });
+  });
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // 생각일기 list height across the soft keyboard
 // ---------------------------------------------------------------------------

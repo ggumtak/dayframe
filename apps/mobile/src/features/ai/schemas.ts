@@ -2229,3 +2229,33 @@ export function parseOrganizedMistakeWeek(raw: unknown, validEntryIds: string[])
     items: items.map((item, idx) => ({ ...item, order: idx + 1 })),
   };
 }
+
+export interface OrganizedMistakeMemo {
+  memo: string;
+}
+
+export const MAX_ORGANIZED_MEMO_CHARS = 20_000;
+
+export function mistakeMemoOrganizeSchema(): AiSchema<OrganizedMistakeMemo> {
+  return {
+    json: obj({
+      organized_memo: str(
+        'Clean, deduplicated, numbered Korean plain-text memo combining the owner\'s existing memo and written improvement plans. '
+        + 'Plain text only (no markdown bold ** or # headings).',
+      ),
+    }),
+    rootKey: 'organized_memo',
+    parse: parseOrganizedMistakeMemo,
+  };
+}
+
+export function parseOrganizedMistakeMemo(raw: unknown): OrganizedMistakeMemo | null {
+  if (!isRecord(raw) || typeof raw.organized_memo !== 'string') return null;
+  const memo = raw.organized_memo
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!memo) return null;
+  return { memo: memo.slice(0, MAX_ORGANIZED_MEMO_CHARS) };
+}

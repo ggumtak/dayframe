@@ -6,17 +6,28 @@ import { type AiResult, runAi } from '@/features/ai/client';
 import { AiError, type AiErrorKind } from '@/features/ai/errors';
 import { readKey } from '@/features/ai/keyStore';
 import type { AiModelId } from '@/features/ai/models';
-import { MISTAKE_ORGANIZE_SYSTEM, mistakeOrganizeUser } from '@/features/ai/prompts';
-import { mistakeOrganizeSchema, type OrganizedMistakeWeek } from '@/features/ai/schemas';
+import {
+  MISTAKE_MEMO_ORGANIZE_SYSTEM,
+  MISTAKE_ORGANIZE_SYSTEM,
+  mistakeMemoOrganizeUser,
+  mistakeOrganizeUser,
+} from '@/features/ai/prompts';
+import {
+  mistakeMemoOrganizeSchema,
+  mistakeOrganizeSchema,
+  type OrganizedMistakeMemo,
+  type OrganizedMistakeWeek,
+} from '@/features/ai/schemas';
 import { nowContext } from '@/features/ai/time';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, Temporal } from '@/lib/dates';
 import { registerAccountStoreReload, registerAccountStoreReset } from '@/lib/localStore';
 
-import { mistakesForWeek, priorWeekMistakeContext } from './model';
+import { collectWrittenPlansForMemo, mistakesForWeek, priorWeekMistakeContext } from './model';
 import {
   applySonnetOrganizedWeek,
   getMistakeStore,
+  mistakeMemo,
   setWeekOrganizeError,
   setWeekOrganizing,
   setWeekPending,
@@ -32,7 +43,21 @@ export interface WeekOrganizerStatus {
   lastResult: Pick<AiResult<OrganizedMistakeWeek>, 'model' | 'usage'> | null;
 }
 
+export interface MemoOrganizerStatus {
+  running: boolean;
+  errorKind: AiErrorKind | null;
+  errorDetail: string | null;
+  lastResult: Pick<AiResult<OrganizedMistakeMemo>, 'model' | 'usage'> | null;
+}
+
 const IDLE_STATUS: WeekOrganizerStatus = {
+  running: false,
+  errorKind: null,
+  errorDetail: null,
+  lastResult: null,
+};
+
+const IDLE_MEMO_STATUS: MemoOrganizerStatus = {
   running: false,
   errorKind: null,
   errorDetail: null,
@@ -45,8 +70,22 @@ const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const runGenerations = new Map<string, number>();
 const listeners = new Set<() => void>();
 
+let memoStatus: MemoOrganizerStatus = IDLE_MEMO_STATUS;
+let memoController: AbortController | null = null;
+let memoGeneration = 0;
+const memoListeners = new Set<() => void>();
+
 function notify() {
   listeners.forEach((listener) => listener());
+}
+
+function notifyMemo() {
+  memoListeners.forEach((listener) => listener());
+}
+
+function setMemoStatus(next: MemoOrganizerStatus) {
+  memoStatus = next;
+  notifyMemo();
 }
 
 function setStatus(weekSaturday: string, next: WeekOrganizerStatus) {
@@ -85,6 +124,15 @@ export function resetAllWeekOrganizers(): void {
   if (statuses.size > 0) {
     statuses.clear();
     notify();
+  }
+  memoGeneration += 1;
+  if (memoController) {
+    memoController.abort();
+    memoController = null;
+  }
+  if (memoStatus !== IDLE_MEMO_STATUS) {
+    memoStatus = IDLE_MEMO_STATUS;
+    notifyMemo();
   }
 }
 
@@ -262,6 +310,132 @@ export async function organizeWeekWithSonnet(
   } finally {
     if (controllers.get(weekSaturday) === controller) {
       controllers.delete(weekSaturday);
+    }
+  }
+}
+
+export function useMemoOrganizerStatus(): MemoOrganizerStatus {
+  return useSyncExternalStore(
+    (listener) => {
+      memoListeners.add(listener);
+      return () => {
+        memoListeners.delete(listener);
+      };
+    },
+    () => memoStatus,
+    () => IDLE_MEMO_STATUS,
+  );
+}
+
+export function clearMemoOrganizerError(): void {
+  if (!memoStatus.errorKind && !memoStatus.errorDetail) return;
+  setMemoStatus({ ...memoStatus, errorKind: null, errorDetail: null });
+}
+
+export function cancelMemoOrganization(): void {
+  memoGeneration += 1;
+  if (memoController) {
+    memoController.abort();
+    memoController = null;
+  }
+  if (memoStatus.running || memoStatus.errorKind || memoStatus.errorDetail) {
+    setMemoStatus({ ...memoStatus, running: false, errorKind: null, errorDetail: null });
+  }
+}
+
+export type OrganizeMemoResult =
+  | { ok: true; previousMemo: string }
+  | { ok: false; reason: 'empty' | 'cancelled' | 'error' };
+
+/**
+ * Holistically reads the owner's written fix plans for `weekSaturday` together with the current free memo,
+ * resolves duplicates and cross-references ("4번과 같음"), and writes a clean numbered memo via Claude Sonnet.
+ */
+export async function organizeMistakeMemoWithSonnet(weekSaturday: string): Promise<OrganizeMemoResult> {
+  const generation = ++memoGeneration;
+  if (memoController) {
+    memoController.abort();
+    memoController = null;
+  }
+
+  const key = await readKey();
+  if (memoGeneration !== generation) return { ok: false, reason: 'cancelled' };
+
+  const existingMemo = mistakeMemo.get();
+  const entries = mistakesForWeek(getMistakeStore(), weekSaturday);
+  const writtenPlans = collectWrittenPlansForMemo(entries);
+  if (writtenPlans.length === 0 && !existingMemo.trim()) {
+    clearMemoOrganizerError();
+    return { ok: false, reason: 'empty' };
+  }
+
+  if (!key) {
+    setMemoStatus({
+      running: false,
+      errorKind: 'no_key',
+      errorDetail: null,
+      lastResult: memoStatus.lastResult,
+    });
+    return { ok: false, reason: 'error' };
+  }
+
+  const controller = new AbortController();
+  memoController = controller;
+  setMemoStatus({
+    running: true,
+    errorKind: null,
+    errorDetail: null,
+    lastResult: memoStatus.lastResult,
+  });
+
+  try {
+    const zone = deviceTimeZone();
+    const now = nowContext(Temporal.Now.instant(), zone, getPersonalPrefs().dayStartHour);
+    const userMessage = mistakeMemoOrganizeUser(now, weekSaturday, existingMemo, writtenPlans);
+    const result = await runAi<OrganizedMistakeMemo>({
+      feature: 'mistakeMemoOrganize',
+      system: MISTAKE_MEMO_ORGANIZE_SYSTEM,
+      user: userMessage,
+      schema: mistakeMemoOrganizeSchema(),
+      effort: 'low',
+      signal: controller.signal,
+      modelOverride: MISTAKE_ORGANIZER_MODEL,
+    });
+
+    if (memoGeneration !== generation) return { ok: false, reason: 'cancelled' };
+
+    const previousMemo = mistakeMemo.get();
+    mistakeMemo.set(result.data.memo);
+    setMemoStatus({
+      running: false,
+      errorKind: null,
+      errorDetail: null,
+      lastResult: { model: result.model, usage: result.usage },
+    });
+    return { ok: true, previousMemo };
+  } catch (error) {
+    if (memoGeneration !== generation) return { ok: false, reason: 'cancelled' };
+    const kind = error instanceof AiError ? error.kind : 'server';
+    const detail = error instanceof AiError ? error.detail : null;
+    if (kind === 'cancelled') {
+      setMemoStatus({
+        running: false,
+        errorKind: null,
+        errorDetail: null,
+        lastResult: memoStatus.lastResult,
+      });
+      return { ok: false, reason: 'cancelled' };
+    }
+    setMemoStatus({
+      running: false,
+      errorKind: kind,
+      errorDetail: detail,
+      lastResult: memoStatus.lastResult,
+    });
+    return { ok: false, reason: 'error' };
+  } finally {
+    if (memoController === controller) {
+      memoController = null;
     }
   }
 }

@@ -302,6 +302,23 @@ function mistakeOrganize(user) {
   };
 }
 
+function mistakeMemoOrganize(user) {
+  const existing = (/<existing_memo>\n([\s\S]*?)\n<\/existing_memo>/.exec(user)?.[1] ?? '').trim();
+  const planRows = (/<written_plans>\n([\s\S]*?)\n<\/written_plans>/.exec(user)?.[1] ?? '')
+    .split('\n')
+    .filter((row) => row && row !== '(없음)')
+    .map((row) => /plan=([^|]*?)(?: \||$)/.exec(row)?.[1]?.trim() ?? '')
+    .filter((plan) => plan && !/^\d+번(과|이랑|와)\s*(같음|동일)|^위와\s*(같음|동일)/.test(plan));
+  const merged = [...new Set([
+    ...(existing && existing !== '(비어 있음)' ? existing.split('\n').map((l) => l.replace(/^\d+\.\s*/, '').trim()).filter(Boolean) : []),
+    ...planRows,
+  ])];
+  const organized = merged.length > 0
+    ? merged.map((line, idx) => `${idx + 1}. ${line}`).join('\n')
+    : '1. 기록된 개선 방법을 꾸준히 실천한다.';
+  return { organized_memo: organized };
+}
+
 /** Validates the request the way the API would, then answers it. `headers` are lower-cased. */
 export function handleAnthropic(method, headers, body, log) {
   if (method !== 'POST') return error(405, 'invalid_request_error', 'Method not allowed');
@@ -340,6 +357,7 @@ export function handleAnthropic(method, headers, body, log) {
   else if ('actions' in properties) reply = command(user);
   else if ('prompts' in properties) reply = diaryPrompts();
   else if ('weekly_insight' in properties) reply = mistakeOrganize(user);
+  else if ('organized_memo' in properties) reply = mistakeMemoOrganize(user);
   else reply = null; // the connection check: plain text
 
   const text = reply ? JSON.stringify(reply) : 'OK';
