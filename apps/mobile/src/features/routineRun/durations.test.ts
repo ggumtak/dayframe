@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  addDuration, durationChips, minutesLabel, normalizeDurations, normalizePomodoro, parseDurationInput, pomodoroLabel, removeDuration,
+  addDuration, durationChips, MAX_POMODORO_SUBJECTS, minutesLabel, normalizeDurations, normalizePomodoro,
+  normalizePomodoroSubjects, parseDurationInput, pomodoroCycleMinutes, pomodoroLabel, removeDuration,
 } from './durations.ts';
 
 test('the saved list stays sorted, without repeats, without 25 and within 1 minute to 8 hours', () => {
@@ -57,4 +58,57 @@ test('a stored 뽀모도로 is read defensively', () => {
   assert.equal(normalizePomodoro('25/5'), null);
   assert.equal(pomodoroLabel({ focus: 25, rest: 5 }), '25분 집중 · 5분 휴식');
   assert.equal(pomodoroLabel({ focus: 50, rest: 10, rounds: 2 }), '50분 집중 · 10분 휴식 · 2회');
+});
+
+test('multi-subject 뽀모도로 subjects normalize defensively and format rotation labels/durations', () => {
+  assert.deepEqual(normalizePomodoroSubjects('invalid'), []);
+  assert.deepEqual(
+    normalizePomodoroSubjects([
+      { name: '  일본어 공부  ', habitId: ' h1 ', minutes: 25, app: ' com.anki ', appLabel: ' Anki ' },
+      { name: '   ' },
+      null,
+      { name: '독서', habitId: '', minutes: 0, app: '  ', appLabel: '' },
+      { name: 'A'.repeat(75), minutes: 481 },
+    ]),
+    [
+      { name: '일본어 공부', habitId: 'h1', minutes: 25, app: 'com.anki', appLabel: 'Anki' },
+      { name: '독서' },
+      { name: 'A'.repeat(60) },
+    ],
+  );
+
+  // Caps at MAX_POMODORO_SUBJECTS (12).
+  const many = Array.from({ length: 20 }, (_, i) => ({ name: `과목 ${i + 1}` }));
+  assert.equal(normalizePomodoroSubjects(many).length, MAX_POMODORO_SUBJECTS);
+
+  // Single subject is omitted so single-subject shape stays unchanged.
+  assert.deepEqual(
+    normalizePomodoro({ focus: 25, rest: 5, subjects: [{ name: '일본어 공부' }] }),
+    { focus: 25, rest: 5 },
+  );
+
+  // 2+ subjects are preserved.
+  const two = normalizePomodoro({
+    focus: 25,
+    rest: 5,
+    subjects: [{ name: ' 일본어 공부 ' }, { name: '독서', minutes: 40 }],
+  });
+  assert.deepEqual(two, {
+    focus: 25,
+    rest: 5,
+    subjects: [{ name: '일본어 공부' }, { name: '독서', minutes: 40 }],
+  });
+  assert.equal(pomodoroLabel(two!), '일본어 공부 ↔ 독서 · 25분/5분 · 전체 반복');
+  assert.equal(pomodoroCycleMinutes(two!), 75);
+
+  // Finite cycles + 3 subjects.
+  const three = normalizePomodoro({
+    focus: 25,
+    rest: 5,
+    rounds: 3,
+    subjects: [{ name: '일본어' }, { name: '독서' }, { name: '알고리즘' }],
+  });
+  assert.equal(pomodoroLabel(three!), '일본어 외 2과목 순환 · 25분/5분 · 3바퀴');
+  assert.equal(pomodoroCycleMinutes(three!), 90);
+  assert.equal(pomodoroCycleMinutes({ focus: 25, rest: 5 }), 30);
 });

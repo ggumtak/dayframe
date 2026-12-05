@@ -3,7 +3,9 @@ import { test } from 'node:test';
 
 import { WAKE } from '../habits/chain.ts';
 import {
-  allOpenRunSteps, followingCounts, IDLE_RUN, parseDone, parseRunState, routineBarChoices, runClockSeconds, runPhaseLabel, runSteps, stepLabel, stepLengthLabel, WAKE_ANCHOR,
+  allOpenRunSteps, BREAK_STEP_PREFIX, expandRotationSteps, followingCounts, IDLE_RUN, isBreakStepId,
+  isLongBreakStepId, LONG_BREAK_STEP_PREFIX, MAX_ROTATION_FOCUS_STEPS, parseDone, parseRunState,
+  routineBarChoices, runClockSeconds, runPhaseLabel, runSteps, stepLabel, stepLengthLabel, WAKE_ANCHOR,
 } from './plan.ts';
 
 test('a run goes from the chosen routine down its chain, passing over what is not open today', () => {
@@ -151,4 +153,226 @@ test('a 뽀모도로 run shows its phase, and its focus rounds come back marked 
   const done = parseDone('[{"id":"a","startedAt":1,"endedAt":2,"seconds":1500,"round":true},{"id":"a","startedAt":2,"endedAt":2,"seconds":0}]');
   assert.equal(done[0].round, true);
   assert.equal(done[1].round, undefined);
+});
+
+test('expandRotationSteps interleaves focus and break steps for cycles, loop, rest=0, and per-subject overrides', () => {
+  assert.equal(BREAK_STEP_PREFIX, '__break__:');
+  assert.equal(isBreakStepId('__break__:0'), true);
+  assert.equal(isBreakStepId('habit-1'), false);
+  assert.deepEqual(expandRotationSteps([{ name: '단독' }], { focus: 25, rest: 5, repeatMode: 'loop', fallbackHabitId: 'h' }), []);
+
+  // Finite cycles with rest > 0: no trailing break after the very last focus slot.
+  const twoCycles = expandRotationSteps(
+    [
+      { name: '일본어 공부', habitId: 'jp', app: 'com.anki' },
+      { name: '독서', habitId: 'read', minutes: 30 },
+    ],
+    { focus: 25, rest: 5, repeatMode: 'cycles', cycles: 2, fallbackHabitId: 'fallback', fallbackApp: 'com.fallback' },
+  );
+  assert.deepEqual(twoCycles, [
+    { id: 'jp', name: '일본어 공부', app: 'com.anki', seconds: 0, focus: 1500, rest: 0, rounds: 1 },
+    { id: '__break__:0', name: '휴식', app: '', seconds: 300 },
+    { id: 'read', name: '독서', app: '', seconds: 0, focus: 1800, rest: 0, rounds: 1 },
+    { id: '__break__:1', name: '휴식', app: '', seconds: 300 },
+    { id: 'jp', name: '일본어 공부 (2바퀴)', app: 'com.anki', seconds: 0, focus: 1500, rest: 0, rounds: 1 },
+    { id: '__break__:2', name: '휴식', app: '', seconds: 300 },
+    { id: 'read', name: '독서 (2바퀴)', app: '', seconds: 0, focus: 1800, rest: 0, rounds: 1 },
+  ]);
+
+  // Zero rest emits focus steps only.
+  const noRest = expandRotationSteps(
+    [{ name: 'A' }, { name: 'B' }],
+    { focus: 20, rest: 0, repeatMode: 'cycles', cycles: 1, fallbackHabitId: 'h1', fallbackApp: 'com.study' },
+  );
+  assert.deepEqual(noRest, [
+    { id: 'h1', name: 'A', app: 'com.study', seconds: 0, focus: 1200, rest: 0, rounds: 1 },
+    { id: 'h1', name: 'B', app: 'com.study', seconds: 0, focus: 1200, rest: 0, rounds: 1 },
+  ]);
+
+  // Loop mode pre-expands MAX_ROTATION_FOCUS_STEPS focus slots with interleaved breaks (no trailing break).
+  const looped = expandRotationSteps(
+    [{ name: '일본어' }, { name: '독서' }],
+    { focus: 25, rest: 5, repeatMode: 'loop', fallbackHabitId: 'study' },
+  );
+  const focusSteps = looped.filter((step) => !isBreakStepId(step.id));
+  const breakSteps = looped.filter((step) => isBreakStepId(step.id));
+  assert.equal(focusSteps.length, MAX_ROTATION_FOCUS_STEPS);
+  assert.equal(breakSteps.length, MAX_ROTATION_FOCUS_STEPS - 1);
+  assert.equal(isBreakStepId(looped[looped.length - 1].id), false);
+  assert.equal(focusSteps[focusSteps.length - 1].name, '독서 (8바퀴)');
+});
+
+test('multi-subject pomodoro habits expand in runSteps/allOpenRunSteps and never inflate wakeOpen with break steps', () => {
+  const habits = [
+    {
+      id: 'study',
+      name: '오전 공부',
+      after: WAKE_ANCHOR,
+      app: 'com.study',
+      pomodoro: {
+        focus: 25,
+        rest: 5,
+        rounds: 1,
+        subjects: [{ name: '일본어', app: 'com.anki' }, { name: '독서' }],
+      },
+      open: true,
+    },
+    { id: 'stretch', name: '스트레칭', after: 'study', minutes: 5, open: true },
+  ];
+
+  const chained = runSteps('study', habits);
+  assert.deepEqual(chained, [
+    { id: 'study', name: '일본어', app: 'com.anki', seconds: 0, focus: 1500, rest: 0, rounds: 1 },
+    { id: '__break__:0', name: '휴식', app: '', seconds: 300 },
+    { id: 'study', name: '독서', app: 'com.study', seconds: 0, focus: 1500, rest: 0, rounds: 1 },
+    { id: 'stretch', name: '스트레칭', app: '', seconds: 300 },
+  ]);
+  assert.deepEqual(allOpenRunSteps(habits), chained);
+
+  // Break steps must not be counted as wake habits!
+  const choices = routineBarChoices(habits, { appRuns: true });
+  assert.equal(choices.wakeOpen, 2);
+});
+
+test('expandRotationSteps inserts automatic long breaks by cumulative focus-time budget (25x4, 50x2, and mixed)', () => {
+  assert.equal(LONG_BREAK_STEP_PREFIX, '__break__:long:');
+  assert.equal(isLongBreakStepId('__break__:long:3'), true);
+  assert.equal(isBreakStepId('__break__:long:3'), true);
+  assert.equal(isLongBreakStepId('__break__:3'), false);
+
+  const rule = { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, roundsBeforeLongBreak: 4 };
+
+  // Classic 25분 × 4 (100분 threshold): long breaks after focus slots 4, 8, 12; short breaks elsewhere; no trailing break.
+  const classic = expandRotationSteps(
+    [{ name: '일본어' }, { name: '독서' }],
+    { focus: 25, rest: 5, repeatMode: 'loop', fallbackHabitId: 'study', longBreak: rule },
+  );
+  const classicBreaks = classic.filter((step) => isBreakStepId(step.id));
+  assert.equal(classicBreaks.length, MAX_ROTATION_FOCUS_STEPS - 1);
+  assert.equal(isBreakStepId(classic[classic.length - 1].id), false);
+  const longIndices = classicBreaks
+    .map((step, idx) => (isLongBreakStepId(step.id) ? idx + 1 : -1))
+    .filter((slot) => slot > 0);
+  assert.deepEqual(longIndices, [4, 8, 12]);
+  for (const step of classicBreaks) {
+    if (isLongBreakStepId(step.id)) {
+      assert.equal(step.name, '긴 휴식');
+      assert.equal(step.seconds, 900);
+    } else {
+      assert.equal(step.name, '휴식');
+      assert.equal(step.seconds, 300);
+    }
+  }
+
+  // Heavy 50분 × 2 (50 + 50 = 100 >= 100): long break right after 2nd focus slot, no trailing break after 4th.
+  const heavy = expandRotationSteps(
+    [{ name: '알고리즘' }, { name: '시스템 설계' }],
+    { focus: 50, rest: 10, repeatMode: 'cycles', cycles: 2, fallbackHabitId: 'deep', longBreak: rule },
+  );
+  assert.deepEqual(
+    heavy.map((step) => ({ id: step.id, name: step.name, seconds: step.seconds, focus: step.focus })),
+    [
+      { id: 'deep', name: '알고리즘', seconds: 0, focus: 3000 },
+      { id: '__break__:0', name: '휴식', seconds: 600, focus: undefined },
+      { id: 'deep', name: '시스템 설계', seconds: 0, focus: 3000 },
+      { id: '__break__:long:1', name: '긴 휴식', seconds: 900, focus: undefined },
+      { id: 'deep', name: '알고리즘 (2바퀴)', seconds: 0, focus: 3000 },
+      { id: '__break__:2', name: '휴식', seconds: 600, focus: undefined },
+      { id: 'deep', name: '시스템 설계 (2바퀴)', seconds: 0, focus: 3000 },
+    ],
+  );
+
+  // Irregular per-subject durations (25분 + 50분 + 25분 = 100분 -> long break right after 3rd slot).
+  const irregular = expandRotationSteps(
+    [
+      { name: '영어', minutes: 25 },
+      { name: '코딩', minutes: 50 },
+      { name: '복습', minutes: 25 },
+      { name: '독서', minutes: 25 },
+    ],
+    { focus: 25, rest: 5, repeatMode: 'cycles', cycles: 1, fallbackHabitId: 'mix', longBreak: rule },
+  );
+  assert.deepEqual(
+    irregular.filter((step) => isBreakStepId(step.id)).map((step) => ({ name: step.name, seconds: step.seconds, long: isLongBreakStepId(step.id) })),
+    [
+      { name: '휴식', seconds: 300, long: false },
+      { name: '휴식', seconds: 300, long: false },
+      { name: '긴 휴식', seconds: 900, long: true },
+    ],
+  );
+});
+
+test('allOpenRunSteps respects cumulative focus-time budget across mixed timed, micro, and Pomodoro habits', () => {
+  const rule = { focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, roundsBeforeLongBreak: 4 };
+
+  // Irregular schedule: 25분 + 직접 완료(0) + 50분 + 5분 micro + 25분 (=100분!) + 독서 25분.
+  // Untimed and <10min steps neither add to the budget nor trigger breaks; long break lands right at 100분.
+  const irregularHabits = [
+    { id: 'en', name: '영어', minutes: 25, open: true },
+    { id: 'water', name: '물 마시기', open: true },
+    { id: 'code', name: '알고리즘', minutes: 50, open: true },
+    { id: 'stretch', name: '스트레칭', minutes: 5, open: true },
+    { id: 'jp', name: '일본어', minutes: 25, open: true },
+    { id: 'read', name: '독서', minutes: 25, open: true },
+  ];
+  // Omitting longBreak or passing invalid rule preserves exact original output.
+  assert.equal(allOpenRunSteps(irregularHabits).some((step) => isBreakStepId(step.id)), false);
+  assert.deepEqual(
+    allOpenRunSteps(irregularHabits, { longBreak: { longBreakMinutes: 15, roundsBeforeLongBreak: 0 } }),
+    allOpenRunSteps(irregularHabits),
+  );
+
+  const plannedIrregular = allOpenRunSteps(irregularHabits, { longBreak: rule });
+  assert.deepEqual(
+    plannedIrregular.map((step) => ({ id: step.id, name: step.name, seconds: step.seconds })),
+    [
+      { id: 'en', name: '영어', seconds: 1500 },
+      { id: 'water', name: '물 마시기', seconds: 0 },
+      { id: 'code', name: '알고리즘', seconds: 3000 },
+      { id: 'stretch', name: '스트레칭', seconds: 300 },
+      { id: 'jp', name: '일본어', seconds: 1500 },
+      { id: '__break__:long:all-4', name: '긴 휴식', seconds: 900 },
+      { id: 'read', name: '독서', seconds: 1500 },
+    ],
+  );
+
+  // Mixed finite single-subject Pomodoro (25/5 × 2 = 50m) + multi-subject Pomodoro (25/5 × 2 = 50m) + trailing timed habit:
+  // short breaks inside each pomodoro, then a 15m long break at cumulative 100m before the next habit (no trailing break).
+  const mixedPomodoroHabits = [
+    { id: 'write', name: '글쓰기', app: 'com.notes', pomodoro: { focus: 25, rest: 5, rounds: 2 }, open: true },
+    {
+      id: 'study',
+      name: '오전 공부',
+      app: 'com.study',
+      pomodoro: { focus: 25, rest: 5, rounds: 1, subjects: [{ name: '일본어', app: 'com.anki' }, { name: '독서' }] },
+      open: true,
+    },
+    { id: 'review', name: '복습', minutes: 25, open: true },
+    { id: 'endless', name: '자유 집중', pomodoro: { focus: 25, rest: 5 }, open: true },
+  ];
+  const plannedMixed = allOpenRunSteps(mixedPomodoroHabits, { longBreak: rule });
+  assert.deepEqual(
+    plannedMixed.map((step) => ({ id: step.id, name: step.name, seconds: step.seconds, focus: step.focus, rounds: step.rounds })),
+    [
+      { id: 'write', name: '글쓰기 (1/2)', seconds: 0, focus: 1500, rounds: 1 },
+      { id: '__break__:all-0-0', name: '휴식', seconds: 300, focus: undefined, rounds: undefined },
+      { id: 'write', name: '글쓰기 (2/2)', seconds: 0, focus: 1500, rounds: 1 },
+      { id: 'study', name: '일본어', seconds: 0, focus: 1500, rounds: 1 },
+      { id: '__break__:all-1-0', name: '휴식', seconds: 300, focus: undefined, rounds: undefined },
+      { id: 'study', name: '독서', seconds: 0, focus: 1500, rounds: 1 },
+      { id: '__break__:long:all-1-1', name: '긴 휴식', seconds: 900, focus: undefined, rounds: undefined },
+      { id: 'review', name: '복습', seconds: 1500, focus: undefined, rounds: undefined },
+      { id: 'endless', name: '자유 집중', seconds: 0, focus: 1500, rounds: 0 },
+    ],
+  );
+
+  // Reaching 100m on the very last open habit must NOT emit a trailing long break.
+  const exactEnd = allOpenRunSteps(
+    [
+      { id: 'a', name: '딥워크 1', minutes: 50, open: true },
+      { id: 'b', name: '딥워크 2', minutes: 50, open: true },
+    ],
+    { longBreak: rule },
+  );
+  assert.equal(exactEnd.some((step) => isBreakStepId(step.id)), false);
 });

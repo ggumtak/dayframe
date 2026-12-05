@@ -4,6 +4,7 @@ import { AppState } from 'react-native';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { getDayKind } from '@/features/dayType/store';
+import { defaultFocusPrefs } from '@/features/focus/prefs';
 import { getHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitOrder, orderByIds } from '@/features/habits/habitOrder';
 import { habitDisplayOrder } from '@/features/habits/layout';
@@ -14,10 +15,20 @@ import type { Habit, HabitLog } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import guard from '../../../modules/focus-app-guard';
+import type { PomodoroSubject } from './durations';
 import {
-  allOpenRunSteps, IDLE_RUN, parseRunState, type PlanHabit, runClockSeconds, type RunState, runSteps, type RunStep,
+  allOpenRunSteps, expandRotationSteps, IDLE_RUN, isBreakStepId, type LongBreakRule, parseRunState,
+  type PlanHabit, runClockSeconds, type RunState, runSteps, type RunStep,
 } from './plan';
+import type { PomodoroRotationGroup } from './rotationsModel';
 import { routineApps } from './store';
+
+const DEFAULT_LONG_BREAK: LongBreakRule = {
+  focusMinutes: defaultFocusPrefs.focusMinutes,
+  shortBreakMinutes: defaultFocusPrefs.shortBreakMinutes,
+  longBreakMinutes: defaultFocusPrefs.longBreakMinutes,
+  roundsBeforeLongBreak: defaultFocusPrefs.roundsBeforeLongBreak,
+};
 
 /** True on an APK that has the routine engine (2.2.0 and later). */
 export const routineRunsAvailable = (): boolean => !!guard?.routineStart;
@@ -132,18 +143,29 @@ export function planHabits(): PlanHabit[] {
   });
 }
 
-export function stepsFrom(habitId: string): RunStep[] {
-  return runSteps(habitId, planHabits());
+export function stepsFrom(habitId: string, longBreak?: LongBreakRule): RunStep[] {
+  return runSteps(habitId, planHabits(), longBreak ? { longBreak } : undefined);
+}
+
+/** Resolves `run` inside `activeSteps`, preferring `run.index` so repeated habit IDs across rotation cycles match exactly. */
+function resolveActiveStepIndex(run: RunState): number {
+  if (!run.active) return -1;
+  if (run.index >= 0 && run.index < activeSteps.length && activeSteps[run.index]?.id === run.id) {
+    return run.index;
+  }
+  return activeSteps.findIndex((step) => step.id === run.id);
 }
 
 /** IDs of steps known to be currently running or queued in the active run. */
 export function queuedRoutineIds(run: RunState): Set<string> {
   const ids = new Set<string>();
   if (!run.active) return ids;
-  ids.add(run.id);
-  const currentIdx = activeSteps.findIndex((step) => step.id === run.id);
+  if (run.id && !isBreakStepId(run.id)) ids.add(run.id);
+  const currentIdx = resolveActiveStepIndex(run);
   if (currentIdx >= 0) {
-    for (const step of activeSteps.slice(currentIdx)) ids.add(step.id);
+    for (const step of activeSteps.slice(currentIdx)) {
+      if (step.id && !isBreakStepId(step.id)) ids.add(step.id);
+    }
   }
   return ids;
 }
@@ -176,38 +198,88 @@ function launchRunSteps(steps: RunStep[]): boolean {
 }
 
 /** Starts a run at `habitId`. False, with a message on screen, when nothing could be started. */
-export function startRoutineRun(habitId: string): boolean {
+export function startRoutineRun(habitId: string, longBreak: LongBreakRule = DEFAULT_LONG_BREAK): boolean {
   if (!guard?.routineStart) {
     showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
     return false;
   }
-  return launchRunSteps(stepsFrom(habitId));
+  return launchRunSteps(stepsFrom(habitId, longBreak));
 }
 
 /** Starts all open routines today in display order as one continuous native run. */
-export function startAllOpenRoutines(): boolean {
+export function startAllOpenRoutines(longBreak: LongBreakRule = DEFAULT_LONG_BREAK): boolean {
   if (!guard?.routineStart) {
     showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
     return false;
   }
-  return launchRunSteps(allOpenRunSteps(planHabits()));
+  return launchRunSteps(allOpenRunSteps(planHabits(), { longBreak }));
+}
+
+export interface CustomRotationRunOptions {
+  focus: number;
+  rest: number;
+  repeatMode: 'loop' | 'cycles';
+  cycles?: number;
+  fallbackHabitId?: string;
+  longBreak?: LongBreakRule;
+}
+
+/** Starts an interleaved Pomodoro rotation run across 2+ subjects or habits in the native engine. */
+export function startCustomRotationRun(
+  items: readonly PomodoroSubject[],
+  opts: CustomRotationRunOptions,
+): boolean {
+  if (!guard?.routineStart) {
+    showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
+    return false;
+  }
+  const meta = getHabitMetaMap();
+  const enriched = items.map((item) => {
+    if (item.app || !item.habitId) return item;
+    const habitApp = meta[item.habitId]?.app;
+    return habitApp ? { ...item, app: habitApp } : item;
+  });
+  const steps = expandRotationSteps(enriched, {
+    focus: opts.focus,
+    rest: opts.rest,
+    repeatMode: opts.repeatMode,
+    cycles: opts.cycles,
+    fallbackHabitId: opts.fallbackHabitId ?? '',
+    longBreak: opts.longBreak ?? DEFAULT_LONG_BREAK,
+  });
+  if (!steps.length) {
+    showToast('번갈아 실행할 과목을 2개 이상 선택해 주세요.');
+    return false;
+  }
+  return launchRunSteps(steps);
+}
+
+/** Starts a saved interleaved Pomodoro rotation group in the native engine. */
+export function startRotationRun(group: PomodoroRotationGroup, longBreak?: LongBreakRule): boolean {
+  return startCustomRotationRun(group.items, {
+    focus: group.focus,
+    rest: group.rest,
+    repeatMode: group.repeatMode,
+    cycles: group.cycles,
+    longBreak,
+  });
 }
 
 /**
  * Appends `habitId` (and its chain) to the end of the active native run with zero interruption to the current step,
  * timer, or Do Not Disturb state.
  */
-export function appendRoutineRun(habitId: string): boolean {
+export function appendRoutineRun(habitId: string, longBreak: LongBreakRule = DEFAULT_LONG_BREAK): boolean {
   if (!guard?.routineAppend) {
     showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
     return false;
   }
-  const steps = stepsFrom(habitId);
+  const steps = stepsFrom(habitId, longBreak);
   if (!steps.length) {
     showToast('오늘 할 루틴이 남아 있지 않아요.');
     return false;
   }
-  const currentIdx = state.active ? activeSteps.findIndex((step) => step.id === state.id) : -1;
+  const currentIdx = resolveActiveStepIndex(state);
   const queuedIds = queuedRoutineIds(state);
   const toAdd = state.active ? steps.filter((step) => !queuedIds.has(step.id)) : steps;
   if (state.active && !toAdd.length) {
@@ -241,8 +313,8 @@ export function appendRoutineRun(habitId: string): boolean {
  * Switches immediately to `habitId` (and its chain) without ending the run first, so Do Not Disturb / quiet mode
  * stays continuously active across the transition.
  */
-export function switchRoutineRun(habitId: string): boolean {
-  return startRoutineRun(habitId);
+export function switchRoutineRun(habitId: string, longBreak?: LongBreakRule): boolean {
+  return startRoutineRun(habitId, longBreak);
 }
 
 export function finishRunStep(): void {
@@ -256,8 +328,10 @@ export function finishRunStep(): void {
  */
 export function skipRunStep(run: RunState): void {
   if (!run.active) return;
-  const knownIdx = activeSteps.findIndex((step) => step.id === run.id);
-  const remaining = knownIdx >= 0 ? activeSteps.slice(knownIdx + 1) : stepsFrom(run.id).slice(1);
+  const knownIdx = resolveActiveStepIndex(run);
+  const remaining = knownIdx >= 0
+    ? activeSteps.slice(knownIdx + 1)
+    : (isBreakStepId(run.id) ? [] : stepsFrom(run.id).slice(1));
   try {
     if (remaining.length > 0 && guard?.routineStart) {
       activeSteps = remaining;

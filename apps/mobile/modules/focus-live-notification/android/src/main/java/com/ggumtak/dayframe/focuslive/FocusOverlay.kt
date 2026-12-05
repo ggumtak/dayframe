@@ -1,25 +1,33 @@
 package com.ggumtak.dayframe.focuslive
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.transition.AutoTransition
+import android.transition.TransitionManager
+import android.transition.TransitionSet
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -28,25 +36,46 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import kotlin.math.abs
+import kotlin.math.min
 
 /**
- * The running timer as a small pill over other apps, like the one at the top left of Dayframe: a progress ring
- * and the time, translucent so it stays out of the way. It is hidden while Dayframe itself is on screen, ticks
- * by itself (no JavaScript), can be dragged anywhere, and a tap opens the focus screen. Needs 다른 앱 위에 표시.
+ * The running timer as a floating pill over other apps, matching the top-left pill inside Dayframe:
+ * compact by default (progress ring, clock, pause/resume), expands horizontally on body tap to reveal
+ * check/stop/open controls, and can be dragged down to a bottom close target to dismiss for the current session.
+ * Hidden while Dayframe itself is on screen. Needs 다른 앱 위에 표시.
  */
 internal object FocusOverlay {
+  private const val ROUTINE_RECEIVER = "com.ggumtak.dayframe.focusguard.RoutineReceiver"
+  private const val ROUTINE_DONE = "com.ggumtak.dayframe.focusguard.ROUTINE_DONE"
+  private const val ROUTINE_STOP = "com.ggumtak.dayframe.focusguard.ROUTINE_STOP"
+  private const val ROUTINE_PAUSE = "com.ggumtak.dayframe.focusguard.ROUTINE_PAUSE"
+  private const val ROUTINE_RESUME = "com.ggumtak.dayframe.focusguard.ROUTINE_RESUME"
+  private const val AUTO_COLLAPSE_MS = 5000L
+
   private val main = Handler(Looper.getMainLooper())
 
   @Volatile private var state: LiveState? = null
   @Volatile private var appVisible = false
   @Volatile private var lifecycleWatched = false
 
-  private var view: View? = null
+  private var view: LinearLayout? = null
   private var params: WindowManager.LayoutParams? = null
   private var chrono: Chronometer? = null
   private var paused: TextView? = null
   private var ring: RingView? = null
+  private var pauseBtn: ActionCircleView? = null
+  private var extraGroup: LinearLayout? = null
+  private var checkBtn: ActionCircleView? = null
+  private var stopBtn: ActionCircleView? = null
+  private var openBtn: ActionCircleView? = null
   private var totalMs = 0L
+
+  private var expanded = false
+  private var collapseRunnable: Runnable? = null
+
+  private var dismissView: CloseTargetView? = null
+  private var dismissedSessionKey: String? = null
+  private var activeSessionKey: String? = null
 
   private fun prefs(context: Context): SharedPreferences =
     context.getSharedPreferences("focus-overlay", Context.MODE_PRIVATE)
@@ -55,7 +84,11 @@ internal object FocusOverlay {
 
   fun setEnabled(context: Context, value: Boolean) {
     prefs(context).edit().putBoolean("enabled", value).apply()
-    refresh(context)
+    val app = context.applicationContext
+    main.post {
+      if (value) dismissedSessionKey = null
+      refreshOnMain(app)
+    }
   }
 
   fun allowed(context: Context): Boolean = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
@@ -93,16 +126,39 @@ internal object FocusOverlay {
 
   fun hide(context: Context) {
     state = null
-    refresh(context)
+    val app = context.applicationContext
+    main.post {
+      dismissedSessionKey = null
+      refreshOnMain(app)
+    }
   }
+
+  private fun sessionKey(s: LiveState): String = "${s.routine}:${s.title}:${s.isBreak}"
 
   private fun refresh(context: Context) {
     val app = context.applicationContext
-    main.post {
-      val current = state
-      val wanted = current != null && !appVisible && enabled(app) && allowed(app) && !ended(current)
-      if (!wanted) remove(app) else draw(app, current!!)
+    main.post { refreshOnMain(app) }
+  }
+
+  private fun refreshOnMain(app: Context) {
+    val current = state
+    if (current == null) {
+      dismissedSessionKey = null
+      activeSessionKey = null
+      remove(app)
+      return
     }
+    val key = sessionKey(current)
+    if (dismissedSessionKey != null && dismissedSessionKey != key) {
+      dismissedSessionKey = null
+    }
+    if (activeSessionKey != null && activeSessionKey != key && expanded) {
+      setExpanded(app, false, animate = false)
+    }
+    activeSessionKey = key
+    val dismissed = dismissedSessionKey == key
+    val wanted = !dismissed && !appVisible && enabled(app) && allowed(app) && !ended(current)
+    if (!wanted) remove(app) else draw(app, current)
   }
 
   private fun ended(state: LiveState): Boolean =
@@ -111,7 +167,64 @@ internal object FocusOverlay {
   private fun dp(context: Context, value: Float): Int =
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, context.resources.displayMetrics).toInt()
 
+  private fun cancelAutoCollapse() {
+    collapseRunnable?.let { main.removeCallbacks(it) }
+    collapseRunnable = null
+  }
+
+  private fun scheduleAutoCollapse(context: Context) {
+    cancelAutoCollapse()
+    val app = context.applicationContext
+    val runnable = Runnable {
+      collapseRunnable = null
+      setExpanded(app, false, animate = true)
+    }
+    collapseRunnable = runnable
+    main.postDelayed(runnable, AUTO_COLLAPSE_MS)
+  }
+
+  private fun toggleExpanded(context: Context) {
+    setExpanded(context, !expanded, animate = true)
+  }
+
+  private fun setExpanded(context: Context, next: Boolean, animate: Boolean) {
+    cancelAutoCollapse()
+    val pill = view ?: run {
+      expanded = false
+      return
+    }
+    if (expanded == next) {
+      if (next) scheduleAutoCollapse(context)
+      return
+    }
+    if (animate) {
+      runCatching {
+        val transition = AutoTransition().apply {
+          ordering = TransitionSet.ORDERING_TOGETHER
+          duration = 180L
+        }
+        TransitionManager.beginDelayedTransition(pill, transition)
+      }
+    }
+    expanded = next
+    extraGroup?.visibility = if (next) View.VISIBLE else View.GONE
+    pill.contentDescription = if (next) "집중 타이머, 컨트롤 접기" else "집중 타이머, 컨트롤 펼치기"
+    if (next) {
+      scheduleAutoCollapse(context)
+      val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+      val lp = params
+      if (wm != null && lp != null) {
+        pill.post {
+          if (view === pill) clampToScreen(context, wm, pill, lp, save = false)
+        }
+      }
+    }
+  }
+
   private fun remove(context: Context) {
+    cancelAutoCollapse()
+    hideDismissTarget(context)
+    expanded = false
     val current = view ?: return
     runCatching { chrono?.stop() }
     runCatching { (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(current) }
@@ -120,9 +233,115 @@ internal object FocusOverlay {
     chrono = null
     paused = null
     ring = null
+    pauseBtn = null
+    extraGroup = null
+    checkBtn = null
+    stopBtn = null
+    openBtn = null
   }
 
-  private class Tone(val bg: Int, val border: Int, val text: Int, val arc: Int, val track: Int)
+  private fun showDismissTarget(context: Context) {
+    if (dismissView != null) return
+    val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+    val target = CloseTargetView(context).apply {
+      alpha = 0f
+    }
+    val sizePx = dp(context, 76f)
+    val layout = WindowManager.LayoutParams(
+      sizePx,
+      sizePx,
+      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+      PixelFormat.TRANSLUCENT,
+    ).apply {
+      gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+      // Center the 58dp circle at 48dp above the bottom edge (with 9dp breathing room on all sides for 1.18x scale).
+      y = dp(context, 39f)
+    }
+    runCatching { wm.addView(target, layout) }.onFailure { return }
+    dismissView = target
+    target.animate().alpha(1f).setDuration(140L).start()
+  }
+
+  private fun hideDismissTarget(context: Context) {
+    val target = dismissView ?: return
+    dismissView = null
+    runCatching { target.animate().cancel() }
+    runCatching { (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(target) }
+  }
+
+  private fun isFingerInDismissZone(context: Context, rawX: Float, rawY: Float): Boolean {
+    val target = dismissView
+    val centerX: Float
+    val centerY: Float
+    if (target != null && target.width > 0 && target.height > 0) {
+      val loc = IntArray(2)
+      target.getLocationOnScreen(loc)
+      centerX = loc[0] + target.width / 2f
+      centerY = loc[1] + target.height / 2f
+    } else {
+      val dm = context.resources.displayMetrics
+      centerX = dm.widthPixels / 2f
+      centerY = dm.heightPixels - dp(context, 77f).toFloat()
+    }
+    val hitRadius = dp(context, 76f).toFloat()
+    val dx = rawX - centerX
+    val dy = rawY - centerY
+    return dx * dx + dy * dy <= hitRadius * hitRadius
+  }
+
+  private fun clampToScreen(
+    context: Context,
+    wm: WindowManager,
+    pill: View,
+    layout: WindowManager.LayoutParams,
+    save: Boolean,
+  ) {
+    val dm = context.resources.displayMetrics
+    val pillW = if (pill.width > 0) pill.width else dp(context, 120f)
+    val pillH = if (pill.height > 0) pill.height else dp(context, 36f)
+    val maxX = (dm.widthPixels - pillW).coerceAtLeast(0)
+    val maxY = (dm.heightPixels - pillH).coerceAtLeast(0)
+    layout.x = layout.x.coerceIn(0, maxX)
+    layout.y = layout.y.coerceIn(0, maxY)
+    runCatching { wm.updateViewLayout(pill, layout) }
+    if (save) {
+      prefs(context).edit().putInt("x", layout.x).putInt("y", layout.y).apply()
+    }
+  }
+
+  private fun openApp(context: Context, routine: Boolean) {
+    val open = Intent(Intent.ACTION_VIEW, Uri.parse(if (routine) "dayframe:///" else "dayframe:///focus")).apply {
+      setPackage(context.packageName)
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+    runCatching { context.startActivity(open) }
+  }
+
+  private fun dispatchOrOpen(context: Context, action: String) {
+    val delivered = FocusLiveNotificationModule.dispatchAction(action)
+    if (!delivered) openApp(context, routine = false)
+  }
+
+  private fun sendRoutineAction(context: Context, action: String) {
+    val intent = Intent(action).setComponent(ComponentName(context.packageName, ROUTINE_RECEIVER))
+    runCatching { context.sendBroadcast(intent) }
+  }
+
+  private class Tone(
+    val bg: Int,
+    val border: Int,
+    val text: Int,
+    val muted: Int,
+    val arc: Int,
+    val track: Int,
+    val accent: Int,
+    val accentSoft: Int,
+    val buttonBg: Int,
+    val danger: Int,
+  )
 
   /**
    * Like Dayframe's own pill: an elevated neutral pill (res/values(-night)/colors.xml, copied from src/theme/tokens.ts)
@@ -133,16 +352,23 @@ internal object FocusOverlay {
     fun color(id: Int) = ContextCompat.getColor(context, id)
     val accent = FocusLiveRenderer.accentInt(context, state.accentColor)
     val bg = color(R.color.dayframe_focus_pill)
+    val muted = color(R.color.dayframe_focus_muted)
+    val track = color(R.color.dayframe_focus_track)
     return Tone(
       bg = Color.argb(0xEB, Color.red(bg), Color.green(bg), Color.blue(bg)),
       border = color(R.color.dayframe_focus_pill_border),
       text = when {
-        state.isPaused -> color(R.color.dayframe_focus_muted)
+        state.isPaused -> muted
         state.isBreak -> accent
         else -> color(R.color.dayframe_focus_text)
       },
+      muted = muted,
       arc = if (state.isPaused) color(R.color.dayframe_focus_badge_paused) else accent,
-      track = color(R.color.dayframe_focus_track),
+      track = track,
+      accent = accent,
+      accentSoft = Color.argb(0x2E, Color.red(accent), Color.green(accent), Color.blue(accent)),
+      buttonBg = track,
+      danger = color(R.color.dayframe_focus_danger),
     )
   }
 
@@ -157,6 +383,39 @@ internal object FocusOverlay {
     }
     ring?.arcColor = tone.arc
     ring?.trackColor = tone.track
+
+    pauseBtn?.apply {
+      glyph = when {
+        state.isBreak -> Glyph.CLOSE
+        state.isPaused -> Glyph.PLAY
+        else -> Glyph.PAUSE
+      }
+      circleColor = tone.buttonBg
+      iconColor = tone.accent
+      contentDescription = when {
+        state.isBreak -> "휴식 종료"
+        state.isPaused -> "집중 이어하기"
+        else -> "집중 일시정지"
+      }
+    }
+    checkBtn?.apply {
+      visibility = if (state.isBreak) View.GONE else View.VISIBLE
+      circleColor = tone.accentSoft
+      iconColor = tone.accent
+      contentDescription = if (state.routine) "루틴 단계 완료" else "집중 마치고 완료"
+    }
+    stopBtn?.apply {
+      visibility = if (state.isBreak) View.GONE else View.VISIBLE
+      circleColor = tone.buttonBg
+      iconColor = tone.danger
+      contentDescription = if (state.routine) "루틴 종료" else "집중 정지"
+    }
+    openBtn?.apply {
+      circleColor = tone.buttonBg
+      iconColor = tone.muted
+      contentDescription = "Dayframe 열기"
+    }
+
     val text = tone.text
     val now = System.currentTimeMillis()
     val clock = chrono ?: return
@@ -219,40 +478,8 @@ internal object FocusOverlay {
   }
 
   private fun build(context: Context, wm: WindowManager) {
-    val pill = LinearLayout(context).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(context, 7f), dp(context, 4f), dp(context, 10f), dp(context, 4f))
-      background = GradientDrawable().apply {
-        cornerRadius = dp(context, 14f).toFloat()
-      }
-      elevation = dp(context, 2f).toFloat()
-      contentDescription = "집중 타이머, Dayframe 열기"
-    }
-    val ringView = RingView(context).apply { layoutParams = LinearLayout.LayoutParams(dp(context, 15f), dp(context, 15f)) }
-    val textParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-      .apply { marginStart = dp(context, 6f) }
-    val clock = Chronometer(context).apply {
-      layoutParams = textParams
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-      typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-      fontFeatureSettings = "tnum"
-      includeFontPadding = false
-    }
-    val still = TextView(context).apply {
-      layoutParams = LinearLayout.LayoutParams(textParams)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-      typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-      fontFeatureSettings = "tnum"
-      includeFontPadding = false
-      visibility = View.GONE
-    }
-    pill.addView(ringView)
-    pill.addView(clock)
-    pill.addView(still)
-    pill.alpha = 0.92f
-
-    val saved = prefs(context)
+    val app = context.applicationContext
+    val saved = prefs(app)
     val layout = WindowManager.LayoutParams(
       WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
       WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -262,16 +489,132 @@ internal object FocusOverlay {
     ).apply {
       gravity = Gravity.TOP or Gravity.START
       // The top left, just under the status bar, where Dayframe shows its own pill.
-      x = saved.getInt("x", dp(context, 14f))
-      y = saved.getInt("y", statusBarHeight(context) + dp(context, 6f))
+      x = saved.getInt("x", dp(app, 14f))
+      y = saved.getInt("y", statusBarHeight(app) + dp(app, 6f))
     }
-    pill.setOnTouchListener(DragOrTap(context, wm, layout))
+
+    val pill = DraggablePillLayout(app, wm, layout).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      setPadding(dp(app, 9f), dp(app, 4f), dp(app, 4f), dp(app, 4f))
+      background = GradientDrawable().apply {
+        cornerRadius = dp(app, 22f).toFloat()
+      }
+      elevation = dp(app, 3f).toFloat()
+      contentDescription = "집중 타이머, 컨트롤 펼치기"
+      alpha = 0.94f
+    }
+
+    val ringView = RingView(app).apply {
+      layoutParams = LinearLayout.LayoutParams(dp(app, 16f), dp(app, 16f))
+    }
+    val textParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+      .apply { marginStart = dp(app, 6f) }
+    val clock = Chronometer(app).apply {
+      layoutParams = textParams
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+      typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+      fontFeatureSettings = "tnum"
+      includeFontPadding = false
+    }
+    val still = TextView(app).apply {
+      layoutParams = LinearLayout.LayoutParams(textParams)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+      typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+      fontFeatureSettings = "tnum"
+      includeFontPadding = false
+      visibility = View.GONE
+    }
+
+    val btnSize = dp(app, 28f)
+    val btnGap = dp(app, 4f)
+
+    val pauseView = ActionCircleView(app, Glyph.PAUSE).apply {
+      layoutParams = LinearLayout.LayoutParams(btnSize, btnSize).apply { marginStart = dp(app, 8f) }
+      setOnClickListener {
+        val current = state ?: return@setOnClickListener
+        when {
+          current.isBreak -> {
+            setExpanded(app, false, animate = false)
+            dispatchOrOpen(app, "endRest")
+          }
+          current.routine -> {
+            if (expanded) scheduleAutoCollapse(app)
+            sendRoutineAction(app, if (current.isPaused) ROUTINE_RESUME else ROUTINE_PAUSE)
+          }
+          else -> {
+            if (expanded) scheduleAutoCollapse(app)
+            dispatchOrOpen(app, if (current.isPaused) "resume" else "pause")
+          }
+        }
+      }
+    }
+
+    val checkView = ActionCircleView(app, Glyph.CHECK).apply {
+      layoutParams = LinearLayout.LayoutParams(btnSize, btnSize).apply { marginStart = btnGap }
+      setOnClickListener {
+        val current = state ?: return@setOnClickListener
+        setExpanded(app, false, animate = false)
+        if (current.routine) {
+          sendRoutineAction(app, ROUTINE_DONE)
+        } else if (!current.isBreak) {
+          dispatchOrOpen(app, "complete")
+        }
+      }
+    }
+
+    val stopView = ActionCircleView(app, Glyph.STOP).apply {
+      layoutParams = LinearLayout.LayoutParams(btnSize, btnSize).apply { marginStart = btnGap }
+      setOnClickListener {
+        val current = state ?: return@setOnClickListener
+        setExpanded(app, false, animate = false)
+        when {
+          current.routine -> sendRoutineAction(app, ROUTINE_STOP)
+          current.isBreak -> dispatchOrOpen(app, "endRest")
+          else -> dispatchOrOpen(app, "cancel")
+        }
+      }
+    }
+
+    val openView = ActionCircleView(app, Glyph.OPEN).apply {
+      layoutParams = LinearLayout.LayoutParams(btnSize, btnSize).apply { marginStart = btnGap }
+      setOnClickListener {
+        val current = state
+        setExpanded(app, false, animate = false)
+        openApp(app, routine = current?.routine == true)
+      }
+    }
+
+    val extraContainer = LinearLayout(app).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      visibility = View.GONE
+      addView(checkView)
+      addView(stopView)
+      addView(openView)
+    }
+
+    pill.addView(ringView)
+    pill.addView(clock)
+    pill.addView(still)
+    pill.addView(pauseView)
+    pill.addView(extraContainer)
+
     runCatching { wm.addView(pill, layout) }.onFailure { return }
     view = pill
     params = layout
     chrono = clock
     paused = still
     ring = ringView
+    pauseBtn = pauseView
+    extraGroup = extraContainer
+    checkBtn = checkView
+    stopBtn = stopView
+    openBtn = openView
+    expanded = false
+    pill.post {
+      if (view === pill) clampToScreen(app, wm, pill, layout, save = false)
+    }
   }
 
   private fun statusBarHeight(context: Context): Int {
@@ -279,48 +622,304 @@ internal object FocusOverlay {
     return if (id > 0) context.resources.getDimensionPixelSize(id) else dp(context, 24f)
   }
 
-  private class DragOrTap(
-    private val context: Context, private val wm: WindowManager, private val layout: WindowManager.LayoutParams,
-  ) : View.OnTouchListener {
+  /**
+   * Pill container that lets short taps reach action buttons or toggle expand/collapse on the body,
+   * while intercepting drags from anywhere on the pill to reposition it or drop it into the bottom dismiss target.
+   */
+  private class DraggablePillLayout(
+    context: Context,
+    private val wm: WindowManager,
+    private val layout: WindowManager.LayoutParams,
+  ) : LinearLayout(context) {
+    private val touchSlop = dp(context, 8f).toFloat()
     private var downX = 0f
     private var downY = 0f
     private var startX = 0
     private var startY = 0
-    private var moved = false
+    private var dragging = false
+    private var inDismissZone = false
 
-    override fun onTouch(v: View, event: MotionEvent): Boolean {
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
           downX = event.rawX
           downY = event.rawY
           startX = layout.x
           startY = layout.y
-          moved = false
+          dragging = false
+          inDismissZone = false
+          return false
         }
         MotionEvent.ACTION_MOVE -> {
           val dx = event.rawX - downX
           val dy = event.rawY - downY
-          if (abs(dx) > 12 || abs(dy) > 12) moved = true
-          if (moved) {
-            layout.x = (startX + dx).toInt().coerceAtLeast(0)
-            layout.y = (startY + dy).toInt().coerceAtLeast(0)
-            runCatching { wm.updateViewLayout(v, layout) }
+          if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+            startDrag()
+            return true
           }
+          return false
         }
-        MotionEvent.ACTION_UP -> {
-          if (moved) {
-            FocusOverlay.prefs(context).edit().putInt("x", layout.x).putInt("y", layout.y).apply()
-          } else {
-            v.performClick()
-            val open = Intent(Intent.ACTION_VIEW, Uri.parse("dayframe:///focus")).apply {
-              setPackage(context.packageName)
-              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            }
-            runCatching { context.startActivity(open) }
-          }
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+          return false
         }
       }
+      return false
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          return true
+        }
+        MotionEvent.ACTION_MOVE -> {
+          val dx = event.rawX - downX
+          val dy = event.rawY - downY
+          if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+            startDrag()
+          }
+          if (dragging) {
+            layout.x = (startX + dx).toInt()
+            layout.y = (startY + dy).toInt()
+            runCatching { wm.updateViewLayout(this, layout) }
+            val over = isFingerInDismissZone(context, event.rawX, event.rawY)
+            if (over != inDismissZone) {
+              inDismissZone = over
+              dismissView?.setActive(over)
+              if (over) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+          }
+          return true
+        }
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+          val wasDragging = dragging
+          val shouldDismiss = wasDragging && inDismissZone && event.actionMasked == MotionEvent.ACTION_UP
+          dragging = false
+          inDismissZone = false
+          if (wasDragging) {
+            hideDismissTarget(context)
+            if (shouldDismiss) {
+              val feedback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.CONFIRM
+              } else {
+                HapticFeedbackConstants.VIRTUAL_KEY
+              }
+              performHapticFeedback(feedback)
+              dismissedSessionKey = state?.let { sessionKey(it) }
+              remove(context)
+            } else {
+              clampToScreen(context, wm, this, layout, save = true)
+            }
+          } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+            performClick()
+          }
+          return true
+        }
+      }
+      return super.onTouchEvent(event)
+    }
+
+    override fun performClick(): Boolean {
+      super.performClick()
+      toggleExpanded(context)
       return true
+    }
+
+    private fun startDrag() {
+      dragging = true
+      setExpanded(context, false, animate = false)
+      showDismissTarget(context)
+    }
+  }
+
+  private enum class Glyph { PAUSE, PLAY, CHECK, STOP, CLOSE, OPEN }
+
+  /** Crisp custom-drawn circular action button (28dp) for the floating overlay pill. */
+  private class ActionCircleView(context: Context, initialGlyph: Glyph) : View(context) {
+    var glyph: Glyph = initialGlyph
+      set(value) {
+        if (field == value) return
+        field = value
+        invalidate()
+      }
+    var circleColor: Int = Color.LTGRAY
+      set(value) {
+        if (field == value) return
+        field = value
+        invalidate()
+      }
+    var iconColor: Int = Color.DKGRAY
+      set(value) {
+        if (field == value) return
+        field = value
+        invalidate()
+      }
+
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeCap = Paint.Cap.ROUND
+      strokeJoin = Paint.Join.ROUND
+    }
+    private val path = Path()
+    private val rect = RectF()
+
+    init {
+      isClickable = true
+      isFocusable = true
+    }
+
+    override fun drawableStateChanged() {
+      super.drawableStateChanged()
+      invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+      val w = width.toFloat()
+      val h = height.toFloat()
+      if (w <= 0f || h <= 0f) return
+      val cx = w / 2f
+      val cy = h / 2f
+      val size = min(w, h)
+      val alphaScale = if (isPressed) 0.72f else 1f
+
+      bgPaint.color = circleColor
+      bgPaint.alpha = (Color.alpha(circleColor) * alphaScale).toInt().coerceIn(0, 255)
+      canvas.drawCircle(cx, cy, size / 2f, bgPaint)
+
+      fillPaint.color = iconColor
+      fillPaint.alpha = (Color.alpha(iconColor) * alphaScale).toInt().coerceIn(0, 255)
+      strokePaint.color = iconColor
+      strokePaint.alpha = (Color.alpha(iconColor) * alphaScale).toInt().coerceIn(0, 255)
+
+      when (glyph) {
+        Glyph.PAUSE -> {
+          val barW = size * 0.105f
+          val barH = size * 0.36f
+          val gap = size * 0.11f
+          val rx = barW / 2f
+          rect.set(cx - gap / 2f - barW, cy - barH / 2f, cx - gap / 2f, cy + barH / 2f)
+          canvas.drawRoundRect(rect, rx, rx, fillPaint)
+          rect.set(cx + gap / 2f, cy - barH / 2f, cx + gap / 2f + barW, cy + barH / 2f)
+          canvas.drawRoundRect(rect, rx, rx, fillPaint)
+        }
+        Glyph.PLAY -> {
+          path.reset()
+          val left = cx - size * 0.12f
+          val right = cx + size * 0.18f
+          val top = cy - size * 0.19f
+          val bottom = cy + size * 0.19f
+          path.moveTo(left, top)
+          path.lineTo(right, cy)
+          path.lineTo(left, bottom)
+          path.close()
+          canvas.drawPath(path, fillPaint)
+        }
+        Glyph.CHECK -> {
+          strokePaint.strokeWidth = size * 0.095f
+          path.reset()
+          path.moveTo(cx - size * 0.18f, cy + size * 0.01f)
+          path.lineTo(cx - size * 0.04f, cy + size * 0.15f)
+          path.lineTo(cx + size * 0.20f, cy - size * 0.14f)
+          canvas.drawPath(path, strokePaint)
+        }
+        Glyph.STOP -> {
+          val half = size * 0.155f
+          val rx = size * 0.055f
+          rect.set(cx - half, cy - half, cx + half, cy + half)
+          canvas.drawRoundRect(rect, rx, rx, fillPaint)
+        }
+        Glyph.CLOSE -> {
+          strokePaint.strokeWidth = size * 0.09f
+          val half = size * 0.145f
+          canvas.drawLine(cx - half, cy - half, cx + half, cy + half, strokePaint)
+          canvas.drawLine(cx + half, cy - half, cx - half, cy + half, strokePaint)
+        }
+        Glyph.OPEN -> {
+          strokePaint.strokeWidth = size * 0.085f
+          val half = size * 0.145f
+          canvas.drawLine(cx - half, cy + half, cx + half, cy - half, strokePaint)
+          path.reset()
+          path.moveTo(cx - half * 0.15f, cy - half)
+          path.lineTo(cx + half, cy - half)
+          path.lineTo(cx + half, cy + half * 0.15f)
+          canvas.drawPath(path, strokePaint)
+        }
+      }
+    }
+  }
+
+  /** Bottom-center circular dismiss badge (`×`) displayed while dragging the floating pill. */
+  private class CloseTargetView(context: Context) : View(context) {
+    private val baseRadius = dp(context, 29f).toFloat()
+    private val borderWidth = dp(context, 1.5f).coerceAtLeast(1).toFloat()
+    private val idleBg: Int
+    private val idleBorder: Int
+    private val idleIcon: Int
+    private val dangerBg: Int
+    private val dangerIcon: Int
+
+    private var active = false
+    private var scale = 1f
+    private var scaleAnim: ValueAnimator? = null
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = borderWidth
+    }
+    private val crossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeCap = Paint.Cap.ROUND
+    }
+
+    init {
+      val pillColor = ContextCompat.getColor(context, R.color.dayframe_focus_pill)
+      idleBg = Color.argb(0xEC, Color.red(pillColor), Color.green(pillColor), Color.blue(pillColor))
+      idleBorder = ContextCompat.getColor(context, R.color.dayframe_focus_pill_border)
+      idleIcon = ContextCompat.getColor(context, R.color.dayframe_focus_muted)
+      dangerBg = ContextCompat.getColor(context, R.color.dayframe_focus_danger)
+      dangerIcon = ContextCompat.getColor(context, R.color.dayframe_focus_on_danger)
+    }
+
+    fun setActive(next: Boolean) {
+      if (active == next) return
+      active = next
+      scaleAnim?.cancel()
+      val target = if (next) 1.18f else 1f
+      scaleAnim = ValueAnimator.ofFloat(scale, target).apply {
+        duration = 130L
+        addUpdateListener { anim ->
+          scale = anim.animatedValue as Float
+          invalidate()
+        }
+        start()
+      }
+      invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+      scaleAnim?.cancel()
+      scaleAnim = null
+      super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+      val cx = width / 2f
+      val cy = height / 2f
+      val radius = baseRadius * scale
+
+      fillPaint.color = if (active) dangerBg else idleBg
+      borderPaint.color = if (active) dangerBg else idleBorder
+      crossPaint.color = if (active) dangerIcon else idleIcon
+      crossPaint.strokeWidth = baseRadius * 0.11f * scale
+
+      canvas.drawCircle(cx, cy, radius, fillPaint)
+      canvas.drawCircle(cx, cy, radius - borderWidth / 2f, borderPaint)
+
+      val half = baseRadius * 0.34f * scale
+      canvas.drawLine(cx - half, cy - half, cx + half, cy + half, crossPaint)
+      canvas.drawLine(cx + half, cy - half, cx - half, cy + half, crossPaint)
     }
   }
 

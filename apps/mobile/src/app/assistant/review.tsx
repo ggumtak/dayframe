@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
@@ -9,7 +9,7 @@ import { Button, Chip, EmptyState, Icon, IconButton, type IconName, Loading, Txt
 import { useFocusSessions } from '@/data/focus';
 import { useHabitDetails, useHabits } from '@/data/habits';
 import { nextPosition, useProjects, useTaskActions, useTasks } from '@/data/tasks';
-import { runAi } from '@/features/ai/client';
+import { type AiResult, runAi } from '@/features/ai/client';
 import { AiErrorView, AiLoading, AiScreen, ErrorDetail, KeyGate, UsageLine } from '@/features/ai/components';
 import { AI_ERROR_TEXT, type AiErrorKind } from '@/features/ai/errors';
 import { type CachedReview, readCachedReview, saveCachedReview } from '@/features/ai/prefs';
@@ -27,6 +27,7 @@ import {
   deviceTimeZone, formatDate, formatMinutes, formatTime, instantFor, logicalDayStart, logicalToday, Temporal,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { registerAccountStoreReset } from '@/lib/localStore';
 import type { TaskCompletion } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
@@ -78,6 +79,15 @@ function formatGeneratedAt(
   }
 }
 
+const REVIEW_CHANNEL = 'review';
+const EMPTY_ADDED_SET: ReadonlySet<string> = new Set();
+
+let latestGeneratedReview: { result: AiResult<WeeklyReview>; entry: CachedReview } | null = null;
+
+registerAccountStoreReset(() => {
+  latestGeneratedReview = null;
+});
+
 /** 주간 돌아보기: the last seven days read back as a short card; the last one is kept so reopening costs nothing. */
 export default function Review() {
   const { colors } = useTheme();
@@ -87,11 +97,13 @@ export default function Review() {
   const range = reviewRange(logicalNow);
   const flow = useTaskFlow();
   const taskActions = useTaskActions();
-  const request = useAiRequest<WeeklyReview>();
+  const request = useAiRequest<WeeklyReview>(REVIEW_CHANNEL);
+  const { state } = request;
+  const freshEntry = state.status === 'done' && latestGeneratedReview?.result === state.result
+    ? latestGeneratedReview.entry
+    : null;
   const [cached, setCached] = useState<CachedReview | null | undefined>(undefined);
-  const [added, setAdded] = useState<Set<string>>(new Set());
-  // Prevents a late cold-load hydration read from overwriting a freshly generated review.
-  const freshSavedRef = useRef(false);
+  const [addedState, setAddedState] = useState<{ key: string | null; ids: Set<string> }>({ key: null, ids: new Set() });
 
   const from = logicalDayStart(Temporal.PlainDate.from(range.from), zone, dayStartHour).toString();
   const completions = useQuery({
@@ -110,7 +122,7 @@ export default function Review() {
   useEffect(() => {
     let active = true;
     void readCachedReview().then((value) => {
-      if (!active || freshSavedRef.current) return;
+      if (!active) return;
       // Stored data is checked like a fresh reply: an older or damaged entry is dropped, not shown.
       const validRange = Boolean(value?.range && parseIsoDate(value.range.from) && parseIsoDate(value.range.to));
       const review = value && validRange ? parseReview({
@@ -148,16 +160,31 @@ export default function Review() {
       completionRows = refetched.data;
     }
     const freshFacts = buildFacts(completionRows);
-    const result = await request.run((signal) => runAi({
-      feature: 'review', system: REVIEW_SYSTEM, user: reviewUser(nowContext(Temporal.Now.instant(), zone, dayStartHour), freshFacts),
-      schema: reviewSchema(), effort: 'medium', signal,
-    }));
-    if (!result) return;
-    const entry: CachedReview = { range, createdAt: new Date().toISOString(), model: result.model, usage: result.usage, review: result.data };
-    freshSavedRef.current = true;
-    saveCachedReview(entry);
-    setCached(entry);
-    setAdded(new Set());
+    const snapshotRange = range;
+    await request.run(async (signal) => {
+      const res = await runAi({
+        feature: 'review', system: REVIEW_SYSTEM, user: reviewUser(nowContext(Temporal.Now.instant(), zone, dayStartHour), freshFacts),
+        schema: reviewSchema(), effort: 'medium', signal,
+      });
+      const entry: CachedReview = {
+        range: snapshotRange, createdAt: new Date().toISOString(), model: res.model, usage: res.usage, review: res.data,
+      };
+      saveCachedReview(entry);
+      latestGeneratedReview = { result: res, entry };
+      return res;
+    });
+  };
+
+  // Preserve an existing good review when a retry fails instead of wiping it out.
+  const shown = freshEntry ?? cached ?? null;
+  const shownKey = shown?.createdAt ?? null;
+  const added = addedState.key === shownKey ? addedState.ids : EMPTY_ADDED_SET;
+
+  const setAdded = (updater: (current: Set<string>) => Set<string>) => {
+    setAddedState((prev) => {
+      const base = prev.key === shownKey ? prev.ids : new Set<string>();
+      return { key: shownKey, ids: updater(base) };
+    });
   };
 
   const addTask = (key: string, title: string) => {
@@ -187,10 +214,7 @@ export default function Review() {
     });
   };
 
-  const { state } = request;
   const focusTotal = facts.focus.reduce((sum, day) => sum + day.minutes, 0);
-  // Preserve an existing good review when a retry fails instead of wiping it out.
-  const shown = cached ?? null;
   const stale = shown && (shown.range.to !== range.to);
   const completionsUnavailable = !completions.isSuccess && !completions.isLoading;
 
@@ -214,8 +238,8 @@ export default function Review() {
   );
 
   let body;
-  if (cached === undefined) body = <Loading />;
-  else if (state.status === 'loading') body = <AiLoading message="지난 7일의 기록을 정리하고 있습니다" onCancel={request.cancel} />;
+  if (state.status === 'loading') body = <AiLoading message="지난 7일의 기록을 정리하고 있습니다" onCancel={request.cancel} />;
+  else if (!shown && cached === undefined) body = <Loading />;
   else if (state.status === 'error' && !shown) body = <AiErrorView kind={state.kind} detail={state.detail} onRetry={() => void make()} />;
   else if (shown) {
     const { review } = shown;

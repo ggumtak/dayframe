@@ -149,3 +149,36 @@ test('auto-scroll stops at the ends of the content', () => {
   assert.equal(nextScroll(300, 14, 600), 314);
   assert.equal(nextScroll(0, 14, 0), 0); // nothing to scroll
 });
+
+test('minSlot = 1 keeps rows below a leading section header while allowing entry into empty groups', () => {
+  // [0: H:아침(36), 1: H:오후(36), 2: HabitA(56), 3: H:저녁(36)]
+  const grouped = [36, 36, 56, 36];
+  // Dragging HabitA (index 2) up past H:오후 (index 1) lands in slot 1 (inside empty 아침).
+  assert.equal(slotFor(grouped, 2, grouped.length, -20, 1), 1);
+  // Dragging far upward still clamps at slot 1, never crossing above H:아침 (slot 0).
+  assert.equal(slotFor(grouped, 2, grouped.length, -500, 1), 1);
+  // Dragging HabitA (index 2) down past H:저녁 (index 3) lands in slot 3 (inside 저녁).
+  assert.equal(slotFor(grouped, 2, grouped.length, 20, 1), 3);
+
+  // First habit right under H:아침 ([0: H:아침, 1: HabitA, 2: H:오후, 3: H:저녁]) cannot cross above slot 1.
+  const firstMorning = [36, 56, 36, 36];
+  assert.equal(slotFor(firstMorning, 1, firstMorning.length, -200, 1), 1);
+  assert.equal(slotFor(firstMorning, 1, firstMorning.length, 20, 1), 2);
+  assert.equal(slotFor(firstMorning, 1, firstMorning.length, 36 + 20, 1), 3);
+
+  // clampDragOffset respects minSlot = 1.
+  assert.equal(clampDragOffset(grouped, 2, grouped.length, -500, DRAG_BOUND_OVERSHOOT, 1), -36 - DRAG_BOUND_OVERSHOOT);
+  assert.equal(clampDragOffset(firstMorning, 1, firstMorning.length, -500, DRAG_BOUND_OVERSHOOT, 1), -DRAG_BOUND_OVERSHOOT);
+  assert.equal(clampDragOffset(firstMorning, 1, firstMorning.length, 500, DRAG_BOUND_OVERSHOOT, 1), 36 + 36 + DRAG_BOUND_OVERSHOOT);
+
+  // isListBoundaryReached treats minSlot as the top boundary for auto-scroll.
+  assert.equal(isListBoundaryReached({
+    step: -8, slot: 1, count: 4, rawDistance: -100, minOffset: -60, maxOffset: 100,
+    boundarySlotY: 200, top: 100, bottom: 460, margin: 88, minSlot: 1,
+  }), true);
+  assert.equal(isListBoundaryReached({
+    step: -8, slot: 2, count: 4, rawDistance: -100, minOffset: -60, maxOffset: 100,
+    boundarySlotY: 200, top: 100, bottom: 460, margin: 88, minSlot: 1,
+  }), false);
+});
+

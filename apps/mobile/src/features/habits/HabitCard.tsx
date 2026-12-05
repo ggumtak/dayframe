@@ -1,26 +1,30 @@
 import { router } from 'expo-router';
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
-import { Button, Divider, Icon, IconButton, Row, Sheet, Txt, useOnCard } from '@/components/ui';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { useSortableRow } from '@/components/SortableList';
+import { Button, Divider, Icon, IconButton, Row, SelectBox, Sheet, Txt, useOnCard } from '@/components/ui';
 import { useHabitActions } from '@/data/habits';
+import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { onWeekday } from '@/features/dayType/model';
+import { useReminderOverrides } from '@/features/reminders/overrides';
 import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog, HabitLogStatus, HabitStats } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { radius, space, useTheme } from '@/theme';
+import { radius, space, useMotion, useTheme } from '@/theme';
 
 import { WAKE } from './chain';
 import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn } from './checkIn';
 import { habitLook, startDateLabel } from './display';
 import { dayMet, dayState, dayTarget, logsByDate, outsideHabit, periodProgress, weekDates } from './goal';
-import type { HabitMeta } from './habitMeta';
+import { getHabitMetaMap, type HabitMeta } from './habitMeta';
 import { weekdaysLabel } from './schedule';
 
 const SIZE = 52;
@@ -62,8 +66,35 @@ export function HabitAdjustSheet({
   showNavigation?: boolean;
 }) {
   const { colors } = useTheme();
+  const { sheetDuration } = useMotion();
   const { dayStartHour } = usePersonalPrefs();
+  const reminderOverrides = useReminderOverrides();
   const actions = useHabitActions();
+  const [deleteTarget, setDeleteTarget] = useState<Habit | null>(null);
+  const deleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (deleteTimerRef.current) {
+      clearTimeout(deleteTimerRef.current);
+      deleteTimerRef.current = null;
+    }
+  }, []);
+
+  const requestDelete = () => {
+    if (!habit) return;
+    const target = habit;
+    haptic.warning();
+    onClose();
+    if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
+    if (sheetDuration > 0) {
+      deleteTimerRef.current = setTimeout(() => {
+        deleteTimerRef.current = null;
+        setDeleteTarget(target);
+      }, sheetDuration + 20);
+    } else {
+      requestAnimationFrame(() => setDeleteTarget(target));
+    }
+  };
+
   const isMultiDaily = !!habit && habit.cadence === 'daily' && habit.target_count > 1;
   const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
   const isExcused = todayLog?.status === 'skipped' || todayLog?.status === 'frozen';
@@ -160,112 +191,146 @@ export function HabitAdjustSheet({
   const sheetTitle = habit ? (dateLabel === '오늘' ? habit.name : `${habit.name} · ${dateLabel}`) : undefined;
 
   return (
-    <Sheet visible={visible && !!habit} onClose={onClose} title={sheetTitle}>
-      {habit ? (
-        <View>
-          {isMultiDaily ? (
-            <View style={{ gap: space.sm, paddingBottom: space.sm }}>
-              <View style={[styles.stepperBox, { backgroundColor: colors.surfaceMuted }]}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="기록 1회 줄이기"
-                  accessibilityState={{ disabled: todayCount <= 0 }}
-                  disabled={todayCount <= 0}
-                  hitSlop={6}
-                  onPress={() => bump(-1)}
-                  style={({ pressed }) => [
-                    styles.stepperBtn,
-                    {
-                      backgroundColor: colors.surface,
-                      opacity: todayCount <= 0 ? 0.35 : pressed ? 0.7 : 1,
-                    },
-                  ]}>
-                  <Icon name="minus" size={20} color={todayCount <= 0 ? colors.textFaint : colors.text} />
-                </Pressable>
-                <View style={{ alignItems: 'center', flex: 1, gap: 2 }}>
-                  <Txt variant="title" tabular>{todayCount} / {habit.target_count}</Txt>
-                  {isExcused ? (
-                    <Txt variant="caption" tone="muted">
-                      {todayLog?.status === 'skipped' ? '건너뜀' : '쉬어감'}
-                    </Txt>
-                  ) : null}
+    <>
+      <Sheet visible={visible && !!habit} onClose={onClose} title={sheetTitle}>
+        {habit ? (
+          <View>
+            {isMultiDaily ? (
+              <View style={{ gap: space.sm, paddingBottom: space.sm }}>
+                <View style={[styles.stepperBox, { backgroundColor: colors.surfaceMuted }]}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="기록 1회 줄이기"
+                    accessibilityState={{ disabled: todayCount <= 0 }}
+                    disabled={todayCount <= 0}
+                    hitSlop={6}
+                    onPress={() => bump(-1)}
+                    style={({ pressed }) => [
+                      styles.stepperBtn,
+                      {
+                        backgroundColor: colors.surface,
+                        opacity: todayCount <= 0 ? 0.35 : pressed ? 0.7 : 1,
+                      },
+                    ]}>
+                    <Icon name="minus" size={20} color={todayCount <= 0 ? colors.textFaint : colors.text} />
+                  </Pressable>
+                  <View style={{ alignItems: 'center', flex: 1, gap: 2 }}>
+                    <Txt variant="title" tabular>{todayCount} / {habit.target_count}</Txt>
+                    {isExcused ? (
+                      <Txt variant="caption" tone="muted">
+                        {todayLog?.status === 'skipped' ? '건너뜀' : '쉬어감'}
+                      </Txt>
+                    ) : null}
+                  </View>
+                  <IconButton
+                    name="plus"
+                    label="기록 1회 늘리기"
+                    onPress={() => bump(1)}
+                    color={colors.text}
+                    style={{ backgroundColor: colors.surface }}
+                  />
                 </View>
-                <IconButton
-                  name="plus"
-                  label="기록 1회 늘리기"
-                  onPress={() => bump(1)}
-                  color={colors.text}
-                  style={{ backgroundColor: colors.surface }}
-                />
+                <View style={{ flexDirection: 'row', gap: space.sm }}>
+                  <Button
+                    label="목표 채우기"
+                    kind="secondary"
+                    icon="check"
+                    disabled={todayCount >= habit.target_count}
+                    onPress={() => {
+                      haptic.success();
+                      commit('completed', habit.target_count, `‘${habit.name}’ ${dateLabel} 목표(${habit.target_count}회)를 채웠습니다.`);
+                    }}
+                    style={{ flex: 1, minHeight: 42 }}
+                  />
+                  <Button
+                    label="초기화"
+                    kind="secondary"
+                    icon="rotate-ccw"
+                    disabled={!todayLog}
+                    onPress={() => mark(null)}
+                    style={{ flex: 1, minHeight: 42 }}
+                  />
+                </View>
+                <Divider style={{ marginTop: space.xs }} />
               </View>
-              <View style={{ flexDirection: 'row', gap: space.sm }}>
-                <Button
-                  label="목표 채우기"
-                  kind="secondary"
-                  icon="check"
-                  disabled={todayCount >= habit.target_count}
+            ) : null}
+
+            {showNavigation ? (
+              <>
+                <Row
+                  icon="clock"
+                  label="집중 시작"
                   onPress={() => {
-                    haptic.success();
-                    commit('completed', habit.target_count, `‘${habit.name}’ ${dateLabel} 목표(${habit.target_count}회)를 채웠습니다.`);
+                    haptic.tap();
+                    onClose();
+                    router.navigate({
+                      pathname: '/focus',
+                      params: { habitId: habit.id, title: habit.name, autostart: '1', at: String(Date.now()) },
+                    });
                   }}
-                  style={{ flex: 1, minHeight: 42 }}
                 />
-                <Button
-                  label="초기화"
-                  kind="secondary"
-                  icon="rotate-ccw"
-                  disabled={!todayLog}
-                  onPress={() => mark(null)}
-                  style={{ flex: 1, minHeight: 42 }}
+                <Row
+                  icon="maximize-2"
+                  label="자세히 보기"
+                  onPress={() => {
+                    haptic.tap();
+                    onClose();
+                    router.push({ pathname: '/habit/[id]', params: { id: habit.id } });
+                  }}
                 />
-              </View>
-              <Divider style={{ marginTop: space.xs }} />
-            </View>
-          ) : null}
+                <Row
+                  icon="copy"
+                  label="습관 복사"
+                  detail="다른 시간대·날에 붙여넣기"
+                  onPress={() => {
+                    onClose();
+                    copyHabitsToClipboard([habit], getHabitMetaMap(), (id) => reminderOverrides.habits[id] ?? null);
+                  }}
+                />
+                <Divider />
+              </>
+            ) : null}
 
-          {showNavigation ? (
-            <>
-              <Row
-                icon="clock"
-                label="집중 시작"
-                onPress={() => {
-                  haptic.tap();
-                  onClose();
-                  router.navigate({
-                    pathname: '/focus',
-                    params: { habitId: habit.id, title: habit.name, autostart: '1', at: String(Date.now()) },
-                  });
-                }}
-              />
-              <Row
-                icon="maximize-2"
-                label="자세히 보기"
-                onPress={() => {
-                  haptic.tap();
-                  onClose();
-                  router.push({ pathname: '/habit/[id]', params: { id: habit.id } });
-                }}
-              />
-              <Divider />
-            </>
-          ) : null}
-
-          <Row
-            icon="skip-forward"
-            label="건너뛰기"
-            trailing={todayLog?.status === 'skipped' ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
-            onPress={() => mark('skipped')}
-          />
-          <Row
-            icon="pause-circle"
-            label="쉬어가기"
-            trailing={todayLog?.status === 'frozen' ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
-            onPress={() => mark('frozen')}
-          />
-          {!isMultiDaily && todayLog ? <Row icon="rotate-ccw" label="기록 지우기" onPress={() => mark(null)} /> : null}
-        </View>
-      ) : null}
-    </Sheet>
+            <Row
+              icon="pause-circle"
+              label="쉬어가기"
+              detail="연속 기록·달성률 모두 유지"
+              trailing={todayLog?.status === 'frozen' ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
+              onPress={() => mark('frozen')}
+            />
+            <Row
+              icon="skip-forward"
+              label="건너뛰기"
+              detail="달성률 제외 · 연속 기록은 초기화"
+              trailing={todayLog?.status === 'skipped' ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
+              onPress={() => mark('skipped')}
+            />
+            {!isMultiDaily && todayLog ? <Row icon="rotate-ccw" label="기록 지우기" onPress={() => mark(null)} /> : null}
+            {showNavigation ? (
+              <>
+                <Divider />
+                <Row icon="trash-2" label="삭제" tone="danger" onPress={requestDelete} />
+              </>
+            ) : null}
+          </View>
+        ) : null}
+      </Sheet>
+      <ConfirmSheet
+        visible={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        title="습관을 삭제할까요?"
+        message={deleteTarget ? `‘${deleteTarget.name}’의 기록이 모두 사라지며 되돌릴 수 없습니다.` : ''}
+        confirmLabel="삭제"
+        confirmKind="danger"
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          actions.remove(target.id);
+          showToast(`‘${target.name}’ 습관을 삭제했습니다.`);
+        }}
+      />
+    </>
   );
 }
 
@@ -317,7 +382,10 @@ function CheckIn({ progress, target, done, onPress, onLongPress, label }: {
  * `date` (today in the habit's time zone, passed by the screen) rolls over, so a check-in always lands on
  * the current day.
  */
-export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, date, focused, isLast, sharedName, parentName, indented }: {
+export const HabitCard = memo(function HabitCard({
+  habit, logs, stats, meta, date, focused, isLast, sharedName, parentName, indented,
+  selectable, selected, onToggleSelect, part = 'all',
+}: {
   habit: Habit; logs: HabitLog[]; stats?: HabitStats; meta?: HabitMeta; date?: string; focused?: boolean;
   /** The last of its card: no hairline under it. */
   isLast?: boolean;
@@ -327,9 +395,20 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
   parentName?: string;
   /** True when directly following its parent inside the same card: subtle title indent. */
   indented?: boolean;
+  /** Selection mode for batch habit actions. */
+  selectable?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (habit: Habit) => void;
+  /**
+   * Renders the full card (`all`), just the draggable header (`header`), or just the 7-day strip (`weekStrip`) so
+   * `SortableList` can place `weekStrip` in `renderDetail` (long-pressing a day square checks that day without
+   * conflicting with row drag-reorder).
+   */
+  part?: 'all' | 'header' | 'weekStrip';
 }) {
   const { colors } = useTheme();
   const onCard = useOnCard();
+  const { pressBlocked } = useSortableRow();
   const prefs = usePersonalPrefs();
   const actions = useHabitActions();
   const [menu, setMenu] = useState(false);
@@ -357,7 +436,9 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
   const chainText = meta?.after === WAKE ? '기상 후' : parentName ? `↳ ${parentName} 다음` : '';
   const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
   const durationText = pomodoro
-    ? `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
+    ? (pomodoro.subjects && pomodoro.subjects.length >= 2
+      ? `${pomodoro.focus}/${pomodoro.rest} 교차 (${pomodoro.subjects.length}과목)`
+      : `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`)
     : meta?.minutes
       ? minutesLabel(meta.minutes)
       : '';
@@ -369,7 +450,18 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
     sharedName ? startDateLabel(habit.start_date, day.year) : '',
   ].filter(Boolean).join(' · ');
 
+  const openOrToggleSelect = () => {
+    if (pressBlocked()) return;
+    if (selectable) {
+      haptic.tap();
+      onToggleSelect?.(habit);
+      return;
+    }
+    router.push({ pathname: '/habit/[id]', params: { id: habit.id } });
+  };
+
   const checkIn = () => {
+    if (pressBlocked()) return;
     // Protect completed multi-count habits from accidental wipe to 0: open the adjust sheet instead.
     if (isMultiDaily && done) {
       haptic.tap();
@@ -387,16 +479,118 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
     });
   };
 
+  const highlightBg = selectable && selected
+    ? { backgroundColor: colors.accentSoft }
+    : focused
+      ? { backgroundColor: colors.surfaceMuted }
+      : undefined;
+
+  const weekStripNode = (
+    <View style={styles.weekStrip} pointerEvents={selectable ? 'none' : 'auto'}>
+      {week.map((item) => {
+        const log = byDate.get(item.toString());
+        const outside = outsideHabit(habit, item, day);
+        const isToday = item.equals(day);
+        // A weekday it is not set for (요일 지정) is quiet, not a miss; it can still be logged.
+        const unscheduled = !outside && !log && !onWeekday(meta?.weekdays, item.toString());
+        // A day short of a daily goal (2 of 4) is lighter than a day that met it.
+        const state = dayState(habit, log);
+        const met = state === 'met';
+        // One accent ramp: met is full accent, partial lighter; frozen soft accent border, skipped dashed muted outline.
+        const fill = met
+          ? colors.accent
+          : state === 'partial'
+            ? colors.accentRamp[1]
+            : state === 'frozen'
+              ? colors.accentSoft
+              : state === 'skipped'
+                ? 'transparent'
+                : colors.surfaceMuted;
+        const dotBorder = isToday
+          ? { borderWidth: 1.5, borderColor: colors.text }
+          : state === 'skipped'
+            ? { borderWidth: 1.5, borderStyle: 'dashed' as const, borderColor: colors.control }
+            : state === 'frozen'
+              ? { borderWidth: 1, borderColor: colors.accentRamp[1] }
+              : null;
+        // Single tap opens 습관 상세 (prevents accidental toggles); long press toggles that day's record directly.
+        return (
+          <Pressable
+            key={item.toString()}
+            disabled={!!selectable}
+            hitSlop={DAY_CELL_HIT_SLOP}
+            delayLongPress={320}
+            accessibilityRole="button"
+            accessibilityLabel={`${habit.name} ${item.month}월 ${item.day}일 ${met ? '완료됨' : '미완료'}`}
+            accessibilityHint={outside ? undefined : '길게 눌러 이 날짜의 기록을 남기거나 지울 수 있습니다'}
+            onPress={openOrToggleSelect}
+            onLongPress={outside ? undefined : () => {
+              if (pressBlocked()) return;
+              haptic.medium();
+              const prevStatus = log?.status ?? null;
+              const prevCount = log?.count ?? 0;
+              const targetDate = item.toString();
+              actions.setLog({
+                habitId: habit.id, date: targetDate, status: met ? null : 'completed', count: met ? 0 : weekly ? 1 : habit.target_count,
+              });
+              const dateText = isToday ? '오늘' : `${item.month}월 ${item.day}일`;
+              showHabitUndoToast(`${dateText} 기록을 ${met ? '지웠습니다.' : '남겼습니다.'}`, () => {
+                actions.setLog({ habitId: habit.id, date: targetDate, status: prevStatus, count: prevCount });
+              });
+            }}
+            style={({ pressed }) => [styles.dayCell, { opacity: outside ? 0.35 : pressed ? 0.65 : unscheduled ? 0.5 : 1 }]}>
+            <View style={[styles.dot, { backgroundColor: fill }, dotBorder]}>
+              {log?.status === 'frozen' ? <Icon name="pause" size={10} color={colors.accentText} /> : null}
+              {log?.status === 'skipped' ? <Icon name="minus" size={10} color={colors.textMuted} /> : null}
+            </View>
+            <Txt variant="caption" tone={isToday ? 'default' : 'faint'} style={isToday ? styles.todayLabel : undefined}>
+              {weekdayName(item)}
+            </Txt>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  if (part === 'weekStrip') {
+    return (
+      <Pressable
+        accessibilityRole={selectable ? 'checkbox' : 'button'}
+        accessibilityState={selectable ? { checked: !!selected } : undefined}
+        accessibilityLabel={selectable ? habit.name : habit.name + ' 자세히 보기'}
+        onPress={openOrToggleSelect}>
+        <View
+          style={[
+            styles.weekStripFoot,
+            { borderBottomColor: colors.border },
+            onCard && styles.onCard,
+            selectable && styles.weekStripSelectIndent,
+            isLast && { borderBottomWidth: 0 },
+            highlightBg,
+          ]}>
+          {weekStripNode}
+        </View>
+      </Pressable>
+    );
+  }
+
   return (
     <>
       <Pressable
-        accessibilityRole="button" accessibilityLabel={habit.name + ' 자세히 보기'}
-        onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })}>
+        accessibilityRole={selectable ? 'checkbox' : 'button'}
+        accessibilityState={selectable ? { checked: !!selected } : undefined}
+        accessibilityLabel={selectable ? habit.name : habit.name + ' 자세히 보기'}
+        onPress={openOrToggleSelect}>
         <View
           style={[
-            styles.card, { borderBottomColor: colors.border }, onCard && styles.onCard, isLast && { borderBottomWidth: 0 },
-            focused && { backgroundColor: colors.surfaceMuted },
+            styles.card,
+            part === 'header' && styles.cardSplitTop,
+            { borderBottomColor: colors.border },
+            onCard && styles.onCard,
+            (isLast || part === 'header') && { borderBottomWidth: 0 },
+            highlightBg,
           ]}>
+          {selectable ? <SelectBox selected={!!selected} size={22} /> : null}
           <View style={styles.leftCol}>
             <View style={{ gap: 4 }}>
               <View style={[styles.titleRow, indented && styles.indented]}>
@@ -438,75 +632,22 @@ export const HabitCard = memo(function HabitCard({ habit, logs, stats, meta, dat
                 </Txt>
               ) : null}
             </View>
-            <View style={styles.weekStrip}>
-              {week.map((item) => {
-                const log = byDate.get(item.toString());
-                const outside = outsideHabit(habit, item, day);
-                const isToday = item.equals(day);
-                // A weekday it is not set for (요일 지정) is quiet, not a miss; it can still be logged.
-                const unscheduled = !outside && !log && !onWeekday(meta?.weekdays, item.toString());
-                // A day short of a daily goal (2 of 4) is lighter than a day that met it.
-                const state = dayState(habit, log);
-                const met = state === 'met';
-                // One accent ramp: met is full accent, partial lighter; frozen soft accent border, skipped dashed muted outline.
-                const fill = met
-                  ? colors.accent
-                  : state === 'partial'
-                    ? colors.accentRamp[1]
-                    : state === 'frozen'
-                      ? colors.accentSoft
-                      : state === 'skipped'
-                        ? 'transparent'
-                        : colors.surfaceMuted;
-                const dotBorder = isToday
-                  ? { borderWidth: 1.5, borderColor: colors.text }
-                  : state === 'skipped'
-                    ? { borderWidth: 1.5, borderStyle: 'dashed' as const, borderColor: colors.control }
-                    : state === 'frozen'
-                      ? { borderWidth: 1, borderColor: colors.accentRamp[1] }
-                      : null;
-                // Tapping a day sets or clears its record, so a forgotten yesterday is fixed right here.
-                return (
-                  <Pressable
-                    key={item.toString()} disabled={outside} hitSlop={DAY_CELL_HIT_SLOP}
-                    accessibilityRole="button" accessibilityLabel={`${item.month}월 ${item.day}일 ${met ? '기록 지우기' : '기록하기'}`}
-                    onPress={() => {
-                      haptic.light();
-                      const prevStatus = log?.status ?? null;
-                      const prevCount = log?.count ?? 0;
-                      const targetDate = item.toString();
-                      actions.setLog({
-                        habitId: habit.id, date: targetDate, status: met ? null : 'completed', count: met ? 0 : weekly ? 1 : habit.target_count,
-                      });
-                      const dateText = isToday ? '오늘' : `${item.month}월 ${item.day}일`;
-                      showHabitUndoToast(`${dateText} 기록을 ${met ? '지웠습니다.' : '남겼습니다.'}`, () => {
-                        actions.setLog({ habitId: habit.id, date: targetDate, status: prevStatus, count: prevCount });
-                      });
-                    }}
-                    style={({ pressed }) => [styles.dayCell, { opacity: outside ? 0.35 : pressed ? 0.6 : unscheduled ? 0.5 : 1 }]}>
-                    <View style={[styles.dot, { backgroundColor: fill }, dotBorder]}>
-                      {log?.status === 'frozen' ? <Icon name="pause" size={10} color={colors.accentText} /> : null}
-                      {log?.status === 'skipped' ? <Icon name="minus" size={10} color={colors.textMuted} /> : null}
-                    </View>
-                    <Txt variant="caption" tone={isToday ? 'default' : 'faint'} style={isToday ? styles.todayLabel : undefined}>
-                      {weekdayName(item)}
-                    </Txt>
-                  </Pressable>
-                );
-              })}
-            </View>
+            {part === 'all' ? weekStripNode : null}
           </View>
-          <CheckIn
-            progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
-            onLongPress={() => {
-              haptic.medium();
-              setMenu(true);
-            }}
-            label={checkInLabel(habit, done, weeklyGoalMet)} />
+          {selectable ? null : (
+            <CheckIn
+              progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
+              onLongPress={() => {
+                if (pressBlocked()) return;
+                haptic.medium();
+                setMenu(true);
+              }}
+              label={checkInLabel(habit, done, weeklyGoalMet)} />
+          )}
         </View>
       </Pressable>
       <HabitAdjustSheet
-        visible={menu}
+        visible={!selectable && menu}
         onClose={() => setMenu(false)}
         habit={habit}
         date={activeDate}
@@ -520,6 +661,16 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, paddingHorizontal: space.xs,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  cardSplitTop: {
+    paddingBottom: space.xs,
+  },
+  weekStripFoot: {
+    paddingTop: space.xs, paddingBottom: space.md, paddingHorizontal: space.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  weekStripSelectIndent: {
+    paddingLeft: space.lg + 22 + space.md,
   },
   // Inside the 습관 card: the card's own inset instead of the page's.
   onCard: { paddingHorizontal: space.lg },

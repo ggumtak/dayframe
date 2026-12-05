@@ -42,17 +42,25 @@ export const TAP_GUARD_MS = 180;
 
 /**
  * The slot a row at `index` would land in after moving `translation` dp: walk outward from its own slot, crossing a
- * neighbour once past that neighbour's midpoint.
+ * neighbour once past that neighbour's midpoint. Never moves above `minSlot` (e.g. `1` when index 0 is a non-draggable
+ * leading section header).
  */
-export function slotFor(sizes: readonly number[], index: number, count: number, translation: number): number {
+export function slotFor(
+  sizes: readonly number[],
+  index: number,
+  count: number,
+  translation: number,
+  minSlot = 0,
+): number {
+  const floor = Math.max(0, Math.min(minSlot, Math.max(0, count - 1)));
   let slot = index;
   let travelled = 0;
   if (translation > 0) {
     while (slot < count - 1 && translation > travelled + (sizes[slot + 1] ?? 0) / 2) travelled += sizes[++slot] ?? 0;
   } else {
-    while (slot > 0 && -translation > travelled + (sizes[slot - 1] ?? 0) / 2) travelled += sizes[--slot] ?? 0;
+    while (slot > floor && -translation > travelled + (sizes[slot - 1] ?? 0) / 2) travelled += sizes[--slot] ?? 0;
   }
-  return slot;
+  return Math.max(floor, slot);
 }
 
 /** How far (dp) the row at `index` travels to rest exactly in `slot`. */
@@ -63,16 +71,18 @@ export function settleDistance(sizes: readonly number[], index: number, slot: nu
   return distance;
 }
 
-/** Clamps a lifted row's visual vertical offset around `[settleDistance(0) - overshoot, settleDistance(count - 1) + overshoot]`. */
+/** Clamps a lifted row's visual vertical offset around `[settleDistance(minSlot) - overshoot, settleDistance(count - 1) + overshoot]`. */
 export function clampDragOffset(
   sizes: readonly number[],
   index: number,
   count: number,
   distance: number,
   overshoot = DRAG_BOUND_OVERSHOOT,
+  minSlot = 0,
 ): number {
   if (count <= 0) return 0;
-  const min = settleDistance(sizes, index, 0) - overshoot;
+  const floor = Math.max(0, Math.min(minSlot, count - 1));
+  const min = settleDistance(sizes, index, floor) - overshoot;
   const max = settleDistance(sizes, index, count - 1) + overshoot;
   return Math.max(min, Math.min(max, distance));
 }
@@ -174,12 +184,12 @@ export function edgeScrollStep(y: number, top: number, bottom: number, zone = ED
 }
 
 /**
- * True when auto-scroll in `step`'s direction should stop because the dragged row has already reached slot 0 or
- * `count - 1` AND that boundary slot is already cleanly inside the viewport (preventing scrolling far past the list
- * into sibling cards like 지난 일 or 완료).
+ * True when auto-scroll in `step`'s direction should stop because the dragged row has already reached `minSlot` (default
+ * `0`) or `count - 1` AND that boundary slot is already cleanly inside the viewport (preventing scrolling far past the
+ * list into sibling cards like 지난 일 or 완료).
  */
 export function isListBoundaryReached({
-  step, slot, count, rawDistance, minOffset, maxOffset, boundarySlotY, top, bottom, margin,
+  step, slot, count, rawDistance, minOffset, maxOffset, boundarySlotY, top, bottom, margin, minSlot = 0,
 }: {
   step: number;
   slot: number;
@@ -191,11 +201,13 @@ export function isListBoundaryReached({
   top: number;
   bottom: number;
   margin: number;
+  minSlot?: number;
 }): boolean {
-  if (step < 0 && slot === 0) {
+  const floor = Math.max(0, Math.min(minSlot, Math.max(0, count - 1)));
+  if (step < 0 && slot <= floor) {
     return rawDistance <= minOffset && boundarySlotY >= top + margin;
   }
-  if (step > 0 && slot === count - 1) {
+  if (step > 0 && slot >= count - 1) {
     return rawDistance >= maxOffset && boundarySlotY <= bottom - margin;
   }
   return false;

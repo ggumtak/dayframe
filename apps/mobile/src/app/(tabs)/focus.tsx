@@ -1,7 +1,7 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Keyboard, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput,
+  BackHandler, Keyboard, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput,
   useWindowDimensions, View,
 } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
@@ -9,7 +9,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import {
-  Button, Card, Chip, Divider, Header, Icon, IconButton, ProgressBar, Row, Screen, SectionCard, Segmented, Sheet, Txt,
+  Button, Card, Chip, Divider, Header, Icon, IconButton, ProgressBar, Row, Screen, SectionCard, Segmented, SelectBox, Sheet, Txt,
 } from '@/components/ui';
 import { useDeleteFocus, useFocusSessions } from '@/data/focus';
 import { periodProgress, useHabitActions, useHabitLogs, useHabits } from '@/data/habits';
@@ -30,6 +30,7 @@ import { RoutineBar } from '@/features/routineRun/RoutineBar';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { ToggleRow } from '@/features/settings/SettingsKit';
+import { toggleSelectAll, toggleSelected } from '@/features/tasks/batchUndo';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import {
@@ -236,6 +237,19 @@ export default function Focus() {
   const [showAllRecent, setShowAllRecent] = useState(false);
   const [pickedRecord, setPickedRecord] = useState<FocusSession | null>(null);
   const [confirmRecordDelete, setConfirmRecordDelete] = useState<FocusSession | null>(null);
+  const [selectedRecordIds, setSelectedRecordIds] = useState<Set<string> | null>(null);
+  const [confirmBatchRecordDelete, setConfirmBatchRecordDelete] = useState(false);
+  const selectingRecords = selectedRecordIds !== null;
+
+  useFocusEffect(useCallback(() => {
+    if (!selectingRecords) return undefined;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSelectedRecordIds(null);
+      return true;
+    });
+    return () => back.remove();
+  }, [selectingRecords]));
+  useFocusEffect(useCallback(() => () => setSelectedRecordIds(null), []));
   /**
    * The linked task just checked off here: it stays on screen as done, with 다른 할 일 연결, instead of the tab
    * jumping away.
@@ -443,6 +457,40 @@ export default function Focus() {
     () => (showAllRecent ? filteredRecent.slice(0, 30) : filteredRecent.slice(0, 5)),
     [filteredRecent, showAllRecent],
   );
+  const selectedRecords = useMemo(
+    () => (selectingRecords ? recent.filter((session) => selectedRecordIds.has(session.id)) : []),
+    [selectingRecords, recent, selectedRecordIds],
+  );
+  const allRecentSelected = selectingRecords && recent.length > 0 && selectedRecords.length === recent.length;
+
+  const enterRecordSelection = useCallback(() => {
+    haptic.tap();
+    setHistoryOpen(true);
+    if (filteredRecent.length === 0) setInspectedBarDate(null);
+    setSelectedRecordIds(new Set());
+  }, [filteredRecent.length]);
+  const clearRecordSelection = useCallback(() => {
+    setSelectedRecordIds(null);
+    setConfirmBatchRecordDelete(false);
+  }, []);
+  const toggleRecordSelect = useCallback((id: string) => {
+    haptic.tap();
+    setSelectedRecordIds((prev) => toggleSelected(prev, id));
+  }, []);
+  const toggleSelectAllRecords = useCallback(() => {
+    haptic.tap();
+    setSelectedRecordIds((prev) => toggleSelectAll(prev, recent.map((session) => session.id)));
+  }, [recent]);
+  const deleteSelectedRecords = () => {
+    if (!selectedRecords.length) return;
+    haptic.warning();
+    const targets = [...selectedRecords];
+    for (const record of targets) {
+      deleteFocus.mutate(record.id);
+    }
+    setSelectedRecordIds(null);
+    showToast(targets.length === 1 ? '집중 기록을 삭제했습니다.' : `집중 기록 ${targets.length}개를 삭제했습니다.`);
+  };
   const inspectedBar = inspectedBarDate ? weekly.days.find((bar) => bar.date === inspectedBarDate) ?? null : null;
   const canConfigure = !running && !onBreak && prefs.mode !== 'stopwatch';
 
@@ -558,7 +606,26 @@ export default function Focus() {
     },
     {
       priority: KEY_PRIORITY.screen,
-      enabled: isFocused && !configuring && !pickerOpen && !pickedRecord && !confirmCancel && !confirmComplete && !menuOpen,
+      enabled: isFocused && !configuring && !pickerOpen && !pickedRecord && !confirmCancel && !confirmComplete && !confirmRecordDelete && !confirmBatchRecordDelete && !menuOpen,
+    },
+  );
+
+  useKeyHandler(
+    (event) => {
+      if (event.editing) return false;
+      if (matchesCombo(event, 'escape')) {
+        if (!event.repeat) clearRecordSelection();
+        return true;
+      }
+      if (matchesCombo(event, 'mod+a')) {
+        if (!event.repeat) toggleSelectAllRecords();
+        return true;
+      }
+      return false;
+    },
+    {
+      priority: KEY_PRIORITY.screen + 10,
+      enabled: isFocused && selectingRecords && !configuring && !pickerOpen && !pickedRecord && !confirmCancel && !confirmComplete && !confirmRecordDelete && !confirmBatchRecordDelete && !menuOpen,
     },
   );
 
@@ -703,7 +770,10 @@ export default function Focus() {
       accessibilityState={{ expanded: historyOpen }}
       onPress={() => {
         haptic.tap();
-        setHistoryOpen((open) => !open);
+        setHistoryOpen((open) => {
+          if (open) setSelectedRecordIds(null);
+          return !open;
+        });
       }}
       style={({ pressed }) => [styles.historyHeader, pressed && { opacity: 0.7 }]}>
       <Txt variant="eyebrow" tone="muted" accessibilityRole="header">집중 기록</Txt>
@@ -721,7 +791,12 @@ export default function Focus() {
         title="집중"
         right={(
           <View style={styles.headerActions}>
-            <IconButton name="more-horizontal" label="더 보기" onPress={() => { haptic.tap(); setMenuOpen(true); }} color={colors.textMuted} />
+            <IconButton
+              name="more-horizontal"
+              label="더 보기"
+              onPress={() => { haptic.tap(); setMenuOpen(true); }}
+              color={selectingRecords ? colors.accentText : colors.textMuted}
+            />
             <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
           </View>
         )} />
@@ -1063,38 +1138,113 @@ export default function Focus() {
                 {allRecent.length > 0 ? (
                   <View style={styles.recentSection}>
                     <View style={styles.recentHeader}>
-                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">
+                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ flex: 1 }} numberOfLines={1}>
                         {inspectedBar
                           ? `${Temporal.PlainDate.from(inspectedBar.date).month}월 ${Temporal.PlainDate.from(inspectedBar.date).day}일 (${inspectedBar.weekday}) 기록`
                           : '최근 기록'}
                       </Txt>
-                      {inspectedBar ? (
+                      <View style={styles.recentHeaderActions}>
+                        {inspectedBar ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="날짜 필터 해제"
+                            hitSlop={8}
+                            onPress={() => {
+                              haptic.tap();
+                              setInspectedBarDate(null);
+                            }}>
+                            <Txt variant="caption" tone="accent" style={styles.strongText}>전체 보기</Txt>
+                          </Pressable>
+                        ) : null}
+                        {recent.length > 0 || selectingRecords ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={selectingRecords ? '선택 취소' : '집중 기록 여러 개 선택'}
+                            hitSlop={8}
+                            onPress={() => {
+                              haptic.tap();
+                              if (selectingRecords) clearRecordSelection();
+                              else setSelectedRecordIds(new Set());
+                            }}
+                            style={({ pressed }) => [styles.recentTextBtn, pressed && { opacity: 0.6 }]}>
+                            <Txt variant="caption" tone={selectingRecords ? 'accent' : 'faint'} style={styles.strongText}>
+                              {selectingRecords ? '취소' : '선택'}
+                            </Txt>
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    </View>
+                    {selectingRecords ? (
+                      <View style={[styles.selectBar, { backgroundColor: colors.surfaceMuted }]}>
+                        <Txt variant="caption" tone="muted" tabular style={styles.strongText}>
+                          {selectedRecords.length}개 선택됨
+                        </Txt>
+                        <View style={{ flex: 1 }} />
                         <Pressable
                           accessibilityRole="button"
-                          accessibilityLabel="날짜 필터 해제"
+                          accessibilityLabel={allRecentSelected ? '선택 해제' : '전체 선택'}
+                          hitSlop={8}
+                          onPress={toggleSelectAllRecords}
+                          style={({ pressed }) => [styles.recentTextBtn, pressed && { opacity: 0.6 }]}>
+                          <Txt variant="caption" tone="muted" style={styles.strongText}>
+                            {allRecentSelected ? '선택 해제' : '전체 선택'}
+                          </Txt>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`선택한 집중 기록 ${selectedRecords.length}개 삭제`}
+                          disabled={selectedRecords.length === 0}
                           hitSlop={8}
                           onPress={() => {
-                            haptic.tap();
-                            setInspectedBarDate(null);
-                          }}>
-                          <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>전체 보기</Txt>
+                            haptic.warning();
+                            setConfirmBatchRecordDelete(true);
+                          }}
+                          style={({ pressed }) => [
+                            styles.deletePill,
+                            {
+                              backgroundColor: colors.dangerSoft,
+                              opacity: selectedRecords.length === 0 ? 0.45 : pressed ? 0.7 : 1,
+                            },
+                          ]}>
+                          <Txt variant="caption" tone="danger" style={styles.strongText} tabular>
+                            {selectedRecords.length > 0 ? `${selectedRecords.length}개 삭제` : '삭제'}
+                          </Txt>
                         </Pressable>
-                      ) : null}
-                    </View>
+                      </View>
+                    ) : null}
                     {recent.length > 0 ? (
                       recent.map((session) => {
                         const seconds = sessionSeconds(session);
                         const rangeText = formatSessionTimeRange(session.started_at, session.ended_at, timeZone, personalPrefs.timeFormat);
+                        const isSelected = selectingRecords && selectedRecordIds.has(session.id);
                         return (
                           <Pressable
                             key={session.id}
-                            accessibilityRole="button"
-                            accessibilityLabel={(nameOf(session) ?? '자유 집중') + ' 기록 보기'}
-                            onPress={() => setPickedRecord(session)}
-                            style={({ pressed }) => [styles.recentRow, pressed && { opacity: 0.6 }]}>
-                            <Icon
-                              name={session.status === 'completed' ? 'check-circle' : 'x-circle'} size={18}
-                              color={session.status === 'completed' ? colors.textMuted : colors.textFaint} />
+                            accessibilityRole={selectingRecords ? 'checkbox' : 'button'}
+                            accessibilityState={selectingRecords ? { checked: isSelected } : undefined}
+                            accessibilityLabel={selectingRecords
+                              ? (nameOf(session) ?? '자유 집중')
+                              : (nameOf(session) ?? '자유 집중') + ' 기록 보기'}
+                            onPress={() => {
+                              if (selectingRecords) {
+                                toggleRecordSelect(session.id);
+                              } else {
+                                setPickedRecord(session);
+                              }
+                            }}
+                            style={({ pressed }) => [
+                              styles.recentRow,
+                              selectingRecords && styles.recentRowSelectable,
+                              isSelected && { backgroundColor: colors.accentSoft },
+                              pressed && !isSelected && { opacity: 0.6 },
+                            ]}>
+                            {selectingRecords ? (
+                              <SelectBox selected={isSelected} size={20} />
+                            ) : (
+                              <Icon
+                                name={session.status === 'completed' ? 'check-circle' : 'x-circle'} size={18}
+                                color={session.status === 'completed' ? colors.textMuted : colors.textFaint} />
+                            )}
                             <View style={{ flex: 1 }}>
                               <Txt numberOfLines={1}>{nameOf(session) ?? '자유 집중'}</Txt>
                               <Txt variant="small" tone="muted" tabular>{rangeText}</Txt>
@@ -1128,6 +1278,19 @@ export default function Focus() {
       <BreakIdeasSheet visible={editingBreakIdeas} onClose={() => setEditingBreakIdeas(false)} />
 
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
+        {selectingRecords || allRecent.length > 0 ? (
+          <Row
+            icon="check-square"
+            label={selectingRecords ? '선택 취소' : '기록 여러 개 선택'}
+            onPress={fromMenu(() => {
+              if (selectingRecords) {
+                haptic.tap();
+                clearRecordSelection();
+              } else {
+                enterRecordSelection();
+              }
+            })} />
+        ) : null}
         {canConfigure ? (
           <Row
             icon="clock" label="타이머 시간"
@@ -1346,6 +1509,13 @@ export default function Focus() {
           : '삭제한 중단 기록은 되돌릴 수 없습니다.'}
         onConfirm={() => { if (confirmRecordDelete) deleteRecord(confirmRecordDelete); }}
         onClose={() => setConfirmRecordDelete(null)} />
+
+      <ConfirmSheet
+        visible={confirmBatchRecordDelete}
+        title={selectedRecords.length === 1 ? '집중 기록을 삭제할까요?' : `선택한 집중 기록 ${selectedRecords.length}개를 삭제할까요?`}
+        message="집중 합계에서도 빠지며 되돌릴 수 없습니다."
+        onConfirm={deleteSelectedRecords}
+        onClose={() => setConfirmBatchRecordDelete(false)} />
     </Screen>
   );
 }
@@ -1414,7 +1584,29 @@ const styles = StyleSheet.create({
     gap: space.sm,
     marginBottom: space.xs,
   },
+  recentHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 0 },
+  recentTextBtn: { paddingHorizontal: 4, paddingVertical: 4 },
+  strongText: { fontWeight: '700' },
+  selectBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    borderRadius: radius.md,
+    paddingHorizontal: space.md,
+    paddingVertical: 6,
+    marginBottom: space.xs,
+  },
+  deletePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+  },
   recentRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52 },
+  recentRowSelectable: {
+    borderRadius: radius.sm,
+    paddingHorizontal: space.sm,
+    marginHorizontal: -space.sm,
+  },
   recordHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   statusBadge: {
     flexDirection: 'row',

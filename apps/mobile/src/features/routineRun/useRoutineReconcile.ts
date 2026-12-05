@@ -17,7 +17,7 @@ import { showToast } from '@/lib/toast';
 
 import guard from '../../../modules/focus-app-guard';
 import { addDone, parsePending, type PendingDone, plannedSeconds, prunePending, reconcileCheckpoint } from './pending';
-import { parseDone } from './plan';
+import { isBreakStepId, parseDone } from './plan';
 import { followAllowedApps, refreshRun } from './run';
 
 /** Device-only (never in a backup, see backup/format.ts): restoring it would record the same routines again. */
@@ -128,6 +128,10 @@ export function useRoutineReconcile(): void {
         const processed: PendingDone[] = [];
         for (let i = 0; i < initialQueue.length; i += 1) {
           let entry = initialQueue[i];
+          if (isBreakStepId(entry.id)) {
+            await writeQueue(reconcileCheckpoint(processed, initialQueue, i, Date.now())).catch(() => {});
+            continue;
+          }
           const habit = habits.find((item) => item.id === entry.id);
           // The habit is gone: drop it cleanly from the checkpoint without mutating `initialQueue`.
           if (!habit) {
@@ -163,7 +167,8 @@ export function useRoutineReconcile(): void {
         await writeQueue(prunePending(processed, Date.now())).catch(() => {});
         if (focusWritten) void queryClient.invalidateQueries({ queryKey: keys.focus });
         if (!cancelled && names.length) {
-          showToast(names.length === 1 ? `‘${names[0]}’ 루틴을 기록했어요.` : `루틴 ${names.length}개를 기록했어요.`);
+          const uniqueNames = [...new Set(names)];
+          showToast(uniqueNames.length === 1 ? `‘${uniqueNames[0]}’ 루틴을 기록했어요.` : `루틴 ${uniqueNames.length}개를 기록했어요.`);
         }
       } finally {
         busy = false;

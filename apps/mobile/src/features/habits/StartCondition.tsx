@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { Button, Chip, Divider, Icon, Row, Sheet, Txt } from '@/components/ui';
+import { Button, Divider, Icon, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import { useHabits } from '@/data/habits';
 import { DAY_KIND_LABEL, normalizeWeekdays, weekdayKind } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
@@ -16,25 +16,37 @@ import { HabitAvatar } from './HabitAvatar';
 import { HABIT_TIME_GROUPS, type HabitMeta, type HabitTimeOfDay, useHabitMetaMap } from './habitMeta';
 import { habitDisplayOrder, habitTimeGroup } from './layout';
 import { weekdayOrder, weekdayShortName, weekdaysLabel } from './schedule';
+import { isCompatibleParentDays } from './startConditionFilter';
 
-export function StartCondition({ id, time, after, onChange }: {
-  id?: string; time: HabitTimeOfDay; after?: string;
+const TIME_SEGMENT_OPTIONS = HABIT_TIME_GROUPS.map((group) => ({ value: group.key, label: group.label }));
+
+export function StartCondition(props: {
+  id?: string;
+  time: HabitTimeOfDay;
+  after?: string;
+  days?: HabitMeta['days'];
   onChange: (time: HabitTimeOfDay, after?: string) => void;
 }) {
+  const { id, time, after, onChange } = props;
   const { colors } = useTheme();
   const { data: habits } = useHabits();
   const { startOfWeek } = usePersonalPrefs();
   const links = useHabitMetaMap();
   const [picking, setPicking] = useState(false);
+  const effectiveDays = 'days' in props ? props.days : (id ? links[id]?.days : undefined);
   const all = useMemo(() => habits ?? [], [habits]);
   const known = useMemo(() => new Set(all.map((habit) => habit.id)), [all]);
-  // The habits it may start after, as the 습관 tab lists them, never itself or one that would close a loop.
+  // The habits it may start after, as the 습관 tab lists them: never itself, never a loop, and compatible with its day kind.
   const options = useMemo(
     () => habitDisplayOrder(all.filter(h => !h.archived_at), (habitId) => links[habitId], known)
-      .filter(h => h.id !== id && (!id || canFollow(id, h.id, links))),
-    [all, links, known, id],
+      .filter(h => h.id !== id
+        && (!id || canFollow(id, h.id, links))
+        && isCompatibleParentDays(effectiveDays, links[h.id]?.days)),
+    [all, links, known, id, effectiveDays],
   );
   const parent = all.find(h => h.id === after && !h.archived_at);
+  const parentDays = parent ? links[parent.id]?.days : undefined;
+  const hasDayConflict = Boolean(after && after !== WAKE && parent && !isCompatibleParentDays(effectiveDays, parentDays));
   // Two habits with one name are two rows here too: the date each began tells them apart.
   const twins = useMemo(() => sharedNameIds(options), [options]);
   const year = Temporal.Now.plainDateISO().year;
@@ -54,37 +66,39 @@ export function StartCondition({ id, time, after, onChange }: {
     .filter((group) => group.items.length > 0), [options, links, known]);
 
   const onTimePress = (key: HabitTimeOfDay) => {
-    if (after) {
-      onChange(key, undefined);
-      return;
-    }
-    if (key !== 'anytime' && time === key) {
-      onChange('anytime', undefined);
-      return;
-    }
     onChange(key, undefined);
   };
 
   const parentLook = parent ? habitLook(parent.name, links[parent.id]) : null;
-  const linkedLabel = parent
-    ? `${parentLook?.emoji ?? ''} ${parent.name} 완료 후`.trim()
-    : '연결할 루틴 다시 선택';
+  const afterDisplayLabel = !after
+    ? '없음'
+    : after === WAKE
+      ? '기상 후'
+      : parent
+        ? `${parentLook?.emoji ?? ''} ${parent.name} 완료 후`.trim()
+        : '다시 선택';
+
+  const filterCaption = effectiveDays === 'work'
+    ? '출근하는 날 · 모든 날 습관만 표시돼요'
+    : effectiveDays === 'rest'
+      ? '쉬는 날 · 모든 날 습관만 표시돼요'
+      : null;
+
+  const emptyOptionsCopy = effectiveDays === 'work'
+    ? '연결할 수 있는 출근하는 날 · 모든 날 습관이 없어요.'
+    : effectiveDays === 'rest'
+      ? '연결할 수 있는 쉬는 날 · 모든 날 습관이 없어요.'
+      : '먼저 연결할 다른 습관을 만들어 주세요.';
 
   return (
     <View style={{ gap: space.md }}>
       <View style={{ gap: space.sm }}>
         <Txt variant="eyebrow" tone="muted" accessibilityRole="header">시간대</Txt>
-        <View style={styles.chipRow}>
-          {HABIT_TIME_GROUPS.map(group => (
-            <Chip
-              key={group.key}
-              icon={group.icon}
-              label={group.label}
-              selected={resolvedTime === group.key}
-              onPress={() => onTimePress(group.key)}
-            />
-          ))}
-        </View>
+        <Segmented<HabitTimeOfDay>
+          value={resolvedTime}
+          options={TIME_SEGMENT_OPTIONS}
+          onChange={onTimePress}
+        />
         {after && after !== WAKE && parent ? (
           <Txt variant="small" tone="muted">‘{parent.name}’ 시간대를 따라요</Txt>
         ) : after === WAKE ? (
@@ -92,41 +106,84 @@ export function StartCondition({ id, time, after, onChange }: {
         ) : null}
       </View>
 
+      <Divider />
+
       <View style={{ gap: space.sm }}>
-        <Txt variant="eyebrow" tone="muted" accessibilityRole="header">이어서 시작</Txt>
-        <View style={styles.chipRow}>
-          <Chip
-            icon="zap"
-            label="기상 후"
-            selected={after === WAKE}
-            onPress={() => onChange('morning', after === WAKE ? undefined : WAKE)}
-          />
-          {after && after !== WAKE ? (
-            <>
-              <Chip
-                icon="link"
-                label={linkedLabel}
-                selected
-                onPress={() => setPicking(true)}
+        <View style={styles.chainRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`이어서 시작, ${afterDisplayLabel}`}
+            onPress={() => {
+              haptic.tap();
+              setPicking(true);
+            }}
+            style={({ pressed }) => [
+              styles.chainPressable,
+              pressed && { backgroundColor: colors.surfaceMuted },
+            ]}>
+            <View style={[styles.iconTile, { backgroundColor: hasDayConflict ? colors.dangerSoft : after ? colors.accentSoft : colors.surfaceMuted }]}>
+              <Icon
+                name="link"
+                size={16}
+                color={hasDayConflict ? colors.danger : after ? colors.accentText : colors.textMuted}
               />
-              <Chip
-                icon="x"
-                label="연결 해제"
-                accessibilityLabel="루틴 연결 해제"
-                onPress={() => onChange(resolvedTime, undefined)}
-              />
-            </>
-          ) : (
-            <Chip
-              icon="link"
-              label="다른 루틴 뒤에 연결"
-              onPress={() => setPicking(true)}
-            />
-          )}
+            </View>
+            <Txt variant="body" style={styles.chainLabel}>이어서 시작</Txt>
+            <Txt
+              variant={after ? 'smallStrong' : 'small'}
+              tone={hasDayConflict ? 'danger' : after ? 'accent' : 'muted'}
+              numberOfLines={1}
+              style={styles.chainValue}>
+              {afterDisplayLabel}
+            </Txt>
+            <Icon name="chevron-right" size={16} color={colors.textFaint} />
+          </Pressable>
+          {after ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="루틴 연결 해제"
+              hitSlop={6}
+              onPress={() => {
+                haptic.tap();
+                onChange(resolvedTime, undefined);
+              }}
+              style={({ pressed }) => [
+                styles.clearBtn,
+                { backgroundColor: pressed ? colors.border : colors.surfaceMuted },
+              ]}>
+              <Icon name="x" size={14} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
         </View>
+
+        {hasDayConflict && parent && parentDays ? (
+          <View style={[styles.conflictBox, { backgroundColor: colors.dangerSoft }]}>
+            <Icon name="alert-circle" size={15} color={colors.danger} />
+            <Txt variant="small" tone="danger" style={{ flex: 1 }}>
+              ‘{parent.name}’은(는) {DAY_KIND_LABEL[parentDays]} 습관이라 함께 이어지지 않을 수 있어요
+            </Txt>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="충돌하는 루틴 연결 해제"
+              hitSlop={6}
+              onPress={() => {
+                haptic.tap();
+                onChange(resolvedTime, undefined);
+              }}
+              style={({ pressed }) => [styles.conflictClearBtn, pressed && { opacity: 0.65 }]}>
+              <Txt variant="smallStrong" tone="danger">연결 해제</Txt>
+            </Pressable>
+          </View>
+        ) : null}
       </View>
 
       <Sheet visible={picking} title="어떤 루틴 뒤에 이어서 할까요?" onClose={() => setPicking(false)}>
+        {filterCaption ? (
+          <View style={[styles.filterBanner, { backgroundColor: colors.surfaceMuted }]}>
+            <Icon name="filter" size={13} color={colors.textMuted} />
+            <Txt variant="small" tone="muted" style={{ flex: 1 }}>{filterCaption}</Txt>
+          </View>
+        ) : null}
         <ScrollView style={{ maxHeight: 380 }}>
           <Row
             icon="slash"
@@ -134,16 +191,19 @@ export function StartCondition({ id, time, after, onChange }: {
             detail="시간대만 사용"
             trailing={!after ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
             onPress={() => {
+              haptic.tap();
               onChange(resolvedTime, undefined);
               setPicking(false);
             }}
           />
+          <Divider />
           <Row
             icon="zap"
             label="기상 후"
             detail="아침"
             trailing={after === WAKE ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
             onPress={() => {
+              haptic.tap();
               onChange('morning', after === WAKE ? undefined : WAKE);
               setPicking(false);
             }}
@@ -168,6 +228,7 @@ export function StartCondition({ id, time, after, onChange }: {
                     detail={metaParts.join(' · ') || undefined}
                     trailing={selected ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
                     onPress={() => {
+                      haptic.tap();
                       // Tapping the selected row toggles it off while keeping its time group.
                       onChange(groupOf(h.id), selected ? undefined : h.id);
                       setPicking(false);
@@ -177,7 +238,7 @@ export function StartCondition({ id, time, after, onChange }: {
               })}
             </View>
           ))}
-          {options.length ? null : <Txt tone="muted" style={{ paddingVertical: space.md }}>먼저 연결할 다른 습관을 만들어 주세요.</Txt>}
+          {options.length ? null : <Txt tone="muted" style={{ paddingVertical: space.md }}>{emptyOptionsCopy}</Txt>}
         </ScrollView>
         <Button label="닫기" kind="ghost" onPress={() => setPicking(false)} />
       </Sheet>
@@ -185,26 +246,26 @@ export function StartCondition({ id, time, after, onChange }: {
   );
 }
 
-const DAY_CHOICES: { value: HabitMeta['days']; label: string }[] = [
+type DaySegmentValue = 'all' | 'work' | 'rest';
+
+const DAY_SEGMENT_OPTIONS: { value: DaySegmentValue; label: string }[] = [
   // '모든 날' (not 매일): with 요일 지정 below, a habit for 월·화 may still be for both kinds of day.
-  { value: undefined, label: '모든 날' }, { value: 'work', label: '출근하는 날' }, { value: 'rest', label: '쉬는 날' },
+  { value: 'all', label: '모든 날' },
+  { value: 'work', label: '출근 날' },
+  { value: 'rest', label: '쉬는 날' },
 ];
 
 /** Which days the habit shows up on. 오늘 has the switch that says what today is. */
 export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days']; onChange: (days: HabitMeta['days']) => void }) {
+  const segmentValue: DaySegmentValue = value ?? 'all';
   return (
     <View style={{ gap: space.sm }}>
       <Txt variant="eyebrow" tone="muted" accessibilityRole="header">나오는 날</Txt>
-      <View style={styles.chipRow}>
-        {DAY_CHOICES.map(choice => (
-          <Chip
-            key={choice.label}
-            label={choice.label}
-            selected={value === choice.value}
-            onPress={() => onChange(choice.value && value === choice.value ? undefined : choice.value)}
-          />
-        ))}
-      </View>
+      <Segmented<DaySegmentValue>
+        value={segmentValue}
+        options={DAY_SEGMENT_OPTIONS}
+        onChange={(next) => onChange(next === 'all' ? undefined : next)}
+      />
     </View>
   );
 }
@@ -213,7 +274,7 @@ const WEEKDAYS_PRESET = [1, 2, 3, 4, 5];
 const WEEKEND_PRESET = [6, 7];
 
 /**
- * 요일 지정: quick presets (매일 · 평일 · 주말) plus seven day toggles in the owner's week order.
+ * 요일 지정: seven day toggles in the owner's week order plus quick presets (매일 · 평일 · 주말).
  * When 매일 (`!chosen`) is active, all seven day pills stay softly highlighted so it reads as "all 7 days" rather
  * than "0 selected", while tapping any day starts a custom selection cleanly.
  */
@@ -259,16 +320,19 @@ export function HabitWeekdaysPicker({
       ? `주 ${target}회 목표인데 고른 요일이 ${chosen.length}일뿐이에요.`
       : null;
 
+  const presets: readonly { label: string; active: boolean; onPress: () => void }[] = [
+    { label: '매일', active: !chosen, onPress: () => onChange(undefined) },
+    { label: '평일', active: isWorkdays, onPress: () => onChange(isWorkdays ? undefined : WEEKDAYS_PRESET) },
+    { label: '주말', active: isWeekend, onPress: () => onChange(isWeekend ? undefined : WEEKEND_PRESET) },
+  ];
+
   return (
     <View style={{ gap: space.sm }}>
       <View style={styles.weekdayHead}>
         <Txt variant="eyebrow" tone="muted" accessibilityRole="header">요일</Txt>
-        <Txt variant="small" tone="muted" style={{ flex: 1, textAlign: 'right' }}>{summary}</Txt>
-      </View>
-      <View style={styles.chipRow}>
-        <Chip label="매일" selected={!chosen} onPress={() => onChange(undefined)} />
-        <Chip label="평일" selected={isWorkdays} onPress={() => onChange(isWorkdays ? undefined : WEEKDAYS_PRESET)} />
-        <Chip label="주말" selected={isWeekend} onPress={() => onChange(isWeekend ? undefined : WEEKEND_PRESET)} />
+        <Txt variant="smallStrong" tone={chosen ? 'accent' : 'muted'} style={{ flex: 1, textAlign: 'right' }}>
+          {summary}
+        </Txt>
       </View>
       <View style={styles.weekdays}>
         {order.map((day) => {
@@ -286,7 +350,8 @@ export function HabitWeekdaysPicker({
               style={({ pressed }) => [
                 styles.weekday,
                 {
-                  borderColor: explicitOn ? colors.accent : everyDayOn ? colors.border : colors.border,
+                  borderColor: explicitOn ? colors.accent : colors.border,
+                  borderWidth: explicitOn ? 1.5 : 1,
                   backgroundColor: explicitOn
                     ? colors.accentSoft
                     : everyDayOn
@@ -304,15 +369,83 @@ export function HabitWeekdaysPicker({
           );
         })}
       </View>
+      <View style={styles.presetRow}>
+        {presets.map((preset) => (
+          <Pressable
+            key={preset.label}
+            accessibilityRole="button"
+            accessibilityLabel={preset.label}
+            accessibilityState={{ selected: preset.active }}
+            hitSlop={6}
+            onPress={() => {
+              haptic.tap();
+              preset.onPress();
+            }}
+            style={({ pressed }) => [
+              styles.presetPill,
+              {
+                backgroundColor: preset.active
+                  ? colors.accentSoft
+                  : pressed
+                    ? colors.border
+                    : colors.surfaceMuted,
+              },
+            ]}>
+            <Txt variant="metaStrong" tone={preset.active ? 'accent' : 'muted'}>{preset.label}</Txt>
+          </Pressable>
+        ))}
+      </View>
       {conflictWarning ? <Txt variant="small" tone="danger">{conflictWarning}</Txt> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, alignItems: 'center' },
+  chainRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  chainPressable: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    minHeight: 48,
+    paddingVertical: space.xs,
+    paddingHorizontal: space.sm,
+    marginHorizontal: -space.sm,
+    borderRadius: radius.sm,
+  },
+  iconTile: { width: 32, height: 32, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  chainLabel: { flexShrink: 0 },
+  chainValue: { flex: 1, textAlign: 'right' },
+  clearBtn: { width: 28, height: 28, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  conflictBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+    borderRadius: radius.md,
+  },
+  conflictClearBtn: { paddingVertical: 4, paddingHorizontal: 6, borderRadius: radius.sm },
+  filterBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+    borderRadius: radius.sm,
+    marginBottom: space.sm,
+  },
   pickerGroupHead: { paddingTop: space.sm, paddingBottom: 2 },
   weekdayHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   weekdays: { flexDirection: 'row', gap: 6 },
-  weekday: { flex: 1, height: 36, borderRadius: radius.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  weekday: { flex: 1, height: 38, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  presetRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  presetPill: {
+    paddingHorizontal: space.md,
+    height: 28,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });
+

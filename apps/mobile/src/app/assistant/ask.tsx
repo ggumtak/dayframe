@@ -1,16 +1,67 @@
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
-import { Button, Chip, Icon, IconButton, safeBack, Txt } from '@/components/ui';
+import { Button, Chip, Divider, Icon, IconButton, Row, safeBack, Sheet, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
-import { useHabitActions, useHabits } from '@/data/habits';
-import { keys } from '@/data/keys';
-import { hideTasks, nextDueAfterComplete, nextPosition, unhideTasks, useProjects, useTaskActions, useTasks, withDescendants } from '@/data/tasks';
-import { appendChat, askChat } from '@/features/ai/askChat';
+import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
+import { keys, writes } from '@/data/keys';
+import {
+  hideTasks,
+  nextDueAfterComplete,
+  nextPosition,
+  unhideTasks,
+  useCompletedTasks,
+  useProjectActions,
+  useProjects,
+  useSectionActions,
+  useSections,
+  useTagActions,
+  useTags,
+  useTaskActions,
+  useTasks,
+  useTaskTags,
+  withDescendants,
+} from '@/data/tasks';
+import {
+  appendChatToRoom,
+  askChat,
+  AUTO_RESET_OPTIONS,
+  type AutoResetDays,
+  type ChatMessageStatus,
+  type ChatRoom,
+  checkAndApplyAutoReset,
+  clearChatRoom,
+  createChatRoom,
+  DEFAULT_ROOM_TITLE,
+  deleteChatRoom,
+  getActiveRoom,
+  setAutoResetDays,
+  switchChatRoom,
+} from '@/features/ai/askChat';
+import {
+  type AskDraftAction,
+  cancelAskRoom,
+  getAskRoomRuntime,
+  isAskRoomBusy,
+  registerAskScreenMount,
+  runAskInBackground,
+  setAskRoomDrafts,
+  updateAskRoomDrafts,
+  useAskGlobalSummary,
+  useAskRoomRuntime,
+} from '@/features/ai/askRuntime';
 import { runAi } from '@/features/ai/client';
+import {
+  buildDeleteConfirmCopy,
+  COMMAND_KIND_LABEL,
+  type DeleteConfirmLookup,
+  isDeleteAction,
+  isIrreversibleDeleteAction,
+  requiresDeleteConfirmation,
+} from '@/features/ai/commandMeta';
 import { AiErrorView, AiLoading, AiScreen, KeyGate, Toggle, UsageLine } from '@/features/ai/components';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { PRIORITY_LABEL } from '@/features/ai/labels';
@@ -18,69 +69,165 @@ import {
   buildCommandTaskTree,
   collectCommandTaskIds,
   COMMAND_SYSTEM,
+  type CommandCompletedTaskInput,
+  type CommandDayScheduleInput,
   type CommandHabitInput,
+  type CommandInsightInput,
+  type CommandListInput,
+  type CommandRotationInput,
+  type CommandSectionInput,
+  type CommandTagInput,
   type CommandTaskInput,
   commandUser,
 } from '@/features/ai/prompts';
-import { type CommandAction, type CommandActionKind, type CommandReply, commandSchema } from '@/features/ai/schemas';
+import {
+  type AiSettingKey,
+  type CommandAction,
+  type CommandActionKind,
+  type CommandInstalledApp,
+  commandSchema,
+} from '@/features/ai/schemas';
 import { nowContext, parseHHMM, parseIsoDate } from '@/features/ai/time';
-import { useAiRequest } from '@/features/ai/useAiRequest';
-import { DAY_KIND_LABEL, normalizeWeekdays } from '@/features/dayType/model';
+import { DAY_KIND_LABEL, dayKindOn, normalizeWeekdays, weekdayKind } from '@/features/dayType/model';
+import { dayTypes, setDayKind, setWeekdayKind } from '@/features/dayType/store';
+import { getDiaryMap, removeDiaryEntry, saveDiaryContent } from '@/features/diary/store';
+import { FOCUS_LIMITS, setFocusPrefs, useFocusPrefs } from '@/features/focus/prefs';
 import { canFollow, WAKE } from '@/features/habits/chain';
 import { sharedNameIds, startDateLabel } from '@/features/habits/display';
-import { deleteHabitMeta, getHabitMetaMap, type HabitMeta, type HabitTimeOfDay, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
+import { changeHabitGoal, clampTargetForCadence } from '@/features/habits/habitGoalChange';
+import {
+  deleteHabitMeta,
+  getHabitMetaMap,
+  type HabitMeta,
+  type HabitTimeOfDay,
+  relinkUnarchivedHabit,
+  setHabitMeta,
+  useHabitMetaMap,
+} from '@/features/habits/habitMeta';
+import { habitOrder } from '@/features/habits/habitOrder';
 import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdayOrder, weekdayShortName, weekdaysLabel } from '@/features/habits/schedule';
+import { sortInsights } from '@/features/insights/model';
+import { addInsight, insights, removeInsight } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
-import { leadLabel } from '@/features/reminders/lead';
+import { hourLabel, leadLabel } from '@/features/reminders/lead';
+import { requestReminderPermission } from '@/features/reminders/notify';
 import { type ReminderOverrides, setTaskReminder, useReminderOverrides } from '@/features/reminders/overrides';
+import type { ReminderSettings } from '@/features/reminders/plan';
 import { saveHabitReminder } from '@/features/reminders/ReminderChips';
-import type { StartOfWeek, TimeFormat } from '@/features/settings/prefs';
-import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { setReminderSettings, useReminderSettings } from '@/features/reminders/settings';
+import { pomodoroLabel, type PomodoroStep, type PomodoroSubject } from '@/features/routineRun/durations';
+import {
+  addRotationGroup,
+  pomodoroRotations,
+  type PomodoroRotationGroup,
+  removeRotationGroup,
+  rotationSummaryLabel,
+  updateRotationGroup,
+} from '@/features/routineRun/rotations';
+import {
+  DAY_START_OPTIONS,
+  DENSITY_LABELS,
+  FOCUS_QUIET_OPTIONS,
+  FOCUS_SOUND_OPTIONS,
+  labelOf,
+  START_OF_WEEK_LABELS,
+  STARTUP_LABELS,
+  SWIPE_BUTTON_1_OPTIONS,
+  SWIPE_BUTTON_2_OPTIONS,
+  SWIPE_RIGHT_OPTIONS,
+  TIME_FORMAT_LABELS,
+  TODAY_BADGE_OPTIONS,
+  TODAY_HABITS_OPTIONS,
+} from '@/features/settings/labels';
+import { type AccentId, accentPalette, MODE_LABELS, type ThemeMode } from '@/features/settings/palettes';
+import type {
+  Density,
+  FocusQuiet,
+  FocusSound,
+  PersonalPrefs,
+  StartOfWeek,
+  StartupTab,
+  SwipeAction,
+  SwipeRightSecondary,
+  TimeFormat,
+  TodayBadgeMode,
+  TodayHabitsPosition,
+} from '@/features/settings/prefs';
+import { getPersonalPrefs, setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { completionPlan } from '@/features/tasks/completionPlan';
+import { listColorEntry } from '@/features/tasks/listColors';
+import { getDailyFocus, toggleEveningTask, toggleMitTask, useDailyFocus } from '@/features/tasks/mitStore';
 import { deferDelete } from '@/features/tasks/pendingDeletes';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
-import type { TaskLink } from '@/features/tasks/taskChain';
-import { taskLinks } from '@/features/tasks/taskLinks';
-import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
-import { schedulePatch, useTaskFlow } from '@/features/tasks/useTaskFlow';
 import {
+  deleteProjectMeta,
+  patchProjectMeta,
+  PROJECT_COLORS,
+  type ProjectMeta,
+  setProjectMeta,
+  useProjectMetaMap,
+} from '@/features/tasks/projectMeta';
+import { promotedSubtaskInput, rootSiblingsIn } from '@/features/tasks/subtaskPromotion';
+import { canFollowTask, type TaskLink } from '@/features/tasks/taskChain';
+import { setTaskLink, taskLinks } from '@/features/tasks/taskLinks';
+import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
+import { habitKey, isHabitKey, syncHabitsInTodayOrder } from '@/features/tasks/todayOrder';
+import { todayOrder } from '@/features/tasks/todayOrderStore';
+import { localTimeString, schedulePatch, useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { redrawWidgets } from '@/features/widget/render';
+import {
+  describeRecurrence,
   deviceTimeZone,
+  dueBucket,
   dueDate,
   dueMinutes,
   formatDate,
   formatDurationMinutes,
   formatTime,
   instantFor,
+  logicalDateForInstant,
   logicalToday,
   Temporal,
 } from '@/lib/dates';
-import { haptic } from '@/lib/haptics';
-import type { Habit, Task, TaskPatch } from '@/lib/shared';
+import { haptic, setHapticsEnabled, useHapticsEnabled } from '@/lib/haptics';
+import { registerAccountStoreReset } from '@/lib/localStore';
+import {
+  type Habit,
+  type HabitLog,
+  type HabitLogStatus,
+  nextOccurrence,
+  occurrenceFloor,
+  type Project,
+  type Section,
+  type SectionInput,
+  type Tag,
+  type Task,
+  type TaskPatch,
+  type TaskTag,
+} from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
+import guard from '../../../modules/focus-app-guard';
+import widgetQuickAdd from '../../../modules/widget-quick-add';
+
 const MAX_CONTEXT_TASKS = 80;
+const MAX_CONTEXT_COMPLETED = 30;
+const MAX_CONTEXT_APPS = 80;
+
+const consumedRouteSubmits = new Set<string>();
+registerAccountStoreReset(() => {
+  consumedRouteSubmits.clear();
+});
 
 const EXAMPLES: readonly { label: string; prompt: string }[] = [
+  { label: '오늘 루틴 최적화 + 집중 설정', prompt: '오늘 일정이랑 습관 보고 루틴 순서 최적화해주고 집중 잘 되게 설정도 맞춰줘' },
+  { label: '교차 뽀모도로 만들기', prompt: '일본어 공부 25분, 독서 25분 번갈아 하는 교차 뽀모도로 그룹 만들어줘' },
+  { label: '아침 뽀모도로 루틴 연결', prompt: '아침에 발성연습 뽀모도로 25/5 2세트 추가하고 다음 루틴으로 독서 20분 연결해줘' },
   { label: '내일 3시 치과 · 30분 전 알람', prompt: '내일 오후 3시에 치과 예약 추가하고 30분 전 알람 맞춰줘' },
-  { label: '급한 일 오후 2시로 변경', prompt: '오늘 할 일 중 가장 급한 일 시간을 오후 2시로 바꾸고 15분 전 알람 설정해줘' },
-  { label: '매일 아침 8시 습관 추가', prompt: '매일 아침 물 한 잔 마시기 습관 추가하고 오전 8시 알림 맞춰줘' },
 ];
-
-const KIND_LABEL: Record<CommandActionKind, string> = {
-  add_task: '추가',
-  update_task: '수정',
-  complete_task: '완료',
-  delete_task: '삭제',
-  add_habit: '습관 추가',
-  update_habit: '습관 수정',
-  archive_habit: '습관 보관',
-  unarchive_habit: '보관 해제',
-  delete_habit: '습관 삭제',
-  set_habit_reminder: '습관 알림',
-};
 
 const TIME_GROUP_LABEL: Record<HabitTimeOfDay, string> = {
   morning: '아침',
@@ -95,10 +242,119 @@ const HABIT_DAYS_LABEL: Record<'all' | 'work' | 'rest', string> = {
   rest: DAY_KIND_LABEL.rest,
 };
 
-interface DraftAction {
-  key: number;
-  action: CommandAction;
-  include: boolean;
+const HABIT_LOG_LABEL: Record<'completed' | 'skipped' | 'frozen' | 'clear', string> = {
+  completed: '완료',
+  skipped: '건너뜀',
+  frozen: '쉬어감',
+  clear: '기록 지우기',
+};
+
+const MESSAGE_STATUS_LABEL: Record<ChatMessageStatus, string> = {
+  applied: '적용됨',
+  pending: '확인 대기',
+  undone: '취소됨',
+};
+
+const SETTING_LABEL: Record<AiSettingKey, string> = {
+  theme_mode: '화면 모드',
+  accent: '강조색',
+  density: '목록 밀도',
+  day_start_hour: '하루 시작 시각',
+  start_of_week: '주 시작 요일',
+  time_format: '시간 표시',
+  today_habits_position: '오늘 화면 습관 표시',
+  today_badge_mode: '오늘 탭 배지',
+  startup_tab: '시작 탭',
+  quick_add_keep_open: '할 일 연속 추가',
+  quick_add_default_project: '빠른 추가 기본 목록',
+  focus_minutes: '뽀모도로 집중 시간',
+  short_break_minutes: '짧은 휴식',
+  long_break_minutes: '긴 휴식',
+  rounds_before_long_break: '긴 휴식 주기',
+  timer_minutes: '타이머 기본 시간',
+  auto_next_focus: '휴식 후 자동 집중',
+  focus_daily_goal_minutes: '하루 집중 목표',
+  focus_keep_awake: '집중 중 화면 켜짐 유지',
+  focus_quiet: '집중 · 루틴 중 알림',
+  focus_quiet_breaks: '휴식 · 일시정지 중 알림 숨기기',
+  focus_quiet_until_routines_done: '오늘 루틴 완료까지 알림 유지',
+  focus_block_until_routines_done: '오늘 루틴 완료까지 앱 차단',
+  focus_sound: '집중 종료 소리',
+  focus_overlay: '다른 앱 위에 타이머',
+  reminders_enabled: '할 일 알림',
+  reminders_lead_minutes: '기본 알림 시점',
+  reminders_all_day_hour: '종일 할 일 알림 시각',
+  reminders_briefing_hour: '오늘 요약 알림 시각',
+  haptics_enabled: '진동 피드백',
+  swipe_left: '오른쪽 스와이프',
+  swipe_right_primary: '왼쪽 스와이프 첫 번째 버튼',
+  swipe_right_secondary: '왼쪽 스와이프 두 번째 버튼',
+  ai_auto_reset_days: 'AI 대화 자동 초기화',
+};
+
+function formatSettingValue(key: AiSettingKey, value: string, timeFormat: TimeFormat): string {
+  switch (key) {
+    case 'theme_mode':
+      return MODE_LABELS[value as ThemeMode] ?? value;
+    case 'accent':
+      return accentPalette(value as AccentId).label;
+    case 'density':
+      return DENSITY_LABELS[value as Density] ?? value;
+    case 'day_start_hour':
+      return labelOf(DAY_START_OPTIONS, Number(value)) || `${value}시`;
+    case 'start_of_week':
+      return START_OF_WEEK_LABELS[value as StartOfWeek] ?? value;
+    case 'time_format':
+      return TIME_FORMAT_LABELS[value as TimeFormat] ?? value;
+    case 'today_habits_position':
+      return labelOf(TODAY_HABITS_OPTIONS, value as TodayHabitsPosition) || value;
+    case 'today_badge_mode':
+      return labelOf(TODAY_BADGE_OPTIONS, value as TodayBadgeMode) || value;
+    case 'startup_tab':
+      return STARTUP_LABELS[value as StartupTab] ?? value;
+    case 'quick_add_keep_open':
+    case 'auto_next_focus':
+    case 'focus_keep_awake':
+    case 'focus_quiet_breaks':
+    case 'focus_quiet_until_routines_done':
+    case 'focus_block_until_routines_done':
+    case 'focus_overlay':
+    case 'reminders_enabled':
+    case 'haptics_enabled':
+      return value === 'true' ? '켜기' : '끄기';
+    case 'quick_add_default_project':
+      return value === 'clear' ? '미분류' : `#${value}`;
+    case 'focus_minutes':
+    case 'short_break_minutes':
+    case 'long_break_minutes':
+    case 'timer_minutes':
+      return formatDurationMinutes(Number(value));
+    case 'rounds_before_long_break':
+      return `${value}세트`;
+    case 'focus_daily_goal_minutes':
+      return Number(value) === 0 ? '끄기' : formatDurationMinutes(Number(value));
+    case 'focus_quiet':
+      return labelOf(FOCUS_QUIET_OPTIONS, value as FocusQuiet) || value;
+    case 'focus_sound':
+      return labelOf(FOCUS_SOUND_OPTIONS, value as FocusSound) || value;
+    case 'reminders_lead_minutes':
+      return Number(value) === 0 ? '정시' : leadLabel(Number(value));
+    case 'reminders_all_day_hour':
+    case 'reminders_briefing_hour':
+      return value === 'clear' ? '끄기' : hourLabel(Number(value), timeFormat);
+    case 'swipe_left':
+      return labelOf(SWIPE_RIGHT_OPTIONS, value as SwipeAction) || value;
+    case 'swipe_right_primary':
+      return labelOf(SWIPE_BUTTON_1_OPTIONS, value as SwipeAction) || value;
+    case 'swipe_right_secondary':
+      return labelOf(SWIPE_BUTTON_2_OPTIONS, value as SwipeRightSecondary) || value;
+    case 'ai_auto_reset_days': {
+      const days = Number(value);
+      return AUTO_RESET_OPTIONS.find((opt) => opt.days === days)?.label ?? `${days}일`;
+    }
+    default:
+      return value;
+  }
 }
 
 interface ActionSummary {
@@ -118,12 +374,71 @@ function formatClock(hhmm: string, timeFormat: TimeFormat): string {
   return minutes !== null ? formatTime(minutes, timeFormat) : hhmm;
 }
 
+function formatPomodoroCompact(pomodoro: PomodoroStep): string {
+  const base = pomodoro.rounds ? `${pomodoro.focus}/${pomodoro.rest}/${pomodoro.rounds}` : `${pomodoro.focus}/${pomodoro.rest}`;
+  if (pomodoro.subjects && pomodoro.subjects.length >= 2) {
+    const subs = pomodoro.subjects
+      .map((sub) => (typeof sub.minutes === 'number' ? `${sub.name}|${sub.minutes}` : sub.name))
+      .join(', ');
+    return `${base} [${subs}]`;
+  }
+  return base;
+}
+
+function formatPomodoroDisplay(pomodoro: PomodoroStep): string {
+  if (pomodoro.subjects && pomodoro.subjects.length >= 2) return pomodoroLabel(pomodoro);
+  return pomodoro.rounds ? `뽀모도로 ${pomodoro.focus}/${pomodoro.rest} ${pomodoro.rounds}회` : pomodoroLabel(pomodoro);
+}
+
+function enrichPomodoroSubjects(
+  subjects: readonly PomodoroSubject[],
+  habits: Iterable<Habit>,
+  habitMetaMap: Record<string, HabitMeta>,
+): PomodoroSubject[] {
+  const activeByName = new Map<string, Habit>();
+  for (const habit of habits) {
+    if (habit.archived_at) continue;
+    const key = normalizeNameKey(habit.name);
+    if (!activeByName.has(key)) activeByName.set(key, habit);
+  }
+  return subjects.map((subject) => {
+    const matched = activeByName.get(normalizeNameKey(subject.name));
+    if (!matched) return { ...subject };
+    const meta = habitMetaMap[matched.id];
+    return {
+      ...subject,
+      habitId: matched.id,
+      ...(meta?.app ? { app: meta.app } : {}),
+      ...(meta?.appLabel ? { appLabel: meta.appLabel } : {}),
+    };
+  });
+}
+
+function formatOrderedPreview(names: readonly string[]): string {
+  if (names.length <= 4) return names.join(' → ');
+  return `${names.slice(0, 4).join(' → ')} 외 ${names.length - 4}개`;
+}
+
+function previewTextSnippet(text: string, maxChars = 60): string {
+  const single = text.replace(/\s+/g, ' ').trim();
+  return single.length > maxChars ? `${single.slice(0, maxChars - 1)}…` : single;
+}
+
 function formatHabitWeekdaysForPrompt(weekdays: readonly number[] | undefined, startOfWeek: StartOfWeek): string | null {
   const normalized = normalizeWeekdays(weekdays);
   if (!normalized) return null;
   const short = weekdaysLabel(normalized, startOfWeek);
   if (normalized.length <= 3 || short === '평일' || short === '주말') return short;
   return weekdayOrder(startOfWeek).filter((day) => normalized.includes(day)).map(weekdayShortName).join('·');
+}
+
+function formatWeekdayNames(weekdays: readonly number[], startOfWeek: StartOfWeek): string {
+  const sorted = [...new Set(weekdays)].sort((a, b) => a - b);
+  if (sorted.length === 7) return '매일';
+  if (sorted.join(',') === '1,2,3,4,5') return '평일';
+  if (sorted.join(',') === '6,7') return '주말';
+  if (sorted.length === 1) return `${weekdayShortName(sorted[0])}요일`;
+  return weekdayOrder(startOfWeek).filter((day) => sorted.includes(day)).map(weekdayShortName).join('·');
 }
 
 function formatTaskReminder(value: number | 'off', prefix: 'lead-first' | 'alarm-first'): string {
@@ -175,24 +490,86 @@ function describeScheduleDiff(
 
 interface DescribeContext {
   taskById: Map<string, Task>;
+  completedTaskById: Map<string, Task>;
+  allTasks: readonly Task[];
+  projectById: Map<string, string>;
+  sectionById: Map<string, Section>;
+  tagById: Map<string, Tag>;
   habitById: Map<string, Habit>;
   habitMeta: Record<string, HabitMeta>;
+  rotationById: Map<string, PomodoroRotationGroup>;
   duplicateHabitIds: ReadonlySet<string>;
   overrides: ReminderOverrides;
+  overdueCount: number;
   now: Temporal.PlainDate;
   timeFormat: TimeFormat;
   startOfWeek: StartOfWeek;
 }
 
+function describeHabitAfter(after: string | 'none' | null, habitById: Map<string, Habit>): string | null {
+  if (!after || after === 'none') return null;
+  if (after === WAKE) return '↳ 기상 후';
+  if (after.startsWith('new:')) return `↳ ${after.slice(4)} 완료 후`;
+  return `↳ ${habitById.get(after)?.name ?? '다른 습관'} 완료 후`;
+}
+
+function describeTaskAfter(
+  after: CommandAction['taskAfter'],
+  taskById: Map<string, Task>,
+  habitById: Map<string, Habit>,
+): string | null {
+  if (!after) return null;
+  if (after === 'none') return '선행 조건 해제';
+  const target = after.kind === 'task'
+    ? taskById.get(after.id)?.title ?? '다른 할 일'
+    : habitById.get(after.id)?.name ?? '습관';
+  return `↳ ${target} 완료 후`;
+}
+
 function describeAction(action: CommandAction, context: DescribeContext): ActionSummary {
-  const { taskById, habitById, habitMeta, duplicateHabitIds, overrides, now, timeFormat, startOfWeek } = context;
+  const {
+    taskById,
+    completedTaskById,
+    allTasks,
+    projectById,
+    sectionById,
+    tagById,
+    habitById,
+    habitMeta,
+    rotationById,
+    duplicateHabitIds,
+    overrides,
+    overdueCount,
+    now,
+    timeFormat,
+    startOfWeek,
+  } = context;
 
   if (action.kind === 'add_task') {
+    const parentTitle = action.parentTaskId ? taskById.get(action.parentTaskId)?.title : null;
+    const listLabel = action.list && action.list !== 'inbox'
+      ? `#${action.list}`
+      : action.projectId && projectById.has(action.projectId)
+        ? `#${projectById.get(action.projectId)}`
+        : null;
+    const sectionLabel = action.sectionId && action.sectionId !== 'clear'
+      ? sectionById.get(action.sectionId)?.name ?? null
+      : null;
+    const repeatLabel = action.recurrenceRule && action.recurrenceRule !== 'clear'
+      ? describeRecurrence(action.recurrenceRule, action.recurrenceMode ?? 'schedule')
+      : null;
     const parts = [
+      parentTitle ? `↳ ${parentTitle}의 하위 작업` : null,
       formatDateTime(action.date !== 'clear' ? action.date : null, typeof action.minutes === 'number' ? action.minutes : null, now, timeFormat),
+      repeatLabel,
       action.reminderMinutes !== null ? formatTaskReminder(action.reminderMinutes, 'lead-first') : null,
       typeof action.durationMinutes === 'number' ? formatDurationMinutes(action.durationMinutes) : null,
-      action.list && action.list !== 'inbox' ? `#${action.list}` : null,
+      listLabel,
+      sectionLabel ? `섹션 ${sectionLabel}` : null,
+      action.addTags.length ? action.addTags.map((t) => `@${t}`).join(' ') : null,
+      action.isMit ? '오늘의 핵심' : null,
+      action.isEvening ? '오늘 저녁' : null,
+      describeTaskAfter(action.taskAfter, taskById, habitById),
     ].filter(Boolean);
     return {
       title: action.title ?? '새 할 일',
@@ -209,13 +586,28 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     if (action.title && existing && action.title !== existing.title) parts.push(`제목 → ${action.title}`);
     const schedule = describeScheduleDiff(action, existing, now, timeFormat);
     if (schedule) parts.push(schedule);
+    if (action.recurrenceRule === 'clear') parts.push('반복 해제');
+    else if (action.recurrenceRule) parts.push(describeRecurrence(action.recurrenceRule, action.recurrenceMode ?? existing?.recurrence_mode ?? 'schedule') ?? '반복 설정');
+    else if (action.recurrenceMode) parts.push(action.recurrenceMode === 'completion' ? '완료 기준 반복' : '일정 기준 반복');
     if (action.reminderMinutes !== null) parts.push(formatTaskReminder(action.reminderMinutes, 'alarm-first'));
     if (action.durationMinutes === 'clear') parts.push('소요 시간 삭제');
     else if (typeof action.durationMinutes === 'number') parts.push(`소요 ${formatDurationMinutes(action.durationMinutes)}`);
     if (action.priority !== null) parts.push(PRIORITY_LABEL[action.priority]);
     if (action.list === 'inbox') parts.push('미분류');
     else if (action.list) parts.push(`#${action.list}`);
-    if (action.notes !== null) parts.push('메모 변경');
+    else if (action.projectId && projectById.has(action.projectId)) parts.push(`#${projectById.get(action.projectId)}`);
+    if (action.sectionId === 'clear') parts.push('섹션 해제');
+    else if (action.sectionId && sectionById.has(action.sectionId)) parts.push(`섹션 ${sectionById.get(action.sectionId)!.name}`);
+    if (action.addTags.length) parts.push(action.addTags.map((t) => `+@${t}`).join(' '));
+    if (action.removeTags.length) parts.push(action.removeTags.map((t) => `-@${t}`).join(' '));
+    if (action.isMit === true) parts.push('오늘의 핵심 지정');
+    else if (action.isMit === false) parts.push('오늘의 핵심 해제');
+    if (action.isEvening === true) parts.push('오늘 저녁 지정');
+    else if (action.isEvening === false) parts.push('오늘 저녁 해제');
+    const afterLabel = describeTaskAfter(action.taskAfter, taskById, habitById);
+    if (afterLabel) parts.push(afterLabel);
+    if (action.notes === 'clear') parts.push('메모 삭제');
+    else if (action.notes !== null) parts.push('메모 변경');
     if (action.subtasks.length > 0) parts.push(`하위 작업 ${action.subtasks.length}개 추가`);
     return {
       title: existing?.title ?? action.title ?? '할 일',
@@ -231,33 +623,179 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     return { title: existing?.title ?? '할 일', detail: '완료 처리', priority: null, subtasks: [], danger: false };
   }
 
-  if (action.kind === 'delete_task') {
+  if (action.kind === 'reopen_task') {
+    const existing = action.taskId ? completedTaskById.get(action.taskId) : undefined;
+    return { title: existing?.title ?? '완료한 할 일', detail: '다시 열기', priority: null, subtasks: [], danger: false };
+  }
+
+  if (action.kind === 'skip_task_occurrence') {
     const existing = action.taskId ? taskById.get(action.taskId) : undefined;
-    return { title: existing?.title ?? '할 일', detail: '목록에서 삭제', priority: null, subtasks: [], danger: true };
+    return { title: existing?.title ?? '반복 할 일', detail: '이번 반복만 건너뛰고 다음 일정으로 이동', priority: null, subtasks: [], danger: false };
+  }
+
+  if (action.kind === 'promote_subtask') {
+    const existing = action.taskId ? taskById.get(action.taskId) : undefined;
+    return { title: existing?.title ?? '하위 작업', detail: '독립 할 일로 분리', priority: null, subtasks: [], danger: false };
+  }
+
+  if (action.kind === 'reschedule_overdue') {
+    return {
+      title: '밀린 할 일 오늘로 이동',
+      detail: overdueCount > 0 ? `밀린 할 일 ${overdueCount}개를 오늘로 옮깁니다` : '밀린 할 일이 없습니다',
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'delete_task') {
+    const existing = action.taskId ? (taskById.get(action.taskId) ?? completedTaskById.get(action.taskId)) : undefined;
+    const subCount = existing ? Math.max(0, withDescendants([...allTasks], existing.id).size - 1) : 0;
+    const detail = [
+      subCount > 0 ? `하위 작업 ${subCount}개 함께 삭제` : null,
+      existing?.completed_at ? '완료 기록 삭제 · 되돌릴 수 없음' : '목록에서 삭제',
+    ].filter(Boolean).join(' · ');
+    return { title: existing?.title ?? '할 일', detail, priority: null, subtasks: [], danger: true };
+  }
+
+  if (action.kind === 'add_list') {
+    const colorEntry = action.listColor ? listColorEntry(action.listColor) : null;
+    const parts = [
+      colorEntry ? `색상 ${colorEntry.label}` : null,
+      action.listIcon ? `아이콘 ${action.listIcon}` : null,
+      action.listChecklistMode ? '체크리스트 모드' : null,
+      action.listPinned ? '상단 고정' : null,
+      action.listShowProgress ? '진행률 표시' : null,
+    ].filter(Boolean);
+    return {
+      title: `#${action.title ?? '새 목록'}`,
+      detail: parts.length ? parts.join(' · ') : '새 목록 만들기',
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'update_list') {
+    const currentName = action.projectId ? projectById.get(action.projectId) : undefined;
+    const colorEntry = action.listColor ? listColorEntry(action.listColor) : null;
+    const parts = [
+      action.title && action.title !== currentName ? `이름 → #${action.title}` : null,
+      colorEntry ? `색상 ${colorEntry.label}` : null,
+      action.listIcon ? `아이콘 ${action.listIcon}` : null,
+      action.listChecklistMode !== null ? (action.listChecklistMode ? '체크리스트 켜기' : '체크리스트 끄기') : null,
+      action.listPinned !== null ? (action.listPinned ? '상단 고정' : '고정 해제') : null,
+      action.listShowProgress !== null ? (action.listShowProgress ? '진행률 표시' : '진행률 숨김') : null,
+    ].filter(Boolean);
+    return {
+      title: `#${currentName ?? action.title ?? '목록'}`,
+      detail: parts.length ? parts.join(' · ') : null,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'delete_list') {
+    const name = action.projectId ? projectById.get(action.projectId) : undefined;
+    const taskCount = action.projectId ? allTasks.filter((t) => !t.completed_at && t.project_id === action.projectId).length : 0;
+    const sectionCount = action.projectId ? [...sectionById.values()].filter((s) => s.project_id === action.projectId).length : 0;
+    const impact = [
+      taskCount > 0 ? `할 일 ${taskCount}개 함께 삭제` : null,
+      sectionCount > 0 ? `섹션 ${sectionCount}개 함께 삭제` : null,
+      '되돌릴 수 없음',
+    ].filter(Boolean).join(' · ');
+    return { title: `#${name ?? '목록'}`, detail: impact, priority: null, subtasks: [], danger: true };
+  }
+
+  if (action.kind === 'add_section') {
+    const listName = action.list && action.list !== 'inbox'
+      ? action.list
+      : action.projectId ? projectById.get(action.projectId) : null;
+    return {
+      title: action.title ?? '새 섹션',
+      detail: listName ? `#${listName} 목록에 추가` : '새 섹션 추가',
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'update_section') {
+    const existing = action.sectionId && action.sectionId !== 'clear' ? sectionById.get(action.sectionId) : undefined;
+    return {
+      title: existing?.name ?? '섹션',
+      detail: action.title ? `이름 → ${action.title}` : null,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'delete_section') {
+    const existing = action.sectionId && action.sectionId !== 'clear' ? sectionById.get(action.sectionId) : undefined;
+    return {
+      title: existing?.name ?? '섹션',
+      detail: '할 일은 목록에 남음 · 되돌릴 수 없음',
+      priority: null,
+      subtasks: [],
+      danger: true,
+    };
+  }
+
+  if (action.kind === 'add_tag') {
+    return { title: `@${action.title ?? '새 태그'}`, detail: '새 태그 만들기', priority: null, subtasks: [], danger: false };
+  }
+
+  if (action.kind === 'update_tag') {
+    const existing = action.tagId ? tagById.get(action.tagId) : undefined;
+    return {
+      title: `@${existing?.name ?? '태그'}`,
+      detail: action.title ? `이름 → @${action.title}` : null,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'delete_tag') {
+    const existing = action.tagId ? tagById.get(action.tagId) : undefined;
+    return {
+      title: `@${existing?.name ?? '태그'}`,
+      detail: '모든 할 일에서 제거 · 되돌릴 수 없음',
+      priority: null,
+      subtasks: [],
+      danger: true,
+    };
   }
 
   if (action.kind === 'add_habit') {
     const cadence = action.habitCadence === 'weekly' ? `주 ${action.habitTarget ?? 1}회` : `매일 ${action.habitTarget ?? 1}회`;
-    const afterLabel = action.habitAfter === WAKE
-      ? '기상 후'
-      : action.habitAfter && action.habitAfter !== 'none'
-        ? `${habitById.get(action.habitAfter)?.name ?? '다른 습관'} 완료 후`
-        : null;
+    const afterLabel = describeHabitAfter(action.habitAfter, habitById);
     const timeLabel = !afterLabel && action.habitTimeOfDay ? TIME_GROUP_LABEL[action.habitTimeOfDay] : null;
     const daysLabel = action.habitDays === 'work' || action.habitDays === 'rest' ? HABIT_DAYS_LABEL[action.habitDays] : null;
     const weekdaysText = Array.isArray(action.habitWeekdays) ? weekdaysLabel(action.habitWeekdays, startOfWeek) || null : null;
-    const minutesText = typeof action.habitMinutes === 'number' ? formatDurationMinutes(action.habitMinutes) : null;
+    const pomodoroText = action.habitPomodoro && action.habitPomodoro !== 'clear'
+      ? formatPomodoroDisplay(action.habitPomodoro)
+      : null;
+    const minutesText = !pomodoroText && typeof action.habitMinutes === 'number'
+      ? formatDurationMinutes(action.habitMinutes)
+      : null;
+    const appText = action.habitApp && action.habitApp !== 'clear' ? `앱 ${action.habitApp.appLabel}` : null;
+    const quoteText = action.habitQuote && action.habitQuote !== 'clear' ? `“${action.habitQuote}”` : null;
     const reminder = action.habitReminderTime && action.habitReminderTime !== 'off'
       ? `${formatClock(action.habitReminderTime, timeFormat)} 알림`
       : null;
-    // Adding one more habit by a name already in use makes two habits; say so before it is applied.
     const titleKey = action.title ? normalizeNameKey(action.title) : '';
     const taken = !!titleKey && [...habitById.values()].some((habit) => !habit.archived_at && normalizeNameKey(habit.name) === titleKey);
-    const displayTitle = action.habitEmoji ? `${action.habitEmoji} ${action.title ?? '새 습관'}` : (action.title ?? '새 습관');
+    const emoji = action.habitEmoji && action.habitEmoji !== 'clear' ? action.habitEmoji : null;
+    const displayTitle = emoji ? `${emoji} ${action.title ?? '새 습관'}` : (action.title ?? '새 습관');
     return {
       title: displayTitle,
-      detail: [cadence, afterLabel, timeLabel, daysLabel, weekdaysText, minutesText, reminder, taken ? '같은 이름의 습관 있음' : null]
-        .filter(Boolean).join(' · '),
+      detail: [
+        cadence, afterLabel, timeLabel, daysLabel, weekdaysText, pomodoroText, minutesText, appText, quoteText, reminder,
+        taken ? '같은 이름의 습관 있음' : null,
+      ].filter(Boolean).join(' · '),
       priority: null,
       subtasks: [],
       danger: false,
@@ -269,12 +807,16 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const parts: string[] = [];
     if (existing && duplicateHabitIds.has(existing.id)) parts.push(startDateLabel(existing.start_date, now.year));
     if (action.title && (!existing || action.title !== existing.name)) parts.push(`이름 → ${action.title}`);
+    if (action.habitCadence !== null || action.habitTarget !== null) {
+      const nextCadence = action.habitCadence ?? existing?.cadence ?? 'daily';
+      const nextTarget = clampTargetForCadence(nextCadence, action.habitTarget ?? existing?.target_count ?? 1);
+      parts.push(`목표 → ${nextCadence === 'weekly' ? `주 ${nextTarget}회` : `매일 ${nextTarget}회`}`);
+    }
     if (action.habitAfter === 'none') {
       parts.push('시작 조건 해제');
-    } else if (action.habitAfter === WAKE) {
-      parts.push('기상 후');
     } else if (action.habitAfter) {
-      parts.push(`${habitById.get(action.habitAfter)?.name ?? '다른 습관'} 완료 후`);
+      const label = describeHabitAfter(action.habitAfter, habitById);
+      if (label) parts.push(label);
     }
     if (action.habitTimeOfDay && (!action.habitAfter || action.habitAfter === 'none')) {
       parts.push(TIME_GROUP_LABEL[action.habitTimeOfDay]);
@@ -286,14 +828,39 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
       const label = weekdaysLabel(action.habitWeekdays, startOfWeek);
       if (label) parts.push(label);
     }
+    if (action.habitPomodoro === 'clear') parts.push('뽀모도로 해제');
+    else if (action.habitPomodoro) parts.push(formatPomodoroDisplay(action.habitPomodoro));
+    else if (action.habitPomodoroSubjects === 'clear') parts.push('교차 과목 해제');
     if (action.habitMinutes === 'clear') parts.push('소요 시간 삭제');
     else if (typeof action.habitMinutes === 'number') parts.push(formatDurationMinutes(action.habitMinutes));
-    if (action.habitEmoji) parts.push(`아이콘 ${action.habitEmoji}`);
+    if (action.habitApp === 'clear') parts.push('연결 앱 해제');
+    else if (action.habitApp) parts.push(`앱 ${action.habitApp.appLabel}`);
+    if (action.habitEmoji === 'clear') parts.push('아이콘 삭제');
+    else if (action.habitEmoji) parts.push(`아이콘 ${action.habitEmoji}`);
+    if (action.habitQuote === 'clear') parts.push('응원 문구 삭제');
+    else if (action.habitQuote) parts.push(`“${action.habitQuote}”`);
     if (action.habitReminderTime === 'off') parts.push('알림 끔');
     else if (action.habitReminderTime) parts.push(`${formatClock(action.habitReminderTime, timeFormat)} 알림`);
     return {
       title: existing?.name ?? action.title ?? '습관',
       detail: parts.length ? parts.join(' · ') : null,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'log_habit') {
+    const existing = action.habitId ? habitById.get(action.habitId) : undefined;
+    const dateObj = action.date && action.date !== 'clear' ? parseIsoDate(action.date) : null;
+    const dateLabel = dateObj ? formatDate(dateObj, now) : '오늘';
+    const statusText = action.habitLogStatus ? HABIT_LOG_LABEL[action.habitLogStatus] : '기록';
+    const countText = action.habitLogStatus === 'completed' && action.habitLogCount && action.habitLogCount > 1
+      ? ` (${action.habitLogCount}회)`
+      : '';
+    return {
+      title: existing?.name ?? '습관',
+      detail: `${dateLabel} · ${statusText}${countText}`,
       priority: null,
       subtasks: [],
       danger: false,
@@ -343,6 +910,155 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     };
   }
 
+  if (action.kind === 'set_day_kind') {
+    const dateObj = action.date && action.date !== 'clear' ? parseIsoDate(action.date) : null;
+    const dateLabel = dateObj ? formatDate(dateObj, now) : '오늘';
+    const kindText = action.dayKind === 'work' || action.dayKind === 'rest'
+      ? DAY_KIND_LABEL[action.dayKind]
+      : '기본 요일 설정으로 복원';
+    return {
+      title: `${dateLabel} 하루 유형`,
+      detail: kindText,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'set_weekday_kind') {
+    const daysLabel = action.dayWeekdays?.length ? formatWeekdayNames(action.dayWeekdays, startOfWeek) : '요일';
+    const kindText = action.dayKind === 'work' || action.dayKind === 'rest' ? DAY_KIND_LABEL[action.dayKind] : '';
+    return {
+      title: `${daysLabel} 기본 설정`,
+      detail: kindText || null,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'update_setting') {
+    const label = action.settingKey ? SETTING_LABEL[action.settingKey] : '설정';
+    const val = action.settingKey && action.settingValue !== null
+      ? formatSettingValue(action.settingKey, action.settingValue, timeFormat)
+      : null;
+    return {
+      title: label,
+      detail: val ? `→ ${val}` : null,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'add_rotation') {
+    const summary = action.rotationSubjects && action.rotationSubjects.length >= 2
+      ? rotationSummaryLabel({
+        id: 'preview',
+        name: action.rotationName ?? '교차 뽀모도로',
+        items: action.rotationSubjects,
+        focus: action.rotationFocus ?? 25,
+        rest: action.rotationRest ?? 5,
+        repeatMode: action.rotationRepeatMode ?? 'loop',
+        cycles: action.rotationCycles ?? undefined,
+      })
+      : null;
+    return {
+      title: action.rotationName ?? '새 교차 뽀모도로',
+      detail: summary,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'update_rotation') {
+    const existing = action.rotationId ? rotationById.get(action.rotationId) : undefined;
+    const parts: string[] = [];
+    if (action.rotationName && (!existing || action.rotationName !== existing.name)) {
+      parts.push(`이름 → ${action.rotationName}`);
+    }
+    if (action.rotationSubjects?.length) {
+      parts.push(action.rotationSubjects.map((sub) => (sub.minutes ? `${sub.name}(${sub.minutes}분)` : sub.name)).join(' ↔ '));
+    }
+    if (action.rotationFocus !== null) parts.push(`집중 ${formatDurationMinutes(action.rotationFocus)}`);
+    if (action.rotationRest !== null) parts.push(`휴식 ${formatDurationMinutes(action.rotationRest)}`);
+    if (action.rotationRepeatMode === 'loop') parts.push('전체 반복');
+    else if (action.rotationRepeatMode === 'cycles' || action.rotationCycles !== null) {
+      parts.push(`${action.rotationCycles ?? existing?.cycles ?? 1}바퀴`);
+    }
+    return {
+      title: existing?.name ?? action.rotationName ?? '교차 뽀모도로',
+      detail: parts.length ? parts.join(' · ') : null,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'delete_rotation') {
+    const existing = action.rotationId ? rotationById.get(action.rotationId) : undefined;
+    return {
+      title: existing?.name ?? '교차 뽀모도로',
+      detail: '교차 뽀모도로 그룹 영구 삭제 · 되돌릴 수 없음',
+      priority: null,
+      subtasks: [],
+      danger: true,
+    };
+  }
+
+  if (action.kind === 'reorder_habits') {
+    const names = action.orderedIds.map((id) => habitById.get(id)?.name ?? '습관');
+    return {
+      title: '습관 순서 변경',
+      detail: names.length ? formatOrderedPreview(names) : null,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'reorder_today') {
+    const names = action.orderedIds.map((key) => (
+      isHabitKey(key)
+        ? (habitById.get(key.slice(6))?.name ?? '습관')
+        : (taskById.get(key)?.title ?? '할 일')
+    ));
+    return {
+      title: '오늘 목록 순서 변경',
+      detail: names.length ? formatOrderedPreview(names) : null,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'add_diary') {
+    const dateObj = action.diaryDate ? parseIsoDate(action.diaryDate) : null;
+    const dateLabel = dateObj ? formatDate(dateObj, now) : '오늘';
+    const modeLabel = action.diaryMode === 'replace' ? '덮어쓰기' : '이어 쓰기';
+    const snippet = action.diaryContent ? previewTextSnippet(action.diaryContent, 56) : null;
+    return {
+      title: `${dateLabel} 생각일기`,
+      detail: [modeLabel, snippet].filter(Boolean).join(' · '),
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  if (action.kind === 'add_insight') {
+    const label = action.insightKind === 'commitment' ? '다짐 기록' : '깨달음 기록';
+    return {
+      title: label,
+      detail: action.insightText ? previewTextSnippet(action.insightText, 70) : null,
+      priority: null,
+      subtasks: [],
+      danger: false,
+    };
+  }
+
+  // set_habit_reminder
   const existing = action.habitId ? habitById.get(action.habitId) : undefined;
   const previous = existing ? overrides.habits[existing.id] : undefined;
   const started = existing && duplicateHabitIds.has(existing.id) ? startDateLabel(existing.start_date, now.year) : null;
@@ -366,6 +1082,7 @@ function formatMessageTime(
   timeFormat: TimeFormat,
   dayStartHour: number,
 ): string {
+  if (!Number.isFinite(at) || at <= 0) return '';
   try {
     const instant = Temporal.Instant.fromEpochMilliseconds(Math.round(at));
     const zoned = instant.toZonedDateTimeISO(zone);
@@ -501,9 +1218,13 @@ function InlineAddTaskEditor({
         <View style={styles.inlineField}>
           <Txt variant="caption" tone="muted">목록</Txt>
           <View style={styles.inlineChips}>
-            <Chip label="미분류" selected={!currentList} onPress={() => onChange({ ...action, list: null })} />
+            <Chip label="미분류" selected={!currentList} onPress={() => onChange({ ...action, list: null, projectId: null })} />
             {listNames.map((name) => (
-              <Chip key={name} label={name} selected={currentList === name} onPress={() => onChange({ ...action, list: name })} />
+              <Chip
+                key={name}
+                label={name}
+                selected={currentList === name}
+                onPress={() => onChange({ ...action, list: name, projectId: null })} />
             ))}
           </View>
         </View>
@@ -555,7 +1276,7 @@ function ActionPreviewRow({
   onToggle,
   onChangeAction,
 }: {
-  draft: DraftAction;
+  draft: AskDraftAction;
   summary: ActionSummary;
   now: Temporal.PlainDate;
   listNames: string[];
@@ -564,8 +1285,11 @@ function ActionPreviewRow({
 }) {
   const { colors } = useTheme();
   const [editing, setEditing] = useState(false);
-  const tagTextColor = summary.danger ? colors.danger : colors.textMuted;
+  const dangerAction = summary.danger || isDeleteAction(draft.action);
+  const tagTextColor = dangerAction ? colors.danger : colors.textMuted;
+  const tagBgColor = dangerAction ? colors.dangerSoft : colors.surfaceMuted;
   const editable = draft.action.kind === 'add_task' && !!onChangeAction;
+  const kindLabel = COMMAND_KIND_LABEL[draft.action.kind];
 
   return (
     <View style={[styles.rowWrap, { borderBottomColor: colors.border, opacity: draft.include ? 1 : 0.55 }]}>
@@ -574,13 +1298,13 @@ function ActionPreviewRow({
         <Pressable
           accessibilityRole="checkbox"
           accessibilityState={{ checked: draft.include }}
-          accessibilityLabel={`${KIND_LABEL[draft.action.kind]} ${summary.title}`}
+          accessibilityLabel={`${kindLabel} ${summary.title}`}
           onPress={onToggle}
           style={{ flex: 1, gap: 4 }}>
           <View style={styles.rowTitleLine}>
-            <View style={[styles.tag, { backgroundColor: colors.surfaceMuted }]}>
+            <View style={[styles.tag, { backgroundColor: tagBgColor }]}>
               <Txt variant="caption" style={{ color: tagTextColor, fontWeight: '600' }}>
-                {KIND_LABEL[draft.action.kind]}
+                {kindLabel}
               </Txt>
             </View>
             <Txt variant="bodyStrong" style={{ flex: 1 }} numberOfLines={2}>
@@ -596,7 +1320,7 @@ function ActionPreviewRow({
                 </View>
               ) : null}
               {summary.detail ? (
-                <Txt variant="caption" tone={summary.danger ? 'danger' : 'muted'}>
+                <Txt variant="caption" tone={dangerAction ? 'danger' : 'muted'}>
                   {summary.detail}
                 </Txt>
               ) : null}
@@ -633,39 +1357,173 @@ function ActionPreviewRow({
   );
 }
 
-/** 자유 부탁: natural-language command center for tasks, reminders, and habits with preview before applying. */
+/** 자유 부탁: multi-room natural-language command center with background persistence and two-step delete safety. */
 export default function AskAssistant() {
-  const { colors } = useTheme();
+  const { colors, mode: themeMode, setMode: setThemeMode, accent: themeAccent, setAccent: setThemeAccent } = useTheme();
   const isFocused = useScreenFocused();
   const zone = deviceTimeZone();
-  const { timeFormat, startOfWeek, dayStartHour } = usePersonalPrefs();
+  const personalPrefs = usePersonalPrefs();
+  const { timeFormat, startOfWeek, dayStartHour } = personalPrefs;
+  const focusPrefs = useFocusPrefs();
+  const reminderSettings = useReminderSettings();
+  const hapticsEnabled = useHapticsEnabled();
+  const rotationGroups = pomodoroRotations.useValue();
+  const insightItems = insights.useValue();
   const now = logicalToday(zone, dayStartHour);
+  const todayIso = now.toString();
+
   const { data: projects, isPending: projectsPending } = useProjects();
+  const { data: sections } = useSections();
+  const { data: tags } = useTags();
+  const { data: taskTags } = useTaskTags();
   const { data: openTasks, isPending: tasksPending } = useTasks();
+  const { data: completedTasks } = useCompletedTasks();
   const { data: allHabits, isPending: habitsPending } = useHabits();
+  const habitList = useMemo(() => allHabits ?? [], [allHabits]);
+  const habitDetails = useHabitDetails(habitList);
   const habitMeta = useHabitMetaMap();
+  const projectMeta = useProjectMetaMap();
   const overrides = useReminderOverrides();
+  const dayTypeState = dayTypes.useValue();
+  const taskLinksMap = taskLinks.useValue();
+  const dailyFocus = useDailyFocus(todayIso);
+
   const taskActions = useTaskActions();
   const taskFlow = useTaskFlow();
   const habitActions = useHabitActions();
+  const projectActions = useProjectActions();
+  const sectionActions = useSectionActions();
+  const tagActions = useTagActions();
   const { ready: keyReady, hasKey } = useAiKeyStatus();
-  const request = useAiRequest<CommandReply>();
 
-  const { q, text: carried } = useLocalSearchParams<{ q?: string; text?: string }>();
-  const initialQuery = typeof q === 'string' && q.trim() ? q.trim() : '';
-  const carriedText = typeof carried === 'string' ? carried : '';
-  const [promptText, setPromptText] = useState(initialQuery || carriedText);
-  const history = askChat.useValue();
+  const chatState = askChat.useValue();
+  const activeRoom = getActiveRoom(chatState);
+  const roomId = activeRoom.id;
+  const messages = activeRoom.messages;
+  const runtime = useAskRoomRuntime(roomId);
+  const globalAsk = useAskGlobalSummary();
+
+  const params = useLocalSearchParams<{
+    q?: string;
+    prompt?: string;
+    submit?: string;
+    text?: string;
+    roomId?: string;
+    req?: string;
+  }>();
+  const paramRoomId = typeof params.roomId === 'string' && params.roomId.trim() ? params.roomId.trim() : '';
+  const paramPrompt = typeof params.prompt === 'string' ? params.prompt : '';
+  const paramSubmit = params.submit === '1';
+  const paramQ = typeof params.q === 'string' && params.q.trim() ? params.q.trim() : '';
+  const paramReq = typeof params.req === 'string' ? params.req : '';
+  const autoSubmitQuery = (paramPrompt.trim() && paramSubmit) ? paramPrompt.trim() : paramQ;
+  const carriedText = typeof params.text === 'string'
+    ? params.text
+    : (!paramSubmit && paramPrompt ? paramPrompt : '');
+
+  const [promptText, setPromptText] = useState(carriedText);
   const [visibleCount, setVisibleCount] = useState(40);
-  const [pending, setPending] = useState('');
+  const [manageOpen, setManageOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmDeleteRoom, setConfirmDeleteRoom] = useState<ChatRoom | null>(null);
+  const [pendingDeleteActions, setPendingDeleteActions] = useState<CommandAction[] | null>(null);
+
   const scrollRef = useRef<ScrollViewInstance>(null);
   const followEnd = useRef(true);
-  const busy = useRef(false);
-  const conversationGenRef = useRef(0);
-  const lastSubmitRef = useRef<{ text: string; previewOnly: boolean } | null>(null);
+  const applyingRef = useRef(false);
   const appliedActions = useRef(new WeakSet<CommandAction>());
-  const [drafts, setDrafts] = useState<DraftAction[] | null>(null);
+  const activeRoomIdRef = useRef(roomId);
+  const overridesRef = useRef(overrides);
+  const projectMetaRef = useRef(projectMeta);
+  const themeModeRef = useRef(themeMode);
+  const themeAccentRef = useRef(themeAccent);
+  const focusPrefsRef = useRef(focusPrefs);
+  const reminderSettingsRef = useRef(reminderSettings);
+  const hapticsRef = useRef(hapticsEnabled);
+  const autoResetCheckedRef = useRef(false);
+  const lastSwitchedParamRoomRef = useRef('');
+  const lastSubmittedKeyRef = useRef('');
+  const lastCarriedRef = useRef(carriedText);
+
+  useEffect(() => {
+    activeRoomIdRef.current = roomId;
+  }, [roomId]);
+
+  useEffect(() => {
+    overridesRef.current = overrides;
+  }, [overrides]);
+
+  useEffect(() => {
+    projectMetaRef.current = projectMeta;
+  }, [projectMeta]);
+
+  useEffect(() => {
+    themeModeRef.current = themeMode;
+  }, [themeMode]);
+
+  useEffect(() => {
+    themeAccentRef.current = themeAccent;
+  }, [themeAccent]);
+
+  useEffect(() => {
+    focusPrefsRef.current = focusPrefs;
+  }, [focusPrefs]);
+
+  useEffect(() => {
+    reminderSettingsRef.current = reminderSettings;
+  }, [reminderSettings]);
+
+  useEffect(() => {
+    hapticsRef.current = hapticsEnabled;
+  }, [hapticsEnabled]);
+
+  // Track screen mount without ever aborting background requests on unmount.
+  useEffect(() => registerAskScreenMount(), []);
+
+  // Switch to an explicit route `roomId` once per param value.
+  useEffect(() => {
+    if (!paramRoomId || paramRoomId === lastSwitchedParamRoomRef.current) return;
+    lastSwitchedParamRoomRef.current = paramRoomId;
+    switchChatRoom(paramRoomId);
+  }, [paramRoomId]);
+
+  // Apply periodic auto-reset when entering/focusing the screen (safely guarded against active runs).
+  useEffect(() => {
+    if (!isFocused) {
+      autoResetCheckedRef.current = false;
+      return;
+    }
+    if (autoResetCheckedRef.current || paramRoomId) return;
+    autoResetCheckedRef.current = true;
+    if (checkAndApplyAutoReset()) {
+      showToast('자동 초기화 주기가 지나 새 대화를 시작했습니다.');
+    }
+  }, [isFocused, paramRoomId]);
+
+  const installedApps = useMemo<CommandInstalledApp[]>(() => {
+    try {
+      return (guard?.listApps?.() ?? []).slice(0, MAX_CONTEXT_APPS).map((app) => ({
+        package: app.package,
+        label: app.label,
+      }));
+    } catch {
+      return [];
+    }
+  }, []);
+
+  // Merge apps already linked on existing habits so AI can always copy them even if guard.listApps() omits them.
+  const availableApps = useMemo<CommandInstalledApp[]>(() => {
+    const byPkg = new Map<string, CommandInstalledApp>();
+    for (const app of installedApps) {
+      if (app.package) byPkg.set(app.package, app);
+    }
+    for (const meta of Object.values(habitMeta)) {
+      if (meta?.app && !byPkg.has(meta.app)) {
+        byPkg.set(meta.app, { package: meta.app, label: meta.appLabel?.trim() || meta.app });
+      }
+    }
+    return [...byPkg.values()];
+  }, [installedApps, habitMeta]);
 
   const sortedProjects = useMemo(
     () => (projects ?? []).slice().sort((a, b) => a.position - b.position),
@@ -673,32 +1531,127 @@ export default function AskAssistant() {
   );
   const listNames = useMemo(() => sortedProjects.map((project) => project.name), [sortedProjects]);
   const projectById = useMemo(() => new Map(sortedProjects.map((project) => [project.id, project.name])), [sortedProjects]);
-  const projectByName = useMemo(() => new Map(sortedProjects.map((project) => [project.name, project.id])), [sortedProjects]);
+
+  const sortedSections = useMemo(
+    () => (sections ?? []).slice().sort((a, b) => a.position - b.position),
+    [sections],
+  );
+  const sectionById = useMemo(() => new Map(sortedSections.map((section) => [section.id, section])), [sortedSections]);
+
+  const sortedTags = useMemo(
+    () => (tags ?? []).slice().sort((a, b) => a.name.localeCompare(b.name, 'ko')),
+    [tags],
+  );
+  const tagById = useMemo(() => new Map(sortedTags.map((tag) => [tag.id, tag])), [sortedTags]);
+  const tagNamesByTaskId = useMemo(() => {
+    const out = new Map<string, string[]>();
+    for (const link of taskTags ?? []) {
+      const name = tagById.get(link.tag_id)?.name;
+      if (!name) continue;
+      const list = out.get(link.task_id);
+      if (list) list.push(name);
+      else out.set(link.task_id, [name]);
+    }
+    return out;
+  }, [taskTags, tagById]);
 
   const activeTasks = useMemo(() => (openTasks ?? []).filter((task) => !task.completed_at), [openTasks]);
   const taskById = useMemo(() => new Map(activeTasks.map((task) => [task.id, task])), [activeTasks]);
+  const completedTaskList = useMemo(
+    () => (completedTasks ?? []).slice().sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? '')),
+    [completedTasks],
+  );
+  const completedTaskById = useMemo(() => new Map(completedTaskList.map((task) => [task.id, task])), [completedTaskList]);
+  const allTasks = useMemo(() => [...activeTasks, ...completedTaskList], [activeTasks, completedTaskList]);
 
-  const habits = useMemo(() => allHabits ?? [], [allHabits]);
-  const habitById = useMemo(() => new Map(habits.map((habit) => [habit.id, habit])), [habits]);
-  const knownHabitIds = useMemo(() => new Set(habits.map((habit) => habit.id)), [habits]);
-  const duplicateHabitIds = useMemo(() => sharedNameIds(habits), [habits]);
+  const overdueCount = useMemo(
+    () => activeTasks.filter((task) => dueBucket(task, dayStartHour) === 'overdue').length,
+    [activeTasks, dayStartHour],
+  );
+
+  const habitById = useMemo(() => new Map(habitList.map((habit) => [habit.id, habit])), [habitList]);
+  const knownHabitIds = useMemo(() => new Set(habitList.map((habit) => habit.id)), [habitList]);
+  const duplicateHabitIds = useMemo(() => sharedNameIds(habitList), [habitList]);
+  const rotationById = useMemo(() => new Map(rotationGroups.map((group) => [group.id, group])), [rotationGroups]);
+
+  const contextLists = useMemo<CommandListInput[]>(() => sortedProjects.map((project) => {
+    const meta = projectMeta[project.id];
+    const colorEntry = listColorEntry(meta?.color);
+    return {
+      id: project.id,
+      name: project.name,
+      taskCount: activeTasks.filter((task) => task.project_id === project.id).length,
+      sectionCount: sortedSections.filter((section) => section.project_id === project.id).length,
+      color: colorEntry?.id ?? null,
+      icon: meta?.icon ?? null,
+      checklistMode: meta?.checklistMode,
+      pinned: meta?.pinned,
+      showProgress: meta?.showProgress,
+    };
+  }), [sortedProjects, projectMeta, activeTasks, sortedSections]);
+
+  const contextSections = useMemo<CommandSectionInput[]>(() => sortedSections.map((section) => ({
+    id: section.id,
+    name: section.name,
+    projectId: section.project_id,
+    projectName: projectById.get(section.project_id) ?? null,
+  })), [sortedSections, projectById]);
+
+  const contextTags = useMemo<CommandTagInput[]>(() => {
+    const countByTag = new Map<string, number>();
+    for (const link of taskTags ?? []) {
+      if (taskById.has(link.task_id)) {
+        countByTag.set(link.tag_id, (countByTag.get(link.tag_id) ?? 0) + 1);
+      }
+    }
+    return sortedTags.map((tag) => ({
+      id: tag.id,
+      name: tag.name,
+      taskCount: countByTag.get(tag.id) ?? 0,
+    }));
+  }, [sortedTags, taskTags, taskById]);
 
   const contextTasks = useMemo<CommandTaskInput[]>(() => buildCommandTaskTree(
     activeTasks,
-    (task) => ({
+    (task) => {
+      const link = taskLinksMap[task.id];
+      const afterLabel = link
+        ? (link.kind === 'task' ? taskById.get(link.id)?.title ?? null : habitById.get(link.id)?.name ?? null)
+        : null;
+      return {
+        id: task.id,
+        title: task.title,
+        dueDate: dueDate(task)?.toString() ?? null,
+        dueMinutes: dueMinutes(task),
+        durationMinutes: task.duration_minutes,
+        priority: task.priority,
+        list: task.project_id ? projectById.get(task.project_id) ?? null : null,
+        reminder: overrides.tasks[task.id] ?? null,
+        projectId: task.project_id,
+        sectionId: task.section_id,
+        sectionName: task.section_id ? sectionById.get(task.section_id)?.name ?? null : null,
+        recurrenceRule: task.recurrence_rule,
+        recurrenceMode: task.recurrence_rule ? task.recurrence_mode : null,
+        notes: task.notes,
+        tags: tagNamesByTaskId.get(task.id),
+        isMit: dailyFocus.isMit(task.id),
+        isEvening: dailyFocus.isEvening(task.id),
+        afterLabel,
+      };
+    },
+    MAX_CONTEXT_TASKS,
+  ), [activeTasks, taskLinksMap, taskById, habitById, projectById, overrides.tasks, sectionById, tagNamesByTaskId, dailyFocus]);
+
+  const contextCompletedTasks = useMemo<CommandCompletedTaskInput[]>(() => completedTaskList
+    .slice(0, MAX_CONTEXT_COMPLETED)
+    .map((task) => ({
       id: task.id,
       title: task.title,
-      dueDate: dueDate(task)?.toString() ?? null,
-      dueMinutes: dueMinutes(task),
-      durationMinutes: task.duration_minutes,
-      priority: task.priority,
+      completedDate: task.completed_at ? logicalDateForInstant(task.completed_at, zone, dayStartHour)?.toString() ?? null : null,
       list: task.project_id ? projectById.get(task.project_id) ?? null : null,
-      reminder: overrides.tasks[task.id] ?? null,
-    }),
-    MAX_CONTEXT_TASKS,
-  ), [activeTasks, projectById, overrides.tasks]);
+    })), [completedTaskList, zone, dayStartHour, projectById]);
 
-  const contextHabits = useMemo<CommandHabitInput[]>(() => habits.map((habit) => {
+  const contextHabits = useMemo<CommandHabitInput[]>(() => habitList.map((habit) => {
     const meta = habitMeta[habit.id];
     const timeGroup = habitTimeGroup(habit.id, (id) => habitMeta[id], knownHabitIds);
     const after = meta?.after;
@@ -707,6 +1660,12 @@ export default function AskAssistant() {
       : after
         ? habitById.get(after)?.name ?? null
         : null;
+    const todayLog = habitDetails.get(habit.id)?.logs.find((log) => log.log_date === todayIso);
+    const todayStatus = todayLog
+      ? todayLog.status === 'completed'
+        ? (habit.target_count > 1 ? `done(${todayLog.count}/${habit.target_count})` : 'done')
+        : todayLog.status
+      : 'open';
     return {
       id: habit.id,
       name: habit.name,
@@ -720,15 +1679,106 @@ export default function AskAssistant() {
       weekdays: formatHabitWeekdaysForPrompt(meta?.weekdays, startOfWeek),
       minutes: meta?.minutes ?? null,
       archived: !!habit.archived_at,
+      pomodoro: meta?.pomodoro ? formatPomodoroCompact(meta.pomodoro) : null,
+      appLabel: meta?.appLabel ?? null,
+      appPackage: meta?.app ?? null,
+      emoji: meta?.emoji ?? null,
+      quote: meta?.quote ?? null,
+      todayStatus,
     };
-  }), [habits, habitMeta, knownHabitIds, habitById, startOfWeek, overrides.habits]);
+  }), [habitList, habitMeta, knownHabitIds, habitById, habitDetails, todayIso, startOfWeek, overrides.habits]);
 
+  const contextDaySchedule = useMemo<CommandDayScheduleInput>(() => {
+    const tomorrowIso = now.add({ days: 1 }).toString();
+    const weekSummary = [1, 2, 3, 4, 5, 6, 7]
+      .map((day) => `${weekdayShortName(day)}=${weekdayKind(day, dayTypeState.week)}`)
+      .join(', ');
+    const upcomingOverrides = Object.entries(dayTypeState.kinds)
+      .filter(([date]) => date >= todayIso)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(0, 14)
+      .map(([date, kind]) => ({ date, kind }));
+    return {
+      todayKind: dayKindOn(todayIso, dayTypeState.kinds, dayTypeState.week),
+      tomorrowKind: dayKindOn(tomorrowIso, dayTypeState.kinds, dayTypeState.week),
+      weekPattern: weekSummary,
+      upcomingOverrides,
+    };
+  }, [now, todayIso, dayTypeState]);
+
+  const contextRotations = useMemo<CommandRotationInput[]>(() => rotationGroups.map((group) => ({
+    id: group.id,
+    name: group.name,
+    summary: rotationSummaryLabel(group),
+  })), [rotationGroups]);
+
+  const contextSettings = useMemo<Record<string, string | number | boolean | null>>(() => ({
+    theme_mode: themeMode,
+    accent: themeAccent,
+    density: personalPrefs.density,
+    day_start_hour: personalPrefs.dayStartHour,
+    start_of_week: personalPrefs.startOfWeek,
+    time_format: personalPrefs.timeFormat,
+    today_habits_position: personalPrefs.todayHabitsPosition,
+    today_badge_mode: personalPrefs.todayBadgeMode,
+    startup_tab: personalPrefs.startupTab,
+    quick_add_keep_open: personalPrefs.quickAddKeepOpen,
+    quick_add_default_project: personalPrefs.quickAddDefaultProjectId
+      ? (projectById.get(personalPrefs.quickAddDefaultProjectId) ?? null)
+      : null,
+    focus_minutes: focusPrefs.focusMinutes,
+    short_break_minutes: focusPrefs.shortBreakMinutes,
+    long_break_minutes: focusPrefs.longBreakMinutes,
+    rounds_before_long_break: focusPrefs.roundsBeforeLongBreak,
+    timer_minutes: focusPrefs.timerMinutes,
+    auto_next_focus: focusPrefs.autoNextFocus,
+    focus_daily_goal_minutes: personalPrefs.focusDailyGoalMinutes,
+    focus_keep_awake: personalPrefs.focusKeepAwake,
+    focus_quiet: personalPrefs.focusQuiet,
+    focus_quiet_breaks: personalPrefs.focusQuietBreaks,
+    focus_quiet_until_routines_done: personalPrefs.focusQuietUntilRoutinesDone,
+    focus_block_until_routines_done: personalPrefs.focusBlockUntilRoutinesDone,
+    focus_sound: personalPrefs.focusSound,
+    focus_overlay: personalPrefs.focusOverlay,
+    reminders_enabled: reminderSettings.enabled,
+    reminders_lead_minutes: reminderSettings.leadMinutes,
+    reminders_all_day_hour: reminderSettings.allDayHour,
+    reminders_briefing_hour: reminderSettings.briefingHour ?? null,
+    haptics_enabled: hapticsEnabled,
+    swipe_left: personalPrefs.swipeLeft,
+    swipe_right_primary: personalPrefs.swipeRightPrimary,
+    swipe_right_secondary: personalPrefs.swipeRightSecondary,
+    ai_auto_reset_days: chatState.autoResetDays,
+  }), [themeMode, themeAccent, personalPrefs, projectById, focusPrefs, reminderSettings, hapticsEnabled, chatState.autoResetDays]);
+
+  const contextRecentInsights = useMemo<CommandInsightInput[]>(() => sortInsights(insightItems)
+    .slice(0, 10)
+    .map((item) => ({
+      kind: item.kind === 'resolve' ? 'commitment' : 'insight',
+      text: item.text,
+      pinned: item.pinned,
+    })), [insightItems]);
+
+  const drafts = runtime.drafts;
   const chosen = drafts?.filter((draft) => draft.include) ?? [];
-  const { state } = request;
+  const loading = runtime.status === 'loading';
+  const showDrafts = !loading && !!drafts?.length;
 
-  const hasDuplicateAddHabit = (actions: CommandAction[]): boolean => {
+  const editableListNames = useMemo(() => {
+    const names = [...listNames];
+    for (const draft of drafts ?? []) {
+      if (draft.action.kind === 'add_list' && draft.action.title) {
+        if (!names.some((existing) => normalizeNameKey(existing) === normalizeNameKey(draft.action.title!))) {
+          names.push(draft.action.title);
+        }
+      }
+    }
+    return names;
+  }, [listNames, drafts]);
+
+  const hasDuplicateAddHabit = (actions: readonly CommandAction[], currentHabits: readonly Habit[]): boolean => {
     const activeNames = new Set(
-      habits.filter((habit) => !habit.archived_at).map((habit) => normalizeNameKey(habit.name)),
+      currentHabits.filter((habit) => !habit.archived_at).map((habit) => normalizeNameKey(habit.name)),
     );
     const addingNames = new Set<string>();
     for (const action of actions) {
@@ -740,219 +1790,277 @@ export default function AskAssistant() {
     return false;
   };
 
-  const apply = (actions: CommandAction[], autoChat?: { userText: string; assistantReply: string }) => {
+  const buildLiveDescribeContext = (referenceNow: Temporal.PlainDate): DescribeContext => {
+    const liveProjects = (queryClient.getQueryData<Project[]>(keys.projects) ?? sortedProjects)
+      .slice()
+      .sort((a, b) => a.position - b.position);
+    const liveSections = queryClient.getQueryData<Section[]>(keys.sections) ?? sortedSections;
+    const liveTags = queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags;
+    const liveOpen = (queryClient.getQueryData<Task[]>(keys.tasks) ?? activeTasks).filter((task) => !task.completed_at);
+    const liveCompleted = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? completedTaskList;
+    const liveHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
+    const liveRotations = pomodoroRotations.get();
+    const liveDayStart = getPersonalPrefs().dayStartHour;
+    return {
+      taskById: new Map(liveOpen.map((task) => [task.id, task])),
+      completedTaskById: new Map(liveCompleted.map((task) => [task.id, task])),
+      allTasks: [...liveOpen, ...liveCompleted],
+      projectById: new Map(liveProjects.map((project) => [project.id, project.name])),
+      sectionById: new Map(liveSections.map((section) => [section.id, section])),
+      tagById: new Map(liveTags.map((tag) => [tag.id, tag])),
+      habitById: new Map(liveHabits.map((habit) => [habit.id, habit])),
+      habitMeta: getHabitMetaMap(),
+      rotationById: new Map(liveRotations.map((group) => [group.id, group])),
+      duplicateHabitIds: sharedNameIds(liveHabits),
+      overrides: overridesRef.current,
+      overdueCount: liveOpen.filter((task) => dueBucket(task, liveDayStart) === 'overdue').length,
+      now: referenceNow,
+      timeFormat,
+      startOfWeek,
+    };
+  };
+
+  const applyActions = async (
+    actions: CommandAction[],
+    options: { roomId: string; autoChat?: { userText: string; assistantReply: string } },
+  ): Promise<{ appliedCount: number; showedToast: boolean }> => {
+    const { roomId: targetRoomId, autoChat } = options;
     if (!actions.length) {
-      setDrafts(null);
-      if (autoChat) appendChat({ role: 'user', text: autoChat.userText }, { role: 'assistant', text: autoChat.assistantReply });
-      return;
+      setAskRoomDrafts(targetRoomId, null);
+      if (autoChat) {
+        appendChatToRoom(
+          targetRoomId,
+          { role: 'user', text: autoChat.userText },
+          { role: 'assistant', text: autoChat.assistantReply },
+        );
+      }
+      return { appliedCount: 0, showedToast: false };
     }
-    const todayNow = logicalToday(zone, dayStartHour);
-    const eligible = actions.filter((action) => !appliedActions.current.has(action));
-    const singleFlowAction = eligible.length === 1
-      && (eligible[0].kind === 'complete_task' || eligible[0].kind === 'delete_task');
-    const applied: string[] = [];
-    const appliedKinds: CommandActionKind[] = [];
-    const placed = new Map<string, number>();
-    const undoSteps: (() => void)[] = [];
-    const dismissSteps: (() => void)[] = [];
-    const completedInBatch = new Set<string>();
-    const deletedInBatch = new Set<string>();
-    let appliedCount = 0;
-    let allUndoable = true;
-    let hadHabitDelete = false;
-    let flowHandledToast = false;
+    if (applyingRef.current) return { appliedCount: 0, showedToast: false };
+    applyingRef.current = true;
 
-    for (const action of eligible) {
-      const countBefore = appliedCount;
-      const liveMeta = getHabitMetaMap();
-      const summary = describeAction(action, {
-        taskById, habitById, habitMeta: liveMeta, duplicateHabitIds, overrides, now: todayNow, timeFormat, startOfWeek,
-      });
+    try {
+      const livePrefs = getPersonalPrefs();
+      const todayNow = logicalToday(zone, livePrefs.dayStartHour);
+      const liveTodayIso = todayNow.toString();
 
-      if (action.kind === 'add_task') {
-        const cleanTitle = action.title?.trim();
-        if (!cleanTitle) continue;
-        const cleanSubtasks = action.subtasks.map((sub) => sub.trim()).filter(Boolean);
-        const projectId = action.list && action.list !== 'inbox' ? projectByName.get(action.list) ?? null : null;
-        const slot = projectId ?? '';
-        const base = placed.get(slot)
-          ?? nextPosition(activeTasks.filter((task) => !task.parent_task_id && (task.project_id ?? '') === slot));
-        placed.set(slot, base + 1024);
-        const date = action.date && action.date !== 'clear' ? parseIsoDate(action.date) : null;
-        const minutes = typeof action.minutes === 'number' ? action.minutes : null;
-        const parentId = taskActions.create({
-          input: {
-            title: cleanTitle,
-            priority: action.priority ?? 4,
-            timezone: zone,
-            position: base,
-            ...(projectId ? { project_id: projectId } : {}),
-            ...(date ? { due_at: instantFor(date, minutes, zone), all_day: minutes === null } : {}),
-            ...(typeof action.durationMinutes === 'number' ? { duration_minutes: action.durationMinutes } : {}),
-            ...(action.notes ? { notes: action.notes } : {}),
-          },
-        });
-        cleanSubtasks.forEach((subTitle, index) => {
-          taskActions.create({
-            input: { title: subTitle, priority: 4, timezone: zone, position: (index + 1) * 1024, parent_task_id: parentId },
-          });
-        });
-        if (action.reminderMinutes !== null) setTaskReminder(parentId, action.reminderMinutes);
-        undoSteps.push(() => {
-          taskActions.remove(parentId);
-          setTaskReminder(parentId, null);
-        });
-        appliedCount += 1;
-      } else if (action.kind === 'update_task' && action.taskId) {
-        const existing = taskById.get(action.taskId);
-        if (!existing) continue;
+      const liveProjects = (queryClient.getQueryData<Project[]>(keys.projects) ?? sortedProjects)
+        .slice()
+        .sort((a, b) => a.position - b.position);
+      const liveProjectByName = new Map(liveProjects.map((project) => [normalizeNameKey(project.name), project.id]));
+      const liveProjectById = new Map(liveProjects.map((project) => [project.id, project]));
+      const liveSections = queryClient.getQueryData<Section[]>(keys.sections) ?? sortedSections;
+      const liveSectionById = new Map(liveSections.map((section) => [section.id, section]));
+      const liveTags = queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags;
+      const liveTagByName = new Map(liveTags.map((tag) => [normalizeNameKey(tag.name), tag]));
+      const liveTagById = new Map(liveTags.map((tag) => [tag.id, tag]));
+      const liveTaskTags = queryClient.getQueryData<TaskTag[]>(keys.taskTags) ?? (taskTags ?? []);
+      const liveOpen = (queryClient.getQueryData<Task[]>(keys.tasks) ?? activeTasks).filter((task) => !task.completed_at);
+      const liveTaskById = new Map(liveOpen.map((task) => [task.id, task]));
+      const liveCompleted = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? completedTaskList;
+      const liveCompletedById = new Map(liveCompleted.map((task) => [task.id, task]));
+      const liveHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
+      const liveHabitById = new Map(liveHabits.map((habit) => [habit.id, habit]));
+      const batchKnownHabitIds = new Set(liveHabits.map((habit) => habit.id));
 
-        const patch: TaskPatch = {};
-        const revert: TaskPatch = {};
-        if (action.title !== null) {
-          patch.title = action.title;
-          revert.title = existing.title;
+      const eligible = actions.filter((action) => !appliedActions.current.has(action));
+      // Execute `add_list` and `add_tag` first so same-batch tasks/sections resolve newly created server IDs cleanly.
+      const ordered = [
+        ...eligible.filter((action) => action.kind === 'add_list' || action.kind === 'add_tag'),
+        ...eligible.filter((action) => action.kind !== 'add_list' && action.kind !== 'add_tag'),
+      ];
+
+      const singleFlowAction = ordered.length === 1
+        && (ordered[0].kind === 'complete_task' || ordered[0].kind === 'delete_task');
+
+      const applied: string[] = [];
+      const appliedKinds: CommandActionKind[] = [];
+      const placed = new Map<string, number>();
+      const createdListsByName = new Map<string, string>();
+      const createdTagsByName = new Map<string, Tag>();
+      const createdHabitsByTitle = new Map<string, string>();
+      const migratedHabitIds = new Map<string, string>();
+      const undoSteps: (() => void)[] = [];
+      const dismissSteps: (() => void)[] = [];
+      const completedInBatch = new Set<string>();
+      const deletedInBatch = new Set<string>();
+      let appliedCount = 0;
+      let allUndoable = true;
+      let hadPermanentDelete = false;
+      let flowHandledToast = false;
+
+      let currentThemeMode: ThemeMode = themeModeRef.current;
+      let currentThemeAccent: AccentId = themeAccentRef.current;
+      let currentFocusPrefs = { ...focusPrefsRef.current };
+      let currentReminderSettings = { ...reminderSettingsRef.current };
+      let currentHaptics = hapticsRef.current;
+      const availableAppByPkg = new Map(availableApps.map((app) => [app.package, app]));
+
+      const resolveActiveHabitId = (id: string): string => {
+        let cursor = id;
+        const visited = new Set<string>();
+        while (migratedHabitIds.has(cursor) && !visited.has(cursor)) {
+          visited.add(cursor);
+          cursor = migratedHabitIds.get(cursor)!;
         }
-        if (action.date === 'clear') {
-          Object.assign(patch, schedulePatch(existing, null));
-          Object.assign(revert, {
-            due_at: existing.due_at,
-            all_day: existing.all_day,
-            recurrence_rule: existing.recurrence_rule,
-            recurrence_mode: existing.recurrence_mode,
-            recurrence_local_time: existing.recurrence_local_time,
+        return cursor;
+      };
+
+      const resolveHabitApp = (habitApp: { app: string; appLabel: string }): { app: string; appLabel: string } => {
+        const matched = availableAppByPkg.get(habitApp.app);
+        const label = habitApp.appLabel?.trim() || matched?.label?.trim() || habitApp.app;
+        return { app: habitApp.app, appLabel: label };
+      };
+
+      const applyAccentWithWidget = (id: AccentId) => {
+        setThemeAccent(id);
+        const chosenPalette = accentPalette(id);
+        try {
+          widgetQuickAdd?.setAccentColor(chosenPalette.light.accent, chosenPalette.dark.accent);
+        } catch {
+          // Safe no-op on web or builds without the native overlay module.
+        }
+        setTimeout(() => {
+          void redrawWidgets();
+        }, 80);
+      };
+
+      const resolveProjectForAction = (listName: string | 'inbox' | null, explicitProjectId: string | null): string | null => {
+        if (listName === 'inbox') return null;
+        if (explicitProjectId && liveProjectById.has(explicitProjectId)) return explicitProjectId;
+        if (listName) {
+          const norm = normalizeNameKey(listName);
+          return createdListsByName.get(norm) ?? liveProjectByName.get(norm) ?? null;
+        }
+        return null;
+      };
+
+      const ensureTagForUpdate = async (name: string): Promise<Tag | null> => {
+        const key = normalizeNameKey(name);
+        const cached = createdTagsByName.get(key) ?? liveTagByName.get(key);
+        if (cached) return cached;
+        try {
+          const mutation = queryClient.getMutationCache().build<Tag, Error, string, unknown>(queryClient, {
+            mutationKey: writes.createTag,
           });
-        } else if (action.date !== null || action.minutes !== null) {
-          const targetDate = action.date ? parseIsoDate(action.date) : (dueDate(existing) ?? todayNow);
-          const targetMinutes = action.minutes === 'clear'
-            ? null
-            : action.minutes !== null ? action.minutes : dueMinutes(existing);
-          if (targetDate) {
-            Object.assign(patch, schedulePatch(existing, targetDate, targetMinutes));
-            Object.assign(revert, {
-              due_at: existing.due_at,
-              all_day: existing.all_day,
-              recurrence_rule: existing.recurrence_rule,
-              recurrence_mode: existing.recurrence_mode,
-              recurrence_local_time: existing.recurrence_local_time,
+          const created = await mutation.execute(name);
+          createdTagsByName.set(key, created);
+          liveTagByName.set(key, created);
+          liveTagById.set(created.id, created);
+          return created;
+        } catch {
+          return null;
+        }
+      };
+
+      const describeCtx = buildLiveDescribeContext(todayNow);
+
+      for (const action of ordered) {
+        const countBefore = appliedCount;
+        describeCtx.habitMeta = getHabitMetaMap();
+        describeCtx.rotationById = new Map(pomodoroRotations.get().map((group) => [group.id, group]));
+        const summary = describeAction(action, describeCtx);
+
+        if (action.kind === 'add_list' && action.title) {
+          const cleanName = action.title.trim();
+          if (!cleanName) continue;
+          const norm = normalizeNameKey(cleanName);
+          const existingId = createdListsByName.get(norm) ?? liveProjectByName.get(norm);
+          let targetProjectId: string | null = existingId ?? null;
+          let newlyCreated = false;
+          if (!targetProjectId) {
+            try {
+              const mutation = queryClient.getMutationCache().build<Project, Error, string, unknown>(queryClient, {
+                mutationKey: writes.createProject,
+              });
+              const created = await mutation.execute(cleanName);
+              targetProjectId = created.id;
+              liveProjectById.set(created.id, created);
+              liveProjectByName.set(norm, created.id);
+              createdListsByName.set(norm, created.id);
+              newlyCreated = true;
+            } catch {
+              showToast(`#${cleanName} 목록을 만들지 못했습니다.`, { tone: 'error' });
+              continue;
+            }
+          }
+          const colorStored = action.listColor ? (listColorEntry(action.listColor)?.stored ?? PROJECT_COLORS[0]) : PROJECT_COLORS[0];
+          const hasMeta = action.listColor !== null || action.listIcon !== null || action.listChecklistMode !== null
+            || action.listPinned !== null || action.listShowProgress !== null;
+          if (hasMeta && targetProjectId) {
+            const prevMeta = projectMetaRef.current[targetProjectId];
+            const nextMeta: ProjectMeta = {
+              color: action.listColor ? colorStored : (prevMeta?.color ?? PROJECT_COLORS[0]),
+              icon: action.listIcon ?? prevMeta?.icon ?? 'hash',
+              ...(action.listChecklistMode !== null ? { checklistMode: action.listChecklistMode } : prevMeta?.checklistMode !== undefined ? { checklistMode: prevMeta.checklistMode } : {}),
+              ...(action.listPinned !== null ? { pinned: action.listPinned } : prevMeta?.pinned !== undefined ? { pinned: prevMeta.pinned } : {}),
+              ...(action.listShowProgress !== null ? { showProgress: action.listShowProgress } : prevMeta?.showProgress !== undefined ? { showProgress: prevMeta.showProgress } : {}),
+            };
+            setProjectMeta(targetProjectId, nextMeta);
+            if (!newlyCreated) {
+              const id = targetProjectId;
+              undoSteps.push(() => {
+                if (prevMeta) setProjectMeta(id, prevMeta);
+                else deleteProjectMeta(id);
+              });
+            }
+          }
+          if (newlyCreated && targetProjectId) {
+            const id = targetProjectId;
+            undoSteps.push(() => {
+              projectActions.remove(id);
+              deleteProjectMeta(id);
             });
           }
-        }
-        if (action.durationMinutes === 'clear') {
-          patch.duration_minutes = null;
-          revert.duration_minutes = existing.duration_minutes;
-        } else if (typeof action.durationMinutes === 'number') {
-          patch.duration_minutes = action.durationMinutes;
-          revert.duration_minutes = existing.duration_minutes;
-        }
-        if (action.priority !== null) {
-          patch.priority = action.priority;
-          revert.priority = existing.priority;
-        }
-        if (action.list === 'inbox') {
-          patch.project_id = null;
-          patch.section_id = null;
-          revert.project_id = existing.project_id;
-          revert.section_id = existing.section_id;
-        } else if (action.list !== null) {
-          const pid = projectByName.get(action.list);
-          if (pid !== undefined) {
-            patch.project_id = pid;
-            patch.section_id = null;
-            revert.project_id = existing.project_id;
-            revert.section_id = existing.section_id;
+          appliedCount += 1;
+        } else if (action.kind === 'update_list' && action.projectId) {
+          const existing = liveProjectById.get(action.projectId);
+          if (!existing) continue;
+          const localUndo: (() => void)[] = [];
+          if (action.title && action.title !== existing.name) {
+            const prevName = existing.name;
+            projectActions.rename(existing.id, action.title);
+            localUndo.push(() => projectActions.rename(existing.id, prevName));
           }
-        }
-        if (action.notes !== null) {
-          patch.notes = action.notes;
-          revert.notes = existing.notes;
-        }
-
-        const localUndo: (() => void)[] = [];
-        if (Object.keys(patch).length > 0) {
-          taskActions.update(existing.id, patch);
-          localUndo.push(() => taskActions.update(existing.id, revert));
-        }
-        if (action.subtasks.length > 0) {
-          const base = nextPosition(activeTasks.filter((task) => task.parent_task_id === existing.id));
-          action.subtasks.forEach((subTitle, index) => {
-            const subId = taskActions.create({
-              input: {
-                title: subTitle,
-                priority: 4,
-                timezone: zone,
-                position: base + index * 1024,
-                parent_task_id: existing.id,
-              },
+          const metaPatch: Partial<ProjectMeta> = {};
+          if (action.listColor !== null) {
+            const stored = listColorEntry(action.listColor)?.stored;
+            if (stored) metaPatch.color = stored;
+          }
+          if (action.listIcon !== null) metaPatch.icon = action.listIcon;
+          if (action.listChecklistMode !== null) metaPatch.checklistMode = action.listChecklistMode;
+          if (action.listPinned !== null) metaPatch.pinned = action.listPinned;
+          if (action.listShowProgress !== null) metaPatch.showProgress = action.listShowProgress;
+          if (Object.keys(metaPatch).length > 0) {
+            const prevMeta = projectMetaRef.current[existing.id];
+            patchProjectMeta(existing.id, metaPatch);
+            localUndo.push(() => {
+              if (prevMeta) setProjectMeta(existing.id, prevMeta);
+              else deleteProjectMeta(existing.id);
             });
-            localUndo.push(() => taskActions.remove(subId));
-          });
-        }
-        if (action.reminderMinutes !== null) {
-          const prevReminder = overrides.tasks[existing.id] ?? null;
-          setTaskReminder(existing.id, action.reminderMinutes);
-          localUndo.push(() => setTaskReminder(existing.id, prevReminder));
-        }
-        if (localUndo.length > 0) {
-          undoSteps.push(() => localUndo.forEach((step) => step()));
-          appliedCount += 1;
-        }
-      } else if (action.kind === 'complete_task' && action.taskId) {
-        const existing = taskById.get(action.taskId);
-        if (!existing || completedInBatch.has(existing.id)) continue;
-        if (singleFlowAction) {
-          const appliedLine = [KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · ');
-          taskFlow.complete(existing, {
-            onUndo: () => appendChat({ role: 'assistant', text: '실행을 취소했어요.\n' + appliedLine }),
-          });
-          completedInBatch.add(existing.id);
-          flowHandledToast = true;
-          appliedCount += 1;
-        } else {
-          const openSnapshot = queryClient.getQueryData<Task[]>(keys.tasks) ?? activeTasks;
-          const completedSnapshot = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
-          const plan = completionPlan([existing], openSnapshot, completedSnapshot);
-          const toComplete = plan.complete.filter((item) => !completedInBatch.has(item.id));
-          if (!toComplete.length) continue;
-          const nextById = new Map(toComplete.map((item) => [item.id, nextDueAfterComplete(item)]));
-          for (const item of toComplete) {
-            completedInBatch.add(item.id);
-            taskActions.complete(item);
           }
-          for (const child of plan.reopen) taskActions.reopen(child);
-          undoSteps.push(() => {
-            for (const item of toComplete) taskFlow.uncomplete(item, item.due_at, nextById.get(item.id));
-            for (const child of plan.reopen) taskActions.complete(child);
-          });
-          appliedCount += 1;
-        }
-      } else if (action.kind === 'delete_task' && action.taskId) {
-        const existing = taskById.get(action.taskId);
-        if (!existing || deletedInBatch.has(existing.id)) continue;
-        if (singleFlowAction) {
-          taskFlow.remove(existing);
-          deletedInBatch.add(existing.id);
-          flowHandledToast = true;
-          appliedCount += 1;
-        } else {
-          const openSnapshot = queryClient.getQueryData<Task[]>(keys.tasks) ?? activeTasks;
-          const ids = [...withDescendants(openSnapshot, existing.id)].filter((id) => !deletedInBatch.has(id));
-          if (!ids.length) continue;
-          ids.forEach((id) => deletedInBatch.add(id));
-          const deletedSet = new Set(ids);
-          hideTasks(ids);
-          const pendingDelete = deferDelete([existing.id], taskActions.remove);
-          undoSteps.push(() => {
-            pendingDelete.undo();
-            unhideTasks(ids);
-          });
-          dismissSteps.push(() => {
-            pendingDelete.commit();
+          if (localUndo.length > 0) {
+            undoSteps.push(() => localUndo.forEach((step) => step()));
+            appliedCount += 1;
+          }
+        } else if (action.kind === 'delete_list' && action.projectId) {
+          const existing = liveProjectById.get(action.projectId);
+          if (!existing) continue;
+          const pool = [...liveOpen, ...liveCompleted];
+          const droppedTaskIds = new Set<string>();
+          for (const item of pool) {
+            if (item.project_id === existing.id) {
+              for (const desc of withDescendants(pool, item.id)) droppedTaskIds.add(desc);
+            }
+          }
+          projectActions.remove(existing.id);
+          deleteProjectMeta(existing.id);
+          if (droppedTaskIds.size > 0) {
             taskLinks.set((previous) => {
               let changed = false;
               const next: Record<string, TaskLink> = {};
               for (const [ownerId, link] of Object.entries(previous)) {
-                if (deletedSet.has(ownerId) || (link.kind === 'task' && deletedSet.has(link.id))) {
+                if (droppedTaskIds.has(ownerId) || (link.kind === 'task' && droppedTaskIds.has(link.id))) {
                   changed = true;
                   continue;
                 }
@@ -960,323 +2068,1468 @@ export default function AskAssistant() {
               }
               return changed ? next : previous;
             });
-            for (const id of ids) setTaskReminder(id, null);
-          });
+            for (const id of droppedTaskIds) setTaskReminder(id, null);
+          }
+          allUndoable = false;
+          hadPermanentDelete = true;
           appliedCount += 1;
-        }
-      } else if (action.kind === 'add_habit' && action.title) {
-        const cadence = action.habitCadence ?? 'daily';
-        const maxTarget = cadence === 'weekly' ? 7 : 20;
-        const target = Math.max(1, Math.min(maxTarget, action.habitTarget ?? 1));
-        const habitId = habitActions.create({
-          name: action.title,
-          cadence,
-          target_count: target,
-          timezone: zone,
-        });
-        const metaPatch: Partial<HabitMeta> = {};
-        if (action.habitAfter === WAKE) {
-          metaPatch.after = WAKE;
-          metaPatch.timeOfDay = 'morning';
-        } else if (action.habitAfter && action.habitAfter !== 'none' && habitById.has(action.habitAfter)) {
-          metaPatch.after = action.habitAfter;
-          metaPatch.timeOfDay = habitTimeGroup(action.habitAfter, (id) => liveMeta[id], knownHabitIds);
-        } else if (action.habitTimeOfDay) {
-          metaPatch.timeOfDay = action.habitTimeOfDay;
-        }
-        if (action.habitDays === 'work' || action.habitDays === 'rest') metaPatch.days = action.habitDays;
-        if (Array.isArray(action.habitWeekdays)) {
-          const normalized = normalizeWeekdays(action.habitWeekdays);
-          if (normalized) metaPatch.weekdays = normalized;
-        }
-        if (typeof action.habitMinutes === 'number') metaPatch.minutes = action.habitMinutes;
-        if (action.habitEmoji) metaPatch.emoji = action.habitEmoji;
-        if (Object.keys(metaPatch).length > 0) setHabitMeta(habitId, metaPatch);
-        if (action.habitReminderTime && action.habitReminderTime !== 'off') {
-          saveHabitReminder(habitId, action.habitReminderTime);
-        }
-        undoSteps.push(() => {
-          habitActions.remove(habitId);
-          deleteHabitMeta(habitId);
-          saveHabitReminder(habitId, null);
-        });
-        appliedCount += 1;
-      } else if (action.kind === 'update_habit' && action.habitId) {
-        const existing = habitById.get(action.habitId);
-        if (!existing) continue;
-        const prevName = existing.name;
-        const prevMeta: HabitMeta | undefined = liveMeta[existing.id] ? { ...liveMeta[existing.id] } : undefined;
-        const prevReminder = overrides.habits[existing.id] ?? null;
-        const localUndo: (() => void)[] = [];
-
-        if (action.title !== null && action.title !== existing.name) {
-          habitActions.rename(existing.id, action.title);
-          localUndo.push(() => habitActions.rename(existing.id, prevName));
-        }
-
-        const metaPatch: Partial<HabitMeta> = {};
-        let hasMetaChange = false;
-        if (action.habitAfter === 'none') {
-          metaPatch.after = undefined;
-          if (action.habitTimeOfDay) metaPatch.timeOfDay = action.habitTimeOfDay;
-          hasMetaChange = true;
-        } else if (action.habitAfter === WAKE) {
-          metaPatch.after = WAKE;
-          metaPatch.timeOfDay = 'morning';
-          hasMetaChange = true;
-        } else if (action.habitAfter !== null) {
-          if (habitById.has(action.habitAfter) && canFollow(existing.id, action.habitAfter, liveMeta)) {
-            metaPatch.after = action.habitAfter;
-            metaPatch.timeOfDay = habitTimeGroup(action.habitAfter, (id) => liveMeta[id], knownHabitIds);
-            hasMetaChange = true;
+        } else if (action.kind === 'add_section' && action.title) {
+          const cleanName = action.title.trim();
+          const targetProjectId = resolveProjectForAction(action.list, action.projectId);
+          if (!cleanName || !targetProjectId) continue;
+          const existingInProject = liveSections.filter((section) => section.project_id === targetProjectId);
+          const nextPos = existingInProject.reduce((max, sec) => Math.max(max, sec.position), -1) + 1;
+          try {
+            const mutation = queryClient.getMutationCache().build<Section, Error, SectionInput, unknown>(queryClient, {
+              mutationKey: writes.createSection,
+            });
+            const created = await mutation.execute({ project_id: targetProjectId, name: cleanName, position: nextPos });
+            liveSectionById.set(created.id, created);
+            undoSteps.push(() => sectionActions.remove(created.id));
+            appliedCount += 1;
+          } catch {
+            showToast(`‘${cleanName}’ 섹션을 만들지 못했습니다.`, { tone: 'error' });
           }
-        } else if (action.habitTimeOfDay !== null) {
-          metaPatch.timeOfDay = action.habitTimeOfDay;
-          if (prevMeta?.after) metaPatch.after = undefined;
-          hasMetaChange = true;
-        }
-
-        if (action.habitDays === 'all') {
-          metaPatch.days = undefined;
-          hasMetaChange = true;
-        } else if (action.habitDays === 'work' || action.habitDays === 'rest') {
-          metaPatch.days = action.habitDays;
-          hasMetaChange = true;
-        }
-
-        if (action.habitWeekdays === 'clear') {
-          metaPatch.weekdays = undefined;
-          hasMetaChange = true;
-        } else if (Array.isArray(action.habitWeekdays)) {
-          metaPatch.weekdays = normalizeWeekdays(action.habitWeekdays);
-          hasMetaChange = true;
-        }
-
-        if (action.habitMinutes === 'clear') {
-          metaPatch.minutes = undefined;
-          hasMetaChange = true;
-        } else if (typeof action.habitMinutes === 'number') {
-          metaPatch.minutes = action.habitMinutes;
-          hasMetaChange = true;
-        }
-
-        if (action.habitEmoji !== null) {
-          metaPatch.emoji = action.habitEmoji;
-          hasMetaChange = true;
-        }
-
-        if (hasMetaChange) {
-          const revertPatch: Partial<HabitMeta> = {};
-          for (const key of Object.keys(metaPatch) as (keyof HabitMeta)[]) {
-            (revertPatch as Record<string, unknown>)[key] = prevMeta?.[key];
+        } else if (action.kind === 'update_section' && action.sectionId && action.sectionId !== 'clear' && action.title) {
+          const existing = liveSectionById.get(action.sectionId);
+          if (!existing || existing.name === action.title) continue;
+          const prevName = existing.name;
+          sectionActions.rename(existing.id, action.title);
+          undoSteps.push(() => sectionActions.rename(existing.id, prevName));
+          appliedCount += 1;
+        } else if (action.kind === 'delete_section' && action.sectionId && action.sectionId !== 'clear') {
+          const existing = liveSectionById.get(action.sectionId);
+          if (!existing) continue;
+          sectionActions.remove(existing.id);
+          allUndoable = false;
+          hadPermanentDelete = true;
+          appliedCount += 1;
+        } else if (action.kind === 'add_tag' && action.title) {
+          const cleanName = action.title.trim();
+          if (!cleanName) continue;
+          const key = normalizeNameKey(cleanName);
+          if (liveTagByName.has(key) || createdTagsByName.has(key)) {
+            appliedCount += 1;
+          } else {
+            const created = await ensureTagForUpdate(cleanName);
+            if (created) {
+              undoSteps.push(() => tagActions.remove(created.id));
+              appliedCount += 1;
+            }
           }
-          setHabitMeta(existing.id, metaPatch);
-          localUndo.push(() => {
-            if (prevMeta) setHabitMeta(existing.id, revertPatch);
-            else deleteHabitMeta(existing.id);
+        } else if (action.kind === 'update_tag' && action.tagId && action.title) {
+          const existing = liveTagById.get(action.tagId);
+          if (!existing || existing.name === action.title) continue;
+          const prevName = existing.name;
+          tagActions.rename(existing.id, action.title);
+          undoSteps.push(() => tagActions.rename(existing.id, prevName));
+          appliedCount += 1;
+        } else if (action.kind === 'delete_tag' && action.tagId) {
+          const existing = liveTagById.get(action.tagId);
+          if (!existing) continue;
+          tagActions.remove(existing.id);
+          allUndoable = false;
+          hadPermanentDelete = true;
+          appliedCount += 1;
+        } else if (action.kind === 'add_task') {
+          const cleanTitle = action.title?.trim();
+          if (!cleanTitle) continue;
+          const cleanSubtasks = action.subtasks.map((sub) => sub.trim()).filter(Boolean);
+          const isSubtask = !!action.parentTaskId && liveTaskById.has(action.parentTaskId);
+          let sectionId: string | null = !isSubtask && action.sectionId && action.sectionId !== 'clear'
+            ? (liveSectionById.has(action.sectionId) ? action.sectionId : null)
+            : null;
+          let projectId: string | null = isSubtask ? null : resolveProjectForAction(action.list, action.projectId);
+          if (sectionId) {
+            const sec = liveSectionById.get(sectionId);
+            if (!projectId && sec) projectId = sec.project_id;
+            else if (sec && projectId && sec.project_id !== projectId) sectionId = null;
+          }
+          const slot = isSubtask ? `parent:${action.parentTaskId}` : `project:${projectId ?? ''}`;
+          const base = placed.get(slot)
+            ?? nextPosition(
+              isSubtask
+                ? liveOpen.filter((task) => task.parent_task_id === action.parentTaskId)
+                : liveOpen.filter((task) => !task.parent_task_id && (task.project_id ?? '') === (projectId ?? '')),
+            );
+          placed.set(slot, base + 1024);
+
+          const date = action.date && action.date !== 'clear' ? parseIsoDate(action.date) : null;
+          const minutes = typeof action.minutes === 'number' ? action.minutes : null;
+          const recurrenceRule = action.recurrenceRule && action.recurrenceRule !== 'clear' ? action.recurrenceRule : null;
+          const recurrenceMode = recurrenceRule ? (action.recurrenceMode ?? 'schedule') : undefined;
+          const recurrenceLocalTime = recurrenceRule && minutes !== null ? localTimeString(minutes) : null;
+          const effectiveDate = date ?? (recurrenceRule ? todayNow : null);
+
+          const createdId = taskActions.create({
+            input: {
+              title: cleanTitle,
+              priority: action.priority ?? 4,
+              timezone: zone,
+              position: base,
+              ...(isSubtask && action.parentTaskId ? { parent_task_id: action.parentTaskId } : {}),
+              ...(!isSubtask && projectId ? { project_id: projectId } : {}),
+              ...(!isSubtask && sectionId ? { section_id: sectionId } : {}),
+              ...(effectiveDate ? { due_at: instantFor(effectiveDate, minutes, zone), all_day: minutes === null } : {}),
+              ...(recurrenceRule ? { recurrence_rule: recurrenceRule, recurrence_mode: recurrenceMode, recurrence_local_time: recurrenceLocalTime } : {}),
+              ...(typeof action.durationMinutes === 'number' ? { duration_minutes: action.durationMinutes } : {}),
+              ...(action.notes && action.notes !== 'clear' ? { notes: action.notes } : {}),
+            },
+            ...(!isSubtask && !projectId && action.list && action.list !== 'inbox' ? { projectName: action.list } : {}),
+            ...(action.addTags.length ? { tagNames: action.addTags } : {}),
           });
-        }
 
-        if (action.habitReminderTime !== null) {
-          saveHabitReminder(existing.id, action.habitReminderTime === 'off' ? null : action.habitReminderTime);
-          localUndo.push(() => saveHabitReminder(existing.id, prevReminder));
-        }
+          if (!isSubtask) {
+            cleanSubtasks.forEach((subTitle, index) => {
+              taskActions.create({
+                input: { title: subTitle, priority: 4, timezone: zone, position: (index + 1) * 1024, parent_task_id: createdId },
+              });
+            });
+          }
 
-        if (localUndo.length > 0) {
+          const localUndo: (() => void)[] = [
+            () => {
+              taskActions.remove(createdId);
+              setTaskReminder(createdId, null);
+            },
+          ];
+
+          if (action.reminderMinutes !== null) setTaskReminder(createdId, action.reminderMinutes);
+
+          if (action.isMit === true && !getDailyFocus(liveTodayIso).mitIds.includes(createdId)) {
+            const mitResult = toggleMitTask(liveTodayIso, createdId);
+            if (!mitResult.full) {
+              localUndo.push(() => {
+                if (getDailyFocus(liveTodayIso).mitIds.includes(createdId)) toggleMitTask(liveTodayIso, createdId);
+              });
+            }
+          }
+          if (action.isEvening === true && !getDailyFocus(liveTodayIso).eveningIds.includes(createdId)) {
+            toggleEveningTask(liveTodayIso, createdId);
+            localUndo.push(() => {
+              if (getDailyFocus(liveTodayIso).eveningIds.includes(createdId)) toggleEveningTask(liveTodayIso, createdId);
+            });
+          }
+          if (action.taskAfter && action.taskAfter !== 'none') {
+            const resolvedTaskAfter: TaskLink = action.taskAfter.kind === 'habit'
+              ? { kind: 'habit', id: resolveActiveHabitId(action.taskAfter.id) }
+              : action.taskAfter;
+            setTaskLink(createdId, resolvedTaskAfter);
+            localUndo.push(() => setTaskLink(createdId, undefined));
+          }
+
           undoSteps.push(() => localUndo.forEach((step) => step()));
           appliedCount += 1;
+        } else if (action.kind === 'update_task' && action.taskId) {
+          const existing = liveTaskById.get(action.taskId);
+          if (!existing) continue;
+
+          const patch: TaskPatch = {};
+          const revert: TaskPatch = {};
+          const snapshotSchedule = () => {
+            if (!('due_at' in revert)) {
+              Object.assign(revert, {
+                due_at: existing.due_at,
+                all_day: existing.all_day,
+                recurrence_rule: existing.recurrence_rule,
+                recurrence_mode: existing.recurrence_mode,
+                recurrence_local_time: existing.recurrence_local_time,
+              });
+            }
+          };
+
+          if (action.title !== null) {
+            patch.title = action.title;
+            revert.title = existing.title;
+          }
+          if (action.date === 'clear') {
+            Object.assign(patch, schedulePatch(existing, null));
+            snapshotSchedule();
+          } else if (action.date !== null || action.minutes !== null) {
+            const targetDate = action.date ? parseIsoDate(action.date) : (dueDate(existing) ?? todayNow);
+            const targetMinutes = action.minutes === 'clear'
+              ? null
+              : action.minutes !== null ? action.minutes : dueMinutes(existing);
+            if (targetDate) {
+              Object.assign(patch, schedulePatch(existing, targetDate, targetMinutes));
+              snapshotSchedule();
+            }
+          }
+          if (action.date !== 'clear') {
+            if (action.recurrenceRule === 'clear') {
+              patch.recurrence_rule = null;
+              patch.recurrence_mode = 'schedule';
+              patch.recurrence_local_time = null;
+              snapshotSchedule();
+            } else if (action.recurrenceRule !== null) {
+              patch.recurrence_rule = action.recurrenceRule;
+              patch.recurrence_mode = action.recurrenceMode ?? existing.recurrence_mode ?? 'schedule';
+              const hasDueAfter = ('due_at' in patch && patch.due_at !== null) || (!('due_at' in patch) && existing.due_at !== null);
+              if (!hasDueAfter) {
+                const m = typeof action.minutes === 'number' ? action.minutes : null;
+                patch.due_at = instantFor(todayNow, m, existing.timezone);
+                patch.all_day = m === null;
+              }
+              const effectiveMinutes = action.minutes === 'clear'
+                ? null
+                : typeof action.minutes === 'number' ? action.minutes : dueMinutes(existing);
+              patch.recurrence_local_time = effectiveMinutes !== null ? localTimeString(effectiveMinutes) : null;
+              snapshotSchedule();
+            } else if (action.recurrenceMode !== null && existing.recurrence_rule) {
+              patch.recurrence_mode = action.recurrenceMode;
+              snapshotSchedule();
+            }
+          }
+          if (action.durationMinutes === 'clear') {
+            patch.duration_minutes = null;
+            revert.duration_minutes = existing.duration_minutes;
+          } else if (typeof action.durationMinutes === 'number') {
+            patch.duration_minutes = action.durationMinutes;
+            revert.duration_minutes = existing.duration_minutes;
+          }
+          if (action.priority !== null) {
+            patch.priority = action.priority;
+            revert.priority = existing.priority;
+          }
+          if (!existing.parent_task_id) {
+            if (action.list === 'inbox') {
+              patch.project_id = null;
+              patch.section_id = null;
+              revert.project_id = existing.project_id;
+              revert.section_id = existing.section_id;
+            } else if (action.list !== null || action.projectId !== null) {
+              const pid = resolveProjectForAction(action.list, action.projectId);
+              if (pid !== null) {
+                patch.project_id = pid;
+                if (pid !== existing.project_id) patch.section_id = null;
+                revert.project_id = existing.project_id;
+                revert.section_id = existing.section_id;
+              }
+            }
+            if (action.sectionId === 'clear') {
+              patch.section_id = null;
+              revert.section_id = existing.section_id;
+            } else if (action.sectionId !== null) {
+              const sec = liveSectionById.get(action.sectionId);
+              if (sec) {
+                patch.section_id = sec.id;
+                revert.section_id = existing.section_id;
+                if (!('project_id' in patch) && existing.project_id !== sec.project_id) {
+                  patch.project_id = sec.project_id;
+                  revert.project_id = existing.project_id;
+                }
+              }
+            }
+          }
+          if (action.notes === 'clear') {
+            patch.notes = null;
+            revert.notes = existing.notes;
+          } else if (action.notes !== null) {
+            patch.notes = action.notes;
+            revert.notes = existing.notes;
+          }
+
+          const localUndo: (() => void)[] = [];
+          if (Object.keys(patch).length > 0) {
+            taskActions.update(existing.id, patch);
+            localUndo.push(() => taskActions.update(existing.id, revert));
+          }
+          if (action.subtasks.length > 0) {
+            const base = nextPosition(liveOpen.filter((task) => task.parent_task_id === existing.id));
+            action.subtasks.forEach((subTitle, index) => {
+              const subId = taskActions.create({
+                input: {
+                  title: subTitle,
+                  priority: 4,
+                  timezone: zone,
+                  position: base + index * 1024,
+                  parent_task_id: existing.id,
+                },
+              });
+              localUndo.push(() => taskActions.remove(subId));
+            });
+          }
+          if (action.addTags.length > 0 || action.removeTags.length > 0) {
+            const currentAttached = new Set(
+              liveTaskTags.filter((link) => link.task_id === existing.id).map((link) => link.tag_id),
+            );
+            const attachIds: string[] = [];
+            const detachIds: string[] = [];
+            for (const name of action.removeTags) {
+              const tag = liveTagByName.get(normalizeNameKey(name));
+              if (tag && currentAttached.has(tag.id) && !detachIds.includes(tag.id)) detachIds.push(tag.id);
+            }
+            for (const name of action.addTags) {
+              const tag = await ensureTagForUpdate(name);
+              if (tag && !currentAttached.has(tag.id) && !attachIds.includes(tag.id)) attachIds.push(tag.id);
+            }
+            if (attachIds.length > 0 || detachIds.length > 0) {
+              taskActions.setTags({ taskId: existing.id, attach: attachIds, detach: detachIds });
+              localUndo.push(() => taskActions.setTags({ taskId: existing.id, attach: detachIds, detach: attachIds }));
+            }
+          }
+          if (action.isMit !== null) {
+            const currentlyMit = getDailyFocus(liveTodayIso).mitIds.includes(existing.id);
+            if (action.isMit && !currentlyMit) {
+              const res = toggleMitTask(liveTodayIso, existing.id);
+              if (!res.full) {
+                localUndo.push(() => {
+                  if (getDailyFocus(liveTodayIso).mitIds.includes(existing.id)) toggleMitTask(liveTodayIso, existing.id);
+                });
+              }
+            } else if (!action.isMit && currentlyMit) {
+              toggleMitTask(liveTodayIso, existing.id);
+              localUndo.push(() => {
+                if (!getDailyFocus(liveTodayIso).mitIds.includes(existing.id)) toggleMitTask(liveTodayIso, existing.id);
+              });
+            }
+          }
+          if (action.isEvening !== null) {
+            const currentlyEvening = getDailyFocus(liveTodayIso).eveningIds.includes(existing.id);
+            if (action.isEvening !== currentlyEvening) {
+              toggleEveningTask(liveTodayIso, existing.id);
+              localUndo.push(() => {
+                if (getDailyFocus(liveTodayIso).eveningIds.includes(existing.id) !== currentlyEvening) {
+                  toggleEveningTask(liveTodayIso, existing.id);
+                }
+              });
+            }
+          }
+          if (action.taskAfter !== null) {
+            const prevLink = taskLinks.get()[existing.id];
+            if (action.taskAfter === 'none') {
+              if (prevLink) {
+                setTaskLink(existing.id, undefined);
+                localUndo.push(() => setTaskLink(existing.id, prevLink));
+              }
+            } else {
+              const resolvedTaskAfter: TaskLink = action.taskAfter.kind === 'habit'
+                ? { kind: 'habit', id: resolveActiveHabitId(action.taskAfter.id) }
+                : action.taskAfter;
+              if (resolvedTaskAfter.kind !== 'task' || canFollowTask(existing.id, resolvedTaskAfter.id, taskLinks.get())) {
+                setTaskLink(existing.id, resolvedTaskAfter);
+                localUndo.push(() => setTaskLink(existing.id, prevLink));
+              }
+            }
+          }
+          if (action.reminderMinutes !== null) {
+            const prevReminder = overridesRef.current.tasks[existing.id] ?? null;
+            setTaskReminder(existing.id, action.reminderMinutes);
+            localUndo.push(() => setTaskReminder(existing.id, prevReminder));
+          }
+          if (localUndo.length > 0) {
+            undoSteps.push(() => localUndo.forEach((step) => step()));
+            appliedCount += 1;
+          }
+        } else if (action.kind === 'complete_task' && action.taskId) {
+          const existing = liveTaskById.get(action.taskId);
+          if (!existing || completedInBatch.has(existing.id)) continue;
+          if (singleFlowAction) {
+            const appliedLine = [COMMAND_KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · ');
+            taskFlow.complete(existing, {
+              onUndo: () => appendChatToRoom(targetRoomId, { role: 'assistant', text: '실행을 취소했어요.\n' + appliedLine, status: 'undone' }),
+            });
+            completedInBatch.add(existing.id);
+            flowHandledToast = true;
+            appliedCount += 1;
+          } else {
+            const openSnapshot = queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen;
+            const completedSnapshot = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? liveCompleted;
+            const plan = completionPlan([existing], openSnapshot, completedSnapshot);
+            const toComplete = plan.complete.filter((item) => !completedInBatch.has(item.id));
+            if (!toComplete.length) continue;
+            const nextById = new Map(toComplete.map((item) => [item.id, nextDueAfterComplete(item)]));
+            for (const item of toComplete) {
+              completedInBatch.add(item.id);
+              taskActions.complete(item);
+            }
+            for (const child of plan.reopen) taskActions.reopen(child);
+            undoSteps.push(() => {
+              for (const item of toComplete) taskFlow.uncomplete(item, item.due_at, nextById.get(item.id));
+              for (const child of plan.reopen) taskActions.complete(child);
+            });
+            appliedCount += 1;
+          }
+        } else if (action.kind === 'reopen_task' && action.taskId) {
+          const existing = liveCompletedById.get(action.taskId);
+          if (!existing) continue;
+          taskActions.reopen(existing);
+          undoSteps.push(() => taskActions.complete({ ...existing, completed_at: null }));
+          appliedCount += 1;
+        } else if (action.kind === 'skip_task_occurrence' && action.taskId) {
+          const existing = liveTaskById.get(action.taskId);
+          if (!existing || !existing.recurrence_rule || !existing.due_at) continue;
+          let nextDueAt: string;
+          try {
+            const anchorAt = existing.recurrence_anchor_at ?? existing.due_at;
+            const mode = existing.recurrence_mode ?? 'schedule';
+            const floor = occurrenceFloor(existing, Temporal.Now.instant());
+            nextDueAt = nextOccurrence(
+              existing.recurrence_rule,
+              existing.timezone,
+              anchorAt,
+              floor,
+              existing.all_day,
+              existing.recurrence_local_time,
+              mode,
+            );
+          } catch {
+            continue;
+          }
+          const prevDueAt = existing.due_at;
+          taskActions.update(existing.id, {
+            due_at: nextDueAt,
+            expected_due_at: prevDueAt,
+            preserve_recurrence: true,
+          });
+          undoSteps.push(() => {
+            const current = queryClient.getQueryData<Task[]>(keys.tasks)?.find((item) => item.id === existing.id);
+            taskActions.update(existing.id, {
+              due_at: prevDueAt,
+              expected_due_at: current?.due_at ?? nextDueAt,
+              preserve_recurrence: true,
+            });
+          });
+          appliedCount += 1;
+        } else if (action.kind === 'promote_subtask' && action.taskId) {
+          const existing = liveTaskById.get(action.taskId);
+          if (!existing || !existing.parent_task_id || deletedInBatch.has(existing.id)) continue;
+          const openSnapshot = queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen;
+          const completedSnapshot = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? liveCompleted;
+          const owner = liveTaskById.get(existing.parent_task_id)
+            ?? completedSnapshot.find((item) => item.id === existing.parent_task_id);
+          const input = promotedSubtaskInput(existing, owner, rootSiblingsIn(openSnapshot, owner?.project_id ?? null));
+          const copyId = taskActions.create({ input, tagNames: tagNamesByTaskId.get(existing.id) });
+
+          const idMap = new Map<string, string>([[existing.id, copyId]]);
+          const cloneDescendants = (oldParentId: string, newParentId: string) => {
+            const directChildren = openSnapshot
+              .filter((item) => item.parent_task_id === oldParentId)
+              .sort((a, b) => a.position - b.position);
+            for (const child of directChildren) {
+              const clonedChildId = taskActions.create({
+                input: {
+                  title: child.title,
+                  notes: child.notes,
+                  priority: child.priority,
+                  timezone: child.timezone,
+                  position: child.position,
+                  parent_task_id: newParentId,
+                  ...(child.due_at ? { due_at: child.due_at, all_day: child.all_day } : {}),
+                  ...(child.recurrence_rule ? { recurrence_rule: child.recurrence_rule, recurrence_mode: child.recurrence_mode } : {}),
+                  ...(child.recurrence_local_time ? { recurrence_local_time: child.recurrence_local_time } : {}),
+                  ...(child.duration_minutes ? { duration_minutes: child.duration_minutes } : {}),
+                },
+                tagNames: tagNamesByTaskId.get(child.id),
+              });
+              idMap.set(child.id, clonedChildId);
+              cloneDescendants(child.id, clonedChildId);
+            }
+          };
+          cloneDescendants(existing.id, copyId);
+
+          const copiedReminders: string[] = [];
+          for (const [oldId, newId] of idMap.entries()) {
+            const ownReminder = overridesRef.current.tasks[oldId];
+            if (ownReminder !== undefined) {
+              setTaskReminder(newId, ownReminder);
+              copiedReminders.push(newId);
+            }
+          }
+
+          const prevLinksSnapshot = taskLinks.get();
+          const migratedIncomingOwners: { ownerId: string; prev: TaskLink }[] = [];
+          const migratedOutgoingNewIds: string[] = [];
+          taskLinks.set((previous) => {
+            let changed = false;
+            const next: Record<string, TaskLink> = { ...previous };
+            for (const [oldId, newId] of idMap.entries()) {
+              const outgoing = previous[oldId];
+              if (outgoing) {
+                next[newId] = outgoing.kind === 'task' && idMap.has(outgoing.id)
+                  ? { kind: 'task', id: idMap.get(outgoing.id)! }
+                  : outgoing;
+                migratedOutgoingNewIds.push(newId);
+                changed = true;
+              }
+            }
+            for (const [ownerId, link] of Object.entries(previous)) {
+              if (idMap.has(ownerId)) continue;
+              if (link.kind === 'task' && idMap.has(link.id)) {
+                migratedIncomingOwners.push({ ownerId, prev: link });
+                next[ownerId] = { kind: 'task', id: idMap.get(link.id)! };
+                changed = true;
+              }
+            }
+            return changed ? next : previous;
+          });
+
+          const hidden = [...withDescendants(openSnapshot, existing.id)];
+          hidden.forEach((id) => deletedInBatch.add(id));
+          hideTasks(hidden);
+          const pendingDelete = deferDelete([existing.id], taskActions.remove);
+
+          undoSteps.push(() => {
+            pendingDelete.undo();
+            unhideTasks(hidden);
+            taskActions.remove(copyId);
+            for (const newId of copiedReminders) setTaskReminder(newId, null);
+            if (migratedOutgoingNewIds.length > 0 || migratedIncomingOwners.length > 0) {
+              taskLinks.set((current) => {
+                const restored = { ...current };
+                for (const newId of migratedOutgoingNewIds) delete restored[newId];
+                for (const { ownerId, prev } of migratedIncomingOwners) restored[ownerId] = prev;
+                for (const oldId of idMap.keys()) {
+                  if (prevLinksSnapshot[oldId]) restored[oldId] = prevLinksSnapshot[oldId];
+                }
+                return restored;
+              });
+            }
+          });
+          dismissSteps.push(() => {
+            pendingDelete.commit();
+            for (const oldId of hidden) setTaskReminder(oldId, null);
+            taskLinks.set((current) => {
+              let changed = false;
+              const cleaned = { ...current };
+              for (const oldId of hidden) {
+                if (oldId in cleaned) {
+                  delete cleaned[oldId];
+                  changed = true;
+                }
+              }
+              return changed ? cleaned : current;
+            });
+          });
+          appliedCount += 1;
+        } else if (action.kind === 'reschedule_overdue') {
+          const overdue = liveOpen.filter((task) => dueBucket(task, livePrefs.dayStartHour) === 'overdue');
+          if (!overdue.length) continue;
+          const undoMove = taskFlow.moveOverdueToday(overdue);
+          undoSteps.push(undoMove);
+          appliedCount += 1;
+        } else if (action.kind === 'delete_task' && action.taskId) {
+          const openTarget = liveTaskById.get(action.taskId);
+          const completedTarget = !openTarget ? liveCompletedById.get(action.taskId) : undefined;
+          if (!openTarget && !completedTarget) continue;
+          if (completedTarget) {
+            if (deletedInBatch.has(completedTarget.id)) continue;
+            deletedInBatch.add(completedTarget.id);
+            taskActions.remove(completedTarget.id);
+            allUndoable = false;
+            hadPermanentDelete = true;
+            appliedCount += 1;
+          } else if (openTarget) {
+            if (deletedInBatch.has(openTarget.id)) continue;
+            if (singleFlowAction) {
+              taskFlow.remove(openTarget);
+              deletedInBatch.add(openTarget.id);
+              flowHandledToast = true;
+              appliedCount += 1;
+            } else {
+              const openSnapshot = queryClient.getQueryData<Task[]>(keys.tasks) ?? liveOpen;
+              const ids = [...withDescendants(openSnapshot, openTarget.id)].filter((id) => !deletedInBatch.has(id));
+              if (!ids.length) continue;
+              ids.forEach((id) => deletedInBatch.add(id));
+              const deletedSet = new Set(ids);
+              hideTasks(ids);
+              const pendingDelete = deferDelete([openTarget.id], taskActions.remove);
+              undoSteps.push(() => {
+                pendingDelete.undo();
+                unhideTasks(ids);
+              });
+              dismissSteps.push(() => {
+                pendingDelete.commit();
+                taskLinks.set((previous) => {
+                  let changed = false;
+                  const next: Record<string, TaskLink> = {};
+                  for (const [ownerId, link] of Object.entries(previous)) {
+                    if (deletedSet.has(ownerId) || (link.kind === 'task' && deletedSet.has(link.id))) {
+                      changed = true;
+                      continue;
+                    }
+                    next[ownerId] = link;
+                  }
+                  return changed ? next : previous;
+                });
+                for (const id of ids) setTaskReminder(id, null);
+              });
+              appliedCount += 1;
+            }
+          }
+        } else if (action.kind === 'add_habit' && action.title) {
+          const cadence = action.habitCadence ?? 'daily';
+          const maxTarget = cadence === 'weekly' ? 7 : 20;
+          const target = Math.max(1, Math.min(maxTarget, action.habitTarget ?? 1));
+          const habitId = habitActions.create({
+            name: action.title,
+            cadence,
+            target_count: target,
+            timezone: zone,
+          });
+          createdHabitsByTitle.set(normalizeNameKey(action.title), habitId);
+          batchKnownHabitIds.add(habitId);
+          liveHabitById.set(habitId, {
+            id: habitId,
+            user_id: '',
+            created_at: new Date().toISOString(),
+            name: action.title,
+            cadence,
+            target_count: target,
+            timezone: zone,
+            start_date: liveTodayIso,
+            archived_at: null,
+          });
+
+          const liveMeta = getHabitMetaMap();
+          const metaPatch: Partial<HabitMeta> = {};
+          if (action.habitAfter === WAKE) {
+            metaPatch.after = WAKE;
+            metaPatch.timeOfDay = 'morning';
+          } else if (action.habitAfter?.startsWith('new:')) {
+            const targetTitle = action.habitAfter.slice(4);
+            const chainedId = createdHabitsByTitle.get(normalizeNameKey(targetTitle));
+            if (chainedId && chainedId !== habitId) {
+              metaPatch.after = chainedId;
+              metaPatch.timeOfDay = habitTimeGroup(chainedId, (id) => getHabitMetaMap()[id], batchKnownHabitIds);
+            }
+          } else if (action.habitAfter && action.habitAfter !== 'none') {
+            const resolvedAfter = resolveActiveHabitId(action.habitAfter);
+            if (batchKnownHabitIds.has(resolvedAfter)) {
+              metaPatch.after = resolvedAfter;
+              metaPatch.timeOfDay = habitTimeGroup(resolvedAfter, (id) => liveMeta[id], batchKnownHabitIds);
+            }
+          } else if (action.habitTimeOfDay) {
+            metaPatch.timeOfDay = action.habitTimeOfDay;
+          }
+          if (action.habitDays === 'work' || action.habitDays === 'rest') metaPatch.days = action.habitDays;
+          if (Array.isArray(action.habitWeekdays)) {
+            const normalized = normalizeWeekdays(action.habitWeekdays);
+            if (normalized) metaPatch.weekdays = normalized;
+          }
+          if (action.habitPomodoro && action.habitPomodoro !== 'clear') {
+            metaPatch.pomodoro = action.habitPomodoro.subjects && action.habitPomodoro.subjects.length >= 2
+              ? {
+                ...action.habitPomodoro,
+                subjects: enrichPomodoroSubjects(action.habitPomodoro.subjects, liveHabitById.values(), liveMeta),
+              }
+              : action.habitPomodoro;
+          } else if (typeof action.habitMinutes === 'number') {
+            metaPatch.minutes = action.habitMinutes;
+          }
+          if (action.habitApp && action.habitApp !== 'clear') {
+            const resolvedApp = resolveHabitApp(action.habitApp);
+            metaPatch.app = resolvedApp.app;
+            metaPatch.appLabel = resolvedApp.appLabel;
+          }
+          if (action.habitEmoji && action.habitEmoji !== 'clear') metaPatch.emoji = action.habitEmoji;
+          if (action.habitQuote && action.habitQuote !== 'clear') metaPatch.quote = action.habitQuote;
+          if (Object.keys(metaPatch).length > 0) setHabitMeta(habitId, metaPatch);
+          if (action.habitReminderTime && action.habitReminderTime !== 'off') {
+            saveHabitReminder(habitId, action.habitReminderTime);
+          }
+          undoSteps.push(() => {
+            habitActions.remove(habitId);
+            deleteHabitMeta(habitId);
+            saveHabitReminder(habitId, null);
+          });
+          appliedCount += 1;
+        } else if (action.kind === 'update_habit' && action.habitId) {
+          const initialHabitId = resolveActiveHabitId(action.habitId);
+          const existing = liveHabitById.get(initialHabitId);
+          if (!existing) continue;
+
+          let targetId = existing.id;
+          let didMigrateGoal = false;
+          if (action.habitCadence !== null || action.habitTarget !== null) {
+            const nextCadence = action.habitCadence ?? existing.cadence;
+            const nextTarget = clampTargetForCadence(nextCadence, action.habitTarget ?? existing.target_count);
+            if (nextCadence !== existing.cadence || nextTarget !== existing.target_count) {
+              try {
+                const migration = await changeHabitGoal(existing, { cadence: nextCadence, target_count: nextTarget });
+                if (migration.migrated) {
+                  didMigrateGoal = true;
+                  targetId = migration.id;
+                  migratedHabitIds.set(existing.id, migration.id);
+                  liveHabitById.delete(existing.id);
+                  liveHabitById.set(migration.id, {
+                    ...existing,
+                    id: migration.id,
+                    cadence: nextCadence,
+                    target_count: nextTarget,
+                  });
+                  batchKnownHabitIds.delete(existing.id);
+                  batchKnownHabitIds.add(migration.id);
+                  allUndoable = false;
+                }
+              } catch {
+                showToast(`‘${existing.name}’ 목표를 변경하지 못했습니다.`, { tone: 'error' });
+              }
+            }
+          }
+
+          const liveMeta = getHabitMetaMap();
+          const prevName = existing.name;
+          const prevMeta: HabitMeta | undefined = liveMeta[targetId] ? { ...liveMeta[targetId] } : undefined;
+          const prevReminder = overridesRef.current.habits[targetId] ?? overridesRef.current.habits[existing.id] ?? null;
+          const localUndo: (() => void)[] = [];
+
+          if (action.title !== null && action.title !== existing.name) {
+            habitActions.rename(targetId, action.title);
+            const current = liveHabitById.get(targetId);
+            if (current) liveHabitById.set(targetId, { ...current, name: action.title });
+            localUndo.push(() => habitActions.rename(targetId, prevName));
+          }
+
+          const metaPatch: Partial<HabitMeta> = {};
+          let hasMetaChange = false;
+          if (action.habitAfter === 'none') {
+            metaPatch.after = undefined;
+            if (action.habitTimeOfDay) metaPatch.timeOfDay = action.habitTimeOfDay;
+            hasMetaChange = true;
+          } else if (action.habitAfter === WAKE) {
+            metaPatch.after = WAKE;
+            metaPatch.timeOfDay = 'morning';
+            hasMetaChange = true;
+          } else if (action.habitAfter?.startsWith('new:')) {
+            const chainedId = createdHabitsByTitle.get(normalizeNameKey(action.habitAfter.slice(4)));
+            if (chainedId && canFollow(targetId, chainedId, getHabitMetaMap())) {
+              metaPatch.after = chainedId;
+              metaPatch.timeOfDay = habitTimeGroup(chainedId, (id) => getHabitMetaMap()[id], batchKnownHabitIds);
+              hasMetaChange = true;
+            }
+          } else if (action.habitAfter !== null) {
+            const resolvedAfter = resolveActiveHabitId(action.habitAfter);
+            if (batchKnownHabitIds.has(resolvedAfter) && canFollow(targetId, resolvedAfter, liveMeta)) {
+              metaPatch.after = resolvedAfter;
+              metaPatch.timeOfDay = habitTimeGroup(resolvedAfter, (id) => liveMeta[id], batchKnownHabitIds);
+              hasMetaChange = true;
+            }
+          } else if (action.habitTimeOfDay !== null) {
+            metaPatch.timeOfDay = action.habitTimeOfDay;
+            if (prevMeta?.after) metaPatch.after = undefined;
+            hasMetaChange = true;
+          }
+
+          if (action.habitDays === 'all') {
+            metaPatch.days = undefined;
+            hasMetaChange = true;
+          } else if (action.habitDays === 'work' || action.habitDays === 'rest') {
+            metaPatch.days = action.habitDays;
+            hasMetaChange = true;
+          }
+
+          if (action.habitWeekdays === 'clear') {
+            metaPatch.weekdays = undefined;
+            hasMetaChange = true;
+          } else if (Array.isArray(action.habitWeekdays)) {
+            metaPatch.weekdays = normalizeWeekdays(action.habitWeekdays);
+            hasMetaChange = true;
+          }
+
+          if (action.habitPomodoro === 'clear') {
+            metaPatch.pomodoro = undefined;
+            hasMetaChange = true;
+          } else if (action.habitPomodoro !== null) {
+            metaPatch.pomodoro = action.habitPomodoro.subjects && action.habitPomodoro.subjects.length >= 2
+              ? {
+                ...action.habitPomodoro,
+                subjects: enrichPomodoroSubjects(action.habitPomodoro.subjects, liveHabitById.values(), liveMeta),
+              }
+              : action.habitPomodoro;
+            metaPatch.minutes = undefined;
+            hasMetaChange = true;
+          } else if (action.habitPomodoroSubjects === 'clear' && prevMeta?.pomodoro?.subjects) {
+            const { subjects: _removed, ...restPomodoro } = prevMeta.pomodoro;
+            metaPatch.pomodoro = restPomodoro;
+            hasMetaChange = true;
+          }
+
+          if (action.habitMinutes === 'clear') {
+            metaPatch.minutes = undefined;
+            hasMetaChange = true;
+          } else if (typeof action.habitMinutes === 'number') {
+            metaPatch.minutes = action.habitMinutes;
+            if (action.habitPomodoro === null) metaPatch.pomodoro = undefined;
+            hasMetaChange = true;
+          }
+
+          if (action.habitApp === 'clear') {
+            metaPatch.app = undefined;
+            metaPatch.appLabel = undefined;
+            hasMetaChange = true;
+          } else if (action.habitApp !== null) {
+            const resolvedApp = resolveHabitApp(action.habitApp);
+            metaPatch.app = resolvedApp.app;
+            metaPatch.appLabel = resolvedApp.appLabel;
+            hasMetaChange = true;
+          }
+
+          if (action.habitEmoji === 'clear') {
+            metaPatch.emoji = undefined;
+            hasMetaChange = true;
+          } else if (action.habitEmoji !== null) {
+            metaPatch.emoji = action.habitEmoji;
+            hasMetaChange = true;
+          }
+
+          if (action.habitQuote === 'clear') {
+            metaPatch.quote = undefined;
+            hasMetaChange = true;
+          } else if (action.habitQuote !== null) {
+            metaPatch.quote = action.habitQuote;
+            hasMetaChange = true;
+          }
+
+          if (hasMetaChange) {
+            const revertPatch: Partial<HabitMeta> = {};
+            for (const key of Object.keys(metaPatch) as (keyof HabitMeta)[]) {
+              (revertPatch as Record<string, unknown>)[key] = prevMeta?.[key];
+            }
+            setHabitMeta(targetId, metaPatch);
+            localUndo.push(() => {
+              if (prevMeta) setHabitMeta(targetId, revertPatch);
+              else deleteHabitMeta(targetId);
+            });
+          }
+
+          if (action.habitReminderTime !== null) {
+            saveHabitReminder(targetId, action.habitReminderTime === 'off' ? null : action.habitReminderTime);
+            localUndo.push(() => saveHabitReminder(targetId, prevReminder));
+          }
+
+          if (didMigrateGoal || localUndo.length > 0) {
+            if (!didMigrateGoal && localUndo.length > 0) {
+              undoSteps.push(() => localUndo.forEach((step) => step()));
+            }
+            appliedCount += 1;
+          }
+        } else if (action.kind === 'log_habit' && action.habitId && action.habitLogStatus) {
+          const existing = liveHabitById.get(resolveActiveHabitId(action.habitId));
+          if (!existing) continue;
+          const logDate = action.date && action.date !== 'clear' ? action.date : liveTodayIso;
+          const prevLog = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(existing.id))
+            ?.find((log) => log.log_date === logDate);
+          let nextStatus: HabitLogStatus | null = null;
+          let nextCount = 0;
+          if (action.habitLogStatus === 'completed') {
+            nextStatus = 'completed';
+            nextCount = action.habitLogCount ?? (existing.cadence === 'daily' ? existing.target_count : 1);
+          } else if (action.habitLogStatus === 'skipped' || action.habitLogStatus === 'frozen') {
+            nextStatus = action.habitLogStatus;
+            nextCount = 0;
+          }
+          habitActions.setLog({ habitId: existing.id, date: logDate, status: nextStatus, count: nextCount }, false);
+          undoSteps.push(() => {
+            habitActions.setLog({
+              habitId: existing.id,
+              date: logDate,
+              status: prevLog?.status ?? null,
+              count: prevLog?.count ?? 0,
+            }, false);
+          });
+          appliedCount += 1;
+        } else if (action.kind === 'archive_habit' && action.habitId) {
+          const existing = liveHabitById.get(resolveActiveHabitId(action.habitId));
+          if (!existing || existing.archived_at) continue;
+          habitActions.archive(existing.id);
+          undoSteps.push(() => {
+            const currentHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? liveHabits;
+            const liveIds = new Set(currentHabits.filter((h) => !h.archived_at).map((h) => h.id));
+            relinkUnarchivedHabit(existing.id, liveIds);
+            habitActions.unarchive(existing.id);
+          });
+          appliedCount += 1;
+        } else if (action.kind === 'unarchive_habit' && action.habitId) {
+          const existing = liveHabitById.get(resolveActiveHabitId(action.habitId));
+          if (!existing || !existing.archived_at) continue;
+          const liveIds = new Set(liveHabits.filter((h) => !h.archived_at).map((h) => h.id));
+          relinkUnarchivedHabit(existing.id, liveIds);
+          habitActions.unarchive(existing.id);
+          undoSteps.push(() => habitActions.archive(existing.id));
+          appliedCount += 1;
+        } else if (action.kind === 'delete_habit' && action.habitId) {
+          const existing = liveHabitById.get(resolveActiveHabitId(action.habitId));
+          if (!existing) continue;
+          habitActions.remove(existing.id);
+          allUndoable = false;
+          hadPermanentDelete = true;
+          appliedCount += 1;
+        } else if (action.kind === 'set_habit_reminder' && action.habitId && action.habitReminderTime) {
+          const existing = liveHabitById.get(resolveActiveHabitId(action.habitId));
+          if (!existing) continue;
+          const prevTime = overridesRef.current.habits[existing.id] ?? null;
+          saveHabitReminder(existing.id, action.habitReminderTime === 'off' ? null : action.habitReminderTime);
+          undoSteps.push(() => saveHabitReminder(existing.id, prevTime));
+          appliedCount += 1;
+        } else if (action.kind === 'set_day_kind' && action.dayKind) {
+          const targetDate = action.date && action.date !== 'clear' ? action.date : liveTodayIso;
+          const prevOverride = dayTypes.get().kinds[targetDate] ?? null;
+          setDayKind(targetDate, action.dayKind === 'default' ? null : action.dayKind);
+          undoSteps.push(() => setDayKind(targetDate, prevOverride));
+          appliedCount += 1;
+        } else if (action.kind === 'set_weekday_kind' && (action.dayKind === 'work' || action.dayKind === 'rest') && action.dayWeekdays?.length) {
+          const prevState = dayTypes.get();
+          const prevWeek = { ...prevState.week };
+          const prevKinds = { ...prevState.kinds };
+          for (const wd of action.dayWeekdays) setWeekdayKind(wd, action.dayKind);
+          undoSteps.push(() => {
+            dayTypes.set((current) => ({ ...current, week: prevWeek, kinds: prevKinds }));
+          });
+          appliedCount += 1;
+        } else if (action.kind === 'update_setting' && action.settingKey && action.settingValue !== null) {
+          const key = action.settingKey;
+          const val = action.settingValue;
+          const applyPersonalField = <K extends keyof PersonalPrefs>(field: K, nextValue: PersonalPrefs[K]) => {
+            const prevPersonal = getPersonalPrefs();
+            const prevValue = prevPersonal[field];
+            setPersonalPrefs({ [field]: nextValue } as Partial<PersonalPrefs>);
+            undoSteps.push(() => setPersonalPrefs({ [field]: prevValue } as Partial<PersonalPrefs>));
+          };
+
+          let settingApplied = true;
+          switch (key) {
+            case 'theme_mode': {
+              const prevMode = currentThemeMode;
+              const nextMode = val as ThemeMode;
+              setThemeMode(nextMode);
+              currentThemeMode = nextMode;
+              undoSteps.push(() => setThemeMode(prevMode));
+              break;
+            }
+            case 'accent': {
+              const prevAccent = currentThemeAccent;
+              const nextAccent = val as AccentId;
+              applyAccentWithWidget(nextAccent);
+              currentThemeAccent = nextAccent;
+              undoSteps.push(() => applyAccentWithWidget(prevAccent));
+              break;
+            }
+            case 'density':
+              applyPersonalField('density', val as Density);
+              break;
+            case 'day_start_hour':
+              applyPersonalField('dayStartHour', Number(val));
+              break;
+            case 'start_of_week':
+              applyPersonalField('startOfWeek', val as StartOfWeek);
+              break;
+            case 'time_format':
+              applyPersonalField('timeFormat', val as TimeFormat);
+              break;
+            case 'today_habits_position':
+              applyPersonalField('todayHabitsPosition', val as TodayHabitsPosition);
+              break;
+            case 'today_badge_mode':
+              applyPersonalField('todayBadgeMode', val as TodayBadgeMode);
+              break;
+            case 'startup_tab':
+              applyPersonalField('startupTab', val as StartupTab);
+              break;
+            case 'quick_add_keep_open':
+              applyPersonalField('quickAddKeepOpen', val === 'true');
+              break;
+            case 'quick_add_default_project': {
+              const nextProjectId = val === 'clear' ? null : resolveProjectForAction(val, null);
+              if (val !== 'clear' && !nextProjectId) {
+                settingApplied = false;
+              } else {
+                applyPersonalField('quickAddDefaultProjectId', nextProjectId);
+              }
+              break;
+            }
+            case 'focus_minutes': {
+              const prevVal = currentFocusPrefs.focusMinutes;
+              const nextVal = Math.max(FOCUS_LIMITS.focus.min, Math.min(FOCUS_LIMITS.focus.max, Number(val)));
+              setFocusPrefs({ focusMinutes: nextVal });
+              currentFocusPrefs = { ...currentFocusPrefs, focusMinutes: nextVal };
+              undoSteps.push(() => setFocusPrefs({ focusMinutes: prevVal }));
+              break;
+            }
+            case 'short_break_minutes': {
+              const prevVal = currentFocusPrefs.shortBreakMinutes;
+              const nextVal = Math.max(FOCUS_LIMITS.shortBreak.min, Math.min(FOCUS_LIMITS.shortBreak.max, Number(val)));
+              setFocusPrefs({ shortBreakMinutes: nextVal });
+              currentFocusPrefs = { ...currentFocusPrefs, shortBreakMinutes: nextVal };
+              undoSteps.push(() => setFocusPrefs({ shortBreakMinutes: prevVal }));
+              break;
+            }
+            case 'long_break_minutes': {
+              const prevVal = currentFocusPrefs.longBreakMinutes;
+              const nextVal = Math.max(FOCUS_LIMITS.longBreak.min, Math.min(FOCUS_LIMITS.longBreak.max, Number(val)));
+              setFocusPrefs({ longBreakMinutes: nextVal });
+              currentFocusPrefs = { ...currentFocusPrefs, longBreakMinutes: nextVal };
+              undoSteps.push(() => setFocusPrefs({ longBreakMinutes: prevVal }));
+              break;
+            }
+            case 'rounds_before_long_break': {
+              const prevVal = currentFocusPrefs.roundsBeforeLongBreak;
+              const nextVal = Math.max(FOCUS_LIMITS.rounds.min, Math.min(FOCUS_LIMITS.rounds.max, Number(val)));
+              setFocusPrefs({ roundsBeforeLongBreak: nextVal });
+              currentFocusPrefs = { ...currentFocusPrefs, roundsBeforeLongBreak: nextVal };
+              undoSteps.push(() => setFocusPrefs({ roundsBeforeLongBreak: prevVal }));
+              break;
+            }
+            case 'timer_minutes': {
+              const prevVal = currentFocusPrefs.timerMinutes;
+              const nextVal = Math.max(FOCUS_LIMITS.focus.min, Math.min(FOCUS_LIMITS.focus.max, Number(val)));
+              setFocusPrefs({ timerMinutes: nextVal });
+              currentFocusPrefs = { ...currentFocusPrefs, timerMinutes: nextVal };
+              undoSteps.push(() => setFocusPrefs({ timerMinutes: prevVal }));
+              break;
+            }
+            case 'auto_next_focus': {
+              const prevVal = currentFocusPrefs.autoNextFocus;
+              const nextVal = val === 'true';
+              setFocusPrefs({ autoNextFocus: nextVal });
+              currentFocusPrefs = { ...currentFocusPrefs, autoNextFocus: nextVal };
+              undoSteps.push(() => setFocusPrefs({ autoNextFocus: prevVal }));
+              break;
+            }
+            case 'focus_daily_goal_minutes':
+              applyPersonalField('focusDailyGoalMinutes', Number(val));
+              break;
+            case 'focus_keep_awake':
+              applyPersonalField('focusKeepAwake', val === 'true');
+              break;
+            case 'focus_quiet':
+              applyPersonalField('focusQuiet', val as FocusQuiet);
+              break;
+            case 'focus_quiet_breaks':
+              applyPersonalField('focusQuietBreaks', val === 'true');
+              break;
+            case 'focus_quiet_until_routines_done':
+              applyPersonalField('focusQuietUntilRoutinesDone', val === 'true');
+              break;
+            case 'focus_block_until_routines_done':
+              applyPersonalField('focusBlockUntilRoutinesDone', val === 'true');
+              break;
+            case 'focus_sound':
+              applyPersonalField('focusSound', val as FocusSound);
+              break;
+            case 'focus_overlay':
+              applyPersonalField('focusOverlay', val === 'true');
+              break;
+            case 'reminders_enabled': {
+              const prevVal = currentReminderSettings.enabled;
+              const nextVal = val === 'true';
+              setReminderSettings({ enabled: nextVal });
+              if (nextVal) void requestReminderPermission(true);
+              currentReminderSettings = { ...currentReminderSettings, enabled: nextVal };
+              undoSteps.push(() => setReminderSettings({ enabled: prevVal }));
+              break;
+            }
+            case 'reminders_lead_minutes': {
+              const prevVal = currentReminderSettings.leadMinutes;
+              const nextVal = Number(val) as ReminderSettings['leadMinutes'];
+              setReminderSettings({ leadMinutes: nextVal });
+              currentReminderSettings = { ...currentReminderSettings, leadMinutes: nextVal };
+              undoSteps.push(() => setReminderSettings({ leadMinutes: prevVal }));
+              break;
+            }
+            case 'reminders_all_day_hour': {
+              const prevVal = currentReminderSettings.allDayHour;
+              const nextVal = val === 'clear' ? null : Number(val);
+              setReminderSettings({ allDayHour: nextVal });
+              currentReminderSettings = { ...currentReminderSettings, allDayHour: nextVal };
+              undoSteps.push(() => setReminderSettings({ allDayHour: prevVal }));
+              break;
+            }
+            case 'reminders_briefing_hour': {
+              const prevVal = currentReminderSettings.briefingHour ?? null;
+              const nextVal = val === 'clear' ? null : Number(val);
+              setReminderSettings({ briefingHour: nextVal });
+              currentReminderSettings = { ...currentReminderSettings, briefingHour: nextVal };
+              undoSteps.push(() => setReminderSettings({ briefingHour: prevVal }));
+              break;
+            }
+            case 'haptics_enabled': {
+              const prevVal = currentHaptics;
+              const nextVal = val === 'true';
+              setHapticsEnabled(nextVal);
+              currentHaptics = nextVal;
+              undoSteps.push(() => setHapticsEnabled(prevVal));
+              break;
+            }
+            case 'swipe_left':
+              applyPersonalField('swipeLeft', val as SwipeAction);
+              break;
+            case 'swipe_right_primary': {
+              const prevPersonal = getPersonalPrefs();
+              setPersonalPrefs({ swipeRightPrimary: val as SwipeAction });
+              undoSteps.push(() => setPersonalPrefs({
+                swipeRightPrimary: prevPersonal.swipeRightPrimary,
+                swipeRightSecondary: prevPersonal.swipeRightSecondary,
+              }));
+              break;
+            }
+            case 'swipe_right_secondary': {
+              const prevPersonal = getPersonalPrefs();
+              setPersonalPrefs({ swipeRightSecondary: val as SwipeRightSecondary });
+              undoSteps.push(() => setPersonalPrefs({
+                swipeRightPrimary: prevPersonal.swipeRightPrimary,
+                swipeRightSecondary: prevPersonal.swipeRightSecondary,
+              }));
+              break;
+            }
+            case 'ai_auto_reset_days': {
+              const prevDays = askChat.get().autoResetDays;
+              const nextDays = Number(val) as AutoResetDays;
+              setAutoResetDays(nextDays);
+              undoSteps.push(() => setAutoResetDays(prevDays));
+              break;
+            }
+            default: {
+              const exhaustive: never = key;
+              settingApplied = Boolean(exhaustive);
+              break;
+            }
+          }
+          if (settingApplied) appliedCount += 1;
+        } else if (action.kind === 'add_rotation' && action.rotationName && action.rotationSubjects && action.rotationSubjects.length >= 2) {
+          const enrichedItems = enrichPomodoroSubjects(action.rotationSubjects, liveHabitById.values(), getHabitMetaMap());
+          const repeatMode = action.rotationRepeatMode ?? 'loop';
+          const created = addRotationGroup({
+            name: action.rotationName,
+            items: enrichedItems,
+            focus: action.rotationFocus ?? 25,
+            rest: action.rotationRest ?? 5,
+            repeatMode,
+            ...(repeatMode === 'cycles' ? { cycles: action.rotationCycles ?? 1 } : {}),
+          });
+          if (created) {
+            undoSteps.push(() => removeRotationGroup(created.id));
+            appliedCount += 1;
+          }
+        } else if (action.kind === 'update_rotation' && action.rotationId) {
+          const prevGroup = pomodoroRotations.get().find((group) => group.id === action.rotationId);
+          if (!prevGroup) continue;
+          const nextRepeatMode = action.rotationRepeatMode ?? (action.rotationCycles !== null ? 'cycles' : prevGroup.repeatMode);
+          const nextItems = action.rotationSubjects
+            ? enrichPomodoroSubjects(action.rotationSubjects, liveHabitById.values(), getHabitMetaMap())
+            : prevGroup.items;
+          const updated = updateRotationGroup(prevGroup.id, {
+            name: action.rotationName ?? prevGroup.name,
+            items: nextItems,
+            focus: action.rotationFocus ?? prevGroup.focus,
+            rest: action.rotationRest ?? prevGroup.rest,
+            repeatMode: nextRepeatMode,
+            cycles: nextRepeatMode === 'cycles' ? (action.rotationCycles ?? prevGroup.cycles ?? 1) : undefined,
+          });
+          if (updated) {
+            const snapshot: PomodoroRotationGroup = {
+              ...prevGroup,
+              items: prevGroup.items.map((item) => ({ ...item })),
+            };
+            undoSteps.push(() => {
+              updateRotationGroup(snapshot.id, snapshot);
+            });
+            appliedCount += 1;
+          }
+        } else if (action.kind === 'delete_rotation' && action.rotationId) {
+          const prevGroup = pomodoroRotations.get().find((group) => group.id === action.rotationId);
+          if (!prevGroup) continue;
+          removeRotationGroup(prevGroup.id);
+          allUndoable = false;
+          hadPermanentDelete = true;
+          appliedCount += 1;
+        } else if (action.kind === 'reorder_habits' && action.orderedIds.length >= 2) {
+          const nextHead: string[] = [];
+          const seen = new Set<string>();
+          for (const rawId of action.orderedIds) {
+            const activeId = resolveActiveHabitId(rawId);
+            if (batchKnownHabitIds.has(activeId) && !seen.has(activeId)) {
+              seen.add(activeId);
+              nextHead.push(activeId);
+            }
+          }
+          if (nextHead.length < 2) continue;
+          const prevHabitOrder = [...habitOrder.get()];
+          const prevTodayOrder = [...todayOrder.get()];
+          const trailing = [
+            ...prevHabitOrder.filter((id) => !seen.has(id) && batchKnownHabitIds.has(id)),
+            ...[...batchKnownHabitIds].filter((id) => !seen.has(id) && !prevHabitOrder.includes(id)),
+          ];
+          const fullHabitOrder = [...nextHead, ...trailing];
+          habitOrder.set(fullHabitOrder);
+          todayOrder.set((order) => syncHabitsInTodayOrder(order, fullHabitOrder));
+          undoSteps.push(() => {
+            habitOrder.set(prevHabitOrder);
+            todayOrder.set(prevTodayOrder);
+          });
+          appliedCount += 1;
+        } else if (action.kind === 'reorder_today' && action.orderedIds.length >= 2) {
+          const resolvedKeys: string[] = [];
+          const seen = new Set<string>();
+          for (const rawKey of action.orderedIds) {
+            let nextKey: string | null = null;
+            if (isHabitKey(rawKey)) {
+              const activeHabitId = resolveActiveHabitId(rawKey.slice(6));
+              if (batchKnownHabitIds.has(activeHabitId)) nextKey = habitKey(activeHabitId);
+            } else if (liveTaskById.has(rawKey)) {
+              nextKey = rawKey;
+            }
+            if (nextKey && !seen.has(nextKey)) {
+              seen.add(nextKey);
+              resolvedKeys.push(nextKey);
+            }
+          }
+          if (resolvedKeys.length < 2) continue;
+          const prevTodayOrder = [...todayOrder.get()];
+          const nextOrder = [...resolvedKeys, ...prevTodayOrder.filter((key) => !seen.has(key))];
+          todayOrder.set(nextOrder);
+          undoSteps.push(() => todayOrder.set(prevTodayOrder));
+          appliedCount += 1;
+        } else if (action.kind === 'add_diary' && action.diaryContent) {
+          const targetDate = action.diaryDate ?? liveTodayIso;
+          const trimmedContent = action.diaryContent.trim();
+          if (!trimmedContent) continue;
+          const prevEntry = getDiaryMap()[targetDate];
+          const prevContent = prevEntry?.content ?? '';
+          const prevPrompt = prevEntry?.promptUsed ?? null;
+          const nextContent = action.diaryMode === 'replace' || !prevContent.trim()
+            ? trimmedContent
+            : `${prevContent.trimEnd()}\n\n${trimmedContent}`;
+          saveDiaryContent(targetDate, nextContent);
+          undoSteps.push(() => {
+            if (prevContent.trim()) saveDiaryContent(targetDate, prevContent, prevPrompt);
+            else removeDiaryEntry(targetDate);
+          });
+          appliedCount += 1;
+        } else if (action.kind === 'add_insight' && action.insightText) {
+          const trimmedText = action.insightText.trim();
+          if (!trimmedText) continue;
+          const storeKind = action.insightKind === 'commitment' ? 'resolve' : 'insight';
+          const created = addInsight(storeKind, trimmedText);
+          if (created) {
+            undoSteps.push(() => {
+              removeInsight(created.id);
+            });
+            appliedCount += 1;
+          }
         }
-      } else if (action.kind === 'archive_habit' && action.habitId) {
-        const existing = habitById.get(action.habitId);
-        if (!existing || existing.archived_at) continue;
-        habitActions.archive(existing.id);
-        undoSteps.push(() => habitActions.unarchive(existing.id));
-        appliedCount += 1;
-      } else if (action.kind === 'unarchive_habit' && action.habitId) {
-        const existing = habitById.get(action.habitId);
-        if (!existing || !existing.archived_at) continue;
-        habitActions.unarchive(existing.id);
-        undoSteps.push(() => habitActions.archive(existing.id));
-        appliedCount += 1;
-      } else if (action.kind === 'delete_habit' && action.habitId) {
-        const existing = habitById.get(action.habitId);
-        if (!existing) continue;
-        habitActions.remove(existing.id);
-        allUndoable = false;
-        hadHabitDelete = true;
-        appliedCount += 1;
-      } else if (action.kind === 'set_habit_reminder' && action.habitId && action.habitReminderTime) {
-        const existing = habitById.get(action.habitId);
-        if (!existing) continue;
-        const prevTime = overrides.habits[existing.id] ?? null;
-        saveHabitReminder(existing.id, action.habitReminderTime === 'off' ? null : action.habitReminderTime);
-        undoSteps.push(() => saveHabitReminder(existing.id, prevTime));
-        appliedCount += 1;
-      }
-      if (appliedCount > countBefore) {
-        appliedActions.current.add(action);
-        appliedKinds.push(action.kind);
-        applied.push([KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · '));
-      }
-    }
 
-    if (appliedCount === 0) {
-      setDrafts(null);
-      if (autoChat) {
-        appendChat({ role: 'user', text: autoChat.userText }, { role: 'assistant', text: autoChat.assistantReply });
-      } else {
+        if (appliedCount > countBefore) {
+          appliedActions.current.add(action);
+          appliedKinds.push(action.kind);
+          applied.push([COMMAND_KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · '));
+        }
+      }
+
+      if (appliedCount === 0) {
+        setAskRoomDrafts(targetRoomId, null);
+        if (autoChat) {
+          appendChatToRoom(
+            targetRoomId,
+            { role: 'user', text: autoChat.userText },
+            { role: 'assistant', text: autoChat.assistantReply },
+          );
+          return { appliedCount: 0, showedToast: false };
+        }
         showToast('적용할 수 있는 항목이 없습니다.');
+        return { appliedCount: 0, showedToast: true };
       }
-      return;
-    }
 
-    if (hadHabitDelete) haptic.warning();
-    else haptic.success();
-    setDrafts(null);
+      if (hadPermanentDelete) haptic.warning();
+      else haptic.success();
+      setAskRoomDrafts(targetRoomId, null);
 
-    if (autoChat) {
-      appendChat(
-        { role: 'user', text: autoChat.userText },
-        { role: 'assistant', text: `${autoChat.assistantReply}\n\n반영했어요.\n${applied.join('\n')}` },
-      );
-    } else {
-      appendChat({ role: 'assistant', text: '반영했어요.\n' + applied.join('\n') });
-    }
+      if (autoChat) {
+        appendChatToRoom(
+          targetRoomId,
+          { role: 'user', text: autoChat.userText },
+          { role: 'assistant', text: `${autoChat.assistantReply}\n\n반영했어요.\n${applied.join('\n')}`, status: 'applied' },
+        );
+      } else {
+        appendChatToRoom(targetRoomId, { role: 'assistant', text: '반영했어요.\n' + applied.join('\n'), status: 'applied' });
+      }
 
-    if (flowHandledToast) return;
+      if (flowHandledToast) return { appliedCount, showedToast: true };
 
-    const onlyDeletes = appliedKinds.every((kind) => kind === 'delete_habit' || kind === 'delete_task');
-    const toastMessage = onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
-    if (allUndoable && undoSteps.length > 0) {
-      showToast(toastMessage, {
-        actionLabel: '실행 취소',
-        onAction: () => {
-          undoSteps.forEach((step) => step());
-          appendChat({ role: 'assistant', text: '실행을 취소했어요.\n' + applied.join('\n') });
-        },
-        ...(dismissSteps.length > 0 ? { onDismiss: () => dismissSteps.forEach((step) => step()) } : {}),
-      });
-    } else {
-      dismissSteps.forEach((step) => step());
-      showToast(toastMessage);
+      const onlyDeletes = appliedKinds.every(isDeleteAction);
+      const toastMessage = onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
+      if (allUndoable && undoSteps.length > 0) {
+        showToast(toastMessage, {
+          actionLabel: '실행 취소',
+          onAction: () => {
+            undoSteps.slice().reverse().forEach((step) => step());
+            appendChatToRoom(targetRoomId, { role: 'assistant', text: '실행을 취소했어요.\n' + applied.join('\n'), status: 'undone' });
+          },
+          ...(dismissSteps.length > 0 ? { onDismiss: () => dismissSteps.forEach((step) => step()) } : {}),
+        });
+      } else {
+        dismissSteps.forEach((step) => step());
+        showToast(toastMessage);
+      }
+      return { appliedCount, showedToast: true };
+    } finally {
+      applyingRef.current = false;
     }
   };
 
-  const submit = async (override?: string, previewOnly = false) => {
+  const requestApply = (selectedActions: CommandAction[]) => {
+    if (!selectedActions.length || applyingRef.current) return;
+    if (requiresDeleteConfirmation(selectedActions)) {
+      setPendingDeleteActions(selectedActions);
+      return;
+    }
+    void applyActions(selectedActions, { roomId });
+  };
+
+  const submit = async (override?: string, previewOnly = false, targetRoomOverride?: string) => {
     const text = (override ?? promptText).trim();
-    if (!text || busy.current) return;
-    const gen = ++conversationGenRef.current;
-    busy.current = true;
+    const targetRoomId = targetRoomOverride ?? roomId;
+    if (!text || getAskRoomRuntime(targetRoomId).status === 'loading') return;
+
     followEnd.current = true;
-    lastSubmitRef.current = { text, previewOnly };
-    setDrafts(null);
-    setPending(text);
     setPromptText('');
+
     const currentInstant = Temporal.Now.instant();
     const currentToday = logicalToday(zone, dayStartHour, currentInstant);
-    const result = await request.run((signal) => runAi({
-      feature: 'ask',
-      system: COMMAND_SYSTEM,
-      user: commandUser(text, nowContext(currentInstant, zone, dayStartHour), {
-        listNames,
-        tasks: contextTasks,
-        habits: contextHabits,
-        history,
+    const targetRoom = chatState.rooms.find((r) => r.id === targetRoomId) ?? activeRoom;
+    const sectionProjectMap = Object.fromEntries(sortedSections.map((section) => [section.id, section.project_id]));
+
+    await runAskInBackground({
+      roomId: targetRoomId,
+      text,
+      previewOnly,
+      execute: (signal) => runAi({
+        feature: 'ask',
+        system: COMMAND_SYSTEM,
+        user: commandUser(text, nowContext(currentInstant, zone, dayStartHour), {
+          listNames,
+          lists: contextLists,
+          sections: contextSections,
+          tags: contextTags,
+          tasks: contextTasks,
+          completedTasks: contextCompletedTasks,
+          habits: contextHabits,
+          rotations: contextRotations,
+          daySchedule: contextDaySchedule,
+          settings: contextSettings,
+          recentInsights: contextRecentInsights,
+          ...(availableApps.length > 0 ? { installedApps: availableApps } : {}),
+          history: targetRoom.messages,
+        }),
+        schema: commandSchema({
+          listNames,
+          projectIds: sortedProjects.map((project) => project.id),
+          sectionIds: sortedSections.map((section) => section.id),
+          sectionProjectMap,
+          tagIds: sortedTags.map((tag) => tag.id),
+          tagNames: sortedTags.map((tag) => tag.name),
+          taskIds: collectCommandTaskIds(contextTasks),
+          completedTaskIds: contextCompletedTasks.map((task) => task.id),
+          habitIds: contextHabits.map((habit) => habit.id),
+          rotationIds: rotationGroups.map((group) => group.id),
+          today: currentToday,
+          taskLinks: taskLinksMap,
+          installedApps: availableApps,
+        }),
+        effort: 'medium',
+        signal,
       }),
-      schema: commandSchema({
-        listNames,
-        taskIds: collectCommandTaskIds(contextTasks),
-        habitIds: contextHabits.map((habit) => habit.id),
-        today: currentToday,
-      }),
-      effort: 'medium',
-      signal,
-    }));
-    if (conversationGenRef.current !== gen) return;
-    busy.current = false;
-    setPending('');
-    if (!result) {
-      setPromptText(text);
-      return;
-    }
-    const actions = result.data.actions;
-    const autoAdd = !previewOnly && result.data.autoAdd === true && !hasDuplicateAddHabit(actions);
-    if (autoAdd) {
-      apply(actions, { userText: text, assistantReply: result.data.reply });
-    } else {
-      const liveMeta = getHabitMetaMap();
-      const summaries = actions.map((action) => {
-        const summary = describeAction(action, {
-          taskById, habitById, habitMeta: liveMeta, duplicateHabitIds, overrides, now: currentToday, timeFormat, startOfWeek,
-        });
-        return [summary.title, summary.detail].filter(Boolean).join(' · ');
-      });
-      appendChat(
-        { role: 'user', text },
-        {
-          role: 'assistant',
-          text: result.data.reply + (actions.length ? '\n적용 전 제안\n' + summaries.join('\n') : ''),
-        },
-      );
-      setDrafts(actions.length ? actions.map((action, key) => ({ action, key, include: true })) : null);
-    }
+      onFinish: async (result, { roomId: finishedRoomId, isMounted }) => {
+        const actions = result.data.actions;
+        const liveHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
+        // CRITICAL SAFETY INVARIANT: NEVER auto-apply any deletion, previewOnly request, or duplicate habit.
+        const canAutoApply = result.data.autoAdd === true
+          && !previewOnly
+          && actions.length > 0
+          && !actions.some(isDeleteAction)
+          && !requiresDeleteConfirmation(actions)
+          && !hasDuplicateAddHabit(actions, liveHabits);
+
+        if (canAutoApply) {
+          const outcome = await applyActions(actions, {
+            roomId: finishedRoomId,
+            autoChat: { userText: text, assistantReply: result.data.reply },
+          });
+          // Suppress fallback toast when applyActions already presented its Undo toast.
+          return outcome.showedToast ? false : undefined;
+        }
+
+        if (actions.length > 0) {
+          const describeCtx = buildLiveDescribeContext(currentToday);
+          const summaries = actions.map((action) => {
+            const summary = describeAction(action, describeCtx);
+            return [COMMAND_KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · ');
+          });
+          appendChatToRoom(
+            finishedRoomId,
+            { role: 'user', text },
+            {
+              role: 'assistant',
+              text: result.data.reply + '\n적용 전 제안\n' + summaries.join('\n'),
+              status: 'pending',
+            },
+          );
+          setAskRoomDrafts(finishedRoomId, actions.map((action, key) => ({ action, key, include: true })));
+          if (!isMounted) return 'AI 제안이 준비됐어요. 확인 후 적용해 주세요.';
+          return false;
+        }
+
+        appendChatToRoom(
+          finishedRoomId,
+          { role: 'user', text },
+          { role: 'assistant', text: result.data.reply },
+        );
+        return undefined;
+      },
+      onError: (_error, { roomId: failedRoomId, isMounted }) => {
+        if (isMounted && activeRoomIdRef.current === failedRoomId) {
+          setPromptText((prev) => (prev ? prev : text));
+        }
+      },
+    });
   };
 
-  useEffect(() => () => {
-    conversationGenRef.current += 1;
-  }, []);
-
-  const lastCarriedRef = useRef(carriedText);
+  // Update composer when carried text param changes without aborting any background run.
   useEffect(() => {
     if (carriedText === lastCarriedRef.current) return;
-    if (!carriedText) {
-      lastCarriedRef.current = carriedText;
-      return;
-    }
+    lastCarriedRef.current = carriedText;
+    if (!carriedText) return;
     const timer = setTimeout(() => {
-      lastCarriedRef.current = carriedText;
-      conversationGenRef.current += 1;
-      request.cancel();
-      busy.current = false;
-      setPending('');
-      setDrafts(null);
       setPromptText(carriedText);
     }, 0);
     return () => clearTimeout(timer);
-  }, [carriedText, request]);
+  }, [carriedText]);
 
-  const lastSubmittedQueryRef = useRef('');
+  // Auto-submit once from AI hub quick input (`prompt` + `submit=1` or legacy `q`), guarded against remounts.
   useEffect(() => {
-    if (!initialQuery || initialQuery === lastSubmittedQueryRef.current) return;
+    if (!autoSubmitQuery) return;
+    const submitKey = `${paramReq}:${paramRoomId}:${autoSubmitQuery}`;
+    if (submitKey === lastSubmittedKeyRef.current || consumedRouteSubmits.has(submitKey)) return;
     if (!keyReady || !hasKey || tasksPending || habitsPending || projectsPending) return;
+    const targetRoomId = paramRoomId || getActiveRoom().id;
+    // Without a unique `req` token, never clobber an already running request in the same room.
+    if (!paramReq && isAskRoomBusy(targetRoomId)) return;
+
     const timer = setTimeout(() => {
-      lastSubmittedQueryRef.current = initialQuery;
-      if (busy.current) {
-        conversationGenRef.current += 1;
-        request.cancel();
-        busy.current = false;
-        setPending('');
+      lastSubmittedKeyRef.current = submitKey;
+      consumedRouteSubmits.add(submitKey);
+      if (consumedRouteSubmits.size > 50) {
+        const oldest = consumedRouteSubmits.values().next().value;
+        if (oldest !== undefined) consumedRouteSubmits.delete(oldest);
       }
-      void submit(initialQuery, true);
+      void submit(autoSubmitQuery, true, targetRoomId);
     }, 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialQuery, keyReady, hasKey, tasksPending, habitsPending, projectsPending]);
+  }, [autoSubmitQuery, paramReq, paramRoomId, keyReady, hasKey, tasksPending, habitsPending, projectsPending]);
 
-  const loading = state.status === 'loading';
-  const showDrafts = !loading && !!drafts?.length;
   const hasInvalidChosen = chosen.some((draft) => draft.action.kind === 'add_task' && !draft.action.title?.trim());
-  const hasHabitDelete = chosen.some((draft) => draft.action.kind === 'delete_habit');
-  const hasDelete = chosen.some((draft) => draft.action.kind === 'delete_habit' || draft.action.kind === 'delete_task');
-  const allDelete = chosen.length > 0 && chosen.every((draft) => draft.action.kind === 'delete_habit' || draft.action.kind === 'delete_task');
+  const hasDelete = chosen.some((draft) => isDeleteAction(draft.action));
+  const hasIrreversibleDelete = chosen.some((draft) => isIrreversibleDeleteAction(draft.action));
+  const allDelete = chosen.length > 0 && chosen.every((draft) => isDeleteAction(draft.action));
 
   useKeyHandler(
     (event) => {
       if (event.modal) return false;
       if (matchesCombo(event, 'mod+enter')) {
         if (!event.repeat) {
-          if (promptText.trim() && !busy.current) void submit();
-          else if (!busy.current && chosen.length && !hasInvalidChosen) apply(chosen.map((draft) => draft.action));
+          if (promptText.trim() && !loading) void submit();
+          else if (!loading && chosen.length && !hasInvalidChosen) requestApply(chosen.map((draft) => draft.action));
         }
         return true;
       }
@@ -1290,21 +3543,41 @@ export default function AskAssistant() {
   );
 
   const retryLast = () => {
-    const last = lastSubmitRef.current;
+    const last = runtime.lastSubmit;
     if (last) void submit(last.text, last.previewOnly);
     else void submit();
   };
 
-  const clearHistory = () => {
-    conversationGenRef.current += 1;
-    request.cancel();
-    busy.current = false;
-    setPending('');
-    lastSubmitRef.current = null;
-    askChat.set([]);
-    setDrafts(null);
+  const handleNewRoom = () => {
+    haptic.tap();
+    if (activeRoom.messages.length === 0 && isAskRoomBusy(roomId)) {
+      showToast('현재 대화가 시작되는 중입니다. 잠시 후 새 대화를 만들어 주세요.');
+      return;
+    }
+    createChatRoom();
+    setPromptText('');
     setVisibleCount(40);
-    showToast('대화를 지웠습니다.');
+    followEnd.current = true;
+  };
+
+  const handleSwitchRoom = (targetId: string) => {
+    haptic.tap();
+    switchChatRoom(targetId);
+    setManageOpen(false);
+    setVisibleCount(40);
+    followEnd.current = true;
+  };
+
+  const handleClearCurrentRoom = () => {
+    clearChatRoom(roomId);
+    setVisibleCount(40);
+    showToast('현재 대화를 초기화했습니다.');
+  };
+
+  const handleDeleteRoom = (target: ChatRoom) => {
+    deleteChatRoom(target.id);
+    setVisibleCount(40);
+    showToast('대화방을 삭제했습니다.');
   };
 
   const copyMessage = async (text: string) => {
@@ -1317,11 +3590,82 @@ export default function AskAssistant() {
     }
   };
 
+  const describeContext = useMemo<DescribeContext>(() => ({
+    taskById,
+    completedTaskById,
+    allTasks,
+    projectById,
+    sectionById,
+    tagById,
+    habitById,
+    habitMeta,
+    rotationById,
+    duplicateHabitIds,
+    overrides,
+    overdueCount,
+    now,
+    timeFormat,
+    startOfWeek,
+  }), [
+    taskById,
+    completedTaskById,
+    allTasks,
+    projectById,
+    sectionById,
+    tagById,
+    habitById,
+    habitMeta,
+    rotationById,
+    duplicateHabitIds,
+    overrides,
+    overdueCount,
+    now,
+    timeFormat,
+    startOfWeek,
+  ]);
+
+  const deleteConfirmLookup = useMemo<DeleteConfirmLookup>(() => ({
+    taskTitle: (id) => taskById.get(id)?.title ?? completedTaskById.get(id)?.title,
+    taskSubtaskCount: (id) => Math.max(0, withDescendants([...allTasks], id).size - 1),
+    listName: (id) => projectById.get(id),
+    listTaskCount: (id) => activeTasks.filter((task) => task.project_id === id).length,
+    listSectionCount: (id) => sortedSections.filter((section) => section.project_id === id).length,
+    sectionName: (id) => sectionById.get(id)?.name,
+    tagName: (id) => tagById.get(id)?.name,
+    habitName: (id) => habitById.get(id)?.name,
+    rotationName: (id) => rotationById.get(id)?.name,
+  }), [taskById, completedTaskById, allTasks, projectById, activeTasks, sortedSections, sectionById, tagById, habitById, rotationById]);
+
+  const deleteConfirmCopy = useMemo(
+    () => buildDeleteConfirmCopy(pendingDeleteActions ?? [], deleteConfirmLookup),
+    [pendingDeleteActions, deleteConfirmLookup],
+  );
+
+  const otherRunningRoomId = globalAsk.runningRoomIds.find((id) => id !== roomId) ?? null;
+  const otherRunningRoom = otherRunningRoomId
+    ? chatState.rooms.find((room) => room.id === otherRunningRoomId)
+    : undefined;
+
+  const headerTitle = activeRoom.messages.length === 0 && activeRoom.title === DEFAULT_ROOM_TITLE
+    ? '자유 부탁'
+    : activeRoom.title;
+
+  const headerRight = (
+    <View style={styles.headerActions}>
+      <IconButton name="plus" label="새 대화" color={colors.textMuted} onPress={handleNewRoom} />
+      <IconButton name="more-horizontal" label="대화 관리" color={colors.textMuted} onPress={() => setManageOpen(true)} />
+    </View>
+  );
+
   const footer = (
     <View style={styles.composer}>
       <TextInput
-        value={promptText} onChangeText={setPromptText} editable={!loading} multiline
-        accessibilityLabel="자유 부탁 메시지" placeholder={history.length ? '답장하거나 새로 부탁하기' : '어떤 일정을 넣을까?'}
+        value={promptText}
+        onChangeText={setPromptText}
+        editable={!loading}
+        multiline
+        accessibilityLabel="자유 부탁 메시지"
+        placeholder={messages.length ? '답장하거나 새로 부탁하기' : '어떤 일정을 넣을까?'}
         placeholderTextColor={colors.textFaint}
         style={[styles.textInput, { color: colors.text, backgroundColor: colors.surfaceMuted, fontFamily }]} />
       <Button
@@ -1332,30 +3676,56 @@ export default function AskAssistant() {
     </View>
   );
 
-  const headerRight = history.length > 0 ? (
-    <IconButton name="trash-2" label="대화 지우기" color={colors.textMuted} onPress={() => setConfirmClear(true)} />
-  ) : undefined;
+  const canClearCurrent = (messages.length > 0 || !!drafts?.length) && !loading;
 
   return (
-    <AiScreen title="자유 부탁" right={headerRight} footer={footer} scroll={false}>
+    <AiScreen title={headerTitle} right={headerRight} footer={footer} scroll={false}>
       <KeyGate>
+        {otherRunningRoomId ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="진행 중인 다른 대화로 이동"
+            onPress={() => handleSwitchRoom(otherRunningRoomId)}
+            style={({ pressed }) => [
+              styles.bgBanner,
+              { backgroundColor: colors.accentSoft, borderBottomColor: colors.border, opacity: pressed ? 0.8 : 1 },
+            ]}>
+            <ActivityIndicator size="small" color={colors.accent} />
+            <Txt variant="small" tone="accent" numberOfLines={1} style={{ flex: 1 }}>
+              {otherRunningRoom && otherRunningRoom.title !== DEFAULT_ROOM_TITLE
+                ? `‘${otherRunningRoom.title}’ 대화에서 답변 작성 중…`
+                : '다른 대화에서 답변을 작성하고 있어요…'}
+            </Txt>
+            <Icon name="chevron-right" size={14} color={colors.accentText} />
+          </Pressable>
+        ) : null}
+
         <ScrollView
-          ref={scrollRef} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chat}
+          ref={scrollRef}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.chat}
           onScroll={({ nativeEvent: e }) => {
             followEnd.current = e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 80;
           }}
           scrollEventThrottle={100}
-          onContentSizeChange={() => { if (followEnd.current) scrollRef.current?.scrollToEnd({ animated: false }); }}>
-          {history.length > visibleCount ? (
+          onContentSizeChange={() => {
+            if (followEnd.current) scrollRef.current?.scrollToEnd({ animated: false });
+          }}>
+          {messages.length > visibleCount ? (
             <Button
-              label="이전 대화 보기" kind="ghost"
+              label="이전 대화 보기"
+              kind="ghost"
               onPress={() => {
                 followEnd.current = false;
                 setVisibleCount((count) => count + 40);
               }} />
           ) : null}
-          {history.slice(-visibleCount).map((message) => {
+
+          {messages.slice(-visibleCount).map((message) => {
             const stamp = formatMessageTime(message.at, zone, now, timeFormat, dayStartHour);
+            const statusLabel = message.role === 'assistant' && message.status
+              ? MESSAGE_STATUS_LABEL[message.status]
+              : null;
             return (
               <View
                 key={message.id}
@@ -1368,6 +3738,21 @@ export default function AskAssistant() {
                 <View style={styles.bubbleHeader}>
                   <View style={styles.bubbleMeta}>
                     <Txt variant="caption" tone="muted">{message.role === 'user' ? '나' : 'AI 비서'}</Txt>
+                    {statusLabel ? (
+                      <View
+                        style={[
+                          styles.statusPill,
+                          message.status === 'applied'
+                            ? { backgroundColor: colors.accentSoft }
+                            : { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+                        ]}>
+                        <Txt
+                          variant="caption"
+                          tone={message.status === 'applied' ? 'accent' : message.status === 'undone' ? 'faint' : 'muted'}>
+                          {statusLabel}
+                        </Txt>
+                      </View>
+                    ) : null}
                     {stamp ? <Txt variant="caption" tone="faint" tabular>{stamp}</Txt> : null}
                   </View>
                   {message.role === 'assistant' ? (
@@ -1385,14 +3770,22 @@ export default function AskAssistant() {
               </View>
             );
           })}
-          {pending ? (
+
+          {runtime.pendingPrompt ? (
             <View style={[styles.bubble, { alignSelf: 'flex-end', backgroundColor: colors.accentSoft }]}>
               <Txt variant="caption" tone="muted">나</Txt>
-              <Txt>{pending}</Txt>
+              <Txt>{runtime.pendingPrompt}</Txt>
             </View>
           ) : null}
-          {loading ? <AiLoading compact message="답장을 작성하고 있어요" onCancel={request.cancel} /> : null}
-          {state.status === 'error' ? <AiErrorView kind={state.kind} detail={state.detail} onRetry={retryLast} /> : null}
+
+          {loading ? (
+            <AiLoading compact message="답장을 작성하고 있어요" onCancel={() => cancelAskRoom(roomId)} />
+          ) : null}
+
+          {runtime.status === 'error' && runtime.error ? (
+            <AiErrorView kind={runtime.error.kind} detail={runtime.error.detail} onRetry={retryLast} />
+          ) : null}
+
           {showDrafts ? (
             <View style={styles.drafts}>
               {drafts.map((draft) => (
@@ -1400,58 +3793,229 @@ export default function AskAssistant() {
                   key={draft.key}
                   draft={draft}
                   now={now}
-                  listNames={listNames}
-                  summary={describeAction(draft.action, {
-                    taskById, habitById, habitMeta, duplicateHabitIds, overrides, now, timeFormat, startOfWeek,
-                  })}
-                  onToggle={() => setDrafts((list) => list?.map((item) => (item.key === draft.key ? { ...item, include: !item.include } : item)) ?? null)}
-                  onChangeAction={(nextAction) => setDrafts((list) => list?.map((item) => (item.key === draft.key ? { ...item, action: nextAction } : item)) ?? null)} />
+                  listNames={editableListNames}
+                  summary={describeAction(draft.action, describeContext)}
+                  onToggle={() => updateAskRoomDrafts(
+                    roomId,
+                    (list) => list?.map((item) => (item.key === draft.key ? { ...item, include: !item.include } : item)) ?? null,
+                  )}
+                  onChangeAction={(nextAction) => updateAskRoomDrafts(
+                    roomId,
+                    (list) => list?.map((item) => (item.key === draft.key ? { ...item, action: nextAction } : item)) ?? null,
+                  )} />
               ))}
-              {hasHabitDelete ? (
+              {hasDelete ? (
                 <View style={[styles.dangerBanner, { backgroundColor: colors.dangerSoft }]}>
                   <Icon name="alert-triangle" size={16} color={colors.danger} />
                   <Txt variant="small" tone="danger" style={{ flex: 1 }}>
-                    습관을 삭제하면 모든 기록이 사라지며 되돌릴 수 없습니다.
+                    {hasIrreversibleDelete
+                      ? '삭제 항목은 확인 후 실행되며, 일부 삭제는 되돌릴 수 없습니다.'
+                      : '삭제 항목은 확인 후 실행됩니다.'}
                   </Txt>
                 </View>
               ) : null}
               <View style={styles.draftActions}>
-                <Button label="취소" kind="secondary" onPress={() => setDrafts(null)} style={{ flex: 1 }} />
                 <Button
-                  label={!chosen.length ? '선택한 항목 없음' : allDelete ? `선택한 ${chosen.length}개 삭제` : `선택한 ${chosen.length}개 적용`}
+                  label="취소"
+                  kind="secondary"
+                  onPress={() => setAskRoomDrafts(roomId, null)}
+                  style={{ flex: 1 }} />
+                <Button
+                  label={
+                    !chosen.length
+                      ? '선택한 항목 없음'
+                      : allDelete
+                        ? `선택한 ${chosen.length}개 삭제 확인`
+                        : hasDelete
+                          ? `선택한 ${chosen.length}개 확인 후 적용`
+                          : `선택한 ${chosen.length}개 적용`
+                  }
                   kind={hasDelete ? 'danger' : 'primary'}
                   disabled={!chosen.length || hasInvalidChosen}
-                  onPress={() => apply(chosen.map((draft) => draft.action))}
+                  onPress={() => requestApply(chosen.map((draft) => draft.action))}
                   style={{ flex: 1.6 }} />
               </View>
             </View>
           ) : null}
-          {state.status === 'done' ? <UsageLine result={state.result} /> : null}
-          {!history.length && !loading ? (
+
+          {runtime.lastUsage && !loading ? <UsageLine result={runtime.lastUsage} /> : null}
+
+          {!messages.length && !loading ? (
             <View style={styles.examples}>
-              {EXAMPLES.map((example) => <Chip key={example.label} label={example.label} onPress={() => setPromptText(example.prompt)} />)}
+              {EXAMPLES.map((example) => (
+                <Chip key={example.label} label={example.label} onPress={() => setPromptText(example.prompt)} />
+              ))}
             </View>
           ) : null}
         </ScrollView>
       </KeyGate>
+
+      {/* 대화 관리 시트: 대화 목록 전환/삭제, 현재 대화 초기화, 자동 초기화 주기 */}
+      <Sheet visible={manageOpen} onClose={() => setManageOpen(false)} title="대화 관리">
+        <View style={styles.manageBody}>
+          <View style={styles.manageSectionHeader}>
+            <Txt variant="eyebrow" tone="muted">대화 목록</Txt>
+            <Txt variant="caption" tone="faint" tabular>{chatState.rooms.length}</Txt>
+          </View>
+          <ScrollView style={styles.roomList} keyboardShouldPersistTaps="handled">
+            {chatState.rooms.map((room) => {
+              const isCurrent = room.id === roomId;
+              const roomState = getAskRoomRuntime(room.id);
+              const isRunning = roomState.status === 'loading';
+              const pendingCount = roomState.drafts?.length ?? 0;
+              const roomTitle = room.messages.length === 0 && room.title === DEFAULT_ROOM_TITLE ? '새 대화' : room.title;
+              const metaParts = [
+                isRunning ? '답변 작성 중…' : pendingCount > 0 ? `적용 대기 ${pendingCount}개` : null,
+                room.messages.length > 0 ? `메시지 ${room.messages.length}개` : '비어 있음',
+                room.updatedAt > 0 ? formatMessageTime(room.updatedAt, zone, now, timeFormat, dayStartHour) : null,
+              ].filter(Boolean);
+              const canDelete = chatState.rooms.length > 1 || room.messages.length > 0;
+              return (
+                <View
+                  key={room.id}
+                  style={[
+                    styles.roomRow,
+                    { borderBottomColor: colors.border },
+                    isCurrent && { backgroundColor: colors.surfaceMuted },
+                  ]}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${roomTitle} 대화 열기`}
+                    accessibilityState={{ selected: isCurrent }}
+                    onPress={() => handleSwitchRoom(room.id)}
+                    style={styles.roomRowMain}>
+                    <View style={styles.roomRowIcon}>
+                      {isRunning ? (
+                        <ActivityIndicator size="small" color={colors.accent} />
+                      ) : isCurrent ? (
+                        <Icon name="check" size={16} color={colors.accentText} />
+                      ) : (
+                        <Icon name="message-circle" size={16} color={colors.textFaint} />
+                      )}
+                    </View>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Txt variant="bodyStrong" tone={isCurrent ? 'accent' : 'default'} numberOfLines={1}>
+                        {roomTitle}
+                      </Txt>
+                      <Txt variant="caption" tone={isRunning || pendingCount > 0 ? 'accent' : 'muted'} numberOfLines={1}>
+                        {metaParts.join(' · ')}
+                      </Txt>
+                    </View>
+                  </Pressable>
+                  {canDelete ? (
+                    <IconButton
+                      name="trash-2"
+                      size={16}
+                      label={`${roomTitle} 삭제`}
+                      color={colors.textFaint}
+                      onPress={() => {
+                        setManageOpen(false);
+                        setConfirmDeleteRoom(room);
+                      }} />
+                  ) : null}
+                </View>
+              );
+            })}
+          </ScrollView>
+
+          <Divider />
+
+          <View style={!canClearCurrent ? { opacity: 0.45 } : undefined}>
+            <Row
+              icon="rotate-ccw"
+              label="현재 대화 초기화"
+              detail={loading ? '응답 중에는 초기화할 수 없음' : undefined}
+              tone={canClearCurrent ? 'danger' : 'default'}
+              onPress={canClearCurrent ? () => {
+                setManageOpen(false);
+                setConfirmClear(true);
+              } : undefined} />
+          </View>
+
+          <Divider />
+
+          <View style={styles.autoResetSection}>
+            <Txt variant="eyebrow" tone="muted">자동 초기화 주기</Txt>
+            <Txt variant="caption" tone="faint">
+              선택한 기간 동안 대화가 없으면 새 대화로 자동 전환합니다.
+            </Txt>
+            <View style={styles.autoResetChips}>
+              {AUTO_RESET_OPTIONS.map((option) => (
+                <Chip
+                  key={option.days}
+                  label={option.label}
+                  selected={chatState.autoResetDays === option.days}
+                  onPress={() => {
+                    setAutoResetDays(option.days);
+                    showToast(option.days === 0 ? '자동 초기화를 껐습니다.' : `${option.label} 자동 초기화로 설정했습니다.`);
+                  }} />
+              ))}
+            </View>
+          </View>
+        </View>
+      </Sheet>
+
+      {/* 2단계 삭제 최종 확인 시트 */}
+      <ConfirmSheet
+        visible={!!pendingDeleteActions}
+        title={deleteConfirmCopy.title}
+        message={deleteConfirmCopy.message}
+        confirmLabel={deleteConfirmCopy.confirmLabel}
+        confirmKind="danger"
+        icon="trash-2"
+        onConfirm={() => {
+          const toRun = pendingDeleteActions;
+          setPendingDeleteActions(null);
+          if (toRun) void applyActions(toRun, { roomId });
+        }}
+        onClose={() => setPendingDeleteActions(null)} />
+
+      {/* 현재 대화 초기화 확인 */}
       <ConfirmSheet
         visible={confirmClear}
-        title="대화를 모두 지울까요?"
-        message="저장된 대화 기록이 모두 삭제되며 되돌릴 수 없습니다."
-        confirmLabel="지우기"
-        onConfirm={clearHistory}
+        title="현재 대화를 초기화할까요?"
+        message="이 대화방의 기록이 모두 삭제되며 되돌릴 수 없습니다."
+        confirmLabel="초기화"
+        confirmKind="danger"
+        icon="rotate-ccw"
+        onConfirm={handleClearCurrentRoom}
         onClose={() => setConfirmClear(false)} />
+
+      {/* 대화방 삭제 확인 */}
+      <ConfirmSheet
+        visible={!!confirmDeleteRoom}
+        title={confirmDeleteRoom ? `‘${confirmDeleteRoom.title}’ 대화를 삭제할까요?` : '대화를 삭제할까요?'}
+        message="이 대화방의 모든 메시지가 삭제되며 되돌릴 수 없습니다."
+        confirmLabel="삭제"
+        confirmKind="danger"
+        icon="trash-2"
+        onConfirm={() => {
+          const target = confirmDeleteRoom;
+          setConfirmDeleteRoom(null);
+          if (target) handleDeleteRoom(target);
+        }}
+        onClose={() => setConfirmDeleteRoom(null)} />
     </AiScreen>
   );
 }
 
 const styles = StyleSheet.create({
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
+  bgBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: space.sm },
   textInput: { flex: 1, minHeight: 44, maxHeight: 128, borderRadius: radius.md, padding: space.sm, fontSize: 16 },
   chat: { padding: space.lg, gap: space.md },
   bubble: { maxWidth: '92%', padding: space.md, borderRadius: radius.lg, gap: space.xs },
   bubbleHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
-  bubbleMeta: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  bubbleMeta: { flexDirection: 'row', alignItems: 'center', gap: space.xs, flexWrap: 'wrap' },
+  statusPill: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: radius.sm },
   copyBtn: { padding: 2, borderRadius: radius.sm },
   examples: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   drafts: { gap: space.sm },
@@ -1474,4 +4038,25 @@ const styles = StyleSheet.create({
   inlineSubRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   inlineSubInput: { flex: 1 },
   inlineFooter: { alignItems: 'flex-end' },
+  manageBody: { gap: space.md },
+  manageSectionHeader: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  roomList: { maxHeight: 240 },
+  roomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.sm,
+    paddingLeft: space.xs,
+  },
+  roomRowMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingVertical: space.sm,
+    minHeight: 50,
+  },
+  roomRowIcon: { width: 22, alignItems: 'center', justifyContent: 'center' },
+  autoResetSection: { gap: space.xs },
+  autoResetChips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, marginTop: space.xs },
 });

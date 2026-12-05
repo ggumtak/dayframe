@@ -10,7 +10,7 @@ import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
-import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
+import { type TaskSelection, TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { useMinute } from '@/lib/clock';
 import { deviceTimeZone, dueDate, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -50,20 +50,23 @@ const QUADRANTS: QuadrantMeta[] = [
  * too). Rows keep everything a task row does: tap, check, swipe, long press into multi-select with the batch bar.
  */
 export function EisenhowerView({
-  roots, subtaskProgress, refreshing, onRefresh, keyboardActive = false,
+  roots, subtaskProgress, refreshing, onRefresh, keyboardActive = false, selection: externalSelection,
 }: {
   roots: Task[];
   subtaskProgress: Map<string, SubtaskProgress>;
   refreshing: boolean;
   onRefresh: () => void;
   keyboardActive?: boolean;
+  /** Shared multi-select state from the host screen (so its ⋯ menu can toggle selection in matrix view). */
+  selection?: TaskSelection;
 }) {
   const { colors } = useTheme();
   const quickAdd = useQuickAdd();
   const { dayStartHour } = usePersonalPrefs();
   const { model, sheets } = useTaskListModel();
-  // Long press on a task: multi-select within the matrix (Android back, a view switch or leaving the tab end it).
-  const selection = useTaskSelection();
+  // Long press on a task or ⋯ → 여러 개 선택: multi-select within the matrix (Android back, a view switch or leaving the tab end it).
+  const ownSelection = useTaskSelection();
+  const selection = externalSelection ?? ownSelection;
   const { clear: clearSelection } = selection;
   const nowMs = useMinute() * 60_000;
   const [scope, setScope] = usePersistentState<MatrixScope>('dayframe-matrix-scope', 'near', isMatrixScope);

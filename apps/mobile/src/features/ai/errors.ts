@@ -74,7 +74,7 @@ export const AI_ERROR_TEXT: Record<AiErrorKind, { title: string; message: string
   refusal: { title: '이 요청에는 응답하지 못했습니다', message: '내용을 조금 수정해 다시 시도해 주세요.' },
   max_tokens: { title: '응답이 길어 중간에 끊겼습니다', message: '내용을 줄이거나 나누어 다시 시도해 주세요.' },
   invalid: { title: 'AI 응답을 처리하지 못했습니다', message: '다시 시도해 주세요.' },
-  bad_request: { title: '요청을 처리할 수 없습니다', message: '앱을 최신 버전으로 업데이트한 뒤 다시 시도해 주세요.' },
+  bad_request: { title: '요청을 처리할 수 없습니다', message: '요청 형식에 문제가 있었습니다. 내용을 조금 바꾸거나 다시 시도해 주세요.' },
   cancelled: { title: '요청을 취소했습니다', message: '' },
 };
 

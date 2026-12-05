@@ -1,0 +1,223 @@
+// Safety classification, Korean display labels, and deletion permission copy for AI 자유 부탁 actions.
+// Pure: zero React Native imports so Node can test it directly.
+import type { CommandAction, CommandActionKind } from './schemas.ts';
+
+/** Every command kind that deletes an existing entity and therefore always requires explicit confirmation. */
+export const DELETE_ACTION_KINDS: readonly CommandActionKind[] = [
+  'delete_task',
+  'delete_list',
+  'delete_section',
+  'delete_tag',
+  'delete_habit',
+  'delete_rotation',
+];
+
+/** Delete kinds that permanently destroy data on the server and cannot be undone via toast undo. */
+export const IRREVERSIBLE_DELETE_KINDS: readonly CommandActionKind[] = [
+  'delete_list',
+  'delete_section',
+  'delete_tag',
+  'delete_habit',
+  'delete_rotation',
+];
+
+const DELETE_KIND_SET = new Set<CommandActionKind>(DELETE_ACTION_KINDS);
+const IRREVERSIBLE_DELETE_KIND_SET = new Set<CommandActionKind>(IRREVERSIBLE_DELETE_KINDS);
+
+function kindOf(input: CommandAction | CommandActionKind): CommandActionKind {
+  return typeof input === 'string' ? input : input.kind;
+}
+
+export function isDeleteAction(input: CommandAction | CommandActionKind): boolean {
+  return DELETE_KIND_SET.has(kindOf(input));
+}
+
+export function isIrreversibleDeleteAction(input: CommandAction | CommandActionKind): boolean {
+  return IRREVERSIBLE_DELETE_KIND_SET.has(kindOf(input));
+}
+
+export function requiresDeleteConfirmation(actions: readonly CommandAction[]): boolean {
+  return actions.some(isDeleteAction);
+}
+
+/** Concise Korean badge labels for all 34 AI command action kinds. */
+export const COMMAND_KIND_LABEL: Record<CommandActionKind, string> = {
+  add_task: '추가',
+  update_task: '수정',
+  complete_task: '완료',
+  reopen_task: '다시 열기',
+  skip_task_occurrence: '이번만 건너뛰기',
+  promote_subtask: '독립 할 일로',
+  reschedule_overdue: '밀린 일 오늘로',
+  delete_task: '삭제',
+  add_list: '목록 추가',
+  update_list: '목록 수정',
+  delete_list: '목록 삭제',
+  add_section: '섹션 추가',
+  update_section: '섹션 수정',
+  delete_section: '섹션 삭제',
+  add_tag: '태그 추가',
+  update_tag: '태그 수정',
+  delete_tag: '태그 삭제',
+  add_habit: '습관 추가',
+  update_habit: '습관 수정',
+  log_habit: '습관 기록',
+  archive_habit: '습관 보관',
+  unarchive_habit: '보관 해제',
+  delete_habit: '습관 삭제',
+  set_habit_reminder: '습관 알림',
+  set_day_kind: '하루 유형',
+  set_weekday_kind: '요일 유형',
+  update_setting: '설정 변경',
+  add_rotation: '교차 뽀모도로 추가',
+  update_rotation: '교차 뽀모도로 수정',
+  delete_rotation: '교차 뽀모도로 삭제',
+  reorder_habits: '습관 순서 변경',
+  reorder_today: '오늘 순서 변경',
+  add_diary: '일기 기록',
+  add_insight: '깨달음 기록',
+};
+
+export interface DeleteConfirmLookup {
+  taskTitle?: (id: string) => string | undefined;
+  taskSubtaskCount?: (id: string) => number;
+  listName?: (id: string) => string | undefined;
+  listTaskCount?: (id: string) => number;
+  listSectionCount?: (id: string) => number;
+  sectionName?: (id: string) => string | undefined;
+  tagName?: (id: string) => string | undefined;
+  habitName?: (id: string) => string | undefined;
+  rotationName?: (id: string) => string | undefined;
+}
+
+export interface DeleteConfirmCopy {
+  title: string;
+  message: string;
+  confirmLabel: string;
+}
+
+function nonNegativeInt(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0;
+  return Math.floor(value);
+}
+
+function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup): string {
+  if (action.kind === 'delete_list') {
+    const name = (action.projectId ? lookup.listName?.(action.projectId) : undefined) ?? '목록';
+    const tasks = action.projectId ? nonNegativeInt(lookup.listTaskCount?.(action.projectId)) : 0;
+    const sections = action.projectId ? nonNegativeInt(lookup.listSectionCount?.(action.projectId)) : 0;
+    let impact: string;
+    if (tasks > 0 && sections > 0) {
+      impact = `할 일 ${tasks}개와 섹션 ${sections}개가 함께 삭제되며 되돌릴 수 없습니다`;
+    } else if (tasks > 0) {
+      impact = `할 일 ${tasks}개가 함께 삭제되며 되돌릴 수 없습니다`;
+    } else if (sections > 0) {
+      impact = `섹션 ${sections}개가 함께 삭제되며 되돌릴 수 없습니다`;
+    } else {
+      impact = '되돌릴 수 없습니다';
+    }
+    return `• 목록 #${name} — ${impact}`;
+  }
+
+  if (action.kind === 'delete_habit') {
+    const name = (action.habitId ? lookup.habitName?.(action.habitId) : undefined) ?? '습관';
+    return `• 습관 ‘${name}’ — 모든 기록이 사라지며 되돌릴 수 없습니다`;
+  }
+
+  if (action.kind === 'delete_section') {
+    const name = (action.sectionId ? lookup.sectionName?.(action.sectionId) : undefined) ?? '섹션';
+    return `• 섹션 ‘${name}’ — 할 일은 목록에 남고 섹션만 삭제되며 되돌릴 수 없습니다`;
+  }
+
+  if (action.kind === 'delete_tag') {
+    const name = (action.tagId ? lookup.tagName?.(action.tagId) : undefined) ?? '태그';
+    return `• 태그 @${name} — 모든 할 일에서 빠지며 되돌릴 수 없습니다`;
+  }
+
+  if (action.kind === 'delete_rotation') {
+    const name = (action.rotationId ? lookup.rotationName?.(action.rotationId) : undefined) ?? '교차 뽀모도로';
+    return `• ‘${name}’ 교차 뽀모도로 그룹이 영구 삭제됩니다 (되돌릴 수 없습니다)`;
+  }
+
+  const title = (action.taskId ? lookup.taskTitle?.(action.taskId) : undefined) ?? '할 일';
+  const subtasks = action.taskId ? nonNegativeInt(lookup.taskSubtaskCount?.(action.taskId)) : 0;
+  return subtasks > 0
+    ? `• 할 일 ‘${title}’ — 하위 작업 ${subtasks}개도 함께 삭제됩니다`
+    : `• 할 일 ‘${title}’`;
+}
+
+function singleDeleteTitle(action: CommandAction, lookup: DeleteConfirmLookup): string {
+  if (action.kind === 'delete_list') {
+    const name = (action.projectId ? lookup.listName?.(action.projectId) : undefined) ?? '목록';
+    return `#${name} 목록을 삭제할까요?`;
+  }
+  if (action.kind === 'delete_habit') {
+    const name = (action.habitId ? lookup.habitName?.(action.habitId) : undefined) ?? '습관';
+    return `‘${name}’ 습관을 삭제할까요?`;
+  }
+  if (action.kind === 'delete_section') {
+    const name = (action.sectionId ? lookup.sectionName?.(action.sectionId) : undefined) ?? '섹션';
+    return `‘${name}’ 섹션을 삭제할까요?`;
+  }
+  if (action.kind === 'delete_tag') {
+    const name = (action.tagId ? lookup.tagName?.(action.tagId) : undefined) ?? '태그';
+    return `@${name} 태그를 삭제할까요?`;
+  }
+  if (action.kind === 'delete_rotation') {
+    const name = (action.rotationId ? lookup.rotationName?.(action.rotationId) : undefined) ?? '교차 뽀모도로';
+    return `‘${name}’ 교차 뽀모도로 그룹을 삭제할까요?`;
+  }
+  const title = (action.taskId ? lookup.taskTitle?.(action.taskId) : undefined) ?? '할 일';
+  return `‘${title}’ 할 일을 삭제할까요?`;
+}
+
+/**
+ * Builds the Korean permission prompt copy shown before applying any batch containing delete actions,
+ * spelling out every deleted item, its irreversibility/impact, and any accompanying non-delete changes.
+ */
+export function buildDeleteConfirmCopy(
+  actions: readonly CommandAction[],
+  lookup: DeleteConfirmLookup,
+): DeleteConfirmCopy {
+  const deletes = actions.filter(isDeleteAction);
+  const otherCount = actions.length - deletes.length;
+
+  if (deletes.length === 0) {
+    return { title: '변경을 적용할까요?', message: '', confirmLabel: '적용' };
+  }
+
+  const lines = deletes.map((action) => formatDeleteLine(action, lookup));
+  const message = otherCount > 0
+    ? `${lines.join('\n')}\n\n그 외 변경 ${otherCount}건도 함께 적용됩니다.`
+    : lines.join('\n');
+
+  if (deletes.length === 1 && otherCount === 0) {
+    return {
+      title: singleDeleteTitle(deletes[0], lookup),
+      message,
+      confirmLabel: '삭제',
+    };
+  }
+
+  if (deletes.length === 1) {
+    return {
+      title: '삭제를 포함한 변경을 적용할까요?',
+      message,
+      confirmLabel: '삭제하고 적용',
+    };
+  }
+
+  if (otherCount > 0) {
+    return {
+      title: `항목 ${deletes.length}개 삭제를 포함해 적용할까요?`,
+      message,
+      confirmLabel: '삭제하고 적용',
+    };
+  }
+
+  return {
+    title: `항목 ${deletes.length}개를 삭제할까요?`,
+    message,
+    confirmLabel: `${deletes.length}개 삭제`,
+  };
+}

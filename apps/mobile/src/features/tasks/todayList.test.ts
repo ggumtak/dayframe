@@ -5,8 +5,9 @@ import { Temporal } from '@js-temporal/polyfill';
 
 import type { Task } from '../../lib/shared';
 import {
-  buildShareText, createTodayReuser, dayProgress, deriveToday, groupByPriority, groupByProject, groupByTimeOfDay, INBOX_GROUP,
-  partitionDailyFocus, pickNowTask, planAutoTimeSlots, splitToday,
+  buildShareText, createTodayReuser, dayProgress, deriveToday, filterTasksByTimeSlot, groupByPriority, groupByProject,
+  groupByTimeOfDay, INBOX_GROUP, partitionDailyFocus, pickNowTask, planAutoTimeSlots, splitToday, taskTimeBucket,
+  timeSlotQuickAddPrefill,
 } from './todayList.ts';
 
 const nowMs = Date.parse('2026-11-23T03:00:00Z'); // Monday 2026-11-23 12:00 KST
@@ -264,4 +265,68 @@ test('dayProgress hides an empty day', () => {
   assert.equal(dayProgress(0, 0), null);
   assert.equal(dayProgress(3, 1), 0.25);
   assert.equal(dayProgress(0, 2), 1);
+});
+
+test('taskTimeBucket classifies timed tasks by local hour boundaries, evening overrides, and linked habits', () => {
+  // All times in Asia/Seoul (UTC+9) unless overridden.
+  const midnight = makeTask('midnight', { due_at: '2026-11-22T15:00:00Z' }); // 00:00 KST
+  const lateAm = makeTask('late-am', { due_at: '2026-11-23T02:59:00Z' }); // 11:59 KST
+  const noon = makeTask('noon', { due_at: '2026-11-23T03:00:00Z' }); // 12:00 KST
+  const latePm = makeTask('late-pm', { due_at: '2026-11-23T08:59:00Z' }); // 17:59 KST
+  const sixPm = makeTask('six-pm', { due_at: '2026-11-23T09:00:00Z' }); // 18:00 KST
+  const night = makeTask('night', { due_at: '2026-11-23T14:59:00Z' }); // 23:59 KST
+  const allDay = makeTask('all-day', { due_at: '2026-11-22T15:00:00Z', all_day: true });
+  const unscheduled = makeTask('unscheduled');
+  // 2026-11-23T15:00:00Z is 00:00 next day in Seoul, but 10:00 EST in New York (morning).
+  const nyMorning = makeTask('ny-am', { due_at: '2026-11-23T15:00:00Z', timezone: 'America/New_York' });
+
+  assert.equal(taskTimeBucket(midnight), 'morning');
+  assert.equal(taskTimeBucket(lateAm), 'morning');
+  assert.equal(taskTimeBucket(noon), 'afternoon');
+  assert.equal(taskTimeBucket(latePm), 'afternoon');
+  assert.equal(taskTimeBucket(sixPm), 'evening');
+  assert.equal(taskTimeBucket(night), 'evening');
+  assert.equal(taskTimeBucket(allDay), 'allday');
+  assert.equal(taskTimeBucket(unscheduled), 'allday');
+  assert.equal(taskTimeBucket(nyMorning), 'morning');
+
+  // Explicit eveningIds override both timed and untimed tasks.
+  const eveningIds = new Set(['late-am', 'all-day']);
+  assert.equal(taskTimeBucket(lateAm, eveningIds), 'evening');
+  assert.equal(taskTimeBucket(allDay, eveningIds), 'evening');
+
+  // Linked habit bucket applies only to untimed tasks (not explicit times or eveningIds).
+  const linked = (task: Task) => (task.id === 'all-day' ? 'morning' : task.id === 'unscheduled' ? 'afternoon' : 'evening');
+  assert.equal(taskTimeBucket(allDay, undefined, linked), 'morning');
+  assert.equal(taskTimeBucket(unscheduled, undefined, linked), 'afternoon');
+  assert.equal(taskTimeBucket(lateAm, undefined, linked), 'morning'); // own time wins over linked 'evening'
+  assert.equal(taskTimeBucket(allDay, eveningIds, linked), 'evening'); // eveningIds wins over linked 'morning'
+  assert.equal(taskTimeBucket(allDay, undefined, () => null), 'allday');
+});
+
+test('filterTasksByTimeSlot filters by slot and preserves order while keeping all-day tasks in all', () => {
+  const am = makeTask('am', { due_at: '2026-11-23T00:00:00Z' }); // 09:00 KST
+  const pm = makeTask('pm', { due_at: '2026-11-23T05:00:00Z' }); // 14:00 KST
+  const eve = makeTask('eve', { due_at: '2026-11-23T11:00:00Z' }); // 20:00 KST
+  const allDay = makeTask('all-day', { due_at: '2026-11-22T15:00:00Z', all_day: true });
+  const chainedMorning = makeTask('chained-am', { due_at: '2026-11-22T15:00:00Z', all_day: true });
+  const markedEve = makeTask('marked-eve', { due_at: '2026-11-22T15:00:00Z', all_day: true });
+
+  const list = [am, pm, eve, allDay, chainedMorning, markedEve];
+  const eveningIds = new Set(['marked-eve']);
+  const linked = (task: Task) => (task.id === 'chained-am' ? 'morning' : null);
+
+  const allResult = filterTasksByTimeSlot(list, 'all', eveningIds, linked);
+  assert.notEqual(allResult, list);
+  assert.deepEqual(allResult.map((t) => t.id), ['am', 'pm', 'eve', 'all-day', 'chained-am', 'marked-eve']);
+  assert.deepEqual(filterTasksByTimeSlot(list, 'morning', eveningIds, linked).map((t) => t.id), ['am', 'chained-am']);
+  assert.deepEqual(filterTasksByTimeSlot(list, 'afternoon', eveningIds, linked).map((t) => t.id), ['pm']);
+  assert.deepEqual(filterTasksByTimeSlot(list, 'evening', eveningIds, linked).map((t) => t.id), ['eve', 'marked-eve']);
+});
+
+test('timeSlotQuickAddPrefill returns the expected Korean time prefix for each slot', () => {
+  assert.equal(timeSlotQuickAddPrefill('all'), undefined);
+  assert.equal(timeSlotQuickAddPrefill('morning'), '오전 9시 ');
+  assert.equal(timeSlotQuickAddPrefill('afternoon'), '오후 2시 ');
+  assert.equal(timeSlotQuickAddPrefill('evening'), '저녁 7시 ');
 });

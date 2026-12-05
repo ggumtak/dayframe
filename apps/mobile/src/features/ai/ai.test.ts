@@ -4,6 +4,10 @@ import { test } from 'node:test';
 import { Temporal } from '@js-temporal/polyfill';
 
 import type { FocusSession, Habit, HabitLog, Task, TaskCompletion } from '../../lib/shared';
+import {
+  buildDeleteConfirmCopy, COMMAND_KIND_LABEL, DELETE_ACTION_KINDS, IRREVERSIBLE_DELETE_KINDS,
+  isDeleteAction, isIrreversibleDeleteAction, requiresDeleteConfirmation,
+} from './commandMeta.ts';
 import { AiError, classifyStatus, describeHttpFailure, describeInvalid, isRetryable, scrubSecrets, shouldRetryWithoutFallback } from './errors.ts';
 import { AI_MODELS, cleanKey, DEFAULT_MODEL, estimateCostUsd, hasServerFallback, isModelId, looksLikeKey, maskKey, usageLine } from './models.ts';
 import { blockChanges, checkPlan, collectCandidates, planWindow, planWindowForDay, type PlanCandidate } from './plan.ts';
@@ -14,8 +18,10 @@ import {
 } from './prompts.ts';
 import { formatReviewCopyText, gatherWeek, reviewRange } from './review.ts';
 import {
-  breakdownSchema, commandSchema, diaryPromptSchema, mistakeOrganizeSchema, organizeSchema, parseBreakdown,
-  parseCommandReply, parseDiaryPrompts, parseOrganized, parseOrganizedMistakeWeek, parseRawPlan, parseReview, planSchema,
+  AI_SETTING_KEYS, breakdownSchema, COMMAND_KINDS, COMMAND_PARAM_KEYS, type CommandAction, commandSchema,
+  diaryPromptSchema, MAX_COMMAND_ACTIONS, mistakeOrganizeSchema, organizeSchema, parseBreakdown, parseCommandReply,
+  parseDiaryPrompts, parseOrganized, parseOrganizedMistakeWeek, parseRawPlan, parseReview, parseSubjectsParam,
+  planSchema,
 } from './schemas.ts';
 import { describeNow, formatHHMM, formatKoreanDate, formatTimeRange, nowContext, parseHHMM, parseIsoDate, roundUp } from './time.ts';
 
@@ -324,48 +330,141 @@ test('default model is Sonnet 5.5 and listed first', () => {
 
 // ---------------------------------------------------------------------------------------------- 자유 부탁
 
-const EMPTY_HABIT_META = {
+const EMPTY_ACTION: Omit<CommandAction, 'kind'> = {
+  taskId: null,
+  habitId: null,
+  projectId: null,
+  sectionId: null,
+  tagId: null,
+  parentTaskId: null,
+  title: null,
+  date: null,
+  minutes: null,
+  recurrenceRule: null,
+  recurrenceMode: null,
+  durationMinutes: null,
+  priority: null,
+  list: null,
+  notes: null,
+  subtasks: [],
+  addTags: [],
+  removeTags: [],
+  isMit: null,
+  isEvening: null,
+  taskAfter: null,
+  reminderMinutes: null,
+  listColor: null,
+  listIcon: null,
+  listChecklistMode: null,
+  listPinned: null,
+  listShowProgress: null,
+  habitCadence: null,
+  habitTarget: null,
+  habitReminderTime: null,
   habitTimeOfDay: null,
   habitAfter: null,
   habitDays: null,
   habitWeekdays: null,
   habitMinutes: null,
+  habitPomodoro: null,
+  habitPomodoroSubjects: null,
+  habitApp: null,
   habitEmoji: null,
-} as const;
+  habitQuote: null,
+  habitLogStatus: null,
+  habitLogCount: null,
+  dayKind: null,
+  dayWeekdays: null,
+  settingKey: null,
+  settingValue: null,
+  rotationId: null,
+  rotationName: null,
+  rotationSubjects: null,
+  rotationFocus: null,
+  rotationRest: null,
+  rotationRepeatMode: null,
+  rotationCycles: null,
+  orderedIds: [],
+  diaryDate: null,
+  diaryContent: null,
+  diaryMode: null,
+  insightKind: null,
+  insightText: null,
+};
 
-test('command schema pins task ids, habit ids, habit_after, weekdays, and list names (including inbox)', () => {
-  const populated = commandSchema({ listNames: ['업무', '개인'], taskIds: ['t1', 't2'], habitIds: ['h1'], today: TODAY });
-  assert.equal(populated.rootKey, 'actions');
-  const props = (populated.json as { properties: { actions: { items: { properties: Record<string, unknown> } } } })
-    .properties.actions.items.properties;
-  assert.deepEqual(props.task_id, { anyOf: [{ type: 'string', enum: ['t1', 't2'] }, { type: 'null' }] });
-  assert.deepEqual(props.habit_id, { anyOf: [{ type: 'string', enum: ['h1'] }, { type: 'null' }] });
-  assert.deepEqual(props.list, { anyOf: [{ type: 'string', enum: ['inbox', '업무', '개인'] }, { type: 'null' }] });
-  assert.deepEqual(
-    (props.habit_after as { anyOf: { enum?: string[] }[] }).anyOf[0].enum,
-    ['none', 'wake', 'h1'],
-  );
-  assert.deepEqual(props.habit_weekdays, {
-    anyOf: [{ type: 'array', items: { type: 'integer', enum: [1, 2, 3, 4, 5, 6, 7] } }, { type: 'null' }],
+function makeAction(kind: CommandAction['kind'], extra: Partial<CommandAction> = {}): CommandAction {
+  return { kind, ...EMPTY_ACTION, ...extra };
+}
+
+test('commandSchema uses key-value array with ZERO optional params and ZERO anyOf/union params (Anthropic limit guard)', () => {
+  const populated = commandSchema({
+    listNames: ['업무', '개인'],
+    taskIds: ['t1', 't2'],
+    habitIds: ['h1'],
+    completedTaskIds: ['ct1'],
+    projectIds: ['p1'],
+    sectionIds: ['s1'],
+    tagIds: ['tag1'],
+    rotationIds: ['rot1'],
+    today: TODAY,
   });
-  const kinds = (props.kind as { enum: string[] }).enum;
-  for (const expected of ['update_habit', 'archive_habit', 'unarchive_habit', 'delete_habit']) {
-    assert.ok(kinds.includes(expected), `missing kind ${expected}`);
-  }
+  assert.equal(populated.rootKey, 'actions');
 
-  const empty = commandSchema({ listNames: [], taskIds: [], habitIds: [], today: TODAY });
-  const emptyProps = (empty.json as { properties: { actions: { items: { properties: Record<string, unknown> } } } })
-    .properties.actions.items.properties;
-  assert.deepEqual(emptyProps.task_id, { type: 'null' });
-  assert.deepEqual(emptyProps.habit_id, { type: 'null' });
-  assert.deepEqual(emptyProps.list, { anyOf: [{ type: 'string', enum: ['inbox'] }, { type: 'null' }] });
-  assert.deepEqual(
-    (emptyProps.habit_after as { anyOf: { enum?: string[] }[] }).anyOf[0].enum,
-    ['none', 'wake'],
-  );
+  let optionalParamCount = 0;
+  let unionParamCount = 0;
+  let objectCount = 0;
+
+  const inspect = (node: unknown) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach(inspect);
+      return;
+    }
+    const objNode = node as Record<string, unknown>;
+    if ('anyOf' in objNode || 'oneOf' in objNode || 'allOf' in objNode) unionParamCount += 1;
+    if (Array.isArray(objNode.type)) unionParamCount += 1;
+    if (objNode.type === 'object') {
+      objectCount += 1;
+      assert.equal(objNode.additionalProperties, false, 'every object schema must set additionalProperties: false');
+      const props = (objNode.properties ?? {}) as Record<string, unknown>;
+      const required = Array.isArray(objNode.required) ? objNode.required : [];
+      for (const key of Object.keys(props)) {
+        if (!required.includes(key)) optionalParamCount += 1;
+      }
+      Object.values(props).forEach(inspect);
+    }
+    if (objNode.items) inspect(objNode.items);
+  };
+
+  inspect(populated.json);
+  assert.equal(objectCount, 3, 'expected exactly 3 strict object levels (root, action, param)');
+  assert.equal(optionalParamCount, 0, 'commandSchema must have 0 optional parameters');
+  assert.equal(unionParamCount, 0, 'commandSchema must have 0 anyOf/oneOf/nullable union parameters');
+
+  const rootProps = (populated.json as {
+    properties: {
+      intent: { enum: string[] };
+      actions: {
+        items: {
+          properties: {
+            kind: { enum: string[] };
+            target_id: { type: string };
+            params: { items: { properties: { key: { enum: string[] }; value: { type: string } } } };
+          };
+        };
+      };
+    };
+  }).properties;
+  assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
+  assert.equal(COMMAND_KINDS.length, 34);
+  assert.equal(AI_SETTING_KEYS.length, 34);
+  assert.deepEqual(rootProps.actions.items.properties.kind.enum, [...COMMAND_KINDS]);
+  assert.equal(rootProps.actions.items.properties.target_id.type, 'string');
+  assert.deepEqual(rootProps.actions.items.properties.params.items.properties.key.enum, [...COMMAND_PARAM_KEYS]);
+  assert.equal(rootProps.actions.items.properties.params.items.properties.value.type, 'string');
 });
 
-test('parseCommandReply validates all action kinds, normalizes fields, and drops invalid entries', () => {
+test('parseCommandReply validates legacy flat actions, normalizes fields, and drops invalid entries', () => {
   const ctx = { listNames: ['업무', '개인'], taskIds: ['t1', 't2', 't3'], habitIds: ['h1', 'h2'], today: TODAY };
   const parsed = parseCommandReply({
     reply: '요청하신 내용을 준비했습니다.',
@@ -410,35 +509,26 @@ test('parseCommandReply validates all action kinds, normalizes fields, and drops
   assert.equal(parsed.reply, '요청하신 내용을 준비했습니다.');
   assert.equal(parsed.actions.length, 7);
 
-  assert.deepEqual(parsed.actions[0], {
-    kind: 'add_task', taskId: null, habitId: null, title: '치과 예약', date: '2026-11-24', minutes: 900,
-    durationMinutes: 60, priority: 2, list: '개인', notes: '보험증 챙기기', subtasks: ['접수'],
-    reminderMinutes: 30, habitCadence: null, habitTarget: null, habitReminderTime: null, ...EMPTY_HABIT_META,
-  });
-  assert.deepEqual(parsed.actions[1], {
-    kind: 'update_task', taskId: 't1', habitId: null, title: null, date: 'clear', minutes: null,
-    durationMinutes: 'clear', priority: null, list: 'inbox', notes: null, subtasks: [],
-    reminderMinutes: 'off', habitCadence: null, habitTarget: null, habitReminderTime: null, ...EMPTY_HABIT_META,
-  });
-  assert.deepEqual(parsed.actions[2], {
-    kind: 'update_task', taskId: 't2', habitId: null, title: null, date: null, minutes: 'clear',
-    durationMinutes: null, priority: null, list: null, notes: null, subtasks: [],
-    reminderMinutes: 0, habitCadence: null, habitTarget: null, habitReminderTime: null, ...EMPTY_HABIT_META,
-  });
+  assert.deepEqual(parsed.actions[0], makeAction('add_task', {
+    title: '치과 예약', date: '2026-11-24', minutes: 900, durationMinutes: 60, priority: 2,
+    list: '개인', notes: '보험증 챙기기', subtasks: ['접수'], reminderMinutes: 30,
+  }));
+  assert.deepEqual(parsed.actions[1], makeAction('update_task', {
+    taskId: 't1', date: 'clear', durationMinutes: 'clear', list: 'inbox', reminderMinutes: 'off',
+  }));
+  assert.deepEqual(parsed.actions[2], makeAction('update_task', {
+    taskId: 't2', minutes: 'clear', reminderMinutes: 0,
+  }));
   assert.equal(parsed.actions[3].kind, 'complete_task');
   assert.equal(parsed.actions[3].taskId, 't2');
   assert.equal(parsed.actions[4].kind, 'delete_task');
   assert.equal(parsed.actions[4].taskId, 't3');
-  assert.deepEqual(parsed.actions[5], {
-    kind: 'add_habit', taskId: null, habitId: null, title: '물 마시기', date: null, minutes: null,
-    durationMinutes: null, priority: null, list: null, notes: null, subtasks: [],
-    reminderMinutes: null, habitCadence: 'daily', habitTarget: 8, habitReminderTime: '08:05', ...EMPTY_HABIT_META,
-  });
-  assert.deepEqual(parsed.actions[6], {
-    kind: 'set_habit_reminder', taskId: null, habitId: 'h1', title: null, date: null, minutes: null,
-    durationMinutes: null, priority: null, list: null, notes: null, subtasks: [],
-    reminderMinutes: null, habitCadence: null, habitTarget: null, habitReminderTime: 'off', ...EMPTY_HABIT_META,
-  });
+  assert.deepEqual(parsed.actions[5], makeAction('add_habit', {
+    title: '물 마시기', habitCadence: 'daily', habitTarget: 8, habitReminderTime: '08:05',
+  }));
+  assert.deepEqual(parsed.actions[6], makeAction('set_habit_reminder', {
+    habitId: 'h1', habitReminderTime: 'off',
+  }));
 
   // Pure question reply with no actions is valid
   assert.deepEqual(parseCommandReply({ reply: '오늘은 할 일이 3개 있습니다.', actions: [] }, ctx), {
@@ -457,12 +547,13 @@ test('parseCommandReply validates all action kinds, normalizes fields, and drops
   assert.equal(parseCommandReply({ reply: 'hi' }, ctx), null);
   assert.equal(parseCommandReply({ reply: '', actions: [] }, ctx), null);
 
-  // Caps at 20 actions
+  // Caps at MAX_COMMAND_ACTIONS (40)
+  assert.equal(MAX_COMMAND_ACTIONS, 40);
   const many = parseCommandReply({
     reply: '많이 추가합니다.',
-    actions: Array.from({ length: 25 }, (_, i) => ({ kind: 'add_task', title: `할 일 ${i}` })),
+    actions: Array.from({ length: 45 }, (_, i) => ({ kind: 'add_task', title: `할 일 ${i}` })),
   }, ctx);
-  assert.equal(many!.actions.length, 20);
+  assert.equal(many!.actions.length, 40);
 });
 
 test('parseCommandReply handles add_habit metadata, update_habit, archive_habit, unarchive_habit, and delete_habit', () => {
@@ -510,35 +601,644 @@ test('parseCommandReply handles add_habit metadata, update_habit, archive_habit,
   assert.equal(parsed.autoAdd, undefined);
   assert.equal(parsed.actions.length, 7);
 
-  assert.deepEqual(parsed.actions[0], {
-    kind: 'add_habit', taskId: null, habitId: null, title: '이불 빨래', date: null, minutes: null,
-    durationMinutes: null, priority: null, list: null, notes: null, subtasks: [], reminderMinutes: null,
-    habitCadence: 'weekly', habitTarget: 1, habitReminderTime: '09:00',
+  assert.deepEqual(parsed.actions[0], makeAction('add_habit', {
+    title: '이불 빨래', habitCadence: 'weekly', habitTarget: 1, habitReminderTime: '09:00',
     habitTimeOfDay: 'morning', habitAfter: 'h1', habitDays: 'rest', habitWeekdays: [1, 2], habitMinutes: 40, habitEmoji: '🧺',
-  });
-  assert.deepEqual(parsed.actions[1], {
-    kind: 'add_habit', taskId: null, habitId: null, title: '스트레칭', date: null, minutes: null,
-    durationMinutes: null, priority: null, list: null, notes: null, subtasks: [], reminderMinutes: null,
-    habitCadence: 'daily', habitTarget: 1, habitReminderTime: null, ...EMPTY_HABIT_META,
-  });
-  assert.deepEqual(parsed.actions[2], {
-    kind: 'update_habit', taskId: null, habitId: 'h1', title: '물 2L 마시기', date: null, minutes: null,
-    durationMinutes: null, priority: null, list: null, notes: null, subtasks: [], reminderMinutes: null,
-    habitCadence: null, habitTarget: null, habitReminderTime: 'off',
+  }));
+  assert.deepEqual(parsed.actions[1], makeAction('add_habit', {
+    title: '스트레칭', habitCadence: 'daily', habitTarget: 1,
+  }));
+  assert.deepEqual(parsed.actions[2], makeAction('update_habit', {
+    habitId: 'h1', title: '물 2L 마시기', habitReminderTime: 'off',
     habitTimeOfDay: 'afternoon', habitAfter: 'none', habitDays: 'all', habitWeekdays: 'clear', habitMinutes: 'clear', habitEmoji: '💧',
-  });
-  assert.deepEqual(parsed.actions[3], {
-    kind: 'update_habit', taskId: null, habitId: 'h2', title: null, date: null, minutes: null,
-    durationMinutes: null, priority: null, list: null, notes: null, subtasks: [], reminderMinutes: null,
-    habitCadence: null, habitTarget: null, habitReminderTime: null,
-    habitTimeOfDay: null, habitAfter: 'h1', habitDays: null, habitWeekdays: 'clear', habitMinutes: 25, habitEmoji: null,
-  });
+  }));
+  assert.deepEqual(parsed.actions[3], makeAction('update_habit', {
+    habitId: 'h2', habitAfter: 'h1', habitWeekdays: 'clear', habitMinutes: 25,
+  }));
   assert.equal(parsed.actions[4].kind, 'archive_habit');
   assert.equal(parsed.actions[4].habitId, 'h1');
   assert.equal(parsed.actions[5].kind, 'unarchive_habit');
   assert.equal(parsed.actions[5].habitId, 'h2');
   assert.equal(parsed.actions[6].kind, 'delete_habit');
   assert.equal(parsed.actions[6].habitId, 'h2');
+});
+
+test('parseCommandReply parses all 34 action kinds in key-value params format with canonical UUID matching', () => {
+  const taskUuid = '550e8400-e29b-41d4-a716-446655440001';
+  const subUuid = '550e8400-e29b-41d4-a716-446655440002';
+  const doneUuid = '550e8400-e29b-41d4-a716-446655440003';
+  const projUuid = '550e8400-e29b-41d4-a716-446655440010';
+  const secUuid = '550e8400-e29b-41d4-a716-446655440020';
+  const tagUuid = '550e8400-e29b-41d4-a716-446655440030';
+  const habitUuid = '550e8400-e29b-41d4-a716-446655440040';
+  const habit2Uuid = '550e8400-e29b-41d4-a716-446655440041';
+  const rotUuid = '550e8400-e29b-41d4-a716-446655440050';
+
+  const ctx = {
+    listNames: ['업무'],
+    taskIds: [taskUuid, subUuid],
+    completedTaskIds: [doneUuid],
+    projectIds: [projUuid],
+    sectionIds: [secUuid],
+    sectionProjectMap: { [secUuid]: projUuid },
+    tagIds: [tagUuid],
+    tagNames: ['긴급'],
+    habitIds: [habitUuid, habit2Uuid],
+    rotationIds: [rotUuid],
+    installedApps: [
+      { package: 'com.spotify.music', label: 'Spotify' },
+      { package: 'com.ridi.books', label: '리디북스' },
+    ],
+    today: TODAY,
+  };
+
+  const kv = (entries: [string, string][]) => entries.map(([key, value]) => ({ key, value }));
+  const parsed = parseCommandReply({
+    intent: 'apply',
+    reply: '모든 요청을 정리했습니다.',
+    actions: [
+      // 1. add_task (subtask + RRULE + tags + MIT + evening + task_after + repeated subtasks)
+      {
+        kind: 'add_task',
+        target_id: '',
+        params: kv([
+          ['title', '주간 보고 작성'],
+          ['parent_task_id', taskUuid.toUpperCase()],
+          ['date', 'clear'],
+          ['recurrence_rule', 'FREQ=WEEKLY;BYDAY=MO,WE,FR'],
+          ['recurrence_mode', 'completion'],
+          ['duration_minutes', '45'],
+          ['priority', '1'],
+          ['list', '업무'],
+          ['section_id', secUuid.toUpperCase()],
+          ['notes', '핵심 수치 위주'],
+          ['subtask', '데이터 수집'],
+          ['subtask', '요약 정리'],
+          ['add_tag', '@긴급'],
+          ['add_tag', '리포트'],
+          ['is_mit', 'true'],
+          ['is_evening', 'false'],
+          ['task_after', `habit:${habitUuid.toUpperCase()}`],
+          ['reminder_minutes', '15'],
+        ]),
+      },
+      // 2. update_task with clear sentinels + tag add/remove + task_after
+      {
+        kind: 'update_task',
+        target_id: `  ${taskUuid.toUpperCase()}  `,
+        params: kv([
+          ['notes', 'clear'],
+          ['recurrence_rule', 'clear'],
+          ['section_id', 'clear'],
+          ['task_after', 'none'],
+          ['add_tag', '@중요'],
+          ['remove_tag', '@긴급'],
+          ['is_mit', 'false'],
+          ['is_evening', 'true'],
+        ]),
+      },
+      // 3. complete_task
+      { kind: 'complete_task', target_id: subUuid, params: [] },
+      // 4. reopen_task (completed only; open task rejected below)
+      { kind: 'reopen_task', target_id: doneUuid.toUpperCase(), params: [] },
+      { kind: 'reopen_task', target_id: taskUuid, params: [] },
+      // 5. skip_task_occurrence
+      { kind: 'skip_task_occurrence', target_id: taskUuid, params: [] },
+      // 6. promote_subtask
+      { kind: 'promote_subtask', target_id: subUuid, params: [] },
+      // 7. reschedule_overdue (no target_id)
+      { kind: 'reschedule_overdue', target_id: '', params: [] },
+      // 8. delete_task (allows completedTaskIds too!)
+      { kind: 'delete_task', target_id: doneUuid, params: [] },
+      // 9. add_list
+      {
+        kind: 'add_list',
+        target_id: '',
+        params: kv([
+          ['title', '독서 목록'],
+          ['list_color', 'teal'],
+          ['list_icon', 'book'],
+          ['list_checklist_mode', 'true'],
+          ['list_pinned', 'true'],
+          ['list_show_progress', 'false'],
+        ]),
+      },
+      // 10. update_list
+      {
+        kind: 'update_list',
+        target_id: projUuid.toUpperCase(),
+        params: kv([['title', '핵심 업무'], ['list_color', 'purple'], ['list_icon', 'briefcase']]),
+      },
+      // 11. delete_list
+      { kind: 'delete_list', target_id: projUuid, params: [] },
+      // 12. add_section (by projectId)
+      { kind: 'add_section', target_id: projUuid, params: kv([['title', '이번 분기']]) },
+      // 13. update_section
+      { kind: 'update_section', target_id: secUuid, params: kv([['title', '진행 중']]) },
+      // 14. delete_section
+      { kind: 'delete_section', target_id: secUuid, params: [] },
+      // 15. add_tag (strips leading @)
+      { kind: 'add_tag', target_id: '', params: kv([['title', '@@집중']]) },
+      // 16. update_tag
+      { kind: 'update_tag', target_id: tagUuid, params: kv([['title', '@매우긴급']]) },
+      // 17. delete_tag
+      { kind: 'delete_tag', target_id: tagUuid, params: [] },
+      // 18. add_habit (pomodoro + app by label + quote + string weekdays)
+      {
+        kind: 'add_habit',
+        target_id: '',
+        params: kv([
+          ['title', '저녁 독서'],
+          ['habit_cadence', 'daily'],
+          ['habit_target', '1'],
+          ['habit_time_of_day', 'evening'],
+          ['habit_days', 'work'],
+          ['habit_weekdays', '1,3,5'],
+          ['habit_pomodoro', '25/5/2'],
+          ['habit_app', '리디북스'],
+          ['habit_emoji', '📚'],
+          ['habit_quote', '하루 10페이지라도'],
+        ]),
+      },
+      // 19. update_habit (clears pomodoro, app, emoji, quote, weekdays)
+      {
+        kind: 'update_habit',
+        target_id: habitUuid.toUpperCase(),
+        params: kv([
+          ['habit_pomodoro', 'clear'],
+          ['habit_app', 'clear'],
+          ['habit_emoji', 'clear'],
+          ['habit_quote', 'clear'],
+          ['habit_weekdays', 'clear'],
+          ['habit_minutes', 'clear'],
+        ]),
+      },
+      // 20. log_habit (completed with count, skipped forces count null)
+      {
+        kind: 'log_habit',
+        target_id: habitUuid,
+        params: kv([['habit_log_status', 'completed'], ['habit_log_count', '3'], ['date', '2026-11-23']]),
+      },
+      {
+        kind: 'log_habit',
+        target_id: habitUuid,
+        params: kv([['habit_log_status', 'skipped'], ['habit_log_count', '5']]),
+      },
+      // 21. archive_habit
+      { kind: 'archive_habit', target_id: habitUuid, params: [] },
+      // 22. unarchive_habit
+      { kind: 'unarchive_habit', target_id: habitUuid, params: [] },
+      // 23. delete_habit
+      { kind: 'delete_habit', target_id: habitUuid, params: [] },
+      // 24. set_habit_reminder
+      { kind: 'set_habit_reminder', target_id: habitUuid, params: kv([['habit_reminder_time', '07:30']]) },
+      // 25. set_day_kind (future date allowed)
+      { kind: 'set_day_kind', target_id: '', params: kv([['day_kind', 'rest'], ['date', '2026-11-26']]) },
+      // 26. set_weekday_kind (all 7 weekdays valid + fallback to habit_weekdays)
+      { kind: 'set_weekday_kind', target_id: '', params: kv([['day_kind', 'work'], ['day_weekdays', '6,1,6']]) },
+      { kind: 'set_weekday_kind', target_id: '', params: kv([['day_kind', 'rest'], ['habit_weekdays', '1,2,3,4,5,6,7']]) },
+      // 27. update_setting
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'theme_mode'], ['setting_value', 'dark']]) },
+      // 28. add_rotation
+      {
+        kind: 'add_rotation',
+        target_id: '',
+        params: kv([
+          ['rotation_name', '저녁 교차 공부'],
+          ['rotation_subjects', '일본어 공부|25, 독서|25'],
+          ['rotation_focus', '25'],
+          ['rotation_rest', '5'],
+          ['rotation_repeat_mode', 'cycles'],
+          ['rotation_cycles', '2'],
+        ]),
+      },
+      // 29. update_rotation
+      {
+        kind: 'update_rotation',
+        target_id: rotUuid.toUpperCase(),
+        params: kv([['rotation_name', '아침 집중 로테이션'], ['rotation_focus', '50'], ['rotation_rest', '10']]),
+      },
+      // 30. delete_rotation
+      { kind: 'delete_rotation', target_id: rotUuid.toUpperCase(), params: [] },
+      // 31. reorder_habits
+      { kind: 'reorder_habits', target_id: '', params: kv([['ordered_ids', `${habit2Uuid.toUpperCase()}, ${habitUuid}`]]) },
+      // 32. reorder_today
+      { kind: 'reorder_today', target_id: '', params: kv([['ordered_ids', `habit:${habitUuid.toUpperCase()}, ${taskUuid}`]]) },
+      // 33. add_diary
+      { kind: 'add_diary', target_id: '', params: kv([['diary_content', '오늘 집중이 잘 됐다.'], ['diary_mode', 'append']]) },
+      // 34. add_insight
+      { kind: 'add_insight', target_id: '', params: kv([['insight_kind', 'commitment'], ['insight_text', '아침 30분은 폰을 멀리 두자.']]) },
+    ],
+  }, ctx);
+
+  assert.ok(parsed);
+  assert.equal(parsed.autoAdd, undefined);
+  assert.equal(parsed.actions.length, 36);
+
+  // Verify every single one of the 34 COMMAND_KINDS was parsed!
+  const seenKinds = new Set(parsed.actions.map((a) => a.kind));
+  assert.deepEqual([...seenKinds].sort(), [...COMMAND_KINDS].sort());
+
+  // Spot-check key parsed fields:
+  const addTask = parsed.actions[0];
+  assert.equal(addTask.parentTaskId, taskUuid);
+  assert.equal(addTask.date, '2026-11-24', 'add_task with recurrence_rule and date="clear" defaults date to today');
+  assert.equal(addTask.recurrenceRule, 'FREQ=WEEKLY;BYDAY=MO,WE,FR');
+  assert.equal(addTask.recurrenceMode, 'completion');
+  assert.equal(addTask.sectionId, secUuid);
+  assert.deepEqual(addTask.subtasks, ['데이터 수집', '요약 정리']);
+  assert.deepEqual(addTask.addTags, ['긴급', '리포트']);
+  assert.equal(addTask.isMit, true);
+  assert.equal(addTask.isEvening, false);
+  assert.deepEqual(addTask.taskAfter, { kind: 'habit', id: habitUuid });
+
+  const updTask = parsed.actions[1];
+  assert.equal(updTask.taskId, taskUuid);
+  assert.equal(updTask.notes, 'clear');
+  assert.equal(updTask.recurrenceRule, 'clear');
+  assert.equal(updTask.sectionId, 'clear');
+  assert.equal(updTask.taskAfter, 'none');
+  assert.deepEqual(updTask.addTags, ['중요']);
+  assert.deepEqual(updTask.removeTags, ['긴급']);
+  assert.equal(updTask.isMit, false);
+  assert.equal(updTask.isEvening, true);
+
+  assert.equal(parsed.actions[3].kind, 'reopen_task');
+  assert.equal(parsed.actions[3].taskId, doneUuid);
+  assert.equal(parsed.actions[7].kind, 'delete_task');
+  assert.equal(parsed.actions[7].taskId, doneUuid);
+
+  const addList = parsed.actions[8];
+  assert.equal(addList.title, '독서 목록');
+  assert.equal(addList.listColor, 'teal');
+  assert.equal(addList.listIcon, 'book');
+  assert.equal(addList.listChecklistMode, true);
+  assert.equal(addList.listPinned, true);
+  assert.equal(addList.listShowProgress, false);
+
+  assert.equal(parsed.actions[14].kind, 'add_tag');
+  assert.equal(parsed.actions[14].title, '집중');
+  assert.equal(parsed.actions[15].kind, 'update_tag');
+  assert.equal(parsed.actions[15].title, '매우긴급');
+
+  const addHabit = parsed.actions[17];
+  assert.deepEqual(addHabit.habitPomodoro, { focus: 25, rest: 5, rounds: 2 });
+  assert.deepEqual(addHabit.habitApp, { app: 'com.ridi.books', appLabel: '리디북스' });
+  assert.equal(addHabit.habitQuote, '하루 10페이지라도');
+  assert.deepEqual(addHabit.habitWeekdays, [1, 3, 5]);
+
+  const updHabit = parsed.actions[18];
+  assert.equal(updHabit.habitPomodoro, 'clear');
+  assert.equal(updHabit.habitApp, 'clear');
+  assert.equal(updHabit.habitEmoji, 'clear');
+  assert.equal(updHabit.habitQuote, 'clear');
+  assert.equal(updHabit.habitWeekdays, 'clear');
+  assert.equal(updHabit.habitMinutes, 'clear');
+
+  const logCompleted = parsed.actions[19];
+  assert.equal(logCompleted.habitLogStatus, 'completed');
+  assert.equal(logCompleted.habitLogCount, 3);
+  assert.equal(logCompleted.date, '2026-11-23');
+
+  const logSkipped = parsed.actions[20];
+  assert.equal(logSkipped.habitLogStatus, 'skipped');
+  assert.equal(logSkipped.habitLogCount, null);
+  assert.equal(logSkipped.date, '2026-11-24');
+
+  const setDay = parsed.actions[25];
+  assert.equal(setDay.dayKind, 'rest');
+  assert.equal(setDay.date, '2026-11-26');
+
+  const setWeekday1 = parsed.actions[26];
+  assert.equal(setWeekday1.dayKind, 'work');
+  assert.deepEqual(setWeekday1.dayWeekdays, [1, 6]);
+
+  const setWeekdayAll = parsed.actions[27];
+  assert.equal(setWeekdayAll.dayKind, 'rest');
+  assert.deepEqual(setWeekdayAll.dayWeekdays, [1, 2, 3, 4, 5, 6, 7]);
+});
+
+test('same-batch add_list allows add_task, update_task, and add_section to reference the new list while rejecting unknown lists', () => {
+  const ctx = { listNames: ['업무'], taskIds: ['t1'], habitIds: [], today: TODAY };
+  const parsed = parseCommandReply({
+    intent: 'apply',
+    reply: '새 목록과 하위 항목을 준비했습니다.',
+    actions: [
+      { kind: 'add_list', target_id: '', params: [{ key: 'title', value: '제주 여행' }, { key: 'list_color', value: 'blue' }] },
+      { kind: 'add_section', target_id: '', params: [{ key: 'list', value: '제주 여행' }, { key: 'title', value: '숙소' }] },
+      { kind: 'add_task', target_id: '', params: [{ key: 'title', value: '항공권 예매' }, { key: 'list', value: '제주 여행' }] },
+      { kind: 'update_task', target_id: 't1', params: [{ key: 'list', value: '제주 여행' }] },
+      // Hallucinated list name still rejected:
+      { kind: 'add_section', target_id: '', params: [{ key: 'list', value: '없는 목록' }, { key: 'title', value: '무시됨' }] },
+      { kind: 'add_section', target_id: '', params: [{ key: 'list', value: 'inbox' }, { key: 'title', value: '미분류섹션불가' }] },
+      { kind: 'add_task', target_id: '', params: [{ key: 'title', value: '엉뚱한 목록' }, { key: 'list', value: '없는 목록' }] },
+    ],
+  }, ctx);
+
+  assert.ok(parsed);
+  assert.equal(parsed.autoAdd, undefined, 'batch containing add_list must never autoAdd');
+  assert.equal(parsed.actions.length, 5);
+  assert.equal(parsed.actions[0].kind, 'add_list');
+  assert.equal(parsed.actions[1].kind, 'add_section');
+  assert.equal(parsed.actions[1].list, '제주 여행');
+  assert.equal(parsed.actions[2].kind, 'add_task');
+  assert.equal(parsed.actions[2].list, '제주 여행');
+  assert.equal(parsed.actions[3].kind, 'update_task');
+  assert.equal(parsed.actions[3].list, '제주 여행');
+  assert.equal(parsed.actions[4].kind, 'add_task');
+  assert.equal(parsed.actions[4].list, null);
+});
+
+test('same-batch add_habit chaining with habit_after: "new:<title>" and pomodoro "25/5/2" works and allows autoAdd', () => {
+  const ctx = { listNames: [], taskIds: [], habitIds: ['h1'], today: TODAY };
+  const chained = parseCommandReply({
+    intent: 'apply',
+    reply: '출근날 아침 뽀모도로 루틴 2개를 이어서 추가했습니다.',
+    actions: [
+      {
+        kind: 'add_habit',
+        target_id: '',
+        params: [
+          { key: 'title', value: '발성 연습' },
+          { key: 'habit_cadence', value: 'daily' },
+          { key: 'habit_target', value: '1' },
+          { key: 'habit_days', value: 'work' },
+          { key: 'habit_time_of_day', value: 'morning' },
+          { key: 'habit_pomodoro', value: '25/5/2' },
+        ],
+      },
+      {
+        kind: 'add_habit',
+        target_id: '',
+        params: [
+          { key: 'title', value: '책 읽기' },
+          { key: 'habit_cadence', value: 'daily' },
+          { key: 'habit_target', value: '1' },
+          { key: 'habit_days', value: 'work' },
+          { key: 'habit_time_of_day', value: 'morning' },
+          { key: 'habit_after', value: 'new:발성연습' },
+          { key: 'habit_pomodoro', value: '25/5/2' },
+        ],
+      },
+    ],
+  }, ctx);
+
+  assert.ok(chained);
+  assert.equal(chained.autoAdd, true);
+  assert.equal(chained.actions.length, 2);
+  assert.deepEqual(chained.actions[0].habitPomodoro, { focus: 25, rest: 5, rounds: 2 });
+  assert.equal(chained.actions[0].habitTarget, 1);
+  assert.equal(chained.actions[1].habitAfter, 'new:발성 연습', 'resolves canonical title from earlier add_habit');
+  assert.deepEqual(chained.actions[1].habitPomodoro, { focus: 25, rest: 5, rounds: 2 });
+
+  // update_habit can also chain after an earlier add_habit in the same batch (never autoAdd)
+  const withUpdate = parseCommandReply({
+    intent: 'apply',
+    reply: '연결했습니다.',
+    actions: [
+      { kind: 'add_habit', target_id: '', params: [{ key: 'title', value: '스트레칭' }] },
+      { kind: 'update_habit', target_id: 'h1', params: [{ key: 'habit_after', value: 'new:스트레칭' }] },
+    ],
+  }, ctx);
+  assert.equal(withUpdate?.autoAdd, undefined);
+  assert.equal(withUpdate?.actions[1]?.habitAfter, 'new:스트레칭');
+
+  // Self-reference, forward reference, and unknown new: reference are rejected and block autoAdd
+  const badChain = parseCommandReply({
+    intent: 'apply',
+    reply: '추가',
+    actions: [
+      { kind: 'add_habit', target_id: '', params: [{ key: 'title', value: 'A' }, { key: 'habit_after', value: 'new:B' }] },
+      { kind: 'add_habit', target_id: '', params: [{ key: 'title', value: 'B' }, { key: 'habit_after', value: 'new:없는습관' }] },
+    ],
+  }, ctx);
+  assert.ok(badChain);
+  assert.equal(badChain.autoAdd, undefined);
+  assert.equal(badChain.actions[0].habitAfter, null);
+  assert.equal(badChain.actions[1].habitAfter, null);
+});
+
+test('domain validators reject invalid RRULEs, pomodoro values, unknown apps, task_after cycles, section mismatches, and future habit logs', () => {
+  const ctx = {
+    listNames: ['업무'],
+    taskIds: ['t1', 't2', 't3'],
+    habitIds: ['h1'],
+    projectIds: ['p1', 'p2'],
+    sectionIds: ['s1'],
+    sectionProjectMap: { s1: 'p1' },
+    installedApps: [{ package: 'com.spotify.music', label: 'Spotify' }],
+    taskLinks: { t3: { kind: 'task' as const, id: 't1' } },
+    today: TODAY,
+  };
+
+  const parsed = parseCommandReply({
+    intent: 'apply',
+    reply: '검증 테스트',
+    actions: [
+      // Invalid RRULE dropped
+      { kind: 'add_task', target_id: '', params: [{ key: 'title', value: '잘못된 반복' }, { key: 'recurrence_rule', value: 'FREQ=DAILY;BYDAY=MO' }] },
+      // Valid monthly last day RRULE
+      { kind: 'add_task', target_id: '', params: [{ key: 'title', value: '월말 정산' }, { key: 'recurrence_rule', value: 'FREQ=MONTHLY;BYMONTHDAY=-1' }] },
+      // Mismatched project_id + section_id drops sectionId
+      { kind: 'add_task', target_id: '', params: [{ key: 'title', value: '불일치 섹션' }, { key: 'project_id', value: 'p2' }, { key: 'section_id', value: 's1' }] },
+      // Self-link task_after rejected (only change -> action dropped)
+      { kind: 'update_task', target_id: 't1', params: [{ key: 'task_after', value: 'task:t1' }] },
+      // Existing-link cycle (t3 already follows t1, so t1 following t3 creates a cycle -> dropped)
+      { kind: 'update_task', target_id: 't1', params: [{ key: 'task_after', value: 'task:t3' }] },
+      // In-batch cycle: t1 -> t2 (accepted), then t2 -> t1 (rejected!)
+      { kind: 'update_task', target_id: 't1', params: [{ key: 'task_after', value: 'task:t2' }] },
+      { kind: 'update_task', target_id: 't2', params: [{ key: 'task_after', value: 'task:t1' }] },
+      // Invalid pomodoro rounds (0 and 99) and unknown app dropped; exact package match works
+      { kind: 'add_habit', target_id: '', params: [{ key: 'title', value: '잘못된 뽀모' }, { key: 'habit_pomodoro', value: '25/5/99' }, { key: 'habit_app', value: 'com.unknown' }] },
+      { kind: 'add_habit', target_id: '', params: [{ key: 'title', value: '음악 듣기' }, { key: 'habit_pomodoro', value: '50/10' }, { key: 'habit_app', value: 'com.spotify.music' }] },
+      // log_habit future date rejected (> 2026-11-24)
+      { kind: 'log_habit', target_id: 'h1', params: [{ key: 'habit_log_status', value: 'completed' }, { key: 'date', value: '2026-11-25' }] },
+      // set_weekday_kind rejects 'default'
+      { kind: 'set_weekday_kind', target_id: '', params: [{ key: 'day_kind', value: 'default' }, { key: 'day_weekdays', value: '1,2' }] },
+    ],
+  }, ctx);
+
+  assert.ok(parsed);
+  assert.equal(parsed.autoAdd, undefined);
+  assert.equal(parsed.actions.length, 6);
+  assert.equal(parsed.actions[0].recurrenceRule, null);
+  assert.equal(parsed.actions[1].recurrenceRule, 'FREQ=MONTHLY;BYMONTHDAY=-1');
+  assert.equal(parsed.actions[2].projectId, 'p2');
+  assert.equal(parsed.actions[2].sectionId, null);
+  assert.equal(parsed.actions[3].kind, 'update_task');
+  assert.equal(parsed.actions[3].taskId, 't1');
+  assert.deepEqual(parsed.actions[3].taskAfter, { kind: 'task', id: 't2' });
+  assert.equal(parsed.actions[4].habitPomodoro, null);
+  assert.equal(parsed.actions[4].habitApp, null);
+  assert.deepEqual(parsed.actions[5].habitPomodoro, { focus: 50, rest: 10 });
+  assert.deepEqual(parsed.actions[5].habitApp, { app: 'com.spotify.music', appLabel: 'Spotify' });
+
+  // update_habit habit_app: 'clear' works even when installedApps is empty
+  const clearedApp = parseCommandReply({
+    intent: 'apply',
+    reply: '앱 연결을 해제했습니다.',
+    actions: [{ kind: 'update_habit', target_id: 'h1', params: [{ key: 'habit_app', value: 'clear' }] }],
+  }, { listNames: [], taskIds: [], habitIds: ['h1'], installedApps: [], today: TODAY });
+  assert.equal(clearedApp?.actions[0]?.habitApp, 'clear');
+});
+
+test('autoAdd is NEVER true for any delete action, non-add action, or add action with dropped invalid params', () => {
+  const ctx = {
+    listNames: ['업무'],
+    taskIds: ['t1', 't2'],
+    completedTaskIds: ['ct1'],
+    projectIds: ['p1'],
+    sectionIds: ['s1'],
+    tagIds: ['tag1'],
+    habitIds: ['h1', 'h2'],
+    rotationIds: ['rot1'],
+    installedApps: [{ package: 'com.spotify.music', label: 'Spotify' }],
+    today: TODAY,
+  };
+  const reply = (actions: unknown[]) => parseCommandReply({ intent: 'apply', reply: '처리', actions }, ctx);
+  const validAddTask = { kind: 'add_task', target_id: '', params: [{ key: 'title', value: '할 일' }] };
+  const validAddHabit = { kind: 'add_habit', target_id: '', params: [{ key: 'title', value: '습관' }] };
+
+  assert.equal(reply([validAddTask])?.autoAdd, true);
+  assert.equal(reply([validAddHabit])?.autoAdd, true);
+  assert.equal(reply([validAddTask, validAddHabit])?.autoAdd, true);
+
+  // Every single delete kind (alone and mixed with add_task) MUST NEVER autoAdd:
+  const deletePayloads = [
+    { kind: 'delete_task', target_id: 't1', params: [] },
+    { kind: 'delete_list', target_id: 'p1', params: [] },
+    { kind: 'delete_section', target_id: 's1', params: [] },
+    { kind: 'delete_tag', target_id: 'tag1', params: [] },
+    { kind: 'delete_habit', target_id: 'h1', params: [] },
+    { kind: 'delete_rotation', target_id: 'rot1', params: [] },
+  ];
+  for (const del of deletePayloads) {
+    assert.equal(reply([del])?.autoAdd, undefined, `${del.kind} alone must never autoAdd`);
+    assert.equal(reply([validAddTask, del])?.autoAdd, undefined, `${del.kind} mixed with add_task must never autoAdd`);
+  }
+
+  // Every other non-add_task / non-add_habit kind MUST NEVER autoAdd:
+  const nonAutoKinds = [
+    { kind: 'update_task', target_id: 't1', params: [{ key: 'title', value: '변경' }] },
+    { kind: 'complete_task', target_id: 't1', params: [] },
+    { kind: 'reopen_task', target_id: 'ct1', params: [] },
+    { kind: 'skip_task_occurrence', target_id: 't1', params: [] },
+    { kind: 'promote_subtask', target_id: 't2', params: [] },
+    { kind: 'reschedule_overdue', target_id: '', params: [] },
+    { kind: 'add_list', target_id: '', params: [{ key: 'title', value: '새 목록' }] },
+    { kind: 'update_list', target_id: 'p1', params: [{ key: 'list_pinned', value: 'true' }] },
+    { kind: 'add_section', target_id: 'p1', params: [{ key: 'title', value: '새 섹션' }] },
+    { kind: 'update_section', target_id: 's1', params: [{ key: 'title', value: '변경 섹션' }] },
+    { kind: 'add_tag', target_id: '', params: [{ key: 'title', value: '새태그' }] },
+    { kind: 'update_tag', target_id: 'tag1', params: [{ key: 'title', value: '변경태그' }] },
+    { kind: 'update_habit', target_id: 'h1', params: [{ key: 'title', value: '변경 습관' }] },
+    { kind: 'log_habit', target_id: 'h1', params: [{ key: 'habit_log_status', value: 'completed' }] },
+    { kind: 'archive_habit', target_id: 'h1', params: [] },
+    { kind: 'unarchive_habit', target_id: 'h1', params: [] },
+    { kind: 'set_habit_reminder', target_id: 'h1', params: [{ key: 'habit_reminder_time', value: '08:00' }] },
+    { kind: 'set_day_kind', target_id: '', params: [{ key: 'day_kind', value: 'rest' }] },
+    { kind: 'set_weekday_kind', target_id: '', params: [{ key: 'day_kind', value: 'rest' }, { key: 'day_weekdays', value: '6,7' }] },
+    { kind: 'update_setting', target_id: '', params: [{ key: 'setting_key', value: 'theme_mode' }, { key: 'setting_value', value: 'dark' }] },
+    { kind: 'add_rotation', target_id: '', params: [{ key: 'rotation_name', value: '공부' }, { key: 'rotation_subjects', value: '일본어, 독서' }] },
+    { kind: 'update_rotation', target_id: 'rot1', params: [{ key: 'rotation_focus', value: '50' }] },
+    { kind: 'reorder_habits', target_id: '', params: [{ key: 'ordered_ids', value: 'h2, h1' }] },
+    { kind: 'reorder_today', target_id: '', params: [{ key: 'ordered_ids', value: 't2, habit:h1' }] },
+    { kind: 'add_diary', target_id: '', params: [{ key: 'diary_content', value: '오늘의 기록' }] },
+    { kind: 'add_insight', target_id: '', params: [{ key: 'insight_text', value: '꾸준함이 최고다' }] },
+  ];
+  for (const act of nonAutoKinds) {
+    assert.equal(reply([act])?.autoAdd, undefined, `${act.kind} must never autoAdd`);
+  }
+
+  // Invalid params on add_task / add_habit block autoAdd:
+  const invalidAdds = [
+    { kind: 'add_task', target_id: '', params: [{ key: 'title', value: 'A' }, { key: 'recurrence_rule', value: 'BAD' }] },
+    { kind: 'add_task', target_id: '', params: [{ key: 'title', value: 'A' }, { key: 'task_after', value: 'task:ghost' }] },
+    { kind: 'add_task', target_id: '', params: [{ key: 'title', value: 'A' }, { key: 'add_tag', value: '@@@' }] },
+    { kind: 'add_task', target_id: '', params: [{ key: 'title', value: 'A' }, { key: 'list', value: '없는목록' }] },
+    { kind: 'add_habit', target_id: '', params: [{ key: 'title', value: 'B' }, { key: 'habit_pomodoro', value: '25/5/0' }] },
+    { kind: 'add_habit', target_id: '', params: [{ key: 'title', value: 'B' }, { key: 'habit_pomodoro_subjects', value: '하나만' }] },
+    { kind: 'add_habit', target_id: '', params: [{ key: 'title', value: 'B' }, { key: 'habit_reminder', value: '25:99' }] },
+    { kind: 'add_habit', target_id: '', params: [{ key: 'title', value: 'B' }, { key: 'habit_app', value: 'UnknownApp' }] },
+    { kind: 'add_habit', target_id: '', params: [{ key: 'title', value: 'B' }, { key: 'habit_weekdays', value: '1,9' }] },
+  ];
+  for (const bad of invalidAdds) {
+    assert.equal(reply([bad])?.autoAdd, undefined, `invalid param on ${bad.kind} must block autoAdd`);
+  }
+});
+
+test('commandMeta classifies delete actions, covers all 34 labels, and formats detailed Korean delete confirmation copy', () => {
+  assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_rotation']);
+  assert.deepEqual(IRREVERSIBLE_DELETE_KINDS, ['delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_rotation']);
+
+  for (const kind of COMMAND_KINDS) {
+    assert.ok(COMMAND_KIND_LABEL[kind].trim().length > 0, `missing label for ${kind}`);
+    const expectedDelete = DELETE_ACTION_KINDS.includes(kind);
+    const expectedIrreversible = IRREVERSIBLE_DELETE_KINDS.includes(kind);
+    assert.equal(isDeleteAction(kind), expectedDelete);
+    assert.equal(isDeleteAction(makeAction(kind)), expectedDelete);
+    assert.equal(isIrreversibleDeleteAction(kind), expectedIrreversible);
+    assert.equal(isIrreversibleDeleteAction(makeAction(kind)), expectedIrreversible);
+  }
+
+  assert.equal(requiresDeleteConfirmation([makeAction('add_task'), makeAction('update_habit'), makeAction('update_setting')]), false);
+  assert.equal(requiresDeleteConfirmation([makeAction('add_task'), makeAction('delete_task', { taskId: 't1' })]), true);
+  assert.equal(requiresDeleteConfirmation([makeAction('update_setting'), makeAction('delete_rotation', { rotationId: 'rot1' })]), true);
+
+  const lookup = {
+    taskTitle: (id: string) => ({ t1: '발표 준비', t2: '장보기' }[id]),
+    taskSubtaskCount: (id: string) => ({ t1: 3, t2: 0 }[id] ?? 0),
+    listName: (id: string) => ({ p1: '업무' }[id]),
+    listTaskCount: (id: string) => ({ p1: 5 }[id] ?? 0),
+    listSectionCount: (id: string) => ({ p1: 2 }[id] ?? 0),
+    sectionName: (id: string) => ({ s1: '진행 중' }[id]),
+    tagName: (id: string) => ({ tag1: '긴급' }[id]),
+    habitName: (id: string) => ({ h1: '아침 운동' }[id]),
+    rotationName: (id: string) => ({ rot1: '일본어·독서 교차' }[id]),
+  };
+
+  const listCopy = buildDeleteConfirmCopy([makeAction('delete_list', { projectId: 'p1' })], lookup);
+  assert.match(listCopy.title, /#업무/);
+  assert.match(listCopy.message, /할 일 5개/);
+  assert.match(listCopy.message, /섹션 2개/);
+  assert.match(listCopy.message, /되돌릴 수 없습니다/);
+  assert.equal(listCopy.confirmLabel, '삭제');
+
+  const habitCopy = buildDeleteConfirmCopy([makeAction('delete_habit', { habitId: 'h1' })], lookup);
+  assert.match(habitCopy.title, /아침 운동/);
+  assert.match(habitCopy.message, /모든 기록/);
+  assert.match(habitCopy.message, /되돌릴 수 없습니다/);
+
+  const sectionCopy = buildDeleteConfirmCopy([makeAction('delete_section', { sectionId: 's1' })], lookup);
+  assert.match(sectionCopy.message, /할 일은 목록에 남고/);
+  assert.match(sectionCopy.message, /되돌릴 수 없습니다/);
+
+  const tagCopy = buildDeleteConfirmCopy([makeAction('delete_tag', { tagId: 'tag1' })], lookup);
+  assert.match(tagCopy.message, /모든 할 일에서 빠지며/);
+  assert.match(tagCopy.message, /되돌릴 수 없습니다/);
+
+  const rotationCopy = buildDeleteConfirmCopy([makeAction('delete_rotation', { rotationId: 'rot1' })], lookup);
+  assert.match(rotationCopy.title, /일본어·독서 교차/);
+  assert.match(rotationCopy.message, /‘일본어·독서 교차’ 교차 뽀모도로 그룹이 영구 삭제됩니다/);
+  assert.equal(rotationCopy.confirmLabel, '삭제');
+
+  const taskWithSubs = buildDeleteConfirmCopy([makeAction('delete_task', { taskId: 't1' })], lookup);
+  assert.match(taskWithSubs.message, /하위 작업 3개/);
+
+  const taskNoSubs = buildDeleteConfirmCopy([makeAction('delete_task', { taskId: 't2' })], lookup);
+  assert.ok(!/하위 작업/.test(taskNoSubs.message));
+
+  const mixed = buildDeleteConfirmCopy([
+    makeAction('delete_list', { projectId: 'p1' }),
+    makeAction('delete_habit', { habitId: 'h1' }),
+    makeAction('add_task', { title: '새 일' }),
+    makeAction('set_day_kind', { dayKind: 'rest' }),
+  ], lookup);
+  assert.match(mixed.title, /2개 삭제/);
+  assert.match(mixed.message, /#업무/);
+  assert.match(mixed.message, /아침 운동/);
+  assert.match(mixed.message, /그 외 변경 2건/);
+  assert.equal(mixed.confirmLabel, '삭제하고 적용');
 });
 
 // ---------------------------------------------------------------------------------------------- prompts
@@ -551,11 +1251,13 @@ test('system prompts are stable strings with no time or data in them', () => {
     assert.ok(!/\d{4}-\d{2}-\d{2}/.test(system));
     assert.match(system, /Korean/);
   }
-  assert.match(COMMAND_SYSTEM, /delete_habit/);
-  assert.match(COMMAND_SYSTEM, /archive_habit/);
-  assert.match(COMMAND_SYSTEM, /unarchive_habit/);
-  assert.match(COMMAND_SYSTEM, /update_habit/);
+  for (const kind of COMMAND_KINDS) {
+    assert.ok(COMMAND_SYSTEM.includes(kind), `COMMAND_SYSTEM must document ${kind}`);
+  }
   assert.match(COMMAND_SYSTEM, /habit_weekdays/);
+  assert.match(COMMAND_SYSTEM, /new:<앞서 추가한 습관 이름>/);
+  assert.match(COMMAND_SYSTEM, /habit_pomodoro/);
+  assert.match(COMMAND_SYSTEM, /25\/5\/2/);
 });
 
 test('diary prompt schema deduplicates, trims and rejects empty replies', () => {
@@ -773,4 +1475,393 @@ test('hierarchical command task tree nests subtasks and mistakeOrganizeUser keep
     [],
   );
   assert.ok(mistakeMsg.includes(longMistake), 'raw mistake text past 400 chars must not be truncated');
+});
+
+test('commandUser formats rich lists with counts, sections, tags, completedTasks, daySchedule, and installedApps', () => {
+  const prompt = commandUser('업무 목록 정리해줘', nowContext(NOW, TZ), {
+    listNames: ['업무'],
+    lists: [
+      { id: 'p1', name: '업무', taskCount: 5, sectionCount: 2, color: 'blue', icon: 'briefcase', pinned: true, showProgress: true },
+    ],
+    sections: [
+      { id: 's1', name: '진행 중', projectId: 'p1', projectName: '업무' },
+    ],
+    tags: [
+      { id: 'tag1', name: '긴급', taskCount: 3 },
+    ],
+    tasks: [
+      {
+        id: 't1', title: '분기 보고서', dueDate: '2026-11-24', dueMinutes: 600, durationMinutes: 60, priority: 1,
+        list: '업무', sectionName: '진행 중', recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO', recurrenceMode: 'schedule',
+        tags: ['긴급'], isMit: true, isEvening: false, afterLabel: '아침 운동', reminder: 15, notes: '매출 지표 포함',
+      },
+    ],
+    completedTasks: [
+      { id: 'ct1', title: '어제 회의록', completedDate: '2026-11-23', list: '업무' },
+    ],
+    habits: [
+      {
+        id: 'h1', name: '발성 연습', cadence: 'daily', target: 1, reminderTime: '07:30',
+        timeOfDay: 'morning', days: 'work', pomodoro: '25/5/2', appLabel: 'Spotify', emoji: '🎤',
+        quote: '꾸준함이 힘', todayStatus: 'completed(1/1)',
+      },
+    ],
+    daySchedule: {
+      todayKind: 'work',
+      tomorrowKind: 'rest',
+      weekPattern: '월~금 출근, 토·일 쉬는 날',
+      upcomingOverrides: [{ date: '2026-11-25', kind: 'rest' }],
+    },
+    installedApps: [
+      { package: 'com.spotify.music', label: 'Spotify' },
+      { package: 'com.ridi.books', label: '리디북스' },
+    ],
+  });
+
+  assert.match(prompt, /<lists>\nid=p1 \| name=업무 \| tasks=5 \| sections=2 \| color=blue \| icon=briefcase \| pinned=true \| progress=true\n<\/lists>/);
+  assert.match(prompt, /<sections>\nid=s1 \| name=진행 중 \| project_id=p1 \| list=업무\n<\/sections>/);
+  assert.match(prompt, /<tags>\nid=tag1 \| name=긴급 \| tasks=3\n<\/tags>/);
+  assert.match(prompt, /id=t1 \| title=분기 보고서 .*section=진행 중 \| repeat=FREQ=WEEKLY;BYDAY=MO \| tags=@긴급 \| mit=true \| after=아침 운동 \| reminder=15m \| notes=매출 지표 포함/);
+  assert.match(prompt, /<completed_tasks>\nid=ct1 \| title=어제 회의록 \| completed=2026-11-23 \| list=업무\n<\/completed_tasks>/);
+  assert.match(prompt, /id=h1 \| name=발성 연습 .*pomodoro=25\/5\/2 \| app=Spotify \| emoji=🎤 \| quote=꾸준함이 힘 \| today=completed\(1\/1\)/);
+  assert.match(prompt, /<day_schedule>\ntoday=work\ntomorrow=rest\nweek=월~금 출근, 토·일 쉬는 날\noverrides=2026-11-25:rest\n<\/day_schedule>/);
+  assert.match(prompt, /<installed_apps>\nSpotify \(com\.spotify\.music\)\n리디북스 \(com\.ridi\.books\)\n<\/installed_apps>/);
+});
+
+test('parseSubjectsParam parses multi-subject Pomodoro strings and rejects invalid input', () => {
+  assert.deepEqual(parseSubjectsParam('일본어 공부|25, 독서|25'), [
+    { name: '일본어 공부', minutes: 25 },
+    { name: '독서', minutes: 25 },
+  ]);
+  assert.deepEqual(parseSubjectsParam('일본어 공부, 독서'), [
+    { name: '일본어 공부', },
+    { name: '독서', },
+  ]);
+  assert.deepEqual(parseSubjectsParam('  영어   회화 | 30 , Anki , 에세이|20 '), [
+    { name: '영어 회화', minutes: 30 },
+    { name: 'Anki' },
+    { name: '에세이', minutes: 20 },
+  ]);
+
+  // Invalid: <2 subjects, >12 subjects, empty entry, extra pipe, bad minutes, >60 char name
+  assert.equal(parseSubjectsParam(''), null);
+  assert.equal(parseSubjectsParam('독서|25'), null);
+  assert.equal(parseSubjectsParam('독서, '), null);
+  assert.equal(parseSubjectsParam('독서|25|10, 영어|25'), null);
+  assert.equal(parseSubjectsParam('독서|0, 영어|25'), null);
+  assert.equal(parseSubjectsParam('독서|481, 영어|25'), null);
+  assert.equal(parseSubjectsParam('독서|abc, 영어|25'), null);
+  assert.equal(parseSubjectsParam(`${'가'.repeat(61)}|25, 독서|25`), null);
+  const thirteen = Array.from({ length: 13 }, (_, i) => `과목${i + 1}|10`).join(', ');
+  assert.equal(parseSubjectsParam(thirteen), null);
+});
+
+test('parseCommandReply validates update_setting keys and values across all categories', () => {
+  const ctx = {
+    today: TODAY,
+    listNames: ['업무', '공부'],
+    taskIds: [],
+    habitIds: [],
+  };
+  const kv = (pairs: [string, string][]) => pairs.map(([key, value]) => ({ key, value }));
+
+  const valid = parseCommandReply({
+    reply: '설정을 바꿨어요.',
+    intent: 'apply',
+    actions: [
+      { kind: 'add_list', target_id: '', params: kv([['title', '사이드']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'theme_mode'], ['setting_value', 'dark']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'accent'], ['setting_value', 'teal']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'density'], ['setting_value', 'compact']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'day_start_hour'], ['setting_value', '3']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'quick_add_default_project'], ['setting_value', '사이드']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'quick_add_default_project'], ['setting_value', '미분류']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'focus_minutes'], ['setting_value', '50']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'focus_block_until_routines_done'], ['setting_value', 'true']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'reminders_lead_minutes'], ['setting_value', '15']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'reminders_briefing_hour'], ['setting_value', 'clear']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'reminders_all_day_hour'], ['setting_value', '9']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'swipe_right_primary'], ['setting_value', 'tomorrow']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'swipe_right_secondary'], ['setting_value', 'delete']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'ai_auto_reset_days'], ['setting_value', '7']]) },
+    ],
+  }, ctx);
+
+  assert.ok(valid);
+  assert.equal(valid.autoAdd, undefined);
+  assert.equal(valid.actions.length, 15);
+  assert.equal(valid.actions[1].settingKey, 'theme_mode');
+  assert.equal(valid.actions[1].settingValue, 'dark');
+  assert.equal(valid.actions[5].settingValue, '사이드');
+  assert.equal(valid.actions[6].settingValue, 'clear');
+  assert.equal(valid.actions[8].settingValue, 'true');
+  assert.equal(valid.actions[10].settingValue, 'clear');
+  assert.equal(valid.actions[13].settingValue, 'delete');
+  assert.equal(valid.actions[14].settingValue, '7');
+
+  // Invalid keys and out-of-range / invalid values are cleanly dropped
+  const invalid = parseCommandReply({
+    reply: '확인해 주세요.',
+    intent: 'apply',
+    actions: [
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'nonexistent_key'], ['setting_value', 'true']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'theme_mode'], ['setting_value', 'neon']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'day_start_hour'], ['setting_value', '6']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'focus_minutes'], ['setting_value', '0']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'reminders_lead_minutes'], ['setting_value', '7']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'reminders_briefing_hour'], ['setting_value', '24']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'swipe_right_primary'], ['setting_value', 'delete']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'ai_auto_reset_days'], ['setting_value', '14']]) },
+      { kind: 'update_setting', target_id: '', params: kv([['setting_key', 'quick_add_default_project'], ['setting_value', '없는목록']]) },
+    ],
+  }, ctx);
+
+  assert.ok(invalid);
+  assert.equal(invalid.actions.length, 0);
+});
+
+test('parseCommandReply parses rotation, reorder, diary, and insight actions with strict validation', () => {
+  const rot1 = '11111111-1111-4111-8111-111111111111';
+  const h1 = '22222222-2222-4222-8222-222222222222';
+  const h2 = '33333333-3333-4333-8333-333333333333';
+  const t1 = '44444444-4444-4444-8444-444444444444';
+  const ctx = {
+    today: TODAY,
+    listNames: [],
+    taskIds: [t1],
+    habitIds: [h1, h2],
+    rotationIds: [rot1],
+  };
+  const kv = (pairs: [string, string][]) => pairs.map(([key, value]) => ({ key, value }));
+
+  const parsed = parseCommandReply({
+    reply: '정리했습니다.',
+    intent: 'apply',
+    actions: [
+      // add_rotation with defaults + inferred cycles mode
+      {
+        kind: 'add_rotation',
+        target_id: '',
+        params: kv([
+          ['rotation_name', '오전 교차'],
+          ['rotation_subjects', '일본어|25, 영어|20'],
+          ['rotation_cycles', '3'],
+        ]),
+      },
+      // add_rotation rejected: <2 subjects
+      {
+        kind: 'add_rotation',
+        target_id: '',
+        params: kv([['rotation_name', '실패'], ['rotation_subjects', '혼자|25']]),
+      },
+      // update_rotation valid + unknown id rejected
+      {
+        kind: 'update_rotation',
+        target_id: rot1.toUpperCase(),
+        params: kv([['rotation_subjects', '독서|30, 필사|15'], ['rotation_repeat_mode', 'loop']]),
+      },
+      {
+        kind: 'update_rotation',
+        target_id: 'unknown-rot',
+        params: kv([['rotation_name', '무시']]),
+      },
+      // delete_rotation valid + unknown id rejected
+      { kind: 'delete_rotation', target_id: rot1.toUpperCase(), params: [] },
+      { kind: 'delete_rotation', target_id: 'unknown-rot', params: [] },
+      // reorder_habits deduplicates & ignores bad ids
+      { kind: 'reorder_habits', target_id: '', params: kv([['ordered_ids', `${h2.toUpperCase()}, bogus, ${h1}, ${h2}`]]) },
+      // reorder_habits rejected when <2 valid
+      { kind: 'reorder_habits', target_id: '', params: kv([['ordered_ids', `${h1}, bogus`]]) },
+      // reorder_today supports task ids & habit:<id>
+      { kind: 'reorder_today', target_id: '', params: kv([['ordered_ids', `HABIT:${h1.toUpperCase()}, ${t1.toUpperCase()}, habit:bogus`]]) },
+      // reorder_today rejected when <2 valid
+      { kind: 'reorder_today', target_id: '', params: kv([['ordered_ids', `habit:${h1}`]]) },
+      // add_diary defaults today + append, preserves newlines
+      { kind: 'add_diary', target_id: '', params: kv([['diary_content', '첫 줄\n둘째 줄']]) },
+      // add_diary explicit date + replace
+      { kind: 'add_diary', target_id: '', params: kv([['diary_date', '2026-11-23'], ['diary_content', '어제 회고'], ['diary_mode', 'replace']]) },
+      // add_diary invalid mode rejected
+      { kind: 'add_diary', target_id: '', params: kv([['diary_content', '무시'], ['diary_mode', 'delete']]) },
+      // add_insight default kind, resolve alias, invalid kind rejected
+      { kind: 'add_insight', target_id: '', params: kv([['insight_text', '짧게 시작할수록 실행률이 높다.']]) },
+      { kind: 'add_insight', target_id: '', params: kv([['insight_kind', 'resolve'], ['insight_text', '자기 전 폰 충전기를 책상에 둔다.']]) },
+      { kind: 'add_insight', target_id: '', params: kv([['insight_kind', 'invalid'], ['insight_text', '무시']]) },
+    ],
+  }, ctx);
+
+  assert.ok(parsed);
+  assert.equal(parsed.autoAdd, undefined);
+  assert.equal(parsed.actions.length, 9);
+
+  const [addRot, updRot, delRot, reorderHabits, reorderToday, diary1, diary2, insight1, insight2] = parsed.actions;
+  assert.equal(addRot.kind, 'add_rotation');
+  assert.equal(addRot.rotationName, '오전 교차');
+  assert.deepEqual(addRot.rotationSubjects, [{ name: '일본어', minutes: 25 }, { name: '영어', minutes: 20 }]);
+  assert.equal(addRot.rotationFocus, 25);
+  assert.equal(addRot.rotationRest, 5);
+  assert.equal(addRot.rotationRepeatMode, 'cycles');
+  assert.equal(addRot.rotationCycles, 3);
+
+  assert.equal(updRot.kind, 'update_rotation');
+  assert.equal(updRot.rotationId, rot1);
+  assert.deepEqual(updRot.rotationSubjects, [{ name: '독서', minutes: 30 }, { name: '필사', minutes: 15 }]);
+  assert.equal(updRot.rotationRepeatMode, 'loop');
+  assert.equal(updRot.rotationCycles, null);
+
+  assert.equal(delRot.kind, 'delete_rotation');
+  assert.equal(delRot.rotationId, rot1);
+
+  assert.equal(reorderHabits.kind, 'reorder_habits');
+  assert.deepEqual(reorderHabits.orderedIds, [h2, h1]);
+
+  assert.equal(reorderToday.kind, 'reorder_today');
+  assert.deepEqual(reorderToday.orderedIds, [`habit:${h1}`, t1]);
+
+  assert.equal(diary1.kind, 'add_diary');
+  assert.equal(diary1.diaryDate, '2026-11-24');
+  assert.equal(diary1.diaryMode, 'append');
+  assert.equal(diary1.diaryContent, '첫 줄\n둘째 줄');
+
+  assert.equal(diary2.kind, 'add_diary');
+  assert.equal(diary2.diaryDate, '2026-11-23');
+  assert.equal(diary2.diaryMode, 'replace');
+
+  assert.equal(insight1.kind, 'add_insight');
+  assert.equal(insight1.insightKind, 'insight');
+  assert.equal(insight2.kind, 'add_insight');
+  assert.equal(insight2.insightKind, 'commitment');
+});
+
+test('parseCommandReply supports habit_reminder, habit_pomodoro_subjects, update_habit cadence/target, and inherited habit_app', () => {
+  const h1 = '55555555-5555-4555-8555-555555555555';
+  const ctx = {
+    today: TODAY,
+    listNames: [],
+    taskIds: [],
+    habitIds: [h1],
+    // Models merged availableApps containing an app carried over from an existing habit
+    installedApps: [
+      { package: 'com.ichi2.anki', label: 'AnkiDroid' },
+    ],
+  };
+  const kv = (pairs: [string, string][]) => pairs.map(([key, value]) => ({ key, value }));
+
+  const added = parseCommandReply({
+    reply: '기존 일본어 단어 습관의 AnkiDroid 앱과 교차 뽀모도로 설정을 이어받아 추가했어요.',
+    intent: 'apply',
+    actions: [
+      {
+        kind: 'add_habit',
+        target_id: '',
+        params: kv([
+          ['title', '쉬는 날 일본어 복습'],
+          ['habit_days', 'rest'],
+          ['habit_time_of_day', 'morning'],
+          ['habit_reminder', '09:30'],
+          ['habit_pomodoro_subjects', '단어 암기|20, 듣기|20'],
+          ['habit_app', 'com.ichi2.anki'],
+        ]),
+      },
+    ],
+  }, ctx);
+
+  assert.ok(added);
+  assert.equal(added.autoAdd, true);
+  assert.equal(added.actions.length, 1);
+  const addAct = added.actions[0];
+  assert.equal(addAct.habitReminderTime, '09:30');
+  assert.deepEqual(addAct.habitPomodoro, {
+    focus: 25,
+    rest: 5,
+    subjects: [
+      { name: '단어 암기', minutes: 20 },
+      { name: '듣기', minutes: 20 },
+    ],
+  });
+  assert.deepEqual(addAct.habitPomodoroSubjects, [
+    { name: '단어 암기', minutes: 20 },
+    { name: '듣기', minutes: 20 },
+  ]);
+  assert.deepEqual(addAct.habitApp, { app: 'com.ichi2.anki', appLabel: 'AnkiDroid' });
+
+  const updated = parseCommandReply({
+    reply: '습관 목표와 알림을 수정할게요.',
+    intent: 'apply',
+    actions: [
+      {
+        kind: 'update_habit',
+        target_id: h1.toUpperCase(),
+        params: kv([
+          ['habit_cadence', 'weekly'],
+          ['habit_target', '4'],
+          ['habit_reminder', 'clear'],
+          ['habit_pomodoro_subjects', 'clear'],
+        ]),
+      },
+    ],
+  }, ctx);
+
+  assert.ok(updated);
+  assert.equal(updated.autoAdd, undefined);
+  assert.equal(updated.actions.length, 1);
+  const updAct = updated.actions[0];
+  assert.equal(updAct.habitId, h1);
+  assert.equal(updAct.habitCadence, 'weekly');
+  assert.equal(updAct.habitTarget, 4);
+  assert.equal(updAct.habitReminderTime, 'off');
+  assert.equal(updAct.habitPomodoroSubjects, 'clear');
+});
+
+test('commandUser renders rich habit metadata (app package, reminder, interleaved pomodoro), settings, rotations, and capped insights', () => {
+  const insights = Array.from({ length: 12 }, (_, idx) => ({
+    kind: idx % 2 === 0 ? 'insight' as const : 'commitment' as const,
+    text: `깨달음 ${idx + 1}`,
+    pinned: idx === 0,
+  }));
+  const prompt = commandUser('습관 분석하고 쉬는 날 버전 만들어줘', nowContext(NOW, TZ), {
+    listNames: [],
+    tasks: [],
+    habits: [
+      {
+        id: 'h1',
+        name: '일본어 단어',
+        cadence: 'daily',
+        target: 1,
+        reminderTime: '08:15',
+        timeOfDay: 'morning',
+        days: 'work',
+        minutes: 30,
+        pomodoro: '25/5(단어 15m · 듣기 15m)',
+        appLabel: 'AnkiDroid',
+        appPackage: 'com.ichi2.anki',
+        emoji: '🇯🇵',
+        quote: '매일 조금씩',
+        todayStatus: 'open(0/1)',
+      },
+    ],
+    settings: {
+      theme_mode: 'dark',
+      focus_minutes: 25,
+      reminders_briefing_hour: null,
+    },
+    rotations: [
+      {
+        id: 'rot-1',
+        name: '저녁 교차 학습',
+        summary: '일본어 25m · 독서 25m · 휴식 5m · 2사이클',
+      },
+    ],
+    recentInsights: insights,
+  });
+
+  assert.match(prompt, /id=h1 \| name=일본어 단어 \| cadence=daily \| target=1 \| time=morning \| days=work \| minutes=30 \| pomodoro=25\/5\(단어 15m · 듣기 15m\) \| app=AnkiDroid \(com\.ichi2\.anki\) \| emoji=🇯🇵 \| quote=매일 조금씩 \| today=open\(0\/1\) \| reminder=08:15/);
+  assert.match(prompt, /<settings>theme_mode=dark \| focus_minutes=25 \| reminders_briefing_hour=none<\/settings>/);
+  assert.match(prompt, /<rotations>\nid=rot-1 \| name=저녁 교차 학습 \| 일본어 25m · 독서 25m · 휴식 5m · 2사이클\n<\/rotations>/);
+  assert.match(prompt, /<insights>\n\[insight,pinned\] 깨달음 1/);
+  assert.ok(prompt.includes('깨달음 10'));
+  assert.ok(!prompt.includes('깨달음 11'), 'recentInsights must be capped at 10 items');
+  assert.ok(COMMAND_SYSTEM.includes('알잘딱'), 'COMMAND_SYSTEM should document proactive optimization');
+  for (const key of AI_SETTING_KEYS) {
+    assert.ok(COMMAND_SYSTEM.includes(key), `COMMAND_SYSTEM should document setting key ${key}`);
+  }
 });

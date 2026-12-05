@@ -43,11 +43,13 @@ function Action({ icon, label, accessibilityLabel, onPress }: {
  * subtask never gets it (`TaskListSheets` shows `SubtaskMenu` instead). `onSchedule` opens the list's full date picker.
  */
 export function TaskMenu({
-  task, onClose, onSchedule, onStartSelect, onBreakdown,
+  task, onClose, onSchedule, onStartSelect, onBreakdown, onCopy,
 }: {
   task: Task | null; onClose: () => void; onSchedule: (task: Task) => void; onStartSelect?: (task: Task) => void;
   /** Opens AI로 쪼개기 from the host after this sheet has closed, so two sheets never stack. */
   onBreakdown?: (task: Task) => void;
+  /** Copies this task to the in-app clipboard for pasting into another date or list. */
+  onCopy?: (task: Task) => void;
 }) {
   const [lastTask, setLastTask] = useState<Task | null>(task);
   const [openId, setOpenId] = useState(0);
@@ -66,15 +68,16 @@ export function TaskMenu({
   return (
     <TaskMenuContent
       key={`${lastTask.id}-${openId}`} visible={!!task} task={lastTask}
-      onClose={onClose} onSchedule={onSchedule} onStartSelect={onStartSelect} onBreakdown={onBreakdown} />
+      onClose={onClose} onSchedule={onSchedule} onStartSelect={onStartSelect} onBreakdown={onBreakdown} onCopy={onCopy} />
   );
 }
 
 function TaskMenuContent({
-  visible, task: opened, onClose, onSchedule, onStartSelect, onBreakdown,
+  visible, task: opened, onClose, onSchedule, onStartSelect, onBreakdown, onCopy,
 }: {
   visible: boolean; task: Task; onClose: () => void; onSchedule: (task: Task) => void; onStartSelect?: (task: Task) => void;
   onBreakdown?: (task: Task) => void;
+  onCopy?: (task: Task) => void;
 }) {
   const { colors, isDark } = useTheme();
   const { height } = useWindowDimensions();
@@ -359,6 +362,9 @@ function TaskMenuContent({
             ) : null}
             {moreRow('breakdown')}
             {moreRow('resetChecklist')}
+            {onCopy ? (
+              <Row icon="copy" label="복사" detail="다른 날짜·목록에 붙여넣기" onPress={() => run(() => onCopy(task))} />
+            ) : null}
             {moreRow('duplicate')}
             {moreRow('copy')}
           </View>

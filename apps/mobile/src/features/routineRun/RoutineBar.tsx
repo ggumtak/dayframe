@@ -3,13 +3,15 @@ import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
-import { Divider, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
+import { Divider, Icon, IconButton, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { useHabitDetails, useHabits } from '@/data/habits';
 import { dayTypes, kindOfDate } from '@/features/dayType/store';
+import { useFocusPrefs } from '@/features/focus/prefs';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { countPendingRoutines, routineLockDeadlines } from '@/features/focusGuard/routineLock';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitDisplayOrder } from '@/features/habits/layout';
+import { RoutineRunner } from '@/features/habits/RoutineRunner';
 import { habitDayStatus } from '@/features/habits/schedule';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
@@ -19,11 +21,16 @@ import type { HabitLog } from '@/lib/shared';
 import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
 
 import guard from '../../../modules/focus-app-guard';
-import { followingCounts, type PlanHabit, routineBarChoices, runPhaseLabel, stepLabel, WAKE_ANCHOR } from './plan';
+import {
+  followingCounts, isBreakStepId, isLongBreakStepId, type LongBreakRule, type PlanHabit,
+  routineBarChoices, runPhaseLabel, stepLabel, WAKE_ANCHOR,
+} from './plan';
+import { type PomodoroRotationGroup, pomodoroRotations, rotationSummaryLabel } from './rotations';
+import { RotationSheet } from './RotationSheet';
 import {
   appendRoutineRun, finishRunStep, queuedRoutineIds, routinePauseAvailable, routineRunsAvailable, skipRunStep,
-  startAllOpenRoutines, startRoutineRun, stopRoutineRun, switchRoutineRun, toggleRoutinePause, useRoutineRun,
-  useRunClock,
+  startAllOpenRoutines, startRotationRun, startRoutineRun, stopRoutineRun, switchRoutineRun, toggleRoutinePause,
+  useRoutineRun, useRunClock,
 } from './run';
 
 const ACTION_HIT_SLOP = { top: 6, bottom: 6, left: 2, right: 2 } as const;
@@ -103,6 +110,18 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
   const { habits, pendingCount } = useRoutineBarData();
   const meta = useHabitMetaMap();
   const { onBreak, rest } = useFocusStatus();
+  const focusPrefs = useFocusPrefs();
+  const longBreakRule = useMemo<LongBreakRule>(() => ({
+    focusMinutes: focusPrefs.focusMinutes,
+    shortBreakMinutes: focusPrefs.shortBreakMinutes,
+    longBreakMinutes: focusPrefs.longBreakMinutes,
+    roundsBeforeLongBreak: focusPrefs.roundsBeforeLongBreak,
+  }), [
+    focusPrefs.focusMinutes,
+    focusPrefs.shortBreakMinutes,
+    focusPrefs.longBreakMinutes,
+    focusPrefs.roundsBeforeLongBreak,
+  ]);
   const onLongBreak = onBreak && rest?.long === true;
   const {
     focusQuiet,
@@ -113,7 +132,20 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
   const [choosing, setChoosing] = useState(false);
   const [continuing, setContinuing] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
+  const [rotationSheetOpen, setRotationSheetOpen] = useState(false);
+  const [editingRotation, setEditingRotation] = useState<PomodoroRotationGroup | null>(null);
+  const [inAppRotation, setInAppRotation] = useState<PomodoroRotationGroup | null>(null);
+  const savedRotations = pomodoroRotations.useValue();
   const appRuns = routineRunsAvailable();
+
+  const launchRotation = (group: PomodoroRotationGroup) => {
+    if (appRuns) {
+      if (startRotationRun(group, longBreakRule)) haptic.success();
+      return;
+    }
+    haptic.tap();
+    setInAppRotation(group);
+  };
 
   const { wakeOpen, startable } = useMemo(
     () => routineBarChoices(habits, { wake, appRuns }),
@@ -191,15 +223,25 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
   if (run.active) {
     const timed = run.endsAt > 0;
     const paused = run.pausedAt > 0;
+    const isBreak = isBreakStepId(run.id);
+    const isLongBreak = isLongBreakStepId(run.id);
+    const breakLabel = isLongBreak ? '긴 휴식' : '휴식';
     const hasNextStep = run.index + 1 < run.total;
+    const headline = isBreak ? breakLabel : run.name;
+    const leadIcon: IconName = paused ? 'pause-circle' : isBreak ? 'coffee' : 'play-circle';
+    const statusText = isBreak
+      ? (paused ? '일시정지 · ' : '') + `${breakLabel} · ` + (run.next ? `다음 ${run.next}` : `루틴 ${run.index + 1}/${run.total}`)
+      : (paused ? '일시정지 · ' : '') + (runPhaseLabel(run) ? runPhaseLabel(run) + ' · ' : '') + `루틴 ${run.index + 1}/${run.total}`
+        + (run.next ? ` · 다음 ${run.next}` : '');
+
     // Two lines: the routine and its clock, then where the run stands and its actions, so neither the name nor the
-    // status is cut to a few letters at 360 dp. 완료 is outlined: the FAB stays the screen's one filled button.
+    // status is cut to a few letters at 360 dp. 완료/휴식 건너뛰기 is outlined: the FAB stays the screen's one filled button.
     return (
       <>
         <View style={[styles.bar, styles.runBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.line}>
-            <Icon name={paused ? 'pause-circle' : 'play-circle'} size={16} color={paused ? colors.textMuted : colors.accentText} />
-            <Txt variant="smallStrong" numberOfLines={1} style={styles.text}>{run.name}</Txt>
+            <Icon name={leadIcon} size={16} color={paused ? colors.textMuted : colors.accentText} />
+            <Txt variant="smallStrong" numberOfLines={1} style={styles.text}>{headline}</Txt>
             <Txt
               variant="smallStrong" tone={paused ? 'muted' : 'default'} tabular
               accessibilityLabel={(paused ? '일시정지, ' : '') + (timed ? `${formatDuration(clock)} 남음` : `${formatDuration(clock)} 지남`)}>
@@ -207,8 +249,7 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
             </Txt>
           </View>
           <Txt variant="meta" tone="muted" numberOfLines={1} tabular style={styles.status}>
-            {(paused ? '일시정지 · ' : '') + (runPhaseLabel(run) ? runPhaseLabel(run) + ' · ' : '') + `루틴 ${run.index + 1}/${run.total}`
-                + (run.next ? ` · 다음 ${run.next}` : '')}
+            {statusText}
           </Txt>
           <View style={styles.actions}>
             {routinePauseAvailable() ? (
@@ -216,7 +257,7 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
                 icon={paused ? 'play' : 'pause'} label={paused ? '재개' : '일시정지'} a11y={paused ? '루틴 다시 시작' : '루틴 일시정지'}
                 onPress={() => { haptic.tap(); toggleRoutinePause(paused); }} />
             ) : null}
-            {hasNextStep ? (
+            {!isBreak && hasNextStep ? (
               <RunAction
                 icon="skip-forward" label="건너뛰기" a11y={`${run.name} 건너뛰기`}
                 onPress={() => { haptic.tap(); skipRunStep(run); }} />
@@ -226,9 +267,15 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
                 icon="plus" label="이어서" a11y="다음 루틴 이어서 실행"
                 onPress={() => { haptic.tap(); setContinuing(true); }} />
             ) : null}
-            <RunAction
-              icon="check" label="완료" a11y={run.name + ' 완료'} accent
-              onPress={() => { haptic.success(); finishRunStep(); }} />
+            {isBreak ? (
+              <RunAction
+                icon="skip-forward" label="휴식 건너뛰기" a11y={isLongBreak ? '긴 휴식 건너뛰기' : '휴식 건너뛰기'} accent
+                onPress={() => { haptic.tap(); skipRunStep(run); }} />
+            ) : (
+              <RunAction
+                icon="check" label="완료" a11y={run.name + ' 완료'} accent
+                onPress={() => { haptic.success(); finishRunStep(); }} />
+            )}
             <RunAction
               icon="square" label="종료" a11y="루틴 종료"
               onPress={() => { haptic.tap(); setConfirmStop(true); }} />
@@ -243,7 +290,7 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
                   accessibilityLabel={`${habit.name} 뒤에 이어붙이기`}
                   onPress={() => {
                     setContinuing(false);
-                    if (appendRoutineRun(habit.id)) haptic.success();
+                    if (appendRoutineRun(habit.id, longBreakRule)) haptic.success();
                   }}
                   style={({ pressed }) => [styles.continueMain, pressed && { backgroundColor: colors.surfaceMuted }]}>
                   <Icon name={isQueued ? 'check' : 'plus'} size={18} color={isQueued ? colors.textFaint : colors.textMuted} />
@@ -260,7 +307,7 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
                   hitSlop={ACTION_HIT_SLOP}
                   onPress={() => {
                     setContinuing(false);
-                    if (switchRoutineRun(habit.id)) haptic.success();
+                    if (switchRoutineRun(habit.id, longBreakRule)) haptic.success();
                   }}
                   style={({ pressed }) => [
                     styles.barAlt,
@@ -277,7 +324,7 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
         <ConfirmSheet
           visible={confirmStop}
           title="루틴을 종료할까요?"
-          message={run.next ? `진행 중인 ‘${run.name}’과 남은 루틴이 중단됩니다.` : `진행 중인 ‘${run.name}’ 루틴이 중단됩니다.`}
+          message={run.next ? `진행 중인 ‘${headline}’과 남은 루틴이 중단됩니다.` : `진행 중인 ‘${headline}’ 루틴이 중단됩니다.`}
           confirmLabel="종료"
           confirmKind="danger"
           icon="square"
@@ -291,8 +338,12 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
     );
   }
 
-  const hasIdleLaunch = wakeOpen > 0 || startable.length > 0;
-  if (!hasIdleLaunch && !lockCue) return null;
+  const hasRotations = savedRotations.length > 0 && (appRuns || habits.length > 0);
+  const hasIdleLaunch = wakeOpen > 0 || startable.length > 0 || hasRotations;
+  if (!hasIdleLaunch && !lockCue && !rotationSheetOpen && !inAppRotation) return null;
+
+  const showOtherChooser = startable.length > 0 || hasRotations || habits.length >= 2;
+  const visibleChoiceRows = appRuns ? choiceRows : [];
 
   const lockRow = lockCue ? (
     <Pressable
@@ -324,9 +375,9 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
                 <Icon name="sunrise" size={16} color={colors.accentText} />
                 <Txt variant="smallStrong" numberOfLines={1}>기상 루틴</Txt>
                 <Txt variant="small" tone="faint" tabular style={styles.text} numberOfLines={1}>{`${wakeOpen}개 남음`}</Txt>
-                {!startable.length ? <Icon name="chevron-right" size={16} color={colors.textFaint} /> : null}
+                {!showOtherChooser ? <Icon name="chevron-right" size={16} color={colors.textFaint} /> : null}
               </Pressable>
-              {startable.length ? (
+              {showOtherChooser ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="다른 루틴 선택"
@@ -346,15 +397,22 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
             </View>
           ) : (
             <Pressable
-              accessibilityRole="button" accessibilityLabel={`루틴 시작, ${startable.length}개 남음`}
+              accessibilityRole="button"
+              accessibilityLabel={startable.length > 0
+                ? `루틴 시작, ${startable.length}개 남음`
+                : `번갈아 뽀모도로, ${savedRotations.length}개 그룹`}
               onPress={() => {
                 haptic.tap();
                 setChoosing(true);
               }}
               style={({ pressed }) => [styles.barInner, pressed && { opacity: 0.7 }]}>
-              <Icon name="play-circle" size={16} color={colors.accentText} />
-              <Txt variant="smallStrong" numberOfLines={1}>루틴 시작</Txt>
-              <Txt variant="small" tone="faint" tabular style={styles.text} numberOfLines={1}>{`${startable.length}개 남음`}</Txt>
+              <Icon name={startable.length > 0 ? 'play-circle' : 'repeat'} size={16} color={colors.accentText} />
+              <Txt variant="smallStrong" numberOfLines={1}>
+                {startable.length > 0 ? '루틴 시작' : '번갈아 뽀모도로'}
+              </Txt>
+              <Txt variant="small" tone="faint" tabular style={styles.text} numberOfLines={1}>
+                {startable.length > 0 ? `${startable.length}개 남음` : `${savedRotations.length}개 그룹`}
+              </Txt>
               <Icon name="chevron-right" size={16} color={colors.textFaint} />
             </Pressable>
           )}
@@ -367,15 +425,66 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
         </View>
       ) : lockRow}
       <Sheet visible={choosing} onClose={() => setChoosing(false)} title="어느 루틴부터 시작할까요?">
-        <ScrollView style={{ maxHeight: 380 }}>
-          {choiceRows.length >= 2 ? (
+        <ScrollView style={{ maxHeight: 400 }}>
+          {savedRotations.length > 0 ? (
+            <>
+              <Txt variant="eyebrow" tone="muted" style={styles.sheetSectionHead}>번갈아 뽀모도로</Txt>
+              {savedRotations.map((group) => (
+                <View key={group.id} style={styles.rotationRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${group.name}, ${rotationSummaryLabel(group)}`}
+                    onPress={() => {
+                      setChoosing(false);
+                      launchRotation(group);
+                    }}
+                    style={({ pressed }) => [styles.continueMain, pressed && { backgroundColor: colors.surfaceMuted }]}>
+                    <Icon name="repeat" size={18} color={colors.accentText} />
+                    <View style={styles.continueText}>
+                      <Txt variant="body" numberOfLines={1}>{group.name}</Txt>
+                      <Txt variant="small" tone="muted" numberOfLines={1}>{rotationSummaryLabel(group)}</Txt>
+                    </View>
+                  </Pressable>
+                  <IconButton
+                    name="sliders"
+                    size={16}
+                    label={`${group.name} 편집`}
+                    color={colors.textFaint}
+                    onPress={() => {
+                      haptic.tap();
+                      setChoosing(false);
+                      setEditingRotation(group);
+                      setRotationSheetOpen(true);
+                    }}
+                  />
+                </View>
+              ))}
+            </>
+          ) : null}
+          {habits.length >= 2 ? (
+            <Row
+              icon="repeat"
+              label="번갈아 뽀모도로 만들기"
+              detail="과목·습관 교차 순환"
+              onPress={() => {
+                haptic.tap();
+                setChoosing(false);
+                setEditingRotation(null);
+                setRotationSheetOpen(true);
+              }}
+            />
+          ) : null}
+          {(savedRotations.length > 0 || habits.length >= 2) && (visibleChoiceRows.length > 0 || wakeOpen > 0) ? (
+            <Divider style={{ marginVertical: space.xs }} />
+          ) : null}
+          {visibleChoiceRows.length >= 2 ? (
             <Row
               icon="layers"
               label="오늘 남은 루틴 모두 연속 실행"
-              detail={`${choiceRows.length}개 순서대로`}
+              detail={`${visibleChoiceRows.length}개 순서대로`}
               onPress={() => {
                 setChoosing(false);
-                if (startAllOpenRoutines()) haptic.success();
+                if (startAllOpenRoutines(longBreakRule)) haptic.success();
               }} />
           ) : null}
           {wakeOpen ? (
@@ -386,20 +495,36 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
                 startWakeRoutine();
               }} />
           ) : null}
-          {choiceRows.map(({ habit, detail }) => (
+          {visibleChoiceRows.map(({ habit, detail }) => (
             <Row
               key={habit.id} icon="play" label={habit.name} detail={detail}
               onPress={() => {
                 setChoosing(false);
-                if (startRoutineRun(habit.id)) haptic.success();
+                if (startRoutineRun(habit.id, longBreakRule)) haptic.success();
               }} />
           ))}
-          {choiceRows.length || wakeOpen ? null : <Txt tone="muted">오늘 할 루틴이 남아 있지 않아요.</Txt>}
+          {visibleChoiceRows.length || wakeOpen || savedRotations.length || habits.length >= 2 ? null : (
+            <Txt tone="muted">오늘 할 루틴이 남아 있지 않아요.</Txt>
+          )}
         </ScrollView>
         {guard?.listenerEnabled && !guard.listenerEnabled() ? (
           <Txt variant="small" tone="muted">다른 앱 알림을 숨기려면 설정 &gt; 앱 차단 · 루틴 허용 앱에서 알림 접근을 허용해 주세요.</Txt>
         ) : null}
       </Sheet>
+      <RotationSheet
+        visible={rotationSheetOpen}
+        initialGroup={editingRotation}
+        onClose={() => {
+          setRotationSheetOpen(false);
+          setEditingRotation(null);
+        }}
+        onStart={launchRotation}
+      />
+      <RoutineRunner
+        visible={!!inAppRotation}
+        rotation={inAppRotation}
+        onClose={() => setInAppRotation(null)}
+      />
     </>
   );
 }
@@ -438,6 +563,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32, paddingHorizontal: 10,
     borderRadius: radius.pill, borderWidth: 1,
   },
+  sheetSectionHead: { paddingTop: space.xs, paddingBottom: 2 },
+  rotationRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 52, paddingVertical: 2 },
   continueRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 52, paddingVertical: 4 },
   continueMain: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44, minWidth: 0,

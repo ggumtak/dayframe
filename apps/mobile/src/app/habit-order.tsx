@@ -1,18 +1,21 @@
-import { useMemo, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { SortableHandle, SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
+import { SortableHandle, SortableList, SortScrollContext, useSortableRow, useSortScroll } from '@/components/SortableList';
 import { Button, Chip, Divider, Header, Icon, IconButton, Loading, Row, safeBack, Screen, SectionCard, Sheet, Txt, useRowBackground } from '@/components/ui';
 import { useHabits } from '@/data/habits';
+import { DAY_KIND_LABEL, habitApplies, type HabitDays } from '@/features/dayType/model';
 import { canFollow, WAKE } from '@/features/habits/chain';
-import { descendantIds } from '@/features/habits/deletePlan';
 import { habitLook } from '@/features/habits/display';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
+import { buildSortableHabitRows, type HabitDragRow, isDraggableHabitRow, resolveHabitDrop } from '@/features/habits/habitDrag';
 import { HABIT_TIME_GROUPS, type HabitTimeOfDay, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitOrder } from '@/features/habits/habitOrder';
-import { habitGroups, habitTimeGroup, type PlacedHabit, placeHabits } from '@/features/habits/layout';
+import { habitTimeGroup, type PlacedHabit, placeHabits } from '@/features/habits/layout';
+import type { HabitKindFilter } from '@/features/habits/schedule';
 import { syncHabitsInTodayOrder } from '@/features/tasks/todayOrder';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
 import { haptic } from '@/lib/haptics';
@@ -23,11 +26,59 @@ import { CARD_INSET, radius, space, useTheme } from '@/theme';
 const sameList = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((item, index) => item === b[index]);
 
+const parseKindFilter = (value: string | undefined): HabitKindFilter =>
+  value === 'work' || value === 'rest' || value === 'all' ? value : 'all';
+
+const TO_GROUP_LABEL: Record<HabitTimeOfDay, string> = {
+  morning: '아침으로',
+  afternoon: '오후로',
+  evening: '저녁으로',
+  anytime: '언제든으로',
+};
+
+function GroupHeaderRow({
+  group,
+  count,
+  isFirst,
+  isLast,
+}: {
+  group: HabitTimeOfDay;
+  count: number;
+  isFirst: boolean;
+  isLast: boolean;
+}) {
+  const { colors } = useTheme();
+  const rowBg = useRowBackground();
+  const info = HABIT_TIME_GROUPS.find((item) => item.key === group)!;
+
+  return (
+    <View
+      accessible
+      accessibilityRole="header"
+      accessibilityLabel={count > 0 ? `${info.label}, ${count}개` : `${info.label}, 없음`}
+      style={[
+        styles.groupHeader,
+        {
+          backgroundColor: rowBg,
+          borderTopColor: colors.border,
+          borderTopWidth: isFirst ? 0 : StyleSheet.hairlineWidth,
+          paddingTop: isFirst ? space.xs : space.md,
+          paddingBottom: count === 0 || isLast ? space.sm : space.xs,
+        },
+      ]}>
+      <Icon name={info.icon} size={13} color={colors.textFaint} />
+      <Txt variant="eyebrow" tone="faint">{info.label}</Txt>
+      <Txt variant="meta" tone="faint" tabular>{count > 0 ? count : '없음'}</Txt>
+    </View>
+  );
+}
+
 function OrderRow({
   entry,
   groupLabel,
   parentName,
   isWake,
+  days,
   emoji,
   index,
   isLast,
@@ -37,6 +88,7 @@ function OrderRow({
   groupLabel: string;
   parentName?: string;
   isWake: boolean;
+  days?: HabitDays;
   emoji?: string;
   index: number;
   isLast: boolean;
@@ -44,8 +96,11 @@ function OrderRow({
 }) {
   const { colors } = useTheme();
   const rowBg = useRowBackground();
+  const { pressBlocked } = useSortableRow();
   const { habit, parent } = entry;
   const chainMeta = isWake ? '기상 후' : parentName ? `↳ ${parentName} 완료 후` : '';
+  const dayMeta = days ? DAY_KIND_LABEL[days] : '';
+  const subMeta = [chainMeta, dayMeta].filter(Boolean).join(' · ');
 
   return (
     <View
@@ -63,13 +118,14 @@ function OrderRow({
       <HabitAvatar name={habit.name} emoji={emoji} size={32} />
       <View style={styles.rowBody}>
         <Txt variant="bodyStrong" numberOfLines={1}>{habit.name}</Txt>
-        {chainMeta ? <Txt variant="meta" tone="muted" numberOfLines={1}>{chainMeta}</Txt> : null}
+        {subMeta ? <Txt variant="meta" tone="muted" numberOfLines={1}>{subMeta}</Txt> : null}
       </View>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${habit.name} 시간대 및 연결 바꾸기`}
         hitSlop={6}
         onPress={() => {
+          if (pressBlocked()) return;
           haptic.tap();
           onMovePress();
         }}
@@ -93,13 +149,15 @@ function OrderRow({
 }
 
 /**
- * The owner's own order of habits, grouped by time of day (아침 · 오후 · 저녁 · 언제든).
- * Drag within a group via the ≡ grip (or hold), or tap any row's time badge to move it to another group or chain it.
- * Changes sync immediately to both `habitOrder` and `todayOrder`.
+ * The owner's own order of habits, filterable by day kind (전체 · 출근하는 날 · 쉬는 날) and unified across time groups
+ * (아침 · 오후 · 저녁 · 언제든) so habits can be dragged straight across groups via the ≡ grip or hold, or edited via
+ * each row's time badge. Changes sync immediately to both `habitOrder` and `todayOrder` while preserving hidden habits.
  */
 export default function HabitOrder() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const { kind } = useLocalSearchParams<{ kind?: string }>();
+  const [kindFilter, setKindFilter] = useState<HabitKindFilter>(() => parseKindFilter(kind));
   const { data, isLoading } = useHabits();
   const meta = useHabitMetaMap();
   const [movingHabit, setMovingHabit] = useState<Habit | null>(null);
@@ -113,40 +171,87 @@ export default function HabitOrder() {
     () => placeHabits(live, (id) => meta[id], knownIds),
     [live, meta, knownIds],
   );
-  const { groups } = useMemo(() => habitGroups(placed, () => true), [placed]);
+  const shown = useCallback(
+    (habit: Habit) => kindFilter === 'all' || habitApplies(meta[habit.id]?.days, kindFilter),
+    [kindFilter, meta],
+  );
+  const { rows } = useMemo(
+    () => buildSortableHabitRows(placed, shown, { showAllGroups: true }),
+    [placed, shown],
+  );
+  const visibleHabitIds = useMemo(
+    () => rows.filter(isDraggableHabitRow).map((row) => row.entry.habit.id),
+    [rows],
+  );
+  const { groupCounts, indexInGroup } = useMemo(() => {
+    const counts: Record<HabitTimeOfDay, number> = { morning: 0, afternoon: 0, evening: 0, anytime: 0 };
+    const pos = new Map<string, number>();
+    for (const row of rows) {
+      if (row.kind !== 'habit') continue;
+      const group = row.entry.group;
+      pos.set(row.key, counts[group]);
+      counts[group] += 1;
+    }
+    return { groupCounts: counts, indexInGroup: pos };
+  }, [rows]);
 
   // A held habit locks the ScrollView while it moves (Android would otherwise scroll instead) and scrolls it near the edges.
-  const { ref: scrollRef, context: sortScroll, scrollEnabled, onScroll, onLayout, onContentSizeChange } = useSortScroll();
+  const { ref: scrollRef, context: sortScroll, scrollEnabled, onScroll, onScrollBeginDrag, onLayout, onContentSizeChange } = useSortScroll();
 
-  const saveFullOrder = (fullOrderedIds: string[]) => {
-    const shown = new Set(fullOrderedIds);
-    const trailing = all.filter((habit) => !shown.has(habit.id)).map((habit) => habit.id);
-    habitOrder.set([...fullOrderedIds, ...trailing]);
+  const saveFullOrder = (orderedIds: string[]) => {
+    const included = new Set(orderedIds);
+    const trailing = all.filter((habit) => !included.has(habit.id)).map((habit) => habit.id);
+    habitOrder.set([...orderedIds, ...trailing]);
     todayOrder.set((order) => {
-      const next = syncHabitsInTodayOrder(order, fullOrderedIds);
+      const next = syncHabitsInTodayOrder(order, orderedIds);
       return sameList(order, next) ? order : next;
     });
   };
 
-  const handleGroupReorder = (groupKey: HabitTimeOfDay, nextEntries: PlacedHabit<Habit>[], moved: PlacedHabit<Habit>) => {
+  const handleReorder = (nextRows: HabitDragRow<Habit>[], moved: HabitDragRow<Habit>) => {
+    const prevHabitOrder = habitOrder.get();
+    const prevTodayOrder = todayOrder.get();
+    const allLiveIds = placed.map((entry) => entry.habit.id);
+    const plan = resolveHabitDrop(nextRows, moved, meta, visibleHabitIds, prevHabitOrder, allLiveIds);
+    if (!plan) return;
+
     haptic.light();
-    if (moved.parent) {
-      const parentIndex = nextEntries.findIndex((entry) => entry.habit.id === moved.parent);
-      const movedIndex = nextEntries.findIndex((entry) => entry.habit.id === moved.habit.id);
-      const parentDesc = new Set(descendantIds(moved.parent, meta));
-      const stillUnderParent = parentIndex !== -1
-        && movedIndex > parentIndex
-        && nextEntries.slice(parentIndex + 1, movedIndex).every((entry) => parentDesc.has(entry.habit.id));
-      if (!stillUnderParent) {
-        const parentName = nameById.get(moved.parent) ?? '이전 루틴';
-        setHabitMeta(moved.habit.id, { timeOfDay: groupKey, after: undefined });
-        showToast(`‘${parentName}’ 연결을 해제하고 순서를 바꿨습니다.`);
-      }
+    if (plan.nextMetaPatch) {
+      setHabitMeta(plan.habitId, plan.nextMetaPatch);
     }
-    const fullOrderedIds = groups.flatMap((group) =>
-      (group.key === groupKey ? nextEntries : group.entries).map((entry) => entry.habit.id),
-    );
-    saveFullOrder(fullOrderedIds);
+    saveFullOrder(plan.nextOrder);
+
+    if (plan.groupChanged || plan.brokeChain) {
+      const habitName = nameById.get(plan.habitId) ?? '';
+      const toGroup = TO_GROUP_LABEL[plan.targetGroup];
+      const undo = () => {
+        haptic.light();
+        setHabitMeta(plan.habitId, {
+          timeOfDay: plan.previousTimeOfDay,
+          after: plan.previousAfter,
+        });
+        habitOrder.set(prevHabitOrder);
+        todayOrder.set(prevTodayOrder);
+      };
+
+      let message: string;
+      if (plan.groupChanged && plan.brokeChain) {
+        if (plan.previousAfter === WAKE) {
+          message = `‘${habitName}’ 기상 후 연결을 해제하고 ${toGroup} 옮겼습니다.`;
+        } else {
+          const parentName = plan.previousAfter ? nameById.get(plan.previousAfter) : undefined;
+          message = parentName
+            ? `‘${habitName}’ ‘${parentName}’ 연결을 해제하고 ${toGroup} 옮겼습니다.`
+            : `‘${habitName}’ ${toGroup} 옮겼습니다.`;
+        }
+      } else if (plan.groupChanged) {
+        message = `‘${habitName}’ ${toGroup} 옮겼습니다.`;
+      } else {
+        const parentName = plan.previousAfter ? (nameById.get(plan.previousAfter) ?? '이전 루틴') : '이전 루틴';
+        message = `‘${parentName}’ 연결을 해제하고 순서를 바꿨습니다.`;
+      }
+      showToast(message, { actionLabel: '실행 취소', onAction: undo });
+    }
   };
 
   const groupInfoOf = (key: HabitTimeOfDay) => HABIT_TIME_GROUPS.find((item) => item.key === key)!;
@@ -168,6 +273,14 @@ export default function HabitOrder() {
       .filter((group) => group.items.length > 0);
   }, [movingHabit, placed, meta, knownIds]);
 
+  const emptyMessage = live.length === 0
+    ? '습관 없음'
+    : kindFilter === 'work'
+      ? '출근하는 날 습관 없음'
+      : kindFilter === 'rest'
+        ? '쉬는 날 습관 없음'
+        : '습관 없음';
+
   return (
     <Screen>
       <Header title="습관 순서" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
@@ -178,6 +291,7 @@ export default function HabitOrder() {
             scrollEventThrottle={16}
             scrollEnabled={scrollEnabled}
             onScroll={onScroll}
+            onScrollBeginDrag={onScrollBeginDrag}
             onLayout={onLayout}
             onContentSizeChange={onContentSizeChange}
             contentContainerStyle={{
@@ -186,36 +300,60 @@ export default function HabitOrder() {
               paddingBottom: insets.bottom + space.xxl,
               gap: space.md,
             }}>
-            {groups.length ? groups.map((group) => {
-              const info = groupInfoOf(group.key);
-              return (
-                <SectionCard key={group.key} flush title={info.label} titleTone="faint" count={group.entries.length}>
-                  <SortableList
-                    items={group.entries}
-                    keyOf={(entry) => entry.habit.id}
-                    onReorder={(next, moved) => handleGroupReorder(group.key, next, moved)}
-                    renderItem={(entry, index) => {
-                      const infoMeta = meta[entry.habit.id];
-                      const isWake = infoMeta?.after === WAKE;
-                      const parentId = entry.parent ?? (!isWake ? infoMeta?.after : undefined);
+            <View style={styles.kindFilter} accessibilityRole="tablist">
+              {(['all', 'work', 'rest'] as const).map((option) => (
+                <Chip
+                  key={option}
+                  label={option === 'all' ? '전체' : DAY_KIND_LABEL[option]}
+                  selected={kindFilter === option}
+                  accessibilityLabel={option === 'all' ? '모든 습관 보기' : `${DAY_KIND_LABEL[option]} 습관 보기`}
+                  onPress={() => setKindFilter(option)}
+                />
+              ))}
+            </View>
+            {visibleHabitIds.length > 0 ? (
+              <SectionCard flush>
+                <SortableList
+                  items={rows}
+                  keyOf={(row) => row.key}
+                  canDragItem={isDraggableHabitRow}
+                  onReorder={handleReorder}
+                  renderItem={(row, index) => {
+                    if (row.kind === 'header') {
                       return (
-                        <OrderRow
-                          entry={entry}
-                          groupLabel={info.label}
-                          parentName={parentId ? nameById.get(parentId) : undefined}
-                          isWake={isWake}
-                          emoji={habitLook(entry.habit.name, infoMeta).emoji}
-                          index={index}
-                          isLast={index === group.entries.length - 1}
-                          onMovePress={() => setMovingHabit(entry.habit)}
+                        <GroupHeaderRow
+                          group={row.group}
+                          count={groupCounts[row.group]}
+                          isFirst={index === 0}
+                          isLast={index === rows.length - 1}
                         />
                       );
-                    }}
-                  />
-                </SectionCard>
-              );
-            }) : (
-              <Txt variant="body" tone="muted" style={{ paddingVertical: space.xl, paddingHorizontal: space.md }}>습관 없음</Txt>
+                    }
+                    const { entry } = row;
+                    const info = groupInfoOf(entry.group);
+                    const infoMeta = meta[entry.habit.id];
+                    const isWake = infoMeta?.after === WAKE;
+                    const parentId = entry.parent ?? (!isWake ? infoMeta?.after : undefined);
+                    const nextRow = rows[index + 1];
+                    const isLastInGroup = !nextRow || nextRow.kind === 'header';
+                    return (
+                      <OrderRow
+                        entry={entry}
+                        groupLabel={info.label}
+                        parentName={parentId ? nameById.get(parentId) : undefined}
+                        isWake={isWake}
+                        days={infoMeta?.days}
+                        emoji={habitLook(entry.habit.name, infoMeta).emoji}
+                        index={indexInGroup.get(row.key) ?? 0}
+                        isLast={isLastInGroup}
+                        onMovePress={() => setMovingHabit(entry.habit)}
+                      />
+                    );
+                  }}
+                />
+              </SectionCard>
+            ) : (
+              <Txt variant="body" tone="muted" style={{ paddingVertical: space.xl, paddingHorizontal: space.md }}>{emptyMessage}</Txt>
             )}
           </ScrollView>
         </SortScrollContext.Provider>
@@ -307,6 +445,17 @@ export default function HabitOrder() {
 }
 
 const styles = StyleSheet.create({
+  kindFilter: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.sm,
+  },
+  groupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+    paddingHorizontal: space.lg,
+  },
   row: {
     minHeight: 56,
     flexDirection: 'row',

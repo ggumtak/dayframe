@@ -108,8 +108,7 @@ function DragCheckSurface({ run }: { run: number }) {
               <SectionCard>
                 <TodayList
                   entries={entries} model={model} habitDetails={NO_DETAILS} habitDates={DATES} onReorder={onReorder}
-                  onStartSelect={(item: Task) => log(`hold run=${run} key=${item.id}`)}
-                  onHoldHabit={(item: Habit) => log(`hold run=${run} key=${item.id}`)} />
+                  onStartSelect={(item: Task) => log(`hold run=${run} key=${item.id}`)} />
               </SectionCard>
               <SectionCard title="Done" />
               <View style={styles.filler} />

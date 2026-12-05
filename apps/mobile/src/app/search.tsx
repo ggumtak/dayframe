@@ -8,6 +8,7 @@ import {
 import { ScrollView } from 'react-native-gesture-handler';
 
 import { EmptySearch } from '@/components/art';
+import { closeActiveSwipe } from '@/components/SortableList';
 import {
   AppSwitch, Button, Card, Chip, EMPTY_ART, EmptyState, Icon, IconButton, type IconName, Row, safeBack, Screen, SectionCard, Sheet, Txt,
 } from '@/components/ui';
@@ -381,6 +382,10 @@ export default function Search() {
     () => (doneSelecting ? completedEntries.filter((entry) => doneSelectedKeys.has(entry.key)) : []),
     [doneSelecting, completedEntries, doneSelectedKeys],
   );
+  const doneReopenableEntries = useMemo(
+    () => doneSelectedEntries.filter((entry) => !entry.isRecurring),
+    [doneSelectedEntries],
+  );
   const allDoneSelected = doneSelecting && doneSelectedEntries.length === completedEntries.length;
 
   useFocusEffect(useCallback(() => {
@@ -661,7 +666,7 @@ export default function Search() {
 
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView
-          ref={scrollRef} keyboardShouldPersistTaps="handled"
+          ref={scrollRef} onScrollBeginDrag={closeActiveSwipe} keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: openSelection.selecting ? 180 : space.xxl * 2, flexGrow: 1 }}>
           {!active ? (
             <View style={styles.cards}>
@@ -795,7 +800,24 @@ export default function Search() {
           ) : results.length > 0 || completedResults.length > 0 ? (
             <View style={[styles.cards, { padding: 0, paddingTop: 2 }]}>
               {results.length > 0 ? (
-                <SectionCard title={activeTitle} count={results.length}>
+                <SectionCard
+                  title={activeTitle} count={results.length}
+                  action={(
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={openSelection.selecting ? '선택 취소' : '할 일 여러 개 선택'}
+                      hitSlop={8}
+                      onPress={() => {
+                        haptic.tap();
+                        if (openSelection.selecting) openSelection.clear();
+                        else openSelection.enter();
+                      }}
+                      style={({ pressed }) => [styles.doneTextBtn, { opacity: pressed ? 0.6 : 1 }]}>
+                      <Txt variant="caption" tone={openSelection.selecting ? 'accent' : 'faint'} style={styles.doneStrong}>
+                        {openSelection.selecting ? '취소' : '선택'}
+                      </Txt>
+                    </Pressable>
+                  )}>
                   <SearchResultRows model={searchModel} tasks={results} focusedTaskId={cursor.focusedId} matchCues={matchCues} />
                 </SectionCard>
               ) : null}
@@ -806,7 +828,7 @@ export default function Search() {
                       {doneSelecting ? (
                         <>
                           <View style={[styles.doneHeaderLead, styles.doneTitle]}>
-                            <Txt variant="smallStrong" tone="muted" tabular>{doneSelectedEntries.length}개 선택됨</Txt>
+                            <Txt variant="smallStrong" tone="muted" tabular numberOfLines={1}>{doneSelectedEntries.length}개</Txt>
                           </View>
                           <View style={styles.doneSelectActions}>
                             <Pressable
@@ -817,7 +839,21 @@ export default function Search() {
                                 setDoneSelectedKeys(allDoneSelected ? new Set() : new Set(completedEntries.map((entry) => entry.key)));
                               }}
                               style={({ pressed }) => [styles.doneTextBtn, { opacity: pressed ? 0.6 : 1 }]}>
-                              <Txt variant="caption" tone="muted" style={styles.doneStrong}>{allDoneSelected ? '전체 해제' : '전체 선택'}</Txt>
+                              <Txt variant="caption" tone="muted" style={styles.doneStrong}>{allDoneSelected ? '해제' : '전체'}</Txt>
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${doneReopenableEntries.length}개 다시 열기`}
+                              disabled={doneReopenableEntries.length === 0} hitSlop={8}
+                              onPress={() => {
+                                const targets = [...doneReopenableEntries];
+                                setDoneSelectedKeys(null);
+                                completedActions.reopenMany(targets);
+                              }}
+                              style={({ pressed }) => [
+                                styles.doneActionPill,
+                                { backgroundColor: colors.surfaceMuted, opacity: doneReopenableEntries.length === 0 ? 0.45 : pressed ? 0.7 : 1 },
+                              ]}>
+                              <Txt variant="caption" tone="default" style={styles.doneStrong}>다시 열기</Txt>
                             </Pressable>
                             <Pressable
                               accessibilityRole="button" accessibilityLabel={`선택한 완료 기록 ${doneSelectedEntries.length}개 삭제`}
@@ -828,8 +864,8 @@ export default function Search() {
                                 completedActions.remove(targets);
                               }}
                               style={({ pressed }) => [
-                                styles.doneDeletePill,
-                                { backgroundColor: colors.dangerSoft, opacity: doneSelectedEntries.length === 0 ? 0.5 : pressed ? 0.7 : 1 },
+                                styles.doneActionPill,
+                                { backgroundColor: colors.dangerSoft, opacity: doneSelectedEntries.length === 0 ? 0.45 : pressed ? 0.7 : 1 },
                               ]}>
                               <Txt variant="caption" tone="danger" style={styles.doneStrong}>삭제</Txt>
                             </Pressable>
@@ -969,11 +1005,11 @@ const styles = StyleSheet.create({
     marginLeft: space.lg + 22 + space.md, marginRight: space.lg,
     marginTop: -4, paddingBottom: 9,
   },
-  doneHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingRight: space.lg, minHeight: 38 },
+  doneHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingRight: space.lg, minHeight: 38 },
   doneHeaderLead: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0 },
   doneTitle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: space.lg },
-  doneSelectActions: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  doneSelectActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 0 },
   doneTextBtn: { paddingHorizontal: 4, paddingVertical: 6 },
   doneStrong: { fontWeight: '700' },
-  doneDeletePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },
+  doneActionPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },
 });

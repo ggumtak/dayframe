@@ -15,10 +15,11 @@ import {
   useRowBackground,
 } from '@/components/ui';
 import {
-  attachTagByName, nextPosition, useCompletedTasks, useProjects, useSections, useSubtaskProgress, useTags, useTaskActions, useTaskIndex,
+  attachTagByName, nextPosition, useCompletedTasks, useProjects, useSections, useSubtaskProgress, useTags, useTaskIndex,
   useTaskTags,
 } from '@/data/tasks';
 import { AiBreakdownSheet } from '@/features/ai';
+import { copyTasksToClipboard } from '@/features/clipboard/itemClipboard';
 import { orderProjects } from '@/features/drawer/model';
 import { useDrawerOpen } from '@/features/drawer/store';
 import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
@@ -332,7 +333,6 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   const { data: links } = useTaskTags();
   const reminderSettings = useReminderSettings();
   const reminderOverrides = useReminderOverrides();
-  const actions = useTaskActions();
   const flow = useTaskFlow();
 
   const [title, setTitle] = useState(task.title);
@@ -782,20 +782,19 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     });
   };
 
+  const copyToClipboard = () => {
+    const latest = flushEdits();
+    setSheet(null);
+    copyTasksToClipboard([latest], {
+      tagsOf: (targetId) => (targetId === latest.id ? attachedTags.map((t) => t.name) : []),
+      childrenOf: (targetId) => children.get(targetId) ?? [],
+    });
+  };
+
   const duplicateTask = () => {
     const latest = flushEdits();
     setSheet(null);
-    const copyId = flow.duplicate(latest, { openSubtasks: subtasks, completedSubtasks, tagNames: attachedTags.map((t) => t.name) });
-    const count = subtasks.length + completedSubtasks.length;
-    showToast(
-      count
-        ? `‘${latest.title}’${josa(latest.title, '와/과')} 하위 작업 ${count}개를 복제했습니다.`
-        : `‘${latest.title}’${josa(latest.title, '을/를')} 복제했습니다.`,
-      {
-        actionLabel: '실행 취소',
-        onAction: () => actions.remove(copyId),
-      },
-    );
+    flow.duplicate(latest, { openSubtasks: subtasks, completedSubtasks, tagNames: attachedTags.map((t) => t.name) });
   };
 
   const skipRecurrence = () => {
@@ -1458,6 +1457,9 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
               icon="skip-forward" label="이번 반복 건너뛰기"
               onPress={skipRecurrence} />
           ) : null}
+          <Row
+            icon="copy" label="복사" detail="다른 날짜·목록에 붙여넣기"
+            onPress={copyToClipboard} />
           <Row
             icon="copy" label="할 일 복제"
             onPress={duplicateTask} />

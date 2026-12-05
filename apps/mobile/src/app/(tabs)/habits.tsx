@@ -1,11 +1,18 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BackHandler, Pressable, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
+import { SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
 import {
-  Button, Card, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, Sheet, Txt,
+  Button, Card, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, SelectBox,
+  Sheet, Txt, useRowBackground,
 } from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
+import {
+  clipboardSummaryLabel, pasteHabitsFromClipboard, pasteLocationLabel, useItemClipboard,
+} from '@/features/clipboard/itemClipboard';
+import { PasteBanner } from '@/features/clipboard/PasteBanner';
 import { DayKindChip, useDayKindToggle } from '@/features/dayType/DayKindChip';
 import { DayKindCalendarSheet } from '@/features/dayType/DayKindSettings';
 import { DAY_KIND_LABEL, habitApplies } from '@/features/dayType/model';
@@ -15,18 +22,35 @@ import { routineSteps, shownLinks, WAKE } from '@/features/habits/chain';
 import { checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { sharedNameIds, startDateLabel } from '@/features/habits/display';
 import { logsByDate, periodProgress } from '@/features/habits/goal';
+import { HabitBatchBar } from '@/features/habits/HabitBatchBar';
 import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habits/HabitCard';
-import { HABIT_TIME_GROUPS, type HabitTimeOfDay, relinkUnarchivedHabit, useHabitMetaMap } from '@/features/habits/habitMeta';
+import {
+  buildSortableHabitRows, type HabitDragRow, isDraggableHabitRow, resolveHabitDrop,
+} from '@/features/habits/habitDrag';
+import {
+  HABIT_TIME_GROUPS, type HabitTimeOfDay, relinkUnarchivedHabit, setHabitMeta, useHabitMetaMap,
+} from '@/features/habits/habitMeta';
+import { habitOrder } from '@/features/habits/habitOrder';
 import { habitGroups, habitTimeGroup, placeHabits } from '@/features/habits/layout';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
 import { habitDayStatus, type HabitKindFilter, habitsTabView, scheduledOn, weekdaysLabel } from '@/features/habits/schedule';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
+import type { PomodoroSubject } from '@/features/routineRun/durations';
+import {
+  type PomodoroRotationGroup, pomodoroRotations, rotationSummaryLabel,
+} from '@/features/routineRun/rotations';
+import { RotationSheet } from '@/features/routineRun/RotationSheet';
+import { routineRunsAvailable, startRotationRun } from '@/features/routineRun/run';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { toggleSelectAll, toggleSelected } from '@/features/tasks/batchUndo';
+import { syncHabitsInTodayOrder } from '@/features/tasks/todayOrder';
+import { todayOrder } from '@/features/tasks/todayOrderStore';
 import { useMinute } from '@/lib/clock';
 import { deviceTimeZone, logicalToday, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { josa } from '@/lib/josa';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
@@ -34,6 +58,8 @@ import { CARD_INSET, radius, space, useTheme } from '@/theme';
 
 const NO_LOGS: HabitLog[] = [];
 const habitId = (habit: Habit) => habit.id;
+const sameList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((item, index) => item === b[index]);
 
 const ROUTINE_TITLES: Record<HabitTimeOfDay, string> = {
   morning: '아침 루틴',
@@ -41,6 +67,88 @@ const ROUTINE_TITLES: Record<HabitTimeOfDay, string> = {
   evening: '저녁 루틴',
   anytime: '오늘의 루틴',
 };
+
+function HabitGroupHeaderRow({
+  group,
+  count,
+  isFirst,
+  showPaste,
+  canRunRoutine,
+  onPaste,
+  onRunRoutine,
+}: {
+  group: HabitTimeOfDay;
+  count: number;
+  isFirst: boolean;
+  showPaste: boolean;
+  canRunRoutine: boolean;
+  onPaste: (group: HabitTimeOfDay) => void;
+  onRunRoutine: (group: HabitTimeOfDay) => void;
+}) {
+  const { colors } = useTheme();
+  const rowBg = useRowBackground();
+  const info = HABIT_TIME_GROUPS.find((item) => item.key === group)!;
+
+  return (
+    <View
+      style={[
+        styles.groupHeader,
+        {
+          backgroundColor: rowBg,
+          borderTopColor: colors.border,
+          borderTopWidth: isFirst ? 0 : StyleSheet.hairlineWidth,
+          paddingTop: isFirst ? space.xs : space.sm,
+          paddingBottom: count === 0 ? space.sm : space.xs,
+        },
+      ]}>
+      <Icon name={info.icon} size={14} color={count > 0 ? colors.textMuted : colors.textFaint} />
+      <Txt variant="eyebrow" tone={count > 0 ? 'muted' : 'faint'} accessibilityRole="header">{info.label}</Txt>
+      {count > 0 ? (
+        <View style={[styles.groupCountBadge, { backgroundColor: colors.surfaceMuted }]}>
+          <Txt variant="caption" tone="muted" tabular>{count}</Txt>
+        </View>
+      ) : (
+        <Txt variant="meta" tone="faint">비어 있음</Txt>
+      )}
+      <View style={{ flex: 1 }} />
+      {showPaste || canRunRoutine ? (
+        <View style={styles.groupHeaderActions}>
+          {showPaste ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${info.label}에 붙여넣기`}
+              hitSlop={6}
+              onPress={() => onPaste(group)}
+              style={({ pressed }) => [
+                styles.groupPasteBtn,
+                {
+                  borderColor: colors.border,
+                  backgroundColor: pressed ? colors.surfaceMuted : colors.surface,
+                },
+              ]}>
+              <Icon name="clipboard" size={12} color={colors.accentText} />
+              <Txt variant="metaStrong" tone="accent">붙여넣기</Txt>
+            </Pressable>
+          ) : null}
+          {canRunRoutine ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${info.label} 루틴 실행`}
+              hitSlop={8}
+              onPress={() => {
+                haptic.tap();
+                onRunRoutine(group);
+              }}
+              style={({ pressed }) => [styles.runGroupBtn, pressed && { backgroundColor: colors.surfaceMuted }]}>
+              <Icon name="play" size={12} color={colors.accentText} />
+              <Txt variant="smallStrong" tone="accent">루틴</Txt>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
 
 export default function Habits() {
   const { colors } = useTheme();
@@ -50,6 +158,8 @@ export default function Habits() {
   const { data, isLoading, refetch } = useHabits();
   const habitActions = useHabitActions();
   const habitMeta = useHabitMetaMap();
+  const clipboard = useItemClipboard();
+  const savedRotations = pomodoroRotations.useValue();
   const [refreshing, setRefreshing] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
@@ -61,8 +171,19 @@ export default function Habits() {
   const [runnerGroup, setRunnerGroup] = useState<HabitTimeOfDay | null>(null);
   const [latchedRunKey, setLatchedRunKey] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [rotationSheetOpen, setRotationSheetOpen] = useState(false);
+  const [editingRotation, setEditingRotation] = useState<PomodoroRotationGroup | null>(null);
+  const [rotationSeedSubjects, setRotationSeedSubjects] = useState<PomodoroSubject[] | undefined>(undefined);
+  const [activeRotationRun, setActiveRotationRun] = useState<PomodoroRotationGroup | null>(null);
+  const [selectedHabitIds, setSelectedHabitIds] = useState<Set<string> | null>(null);
+  const selecting = selectedHabitIds !== null;
   const scrollRef = useRef<ScrollViewInstance>(null);
   useTabScrollTop('habits', scrollRef);
+  const {
+    context: sortScroll, scrollEnabled, onScroll, onScrollBeginDrag, onLayout, onContentSizeChange,
+  } = useSortScroll(scrollRef, {
+    edgeInsets: { bottom: selecting ? 0 : FAB_CLEARANCE },
+  });
   // Re-renders the cards when the date rolls over, so a check-in always lands on the current day.
   useMinute();
   // 출근 / 쉬는 날 (set on 할 일, here, or in 설정): habits of the other kind of day are listed apart and stay out of
@@ -128,20 +249,20 @@ export default function Habits() {
     [selectedDayKey, weeklySummary],
   );
 
+  const shownSet = useMemo(() => new Set(habits.map((habit) => habit.id)), [habits]);
   // A habit set to start after another is in that habit's group, right after it; never a row of its own elsewhere.
-  const { groups: timeGroups, timed: hasTimeGroups } = useMemo(() => {
-    const shown = new Set(habits.map((habit) => habit.id));
-    return habitGroups(placed, (habit) => shown.has(habit.id));
-  }, [placed, habits]);
+  const { groups: timeGroups, timed: hasTimeGroups } = useMemo(
+    () => habitGroups(placed, (habit) => shownSet.has(habit.id)),
+    [placed, shownSet],
+  );
   const groupedHabits = useMemo(() => {
     if (!hasTimeGroups) {
-      const shown = new Set(habits.map((habit) => habit.id));
       return [{
         key: 'anytime' as HabitTimeOfDay,
         label: '',
         icon: 'clock' as const,
         items: habits,
-        entries: placed.filter((entry) => shown.has(entry.habit.id)),
+        entries: placed.filter((entry) => shownSet.has(entry.habit.id)),
       }];
     }
     return timeGroups.map((group) => ({
@@ -149,7 +270,137 @@ export default function Habits() {
       items: group.items,
       entries: group.entries,
     }));
-  }, [habits, placed, timeGroups, hasTimeGroups]);
+  }, [habits, placed, shownSet, timeGroups, hasTimeGroups]);
+
+  // Unified cross-group rows for direct long-press drag-reorder on the 습관 tab (respects active day-kind filter).
+  const { rows: dragRows } = useMemo(
+    () => buildSortableHabitRows(placed, (habit) => shownSet.has(habit.id), { showAllGroups: hasTimeGroups }),
+    [placed, shownSet, hasTimeGroups],
+  );
+  const prevVisibleHabitIds = useMemo(
+    () => dragRows.filter(isDraggableHabitRow).map((row) => row.entry.habit.id),
+    [dragRows],
+  );
+  const dragGroupMeta = useMemo(() => {
+    const counts: Record<HabitTimeOfDay, number> = { morning: 0, afternoon: 0, evening: 0, anytime: 0 };
+    const ids: Record<HabitTimeOfDay, Set<string>> = {
+      morning: new Set(),
+      afternoon: new Set(),
+      evening: new Set(),
+      anytime: new Set(),
+    };
+    for (const row of dragRows) {
+      if (row.kind !== 'habit') continue;
+      counts[row.entry.group] += 1;
+      ids[row.entry.group].add(row.entry.habit.id);
+    }
+    return { counts, ids };
+  }, [dragRows]);
+
+  const groupHasOpenHabits = (group: HabitTimeOfDay) =>
+    dragRows.some((row) => row.kind === 'habit' && row.entry.group === group && !isSettledToday(row.entry.habit));
+
+  const handleHabitDragReorder = (nextRows: HabitDragRow<Habit>[], moved: HabitDragRow<Habit>) => {
+    const prevHabitOrder = habitOrder.get();
+    const prevTodayOrder = todayOrder.get();
+    const allLiveIds = placed.map((entry) => entry.habit.id);
+    const plan = resolveHabitDrop(nextRows, moved, habitMeta, prevVisibleHabitIds, prevHabitOrder, allLiveIds);
+    if (!plan) return;
+
+    haptic.light();
+    if (plan.nextMetaPatch) {
+      setHabitMeta(plan.habitId, plan.nextMetaPatch);
+    }
+    const included = new Set(plan.nextOrder);
+    const trailing = (data ?? []).filter((habit) => !included.has(habit.id)).map((habit) => habit.id);
+    habitOrder.set([...plan.nextOrder, ...trailing]);
+    todayOrder.set((order) => {
+      const next = syncHabitsInTodayOrder(order, plan.nextOrder);
+      return sameList(order, next) ? order : next;
+    });
+
+    if (plan.groupChanged || plan.brokeChain) {
+      const habitName = habitNameById.get(plan.habitId) ?? '';
+      const targetGroupLabel = HABIT_TIME_GROUPS.find((item) => item.key === plan.targetGroup)?.label ?? '';
+      const undo = () => {
+        haptic.light();
+        setHabitMeta(plan.habitId, {
+          timeOfDay: plan.previousTimeOfDay,
+          after: plan.previousAfter,
+        });
+        habitOrder.set(prevHabitOrder);
+        todayOrder.set(prevTodayOrder);
+      };
+      if (plan.groupChanged) {
+        showToast(
+          `‘${habitName}’ 시간대를 ${targetGroupLabel}${josa(targetGroupLabel, '으로/로')} 옮겼습니다.`,
+          { actionLabel: '실행 취소', onAction: undo },
+        );
+      } else if (plan.brokeChain) {
+        const parentName = plan.previousAfter
+          ? (plan.previousAfter === WAKE ? '기상 후' : (habitNameById.get(plan.previousAfter) ?? '이전 루틴'))
+          : '이전 루틴';
+        showToast(
+          `‘${parentName}’ 연결을 해제하고 순서를 바꿨습니다.`,
+          { actionLabel: '실행 취소', onAction: undo },
+        );
+      }
+    }
+  };
+
+  const pasteLoc = pasteLocationLabel({ dayKindFilter: kindFilter });
+  const pasteHabits = useCallback((targetTimeOfDay?: HabitTimeOfDay) => {
+    pasteHabitsFromClipboard(
+      { timeOfDay: targetTimeOfDay, dayKindFilter: kindFilter, timezone: deviceTimeZone() },
+      {
+        create: habitActions.create,
+        remove: habitActions.remove,
+        locationLabel: pasteLocationLabel({ timeOfDay: targetTimeOfDay, dayKindFilter: kindFilter }),
+      },
+    );
+  }, [kindFilter, habitActions.create, habitActions.remove]);
+
+  const openNewRotation = useCallback((subjects?: PomodoroSubject[]) => {
+    setEditingRotation(null);
+    setRotationSeedSubjects(subjects);
+    setRotationSheetOpen(true);
+  }, []);
+
+  const openEditRotation = useCallback((group: PomodoroRotationGroup) => {
+    haptic.tap();
+    setEditingRotation(group);
+    setRotationSeedSubjects(undefined);
+    setRotationSheetOpen(true);
+  }, []);
+
+  const closeRotationSheet = useCallback(() => {
+    setRotationSheetOpen(false);
+    setEditingRotation(null);
+    setRotationSeedSubjects(undefined);
+  }, []);
+
+  const launchRotation = useCallback((group: PomodoroRotationGroup) => {
+    if (routineRunsAvailable() && startRotationRun(group)) {
+      haptic.success();
+      return;
+    }
+    haptic.tap();
+    setActiveRotationRun(group);
+  }, []);
+
+  const handleCreateRotationFromSelection = useCallback((selectedActive: Habit[]) => {
+    const subjects: PomodoroSubject[] = selectedActive.map((habit) => {
+      const info = habitMeta[habit.id];
+      const minutes = info?.pomodoro?.focus ?? info?.minutes;
+      return {
+        name: habit.name,
+        habitId: habit.id,
+        ...(minutes !== undefined ? { minutes } : {}),
+        ...(info?.app ? { app: info.app, ...(info.appLabel ? { appLabel: info.appLabel } : {}) } : {}),
+      };
+    });
+    openNewRotation(subjects);
+  }, [habitMeta, openNewRotation]);
 
   // Today's links: each habit follows the nearest of today's habits up its chain (or 기상 후), so a habit of another
   // day (출근 / 쉬는 날, 요일) in the middle of a chain does not cut the rest of it out of the routine (chain.ts).
@@ -216,8 +467,52 @@ export default function Habits() {
   };
 
   const orderedHabits = useMemo(() => groupedHabits.flatMap((group) => group.items), [groupedHabits]);
+
+  useFocusEffect(useCallback(() => {
+    if (!selecting) return undefined;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSelectedHabitIds(null);
+      return true;
+    });
+    return () => back.remove();
+  }, [selecting]));
+  useFocusEffect(useCallback(() => () => setSelectedHabitIds(null), []));
+
+  const enterHabitSelection = useCallback(() => {
+    haptic.tap();
+    if (liveHabits.length === 0 && archived.length > 0) setShowArchived(true);
+    setSelectedHabitIds(new Set());
+  }, [liveHabits.length, archived.length]);
+
+  const clearHabitSelection = useCallback(() => setSelectedHabitIds(null), []);
+  const toggleHabitSelect = useCallback((habit: Habit) => {
+    setSelectedHabitIds((prev) => toggleSelected(prev, habit.id));
+  }, []);
+
+  const visibleSelectableHabits = useMemo(
+    () => (showArchived ? [...orderedHabits, ...resting, ...archived] : [...orderedHabits, ...resting]),
+    [showArchived, orderedHabits, resting, archived],
+  );
+  const selectedHabits = useMemo(() => {
+    if (!selectedHabitIds) return [];
+    const out: Habit[] = [];
+    const seen = new Set<string>();
+    for (const habit of [...orderedHabits, ...resting, ...archived, ...(data ?? [])]) {
+      if (seen.has(habit.id)) continue;
+      seen.add(habit.id);
+      if (selectedHabitIds.has(habit.id)) out.push(habit);
+    }
+    return out;
+  }, [selectedHabitIds, orderedHabits, resting, archived, data]);
+  const allVisibleSelected = visibleSelectableHabits.length > 0
+    && visibleSelectableHabits.every((habit) => selectedHabitIds?.has(habit.id));
+  const toggleSelectAllHabits = useCallback(() => {
+    haptic.tap();
+    setSelectedHabitIds((prev) => toggleSelectAll(prev, visibleSelectableHabits.map((habit) => habit.id)));
+  }, [visibleSelectableHabits]);
+
   const cursor = useListCursor(orderedHabits, habitId, {
-    enabled: isFocused,
+    enabled: isFocused && !selecting,
     scrollRef,
     estimatedRowHeight: 132,
     headerOffset: 150,
@@ -268,6 +563,12 @@ export default function Habits() {
         if (!event.repeat) {
           void refresh();
           showToast('새로고침했습니다.');
+        }
+        return true;
+      }
+      if (matchesCombo(event, 'v')) {
+        if (!event.repeat && (liveHabits.length > 0 || archived.length > 0)) {
+          enterHabitSelection();
         }
         return true;
       }
@@ -328,7 +629,10 @@ export default function Habits() {
 
       return false;
     },
-    { priority: KEY_PRIORITY.screen, enabled: isFocused && !kbdMenuHabit && !runnerVisible && !menuOpen && !dayKindsOpen },
+    {
+      priority: KEY_PRIORITY.screen,
+      enabled: isFocused && !selecting && !kbdMenuHabit && !runnerVisible && !activeRotationRun && !rotationSheetOpen && !menuOpen && !dayKindsOpen,
+    },
   );
 
   const quickUnarchive = (habit: Habit) => {
@@ -363,28 +667,48 @@ export default function Habits() {
         right={(
           <View style={styles.headerActions}>
             {placed.length > 1 ? (
-              <IconButton name="sliders" label="습관 순서" onPress={() => router.push('/habit-order')} color={colors.textMuted} />
+              <IconButton
+                name="sliders"
+                label="습관 순서"
+                onPress={() => router.push({ pathname: '/habit-order', params: { kind: kindFilter } })}
+                color={colors.textMuted}
+              />
             ) : null}
-            <IconButton name="more-horizontal" label="습관 메뉴" onPress={() => setMenuOpen(true)} color={colors.textMuted} />
+            <IconButton
+              name="more-horizontal"
+              label="습관 메뉴"
+              onPress={() => setMenuOpen(true)}
+              color={selecting ? colors.accentText : colors.textMuted}
+            />
             <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
           </View>
         )} />
       {isLoading ? <Loading /> : (
-        <ScrollView
-          ref={scrollRef}
-          contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, paddingBottom: FAB_CLEARANCE, gap: space.md, flexGrow: 1 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
-          <View style={styles.kindFilter} accessibilityRole="tablist">
-            {(['all', 'work', 'rest'] as const).map((option) => (
-              <Chip
-                key={option} label={option === 'all' ? '전체' : DAY_KIND_LABEL[option]} selected={kindFilter === option}
-                accessibilityLabel={option === 'all' ? '모든 습관 보기' : DAY_KIND_LABEL[option] + ' 습관 보기'}
-                onPress={() => {
-                  haptic.tap();
-                  setKindFilter(option);
-                }} />
-            ))}
-          </View>
+        <SortScrollContext.Provider value={sortScroll}>
+          <ScrollView
+            ref={scrollRef}
+            scrollEventThrottle={16}
+            scrollEnabled={scrollEnabled}
+            onScroll={onScroll}
+            onScrollBeginDrag={onScrollBeginDrag}
+            onLayout={onLayout}
+            onContentSizeChange={onContentSizeChange}
+            contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, paddingBottom: selecting ? 180 : FAB_CLEARANCE, gap: space.md, flexGrow: 1 }}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} enabled={scrollEnabled} tintColor={colors.accent} colors={[colors.accent]} />}>
+            <View style={styles.kindFilter} accessibilityRole="tablist">
+              {(['all', 'work', 'rest'] as const).map((option) => (
+                <Chip
+                  key={option} label={option === 'all' ? '전체' : DAY_KIND_LABEL[option]} selected={kindFilter === option}
+                  accessibilityLabel={option === 'all' ? '모든 습관 보기' : DAY_KIND_LABEL[option] + ' 습관 보기'}
+                  onPress={() => {
+                    haptic.tap();
+                    setKindFilter(option);
+                  }} />
+              ))}
+            </View>
+            {!selecting ? (
+              <PasteBanner accept="habits" flush locationLabel={pasteLoc} onPaste={() => pasteHabits()} />
+            ) : null}
           {kept.length ? (
             <>
               <Card style={styles.weekStrip}>
@@ -488,47 +812,99 @@ export default function Habits() {
                 ) : null}
               </Card>
 
-              {habits.length ? groupedHabits.map((group) => {
-                const groupIds = new Set(group.items.map((habit) => habit.id));
-                const hasOpen = group.items.some((habit) => !isSettledToday(habit));
-                const runAction = hasTimeGroups && hasOpen ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`${group.label} 루틴 실행`}
-                    hitSlop={8}
-                    onPress={() => {
-                      haptic.tap();
-                      setRunnerGroup(group.key);
-                    }}
-                    style={({ pressed }) => [styles.runGroupBtn, pressed && { backgroundColor: colors.surfaceMuted }]}>
-                    <Icon name="play" size={12} color={colors.accentText} />
-                    <Txt variant="smallStrong" tone="accent">루틴</Txt>
-                  </Pressable>
-                ) : undefined;
-                return (
-                  <SectionCard
-                    key={group.key}
-                    flush
-                    title={hasTimeGroups ? group.label : undefined}
-                    titleTone="faint"
-                    action={runAction}>
-                    {group.entries.map((entry, index) => {
-                      const habit = entry.habit;
-                      const info = habitMeta[habit.id];
-                      const directParentId = entry.parent ?? (info?.after && info.after !== WAKE ? info.after : undefined);
-                      const indented = !!entry.parent && groupIds.has(entry.parent);
-                      return (
-                        <HabitCard
-                          key={habit.id} habit={habit} logs={details.get(habit.id)?.logs ?? NO_LOGS} stats={details.get(habit.id)?.stats}
-                          meta={info} date={habitDateFor(habit)} focused={cursor.focusedId === habit.id}
-                          isLast={index === group.entries.length - 1} sharedName={sharedNames.has(habit.id)}
-                          parentName={directParentId ? habitNameById.get(directParentId) : undefined}
-                          indented={indented} />
-                      );
-                    })}
+              {habits.length ? (
+                selecting ? groupedHabits.map((group) => {
+                  const groupIds = new Set(group.items.map((habit) => habit.id));
+                  return (
+                    <SectionCard
+                      key={group.key}
+                      flush
+                      title={hasTimeGroups ? group.label : undefined}
+                      titleTone="faint">
+                      {group.entries.map((entry, index) => {
+                        const habit = entry.habit;
+                        const info = habitMeta[habit.id];
+                        const directParentId = entry.parent ?? (info?.after && info.after !== WAKE ? info.after : undefined);
+                        const indented = !!entry.parent && groupIds.has(entry.parent);
+                        return (
+                          <HabitCard
+                            key={habit.id} habit={habit} logs={details.get(habit.id)?.logs ?? NO_LOGS} stats={details.get(habit.id)?.stats}
+                            meta={info} date={habitDateFor(habit)} focused={cursor.focusedId === habit.id}
+                            isLast={index === group.entries.length - 1} sharedName={sharedNames.has(habit.id)}
+                            parentName={directParentId ? habitNameById.get(directParentId) : undefined}
+                            indented={indented}
+                            selectable
+                            selected={selectedHabitIds?.has(habit.id)}
+                            onToggleSelect={toggleHabitSelect} />
+                        );
+                      })}
+                    </SectionCard>
+                  );
+                }) : (
+                  <SectionCard flush>
+                    <SortableList
+                      items={dragRows}
+                      keyOf={(row) => row.key}
+                      canDragItem={isDraggableHabitRow}
+                      onReorder={handleHabitDragReorder}
+                      renderItem={(row, index) => {
+                        if (row.kind === 'header') {
+                          return (
+                            <HabitGroupHeaderRow
+                              group={row.group}
+                              count={dragGroupMeta.counts[row.group]}
+                              isFirst={index === 0}
+                              showPaste={clipboard?.kind === 'habits'}
+                              canRunRoutine={groupHasOpenHabits(row.group)}
+                              onPaste={pasteHabits}
+                              onRunRoutine={(group) => setRunnerGroup(group)}
+                            />
+                          );
+                        }
+                        const { entry } = row;
+                        const habit = entry.habit;
+                        const info = habitMeta[habit.id];
+                        const groupIds = dragGroupMeta.ids[entry.group];
+                        const directParentId = entry.parent ?? (info?.after && info.after !== WAKE ? info.after : undefined);
+                        const indented = !!entry.parent && groupIds.has(entry.parent);
+                        return (
+                          <HabitCard
+                            part="header"
+                            habit={habit}
+                            logs={details.get(habit.id)?.logs ?? NO_LOGS}
+                            stats={details.get(habit.id)?.stats}
+                            meta={info}
+                            date={habitDateFor(habit)}
+                            focused={cursor.focusedId === habit.id}
+                            sharedName={sharedNames.has(habit.id)}
+                            parentName={directParentId ? habitNameById.get(directParentId) : undefined}
+                            indented={indented}
+                          />
+                        );
+                      }}
+                      renderDetail={(row, index) => {
+                        if (row.kind === 'header') return null;
+                        const { entry } = row;
+                        const habit = entry.habit;
+                        const nextRow = dragRows[index + 1];
+                        const isLastInGroupOrList = !nextRow || nextRow.kind === 'header';
+                        return (
+                          <HabitCard
+                            part="weekStrip"
+                            habit={habit}
+                            logs={details.get(habit.id)?.logs ?? NO_LOGS}
+                            stats={details.get(habit.id)?.stats}
+                            meta={habitMeta[habit.id]}
+                            date={habitDateFor(habit)}
+                            focused={cursor.focusedId === habit.id}
+                            isLast={isLastInGroupOrList}
+                          />
+                        );
+                      }}
+                    />
                   </SectionCard>
-                );
-              }) : (
+                )
+              ) : (
                 <Card style={styles.quietEmpty}>
                   <Icon name={dayKind === 'rest' ? 'coffee' : 'calendar'} size={16} color={colors.textFaint} />
                   <Txt variant="small" tone="muted" style={{ flex: 1 }}>
@@ -546,20 +922,131 @@ export default function Habits() {
               title={`${DAY_KIND_LABEL[kindFilter === 'all' ? dayKind : kindFilter]} 습관 없음`}
               action={<Button label="전체 보기" kind="ghost" onPress={() => setKindFilter('all')} />} />
           )}
+          {!selecting && savedRotations.length > 0 ? (
+            <SectionCard
+              flush
+              title="번갈아 뽀모도로"
+              titleTone="faint"
+              count={savedRotations.length}
+              action={(
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="번갈아 뽀모도로 추가"
+                  hitSlop={8}
+                  onPress={() => {
+                    haptic.tap();
+                    openNewRotation();
+                  }}
+                  style={({ pressed }) => [styles.runGroupBtn, pressed && { backgroundColor: colors.surfaceMuted }]}>
+                  <Icon name="plus" size={13} color={colors.accentText} />
+                  <Txt variant="smallStrong" tone="accent">추가</Txt>
+                </Pressable>
+              )}>
+              {savedRotations.map((group, index) => (
+                <View
+                  key={group.id}
+                  style={[
+                    styles.rotationRow,
+                    {
+                      borderBottomColor: colors.border,
+                      borderBottomWidth: index === savedRotations.length - 1 ? 0 : StyleSheet.hairlineWidth,
+                    },
+                  ]}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${group.name} 편집, ${rotationSummaryLabel(group)}`}
+                    onPress={() => openEditRotation(group)}
+                    style={({ pressed }) => [styles.rotationMain, pressed && { opacity: 0.7 }]}>
+                    <View style={[styles.rotationIconWrap, { backgroundColor: colors.accentSoft }]}>
+                      <Icon name="repeat" size={16} color={colors.accentText} />
+                    </View>
+                    <View style={styles.rotationText}>
+                      <Txt variant="bodyStrong" numberOfLines={1}>{group.name}</Txt>
+                      <Txt variant="meta" tone="muted" numberOfLines={1}>{rotationSummaryLabel(group)}</Txt>
+                    </View>
+                  </Pressable>
+                  <View style={styles.rotationActions}>
+                    <IconButton
+                      name="sliders"
+                      label={`${group.name} 편집`}
+                      size={16}
+                      color={colors.textMuted}
+                      onPress={() => openEditRotation(group)}
+                      style={styles.rotationEditBtn}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${group.name} 시작`}
+                      hitSlop={6}
+                      onPress={() => launchRotation(group)}
+                      style={({ pressed }) => [
+                        styles.rotationPlayBtn,
+                        {
+                          borderColor: colors.accent,
+                          backgroundColor: pressed ? colors.accentSoft : colors.surface,
+                        },
+                      ]}>
+                      <Icon name="play" size={12} color={colors.accentText} />
+                      <Txt variant="metaStrong" tone="accent">시작</Txt>
+                    </Pressable>
+                  </View>
+                </View>
+              ))}
+            </SectionCard>
+          ) : null}
           {resting.length ? (
             <SectionCard flush title={restingTitle} titleTone="faint" count={resting.length}>
-              <View style={styles.cardRows}>
-                {resting.map((habit) => (
-                  <Row
-                    key={habit.id} icon={offByWeekday(habit) ? 'calendar' : dayKind === 'work' ? 'coffee' : 'briefcase'} label={habit.name}
-                    detail={[
+              {selecting ? (
+                <View>
+                  {resting.map((habit) => {
+                    const isSelected = !!selectedHabitIds?.has(habit.id);
+                    const detail = [
                       sharedNames.has(habit.id) ? startDateLabel(habit.start_date, Number(todayKey.slice(0, 4))) : '',
                       weekdaysLabel(habitMeta[habit.id]?.weekdays, prefs.startOfWeek),
-                    ].filter(Boolean).join(' · ') || undefined}
-                    trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
-                    onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
-                ))}
-              </View>
+                    ].filter(Boolean).join(' · ') || undefined;
+                    return (
+                      <Pressable
+                        key={habit.id}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: isSelected }}
+                        accessibilityLabel={detail ? `${habit.name}, ${detail}` : habit.name}
+                        onPress={() => {
+                          haptic.tap();
+                          toggleHabitSelect(habit);
+                        }}
+                        style={({ pressed }) => [
+                          styles.selectableRow,
+                          {
+                            backgroundColor: isSelected
+                              ? colors.accentSoft
+                              : pressed
+                                ? colors.surfaceMuted
+                                : 'transparent',
+                          },
+                        ]}>
+                        <SelectBox selected={isSelected} size={22} />
+                        <Txt variant="body" numberOfLines={1} style={styles.selectableLabel}>{habit.name}</Txt>
+                        {detail ? (
+                          <Txt variant="small" tone="muted" numberOfLines={1} style={styles.selectableDetail}>{detail}</Txt>
+                        ) : null}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : (
+                <View style={styles.cardRows}>
+                  {resting.map((habit) => (
+                    <Row
+                      key={habit.id} icon={offByWeekday(habit) ? 'calendar' : dayKind === 'work' ? 'coffee' : 'briefcase'} label={habit.name}
+                      detail={[
+                        sharedNames.has(habit.id) ? startDateLabel(habit.start_date, Number(todayKey.slice(0, 4))) : '',
+                        weekdaysLabel(habitMeta[habit.id]?.weekdays, prefs.startOfWeek),
+                      ].filter(Boolean).join(' · ') || undefined}
+                      trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                      onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
+                  ))}
+                </View>
+              )}
             </SectionCard>
           ) : null}
           {archived.length ? (
@@ -578,36 +1065,84 @@ export default function Habits() {
                 </Pressable>
               )}>
               {showArchived ? (
-                <View style={styles.cardRows}>
-                  {archived.map((habit) => (
-                    <Row
-                      key={habit.id} icon="archive" label={habit.name}
-                      detail={(habit.cadence === 'daily' ? '매일 ' : '매주 ') + habit.target_count + '회'}
-                      trailing={(
+                selecting ? (
+                  <View>
+                    {archived.map((habit) => {
+                      const isSelected = !!selectedHabitIds?.has(habit.id);
+                      const detail = (habit.cadence === 'daily' ? '매일 ' : '매주 ') + habit.target_count + '회';
+                      return (
                         <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`${habit.name} 보관 해제`}
-                          hitSlop={6}
-                          onPress={() => quickUnarchive(habit)}
+                          key={habit.id}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: isSelected }}
+                          accessibilityLabel={`${habit.name}, ${detail}`}
+                          onPress={() => {
+                            haptic.tap();
+                            toggleHabitSelect(habit);
+                          }}
                           style={({ pressed }) => [
-                            styles.unarchiveBtn,
+                            styles.selectableRow,
                             {
-                              borderColor: colors.border,
-                              backgroundColor: pressed ? colors.surfaceMuted : 'transparent',
+                              backgroundColor: isSelected
+                                ? colors.accentSoft
+                                : pressed
+                                  ? colors.surfaceMuted
+                                  : 'transparent',
                             },
                           ]}>
-                          <Icon name="rotate-ccw" size={12} color={colors.accentText} />
-                          <Txt variant="metaStrong" tone="accent">보관 해제</Txt>
+                          <SelectBox selected={isSelected} size={22} />
+                          <Txt variant="body" numberOfLines={1} style={styles.selectableLabel}>{habit.name}</Txt>
+                          <Txt variant="small" tone="muted" numberOfLines={1} style={styles.selectableDetail}>{detail}</Txt>
                         </Pressable>
-                      )}
-                      onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
-                  ))}
-                </View>
+                      );
+                    })}
+                  </View>
+                ) : (
+                  <View style={styles.cardRows}>
+                    {archived.map((habit) => (
+                      <Row
+                        key={habit.id} icon="archive" label={habit.name}
+                        detail={(habit.cadence === 'daily' ? '매일 ' : '매주 ') + habit.target_count + '회'}
+                        trailing={(
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`${habit.name} 보관 해제`}
+                            hitSlop={6}
+                            onPress={() => quickUnarchive(habit)}
+                            style={({ pressed }) => [
+                              styles.unarchiveBtn,
+                              {
+                                borderColor: colors.border,
+                                backgroundColor: pressed ? colors.surfaceMuted : 'transparent',
+                              },
+                            ]}>
+                            <Icon name="rotate-ccw" size={12} color={colors.accentText} />
+                            <Txt variant="metaStrong" tone="accent">보관 해제</Txt>
+                          </Pressable>
+                        )}
+                        onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
+                    ))}
+                  </View>
+                )
               ) : null}
             </SectionCard>
           ) : null}
-        </ScrollView>
+          </ScrollView>
+        </SortScrollContext.Provider>
       )}
+
+      {selecting ? (
+        <HabitBatchBar
+          selected={selectedHabits}
+          allHabits={data ?? []}
+          details={details}
+          totalCount={visibleSelectableHabits.length}
+          allSelected={allVisibleSelected}
+          onSelectAll={toggleSelectAllHabits}
+          onCancel={clearHabitSelection}
+          onCreateRotation={handleCreateRotationFromSelection}
+        />
+      ) : null}
 
       <HabitAdjustSheet
         visible={!!kbdMenuHabit}
@@ -620,15 +1155,48 @@ export default function Habits() {
       <DayKindCalendarSheet visible={dayKindsOpen} onClose={() => setDayKindsOpen(false)} initial={nowDay} />
 
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
+        {clipboard?.kind === 'habits' ? (
+          <Row
+            icon="clipboard"
+            label={`${clipboardSummaryLabel(clipboard)} 붙여넣기`}
+            detail={pasteLoc || undefined}
+            onPress={() => fromMenu(() => pasteHabits())}
+          />
+        ) : null}
+        {selecting || liveHabits.length > 0 || archived.length > 0 ? (
+          <Row
+            icon="check-square"
+            label={selecting ? '선택 취소' : '여러 개 선택'}
+            onPress={() => fromMenu(() => {
+              if (selecting) {
+                haptic.tap();
+                clearHabitSelection();
+              } else {
+                enterHabitSelection();
+              }
+            })}
+          />
+        ) : null}
         <Row icon="grid" label="한눈에 보기" onPress={() => fromMenu(() => router.push('/habit/overview'))} />
         <Row icon="star" label="습관 갤러리" onPress={() => fromMenu(() => router.push('/routines'))} />
-        {placed.length > 1 ? <Row icon="sliders" label="순서 바꾸기" onPress={() => fromMenu(() => router.push('/habit-order'))} /> : null}
-        {hasWakeRoutine || routineGroups.length ? (
-          <>
-            <Divider />
-            <Txt variant="eyebrow" tone="muted" style={styles.menuHead}>루틴 실행</Txt>
-          </>
+        {placed.length > 1 ? (
+          <Row
+            icon="sliders"
+            label="순서 바꾸기"
+            onPress={() => fromMenu(() => router.push({ pathname: '/habit-order', params: { kind: kindFilter } }))}
+          />
         ) : null}
+        <Divider />
+        <Txt variant="eyebrow" tone="muted" style={styles.menuHead}>루틴 실행</Txt>
+        <Row
+          leading={<Icon name="repeat" size={20} color={colors.accentText} />}
+          label="번갈아 뽀모도로 만들기"
+          detail="습관·과목 교차 집중"
+          onPress={() => fromMenu(() => {
+            haptic.tap();
+            openNewRotation();
+          })}
+        />
         {hasWakeRoutine ? (
           <Row
             leading={<Icon name="sunrise" size={20} color={colors.accentText} />}
@@ -650,6 +1218,14 @@ export default function Habits() {
         ))}
       </Sheet>
 
+      <RotationSheet
+        visible={rotationSheetOpen}
+        onClose={closeRotationSheet}
+        initialGroup={editingRotation}
+        initialSubjects={rotationSeedSubjects}
+        onStart={launchRotation}
+      />
+
       <RoutineRunner
         key={activeRunKey ?? 'idle'}
         group={anchor ? (anchor === WAKE ? 'morning' : habitTimeGroup(anchor, (id) => habitMeta[id], new Set((data ?? []).map((habit) => habit.id)))) : runnerGroup}
@@ -663,6 +1239,15 @@ export default function Habits() {
           if (after || chainRun) router.setParams({ after: undefined, chainRun: undefined });
         }}
       />
+
+      {activeRotationRun ? (
+        <RoutineRunner
+          key={`rotation:${activeRotationRun.id}`}
+          visible
+          rotation={activeRotationRun}
+          onClose={() => setActiveRotationRun(null)}
+        />
+      ) : null}
     </Screen>
   );
 }
@@ -670,12 +1255,91 @@ export default function Habits() {
 const styles = StyleSheet.create({
   kindFilter: { flexDirection: 'row', gap: 6 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  groupHeader: {
+    minHeight: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+    paddingHorizontal: space.lg,
+  },
+  groupCountBadge: {
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 6,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  groupHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+  },
+  groupPasteBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 28,
+    paddingHorizontal: 9,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   runGroupBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 28,
     paddingHorizontal: 8, borderRadius: radius.pill,
   },
+  rotationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.sm,
+    minHeight: 58,
+  },
+  rotationMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+  },
+  rotationIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rotationText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  rotationActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+  },
+  rotationEditBtn: {
+    width: 34,
+    height: 34,
+  },
+  rotationPlayBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 32,
+    paddingHorizontal: 10,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   menuHead: { paddingTop: space.md, paddingBottom: space.xs },
   cardRows: { paddingHorizontal: space.lg },
+  selectableRow: {
+    flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52, paddingHorizontal: space.lg,
+  },
+  selectableLabel: { flex: 1, minWidth: 0 },
+  selectableDetail: { flexShrink: 1, maxWidth: '45%', textAlign: 'right' },
   foldHead: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 40 },
   quietEmpty: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.md },
   unarchiveBtn: {

@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { AiIcon } from '@/components/AiIcon';
 import { Button, Chip, EmptyState, Icon, Loading, safeBack, Txt } from '@/components/ui';
 import { useTasks } from '@/data/tasks';
-import { runAi } from '@/features/ai/client';
+import { type AiResult, runAi } from '@/features/ai/client';
 import { AiErrorView, AiLoading, AiScreen, formatClockMinutes, KeyGate, NoteCard, TimeStepper, Toggle, UsageLine } from '@/features/ai/components';
 import {
   blockChanges, type CheckedPlan, checkPlan, collectCandidates, type PlanTargetDay, planWindowForDay,
@@ -19,9 +19,25 @@ import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { deviceTimeZone, formatDurationMinutes, formatTime, instantFor, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { registerAccountStoreReset } from '@/lib/localStore';
 import type { TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
+
+const PLAN_CHANNEL = 'plan';
+const EMPTY_ID_SET: ReadonlySet<string> = new Set();
+
+interface CachedPlanContext {
+  targetDay: PlanTargetDay;
+  result: AiResult<RawPlan> | null;
+  checked: CheckedPlan | null;
+}
+
+let cachedPlanContext: CachedPlanContext | null = null;
+
+registerAccountStoreReset(() => {
+  cachedPlanContext = null;
+});
 
 /** 하루 계획: open tasks laid out into the day window; "적용" sets their times, with one undo. */
 export default function Plan() {
@@ -31,12 +47,49 @@ export default function Plan() {
   const { data: tasks, isPending } = useTasks();
   const flow = useTaskFlow();
   const prefs = useAiPrefs();
-  const request = useAiRequest<RawPlan>();
-  const [targetDay, setTargetDay] = useState<PlanTargetDay>('today');
-  const [plan, setPlan] = useState<CheckedPlan | null>(null);
-  const [skipped, setSkipped] = useState<Set<string>>(new Set());
-  const [postponedIds, setPostponedIds] = useState<Set<string>>(new Set());
-  const [windowControlsOpen, setWindowControlsOpen] = useState(false);
+  const request = useAiRequest<RawPlan>(PLAN_CHANNEL);
+  const { state } = request;
+  const currentResult = state.status === 'done' ? state.result : null;
+  const [selectedDay, setSelectedDay] = useState<PlanTargetDay>(() => (
+    state.status !== 'idle' && cachedPlanContext ? cachedPlanContext.targetDay : 'today'
+  ));
+  const [skippedState, setSkippedState] = useState<{ result: AiResult<RawPlan> | null; ids: Set<string> }>({
+    result: null, ids: new Set(),
+  });
+  const [postponedState, setPostponedState] = useState<{ result: AiResult<RawPlan> | null; ids: Set<string> }>({
+    result: null, ids: new Set(),
+  });
+  const [windowControlsState, setWindowControlsState] = useState<{ result: AiResult<RawPlan> | null; open: boolean }>({
+    result: null, open: false,
+  });
+
+  const targetDay: PlanTargetDay = state.status !== 'idle' && cachedPlanContext ? cachedPlanContext.targetDay : selectedDay;
+  const plan: CheckedPlan | null = currentResult && cachedPlanContext?.result === currentResult ? cachedPlanContext.checked : null;
+  const skipped = skippedState.result === currentResult ? skippedState.ids : EMPTY_ID_SET;
+  const postponedIds = postponedState.result === currentResult ? postponedState.ids : EMPTY_ID_SET;
+  const windowControlsOpen = windowControlsState.result === currentResult ? windowControlsState.open : false;
+
+  const setSkipped = (updater: Set<string> | ((prev: Set<string>) => Set<string>)) => {
+    setSkippedState((prev) => {
+      const base = prev.result === currentResult ? prev.ids : new Set<string>();
+      const next = typeof updater === 'function' ? updater(base) : updater;
+      return { result: currentResult, ids: next };
+    });
+  };
+  const setPostponedIds = (updater: Set<string> | ((prev: Set<string>) => Set<string>)) => {
+    setPostponedState((prev) => {
+      const base = prev.result === currentResult ? prev.ids : new Set<string>();
+      const next = typeof updater === 'function' ? updater(base) : updater;
+      return { result: currentResult, ids: next };
+    });
+  };
+  const setWindowControlsOpen = (updater: boolean | ((prev: boolean) => boolean)) => {
+    setWindowControlsState((prev) => {
+      const base = prev.result === currentResult ? prev.open : false;
+      const next = typeof updater === 'function' ? updater(base) : updater;
+      return { result: currentResult, open: next };
+    });
+  };
 
   const [nowInstant, setNowInstant] = useState(() => Temporal.Now.instant());
   const now = useMemo(() => nowContext(nowInstant, zone, dayStartHour), [nowInstant, zone, dayStartHour]);
@@ -67,12 +120,12 @@ export default function Plan() {
   const switchTargetDay = (next: PlanTargetDay) => {
     if (next === targetDay) return;
     haptic.tap();
+    cachedPlanContext = null;
     request.cancel();
-    setTargetDay(next);
-    setPlan(null);
-    setSkipped(new Set());
-    setPostponedIds(new Set());
-    setWindowControlsOpen(false);
+    setSelectedDay(next);
+    setSkippedState({ result: null, ids: new Set() });
+    setPostponedState({ result: null, ids: new Set() });
+    setWindowControlsState({ result: null, open: false });
     setNowInstant(Temporal.Now.instant());
   };
 
@@ -93,20 +146,22 @@ export default function Plan() {
       showToast('오늘 남은 시간이 부족합니다. 종료 시간을 늘리거나 내일 계획을 세워 보세요.');
       return;
     }
-    setSkipped(new Set());
-    setPostponedIds(new Set());
+    setSelectedDay(day);
+    setSkippedState({ result: null, ids: new Set() });
+    setPostponedState({ result: null, ids: new Set() });
     const dateForPlan = day === 'tomorrow'
       ? logicalToday(zone, dayStartHour, instant).add({ days: 1 })
       : logicalToday(zone, dayStartHour, instant);
     const targetDateLabel = day === 'tomorrow' ? `${dateForPlan.toString()} (내일)` : undefined;
-    const result = await request.run((signal) => runAi({
-      feature: 'plan', system: PLAN_SYSTEM, user: planUser(currentNow, askedWindow, asked, targetDateLabel),
-      schema: planSchema(asked.map((candidate) => candidate.id)), effort: 'medium', signal,
-    }));
-    if (result) {
-      setPlan(checkPlan(result.data, asked, askedWindow));
-      setWindowControlsOpen(false);
-    }
+    cachedPlanContext = { targetDay: day, result: null, checked: null };
+    await request.run(async (signal) => {
+      const res = await runAi({
+        feature: 'plan', system: PLAN_SYSTEM, user: planUser(currentNow, askedWindow, asked, targetDateLabel),
+        schema: planSchema(asked.map((candidate) => candidate.id)), effort: 'medium', signal,
+      });
+      cachedPlanContext = { targetDay: day, result: res, checked: checkPlan(res.data, asked, askedWindow) };
+      return res;
+    });
   };
 
   const chosen = plan?.blocks.filter((block) => !skipped.has(block.candidate.id) && liveOpenById.has(block.candidate.id)) ?? [];
@@ -155,6 +210,8 @@ export default function Plan() {
     showToast(`할 일 ${appliedCount}개의 일정을 반영했습니다.`, {
       actionLabel: '실행 취소', onAction: () => undo.forEach((step) => step()),
     });
+    cachedPlanContext = null;
+    request.reset();
     safeBack();
   };
 
@@ -186,7 +243,6 @@ export default function Plan() {
     });
   };
 
-  const { state } = request;
   const preview = state.status === 'done' && plan;
 
   const noRoomRecovery = !span && targetDay === 'today' ? (
@@ -236,7 +292,10 @@ export default function Plan() {
     body = (
       <AiLoading
         message={targetDay === 'tomorrow' ? '내일 시간에 할 일을 배치하고 있습니다' : '오늘 남은 시간에 할 일을 배치하고 있습니다'}
-        onCancel={request.cancel}
+        onCancel={() => {
+          cachedPlanContext = null;
+          request.cancel();
+        }}
       />
     );
   } else if (state.status === 'error') {
@@ -245,7 +304,13 @@ export default function Plan() {
         kind={state.kind}
         detail={state.detail}
         onRetry={() => void propose()}
-        secondaryAction={{ label: '시간 설정으로 돌아가기', onPress: () => request.reset() }}
+        secondaryAction={{
+          label: '시간 설정으로 돌아가기',
+          onPress: () => {
+            cachedPlanContext = null;
+            request.reset();
+          },
+        }}
       />
     );
   } else if (preview) {

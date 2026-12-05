@@ -4,8 +4,7 @@ import { useCallback, useMemo } from 'react';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { cleanupDeletedHabit, relinkArchivedHabit } from '@/features/habits/habitMeta';
 import { habitOrder, orderByIds } from '@/features/habits/habitOrder';
-import { openChain } from '@/features/habits/openChain';
-import { dayTarget, periodProgress, periodStart } from '@/features/habits/goal';
+import { periodProgress, periodStart } from '@/features/habits/goal';
 import { api, ApiFailure } from '@/lib/api';
 import { useMinute } from '@/lib/clock';
 import { deviceTimeZone, logicalToday, Temporal } from '@/lib/dates';
@@ -184,17 +183,9 @@ export function useHabitActions() {
       cleanupDeletedHabit(id, all.map((habit) => habit.id));
       remove(id);
     },
-    setLog: (vars: SetHabitLogVars, continueChain = true) => {
-      const before = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(vars.habitId)) ?? [];
-      const prevLog = before.find((log) => log.log_date === vars.date);
-      const prevCompleted = prevLog?.status === 'completed' ? prevLog.count : 0;
-      const nextCompleted = vars.status === 'completed' ? vars.count : 0;
+    setLog: (vars: SetHabitLogVars, _continueChain = false) => {
+      void _continueChain;
       setLog(vars);
-      if (continueChain && nextCompleted > prevCompleted) {
-        const habit = queryClient.getQueryData<Habit[]>(keys.habits)?.find((h) => h.id === vars.habitId);
-        if (habit && prevCompleted < dayTarget(habit) && nextCompleted >= dayTarget(habit)
-          && vars.date === logicalToday(habit.timezone, getPersonalPrefs().dayStartHour).toString()) openChain(habit.id);
-      }
     },
   }), [create, update, remove, setLog]);
 }

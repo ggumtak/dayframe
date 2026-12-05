@@ -65,6 +65,7 @@ function ChipGroup<T extends string>({ title, options, value, labels, icons, onC
 export function TodayMenu({
   visible, onClose, view, views, onView, grouping, onGrouping, sort, onSort, onResetManualOrder, habitsPosition, onHabitsPosition, hasHabits,
   onSearch, onPlan, onDefer, onSelect, selecting, onShare, dayLabel = '오늘', estimatedMinutes = 0,
+  pasteLabel, pasteDetail, onPaste,
 }: {
   /** The day 할 일 shows, as a word (오늘, 내일, 12월 5일), for 공유 and duration summary. */
   dayLabel?: string;
@@ -88,10 +89,14 @@ export function TodayMenu({
   onPlan: () => void;
   /** 남은 일 내일로: given on today whenever remaining open tasks exist. */
   onDefer?: () => void;
-  /** 여러 개 선택 / 선택 취소: only given in the list view with something to select. */
+  /** 여러 개 선택 / 선택 취소: given in list or matrix view when there is something to select (or while selecting). */
   onSelect?: () => void;
   selecting: boolean;
   onShare: () => void;
+  /** Context-aware paste row when items are on the in-app clipboard. */
+  pasteLabel?: string;
+  pasteDetail?: string;
+  onPaste?: () => void;
 }) {
   const { colors } = useTheme();
   const [arrangeOpen, setArrangeOpen] = useState(false);
@@ -134,6 +139,9 @@ export function TodayMenu({
           </View>
         ) : null}
         <Row icon="search" label="검색" onPress={run(onSearch)} />
+        {onPaste && pasteLabel ? (
+          <Row icon="clipboard" label={pasteLabel} detail={pasteDetail} onPress={run(onPaste)} />
+        ) : null}
         <Row icon="compass" label="오늘 정리" onPress={run(onPlan)} />
         {onDefer ? <Row icon="moon" label="남은 일 내일로" onPress={run(onDefer)} /> : null}
         {view === 'list' ? (

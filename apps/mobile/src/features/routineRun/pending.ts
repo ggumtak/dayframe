@@ -1,4 +1,4 @@
-import type { DoneStep } from './plan.ts';
+import { type DoneStep, isBreakStepId } from './plan.ts';
 
 /** A stretch shorter than this is not kept as focus time, as with the focus timer. */
 export const MIN_FOCUS_SECONDS = 60;
@@ -37,11 +37,12 @@ export function plannedSeconds(step: DoneStep): number {
   return Math.min(PLANNED_MAX, Math.max(PLANNED_MIN, Math.round(planned)));
 }
 
-/** Adds what the engine just handed over; an entry already held (read again after a restart) is not added twice. */
+/** Adds what the engine just handed over; an entry already held (read again after a restart) is not added twice, and synthetic break steps are ignored. */
 export function addDone(queue: PendingDone[], done: DoneStep[], newId: () => string): PendingDone[] {
   const known = new Set(queue.map((entry) => entry.key));
   const next = [...queue];
   for (const step of done) {
+    if (isBreakStepId(step.id)) continue;
     const key = doneKey(step);
     if (known.has(key)) continue;
     known.add(key);
@@ -75,7 +76,7 @@ export function reconcileCheckpoint(
   return prunePending([...processed, ...initialQueue.slice(currentIndex + 1)], now);
 }
 
-/** Reads the stored queue; anything malformed is dropped. */
+/** Reads the stored queue; anything malformed or synthetic break entries are dropped. */
 export function parsePending(raw: string | null | undefined): PendingDone[] {
   try {
     const value: unknown = JSON.parse(raw ?? '[]');
@@ -83,7 +84,7 @@ export function parsePending(raw: string | null | undefined): PendingDone[] {
     return value.filter((item): item is PendingDone => {
       if (!item || typeof item !== 'object') return false;
       const entry = item as PendingDone;
-      return typeof entry.id === 'string' && typeof entry.key === 'string' && typeof entry.focusId === 'string'
+      return typeof entry.id === 'string' && !isBreakStepId(entry.id) && typeof entry.key === 'string' && typeof entry.focusId === 'string'
         && Number.isFinite(entry.startedAt) && Number.isFinite(entry.endedAt) && Number.isFinite(entry.seconds)
         && typeof entry.checked === 'boolean' && typeof entry.focusStarted === 'boolean'
         && typeof entry.focusDone === 'boolean';

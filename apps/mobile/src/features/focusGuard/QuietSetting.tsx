@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 
-import { Button } from '@/components/ui';
+import { Button, Divider } from '@/components/ui';
 import { dnd } from '@/features/focusDnd/native';
 import { FOCUS_QUIET_OPTIONS } from '@/features/settings/labels';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -78,35 +78,44 @@ export function QuietSetting() {
         ? '방해금지 권한을 허용하면 바로 적용돼요.'
         : DESCRIPTIONS[focusQuiet === 'hide' ? (mirror ? 'mirror' : 'hide') : focusQuiet];
   return (
-    <View style={styles.block}>
+    <View>
       <ChoiceBlock
+        icon="bell-off"
         label="집중 · 루틴 중 알림" options={FOCUS_QUIET_OPTIONS} value={focusQuiet} description={description}
         onChange={(next) => setPersonalPrefs({ focusQuiet: next })} />
       {needsListener ? (
-        <Button
-          label={listening ? '알림 접근 열기' : '알림 접근 허용'} kind="secondary"
-          onPress={() => {
-            try { guard?.openListenerSettings?.(); }
-            catch { showToast('휴대폰 설정의 알림 접근에서 ‘Dayframe 집중 · 루틴 중 알림’을 켜 주세요.'); }
-          }} />
+        <View style={styles.actionWrap}>
+          <Button
+            label={listening ? '알림 접근 열기' : '알림 접근 허용'} kind="secondary"
+            onPress={() => {
+              try { guard?.openListenerSettings?.(); }
+              catch { showToast('휴대폰 설정의 알림 접근에서 ‘Dayframe 집중 · 루틴 중 알림’을 켜 주세요.'); }
+            }} />
+        </View>
       ) : null}
       {!needsListener && needsDnd ? (
-        <Button
-          label="방해금지 권한 허용" kind="secondary"
-          onPress={() => {
-            try { dnd?.openAccessSettings(); }
-            catch { showToast('휴대폰 설정의 ‘방해 금지 접근 허용’에서 Dayframe을 켜 주세요.'); }
-          }} />
+        <View style={styles.actionWrap}>
+          <Button
+            label="방해금지 권한 허용" kind="secondary"
+            onPress={() => {
+              try { dnd?.openAccessSettings(); }
+              catch { showToast('휴대폰 설정의 ‘방해 금지 접근 허용’에서 Dayframe을 켜 주세요.'); }
+            }} />
+        </View>
       ) : null}
       {focusQuiet === 'off' ? null : (
         <>
+          <Divider />
           <ToggleRow
+            icon="pause-circle"
             label="휴식 · 일시정지 중에도 숨기기" value={focusQuietBreaks}
             description={focusQuietBreaks
               ? '휴식과 일시정지(최대 1시간) 중에도 알림을 숨겨요.'
               : '휴식과 일시정지 중에는 알림이 평소대로 와요.'}
             onValueChange={(next) => setPersonalPrefs({ focusQuietBreaks: next })} />
+          <Divider />
           <ToggleRow
+            icon="check-square"
             label="오늘 루틴 완료까지 유지" value={focusQuietUntilRoutinesDone}
             description={focusQuietUntilRoutinesDone
               ? '오늘 예정된 루틴을 다 마칠 때까지 알림 숨김을 유지해요.'
@@ -115,17 +124,21 @@ export function QuietSetting() {
         </>
       )}
       {focusQuiet !== 'off' && guard?.openZenSettings ? (
-        <LinkRow
-          icon="moon" label="휴대폰 방해금지 설정" external
-          onPress={() => {
-            try { guard?.openZenSettings?.(); }
-            catch { showToast('휴대폰 설정에서 방해 금지를 열어 주세요.'); }
-          }} />
+        <>
+          <Divider />
+          <LinkRow
+            icon="moon" label="휴대폰 방해금지 설정" external
+            onPress={() => {
+              try { guard?.openZenSettings?.(); }
+              catch { showToast('휴대폰 설정에서 방해 금지를 열어 주세요.'); }
+            }} />
+        </>
       ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  block: { gap: space.sm },
+  actionWrap: { paddingTop: space.xs, paddingBottom: space.md },
 });
+

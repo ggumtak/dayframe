@@ -37,7 +37,7 @@ export default function Settings() {
     <Screen>
       <Header title="설정" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       <View style={styles.searchWrap}>
-        <View style={[styles.search, { backgroundColor: colors.surfaceMuted }]}>
+        <View style={[styles.search, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
           <Icon name="search" size={16} color={colors.textFaint} />
           <TextInput
             value={query} onChangeText={setQuery} placeholder="설정 검색" placeholderTextColor={colors.textFaint}
@@ -56,7 +56,7 @@ export default function Settings() {
             <Card style={styles.list}>
               {hits.map((hit, index) => (
                 <View key={hit.key}>
-                  {index > 0 ? <Divider inset={32} /> : null}
+                  {index > 0 ? <Divider inset={48} /> : null}
                   <LinkRow icon={hit.icon} label={hit.label} detail={hit.where} href={hit.route as never} />
                 </View>
               ))}
@@ -81,7 +81,7 @@ export default function Settings() {
               <Group title="숨긴 탭">
                 {hidden.map((tab, index) => (
                   <View key={tab}>
-                    {index > 0 ? <Divider inset={32} /> : null}
+                    {index > 0 ? <Divider inset={48} /> : null}
                     <LinkRow icon={TAB_ICONS[tab]} label={TAB_LABELS[tab]} href={`/${tab}` as never} navigate />
                   </View>
                 ))}
@@ -95,7 +95,7 @@ export default function Settings() {
                 <Group key={domain.id} title={domain.title}>
                   {rows.map((screen, index) => (
                     <View key={screen.id}>
-                      {index > 0 ? <Divider inset={32} /> : null}
+                      {index > 0 ? <Divider inset={48} /> : null}
                       <LinkRow icon={screen.icon} label={screen.title} detail={summaries[screen.id]} href={screen.route as never} />
                     </View>
                   ))}
@@ -121,8 +121,8 @@ function ProfileCard() {
       accessibilityRole="button" accessibilityLabel={`${settingsScreen('account').title}, ${email}, ${zone}`}
       onPress={() => router.push('/settings/account')}
       style={({ pressed }) => [styles.profile, { backgroundColor: pressed ? colors.surfaceMuted : colors.surface, borderColor: colors.border }]}>
-      <View style={[styles.avatar, { backgroundColor: colors.surfaceMuted }]}>
-        <Txt variant="bodyStrong">{email ? email[0].toUpperCase() : '?'}</Txt>
+      <View style={[styles.avatar, { backgroundColor: colors.accentSoft }]}>
+        <Txt variant="bodyStrong" tone="accent">{email ? email[0].toUpperCase() : '?'}</Txt>
       </View>
       <View style={{ flex: 1, gap: 2 }}>
         <Txt variant="bodyStrong" numberOfLines={1}>{email || '계정'}</Txt>
@@ -138,8 +138,8 @@ function ProfileCard() {
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <View style={{ gap: space.sm }}>
-      <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ paddingHorizontal: space.xs }}>{title}</Txt>
+    <View style={styles.group}>
+      <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={styles.groupTitle}>{title}</Txt>
       <Card style={styles.list}>{children}</Card>
     </View>
   );
@@ -147,10 +147,15 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 const styles = StyleSheet.create({
   searchWrap: { paddingHorizontal: CARD_INSET, paddingBottom: space.sm },
-  search: { flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.md, paddingLeft: space.md, paddingRight: space.xs, height: 44 },
+  search: {
+    flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth, paddingLeft: space.md, paddingRight: space.xs, height: 44,
+  },
   searchInput: { flex: 1, paddingVertical: 0 },
   clear: { width: 32, height: 32 },
   content: { padding: CARD_INSET, paddingTop: space.xs, gap: space.lg, paddingBottom: space.xxl * 2 },
+  group: { gap: 6 },
+  groupTitle: { paddingHorizontal: space.xs, paddingBottom: 2 },
   list: { paddingVertical: space.xs },
   profile: {
     flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth,

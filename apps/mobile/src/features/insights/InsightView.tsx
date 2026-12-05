@@ -1,12 +1,15 @@
 import * as Clipboard from 'expo-clipboard';
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
-import { Button, Chip, Icon, IconButton, SectionCard, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, Icon, IconButton, type IconName, Row, SectionCard, SelectBox, Sheet, Txt } from '@/components/ui';
 import { useWritingInput } from '@/features/diary/useWritingInput';
+import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
+import { useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { toggleSelectAll, toggleSelected } from '@/features/tasks/batchUndo';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
-import { fontFamily, radius, space, type, useTheme } from '@/theme';
+import { elevation, fontFamily, radius, space, type, useTheme } from '@/theme';
 
 import {
   type Insight, INSIGHT_KIND_LABEL, type InsightKind, MAX_INSIGHT_CHARS, searchInsights, shouldShowInsightSearch, sortInsights,
@@ -22,26 +25,56 @@ function dateLabel(iso: string): string {
   return (sameYear ? '' : `${date.getFullYear()}년 `) + `${date.getMonth() + 1}월 ${date.getDate()}일`;
 }
 
-function InsightRow({ item, isLast, onPress }: { item: Insight; isLast: boolean; onPress: () => void }) {
+function BatchButton({ icon, label, accessibilityLabel, color, disabled, onPress }: {
+  icon: IconName; label: string; accessibilityLabel?: string; color?: string; disabled?: boolean; onPress: () => void;
+}) {
   const { colors } = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [styles.batchBtn, { opacity: disabled ? 0.4 : pressed ? 0.6 : 1 }]}>
+      <Icon name={icon} size={18} color={color ?? colors.textMuted} />
+      <Txt variant="caption" numberOfLines={1} style={{ color: color ?? colors.text }}>{label}</Txt>
+    </Pressable>
+  );
+}
+
+function InsightRow({
+  item, isLast, selectable, selected, onPress,
+}: {
+  item: Insight; isLast: boolean; selectable?: boolean; selected?: boolean; onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole={selectable ? 'checkbox' : 'button'}
+      accessibilityState={selectable ? { checked: !!selected } : undefined}
       accessibilityLabel={`${INSIGHT_KIND_LABEL[item.kind]}: ${item.text}`}
       onPress={onPress}
-      style={({ pressed }) => [styles.item, {
+      style={({ pressed }) => [styles.item, selectable && styles.itemSelectable, {
         borderBottomColor: colors.border,
         borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth,
-        backgroundColor: pressed ? colors.surfaceMuted : 'transparent',
+        backgroundColor: selectable && selected
+          ? colors.accentSoft
+          : pressed
+            ? colors.surfaceMuted
+            : 'transparent',
       }]}>
-      <View style={styles.itemHead}>
-        {item.pinned ? <Icon name="bookmark" size={13} color={colors.accentText} /> : null}
-        <Txt variant="caption" tone={item.kind === 'resolve' ? 'accent' : 'muted'} style={{ fontWeight: '700' }}>
-          {INSIGHT_KIND_LABEL[item.kind]}
-        </Txt>
-        <Txt variant="caption" tone="faint" tabular>{dateLabel(item.createdAt)}</Txt>
+      {selectable ? <SelectBox selected={!!selected} size={22} /> : null}
+      <View style={[styles.itemBody, selectable && styles.itemBodySelectable]}>
+        <View style={styles.itemHead}>
+          {item.pinned ? <Icon name="bookmark" size={13} color={colors.accentText} /> : null}
+          <Txt variant="caption" tone={item.kind === 'resolve' ? 'accent' : 'muted'} style={{ fontWeight: '700' }}>
+            {INSIGHT_KIND_LABEL[item.kind]}
+          </Txt>
+          <Txt variant="caption" tone="faint" tabular>{dateLabel(item.createdAt)}</Txt>
+        </View>
+        <Txt variant="body" numberOfLines={4}>{item.text}</Txt>
       </View>
-      <Txt variant="body" numberOfLines={4}>{item.text}</Txt>
     </Pressable>
   );
 }
@@ -50,8 +83,17 @@ function InsightRow({ item, isLast, onPress }: { item: Insight; isLast: boolean;
  * 일기 > 깨달음: a quick box for a realisation or a resolution worth keeping for years, and the list of them,
  * pinned ones grouped at the top. Tap an entry to view full text, edit, pin, copy or delete it.
  */
-export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInstance | null> }) {
+export function InsightView({
+  scrollRef,
+  selecting = false,
+  onExitSelecting,
+}: {
+  scrollRef: RefObject<ScrollViewInstance | null>;
+  selecting?: boolean;
+  onExitSelecting?: () => void;
+}) {
   const { colors } = useTheme();
+  const { setFabHidden } = useQuickAdd();
   const all = insights.useValue();
   const [kind, setKind] = useState<InsightKind>('insight');
   const draftRef = useRef('');
@@ -60,6 +102,25 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<InsightKind | null>(null);
   const [open, setOpen] = useState<Insight | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [kindSheetOpen, setKindSheetOpen] = useState(false);
+
+  const [prevSelecting, setPrevSelecting] = useState(selecting);
+  if (prevSelecting !== selecting) {
+    setPrevSelecting(selecting);
+    if (!selecting) {
+      setSelectedIds(new Set());
+      setKindSheetOpen(false);
+    } else if (open) {
+      setOpen(null);
+    }
+  }
+
+  useEffect(() => {
+    if (!selecting) return undefined;
+    setFabHidden(true);
+    return () => setFabHidden(false);
+  }, [selecting, setFabHidden]);
 
   const shown = useMemo(
     () => sortInsights(searchInsights(all, query)).filter((item) => !filter || item.kind === filter),
@@ -68,6 +129,130 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
   const pinned = useMemo(() => shown.filter((item) => item.pinned), [shown]);
   const regular = useMemo(() => shown.filter((item) => !item.pinned), [shown]);
   const showSearch = shouldShowInsightSearch(all.length, query);
+
+  const selectedItems = useMemo(
+    () => (selecting ? sortInsights(all).filter((item) => selectedIds.has(item.id)) : []),
+    [selecting, all, selectedIds],
+  );
+  const count = selectedItems.length;
+  const allSelected = shown.length > 0 && shown.every((item) => selectedIds.has(item.id));
+  const allSelectedPinned = count > 0 && selectedItems.every((item) => !!item.pinned);
+  const commonKind: InsightKind | null = count > 0 && selectedItems.every((item) => item.kind === selectedItems[0].kind)
+    ? selectedItems[0].kind
+    : null;
+
+  const exitSelecting = useCallback(() => {
+    setSelectedIds(new Set());
+    setKindSheetOpen(false);
+    onExitSelecting?.();
+  }, [onExitSelecting]);
+
+  const toggleSelect = useCallback((id: string) => {
+    haptic.tap();
+    setSelectedIds((prev) => toggleSelected(prev, id));
+  }, []);
+
+  const toggleAll = useCallback(() => {
+    haptic.tap();
+    setSelectedIds((prev) => toggleSelectAll(prev, shown.map((item) => item.id)));
+  }, [shown]);
+
+  useKeyHandler(
+    (event) => {
+      if (matchesCombo(event, 'escape')) {
+        exitSelecting();
+        return true;
+      }
+      if (event.editing) return false;
+      if (matchesCombo(event, 'mod+a')) {
+        toggleAll();
+        return true;
+      }
+      return false;
+    },
+    { priority: KEY_PRIORITY.screen + 10, enabled: selecting && !kindSheetOpen },
+  );
+
+  const batchPin = () => {
+    if (!count) return;
+    haptic.tap();
+    const nextPinned = !allSelectedPinned;
+    const snapshot = selectedItems.map((item) => ({ id: item.id, pinned: !!item.pinned }));
+    for (const item of selectedItems) {
+      updateInsight(item.id, { pinned: nextPinned });
+    }
+    showToast(
+      nextPinned
+        ? (count === 1 ? '맨 위에 고정했어요.' : `${count}개 고정했어요.`)
+        : (count === 1 ? '고정을 해제했어요.' : `${count}개 고정을 해제했어요.`),
+      {
+        actionLabel: '실행 취소',
+        onAction: () => {
+          haptic.light();
+          for (const entry of snapshot) updateInsight(entry.id, { pinned: entry.pinned });
+        },
+      },
+    );
+    exitSelecting();
+  };
+
+  const batchChangeKind = (nextKind: InsightKind) => {
+    if (!count) return;
+    haptic.tap();
+    const snapshot = selectedItems.map((item) => ({ id: item.id, kind: item.kind }));
+    for (const item of selectedItems) {
+      updateInsight(item.id, { kind: nextKind });
+    }
+    setKindSheetOpen(false);
+    const label = INSIGHT_KIND_LABEL[nextKind];
+    showToast(
+      count === 1 ? `${label}으로 바꿨어요.` : `${count}개를 ${label}으로 바꿨어요.`,
+      {
+        actionLabel: '실행 취소',
+        onAction: () => {
+          haptic.light();
+          for (const entry of snapshot) updateInsight(entry.id, { kind: entry.kind });
+        },
+      },
+    );
+    exitSelecting();
+  };
+
+  const batchCopy = () => {
+    if (!count) return;
+    haptic.tap();
+    const text = selectedItems.length === 1
+      ? selectedItems[0].text
+      : selectedItems.map((item) => `[${INSIGHT_KIND_LABEL[item.kind]}] ${item.text}`).join('\n\n');
+    const doneMessage = count === 1 ? '복사했어요.' : `${count}개 복사했어요.`;
+    void Clipboard.setStringAsync(text)
+      .then(() => showToast(doneMessage))
+      .catch(() => showToast('복사하지 못했어요.', { tone: 'error' }));
+    exitSelecting();
+  };
+
+  const batchDelete = () => {
+    if (!count) return;
+    haptic.warning();
+    const removed: Insight[] = [];
+    for (const item of selectedItems) {
+      const deleted = removeInsight(item.id);
+      if (deleted) removed.push(deleted);
+    }
+    exitSelecting();
+    if (removed.length > 0) {
+      showToast(
+        removed.length === 1 ? '삭제했어요.' : `${removed.length}개 삭제했어요.`,
+        {
+          actionLabel: '실행 취소',
+          onAction: () => {
+            haptic.light();
+            for (const entry of removed) restoreInsight(entry);
+          },
+        },
+      );
+    }
+  };
 
   const save = () => {
     const item = addInsight(kind, draftRef.current);
@@ -82,7 +267,10 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
   return (
     // Same keyboard handling as 생각일기 and 실수노트: the page shrinks above the keyboard so a long draft stays in view.
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-      <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+      <ScrollView
+        ref={scrollRef}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[styles.content, selecting && { paddingBottom: 180 }]}>
         <View style={{ gap: space.sm }}>
           <View style={styles.row}>
             {KINDS.map((value) => (
@@ -140,7 +328,16 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
                   key={item.id}
                   item={item}
                   isLast={index === pinned.length - 1}
-                  onPress={() => { haptic.tap(); setOpen(item); }}
+                  selectable={selecting}
+                  selected={selecting && selectedIds.has(item.id)}
+                  onPress={() => {
+                    if (selecting) {
+                      toggleSelect(item.id);
+                    } else {
+                      haptic.tap();
+                      setOpen(item);
+                    }
+                  }}
                 />
               ))}
             </SectionCard>
@@ -152,7 +349,16 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
                   key={item.id}
                   item={item}
                   isLast={index === regular.length - 1}
-                  onPress={() => { haptic.tap(); setOpen(item); }}
+                  selectable={selecting}
+                  selected={selecting && selectedIds.has(item.id)}
+                  onPress={() => {
+                    if (selecting) {
+                      toggleSelect(item.id);
+                    } else {
+                      haptic.tap();
+                      setOpen(item);
+                    }
+                  }}
                 />
               ))}
             </SectionCard>
@@ -166,8 +372,73 @@ export function InsightView({ scrollRef }: { scrollRef: RefObject<ScrollViewInst
           ) : null}
         </View>
 
-        <InsightSheet item={open} onClose={() => setOpen(null)} />
+        <InsightSheet item={selecting ? null : open} onClose={() => setOpen(null)} />
       </ScrollView>
+
+      {selecting ? (
+        <View
+          style={[
+            styles.batchWrap,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              paddingBottom: space.sm,
+            },
+            elevation(colors, 2),
+          ]}>
+          <View style={styles.batchTopRow}>
+            <Txt variant="smallStrong" tabular>{count}개 선택됨</Txt>
+            <View style={{ flex: 1 }} />
+            <Pressable accessibilityRole="button" hitSlop={8} onPress={toggleAll}>
+              <Txt variant="smallStrong" tone="muted">{allSelected ? '선택 해제' : '전체 선택'}</Txt>
+            </Pressable>
+            <Pressable accessibilityRole="button" hitSlop={8} onPress={exitSelecting} style={{ marginLeft: space.md }}>
+              <Txt variant="smallStrong">닫기</Txt>
+            </Pressable>
+          </View>
+          <View
+            style={[styles.batchActions, { borderTopColor: colors.border, opacity: count ? 1 : 0.45 }]}
+            pointerEvents={count ? 'auto' : 'none'}>
+            <BatchButton
+              icon="bookmark"
+              label={allSelectedPinned ? '고정 해제' : '고정'}
+              onPress={batchPin}
+            />
+            <BatchButton
+              icon="repeat"
+              label="유형 변경"
+              accessibilityLabel="깨달음 또는 다짐으로 유형 변경"
+              onPress={() => {
+                haptic.tap();
+                setKindSheetOpen(true);
+              }}
+            />
+            <BatchButton
+              icon="copy"
+              label="복사"
+              onPress={batchCopy}
+            />
+            <BatchButton
+              icon="trash-2"
+              label="삭제"
+              color={colors.danger}
+              onPress={batchDelete}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      <Sheet visible={selecting && kindSheetOpen} onClose={() => setKindSheetOpen(false)} title="유형 변경">
+        {KINDS.map((value) => (
+          <Row
+            key={value}
+            icon={value === 'resolve' ? 'flag' : 'bookmark'}
+            label={INSIGHT_KIND_LABEL[value]}
+            trailing={commonKind === value ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+            onPress={() => batchChangeKind(value)}
+          />
+        ))}
+      </Sheet>
     </KeyboardAvoidingView>
   );
 }
@@ -282,6 +553,36 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', justifyContent: 'flex-end' },
   compact: { minHeight: 40, paddingHorizontal: space.lg },
   item: { paddingVertical: space.md, paddingHorizontal: space.lg, gap: 6 },
+  itemSelectable: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  itemBody: { gap: 6 },
+  itemBodySelectable: { flex: 1, minWidth: 0 },
   itemHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   sheetActions: { flexDirection: 'row', gap: space.sm, marginTop: space.md },
+  batchWrap: {
+    position: 'absolute',
+    left: space.md,
+    right: space.md,
+    bottom: space.md,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  batchTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: space.lg,
+    paddingVertical: 10,
+  },
+  batchActions: {
+    flexDirection: 'row',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 8,
+  },
+  batchBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    paddingVertical: 4,
+  },
 });

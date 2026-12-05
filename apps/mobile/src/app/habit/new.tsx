@@ -182,11 +182,6 @@ export default function NewHabit() {
           </Card>
 
           <Card style={{ gap: space.md }}>
-            <StartCondition time={timeOfDay} after={after} onChange={(time, parent) => {
-              setTimeOfDay(time);
-              setAfter(parent);
-            }} />
-            <Divider />
             <HabitDaysPicker value={days} onChange={setDays} />
             <Divider />
             <HabitWeekdaysPicker
@@ -196,10 +191,15 @@ export default function NewHabit() {
               target={target}
               onChange={setWeekdays}
             />
+            <Divider />
+            <StartCondition time={timeOfDay} after={after} days={days} onChange={(time, parent) => {
+              setTimeOfDay(time);
+              setAfter(parent);
+            }} />
           </Card>
 
           <Card style={{ gap: space.md }}>
-            <RoutineRunSetup value={run} onChange={setRun} />
+            <RoutineRunSetup value={run} onChange={setRun} habitName={name} />
             {Platform.OS === 'android' ? (
               <>
                 <Divider />

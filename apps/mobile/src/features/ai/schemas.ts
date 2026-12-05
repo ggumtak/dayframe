@@ -6,6 +6,10 @@
 import type { Temporal } from '@js-temporal/polyfill';
 
 import { normalizeWeekdays } from '../dayType/model.ts';
+import { MAX_POMODORO_SUBJECTS, normalizePomodoro, type PomodoroStep, type PomodoroSubject } from '../routineRun/durations.ts';
+import type { RotationRepeatMode } from '../routineRun/rotationsModel.ts';
+import { LIST_COLORS, type ListColorId } from '../tasks/listColors.ts';
+import { canFollowTask, type TaskLink } from '../tasks/taskChain.ts';
 import { formatHHMM, parseHHMM, parseIsoDate } from './time.ts';
 
 /** A JSON schema for the request plus the check that turns an untyped reply into `T`, or null when unusable. */
@@ -199,54 +203,281 @@ export function parseReview(raw: unknown): WeeklyReview | null {
 // ---------------------------------------------------------------------------------------------------------
 // 자유 부탁
 
-export type CommandActionKind =
-  | 'add_task'
-  | 'update_task'
-  | 'complete_task'
-  | 'delete_task'
-  | 'add_habit'
-  | 'update_habit'
-  | 'archive_habit'
-  | 'unarchive_habit'
-  | 'delete_habit'
-  | 'set_habit_reminder';
+export const COMMAND_KINDS = [
+  // Tasks / Subtasks
+  'add_task',
+  'update_task',
+  'complete_task',
+  'reopen_task',
+  'skip_task_occurrence',
+  'promote_subtask',
+  'reschedule_overdue',
+  'delete_task',
+  // Lists (Projects)
+  'add_list',
+  'update_list',
+  'delete_list',
+  // Sections
+  'add_section',
+  'update_section',
+  'delete_section',
+  // Tags
+  'add_tag',
+  'update_tag',
+  'delete_tag',
+  // Habits
+  'add_habit',
+  'update_habit',
+  'log_habit',
+  'archive_habit',
+  'unarchive_habit',
+  'delete_habit',
+  'set_habit_reminder',
+  // Day kinds (출근/쉬는 날)
+  'set_day_kind',
+  'set_weekday_kind',
+  // App settings
+  'update_setting',
+  // Interleaved Pomodoro rotations (교차 뽀모도로)
+  'add_rotation',
+  'update_rotation',
+  'delete_rotation',
+  // Ordering (습관 · 오늘 순서)
+  'reorder_habits',
+  'reorder_today',
+  // Diary & Insights (생각일기 · 깨달음/다짐)
+  'add_diary',
+  'add_insight',
+] as const;
 
+export type CommandActionKind = typeof COMMAND_KINDS[number];
+
+export const AI_SETTING_KEYS = [
+  // Appearance
+  'theme_mode',
+  'accent',
+  'density',
+  // Time & Today
+  'day_start_hour',
+  'start_of_week',
+  'time_format',
+  'today_habits_position',
+  'today_badge_mode',
+  'startup_tab',
+  'quick_add_keep_open',
+  'quick_add_default_project',
+  // Focus & Long Break & Blocking
+  'focus_minutes',
+  'short_break_minutes',
+  'long_break_minutes',
+  'rounds_before_long_break',
+  'timer_minutes',
+  'auto_next_focus',
+  'focus_daily_goal_minutes',
+  'focus_keep_awake',
+  'focus_quiet',
+  'focus_quiet_breaks',
+  'focus_quiet_until_routines_done',
+  'focus_block_until_routines_done',
+  'focus_sound',
+  'focus_overlay',
+  // Reminders
+  'reminders_enabled',
+  'reminders_lead_minutes',
+  'reminders_all_day_hour',
+  'reminders_briefing_hour',
+  // Gestures & AI
+  'haptics_enabled',
+  'swipe_left',
+  'swipe_right_primary',
+  'swipe_right_secondary',
+  'ai_auto_reset_days',
+] as const;
+
+export type AiSettingKey = typeof AI_SETTING_KEYS[number];
+
+export const COMMAND_PARAM_KEYS = [
+  'title',
+  'parent_task_id',
+  'date',
+  'time',
+  'recurrence_rule',
+  'recurrence_mode',
+  'duration_minutes',
+  'priority',
+  'list',
+  'project_id',
+  'section_id',
+  'notes',
+  'subtask',
+  'add_tag',
+  'remove_tag',
+  'is_mit',
+  'is_evening',
+  'task_after',
+  'reminder_minutes',
+  'list_color',
+  'list_icon',
+  'list_checklist_mode',
+  'list_pinned',
+  'list_show_progress',
+  'habit_cadence',
+  'habit_target',
+  'habit_reminder',
+  'habit_reminder_time',
+  'habit_time_of_day',
+  'habit_after',
+  'habit_days',
+  'habit_weekdays',
+  'habit_minutes',
+  'habit_pomodoro',
+  'habit_pomodoro_subjects',
+  'habit_app',
+  'habit_emoji',
+  'habit_quote',
+  'habit_log_status',
+  'habit_log_count',
+  'day_kind',
+  'day_weekdays',
+  'setting_key',
+  'setting_value',
+  'rotation_name',
+  'rotation_subjects',
+  'rotation_focus',
+  'rotation_rest',
+  'rotation_repeat_mode',
+  'rotation_cycles',
+  'ordered_ids',
+  'diary_date',
+  'diary_content',
+  'diary_mode',
+  'insight_kind',
+  'insight_text',
+] as const;
+
+export type CommandParamKey = typeof COMMAND_PARAM_KEYS[number];
+
+export const COMMAND_LIST_ICONS = [
+  'hash',
+  'briefcase',
+  'home',
+  'heart',
+  'book',
+  'shopping-bag',
+  'code',
+  'compass',
+  'star',
+  'zap',
+] as const;
+
+export type CommandListIcon = typeof COMMAND_LIST_ICONS[number];
 export type CommandHabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
 export type CommandHabitDays = 'all' | 'work' | 'rest';
+export type CommandTaskAfter = TaskLink | 'none';
+export type CommandHabitLogStatus = 'completed' | 'skipped' | 'frozen' | 'clear';
+export type CommandDayKind = 'work' | 'rest' | 'default';
+export type CommandDiaryMode = 'append' | 'replace';
+export type CommandInsightKind = 'insight' | 'commitment';
+export interface CommandHabitApp { app: string; appLabel: string }
+export interface CommandInstalledApp { package: string; label: string }
 
 export interface CommandAction {
   kind: CommandActionKind;
   taskId: string | null;
   habitId: string | null;
+  projectId: string | null;
+  sectionId: string | 'clear' | null;
+  tagId: string | null;
+  parentTaskId: string | null;
   title: string | null;
   /** YYYY-MM-DD, 'clear' (update_task only), or null. */
   date: string | 'clear' | null;
   /** Minutes after midnight, 'clear' (update_task only), or null. */
   minutes: number | 'clear' | null;
-  /** 1..1440, 'clear' (update_task only, from 0), or null. */
+  /** Validated RRULE string, 'clear' (update_task only), or null. */
+  recurrenceRule: string | 'clear' | null;
+  recurrenceMode: 'schedule' | 'completion' | null;
+  /** 1..1440, 'clear' (update_task only, from 0 or 'clear'), or null. */
   durationMinutes: number | 'clear' | null;
   priority: 1 | 2 | 3 | 4 | null;
-  /** Matched list name, 'inbox' (미분류), or null. */
+  /** Matched list name (existing or same-batch add_list), 'inbox' (미분류), or null. */
   list: string | 'inbox' | null;
-  notes: string | null;
+  /** Notes text, 'clear' (update_task only), or null. */
+  notes: string | 'clear' | null;
   subtasks: string[];
-  /** Lead minutes (0..43200), 'off' (from -1), or null. */
+  addTags: string[];
+  removeTags: string[];
+  isMit: boolean | null;
+  isEvening: boolean | null;
+  /** Task dependency: { kind: 'task' | 'habit', id }, 'none' (update_task only), or null. */
+  taskAfter: CommandTaskAfter | null;
+  /** Lead minutes (0..43200), 'off' (from -1 or 'off'), or null. */
   reminderMinutes: number | 'off' | null;
+  listColor: ListColorId | null;
+  listIcon: CommandListIcon | null;
+  listChecklistMode: boolean | null;
+  listPinned: boolean | null;
+  listShowProgress: boolean | null;
   habitCadence: 'daily' | 'weekly' | null;
   habitTarget: number | null;
   /** Normalized 24-hour HH:MM, 'off', or null. */
   habitReminderTime: string | 'off' | null;
   habitTimeOfDay: CommandHabitTimeOfDay | null;
-  /** 'wake', an existing habit id, 'none' (update_habit only), or null. */
+  /** 'wake', an existing habit id, 'new:<earlier add_habit title>', 'none' (update_habit only), or null. */
   habitAfter: string | 'none' | null;
   /** 'work', 'rest', 'all' (update_habit only to clear), or null. */
   habitDays: CommandHabitDays | null;
-  /** Sorted ISO weekdays 1..7, 'clear' (update_habit only, from [] or all 7), or null. */
+  /** Sorted ISO weekdays 1..7, 'clear' (update_habit only, from [], 'clear', or all 7), or null. */
   habitWeekdays: number[] | 'clear' | null;
-  /** Routine duration 1..480, 'clear' (update_habit only, from 0), or null. */
+  /** Routine duration 1..480, 'clear' (update_habit only, from 0 or 'clear'), or null. */
   habitMinutes: number | 'clear' | null;
-  /** Single emoji (max 8 chars) or null. */
-  habitEmoji: string | null;
+  /** Pomodoro step (including multi-subject subjects when paired), 'clear' (update_habit only), or null. */
+  habitPomodoro: PomodoroStep | 'clear' | null;
+  /** Multi-subject pomodoro override or 'clear' (update_habit only), or null. */
+  habitPomodoroSubjects: PomodoroSubject[] | 'clear' | null;
+  /** Matched installed app, 'clear' (update_habit only), or null. */
+  habitApp: CommandHabitApp | 'clear' | null;
+  /** Single emoji (max 8 chars), 'clear' (update_habit only), or null. */
+  habitEmoji: string | 'clear' | null;
+  /** Habit motivational quote (max 200 chars), 'clear' (update_habit only), or null. */
+  habitQuote: string | 'clear' | null;
+  habitLogStatus: CommandHabitLogStatus | null;
+  /** Integer 1..100 when habitLogStatus === 'completed', else null. */
+  habitLogCount: number | null;
+  /** 'work' | 'rest' | 'default' (set_day_kind), or 'work' | 'rest' (set_weekday_kind). */
+  dayKind: CommandDayKind | null;
+  /** Non-empty sorted unique ISO weekdays 1..7 for set_weekday_kind. */
+  dayWeekdays: number[] | null;
+  /** Whitelisted setting key for update_setting. */
+  settingKey: AiSettingKey | null;
+  /** Validated normalized setting value for update_setting. */
+  settingValue: string | null;
+  /** Target rotation group ID for update_rotation / delete_rotation. */
+  rotationId: string | null;
+  /** Name for add_rotation / update_rotation (1..60 chars). */
+  rotationName: string | null;
+  /** Subjects (2..12 items) for add_rotation / update_rotation. */
+  rotationSubjects: PomodoroSubject[] | null;
+  /** Focus minutes (1..480) for add_rotation / update_rotation. */
+  rotationFocus: number | null;
+  /** Rest minutes (0..120) for add_rotation / update_rotation. */
+  rotationRest: number | null;
+  /** Repeat mode ('loop' | 'cycles') for add_rotation / update_rotation. */
+  rotationRepeatMode: RotationRepeatMode | null;
+  /** Cycle count (1..12) when rotationRepeatMode === 'cycles'. */
+  rotationCycles: number | null;
+  /** Validated deduplicated IDs for reorder_habits (habit IDs) or reorder_today (task IDs / 'habit:<id>'). */
+  orderedIds: string[];
+  /** YYYY-MM-DD for add_diary. */
+  diaryDate: string | null;
+  /** Diary entry content (1..4000 chars) for add_diary. */
+  diaryContent: string | null;
+  /** 'append' | 'replace' for add_diary. */
+  diaryMode: CommandDiaryMode | null;
+  /** 'insight' | 'commitment' for add_insight. */
+  insightKind: CommandInsightKind | null;
+  /** Insight/commitment text (1..500 chars) for add_insight. */
+  insightText: string | null;
 }
 
 export interface CommandReply {
@@ -260,25 +491,114 @@ export interface CommandContext {
   taskIds: string[];
   habitIds: string[];
   today: Temporal.PlainDate;
+  completedTaskIds?: string[];
+  projectIds?: string[];
+  sectionIds?: string[];
+  sectionProjectMap?: Readonly<Record<string, string>>;
+  tagIds?: string[];
+  tagNames?: string[];
+  rotationIds?: readonly string[];
+  installedApps?: readonly CommandInstalledApp[];
+  taskLinks?: Readonly<Record<string, TaskLink>>;
 }
 
-export const MAX_COMMAND_ACTIONS = 20;
+export const MAX_COMMAND_ACTIONS = 40;
 const MAX_REMINDER_MINUTES = 43_200;
 
-const COMMAND_KINDS: readonly CommandActionKind[] = [
-  'add_task', 'update_task', 'complete_task', 'delete_task',
-  'add_habit', 'update_habit', 'archive_habit', 'unarchive_habit', 'delete_habit', 'set_habit_reminder',
-];
+const COMMAND_KIND_SET = new Set<string>(COMMAND_KINDS);
+const AI_SETTING_KEY_SET = new Set<string>(AI_SETTING_KEYS);
+const COMMAND_PARAM_KEY_SET = new Set<string>(COMMAND_PARAM_KEYS);
 const HABIT_TIME_OF_DAY_VALUES: readonly CommandHabitTimeOfDay[] = ['morning', 'afternoon', 'evening', 'anytime'];
+const LIST_COLOR_ID_SET = new Set<string>(LIST_COLORS.map((color) => color.id));
+const LIST_ICON_SET = new Set<string>(COMMAND_LIST_ICONS);
+const HABIT_LOG_STATUS_SET = new Set<string>(['completed', 'skipped', 'frozen', 'clear']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function isCommandKind(value: unknown): value is CommandActionKind {
-  return typeof value === 'string' && (COMMAND_KINDS as readonly string[]).includes(value);
+const ADD_TASK_ALLOWED_PARAMS = new Set<CommandParamKey>([
+  'title', 'parent_task_id', 'date', 'time', 'recurrence_rule', 'recurrence_mode',
+  'duration_minutes', 'priority', 'list', 'project_id', 'section_id', 'notes',
+  'subtask', 'add_tag', 'is_mit', 'is_evening', 'task_after', 'reminder_minutes',
+]);
+
+const ADD_HABIT_ALLOWED_PARAMS = new Set<CommandParamKey>([
+  'title', 'habit_cadence', 'habit_target', 'habit_reminder', 'habit_reminder_time', 'habit_time_of_day',
+  'habit_after', 'habit_days', 'habit_weekdays', 'habit_minutes', 'habit_pomodoro',
+  'habit_pomodoro_subjects', 'habit_app', 'habit_emoji', 'habit_quote',
+]);
+
+type IdResolver = (value: unknown) => string | null;
+
+function createIdResolver(ids: readonly string[] | undefined): IdResolver {
+  const exact = new Map<string, string>();
+  const uuidLower = new Map<string, string>();
+  if (ids) {
+    for (const raw of ids) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      if (!exact.has(trimmed)) exact.set(trimmed, trimmed);
+      if (UUID_RE.test(trimmed)) {
+        const lower = trimmed.toLowerCase();
+        if (!uuidLower.has(lower)) uuidLower.set(lower, trimmed);
+      }
+    }
+  }
+  return (value: unknown): string | null => {
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const direct = exact.get(trimmed);
+    if (direct !== undefined) return direct;
+    if (UUID_RE.test(trimmed)) return uuidLower.get(trimmed.toLowerCase()) ?? null;
+    return null;
+  };
 }
 
-function cleanNotes(value: unknown): string | null {
+function isCommandKind(value: unknown): value is CommandActionKind {
+  return typeof value === 'string' && COMMAND_KIND_SET.has(value);
+}
+
+function hasNonEmptyValue(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  return true;
+}
+
+function parseCommandNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || !/^-?\d+(?:\.\d+)?$/.test(trimmed)) return null;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : null;
+  }
+  return null;
+}
+
+function parseCommandInt(value: unknown, min: number, max: number, strictInteger = false): number | null {
+  const num = parseCommandNumber(value);
+  if (num === null) return null;
+  if (strictInteger && !Number.isInteger(num)) return null;
+  const rounded = strictInteger ? num : Math.round(num);
+  return rounded >= min && rounded <= max ? rounded : null;
+}
+
+function parseCommandBool(value: unknown): boolean | null {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    if (lower === 'true') return true;
+    if (lower === 'false') return false;
+  }
+  return null;
+}
+
+function parseCommandNotes(value: unknown, allowClear: boolean): string | 'clear' | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
-  return trimmed ? trimmed.slice(0, 1000) : null;
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase() === 'clear') return allowClear ? 'clear' : null;
+  return trimmed.slice(0, 1000);
 }
 
 function parseCommandDate(value: unknown, allowClear: boolean): string | 'clear' | null {
@@ -291,14 +611,45 @@ function parseCommandTime(value: unknown, allowClear: boolean): number | 'clear'
   return parseHHMM(value);
 }
 
+// Mirrors `recurrence()` in supabase/functions/api/schedule.ts so schemas.ts stays runnable under node:test in apps/mobile.
+const RECURRENCE_PATTERN =
+  /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)(?:;INTERVAL=([1-9]|[1-4][0-9]|5[0-2]))?(?:;BYDAY=((?:MO|TU|WE|TH|FR|SA|SU)(?:,(?:MO|TU|WE|TH|FR|SA|SU)){0,6})|(;BYMONTHDAY=-1))?$/;
+
+function isValidRecurrenceRule(rule: string): boolean {
+  const match = RECURRENCE_PATTERN.exec(rule);
+  if (!match || (match[3] && match[1] !== 'WEEKLY') || (match[4] && match[1] !== 'MONTHLY')) return false;
+  if (match[3]) {
+    const weekdays = match[3].split(',');
+    if (new Set(weekdays).size !== weekdays.length) return false;
+  }
+  return true;
+}
+
+function parseCommandRecurrenceRule(value: unknown, allowClear: boolean): string | 'clear' | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase() === 'clear') return allowClear ? 'clear' : null;
+  const normalized = trimmed.replace(/^RRULE:/i, '').replace(/\s+/g, '').toUpperCase();
+  return isValidRecurrenceRule(normalized) ? normalized : null;
+}
+
+function parseCommandRecurrenceMode(value: unknown): 'schedule' | 'completion' | null {
+  if (typeof value !== 'string') return null;
+  const lower = value.trim().toLowerCase();
+  return lower === 'schedule' || lower === 'completion' ? lower : null;
+}
+
 function parseCommandDuration(value: unknown, allowClear: boolean): number | 'clear' | null {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
-  const rounded = Math.round(value);
-  if (allowClear && rounded === 0) return 'clear';
+  if (typeof value === 'string' && value.trim().toLowerCase() === 'clear') return allowClear ? 'clear' : null;
+  const num = parseCommandNumber(value);
+  if (num === null) return null;
+  const rounded = Math.round(num);
+  if (rounded === 0) return allowClear ? 'clear' : null;
   return rounded >= 1 && rounded <= 24 * 60 ? rounded : null;
 }
 
-function parseCommandList(value: unknown, listNames: string[]): string | 'inbox' | null {
+function parseCommandList(value: unknown, listNames: readonly string[]): string | 'inbox' | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -307,18 +658,122 @@ function parseCommandList(value: unknown, listNames: string[]): string | 'inbox'
 }
 
 function parseCommandReminder(value: unknown): number | 'off' | null {
-  if (typeof value === 'string' && value.trim().toLowerCase() === 'off') return 'off';
-  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
-  const rounded = Math.round(value);
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    if (!lower) return null;
+    if (lower === 'off') return 'off';
+  }
+  const num = parseCommandNumber(value);
+  if (num === null) return null;
+  const rounded = Math.round(num);
   if (rounded === -1) return 'off';
   return rounded >= 0 && rounded <= MAX_REMINDER_MINUTES ? rounded : null;
+}
+
+function parseListColor(value: unknown): ListColorId | null {
+  if (typeof value !== 'string') return null;
+  const lower = value.trim().toLowerCase();
+  return LIST_COLOR_ID_SET.has(lower) ? (lower as ListColorId) : null;
+}
+
+function parseListIcon(value: unknown): CommandListIcon | null {
+  if (typeof value !== 'string') return null;
+  const lower = value.trim().toLowerCase();
+  return LIST_ICON_SET.has(lower) ? (lower as CommandListIcon) : null;
+}
+
+function cleanTagName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const cleaned = value.replace(/\s+/g, ' ').trim().replace(/^@+/, '').trim();
+  return cleaned ? cleaned.slice(0, 120) : null;
+}
+
+function parseTagValues(rawValues: readonly unknown[], canonicalTags: readonly string[]): { tags: string[]; hadInvalid: boolean } {
+  const tags: string[] = [];
+  const seen = new Set<string>();
+  let hadInvalid = false;
+
+  const addOne = (piece: unknown) => {
+    if (typeof piece !== 'string') {
+      if (piece !== null && piece !== undefined) hadInvalid = true;
+      return;
+    }
+    const trimmed = piece.trim();
+    if (!trimmed) return;
+    const cleaned = cleanTagName(trimmed);
+    if (!cleaned) {
+      hadInvalid = true;
+      return;
+    }
+    const canonical = canonicalTags.find((existing) => sameText(existing, cleaned)) ?? cleaned;
+    const key = canonical.toLowerCase();
+    if (!seen.has(key) && tags.length < 20) {
+      seen.add(key);
+      tags.push(canonical);
+    }
+  };
+
+  for (const raw of rawValues) {
+    if (Array.isArray(raw)) {
+      for (const entry of raw) {
+        if (typeof entry === 'string') {
+          for (const part of entry.split(',')) addOne(part);
+        } else {
+          addOne(entry);
+        }
+      }
+    } else if (typeof raw === 'string') {
+      for (const part of raw.split(',')) addOne(part);
+    } else if (raw !== null && raw !== undefined) {
+      hadInvalid = true;
+    }
+  }
+
+  return { tags, hadInvalid };
+}
+
+function parseTaskAfter(
+  value: unknown,
+  resolveTaskId: IdResolver,
+  resolveHabitId: IdResolver,
+  allowNone: boolean,
+  selfTaskId?: string | null,
+): CommandTaskAfter | null {
+  if (isRecord(value)) {
+    if (value.kind === 'task') {
+      const id = resolveTaskId(value.id);
+      return id && id !== selfTaskId ? { kind: 'task', id } : null;
+    }
+    if (value.kind === 'habit') {
+      const id = resolveHabitId(value.id);
+      return id ? { kind: 'habit', id } : null;
+    }
+    return null;
+  }
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'none' || lower === 'clear') return allowNone ? 'none' : null;
+  const taskMatch = /^task:(.+)$/i.exec(trimmed);
+  if (taskMatch) {
+    const id = resolveTaskId(taskMatch[1]);
+    return id && id !== selfTaskId ? { kind: 'task', id } : null;
+  }
+  const habitMatch = /^habit:(.+)$/i.exec(trimmed);
+  if (habitMatch) {
+    const id = resolveHabitId(habitMatch[1]);
+    return id ? { kind: 'habit', id } : null;
+  }
+  return null;
 }
 
 function parseHabitReminder(value: unknown, allowOff: boolean): string | 'off' | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
-  if (allowOff && trimmed.toLowerCase() === 'off') return 'off';
+  const lower = trimmed.toLowerCase();
+  if (allowOff && (lower === 'off' || lower === 'clear')) return 'off';
   const minutes = parseHHMM(trimmed);
   return minutes !== null ? formatHHMM(minutes) : null;
 }
@@ -331,7 +786,8 @@ function parseHabitTimeOfDay(value: unknown): CommandHabitTimeOfDay | null {
 
 function parseHabitAfter(
   value: unknown,
-  validHabits: ReadonlySet<string>,
+  resolveHabitId: IdResolver,
+  earlierNewHabitTitles: readonly string[],
   allowNone: boolean,
   selfId?: string | null,
 ): string | 'none' | null {
@@ -341,7 +797,15 @@ function parseHabitAfter(
   const lower = trimmed.toLowerCase();
   if (lower === 'none') return allowNone ? 'none' : null;
   if (lower === 'wake') return 'wake';
-  if (validHabits.has(trimmed) && trimmed !== selfId) return trimmed;
+  const newMatch = /^new:(.+)$/i.exec(trimmed);
+  if (newMatch) {
+    const targetName = cleanText(newMatch[1], 120);
+    if (!targetName) return null;
+    const matched = earlierNewHabitTitles.find((title) => sameText(title, targetName));
+    return matched ? `new:${matched}` : null;
+  }
+  const resolved = resolveHabitId(trimmed);
+  if (resolved && resolved !== selfId) return resolved;
   return null;
 }
 
@@ -353,261 +817,1308 @@ function parseHabitDays(value: unknown, allowAll: boolean): CommandHabitDays | n
   return null;
 }
 
-function parseHabitWeekdays(value: unknown, allowClear: boolean): number[] | 'clear' | null {
-  if (!Array.isArray(value)) return null;
-  if (value.length === 0) return allowClear ? 'clear' : null;
-  const valid = value.filter((day): day is number => typeof day === 'number' && Number.isInteger(day) && day >= 1 && day <= 7);
-  if (valid.length === 0) return null;
-  const normalized = normalizeWeekdays(valid);
-  if (!normalized) return allowClear ? 'clear' : null;
-  return normalized;
+interface ParsedWeekdayList {
+  days: number[];
+  hadInvalid: boolean;
+  isEmptyExplicit: boolean;
+}
+
+function parseWeekdayList(value: unknown): ParsedWeekdayList | null {
+  if (Array.isArray(value)) {
+    if (value.length === 0) return { days: [], hadInvalid: false, isEmptyExplicit: true };
+    const valid: number[] = [];
+    let hadInvalid = false;
+    for (const entry of value) {
+      const day = parseCommandInt(entry, 1, 7, true);
+      if (day !== null) valid.push(day);
+      else hadInvalid = true;
+    }
+    return {
+      days: [...new Set(valid)].sort((a, b) => a - b),
+      hadInvalid,
+      isEmptyExplicit: false,
+    };
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const lower = trimmed.toLowerCase();
+    if (lower === 'clear' || trimmed === '[]') return { days: [], hadInvalid: false, isEmptyExplicit: true };
+    const inner = trimmed.startsWith('[') && trimmed.endsWith(']') ? trimmed.slice(1, -1).trim() : trimmed;
+    if (!inner) return { days: [], hadInvalid: false, isEmptyExplicit: true };
+    const tokens = inner.split(/[\s,·/]+/).filter(Boolean);
+    const valid: number[] = [];
+    let hadInvalid = false;
+    for (const token of tokens) {
+      if (/^[1-7]$/.test(token)) valid.push(Number(token));
+      else hadInvalid = true;
+    }
+    return {
+      days: [...new Set(valid)].sort((a, b) => a - b),
+      hadInvalid,
+      isEmptyExplicit: false,
+    };
+  }
+  return null;
+}
+
+function parseHabitWeekdays(value: unknown, allowClear: boolean): { result: number[] | 'clear' | null; hadInvalid: boolean } {
+  if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
+    return { result: null, hadInvalid: false };
+  }
+  const parsed = parseWeekdayList(value);
+  if (!parsed) return { result: null, hadInvalid: true };
+  if (parsed.isEmptyExplicit) return { result: allowClear ? 'clear' : null, hadInvalid: false };
+  if (parsed.days.length === 0) return { result: null, hadInvalid: true };
+  const normalized = normalizeWeekdays(parsed.days);
+  if (!normalized) return { result: allowClear ? 'clear' : null, hadInvalid: parsed.hadInvalid };
+  return { result: normalized, hadInvalid: parsed.hadInvalid };
+}
+
+function parseDayWeekdays(value: unknown): number[] | null {
+  const parsed = parseWeekdayList(value);
+  if (!parsed || parsed.isEmptyExplicit || parsed.hadInvalid || parsed.days.length === 0) return null;
+  return parsed.days;
 }
 
 function parseHabitMinutes(value: unknown, allowClear: boolean): number | 'clear' | null {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
-  const rounded = Math.round(value);
-  if (allowClear && rounded === 0) return 'clear';
+  if (typeof value === 'string' && value.trim().toLowerCase() === 'clear') return allowClear ? 'clear' : null;
+  const num = parseCommandNumber(value);
+  if (num === null) return null;
+  const rounded = Math.round(num);
+  if (rounded === 0) return allowClear ? 'clear' : null;
   return rounded >= 1 && rounded <= 480 ? rounded : null;
 }
 
-function parseHabitEmoji(value: unknown): string | null {
+function parseHabitPomodoro(value: unknown, allowClear: boolean): PomodoroStep | 'clear' | null {
+  if (isRecord(value)) {
+    const normalized = normalizePomodoro(value);
+    if (!normalized) return null;
+    if ('rounds' in value && value.rounds !== undefined && value.rounds !== null && normalized.rounds === undefined) return null;
+    return normalized;
+  }
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
-  if (!trimmed || /\s/.test(trimmed) || trimmed.length > 8) return null;
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase() === 'clear') return allowClear ? 'clear' : null;
+  const match = /^(\d+)\s*\/\s*(\d+)(?:\s*\/\s*(\d+))?$/.exec(trimmed);
+  if (!match) return null;
+  const focus = Number(match[1]);
+  const rest = Number(match[2]);
+  const hasRounds = match[3] !== undefined;
+  const rounds = hasRounds ? Number(match[3]) : undefined;
+  const normalized = normalizePomodoro(hasRounds ? { focus, rest, rounds } : { focus, rest });
+  if (!normalized) return null;
+  if (hasRounds && normalized.rounds === undefined) return null;
+  return normalized;
+}
+
+function parseHabitApp(
+  value: unknown,
+  installedApps: readonly CommandInstalledApp[] | undefined,
+  allowClear: boolean,
+): CommandHabitApp | 'clear' | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase() === 'clear') return allowClear ? 'clear' : null;
+  if (!installedApps || installedApps.length === 0) return null;
+  const byPackage = installedApps.find((entry) => entry.package === trimmed);
+  if (byPackage) return { app: byPackage.package, appLabel: byPackage.label };
+  const lower = trimmed.toLowerCase();
+  const byLabel = installedApps.find((entry) => entry.label.trim().toLowerCase() === lower)
+    ?? installedApps.find((entry) => sameText(entry.label, trimmed));
+  return byLabel ? { app: byLabel.package, appLabel: byLabel.label } : null;
+}
+
+function parseHabitEmoji(value: unknown, allowClear: boolean): string | 'clear' | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase() === 'clear') return allowClear ? 'clear' : null;
+  if (/\s/.test(trimmed) || trimmed.length > 8) return null;
   return trimmed;
 }
 
-export function commandSchema({ listNames, taskIds, habitIds, today }: CommandContext): AiSchema<CommandReply> {
-  const names = [...new Set(listNames.filter((name) => name.trim()))];
-  const validTaskIds = [...new Set(taskIds.filter((id) => id.trim()))];
-  const validHabitIds = [...new Set(habitIds.filter((id) => id.trim()))];
-  const listEnum = [...new Set(['inbox', ...names])];
-  const habitAfterEnum = ['none', 'wake', ...validHabitIds];
+function parseHabitQuote(value: unknown, allowClear: boolean): string | 'clear' | null {
+  const cleaned = cleanText(value, 200);
+  if (!cleaned) return null;
+  if (cleaned.toLowerCase() === 'clear') return allowClear ? 'clear' : null;
+  return cleaned;
+}
+
+function parseHabitLogStatus(value: unknown): CommandHabitLogStatus | null {
+  if (typeof value !== 'string') return null;
+  const lower = value.trim().toLowerCase();
+  return HABIT_LOG_STATUS_SET.has(lower) ? (lower as CommandHabitLogStatus) : null;
+}
+
+function parseDayKind(value: unknown, allowDefault: boolean): CommandDayKind | null {
+  if (typeof value !== 'string') return null;
+  const lower = value.trim().toLowerCase();
+  if (lower === 'work' || lower === 'rest') return lower;
+  if (allowDefault && (lower === 'default' || lower === 'clear')) return 'default';
+  return null;
+}
+
+/**
+ * Parses comma-separated multi-subject Pomodoro entries: `"과목명"` or `"과목명|분"` (e.g. `"일본어 공부|25, 독서|25"`).
+ * Requires 2..12 valid subjects (each name 1..60 chars, optional integer minutes 1..480); returns null if malformed.
+ */
+export function parseSubjectsParam(raw: string): { name: string; minutes?: number }[] | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split(',');
+  if (parts.length < 2 || parts.length > MAX_POMODORO_SUBJECTS) return null;
+  const subjects: { name: string; minutes?: number }[] = [];
+  for (const entry of parts) {
+    const piece = entry.trim();
+    if (!piece) return null;
+    const segments = piece.split('|');
+    if (segments.length > 2) return null;
+    const name = segments[0].replace(/\s+/g, ' ').trim();
+    if (!name || name.length > 60) return null;
+    if (segments.length === 2) {
+      const minutes = parseCommandInt(segments[1], 1, 480, true);
+      if (minutes === null) return null;
+      subjects.push({ name, minutes });
+    } else {
+      subjects.push({ name });
+    }
+  }
+  return subjects.length >= 2 ? subjects : null;
+}
+
+const SETTING_THEME_MODES = new Set(['system', 'light', 'dark']);
+const SETTING_ACCENTS = new Set(['blue', 'indigo', 'teal', 'amber', 'mono']);
+const SETTING_DENSITIES = new Set(['compact', 'default', 'comfortable']);
+const SETTING_START_OF_WEEK = new Set(['monday', 'sunday']);
+const SETTING_TIME_FORMATS = new Set(['12h', '24h']);
+const SETTING_TODAY_HABITS_POSITIONS = new Set(['top', 'bottom', 'list', 'hidden']);
+const SETTING_TODAY_BADGE_MODES = new Set(['overdue', 'off']);
+const SETTING_STARTUP_TABS = new Set(['index', 'inbox', 'upcoming', 'habits', 'focus', 'diary', 'last']);
+const SETTING_FOCUS_QUIET = new Set(['hide', 'dnd', 'off']);
+const SETTING_FOCUS_SOUND = new Set(['earphones', 'alert', 'off']);
+const SETTING_REMINDER_LEADS = new Set([0, 5, 10, 15, 30, 60]);
+const SETTING_SWIPE_ACTIONS = new Set(['complete', 'tomorrow', 'schedule', 'focus', 'none']);
+const SETTING_SWIPE_RIGHT_SECONDARIES = new Set(['delete', 'schedule', 'tomorrow', 'focus', 'none']);
+const SETTING_AI_AUTO_RESET_DAYS = new Set([0, 1, 7, 30]);
+
+function parseSettingKey(value: unknown): AiSettingKey | null {
+  if (typeof value !== 'string') return null;
+  const normalized = value.trim().toLowerCase();
+  return AI_SETTING_KEY_SET.has(normalized) ? (normalized as AiSettingKey) : null;
+}
+
+function parseSettingEnum(value: unknown, allowed: ReadonlySet<string>): string | null {
+  if (typeof value !== 'string') return null;
+  const lower = value.trim().toLowerCase();
+  return allowed.has(lower) ? lower : null;
+}
+
+function parseSettingBoolString(value: unknown): string | null {
+  const bool = parseCommandBool(value);
+  return bool === null ? null : String(bool);
+}
+
+function parseSettingIntString(value: unknown, min: number, max: number): string | null {
+  const n = parseCommandInt(value, min, max, true);
+  return n === null ? null : String(n);
+}
+
+function parseSettingIntSet(value: unknown, allowed: ReadonlySet<number>): string | null {
+  const n = parseCommandInt(value, 0, 1000, true);
+  return n !== null && allowed.has(n) ? String(n) : null;
+}
+
+function parseSettingValue(key: AiSettingKey, value: unknown, allowedListNames: readonly string[]): string | null {
+  switch (key) {
+    case 'theme_mode':
+      return parseSettingEnum(value, SETTING_THEME_MODES);
+    case 'accent':
+      return parseSettingEnum(value, SETTING_ACCENTS);
+    case 'density':
+      return parseSettingEnum(value, SETTING_DENSITIES);
+    case 'day_start_hour':
+      return parseSettingIntString(value, 0, 5);
+    case 'start_of_week':
+      return parseSettingEnum(value, SETTING_START_OF_WEEK);
+    case 'time_format':
+      return parseSettingEnum(value, SETTING_TIME_FORMATS);
+    case 'today_habits_position':
+      return parseSettingEnum(value, SETTING_TODAY_HABITS_POSITIONS);
+    case 'today_badge_mode':
+      return parseSettingEnum(value, SETTING_TODAY_BADGE_MODES);
+    case 'startup_tab':
+      return parseSettingEnum(value, SETTING_STARTUP_TABS);
+    case 'quick_add_keep_open':
+      return parseSettingBoolString(value);
+    case 'quick_add_default_project': {
+      if (typeof value !== 'string') return null;
+      const trimmed = value.trim();
+      if (!trimmed) return null;
+      const lower = trimmed.toLowerCase();
+      if (lower === 'clear' || lower === 'inbox' || sameText(trimmed, '미분류')) return 'clear';
+      return allowedListNames.find((name) => sameText(name, trimmed)) ?? null;
+    }
+    case 'focus_minutes':
+    case 'timer_minutes':
+      return parseSettingIntString(value, 1, 480);
+    case 'short_break_minutes':
+      return parseSettingIntString(value, 1, 60);
+    case 'long_break_minutes':
+      return parseSettingIntString(value, 1, 90);
+    case 'rounds_before_long_break':
+      return parseSettingIntString(value, 1, 12);
+    case 'auto_next_focus':
+      return parseSettingBoolString(value);
+    case 'focus_daily_goal_minutes':
+      return parseSettingIntString(value, 0, 600);
+    case 'focus_keep_awake':
+      return parseSettingBoolString(value);
+    case 'focus_quiet':
+      return parseSettingEnum(value, SETTING_FOCUS_QUIET);
+    case 'focus_quiet_breaks':
+    case 'focus_quiet_until_routines_done':
+    case 'focus_block_until_routines_done':
+      return parseSettingBoolString(value);
+    case 'focus_sound':
+      return parseSettingEnum(value, SETTING_FOCUS_SOUND);
+    case 'focus_overlay':
+      return parseSettingBoolString(value);
+    case 'reminders_enabled':
+      return parseSettingBoolString(value);
+    case 'reminders_lead_minutes':
+      return parseSettingIntSet(value, SETTING_REMINDER_LEADS);
+    case 'reminders_all_day_hour':
+    case 'reminders_briefing_hour': {
+      if (typeof value === 'string') {
+        const lower = value.trim().toLowerCase();
+        if (lower === 'clear' || lower === 'off') return 'clear';
+      }
+      return parseSettingIntString(value, 0, 23);
+    }
+    case 'haptics_enabled':
+      return parseSettingBoolString(value);
+    case 'swipe_left':
+    case 'swipe_right_primary':
+      return parseSettingEnum(value, SETTING_SWIPE_ACTIONS);
+    case 'swipe_right_secondary':
+      return parseSettingEnum(value, SETTING_SWIPE_RIGHT_SECONDARIES);
+    case 'ai_auto_reset_days':
+      return parseSettingIntSet(value, SETTING_AI_AUTO_RESET_DAYS);
+    default: {
+      const exhaustive: never = key;
+      return exhaustive;
+    }
+  }
+}
+
+function parseRotationRepeatMode(value: unknown): RotationRepeatMode | null {
+  if (typeof value !== 'string') return null;
+  const lower = value.trim().toLowerCase();
+  return lower === 'loop' || lower === 'cycles' ? lower : null;
+}
+
+function parseOrderedIdTokens(value: unknown): string[] | null {
+  if (Array.isArray(value)) {
+    const tokens = value
+      .filter((entry): entry is string => typeof entry === 'string')
+      .flatMap((entry) => entry.split(','))
+      .map((token) => token.trim())
+      .filter(Boolean);
+    return tokens.length > 0 ? tokens : null;
+  }
+  if (typeof value === 'string') {
+    const tokens = value.split(',').map((token) => token.trim()).filter(Boolean);
+    return tokens.length > 0 ? tokens : null;
+  }
+  return null;
+}
+
+function parseMultilineText(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null;
+  const cleaned = value.replace(/\r\n?/g, '\n').trim();
+  return cleaned ? cleaned.slice(0, max) : null;
+}
+
+function parseDiaryMode(value: unknown): CommandDiaryMode | null {
+  if (typeof value !== 'string') return null;
+  const lower = value.trim().toLowerCase();
+  return lower === 'append' || lower === 'replace' ? lower : null;
+}
+
+function parseInsightKind(value: unknown): CommandInsightKind | null {
+  if (typeof value !== 'string') return null;
+  const lower = value.trim().toLowerCase();
+  if (lower === 'insight') return 'insight';
+  if (lower === 'commitment' || lower === 'resolve') return 'commitment';
+  return null;
+}
+
+interface ExtractedActionInput {
+  targetId: unknown;
+  scalars: Map<CommandParamKey, unknown>;
+  subtasks: unknown[];
+  addTags: unknown[];
+  removeTags: unknown[];
+  hasUnknownParam: boolean;
+  nonEmptyKeys: Set<CommandParamKey>;
+}
+
+/** Normalizes both `{ kind, target_id, params: [{ key, value }] }` and legacy flat action objects. */
+function extractActionInput(item: Json): ExtractedActionInput {
+  const scalars = new Map<CommandParamKey, unknown>();
+  const subtasks: unknown[] = [];
+  const addTags: unknown[] = [];
+  const removeTags: unknown[] = [];
+  const nonEmptyKeys = new Set<CommandParamKey>();
+  let hasUnknownParam = false;
+
+  if (Array.isArray(item.params)) {
+    for (const entry of item.params) {
+      if (!isRecord(entry) || typeof entry.key !== 'string') {
+        hasUnknownParam = true;
+        continue;
+      }
+      if (!COMMAND_PARAM_KEY_SET.has(entry.key)) {
+        hasUnknownParam = true;
+        continue;
+      }
+      const key = entry.key as CommandParamKey;
+      const value = entry.value;
+      if (key === 'subtask') {
+        if (hasNonEmptyValue(value)) {
+          subtasks.push(value);
+          nonEmptyKeys.add(key);
+        }
+      } else if (key === 'add_tag') {
+        if (hasNonEmptyValue(value)) {
+          addTags.push(value);
+          nonEmptyKeys.add(key);
+        }
+      } else if (key === 'remove_tag') {
+        if (hasNonEmptyValue(value)) {
+          removeTags.push(value);
+          nonEmptyKeys.add(key);
+        }
+      } else if (hasNonEmptyValue(value)) {
+        scalars.set(key, value);
+        nonEmptyKeys.add(key);
+      }
+    }
+  }
+
+  // Legacy flat fields (only fill keys not already set from `params`).
+  for (const key of COMMAND_PARAM_KEYS) {
+    if (key === 'subtask' || key === 'add_tag' || key === 'remove_tag') continue;
+    if (!scalars.has(key) && key in item && item[key] !== undefined && item[key] !== null) {
+      if (key === 'habit_weekdays' && Array.isArray(item[key]) && item[key].length === 0) {
+        scalars.set(key, item[key]);
+      } else if (hasNonEmptyValue(item[key])) {
+        scalars.set(key, item[key]);
+        nonEmptyKeys.add(key);
+      }
+    }
+  }
+
+  if (subtasks.length === 0) {
+    if (Array.isArray(item.subtasks) && item.subtasks.length > 0) {
+      subtasks.push(...item.subtasks);
+      nonEmptyKeys.add('subtask');
+    } else if (hasNonEmptyValue(item.subtask)) {
+      subtasks.push(item.subtask);
+      nonEmptyKeys.add('subtask');
+    }
+  }
+  if (addTags.length === 0) {
+    if (hasNonEmptyValue(item.add_tags)) {
+      addTags.push(item.add_tags);
+      nonEmptyKeys.add('add_tag');
+    } else if (hasNonEmptyValue(item.add_tag)) {
+      addTags.push(item.add_tag);
+      nonEmptyKeys.add('add_tag');
+    }
+  }
+  if (removeTags.length === 0) {
+    if (hasNonEmptyValue(item.remove_tags)) {
+      removeTags.push(item.remove_tags);
+      nonEmptyKeys.add('remove_tag');
+    } else if (hasNonEmptyValue(item.remove_tag)) {
+      removeTags.push(item.remove_tag);
+      nonEmptyKeys.add('remove_tag');
+    }
+  }
+
+  const targetId = hasNonEmptyValue(item.target_id) ? item.target_id : undefined;
+  return { targetId, scalars, subtasks, addTags, removeTags, hasUnknownParam, nonEmptyKeys };
+}
+
+function emptyCommandAction(kind: CommandActionKind): CommandAction {
+  return {
+    kind,
+    taskId: null,
+    habitId: null,
+    projectId: null,
+    sectionId: null,
+    tagId: null,
+    parentTaskId: null,
+    title: null,
+    date: null,
+    minutes: null,
+    recurrenceRule: null,
+    recurrenceMode: null,
+    durationMinutes: null,
+    priority: null,
+    list: null,
+    notes: null,
+    subtasks: [],
+    addTags: [],
+    removeTags: [],
+    isMit: null,
+    isEvening: null,
+    taskAfter: null,
+    reminderMinutes: null,
+    listColor: null,
+    listIcon: null,
+    listChecklistMode: null,
+    listPinned: null,
+    listShowProgress: null,
+    habitCadence: null,
+    habitTarget: null,
+    habitReminderTime: null,
+    habitTimeOfDay: null,
+    habitAfter: null,
+    habitDays: null,
+    habitWeekdays: null,
+    habitMinutes: null,
+    habitPomodoro: null,
+    habitPomodoroSubjects: null,
+    habitApp: null,
+    habitEmoji: null,
+    habitQuote: null,
+    habitLogStatus: null,
+    habitLogCount: null,
+    dayKind: null,
+    dayWeekdays: null,
+    settingKey: null,
+    settingValue: null,
+    rotationId: null,
+    rotationName: null,
+    rotationSubjects: null,
+    rotationFocus: null,
+    rotationRest: null,
+    rotationRepeatMode: null,
+    rotationCycles: null,
+    orderedIds: [],
+    diaryDate: null,
+    diaryContent: null,
+    diaryMode: null,
+    insightKind: null,
+    insightText: null,
+  };
+}
+
+function canChainHabit(id: string, parentId: string, links: Readonly<Record<string, string | undefined>>): boolean {
+  const seen = new Set<string>([id]);
+  let cursor: string | undefined = parentId;
+  while (cursor) {
+    if (seen.has(cursor)) return false;
+    seen.add(cursor);
+    cursor = links[cursor];
+  }
+  return true;
+}
+
+/**
+ * Structured output schema for AI 자유 부탁.
+ * Uses Anthropic's key-value array pattern with ZERO optional parameters and ZERO `anyOf` unions
+ * so the compiled grammar never hits Anthropic's 24-optional / 16-union complexity ceiling.
+ */
+export function commandSchema(context: CommandContext): AiSchema<CommandReply> {
+  const normalizedContext: CommandContext = {
+    ...context,
+    listNames: [...new Set(context.listNames.map((name) => name.trim()).filter(Boolean))],
+    taskIds: [...new Set(context.taskIds.map((id) => id.trim()).filter(Boolean))],
+    habitIds: [...new Set(context.habitIds.map((id) => id.trim()).filter(Boolean))],
+    ...(context.completedTaskIds ? { completedTaskIds: [...new Set(context.completedTaskIds.map((id) => id.trim()).filter(Boolean))] } : {}),
+    ...(context.projectIds ? { projectIds: [...new Set(context.projectIds.map((id) => id.trim()).filter(Boolean))] } : {}),
+    ...(context.sectionIds ? { sectionIds: [...new Set(context.sectionIds.map((id) => id.trim()).filter(Boolean))] } : {}),
+    ...(context.tagIds ? { tagIds: [...new Set(context.tagIds.map((id) => id.trim()).filter(Boolean))] } : {}),
+    ...(context.tagNames ? { tagNames: [...new Set(context.tagNames.map((name) => name.trim()).filter(Boolean))] } : {}),
+    ...(context.rotationIds ? { rotationIds: [...new Set(context.rotationIds.map((id) => id.trim()).filter(Boolean))] } : {}),
+  };
 
   const json = obj({
-    intent: { type: 'string', enum: ['answer', 'clarify', 'suggest', 'apply'],
-      description: 'Use apply when asked to carry out a request and ready, suggest for a proposed plan, clarify if details are missing, answer for informational questions.' },
+    intent: {
+      type: 'string',
+      enum: ['answer', 'clarify', 'suggest', 'apply'],
+      description: 'Use apply when asked to carry out a request and ready, suggest for a proposed plan, clarify if details are missing or ambiguous, answer for informational questions.',
+    },
     reply: str('Short, natural Korean reply in 합니다체 summarizing what was prepared or answering the question.'),
     actions: arr(obj({
       kind: { type: 'string', enum: [...COMMAND_KINDS] },
-      task_id: validTaskIds.length ? nullable({ type: 'string', enum: validTaskIds }) : { type: 'null' },
-      habit_id: validHabitIds.length ? nullable({ type: 'string', enum: validHabitIds }) : { type: 'null' },
-      title: nullable(str('Task or habit title in Korean. Required for add_task and add_habit; set on update_task or update_habit only to rename.')),
-      date: nullable(str('YYYY-MM-DD (defaults to today on add_task), or "clear" to leave undated / remove schedule.')),
-      time: nullable(str('24-hour HH:MM, or "clear" to make an existing task all-day on update_task.')),
-      duration_minutes: nullable(int('Estimated minutes (1..1440), or 0 to clear on update_task.')),
-      priority: nullable({ type: 'integer', enum: [1, 2, 3, 4], description: '1 highest, 4 none.' }),
-      list: nullable({ type: 'string', enum: listEnum }),
-      notes: nullable(str('Task notes when requested, otherwise null.')),
-      subtasks: arr(str()),
-      reminder_minutes: nullable(int('Lead minutes before task time (0 = on time, 10 = 10m before, 30 = 30m before, max 43200), or -1 to turn off.')),
-      habit_cadence: nullable({ type: 'string', enum: ['daily', 'weekly'] }),
-      habit_target: nullable(int('Target count per period: 1..20 for daily, 1..7 for weekly.')),
-      habit_reminder_time: nullable(str('24-hour HH:MM for habit alert, or "off" to turn off.')),
-      habit_time_of_day: nullable({
-        type: 'string',
-        enum: [...HABIT_TIME_OF_DAY_VALUES],
-        description: 'Habit time group: morning (아침), afternoon (오후), evening (저녁), or anytime (언제든).',
-      }),
-      habit_after: nullable({
-        type: 'string',
-        enum: habitAfterEnum,
-        description: 'Habit start condition: "wake" (기상 후), an existing habit_id from <habits>, or "none" to clear on update_habit.',
-      }),
-      habit_days: nullable({
-        type: 'string',
-        enum: ['all', 'work', 'rest'],
-        description: 'Day kind filter: "work" (출근하는 날), "rest" (쉬는 날), or "all" (모든 날).',
-      }),
-      habit_weekdays: nullable(arr({
-        type: 'integer',
-        enum: [1, 2, 3, 4, 5, 6, 7],
+      target_id: str('Existing entity ID from context (<tasks>, <completed_tasks>, <lists>, <sections>, <tags>, <habits>, <rotations>), or empty string "" when not targeting an existing entity.'),
+      params: arr(obj({
+        key: { type: 'string', enum: [...COMMAND_PARAM_KEYS] },
+        value: str('String value for the parameter (e.g. "2026-11-25", "15:00", "2", "true", "1,3,5", "25/5/2", "일본어|25, 독서|25", "clear", "off").'),
       })),
-      habit_minutes: nullable(int('Habit routine duration in minutes (1..480), or 0 to clear on update_habit.')),
-      habit_emoji: nullable(str('Single emoji (max 8 chars) for the habit, or null.')),
     })),
   });
 
   return {
     json,
     rootKey: 'actions',
-    parse: (raw) => parseCommandReply(raw, { listNames: names, taskIds: validTaskIds, habitIds: validHabitIds, today }),
+    parse: (raw) => parseCommandReply(raw, normalizedContext),
   };
 }
 
-export function parseCommandReply(raw: unknown, { listNames, taskIds, habitIds, today }: CommandContext): CommandReply | null {
+export function parseCommandReply(raw: unknown, context: CommandContext): CommandReply | null {
   if (!isRecord(raw) || !Array.isArray(raw.actions)) return null;
-  const validTasks = new Set(taskIds);
-  const validHabits = new Set(habitIds);
+
+  const {
+    listNames,
+    taskIds,
+    habitIds,
+    today,
+    completedTaskIds,
+    projectIds,
+    sectionIds,
+    sectionProjectMap,
+    tagIds,
+    tagNames,
+    rotationIds,
+    installedApps,
+    taskLinks,
+  } = context;
+
+  const todayIso = today.toString();
+  const resolveOpenTaskId = createIdResolver(taskIds);
+  const resolveCompletedTaskId = createIdResolver(completedTaskIds);
+  const resolveHabitId = createIdResolver(habitIds);
+  const resolveProjectId = createIdResolver(projectIds);
+  const effectiveSectionIds = sectionIds ?? (sectionProjectMap ? Object.keys(sectionProjectMap) : undefined);
+  const resolveSectionId = createIdResolver(effectiveSectionIds);
+  const resolveTagId = createIdResolver(tagIds);
+  const resolveRotationId = createIdResolver(rotationIds);
+  const canonicalTags = tagNames ?? [];
+
+  // Normalize section -> project mapping to canonical IDs.
+  const normalizedSectionProject = new Map<string, string>();
+  if (sectionProjectMap) {
+    for (const [secRaw, projRaw] of Object.entries(sectionProjectMap)) {
+      const secId = resolveSectionId(secRaw);
+      const projId = resolveProjectId(projRaw) ?? (projectIds === undefined && projRaw.trim() ? projRaw.trim() : null);
+      if (secId && projId) normalizedSectionProject.set(secId, projId);
+    }
+  }
+
+  // First pass: collect valid same-batch `add_list` titles so `add_task`, `update_task`, and `add_section`
+  // can reference lists created earlier/in the same reply while still rejecting hallucinated list names.
+  const existingListNames = [...new Set(listNames.map((name) => name.trim()).filter(Boolean))];
+  const allowedListNames = [...existingListNames];
+  for (const item of raw.actions) {
+    if (!isRecord(item) || item.kind !== 'add_list') continue;
+    const input = extractActionInput(item);
+    const title = cleanText(input.scalars.get('title'), 120);
+    if (!title || title.toLowerCase() === 'inbox' || sameText(title, '미분류')) continue;
+    if (!allowedListNames.some((existing) => sameText(existing, title))) {
+      allowedListNames.push(title);
+    }
+  }
+
+  const workingTaskLinks: Record<string, TaskLink | undefined> = {};
+  if (taskLinks) {
+    for (const [taskIdRaw, link] of Object.entries(taskLinks)) {
+      const fromId = resolveOpenTaskId(taskIdRaw);
+      if (!fromId || !link) continue;
+      if (link.kind === 'task') {
+        const toId = resolveOpenTaskId(link.id);
+        if (toId && toId !== fromId) workingTaskLinks[fromId] = { kind: 'task', id: toId };
+      } else if (link.kind === 'habit') {
+        const toId = resolveHabitId(link.id);
+        if (toId) workingTaskLinks[fromId] = { kind: 'habit', id: toId };
+      }
+    }
+  }
+  const workingHabitAfter: Record<string, string | undefined> = {};
+  const earlierNewHabitTitles: string[] = [];
+
   const actions: CommandAction[] = [];
+  let allAutoAddActionsValid = true;
 
   for (const item of raw.actions) {
     if (!isRecord(item) || !isCommandKind(item.kind)) continue;
     const { kind } = item;
-
-    const base: CommandAction = {
-      kind,
-      taskId: null,
-      habitId: null,
-      title: null,
-      date: null,
-      minutes: null,
-      durationMinutes: null,
-      priority: null,
-      list: null,
-      notes: null,
-      subtasks: [],
-      reminderMinutes: null,
-      habitCadence: null,
-      habitTarget: null,
-      habitReminderTime: null,
-      habitTimeOfDay: null,
-      habitAfter: null,
-      habitDays: null,
-      habitWeekdays: null,
-      habitMinutes: null,
-      habitEmoji: null,
-    };
+    const input = extractActionInput(item);
+    const getRaw = (key: CommandParamKey) => input.scalars.get(key);
+    const base = emptyCommandAction(kind);
 
     if (kind === 'add_task') {
-      const title = cleanText(item.title);
+      const title = cleanText(getRaw('title'));
       if (!title) continue;
-      const minutes = parseCommandTime(item.time, false);
-      const rawDate = parseCommandDate(item.date, true);
-      const date = rawDate === 'clear'
-        ? (typeof minutes === 'number' ? today.toString() : null)
-        : (rawDate ?? today.toString());
-      const subtasks = list(item.subtasks).map((sub) => cleanText(sub)).filter((sub): sub is string => !!sub).slice(0, 20);
+
+      const rawParent = getRaw('parent_task_id');
+      let parentTaskId: string | null = null;
+      if (hasNonEmptyValue(rawParent)) {
+        parentTaskId = resolveOpenTaskId(rawParent);
+        if (!parentTaskId) continue;
+      }
+
+      let paramsValid = !input.hasUnknownParam;
+      for (const key of input.nonEmptyKeys) {
+        if (!ADD_TASK_ALLOWED_PARAMS.has(key)) paramsValid = false;
+      }
+
+      const rawTime = getRaw('time');
+      const minutes = parseCommandTime(rawTime, false);
+      if (hasNonEmptyValue(rawTime) && minutes === null) paramsValid = false;
+
+      const rawRecurrenceRule = getRaw('recurrence_rule');
+      const recurrenceRule = parseCommandRecurrenceRule(rawRecurrenceRule, false);
+      if (hasNonEmptyValue(rawRecurrenceRule) && recurrenceRule === null) paramsValid = false;
+
+      const rawRecurrenceMode = getRaw('recurrence_mode');
+      const recurrenceMode = parseCommandRecurrenceMode(rawRecurrenceMode);
+      if (hasNonEmptyValue(rawRecurrenceMode) && recurrenceMode === null) paramsValid = false;
+
+      const rawDate = getRaw('date');
+      const parsedDate = parseCommandDate(rawDate, true);
+      if (hasNonEmptyValue(rawDate) && parsedDate === null) paramsValid = false;
+      const date = parsedDate === 'clear'
+        ? (typeof minutes === 'number' || recurrenceRule !== null ? todayIso : null)
+        : (parsedDate ?? todayIso);
+
+      const rawDuration = getRaw('duration_minutes');
+      const durationMinutes = parseCommandDuration(rawDuration, false);
+      if (hasNonEmptyValue(rawDuration) && durationMinutes === null) paramsValid = false;
+
+      const rawPriority = getRaw('priority');
+      const priority = parseCommandInt(rawPriority, 1, 4, true) as 1 | 2 | 3 | 4 | null;
+      if (hasNonEmptyValue(rawPriority) && priority === null) paramsValid = false;
+
+      const rawList = getRaw('list');
+      const listName = parseCommandList(rawList, allowedListNames);
+      if (hasNonEmptyValue(rawList) && listName === null) paramsValid = false;
+
+      const rawProjectId = getRaw('project_id');
+      let projectId = listName === 'inbox' ? null : resolveProjectId(rawProjectId);
+      if (hasNonEmptyValue(rawProjectId) && projectId === null) paramsValid = false;
+
+      const rawSectionId = getRaw('section_id');
+      let sectionId: string | null = null;
+      if (hasNonEmptyValue(rawSectionId)) {
+        const resolvedSection = resolveSectionId(rawSectionId);
+        if (!resolvedSection || listName === 'inbox') {
+          paramsValid = false;
+        } else {
+          const mappedProject = normalizedSectionProject.get(resolvedSection);
+          if (projectId && mappedProject && mappedProject !== projectId) {
+            paramsValid = false;
+          } else {
+            sectionId = resolvedSection;
+            if (!projectId && listName === null && mappedProject) {
+              projectId = mappedProject;
+            }
+          }
+        }
+      }
+
+      const rawNotes = getRaw('notes');
+      const notes = parseCommandNotes(rawNotes, false);
+      if (hasNonEmptyValue(rawNotes) && notes === null) paramsValid = false;
+
+      const subtasks = input.subtasks.map((sub) => cleanText(sub)).filter((sub): sub is string => !!sub).slice(0, 20);
+      const { tags: addTags, hadInvalid: badAddTags } = parseTagValues(input.addTags, canonicalTags);
+      if (badAddTags) paramsValid = false;
+
+      const rawMit = getRaw('is_mit');
+      const isMit = parseCommandBool(rawMit);
+      if (hasNonEmptyValue(rawMit) && isMit === null) paramsValid = false;
+
+      const rawEvening = getRaw('is_evening');
+      const isEvening = parseCommandBool(rawEvening);
+      if (hasNonEmptyValue(rawEvening) && isEvening === null) paramsValid = false;
+
+      const rawTaskAfter = getRaw('task_after');
+      const taskAfter = parseTaskAfter(rawTaskAfter, resolveOpenTaskId, resolveHabitId, false);
+      if (hasNonEmptyValue(rawTaskAfter) && taskAfter === null) {
+        const lower = typeof rawTaskAfter === 'string' ? rawTaskAfter.trim().toLowerCase() : '';
+        if (lower !== 'none') paramsValid = false;
+      }
+
+      const rawReminder = getRaw('reminder_minutes');
+      const reminderMinutes = parseCommandReminder(rawReminder);
+      if (hasNonEmptyValue(rawReminder) && reminderMinutes === null) paramsValid = false;
+
+      if (!paramsValid) allAutoAddActionsValid = false;
+
       actions.push({
         ...base,
+        parentTaskId,
         title,
         date,
         minutes,
-        durationMinutes: parseCommandDuration(item.duration_minutes, false),
-        priority: wholeIn(item.priority, 1, 4) as 1 | 2 | 3 | 4 | null,
-        list: parseCommandList(item.list, listNames),
-        notes: cleanNotes(item.notes),
+        recurrenceRule,
+        recurrenceMode,
+        durationMinutes,
+        priority,
+        list: listName,
+        projectId,
+        sectionId,
+        notes,
         subtasks,
-        reminderMinutes: parseCommandReminder(item.reminder_minutes),
+        addTags,
+        isMit,
+        isEvening,
+        taskAfter,
+        reminderMinutes,
       });
     } else if (kind === 'update_task') {
-      const taskId = typeof item.task_id === 'string' && validTasks.has(item.task_id) ? item.task_id : null;
+      const taskId = resolveOpenTaskId(input.targetId ?? item.task_id);
       if (!taskId) continue;
-      const title = cleanText(item.title);
-      const date = parseCommandDate(item.date, true);
-      const minutes = date === 'clear' ? null : parseCommandTime(item.time, true);
-      const durationMinutes = parseCommandDuration(item.duration_minutes, true);
-      const priority = wholeIn(item.priority, 1, 4) as 1 | 2 | 3 | 4 | null;
-      const listName = parseCommandList(item.list, listNames);
-      const notes = cleanNotes(item.notes);
-      const subtasks = list(item.subtasks).map((sub) => cleanText(sub)).filter((sub): sub is string => !!sub).slice(0, 20);
-      const reminderMinutes = parseCommandReminder(item.reminder_minutes);
-      const hasChange = title !== null || date !== null || minutes !== null || durationMinutes !== null
-        || priority !== null || listName !== null || notes !== null || subtasks.length > 0 || reminderMinutes !== null;
+
+      const title = cleanText(getRaw('title'));
+      const date = parseCommandDate(getRaw('date'), true);
+      const minutes = date === 'clear' ? null : parseCommandTime(getRaw('time'), true);
+      const recurrenceRule = parseCommandRecurrenceRule(getRaw('recurrence_rule'), true);
+      const recurrenceMode = parseCommandRecurrenceMode(getRaw('recurrence_mode'));
+      const durationMinutes = parseCommandDuration(getRaw('duration_minutes'), true);
+      const priority = parseCommandInt(getRaw('priority'), 1, 4, true) as 1 | 2 | 3 | 4 | null;
+      const listName = parseCommandList(getRaw('list'), allowedListNames);
+      let projectId = listName === 'inbox' ? null : resolveProjectId(getRaw('project_id'));
+
+      const rawSection = getRaw('section_id');
+      let sectionId: string | 'clear' | null = null;
+      if (typeof rawSection === 'string' && rawSection.trim().toLowerCase() === 'clear') {
+        sectionId = 'clear';
+      } else if (listName !== 'inbox' && hasNonEmptyValue(rawSection)) {
+        const resolvedSection = resolveSectionId(rawSection);
+        if (resolvedSection) {
+          const mappedProject = normalizedSectionProject.get(resolvedSection);
+          if (!projectId || !mappedProject || mappedProject === projectId) {
+            sectionId = resolvedSection;
+            if (!projectId && listName === null && mappedProject) {
+              projectId = mappedProject;
+            }
+          }
+        }
+      }
+
+      const notes = parseCommandNotes(getRaw('notes'), true);
+      const subtasks = input.subtasks.map((sub) => cleanText(sub)).filter((sub): sub is string => !!sub).slice(0, 20);
+      const { tags: addTags } = parseTagValues(input.addTags, canonicalTags);
+      const { tags: removeTags } = parseTagValues(input.removeTags, canonicalTags);
+      const isMit = parseCommandBool(getRaw('is_mit'));
+      const isEvening = parseCommandBool(getRaw('is_evening'));
+
+      let taskAfter = parseTaskAfter(getRaw('task_after'), resolveOpenTaskId, resolveHabitId, true, taskId);
+      if (taskAfter && taskAfter !== 'none' && taskAfter.kind === 'task') {
+        if (!canFollowTask(taskId, taskAfter.id, workingTaskLinks)) {
+          taskAfter = null;
+        }
+      }
+
+      const reminderMinutes = parseCommandReminder(getRaw('reminder_minutes'));
+
+      const hasChange = title !== null || date !== null || minutes !== null || recurrenceRule !== null
+        || recurrenceMode !== null || durationMinutes !== null || priority !== null || listName !== null
+        || projectId !== null || sectionId !== null || notes !== null || subtasks.length > 0
+        || addTags.length > 0 || removeTags.length > 0 || isMit !== null || isEvening !== null
+        || taskAfter !== null || reminderMinutes !== null;
       if (!hasChange) continue;
+
+      if (taskAfter === 'none') delete workingTaskLinks[taskId];
+      else if (taskAfter) workingTaskLinks[taskId] = taskAfter;
+
       actions.push({
         ...base,
         taskId,
         title,
         date,
         minutes,
+        recurrenceRule,
+        recurrenceMode,
         durationMinutes,
         priority,
         list: listName,
+        projectId,
+        sectionId,
         notes,
         subtasks,
+        addTags,
+        removeTags,
+        isMit,
+        isEvening,
+        taskAfter,
         reminderMinutes,
       });
-    } else if (kind === 'complete_task' || kind === 'delete_task') {
-      const taskId = typeof item.task_id === 'string' && validTasks.has(item.task_id) ? item.task_id : null;
+    } else if (kind === 'complete_task' || kind === 'skip_task_occurrence' || kind === 'promote_subtask') {
+      const taskId = resolveOpenTaskId(input.targetId ?? item.task_id);
       if (!taskId) continue;
       actions.push({ ...base, taskId });
-    } else if (kind === 'add_habit') {
-      const title = cleanText(item.title, 120);
+    } else if (kind === 'reopen_task') {
+      const taskId = resolveCompletedTaskId(input.targetId ?? item.task_id);
+      if (!taskId) continue;
+      actions.push({ ...base, taskId });
+    } else if (kind === 'reschedule_overdue') {
+      actions.push({ ...base });
+    } else if (kind === 'delete_task') {
+      const rawTarget = input.targetId ?? item.task_id;
+      const taskId = resolveOpenTaskId(rawTarget) ?? resolveCompletedTaskId(rawTarget);
+      if (!taskId) continue;
+      actions.push({ ...base, taskId });
+    } else if (kind === 'add_list') {
+      const title = cleanText(getRaw('title'), 120);
+      if (!title || title.toLowerCase() === 'inbox' || sameText(title, '미분류')) continue;
+      actions.push({
+        ...base,
+        title,
+        listColor: parseListColor(getRaw('list_color')),
+        listIcon: parseListIcon(getRaw('list_icon')),
+        listChecklistMode: parseCommandBool(getRaw('list_checklist_mode')),
+        listPinned: parseCommandBool(getRaw('list_pinned')),
+        listShowProgress: parseCommandBool(getRaw('list_show_progress')),
+      });
+    } else if (kind === 'update_list') {
+      const projectId = resolveProjectId(input.targetId ?? getRaw('project_id') ?? item.project_id);
+      if (!projectId) continue;
+      const rawTitle = cleanText(getRaw('title'), 120);
+      const title = rawTitle && rawTitle.toLowerCase() !== 'inbox' && !sameText(rawTitle, '미분류') ? rawTitle : null;
+      const listColor = parseListColor(getRaw('list_color'));
+      const listIcon = parseListIcon(getRaw('list_icon'));
+      const listChecklistMode = parseCommandBool(getRaw('list_checklist_mode'));
+      const listPinned = parseCommandBool(getRaw('list_pinned'));
+      const listShowProgress = parseCommandBool(getRaw('list_show_progress'));
+      const hasChange = title !== null || listColor !== null || listIcon !== null
+        || listChecklistMode !== null || listPinned !== null || listShowProgress !== null;
+      if (!hasChange) continue;
+      actions.push({
+        ...base,
+        projectId,
+        title,
+        listColor,
+        listIcon,
+        listChecklistMode,
+        listPinned,
+        listShowProgress,
+      });
+    } else if (kind === 'delete_list') {
+      const projectId = resolveProjectId(input.targetId ?? getRaw('project_id') ?? item.project_id);
+      if (!projectId) continue;
+      actions.push({ ...base, projectId });
+    } else if (kind === 'add_section') {
+      const title = cleanText(getRaw('title'), 120);
       if (!title) continue;
-      const habitCadence: 'daily' | 'weekly' = item.habit_cadence === 'weekly' ? 'weekly' : 'daily';
+      const projectId = resolveProjectId(input.targetId ?? getRaw('project_id') ?? item.project_id);
+      const parsedList = parseCommandList(getRaw('list'), allowedListNames);
+      const listName = parsedList && parsedList !== 'inbox' ? parsedList : null;
+      if (!projectId && !listName) continue;
+      actions.push({
+        ...base,
+        projectId,
+        list: listName,
+        title,
+      });
+    } else if (kind === 'update_section') {
+      const sectionId = resolveSectionId(input.targetId ?? getRaw('section_id') ?? item.section_id);
+      const title = cleanText(getRaw('title'), 120);
+      if (!sectionId || !title) continue;
+      actions.push({ ...base, sectionId, title });
+    } else if (kind === 'delete_section') {
+      const sectionId = resolveSectionId(input.targetId ?? getRaw('section_id') ?? item.section_id);
+      if (!sectionId) continue;
+      actions.push({ ...base, sectionId });
+    } else if (kind === 'add_tag') {
+      const title = cleanTagName(getRaw('title'));
+      if (!title) continue;
+      actions.push({ ...base, title });
+    } else if (kind === 'update_tag') {
+      const tagId = resolveTagId(input.targetId ?? item.tag_id);
+      const title = cleanTagName(getRaw('title'));
+      if (!tagId || !title) continue;
+      actions.push({ ...base, tagId, title });
+    } else if (kind === 'delete_tag') {
+      const tagId = resolveTagId(input.targetId ?? item.tag_id);
+      if (!tagId) continue;
+      actions.push({ ...base, tagId });
+    } else if (kind === 'add_habit') {
+      const title = cleanText(getRaw('title'), 120);
+      if (!title) continue;
+
+      let paramsValid = !input.hasUnknownParam;
+      for (const key of input.nonEmptyKeys) {
+        if (!ADD_HABIT_ALLOWED_PARAMS.has(key)) paramsValid = false;
+      }
+
+      const rawCadence = getRaw('habit_cadence');
+      const cadenceLower = typeof rawCadence === 'string' ? rawCadence.trim().toLowerCase() : '';
+      if (hasNonEmptyValue(rawCadence) && cadenceLower !== 'daily' && cadenceLower !== 'weekly') {
+        paramsValid = false;
+      }
+      const habitCadence: 'daily' | 'weekly' = cadenceLower === 'weekly' ? 'weekly' : 'daily';
       const maxTarget = habitCadence === 'weekly' ? 7 : 20;
-      const habitTarget = wholeIn(item.habit_target, 1, maxTarget);
-      const habitReminderTime = parseHabitReminder(item.habit_reminder_time, false);
+
+      const rawTarget = getRaw('habit_target');
+      const habitTarget = parseCommandInt(rawTarget, 1, maxTarget, true);
+      if (hasNonEmptyValue(rawTarget) && habitTarget === null) paramsValid = false;
+
+      const rawReminder = hasNonEmptyValue(getRaw('habit_reminder')) ? getRaw('habit_reminder') : getRaw('habit_reminder_time');
+      const habitReminderTime = parseHabitReminder(rawReminder, false);
+      if (hasNonEmptyValue(rawReminder) && habitReminderTime === null) {
+        const lower = typeof rawReminder === 'string' ? rawReminder.trim().toLowerCase() : '';
+        if (lower !== 'clear' && lower !== 'off') paramsValid = false;
+      }
+
+      const rawTimeOfDay = getRaw('habit_time_of_day');
+      const habitTimeOfDay = parseHabitTimeOfDay(rawTimeOfDay);
+      if (hasNonEmptyValue(rawTimeOfDay) && habitTimeOfDay === null) paramsValid = false;
+
+      const rawAfter = getRaw('habit_after');
+      const habitAfter = parseHabitAfter(rawAfter, resolveHabitId, earlierNewHabitTitles, false);
+      if (hasNonEmptyValue(rawAfter) && habitAfter === null) {
+        const lower = typeof rawAfter === 'string' ? rawAfter.trim().toLowerCase() : '';
+        if (lower !== 'none') paramsValid = false;
+      }
+
+      const rawDays = getRaw('habit_days');
+      const habitDays = parseHabitDays(rawDays, false);
+      if (hasNonEmptyValue(rawDays) && habitDays === null) {
+        const lower = typeof rawDays === 'string' ? rawDays.trim().toLowerCase() : '';
+        if (lower !== 'all') paramsValid = false;
+      }
+
+      const rawWeekdays = getRaw('habit_weekdays');
+      const { result: habitWeekdays, hadInvalid: badWeekdays } = parseHabitWeekdays(rawWeekdays, false);
+      if (badWeekdays) paramsValid = false;
+
+      const rawMinutes = getRaw('habit_minutes');
+      const habitMinutes = parseHabitMinutes(rawMinutes, false);
+      if (hasNonEmptyValue(rawMinutes) && habitMinutes === null) paramsValid = false;
+
+      const rawPomodoro = getRaw('habit_pomodoro');
+      let habitPomodoro = parseHabitPomodoro(rawPomodoro, false);
+      if (hasNonEmptyValue(rawPomodoro) && habitPomodoro === null) paramsValid = false;
+
+      const rawPomodoroSubjects = getRaw('habit_pomodoro_subjects');
+      let habitPomodoroSubjects: PomodoroSubject[] | null = null;
+      if (hasNonEmptyValue(rawPomodoroSubjects)) {
+        const lower = typeof rawPomodoroSubjects === 'string' ? rawPomodoroSubjects.trim().toLowerCase() : '';
+        if (lower !== 'clear') {
+          const parsedSubjects = typeof rawPomodoroSubjects === 'string' ? parseSubjectsParam(rawPomodoroSubjects) : null;
+          if (!parsedSubjects) {
+            paramsValid = false;
+          } else {
+            habitPomodoroSubjects = parsedSubjects;
+            const basePomo = habitPomodoro && habitPomodoro !== 'clear' ? habitPomodoro : { focus: 25, rest: 5 };
+            habitPomodoro = normalizePomodoro({ ...basePomo, subjects: parsedSubjects }) ?? { ...basePomo, subjects: parsedSubjects };
+          }
+        }
+      }
+
+      const rawApp = getRaw('habit_app');
+      const habitApp = parseHabitApp(rawApp, installedApps, false);
+      if (hasNonEmptyValue(rawApp) && habitApp === null) paramsValid = false;
+
+      const rawEmoji = getRaw('habit_emoji');
+      const habitEmoji = parseHabitEmoji(rawEmoji, false);
+      if (hasNonEmptyValue(rawEmoji) && habitEmoji === null) paramsValid = false;
+
+      const rawQuote = getRaw('habit_quote');
+      const habitQuote = parseHabitQuote(rawQuote, false);
+      if (hasNonEmptyValue(rawQuote) && habitQuote === null) paramsValid = false;
+
+      if (!paramsValid) allAutoAddActionsValid = false;
+
+      earlierNewHabitTitles.push(title);
       actions.push({
         ...base,
         title,
         habitCadence,
         habitTarget,
         habitReminderTime,
-        habitTimeOfDay: parseHabitTimeOfDay(item.habit_time_of_day),
-        habitAfter: parseHabitAfter(item.habit_after, validHabits, false),
-        habitDays: parseHabitDays(item.habit_days, false),
-        habitWeekdays: parseHabitWeekdays(item.habit_weekdays, false),
-        habitMinutes: parseHabitMinutes(item.habit_minutes, false),
-        habitEmoji: parseHabitEmoji(item.habit_emoji),
-      });
-    } else if (kind === 'update_habit') {
-      const habitId = typeof item.habit_id === 'string' && validHabits.has(item.habit_id) ? item.habit_id : null;
-      if (!habitId) continue;
-      const title = cleanText(item.title, 120);
-      const habitTimeOfDay = parseHabitTimeOfDay(item.habit_time_of_day);
-      const habitAfter = parseHabitAfter(item.habit_after, validHabits, true, habitId);
-      const habitDays = parseHabitDays(item.habit_days, true);
-      const habitWeekdays = parseHabitWeekdays(item.habit_weekdays, true);
-      const habitMinutes = parseHabitMinutes(item.habit_minutes, true);
-      const habitEmoji = parseHabitEmoji(item.habit_emoji);
-      const habitReminderTime = parseHabitReminder(item.habit_reminder_time, true);
-      const hasChange = title !== null || habitTimeOfDay !== null || habitAfter !== null || habitDays !== null
-        || habitWeekdays !== null || habitMinutes !== null || habitEmoji !== null || habitReminderTime !== null;
-      if (!hasChange) continue;
-      actions.push({
-        ...base,
-        habitId,
-        title,
         habitTimeOfDay,
         habitAfter,
         habitDays,
         habitWeekdays,
         habitMinutes,
+        habitPomodoro,
+        habitPomodoroSubjects,
+        habitApp,
         habitEmoji,
+        habitQuote,
+      });
+    } else if (kind === 'update_habit') {
+      const habitId = resolveHabitId(input.targetId ?? item.habit_id);
+      if (!habitId) continue;
+
+      const title = cleanText(getRaw('title'), 120);
+      const rawCadence = getRaw('habit_cadence');
+      const cadenceLower = typeof rawCadence === 'string' ? rawCadence.trim().toLowerCase() : '';
+      const habitCadence: 'daily' | 'weekly' | null = cadenceLower === 'daily' || cadenceLower === 'weekly' ? cadenceLower : null;
+      const habitTarget = parseCommandInt(getRaw('habit_target'), 1, habitCadence === 'weekly' ? 7 : 20, true);
+      const habitTimeOfDay = parseHabitTimeOfDay(getRaw('habit_time_of_day'));
+      let habitAfter = parseHabitAfter(getRaw('habit_after'), resolveHabitId, earlierNewHabitTitles, true, habitId);
+      if (habitAfter && habitAfter !== 'none' && habitAfter !== 'wake' && !habitAfter.startsWith('new:')) {
+        if (!canChainHabit(habitId, habitAfter, workingHabitAfter)) {
+          habitAfter = null;
+        }
+      }
+      const habitDays = parseHabitDays(getRaw('habit_days'), true);
+      const { result: habitWeekdays } = parseHabitWeekdays(getRaw('habit_weekdays'), true);
+      const habitMinutes = parseHabitMinutes(getRaw('habit_minutes'), true);
+      let habitPomodoro = parseHabitPomodoro(getRaw('habit_pomodoro'), true);
+      const rawPomodoroSubjects = getRaw('habit_pomodoro_subjects');
+      let habitPomodoroSubjects: PomodoroSubject[] | 'clear' | null = null;
+      if (typeof rawPomodoroSubjects === 'string' && rawPomodoroSubjects.trim()) {
+        if (rawPomodoroSubjects.trim().toLowerCase() === 'clear') {
+          habitPomodoroSubjects = 'clear';
+        } else {
+          const parsedSubjects = parseSubjectsParam(rawPomodoroSubjects);
+          if (parsedSubjects) {
+            habitPomodoroSubjects = parsedSubjects;
+            if (habitPomodoro !== 'clear') {
+              const basePomo = habitPomodoro ?? { focus: 25, rest: 5 };
+              habitPomodoro = normalizePomodoro({ ...basePomo, subjects: parsedSubjects }) ?? { ...basePomo, subjects: parsedSubjects };
+            }
+          }
+        }
+      }
+      const habitApp = parseHabitApp(getRaw('habit_app'), installedApps, true);
+      const habitEmoji = parseHabitEmoji(getRaw('habit_emoji'), true);
+      const habitQuote = parseHabitQuote(getRaw('habit_quote'), true);
+      const rawReminder = hasNonEmptyValue(getRaw('habit_reminder')) ? getRaw('habit_reminder') : getRaw('habit_reminder_time');
+      const habitReminderTime = parseHabitReminder(rawReminder, true);
+
+      const hasChange = title !== null || habitCadence !== null || habitTarget !== null || habitTimeOfDay !== null
+        || habitAfter !== null || habitDays !== null || habitWeekdays !== null || habitMinutes !== null
+        || habitPomodoro !== null || habitPomodoroSubjects !== null || habitApp !== null || habitEmoji !== null
+        || habitQuote !== null || habitReminderTime !== null;
+      if (!hasChange) continue;
+
+      if (habitAfter === 'none' || habitAfter === 'wake') delete workingHabitAfter[habitId];
+      else if (habitAfter && !habitAfter.startsWith('new:')) workingHabitAfter[habitId] = habitAfter;
+
+      actions.push({
+        ...base,
+        habitId,
+        title,
+        habitCadence,
+        habitTarget,
+        habitTimeOfDay,
+        habitAfter,
+        habitDays,
+        habitWeekdays,
+        habitMinutes,
+        habitPomodoro,
+        habitPomodoroSubjects,
+        habitApp,
+        habitEmoji,
+        habitQuote,
         habitReminderTime,
       });
+    } else if (kind === 'log_habit') {
+      const habitId = resolveHabitId(input.targetId ?? item.habit_id);
+      const habitLogStatus = parseHabitLogStatus(getRaw('habit_log_status'));
+      if (!habitId || !habitLogStatus) continue;
+
+      const rawDate = getRaw('date');
+      let date = todayIso;
+      if (hasNonEmptyValue(rawDate)) {
+        const parsed = parseIsoDate(rawDate)?.toString() ?? null;
+        if (!parsed || parsed > todayIso) continue;
+        date = parsed;
+      }
+
+      const habitLogCount = habitLogStatus === 'completed'
+        ? parseCommandInt(getRaw('habit_log_count'), 1, 100, true)
+        : null;
+
+      actions.push({
+        ...base,
+        habitId,
+        date,
+        habitLogStatus,
+        habitLogCount,
+      });
     } else if (kind === 'archive_habit' || kind === 'unarchive_habit' || kind === 'delete_habit') {
-      const habitId = typeof item.habit_id === 'string' && validHabits.has(item.habit_id) ? item.habit_id : null;
+      const habitId = resolveHabitId(input.targetId ?? item.habit_id);
       if (!habitId) continue;
       actions.push({ ...base, habitId });
     } else if (kind === 'set_habit_reminder') {
-      const habitId = typeof item.habit_id === 'string' && validHabits.has(item.habit_id) ? item.habit_id : null;
-      const habitReminderTime = parseHabitReminder(item.habit_reminder_time, true);
+      const habitId = resolveHabitId(input.targetId ?? item.habit_id);
+      const rawReminder = hasNonEmptyValue(getRaw('habit_reminder')) ? getRaw('habit_reminder') : getRaw('habit_reminder_time');
+      const habitReminderTime = parseHabitReminder(rawReminder, true);
       if (!habitId || !habitReminderTime) continue;
       actions.push({
         ...base,
         habitId,
         habitReminderTime,
       });
+    } else if (kind === 'set_day_kind') {
+      const dayKind = parseDayKind(getRaw('day_kind'), true);
+      if (!dayKind) continue;
+      const rawDate = getRaw('date');
+      let date = todayIso;
+      if (hasNonEmptyValue(rawDate)) {
+        const parsed = parseIsoDate(rawDate)?.toString() ?? null;
+        if (!parsed) continue;
+        date = parsed;
+      }
+      actions.push({ ...base, date, dayKind });
+    } else if (kind === 'set_weekday_kind') {
+      const dayKind = parseDayKind(getRaw('day_kind'), false);
+      const rawWeekdays = hasNonEmptyValue(getRaw('day_weekdays')) ? getRaw('day_weekdays') : getRaw('habit_weekdays');
+      const dayWeekdays = parseDayWeekdays(rawWeekdays);
+      if (!dayKind || !dayWeekdays) continue;
+      actions.push({ ...base, dayKind, dayWeekdays });
+    } else if (kind === 'update_setting') {
+      const settingKey = parseSettingKey(getRaw('setting_key'));
+      if (!settingKey) continue;
+      const settingValue = parseSettingValue(settingKey, getRaw('setting_value'), allowedListNames);
+      if (settingValue === null) continue;
+      actions.push({ ...base, settingKey, settingValue });
+    } else if (kind === 'add_rotation') {
+      const rotationName = cleanText(getRaw('rotation_name') ?? getRaw('title'), 60);
+      const rawSubjects = getRaw('rotation_subjects');
+      const rotationSubjects = typeof rawSubjects === 'string' ? parseSubjectsParam(rawSubjects) : null;
+      if (!rotationName || !rotationSubjects) continue;
+
+      const rawFocus = getRaw('rotation_focus');
+      const parsedFocus = parseCommandInt(rawFocus, 1, 480, true);
+      if (hasNonEmptyValue(rawFocus) && parsedFocus === null) continue;
+      const rotationFocus = parsedFocus ?? 25;
+
+      const rawRest = getRaw('rotation_rest');
+      const parsedRest = parseCommandInt(rawRest, 0, 120, true);
+      if (hasNonEmptyValue(rawRest) && parsedRest === null) continue;
+      const rotationRest = parsedRest ?? 5;
+
+      const rawRepeatMode = getRaw('rotation_repeat_mode');
+      const parsedRepeatMode = parseRotationRepeatMode(rawRepeatMode);
+      if (hasNonEmptyValue(rawRepeatMode) && parsedRepeatMode === null) continue;
+
+      const rawCycles = getRaw('rotation_cycles');
+      const parsedCycles = parseCommandInt(rawCycles, 1, 12, true);
+      if (hasNonEmptyValue(rawCycles) && parsedCycles === null) continue;
+
+      const rotationRepeatMode: RotationRepeatMode = parsedRepeatMode ?? (parsedCycles !== null ? 'cycles' : 'loop');
+      const rotationCycles = rotationRepeatMode === 'cycles' ? (parsedCycles ?? 1) : null;
+      actions.push({
+        ...base,
+        rotationName,
+        rotationSubjects,
+        rotationFocus,
+        rotationRest,
+        rotationRepeatMode,
+        rotationCycles,
+      });
+    } else if (kind === 'update_rotation') {
+      const rotationId = resolveRotationId(input.targetId ?? item.rotation_id);
+      if (!rotationId) continue;
+
+      const rotationName = cleanText(getRaw('rotation_name') ?? getRaw('title'), 60);
+      const rawSubjects = getRaw('rotation_subjects');
+      const rotationSubjects = typeof rawSubjects === 'string' ? parseSubjectsParam(rawSubjects) : null;
+      const rotationFocus = parseCommandInt(getRaw('rotation_focus'), 1, 480, true);
+      const rotationRest = parseCommandInt(getRaw('rotation_rest'), 0, 120, true);
+      const rotationRepeatMode = parseRotationRepeatMode(getRaw('rotation_repeat_mode'));
+      const rotationCycles = rotationRepeatMode === 'loop' ? null : parseCommandInt(getRaw('rotation_cycles'), 1, 12, true);
+
+      const hasChange = rotationName !== null || rotationSubjects !== null || rotationFocus !== null
+        || rotationRest !== null || rotationRepeatMode !== null || rotationCycles !== null;
+      if (!hasChange) continue;
+
+      actions.push({
+        ...base,
+        rotationId,
+        rotationName,
+        rotationSubjects,
+        rotationFocus,
+        rotationRest,
+        rotationRepeatMode,
+        rotationCycles,
+      });
+    } else if (kind === 'delete_rotation') {
+      const rotationId = resolveRotationId(input.targetId ?? item.rotation_id);
+      if (!rotationId) continue;
+      actions.push({ ...base, rotationId });
+    } else if (kind === 'reorder_habits') {
+      const tokens = parseOrderedIdTokens(getRaw('ordered_ids'));
+      if (!tokens) continue;
+      const orderedIds: string[] = [];
+      const seen = new Set<string>();
+      for (const token of tokens) {
+        const id = resolveHabitId(token);
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          orderedIds.push(id);
+        }
+      }
+      if (orderedIds.length < 2) continue;
+      actions.push({ ...base, orderedIds });
+    } else if (kind === 'reorder_today') {
+      const tokens = parseOrderedIdTokens(getRaw('ordered_ids'));
+      if (!tokens) continue;
+      const orderedIds: string[] = [];
+      const seen = new Set<string>();
+      for (const token of tokens) {
+        const habitMatch = /^habit:(.+)$/i.exec(token);
+        let key: string | null = null;
+        if (habitMatch) {
+          const habitId = resolveHabitId(habitMatch[1]);
+          if (habitId) key = `habit:${habitId}`;
+        } else {
+          key = resolveOpenTaskId(token);
+        }
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          orderedIds.push(key);
+        }
+      }
+      if (orderedIds.length < 2) continue;
+      actions.push({ ...base, orderedIds });
+    } else if (kind === 'add_diary') {
+      const diaryContent = parseMultilineText(getRaw('diary_content'), 4000);
+      if (!diaryContent) continue;
+      const rawDiaryDate = hasNonEmptyValue(getRaw('diary_date')) ? getRaw('diary_date') : getRaw('date');
+      let diaryDate = todayIso;
+      if (hasNonEmptyValue(rawDiaryDate)) {
+        const parsed = parseIsoDate(rawDiaryDate)?.toString() ?? null;
+        if (!parsed) continue;
+        diaryDate = parsed;
+      }
+      const rawMode = getRaw('diary_mode');
+      const parsedMode = parseDiaryMode(rawMode);
+      if (hasNonEmptyValue(rawMode) && parsedMode === null) continue;
+      const diaryMode: CommandDiaryMode = parsedMode ?? 'append';
+      actions.push({ ...base, diaryDate, diaryContent, diaryMode });
+    } else if (kind === 'add_insight') {
+      const insightText = parseMultilineText(getRaw('insight_text'), 500);
+      if (!insightText) continue;
+      const rawKind = getRaw('insight_kind');
+      const parsedKind = parseInsightKind(rawKind);
+      if (hasNonEmptyValue(rawKind) && parsedKind === null) continue;
+      const insightKind: CommandInsightKind = parsedKind ?? 'insight';
+      actions.push({ ...base, insightKind, insightText });
     }
 
     if (actions.length >= MAX_COMMAND_ACTIONS) break;
   }
 
-  const reply = cleanText(raw.reply, 600);
+  const reply = cleanText(raw.reply, 1200);
   if (!reply && actions.length === 0) return null;
   if (raw.intent === 'clarify' || raw.intent === 'answer') return reply ? { reply, actions: [] } : null;
-  const readyToAdd = raw.intent === 'apply' && actions.length > 0 && actions.length === raw.actions.length
-    && actions.every((action) => action.kind === 'add_task' || action.kind === 'add_habit')
-    && raw.actions.every((item) => {
-      if (!isRecord(item)) return false;
-      if (item.kind === 'add_task') {
-        return (item.date == null || item.date === 'clear' || parseCommandDate(item.date, true) !== null)
-          && (item.time == null || parseCommandTime(item.time, false) !== null);
-      }
-      if (item.kind === 'add_habit') {
-        const reminderOk = item.habit_reminder_time == null || parseHabitReminder(item.habit_reminder_time, false) !== null;
-        const afterOk = item.habit_after == null || item.habit_after === 'none'
-          || parseHabitAfter(item.habit_after, validHabits, false) !== null;
-        const weekdaysOk = item.habit_weekdays == null
-          || (Array.isArray(item.habit_weekdays)
-            && item.habit_weekdays.every((day) => typeof day === 'number' && Number.isInteger(day) && day >= 1 && day <= 7));
-        return reminderOk && afterOk && weekdaysOk;
-      }
-      return false;
-    });
+
+  // STRICT SAFETY INVARIANT: autoAdd is ONLY allowed for unambiguous add_task / add_habit actions
+  // when every raw action was accepted with all provided parameters valid.
+  const readyToAdd = raw.intent === 'apply'
+    && actions.length > 0
+    && actions.length === raw.actions.length
+    && allAutoAddActionsValid
+    && actions.every((action) => action.kind === 'add_task' || action.kind === 'add_habit');
+
   return { reply: reply ?? '요청하신 내용을 정리했습니다.', actions, ...(readyToAdd ? { autoAdd: true as const } : {}) };
 }
 

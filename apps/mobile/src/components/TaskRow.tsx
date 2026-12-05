@@ -32,7 +32,7 @@ const RIGHT_THRESHOLD = 40;
  * Wide enough that a vertical scroll, which the ScrollView claims after its ~8dp touch slop, never turns into a swipe.
  * RNGH 3's ReanimatedSwipeable has no `failOffsetY` prop; the wide offset plays that part.
  */
-const SWIPE_ACTIVE_OFFSET = 20;
+const SWIPE_ACTIVE_OFFSET = 14;
 
 const DENSITY_METRICS: Record<Density, { paddingVertical: number; minHeight: number; checkTop: number }> = {
   compact: { paddingVertical: 7, minHeight: 40, checkTop: 7 },

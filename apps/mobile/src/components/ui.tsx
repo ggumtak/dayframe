@@ -78,8 +78,10 @@ export function Screen({ children, style, maxWidth }: { children: ReactNode; sty
  * 40 dp icons on the right with 설정 last. `menu` puts the ☰ button that opens the left drawer first; `left` is a back
  * arrow or close button instead. `subtitle` is drawn as the same faint sub-label.
  */
-export function Header({ title, subtitle, left, right, menu, accessory, titleLabel, onSubtitlePress, subtitleLabel }: {
+export function Header({ title, subtitle, left, right, menu, accessory, titleLabel, onTitlePress, onSubtitlePress, subtitleLabel }: {
   title: string; subtitle?: string; left?: ReactNode; right?: ReactNode;
+  /** Makes the title a button (e.g. habit detail renames on press); `titleLabel` is what a screen reader says. */
+  onTitlePress?: () => void;
   /** Makes the sub-label a button (할 일's date opens the date picker); `subtitleLabel` is what a screen reader says. */
   onSubtitlePress?: () => void;
   subtitleLabel?: string;
@@ -95,12 +97,23 @@ export function Header({ title, subtitle, left, right, menu, accessory, titleLab
     <View style={[styles.header, { paddingLeft: lead ? space.xs : space.lg }]}>
       {lead}
       <View style={styles.headerTitle}>
-        <Txt
-          variant="appBar" numberOfLines={1} accessibilityRole="header" accessibilityLabel={titleLabel}
-          // A tab's short title (오늘, 습관) never gives way on a narrow phone; the sub-label and accessory do first.
-          style={[styles.headerTitleText, Array.from(title).length <= 6 && styles.headerTitleFixed]}>
-          {title}
-        </Txt>
+        {onTitlePress ? (
+          <Pressable
+            accessibilityRole="button" accessibilityLabel={titleLabel ?? title} hitSlop={8} onPress={onTitlePress}
+            style={({ pressed }) => [styles.headerTitleButton, pressed && { backgroundColor: colors.surfaceMuted }]}>
+            <Txt variant="appBar" numberOfLines={1} style={styles.headerTitleText}>{title}</Txt>
+            <View style={styles.headerTitleFixed}>
+              <Icon name="edit-2" size={14} color={colors.textFaint} />
+            </View>
+          </Pressable>
+        ) : (
+          <Txt
+            variant="appBar" numberOfLines={1} accessibilityRole="header" accessibilityLabel={titleLabel}
+            // A tab's short title (오늘, 습관) never gives way on a narrow phone; the sub-label and accessory do first.
+            style={[styles.headerTitleText, Array.from(title).length <= 6 && styles.headerTitleFixed]}>
+            {title}
+          </Txt>
+        )}
         {subtitle && onSubtitlePress ? (
           <Pressable
             accessibilityRole="button" accessibilityLabel={subtitleLabel} hitSlop={8} onPress={onSubtitlePress}
@@ -769,8 +782,12 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ['tabular-nums'] },
   header: { flexDirection: 'row', alignItems: 'center', gap: space.xs, height: APP_BAR_HEIGHT, paddingRight: space.sm },
   headerTitle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },
-  headerTitleText: { flexShrink: 1 },
+  headerTitleText: { flexShrink: 1, minWidth: 0 },
   headerTitleFixed: { flexShrink: 0 },
+  headerTitleButton: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0,
+    borderRadius: radius.sm, paddingHorizontal: 4, paddingVertical: 4, marginHorizontal: -4,
+  },
   headerSub: { flexShrink: 1 },
   headerSubButton: { flexShrink: 1, borderRadius: radius.sm, paddingHorizontal: 4, paddingVertical: 2, marginHorizontal: -4 },
   iconButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
@@ -798,7 +815,7 @@ const styles = StyleSheet.create({
   divider: { height: StyleSheet.hairlineWidth },
   skeletonList: { paddingTop: space.xs },
   skeletonRow: { flexDirection: 'row', alignItems: 'flex-start', paddingLeft: space.lg },
-  skeletonCheck: { width: 22, height: 22, borderRadius: 11, marginTop: 12, marginRight: space.md },
+  skeletonCheck: { width: 20, height: 20, borderRadius: 5, marginTop: 12, marginRight: space.md },
   skeletonBody: { flex: 1, gap: 8, paddingVertical: 13, paddingRight: space.lg, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 46 },
   skeletonTitle: { height: 15, borderRadius: 6 },
   skeletonMeta: { height: 11, borderRadius: 5 },
