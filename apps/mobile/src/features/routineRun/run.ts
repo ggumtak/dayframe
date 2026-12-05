@@ -4,6 +4,7 @@ import { AppState } from 'react-native';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { getDayKind } from '@/features/dayType/store';
+import { showBreakPopup } from '@/features/focus/PomodoroBreakPopup';
 import { defaultFocusPrefs } from '@/features/focus/prefs';
 import { getHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitOrder, orderByIds } from '@/features/habits/habitOrder';
@@ -17,7 +18,7 @@ import { showToast } from '@/lib/toast';
 import guard from '../../../modules/focus-app-guard';
 import type { PomodoroSubject } from './durations';
 import {
-  allOpenRunSteps, expandRotationSteps, IDLE_RUN, isBreakStepId, type LongBreakRule, parseRunState,
+  allOpenRunSteps, expandRotationSteps, IDLE_RUN, isBreakStepId, isLongBreakStepId, type LongBreakRule, parseRunState,
   type PlanHabit, runClockSeconds, type RunState, runSteps, type RunStep,
 } from './plan';
 import type { PomodoroRotationGroup } from './rotationsModel';
@@ -52,8 +53,28 @@ export function refreshRun(): void {
     if (state.active) syncedAtByState.set(state, now);
     return;
   }
+  const prev = state;
   syncedAtByState.set(next, now);
   state = next;
+  if (prev.active && next.active && prev.id !== next.id) {
+    const prevBreak = isBreakStepId(prev.id);
+    const nextBreak = isBreakStepId(next.id);
+    if (!prevBreak && nextBreak) {
+      const minutes = next.endsAt > now ? Math.max(1, Math.round((next.endsAt - now) / 60_000)) : undefined;
+      showBreakPopup({
+        event: 'start',
+        long: isLongBreakStepId(next.id),
+        minutes,
+        detail: next.next ? `다음: ${next.next}` : undefined,
+      });
+    } else if (prevBreak && !nextBreak) {
+      showBreakPopup({
+        event: 'end',
+        long: isLongBreakStepId(prev.id),
+        detail: next.name ? `‘${next.name}’ 시작` : undefined,
+      });
+    }
+  }
   listeners.forEach((listener) => listener());
 }
 

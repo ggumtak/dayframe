@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ToastHost } from '@/components/ToastHost';
 import { Button, Card, Chip, Divider, Icon, IconButton, ProgressBar, Txt } from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
+import { PomodoroBreakPopup, showBreakPopup } from '@/features/focus/PomodoroBreakPopup';
 import { useFocusPrefs } from '@/features/focus/prefs';
 import { guard } from '@/features/focusGuard/settings';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
@@ -471,6 +472,11 @@ function RoutineRunnerBody({
   const onPhaseElapsed = useEffectEvent((activeMode: TimerMode) => {
     if (betweenHabitRest) {
       haptic.success();
+      showBreakPopup({
+        event: 'end',
+        long: betweenHabitRest.isLong,
+        detail: betweenHabitRest.nextName ? `‘${betweenHabitRest.nextName}’ 시작` : undefined,
+      });
       finishBetweenHabitRest();
       return;
     }
@@ -483,6 +489,23 @@ function RoutineRunnerBody({
 
     if (result.action === 'next_phase') {
       haptic.success();
+      if (result.nextMode.kind === 'pomodoro' && result.nextMode.phase === 'rest') {
+        const restSeconds = phaseDurationSeconds(result.nextMode) ?? result.nextMode.restSeconds;
+        const upcoming = nextPomodoroSubject(result.nextMode);
+        showBreakPopup({
+          event: 'start',
+          long: !!result.nextMode.isLongRest,
+          minutes: Math.max(1, Math.round(restSeconds / 60)),
+          detail: upcoming ? `다음: ${upcoming.name}` : undefined,
+        });
+      } else if (activeMode.kind === 'pomodoro' && activeMode.phase === 'rest') {
+        const nextSubject = result.nextMode.kind === 'pomodoro' ? activePomodoroSubject(result.nextMode) : null;
+        showBreakPopup({
+          event: 'end',
+          long: !!activeMode.isLongRest,
+          detail: nextSubject ? `‘${nextSubject.name}’ 시작` : '다음 집중을 시작합니다',
+        });
+      }
       setTimerMode(result.nextMode);
       setElapsedMs(0);
       setTimerRunning(true);
@@ -520,6 +543,12 @@ function RoutineRunnerBody({
         setTimerMode({ kind: 'countdown', totalSeconds: longRestSec });
         setElapsedMs(0);
         setTimerRunning(true);
+        showBreakPopup({
+          event: 'start',
+          long: true,
+          minutes: focusPrefs.longBreakMinutes,
+          detail: nextName ? `다음: ${nextName}` : undefined,
+        });
         showToast(`긴 휴식 후 ‘${nextName}’ 단계로 넘어가요.`);
         return;
       }
@@ -531,6 +560,12 @@ function RoutineRunnerBody({
         setTimerMode({ kind: 'countdown', totalSeconds: activeMode.restSeconds });
         setElapsedMs(0);
         setTimerRunning(true);
+        showBreakPopup({
+          event: 'start',
+          long: false,
+          minutes: Math.max(1, Math.round(activeMode.restSeconds / 60)),
+          detail: nextName ? `다음: ${nextName}` : undefined,
+        });
         showToast(`잠시 휴식 후 ‘${nextName}’ 단계로 넘어가요.`);
         return;
       }
@@ -1268,6 +1303,7 @@ function RoutineRunnerBody({
               )}
             </View>
           </View>
+          <PomodoroBreakPopup inModal />
           <ToastHost />
         </View>
       </GestureHandlerRootView>
