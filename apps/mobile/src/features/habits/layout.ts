@@ -95,7 +95,11 @@ export function placeHabits<H extends { id: string }>(
   const children = new Map<string, H[]>();
   for (const habit of unique) {
     const parent = parentOf(habit.id);
-    if (parent) children.set(parent, [...(children.get(parent) ?? []), habit]);
+    if (parent) {
+      const list = children.get(parent);
+      if (list) list.push(habit);
+      else children.set(parent, [habit]);
+    }
   }
   const placed: PlacedHabit<H>[] = [];
   const visited = new Set<string>();

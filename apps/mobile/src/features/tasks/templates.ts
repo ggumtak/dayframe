@@ -64,6 +64,7 @@ export const builtinTemplates: ChecklistTemplate[] = [
 
 const KEY = 'dayframe-checklist-templates';
 let customTemplates: ChecklistTemplate[] = [];
+let lastRaw: string | null | undefined;
 let loaded: Promise<ChecklistTemplate[]> | undefined;
 let changedBeforeLoad = false;
 let loadGeneration = 0;
@@ -109,7 +110,9 @@ export function loadCustomTemplates(): Promise<ChecklistTemplate[]> {
     const generation = loadGeneration;
     loaded = recordStorage.getItem(KEY)
       .then((raw) => {
-        if (generation !== loadGeneration || changedBeforeLoad || !raw) return customTemplates;
+        if (generation !== loadGeneration || changedBeforeLoad) return customTemplates;
+        lastRaw = raw;
+        if (!raw) return customTemplates;
         const parsed = JSON.parse(raw) as unknown;
         if (Array.isArray(parsed)) {
           customTemplates = parsed.map(sanitizeTemplate).filter((item): item is ChecklistTemplate => item !== null);
@@ -142,18 +145,22 @@ export function saveCustomTemplate(template: Omit<ChecklistTemplate, 'id' | 'bui
   };
   changedBeforeLoad = true;
   customTemplates = [created, ...customTemplates];
+  const serialized = JSON.stringify(customTemplates);
+  lastRaw = serialized;
   loaded = Promise.resolve(customTemplates);
   notify();
-  recordStorage.setItem(KEY, JSON.stringify(customTemplates)).catch(() => {});
+  recordStorage.setItem(KEY, serialized).catch(() => {});
   return created;
 }
 
 export function deleteCustomTemplate(id: string): void {
   changedBeforeLoad = true;
   customTemplates = customTemplates.filter((item) => item.id !== id);
+  const serialized = JSON.stringify(customTemplates);
+  lastRaw = serialized;
   loaded = Promise.resolve(customTemplates);
   notify();
-  recordStorage.setItem(KEY, JSON.stringify(customTemplates)).catch(() => {});
+  recordStorage.setItem(KEY, serialized).catch(() => {});
 }
 
 export function restoreCustomTemplate(template: ChecklistTemplate, index = 0): void {
@@ -163,14 +170,17 @@ export function restoreCustomTemplate(template: ChecklistTemplate, index = 0): v
   const next = [...customTemplates];
   next.splice(safeIndex, 0, { ...template, builtin: false });
   customTemplates = next;
+  const serialized = JSON.stringify(customTemplates);
+  lastRaw = serialized;
   loaded = Promise.resolve(customTemplates);
   notify();
-  recordStorage.setItem(KEY, JSON.stringify(customTemplates)).catch(() => {});
+  recordStorage.setItem(KEY, serialized).catch(() => {});
 }
 
 export async function resetCustomTemplates(): Promise<void> {
   loadGeneration += 1;
   changedBeforeLoad = false;
+  lastRaw = null;
   loaded = Promise.resolve([]);
   if (customTemplates.length > 0) {
     customTemplates = [];
@@ -182,6 +192,8 @@ export async function resetCustomTemplates(): Promise<void> {
 onRecordChange(KEY, raw => {
   loadGeneration += 1;
   changedBeforeLoad = false;
+  if (lastRaw !== undefined && raw === lastRaw) return;
+  lastRaw = raw;
   const parsed: unknown = JSON.parse(raw ?? '[]');
   customTemplates = Array.isArray(parsed) ? parsed.map(sanitizeTemplate).filter(item => item !== null) : [];
   loaded = Promise.resolve(customTemplates);
@@ -189,11 +201,14 @@ onRecordChange(KEY, raw => {
 });
 registerAccountStoreReset(() => resetCustomTemplates());
 
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  void loadCustomTemplates();
+  return () => { listeners.delete(listener); };
+};
+const getCustomTemplatesSnapshot = () => customTemplates;
+
 export function useChecklistTemplates(): { custom: ChecklistTemplate[]; builtin: ChecklistTemplate[] } {
-  const custom = useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    void loadCustomTemplates();
-    return () => { listeners.delete(listener); };
-  }, () => customTemplates, () => customTemplates);
+  const custom = useSyncExternalStore(subscribe, getCustomTemplatesSnapshot, getCustomTemplatesSnapshot);
   return { custom, builtin: builtinTemplates };
 }

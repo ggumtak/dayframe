@@ -13,7 +13,7 @@ import { AiBreakdownSheet } from '@/features/ai';
 import { copyTasksToClipboard } from '@/features/clipboard/itemClipboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { deviceTimeZone, logicalToday } from '@/lib/dates';
+import { useLogicalTodayKey } from '@/lib/clock';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
@@ -26,6 +26,11 @@ import { TaskMenu } from './TaskMenu';
 import { positionsFor } from './taskOrdering';
 import { useTaskFlow } from './useTaskFlow';
 import { TaskSelectionContext } from './useTaskSelection';
+
+const ROW_LAYOUT = LinearTransition.duration(180);
+const ROW_ENTERING = FadeIn.duration(160);
+const ROW_EXITING = FadeOut.duration(140);
+const keyOfTask = (task: Task) => task.id;
 
 export { positionsFor };
 
@@ -83,7 +88,7 @@ export function useTaskListModel(): { model: TaskListModel; sheets: TaskListShee
   const flow = useTaskFlow();
   const quickAdd = useQuickAdd();
   const prefs = usePersonalPrefs();
-  const logicalDate = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
+  const logicalDate = useLogicalTodayKey(prefs.dayStartHour);
   const dailyFocus = useDailyFocus(logicalDate);
   const { children } = useTaskIndex();
   const { completedChildren, progress } = useSubtaskProgress();
@@ -439,7 +444,7 @@ export const TaskRows = memo(function TaskRows({
   if (allowSort) {
     return (
       <SortableList
-        items={tasks} keyOf={(task) => task.id}
+        items={tasks} keyOf={keyOfTask}
         renderItem={(task, index) => renderRow(task, index === tasks.length - 1)}
         renderDetail={(task, index) => renderSubtasks(task, index === tasks.length - 1)}
         onReorder={onOrderChange ?? ((ordered, moved) => reorder(positionsFor(ordered, moved)))} onHold={hold} />
@@ -451,9 +456,9 @@ export const TaskRows = memo(function TaskRows({
         {tasks.map((task, index) => (
           <Animated.View
             key={task.id}
-            layout={reduced ? undefined : LinearTransition.duration(180)}
-            entering={reduced ? undefined : FadeIn.duration(160)}
-            exiting={reduced ? undefined : FadeOut.duration(140)}
+            layout={reduced ? undefined : ROW_LAYOUT}
+            entering={reduced ? undefined : ROW_ENTERING}
+            exiting={reduced ? undefined : ROW_EXITING}
             style={{ backgroundColor: rowBackground }}>
             {renderTask(task, index === tasks.length - 1)}
           </Animated.View>

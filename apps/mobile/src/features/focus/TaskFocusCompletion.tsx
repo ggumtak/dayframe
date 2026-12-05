@@ -1,12 +1,12 @@
 import { useMutationState, useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { memo, useEffect } from 'react';
 
 import { keys, writes } from '@/data/keys';
 import type { CompleteTaskVars } from '@/data/tasks';
 import { api } from '@/lib/api';
 
 /** Watch only the linked task and only completions since this round began (a repeating task keeps its ID). */
-export function TaskFocusCompletion({ taskId, startedAt, onComplete }: {
+export const TaskFocusCompletion = memo(function TaskFocusCompletion({ taskId, startedAt, onComplete }: {
   taskId: string; startedAt: string; onComplete: (at: number) => void;
 }) {
   const since = Date.parse(startedAt);
@@ -32,4 +32,4 @@ export function TaskFocusCompletion({ taskId, startedAt, onComplete }: {
     if (Number.isFinite(completedAt)) onComplete(completedAt);
   }, [completedAt, onComplete]);
   return null;
-}
+});

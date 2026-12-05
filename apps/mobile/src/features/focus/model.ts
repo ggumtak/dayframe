@@ -100,6 +100,23 @@ export interface FocusDayBar {
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
 
 /**
+ * Conservative epoch-ms bounds `[startMs, endMs]` covering `[firstDate .. lastDate]` under `(timeZone, dayStartHour)`
+ * with a ±1h DST margin, allowing cheap `Date.parse()` pre-filtering before Temporal zone conversion.
+ */
+export function logicalDateRangeBoundsMs(
+  firstDate: Temporal.PlainDate,
+  lastDate: Temporal.PlainDate,
+  timeZone: string,
+  dayStartHour = 0,
+): { startMs: number; endMs: number } {
+  const shift = Math.max(0, Math.min(5, Math.round(dayStartHour)));
+  const plainTime = Temporal.PlainTime.from({ hour: shift });
+  const startMs = firstDate.toZonedDateTime({ timeZone, plainTime }).epochMilliseconds - 3_600_000;
+  const endMs = lastDate.add({ days: 1 }).toZonedDateTime({ timeZone, plainTime }).epochMilliseconds + 3_600_000;
+  return { startMs, endMs };
+}
+
+/**
  * Aggregates completed focus sessions across the last 7 logical days (each starting at `dayStartHour`, as
  * `logicalToday` in lib/dates counts them) for the Focus analytics chart. `todayDate` is the logical today.
  */
@@ -113,16 +130,19 @@ export function weeklyFocusStats(
   const buckets = new Map<string, { seconds: number; count: number }>();
   const dates = Array.from({ length: 7 }, (_, index) => todayDate.subtract({ days: 6 - index }));
   for (const d of dates) buckets.set(d.toString(), { seconds: 0, count: 0 });
+  const { startMs: windowStartMs, endMs: windowEndMs } = logicalDateRangeBoundsMs(dates[0], todayDate, timeZone, shift);
 
   let totalSeconds = 0;
   let totalCount = 0;
   for (const session of sessions) {
     if (session.status !== 'completed' || !session.ended_at) continue;
-    const dayKey = Temporal.Instant.from(session.started_at).subtract({ hours: shift })
+    const startedMs = Date.parse(session.started_at);
+    if (!Number.isFinite(startedMs) || startedMs < windowStartMs || startedMs > windowEndMs) continue;
+    const dayKey = Temporal.Instant.fromEpochMilliseconds(startedMs).subtract({ hours: shift })
       .toZonedDateTimeISO(timeZone).toPlainDate().toString();
     const bucket = buckets.get(dayKey);
     if (!bucket) continue;
-    const secs = Math.max(0, (Date.parse(session.ended_at) - Date.parse(session.started_at)) / 1000);
+    const secs = Math.max(0, (Date.parse(session.ended_at) - startedMs) / 1000);
     bucket.seconds += secs;
     bucket.count += 1;
     totalSeconds += secs;

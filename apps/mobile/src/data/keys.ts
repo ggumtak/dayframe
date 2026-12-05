@@ -5,6 +5,7 @@ export const keys = {
   tags: ['tags'] as const,
   tasks: ['tasks', 'open'] as const,
   completedTasks: ['tasks', 'completed'] as const,
+  completedSubtasks: (parentId: string) => ['tasks', 'completed', 'parent', parentId] as const,
   /** Everything checked off on one logical day, repeating occurrences included. */
   doneOn: (date: string, dayStartHour?: number) => (dayStartHour === undefined
     ? (['tasks', 'done', date] as const)
@@ -13,6 +14,7 @@ export const keys = {
   taskTags: ['task-tags'] as const,
   habits: ['habits'] as const,
   habitLogs: (id: string) => ['habit-logs', id] as const,
+  recentHabitLogs: (id: string, limit: number) => ['habit-logs', id, 'recent', limit] as const,
   habitStats: (id: string, through?: string) => (through === undefined
     ? (['habit-stats', id] as const)
     : (['habit-stats', id, through] as const)),

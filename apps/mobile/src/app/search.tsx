@@ -28,14 +28,15 @@ import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
 import { type CompletedEntry, completedEntryKey, CompletedTaskRow, useCompletedEntryActions } from '@/features/tasks/CompletedTaskRow';
 import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel, useTaskRowRenderers } from '@/features/tasks/TaskList';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
-import { useMinute } from '@/lib/clock';
-import { deviceTimeZone, formatDate, logicalDateForInstant, logicalToday, Temporal } from '@/lib/dates';
+import { useLogicalTodayKey } from '@/lib/clock';
+import { deviceTimeZone, dueDate, formatDate, logicalDateForInstant, logicalDayStart, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import {
-  applyQuickFilters, isQuickFilterKey, matchesQuickFilter, matchScore, matchSnippet, type QuickFilterKey,
+  applyQuickFilters, isQuickFilterKey, matchScore, matchSnippet, type QuickFilterKey,
   type SearchMatchCue, searchTasks,
 } from '@/lib/search';
 import type { Tag, Task } from '@/lib/shared';
+import { isStaleTask } from '@/lib/smart';
 import { showToast } from '@/lib/toast';
 import { CARD_GAP, CARD_INSET, fontFamily, radius, space, type, useTheme } from '@/theme';
 
@@ -282,10 +283,14 @@ export default function Search() {
     setIncludeCompleted(filter.includeCompleted);
   }, []);
 
-  const nowMs = useMinute() * 60_000;
-  const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(nowMs), [nowMs]);
   const zone = deviceTimeZone();
-  const nowDate = useMemo(() => logicalToday(zone, prefs.dayStartHour, nowInstant), [zone, prefs.dayStartHour, nowInstant]);
+  const todayKey = useLogicalTodayKey(prefs.dayStartHour, zone);
+  const nowDate = useMemo(() => Temporal.PlainDate.from(todayKey), [todayKey]);
+  const nowInstant = useMemo(
+    () => logicalDayStart(nowDate, zone, prefs.dayStartHour).add({ hours: 12 }),
+    [nowDate, zone, prefs.dayStartHour],
+  );
+  const nowMs = nowInstant.epochMilliseconds;
   const orderedProjects = useMemo(() => orderProjects(projects ?? [], projectMeta), [projects, projectMeta]);
   const sortedTags = useMemo(
     () => [...(tags ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'ko')),
@@ -423,13 +428,35 @@ export default function Search() {
     const map: Record<QuickFilterKey, number> = {
       overdue: 0, today: 0, week: 0, p1: 0, repeating: 0, checklist: 0, stale: 0, unscheduled: 0,
     };
+    const todayByZone = new Map<string, PlainDate>([[zone, nowDate]]);
     for (const task of tasks) {
-      for (const item of filterMeta) {
-        if (matchesQuickFilter(task, item.key, filterCtx)) map[item.key]++;
+      if (!task.due_at) {
+        map.unscheduled += 1;
+      } else {
+        const due = dueDate(task);
+        if (due) {
+          let taskToday = todayByZone.get(task.timezone);
+          if (!taskToday) {
+            taskToday = logicalToday(task.timezone, prefs.dayStartHour, nowInstant);
+            todayByZone.set(task.timezone, taskToday);
+          }
+          const delta = taskToday.until(due, { largestUnit: 'days' }).days;
+          if (delta < 0) map.overdue += 1;
+          else if (delta === 0) {
+            map.today += 1;
+            map.week += 1;
+          } else if (delta <= 7) {
+            map.week += 1;
+          }
+        }
       }
+      if (task.priority === 1) map.p1 += 1;
+      if (task.recurrence_rule) map.repeating += 1;
+      if ((subtaskProgress.get(task.id)?.total ?? 0) > 0) map.checklist += 1;
+      if (isStaleTask(task, nowMs, 14, prefs.dayStartHour)) map.stale += 1;
     }
     return map;
-  }, [tasks, filterCtx]);
+  }, [tasks, zone, nowDate, nowInstant, nowMs, prefs.dayStartHour, subtaskProgress]);
 
   const projectCounts = useMemo(() => {
     const map = new Map<string, number>();

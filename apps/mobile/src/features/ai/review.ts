@@ -92,11 +92,16 @@ export function gatherWeek(input: {
   });
 
   const minutes = new Map(week.map((date) => [date, 0]));
+  // Conservative ±36h UTC buffer covers every IANA offset (-12..+14) + dayStartHour (0..5) so far-out sessions skip TZ math.
+  const windowStartMs = Date.parse(`${range.from}T00:00:00Z`) - 36 * 3_600_000;
+  const windowEndMs = Date.parse(`${range.to}T23:59:59Z`) + 36 * 3_600_000;
   for (const session of input.focusSessions) {
     if (!session.ended_at || session.status === 'running') continue;
+    const startMs = Date.parse(session.started_at);
+    if (!Number.isFinite(startMs) || startMs < windowStartMs || startMs > windowEndMs) continue;
     const date = localDate(session.started_at, timeZone, dayStartHour);
     if (!date || !minutes.has(date)) continue;
-    const spent = (Date.parse(session.ended_at) - Date.parse(session.started_at)) / 60_000;
+    const spent = (Date.parse(session.ended_at) - startMs) / 60_000;
     if (spent > 0) minutes.set(date, minutes.get(date)! + spent);
   }
   const focus = week.map((date) => ({ date, minutes: Math.round(minutes.get(date)!) }));

@@ -5,7 +5,9 @@ import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View
 
 import { AiIcon } from '@/components/AiIcon';
 import { Button, Chip, Icon, safeBack, Sheet, Txt } from '@/components/ui';
-import { nextPosition, useProjects, useTaskActions, useTasks } from '@/data/tasks';
+import { queryClient } from '@/data/client';
+import { keys } from '@/data/keys';
+import { nextPosition, useProjects, useTaskActions } from '@/data/tasks';
 import { type AiResult, runAi } from '@/features/ai/client';
 import { AiErrorView, AiLoading, AiScreen, KeyGate, Toggle, UsageLine } from '@/features/ai/components';
 import { PRIORITY_LABEL } from '@/features/ai/labels';
@@ -18,10 +20,11 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
+import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, formatDate, formatDurationMinutes, formatTime, instantFor, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { registerAccountStoreReset } from '@/lib/localStore';
-import type { Priority } from '@/lib/shared';
+import type { Priority, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
@@ -189,9 +192,9 @@ export default function Organize() {
   const { colors } = useTheme();
   const zone = deviceTimeZone();
   const { timeFormat, dayStartHour } = usePersonalPrefs();
-  const now = logicalToday(zone, dayStartHour);
+  const todayIso = useLogicalTodayKey(dayStartHour, zone);
+  const now = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
   const { data: projects } = useProjects();
-  const { data: openTasks } = useTasks();
   const taskActions = useTaskActions();
   const request = useAiRequest<OrganizedTask[]>(ORGANIZE_CHANNEL);
   // Quick add's "AI로 정리" brings along whatever was typed there.
@@ -243,7 +246,7 @@ export default function Organize() {
   };
 
   const listNames = useMemo(() => (projects ?? []).slice().sort((a, b) => a.position - b.position).map((project) => project.name), [projects]);
-  const chosen = drafts?.filter((draft) => draft.include) ?? [];
+  const chosen = useMemo(() => drafts?.filter((draft) => draft.include) ?? [], [drafts]);
 
   const organize = async () => {
     const text = memo.trim() || lastOrganizeMemo.trim();
@@ -272,6 +275,7 @@ export default function Organize() {
 
   const add = () => {
     if (!chosen.length) return;
+    const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const byName = new Map((projects ?? []).map((project) => [project.name, project.id]));
     const placed = new Map<string, number>();
     const createdIds: string[] = [];
@@ -279,7 +283,7 @@ export default function Organize() {
       const projectId = draft.list ? byName.get(draft.list) ?? null : null;
       const slot = projectId ?? '';
       const base = placed.get(slot)
-        ?? nextPosition((openTasks ?? []).filter((task) => !task.parent_task_id && (task.project_id ?? '') === slot));
+        ?? nextPosition(openTasks.filter((task) => !task.parent_task_id && (task.project_id ?? '') === slot));
       placed.set(slot, base + 1024);
       const date = parseIsoDate(draft.date);
       const parentId = taskActions.create({

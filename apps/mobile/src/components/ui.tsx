@@ -543,33 +543,26 @@ const FrozenSheetContent = memo(
   (_prev, next) => !next.visible,
 );
 
-/**
- * A bottom sheet that slides up smoothly and dismisses by dragging its handle down or tapping the backdrop. It never
- * grows past the window (with the keyboard up, its scroll view shrinks instead) and, on a tablet, is at most
- * `SHEET_MAX` wide and centred.
- */
-export function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title?: string; children: ReactNode }) {
+function SheetInner({ visible, onClose, onExited, title, children }: {
+  visible: boolean; onClose: () => void; onExited: () => void; title?: string; children: ReactNode;
+}) {
   const { colors, isDark } = useTheme();
   const { reduced, sheetDuration } = useMotion();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const { sheet } = useLayout();
   const maxSheetHeight = Math.min(sheet.maxHeight, Math.max(240, windowHeight - insets.top - space.xl));
-  const [rendered, setRendered] = useState(visible);
   const sheetHeightRef = useRef(DEFAULT_SHEET_HEIGHT);
   const sheetHeight = useSharedValue(DEFAULT_SHEET_HEIGHT);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dismissedByDrag = useRef(false);
-  const latestRef = useRef({ onClose, reduced });
+  const latestRef = useRef({ onClose, onExited, reduced });
   const backdropOpacity = useSharedValue(visible && reduced ? 1 : 0);
   const translateY = useSharedValue(visible && reduced ? 0 : DEFAULT_SHEET_HEIGHT);
 
   useEffect(() => {
-    latestRef.current = { onClose, reduced };
+    latestRef.current = { onClose, onExited, reduced };
   });
-
-  if (visible && !rendered) setRendered(true);
-  if (!visible && rendered && (sheetDuration === 0 || reduced)) setRendered(false);
 
   useEffect(() => {
     if (closeTimer.current) {
@@ -583,16 +576,17 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
       return;
     }
     const distance = Math.max(sheetHeightRef.current, DEFAULT_SHEET_HEIGHT);
-    if (!rendered || sheetDuration === 0 || reduced) {
+    if (sheetDuration === 0 || reduced) {
       backdropOpacity.set(0);
       translateY.set(distance);
+      latestRef.current.onExited();
       return;
     }
     backdropOpacity.set(withTiming(0, { duration: sheetDuration }));
     translateY.set(withTiming(distance, { duration: sheetDuration }));
     closeTimer.current = setTimeout(() => {
       closeTimer.current = null;
-      setRendered(false);
+      latestRef.current.onExited();
     }, sheetDuration);
     return () => {
       if (closeTimer.current) {
@@ -600,7 +594,7 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
         closeTimer.current = null;
       }
     };
-  }, [visible, rendered, reduced, sheetDuration, backdropOpacity, translateY]);
+  }, [visible, reduced, sheetDuration, backdropOpacity, translateY]);
 
   useKeyHandler(
     (event) => {
@@ -655,7 +649,7 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
   }));
 
   return (
-    <Modal visible={rendered} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <GestureHandlerRootView style={{ flex: 1 }} pointerEvents={visible ? 'auto' : 'none'}>
         {/* A Modal is its own window: it needs its own scope for Ctrl+Backspace (modules/hardware-keys). */}
         <HardwareKeyScope style={{ flex: 1 }}>
@@ -679,11 +673,9 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
                 sheet.maxWidth === undefined ? null : { maxWidth: sheet.maxWidth, width: '100%', alignSelf: 'center' },
                 sheetMotion,
               ]}>
-              {rendered ? (
-                <FrozenSheetContent visible={visible} drag={drag} title={title} grabberColor={colors.control}>
-                  {children}
-                </FrozenSheetContent>
-              ) : null}
+              <FrozenSheetContent visible={visible} drag={drag} title={title} grabberColor={colors.control}>
+                {children}
+              </FrozenSheetContent>
             </Animated.View>
           </KeyboardAvoidingView>
           {/* A sheet's Modal covers the root toast host, so undo toasts raised here show above the sheet. */}
@@ -691,6 +683,23 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
         </HardwareKeyScope>
       </GestureHandlerRootView>
     </Modal>
+  );
+}
+
+/**
+ * A bottom sheet that slides up smoothly and dismisses by dragging its handle down or tapping the backdrop. It never
+ * grows past the window (with the keyboard up, its scroll view shrinks instead) and, on a tablet, is at most
+ * `SHEET_MAX` wide and centred. Closed sheets stay unmounted until opened so screens pay zero modal/gesture overhead.
+ */
+export function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title?: string; children: ReactNode }) {
+  const [mounted, setMounted] = useState(visible);
+  if (visible && !mounted) setMounted(true);
+  const handleExited = useCallback(() => setMounted(false), []);
+  if (!mounted) return null;
+  return (
+    <SheetInner visible={visible} onClose={onClose} onExited={handleExited} title={title}>
+      {children}
+    </SheetInner>
   );
 }
 

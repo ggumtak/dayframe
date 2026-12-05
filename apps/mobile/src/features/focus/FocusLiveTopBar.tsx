@@ -122,9 +122,30 @@ export function FocusLiveNotificationBridge() {
 function FocusLiveNotificationBridgeInner() {
   const { colors } = useTheme();
   const {
-    running, activeMod, isRunningStopwatch, activeMode, rest, targetName, now,
+    running, activeMod, isPaused, isRunningStopwatch, activeMode, rest, onBreak, targetName,
     togglePause, extendFiveMin, stop, completeFromPill, endRest,
-  } = useFocusRuntime();
+  } = useFocusStatus();
+  const [progressTick, setProgressTick] = useState(0);
+
+  // Only countdowns and breaks show a percentage progress bar in the notification; refresh on coarse ~5% buckets
+  // (15–60s) without subscribing to the 1-second UI clock. Stopwatch and paused states need zero periodic updates.
+  const countdownProgressIntervalMs = useMemo(() => {
+    if (running && !isPaused && !isRunningStopwatch) {
+      const plannedMs = Math.max(60, running.planned_seconds + activeMod.extraSeconds) * 1000;
+      return Math.max(15_000, Math.min(60_000, Math.floor(plannedMs / 20)));
+    }
+    if (!running && onBreak && rest) {
+      const restMs = Math.max(60, rest.seconds) * 1000;
+      return Math.max(15_000, Math.min(60_000, Math.floor(restMs / 20)));
+    }
+    return null;
+  }, [running, isPaused, isRunningStopwatch, activeMod.extraSeconds, onBreak, rest]);
+
+  useEffect(() => {
+    if (countdownProgressIntervalMs === null) return;
+    const timer = setInterval(() => setProgressTick((n) => n + 1), countdownProgressIntervalMs);
+    return () => clearInterval(timer);
+  }, [countdownProgressIntervalMs]);
 
   // A routine run's notification is drawn without JavaScript, in the accent saved here.
   useEffect(() => {
@@ -132,11 +153,11 @@ function FocusLiveNotificationBridgeInner() {
   }, [colors.accent]);
 
   const handlersRef = useRef({
-    togglePause, extendFiveMin, stop, completeFromPill, endRest, isPaused: activeMod.pausedAt !== null,
+    togglePause, extendFiveMin, stop, completeFromPill, endRest, isPaused,
   });
   useEffect(() => {
     handlersRef.current = {
-      togglePause, extendFiveMin, stop, completeFromPill, endRest, isPaused: activeMod.pausedAt !== null,
+      togglePause, extendFiveMin, stop, completeFromPill, endRest, isPaused,
     };
   });
 
@@ -157,25 +178,22 @@ function FocusLiveNotificationBridgeInner() {
     };
   }, []);
 
-  const payload = useMemo(
-    () => buildFocusLivePayload({
+  const lastKeyRef = useRef<string>('none');
+
+  useEffect(() => {
+    if (!FocusLiveNotification) return;
+    void progressTick;
+    const payload = buildFocusLivePayload({
       running,
       activeMod,
       isRunningStopwatch,
       activeMode,
       rest,
       targetName,
-      nowMs: now,
+      nowMs: Date.now(),
       accentColor: colors.accent,
-    }),
-    [running, activeMod, isRunningStopwatch, activeMode, rest, targetName, now, colors.accent],
-  );
-
-  const syncKey = useMemo(() => liveNotificationSyncKey(payload), [payload]);
-  const lastKeyRef = useRef<string>('none');
-
-  useEffect(() => {
-    if (!FocusLiveNotification) return;
+    });
+    const syncKey = liveNotificationSyncKey(payload);
     if (syncKey === lastKeyRef.current) return;
     lastKeyRef.current = syncKey;
     if (!payload) {
@@ -183,7 +201,7 @@ function FocusLiveNotificationBridgeInner() {
     } else {
       FocusLiveNotification.show(payload);
     }
-  }, [syncKey, payload]);
+  }, [running, activeMod, isRunningStopwatch, activeMode, rest, targetName, colors.accent, progressTick]);
 
   useEffect(() => () => {
     FocusLiveNotification?.dismiss();

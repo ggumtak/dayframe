@@ -1,5 +1,5 @@
 import { useFocusEffect } from 'expo-router';
-import { type ReactNode, useCallback, useState } from 'react';
+import { memo, type ReactNode, useCallback, useMemo, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 
 import { SectionCard, Txt } from '@/components/ui';
@@ -14,7 +14,7 @@ import { type CompletedEntry, CompletedTaskRow, useCompletedEntryActions } from 
  * 완료 (DoneToday): tap shows the record, the check or a left-to-right swipe reopens (with undo), right-to-left reveals
  * [삭제] (with undo), and a long press, or 선택, selects (Android back and leaving the screen end it).
  */
-export function CompletedEntriesCard({ entries, header, headerRight, open = true, metaOf, onInspect }: {
+export const CompletedEntriesCard = memo(function CompletedEntriesCard({ entries, header, headerRight, open = true, metaOf, onInspect }: {
   entries: readonly CompletedEntry[];
   /** The left part of the card's header line: a title, or a fold toggle. */
   header: ReactNode;
@@ -43,23 +43,38 @@ export function CompletedEntriesCard({ entries, header, headerRight, open = true
   }, [selecting]));
   useFocusEffect(useCallback(() => () => setSelectedKeys(null), []));
 
-  if (!entries.length) return null;
-
-  const toggleSelect = (entry: CompletedEntry) => {
+  const toggleSelect = useCallback((entry: CompletedEntry) => {
     setSelectedKeys((prev) => {
       const next = new Set(prev ?? []);
       if (next.has(entry.key)) next.delete(entry.key);
       else next.add(entry.key);
       return next;
     });
-  };
-  const selectedEntries = selecting ? entries.filter((entry) => selectedKeys.has(entry.key)) : [];
-  const reopenableSelected = selectedEntries.filter((entry) => !entry.isRecurring);
-  const allSelected = selecting && selectedEntries.length === entries.length;
-  const inspect = (entry: CompletedEntry) => {
+  }, []);
+  const handleStartSelect = useCallback((start: CompletedEntry) => {
+    setSelectedKeys(new Set([start.key]));
+  }, []);
+  const handleDeleteOne = useCallback((target: CompletedEntry) => {
+    completed.remove([target]);
+  }, [completed]);
+  const closeInspect = useCallback(() => setInspecting(null), []);
+  const inspect = useCallback((entry: CompletedEntry) => {
     onInspect?.(entry);
     setInspecting(entry);
-  };
+  }, [onInspect]);
+
+  const selectedEntries = useMemo(
+    () => (selecting ? entries.filter((entry) => selectedKeys.has(entry.key)) : []),
+    [entries, selectedKeys, selecting],
+  );
+  const reopenableSelected = useMemo(
+    () => selectedEntries.filter((entry) => !entry.isRecurring),
+    [selectedEntries],
+  );
+
+  if (!entries.length) return null;
+
+  const allSelected = selecting && selectedEntries.length === entries.length;
 
   const headerLine = (
     <View style={styles.headerRow}>
@@ -147,17 +162,17 @@ export function CompletedEntriesCard({ entries, header, headerRight, open = true
           selecting={selecting} selected={selecting && selectedKeys.has(entry.key)}
           onPress={inspect}
           onToggleSelect={toggleSelect}
-          onStartSelect={(start) => setSelectedKeys(new Set([start.key]))}
+          onStartSelect={handleStartSelect}
           onReopen={completed.reopen}
-          onDelete={(target) => completed.remove([target])} />
+          onDelete={handleDeleteOne} />
       )) : null}
 
       <CompletedInspectSheet
-        entry={inspecting} onClose={() => setInspecting(null)}
-        onReopen={completed.reopen} onDelete={(entry) => completed.remove([entry])} />
+        entry={inspecting} onClose={closeInspect}
+        onReopen={completed.reopen} onDelete={handleDeleteOne} />
     </SectionCard>
   );
-}
+});
 
 const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingRight: space.lg, minHeight: 34 },

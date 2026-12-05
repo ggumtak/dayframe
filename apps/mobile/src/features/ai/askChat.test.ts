@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { askChatKey, type Json, mergeRecord } from '../sync/records.ts';
 import {
   type AskChatState,
+  askChatStateEquals,
   AUTO_RESET_OPTIONS,
   type ChatMessage,
   type ChatRoom,
@@ -14,6 +15,7 @@ import {
   deriveRoomTitle,
   getActiveRoomFromState,
   LEGACY_ROOM_TITLE,
+  MAX_MESSAGES_PER_ROOM,
   MAX_ROOMS,
   mergeAskChatState,
   parseAskChatState,
@@ -318,3 +320,90 @@ test('bad_request error copy gives actionable guidance instead of asking to upda
   );
   assert.ok(!AI_ERROR_TEXT.bad_request.message.includes('업데이트'));
 });
+
+test('chat rooms cap history at MAX_MESSAGES_PER_ROOM keeping the newest messages on append, parse, and merge', () => {
+  assert.equal(MAX_MESSAGES_PER_ROOM, 200);
+
+  let state = createInitialAskChatState(0);
+  const initialBatch = Array.from({ length: 180 }, (_, idx) => msg(`m-${idx + 1}`, 1_000 + idx, 'user', `메시지 ${idx + 1}`));
+  state = withAppendedMessages(state, DEFAULT_ROOM_ID, initialBatch);
+  assert.equal(state.rooms[0].messages.length, 180);
+
+  // Monotonic fast-path append pushing past MAX_MESSAGES_PER_ROOM trims oldest messages.
+  const overflowBatch = Array.from({ length: 45 }, (_, idx) => msg(`m-${181 + idx}`, 2_000 + idx, 'assistant', `답장 ${181 + idx}`));
+  state = withAppendedMessages(state, DEFAULT_ROOM_ID, overflowBatch);
+  assert.equal(state.rooms[0].messages.length, MAX_MESSAGES_PER_ROOM);
+  assert.equal(state.rooms[0].messages[0].id, 'm-26');
+  assert.equal(state.rooms[0].messages.at(-1)?.id, 'm-225');
+
+  // Out-of-order and duplicate-ID appends fall back to full dedupe+sort and still cap at MAX_MESSAGES_PER_ROOM.
+  const updated = withAppendedMessages(state, DEFAULT_ROOM_ID, [
+    msg('m-225', 2_044, 'assistant', '수정된 마지막 답장', 'applied'),
+    msg('m-mid', 2_010, 'user', '중간 삽입'),
+  ]);
+  assert.equal(updated.rooms[0].messages.length, MAX_MESSAGES_PER_ROOM);
+  assert.equal(updated.rooms[0].messages.at(-1)?.text, '수정된 마지막 답장');
+  assert.equal(updated.rooms[0].messages.at(-1)?.status, 'applied');
+  assert.ok(updated.rooms[0].messages.some((item) => item.id === 'm-mid'));
+
+  // parseAskChatState also enforces MAX_MESSAGES_PER_ROOM on legacy & v2 payloads.
+  const oversized = Array.from({ length: 240 }, (_, idx) => msg(`p-${idx + 1}`, 10_000 + idx, 'user', `기록 ${idx + 1}`));
+  const parsed = parseAskChatState(JSON.stringify({
+    version: 2,
+    activeRoomId: 'r1',
+    autoResetDays: 0,
+    rooms: [room('r1', 20_000, oversized, '긴 대화', 10_000)],
+  }));
+  assert.equal(parsed.rooms[0].messages.length, MAX_MESSAGES_PER_ROOM);
+  assert.equal(parsed.rooms[0].messages[0].id, 'p-41');
+  assert.equal(parsed.rooms[0].messages.at(-1)?.id, 'p-240');
+
+  // mergeAskChatState caps merged room messages to MAX_MESSAGES_PER_ROOM.
+  const merged = mergeAskChatState(
+    {
+      version: 2,
+      activeRoomId: 'r1',
+      autoResetDays: 0,
+      rooms: [room('r1', 20_000, oversized.slice(0, 150), '긴 대화', 10_000)],
+    },
+    {
+      version: 2,
+      activeRoomId: 'r1',
+      autoResetDays: 0,
+      rooms: [room('r1', 25_000, oversized.slice(120), '긴 대화', 10_000)],
+    },
+  );
+  assert.equal(merged.rooms[0].messages.length, MAX_MESSAGES_PER_ROOM);
+  assert.equal(merged.rooms[0].messages[0].id, 'p-41');
+  assert.equal(merged.rooms[0].messages.at(-1)?.id, 'p-240');
+});
+
+test('askChatStateEquals performs fast structural equality checks without false positives or negatives', () => {
+  const base: AskChatState = {
+    version: 2,
+    activeRoomId: 'r1',
+    autoResetDays: 7,
+    lastAutoResetAt: 1000,
+    rooms: [
+      room('r1', 2000, [msg('m1', 1500, 'user', '안녕'), msg('m2', 2000, 'assistant', '반가워요', 'applied')], '안녕', 1500),
+    ],
+  };
+  const clone: AskChatState = JSON.parse(JSON.stringify(base)) as AskChatState;
+  assert.equal(askChatStateEquals(base, base), true);
+  assert.equal(askChatStateEquals(base, clone), true);
+  assert.equal(askChatStateEquals(base, { ...clone, autoResetDays: 30 }), false);
+  assert.equal(askChatStateEquals(base, { ...clone, activeRoomId: 'r2' }), false);
+  assert.equal(askChatStateEquals(base, { ...clone, lastAutoResetAt: 2000 }), false);
+
+  const alteredStatus: AskChatState = {
+    ...clone,
+    rooms: [
+      {
+        ...clone.rooms[0],
+        messages: [clone.rooms[0].messages[0], { ...clone.rooms[0].messages[1], status: 'undone' }],
+      },
+    ],
+  };
+  assert.equal(askChatStateEquals(base, alteredStatus), false);
+});
+

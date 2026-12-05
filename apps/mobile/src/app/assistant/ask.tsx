@@ -1,19 +1,29 @@
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Divider, Icon, IconButton, Row, safeBack, Sheet, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
-import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
+import { useHabitActions, useHabits } from '@/data/habits';
 import { keys, writes } from '@/data/keys';
 import {
   hideTasks,
   nextDueAfterComplete,
   nextPosition,
   unhideTasks,
-  useCompletedTasks,
   useProjectActions,
   useProjects,
   useSectionActions,
@@ -22,7 +32,6 @@ import {
   useTags,
   useTaskActions,
   useTasks,
-  useTaskTags,
   withDescendants,
 } from '@/data/tasks';
 import {
@@ -30,6 +39,7 @@ import {
   askChat,
   AUTO_RESET_OPTIONS,
   type AutoResetDays,
+  type ChatMessage,
   type ChatMessageStatus,
   type ChatRoom,
   checkAndApplyAutoReset,
@@ -78,20 +88,34 @@ import {
   type CommandSectionInput,
   type CommandTagInput,
   type CommandTaskInput,
-  commandUser,
+  commandUserParts,
+  needsInstalledApps,
+  pickAskEffort,
 } from '@/features/ai/prompts';
 import {
   type AiSettingKey,
   type CommandAction,
   type CommandActionKind,
+  type CommandHabitDays,
   type CommandInstalledApp,
   commandSchema,
 } from '@/features/ai/schemas';
 import { nowContext, parseHHMM, parseIsoDate } from '@/features/ai/time';
-import { dayKindLabel, dayKindOn, isDayKind, normalizeWeekdays, weekdayKind } from '@/features/dayType/model';
+import {
+  allDayKinds,
+  dayKindLabel,
+  dayKindOn,
+  type DayTypeState,
+  habitDaysLabel,
+  habitDaysList,
+  isDayKind,
+  normalizeHabitDays,
+  normalizeWeekdays,
+  weekdayKind,
+} from '@/features/dayType/model';
 import { dayTypes, setDayKind, setWeekdayKind } from '@/features/dayType/store';
 import { getDiaryMap, removeDiaryEntry, saveDiaryContent } from '@/features/diary/store';
-import { FOCUS_LIMITS, setFocusPrefs, useFocusPrefs } from '@/features/focus/prefs';
+import { FOCUS_LIMITS, loadFocusPrefs, setFocusPrefs } from '@/features/focus/prefs';
 import { canFollow, WAKE } from '@/features/habits/chain';
 import { sharedNameIds, startDateLabel } from '@/features/habits/display';
 import { changeHabitGoal, clampTargetForCadence } from '@/features/habits/habitGoalChange';
@@ -112,10 +136,10 @@ import { addInsight, insights, removeInsight } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
 import { hourLabel, leadLabel } from '@/features/reminders/lead';
 import { requestReminderPermission } from '@/features/reminders/notify';
-import { type ReminderOverrides, setTaskReminder, useReminderOverrides } from '@/features/reminders/overrides';
+import { loadReminderOverrides, type ReminderOverrides, setTaskReminder } from '@/features/reminders/overrides';
 import type { ReminderSettings } from '@/features/reminders/plan';
 import { saveHabitReminder } from '@/features/reminders/ReminderChips';
-import { setReminderSettings, useReminderSettings } from '@/features/reminders/settings';
+import { loadReminderSettings, setReminderSettings } from '@/features/reminders/settings';
 import { pomodoroLabel, type PomodoroStep, type PomodoroSubject } from '@/features/routineRun/durations';
 import {
   addRotationGroup,
@@ -125,6 +149,7 @@ import {
   rotationSummaryLabel,
   updateRotationGroup,
 } from '@/features/routineRun/rotations';
+import { getPreference } from '@/features/settings/accountPreferences';
 import {
   DAY_START_OPTIONS,
   DENSITY_LABELS,
@@ -157,7 +182,7 @@ import type {
 import { getPersonalPrefs, setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { completionPlan } from '@/features/tasks/completionPlan';
 import { listColorEntry } from '@/features/tasks/listColors';
-import { getDailyFocus, toggleEveningTask, toggleMitTask, useDailyFocus } from '@/features/tasks/mitStore';
+import { getDailyFocus, toggleEveningTask, toggleMitTask } from '@/features/tasks/mitStore';
 import { deferDelete } from '@/features/tasks/pendingDeletes';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
@@ -177,6 +202,7 @@ import { habitKey, isHabitKey, syncHabitsInTodayOrder } from '@/features/tasks/t
 import { todayOrder } from '@/features/tasks/todayOrderStore';
 import { localTimeString, schedulePatch, useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { redrawWidgets } from '@/features/widget/render';
+import { useLogicalTodayKey } from '@/lib/clock';
 import {
   describeRecurrence,
   deviceTimeZone,
@@ -191,7 +217,7 @@ import {
   logicalToday,
   Temporal,
 } from '@/lib/dates';
-import { haptic, setHapticsEnabled, useHapticsEnabled } from '@/lib/haptics';
+import { haptic, setHapticsEnabled } from '@/lib/haptics';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import {
   type Habit,
@@ -216,11 +242,50 @@ import widgetQuickAdd from '../../../modules/widget-quick-add';
 const MAX_CONTEXT_TASKS = 80;
 const MAX_CONTEXT_COMPLETED = 30;
 const MAX_CONTEXT_APPS = 80;
+const INSTALLED_APPS_TTL_MS = 10 * 60 * 1000;
+const HAPTICS_PREF_KEY = 'dayframe-haptics-enabled';
+const EMPTY_OVERRIDES: ReminderOverrides = { tasks: {}, habits: {} };
 
 const consumedRouteSubmits = new Set<string>();
+let installedAppsCache: { apps: CommandInstalledApp[]; fetchedAt: number } | null = null;
+
 registerAccountStoreReset(() => {
   consumedRouteSubmits.clear();
+  installedAppsCache = null;
 });
+
+function getCachedInstalledApps(): CommandInstalledApp[] {
+  if (installedAppsCache && Date.now() - installedAppsCache.fetchedAt < INSTALLED_APPS_TTL_MS) {
+    return installedAppsCache.apps;
+  }
+  try {
+    const apps = (guard?.listApps?.() ?? []).slice(0, MAX_CONTEXT_APPS).map((app) => ({
+      package: app.package,
+      label: app.label,
+    }));
+    installedAppsCache = { apps, fetchedAt: Date.now() };
+    return apps;
+  } catch {
+    return installedAppsCache?.apps ?? [];
+  }
+}
+
+// Merge apps already linked on existing habits so AI can always copy them even if guard.listApps() wasn't queried or omits them.
+function mergeAvailableApps(
+  deviceApps: readonly CommandInstalledApp[],
+  habitMetaMap: Record<string, HabitMeta>,
+): CommandInstalledApp[] {
+  const byPkg = new Map<string, CommandInstalledApp>();
+  for (const app of deviceApps) {
+    if (app.package) byPkg.set(app.package, app);
+  }
+  for (const meta of Object.values(habitMetaMap)) {
+    if (meta?.app && !byPkg.has(meta.app)) {
+      byPkg.set(meta.app, { package: meta.app, label: meta.appLabel?.trim() || meta.app });
+    }
+  }
+  return [...byPkg.values()];
+}
 
 const EXAMPLES: readonly { label: string; prompt: string }[] = [
   { label: '오늘 루틴 최적화 + 집중 설정', prompt: '오늘 일정이랑 습관 보고 루틴 순서 최적화해주고 집중 잘 되게 설정도 맞춰줘' },
@@ -236,9 +301,9 @@ const TIME_GROUP_LABEL: Record<HabitTimeOfDay, string> = {
   anytime: '언제든',
 };
 
-function formatHabitDaysLabel(days: string): string {
+function formatHabitDaysLabel(days: CommandHabitDays, dt: DayTypeState = dayTypes.get()): string {
   if (days === 'all') return '모든 날';
-  return dayKindLabel(days, dayTypes.get().custom);
+  return habitDaysLabel(days, dt.custom, dt.hiddenBuiltins);
 }
 
 const HABIT_LOG_LABEL: Record<'completed' | 'skipped' | 'frozen' | 'clear', string> = {
@@ -499,6 +564,7 @@ interface DescribeContext {
   rotationById: Map<string, PomodoroRotationGroup>;
   duplicateHabitIds: ReadonlySet<string>;
   overrides: ReminderOverrides;
+  dayTypeState: DayTypeState;
   overdueCount: number;
   now: Temporal.PlainDate;
   timeFormat: TimeFormat;
@@ -538,6 +604,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     rotationById,
     duplicateHabitIds,
     overrides,
+    dayTypeState,
     overdueCount,
     now,
     timeFormat,
@@ -772,7 +839,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const cadence = action.habitCadence === 'weekly' ? `주 ${action.habitTarget ?? 1}회` : `매일 ${action.habitTarget ?? 1}회`;
     const afterLabel = describeHabitAfter(action.habitAfter, habitById);
     const timeLabel = !afterLabel && action.habitTimeOfDay ? TIME_GROUP_LABEL[action.habitTimeOfDay] : null;
-    const daysLabel = action.habitDays && action.habitDays !== 'all' ? formatHabitDaysLabel(action.habitDays) : null;
+    const daysLabel = action.habitDays && action.habitDays !== 'all' ? formatHabitDaysLabel(action.habitDays, dayTypeState) : null;
     const weekdaysText = Array.isArray(action.habitWeekdays) ? weekdaysLabel(action.habitWeekdays, startOfWeek) || null : null;
     const pomodoroText = action.habitPomodoro && action.habitPomodoro !== 'clear'
       ? formatPomodoroDisplay(action.habitPomodoro)
@@ -820,7 +887,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     if (action.habitTimeOfDay && (!action.habitAfter || action.habitAfter === 'none')) {
       parts.push(TIME_GROUP_LABEL[action.habitTimeOfDay]);
     }
-    if (action.habitDays) parts.push(formatHabitDaysLabel(action.habitDays));
+    if (action.habitDays) parts.push(formatHabitDaysLabel(action.habitDays, dayTypeState));
     if (action.habitWeekdays === 'clear') {
       parts.push('모든 요일');
     } else if (Array.isArray(action.habitWeekdays)) {
@@ -913,7 +980,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const dateObj = action.date && action.date !== 'clear' ? parseIsoDate(action.date) : null;
     const dateLabel = dateObj ? formatDate(dateObj, now) : '오늘';
     const kindText = action.dayKind && action.dayKind !== 'default'
-      ? dayKindLabel(action.dayKind, dayTypes.get().custom)
+      ? dayKindLabel(action.dayKind, dayTypeState.custom, dayTypeState.hiddenBuiltins)
       : '기본 요일 설정으로 복원';
     return {
       title: `${dateLabel} 하루 유형`,
@@ -927,7 +994,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
   if (action.kind === 'set_weekday_kind') {
     const daysLabel = action.dayWeekdays?.length ? formatWeekdayNames(action.dayWeekdays, startOfWeek) : '요일';
     const kindText = action.dayKind && action.dayKind !== 'default'
-      ? dayKindLabel(action.dayKind, dayTypes.get().custom)
+      ? dayKindLabel(action.dayKind, dayTypeState.custom, dayTypeState.hiddenBuiltins)
       : '';
     return {
       title: `${daysLabel} 기본 설정`,
@@ -1076,20 +1143,35 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
   return { title: existing?.name ?? '습관', detail, priority: null, subtasks: [], danger: false };
 }
 
+const MESSAGE_TIME_CACHE_LIMIT = 400;
+const messageTimeCache = new Map<string, string>();
+
 function formatMessageTime(
   at: number,
   zone: string,
   now: Temporal.PlainDate,
+  todayIso: string,
   timeFormat: TimeFormat,
   dayStartHour: number,
 ): string {
   if (!Number.isFinite(at) || at <= 0) return '';
+  const minuteBucket = Math.floor(at / 60_000);
+  const cacheKey = `${minuteBucket}\x1f${todayIso}\x1f${timeFormat}\x1f${dayStartHour}\x1f${zone}`;
+  const cached = messageTimeCache.get(cacheKey);
+  if (cached !== undefined) return cached;
   try {
     const instant = Temporal.Instant.fromEpochMilliseconds(Math.round(at));
     const zoned = instant.toZonedDateTimeISO(zone);
-    const logical = logicalToday(zone, dayStartHour, instant);
+    const logical = dayStartHour > 0 && zoned.hour < dayStartHour
+      ? zoned.toPlainDate().subtract({ days: 1 })
+      : zoned.toPlainDate();
     const clock = formatTime(zoned.hour * 60 + zoned.minute, timeFormat);
-    return logical.equals(now) ? clock : `${formatDate(logical, now)} ${clock}`;
+    const formatted = logical.equals(now) ? clock : `${formatDate(logical, now)} ${clock}`;
+    if (messageTimeCache.size >= MESSAGE_TIME_CACHE_LIMIT) {
+      messageTimeCache.clear();
+    }
+    messageTimeCache.set(cacheKey, formatted);
+    return formatted;
   } catch {
     return '';
   }
@@ -1269,38 +1351,46 @@ function InlineAddTaskEditor({
   );
 }
 
-function ActionPreviewRow({
+const ActionPreviewRow = memo(function ActionPreviewRow({
   draft,
   summary,
   now,
   listNames,
-  onToggle,
-  onChangeAction,
+  onToggleKey,
+  onChangeKeyAction,
 }: {
   draft: AskDraftAction;
   summary: ActionSummary;
   now: Temporal.PlainDate;
   listNames: string[];
-  onToggle: () => void;
-  onChangeAction?: (next: CommandAction) => void;
+  onToggleKey: (key: number) => void;
+  onChangeKeyAction?: (key: number, next: CommandAction) => void;
 }) {
   const { colors } = useTheme();
   const [editing, setEditing] = useState(false);
   const dangerAction = summary.danger || isDeleteAction(draft.action);
   const tagTextColor = dangerAction ? colors.danger : colors.textMuted;
   const tagBgColor = dangerAction ? colors.dangerSoft : colors.surfaceMuted;
-  const editable = draft.action.kind === 'add_task' && !!onChangeAction;
+  const editable = draft.action.kind === 'add_task' && !!onChangeKeyAction;
   const kindLabel = COMMAND_KIND_LABEL[draft.action.kind];
+
+  const handleToggle = useCallback(() => {
+    onToggleKey(draft.key);
+  }, [draft.key, onToggleKey]);
+
+  const handleChange = useCallback((next: CommandAction) => {
+    onChangeKeyAction?.(draft.key, next);
+  }, [draft.key, onChangeKeyAction]);
 
   return (
     <View style={[styles.rowWrap, { borderBottomColor: colors.border, opacity: draft.include ? 1 : 0.55 }]}>
       <View style={styles.row}>
-        <Toggle on={draft.include} onPress={onToggle} label={`${summary.title} 선택`} />
+        <Toggle on={draft.include} onPress={handleToggle} label={`${summary.title} 선택`} />
         <Pressable
           accessibilityRole="checkbox"
           accessibilityState={{ checked: draft.include }}
           accessibilityLabel={`${kindLabel} ${summary.title}`}
-          onPress={onToggle}
+          onPress={handleToggle}
           style={{ flex: 1, gap: 4 }}>
           <View style={styles.rowTitleLine}>
             <View style={[styles.tag, { backgroundColor: tagBgColor }]}>
@@ -1351,12 +1441,140 @@ function ActionPreviewRow({
           action={draft.action}
           now={now}
           listNames={listNames}
-          onChange={onChangeAction}
+          onChange={handleChange}
           onDone={() => setEditing(false)} />
       ) : null}
     </View>
   );
+});
+
+const ChatBubble = memo(function ChatBubble({
+  message,
+  stamp,
+  onCopy,
+}: {
+  message: ChatMessage;
+  stamp: string;
+  onCopy: (text: string) => void;
+}) {
+  const { colors } = useTheme();
+  const statusLabel = message.role === 'assistant' && message.status
+    ? MESSAGE_STATUS_LABEL[message.status]
+    : null;
+
+  return (
+    <View
+      style={[
+        styles.bubble,
+        message.role === 'user'
+          ? { alignSelf: 'flex-end', backgroundColor: colors.accentSoft }
+          : { alignSelf: 'flex-start', backgroundColor: colors.surfaceMuted },
+      ]}>
+      <View style={styles.bubbleHeader}>
+        <View style={styles.bubbleMeta}>
+          <Txt variant="caption" tone="muted">{message.role === 'user' ? '나' : 'AI 비서'}</Txt>
+          {statusLabel ? (
+            <View
+              style={[
+                styles.statusPill,
+                message.status === 'applied'
+                  ? { backgroundColor: colors.accentSoft }
+                  : { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+              ]}>
+              <Txt
+                variant="caption"
+                tone={message.status === 'applied' ? 'accent' : message.status === 'undone' ? 'faint' : 'muted'}>
+                {statusLabel}
+              </Txt>
+            </View>
+          ) : null}
+          {stamp ? <Txt variant="caption" tone="faint" tabular>{stamp}</Txt> : null}
+        </View>
+        {message.role === 'assistant' ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="AI 답변 복사"
+            hitSlop={8}
+            onPress={() => onCopy(message.text)}
+            style={({ pressed }) => [styles.copyBtn, pressed && { opacity: 0.6 }]}>
+            <Icon name="copy" size={14} color={colors.textFaint} />
+          </Pressable>
+        ) : null}
+      </View>
+      <Txt selectable variant="body">{message.text}</Txt>
+    </View>
+  );
+});
+
+interface AskComposerHandle {
+  getText: () => string;
+  setText: (value: string) => void;
+  clear: () => void;
+  restoreIfEmpty: (value: string) => void;
 }
+
+/** Isolated composer so keystrokes never re-render the chat list, drafts, or sheets. */
+const AskComposer = memo(forwardRef<AskComposerHandle, {
+  initialText: string;
+  loading: boolean;
+  hasMessages: boolean;
+  showDrafts: boolean;
+  onSubmit: (text: string) => void;
+}>(function AskComposer({ initialText, loading, hasMessages, showDrafts, onSubmit }, ref) {
+  const { colors } = useTheme();
+  const [text, setText] = useState(initialText);
+  const textRef = useRef(text);
+
+  useImperativeHandle(ref, () => ({
+    getText: () => textRef.current,
+    setText: (value: string) => {
+      textRef.current = value;
+      setText(value);
+    },
+    clear: () => {
+      textRef.current = '';
+      setText('');
+    },
+    restoreIfEmpty: (value: string) => {
+      if (!textRef.current) {
+        textRef.current = value;
+        setText(value);
+      }
+    },
+  }), []);
+
+  const handleChange = useCallback((value: string) => {
+    textRef.current = value;
+    setText(value);
+  }, []);
+
+  const handlePress = useCallback(() => {
+    const trimmed = textRef.current.trim();
+    if (!trimmed || loading) return;
+    onSubmit(trimmed);
+  }, [loading, onSubmit]);
+
+  return (
+    <View style={styles.composer}>
+      <TextInput
+        value={text}
+        onChangeText={handleChange}
+        editable={!loading}
+        multiline
+        accessibilityLabel="자유 부탁 메시지"
+        placeholder={hasMessages ? '답장하거나 새로 부탁하기' : '어떤 일정을 넣을까?'}
+        placeholderTextColor={colors.textFaint}
+        style={[styles.textInput, { color: colors.text, backgroundColor: colors.surfaceMuted, fontFamily }]} />
+      <Button
+        label="보내기"
+        kind={showDrafts ? 'secondary' : 'primary'}
+        disabled={loading || !text.trim()}
+        onPress={handlePress} />
+    </View>
+  );
+}));
+
+const chatMessageKey = (item: ChatMessage) => item.id;
 
 /** 자유 부탁: multi-room natural-language command center with background persistence and two-step delete safety. */
 export default function AskAssistant() {
@@ -1365,29 +1583,18 @@ export default function AskAssistant() {
   const zone = deviceTimeZone();
   const personalPrefs = usePersonalPrefs();
   const { timeFormat, startOfWeek, dayStartHour } = personalPrefs;
-  const focusPrefs = useFocusPrefs();
-  const reminderSettings = useReminderSettings();
-  const hapticsEnabled = useHapticsEnabled();
-  const rotationGroups = pomodoroRotations.useValue();
-  const insightItems = insights.useValue();
-  const now = logicalToday(zone, dayStartHour);
-  const todayIso = now.toString();
+  const todayIso = useLogicalTodayKey(dayStartHour, zone);
+  const now = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
 
   const { data: projects, isPending: projectsPending } = useProjects();
   const { data: sections } = useSections();
   const { data: tags } = useTags();
-  const { data: taskTags } = useTaskTags();
   const { data: openTasks, isPending: tasksPending } = useTasks();
-  const { data: completedTasks } = useCompletedTasks();
   const { data: allHabits, isPending: habitsPending } = useHabits();
   const habitList = useMemo(() => allHabits ?? [], [allHabits]);
-  const habitDetails = useHabitDetails(habitList);
   const habitMeta = useHabitMetaMap();
   const projectMeta = useProjectMetaMap();
-  const overrides = useReminderOverrides();
   const dayTypeState = dayTypes.useValue();
-  const taskLinksMap = taskLinks.useValue();
-  const dailyFocus = useDailyFocus(todayIso);
 
   const taskActions = useTaskActions();
   const taskFlow = useTaskFlow();
@@ -1421,26 +1628,25 @@ export default function AskAssistant() {
   const carriedText = typeof params.text === 'string'
     ? params.text
     : (!paramSubmit && paramPrompt ? paramPrompt : '');
+  const [initialCarried] = useState(carriedText);
 
-  const [promptText, setPromptText] = useState(carriedText);
   const [visibleCount, setVisibleCount] = useState(40);
   const [manageOpen, setManageOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDeleteRoom, setConfirmDeleteRoom] = useState<ChatRoom | null>(null);
   const [pendingDeleteActions, setPendingDeleteActions] = useState<CommandAction[] | null>(null);
+  const [draftOverrides, setDraftOverrides] = useState<ReminderOverrides>(EMPTY_OVERRIDES);
 
-  const scrollRef = useRef<ScrollViewInstance>(null);
+  const composerRef = useRef<AskComposerHandle>(null);
+  const listRef = useRef<FlatList<ChatMessage>>(null);
   const followEnd = useRef(true);
   const applyingRef = useRef(false);
   const appliedActions = useRef(new WeakSet<CommandAction>());
   const activeRoomIdRef = useRef(roomId);
-  const overridesRef = useRef(overrides);
+  const overridesRef = useRef<ReminderOverrides>(EMPTY_OVERRIDES);
   const projectMetaRef = useRef(projectMeta);
   const themeModeRef = useRef(themeMode);
   const themeAccentRef = useRef(themeAccent);
-  const focusPrefsRef = useRef(focusPrefs);
-  const reminderSettingsRef = useRef(reminderSettings);
-  const hapticsRef = useRef(hapticsEnabled);
   const autoResetCheckedRef = useRef(false);
   const lastSwitchedParamRoomRef = useRef('');
   const lastSubmittedKeyRef = useRef('');
@@ -1449,10 +1655,6 @@ export default function AskAssistant() {
   useEffect(() => {
     activeRoomIdRef.current = roomId;
   }, [roomId]);
-
-  useEffect(() => {
-    overridesRef.current = overrides;
-  }, [overrides]);
 
   useEffect(() => {
     projectMetaRef.current = projectMeta;
@@ -1465,18 +1667,6 @@ export default function AskAssistant() {
   useEffect(() => {
     themeAccentRef.current = themeAccent;
   }, [themeAccent]);
-
-  useEffect(() => {
-    focusPrefsRef.current = focusPrefs;
-  }, [focusPrefs]);
-
-  useEffect(() => {
-    reminderSettingsRef.current = reminderSettings;
-  }, [reminderSettings]);
-
-  useEffect(() => {
-    hapticsRef.current = hapticsEnabled;
-  }, [hapticsEnabled]);
 
   // Track screen mount without ever aborting background requests on unmount.
   useEffect(() => registerAskScreenMount(), []);
@@ -1501,31 +1691,6 @@ export default function AskAssistant() {
     }
   }, [isFocused, paramRoomId]);
 
-  const installedApps = useMemo<CommandInstalledApp[]>(() => {
-    try {
-      return (guard?.listApps?.() ?? []).slice(0, MAX_CONTEXT_APPS).map((app) => ({
-        package: app.package,
-        label: app.label,
-      }));
-    } catch {
-      return [];
-    }
-  }, []);
-
-  // Merge apps already linked on existing habits so AI can always copy them even if guard.listApps() omits them.
-  const availableApps = useMemo<CommandInstalledApp[]>(() => {
-    const byPkg = new Map<string, CommandInstalledApp>();
-    for (const app of installedApps) {
-      if (app.package) byPkg.set(app.package, app);
-    }
-    for (const meta of Object.values(habitMeta)) {
-      if (meta?.app && !byPkg.has(meta.app)) {
-        byPkg.set(meta.app, { package: meta.app, label: meta.appLabel?.trim() || meta.app });
-      }
-    }
-    return [...byPkg.values()];
-  }, [installedApps, habitMeta]);
-
   const sortedProjects = useMemo(
     () => (projects ?? []).slice().sort((a, b) => a.position - b.position),
     [projects],
@@ -1544,229 +1709,27 @@ export default function AskAssistant() {
     [tags],
   );
   const tagById = useMemo(() => new Map(sortedTags.map((tag) => [tag.id, tag])), [sortedTags]);
-  const tagNamesByTaskId = useMemo(() => {
-    const out = new Map<string, string[]>();
-    for (const link of taskTags ?? []) {
-      const name = tagById.get(link.tag_id)?.name;
-      if (!name) continue;
-      const list = out.get(link.task_id);
-      if (list) list.push(name);
-      else out.set(link.task_id, [name]);
-    }
-    return out;
-  }, [taskTags, tagById]);
 
   const activeTasks = useMemo(() => (openTasks ?? []).filter((task) => !task.completed_at), [openTasks]);
   const taskById = useMemo(() => new Map(activeTasks.map((task) => [task.id, task])), [activeTasks]);
-  const completedTaskList = useMemo(
-    () => (completedTasks ?? []).slice().sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? '')),
-    [completedTasks],
-  );
-  const completedTaskById = useMemo(() => new Map(completedTaskList.map((task) => [task.id, task])), [completedTaskList]);
-  const allTasks = useMemo(() => [...activeTasks, ...completedTaskList], [activeTasks, completedTaskList]);
-
-  const overdueCount = useMemo(
-    () => activeTasks.filter((task) => dueBucket(task, dayStartHour) === 'overdue').length,
-    [activeTasks, dayStartHour],
-  );
-
   const habitById = useMemo(() => new Map(habitList.map((habit) => [habit.id, habit])), [habitList]);
-  const knownHabitIds = useMemo(() => new Set(habitList.map((habit) => habit.id)), [habitList]);
-  const duplicateHabitIds = useMemo(() => sharedNameIds(habitList), [habitList]);
-  const rotationById = useMemo(() => new Map(rotationGroups.map((group) => [group.id, group])), [rotationGroups]);
-
-  const contextLists = useMemo<CommandListInput[]>(() => sortedProjects.map((project) => {
-    const meta = projectMeta[project.id];
-    const colorEntry = listColorEntry(meta?.color);
-    return {
-      id: project.id,
-      name: project.name,
-      taskCount: activeTasks.filter((task) => task.project_id === project.id).length,
-      sectionCount: sortedSections.filter((section) => section.project_id === project.id).length,
-      color: colorEntry?.id ?? null,
-      icon: meta?.icon ?? null,
-      checklistMode: meta?.checklistMode,
-      pinned: meta?.pinned,
-      showProgress: meta?.showProgress,
-    };
-  }), [sortedProjects, projectMeta, activeTasks, sortedSections]);
-
-  const contextSections = useMemo<CommandSectionInput[]>(() => sortedSections.map((section) => ({
-    id: section.id,
-    name: section.name,
-    projectId: section.project_id,
-    projectName: projectById.get(section.project_id) ?? null,
-  })), [sortedSections, projectById]);
-
-  const contextTags = useMemo<CommandTagInput[]>(() => {
-    const countByTag = new Map<string, number>();
-    for (const link of taskTags ?? []) {
-      if (taskById.has(link.task_id)) {
-        countByTag.set(link.tag_id, (countByTag.get(link.tag_id) ?? 0) + 1);
-      }
-    }
-    return sortedTags.map((tag) => ({
-      id: tag.id,
-      name: tag.name,
-      taskCount: countByTag.get(tag.id) ?? 0,
-    }));
-  }, [sortedTags, taskTags, taskById]);
-
-  const contextTasks = useMemo<CommandTaskInput[]>(() => buildCommandTaskTree(
-    activeTasks,
-    (task) => {
-      const link = taskLinksMap[task.id];
-      const afterLabel = link
-        ? (link.kind === 'task' ? taskById.get(link.id)?.title ?? null : habitById.get(link.id)?.name ?? null)
-        : null;
-      return {
-        id: task.id,
-        title: task.title,
-        dueDate: dueDate(task)?.toString() ?? null,
-        dueMinutes: dueMinutes(task),
-        durationMinutes: task.duration_minutes,
-        priority: task.priority,
-        list: task.project_id ? projectById.get(task.project_id) ?? null : null,
-        reminder: overrides.tasks[task.id] ?? null,
-        projectId: task.project_id,
-        sectionId: task.section_id,
-        sectionName: task.section_id ? sectionById.get(task.section_id)?.name ?? null : null,
-        recurrenceRule: task.recurrence_rule,
-        recurrenceMode: task.recurrence_rule ? task.recurrence_mode : null,
-        notes: task.notes,
-        tags: tagNamesByTaskId.get(task.id),
-        isMit: dailyFocus.isMit(task.id),
-        isEvening: dailyFocus.isEvening(task.id),
-        afterLabel,
-      };
-    },
-    MAX_CONTEXT_TASKS,
-  ), [activeTasks, taskLinksMap, taskById, habitById, projectById, overrides.tasks, sectionById, tagNamesByTaskId, dailyFocus]);
-
-  const contextCompletedTasks = useMemo<CommandCompletedTaskInput[]>(() => completedTaskList
-    .slice(0, MAX_CONTEXT_COMPLETED)
-    .map((task) => ({
-      id: task.id,
-      title: task.title,
-      completedDate: task.completed_at ? logicalDateForInstant(task.completed_at, zone, dayStartHour)?.toString() ?? null : null,
-      list: task.project_id ? projectById.get(task.project_id) ?? null : null,
-    })), [completedTaskList, zone, dayStartHour, projectById]);
-
-  const contextHabits = useMemo<CommandHabitInput[]>(() => habitList.map((habit) => {
-    const meta = habitMeta[habit.id];
-    const timeGroup = habitTimeGroup(habit.id, (id) => habitMeta[id], knownHabitIds);
-    const after = meta?.after;
-    const afterName = after === WAKE
-      ? '기상 후'
-      : after
-        ? habitById.get(after)?.name ?? null
-        : null;
-    const todayLog = habitDetails.get(habit.id)?.logs.find((log) => log.log_date === todayIso);
-    const todayStatus = todayLog
-      ? todayLog.status === 'completed'
-        ? (habit.target_count > 1 ? `done(${todayLog.count}/${habit.target_count})` : 'done')
-        : todayLog.status
-      : 'open';
-    return {
-      id: habit.id,
-      name: habit.name,
-      cadence: habit.cadence,
-      target: habit.target_count,
-      reminderTime: overrides.habits[habit.id] ?? null,
-      startDate: habit.start_date,
-      timeOfDay: timeGroup,
-      afterName,
-      days: meta?.days ?? null,
-      weekdays: formatHabitWeekdaysForPrompt(meta?.weekdays, startOfWeek),
-      minutes: meta?.minutes ?? null,
-      archived: !!habit.archived_at,
-      pomodoro: meta?.pomodoro ? formatPomodoroCompact(meta.pomodoro) : null,
-      appLabel: meta?.appLabel ?? null,
-      appPackage: meta?.app ?? null,
-      emoji: meta?.emoji ?? null,
-      quote: meta?.quote ?? null,
-      todayStatus,
-    };
-  }), [habitList, habitMeta, knownHabitIds, habitById, habitDetails, todayIso, startOfWeek, overrides.habits]);
-
-  const contextDaySchedule = useMemo<CommandDayScheduleInput>(() => {
-    const tomorrowIso = now.add({ days: 1 }).toString();
-    const weekSummary = [1, 2, 3, 4, 5, 6, 7]
-      .map((day) => `${weekdayShortName(day)}=${weekdayKind(day, dayTypeState.week, dayTypeState.custom)}`)
-      .join(', ');
-    const upcomingOverrides = Object.entries(dayTypeState.kinds)
-      .filter(([date]) => date >= todayIso)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .slice(0, 14)
-      .map(([date, kind]) => ({ date, kind }));
-    return {
-      todayKind: dayKindOn(todayIso, dayTypeState.kinds, dayTypeState.week, dayTypeState.custom),
-      tomorrowKind: dayKindOn(tomorrowIso, dayTypeState.kinds, dayTypeState.week, dayTypeState.custom),
-      weekPattern: weekSummary,
-      upcomingOverrides,
-      ...(dayTypeState.custom.length > 0
-        ? { customCategories: dayTypeState.custom.map((item) => ({ id: item.id, label: item.label })) }
-        : {}),
-    };
-  }, [now, todayIso, dayTypeState]);
-
-  const contextRotations = useMemo<CommandRotationInput[]>(() => rotationGroups.map((group) => ({
-    id: group.id,
-    name: group.name,
-    summary: rotationSummaryLabel(group),
-  })), [rotationGroups]);
-
-  const contextSettings = useMemo<Record<string, string | number | boolean | null>>(() => ({
-    theme_mode: themeMode,
-    accent: themeAccent,
-    density: personalPrefs.density,
-    day_start_hour: personalPrefs.dayStartHour,
-    start_of_week: personalPrefs.startOfWeek,
-    time_format: personalPrefs.timeFormat,
-    today_habits_position: personalPrefs.todayHabitsPosition,
-    today_badge_mode: personalPrefs.todayBadgeMode,
-    startup_tab: personalPrefs.startupTab,
-    quick_add_keep_open: personalPrefs.quickAddKeepOpen,
-    quick_add_default_project: personalPrefs.quickAddDefaultProjectId
-      ? (projectById.get(personalPrefs.quickAddDefaultProjectId) ?? null)
-      : null,
-    focus_minutes: focusPrefs.focusMinutes,
-    short_break_minutes: focusPrefs.shortBreakMinutes,
-    long_break_minutes: focusPrefs.longBreakMinutes,
-    rounds_before_long_break: focusPrefs.roundsBeforeLongBreak,
-    timer_minutes: focusPrefs.timerMinutes,
-    auto_next_focus: focusPrefs.autoNextFocus,
-    focus_daily_goal_minutes: personalPrefs.focusDailyGoalMinutes,
-    focus_keep_awake: personalPrefs.focusKeepAwake,
-    focus_quiet: personalPrefs.focusQuiet,
-    focus_quiet_breaks: personalPrefs.focusQuietBreaks,
-    focus_quiet_until_routines_done: personalPrefs.focusQuietUntilRoutinesDone,
-    focus_block_until_routines_done: personalPrefs.focusBlockUntilRoutinesDone,
-    focus_sound: personalPrefs.focusSound,
-    focus_overlay: personalPrefs.focusOverlay,
-    reminders_enabled: reminderSettings.enabled,
-    reminders_lead_minutes: reminderSettings.leadMinutes,
-    reminders_all_day_hour: reminderSettings.allDayHour,
-    reminders_briefing_hour: reminderSettings.briefingHour ?? null,
-    haptics_enabled: hapticsEnabled,
-    swipe_left: personalPrefs.swipeLeft,
-    swipe_right_primary: personalPrefs.swipeRightPrimary,
-    swipe_right_secondary: personalPrefs.swipeRightSecondary,
-    ai_auto_reset_days: chatState.autoResetDays,
-  }), [themeMode, themeAccent, personalPrefs, projectById, focusPrefs, reminderSettings, hapticsEnabled, chatState.autoResetDays]);
-
-  const contextRecentInsights = useMemo<CommandInsightInput[]>(() => sortInsights(insightItems)
-    .slice(0, 10)
-    .map((item) => ({
-      kind: item.kind === 'resolve' ? 'commitment' : 'insight',
-      text: item.text,
-      pinned: item.pinned,
-    })), [insightItems]);
 
   const drafts = runtime.drafts;
-  const chosen = drafts?.filter((draft) => draft.include) ?? [];
+  const chosen = useMemo(() => drafts?.filter((draft) => draft.include) ?? [], [drafts]);
   const loading = runtime.status === 'loading';
   const showDrafts = !loading && !!drafts?.length;
+
+  useEffect(() => {
+    if (!showDrafts) return;
+    let active = true;
+    void loadReminderOverrides().then((loaded) => {
+      overridesRef.current = loaded;
+      if (active) setDraftOverrides(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, [showDrafts]);
 
   const editableListNames = useMemo(() => {
     const names = [...listNames];
@@ -1794,14 +1757,17 @@ export default function AskAssistant() {
     return false;
   };
 
-  const buildLiveDescribeContext = (referenceNow: Temporal.PlainDate): DescribeContext => {
+  const buildLiveDescribeContext = (
+    referenceNow: Temporal.PlainDate,
+    liveOverrides: ReminderOverrides = overridesRef.current,
+  ): DescribeContext => {
     const liveProjects = (queryClient.getQueryData<Project[]>(keys.projects) ?? sortedProjects)
       .slice()
       .sort((a, b) => a.position - b.position);
     const liveSections = queryClient.getQueryData<Section[]>(keys.sections) ?? sortedSections;
     const liveTags = queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags;
     const liveOpen = (queryClient.getQueryData<Task[]>(keys.tasks) ?? activeTasks).filter((task) => !task.completed_at);
-    const liveCompleted = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? completedTaskList;
+    const liveCompleted = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
     const liveHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
     const liveRotations = pomodoroRotations.get();
     const liveDayStart = getPersonalPrefs().dayStartHour;
@@ -1816,7 +1782,8 @@ export default function AskAssistant() {
       habitMeta: getHabitMetaMap(),
       rotationById: new Map(liveRotations.map((group) => [group.id, group])),
       duplicateHabitIds: sharedNameIds(liveHabits),
-      overrides: overridesRef.current,
+      overrides: liveOverrides,
+      dayTypeState: dayTypes.get(),
       overdueCount: liveOpen.filter((task) => dueBucket(task, liveDayStart) === 'overdue').length,
       now: referenceNow,
       timeFormat,
@@ -1844,6 +1811,13 @@ export default function AskAssistant() {
     applyingRef.current = true;
 
     try {
+      const [liveOverrides, loadedFocusPrefs, loadedReminderSettings] = await Promise.all([
+        loadReminderOverrides(),
+        loadFocusPrefs(),
+        loadReminderSettings(),
+      ]);
+      overridesRef.current = liveOverrides;
+
       const livePrefs = getPersonalPrefs();
       const todayNow = logicalToday(zone, livePrefs.dayStartHour);
       const liveTodayIso = todayNow.toString();
@@ -1858,10 +1832,18 @@ export default function AskAssistant() {
       const liveTags = queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags;
       const liveTagByName = new Map(liveTags.map((tag) => [normalizeNameKey(tag.name), tag]));
       const liveTagById = new Map(liveTags.map((tag) => [tag.id, tag]));
-      const liveTaskTags = queryClient.getQueryData<TaskTag[]>(keys.taskTags) ?? (taskTags ?? []);
+      const liveTaskTags = queryClient.getQueryData<TaskTag[]>(keys.taskTags) ?? [];
+      const liveTagNamesByTaskId = new Map<string, string[]>();
+      for (const link of liveTaskTags) {
+        const name = liveTagById.get(link.tag_id)?.name;
+        if (!name) continue;
+        const list = liveTagNamesByTaskId.get(link.task_id);
+        if (list) list.push(name);
+        else liveTagNamesByTaskId.set(link.task_id, [name]);
+      }
       const liveOpen = (queryClient.getQueryData<Task[]>(keys.tasks) ?? activeTasks).filter((task) => !task.completed_at);
       const liveTaskById = new Map(liveOpen.map((task) => [task.id, task]));
-      const liveCompleted = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? completedTaskList;
+      const liveCompleted = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
       const liveCompletedById = new Map(liveCompleted.map((task) => [task.id, task]));
       const liveHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
       const liveHabitById = new Map(liveHabits.map((habit) => [habit.id, habit]));
@@ -1895,10 +1877,12 @@ export default function AskAssistant() {
 
       let currentThemeMode: ThemeMode = themeModeRef.current;
       let currentThemeAccent: AccentId = themeAccentRef.current;
-      let currentFocusPrefs = { ...focusPrefsRef.current };
-      let currentReminderSettings = { ...reminderSettingsRef.current };
-      let currentHaptics = hapticsRef.current;
-      const availableAppByPkg = new Map(availableApps.map((app) => [app.package, app]));
+      let currentFocusPrefs = { ...loadedFocusPrefs };
+      let currentReminderSettings = { ...loadedReminderSettings };
+      let currentHaptics = getPreference(HAPTICS_PREF_KEY) !== '0';
+      const availableAppByPkg = new Map(
+        mergeAvailableApps(installedAppsCache?.apps ?? [], getHabitMetaMap()).map((app) => [app.package, app]),
+      );
 
       const resolveActiveHabitId = (id: string): string => {
         let cursor = id;
@@ -1957,7 +1941,7 @@ export default function AskAssistant() {
         }
       };
 
-      const describeCtx = buildLiveDescribeContext(todayNow);
+      const describeCtx = buildLiveDescribeContext(todayNow, liveOverrides);
 
       for (const action of ordered) {
         const countBefore = appliedCount;
@@ -2503,7 +2487,7 @@ export default function AskAssistant() {
           const owner = liveTaskById.get(existing.parent_task_id)
             ?? completedSnapshot.find((item) => item.id === existing.parent_task_id);
           const input = promotedSubtaskInput(existing, owner, rootSiblingsIn(openSnapshot, owner?.project_id ?? null));
-          const copyId = taskActions.create({ input, tagNames: tagNamesByTaskId.get(existing.id) });
+          const copyId = taskActions.create({ input, tagNames: liveTagNamesByTaskId.get(existing.id) });
 
           const idMap = new Map<string, string>([[existing.id, copyId]]);
           const cloneDescendants = (oldParentId: string, newParentId: string) => {
@@ -2524,7 +2508,7 @@ export default function AskAssistant() {
                   ...(child.recurrence_local_time ? { recurrence_local_time: child.recurrence_local_time } : {}),
                   ...(child.duration_minutes ? { duration_minutes: child.duration_minutes } : {}),
                 },
-                tagNames: tagNamesByTaskId.get(child.id),
+                tagNames: liveTagNamesByTaskId.get(child.id),
               });
               idMap.set(child.id, clonedChildId);
               cloneDescendants(child.id, clonedChildId);
@@ -2706,8 +2690,11 @@ export default function AskAssistant() {
           } else if (action.habitTimeOfDay) {
             metaPatch.timeOfDay = action.habitTimeOfDay;
           }
-          if (action.habitDays && action.habitDays !== 'all' && isDayKind(action.habitDays, dayTypes.get().custom)) {
-            metaPatch.days = action.habitDays;
+          if (action.habitDays && action.habitDays !== 'all') {
+            const dt = dayTypes.get();
+            const activeIds = allDayKinds(dt.custom, dt.hiddenBuiltins).map((item) => item.id);
+            const normalizedDays = normalizeHabitDays(action.habitDays, activeIds);
+            if (normalizedDays) metaPatch.days = normalizedDays;
           }
           if (Array.isArray(action.habitWeekdays)) {
             const normalized = normalizeWeekdays(action.habitWeekdays);
@@ -2776,7 +2763,10 @@ export default function AskAssistant() {
 
           const liveMeta = getHabitMetaMap();
           const prevName = existing.name;
-          const prevMeta: HabitMeta | undefined = liveMeta[targetId] ? { ...liveMeta[targetId] } : undefined;
+          const prevRawMeta = liveMeta[targetId];
+          const prevMeta: HabitMeta | undefined = prevRawMeta
+            ? { ...prevRawMeta, ...(Array.isArray(prevRawMeta.days) ? { days: [...prevRawMeta.days] } : {}) }
+            : undefined;
           const prevReminder = overridesRef.current.habits[targetId] ?? overridesRef.current.habits[existing.id] ?? null;
           const localUndo: (() => void)[] = [];
 
@@ -2820,9 +2810,14 @@ export default function AskAssistant() {
           if (action.habitDays === 'all') {
             metaPatch.days = undefined;
             hasMetaChange = true;
-          } else if (action.habitDays && isDayKind(action.habitDays, dayTypes.get().custom)) {
-            metaPatch.days = action.habitDays;
-            hasMetaChange = true;
+          } else if (action.habitDays) {
+            const dt = dayTypes.get();
+            const activeIds = allDayKinds(dt.custom, dt.hiddenBuiltins).map((item) => item.id);
+            const validDays = habitDaysList(action.habitDays).filter((id) => activeIds.includes(id));
+            if (validDays.length > 0) {
+              metaPatch.days = normalizeHabitDays(validDays, activeIds);
+              hasMetaChange = true;
+            }
           }
 
           if (action.habitWeekdays === 'clear') {
@@ -2969,12 +2964,20 @@ export default function AskAssistant() {
           undoSteps.push(() => saveHabitReminder(existing.id, prevTime));
           appliedCount += 1;
         } else if (action.kind === 'set_day_kind' && action.dayKind) {
+          const dt = dayTypes.get();
+          if (action.dayKind !== 'default' && !isDayKind(action.dayKind, dt.custom, dt.hiddenBuiltins)) continue;
           const targetDate = action.date && action.date !== 'clear' ? action.date : liveTodayIso;
-          const prevOverride = dayTypes.get().kinds[targetDate] ?? null;
+          const prevOverride = dt.kinds[targetDate] ?? null;
           setDayKind(targetDate, action.dayKind === 'default' ? null : action.dayKind);
           undoSteps.push(() => setDayKind(targetDate, prevOverride));
           appliedCount += 1;
-        } else if (action.kind === 'set_weekday_kind' && action.dayKind && action.dayKind !== 'default' && isDayKind(action.dayKind, dayTypes.get().custom) && action.dayWeekdays?.length) {
+        } else if (
+          action.kind === 'set_weekday_kind'
+          && action.dayKind
+          && action.dayKind !== 'default'
+          && isDayKind(action.dayKind, dayTypes.get().custom, dayTypes.get().hiddenBuiltins)
+          && action.dayWeekdays?.length
+        ) {
           const prevState = dayTypes.get();
           const prevWeek = { ...prevState.week };
           const prevKinds = { ...prevState.kinds };
@@ -3383,17 +3386,293 @@ export default function AskAssistant() {
   };
 
   const submit = async (override?: string, previewOnly = false, targetRoomOverride?: string) => {
-    const text = (override ?? promptText).trim();
+    const text = (override ?? composerRef.current?.getText() ?? '').trim();
     const targetRoomId = targetRoomOverride ?? roomId;
     if (!text || getAskRoomRuntime(targetRoomId).status === 'loading') return;
 
     followEnd.current = true;
-    setPromptText('');
+    composerRef.current?.clear();
+
+    const [liveOverrides, liveFocusPrefs, liveReminderSettings] = await Promise.all([
+      loadReminderOverrides(),
+      loadFocusPrefs(),
+      loadReminderSettings(),
+    ]);
+    overridesRef.current = liveOverrides;
 
     const currentInstant = Temporal.Now.instant();
-    const currentToday = logicalToday(zone, dayStartHour, currentInstant);
-    const targetRoom = chatState.rooms.find((r) => r.id === targetRoomId) ?? activeRoom;
-    const sectionProjectMap = Object.fromEntries(sortedSections.map((section) => [section.id, section.project_id]));
+    const livePrefs = getPersonalPrefs();
+    const currentToday = logicalToday(zone, livePrefs.dayStartHour, currentInstant);
+    const currentTodayIso = currentToday.toString();
+    const liveChat = askChat.get();
+    const targetRoom = liveChat.rooms.find((r) => r.id === targetRoomId) ?? getActiveRoom(liveChat);
+
+    const liveProjects = (queryClient.getQueryData<Project[]>(keys.projects) ?? sortedProjects)
+      .slice()
+      .sort((a, b) => a.position - b.position);
+    const liveListNames = liveProjects.map((project) => project.name);
+    const liveProjectById = new Map(liveProjects.map((project) => [project.id, project.name]));
+
+    const liveSections = (queryClient.getQueryData<Section[]>(keys.sections) ?? sortedSections)
+      .slice()
+      .sort((a, b) => a.position - b.position);
+    const liveSectionById = new Map(liveSections.map((section) => [section.id, section]));
+    const sectionProjectMap = Object.fromEntries(liveSections.map((section) => [section.id, section.project_id]));
+
+    const liveTags = (queryClient.getQueryData<Tag[]>(keys.tags) ?? sortedTags)
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+    const liveTagById = new Map(liveTags.map((tag) => [tag.id, tag]));
+    const liveTaskTags = queryClient.getQueryData<TaskTag[]>(keys.taskTags) ?? [];
+
+    const liveOpen = (queryClient.getQueryData<Task[]>(keys.tasks) ?? activeTasks).filter((task) => !task.completed_at);
+    const liveTaskById = new Map(liveOpen.map((task) => [task.id, task]));
+    const liveCompletedSorted = (queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [])
+      .slice()
+      .sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? ''));
+
+    const liveHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
+    const liveHabitById = new Map(liveHabits.map((habit) => [habit.id, habit]));
+    const liveKnownHabitIds = new Set(liveHabits.map((habit) => habit.id));
+    const liveHabitMeta = getHabitMetaMap();
+    const liveProjectMeta = projectMetaRef.current;
+    const liveTaskLinks = taskLinks.get();
+    const liveDailyFocus = getDailyFocus(currentTodayIso);
+    const liveMitSet = new Set(liveDailyFocus.mitIds);
+    const liveEveningSet = new Set(liveDailyFocus.eveningIds);
+    const liveRotations = pomodoroRotations.get();
+    const liveDayTypes = dayTypes.get();
+    const liveInsights = insights.get();
+    const liveHapticsEnabled = getPreference(HAPTICS_PREF_KEY) !== '0';
+
+    const tagNamesByTask = new Map<string, string[]>();
+    const countByTag = new Map<string, number>();
+    for (const link of liveTaskTags) {
+      const tagName = liveTagById.get(link.tag_id)?.name;
+      if (tagName) {
+        const list = tagNamesByTask.get(link.task_id);
+        if (list) list.push(tagName);
+        else tagNamesByTask.set(link.task_id, [tagName]);
+      }
+      if (liveTaskById.has(link.task_id)) {
+        countByTag.set(link.tag_id, (countByTag.get(link.tag_id) ?? 0) + 1);
+      }
+    }
+
+    const taskCountByProject = new Map<string, number>();
+    for (const task of liveOpen) {
+      if (task.project_id) taskCountByProject.set(task.project_id, (taskCountByProject.get(task.project_id) ?? 0) + 1);
+    }
+    const sectionCountByProject = new Map<string, number>();
+    for (const section of liveSections) {
+      sectionCountByProject.set(section.project_id, (sectionCountByProject.get(section.project_id) ?? 0) + 1);
+    }
+
+    const contextLists: CommandListInput[] = liveProjects.map((project) => {
+      const meta = liveProjectMeta[project.id];
+      const colorEntry = listColorEntry(meta?.color);
+      return {
+        id: project.id,
+        name: project.name,
+        taskCount: taskCountByProject.get(project.id) ?? 0,
+        sectionCount: sectionCountByProject.get(project.id) ?? 0,
+        color: colorEntry?.id ?? null,
+        icon: meta?.icon ?? null,
+        checklistMode: meta?.checklistMode,
+        pinned: meta?.pinned,
+        showProgress: meta?.showProgress,
+      };
+    });
+
+    const contextSections: CommandSectionInput[] = liveSections.map((section) => ({
+      id: section.id,
+      name: section.name,
+      projectId: section.project_id,
+      projectName: liveProjectById.get(section.project_id) ?? null,
+    }));
+
+    const contextTags: CommandTagInput[] = liveTags.map((tag) => ({
+      id: tag.id,
+      name: tag.name,
+      taskCount: countByTag.get(tag.id) ?? 0,
+    }));
+
+    const contextTasks: CommandTaskInput[] = buildCommandTaskTree(
+      liveOpen,
+      (task) => {
+        const link = liveTaskLinks[task.id];
+        const afterLabel = link
+          ? (link.kind === 'task' ? liveTaskById.get(link.id)?.title ?? null : liveHabitById.get(link.id)?.name ?? null)
+          : null;
+        return {
+          id: task.id,
+          title: task.title,
+          dueDate: dueDate(task)?.toString() ?? null,
+          dueMinutes: dueMinutes(task),
+          durationMinutes: task.duration_minutes,
+          priority: task.priority,
+          list: task.project_id ? liveProjectById.get(task.project_id) ?? null : null,
+          reminder: liveOverrides.tasks[task.id] ?? null,
+          projectId: task.project_id,
+          sectionId: task.section_id,
+          sectionName: task.section_id ? liveSectionById.get(task.section_id)?.name ?? null : null,
+          recurrenceRule: task.recurrence_rule,
+          recurrenceMode: task.recurrence_rule ? task.recurrence_mode : null,
+          notes: task.notes,
+          tags: tagNamesByTask.get(task.id),
+          isMit: liveMitSet.has(task.id),
+          isEvening: liveEveningSet.has(task.id),
+          afterLabel,
+        };
+      },
+      MAX_CONTEXT_TASKS,
+    );
+
+    const contextCompletedTasks: CommandCompletedTaskInput[] = liveCompletedSorted
+      .slice(0, MAX_CONTEXT_COMPLETED)
+      .map((task) => ({
+        id: task.id,
+        title: task.title,
+        completedDate: task.completed_at
+          ? logicalDateForInstant(task.completed_at, zone, livePrefs.dayStartHour)?.toString() ?? null
+          : null,
+        list: task.project_id ? liveProjectById.get(task.project_id) ?? null : null,
+      }));
+
+    const contextHabits: CommandHabitInput[] = liveHabits.map((habit) => {
+      const meta = liveHabitMeta[habit.id];
+      const timeGroup = habitTimeGroup(habit.id, (id) => liveHabitMeta[id], liveKnownHabitIds);
+      const after = meta?.after;
+      const afterName = after === WAKE
+        ? '기상 후'
+        : after
+          ? liveHabitById.get(after)?.name ?? null
+          : null;
+      const cachedLogs = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(habit.id))
+        ?? queryClient.getQueryData<HabitLog[]>(keys.recentHabitLogs(habit.id, 90))
+        ?? queryClient.getQueryData<HabitLog[]>(keys.recentHabitLogs(habit.id, 14));
+      const todayLog = cachedLogs?.find((log) => log.log_date === currentTodayIso);
+      const todayStatus = todayLog
+        ? todayLog.status === 'completed'
+          ? (habit.target_count > 1 ? `done(${todayLog.count}/${habit.target_count})` : 'done')
+          : todayLog.status
+        : 'open';
+      return {
+        id: habit.id,
+        name: habit.name,
+        cadence: habit.cadence,
+        target: habit.target_count,
+        reminderTime: liveOverrides.habits[habit.id] ?? null,
+        startDate: habit.start_date,
+        timeOfDay: timeGroup,
+        afterName,
+        days: meta?.days ?? null,
+        weekdays: formatHabitWeekdaysForPrompt(meta?.weekdays, livePrefs.startOfWeek),
+        minutes: meta?.minutes ?? null,
+        archived: !!habit.archived_at,
+        pomodoro: meta?.pomodoro ? formatPomodoroCompact(meta.pomodoro) : null,
+        appLabel: meta?.appLabel ?? null,
+        appPackage: meta?.app ?? null,
+        emoji: meta?.emoji ?? null,
+        quote: meta?.quote ?? null,
+        todayStatus,
+      };
+    });
+
+    const activeDayKinds = allDayKinds(liveDayTypes.custom, liveDayTypes.hiddenBuiltins);
+    const tomorrowIso = currentToday.add({ days: 1 }).toString();
+    const weekSummary = [1, 2, 3, 4, 5, 6, 7]
+      .map((day) => `${weekdayShortName(day)}=${weekdayKind(day, liveDayTypes.week, liveDayTypes.custom, liveDayTypes.hiddenBuiltins)}`)
+      .join(', ');
+    const upcomingOverrides = Object.entries(liveDayTypes.kinds)
+      .filter(([date]) => date >= currentTodayIso)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(0, 14)
+      .map(([date, kind]) => ({ date, kind }));
+    const hasCustomDaySetup = liveDayTypes.custom.length > 0 || (liveDayTypes.hiddenBuiltins?.length ?? 0) > 0;
+    const contextDaySchedule: CommandDayScheduleInput = {
+      todayKind: dayKindOn(currentTodayIso, liveDayTypes.kinds, liveDayTypes.week, liveDayTypes.custom, liveDayTypes.hiddenBuiltins),
+      tomorrowKind: dayKindOn(tomorrowIso, liveDayTypes.kinds, liveDayTypes.week, liveDayTypes.custom, liveDayTypes.hiddenBuiltins),
+      weekPattern: weekSummary,
+      upcomingOverrides,
+      ...(hasCustomDaySetup
+        ? { activeCategories: activeDayKinds.map((item) => ({ id: item.id, label: item.label })) }
+        : {}),
+    };
+
+    const contextRotations: CommandRotationInput[] = liveRotations.map((group) => ({
+      id: group.id,
+      name: group.name,
+      summary: rotationSummaryLabel(group),
+    }));
+
+    const contextSettings: Record<string, string | number | boolean | null> = {
+      theme_mode: themeModeRef.current,
+      accent: themeAccentRef.current,
+      density: livePrefs.density,
+      day_start_hour: livePrefs.dayStartHour,
+      start_of_week: livePrefs.startOfWeek,
+      time_format: livePrefs.timeFormat,
+      today_habits_position: livePrefs.todayHabitsPosition,
+      today_badge_mode: livePrefs.todayBadgeMode,
+      startup_tab: livePrefs.startupTab,
+      quick_add_keep_open: livePrefs.quickAddKeepOpen,
+      quick_add_default_project: livePrefs.quickAddDefaultProjectId
+        ? (liveProjectById.get(livePrefs.quickAddDefaultProjectId) ?? null)
+        : null,
+      focus_minutes: liveFocusPrefs.focusMinutes,
+      short_break_minutes: liveFocusPrefs.shortBreakMinutes,
+      long_break_minutes: liveFocusPrefs.longBreakMinutes,
+      rounds_before_long_break: liveFocusPrefs.roundsBeforeLongBreak,
+      timer_minutes: liveFocusPrefs.timerMinutes,
+      auto_next_focus: liveFocusPrefs.autoNextFocus,
+      focus_daily_goal_minutes: livePrefs.focusDailyGoalMinutes,
+      focus_keep_awake: livePrefs.focusKeepAwake,
+      focus_quiet: livePrefs.focusQuiet,
+      focus_quiet_breaks: livePrefs.focusQuietBreaks,
+      focus_quiet_until_routines_done: livePrefs.focusQuietUntilRoutinesDone,
+      focus_block_until_routines_done: livePrefs.focusBlockUntilRoutinesDone,
+      focus_sound: livePrefs.focusSound,
+      focus_overlay: livePrefs.focusOverlay,
+      reminders_enabled: liveReminderSettings.enabled,
+      reminders_lead_minutes: liveReminderSettings.leadMinutes,
+      reminders_all_day_hour: liveReminderSettings.allDayHour,
+      reminders_briefing_hour: liveReminderSettings.briefingHour ?? null,
+      haptics_enabled: liveHapticsEnabled,
+      swipe_left: livePrefs.swipeLeft,
+      swipe_right_primary: livePrefs.swipeRightPrimary,
+      swipe_right_secondary: livePrefs.swipeRightSecondary,
+      ai_auto_reset_days: liveChat.autoResetDays,
+    };
+
+    const contextRecentInsights: CommandInsightInput[] = sortInsights(liveInsights)
+      .slice(0, 10)
+      .map((item) => ({
+        kind: item.kind === 'resolve' ? 'commitment' : 'insight',
+        text: item.text,
+        pinned: item.pinned,
+      }));
+
+    // Only invoke the native PackageManager query (and spend prompt tokens on <installed_apps>) when relevant.
+    const wantsApps = needsInstalledApps(text, targetRoom.messages);
+    const deviceApps = wantsApps ? getCachedInstalledApps() : [];
+    const schemaApps = mergeAvailableApps(deviceApps, liveHabitMeta);
+
+    const promptParts = commandUserParts(text, nowContext(currentInstant, zone, livePrefs.dayStartHour), {
+      listNames: liveListNames,
+      lists: contextLists,
+      sections: contextSections,
+      tags: contextTags,
+      tasks: contextTasks,
+      completedTasks: contextCompletedTasks,
+      habits: contextHabits,
+      rotations: contextRotations,
+      daySchedule: contextDaySchedule,
+      settings: contextSettings,
+      recentInsights: contextRecentInsights,
+      ...(wantsApps && schemaApps.length > 0 ? { installedApps: schemaApps } : {}),
+      history: targetRoom.messages,
+    });
 
     await runAskInBackground({
       roomId: targetRoomId,
@@ -3402,50 +3681,43 @@ export default function AskAssistant() {
       execute: (signal) => runAi({
         feature: 'ask',
         system: COMMAND_SYSTEM,
-        user: commandUser(text, nowContext(currentInstant, zone, dayStartHour), {
-          listNames,
-          lists: contextLists,
-          sections: contextSections,
-          tags: contextTags,
-          tasks: contextTasks,
-          completedTasks: contextCompletedTasks,
-          habits: contextHabits,
-          rotations: contextRotations,
-          daySchedule: contextDaySchedule,
-          settings: contextSettings,
-          recentInsights: contextRecentInsights,
-          ...(availableApps.length > 0 ? { installedApps: availableApps } : {}),
-          history: targetRoom.messages,
-        }),
+        userPrefix: promptParts.prefix,
+        user: promptParts.dynamic,
         schema: commandSchema({
-          listNames,
-          projectIds: sortedProjects.map((project) => project.id),
-          sectionIds: sortedSections.map((section) => section.id),
+          listNames: liveListNames,
+          projectIds: liveProjects.map((project) => project.id),
+          sectionIds: liveSections.map((section) => section.id),
           sectionProjectMap,
-          tagIds: sortedTags.map((tag) => tag.id),
-          tagNames: sortedTags.map((tag) => tag.name),
+          tagIds: liveTags.map((tag) => tag.id),
+          tagNames: liveTags.map((tag) => tag.name),
           taskIds: collectCommandTaskIds(contextTasks),
           completedTaskIds: contextCompletedTasks.map((task) => task.id),
           habitIds: contextHabits.map((habit) => habit.id),
-          rotationIds: rotationGroups.map((group) => group.id),
+          rotationIds: liveRotations.map((group) => group.id),
           today: currentToday,
-          taskLinks: taskLinksMap,
-          installedApps: availableApps,
-          dayKinds: dayTypeState.custom.map((item) => ({ id: item.id, label: item.label })),
+          taskLinks: liveTaskLinks,
+          installedApps: schemaApps,
+          dayKinds: activeDayKinds.map((item) => ({
+            id: item.id,
+            label: item.label,
+            shortLabel: item.shortLabel,
+            builtin: item.builtin,
+          })),
+          hiddenBuiltins: liveDayTypes.hiddenBuiltins,
         }),
-        effort: 'medium',
+        effort: pickAskEffort(text),
         signal,
       }),
       onFinish: async (result, { roomId: finishedRoomId, isMounted }) => {
         const actions = result.data.actions;
-        const liveHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
+        const freshHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
         // CRITICAL SAFETY INVARIANT: NEVER auto-apply any deletion, previewOnly request, or duplicate habit.
         const canAutoApply = result.data.autoAdd === true
           && !previewOnly
           && actions.length > 0
           && !actions.some(isDeleteAction)
           && !requiresDeleteConfirmation(actions)
-          && !hasDuplicateAddHabit(actions, liveHabits);
+          && !hasDuplicateAddHabit(actions, freshHabits);
 
         if (canAutoApply) {
           const outcome = await applyActions(actions, {
@@ -3457,7 +3729,7 @@ export default function AskAssistant() {
         }
 
         if (actions.length > 0) {
-          const describeCtx = buildLiveDescribeContext(currentToday);
+          const describeCtx = buildLiveDescribeContext(currentToday, overridesRef.current);
           const summaries = actions.map((action) => {
             const summary = describeAction(action, describeCtx);
             return [COMMAND_KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · ');
@@ -3485,11 +3757,20 @@ export default function AskAssistant() {
       },
       onError: (_error, { roomId: failedRoomId, isMounted }) => {
         if (isMounted && activeRoomIdRef.current === failedRoomId) {
-          setPromptText((prev) => (prev ? prev : text));
+          composerRef.current?.restoreIfEmpty(text);
         }
       },
     });
   };
+
+  const submitRef = useRef(submit);
+  useEffect(() => {
+    submitRef.current = submit;
+  });
+
+  const handleComposerSubmit = useCallback((text: string) => {
+    void submitRef.current(text);
+  }, []);
 
   // Update composer when carried text param changes without aborting any background run.
   useEffect(() => {
@@ -3497,7 +3778,7 @@ export default function AskAssistant() {
     lastCarriedRef.current = carriedText;
     if (!carriedText) return;
     const timer = setTimeout(() => {
-      setPromptText(carriedText);
+      composerRef.current?.setText(carriedText);
     }, 0);
     return () => clearTimeout(timer);
   }, [carriedText]);
@@ -3519,10 +3800,9 @@ export default function AskAssistant() {
         const oldest = consumedRouteSubmits.values().next().value;
         if (oldest !== undefined) consumedRouteSubmits.delete(oldest);
       }
-      void submit(autoSubmitQuery, true, targetRoomId);
+      void submitRef.current(autoSubmitQuery, true, targetRoomId);
     }, 0);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoSubmitQuery, paramReq, paramRoomId, keyReady, hasKey, tasksPending, habitsPending, projectsPending]);
 
   const hasInvalidChosen = chosen.some((draft) => draft.action.kind === 'add_task' && !draft.action.title?.trim());
@@ -3535,7 +3815,8 @@ export default function AskAssistant() {
       if (event.modal) return false;
       if (matchesCombo(event, 'mod+enter')) {
         if (!event.repeat) {
-          if (promptText.trim() && !loading) void submit();
+          const typed = composerRef.current?.getText().trim() ?? '';
+          if (typed && !loading) void submitRef.current(typed);
           else if (!loading && chosen.length && !hasInvalidChosen) requestApply(chosen.map((draft) => draft.action));
         }
         return true;
@@ -3549,11 +3830,11 @@ export default function AskAssistant() {
     { priority: KEY_PRIORITY.screen, enabled: isFocused },
   );
 
-  const retryLast = () => {
+  const retryLast = useCallback(() => {
     const last = runtime.lastSubmit;
-    if (last) void submit(last.text, last.previewOnly);
-    else void submit();
-  };
+    if (last) void submitRef.current(last.text, last.previewOnly);
+    else void submitRef.current();
+  }, [runtime.lastSubmit]);
 
   const handleNewRoom = () => {
     haptic.tap();
@@ -3562,7 +3843,7 @@ export default function AskAssistant() {
       return;
     }
     createChatRoom();
-    setPromptText('');
+    composerRef.current?.clear();
     setVisibleCount(40);
     followEnd.current = true;
   };
@@ -3587,7 +3868,7 @@ export default function AskAssistant() {
     showToast('대화방을 삭제했습니다.');
   };
 
-  const copyMessage = async (text: string) => {
+  const copyMessage = useCallback(async (text: string) => {
     try {
       await Clipboard.setStringAsync(text);
       haptic.tap();
@@ -3595,58 +3876,113 @@ export default function AskAssistant() {
     } catch {
       showToast('답변을 복사하지 못했습니다.', { tone: 'error' });
     }
-  };
+  }, []);
 
-  const describeContext = useMemo<DescribeContext>(() => ({
+  const handleCopyMessage = useCallback((text: string) => {
+    void copyMessage(text);
+  }, [copyMessage]);
+
+  const handleToggleDraftKey = useCallback((key: number) => {
+    updateAskRoomDrafts(
+      roomId,
+      (list) => list?.map((item) => (item.key === key ? { ...item, include: !item.include } : item)) ?? null,
+    );
+  }, [roomId]);
+
+  const handleChangeDraftAction = useCallback((key: number, nextAction: CommandAction) => {
+    updateAskRoomDrafts(
+      roomId,
+      (list) => list?.map((item) => (item.key === key ? { ...item, action: nextAction } : item)) ?? null,
+    );
+  }, [roomId]);
+
+  const describeContext = useMemo<DescribeContext | null>(() => {
+    if (!showDrafts) return null;
+    const liveCompleted = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
+    const liveCompletedById = new Map(liveCompleted.map((task) => [task.id, task]));
+    const liveAllTasks = [...activeTasks, ...liveCompleted];
+    const liveRotationById = new Map(pomodoroRotations.get().map((group) => [group.id, group]));
+    const liveOverdueCount = activeTasks.filter((task) => dueBucket(task, dayStartHour) === 'overdue').length;
+    return {
+      taskById,
+      completedTaskById: liveCompletedById,
+      allTasks: liveAllTasks,
+      projectById,
+      sectionById,
+      tagById,
+      habitById,
+      habitMeta,
+      rotationById: liveRotationById,
+      duplicateHabitIds: sharedNameIds(habitList),
+      overrides: draftOverrides,
+      dayTypeState,
+      overdueCount: liveOverdueCount,
+      now,
+      timeFormat,
+      startOfWeek,
+    };
+  }, [
+    showDrafts,
+    activeTasks,
     taskById,
-    completedTaskById,
-    allTasks,
     projectById,
     sectionById,
     tagById,
     habitById,
     habitMeta,
-    rotationById,
-    duplicateHabitIds,
-    overrides,
-    overdueCount,
+    habitList,
+    draftOverrides,
+    dayStartHour,
     now,
     timeFormat,
     startOfWeek,
-  }), [
-    taskById,
-    completedTaskById,
-    allTasks,
-    projectById,
-    sectionById,
-    tagById,
-    habitById,
-    habitMeta,
-    rotationById,
-    duplicateHabitIds,
-    overrides,
-    overdueCount,
-    now,
-    timeFormat,
-    startOfWeek,
+    dayTypeState,
   ]);
 
-  const deleteConfirmLookup = useMemo<DeleteConfirmLookup>(() => ({
-    taskTitle: (id) => taskById.get(id)?.title ?? completedTaskById.get(id)?.title,
-    taskSubtaskCount: (id) => Math.max(0, withDescendants([...allTasks], id).size - 1),
-    listName: (id) => projectById.get(id),
-    listTaskCount: (id) => activeTasks.filter((task) => task.project_id === id).length,
-    listSectionCount: (id) => sortedSections.filter((section) => section.project_id === id).length,
-    sectionName: (id) => sectionById.get(id)?.name,
-    tagName: (id) => tagById.get(id)?.name,
-    habitName: (id) => habitById.get(id)?.name,
-    rotationName: (id) => rotationById.get(id)?.name,
-  }), [taskById, completedTaskById, allTasks, projectById, activeTasks, sortedSections, sectionById, tagById, habitById, rotationById]);
+  const deleteConfirmCopy = useMemo(() => {
+    if (!pendingDeleteActions?.length) {
+      return { title: '', message: '', confirmLabel: '삭제' };
+    }
+    const liveCompleted = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
+    const liveCompletedById = new Map(liveCompleted.map((task) => [task.id, task]));
+    const liveAllTasks = [...activeTasks, ...liveCompleted];
+    const liveRotationById = new Map(pomodoroRotations.get().map((group) => [group.id, group]));
+    const lookup: DeleteConfirmLookup = {
+      taskTitle: (id) => taskById.get(id)?.title ?? liveCompletedById.get(id)?.title,
+      taskSubtaskCount: (id) => Math.max(0, withDescendants(liveAllTasks, id).size - 1),
+      listName: (id) => projectById.get(id),
+      listTaskCount: (id) => activeTasks.filter((task) => task.project_id === id).length,
+      listSectionCount: (id) => sortedSections.filter((section) => section.project_id === id).length,
+      sectionName: (id) => sectionById.get(id)?.name,
+      tagName: (id) => tagById.get(id)?.name,
+      habitName: (id) => habitById.get(id)?.name,
+      rotationName: (id) => liveRotationById.get(id)?.name,
+    };
+    return buildDeleteConfirmCopy(pendingDeleteActions, lookup);
+  }, [pendingDeleteActions, activeTasks, taskById, projectById, sortedSections, sectionById, tagById, habitById]);
 
-  const deleteConfirmCopy = useMemo(
-    () => buildDeleteConfirmCopy(pendingDeleteActions ?? [], deleteConfirmLookup),
-    [pendingDeleteActions, deleteConfirmLookup],
+  const visibleMessages = useMemo(
+    () => (messages.length > visibleCount ? messages.slice(-visibleCount) : messages),
+    [messages, visibleCount],
   );
+
+  const renderChatItem = useCallback(({ item }: { item: ChatMessage }) => (
+    <ChatBubble
+      message={item}
+      stamp={formatMessageTime(item.at, zone, now, todayIso, timeFormat, dayStartHour)}
+      onCopy={handleCopyMessage}
+    />
+  ), [zone, now, todayIso, timeFormat, dayStartHour, handleCopyMessage]);
+
+  const handleChatScroll = useCallback(({ nativeEvent: e }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    followEnd.current = e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 80;
+  }, []);
+
+  const handleChatContentSizeChange = useCallback(() => {
+    if (followEnd.current) {
+      listRef.current?.scrollToEnd({ animated: false });
+    }
+  }, []);
 
   const otherRunningRoomId = globalAsk.runningRoomIds.find((id) => id !== roomId) ?? null;
   const otherRunningRoom = otherRunningRoomId
@@ -3665,23 +4001,109 @@ export default function AskAssistant() {
   );
 
   const footer = (
-    <View style={styles.composer}>
-      <TextInput
-        value={promptText}
-        onChangeText={setPromptText}
-        editable={!loading}
-        multiline
-        accessibilityLabel="자유 부탁 메시지"
-        placeholder={messages.length ? '답장하거나 새로 부탁하기' : '어떤 일정을 넣을까?'}
-        placeholderTextColor={colors.textFaint}
-        style={[styles.textInput, { color: colors.text, backgroundColor: colors.surfaceMuted, fontFamily }]} />
-      <Button
-        label="보내기"
-        kind={showDrafts ? 'secondary' : 'primary'}
-        disabled={loading || !promptText.trim()}
-        onPress={() => void submit()} />
-    </View>
+    <AskComposer
+      ref={composerRef}
+      initialText={initialCarried}
+      loading={loading}
+      hasMessages={messages.length > 0}
+      showDrafts={showDrafts}
+      onSubmit={handleComposerSubmit}
+    />
   );
+
+  const listHeader = messages.length > visibleCount ? (
+    <Button
+      label="이전 대화 보기"
+      kind="ghost"
+      onPress={() => {
+        followEnd.current = false;
+        setVisibleCount((count) => count + 40);
+      }} />
+  ) : undefined;
+
+  const hasFooterContent = Boolean(
+    runtime.pendingPrompt
+    || loading
+    || (runtime.status === 'error' && runtime.error)
+    || (showDrafts && describeContext)
+    || (runtime.lastUsage && !loading)
+    || (!messages.length && !loading),
+  );
+
+  const listFooter = hasFooterContent ? (
+    <View style={styles.chatFooter}>
+      {runtime.pendingPrompt ? (
+        <View style={[styles.bubble, { alignSelf: 'flex-end', backgroundColor: colors.accentSoft }]}>
+          <Txt variant="caption" tone="muted">나</Txt>
+          <Txt>{runtime.pendingPrompt}</Txt>
+        </View>
+      ) : null}
+
+      {loading ? (
+        <AiLoading compact message="답장을 작성하고 있어요" onCancel={() => cancelAskRoom(roomId)} />
+      ) : null}
+
+      {runtime.status === 'error' && runtime.error ? (
+        <AiErrorView kind={runtime.error.kind} detail={runtime.error.detail} onRetry={retryLast} />
+      ) : null}
+
+      {showDrafts && describeContext ? (
+        <View style={styles.drafts}>
+          {drafts.map((draft) => (
+            <ActionPreviewRow
+              key={draft.key}
+              draft={draft}
+              now={now}
+              listNames={editableListNames}
+              summary={describeAction(draft.action, describeContext)}
+              onToggleKey={handleToggleDraftKey}
+              onChangeKeyAction={handleChangeDraftAction} />
+          ))}
+          {hasDelete ? (
+            <View style={[styles.dangerBanner, { backgroundColor: colors.dangerSoft }]}>
+              <Icon name="alert-triangle" size={16} color={colors.danger} />
+              <Txt variant="small" tone="danger" style={{ flex: 1 }}>
+                {hasIrreversibleDelete
+                  ? '삭제 항목은 확인 후 실행되며, 일부 삭제는 되돌릴 수 없습니다.'
+                  : '삭제 항목은 확인 후 실행됩니다.'}
+              </Txt>
+            </View>
+          ) : null}
+          <View style={styles.draftActions}>
+            <Button
+              label="취소"
+              kind="secondary"
+              onPress={() => setAskRoomDrafts(roomId, null)}
+              style={{ flex: 1 }} />
+            <Button
+              label={
+                !chosen.length
+                  ? '선택한 항목 없음'
+                  : allDelete
+                    ? `선택한 ${chosen.length}개 삭제 확인`
+                    : hasDelete
+                      ? `선택한 ${chosen.length}개 확인 후 적용`
+                      : `선택한 ${chosen.length}개 적용`
+              }
+              kind={hasDelete ? 'danger' : 'primary'}
+              disabled={!chosen.length || hasInvalidChosen}
+              onPress={() => requestApply(chosen.map((draft) => draft.action))}
+              style={{ flex: 1.6 }} />
+          </View>
+        </View>
+      ) : null}
+
+      {runtime.lastUsage && !loading ? <UsageLine result={runtime.lastUsage} /> : null}
+
+      {!messages.length && !loading ? (
+        <View style={styles.examples}>
+          {EXAMPLES.map((example) => (
+            <Chip key={example.label} label={example.label} onPress={() => composerRef.current?.setText(example.prompt)} />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  ) : undefined;
 
   const canClearCurrent = (messages.length > 0 || !!drafts?.length) && !loading;
 
@@ -3707,259 +4129,130 @@ export default function AskAssistant() {
           </Pressable>
         ) : null}
 
-        <ScrollView
-          ref={scrollRef}
+        <FlatList
+          ref={listRef}
+          data={visibleMessages}
+          keyExtractor={chatMessageKey}
+          renderItem={renderChatItem}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.chat}
-          onScroll={({ nativeEvent: e }) => {
-            followEnd.current = e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 80;
-          }}
+          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={16}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          onScroll={handleChatScroll}
           scrollEventThrottle={100}
-          onContentSizeChange={() => {
-            if (followEnd.current) scrollRef.current?.scrollToEnd({ animated: false });
-          }}>
-          {messages.length > visibleCount ? (
-            <Button
-              label="이전 대화 보기"
-              kind="ghost"
-              onPress={() => {
-                followEnd.current = false;
-                setVisibleCount((count) => count + 40);
-              }} />
-          ) : null}
-
-          {messages.slice(-visibleCount).map((message) => {
-            const stamp = formatMessageTime(message.at, zone, now, timeFormat, dayStartHour);
-            const statusLabel = message.role === 'assistant' && message.status
-              ? MESSAGE_STATUS_LABEL[message.status]
-              : null;
-            return (
-              <View
-                key={message.id}
-                style={[
-                  styles.bubble,
-                  message.role === 'user'
-                    ? { alignSelf: 'flex-end', backgroundColor: colors.accentSoft }
-                    : { alignSelf: 'flex-start', backgroundColor: colors.surfaceMuted },
-                ]}>
-                <View style={styles.bubbleHeader}>
-                  <View style={styles.bubbleMeta}>
-                    <Txt variant="caption" tone="muted">{message.role === 'user' ? '나' : 'AI 비서'}</Txt>
-                    {statusLabel ? (
-                      <View
-                        style={[
-                          styles.statusPill,
-                          message.status === 'applied'
-                            ? { backgroundColor: colors.accentSoft }
-                            : { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-                        ]}>
-                        <Txt
-                          variant="caption"
-                          tone={message.status === 'applied' ? 'accent' : message.status === 'undone' ? 'faint' : 'muted'}>
-                          {statusLabel}
-                        </Txt>
-                      </View>
-                    ) : null}
-                    {stamp ? <Txt variant="caption" tone="faint" tabular>{stamp}</Txt> : null}
-                  </View>
-                  {message.role === 'assistant' ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="AI 답변 복사"
-                      hitSlop={8}
-                      onPress={() => void copyMessage(message.text)}
-                      style={({ pressed }) => [styles.copyBtn, pressed && { opacity: 0.6 }]}>
-                      <Icon name="copy" size={14} color={colors.textFaint} />
-                    </Pressable>
-                  ) : null}
-                </View>
-                <Txt selectable variant="body">{message.text}</Txt>
-              </View>
-            );
-          })}
-
-          {runtime.pendingPrompt ? (
-            <View style={[styles.bubble, { alignSelf: 'flex-end', backgroundColor: colors.accentSoft }]}>
-              <Txt variant="caption" tone="muted">나</Txt>
-              <Txt>{runtime.pendingPrompt}</Txt>
-            </View>
-          ) : null}
-
-          {loading ? (
-            <AiLoading compact message="답장을 작성하고 있어요" onCancel={() => cancelAskRoom(roomId)} />
-          ) : null}
-
-          {runtime.status === 'error' && runtime.error ? (
-            <AiErrorView kind={runtime.error.kind} detail={runtime.error.detail} onRetry={retryLast} />
-          ) : null}
-
-          {showDrafts ? (
-            <View style={styles.drafts}>
-              {drafts.map((draft) => (
-                <ActionPreviewRow
-                  key={draft.key}
-                  draft={draft}
-                  now={now}
-                  listNames={editableListNames}
-                  summary={describeAction(draft.action, describeContext)}
-                  onToggle={() => updateAskRoomDrafts(
-                    roomId,
-                    (list) => list?.map((item) => (item.key === draft.key ? { ...item, include: !item.include } : item)) ?? null,
-                  )}
-                  onChangeAction={(nextAction) => updateAskRoomDrafts(
-                    roomId,
-                    (list) => list?.map((item) => (item.key === draft.key ? { ...item, action: nextAction } : item)) ?? null,
-                  )} />
-              ))}
-              {hasDelete ? (
-                <View style={[styles.dangerBanner, { backgroundColor: colors.dangerSoft }]}>
-                  <Icon name="alert-triangle" size={16} color={colors.danger} />
-                  <Txt variant="small" tone="danger" style={{ flex: 1 }}>
-                    {hasIrreversibleDelete
-                      ? '삭제 항목은 확인 후 실행되며, 일부 삭제는 되돌릴 수 없습니다.'
-                      : '삭제 항목은 확인 후 실행됩니다.'}
-                  </Txt>
-                </View>
-              ) : null}
-              <View style={styles.draftActions}>
-                <Button
-                  label="취소"
-                  kind="secondary"
-                  onPress={() => setAskRoomDrafts(roomId, null)}
-                  style={{ flex: 1 }} />
-                <Button
-                  label={
-                    !chosen.length
-                      ? '선택한 항목 없음'
-                      : allDelete
-                        ? `선택한 ${chosen.length}개 삭제 확인`
-                        : hasDelete
-                          ? `선택한 ${chosen.length}개 확인 후 적용`
-                          : `선택한 ${chosen.length}개 적용`
-                  }
-                  kind={hasDelete ? 'danger' : 'primary'}
-                  disabled={!chosen.length || hasInvalidChosen}
-                  onPress={() => requestApply(chosen.map((draft) => draft.action))}
-                  style={{ flex: 1.6 }} />
-              </View>
-            </View>
-          ) : null}
-
-          {runtime.lastUsage && !loading ? <UsageLine result={runtime.lastUsage} /> : null}
-
-          {!messages.length && !loading ? (
-            <View style={styles.examples}>
-              {EXAMPLES.map((example) => (
-                <Chip key={example.label} label={example.label} onPress={() => setPromptText(example.prompt)} />
-              ))}
-            </View>
-          ) : null}
-        </ScrollView>
+          onContentSizeChange={handleChatContentSizeChange}
+          ListHeaderComponent={listHeader}
+          ListFooterComponent={listFooter}
+        />
       </KeyGate>
 
       {/* 대화 관리 시트: 대화 목록 전환/삭제, 현재 대화 초기화, 자동 초기화 주기 */}
       <Sheet visible={manageOpen} onClose={() => setManageOpen(false)} title="대화 관리">
-        <View style={styles.manageBody}>
-          <View style={styles.manageSectionHeader}>
-            <Txt variant="eyebrow" tone="muted">대화 목록</Txt>
-            <Txt variant="caption" tone="faint" tabular>{chatState.rooms.length}</Txt>
-          </View>
-          <ScrollView style={styles.roomList} keyboardShouldPersistTaps="handled">
-            {chatState.rooms.map((room) => {
-              const isCurrent = room.id === roomId;
-              const roomState = getAskRoomRuntime(room.id);
-              const isRunning = roomState.status === 'loading';
-              const pendingCount = roomState.drafts?.length ?? 0;
-              const roomTitle = room.messages.length === 0 && room.title === DEFAULT_ROOM_TITLE ? '새 대화' : room.title;
-              const metaParts = [
-                isRunning ? '답변 작성 중…' : pendingCount > 0 ? `적용 대기 ${pendingCount}개` : null,
-                room.messages.length > 0 ? `메시지 ${room.messages.length}개` : '비어 있음',
-                room.updatedAt > 0 ? formatMessageTime(room.updatedAt, zone, now, timeFormat, dayStartHour) : null,
-              ].filter(Boolean);
-              const canDelete = chatState.rooms.length > 1 || room.messages.length > 0;
-              return (
-                <View
-                  key={room.id}
-                  style={[
-                    styles.roomRow,
-                    { borderBottomColor: colors.border },
-                    isCurrent && { backgroundColor: colors.surfaceMuted },
-                  ]}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`${roomTitle} 대화 열기`}
-                    accessibilityState={{ selected: isCurrent }}
-                    onPress={() => handleSwitchRoom(room.id)}
-                    style={styles.roomRowMain}>
-                    <View style={styles.roomRowIcon}>
-                      {isRunning ? (
-                        <ActivityIndicator size="small" color={colors.accent} />
-                      ) : isCurrent ? (
-                        <Icon name="check" size={16} color={colors.accentText} />
-                      ) : (
-                        <Icon name="message-circle" size={16} color={colors.textFaint} />
-                      )}
-                    </View>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Txt variant="bodyStrong" tone={isCurrent ? 'accent' : 'default'} numberOfLines={1}>
-                        {roomTitle}
-                      </Txt>
-                      <Txt variant="caption" tone={isRunning || pendingCount > 0 ? 'accent' : 'muted'} numberOfLines={1}>
-                        {metaParts.join(' · ')}
-                      </Txt>
-                    </View>
-                  </Pressable>
-                  {canDelete ? (
-                    <IconButton
-                      name="trash-2"
-                      size={16}
-                      label={`${roomTitle} 삭제`}
-                      color={colors.textFaint}
-                      onPress={() => {
-                        setManageOpen(false);
-                        setConfirmDeleteRoom(room);
-                      }} />
-                  ) : null}
-                </View>
-              );
-            })}
-          </ScrollView>
+        {manageOpen ? (
+          <View style={styles.manageBody}>
+            <View style={styles.manageSectionHeader}>
+              <Txt variant="eyebrow" tone="muted">대화 목록</Txt>
+              <Txt variant="caption" tone="faint" tabular>{chatState.rooms.length}</Txt>
+            </View>
+            <ScrollView style={styles.roomList} keyboardShouldPersistTaps="handled">
+              {chatState.rooms.map((room) => {
+                const isCurrent = room.id === roomId;
+                const roomState = getAskRoomRuntime(room.id);
+                const isRunning = roomState.status === 'loading';
+                const pendingCount = roomState.drafts?.length ?? 0;
+                const roomTitle = room.messages.length === 0 && room.title === DEFAULT_ROOM_TITLE ? '새 대화' : room.title;
+                const metaParts = [
+                  isRunning ? '답변 작성 중…' : pendingCount > 0 ? `적용 대기 ${pendingCount}개` : null,
+                  room.messages.length > 0 ? `메시지 ${room.messages.length}개` : '비어 있음',
+                  room.updatedAt > 0 ? formatMessageTime(room.updatedAt, zone, now, todayIso, timeFormat, dayStartHour) : null,
+                ].filter(Boolean);
+                const canDelete = chatState.rooms.length > 1 || room.messages.length > 0;
+                return (
+                  <View
+                    key={room.id}
+                    style={[
+                      styles.roomRow,
+                      { borderBottomColor: colors.border },
+                      isCurrent && { backgroundColor: colors.surfaceMuted },
+                    ]}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${roomTitle} 대화 열기`}
+                      accessibilityState={{ selected: isCurrent }}
+                      onPress={() => handleSwitchRoom(room.id)}
+                      style={styles.roomRowMain}>
+                      <View style={styles.roomRowIcon}>
+                        {isRunning ? (
+                          <ActivityIndicator size="small" color={colors.accent} />
+                        ) : isCurrent ? (
+                          <Icon name="check" size={16} color={colors.accentText} />
+                        ) : (
+                          <Icon name="message-circle" size={16} color={colors.textFaint} />
+                        )}
+                      </View>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Txt variant="bodyStrong" tone={isCurrent ? 'accent' : 'default'} numberOfLines={1}>
+                          {roomTitle}
+                        </Txt>
+                        <Txt variant="caption" tone={isRunning || pendingCount > 0 ? 'accent' : 'muted'} numberOfLines={1}>
+                          {metaParts.join(' · ')}
+                        </Txt>
+                      </View>
+                    </Pressable>
+                    {canDelete ? (
+                      <IconButton
+                        name="trash-2"
+                        size={16}
+                        label={`${roomTitle} 삭제`}
+                        color={colors.textFaint}
+                        onPress={() => {
+                          setManageOpen(false);
+                          setConfirmDeleteRoom(room);
+                        }} />
+                    ) : null}
+                  </View>
+                );
+              })}
+            </ScrollView>
 
-          <Divider />
+            <Divider />
 
-          <View style={!canClearCurrent ? { opacity: 0.45 } : undefined}>
-            <Row
-              icon="rotate-ccw"
-              label="현재 대화 초기화"
-              detail={loading ? '응답 중에는 초기화할 수 없음' : undefined}
-              tone={canClearCurrent ? 'danger' : 'default'}
-              onPress={canClearCurrent ? () => {
-                setManageOpen(false);
-                setConfirmClear(true);
-              } : undefined} />
-          </View>
+            <View style={!canClearCurrent ? { opacity: 0.45 } : undefined}>
+              <Row
+                icon="rotate-ccw"
+                label="현재 대화 초기화"
+                detail={loading ? '응답 중에는 초기화할 수 없음' : undefined}
+                tone={canClearCurrent ? 'danger' : 'default'}
+                onPress={canClearCurrent ? () => {
+                  setManageOpen(false);
+                  setConfirmClear(true);
+                } : undefined} />
+            </View>
 
-          <Divider />
+            <Divider />
 
-          <View style={styles.autoResetSection}>
-            <Txt variant="eyebrow" tone="muted">자동 초기화 주기</Txt>
-            <Txt variant="caption" tone="faint">
-              선택한 기간 동안 대화가 없으면 새 대화로 자동 전환합니다.
-            </Txt>
-            <View style={styles.autoResetChips}>
-              {AUTO_RESET_OPTIONS.map((option) => (
-                <Chip
-                  key={option.days}
-                  label={option.label}
-                  selected={chatState.autoResetDays === option.days}
-                  onPress={() => {
-                    setAutoResetDays(option.days);
-                    showToast(option.days === 0 ? '자동 초기화를 껐습니다.' : `${option.label} 자동 초기화로 설정했습니다.`);
-                  }} />
-              ))}
+            <View style={styles.autoResetSection}>
+              <Txt variant="eyebrow" tone="muted">자동 초기화 주기</Txt>
+              <Txt variant="caption" tone="faint">
+                선택한 기간 동안 대화가 없으면 새 대화로 자동 전환합니다.
+              </Txt>
+              <View style={styles.autoResetChips}>
+                {AUTO_RESET_OPTIONS.map((option) => (
+                  <Chip
+                    key={option.days}
+                    label={option.label}
+                    selected={chatState.autoResetDays === option.days}
+                    onPress={() => {
+                      setAutoResetDays(option.days);
+                      showToast(option.days === 0 ? '자동 초기화를 껐습니다.' : `${option.label} 자동 초기화로 설정했습니다.`);
+                    }} />
+                ))}
+              </View>
             </View>
           </View>
-        </View>
+        ) : null}
       </Sheet>
 
       {/* 2단계 삭제 최종 확인 시트 */}
@@ -4019,6 +4312,7 @@ const styles = StyleSheet.create({
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: space.sm },
   textInput: { flex: 1, minHeight: 44, maxHeight: 128, borderRadius: radius.md, padding: space.sm, fontSize: 16 },
   chat: { padding: space.lg, gap: space.md },
+  chatFooter: { gap: space.md },
   bubble: { maxWidth: '92%', padding: space.md, borderRadius: radius.lg, gap: space.xs },
   bubbleHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
   bubbleMeta: { flexDirection: 'row', alignItems: 'center', gap: space.xs, flexWrap: 'wrap' },

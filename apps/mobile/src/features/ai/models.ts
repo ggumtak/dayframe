@@ -29,11 +29,19 @@ export interface AiUsage {
   input: number;
   /** Output tokens, thinking included (it is billed as output). */
   output: number;
+  /** Input tokens served from Anthropic prompt cache (billed at 0.1× input rate). */
+  cacheReadTokens?: number;
+  /** Input tokens written into Anthropic prompt cache (billed at 1.25× input rate). */
+  cacheCreationTokens?: number;
 }
 
 export function estimateCostUsd(model: AiModelId, usage: AiUsage): number {
   const price = PRICING[model];
-  return (usage.input * price.input + usage.output * price.output) / 1_000_000;
+  const cacheRead = Math.max(0, usage.cacheReadTokens ?? 0);
+  const cacheCreation = Math.max(0, usage.cacheCreationTokens ?? 0);
+  const uncachedInput = Math.max(0, usage.input - cacheRead - cacheCreation);
+  const effectiveInput = uncachedInput + cacheCreation * 1.25 + cacheRead * 0.1;
+  return (effectiveInput * price.input + usage.output * price.output) / 1_000_000;
 }
 
 export function formatUsd(cost: number): string {

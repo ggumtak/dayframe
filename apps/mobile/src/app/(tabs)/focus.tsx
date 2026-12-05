@@ -1,5 +1,5 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BackHandler, Keyboard, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput,
   useWindowDimensions, View,
@@ -21,7 +21,7 @@ import { MIN_RECORD_SECONDS } from '@/features/focus/model';
 import {
   clampInt, FOCUS_LIMITS, type FocusMode, setFocusPrefs, useFocusPrefs, weeklyFocusStats,
 } from '@/features/focus/prefs';
-import { useFocusRuntime } from '@/features/focus/runtime';
+import { computeFocusClock, useFocusClock, useFocusStatus } from '@/features/focus/runtime';
 import { checkInLabel, checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { dayMet, logsByDate } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
@@ -48,10 +48,15 @@ import { radius, space, type, useTheme } from '@/theme';
 
 const SIZE = 248;
 const STROKE = 10;
+const DIAL_RADIUS = (SIZE - STROKE) / 2;
+const DIAL_CIRCUMFERENCE = 2 * Math.PI * DIAL_RADIUS;
 const HABIT_RING_SIZE = 32;
 const HABIT_RING_STROKE = 2.6;
 const HABIT_RING_THIN = 1.5;
 const FOCUS_MODES: readonly FocusMode[] = ['pomodoro', 'timer', 'stopwatch'];
+const EMPTY_TASKS: Task[] = [];
+const EMPTY_HABITS: Habit[] = [];
+const EMPTY_PICKER_ITEMS: PickerItem[] = [];
 
 type PickerItem =
   | { key: string; kind: 'task'; task: Task }
@@ -93,8 +98,148 @@ function formatSessionTimeRange(
   return `${datePrefix}${startStr}–${endStr}`;
 }
 
+/** Leaf 1-second dial so the surrounding 1,600-line Focus screen does not re-render every second. */
+const FocusTimerDial = memo(function FocusTimerDial({
+  canConfigure,
+  onOpenConfig,
+  running,
+  isPaused,
+  isRunningStopwatch,
+  onBreak,
+  isLongBreak,
+  targetName,
+}: {
+  canConfigure: boolean;
+  onOpenConfig: () => void;
+  running: boolean;
+  isPaused: boolean;
+  isRunningStopwatch: boolean;
+  onBreak: boolean;
+  isLongBreak: boolean;
+  targetName: string | undefined;
+}) {
+  const { colors } = useTheme();
+  const { shown, ratio } = useFocusClock();
+  const ringColor = isPaused ? colors.accentRamp[1] : colors.accent;
+  const showProgress = ratio > 0.002;
+  const tipAngle = ratio * 2 * Math.PI - Math.PI / 2;
+  const tipX = SIZE / 2 + DIAL_RADIUS * Math.cos(tipAngle);
+  const tipY = SIZE / 2 + DIAL_RADIUS * Math.sin(tipAngle);
+
+  return (
+    <Pressable
+      disabled={!canConfigure}
+      accessibilityRole={running || onBreak ? 'timer' : 'button'}
+      accessibilityLabel={running || onBreak
+        ? `${onBreak ? '휴식' : isRunningStopwatch ? '스톱워치' : '집중'} ${formatDuration(shown)}`
+        : `타이머 ${formatDuration(shown)}`}
+      onPress={() => {
+        if (!canConfigure) return;
+        haptic.tap();
+        onOpenConfig();
+      }}
+      style={({ pressed }) => ({
+        width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center', marginTop: space.xs,
+        opacity: canConfigure && pressed ? 0.75 : 1,
+      })}>
+      <Svg width={SIZE} height={SIZE} style={StyleSheet.absoluteFill}>
+        <Circle cx={SIZE / 2} cy={SIZE / 2} r={DIAL_RADIUS} stroke={colors.surfaceMuted} strokeWidth={STROKE} fill="none" />
+        {showProgress ? (
+          <Circle
+            cx={SIZE / 2} cy={SIZE / 2} r={DIAL_RADIUS} stroke={ringColor} strokeWidth={STROKE} fill="none" strokeLinecap="round"
+            strokeDasharray={`${DIAL_CIRCUMFERENCE * ratio} ${DIAL_CIRCUMFERENCE}`} transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`} />
+        ) : null}
+        {(running || onBreak) && showProgress ? (
+          <Circle cx={tipX} cy={tipY} r={STROKE * 0.65} fill={ringColor} stroke={colors.surface} strokeWidth={2.5} />
+        ) : null}
+      </Svg>
+      {running || onBreak ? (
+        <Txt variant="eyebrow" tone={isPaused || onBreak ? 'default' : 'muted'} style={{ marginBottom: 6 }}>
+          {isPaused ? '일시정지'
+            : running ? (isRunningStopwatch ? '측정 중' : '집중 중')
+              : isLongBreak ? '긴 휴식' : '휴식'}
+        </Txt>
+      ) : null}
+      <Txt
+        variant="display" numberOfLines={1} adjustsFontSizeToFit tabular
+        style={{ fontSize: 58, lineHeight: 68, letterSpacing: -1, maxWidth: SIZE - 44 }}>
+        {formatDuration(shown)}
+      </Txt>
+      {targetName ? (
+        <Txt variant="small" tone="muted" numberOfLines={1} style={{ maxWidth: SIZE - 64, marginTop: 4 }}>{targetName}</Txt>
+      ) : canConfigure ? (
+        <View style={{ marginTop: 8 }}>
+          <Icon name="edit-2" size={13} color={colors.textFaint} />
+        </View>
+      ) : null}
+    </Pressable>
+  );
+});
+
+/** Leaf -5m/+5m chip bar isolated so `remaining > 300` updates never re-render the parent Focus screen. */
+const FocusAdjustChips = memo(function FocusAdjustChips({
+  onShorten,
+  onExtend,
+}: {
+  onShorten: () => void;
+  onExtend: () => void;
+}) {
+  const { remaining, plannedSeconds } = useFocusClock();
+  const canShorten = remaining > 300 && plannedSeconds - 300 >= MIN_RECORD_SECONDS;
+  return (
+    <View style={styles.quickChipRow}>
+      {canShorten ? (
+        <Chip
+          label="-5분"
+          accessibilityLabel="집중 시간 5분 줄이기"
+          onPress={onShorten} />
+      ) : null}
+      <Chip
+        label="+5분"
+        accessibilityLabel="집중 시간 5분 연장"
+        onPress={onExtend} />
+    </View>
+  );
+});
+
+function ConfirmCompleteFocusSheet({ onConfirm, onClose }: { onConfirm: () => void; onClose: () => void }) {
+  const { netSeconds, plannedSeconds } = useFocusClock();
+  return (
+    <ConfirmSheet
+      visible
+      title="집중을 지금 완료할까요?"
+      message={netSeconds < MIN_RECORD_SECONDS
+        ? '1분 미만 집중은 기록되지 않고 종료됩니다.'
+        : `목표 ${formatMinutes(plannedSeconds)} 중 ${formatMinutes(netSeconds)}만 지났습니다.`}
+      confirmLabel="완료"
+      cancelLabel="계속 집중"
+      confirmKind="primary"
+      icon="check"
+      onConfirm={onConfirm}
+      onClose={onClose} />
+  );
+}
+
+function ConfirmCancelFocusSheet({ onSaveComplete, onDiscard, onClose }: {
+  onSaveComplete: () => void; onDiscard: () => void; onClose: () => void;
+}) {
+  const { netSeconds } = useFocusClock();
+  return (
+    <Sheet visible onClose={onClose} title="집중 취소">
+      <View style={{ gap: space.sm }}>
+        <Txt tone="muted" style={{ marginBottom: space.sm }}>
+          {`${formatMinutes(netSeconds)} 기록이 저장되지 않습니다.`}
+        </Txt>
+        <Button label="저장 후 완료" icon="check" onPress={onSaveComplete} />
+        <Button label="기록 삭제" kind="danger" icon="trash-2" onPress={onDiscard} />
+        <Button label="계속 집중" kind="secondary" onPress={onClose} />
+      </View>
+    </Sheet>
+  );
+}
+
 /** Linked Habit card mirroring the linked Task card: round habit ring for quick check-in and progress bar. */
-function LinkedHabitCard({ habit, dayStartHour }: { habit: Habit; dayStartHour: number }) {
+const LinkedHabitCard = memo(function LinkedHabitCard({ habit, dayStartHour }: { habit: Habit; dayStartHour: number }) {
   const { colors } = useTheme();
   const { data: logs } = useHabitLogs(habit.id);
   const habitActions = useHabitActions();
@@ -197,7 +342,7 @@ function LinkedHabitCard({ habit, dayStartHour }: { habit: Habit; dayStartHour: 
       {habit.target_count > 1 ? <ProgressBar value={ratio} height={3} /> : null}
     </Card>
   );
-}
+});
 
 export default function Focus() {
   const { colors } = useTheme();
@@ -215,13 +360,13 @@ export default function Focus() {
   const prefs = useFocusPrefs();
   const personalPrefs = usePersonalPrefs();
 
-  const runtime = useFocusRuntime();
+  const status = useFocusStatus();
   const {
     running, isPaused, isRunningStopwatch, rest, onBreak, target, activeTarget, durationOverride, effectiveMinutes,
     day, timeZone, todayStats, pomodoroRoundsToday, targetName, pickTargetPending, clearPickTargetPending, nameOf,
     setTarget, setDurationOverride, start, startFor, togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop,
-    endRest, elapsed, plannedSeconds, remaining, netSeconds, shown, ratio,
-  } = runtime;
+    endRest,
+  } = status;
 
   const [picking, setPicking] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
@@ -263,9 +408,9 @@ export default function Focus() {
   useTabScrollTop('focus', scrollRef);
   const confirmCancel = !!running && confirmCancelSessionId === running.id;
   const confirmComplete = !!running && confirmCompleteSessionId === running.id;
-  const canShorten = !!running && !isRunningStopwatch && remaining > 300 && plannedSeconds - 300 >= MIN_RECORD_SECONDS;
 
   const pickerOpen = picking || (isFocused && pickTargetPending);
+  const openConfig = useCallback(() => setConfiguring(true), []);
   const configSheetMaxHeight = Math.max(240, Math.round(windowHeight * 0.64));
   const pickerListMaxHeight = Math.max(200, Math.round(windowHeight * 0.48));
 
@@ -337,7 +482,8 @@ export default function Focus() {
 
   const requestCancel = () => {
     if (!running) return;
-    if (netSeconds >= MIN_RECORD_SECONDS) {
+    const { netSeconds: currentNet } = computeFocusClock(status, Date.now());
+    if (currentNet >= MIN_RECORD_SECONDS) {
       haptic.warning();
       setConfirmCancelSessionId(running.id);
     } else {
@@ -348,7 +494,8 @@ export default function Focus() {
   const requestComplete = () => {
     if (!running) return;
     // Safety guard when < 50% elapsed on timed sessions so users never accidentally end a round early.
-    if (!isRunningStopwatch && plannedSeconds > 0 && elapsed < plannedSeconds * 0.5) {
+    const { elapsed: currentElapsed, plannedSeconds: currentPlanned } = computeFocusClock(status, Date.now());
+    if (!isRunningStopwatch && currentPlanned > 0 && currentElapsed < currentPlanned * 0.5) {
       haptic.tap();
       setConfirmCompleteSessionId(running.id);
       return;
@@ -361,8 +508,9 @@ export default function Focus() {
     setConfiguring(false);
   };
 
-  const normalizedQuery = pickerQuery.trim().toLowerCase();
+  const normalizedQuery = pickerOpen ? pickerQuery.trim().toLowerCase() : '';
   const candidates = useMemo(() => {
+    if (!pickerOpen) return EMPTY_TASKS;
     const todayTasks = tasks
       .filter((task) => ['overdue', 'today'].includes(dueBucket(task, personalPrefs.dayStartHour)))
       .sort(bySchedule);
@@ -370,28 +518,33 @@ export default function Focus() {
     return todayTasks.filter((task) =>
       task.title.toLowerCase().includes(normalizedQuery)
       || (task.notes ? task.notes.toLowerCase().includes(normalizedQuery) : false));
-  }, [tasks, normalizedQuery, personalPrefs.dayStartHour]);
+  }, [pickerOpen, tasks, normalizedQuery, personalPrefs.dayStartHour]);
 
   const otherTasks = useMemo(() => {
+    if (!pickerOpen) return EMPTY_TASKS;
     const shownIds = new Set(candidates.map((task) => task.id));
     const pool = tasks.filter((task) => !shownIds.has(task.id) && (normalizedQuery ? true : !task.parent_task_id)).sort(bySchedule);
     if (!normalizedQuery) return pool.slice(0, 12);
     return pool.filter((task) =>
       task.title.toLowerCase().includes(normalizedQuery)
       || (task.notes ? task.notes.toLowerCase().includes(normalizedQuery) : false));
-  }, [tasks, candidates, normalizedQuery]);
+  }, [pickerOpen, tasks, candidates, normalizedQuery]);
 
   const activeHabits = useMemo(() => {
+    if (!pickerOpen) return EMPTY_HABITS;
     const list = (habits ?? []).filter((habit) => !habit.archived_at);
     if (!normalizedQuery) return list;
     return list.filter((habit) => habit.name.toLowerCase().includes(normalizedQuery));
-  }, [habits, normalizedQuery]);
+  }, [pickerOpen, habits, normalizedQuery]);
 
-  const pickerItems = useMemo<PickerItem[]>(() => [
-    ...candidates.map((task): PickerItem => ({ key: 'task:' + task.id, kind: 'task', task })),
-    ...otherTasks.map((task): PickerItem => ({ key: 'task:' + task.id, kind: 'task', task })),
-    ...activeHabits.map((habit): PickerItem => ({ key: 'habit:' + habit.id, kind: 'habit', habit })),
-  ], [candidates, otherTasks, activeHabits]);
+  const pickerItems = useMemo<PickerItem[]>(() => {
+    if (!pickerOpen) return EMPTY_PICKER_ITEMS;
+    return [
+      ...candidates.map((task): PickerItem => ({ key: 'task:' + task.id, kind: 'task', task })),
+      ...otherTasks.map((task): PickerItem => ({ key: 'task:' + task.id, kind: 'task', task })),
+      ...activeHabits.map((habit): PickerItem => ({ key: 'habit:' + habit.id, kind: 'habit', habit })),
+    ];
+  }, [pickerOpen, candidates, otherTasks, activeHabits]);
 
   const pickerCursor = useListCursor(pickerItems, pickerItemKey, {
     enabled: isFocused && pickerOpen,
@@ -475,14 +628,6 @@ export default function Focus() {
   const completedInCycle = onBreak && rest?.long
     ? rounds
     : pomodoroRoundsToday % rounds;
-  const r = (SIZE - STROKE) / 2;
-  const circumference = 2 * Math.PI * r;
-  // One accent for the ring in every state; paused is the lighter step, and the label says which state it is.
-  const ringColor = isPaused ? colors.accentRamp[1] : colors.accent;
-  const showProgress = ratio > 0.002;
-  const tipAngle = ratio * 2 * Math.PI - Math.PI / 2;
-  const tipX = SIZE / 2 + r * Math.cos(tipAngle);
-  const tipY = SIZE / 2 + r * Math.sin(tipAngle);
 
   const allRecent = useMemo(
     () => (sessions ?? []).filter((session) => session.status !== 'running' && !isFalseStart(session)),
@@ -497,6 +642,14 @@ export default function Focus() {
   const recent = useMemo(
     () => (showAllRecent ? filteredRecent.slice(0, 30) : filteredRecent.slice(0, 5)),
     [filteredRecent, showAllRecent],
+  );
+  const recentRows = useMemo(
+    () => (historyOpen ? recent.map((session) => ({
+      session,
+      seconds: sessionSeconds(session),
+      rangeText: formatSessionTimeRange(session.started_at, session.ended_at, timeZone, personalPrefs.timeFormat),
+    })) : []),
+    [historyOpen, recent, timeZone, personalPrefs.timeFormat],
   );
   const selectedRecords = useMemo(
     () => (selectingRecords ? recent.filter((session) => selectedRecordIds.has(session.id)) : []),
@@ -587,9 +740,12 @@ export default function Focus() {
         }
       }
       if (matchesCombo(event, '-') || matchesCombo(event, 'arrowdown')) {
-        if (running && canShorten) {
-          if (!event.repeat) shortenFiveMin();
-          return true;
+        if (running && !isRunningStopwatch) {
+          const { remaining: currentRemaining, plannedSeconds: currentPlanned } = computeFocusClock(status, Date.now());
+          if (currentRemaining > 300 && currentPlanned - 300 >= MIN_RECORD_SECONDS) {
+            if (!event.repeat) shortenFiveMin();
+            return true;
+          }
         }
         if (!running && prefs.mode !== 'stopwatch') {
           setDurationOverride(null);
@@ -854,52 +1010,16 @@ export default function Focus() {
 
         <View style={sideBySide ? styles.dialRow : styles.dialStack}>
           {sideBySide ? null : modePicker}
-          <Pressable
-            disabled={!canConfigure}
-            accessibilityRole={running || onBreak ? 'timer' : 'button'}
-            accessibilityLabel={running || onBreak
-              ? `${onBreak ? '휴식' : isRunningStopwatch ? '스톱워치' : '집중'} ${formatDuration(shown)}`
-              : `타이머 ${formatDuration(shown)}`}
-            onPress={() => {
-              if (!canConfigure) return;
-              haptic.tap();
-              setConfiguring(true);
-            }}
-            style={({ pressed }) => ({
-              width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center', marginTop: space.xs,
-              opacity: canConfigure && pressed ? 0.75 : 1,
-            })}>
-            <Svg width={SIZE} height={SIZE} style={StyleSheet.absoluteFill}>
-              <Circle cx={SIZE / 2} cy={SIZE / 2} r={r} stroke={colors.surfaceMuted} strokeWidth={STROKE} fill="none" />
-              {showProgress ? (
-                <Circle
-                  cx={SIZE / 2} cy={SIZE / 2} r={r} stroke={ringColor} strokeWidth={STROKE} fill="none" strokeLinecap="round"
-                  strokeDasharray={`${circumference * ratio} ${circumference}`} transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`} />
-              ) : null}
-              {(running || onBreak) && showProgress ? (
-                <Circle cx={tipX} cy={tipY} r={STROKE * 0.65} fill={ringColor} stroke={colors.surface} strokeWidth={2.5} />
-              ) : null}
-            </Svg>
-            {running || onBreak ? (
-              <Txt variant="eyebrow" tone={isPaused || onBreak ? 'default' : 'muted'} style={{ marginBottom: 6 }}>
-                {isPaused ? '일시정지'
-                  : running ? (isRunningStopwatch ? '측정 중' : '집중 중')
-                    : rest!.long ? '긴 휴식' : '휴식'}
-              </Txt>
-            ) : null}
-            <Txt
-              variant="display" numberOfLines={1} adjustsFontSizeToFit tabular
-              style={{ fontSize: 58, lineHeight: 68, letterSpacing: -1, maxWidth: SIZE - 44 }}>
-              {formatDuration(shown)}
-            </Txt>
-            {targetName ? (
-              <Txt variant="small" tone="muted" numberOfLines={1} style={{ maxWidth: SIZE - 64, marginTop: 4 }}>{targetName}</Txt>
-            ) : canConfigure ? (
-              <View style={{ marginTop: 8 }}>
-                <Icon name="edit-2" size={13} color={colors.textFaint} />
-              </View>
-            ) : null}
-          </Pressable>
+          <FocusTimerDial
+            canConfigure={canConfigure}
+            onOpenConfig={openConfig}
+            running={!!running}
+            isPaused={isPaused}
+            isRunningStopwatch={isRunningStopwatch}
+            onBreak={onBreak}
+            isLongBreak={rest?.long === true}
+            targetName={targetName}
+          />
 
           <View style={sideBySide ? styles.controlsSide : styles.dialStack}>
             {sideBySide ? modePicker : null}
@@ -917,18 +1037,7 @@ export default function Focus() {
                 </View>
 
                 {!isRunningStopwatch ? (
-                  <View style={styles.quickChipRow}>
-                    {canShorten ? (
-                      <Chip
-                        label="-5분"
-                        accessibilityLabel="집중 시간 5분 줄이기"
-                        onPress={shortenFiveMin} />
-                    ) : null}
-                    <Chip
-                      label="+5분"
-                      accessibilityLabel="집중 시간 5분 연장"
-                      onPress={extendFiveMin} />
-                  </View>
+                  <FocusAdjustChips onShorten={shortenFiveMin} onExtend={extendFiveMin} />
                 ) : null}
 
                 <View style={{ alignSelf: 'stretch', gap: space.sm }}>
@@ -1253,10 +1362,8 @@ export default function Focus() {
                         </Pressable>
                       </View>
                     ) : null}
-                    {recent.length > 0 ? (
-                      recent.map((session) => {
-                        const seconds = sessionSeconds(session);
-                        const rangeText = formatSessionTimeRange(session.started_at, session.ended_at, timeZone, personalPrefs.timeFormat);
+                    {recentRows.length > 0 ? (
+                      recentRows.map(({ session, seconds, rangeText }) => {
                         const isSelected = selectingRecords && selectedRecordIds.has(session.id);
                         return (
                           <Pressable
@@ -1316,200 +1423,194 @@ export default function Focus() {
         ) : null}
       </ScrollView>
 
-      <BreakIdeasSheet visible={editingBreakIdeas} onClose={() => setEditingBreakIdeas(false)} />
+      {editingBreakIdeas ? (
+        <BreakIdeasSheet visible onClose={() => setEditingBreakIdeas(false)} />
+      ) : null}
 
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
-        {selectingRecords || allRecent.length > 0 ? (
-          <Row
-            icon="check-square"
-            label={selectingRecords ? '선택 취소' : '기록 여러 개 선택'}
-            onPress={fromMenu(() => {
-              if (selectingRecords) {
-                haptic.tap();
-                clearRecordSelection();
-              } else {
-                enterRecordSelection();
-              }
-            })} />
+        {menuOpen ? (
+          <>
+            {selectingRecords || allRecent.length > 0 ? (
+              <Row
+                icon="check-square"
+                label={selectingRecords ? '선택 취소' : '기록 여러 개 선택'}
+                onPress={fromMenu(() => {
+                  if (selectingRecords) {
+                    haptic.tap();
+                    clearRecordSelection();
+                  } else {
+                    enterRecordSelection();
+                  }
+                })} />
+            ) : null}
+            {canConfigure ? (
+              <Row
+                icon="clock" label="타이머 시간"
+                detail={prefs.mode === 'pomodoro' ? `${prefs.focusMinutes}분 · 휴식 ${prefs.shortBreakMinutes}분` : `${prefs.timerMinutes}분`}
+                onPress={fromMenu(() => setConfiguring(true))} />
+            ) : null}
+            {Platform.OS === 'android' ? (
+              <Row icon="shield" label="집중 차단" onPress={fromMenu(() => router.push('/focus-block'))} />
+            ) : null}
+            <Row icon="coffee" label="쉬는 시간에 할 것" onPress={fromMenu(() => setEditingBreakIdeas(true))} />
+            <Row icon="sliders" label="집중 설정" onPress={fromMenu(() => router.push('/settings/focus'))} />
+          </>
         ) : null}
-        {canConfigure ? (
-          <Row
-            icon="clock" label="타이머 시간"
-            detail={prefs.mode === 'pomodoro' ? `${prefs.focusMinutes}분 · 휴식 ${prefs.shortBreakMinutes}분` : `${prefs.timerMinutes}분`}
-            onPress={fromMenu(() => setConfiguring(true))} />
-        ) : null}
-        {Platform.OS === 'android' ? (
-          <Row icon="shield" label="집중 차단" onPress={fromMenu(() => router.push('/focus-block'))} />
-        ) : null}
-        <Row icon="coffee" label="쉬는 시간에 할 것" onPress={fromMenu(() => setEditingBreakIdeas(true))} />
-        <Row icon="sliders" label="집중 설정" onPress={fromMenu(() => router.push('/settings/focus'))} />
       </Sheet>
 
       <Sheet visible={configuring} onClose={closeConfiguring} title={prefs.mode === 'pomodoro' ? '뽀모도로 설정' : '타이머 설정'}>
-        <ScrollView
-          style={{ maxHeight: configSheetMaxHeight }}
-          contentContainerStyle={{ gap: space.md, paddingBottom: space.xs }}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}>
-          {prefs.mode === 'pomodoro' ? (
-            <>
-              <MinuteControl
-                label="집중 시간" value={prefs.focusMinutes} min={FOCUS_LIMITS.focus.min} max={FOCUS_LIMITS.focus.max} step={5}
-                onChange={(focusMinutes) => {
-                  setDurationOverride(null);
-                  setFocusPrefs({ focusMinutes });
-                }} />
-              <MinuteControl
-                label="짧은 휴식" value={prefs.shortBreakMinutes} min={FOCUS_LIMITS.shortBreak.min} max={FOCUS_LIMITS.shortBreak.max} step={1}
-                onChange={(shortBreakMinutes) => setFocusPrefs({ shortBreakMinutes })} />
-              <MinuteControl
-                label="긴 휴식" value={prefs.longBreakMinutes} min={FOCUS_LIMITS.longBreak.min} max={FOCUS_LIMITS.longBreak.max} step={5}
-                onChange={(longBreakMinutes) => setFocusPrefs({ longBreakMinutes })} />
-              <View style={{ gap: space.sm }}>
-                <Txt variant="bodyStrong">긴 휴식 주기</Txt>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {roundChoices.map((count) => (
-                    <Chip
-                      key={count} label={`${count}세트`} selected={prefs.roundsBeforeLongBreak === count}
-                      onPress={() => setFocusPrefs({ roundsBeforeLongBreak: count })} />
-                  ))}
-                </View>
-              </View>
-              <Divider />
-              <ToggleRow
-                label="휴식 후 자동 시작"
-                description="휴식이 끝나면 다음 집중을 바로 시작해요."
-                value={prefs.autoNextFocus}
-                onValueChange={(autoNextFocus) => setFocusPrefs({ autoNextFocus })} />
-            </>
-          ) : (
-            <>
-              <MinuteControl
-                label="타이머 시간" value={prefs.timerMinutes} min={FOCUS_LIMITS.focus.min} max={FOCUS_LIMITS.focus.max} step={5}
-                onChange={(timerMinutes) => {
-                  setDurationOverride(null);
-                  setFocusPrefs({ timerMinutes });
-                }} />
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                {[5, 10, 15, 25, 30, 45, 60, 90, 120].map((preset) => (
-                  <Chip
-                    key={preset} label={preset >= 60 && preset % 60 === 0 ? `${preset / 60}시간` : `${preset}분`}
-                    selected={prefs.timerMinutes === preset}
-                    onPress={() => {
+        {configuring ? (
+          <>
+            <ScrollView
+              style={{ maxHeight: configSheetMaxHeight }}
+              contentContainerStyle={{ gap: space.md, paddingBottom: space.xs }}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}>
+              {prefs.mode === 'pomodoro' ? (
+                <>
+                  <MinuteControl
+                    label="집중 시간" value={prefs.focusMinutes} min={FOCUS_LIMITS.focus.min} max={FOCUS_LIMITS.focus.max} step={5}
+                    onChange={(focusMinutes) => {
                       setDurationOverride(null);
-                      setFocusPrefs({ timerMinutes: preset });
+                      setFocusPrefs({ focusMinutes });
                     }} />
-                ))}
-              </View>
-            </>
-          )}
-        </ScrollView>
-        <Button label="완료" onPress={closeConfiguring} style={{ marginTop: space.md }} />
+                  <MinuteControl
+                    label="짧은 휴식" value={prefs.shortBreakMinutes} min={FOCUS_LIMITS.shortBreak.min} max={FOCUS_LIMITS.shortBreak.max} step={1}
+                    onChange={(shortBreakMinutes) => setFocusPrefs({ shortBreakMinutes })} />
+                  <MinuteControl
+                    label="긴 휴식" value={prefs.longBreakMinutes} min={FOCUS_LIMITS.longBreak.min} max={FOCUS_LIMITS.longBreak.max} step={5}
+                    onChange={(longBreakMinutes) => setFocusPrefs({ longBreakMinutes })} />
+                  <View style={{ gap: space.sm }}>
+                    <Txt variant="bodyStrong">긴 휴식 주기</Txt>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                      {roundChoices.map((count) => (
+                        <Chip
+                          key={count} label={`${count}세트`} selected={prefs.roundsBeforeLongBreak === count}
+                          onPress={() => setFocusPrefs({ roundsBeforeLongBreak: count })} />
+                      ))}
+                    </View>
+                  </View>
+                  <Divider />
+                  <ToggleRow
+                    label="휴식 후 자동 시작"
+                    description="휴식이 끝나면 다음 집중을 바로 시작해요."
+                    value={prefs.autoNextFocus}
+                    onValueChange={(autoNextFocus) => setFocusPrefs({ autoNextFocus })} />
+                </>
+              ) : (
+                <>
+                  <MinuteControl
+                    label="타이머 시간" value={prefs.timerMinutes} min={FOCUS_LIMITS.focus.min} max={FOCUS_LIMITS.focus.max} step={5}
+                    onChange={(timerMinutes) => {
+                      setDurationOverride(null);
+                      setFocusPrefs({ timerMinutes });
+                    }} />
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {[5, 10, 15, 25, 30, 45, 60, 90, 120].map((preset) => (
+                      <Chip
+                        key={preset} label={preset >= 60 && preset % 60 === 0 ? `${preset / 60}시간` : `${preset}분`}
+                        selected={prefs.timerMinutes === preset}
+                        onPress={() => {
+                          setDurationOverride(null);
+                          setFocusPrefs({ timerMinutes: preset });
+                        }} />
+                    ))}
+                  </View>
+                </>
+              )}
+            </ScrollView>
+            <Button label="완료" onPress={closeConfiguring} style={{ marginTop: space.md }} />
+          </>
+        ) : null}
       </Sheet>
 
       <Sheet visible={pickerOpen} onClose={closePicking} title="집중 대상">
-        <View style={[styles.searchBox, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
-          <Icon name="search" size={16} color={colors.textFaint} />
-          <TextInput
-            value={pickerQuery}
-            onChangeText={setPickerQuery}
-            placeholder="할 일·습관 검색"
-            placeholderTextColor={colors.textFaint}
-            accessibilityLabel="집중 대상 검색"
-            returnKeyType="search"
-            style={[type.body as TextStyle, { flex: 1, color: colors.text, paddingVertical: 0 }]}
-          />
-          {pickerQuery ? (
-            <IconButton
-              name="x" label="검색어 지우기" size={16} color={colors.textMuted}
-              onPress={() => setPickerQuery('')} style={{ width: 28, height: 28 }} />
-          ) : null}
-        </View>
-        <ScrollView ref={pickerScrollRef} keyboardShouldPersistTaps="handled" style={{ maxHeight: pickerListMaxHeight }}>
-          {activeTarget && !normalizedQuery ? (
-            <Row
-              icon="x"
-              label="대상 연결 해제"
-              onPress={() => {
-                haptic.tap();
-                setTarget(null);
-                closePicking();
-              }} />
-          ) : null}
-          {candidates.length ? <Txt variant="section" tone="muted">오늘 할 일</Txt> : null}
-          {candidates.map(renderPickerTask)}
-          {otherTasks.length ? <Txt variant="section" tone="muted" style={{ marginTop: space.md }}>다른 할 일</Txt> : null}
-          {otherTasks.map(renderPickerTask)}
-          {activeHabits.length ? <Txt variant="section" tone="muted" style={{ marginTop: space.md }}>습관</Txt> : null}
-          {activeHabits.map((habit) => {
-            const isFocusedRow = pickerCursor.isFocused('habit:' + habit.id);
-            const isSelected = activeTarget?.kind === 'habit' && activeTarget.id === habit.id;
-            return (
-              <Pressable
-                key={habit.id}
-                accessibilityRole="button"
-                accessibilityState={{ selected: isSelected }}
-                accessibilityLabel={habit.name}
-                onPress={() => selectPickerItem({ key: 'habit:' + habit.id, kind: 'habit', habit })}
-                style={({ pressed }) => [
-                  styles.pickerRow,
-                  (isFocusedRow || isSelected) && { backgroundColor: colors.accentSoft },
-                  pressed && !isSelected && { backgroundColor: colors.surfaceMuted },
-                ]}>
-                <Icon name="repeat" size={18} color={isSelected ? colors.accentText : colors.textMuted} />
-                <Text numberOfLines={1} style={[type.body as TextStyle, styles.pickerLabel, { color: isSelected ? colors.accentText : colors.text }]}>
-                  {habit.name}
-                </Text>
-                {isSelected ? <Icon name="check" size={16} color={colors.accentText} /> : null}
-              </Pressable>
-            );
-          })}
-          {!candidates.length && !otherTasks.length && !activeHabits.length ? (
-            <Txt tone="muted" style={{ paddingVertical: space.lg }}>
-              {normalizedQuery ? '검색 결과 없음' : '항목 없음'}
-            </Txt>
-          ) : null}
-        </ScrollView>
+        {pickerOpen ? (
+          <>
+            <View style={[styles.searchBox, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
+              <Icon name="search" size={16} color={colors.textFaint} />
+              <TextInput
+                value={pickerQuery}
+                onChangeText={setPickerQuery}
+                placeholder="할 일·습관 검색"
+                placeholderTextColor={colors.textFaint}
+                accessibilityLabel="집중 대상 검색"
+                returnKeyType="search"
+                style={[type.body as TextStyle, { flex: 1, color: colors.text, paddingVertical: 0 }]}
+              />
+              {pickerQuery ? (
+                <IconButton
+                  name="x" label="검색어 지우기" size={16} color={colors.textMuted}
+                  onPress={() => setPickerQuery('')} style={{ width: 28, height: 28 }} />
+              ) : null}
+            </View>
+            <ScrollView ref={pickerScrollRef} keyboardShouldPersistTaps="handled" style={{ maxHeight: pickerListMaxHeight }}>
+              {activeTarget && !normalizedQuery ? (
+                <Row
+                  icon="x"
+                  label="대상 연결 해제"
+                  onPress={() => {
+                    haptic.tap();
+                    setTarget(null);
+                    closePicking();
+                  }} />
+              ) : null}
+              {candidates.length ? <Txt variant="section" tone="muted">오늘 할 일</Txt> : null}
+              {candidates.map(renderPickerTask)}
+              {otherTasks.length ? <Txt variant="section" tone="muted" style={{ marginTop: space.md }}>다른 할 일</Txt> : null}
+              {otherTasks.map(renderPickerTask)}
+              {activeHabits.length ? <Txt variant="section" tone="muted" style={{ marginTop: space.md }}>습관</Txt> : null}
+              {activeHabits.map((habit) => {
+                const isFocusedRow = pickerCursor.isFocused('habit:' + habit.id);
+                const isSelected = activeTarget?.kind === 'habit' && activeTarget.id === habit.id;
+                return (
+                  <Pressable
+                    key={habit.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    accessibilityLabel={habit.name}
+                    onPress={() => selectPickerItem({ key: 'habit:' + habit.id, kind: 'habit', habit })}
+                    style={({ pressed }) => [
+                      styles.pickerRow,
+                      (isFocusedRow || isSelected) && { backgroundColor: colors.accentSoft },
+                      pressed && !isSelected && { backgroundColor: colors.surfaceMuted },
+                    ]}>
+                    <Icon name="repeat" size={18} color={isSelected ? colors.accentText : colors.textMuted} />
+                    <Text numberOfLines={1} style={[type.body as TextStyle, styles.pickerLabel, { color: isSelected ? colors.accentText : colors.text }]}>
+                      {habit.name}
+                    </Text>
+                    {isSelected ? <Icon name="check" size={16} color={colors.accentText} /> : null}
+                  </Pressable>
+                );
+              })}
+              {!candidates.length && !otherTasks.length && !activeHabits.length ? (
+                <Txt tone="muted" style={{ paddingVertical: space.lg }}>
+                  {normalizedQuery ? '검색 결과 없음' : '항목 없음'}
+                </Txt>
+              ) : null}
+            </ScrollView>
+          </>
+        ) : null}
       </Sheet>
 
-      <ConfirmSheet
-        visible={confirmComplete}
-        title="집중을 지금 완료할까요?"
-        message={netSeconds < MIN_RECORD_SECONDS
-          ? '1분 미만 집중은 기록되지 않고 종료됩니다.'
-          : `목표 ${formatMinutes(plannedSeconds)} 중 ${formatMinutes(netSeconds)}만 지났습니다.`}
-        confirmLabel="완료"
-        cancelLabel="계속 집중"
-        confirmKind="primary"
-        icon="check"
-        onConfirm={() => stop('completed')}
-        onClose={() => setConfirmCompleteSessionId(null)} />
+      {confirmComplete ? (
+        <ConfirmCompleteFocusSheet
+          onConfirm={() => stop('completed')}
+          onClose={() => setConfirmCompleteSessionId(null)} />
+      ) : null}
 
-      <Sheet visible={confirmCancel} onClose={() => setConfirmCancelSessionId(null)} title="집중 취소">
-        <View style={{ gap: space.sm }}>
-          <Txt tone="muted" style={{ marginBottom: space.sm }}>
-            {`${formatMinutes(netSeconds)} 기록이 저장되지 않습니다.`}
-          </Txt>
-          <Button
-            label="저장 후 완료"
-            icon="check"
-            onPress={() => {
-              setConfirmCancelSessionId(null);
-              stop('completed');
-            }}
-          />
-          <Button
-            label="기록 삭제"
-            kind="danger"
-            icon="trash-2"
-            onPress={() => {
-              setConfirmCancelSessionId(null);
-              stop('cancelled');
-            }}
-          />
-          <Button label="계속 집중" kind="secondary" onPress={() => setConfirmCancelSessionId(null)} />
-        </View>
-      </Sheet>
+      {confirmCancel ? (
+        <ConfirmCancelFocusSheet
+          onSaveComplete={() => {
+            setConfirmCancelSessionId(null);
+            stop('completed');
+          }}
+          onDiscard={() => {
+            setConfirmCancelSessionId(null);
+            stop('cancelled');
+          }}
+          onClose={() => setConfirmCancelSessionId(null)} />
+      ) : null}
 
       <Sheet visible={!!pickedRecord} onClose={() => setPickedRecord(null)} title="집중 기록">
         {pickedRecord ? (() => {

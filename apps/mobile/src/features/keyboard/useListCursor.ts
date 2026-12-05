@@ -35,6 +35,7 @@ interface CursorState {
 }
 
 const DEFAULT_ROW_HEIGHT = 56;
+const EMPTY_IDS: string[] = [];
 
 export function useListCursor<T>(
   items: readonly T[],
@@ -48,7 +49,7 @@ export function useListCursor<T>(
   const estimatedRowHeight = options?.estimatedRowHeight ?? DEFAULT_ROW_HEIGHT;
   const headerOffset = options?.headerOffset ?? 0;
 
-  const ids = useMemo(() => items.map(keyOf), [items, keyOf]);
+  const ids = useMemo(() => (enabled ? items.map(keyOf) : EMPTY_IDS), [enabled, items, keyOf]);
   const [cursor, setCursor] = useState<CursorState>({ id: null, lastIndex: -1 });
 
   let resolvedId = cursor.id;

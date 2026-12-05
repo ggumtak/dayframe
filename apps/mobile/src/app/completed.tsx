@@ -24,9 +24,9 @@ import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
 import { type CompletedEntry, CompletedTaskRow, useCompletedEntryActions } from '@/features/tasks/CompletedTaskRow';
 import { api } from '@/lib/api';
-import { useMinute } from '@/lib/clock';
+import { useLogicalTodayKey } from '@/lib/clock';
 import {
-  deviceTimeZone, formatDate, formatTime, logicalDateForInstant, logicalDayStart, logicalToday, sameInstant, Temporal,
+  deviceTimeZone, formatDate, formatTime, logicalDayStart, sameInstant, Temporal,
   weekStart,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -41,9 +41,19 @@ const RECURRING_LOOKBACK_DAYS = 90;
 type PeriodFilter = 'all' | 'today' | 'week' | 'month';
 type ProjectFilter = 'all' | 'inbox' | string;
 
-type LogbookEntry = CompletedEntry;
+interface LogbookEntry extends CompletedEntry {
+  logicalDayKey: string;
+  timeMinutes: number;
+}
 
 const entryIdOf = (entry: LogbookEntry) => entry.key;
+
+function decorateCompletion(iso: string, zone: string, dayStartHour: number): { logicalDayKey: string; timeMinutes: number } {
+  const zoned = Temporal.Instant.from(iso).toZonedDateTimeISO(zone);
+  const baseDate = zoned.toPlainDate();
+  const logicalDate = dayStartHour > 0 && zoned.hour < dayStartHour ? baseDate.subtract({ days: 1 }) : baseDate;
+  return { logicalDayKey: logicalDate.toString(), timeMinutes: zoned.hour * 60 + zoned.minute };
+}
 
 /**
  * 완료한 일: finished tasks (and recent repeat occurrences), newest first, by day, on the shared 완료한 일 rows: tap shows
@@ -56,11 +66,13 @@ export default function Completed() {
   useScreenContext('completed', isFocused);
   const { blurActiveInput } = useKeyboard();
   const prefs = usePersonalPrefs();
-  const minute = useMinute();
   const zone = deviceTimeZone();
-  const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(minute * 60_000), [minute]);
-  const todayKey = logicalToday(zone, prefs.dayStartHour, nowInstant).toString();
+  const todayKey = useLogicalTodayKey(prefs.dayStartHour, zone);
   const now = useMemo(() => Temporal.PlainDate.from(todayKey), [todayKey]);
+  const dayRefMs = useMemo(
+    () => logicalDayStart(now, zone, prefs.dayStartHour).epochMilliseconds + 12 * 3_600_000,
+    [now, zone, prefs.dayStartHour],
+  );
   const sinceDateKey = useMemo(() => now.subtract({ days: RECURRING_LOOKBACK_DAYS }).toString(), [now]);
   const sinceIso = useMemo(
     () => logicalDayStart(Temporal.PlainDate.from(sinceDateKey), zone, prefs.dayStartHour).toString(),
@@ -125,17 +137,13 @@ export default function Completed() {
     return titles;
   }, [query.data, openById, doneById]);
 
-  const logicalDayOf = useCallback(
-    (iso: string) => logicalDateForInstant(iso, zone, prefs.dayStartHour),
-    [zone, prefs.dayStartHour],
-  );
-
-  // Merge one-off completed tasks with recurring task completion history chronologically.
+  // Merge one-off completed tasks with recurring task completion history chronologically, decorating each once.
   const allEntries = useMemo<LogbookEntry[]>(() => {
     const entries: LogbookEntry[] = [];
     for (const task of query.data ?? []) {
       if (!task.completed_at) continue;
-      entries.push({ key: task.id, task, completedAt: task.completed_at, isRecurring: false });
+      const { logicalDayKey, timeMinutes } = decorateCompletion(task.completed_at, zone, prefs.dayStartHour);
+      entries.push({ key: task.id, task, completedAt: task.completed_at, isRecurring: false, logicalDayKey, timeMinutes });
     }
     const seenRecurring = new Set<string>();
     for (const completion of completionsQuery.data ?? []) {
@@ -146,18 +154,21 @@ export default function Completed() {
       const dedupeKey = completionDismissKey(completion.task.id, completion.completed_at);
       if (dismissedCompletions.has(dedupeKey) || seenRecurring.has(dedupeKey)) continue;
       seenRecurring.add(dedupeKey);
+      const { logicalDayKey, timeMinutes } = decorateCompletion(completion.completed_at, zone, prefs.dayStartHour);
       entries.push({
         key: `rec-${dedupeKey}`,
         task: completion.task,
         completedAt: completion.completed_at,
         isRecurring: true,
+        logicalDayKey,
+        timeMinutes,
       });
     }
     return entries.sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt));
-  }, [query.data, completionsQuery.data, dismissedCompletions, openById]);
+  }, [query.data, completionsQuery.data, dismissedCompletions, openById, zone, prefs.dayStartHour]);
 
-  const weekStartDate = useMemo(() => weekStart(now, prefs.startOfWeek), [now, prefs.startOfWeek]);
-  const monthStartDate = useMemo(() => now.with({ day: 1 }), [now]);
+  const weekStartKey = useMemo(() => weekStart(now, prefs.startOfWeek).toString(), [now, prefs.startOfWeek]);
+  const monthStartKey = useMemo(() => now.with({ day: 1 }).toString(), [now]);
 
   // Apply non-period filters (subtasks visibility, project filter, search) first so period pill counts ALWAYS match
   // the exact number of rendered rows when each period is selected.
@@ -185,7 +196,7 @@ export default function Completed() {
             projectNames: names,
             tagNames,
             subtaskProgress,
-            nowMs: nowInstant.epochMilliseconds,
+            nowMs: dayRefMs,
             dayStartHour: prefs.dayStartHour,
           },
         ).map((task) => task.id),
@@ -195,7 +206,7 @@ export default function Completed() {
     return pool;
   }, [
     allEntries, hideSubtasks, projectFilter, openById, doneById, search, names, tagNames,
-    subtaskProgress, nowInstant, prefs.dayStartHour,
+    subtaskProgress, dayRefMs, prefs.dayStartHour,
   ]);
 
   // Header week count uses the same subtask visibility & logical-day boundary as the rendered list.
@@ -203,59 +214,54 @@ export default function Completed() {
     let count = 0;
     for (const entry of allEntries) {
       if (hideSubtasks && entry.task.parent_task_id) continue;
-      const day = logicalDayOf(entry.completedAt);
-      if (day && Temporal.PlainDate.compare(day, weekStartDate) >= 0) count++;
+      if (entry.logicalDayKey >= weekStartKey) count++;
     }
     return count;
-  }, [allEntries, hideSubtasks, logicalDayOf, weekStartDate]);
+  }, [allEntries, hideSubtasks, weekStartKey]);
 
   const periodCounts = useMemo<Record<PeriodFilter, number>>(() => {
     let today = 0;
     let week = 0;
     let month = 0;
     for (const entry of baseFiltered) {
-      const day = logicalDayOf(entry.completedAt);
-      if (!day) continue;
-      if (Temporal.PlainDate.compare(day, now) === 0) today++;
-      if (Temporal.PlainDate.compare(day, weekStartDate) >= 0) week++;
-      if (Temporal.PlainDate.compare(day, monthStartDate) >= 0) month++;
+      const day = entry.logicalDayKey;
+      if (day === todayKey) today++;
+      if (day >= weekStartKey) week++;
+      if (day >= monthStartKey) month++;
     }
     return { all: baseFiltered.length, today, week, month };
-  }, [baseFiltered, logicalDayOf, now, weekStartDate, monthStartDate]);
+  }, [baseFiltered, todayKey, weekStartKey, monthStartKey]);
 
   const filtered = useMemo<LogbookEntry[]>(() => {
     if (period === 'all') return baseFiltered;
     return baseFiltered.filter((entry) => {
-      const day = logicalDayOf(entry.completedAt);
-      if (!day) return false;
-      if (period === 'today') return Temporal.PlainDate.compare(day, now) === 0;
-      if (period === 'week') return Temporal.PlainDate.compare(day, weekStartDate) >= 0;
-      return Temporal.PlainDate.compare(day, monthStartDate) >= 0;
+      if (period === 'today') return entry.logicalDayKey === todayKey;
+      if (period === 'week') return entry.logicalDayKey >= weekStartKey;
+      return entry.logicalDayKey >= monthStartKey;
     });
-  }, [baseFiltered, period, logicalDayOf, now, weekStartDate, monthStartDate]);
+  }, [baseFiltered, period, todayKey, weekStartKey, monthStartKey]);
 
   // Never split a single day card across the pagination cutoff: extend through the end of the boundary day.
   const effectiveShown = useMemo(() => {
     if (shown >= filtered.length) return filtered.length;
-    const boundaryDay = logicalDayOf(filtered[shown - 1].completedAt)?.toString();
+    const boundaryDay = filtered[shown - 1].logicalDayKey;
     let end = shown;
-    if (boundaryDay) {
-      while (end < filtered.length && logicalDayOf(filtered[end].completedAt)?.toString() === boundaryDay) {
-        end += 1;
-      }
+    while (end < filtered.length && filtered[end].logicalDayKey === boundaryDay) {
+      end += 1;
     }
     return end;
-  }, [filtered, shown, logicalDayOf]);
+  }, [filtered, shown]);
 
   const days = useMemo(() => {
     const groups = new Map<string, LogbookEntry[]>();
-    for (const entry of filtered.slice(0, effectiveShown)) {
-      const day = logicalDayOf(entry.completedAt)?.toString()
-        ?? Temporal.Instant.from(entry.completedAt).toZonedDateTimeISO(zone).toPlainDate().toString();
-      groups.set(day, [...(groups.get(day) ?? []), entry]);
+    for (let i = 0; i < effectiveShown; i += 1) {
+      const entry = filtered[i];
+      const list = groups.get(entry.logicalDayKey);
+      if (list) list.push(entry);
+      else groups.set(entry.logicalDayKey, [entry]);
     }
     return [...groups];
-  }, [filtered, effectiveShown, logicalDayOf, zone]);
+  }, [filtered, effectiveShown]);
 
   const shownEntries = useMemo(() => days.flatMap(([, entries]) => entries), [days]);
 
@@ -309,15 +315,29 @@ export default function Completed() {
     completed.remove(targets);
   };
 
-  const toggleSelect = (entryId: string) => {
+  const toggleSelect = useCallback((entry: CompletedEntry) => {
     haptic.tap();
     setSelectedIds((prev) => {
       const next = new Set(prev ?? []);
-      if (next.has(entryId)) next.delete(entryId);
-      else next.add(entryId);
+      if (next.has(entry.key)) next.delete(entry.key);
+      else next.add(entry.key);
       return next;
     });
-  };
+  }, []);
+
+  const handleStartSelect = useCallback((target: CompletedEntry) => {
+    setSelectedIds(new Set([target.key]));
+  }, []);
+
+  const handleDeleteOne = useCallback((target: CompletedEntry) => {
+    completed.remove([target]);
+  }, [completed]);
+
+  const handleInspect = useCallback((target: CompletedEntry) => {
+    setInspecting(target as LogbookEntry);
+  }, []);
+
+  const closeInspect = useCallback(() => setInspecting(null), []);
 
   const refreshAll = async () => {
     await Promise.all([query.refetch(), completionsQuery.refetch()]);
@@ -515,21 +535,20 @@ export default function Completed() {
               <SectionCard key={day} title={formatDate(Temporal.PlainDate.from(day), now)} count={entries.length}>
                 {entries.map((entry, index) => {
                   const { task } = entry;
-                  const at = Temporal.Instant.from(entry.completedAt).toZonedDateTimeISO(zone);
                   const project = task.project_id ? names.get(task.project_id) : undefined;
                   const parentTitle = parentTitles.get(task.id);
                   return (
                     <CompletedTaskRow
                       key={entry.key} entry={entry} last={index === entries.length - 1}
-                      meta={formatTime(at.hour * 60 + at.minute, prefs.timeFormat)
+                      meta={formatTime(entry.timeMinutes, prefs.timeFormat)
                         + (parentTitle ? ' · ' + parentTitle : project ? ' · #' + project : '')}
                       selecting={selecting} selected={selecting && selectedIds.has(entry.key)}
                       focused={!selecting && cursor.isFocused(entry.key)}
-                      onPress={setInspecting}
-                      onToggleSelect={(target) => toggleSelect(target.key)}
-                      onStartSelect={(target) => setSelectedIds(new Set([target.key]))}
+                      onPress={handleInspect}
+                      onToggleSelect={toggleSelect}
+                      onStartSelect={handleStartSelect}
                       onReopen={completed.reopen}
-                      onDelete={(target) => completed.remove([target])} />
+                      onDelete={handleDeleteOne} />
                   );
                 })}
               </SectionCard>
@@ -573,45 +592,47 @@ export default function Completed() {
       )}
 
       <Sheet visible={pickingProject} onClose={() => setPickingProject(false)} title="목록">
-        <PlainScroll style={{ maxHeight: 360 }}>
-          <Row
-            icon="layers" label="전체"
-            trailing={projectFilter === 'all' ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-            onPress={() => {
-              haptic.tap();
-              setProjectFilter('all');
-              setPickingProject(false);
-            }} />
-          <Row
-            icon="inbox" label="미분류"
-            trailing={projectFilter === 'inbox' ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-            onPress={() => {
-              haptic.tap();
-              setProjectFilter('inbox');
-              setPickingProject(false);
-            }} />
-          {orderedProjects.map((project) => {
-            const meta = projectMeta[project.id];
-            const iconColor = listColor(meta?.color, isDark) ?? colors.textMuted;
-            return (
-              <Row
-                key={project.id}
-                leading={<Icon name={meta?.icon ?? 'hash'} size={20} color={iconColor} />}
-                label={project.name}
-                trailing={projectFilter === project.id ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-                onPress={() => {
-                  haptic.tap();
-                  setProjectFilter(project.id);
-                  setPickingProject(false);
-                }} />
-            );
-          })}
-        </PlainScroll>
+        {pickingProject ? (
+          <PlainScroll style={{ maxHeight: 360 }}>
+            <Row
+              icon="layers" label="전체"
+              trailing={projectFilter === 'all' ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+              onPress={() => {
+                haptic.tap();
+                setProjectFilter('all');
+                setPickingProject(false);
+              }} />
+            <Row
+              icon="inbox" label="미분류"
+              trailing={projectFilter === 'inbox' ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+              onPress={() => {
+                haptic.tap();
+                setProjectFilter('inbox');
+                setPickingProject(false);
+              }} />
+            {orderedProjects.map((project) => {
+              const meta = projectMeta[project.id];
+              const iconColor = listColor(meta?.color, isDark) ?? colors.textMuted;
+              return (
+                <Row
+                  key={project.id}
+                  leading={<Icon name={meta?.icon ?? 'hash'} size={20} color={iconColor} />}
+                  label={project.name}
+                  trailing={projectFilter === project.id ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+                  onPress={() => {
+                    haptic.tap();
+                    setProjectFilter(project.id);
+                    setPickingProject(false);
+                  }} />
+              );
+            })}
+          </PlainScroll>
+        ) : null}
       </Sheet>
 
       <CompletedInspectSheet
-        entry={inspecting} onClose={() => setInspecting(null)}
-        onReopen={completed.reopen} onDelete={(entry) => completed.remove([entry])} />
+        entry={inspecting} onClose={closeInspect}
+        onReopen={completed.reopen} onDelete={handleDeleteOne} />
 
       <ConfirmSheet
         visible={confirmDeleteSelected}

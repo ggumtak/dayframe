@@ -1,6 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
-import { dueBucket, dueDate, dueMinutes, logicalToday } from './dayMath.ts';
+import { logicalTodayInfoAtMs, parsedDue } from './dayMath.ts';
 import { occurrenceDates, type NextOccurrence } from './occurrences.ts';
 import type { Priority, Task } from './shared';
 
@@ -20,28 +20,19 @@ export interface SmartScoreContext {
 
 const PRIORITY_WEIGHT: Record<Priority, number> = { 1: 100, 2: 60, 3: 28, 4: 0 };
 
-/**
- * Computes an actionable urgency + importance score.
- *
- * - Priority sets the primary tier (P1=100, P2=60, P3=28, P4=0).
- * - Due proximity boosts tasks due soon or today (respecting `dayStartHour`).
- * - Overdue urgency uses a capped logarithmic curve so a 30-day stale P4 task does not bury today's P1.
- * - Partially completed checklists (Zeigarnik effect) get a small momentum bonus to encourage finishing.
- */
-export function computeUrgencyScore(task: Task, context: SmartScoreContext = {}): number {
-  const nowMs = context.nowMs ?? Date.now();
-  const dayStartHour = context.dayStartHour ?? 0;
+function baseUrgencyAndDueMs(task: Task, nowMs: number, dayStartHour: number): { baseScore: number; dueMs: number } {
   let score = PRIORITY_WEIGHT[task.priority] ?? 0;
+  let dueMs = Number.POSITIVE_INFINITY;
 
   if (task.due_at) {
-    const dueMs = Date.parse(task.due_at);
-    const date = dueDate(task);
-    if (date) {
-      const taskToday = logicalToday(task.timezone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(nowMs));
-      const dayDelta = taskToday.until(date).days;
+    const due = parsedDue(task);
+    if (due) {
+      dueMs = due.epochMs;
+      const taskToday = logicalTodayInfoAtMs(task.timezone, dayStartHour, nowMs);
+      const dayDelta = due.epochDay - taskToday.epochDay;
       if (dayDelta < 0) {
         // Capped logarithmic overdue boost: 1 day late = +52, 7 days = +66, 30 days = +75 (never overwhelms P1 today).
-        const lateDays = Math.abs(dayDelta);
+        const lateDays = -dayDelta;
         score += Math.round(45 + Math.min(30, Math.log2(lateDays + 1) * 8));
       } else if (dayDelta === 0) {
         if (!task.all_day && Number.isFinite(dueMs)) {
@@ -60,27 +51,104 @@ export function computeUrgencyScore(task: Task, context: SmartScoreContext = {})
       } else if (dayDelta <= 7) {
         score += 4;
       }
+    } else {
+      const parsed = Date.parse(task.due_at);
+      if (Number.isFinite(parsed)) dueMs = parsed;
     }
   }
 
-  const progress = context.subtaskProgress?.get(task.id);
+  return { baseScore: score, dueMs };
+}
+
+function subtaskBonus(taskId: string, subtaskProgress?: Map<string, SubtaskProgress>): number {
+  const progress = subtaskProgress?.get(taskId);
   if (progress && progress.completed > 0 && progress.open > 0) {
     // Zeigarnik bonus: tasks already underway are disproportionately high-leverage to finish.
     const ratio = progress.completed / progress.total;
-    score += Math.round(10 + ratio * 10);
+    return Math.round(10 + ratio * 10);
   }
+  return 0;
+}
 
-  return score;
+/**
+ * Computes an actionable urgency + importance score.
+ *
+ * - Priority sets the primary tier (P1=100, P2=60, P3=28, P4=0).
+ * - Due proximity boosts tasks due soon or today (respecting `dayStartHour`).
+ * - Overdue urgency uses a capped logarithmic curve so a 30-day stale P4 task does not bury today's P1.
+ * - Partially completed checklists (Zeigarnik effect) get a small momentum bonus to encourage finishing.
+ */
+export function computeUrgencyScore(task: Task, context: SmartScoreContext = {}): number {
+  const nowMs = context.nowMs ?? Date.now();
+  const dayStartHour = context.dayStartHour ?? 0;
+  const { baseScore } = baseUrgencyAndDueMs(task, nowMs, dayStartHour);
+  return baseScore + subtaskBonus(task.id, context.subtaskProgress);
+}
+
+// Single-slot per-sort-pass WeakMap cache so `tasks.sort((a, b) => bySmartRank(a, b, ctx))` computes
+// date/urgency keys once per task (`O(N)`) instead of recomputing on every `O(N log N)` comparison.
+let rankCacheNowMs = Number.NaN;
+let rankCacheDayStart = -1;
+let rankCache = new WeakMap<Task, { baseScore: number; dueMs: number }>();
+
+function cachedBaseRank(task: Task, nowMs: number, dayStartHour: number): { baseScore: number; dueMs: number } {
+  if (nowMs !== rankCacheNowMs || dayStartHour !== rankCacheDayStart) {
+    rankCacheNowMs = nowMs;
+    rankCacheDayStart = dayStartHour;
+    rankCache = new WeakMap();
+  }
+  let entry = rankCache.get(task);
+  if (!entry) {
+    entry = baseUrgencyAndDueMs(task, nowMs, dayStartHour);
+    rankCache.set(task, entry);
+  }
+  return entry;
 }
 
 /** Comparator sorting open tasks by Smart Urgency Score descending, then earliest due date, then manual order. */
 export function bySmartRank(a: Task, b: Task, context: SmartScoreContext = {}): number {
-  const diff = computeUrgencyScore(b, context) - computeUrgencyScore(a, context);
+  const dayStartHour = context.dayStartHour ?? 0;
+  let aBase: { baseScore: number; dueMs: number };
+  let bBase: { baseScore: number; dueMs: number };
+  if (context.nowMs !== undefined) {
+    aBase = cachedBaseRank(a, context.nowMs, dayStartHour);
+    bBase = cachedBaseRank(b, context.nowMs, dayStartHour);
+  } else {
+    const nowMs = Date.now();
+    aBase = baseUrgencyAndDueMs(a, nowMs, dayStartHour);
+    bBase = baseUrgencyAndDueMs(b, nowMs, dayStartHour);
+  }
+  const aScore = aBase.baseScore + subtaskBonus(a.id, context.subtaskProgress);
+  const bScore = bBase.baseScore + subtaskBonus(b.id, context.subtaskProgress);
+  const diff = bScore - aScore;
   if (diff !== 0) return diff;
-  const aMs = a.due_at ? Date.parse(a.due_at) : Number.POSITIVE_INFINITY;
-  const bMs = b.due_at ? Date.parse(b.due_at) : Number.POSITIVE_INFINITY;
-  if (aMs !== bMs) return aMs - bMs;
+  if (aBase.dueMs !== bBase.dueMs) return aBase.dueMs - bBase.dueMs;
   return a.priority - b.priority || a.position - b.position || (a.id < b.id ? -1 : 1);
+}
+
+/** Returns a new array sorted by Smart Urgency Score with O(N) precomputed sort keys. */
+export function sortBySmartRank(tasks: readonly Task[], context: SmartScoreContext = {}): Task[] {
+  if (tasks.length <= 1) return [...tasks];
+  const nowMs = context.nowMs ?? Date.now();
+  const dayStartHour = context.dayStartHour ?? 0;
+  const keyed = tasks.map((task) => {
+    const { baseScore, dueMs } = baseUrgencyAndDueMs(task, nowMs, dayStartHour);
+    return {
+      task,
+      score: baseScore + subtaskBonus(task.id, context.subtaskProgress),
+      dueMs,
+      priority: task.priority,
+      position: task.position,
+      id: task.id,
+    };
+  });
+  keyed.sort((a, b) =>
+    (b.score - a.score)
+    || (a.dueMs - b.dueMs)
+    || (a.priority - b.priority)
+    || (a.position - b.position)
+    || (a.id < b.id ? -1 : 1));
+  return keyed.map((item) => item.task);
 }
 
 /**
@@ -91,9 +159,11 @@ export function isStaleTask(task: Task, nowMs = Date.now(), staleDays = 14, dayS
   if (task.completed_at) return false;
   const thresholdMs = staleDays * 86_400_000;
   if (task.due_at) {
-    const bucket = dueBucket(task, dayStartHour, Temporal.Instant.fromEpochMilliseconds(nowMs));
-    if (bucket !== 'overdue') return false;
-    return nowMs - Date.parse(task.due_at) >= thresholdMs;
+    const due = parsedDue(task);
+    if (!due) return false;
+    const taskToday = logicalTodayInfoAtMs(task.timezone, dayStartHour, nowMs);
+    if (due.epochDay >= taskToday.epochDay) return false;
+    return nowMs - due.epochMs >= thresholdMs;
   }
   const refMs = Date.parse(task.updated_at || task.created_at);
   return Number.isFinite(refMs) && nowMs - refMs >= thresholdMs;
@@ -112,11 +182,11 @@ export function classifyEisenhower(
   dayStartHour = 0,
 ): EisenhowerQuadrant {
   const important = task.priority <= 2;
-  const date = dueDate(task);
+  const due = parsedDue(task);
   let urgent = false;
-  if (date) {
-    const taskToday = logicalToday(task.timezone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(referenceNowMs));
-    urgent = Temporal.PlainDate.compare(date, taskToday) <= 0;
+  if (due) {
+    const taskToday = logicalTodayInfoAtMs(task.timezone, dayStartHour, referenceNowMs);
+    urgent = due.epochDay <= taskToday.epochDay;
   }
   if (important && urgent) return 'q1';
   if (important) return 'q2';
@@ -153,8 +223,12 @@ export function planBalancedReschedule(
 
   // Count existing non-overdue load across each day in the window (including repeating previews).
   const loads = new Map<string, number>();
-  const days = Array.from({ length: horizonDays }, (_, offset) => referenceToday.add({ days: offset }));
-  for (const d of days) loads.set(d.toString(), 0);
+  const days = Array.from({ length: horizonDays }, (_, offset) => {
+    const date = referenceToday.add({ days: offset });
+    const key = date.toString();
+    loads.set(key, 0);
+    return { date, key, offset, isWeekend: date.dayOfWeek >= 6 };
+  });
 
   for (const task of allOpenTasks) {
     if (overdueIds.has(task.id) || !task.due_at || task.parent_task_id) continue;
@@ -164,47 +238,50 @@ export function planBalancedReschedule(
     }
   }
 
-  // Prioritize urgent tasks first, then recurring/timed, then oldest overdue.
-  const ordered = [...overdueTasks].sort((a, b) => {
-    if (a.priority !== b.priority) return a.priority - b.priority;
-    if (!!a.recurrence_rule !== !!b.recurrence_rule) return a.recurrence_rule ? -1 : 1;
-    return Date.parse(a.due_at ?? '') - Date.parse(b.due_at ?? '');
-  });
+  // Precompute sort keys once in O(N): prioritize urgent tasks first, then recurring, then oldest overdue.
+  const ordered = overdueTasks
+    .map((task) => ({
+      task,
+      priority: task.priority,
+      recurring: task.recurrence_rule ? 0 : 1,
+      dueMs: parsedDue(task)?.epochMs ?? Date.parse(task.due_at ?? ''),
+    }))
+    .sort((a, b) =>
+      (a.priority - b.priority)
+      || (a.recurring - b.recurring)
+      || (a.dueMs - b.dueMs));
 
   const proposals: BalancedProposal[] = [];
-  for (const task of ordered) {
+  for (const { task } of ordered) {
     // P1 stays on Today or Tomorrow; P2 within 3 days; P3/P4 across the full horizon.
     const maxOffset = task.priority === 1 ? Math.min(1, horizonDays - 1)
       : task.priority === 2 ? Math.min(2, horizonDays - 1)
         : horizonDays - 1;
 
-    let bestDay = days[0];
+    let best = days[0];
     let bestCost = Number.POSITIVE_INFINITY;
     for (let offset = 0; offset <= maxOffset; offset++) {
       const day = days[offset];
-      const key = day.toString();
-      const load = loads.get(key) ?? 0;
+      const load = loads.get(day.key) ?? 0;
       const overflowPenalty = load >= dailyCap ? (load - dailyCap + 1) * 4 : 0;
       // Slight preference for earlier days, strong preference for lighter days, avoid weekends for P3/P4 if weekdays are free.
-      const weekendBias = task.priority >= 3 && day.dayOfWeek >= 6 ? 0.6 : 0;
+      const weekendBias = task.priority >= 3 && day.isWeekend ? 0.6 : 0;
       const cost = load * 2 + overflowPenalty + offset * (task.priority <= 2 ? 1.4 : 0.45) + weekendBias;
       if (cost < bestCost) {
         bestCost = cost;
-        bestDay = day;
+        best = day;
       }
     }
 
-    const chosenKey = bestDay.toString();
-    loads.set(chosenKey, (loads.get(chosenKey) ?? 0) + 1);
-    const offset = referenceToday.until(bestDay).days;
+    loads.set(best.key, (loads.get(best.key) ?? 0) + 1);
     const reason = task.priority === 1
       ? '우선순위 높음'
-      : offset === 0
+      : best.offset === 0
         ? '오늘 일정에 여유 있음'
-        : offset === 1
+        : best.offset === 1
           ? '내일 일정에 여유 있음'
-          : `일정이 적은 날 (${bestDay.month}월 ${bestDay.day}일)`;
-    proposals.push({ task, targetDate: bestDay, reason });
+          : `일정이 적은 날 (${best.date.month}월 ${best.date.day}일)`;
+    proposals.push({ task, targetDate: best.date, reason });
   }
 
   return proposals;
@@ -226,19 +303,19 @@ export function suggestForToday(
   limit = 6,
   dayStartHour = 0,
 ): TodaySuggestion[] {
-  const nowInstant = Temporal.Instant.fromEpochMilliseconds(nowMs);
   const candidates: { task: Task; score: number; reason: string }[] = [];
   for (const task of openRoots) {
-    const bucket = dueBucket(task, dayStartHour, nowInstant);
-    if (bucket === 'today' || bucket === 'overdue') continue;
+    const due = parsedDue(task);
+    let tomorrow = false;
+    if (due) {
+      const taskToday = logicalTodayInfoAtMs(task.timezone, dayStartHour, nowMs);
+      const dayDelta = due.epochDay - taskToday.epochDay;
+      // Skip already-today, overdue, or tasks deliberately scheduled further ahead; only tomorrow's work is pulled forward.
+      if (dayDelta !== 1) continue;
+      tomorrow = true;
+    }
     const progress = subtaskProgress.get(task.id);
     const inProgress = !!progress && progress.completed > 0 && progress.open > 0;
-    const date = dueDate(task);
-    const taskToday = date ? logicalToday(task.timezone, dayStartHour, nowInstant) : null;
-    const tomorrow = date && taskToday ? taskToday.until(date).days === 1 : false;
-    // A task set for a later day was put there on purpose (an appointment next month must not be offered
-    // for today just because part of its checklist is ticked). Only tomorrow's work is worth pulling forward.
-    if (date && !tomorrow) continue;
     const stale = !task.due_at && isStaleTask(task, nowMs, 10, dayStartHour);
 
     let score = 0;
@@ -267,7 +344,7 @@ export function suggestForToday(
     }
 
     if (score > 0) {
-      if (dueMinutes(task) !== null) score += 2;
+      if (due && !task.all_day) score += 2;
       candidates.push({ task, score, reason });
     }
   }

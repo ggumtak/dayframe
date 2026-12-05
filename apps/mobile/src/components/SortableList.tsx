@@ -1,5 +1,5 @@
 import {
-  createContext, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  createContext, memo, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
 } from 'react';
 import { type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -225,7 +225,8 @@ const notDragging = () => false;
 export function useSortableRow(): { dragging: boolean; pressBlocked: () => boolean } {
   const state = useContext(SortableRowContext);
   const dragging = useSyncExternalStore(state?.subscribe ?? noSubscribe, state?.isDragging ?? notDragging, state?.isDragging ?? notDragging);
-  return { dragging, pressBlocked: state?.pressBlocked ?? notDragging };
+  const pressBlocked = state?.pressBlocked ?? notDragging;
+  return useMemo(() => ({ dragging, pressBlocked }), [dragging, pressBlocked]);
 }
 
 interface Drag {
@@ -249,7 +250,16 @@ interface Guard {
   end: () => void;
 }
 
-function SortableRow({ itemKey, index, count, drag, guard, enabled, draggable, minSlot, isSettlingDrop, onCancelDrop, onScheduleDrop, onMeasure, onHold, detail, children }: {
+const RESTING_ROW_STYLE = {
+  backgroundColor: 'transparent',
+  borderRadius: 0,
+  borderWidth: 0,
+  borderColor: 'transparent',
+  shadowOpacity: 0,
+  elevation: 0,
+} as const;
+
+const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, guard, enabled, draggable, minSlot, isSettlingDrop, onCancelDrop, onScheduleDrop, onMeasure, canHold, onHoldIndex, detail, children }: {
   itemKey: string; index: number; count: number; drag: Drag; guard: Guard; enabled: boolean;
   /** False for non-draggable rows such as section headers; they still measure and shift during drags. */
   draggable: boolean;
@@ -262,8 +272,10 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, draggable, m
   onCancelDrop: () => void;
   onScheduleDrop: (from: number, to: number) => void;
   onMeasure: (key: string, index: number, height: number) => void;
-  /** A long press released without moving: the row is not dragged, so the list can enter selection instead. */
-  onHold?: () => void; children: ReactNode;
+  /** Whether a long press released without moving triggers `onHoldIndex` (e.g. entering multi-select). */
+  canHold: boolean;
+  onHoldIndex?: (index: number) => void;
+  children: ReactNode;
 }) {
   const { colors, isDark } = useTheme();
   const { active, target, offset, heights, sizesRef } = drag;
@@ -286,10 +298,10 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, draggable, m
   const isLifted = useRef(false);
   /** The slot the lifted row would land in, on the JS thread for the same reason (`target` mirrors it for the UI). */
   const slotRef = useRef(index);
-  /** The latest `onHold`, read at release (the gestures are built once, see below). */
-  const holdRef = useRef(onHold);
+  /** The latest hold callback, read at release (the gestures are built once, see below). */
+  const holdRef = useRef<(() => void) | undefined>(canHold && onHoldIndex ? () => onHoldIndex(index) : undefined);
   useEffect(() => {
-    holdRef.current = onHold;
+    holdRef.current = canHold && onHoldIndex ? () => onHoldIndex(index) : undefined;
   });
   const trace = sortableTrace.log;
   /** The pending pick-up of a hold, and where its finger went down (window coordinates). */
@@ -362,7 +374,7 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, draggable, m
   };
 
   const canDrag = enabled && draggable && count > minSlot + 1;
-  const canHoldOnly = enabled && draggable && !canDrag && !!onHold;
+  const canHoldOnly = enabled && draggable && !canDrag && canHold && !!onHoldIndex;
 
   // Gesture builder methods register these handlers. Their refs are read only during touch events.
   // `runOnJS(true)`: every callback runs on the JS thread, so it may touch React state and refs directly.
@@ -645,15 +657,7 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, draggable, m
       borderColor: 'transparent',
       ...elevation(colors, 2),
     };
-  const resting = {
-    backgroundColor: 'transparent',
-    borderRadius: 0,
-    borderWidth: 0,
-    borderColor: 'transparent',
-    shadowOpacity: 0,
-    elevation: 0,
-  };
-  const lifted = useAnimatedStyle(() => (active.value === index ? raised : resting));
+  const lifted = useAnimatedStyle(() => (active.value === index ? raised : RESTING_ROW_STYLE));
 
   const measure = (event: LayoutChangeEvent) => {
     const { height } = event.nativeEvent.layout;
@@ -674,7 +678,7 @@ function SortableRow({ itemKey, index, count, drag, guard, enabled, draggable, m
       {detail}
     </Animated.View>
   );
-}
+});
 
 /**
  * A vertical list whose rows can be picked up with a long press and dropped in a new order. A long press released
@@ -710,7 +714,7 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
   const heights = useSharedValue<number[]>([]);
   const sizesRef = useRef<number[]>([]);
   const heightByKeyRef = useRef<Map<string, number>>(new Map());
-  const drag: Drag = { active, target, offset, heights, sizesRef };
+  const drag = useMemo<Drag>(() => ({ active, target, offset, heights, sizesRef }), [active, target, offset, heights]);
   const keys = items.map(keyOf);
   const order = keys.join('|');
   const minSlot = canDragItem && items.length > 0 && !canDragItem(items[0]) ? 1 : 0;
@@ -718,7 +722,7 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
   const fallbackResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDrop = useRef<{ fromKey: string; toKey: string } | null>(null);
   const dropCommitted = useRef(false);
-  const latest = useRef({ items, keys, onReorder, minSlot });
+  const latest = useRef({ items, keys, onReorder, onHold, minSlot });
 
   // The tap guard and drag flag live outside React state, so holding a row re-renders only the rows that listen.
   const [{ guard, rowState }] = useState(() => {
@@ -750,8 +754,13 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
   });
 
   useLayoutEffect(() => {
-    latest.current = { items, keys, onReorder, minSlot };
+    latest.current = { items, keys, onReorder, onHold, minSlot };
   });
+
+  const handleHoldIndex = useCallback((index: number) => {
+    const item = latest.current.items[index];
+    if (item !== undefined) latest.current.onHold?.(item);
+  }, []);
 
   const clearTimers = useCallback(() => {
     if (dropTimer.current) {
@@ -876,12 +885,13 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
         {items.map((item, index) => {
           const itemKey = keys[index];
           const itemDraggable = !canDragItem || canDragItem(item);
+          const itemCanHold = itemDraggable && !!onHold && (!canHoldItem || canHoldItem(item));
           return (
             <SortableRow
               key={itemKey} itemKey={itemKey} index={index} count={items.length} drag={drag} guard={guard} enabled={enabled}
               draggable={itemDraggable} minSlot={minSlot}
               isSettlingDrop={isSettlingDrop} onCancelDrop={cancelDrop} onScheduleDrop={scheduleDrop} onMeasure={measureRow}
-              onHold={itemDraggable && onHold && (!canHoldItem || canHoldItem(item)) ? () => onHold(item) : undefined}
+              canHold={itemCanHold} onHoldIndex={itemCanHold ? handleHoldIndex : undefined}
               detail={renderDetail?.(item, index)}>
               {renderItem(item, index)}
             </SortableRow>

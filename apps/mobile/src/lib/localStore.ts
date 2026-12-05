@@ -74,6 +74,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   const equals = options.equals ?? ((a: T, b: T) => serialize(a) === serialize(b));
 
   let value: T = initial;
+  let lastRaw: string | null | undefined;
   let loaded = false;
   let hydrated = false;
   let changedBeforeLoad = false;
@@ -95,9 +96,14 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
         hydrated = true;
         // Listeners hear of it once the value below is in place (a microtask runs after this handler).
         void Promise.resolve().then(notify);
+        if (!changedBeforeLoad && lastRaw !== undefined && raw === lastRaw) return;
         if (raw === null) {
           if (changedBeforeLoad && mergeOnHydrate) {
-            recordStorage.setItem(key, serialize(value)).catch(() => {});
+            const serialized = serialize(value);
+            lastRaw = serialized;
+            recordStorage.setItem(key, serialized).catch(() => {});
+          } else if (!changedBeforeLoad) {
+            lastRaw = null;
           }
           return;
         }
@@ -107,7 +113,9 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
         } catch {
           console.warn(`[localStore] Corrupt data for ${key}; falling back to initial value.`);
           if (changedBeforeLoad && mergeOnHydrate) {
-            recordStorage.setItem(key, serialize(value)).catch(() => {});
+            const serialized = serialize(value);
+            lastRaw = serialized;
+            recordStorage.setItem(key, serialized).catch(() => {});
           }
           return;
         }
@@ -116,10 +124,13 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
           const merged = mergeOnHydrate(stored, value);
           const changed = !equals(merged, value);
           value = merged;
-          recordStorage.setItem(key, serialize(merged)).catch(() => {});
+          const serialized = serialize(merged);
+          lastRaw = serialized;
+          recordStorage.setItem(key, serialized).catch(() => {});
           if (changed) notify();
           return;
         }
+        lastRaw = raw;
         if (equals(stored, value)) return;
         value = stored;
         notify();
@@ -153,11 +164,13 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     reloadGeneration += 1;
     if (!hydrated) changedBeforeLoad = true;
     value = resolved;
-    notify();
     // When mergeOnHydrate is provided and disk hydration hasn't completed yet, defer writing to disk
     // until hydration finishes and merges the persisted history with this early write.
-    if (hydrated || !mergeOnHydrate) {
-      recordStorage.setItem(key, serialize(resolved)).catch(() => {});
+    const serialized = hydrated || !mergeOnHydrate ? serialize(resolved) : undefined;
+    lastRaw = serialized;
+    notify();
+    if (serialized !== undefined) {
+      recordStorage.setItem(key, serialized).catch(() => {});
     }
   };
 
@@ -172,6 +185,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     loaded = true;
     hydrated = true;
     changedBeforeLoad = false;
+    lastRaw = null;
     if (!Object.is(value, initial)) {
       value = initial;
       notify();
@@ -199,6 +213,8 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     try {
       const raw = await recordStorage.getItem(key);
       if (gen !== reloadGeneration) return;
+      if (lastRaw !== undefined && raw === lastRaw) return;
+      lastRaw = raw;
       const next = safeParse(raw);
       if (equals(next, value)) return;
       value = next;
@@ -219,11 +235,19 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     onRecordChange(key, (raw) => {
       resetGeneration += 1;
       reloadGeneration += 1;
+      const wasHydrated = hydrated;
       loaded = hydrated = true;
       changedBeforeLoad = false;
+      if (lastRaw !== undefined && raw === lastRaw) {
+        if (!wasHydrated) notify();
+        return;
+      }
+      lastRaw = raw;
       const next = safeParse(raw);
       if (!equals(value, next)) {
         value = next;
+        notify();
+      } else if (!wasHydrated) {
         notify();
       }
     });

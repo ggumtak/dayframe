@@ -31,9 +31,9 @@ import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { weekDays, weekRangeLabel } from '@/features/tasks/weekNav';
 import { TaskSelectionContext, useTaskSelection, useTaskSelectionContext } from '@/features/tasks/useTaskSelection';
-import { useMinute } from '@/lib/clock';
+import { useLogicalTodayKey } from '@/lib/clock';
 import {
-  deviceTimeZone, dueBucket, dueDate, formatDate, logicalToday, Temporal, weekdayName, weekStart,
+  deviceTimeZone, dueBucket, dueDate, formatDate, logicalDayStart, Temporal, weekdayName, weekStart,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { gridColumns } from '@/lib/layout';
@@ -51,6 +51,8 @@ const VIEW_ORDER: readonly UpcomingView[] = ['week', 'month', 'year'];
 const isUpcomingView = (value: string): value is UpcomingView => value === 'week' || value === 'month' || value === 'year';
 const taskIdOf = (task: Task) => task.id;
 const BEYOND_PREVIEW_DAYS = 30;
+const EMPTY_WEEK_MAP = new Map<string, { real: Task[]; previews: Task[] }>();
+const EMPTY_BEYOND_WEEK: { key: string; real: Task[]; previews: Task[] }[] = [];
 
 export default function Upcoming() {
   const { colors } = useTheme();
@@ -89,16 +91,18 @@ export default function Upcoming() {
   const yearScroll = useRef<ScrollViewInstance>(null);
   useTabScrollTop('upcoming', view === 'week' ? listScroll : view === 'month' ? monthScroll : yearScroll);
 
-  const minute = useMinute();
   const zone = deviceTimeZone();
-  const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(minute * 60_000), [minute]);
-  const todayKey = logicalToday(zone, prefs.dayStartHour, nowInstant).toString();
+  const todayKey = useLogicalTodayKey(prefs.dayStartHour, zone);
   const overdueOpen = !useTodayFoldedGroups(todayKey).has('overdue-rows');
   const now = useMemo(() => Temporal.PlainDate.from(todayKey), [todayKey]);
+  const dayRefInstant = useMemo(
+    () => logicalDayStart(now, zone, prefs.dayStartHour).add({ hours: 12 }),
+    [now, zone, prefs.dayStartHour],
+  );
 
   // The floating + adds to the day in view: the picked day of the week strip or of the calendar (today or future only).
   const focusDay = view === 'month' ? monthDay : view === 'week' ? picked : null;
-  const canAddFocusDay = !!focusDay && Temporal.PlainDate.compare(Temporal.PlainDate.from(focusDay), now) >= 0;
+  const canAddFocusDay = !!focusDay && focusDay >= todayKey;
   useScreenDefaults({
     dueToday: canAddFocusDay ? true : undefined,
     dueDate: canAddFocusDay ? focusDay : undefined,
@@ -139,9 +143,9 @@ export default function Upcoming() {
 
   const overdue = useMemo(
     () => withoutNestedSubtasks(
-      tasks.filter((item) => dueBucket(item, prefs.dayStartHour, nowInstant) === 'overdue'),
+      tasks.filter((item) => dueBucket(item, prefs.dayStartHour, dayRefInstant) === 'overdue'),
     ).sort(bySchedule),
-    [tasks, prefs.dayStartHour, nowInstant],
+    [tasks, prefs.dayStartHour, dayRefInstant],
   );
 
   // Week strip respects `startOfWeek` (`monday` or `sunday`), navigable into past weeks and future ones (weekNav).
@@ -151,13 +155,14 @@ export default function Upcoming() {
 
   // Expand both real tasks AND future repeat previews across the visible week window.
   const weekMap = useMemo(() => {
+    if (view !== 'week') return EMPTY_WEEK_MAP;
     const map = new Map<string, { real: Task[]; previews: Task[] }>();
     for (const task of tasks) {
       const due = dueDate(task)?.toString();
       for (const date of occurrenceDates(task, weekStartDay, weekLastDay, nextOccurrence)) {
         const key = date.toString();
         // A repeat's slots before today are not coming up any more; what is still open there is its real due day.
-        if (key !== due && Temporal.PlainDate.compare(date, now) < 0) continue;
+        if (key !== due && key < todayKey) continue;
         const entry = map.get(key) ?? { real: [], previews: [] };
         (key === due ? entry.real : entry.previews).push(task);
         map.set(key, entry);
@@ -168,11 +173,11 @@ export default function Upcoming() {
       entry.previews.sort(bySchedule);
     });
     return map;
-  }, [tasks, weekStartDay, weekLastDay, now]);
+  }, [view, tasks, weekStartDay, weekLastDay, todayKey]);
 
   // Collect further-out dated tasks AND repeat previews for the next 30 days after the current week when viewing weekOffset === 0.
   const beyondWeek = useMemo(() => {
-    if (weekOffset !== 0) return [];
+    if (view !== 'week' || weekOffset !== 0) return EMPTY_BEYOND_WEEK;
     const beyondStart = weekLastDay.add({ days: 1 });
     const previewEnd = now.add({ days: BEYOND_PREVIEW_DAYS });
     const groups = new Map<string, { real: Task[]; previews: Task[] }>();
@@ -200,12 +205,13 @@ export default function Upcoming() {
       entry.previews.sort(bySchedule);
     });
     return [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, entry]) => ({ key, ...entry }));
-  }, [tasks, weekOffset, weekLastDay, now]);
+  }, [view, tasks, weekOffset, weekLastDay, now]);
 
   const selected = picked && week.some((date) => date.toString() === picked) ? picked : null;
 
-  const plannerDays = useMemo(() => (
-    selected
+  const plannerDays = useMemo(() => {
+    if (view !== 'week') return EMPTY_BEYOND_WEEK;
+    return selected
       ? [{ key: selected, ...(weekMap.get(selected) ?? { real: [], previews: [] }) }]
       : [
         ...week
@@ -216,10 +222,11 @@ export default function Upcoming() {
             return { key, ...entry };
           }),
         ...beyondWeek,
-      ]
-  ), [selected, weekMap, week, weekOffset, now, beyondWeek]);
+      ];
+  }, [view, selected, weekMap, week, weekOffset, now, beyondWeek]);
 
   const weekVisibleTasks = useMemo(() => {
+    if (view !== 'week') return [];
     const raw = [
       ...(weekOffset === 0 && !selected && (selecting || overdueOpen) ? overdue : []),
       ...plannerDays.flatMap((d) => d.real),
@@ -232,7 +239,7 @@ export default function Upcoming() {
       unique.push(task);
     }
     return unique;
-  }, [weekOffset, selected, selecting, overdueOpen, overdue, plannerDays]);
+  }, [view, weekOffset, selected, selecting, overdueOpen, overdue, plannerDays]);
 
   const monthDays = useMemo(() => {
     const map = new Map<string, { real: Task[]; previews: Task[] }>();
@@ -245,7 +252,7 @@ export default function Upcoming() {
       for (const date of occurrenceDates(task, first, last, nextOccurrence)) {
         const key = date.toString();
         // A repeat's slots before today are not coming up any more; what is still open there is its real due day.
-        if (key !== due && Temporal.PlainDate.compare(date, now) < 0) continue;
+        if (key !== due && key < todayKey) continue;
         const entry = map.get(key) ?? { real: [], previews: [] };
         (key === due ? entry.real : entry.previews).push(task);
         map.set(key, entry);
@@ -257,7 +264,7 @@ export default function Upcoming() {
       entry.previews.sort(bySchedule);
     });
     return map;
-  }, [view, tasks, shownMonth, now]);
+  }, [view, tasks, shownMonth, todayKey]);
 
   const monthListed = useMemo(() => {
     if (view !== 'month') return [];
@@ -287,7 +294,7 @@ export default function Upcoming() {
 
   const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay || menuOpen;
 
-  const swipeWeek = Gesture.Pan()
+  const swipeWeek = useMemo(() => Gesture.Pan()
     .activeOffsetX([-24, 24])
     .failOffsetY([-18, 18])
     .runOnJS(true)
@@ -301,7 +308,7 @@ export default function Upcoming() {
         setPicked(null);
         setWeekOffset((w) => w - 1);
       }
-    });
+    }), []);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);

@@ -12,7 +12,7 @@ import {
 } from '@/components/ui';
 import { useHabitActions, useHabitDetails, useHabitLogs, useHabits, useHabitStats } from '@/data/habits';
 import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
-import { dayKindLabel } from '@/features/dayType/model';
+import { habitDaysLabel, habitDaysList } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
 import { WAKE } from '@/features/habits/chain';
@@ -502,11 +502,11 @@ export default function HabitDetail() {
     : meta?.minutes
       ? minutesLabel(meta.minutes)
       : '';
-  const { custom: customDayKinds } = dayTypes.useValue();
+  const { custom: customDayKinds, hiddenBuiltins } = dayTypes.useValue();
   const summaryItems = [
     groupLabel,
     meta?.after === WAKE ? '기상 후' : parentHabit ? `↳ ${parentHabit.name}` : '',
-    meta?.days ? dayKindLabel(meta.days, customDayKinds) : '',
+    habitDaysList(meta?.days).length > 0 ? habitDaysLabel(meta?.days, customDayKinds, hiddenBuiltins) : '',
     weekdaysLabel(meta?.weekdays, prefs.startOfWeek),
     runSummary,
     meta?.appLabel ?? '',

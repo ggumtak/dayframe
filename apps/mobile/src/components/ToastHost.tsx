@@ -13,46 +13,33 @@ import { elevation, radius, space, SPRING_GENTLE, type, useMotion, useTheme } fr
 const SWIPE_DISMISS_DISTANCE = 24;
 const SWIPE_DISMISS_VELOCITY = 400;
 
-/**
- * Renders the toast from `lib/toast` when this is the top-most mounted host (the root one, or the one inside the
- * open Sheet), so a toast is never hidden under a sheet and never shows twice.
- */
-export function ToastHost({
-  bottomOffset = 0,
-  bottomInset = 0,
-  rightInset = 0,
-  leftInset = 0,
-}: {
-  bottomOffset?: number;
-  bottomInset?: number;
-  rightInset?: number;
-  leftInset?: number;
-}) {
-  const { colors, isDark } = useTheme();
-  const { reduced } = useMotion();
-  const insets = useSafeAreaInsets();
-  const [hostId] = useState(newToastHostId);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const snapshot = useSyncExternalStore(subscribeToastStore, getToastSnapshot, getToastSnapshot);
-  useEffect(() => registerToastHost(hostId), [hostId]);
-
+function ToastKeyboardTracker({ onHeight }: { onHeight: (height: number) => void }) {
   useEffect(() => {
+    const initial = Keyboard.metrics?.()?.height ?? 0;
+    if (initial > 0) onHeight(initial);
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const onShow = Keyboard.addListener(showEvent, (event) => {
-      setKeyboardHeight(event.endCoordinates?.height ?? 0);
+      onHeight(event.endCoordinates?.height ?? 0);
     });
     const onHide = Keyboard.addListener(hideEvent, () => {
-      setKeyboardHeight(0);
+      onHeight(0);
     });
     return () => {
       onShow.remove();
       onHide.remove();
+      onHeight(0);
     };
-  }, []);
+  }, [onHeight]);
+  return null;
+}
 
-  const toast = snapshot.hostId === hostId ? snapshot.toast : null;
-  const isError = toast?.tone === 'error';
+type ActiveToast = NonNullable<ReturnType<typeof getToastSnapshot>['toast']>;
+
+function ToastCard({ toast }: { toast: ActiveToast }) {
+  const { colors, isDark } = useTheme();
+  const { reduced } = useMotion();
+  const isError = toast.tone === 'error';
   // One neutral, inverted toast for every message; an error adds only a small red icon, never a red fill.
   const background = isDark ? colors.surfaceElevated : colors.text;
   const foreground = isDark ? colors.text : colors.background;
@@ -62,10 +49,9 @@ export function ToastHost({
   useEffect(() => {
     reducedRef.current = reduced;
   }, [reduced]);
-  const toastId = toast?.id ?? null;
   useEffect(() => {
     dragY.set(0);
-  }, [toastId, dragY]);
+  }, [toast.id, dragY]);
 
   // Gesture builder registers touch callbacks; reducedRef is read only during touch events.
   /* eslint-disable react-hooks/refs */
@@ -95,6 +81,81 @@ export function ToastHost({
     opacity: interpolate(dragY.value, [0, 64], [1, 0.35], Extrapolation.CLAMP),
   }));
 
+  return (
+    <Animated.View
+      entering={reduced ? undefined : FadeInDown.duration(180)}
+      exiting={reduced ? undefined : FadeOutDown.duration(160)}
+      style={styles.toastOuter}>
+      <GestureDetector gesture={swipeDismiss}>
+        <Animated.View
+          accessibilityLiveRegion="polite"
+          accessibilityRole="alert"
+          style={[
+            styles.toast,
+            { backgroundColor: background },
+            isDark && { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+            elevation(colors, 2),
+            dragStyle,
+          ]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${toast.message}, 닫기`}
+            onPress={dismissToast}
+            style={({ pressed }) => [styles.messageHit, pressed && styles.messagePressed]}>
+            {isError ? <Feather name="alert-circle" size={18} color={colors.danger} /> : null}
+            <Text style={[type.small as TextStyle, { color: foreground, flex: 1 }]} numberOfLines={2}>
+              {toast.message}
+            </Text>
+          </Pressable>
+          {toast.actionLabel ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={toast.actionLabel}
+              hitSlop={8}
+              onPress={() => { if (!triggerActiveToastAction()) dismissToast(); }}
+              style={({ pressed }) => [
+                styles.actionPill,
+                isDark
+                  ? { backgroundColor: pressed ? colors.border : colors.surfaceMuted }
+                  : {
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: colors.border,
+                    backgroundColor: pressed ? colors.textMuted : 'transparent',
+                  },
+              ]}>
+              <Text style={[type.smallStrong as TextStyle, { color: isDark ? colors.accentText : colors.background }]}>
+                {toast.actionLabel}
+              </Text>
+            </Pressable>
+          ) : null}
+        </Animated.View>
+      </GestureDetector>
+    </Animated.View>
+  );
+}
+
+/**
+ * Renders the toast from `lib/toast` when this is the top-most mounted host (the root one, or the one inside the
+ * open Sheet), so a toast is never hidden under a sheet and never shows twice.
+ */
+export function ToastHost({
+  bottomOffset = 0,
+  bottomInset = 0,
+  rightInset = 0,
+  leftInset = 0,
+}: {
+  bottomOffset?: number;
+  bottomInset?: number;
+  rightInset?: number;
+  leftInset?: number;
+}) {
+  const insets = useSafeAreaInsets();
+  const [hostId] = useState(newToastHostId);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const snapshot = useSyncExternalStore(subscribeToastStore, getToastSnapshot, getToastSnapshot);
+  useEffect(() => registerToastHost(hostId), [hostId]);
+
+  const toast = snapshot.hostId === hostId ? snapshot.toast : null;
   const bottom = Math.max(insets.bottom + bottomOffset + bottomInset, keyboardHeight) + space.lg;
 
   return (
@@ -102,56 +163,10 @@ export function ToastHost({
       pointerEvents="box-none"
       style={[styles.wrap, { bottom, left: space.lg + leftInset, right: space.lg + rightInset }]}>
       {toast ? (
-        <Animated.View
-          key={toast.id}
-          entering={reduced ? undefined : FadeInDown.duration(180)}
-          exiting={reduced ? undefined : FadeOutDown.duration(160)}
-          style={styles.toastOuter}>
-          <GestureDetector gesture={swipeDismiss}>
-            <Animated.View
-              accessibilityLiveRegion="polite"
-              accessibilityRole="alert"
-              style={[
-                styles.toast,
-                { backgroundColor: background },
-                isDark && { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-                elevation(colors, 2),
-                dragStyle,
-              ]}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${toast.message}, 닫기`}
-                onPress={dismissToast}
-                style={({ pressed }) => [styles.messageHit, pressed && styles.messagePressed]}>
-                {isError ? <Feather name="alert-circle" size={18} color={colors.danger} /> : null}
-                <Text style={[type.small as TextStyle, { color: foreground, flex: 1 }]} numberOfLines={2}>
-                  {toast.message}
-                </Text>
-              </Pressable>
-              {toast.actionLabel ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={toast.actionLabel}
-                  hitSlop={8}
-                  onPress={() => { if (!triggerActiveToastAction()) dismissToast(); }}
-                  style={({ pressed }) => [
-                    styles.actionPill,
-                    isDark
-                      ? { backgroundColor: pressed ? colors.border : colors.surfaceMuted }
-                      : {
-                        borderWidth: StyleSheet.hairlineWidth,
-                        borderColor: colors.border,
-                        backgroundColor: pressed ? colors.textMuted : 'transparent',
-                      },
-                  ]}>
-                  <Text style={[type.smallStrong as TextStyle, { color: isDark ? colors.accentText : colors.background }]}>
-                    {toast.actionLabel}
-                  </Text>
-                </Pressable>
-              ) : null}
-            </Animated.View>
-          </GestureDetector>
-        </Animated.View>
+        <>
+          <ToastKeyboardTracker onHeight={setKeyboardHeight} />
+          <ToastCard key={toast.id} toast={toast} />
+        </>
       ) : null}
     </View>
   );

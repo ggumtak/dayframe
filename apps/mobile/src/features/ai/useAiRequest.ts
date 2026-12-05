@@ -20,6 +20,7 @@ interface AiChannelEntry<T = unknown> {
 }
 
 const IDLE_STATE: AiRequestState<never> = Object.freeze({ status: 'idle' });
+const MAX_CACHED_CHANNELS = 50;
 const channels = new Map<string, AiChannelEntry>();
 const globalListeners = new Set<() => void>();
 
@@ -30,12 +31,27 @@ const STATUS_PRIORITY: Record<AiRequestStatus, number> = {
   loading: 3,
 };
 
+function evictOverflowChannels(): void {
+  if (channels.size <= MAX_CACHED_CHANNELS) return;
+  for (const [key, entry] of channels) {
+    if (channels.size <= MAX_CACHED_CHANNELS) break;
+    if (entry.controller === null && entry.state.status !== 'loading' && entry.listeners.size === 0) {
+      channels.delete(key);
+    }
+  }
+}
+
 function getOrCreateChannel<T>(channelKey: string): AiChannelEntry<T> {
   let entry = channels.get(channelKey);
-  if (!entry) {
-    entry = { state: IDLE_STATE, controller: null, listeners: new Set() };
+  if (entry) {
+    // Refresh LRU recency.
+    channels.delete(channelKey);
     channels.set(channelKey, entry);
+    return entry as AiChannelEntry<T>;
   }
+  entry = { state: IDLE_STATE, controller: null, listeners: new Set() };
+  channels.set(channelKey, entry);
+  evictOverflowChannels();
   return entry as AiChannelEntry<T>;
 }
 
@@ -48,7 +64,9 @@ function emitChannel<T>(entry: AiChannelEntry<T>, next: AiRequestState<T>): void
 function pruneIfIdle(channelKey: string, entry: AiChannelEntry): void {
   if (entry.state.status === 'idle' && entry.controller === null && entry.listeners.size === 0) {
     channels.delete(channelKey);
+    return;
   }
+  evictOverflowChannels();
 }
 
 /**

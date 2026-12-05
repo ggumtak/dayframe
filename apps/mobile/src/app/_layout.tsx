@@ -9,7 +9,7 @@ import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -21,7 +21,6 @@ import { persistOptions, queryClient, resumeWrites, useWritesStalled } from '@/d
 import { SessionProvider, useSession } from '@/data/session';
 import { CrashScreen } from '@/features/diagnostics/CrashScreen';
 import { installGlobalErrorHandlers } from '@/features/diagnostics/errorLog';
-import { preloadDiaryStores } from '@/features/diary/store';
 import { useDrawerOpen } from '@/features/drawer';
 import { FocusLiveNotificationBridge, FocusLiveTopBar, FocusPillDismissZone, useFocusTopBarVisible } from '@/features/focus/FocusLiveTopBar';
 import { PomodoroBreakPopup } from '@/features/focus/PomodoroBreakPopup';
@@ -44,8 +43,14 @@ const TASK_TOOLBAR_HEIGHT = 52;
 const BATCH_BAR_CLEARANCE = 116;
 const TAB_STATUS_BANNER_HEIGHT = 24;
 
+const subscribeOnline = (notify: () => void) => onlineManager.subscribe(notify);
+const getOnlineSnapshot = () => onlineManager.isOnline();
+const getOnlineServerSnapshot = () => true;
+const handlePersistSuccess = () => {
+  void resumeWrites();
+};
+
 installGlobalErrorHandlers();
-preloadDiaryStores();
 purgeRetiredRecords();
 void SplashScreen.preventAutoHideAsync();
 keepPhonesPortrait();
@@ -53,8 +58,12 @@ if (process.env.EXPO_PUBLIC_SELF_CHECK === '1') runSelfCheck();
 
 function Routes({ signedIn }: { signedIn: boolean }) {
   const { colors } = useTheme();
+  const screenOptions = useMemo(
+    () => ({ headerShown: false, contentStyle: { backgroundColor: colors.background } }),
+    [colors.background],
+  );
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+    <Stack screenOptions={screenOptions}>
       <Stack.Protected guard={signedIn}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="task/[id]" />
@@ -128,11 +137,7 @@ function SignedInToast() {
   const drawerOpen = useDrawerOpen();
   const segments = useSegments() as readonly string[];
   const { column, twoPane } = useLayout();
-  const online = useSyncExternalStore(
-    (notify) => onlineManager.subscribe(notify),
-    () => onlineManager.isOnline(),
-    () => true,
-  );
+  const online = useSyncExternalStore(subscribeOnline, getOnlineSnapshot, getOnlineServerSnapshot);
   const stalled = useWritesStalled();
   const inTabs = segments[0] === '(tabs)';
   const onTodayTab = inTabs && (segments[1] === undefined || segments[1] === 'index');
@@ -172,6 +177,21 @@ function App() {
     if (!isLoading) void SplashScreen.hideAsync();
   }, [isLoading]);
 
+  const navTheme = useMemo(() => {
+    const base = isDark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        background: colors.background,
+        card: colors.surface,
+        text: colors.text,
+        border: colors.border,
+        primary: colors.accent,
+      },
+    };
+  }, [isDark, colors.background, colors.surface, colors.text, colors.border, colors.accent]);
+
   if (!isConfigured) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -184,10 +204,8 @@ function App() {
   if (isLoading) return <View style={{ flex: 1, backgroundColor: colors.background }} />;
 
   const signedIn = !!account;
-  const base = isDark ? DarkTheme : DefaultTheme;
   return (
-    <NavigationTheme
-      value={{ ...base, colors: { ...base.colors, background: colors.background, card: colors.surface, text: colors.text, border: colors.border, primary: colors.accent } }}>
+    <NavigationTheme value={navTheme}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <UpdateProvider>
         {signedIn ? (
@@ -222,7 +240,7 @@ export default function RootLayout() {
             <ThemeProvider>
               <PersistQueryClientProvider
                 client={queryClient} persistOptions={persistOptions}
-                onSuccess={() => void resumeWrites()}>
+                onSuccess={handlePersistSuccess}>
                 <SessionProvider>
                   <App />
                 </SessionProvider>

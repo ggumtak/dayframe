@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Divider, Icon, IconButton, Sheet, Txt } from '@/components/ui';
 import { weekdayOrder, weekdayShortName } from '@/features/habits/schedule';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { deviceTimeZone, logicalToday, type PlainDate, Temporal, weekdayLabels } from '@/lib/dates';
+import { useLogicalTodayKey } from '@/lib/clock';
+import { type PlainDate, Temporal, weekdayLabels } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { leadingBlanks } from '@/lib/yearView';
@@ -21,7 +22,9 @@ import {
   dayKindIcon,
   dayKindLabel,
   dayKindOn,
+  type DayKindOption,
   dayKindShortLabel,
+  hiddenBuiltinOptions,
   isoWeekday,
   KEEP_PAST_DAYS,
   MAX_CUSTOM_DAY_KINDS,
@@ -30,32 +33,40 @@ import {
   otherDayKind,
   weekdayKind,
 } from './model';
-import { addCustomDayKind, dayTypes, removeCustomDayKind, setDayKind, setWeekdayKind } from './store';
+import { addCustomDayKind, dayTypes, removeDayKind, restoreBuiltinDayKind, setDayKind, setWeekdayKind } from './store';
 
 /**
  * 요일별 기본 하루 유형: with built-in 출근/쉬는 날 only, seven chips toggle work vs rest;
- * when custom categories exist, each chip shows its assigned short label and cycles across all categories.
+ * when custom categories exist or built-ins were removed, each chip shows its assigned short label and cycles across active categories.
  */
 export function WorkWeekPicker() {
   const { startOfWeek } = usePersonalPrefs();
-  const { week, custom } = dayTypes.useValue();
-  const hasCustom = custom.length > 0;
+  const { week, custom, hiddenBuiltins } = dayTypes.useValue();
+  const options = allDayKinds(custom, hiddenBuiltins);
+  const hasBuiltinsOnly = custom.length === 0 && (hiddenBuiltins?.length ?? 0) === 0;
+  if (options.length === 0) {
+    return <Txt variant="small" tone="muted">활성화된 하루 유형이 없어요.</Txt>;
+  }
   return (
     <View style={styles.week}>
       {weekdayOrder(startOfWeek).map((weekday) => {
-        const kind = weekdayKind(weekday, week, custom);
-        const label = dayKindLabel(kind, custom);
-        const short = dayKindShortLabel(kind, custom);
-        const selected = hasCustom ? kind !== 'rest' : kind === 'work';
+        const kind = weekdayKind(weekday, week, custom, hiddenBuiltins);
+        const label = dayKindLabel(kind, custom, hiddenBuiltins);
+        const short = dayKindShortLabel(kind, custom, hiddenBuiltins);
+        const selected = hasBuiltinsOnly ? kind === 'work' : (options.length > 1 ? kind !== 'rest' : true);
         return (
           <Chip
             key={weekday}
-            label={hasCustom ? `${weekdayShortName(weekday)} · ${short}` : weekdayShortName(weekday)}
+            label={hasBuiltinsOnly ? weekdayShortName(weekday) : `${weekdayShortName(weekday)} · ${short}`}
             selected={selected}
             accessibilityLabel={`${weekdayShortName(weekday)}요일 ${label}`}
             onPress={() => {
+              if (options.length <= 1) return;
               haptic.tap();
-              setWeekdayKind(weekday, hasCustom ? nextDayKind(kind, custom) : kind === 'work' ? 'rest' : 'work');
+              setWeekdayKind(
+                weekday,
+                hasBuiltinsOnly ? (kind === 'work' ? 'rest' : 'work') : nextDayKind(kind, custom, hiddenBuiltins),
+              );
             }} />
         );
       })}
@@ -64,8 +75,8 @@ export function WorkWeekPicker() {
 }
 
 /**
- * 하루 유형 관리: lets the owner create and delete custom day categories (e.g. 짱, 주간, 비번) alongside
- * the built-in 출근하는 날 / 쉬는 날. Permanent delete asks via ConfirmSheet and cleans up dates, weekdays, and habits.
+ * 하루 유형 관리: lets the owner create and delete any day category (including built-in 출근하는 날 / 쉬는 날
+ * and custom categories like 짱, 주간, 비번). Deleted built-ins can be restored in one tap or by re-adding their name.
  */
 export function DayKindManageSheet({
   visible,
@@ -78,16 +89,40 @@ export function DayKindManageSheet({
   onCreated?: (created: CustomDayKind) => void;
   onDeleted?: (id: string) => void;
 }) {
+  if (!visible) return null;
+  return (
+    <DayKindManageSheetInner
+      visible={visible}
+      onClose={onClose}
+      onCreated={onCreated}
+      onDeleted={onDeleted}
+    />
+  );
+}
+
+function DayKindManageSheetInner({
+  visible,
+  onClose,
+  onCreated,
+  onDeleted,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  onCreated?: (created: CustomDayKind) => void;
+  onDeleted?: (id: string) => void;
+}) {
   const { colors } = useTheme();
   const { height: windowHeight } = useWindowDimensions();
-  const { custom } = dayTypes.useValue();
-  const options = allDayKinds(custom);
+  const { custom, hiddenBuiltins } = dayTypes.useValue();
+  const options = allDayKinds(custom, hiddenBuiltins);
+  const hiddenOptions = hiddenBuiltinOptions(hiddenBuiltins);
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<DayKindIcon>('shield');
-  const [deleteTarget, setDeleteTarget] = useState<CustomDayKind | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DayKindOption | null>(null);
 
   const trimmed = name.trim();
-  const canAdd = trimmed.length > 0 && custom.length < MAX_CUSTOM_DAY_KINDS;
+  const matchesHiddenBuiltin = hiddenOptions.some((opt) => trimmed === opt.label || trimmed === opt.shortLabel);
+  const canAdd = trimmed.length > 0 && (matchesHiddenBuiltin || custom.length < MAX_CUSTOM_DAY_KINDS);
 
   const handleAdd = () => {
     if (!trimmed) return;
@@ -96,7 +131,9 @@ export function DayKindManageSheet({
       haptic.success();
       setName('');
       onCreated?.(result.created);
-      showToast(`‘${result.created.label}’ 유형을 추가했어요.`);
+      showToast(result.restoredBuiltin
+        ? `‘${result.created.label}’ 유형을 다시 추가했어요.`
+        : `‘${result.created.label}’ 유형을 추가했어요.`);
       return;
     }
     haptic.light();
@@ -113,17 +150,19 @@ export function DayKindManageSheet({
         <ScrollView
           keyboardShouldPersistTaps="handled"
           style={{ maxHeight: Math.min(300, Math.round(windowHeight * 0.38)) }}>
-          {options.map((opt, idx) => (
-            <View key={opt.id}>
-              {idx > 0 ? <Divider /> : null}
-              <View style={styles.manageRow}>
-                <View style={[styles.manageIconBadge, { backgroundColor: colors.surfaceMuted }]}>
-                  <Icon name={opt.icon} size={15} color={colors.textMuted} />
-                </View>
-                <Txt variant="body" style={{ flex: 1 }} numberOfLines={1}>{opt.label}</Txt>
-                {opt.builtin ? (
-                  <Txt variant="caption" tone="faint">기본</Txt>
-                ) : (
+          {options.length === 0 ? (
+            <View style={styles.emptyManage}>
+              <Txt variant="small" tone="muted">활성화된 하루 유형이 없어요. 아래에서 새 유형을 추가하거나 기본 유형을 되살릴 수 있어요.</Txt>
+            </View>
+          ) : (
+            options.map((opt, idx) => (
+              <View key={opt.id}>
+                {idx > 0 ? <Divider /> : null}
+                <View style={styles.manageRow}>
+                  <View style={[styles.manageIconBadge, { backgroundColor: colors.surfaceMuted }]}>
+                    <Icon name={opt.icon} size={15} color={colors.textMuted} />
+                  </View>
+                  <Txt variant="body" style={{ flex: 1 }} numberOfLines={1}>{opt.label}</Txt>
                   <IconButton
                     name="trash-2"
                     label={`${opt.label} 삭제`}
@@ -131,15 +170,35 @@ export function DayKindManageSheet({
                     color={colors.textMuted}
                     onPress={() => {
                       haptic.tap();
-                      const match = custom.find((item) => item.id === opt.id);
-                      if (match) setDeleteTarget(match);
+                      setDeleteTarget(opt);
                     }}
                   />
-                )}
+                </View>
               </View>
-            </View>
-          ))}
+            ))
+          )}
         </ScrollView>
+
+        {hiddenOptions.length > 0 ? (
+          <View style={styles.restoreBlock}>
+            <Txt variant="caption" tone="muted">삭제한 기본 유형 다시 추가</Txt>
+            <View style={styles.restoreRow}>
+              {hiddenOptions.map((opt) => (
+                <Chip
+                  key={opt.id}
+                  label={`${opt.label} 복원`}
+                  icon={opt.icon}
+                  accessibilityLabel={`${opt.label} 다시 추가`}
+                  onPress={() => {
+                    haptic.success();
+                    restoreBuiltinDayKind(opt.id as 'work' | 'rest');
+                    showToast(`‘${opt.label}’ 유형을 다시 추가했어요.`);
+                  }}
+                />
+              ))}
+            </View>
+          </View>
+        ) : null}
 
         <Divider style={{ marginVertical: space.sm }} />
 
@@ -197,12 +256,14 @@ export function DayKindManageSheet({
       <ConfirmSheet
         visible={!!deleteTarget}
         title={deleteTarget ? `‘${deleteTarget.label}’ 유형을 삭제할까요?` : ''}
-        message="이 유형으로 지정된 날짜는 요일 기본값으로 돌아가고, 연결된 습관은 모든 날로 바뀝니다."
+        message={deleteTarget?.builtin
+          ? '이 유형으로 지정된 날짜와 요일 설정이 정리되고, 연결된 습관은 모든 날로 바뀝니다. 원하면 언제든 다시 추가할 수 있어요.'
+          : '이 유형으로 지정된 날짜는 요일 기본값으로 돌아가고, 연결된 습관은 모든 날로 바뀝니다.'}
         onConfirm={() => {
           if (!deleteTarget) return;
           const id = deleteTarget.id;
           const label = deleteTarget.label;
-          removeCustomDayKind(id);
+          removeDayKind(id);
           onDeleted?.(id);
           setDeleteTarget(null);
           haptic.medium();
@@ -217,49 +278,62 @@ export function DayKindManageSheet({
 /**
  * 날짜별 하루 유형 달력:
  * - With built-in 출근/쉬는 날 only: a tap flips the date between work and rest.
- * - With custom categories (e.g. 짱 · 주간 · 비번): select a category brush at the top and tap dates to paint them
+ * - With custom categories or modified built-ins: select a category brush at the top and tap dates to paint them
  *   (tapping a date that already wears the selected brush clears it back to its weekday default).
  */
 export function DayKindCalendarSheet({ visible, onClose, initial }: { visible: boolean; onClose: () => void; initial?: PlainDate }) {
+  if (!visible) return null;
+  return <DayKindCalendarSheetInner visible={visible} onClose={onClose} initial={initial} />;
+}
+
+function DayKindCalendarSheetInner({ visible, onClose, initial }: { visible: boolean; onClose: () => void; initial?: PlainDate }) {
   const { colors } = useTheme();
   const { startOfWeek, dayStartHour } = usePersonalPrefs();
   const state = dayTypes.useValue();
-  const options = allDayKinds(state.custom);
-  const hasCustom = state.custom.length > 0;
-  const today = logicalToday(deviceTimeZone(), dayStartHour);
-  const todayMonth = today.toPlainYearMonth();
-  const oldestEditable = today.subtract({ days: KEEP_PAST_DAYS });
-  const oldestMonth = oldestEditable.toPlainYearMonth();
+  const options = allDayKinds(state.custom, state.hiddenBuiltins);
+  const hasBuiltinsOnly = state.custom.length === 0 && (state.hiddenBuiltins?.length ?? 0) === 0;
+  const useBrushMode = !hasBuiltinsOnly && options.length > 0;
+  const todayIso = useLogicalTodayKey(dayStartHour);
+  const today = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
+  const todayMonth = useMemo(() => today.toPlainYearMonth(), [today]);
+  const oldestEditable = useMemo(() => today.subtract({ days: KEEP_PAST_DAYS }), [today]);
+  const oldestMonth = useMemo(() => oldestEditable.toPlainYearMonth(), [oldestEditable]);
+  const initialIso = initial?.toString();
   const [month, setMonth] = useState(() => (initial ?? today).toPlainYearMonth());
-  const [brush, setBrush] = useState<DayKind>(() => state.custom[0]?.id ?? 'work');
+  const [brush, setBrush] = useState<DayKind>(() => state.custom[0]?.id ?? options[0]?.id ?? 'work');
   const [manageOpen, setManageOpen] = useState(false);
   const prevVisibleRef = useRef(visible);
 
   useEffect(() => {
     if (visible && !prevVisibleRef.current) {
-      const target = (initial ?? today).toPlainYearMonth();
+      const target = (initialIso ? Temporal.PlainDate.from(initialIso) : today).toPlainYearMonth();
       setMonth(Temporal.PlainYearMonth.compare(target, oldestMonth) < 0 ? oldestMonth : target);
     }
     prevVisibleRef.current = visible;
-  }, [visible, initial, today, oldestMonth]);
+  }, [visible, initialIso, today, oldestMonth]);
 
-  const activeBrush: DayKind = options.some((opt) => opt.id === brush) ? brush : (state.custom[0]?.id ?? 'work');
+  const activeBrush: DayKind = options.some((opt) => opt.id === brush) ? brush : (options[0]?.id ?? '');
   const canPrev = Temporal.PlainYearMonth.compare(month, oldestMonth) > 0;
   const isCurrentMonth = month.equals(todayMonth);
   const customCount = Object.keys(state.kinds).length;
-  const first = month.toPlainDate({ day: 1 });
-  const blanks = leadingBlanks(month.year, month.month, startOfWeek);
-  const cells: (PlainDate | null)[] = [
-    ...Array.from({ length: blanks }, () => null),
-    ...Array.from({ length: month.daysInMonth }, (_, index) => first.add({ days: index })),
-  ];
-  while (cells.length % 7) cells.push(null);
-  const rows = Array.from({ length: cells.length / 7 }, (_, row) => cells.slice(row * 7, row * 7 + 7));
+  const monthKey = month.toString();
+  const rows = useMemo(() => {
+    const ym = Temporal.PlainYearMonth.from(monthKey);
+    const first = ym.toPlainDate({ day: 1 });
+    const blanks = leadingBlanks(ym.year, ym.month, startOfWeek);
+    const cells: (PlainDate | null)[] = [
+      ...Array.from({ length: blanks }, () => null),
+      ...Array.from({ length: ym.daysInMonth }, (_, index) => first.add({ days: index })),
+    ];
+    while (cells.length % 7) cells.push(null);
+    return Array.from({ length: cells.length / 7 }, (_, row) => cells.slice(row * 7, row * 7 + 7));
+  }, [monthKey, startOfWeek]);
+  const legendBuiltins = options.filter((opt) => opt.builtin);
 
   return (
     <>
-      <Sheet visible={visible} onClose={onClose} title={hasCustom ? '날짜별 하루 유형' : '날짜별 출근 · 쉬는 날'}>
-        {hasCustom ? (
+      <Sheet visible={visible} onClose={onClose} title={hasBuiltinsOnly ? '날짜별 출근 · 쉬는 날' : '날짜별 하루 유형'}>
+        {useBrushMode ? (
           <View style={styles.brushRow}>
             {options.map((opt) => (
               <Chip
@@ -277,112 +351,119 @@ export function DayKindCalendarSheet({ visible, onClose, initial }: { visible: b
           </View>
         ) : null}
 
-        <View style={styles.monthHead}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="이전 달"
-            accessibilityState={{ disabled: !canPrev }}
-            disabled={!canPrev}
-            hitSlop={8}
-            onPress={() => {
-              haptic.tap();
-              setMonth(month.subtract({ months: 1 }));
-            }}
-            style={({ pressed }) => [
-              styles.navBtn,
-              canPrev && pressed && { backgroundColor: colors.surfaceMuted },
-              !canPrev && styles.navBtnDisabled,
-            ]}>
-            <Icon name="chevron-left" size={22} color={canPrev ? colors.textMuted : colors.textFaint} />
-          </Pressable>
-          <View style={styles.monthCenter}>
-            <Txt variant="bodyStrong" accessibilityRole="header">{`${month.year}년 ${month.month}월`}</Txt>
-            {!isCurrentMonth ? (
+        {options.length === 0 ? (
+          <View style={styles.emptyManage}>
+            <Txt variant="small" tone="muted">활성화된 하루 유형이 없어요. 아래 ‘유형 추가 · 관리’에서 추가해 주세요.</Txt>
+          </View>
+        ) : (
+          <>
+            <View style={styles.monthHead}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="이번 달로 이동"
+                accessibilityLabel="이전 달"
+                accessibilityState={{ disabled: !canPrev }}
+                disabled={!canPrev}
                 hitSlop={8}
                 onPress={() => {
                   haptic.tap();
-                  setMonth(todayMonth);
+                  setMonth(month.subtract({ months: 1 }));
                 }}
-                style={({ pressed }) => [styles.todayBtn, { backgroundColor: colors.accentSoft, opacity: pressed ? 0.65 : 1 }]}>
-                <Txt variant="caption" tone="accent" style={{ fontWeight: '700' }}>오늘</Txt>
+                style={({ pressed }) => [
+                  styles.navBtn,
+                  canPrev && pressed && { backgroundColor: colors.surfaceMuted },
+                  !canPrev && styles.navBtnDisabled,
+                ]}>
+                <Icon name="chevron-left" size={22} color={canPrev ? colors.textMuted : colors.textFaint} />
               </Pressable>
-            ) : null}
-          </View>
-          <IconButton name="chevron-right" label="다음 달" onPress={() => setMonth(month.add({ months: 1 }))} color={colors.textMuted} />
-        </View>
-        <View style={styles.gridRow}>
-          {weekdayLabels(startOfWeek).map((name) => (
-            <Txt key={name} variant="caption" tone="faint" style={styles.weekdayName}>{name}</Txt>
-          ))}
-        </View>
-        {rows.map((row, index) => (
-          <View key={index} style={styles.gridRow}>
-            {row.map((date, column) => {
-              if (!date) return <View key={column} style={styles.cell} />;
-              const iso = date.toString();
-              const kind = dayKindOn(iso, state.kinds, state.week, state.custom);
-              const set = iso in state.kinds;
-              const isToday = Temporal.PlainDate.compare(date, today) === 0;
-              const tooOld = Temporal.PlainDate.compare(date, oldestEditable) < 0;
-              const label = dayKindLabel(kind, state.custom);
-              const badge = dayKindCellBadge(kind, state.custom);
-              return (
-                <Pressable
-                  key={column} accessibilityRole="button"
-                  accessibilityLabel={`${date.month}월 ${date.day}일 ${label}${tooOld ? ', 변경 불가' : set ? '' : ', 요일 기본값'}`}
-                  onPress={() => {
-                    if (tooOld) {
-                      haptic.light();
-                      showToast(`최근 ${KEEP_PAST_DAYS}일 이전 날짜는 변경할 수 없어요.`);
-                      return;
-                    }
-                    haptic.tap();
-                    const usual = weekdayKind(isoWeekday(iso), state.week, state.custom);
-                    if (hasCustom) {
-                      const next = kind === activeBrush ? null : (activeBrush === usual ? null : activeBrush);
-                      setDayKind(iso, next);
-                    } else {
-                      const next = otherDayKind(kind);
-                      setDayKind(iso, next === usual ? null : next);
-                    }
-                  }}
-                  style={({ pressed }) => [
-                    styles.cell,
-                    { backgroundColor: set ? colors.accentSoft : 'transparent', opacity: tooOld ? 0.35 : pressed ? 0.6 : 1 },
-                    isToday && { borderColor: colors.accent, borderWidth: 1 },
-                  ]}>
-                  <Txt variant="small" tone={tooOld ? 'faint' : set ? 'accent' : 'default'} tabular>{date.day}</Txt>
-                  {badge ? (
-                    <Txt variant="caption" tone={set ? 'accent' : 'faint'} numberOfLines={1} style={styles.cellBadge}>
-                      {badge}
-                    </Txt>
-                  ) : (
-                    <Icon
-                      name={dayKindIcon(kind, state.custom)} size={11}
-                      color={set ? colors.accentText : colors.textFaint} />
-                  )}
-                </Pressable>
-              );
-            })}
-          </View>
-        ))}
-        <View style={styles.legend}>
-          <View style={styles.legendItem}>
-            <Icon name="briefcase" size={12} color={colors.textFaint} />
-            <Txt variant="caption" tone="faint">출근</Txt>
-          </View>
-          <View style={styles.legendItem}>
-            <Icon name="coffee" size={12} color={colors.textFaint} />
-            <Txt variant="caption" tone="faint">쉬는 날</Txt>
-          </View>
-          <View style={styles.legendItem}>
-            <View style={[styles.legendSwatch, { backgroundColor: colors.accentSoft }]} />
-            <Txt variant="caption" tone="faint">직접 지정</Txt>
-          </View>
-        </View>
+              <View style={styles.monthCenter}>
+                <Txt variant="bodyStrong" accessibilityRole="header">{`${month.year}년 ${month.month}월`}</Txt>
+                {!isCurrentMonth ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="이번 달로 이동"
+                    hitSlop={8}
+                    onPress={() => {
+                      haptic.tap();
+                      setMonth(todayMonth);
+                    }}
+                    style={({ pressed }) => [styles.todayBtn, { backgroundColor: colors.accentSoft, opacity: pressed ? 0.65 : 1 }]}>
+                    <Txt variant="caption" tone="accent" style={{ fontWeight: '700' }}>오늘</Txt>
+                  </Pressable>
+                ) : null}
+              </View>
+              <IconButton name="chevron-right" label="다음 달" onPress={() => setMonth(month.add({ months: 1 }))} color={colors.textMuted} />
+            </View>
+            <View style={styles.gridRow}>
+              {weekdayLabels(startOfWeek).map((name) => (
+                <Txt key={name} variant="caption" tone="faint" style={styles.weekdayName}>{name}</Txt>
+              ))}
+            </View>
+            {rows.map((row, index) => (
+              <View key={index} style={styles.gridRow}>
+                {row.map((date, column) => {
+                  if (!date) return <View key={column} style={styles.cell} />;
+                  const iso = date.toString();
+                  const kind = dayKindOn(iso, state.kinds, state.week, state.custom, state.hiddenBuiltins);
+                  const set = iso in state.kinds;
+                  const isToday = iso === todayIso;
+                  const tooOld = iso < oldestEditable.toString();
+                  const label = dayKindLabel(kind, state.custom, state.hiddenBuiltins);
+                  const badge = dayKindCellBadge(kind, state.custom, state.hiddenBuiltins);
+                  return (
+                    <Pressable
+                      key={column} accessibilityRole="button"
+                      accessibilityLabel={`${date.month}월 ${date.day}일 ${label}${tooOld ? ', 변경 불가' : set ? '' : ', 요일 기본값'}`}
+                      onPress={() => {
+                        if (tooOld) {
+                          haptic.light();
+                          showToast(`최근 ${KEEP_PAST_DAYS}일 이전 날짜는 변경할 수 없어요.`);
+                          return;
+                        }
+                        if (options.length <= 1) return;
+                        haptic.tap();
+                        const usual = weekdayKind(isoWeekday(iso), state.week, state.custom, state.hiddenBuiltins);
+                        if (useBrushMode) {
+                          const next = kind === activeBrush ? null : (activeBrush === usual ? null : activeBrush);
+                          setDayKind(iso, next);
+                        } else {
+                          const next = otherDayKind(kind);
+                          setDayKind(iso, next === usual ? null : next);
+                        }
+                      }}
+                      style={({ pressed }) => [
+                        styles.cell,
+                        { backgroundColor: set ? colors.accentSoft : 'transparent', opacity: tooOld ? 0.35 : pressed ? 0.6 : 1 },
+                        isToday && { borderColor: colors.accent, borderWidth: 1 },
+                      ]}>
+                      <Txt variant="small" tone={tooOld ? 'faint' : set ? 'accent' : 'default'} tabular>{date.day}</Txt>
+                      {badge ? (
+                        <Txt variant="caption" tone={set ? 'accent' : 'faint'} numberOfLines={1} style={styles.cellBadge}>
+                          {badge}
+                        </Txt>
+                      ) : (
+                        <Icon
+                          name={dayKindIcon(kind, state.custom, state.hiddenBuiltins)} size={11}
+                          color={set ? colors.accentText : colors.textFaint} />
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))}
+            <View style={styles.legend}>
+              {legendBuiltins.map((opt) => (
+                <View key={opt.id} style={styles.legendItem}>
+                  <Icon name={opt.icon} size={12} color={colors.textFaint} />
+                  <Txt variant="caption" tone="faint">{opt.shortLabel}</Txt>
+                </View>
+              ))}
+              <View style={styles.legendItem}>
+                <View style={[styles.legendSwatch, { backgroundColor: colors.accentSoft }]} />
+                <Txt variant="caption" tone="faint">직접 지정</Txt>
+              </View>
+            </View>
+          </>
+        )}
         <View style={styles.footerActions}>
           <Button
             label="유형 추가 · 관리"
@@ -440,6 +521,9 @@ const styles = StyleSheet.create({
   footerBtn: { minHeight: 40 },
   manageRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.sm, minHeight: 44 },
   manageIconBadge: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  emptyManage: { paddingVertical: space.md },
+  restoreBlock: { gap: space.xs, marginTop: space.sm },
+  restoreRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   addBlock: { gap: space.sm },
   addInputRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   addInput: {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -34,6 +34,8 @@ const MARK_A11Y: Record<DayMark, string> = {
 
 const SWIPE_DISTANCE = 44;
 const SWIPE_FLICK_VELOCITY = 450;
+const MONTH_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+const FADE_IN_140 = FadeIn.duration(140);
 
 function NavButton({ name, label, disabled, onPress }: {
   name: IconName; label: string; disabled?: boolean; onPress: () => void;
@@ -54,7 +56,7 @@ function NavButton({ name, label, disabled, onPress }: {
 }
 
 /** A month grid respecting `startOfWeek` with horizontal swipe month navigation and optional workload density dots. */
-export function MonthCalendar({
+export const MonthCalendar = memo(function MonthCalendar({
   initial,
   month: shownMonth,
   selected,
@@ -114,6 +116,11 @@ export function MonthCalendar({
 
   const minMonth = useMemo(() => (min ? min.toPlainYearMonth() : null), [min]);
   const maxMonth = useMemo(() => (max ? max.toPlainYearMonth() : null), [max]);
+  const todayMonth = useMemo(() => today.toPlainYearMonth(), [today]);
+  const todayIso = useMemo(() => today.toString(), [today]);
+  const selectedIso = useMemo(() => selected?.toString() ?? null, [selected]);
+  const minIso = useMemo(() => min?.toString() ?? null, [min]);
+  const maxIso = useMemo(() => max?.toString() ?? null, [max]);
   const isMonthOutOfRange = useCallback((ym: Temporal.PlainYearMonth) => (
     (!!minMonth && Temporal.PlainYearMonth.compare(ym, minMonth) < 0)
     || (!!maxMonth && Temporal.PlainYearMonth.compare(ym, maxMonth) > 0)
@@ -132,10 +139,8 @@ export function MonthCalendar({
   const canNext = !maxMonth || Temporal.PlainYearMonth.compare(month, maxMonth) < 0;
   const canPrevYear = !minMonth || pickYear > minMonth.year;
   const canNextYear = !maxMonth || pickYear < maxMonth.year;
-  const todayMonth = today.toPlainYearMonth();
-  const isTodaySelected = !!selected && Temporal.PlainDate.compare(selected, today) === 0;
-  const isTodayInRange = (!min || Temporal.PlainDate.compare(today, min) >= 0)
-    && (!max || Temporal.PlainDate.compare(today, max) <= 0);
+  const isTodaySelected = selectedIso === todayIso;
+  const isTodayInRange = (!minIso || todayIso >= minIso) && (!maxIso || todayIso <= maxIso);
   const shouldSelectToday = selectTodayOnJump ?? (selected !== undefined);
   const showTodayButton = !isMonthOutOfRange(todayMonth)
     && (!month.equals(todayMonth) || (shouldSelectToday && isTodayInRange && !!selected && !isTodaySelected));
@@ -154,14 +159,21 @@ export function MonthCalendar({
     navRef.current = { month, canPrev, canNext, setMonth };
   });
 
-  const names = weekdayLabels(startOfWeek);
-  const first = month.toPlainDate({ day: 1 });
-  const blanks = leadingBlanks(month.year, month.month, startOfWeek);
-  const cells: (PlainDate | null)[] = [
-    ...Array.from({ length: blanks }, () => null),
-    ...Array.from({ length: month.daysInMonth }, (_, index) => first.add({ days: index })),
-  ];
-  while (cells.length % 7) cells.push(null);
+  const names = useMemo(() => weekdayLabels(startOfWeek), [startOfWeek]);
+  const monthKey = month.toString();
+  const cells = useMemo(() => {
+    const first = month.toPlainDate({ day: 1 });
+    const blanks = leadingBlanks(month.year, month.month, startOfWeek);
+    const list: ({ date: PlainDate; key: string } | null)[] = [
+      ...Array.from({ length: blanks }, () => null),
+      ...Array.from({ length: month.daysInMonth }, (_, index) => {
+        const date = first.add({ days: index });
+        return { date, key: date.toString() };
+      }),
+    ];
+    while (list.length % 7) list.push(null);
+    return list;
+  }, [month, startOfWeek]);
 
   // Gesture builder registers touch callbacks; navRef is read only during touch release.
   /* eslint-disable react-hooks/refs */
@@ -184,7 +196,7 @@ export function MonthCalendar({
   /* eslint-enable react-hooks/refs */
 
   const showDots = !!(dots || dotCounts || dayDots);
-  const entering = reduced ? undefined : FadeIn.duration(140);
+  const entering = reduced ? undefined : FADE_IN_140;
 
   return (
     <View style={styles.root}>
@@ -224,7 +236,7 @@ export function MonthCalendar({
             <NavButton name="chevron-right" label="다음 해" disabled={!canNextYear} onPress={() => setPickYear((y) => y + 1)} />
           </View>
           <View style={styles.months}>
-            {Array.from({ length: 12 }, (_, index) => index + 1).map((number) => {
+            {MONTH_NUMBERS.map((number) => {
               const candidate = Temporal.PlainYearMonth.from({ year: pickYear, month: number });
               const active = pickYear === month.year && number === month.month;
               const monthDisabled = isMonthOutOfRange(candidate);
@@ -265,17 +277,17 @@ export function MonthCalendar({
       </View>
       <GestureDetector gesture={swipeMonth}>
         <View collapsable={false}>
-          <Animated.View key={month.toString()} entering={entering}>
+          <Animated.View key={monthKey} entering={entering}>
             {Array.from({ length: cells.length / 7 }, (_, row) => (
               <View key={row} style={styles.week}>
-                {cells.slice(row * 7, row * 7 + 7).map((date, column) => {
-                  if (!date) return <View key={column} style={styles.cell} />;
-                  const key = date.toString();
+                {cells.slice(row * 7, row * 7 + 7).map((cell, column) => {
+                  if (!cell) return <View key={column} style={styles.cell} />;
+                  const { date, key } = cell;
                   const mark = marks?.get(key);
-                  const isSelected = !!selected && Temporal.PlainDate.compare(selected, date) === 0;
-                  const isToday = Temporal.PlainDate.compare(today, date) === 0;
-                  const disabled = (!onSelect && !onLongPress) || (!!min && Temporal.PlainDate.compare(date, min) < 0)
-                    || (!!max && Temporal.PlainDate.compare(date, max) > 0);
+                  const isSelected = selectedIso === key;
+                  const isToday = todayIso === key;
+                  const disabled = (!onSelect && !onLongPress) || (!!minIso && key < minIso)
+                    || (!!maxIso && key > maxIso);
                   // Habit marks unified with Heatmap: done = accent ring (selected is the only filled accent cell),
                   // partial = light accent ramp, frozen = soft accent wash + ramp outline, skipped = dashed neutral
                   // outline, missed = muted fill. Today keeps a solid ink ring and bold numerals.
@@ -387,7 +399,7 @@ export function MonthCalendar({
       </GestureDetector>
     </View>
   );
-}
+});
 
 /** Widest a day column grows: on a tablet the month stays a compact grid instead of spreading 36 dp dots apart. */
 const CELL_MAX = 76;

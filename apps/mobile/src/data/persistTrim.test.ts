@@ -42,3 +42,38 @@ test('an oversized cache drops habit logs, then the oldest queries, but never qu
   assert.deepEqual(out.clientState.queries.map((item) => item.queryKey[0]), ['tasks', 'tags']);
   assert.equal(out.clientState.mutations.length, 1);
 });
+
+test('focus sessions older than 90 days are trimmed while running sessions are always kept', () => {
+  const sessions = [
+    { id: 'recent', status: 'completed', started_at: '2026-11-20T09:00:00Z' },
+    { id: 'boundary', status: 'completed', started_at: '2026-08-30T00:00:00Z' },
+    { id: 'old-done', status: 'completed', started_at: '2026-08-29T23:59:59Z' },
+    { id: 'old-cancelled', status: 'cancelled', started_at: '2025-01-01T00:00:00Z' },
+    { id: 'old-running', status: 'running', started_at: '2025-01-01T00:00:00Z' },
+  ];
+  const out = read(serializePersistedClient(client([query(['focus-sessions'], sessions)]), '2026-11-28'));
+  const kept = (out.clientState.queries[0].state.data as { id: string }[]).map((s) => s.id);
+  assert.deepEqual(kept, ['recent', 'boundary', 'old-running']);
+});
+
+test('stale dated habit-stats queries keep only the newest through date per habit id', () => {
+  const queries = [
+    query(['habit-stats', 'h1', '2026-11-20'], { streak: 1 }),
+    query(['habit-stats', 'h1', '2026-11-28'], { streak: 9 }),
+    query(['habit-stats', 'h1', '2026-11-25'], { streak: 6 }),
+    query(['habit-stats', 'h2', '2026-11-26'], { streak: 3 }),
+    query(['habit-stats', 'h2', '2026-11-27'], { streak: 4 }),
+    query(['habit-stats', 'h3'], { streak: 2 }),
+    query(['tasks', 'open'], [{ id: 't1' }]),
+  ];
+  const out = read(serializePersistedClient(client(queries), '2026-11-28'));
+  assert.deepEqual(
+    out.clientState.queries.map((item) => item.queryKey),
+    [
+      ['habit-stats', 'h1', '2026-11-28'],
+      ['habit-stats', 'h2', '2026-11-27'],
+      ['habit-stats', 'h3'],
+      ['tasks', 'open'],
+    ],
+  );
+});

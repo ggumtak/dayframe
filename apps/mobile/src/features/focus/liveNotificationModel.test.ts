@@ -96,6 +96,21 @@ test('liveNotificationSyncKey stays stable across sub-bucket ticks so native not
   const keyB = liveNotificationSyncKey(buildFocusLivePayload({ ...base, nowMs: START + 5000 }));
   assert.equal(keyA, keyB);
   assert.equal(liveNotificationSyncKey(null), 'none');
+
+  const swBase = {
+    running: { id: 's2', started_at: new Date(START).toISOString(), planned_seconds: 28_800 },
+    activeMod: { pausedAt: null, pausedMs: 0, extraSeconds: 0 },
+    isRunningStopwatch: true,
+    activeMode: 'stopwatch' as const,
+    rest: null,
+    targetName: '스톱워치 집중',
+    accentColor: ACCENT,
+  };
+  const swA = liveNotificationSyncKey(buildFocusLivePayload({ ...swBase, nowMs: START + 1000 }));
+  const swB = liveNotificationSyncKey(buildFocusLivePayload({ ...swBase, nowMs: START + 15_000 }));
+  const swC = liveNotificationSyncKey(buildFocusLivePayload({ ...swBase, nowMs: START + 45_000 }));
+  assert.equal(swA, swB);
+  assert.equal(swB, swC);
 });
 
 test('buildFocusLivePayload shows linked target on breaks and respects autoNextFocus=false', () => {

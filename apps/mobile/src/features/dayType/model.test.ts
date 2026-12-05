@@ -6,9 +6,11 @@ import { Temporal } from '@js-temporal/polyfill';
 import { logicalToday } from '../../lib/dayMath.ts';
 import {
   allDayKinds, autoKey, dayKindCellBadge, dayKindLabel, dayKindOn, defaultDayKind, EMPTY_DAY_TYPE_STATE,
-  freezePlan, habitApplies, isoWeekday, KEEP_PAST_DAYS, nextDayKind, normalizeWeekdays, onWeekday,
-  parseDayTypeState, parseWeek, releaseDatesFromAuto, shiftDate, weekdayKind, withAddedCustomDayKind,
-  withDayKind, withRemovedCustomDayKind, withWeekdayKind,
+  freezePlan, habitApplies, habitDaysLabel, habitDaysList, habitDaysShortLabel, hiddenBuiltinOptions,
+  isoWeekday, KEEP_PAST_DAYS, nextDayKind, normalizeHabitDays, normalizeWeekdays, onWeekday,
+  parseDayTypeState, parseWeek, releaseDatesFromAuto, shiftDate, toggleHabitDay, weekdayKind,
+  withAddedCustomDayKind, withDayKind, withoutHabitDay, withRemovedCustomDayKind, withRemovedDayKind,
+  withRestoredBuiltinDayKind, withWeekdayKind,
 } from './model.ts';
 
 test('weekdays are work days until the owner says otherwise', () => {
@@ -202,4 +204,99 @@ test('custom day categories (e.g. 짱 · 주간 · 비번) can be created, parse
   assert.equal(afterDelete.kinds['2026-12-05'], 'c_jjang');
   assert.equal(afterDelete.week[1], undefined);
   assert.equal(dayKindOn('2026-12-06', afterDelete.kinds, afterDelete.week, afterDelete.custom), 'rest'); // Sunday default
+});
+
+test('built-in work and rest day kinds can be deleted, persisted, fall back safely, and restored', () => {
+  let state: typeof EMPTY_DAY_TYPE_STATE = {
+    kinds: { '2026-12-01': 'work', '2026-12-05': 'rest', '2026-12-06': 'c_jjang' },
+    auto: [],
+    week: { 1: 'work', 6: 'rest', 7: 'c_jjang' },
+    custom: [{ id: 'c_jjang', label: '짱', icon: 'shield' }],
+  };
+
+  // Delete built-in 'work': cleans work overrides/weekdays, keeps rest + custom, falls back weekdays to custom.
+  state = withRemovedDayKind(state, 'work');
+  assert.deepEqual(state.hiddenBuiltins, ['work']);
+  assert.equal(state.kinds['2026-12-01'], undefined);
+  assert.equal(state.kinds['2026-12-05'], 'rest');
+  assert.equal(state.week[1], undefined);
+  assert.deepEqual(allDayKinds(state.custom, state.hiddenBuiltins).map((o) => o.id), ['rest', 'c_jjang']);
+  assert.deepEqual(hiddenBuiltinOptions(state.hiddenBuiltins).map((o) => o.id), ['work']);
+  assert.equal(dayKindOn('2026-12-01', state.kinds, state.week, state.custom, state.hiddenBuiltins), 'c_jjang');
+  assert.equal(dayKindOn('2026-12-05', state.kinds, state.week, state.custom, state.hiddenBuiltins), 'rest');
+
+  // Round-trip through parseDayTypeState preserves hiddenBuiltins and drops hidden overrides.
+  const roundTripped = parseDayTypeState(JSON.stringify({
+    ...state,
+    kinds: { ...state.kinds, '2026-12-02': 'work' },
+  }));
+  assert.deepEqual(roundTripped.hiddenBuiltins, ['work']);
+  assert.equal(roundTripped.kinds['2026-12-02'], undefined);
+
+  // Delete built-in 'rest' too: only custom 'c_jjang' remains.
+  state = withRemovedDayKind(state, 'rest');
+  assert.deepEqual(state.hiddenBuiltins, ['work', 'rest']);
+  assert.deepEqual(allDayKinds(state.custom, state.hiddenBuiltins).map((o) => o.id), ['c_jjang']);
+  assert.equal(dayKindOn('2026-12-05', state.kinds, state.week, state.custom, state.hiddenBuiltins), 'c_jjang');
+
+  // Delete last custom too: 0 active kinds, empty string fallback, habitApplies stays safe (true).
+  const emptyActive = withRemovedDayKind(state, 'c_jjang');
+  assert.deepEqual(allDayKinds(emptyActive.custom, emptyActive.hiddenBuiltins), []);
+  assert.equal(dayKindOn('2026-12-05', emptyActive.kinds, emptyActive.week, emptyActive.custom, emptyActive.hiddenBuiltins), '');
+  assert.equal(habitApplies('c_jjang', ''), true);
+
+  // Typing a deleted built-in name in "새 유형 추가" restores it cleanly.
+  const restoredByTyping = withAddedCustomDayKind(state, { id: 'c_ignored', label: '출근하는 날' });
+  assert.equal(restoredByTyping.restoredBuiltin, 'work');
+  assert.deepEqual(restoredByTyping.state.hiddenBuiltins, ['rest']);
+
+  // Direct restore removes it from hiddenBuiltins cleanly.
+  const restoredAll = withRestoredBuiltinDayKind(restoredByTyping.state, 'rest');
+  assert.equal(restoredAll.hiddenBuiltins, undefined);
+  assert.deepEqual(allDayKinds(restoredAll.custom, restoredAll.hiddenBuiltins).map((o) => o.id), ['work', 'rest', 'c_jjang']);
+});
+
+test('multi-select HabitDays supports combining day kinds, toggling, formatting, freezing, and partial deletion', () => {
+  const custom = [
+    { id: 'c_jjang', label: '짱', icon: 'shield' as const },
+    { id: 'c_day', label: '주간', icon: 'sun' as const },
+    { id: 'c_off', label: '비번', icon: 'moon' as const },
+  ];
+  const activeIds = allDayKinds(custom, ['work', 'rest']).map((o) => o.id); // ['c_jjang', 'c_day', 'c_off']
+
+  // Toggle from everyday -> single -> multi -> all active (= everyday) -> single -> everyday.
+  let days = toggleHabitDay(undefined, 'c_jjang', activeIds);
+  assert.equal(days, 'c_jjang');
+  days = toggleHabitDay(days, 'c_day', activeIds);
+  assert.deepEqual(days, ['c_jjang', 'c_day']);
+  assert.equal(habitApplies(days, 'c_jjang'), true);
+  assert.equal(habitApplies(days, 'c_day'), true);
+  assert.equal(habitApplies(days, 'c_off'), false);
+  assert.equal(habitDaysLabel(days, custom, ['work', 'rest']), '짱 · 주간');
+  assert.equal(habitDaysShortLabel(days, custom, ['work', 'rest']), '짱 · 주간');
+
+  // Selecting the last remaining active kind collapses to undefined (모든 날).
+  assert.equal(toggleHabitDay(days, 'c_off', activeIds), undefined);
+  // Toggling one off returns single-string representation.
+  assert.equal(toggleHabitDay(days, 'c_day', activeIds), 'c_jjang');
+  assert.equal(toggleHabitDay('c_jjang', 'c_jjang', activeIds), undefined);
+
+  // Removing a deleted kind preserves the remaining selected kind(s).
+  assert.equal(withoutHabitDay(['c_jjang', 'c_day'], 'c_day'), 'c_jjang');
+  assert.deepEqual(withoutHabitDay(['c_jjang', 'c_day', 'c_off'], 'c_day'), ['c_jjang', 'c_off']);
+  assert.equal(withoutHabitDay('c_day', 'c_day'), undefined);
+
+  // normalizeHabitDays deduplicates and filters invalid entries.
+  assert.equal(normalizeHabitDays(['c_jjang', 'c_jjang']), 'c_jjang');
+  assert.deepEqual(habitDaysList(['c_jjang', 'c_day', 'c_jjang']), ['c_jjang', 'c_day']);
+
+  // freezePlan respects multi-select HabitDays: freezes only on days outside the selected set.
+  const plan = freezePlan(
+    [{ id: 'h1', cadence: 'daily', start_date: '2026-12-01', days: ['c_jjang', 'c_day'] }],
+    ['2026-12-05', '2026-12-06', '2026-12-07'],
+    (d) => (d === '2026-12-05' ? 'c_jjang' : d === '2026-12-06' ? 'c_day' : 'c_off'),
+    () => undefined,
+    new Set(),
+  );
+  assert.deepEqual(plan.freeze, [{ habitId: 'h1', date: '2026-12-07' }]);
 });

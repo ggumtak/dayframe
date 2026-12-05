@@ -19,8 +19,8 @@ import { INSIGHT_KIND_LABEL, sortInsights } from '@/features/insights/model';
 import { insights } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { useMinute } from '@/lib/clock';
-import { deviceTimeZone, logicalToday, Temporal } from '@/lib/dates';
+import { useLogicalTodayKey } from '@/lib/clock';
+import { deviceTimeZone, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { usePersistentState } from '@/lib/persist';
 import { useTabScrollTop } from '@/lib/tabScroll';
@@ -57,14 +57,10 @@ export default function DiaryTab() {
   const thoughtActionsRef = useRef<ThoughtDiaryActions | null>(null);
   const mistakeFlushRef = useRef<(() => void) | null>(null);
 
-  // Minute tick ensures the quiet top-right date and current Saturday automatically roll over at midnight / dayStartHour.
-  const minute = useMinute();
+  // Day rollover hook ensures the quiet top-right date and current Saturday automatically roll over at midnight / dayStartHour.
   const timeZone = deviceTimeZone();
-  const today = useMemo(
-    () => logicalToday(timeZone, prefs.dayStartHour, Temporal.Instant.fromEpochMilliseconds(minute * 60_000)),
-    [timeZone, prefs.dayStartHour, minute],
-  );
-  const todayIso = today.toString();
+  const todayIso = useLogicalTodayKey(prefs.dayStartHour, timeZone);
+  const today = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
   const currentWeekSatIso = useMemo(() => weekSaturdayFor(today).toString(), [today]);
 
   // Honor deep links from CommandPalette or external navigation (e.g. /diary?date=2026-01-15 or /diary?section=mistake&at=...),
@@ -316,129 +312,131 @@ export default function DiaryTab() {
 
       {/* Header "더 보기" Sheet */}
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title="일기">
-        {activeSection === 'thought' ? (
-          <>
-            <Row
-              icon="calendar"
-              label="날짜 선택"
-              onPress={() => {
-                setMenuOpen(false);
-                setCalendarOpen(true);
-              }}
-            />
-            <Row
-              icon="search"
-              label="일기 검색"
-              onPress={() => {
-                setMenuOpen(false);
-                setSearchOpen(true);
-              }}
-            />
-            {targetDiaryDateIso !== todayIso || !isViewingToday ? (
-              <Row
-                icon="sun"
-                label="오늘로 이동"
-                onPress={() => {
-                  setMenuOpen(false);
-                  thoughtActionsRef.current?.flush();
-                  handleReturnToday();
-                  thoughtActionsRef.current?.scrollToDate(todayIso);
-                }}
-              />
-            ) : null}
-            {hasCurrentDiary ? (
-              <Row
-                icon="copy"
-                label="본문 복사"
-                onPress={() => {
-                  setMenuOpen(false);
-                  thoughtActionsRef.current?.flush();
-                  const content = getDiaryMap()[targetDiaryDateIso]?.content ?? '';
-                  void copyText(content, '일기를 복사했습니다.');
-                }}
-              />
-            ) : null}
-            {hasCurrentDiaryEntry ? (
-              <>
-                <Divider />
-                <Row
-                  icon="trash-2"
-                  label="이 날짜 일기 삭제"
-                  tone="danger"
-                  onPress={() => {
-                    setMenuOpen(false);
-                    setDeleteTargetDateIso(targetDiaryDateIso);
-                  }}
-                />
-              </>
-            ) : null}
-          </>
-        ) : activeSection === 'insight' ? (
-          <>
-            {insightSelecting || insightCount > 0 ? (
-              <Row
-                icon="check-square"
-                label={insightSelecting ? '선택 취소' : '여러 개 선택'}
-                onPress={() => {
-                  setMenuOpen(false);
-                  haptic.tap();
-                  setInsightSelecting((prev) => !prev);
-                }}
-              />
-            ) : null}
-            {insightCount > 0 ? (
-              <Row
-                icon="copy"
-                label="깨달음 전체 복사"
-                onPress={() => {
-                  setMenuOpen(false);
-                  const text = sortInsights(insights.get())
-                    .map(item => `[${INSIGHT_KIND_LABEL[item.kind]}] ${item.text}`).join('\n\n');
-                  void copyText(text || '기록 없음', '깨달음을 복사했습니다.');
-                }}
-              />
-            ) : null}
-          </>
-        ) : (
-          <>
-            {activeWeekEntries.length > 0 ? (
-              <Row
-                icon="refresh-cw"
-                label="AI로 다시 정리"
-                onPress={() => {
-                  setMenuOpen(false);
-                  void organizeWeekWithSonnet(activeWeekSatIso, { silent: false });
-                }}
-              />
-            ) : null}
-            {!isViewingCurrentWeek ? (
+        {menuOpen ? (
+          activeSection === 'thought' ? (
+            <>
               <Row
                 icon="calendar"
-                label="이번 주로 이동"
+                label="날짜 선택"
                 onPress={() => {
                   setMenuOpen(false);
-                  mistakeFlushRef.current?.();
-                  setPinnedWeekSatIso(null);
+                  setCalendarOpen(true);
                 }}
               />
-            ) : null}
-            {activeWeekEntries.length > 0 ? (
               <Row
-                icon="copy"
-                label="복습 내용 복사"
+                icon="search"
+                label="일기 검색"
                 onPress={() => {
                   setMenuOpen(false);
-                  mistakeFlushRef.current?.();
-                  const freshStore = getMistakeStore();
-                  const freshEntries = mistakesForWeek(freshStore, activeWeekSatIso);
-                  const sat = parsePlainDate(activeWeekSatIso) ?? weekSaturdayFor(today);
-                  const text = buildSaturdayReviewCopyText(sat, freshEntries, freshStore.reviews[activeWeekSatIso]);
-                  void copyText(text, '실수노트를 복사했습니다.');
+                  setSearchOpen(true);
                 }}
               />
-            ) : null}
-          </>
-        )}
+              {targetDiaryDateIso !== todayIso || !isViewingToday ? (
+                <Row
+                  icon="sun"
+                  label="오늘로 이동"
+                  onPress={() => {
+                    setMenuOpen(false);
+                    thoughtActionsRef.current?.flush();
+                    handleReturnToday();
+                    thoughtActionsRef.current?.scrollToDate(todayIso);
+                  }}
+                />
+              ) : null}
+              {hasCurrentDiary ? (
+                <Row
+                  icon="copy"
+                  label="본문 복사"
+                  onPress={() => {
+                    setMenuOpen(false);
+                    thoughtActionsRef.current?.flush();
+                    const content = getDiaryMap()[targetDiaryDateIso]?.content ?? '';
+                    void copyText(content, '일기를 복사했습니다.');
+                  }}
+                />
+              ) : null}
+              {hasCurrentDiaryEntry ? (
+                <>
+                  <Divider />
+                  <Row
+                    icon="trash-2"
+                    label="이 날짜 일기 삭제"
+                    tone="danger"
+                    onPress={() => {
+                      setMenuOpen(false);
+                      setDeleteTargetDateIso(targetDiaryDateIso);
+                    }}
+                  />
+                </>
+              ) : null}
+            </>
+          ) : activeSection === 'insight' ? (
+            <>
+              {insightSelecting || insightCount > 0 ? (
+                <Row
+                  icon="check-square"
+                  label={insightSelecting ? '선택 취소' : '여러 개 선택'}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    haptic.tap();
+                    setInsightSelecting((prev) => !prev);
+                  }}
+                />
+              ) : null}
+              {insightCount > 0 ? (
+                <Row
+                  icon="copy"
+                  label="깨달음 전체 복사"
+                  onPress={() => {
+                    setMenuOpen(false);
+                    const text = sortInsights(insights.get())
+                      .map(item => `[${INSIGHT_KIND_LABEL[item.kind]}] ${item.text}`).join('\n\n');
+                    void copyText(text || '기록 없음', '깨달음을 복사했습니다.');
+                  }}
+                />
+              ) : null}
+            </>
+          ) : (
+            <>
+              {activeWeekEntries.length > 0 ? (
+                <Row
+                  icon="refresh-cw"
+                  label="AI로 다시 정리"
+                  onPress={() => {
+                    setMenuOpen(false);
+                    void organizeWeekWithSonnet(activeWeekSatIso, { silent: false });
+                  }}
+                />
+              ) : null}
+              {!isViewingCurrentWeek ? (
+                <Row
+                  icon="calendar"
+                  label="이번 주로 이동"
+                  onPress={() => {
+                    setMenuOpen(false);
+                    mistakeFlushRef.current?.();
+                    setPinnedWeekSatIso(null);
+                  }}
+                />
+              ) : null}
+              {activeWeekEntries.length > 0 ? (
+                <Row
+                  icon="copy"
+                  label="복습 내용 복사"
+                  onPress={() => {
+                    setMenuOpen(false);
+                    mistakeFlushRef.current?.();
+                    const freshStore = getMistakeStore();
+                    const freshEntries = mistakesForWeek(freshStore, activeWeekSatIso);
+                    const sat = parsePlainDate(activeWeekSatIso) ?? weekSaturdayFor(today);
+                    const text = buildSaturdayReviewCopyText(sat, freshEntries, freshStore.reviews[activeWeekSatIso]);
+                    void copyText(text, '실수노트를 복사했습니다.');
+                  }}
+                />
+              ) : null}
+            </>
+          )
+        ) : null}
       </Sheet>
 
       <ConfirmSheet

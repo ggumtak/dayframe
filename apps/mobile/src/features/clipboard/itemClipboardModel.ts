@@ -36,7 +36,7 @@ export interface CopiedTaskItem {
 
 export interface CopiedHabitMeta {
   timeOfDay?: HabitTimeOfDay;
-  days?: string;
+  days?: string | readonly string[];
   weekdays?: number[];
   app?: string;
   appLabel?: string;
@@ -140,7 +140,13 @@ function cloneHabitMeta(meta?: CopiedHabitMeta): CopiedHabitMeta {
   if (!meta) return {};
   const copy: CopiedHabitMeta = {};
   if (meta.timeOfDay && meta.timeOfDay !== 'anytime') copy.timeOfDay = meta.timeOfDay;
-  if (typeof meta.days === 'string' && meta.days.trim() && meta.days !== 'all') copy.days = meta.days;
+  if (typeof meta.days === 'string' && meta.days.trim() && meta.days !== 'all') {
+    copy.days = meta.days;
+  } else if (Array.isArray(meta.days)) {
+    const cleaned = [...new Set(meta.days.filter((item): item is string => typeof item === 'string' && item.trim().length > 0 && item !== 'all'))];
+    if (cleaned.length === 1) copy.days = cleaned[0];
+    else if (cleaned.length > 1) copy.days = cleaned;
+  }
   if (meta.weekdays && meta.weekdays.length > 0) copy.weekdays = [...meta.weekdays];
   if (meta.app) copy.app = meta.app;
   if (meta.appLabel) copy.appLabel = meta.appLabel;

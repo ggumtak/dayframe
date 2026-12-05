@@ -4,7 +4,7 @@ import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persi
 import {
   defaultShouldDehydrateQuery, focusManager, MutationCache, onlineManager, QueryCache, QueryClient, useIsMutating,
 } from '@tanstack/react-query';
-import type { PersistQueryClientOptions } from '@tanstack/react-query-persist-client';
+import type { PersistedClient, PersistQueryClientOptions } from '@tanstack/react-query-persist-client';
 import { useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
 
@@ -24,14 +24,6 @@ import { serializePersistedClient } from './persistTrim';
 import { SessionClaimGate, SettleQueue } from './settleQueue';
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
-
-// Writes pause while the device is offline and resume, in order, when it reconnects.
-// The browser already reports connectivity to TanStack Query; native needs NetInfo to do it.
-if (Platform.OS !== 'web') {
-  onlineManager.setEventListener((setOnline) =>
-    NetInfo.addEventListener((state) => setOnline(state.isConnected !== false)));
-  AppState.addEventListener('change', (state) => focusManager.setFocused(state === 'active'));
-}
 
 function handleFailure(error: unknown) {
   // A rejected refresh token cannot recover on its own; return to the sign-in screen.
@@ -71,7 +63,7 @@ export const queryClient = new QueryClient({
   }),
   defaultOptions: {
     queries: {
-      staleTime: 30_000,
+      staleTime: 60_000,
       gcTime: WEEK,
       retry: (count, error) => !(error instanceof ApiFailure && error.status < 500) && count < 2,
     },
@@ -128,12 +120,65 @@ export function useWritesStalled(): boolean {
 
 export const CACHE_KEY = 'dayframe-query-cache';
 
+let pendingPersistedClient: PersistedClient | null = null;
+let flushingCache = false;
+let persistGeneration = 0;
+
+const serializeClient = (client: PersistedClient) =>
+  serializePersistedClient(client, new Date().toISOString().slice(0, 10));
+
+const basePersister = createAsyncStoragePersister({
+  storage: AsyncStorage,
+  key: CACHE_KEY,
+  throttleTime: 4000,
+  // One row holds it all; keep it readable (see persistTrim.ts).
+  serialize: (client) => {
+    if (pendingPersistedClient === client) pendingPersistedClient = null;
+    return serializeClient(client);
+  },
+});
+
+const persister = {
+  ...basePersister,
+  persistClient: (client: PersistedClient) => {
+    pendingPersistedClient = client;
+    return basePersister.persistClient(client);
+  },
+  removeClient: () => {
+    pendingPersistedClient = null;
+    persistGeneration += 1;
+    return basePersister.removeClient();
+  },
+};
+
+function flushPersistedClient(): void {
+  const client = pendingPersistedClient;
+  if (!client || flushingCache) return;
+  pendingPersistedClient = null;
+  flushingCache = true;
+  const gen = persistGeneration;
+  void Promise.resolve()
+    .then(() => {
+      if (gen !== persistGeneration) return;
+      return AsyncStorage.setItem(CACHE_KEY, serializeClient(client));
+    })
+    .catch(() => {})
+    .finally(() => { flushingCache = false; });
+}
+
+// Writes pause while the device is offline and resume, in order, when it reconnects.
+// The browser already reports connectivity to TanStack Query; native needs NetInfo to do it.
+if (Platform.OS !== 'web') {
+  onlineManager.setEventListener((setOnline) =>
+    NetInfo.addEventListener((state) => setOnline(state.isConnected !== false)));
+  AppState.addEventListener('change', (state) => {
+    focusManager.setFocused(state === 'active');
+    if (state !== 'active') flushPersistedClient();
+  });
+}
+
 export const persistOptions: Omit<PersistQueryClientOptions, 'queryClient'> = {
-  persister: createAsyncStoragePersister({
-    storage: AsyncStorage, key: CACHE_KEY, throttleTime: 1000,
-    // One row holds it all; keep it readable (see persistTrim.ts).
-    serialize: (client) => serializePersistedClient(client, new Date().toISOString().slice(0, 10)),
-  }),
+  persister,
   // Never expire: the row also holds writes queued offline, which must survive any idle stretch.
   maxAge: Number.POSITIVE_INFINITY,
   buster: 'v1',
@@ -185,13 +230,12 @@ export async function resumeWrites(): Promise<void> {
     const accountAtStart = await sessionGate.waitReady();
     if (!accountAtStart) return;
     const pending = queryClient.getMutationCache().getAll().filter((mutation) => mutation.state.status === 'pending');
-    if (pending.length > 0) {
-      // The restored lists already carry these writes' optimistic edits. Marking them fresh stops screens from
-      // refetching on mount, which would show the server's state from before the writes, until the reload below.
-      const now = Date.now();
-      for (const query of queryClient.getQueryCache().getAll()) {
-        if (query.state.data !== undefined) query.setState({ dataUpdatedAt: now, isInvalidated: false });
-      }
+    if (pending.length === 0) return;
+    // The restored lists already carry these writes' optimistic edits. Marking them fresh stops screens from
+    // refetching on mount, which would show the server's state from before the writes, until the reload below.
+    const now = Date.now();
+    for (const query of queryClient.getQueryCache().getAll()) {
+      if (query.state.data !== undefined) query.setState({ dataUpdatedAt: now, isInvalidated: false });
     }
     await Promise.all(pending.map((mutation) => mutation.continue().catch(() => {})));
     if (sessionGate.claimedAccountId !== accountAtStart) return;
@@ -215,6 +259,8 @@ export function usePendingWriteCount(): number {
 
 /** Forgets one account's data before another signs in on the same device. */
 export async function clearLocalData(): Promise<void> {
+  pendingPersistedClient = null;
+  persistGeneration += 1;
   const abortedError = new MutationAbortedError();
   const mutations = queryClient.getMutationCache().getAll();
   for (const mutation of mutations) {

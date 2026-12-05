@@ -13,9 +13,9 @@ import { AI_MODELS, cleanKey, DEFAULT_MODEL, estimateCostUsd, hasServerFallback,
 import { blockChanges, checkPlan, collectCandidates, planWindow, planWindowForDay, type PlanCandidate } from './plan.ts';
 import {
   BREAKDOWN_SYSTEM, breakdownUser, buildCommandTaskTree, collectCommandTaskIds, COMMAND_SYSTEM, commandUser,
-  DIARY_PROMPT_SYSTEM, diaryPromptUser, MISTAKE_MEMO_ORGANIZE_SYSTEM, MISTAKE_ORGANIZE_SYSTEM,
-  mistakeMemoOrganizeUser, mistakeOrganizeUser, ORGANIZE_SYSTEM, organizeUser,
-  PLAN_SYSTEM, planUser, REVIEW_SYSTEM, reviewUser,
+  commandUserParts, DIARY_PROMPT_SYSTEM, diaryPromptUser, MAX_ARCHIVED_HABITS_IN_PROMPT,
+  MISTAKE_MEMO_ORGANIZE_SYSTEM, MISTAKE_ORGANIZE_SYSTEM, mistakeMemoOrganizeUser, mistakeOrganizeUser,
+  needsInstalledApps, ORGANIZE_SYSTEM, organizeUser, pickAskEffort, PLAN_SYSTEM, planUser, REVIEW_SYSTEM, reviewUser,
 } from './prompts.ts';
 import { formatReviewCopyText, gatherWeek, reviewRange } from './review.ts';
 import {
@@ -260,9 +260,14 @@ test('tasks the model did not mention are listed as left out', () => {
   assert.deepEqual(plan.leftOut.map((l) => [l.candidate.id, l.reason]), [['x', null]]);
 });
 
-test('plan schema pins task ids to the ones sent', () => {
-  const schema = planSchema(['a', 'b']).json as { properties: { blocks: { items: { properties: { task_id: unknown } } } } };
-  assert.deepEqual(schema.properties.blocks.items.properties.task_id, { type: 'string', enum: ['a', 'b'] });
+test('plan schema uses a static string task_id schema without dynamic UUID enums for grammar caching', () => {
+  const first = planSchema(['a', 'b']).json as {
+    properties: { blocks: { items: { properties: { task_id: { type: string; enum?: unknown } } } } };
+  };
+  const second = planSchema(['c', 'd']).json;
+  assert.equal(first, second);
+  assert.equal(first.properties.blocks.items.properties.task_id.type, 'string');
+  assert.equal(first.properties.blocks.items.properties.task_id.enum, undefined);
   assert.equal(parseRawPlan({ left_out: [] }), null);
 });
 
@@ -1915,3 +1920,216 @@ test('commandUser renders rich habit metadata (app package, reminder, interleave
     assert.ok(COMMAND_SYSTEM.includes(key), `COMMAND_SYSTEM should document setting key ${key}`);
   }
 });
+
+test('estimateCostUsd prices cache read tokens at 0.1x and cache creation tokens at 1.25x input rate', () => {
+  // Sonnet: $2 / 1M input, $10 / 1M output.
+  // Total input = 1_000_000: 700_000 cache read ($0.14) + 200_000 cache write ($0.50) + 100_000 uncached ($0.20) = $0.84.
+  const cachedCost = estimateCostUsd('claude-sonnet-5-5', {
+    input: 1_000_000,
+    output: 0,
+    cacheReadTokens: 700_000,
+    cacheCreationTokens: 200_000,
+  });
+  assert.ok(Math.abs(cachedCost - 0.84) < 1e-9, `expected $0.84, got ${cachedCost}`);
+
+  // When cache tokens are omitted, pricing matches uncached behavior identically.
+  const uncachedCost = estimateCostUsd('claude-sonnet-5-5', { input: 1_000_000, output: 100_000 });
+  assert.ok(Math.abs(uncachedCost - 3.0) < 1e-9);
+});
+
+test('commandUserParts keeps volatile clock/history out of prefix, caps archived habits, and trims older turns', () => {
+  const archived = Array.from({ length: 20 }, (_, idx) => ({
+    id: `arch-${idx + 1}`,
+    name: `보관 습관 ${idx + 1}`,
+    cadence: 'daily' as const,
+    target: 1,
+    reminderTime: null,
+    startDate: `2026-01-${String(idx + 1).padStart(2, '0')}`,
+    archived: true,
+  }));
+  const active = [
+    {
+      id: 'act-1',
+      name: '교대 스트레칭',
+      cadence: 'daily' as const,
+      target: 1,
+      reminderTime: null,
+      days: ['c_jjang', 'c_day'] as readonly string[],
+    },
+  ];
+  const history = [
+    { role: 'user' as const, text: '구'.repeat(2500) },
+    { role: 'assistant' as const, text: '옛'.repeat(2500) },
+    { role: 'user' as const, text: '최'.repeat(2500) },
+    { role: 'assistant' as const, text: '근'.repeat(2500) },
+    { role: 'user' as const, text: '세'.repeat(2500) },
+    { role: 'assistant' as const, text: '네'.repeat(2500) },
+  ];
+  const parts = commandUserParts('오늘 일정 확인', nowContext(NOW, TZ), {
+    listNames: ['업무'],
+    tasks: [],
+    habits: [...active, ...archived],
+    daySchedule: {
+      todayKind: 'c_jjang',
+      activeCategories: [
+        { id: 'c_jjang', label: '짱' },
+        { id: 'c_day', label: '주간' },
+      ],
+    },
+    history,
+  });
+
+  // Prefix must NOT include describeNow so multi-turn prompt cache hits survive across minute boundaries.
+  assert.ok(!parts.prefix.includes('지금:'), 'prefix must omit volatile clock line');
+  assert.match(parts.dynamic, /^지금: 2026-11-24/);
+  assert.ok(parts.dynamic.includes('<conversation>'));
+  assert.ok(parts.dynamic.includes('<request>'));
+
+  // Multi-select days and activeCategories render cleanly inside prefix.
+  assert.ok(parts.prefix.includes('days=c_jjang,c_day'));
+  assert.ok(parts.prefix.includes('categories=c_jjang:짱, c_day:주간'));
+
+  // Archived habits are capped at MAX_ARCHIVED_HABITS_IN_PROMPT (15), keeping newest startDate while retaining active habits.
+  assert.equal(MAX_ARCHIVED_HABITS_IN_PROMPT, 15);
+  assert.ok(parts.prefix.includes('id=act-1'));
+  assert.ok(parts.prefix.includes('id=arch-20'));
+  assert.ok(parts.prefix.includes('id=arch-6'));
+  assert.ok(!parts.prefix.includes('id=arch-5'), 'oldest archived habits beyond 15 should be omitted');
+
+  // Older turns (before last 4) are capped at 1,200 chars, while the last 4 turns retain full 2,500 chars (<3,000 cap).
+  const oldUserLine = parts.dynamic.split('\n').find((line) => line.startsWith('user: 구'));
+  const recentUserLine = parts.dynamic.split('\n').find((line) => line.startsWith('user: 최'));
+  assert.ok(oldUserLine && oldUserLine.length === 'user: '.length + 1200);
+  assert.ok(recentUserLine && recentUserLine.length === 'user: '.length + 2500);
+});
+
+test('pickAskEffort chooses low for direct edits and medium for planning/analysis/long prompts', () => {
+  assert.equal(pickAskEffort('내일 3시 치과 추가해줘'), 'low');
+  assert.equal(pickAskEffort('치과 예약 완료 처리해줘'), 'low');
+  assert.equal(pickAskEffort('오늘 일정이랑 습관 보고 루틴 최적화해줘'), 'medium');
+  assert.equal(pickAskEffort('이번 주 계획 짜줘'), 'medium');
+  assert.equal(pickAskEffort('첫 줄\n둘째 줄'), 'medium');
+  assert.equal(pickAskEffort('가'.repeat(125)), 'medium');
+});
+
+test('needsInstalledApps gates installed app list on current request or recent history', () => {
+  assert.equal(needsInstalledApps('내일 오후 3시 치과 예약 추가해줘', []), false);
+  assert.equal(needsInstalledApps('아침 물 마시기 습관 추가해줘', [
+    { role: 'user', text: '할 일 목록 보여줘' },
+    { role: 'assistant', text: '현재 3개 있어요.' },
+  ]), false);
+  assert.equal(needsInstalledApps('일본어 단어 습관에 안키 앱 연결해줘', []), true);
+  assert.equal(needsInstalledApps('유튜브 차단 설정 켜줘', []), true);
+  assert.equal(needsInstalledApps('그걸로 연결해줘', [
+    { role: 'user', text: '집중할 때 열 앱 추천해줘' },
+    { role: 'assistant', text: 'AnkiDroid가 있어요.' },
+  ]), true);
+});
+
+test('parseCommandReply supports multi-select habit_days and enforces hiddenBuiltins across day-kind actions', () => {
+  const h1 = '66666666-6666-4666-8666-666666666666';
+  const kv = (pairs: [string, string][]) => pairs.map(([key, value]) => ({ key, value }));
+  const ctx = {
+    today: TODAY,
+    listNames: [],
+    taskIds: [],
+    habitIds: [h1],
+    dayKinds: [
+      { id: 'rest', label: '쉬는 날', shortLabel: '쉬는 날', builtin: true },
+      { id: 'c_jjang', label: '짱', shortLabel: '짱', builtin: false },
+      { id: 'c_day', label: '주간', shortLabel: '주간', builtin: false },
+    ],
+    hiddenBuiltins: ['work' as const],
+  };
+
+  // Multi-select via comma-separated ids, JSON array string, Korean labels, and JS array.
+  const multi = parseCommandReply({
+    reply: '교대 유형별로 습관을 추가하고 수정했어요.',
+    intent: 'apply',
+    actions: [
+      {
+        kind: 'add_habit',
+        target_id: '',
+        params: kv([['title', '아침 스트레칭'], ['habit_days', 'c_jjang,c_day']]),
+      },
+      {
+        kind: 'add_habit',
+        target_id: '',
+        params: kv([['title', '저녁 산책'], ['habit_days', '["짱", "주간"]']]),
+      },
+      {
+        kind: 'update_habit',
+        target_id: h1,
+        params: kv([['habit_days', 'rest, c_jjang, c_day']]), // all 3 active kinds -> collapses to 'all'
+      },
+      {
+        kind: 'add_habit',
+        title: '배열 습관',
+        habit_days: ['c_jjang', 'rest'],
+      },
+    ],
+  }, ctx);
+
+  assert.ok(multi);
+  assert.equal(multi.actions.length, 4);
+  assert.deepEqual(multi.actions[0].habitDays, ['c_jjang', 'c_day']);
+  assert.deepEqual(multi.actions[1].habitDays, ['c_jjang', 'c_day']);
+  assert.equal(multi.actions[2].habitDays, 'all');
+  assert.deepEqual(multi.actions[3].habitDays, ['c_jjang', 'rest']);
+
+  // Hidden built-in ('work' / '출근') must be rejected for set_day_kind, set_weekday_kind, and habit_days.
+  const blockedHidden = parseCommandReply({
+    reply: '출근 유형 설정 시도',
+    intent: 'apply',
+    actions: [
+      { kind: 'set_day_kind', target_id: '', params: kv([['day_kind', 'work']]) },
+      { kind: 'set_weekday_kind', target_id: '', params: kv([['day_kind', '출근'], ['day_weekdays', '1,2']]) },
+      { kind: 'add_habit', target_id: '', params: kv([['title', '숨긴 유형 습관'], ['habit_days', 'work']]) },
+      { kind: 'add_habit', target_id: '', params: kv([['title', '부분 오류 습관'], ['habit_days', 'c_jjang,work']]) },
+    ],
+  }, ctx);
+
+  assert.ok(blockedHidden);
+  // set_day_kind and set_weekday_kind with hidden 'work' are dropped completely.
+  assert.equal(blockedHidden.actions.filter((a) => a.kind === 'set_day_kind' || a.kind === 'set_weekday_kind').length, 0);
+  // Hidden 'work' in habit_days drops the invalid token and blocks autoAdd (hadInvalidParam = true).
+  assert.equal(blockedHidden.autoAdd, undefined);
+  assert.equal(blockedHidden.actions[0]?.habitDays, null);
+  assert.equal(blockedHidden.actions[1]?.habitDays, 'c_jjang');
+
+  // Active built-in 'rest' and custom 'c_jjang' still work for set_day_kind and set_weekday_kind.
+  const allowedActive = parseCommandReply({
+    reply: '내일은 짱으로 설정했어요.',
+    intent: 'apply',
+    actions: [
+      { kind: 'set_day_kind', target_id: '', params: kv([['day_kind', '짱'], ['date', '2026-11-25']]) },
+      { kind: 'set_weekday_kind', target_id: '', params: kv([['day_kind', 'rest'], ['day_weekdays', '6,7']]) },
+    ],
+  }, ctx);
+  assert.ok(allowedActive);
+  assert.equal(allowedActive.actions.length, 2);
+  assert.equal(allowedActive.actions[0].dayKind, 'c_jjang');
+  assert.equal(allowedActive.actions[1].dayKind, 'rest');
+});
+
+test('mistakeOrganizeSchema uses static string id while parser still filters unknown ids', () => {
+  const s1 = mistakeOrganizeSchema(['m1', 'm2']).json as {
+    properties: { items: { items: { properties: { id: { type: string; enum?: unknown } } } } };
+  };
+  const s2 = mistakeOrganizeSchema(['m3']).json;
+  assert.equal(s1, s2);
+  assert.equal(s1.properties.items.items.properties.id.type, 'string');
+  assert.equal(s1.properties.items.items.properties.id.enum, undefined);
+
+  const parsed = parseOrganizedMistakeWeek({
+    items: [
+      { id: 'm1', order: 1, summary: '회의 지각', raw_part: '회의에 늦음', category: '시간관리', repeated: false, repeat_note: null },
+      { id: 'ghost', order: 2, summary: '없는 항목', raw_part: '없는 항목', category: '기타', repeated: false, repeat_note: null },
+    ],
+    weekly_insight: null,
+  }, ['m1', 'm2']);
+  assert.ok(parsed);
+  assert.equal(parsed.items.length, 1);
+  assert.equal(parsed.items[0].id, 'm1');
+});
+

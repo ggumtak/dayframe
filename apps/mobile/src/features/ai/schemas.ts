@@ -5,7 +5,7 @@
 // Pure: tested with node:test.
 import type { Temporal } from '@js-temporal/polyfill';
 
-import { normalizeWeekdays } from '../dayType/model.ts';
+import { type BuiltinDayKind, type DayKind, normalizeHabitDays, normalizeWeekdays } from '../dayType/model.ts';
 import { MAX_POMODORO_SUBJECTS, normalizePomodoro, type PomodoroStep, type PomodoroSubject } from '../routineRun/durations.ts';
 import type { RotationRepeatMode } from '../routineRun/rotationsModel.ts';
 import { LIST_COLORS, type ListColorId } from '../tasks/listColors.ts';
@@ -112,14 +112,15 @@ export interface RawPlan {
   note: string | null;
 }
 
-export function planSchema(taskIds: string[]): AiSchema<RawPlan> {
-  const id = taskIds.length ? { type: 'string', enum: taskIds } : str();
-  const json = obj({
-    blocks: arr(obj({ task_id: id, start: str('24-hour HH:MM'), minutes: int() })),
-    left_out: arr(obj({ task_id: id, reason: str('Short Korean reason, under 25 characters.') })),
-    note: str('One or two Korean sentences about the plan.'),
-  });
-  return { json, rootKey: 'blocks', parse: parseRawPlan };
+const PLAN_JSON = obj({
+  blocks: arr(obj({ task_id: str('Task id from <tasks>.'), start: str('24-hour HH:MM'), minutes: int() })),
+  left_out: arr(obj({ task_id: str('Task id from <tasks>.'), reason: str('Short Korean reason, under 25 characters.') })),
+  note: str('One or two Korean sentences about the plan.'),
+});
+
+/** Static JSON schema (avoids per-request UUID enum grammar recompilation); checkPlan validates returned ids. */
+export function planSchema(_taskIds: string[] = []): AiSchema<RawPlan> {
+  return { json: PLAN_JSON, rootKey: 'blocks', parse: parseRawPlan };
 }
 
 export function parseRawPlan(raw: unknown): RawPlan | null {
@@ -372,7 +373,7 @@ export const COMMAND_LIST_ICONS = [
 
 export type CommandListIcon = typeof COMMAND_LIST_ICONS[number];
 export type CommandHabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
-export type CommandHabitDays = 'all' | 'work' | 'rest' | (string & {});
+export type CommandHabitDays = 'all' | DayKind | readonly DayKind[];
 export type CommandTaskAfter = TaskLink | 'none';
 export type CommandHabitLogStatus = 'completed' | 'skipped' | 'frozen' | 'clear';
 export type CommandDayKind = 'work' | 'rest' | 'default' | (string & {});
@@ -380,7 +381,7 @@ export type CommandDiaryMode = 'append' | 'replace';
 export type CommandInsightKind = 'insight' | 'commitment';
 export interface CommandHabitApp { app: string; appLabel: string }
 export interface CommandInstalledApp { package: string; label: string }
-export interface CommandCustomDayKind { id: string; label: string }
+export interface CommandCustomDayKind { id: string; label: string; shortLabel?: string; builtin?: boolean }
 
 export interface CommandAction {
   kind: CommandActionKind;
@@ -426,7 +427,7 @@ export interface CommandAction {
   habitTimeOfDay: CommandHabitTimeOfDay | null;
   /** 'wake', an existing habit id, 'new:<earlier add_habit title>', 'none' (update_habit only), or null. */
   habitAfter: string | 'none' | null;
-  /** 'work', 'rest', 'all' (update_habit only to clear), or null. */
+  /** Single day kind id, multi-select array of 2+ ids, 'all' (update_habit only to clear), or null. */
   habitDays: CommandHabitDays | null;
   /** Sorted ISO weekdays 1..7, 'clear' (update_habit only, from [], 'clear', or all 7), or null. */
   habitWeekdays: number[] | 'clear' | null;
@@ -445,7 +446,7 @@ export interface CommandAction {
   habitLogStatus: CommandHabitLogStatus | null;
   /** Integer 1..100 when habitLogStatus === 'completed', else null. */
   habitLogCount: number | null;
-  /** 'work' | 'rest' | 'default' (set_day_kind), or 'work' | 'rest' (set_weekday_kind). */
+  /** Active day-kind id or 'default' (set_day_kind), or active day-kind id (set_weekday_kind). */
   dayKind: CommandDayKind | null;
   /** Non-empty sorted unique ISO weekdays 1..7 for set_weekday_kind. */
   dayWeekdays: number[] | null;
@@ -502,6 +503,7 @@ export interface CommandContext {
   installedApps?: readonly CommandInstalledApp[];
   taskLinks?: Readonly<Record<string, TaskLink>>;
   dayKinds?: readonly CommandCustomDayKind[];
+  hiddenBuiltins?: readonly BuiltinDayKind[];
 }
 
 export const MAX_COMMAND_ACTIONS = 40;
@@ -811,26 +813,144 @@ function parseHabitAfter(
   return null;
 }
 
-function matchCustomDayKind(raw: string, dayKinds?: readonly CommandCustomDayKind[]): string | null {
-  if (!dayKinds?.length) return null;
+interface ActiveDayKindEntry {
+  id: DayKind;
+  labels: string[];
+}
+
+const BUILTIN_DAY_KIND_ENTRIES: readonly ActiveDayKindEntry[] = [
+  { id: 'work', labels: ['출근하는 날', '출근'] },
+  { id: 'rest', labels: ['쉬는 날'] },
+];
+
+/**
+ * Resolves the active day kinds allowed for this request:
+ * - If `dayKinds` carries `DayKindOption` metadata (`builtin: boolean`), it is treated as the complete active set.
+ * - Otherwise, built-in `work` and `rest` (excluding any in `hiddenBuiltins`) are included alongside `dayKinds`.
+ */
+function resolveActiveDayKinds(
+  dayKinds?: readonly CommandCustomDayKind[],
+  hiddenBuiltins?: readonly BuiltinDayKind[],
+): ActiveDayKindEntry[] {
+  const hidden = new Set<string>(hiddenBuiltins ?? []);
+  const hasExplicitFullList = Boolean(dayKinds?.some((item) => typeof item.builtin === 'boolean'));
+  const byId = new Map<string, ActiveDayKindEntry>();
+
+  if (!hasExplicitFullList) {
+    for (const builtin of BUILTIN_DAY_KIND_ENTRIES) {
+      if (!hidden.has(builtin.id)) {
+        byId.set(builtin.id, { id: builtin.id, labels: [...builtin.labels] });
+      }
+    }
+  }
+
+  for (const item of dayKinds ?? []) {
+    const id = item.id.trim();
+    if (!id || hidden.has(id)) continue;
+    const labels: string[] = [];
+    if (item.label.trim()) labels.push(item.label.trim());
+    if (item.shortLabel?.trim() && !labels.includes(item.shortLabel.trim())) labels.push(item.shortLabel.trim());
+    if (id === 'work') {
+      if (!labels.includes('출근하는 날')) labels.push('출근하는 날');
+      if (!labels.includes('출근')) labels.push('출근');
+    } else if (id === 'rest') {
+      if (!labels.includes('쉬는 날')) labels.push('쉬는 날');
+    }
+    byId.set(id, { id, labels });
+  }
+
+  return [...byId.values()];
+}
+
+function resolveOneDayKind(raw: string, active: readonly ActiveDayKindEntry[]): DayKind | null {
   const trimmed = raw.trim();
+  if (!trimmed) return null;
   const lower = trimmed.toLowerCase();
-  const byId = dayKinds.find((item) => item.id.toLowerCase() === lower);
+  const byId = active.find((item) => item.id.toLowerCase() === lower);
   if (byId) return byId.id;
-  const byLabel = dayKinds.find((item) => item.label.trim().toLowerCase() === lower);
+  const byLabel = active.find((item) => item.labels.some((label) => sameText(label, trimmed)));
   return byLabel ? byLabel.id : null;
+}
+
+function extractHabitDayTokens(value: unknown): { tokens: string[]; hadInvalid: boolean; isAll: boolean } | null {
+  if (Array.isArray(value)) {
+    if (value.length === 0) return { tokens: [], hadInvalid: true, isAll: false };
+    const tokens: string[] = [];
+    let hadInvalid = false;
+    for (const entry of value) {
+      if (typeof entry !== 'string') {
+        hadInvalid = true;
+        continue;
+      }
+      const trimmed = entry.trim();
+      if (!trimmed) {
+        hadInvalid = true;
+        continue;
+      }
+      if (trimmed.toLowerCase() === 'all' || sameText(trimmed, '모든날')) {
+        return { tokens: [], hadInvalid, isAll: true };
+      }
+      tokens.push(trimmed);
+    }
+    return { tokens, hadInvalid, isAll: false };
+  }
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'all' || sameText(trimmed, '모든날')) {
+    return { tokens: [], hadInvalid: false, isAll: true };
+  }
+  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) return extractHabitDayTokens(parsed);
+    } catch {
+      // Fall through to lenient bracket/comma parsing (e.g. "[c_jjang, c_day]").
+    }
+    const inner = trimmed.slice(1, -1).trim();
+    if (!inner) return { tokens: [], hadInvalid: true, isAll: false };
+    const pieces = inner.split(/[,·]+/).map((p) => p.trim().replace(/^["']|["']$/g, '').trim());
+    const tokens = pieces.filter(Boolean);
+    return { tokens, hadInvalid: tokens.length !== pieces.length, isAll: false };
+  }
+  if (trimmed.includes(',') || trimmed.includes('·')) {
+    const pieces = trimmed.split(/[,·]+/).map((p) => p.trim());
+    const tokens = pieces.filter(Boolean);
+    return { tokens, hadInvalid: tokens.length === 0 || tokens.length !== pieces.length, isAll: false };
+  }
+  return { tokens: [trimmed], hadInvalid: false, isAll: false };
 }
 
 function parseHabitDays(
   value: unknown,
   allowAll: boolean,
-  dayKinds?: readonly CommandCustomDayKind[],
-): CommandHabitDays | null {
-  if (typeof value !== 'string') return null;
-  const lower = value.trim().toLowerCase();
-  if (lower === 'work' || lower === 'rest') return lower;
-  if (lower === 'all') return allowAll ? 'all' : null;
-  return matchCustomDayKind(value, dayKinds);
+  active: readonly ActiveDayKindEntry[],
+): { result: CommandHabitDays | null; hadInvalid: boolean } {
+  if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
+    return { result: null, hadInvalid: false };
+  }
+  const extracted = extractHabitDayTokens(value);
+  if (!extracted) return { result: null, hadInvalid: true };
+  if (extracted.isAll) return { result: allowAll ? 'all' : null, hadInvalid: extracted.hadInvalid };
+  if (extracted.tokens.length === 0) return { result: null, hadInvalid: true };
+
+  const resolved: DayKind[] = [];
+  let hadInvalid = extracted.hadInvalid;
+  for (const token of extracted.tokens) {
+    const id = resolveOneDayKind(token, active);
+    if (id) resolved.push(id);
+    else hadInvalid = true;
+  }
+  if (resolved.length === 0) return { result: null, hadInvalid: true };
+
+  const activeIds = active.map((entry) => entry.id);
+  const normalized = normalizeHabitDays(resolved, activeIds);
+  if (!normalized) {
+    // Selecting every active day kind collapses to everyday ('all' on update_habit, unrestricted on add_habit).
+    return { result: allowAll ? 'all' : null, hadInvalid };
+  }
+  return { result: normalized, hadInvalid };
 }
 
 interface ParsedWeekdayList {
@@ -972,13 +1092,12 @@ function parseHabitLogStatus(value: unknown): CommandHabitLogStatus | null {
 function parseDayKind(
   value: unknown,
   allowDefault: boolean,
-  dayKinds?: readonly CommandCustomDayKind[],
+  active: readonly ActiveDayKindEntry[],
 ): CommandDayKind | null {
   if (typeof value !== 'string') return null;
   const lower = value.trim().toLowerCase();
-  if (lower === 'work' || lower === 'rest') return lower;
   if (allowDefault && (lower === 'default' || lower === 'clear')) return 'default';
-  return matchCustomDayKind(value, dayKinds);
+  return resolveOneDayKind(value, active);
 }
 
 /**
@@ -1351,6 +1470,23 @@ function canChainHabit(id: string, parentId: string, links: Readonly<Record<stri
   return true;
 }
 
+const COMMAND_JSON = obj({
+  intent: {
+    type: 'string',
+    enum: ['answer', 'clarify', 'suggest', 'apply'],
+    description: 'Use apply when asked to carry out a request and ready, suggest for a proposed plan, clarify if details are missing or ambiguous, answer for informational questions.',
+  },
+  reply: str('Short, natural Korean reply in 합니다체 summarizing what was prepared or answering the question.'),
+  actions: arr(obj({
+    kind: { type: 'string', enum: [...COMMAND_KINDS] },
+    target_id: str('Existing entity ID from context (<tasks>, <completed_tasks>, <lists>, <sections>, <tags>, <habits>, <rotations>), or empty string "" when not targeting an existing entity.'),
+    params: arr(obj({
+      key: { type: 'string', enum: [...COMMAND_PARAM_KEYS] },
+      value: str('String value for the parameter (e.g. "2026-11-25", "15:00", "2", "true", "1,3,5", "c_jjang,c_day", "25/5/2", "일본어|25, 독서|25", "clear", "off").'),
+    })),
+  })),
+});
+
 /**
  * Structured output schema for AI 자유 부탁.
  * Uses Anthropic's key-value array pattern with ZERO optional parameters and ZERO `anyOf` unions
@@ -1370,25 +1506,8 @@ export function commandSchema(context: CommandContext): AiSchema<CommandReply> {
     ...(context.rotationIds ? { rotationIds: [...new Set(context.rotationIds.map((id) => id.trim()).filter(Boolean))] } : {}),
   };
 
-  const json = obj({
-    intent: {
-      type: 'string',
-      enum: ['answer', 'clarify', 'suggest', 'apply'],
-      description: 'Use apply when asked to carry out a request and ready, suggest for a proposed plan, clarify if details are missing or ambiguous, answer for informational questions.',
-    },
-    reply: str('Short, natural Korean reply in 합니다체 summarizing what was prepared or answering the question.'),
-    actions: arr(obj({
-      kind: { type: 'string', enum: [...COMMAND_KINDS] },
-      target_id: str('Existing entity ID from context (<tasks>, <completed_tasks>, <lists>, <sections>, <tags>, <habits>, <rotations>), or empty string "" when not targeting an existing entity.'),
-      params: arr(obj({
-        key: { type: 'string', enum: [...COMMAND_PARAM_KEYS] },
-        value: str('String value for the parameter (e.g. "2026-11-25", "15:00", "2", "true", "1,3,5", "25/5/2", "일본어|25, 독서|25", "clear", "off").'),
-      })),
-    })),
-  });
-
   return {
-    json,
+    json: COMMAND_JSON,
     rootKey: 'actions',
     parse: (raw) => parseCommandReply(raw, normalizedContext),
   };
@@ -1413,6 +1532,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     taskLinks,
   } = context;
 
+  const activeDayKinds = resolveActiveDayKinds(context.dayKinds, context.hiddenBuiltins);
   const todayIso = today.toString();
   const resolveOpenTaskId = createIdResolver(taskIds);
   const resolveCompletedTaskId = createIdResolver(completedTaskIds);
@@ -1803,11 +1923,8 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       }
 
       const rawDays = getRaw('habit_days');
-      const habitDays = parseHabitDays(rawDays, false, context.dayKinds);
-      if (hasNonEmptyValue(rawDays) && habitDays === null) {
-        const lower = typeof rawDays === 'string' ? rawDays.trim().toLowerCase() : '';
-        if (lower !== 'all') paramsValid = false;
-      }
+      const { result: habitDays, hadInvalid: badHabitDays } = parseHabitDays(rawDays, false, activeDayKinds);
+      if (badHabitDays) paramsValid = false;
 
       const rawWeekdays = getRaw('habit_weekdays');
       const { result: habitWeekdays, hadInvalid: badWeekdays } = parseHabitWeekdays(rawWeekdays, false);
@@ -1885,7 +2002,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
           habitAfter = null;
         }
       }
-      const habitDays = parseHabitDays(getRaw('habit_days'), true, context.dayKinds);
+      const { result: habitDays } = parseHabitDays(getRaw('habit_days'), true, activeDayKinds);
       const { result: habitWeekdays } = parseHabitWeekdays(getRaw('habit_weekdays'), true);
       const habitMinutes = parseHabitMinutes(getRaw('habit_minutes'), true);
       let habitPomodoro = parseHabitPomodoro(getRaw('habit_pomodoro'), true);
@@ -1977,7 +2094,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
         habitReminderTime,
       });
     } else if (kind === 'set_day_kind') {
-      const dayKind = parseDayKind(getRaw('day_kind'), true, context.dayKinds);
+      const dayKind = parseDayKind(getRaw('day_kind'), true, activeDayKinds);
       if (!dayKind) continue;
       const rawDate = getRaw('date');
       let date = todayIso;
@@ -1988,7 +2105,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       }
       actions.push({ ...base, date, dayKind });
     } else if (kind === 'set_weekday_kind') {
-      const dayKind = parseDayKind(getRaw('day_kind'), false, context.dayKinds);
+      const dayKind = parseDayKind(getRaw('day_kind'), false, activeDayKinds);
       const rawWeekdays = hasNonEmptyValue(getRaw('day_weekdays')) ? getRaw('day_weekdays') : getRaw('habit_weekdays');
       const dayWeekdays = parseDayWeekdays(rawWeekdays);
       if (!dayKind || !dayWeekdays) continue;
@@ -2193,26 +2310,27 @@ export interface OrganizedMistakeWeek {
 /** One raw note can be split into at most this many separate mistakes. */
 export const MAX_MISTAKES_PER_NOTE = 6;
 
+const MISTAKE_ORGANIZE_JSON = obj({
+  weekly_insight: nullable(str('One calm, encouraging Korean sentence summarizing the week\'s key mistake pattern.')),
+  items: arr(obj({
+    id: str('Entry id from <week_mistakes>.'),
+    order: int('Unique 1-based review order (1, 2, 3...).'),
+    summary: str('One concise, objective Korean sentence summarizing exactly ONE mistake (no leading number prefix).'),
+    raw_part: str('The part of the raw note this single mistake comes from, quoted in the owner\'s own words.'),
+    category: str('Short Korean pattern word, 2–6 characters (e.g. 시간관리, 소통, 집중).'),
+    repeated: {
+      type: 'boolean',
+      description: 'True when the same or closely similar mistake appears in prior_weeks or repeats within week_mistakes.',
+    },
+    repeat_note: nullable(str('Short factual note about the repetition when repeated is true, else null.')),
+  })),
+});
+
+/** Static JSON schema (avoids per-request UUID enum grammar recompilation); parseOrganizedMistakeWeek validates ids. */
 export function mistakeOrganizeSchema(entryIds: string[]): AiSchema<OrganizedMistakeWeek> {
   const validIds = [...new Set(entryIds.filter((id) => id.trim()))];
-  const idSchema = validIds.length ? { type: 'string', enum: validIds } : str();
-  const json = obj({
-    weekly_insight: nullable(str('One calm, encouraging Korean sentence summarizing the week\'s key mistake pattern.')),
-    items: arr(obj({
-      id: idSchema,
-      order: int('Unique 1-based review order (1, 2, 3...).'),
-      summary: str('One concise, objective Korean sentence summarizing exactly ONE mistake (no leading number prefix).'),
-      raw_part: str('The part of the raw note this single mistake comes from, quoted in the owner\'s own words.'),
-      category: str('Short Korean pattern word, 2–6 characters (e.g. 시간관리, 소통, 집중).'),
-      repeated: {
-        type: 'boolean',
-        description: 'True when the same or closely similar mistake appears in prior_weeks or repeats within week_mistakes.',
-      },
-      repeat_note: nullable(str('Short factual note about the repetition when repeated is true, else null.')),
-    })),
-  });
   return {
-    json,
+    json: MISTAKE_ORGANIZE_JSON,
     rootKey: 'items',
     parse: (raw) => parseOrganizedMistakeWeek(raw, validIds),
   };

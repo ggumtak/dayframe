@@ -21,9 +21,9 @@ import { dayTypes, setDayKind, useDayKind } from './store';
 export function applyDayKindWithUndo(isoDate: string, next: DayKind, dayLabel = '오늘'): void {
   const state = dayTypes.get();
   const before = state.kinds[isoDate] ?? null;
-  const usual = weekdayKind(isoWeekday(isoDate), state.week, state.custom);
+  const usual = weekdayKind(isoWeekday(isoDate), state.week, state.custom, state.hiddenBuiltins);
   setDayKind(isoDate, next === usual ? null : next);
-  const label = dayKindLabel(next, state.custom);
+  const label = dayKindLabel(next, state.custom, state.hiddenBuiltins);
   showToast(`${dayLabel}${josa(dayLabel, '을/를')} ${label}${josa(label, '으로/로')} 했어요.`, {
     actionLabel: '실행 취소',
     onAction: () => setDayKind(isoDate, before),
@@ -44,8 +44,10 @@ export function DayKindChip({ kind, dayLabel, compact = false, onToggle, onLongP
   onLongPress?: () => void;
 }) {
   const { colors } = useTheme();
-  const { custom } = dayTypes.useValue();
-  const option = dayKindOption(kind, custom);
+  const { custom, hiddenBuiltins } = dayTypes.useValue();
+  const activeKinds = allDayKinds(custom, hiddenBuiltins);
+  if (activeKinds.length === 0 || !kind) return null;
+  const option = dayKindOption(kind, custom, hiddenBuiltins);
   const showText = !compact || !option.builtin;
   return (
     <Pressable
@@ -83,47 +85,55 @@ export function DayKindPickerSheet({
   const { height: windowHeight } = useWindowDimensions();
   const state = dayTypes.useValue();
   const current = useDayKind(isoDate);
-  const options = allDayKinds(state.custom);
+  const options = visible ? allDayKinds(state.custom, state.hiddenBuiltins) : [];
   return (
     <Sheet visible={visible} onClose={onClose} title={`${dayLabel} 하루 유형`}>
-      <ScrollView style={{ maxHeight: Math.min(360, Math.round(windowHeight * 0.5)) }}>
-        {options.map((opt) => {
-          const selected = opt.id === current;
-          return (
+      {visible ? (
+        <>
+          <ScrollView style={{ maxHeight: Math.min(360, Math.round(windowHeight * 0.5)) }}>
+            {options.length ? options.map((opt) => {
+              const selected = opt.id === current;
+              return (
+                <Row
+                  key={opt.id}
+                  icon={opt.icon}
+                  label={opt.label}
+                  trailing={selected ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+                  onPress={() => {
+                    haptic.tap();
+                    onClose();
+                    if (!selected) applyDayKindWithUndo(isoDate, opt.id, dayLabel);
+                  }}
+                />
+              );
+            }) : (
+              <Txt variant="small" tone="muted" style={{ paddingVertical: 12 }}>
+                등록된 하루 유형이 없어요. 아래에서 유형을 추가해 보세요.
+              </Txt>
+            )}
+          </ScrollView>
+          {onOpenCalendar || onOpenManage ? <Divider /> : null}
+          {onOpenCalendar ? (
             <Row
-              key={opt.id}
-              icon={opt.icon}
-              label={opt.label}
-              trailing={selected ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+              icon="calendar"
+              label="날짜별 달력"
               onPress={() => {
-                haptic.tap();
                 onClose();
-                if (!selected) applyDayKindWithUndo(isoDate, opt.id, dayLabel);
+                onOpenCalendar();
               }}
             />
-          );
-        })}
-      </ScrollView>
-      {onOpenCalendar || onOpenManage ? <Divider /> : null}
-      {onOpenCalendar ? (
-        <Row
-          icon="calendar"
-          label="날짜별 달력"
-          onPress={() => {
-            onClose();
-            onOpenCalendar();
-          }}
-        />
-      ) : null}
-      {onOpenManage ? (
-        <Row
-          icon="tag"
-          label="하루 유형 관리"
-          onPress={() => {
-            onClose();
-            onOpenManage();
-          }}
-        />
+          ) : null}
+          {onOpenManage ? (
+            <Row
+              icon="tag"
+              label="하루 유형 관리"
+              onPress={() => {
+                onClose();
+                onOpenManage();
+              }}
+            />
+          ) : null}
+        </>
       ) : null}
     </Sheet>
   );

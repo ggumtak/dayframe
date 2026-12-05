@@ -22,7 +22,9 @@ import { AiIcon } from '@/components/AiIcon';
 import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Divider, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
-import { nextPosition, useTaskActions, useTasks } from '@/data/tasks';
+import { queryClient } from '@/data/client';
+import { keys } from '@/data/keys';
+import { nextPosition, useTaskActions } from '@/data/tasks';
 import { ErrorDetail, UsageLine } from '@/features/ai/components';
 import { AI_ERROR_TEXT, type AiErrorKind } from '@/features/ai/errors';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
@@ -30,6 +32,7 @@ import { AI_ROUTES } from '@/features/ai/routes';
 import { addInsight, removeInsight } from '@/features/insights/store';
 import { deviceTimeZone, instantFor, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
@@ -76,6 +79,7 @@ import {
 } from './store';
 
 const AUTOSAVE_MS = 300;
+const AUTO_ORGANIZE_DEBOUNCE_MS = 2500;
 const KEY_PROBLEM_KINDS = new Set<AiErrorKind>([
   'no_key', 'bad_key', 'no_credit', 'permission', 'model_unavailable', 'spend_limit',
 ]);
@@ -310,7 +314,6 @@ export function MistakeNoteView({
   const store = useMistakeStore();
   const memo = mistakeMemo.useValue();
   const aiKey = useAiKeyStatus();
-  const { data: openTasks } = useTasks();
   const taskActions = useTaskActions();
 
   const currentSaturday = useMemo(() => weekSaturdayFor(today), [today]);
@@ -418,7 +421,8 @@ export function MistakeNoteView({
     const plan = fresh.fixPlan.trim();
     if (!plan) return;
     const zone = deviceTimeZone();
-    const inbox = (openTasks ?? []).filter((task) => !task.parent_task_id && !task.project_id);
+    const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
+    const inbox = openTasks.filter((task) => !task.parent_task_id && !task.project_id);
     const createdId = taskActions.create({
       input: {
         title: plan,
@@ -435,7 +439,7 @@ export function MistakeNoteView({
       actionLabel: '실행 취소',
       onAction: () => taskActions.remove(createdId),
     });
-  }, [flushAll, openTasks, taskActions, today]);
+  }, [flushAll, taskActions, today]);
 
   const promoteFixPlanToInsight = useCallback((entry: MistakeEntry) => {
     flushAll();
@@ -501,7 +505,7 @@ export function MistakeNoteView({
     setCanAdd(false);
     setComposerOpenOnReview(false);
     // Automatically ask Claude Sonnet to organize & number the week's mistakes into Saturday's review.
-    scheduleWeekOrganization(selectedSaturdayIso, { silent: true, delayMs: 600 });
+    scheduleWeekOrganization(selectedSaturdayIso, { silent: true, delayMs: AUTO_ORGANIZE_DEBOUNCE_MS });
   }, [isCurrentWeek, resetComposer, selectedSaturdayIso, today]);
 
   const handleManualOrganize = useCallback(() => {
@@ -517,7 +521,7 @@ export function MistakeNoteView({
     editMistake(editingEntry.id, trimmed);
     const weekKey = editingEntry.weekSaturday;
     setEditingEntry(null);
-    scheduleWeekOrganization(weekKey, { silent: true, delayMs: 500 });
+    scheduleWeekOrganization(weekKey, { silent: true, delayMs: AUTO_ORGANIZE_DEBOUNCE_MS });
   }, [editingEntry]);
 
   const handleConfirmDelete = useCallback(() => {

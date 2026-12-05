@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useFocusEffect } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -85,6 +85,84 @@ const MAINTAIN_VISIBLE_POSITION = { minIndexForVisible: 0 } as const;
 const KEY_PROBLEM_KINDS = new Set<AiErrorKind>([
   'no_key', 'bad_key', 'no_credit', 'permission', 'model_unavailable', 'spend_limit',
 ]);
+const keyExtractorIso = (iso: string) => iso;
+
+interface DraftLenSnapshot {
+  iso: string;
+  length: number;
+}
+
+interface DraftLenStore {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => DraftLenSnapshot | null;
+  set: (iso: string, length: number) => void;
+}
+
+function createDraftLenStore(): DraftLenStore {
+  let current: DraftLenSnapshot | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    getSnapshot: () => current,
+    set: (iso, length) => {
+      if (current && current.iso === iso && current.length === length) return;
+      current = { iso, length };
+      listeners.forEach((listener) => listener());
+    },
+  };
+}
+
+/** Leaf component so minute ticks only re-render the timestamp pill, never the diary FlatList. */
+const DiaryQuickBarTimestamp = memo(function DiaryQuickBarTimestamp({
+  timeZone,
+  onPress,
+}: {
+  timeZone: string;
+  onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  const minute = useMinute();
+  const currentHHMM = useMemo(
+    () => formatCurrentHHMM(Temporal.Instant.fromEpochMilliseconds(minute * 60_000), timeZone),
+    [minute, timeZone],
+  );
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`현재 시각 ${currentHHMM} 넣기`}
+      onPress={onPress}
+      hitSlop={4}
+      style={({ pressed }) => [
+        styles.quickKey,
+        { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
+      ]}>
+      <Icon name="clock" size={12} color={colors.textFaint} />
+      <Txt variant="meta" tone="muted" tabular>{currentHHMM}</Txt>
+    </Pressable>
+  );
+});
+
+/** Leaf component so per-keystroke character count updates never re-render ThoughtDiaryView or its FlatList. */
+const DiaryCharCount = memo(function DiaryCharCount({
+  store,
+  displayDateIso,
+  storedLength,
+}: {
+  store: DraftLenStore;
+  displayDateIso: string;
+  storedLength: number;
+}) {
+  const live = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const charCount = live?.iso === displayDateIso ? live.length : storedLength;
+  return (
+    <Txt variant="caption" tone="faint" tabular accessibilityLabel={`글자 수 ${charCount}자`}>
+      {`${charCount.toLocaleString('en-US')}자`}
+    </Txt>
+  );
+});
 
 interface DayBlockHandle {
   flush: () => void;
@@ -137,6 +215,96 @@ interface DiaryDayBlockProps {
   onCaretMove: () => void;
 }
 
+function DiaryVersionsSection({
+  dateIso,
+  otherTexts,
+  appendRef,
+}: {
+  dateIso: string;
+  otherTexts: string[];
+  appendRef: React.RefObject<((text: string) => void) | null>;
+}) {
+  const { height: windowHeight } = useWindowDimensions();
+  const [versionsOpen, openVersions] = useState(false);
+
+  return (
+    <>
+      <Button label={`이 날짜의 다른 기록 · ${otherTexts.length}개`} kind="ghost" onPress={() => openVersions(true)} />
+      <Sheet visible={versionsOpen} onClose={() => openVersions(false)} title="이 날짜의 다른 기록">
+        {versionsOpen ? (
+          <>
+            <ScrollView style={{ maxHeight: Math.min(400, Math.round(windowHeight * 0.5)) }}>
+              {otherTexts.map((text, i) => (
+                <View key={`${i}-${text.slice(0, 24)}`}>
+                  {i > 0 ? <Divider /> : null}
+                  <View style={styles.versionItem}>
+                    <Txt selectable style={styles.versionText}>{text}</Txt>
+                    <View style={styles.versionActions}>
+                      <Chip
+                        icon="copy"
+                        label="복사"
+                        onPress={() => {
+                          void Clipboard.setStringAsync(text)
+                            .then(() => showToast('다른 기록을 복사했습니다.'))
+                            .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
+                        }}
+                      />
+                      <Chip
+                        icon="corner-down-left"
+                        label="본문에 붙이기"
+                        onPress={() => {
+                          const lastOne = otherTexts.length <= 1;
+                          if (appendRef.current) {
+                            appendRef.current(text);
+                          } else {
+                            const existing = getDiaryMap()[dateIso]?.content ?? '';
+                            const trimmed = text.trim();
+                            if (trimmed) {
+                              const merged = (existing.trim().length > 0 ? `${existing.trimEnd()}\n\n${trimmed}` : trimmed).slice(0, MAX_DIARY_CHARS);
+                              saveDiaryContent(dateIso, merged);
+                            }
+                          }
+                          clearDiaryOtherTexts(dateIso, i);
+                          if (lastOne) openVersions(false);
+                          showToast('본문에 붙였습니다.');
+                        }}
+                      />
+                      <Chip
+                        icon="trash-2"
+                        label="지우기"
+                        tone="danger"
+                        onPress={() => {
+                          const lastOne = otherTexts.length <= 1;
+                          clearDiaryOtherTexts(dateIso, i);
+                          if (lastOne) openVersions(false);
+                          showToast('다른 기록을 지웠습니다.');
+                        }}
+                      />
+                    </View>
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
+            {otherTexts.length > 1 ? (
+              <View style={{ marginTop: space.sm }}>
+                <Button
+                  label="모두 지우기"
+                  kind="ghost"
+                  onPress={() => {
+                    clearDiaryOtherTexts(dateIso);
+                    openVersions(false);
+                    showToast('다른 기록을 모두 지웠습니다.');
+                  }}
+                />
+              </View>
+            ) : null}
+          </>
+        ) : null}
+      </Sheet>
+    </>
+  );
+}
+
 /**
  * Isolated per-day Logseq/feed journal block: centered date divider + dedicated auto-saving TextInput.
  * FlatList virtualizes mounted blocks so years of daily thoughts stay smooth and light on memory.
@@ -145,8 +313,6 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
   viewportHeight, otherTexts, ...props
 }: DiaryDayBlockProps) {
   const { colors } = useTheme();
-  const { height: windowHeight } = useWindowDimensions();
-  const [versionsOpen, openVersions] = useState(false);
   const inputRef = useRef<TextInputInstance>(null);
   const appendRef = useRef<((text: string) => void) | null>(null);
   const { dateIso, dividerLabel, isToday, isActive, onFocusDay } = props;
@@ -181,75 +347,8 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
       </Pressable>
 
       {otherTexts?.length ? (
-        <Button label={`이 날짜의 다른 기록 · ${otherTexts.length}개`} kind="ghost" onPress={() => openVersions(true)} />
+        <DiaryVersionsSection dateIso={dateIso} otherTexts={otherTexts} appendRef={appendRef} />
       ) : null}
-      <Sheet visible={versionsOpen} onClose={() => openVersions(false)} title="이 날짜의 다른 기록">
-        <ScrollView style={{ maxHeight: Math.min(400, Math.round(windowHeight * 0.5)) }}>
-          {otherTexts?.map((text, i) => (
-            <View key={`${i}-${text.slice(0, 24)}`}>
-              {i > 0 ? <Divider /> : null}
-              <View style={styles.versionItem}>
-                <Txt selectable style={styles.versionText}>{text}</Txt>
-                <View style={styles.versionActions}>
-                  <Chip
-                    icon="copy"
-                    label="복사"
-                    onPress={() => {
-                      void Clipboard.setStringAsync(text)
-                        .then(() => showToast('다른 기록을 복사했습니다.'))
-                        .catch(() => showToast('복사하지 못했습니다.', { tone: 'error' }));
-                    }}
-                  />
-                  <Chip
-                    icon="corner-down-left"
-                    label="본문에 붙이기"
-                    onPress={() => {
-                      const lastOne = (otherTexts?.length ?? 0) <= 1;
-                      if (appendRef.current) {
-                        appendRef.current(text);
-                      } else {
-                        const existing = getDiaryMap()[dateIso]?.content ?? '';
-                        const trimmed = text.trim();
-                        if (trimmed) {
-                          const merged = (existing.trim().length > 0 ? `${existing.trimEnd()}\n\n${trimmed}` : trimmed).slice(0, MAX_DIARY_CHARS);
-                          saveDiaryContent(dateIso, merged);
-                        }
-                      }
-                      clearDiaryOtherTexts(dateIso, i);
-                      if (lastOne) openVersions(false);
-                      showToast('본문에 붙였습니다.');
-                    }}
-                  />
-                  <Chip
-                    icon="trash-2"
-                    label="지우기"
-                    tone="danger"
-                    onPress={() => {
-                      const lastOne = (otherTexts?.length ?? 0) <= 1;
-                      clearDiaryOtherTexts(dateIso, i);
-                      if (lastOne) openVersions(false);
-                      showToast('다른 기록을 지웠습니다.');
-                    }}
-                  />
-                </View>
-              </View>
-            </View>
-          ))}
-        </ScrollView>
-        {(otherTexts?.length ?? 0) > 1 ? (
-          <View style={{ marginTop: space.sm }}>
-            <Button
-              label="모두 지우기"
-              kind="ghost"
-              onPress={() => {
-                clearDiaryOtherTexts(dateIso);
-                openVersions(false);
-                showToast('다른 기록을 모두 지웠습니다.');
-              }}
-            />
-          </View>
-        ) : null}
-      </Sheet>
       <DiaryEditor {...props} inputRef={inputRef} appendRef={appendRef} blockMinHeight={blockMinHeight} endRoom={endRoom} />
     </View>
   );
@@ -504,7 +603,6 @@ export function ThoughtDiaryView({
   const { dayStartHour } = usePersonalPrefs();
   const diaryMap = useDiaryMap();
   const aiKey = useAiKeyStatus();
-  const minute = useMinute();
   const {
     state: promptState,
     run: runPromptAi,
@@ -513,10 +611,6 @@ export function ThoughtDiaryView({
   } = useAiRequest<DiaryPromptsReply>();
 
   const todayIso = today.toString();
-  const currentHHMM = useMemo(
-    () => formatCurrentHHMM(Temporal.Instant.fromEpochMilliseconds(minute * 60_000), timeZone),
-    [minute, timeZone],
-  );
 
   // If mounted directly on a deep-linked date, compute its stream window upfront so it loads & lands cleanly on frame 1.
   const [initialJumpState] = useState(() => {
@@ -540,7 +634,7 @@ export function ThoughtDiaryView({
   const [listHeight, setListHeight] = useState(0);
   const [initialPositioned, setInitialPositioned] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [liveDraftLen, setLiveDraftLen] = useState<{ iso: string; length: number } | null>(null);
+  const [draftLenStore] = useState(createDraftLenStore);
 
   // AI writing prompt state
   const [promptVisible, setPromptVisible] = useState(false);
@@ -697,8 +791,8 @@ export function ThoughtDiaryView({
   }, []);
 
   const handleDraftLengthChange = useCallback((iso: string, length: number) => {
-    setLiveDraftLen((prev) => (prev && prev.iso === iso && prev.length === length ? prev : { iso, length }));
-  }, []);
+    draftLenStore.set(iso, length);
+  }, [draftLenStore]);
 
   const flushAllBlocks = useCallback(() => {
     for (const handle of handlesRef.current.values()) {
@@ -970,6 +1064,7 @@ export function ThoughtDiaryView({
 
   const handleQuickInsert = useCallback((kind: DiaryQuickInsertKind) => {
     haptic.tap();
+    const currentHHMM = formatCurrentHHMM(Temporal.Now.instant(), timeZone);
     const targetIso = resolveTargetDateIso();
     if (targetIso !== activeDateRef.current) {
       activeDateRef.current = targetIso;
@@ -991,7 +1086,11 @@ export function ThoughtDiaryView({
     );
     saveDiaryContent(targetIso, nextText);
     jumpToDate(targetIso, true);
-  }, [currentHHMM, jumpToDate, onSelectDate, resolveTargetDateIso]);
+  }, [jumpToDate, onSelectDate, resolveTargetDateIso, timeZone]);
+
+  const handleTimestampInsert = useCallback(() => {
+    handleQuickInsert('timestamp');
+  }, [handleQuickInsert]);
 
   const handleDismissKeyboard = useCallback(() => {
     haptic.tap();
@@ -1156,9 +1255,6 @@ export function ThoughtDiaryView({
   const isAtToday = isViewingToday && displayDateIso === todayIso && streamBottomIso === null;
   const noKeyNeedsNotice = promptVisible && aiKey.ready && !aiKey.hasKey && promptBatch.length === 0 && promptState.status !== 'loading';
   const calendarDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
-  const charCount = liveDraftLen?.iso === displayDateIso
-    ? liveDraftLen.length
-    : (diaryMap[displayDateIso]?.content.length ?? 0);
 
   const listHeader = loadedDays < MAX_STREAM_DAYS ? (
     <Pressable
@@ -1331,7 +1427,7 @@ export function ThoughtDiaryView({
           <FlatList
             ref={listRef}
             data={streamDates}
-            keyExtractor={(iso) => iso}
+            keyExtractor={keyExtractorIso}
             renderItem={renderDayItem}
             ListHeaderComponent={listHeader}
             style={{ flex: 1, opacity: initialPositioned ? 1 : 0 }}
@@ -1392,23 +1488,14 @@ export function ThoughtDiaryView({
             ]}>
             <Txt variant="smallStrong" tone="muted" tabular>{'- '}</Txt>
           </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`현재 시각 ${currentHHMM} 넣기`}
-            onPress={() => handleQuickInsert('timestamp')}
-            hitSlop={4}
-            style={({ pressed }) => [
-              styles.quickKey,
-              { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
-            ]}>
-            <Icon name="clock" size={12} color={colors.textFaint} />
-            <Txt variant="meta" tone="muted" tabular>{currentHHMM}</Txt>
-          </Pressable>
+          <DiaryQuickBarTimestamp timeZone={timeZone} onPress={handleTimestampInsert} />
         </View>
         <View style={styles.quickBarRight}>
-          <Txt variant="caption" tone="faint" tabular accessibilityLabel={`글자 수 ${charCount}자`}>
-            {`${charCount.toLocaleString('en-US')}자`}
-          </Txt>
+          <DiaryCharCount
+            store={draftLenStore}
+            displayDateIso={displayDateIso}
+            storedLength={diaryMap[displayDateIso]?.content.length ?? 0}
+          />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="키보드 내리기"

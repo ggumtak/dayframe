@@ -16,7 +16,8 @@ function setStatus(value: string) {
   listeners.forEach(fn => fn());
 }
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
-export const useRecordSyncStatus = () => useSyncExternalStore(subscribe, () => status, () => status);
+const getStatus = () => status;
+export const useRecordSyncStatus = () => useSyncExternalStore(subscribe, getStatus, getStatus);
 
 export function useRecordSync(id?: string) {
   useEffect(() => {
@@ -56,7 +57,7 @@ export function useRecordSync(id?: string) {
       clearTimeout(delay);
       delay = setTimeout(run, 450);
     });
-    const timer = setInterval(run, 15_000);
+    const timer = setInterval(run, 60_000);
     const focus = AppState.addEventListener('change', value => { if (value === 'active') void reloadWidgetRecord(id).then(run).catch(() => {}); });
     const online = onlineManager.subscribe(value => { if (value) void run(); });
     void run();

@@ -1991,12 +1991,35 @@ export function QuickAddFab({
   );
 }
 
+function QuickAddPlanDayHost({ onClose }: { onClose: () => void }) {
+  const { dayStartHour } = usePersonalPrefs();
+  const { tasks, roots } = useTaskIndex();
+  const { progress: subtaskProgress } = useSubtaskProgress();
+  const overdueTasks = useMemo(
+    () => tasks.filter((t) => {
+      if (t.parent_task_id) return false;
+      const d = dueDate(t);
+      if (!d) return false;
+      return Temporal.PlainDate.compare(d, logicalToday(t.timezone, dayStartHour)) < 0;
+    }),
+    [tasks, dayStartHour],
+  );
+  return (
+    <PlanDaySheet
+      visible
+      onClose={onClose}
+      overdue={overdueTasks}
+      allOpen={tasks}
+      openRoots={roots}
+      subtaskProgress={subtaskProgress} />
+  );
+}
+
 /** Hosts the floating add button on every signed-in screen and the entry bar it opens. */
 export function QuickAddProvider({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const { column, twoPane } = useLayout();
   const segments: string[] = useSegments();
-  const { dayStartHour } = usePersonalPrefs();
   const [active, setActive] = useState<{ key: number; defaults: QuickAddDefaults } | null>(null);
   const [fabHideCount, setFabHideCount] = useState(0);
   const fabHidden = fabHideCount > 0;
@@ -2023,18 +2046,6 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => clearDeferred, [clearDeferred]);
-
-  const { tasks, roots } = useTaskIndex();
-  const { progress: subtaskProgress } = useSubtaskProgress();
-  const overdueTasks = useMemo(() => {
-    if (!planDayOpen) return [];
-    return tasks.filter((t) => {
-      if (t.parent_task_id) return false;
-      const d = dueDate(t);
-      if (!d) return false;
-      return Temporal.PlainDate.compare(d, logicalToday(t.timezone, dayStartHour)) < 0;
-    });
-  }, [planDayOpen, tasks, dayStartHour]);
 
   const open = useCallback((defaults?: QuickAddDefaults) => {
     clearDeferred();
@@ -2066,6 +2077,8 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
     fabHidden,
   }), [open, openDeferred, setScreenDefaults, setFabHidden, fabHidden]);
   const close = useCallback(() => setActive(null), []);
+  const closeTemplates = useCallback(() => setTemplatesContext(null), []);
+  const closePlanDay = useCallback(() => setPlanDayOpen(false), []);
 
   // The drawer covers the screen; the button would float above its scrim.
   const drawerOpen = useDrawerOpen();
@@ -2144,20 +2157,16 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
           }} />
       </Sheet>
 
-      <TemplatesSheet
-        visible={templatesContext !== null}
-        onClose={() => setTemplatesContext(null)}
-        projectId={templatesContext?.projectId}
-        sectionId={templatesContext?.sectionId}
-        dueToday={templatesContext?.dueToday} />
+      {templatesContext !== null ? (
+        <TemplatesSheet
+          visible
+          onClose={closeTemplates}
+          projectId={templatesContext.projectId}
+          sectionId={templatesContext.sectionId}
+          dueToday={templatesContext.dueToday} />
+      ) : null}
 
-      <PlanDaySheet
-        visible={planDayOpen}
-        onClose={() => setPlanDayOpen(false)}
-        overdue={overdueTasks}
-        allOpen={tasks}
-        openRoots={roots}
-        subtaskProgress={subtaskProgress} />
+      {planDayOpen ? <QuickAddPlanDayHost onClose={closePlanDay} /> : null}
     </QuickAddContext.Provider>
   );
 }

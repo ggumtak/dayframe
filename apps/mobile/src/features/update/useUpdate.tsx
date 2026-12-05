@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import * as Updates from 'expo-updates';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
@@ -11,7 +12,7 @@ import {
   canSelfUpdate, cleanUpDownloadedApk, downloadApk, hasInstallPermission, installApk, openInstallPermissionSettings, UpdateError,
 } from './installer';
 import {
-  downloadOta, isOtaAvailable, otaEnabled, restartIntoUpdate, runningUpdateDate, useOtaPending, useOtaStartupRunning,
+  downloadOta, isOtaAvailable, otaEnabled, restartIntoUpdate, runningUpdateDate,
 } from './ota';
 import {
   computeCheckFailed, type InstalledApp, isNewer, isRequired, OTA_BACKGROUND_POLL_MS, type ReleaseInfo,
@@ -40,6 +41,10 @@ interface UpdateValue {
   lastChecked: number;
   phase: UpdatePhase;
   ota: OtaPhase;
+  /** True when expo-updates already has a downloaded OTA update waiting for restart. */
+  otaPending: boolean;
+  /** Identifier of the downloaded pending OTA update, if any. */
+  otaPendingId: string | null;
   /** Whether "update now" can download and install the release on this device. */
   action: 'install' | 'none';
   check: () => void;
@@ -73,8 +78,14 @@ const UpdateContext = createContext<UpdateValue | null>(null);
 export function UpdateProvider({ children }: { children: ReactNode }) {
   const installed = useMemo(() => installedApp(), []);
   const updateDate = useMemo(() => runningUpdateDate(), []);
-  const otaPending = useOtaPending();
-  const otaStartupRunning = useOtaStartupRunning();
+  const updates = Updates.useUpdates();
+  const otaPending = otaEnabled && updates.isUpdatePending;
+  const otaPendingId = otaPending
+    ? (updates.downloadedUpdate?.updateId ?? updates.availableUpdate?.updateId ?? null)
+    : null;
+  const otaStartupRunning = otaEnabled && updates.isStartupProcedureRunning;
+  const nativeLastCheckMs = otaEnabled ? (updates.lastCheckForUpdateTimeSinceRestart?.getTime() ?? 0) : 0;
+
   const query = useQuery({
     ...releaseQuery, refetchInterval: OTA_BACKGROUND_POLL_MS, refetchIntervalInBackground: false,
   });
@@ -85,14 +96,23 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
   const checking = useRef(false);
   const otaBgChecking = useRef(false);
   const lastOtaBgCheckAt = useRef(0);
-  const otaStateRef = useRef({ ota, pending: otaPending, startupRunning: otaStartupRunning });
+  const otaStateRef = useRef({ ota, pending: otaPending, startupRunning: otaStartupRunning, nativeLastCheckMs });
   const abort = useRef<AbortController | null>(null);
   const available = !!release && isNewer(release, installed);
+  const required = !!release && available && isRequired(release, installed);
   const action: UpdateValue['action'] = available && canSelfUpdate && release?.apkUrl ? 'install' : 'none';
+  const latestRef = useRef({ phase, ota, release, action, refetch: query.refetch });
 
   useEffect(() => {
-    otaStateRef.current = { ota, pending: otaPending, startupRunning: otaStartupRunning };
-  }, [ota, otaPending, otaStartupRunning]);
+    if (nativeLastCheckMs > lastOtaBgCheckAt.current) {
+      lastOtaBgCheckAt.current = nativeLastCheckMs;
+    }
+    otaStateRef.current = { ota, pending: otaPending, startupRunning: otaStartupRunning, nativeLastCheckMs };
+  }, [ota, otaPending, otaStartupRunning, nativeLastCheckMs]);
+
+  useEffect(() => {
+    latestRef.current = { phase, ota, release, action, refetch: query.refetch };
+  });
 
   // A previous APK update may have left its download in the cache; remove it once start-up has settled,
   // but never while a download started in the meantime is writing that same file.
@@ -106,14 +126,15 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
   /** Quietly checks for an OTA update in the background and downloads it so the Today banner surfaces automatically. */
   const checkOtaSilently = useCallback(() => {
     const now = Date.now();
-    const { ota: currentOta, pending, startupRunning } = otaStateRef.current;
+    const { ota: currentOta, pending, startupRunning, nativeLastCheckMs: nativeMs } = otaStateRef.current;
+    const effectiveLastCheck = Math.max(lastOtaBgCheckAt.current, nativeMs);
     if (!shouldRunBackgroundOtaCheck({
       enabled: otaEnabled,
       ota: currentOta,
       pending,
       startupRunning,
       inFlight: checking.current || otaBgChecking.current,
-      lastCheckedAt: lastOtaBgCheckAt.current,
+      lastCheckedAt: effectiveLastCheck,
       now,
     })) return;
     otaBgChecking.current = true;
@@ -134,7 +155,8 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     })();
   }, []);
 
-  // Run a quiet OTA check once launch settles, whenever the app returns to the foreground, and every 5 minutes.
+  // Run a quiet OTA check once launch settles (skipping if expo-updates just checked at launch),
+  // whenever the app returns to the foreground, and every 5 minutes.
   useEffect(() => {
     if (!otaEnabled || otaStartupRunning) return;
     checkOtaSilently();
@@ -154,7 +176,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     };
   }, [checkOtaSilently]);
 
-  const download = async (target: ReleaseInfo) => {
+  const download = useCallback(async (target: ReleaseInfo) => {
     const controller = new AbortController();
     abort.current = controller;
     // A download that was cancelled and replaced by a newer one must not touch the newer one's state.
@@ -178,90 +200,126 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     } finally {
       if (current()) abort.current = null;
     }
-  };
-  const resume = useRef(download);
-  useEffect(() => {
-    resume.current = download;
-  });
+  }, []);
 
   /** Checks both OTA and APK releases so a pending OTA never hides a newer or mandatory APK. */
-  const check = async () => {
-    if (checking.current || abort.current || phase.name === 'permission' || phase.name === 'installing') return;
+  const check = useCallback(() => {
+    const { phase: curPhase, ota: curOta, refetch } = latestRef.current;
+    if (checking.current || abort.current || curPhase.name === 'permission' || curPhase.name === 'installing') return;
     setPhase({ name: 'idle' });
     checking.current = true;
-    let otaFailed = false;
-    try {
-      if (otaEnabled && !otaBgChecking.current && !otaStateRef.current.pending && ota !== 'ready' && ota !== 'checking' && ota !== 'downloading') {
-        try {
-          setOta('checking');
-          if (await isOtaAvailable()) {
-            setOta('downloading');
-            if (await downloadOta()) {
-              setOta('ready');
-              setOtaCheckedAt(Date.now());
-              haptic.success();
+    void (async () => {
+      let otaFailed = false;
+      try {
+        if (otaEnabled && !otaBgChecking.current && !otaStateRef.current.pending && curOta !== 'ready' && curOta !== 'checking' && curOta !== 'downloading') {
+          try {
+            setOta('checking');
+            if (await isOtaAvailable()) {
+              setOta('downloading');
+              if (await downloadOta()) {
+                setOta('ready');
+                setOtaCheckedAt(Date.now());
+                haptic.success();
+              } else {
+                setOta('idle');
+              }
             } else {
               setOta('idle');
             }
-          } else {
-            setOta('idle');
+          } catch {
+            otaFailed = true;
+            setOta('failed');
           }
-        } catch {
-          otaFailed = true;
-          setOta('failed');
+          const checkedNow = Date.now();
+          lastOtaBgCheckAt.current = checkedNow;
+          setOtaCheckedAt(checkedNow);
         }
-        const checkedNow = Date.now();
-        lastOtaBgCheckAt.current = checkedNow;
-        setOtaCheckedAt(checkedNow);
+        const refetched = await refetch();
+        // A clean APK version check clears a transient OTA error so it does not poison `checkFailed`.
+        if (otaFailed && !refetched.isError) {
+          setOta('idle');
+        }
+      } finally {
+        checking.current = false;
       }
-      const refetched = await query.refetch();
-      // A clean APK version check clears a transient OTA error so it does not poison `checkFailed`.
-      if (otaFailed && !refetched.isError) {
-        setOta('idle');
-      }
-    } finally {
-      checking.current = false;
-    }
-  };
+    })();
+  }, []);
 
-  const start = () => {
-    if (!release || phase.name === 'downloading' || phase.name === 'installing') return;
-    if (action !== 'install') return;
+  const start = useCallback(() => {
+    const { release: curRelease, phase: curPhase, action: curAction } = latestRef.current;
+    if (!curRelease || curPhase.name === 'downloading' || curPhase.name === 'installing') return;
+    if (curAction !== 'install') return;
     if (!hasInstallPermission()) {
       setPhase({ name: 'permission' });
       return;
     }
-    void download(release);
-  };
+    void download(curRelease);
+  }, [download]);
+
+  const cancel = useCallback(() => {
+    abort.current?.abort();
+    abort.current = null;
+    setPhase({ name: 'idle' });
+  }, []);
+
+  const restart = useCallback(() => {
+    restartIntoUpdate().catch(() => setPhase({ name: 'error', message: messages.restart }));
+  }, []);
 
   // Coming back from Android's settings with the permission granted continues the update unprompted.
   const waitingForPermission = phase.name === 'permission';
   useEffect(() => {
     if (!waitingForPermission || !release) return;
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && hasInstallPermission()) void resume.current(release);
+      if (state === 'active' && hasInstallPermission()) void download(release);
     });
     return () => subscription.remove();
-  }, [waitingForPermission, release]);
+  }, [waitingForPermission, release, download]);
 
-  const value: UpdateValue = {
-    installed, runningUpdateDate: updateDate, release, available, required: !!release && available && isRequired(release, installed),
-    isChecking: query.isFetching || ota === 'checking' || ota === 'downloading',
-    checkFailed: computeCheckFailed({ queryIsError: query.isError, queryIsSuccess: query.isSuccess, ota }),
-    lastChecked: Math.max(query.dataUpdatedAt, otaCheckedAt), phase, ota, action,
-    check: () => void check(),
+  const isChecking = query.isFetching || ota === 'checking' || ota === 'downloading';
+  const checkFailed = computeCheckFailed({ queryIsError: query.isError, queryIsSuccess: query.isSuccess, ota });
+  const lastChecked = Math.max(query.dataUpdatedAt, otaCheckedAt);
+
+  const value = useMemo<UpdateValue>(() => ({
+    installed,
+    runningUpdateDate: updateDate,
+    release,
+    available,
+    required,
+    isChecking,
+    checkFailed,
+    lastChecked,
+    phase,
+    ota,
+    otaPending,
+    otaPendingId,
+    action,
+    check,
     checkOtaSilently,
     start,
-    cancel: () => {
-      abort.current?.abort();
-      abort.current = null;
-      setPhase({ name: 'idle' });
-    },
-    restart: () => {
-      restartIntoUpdate().catch(() => setPhase({ name: 'error', message: messages.restart }));
-    },
+    cancel,
+    restart,
     openPermissionSettings: openInstallPermissionSettings,
-  };
+  }), [
+    installed,
+    updateDate,
+    release,
+    available,
+    required,
+    isChecking,
+    checkFailed,
+    lastChecked,
+    phase,
+    ota,
+    otaPending,
+    otaPendingId,
+    action,
+    check,
+    checkOtaSilently,
+    start,
+    cancel,
+    restart,
+  ]);
   return (
     <UpdateContext.Provider value={value}>
       {/* Mounted here because this provider wraps every route; it re-renders only itself. */}

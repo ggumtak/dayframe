@@ -4,7 +4,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { completionDismissKey, useDismissedCompletions } from '@/features/tasks/dismissedCompletions';
 import { api, ApiFailure, rejectsField } from '@/lib/api';
-import { deviceTimeZone, dueDate, logicalDayStart, logicalToday, sameInstant, Temporal } from '@/lib/dates';
+import { deviceTimeZone, logicalDayStart, logicalToday, parsedDue, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import {
   movedOccurrenceSlot, nextOccurrence, occurrenceFloor, type Project, type Section, type SectionInput, type SectionPatch,
@@ -269,6 +269,7 @@ function setHidden(ids: Iterable<string>, hidden: boolean) {
 }
 export const hideTasks = (ids: Iterable<string>) => setHidden(ids, true);
 export const unhideTasks = (ids: Iterable<string>) => setHidden(ids, false);
+const getHiddenVersion = () => hiddenVersion;
 const subscribeHidden = (listener: () => void) => {
   hiddenListeners.add(listener);
   return () => { hiddenListeners.delete(listener); };
@@ -313,11 +314,16 @@ queryClient.setMutationDefaults(writes.deleteTask, {
 });
 
 export type ReorderVars = { id: string; position: number }[];
+const REORDER_CONCURRENCY = 5;
 
 queryClient.setMutationDefaults(writes.reorderTasks, {
   scope,
   mutationFn: async (vars: ReorderVars) => {
-    for (const { id, position } of vars) await api.updateTask(id, { position });
+    for (let i = 0; i < vars.length; i += REORDER_CONCURRENCY) {
+      await Promise.all(
+        vars.slice(i, i + REORDER_CONCURRENCY).map(({ id, position }) => api.updateTask(id, { position })),
+      );
+    }
   },
   onMutate: async (vars: ReorderVars) => {
     await hold(keys.tasks);
@@ -371,8 +377,16 @@ export interface SetTaskTagsVars { taskId: string; attach: string[]; detach: str
 queryClient.setMutationDefaults(writes.setTaskTags, {
   scope,
   mutationFn: async (vars: SetTaskTagsVars) => {
-    for (const tagId of vars.detach) await api.detachTag(vars.taskId, tagId);
-    for (const tagId of vars.attach) await api.attachTag(vars.taskId, tagId);
+    const detachSet = new Set(vars.detach);
+    const attachOnly = vars.attach.filter((tagId) => !detachSet.has(tagId));
+    const overlap = vars.attach.filter((tagId) => detachSet.has(tagId));
+    await Promise.all([
+      ...vars.detach.map((tagId) => api.detachTag(vars.taskId, tagId)),
+      ...attachOnly.map((tagId) => api.attachTag(vars.taskId, tagId)),
+    ]);
+    if (overlap.length) {
+      await Promise.all(overlap.map((tagId) => api.attachTag(vars.taskId, tagId)));
+    }
   },
   onMutate: async (vars: SetTaskTagsVars) => {
     await hold(keys.taskTags);
@@ -578,7 +592,7 @@ export function useDoneToday(): DoneToday[] {
  * nothing and asks for nothing.
  */
 export function useDoneOn(isoDate?: string): DoneToday[] {
-  const version = useSyncExternalStore(subscribeHidden, () => hiddenVersion, () => hiddenVersion);
+  const version = useSyncExternalStore(subscribeHidden, getHiddenVersion, getHiddenVersion);
   const dismissed = useDismissedCompletions();
   const zone = deviceTimeZone();
   const { dayStartHour: shift } = usePersonalPrefs();
@@ -618,7 +632,7 @@ export function useDoneOn(isoDate?: string): DoneToday[] {
 
 /** Open tasks, minus any that are hidden behind a pending "undo delete". */
 export function useTasks() {
-  const version = useSyncExternalStore(subscribeHidden, () => hiddenVersion, () => hiddenVersion);
+  const version = useSyncExternalStore(subscribeHidden, getHiddenVersion, getHiddenVersion);
   const query = useQuery({ queryKey: keys.tasks, queryFn: api.openTasks });
   const all = query.data;
   // `version` changes whenever the hidden set does.
@@ -631,7 +645,7 @@ export const useTags = () => useQuery({ queryKey: keys.tags, queryFn: api.tags }
 export const useTaskTags = () => useQuery({ queryKey: keys.taskTags, queryFn: api.taskTags });
 /** Completed tasks, minus any hidden behind a pending "undo delete". */
 export function useCompletedTasks() {
-  const version = useSyncExternalStore(subscribeHidden, () => hiddenVersion, () => hiddenVersion);
+  const version = useSyncExternalStore(subscribeHidden, getHiddenVersion, getHiddenVersion);
   const query = useQuery({
     queryKey: keys.completedTasks, queryFn: api.completedTasks, staleTime: 60_000, meta: { persist: false },
   });
@@ -644,19 +658,15 @@ export const byPosition = (a: Task, b: Task) => a.position - b.position || (a.id
 
 /** Sorts scheduled work the way a day is read: by calendar day, timed items chronologically before all-day items, undated last. */
 export function bySchedule(a: Task, b: Task): number {
-  const aDate = dueDate(a);
-  const bDate = dueDate(b);
-  if (!aDate && !bDate) return a.priority - b.priority || byPosition(a, b);
-  if (!aDate) return 1;
-  if (!bDate) return -1;
-  const dayOrder = Temporal.PlainDate.compare(aDate, bDate);
+  const aDue = parsedDue(a);
+  const bDue = parsedDue(b);
+  if (!aDue && !bDue) return a.priority - b.priority || byPosition(a, b);
+  if (!aDue) return 1;
+  if (!bDue) return -1;
+  const dayOrder = aDue.epochDay - bDue.epochDay;
   if (dayOrder !== 0) return dayOrder;
   if (a.all_day !== b.all_day) return a.all_day ? 1 : -1;
-  if (!a.all_day) {
-    const aMs = a.due_at ? Date.parse(a.due_at) : Number.POSITIVE_INFINITY;
-    const bMs = b.due_at ? Date.parse(b.due_at) : Number.POSITIVE_INFINITY;
-    if (aMs !== bMs) return aMs - bMs;
-  }
+  if (!a.all_day && aDue.epochMs !== bDue.epochMs) return aDue.epochMs - bDue.epochMs;
   return a.priority - b.priority || byPosition(a, b);
 }
 
@@ -727,8 +737,16 @@ export function useTaskIndex(): TaskIndex & { isLoading: boolean; isError: boole
     const roots: Task[] = [];
     for (const task of tasks) {
       // Promote subtasks whose parent is no longer open (e.g. parent completed) so they never vanish silently.
-      if (!task.parent_task_id || !byId.has(task.parent_task_id)) roots.push(task);
-      else children.set(task.parent_task_id, [...(children.get(task.parent_task_id) ?? []), task]);
+      if (!task.parent_task_id || !byId.has(task.parent_task_id)) {
+        roots.push(task);
+      } else {
+        let list = children.get(task.parent_task_id);
+        if (!list) {
+          list = [];
+          children.set(task.parent_task_id, list);
+        }
+        list.push(task);
+      }
     }
     children.forEach((list) => list.sort(byPosition));
     return { tasks, byId, children, roots };
@@ -744,7 +762,12 @@ export function useSubtaskProgress() {
     const completedChildren = new Map<string, Task[]>();
     for (const task of completed ?? []) {
       if (!task.parent_task_id) continue;
-      completedChildren.set(task.parent_task_id, [...(completedChildren.get(task.parent_task_id) ?? []), task]);
+      let list = completedChildren.get(task.parent_task_id);
+      if (!list) {
+        list = [];
+        completedChildren.set(task.parent_task_id, list);
+      }
+      list.push(task);
     }
     completedChildren.forEach((list) => list.sort(byPosition));
 
@@ -769,7 +792,13 @@ export function useTagNames(): Map<string, string[]> {
     const result = new Map<string, string[]>();
     for (const link of links ?? []) {
       const name = names.get(link.tag_id);
-      if (name) result.set(link.task_id, [...(result.get(link.task_id) ?? []), name]);
+      if (!name) continue;
+      let list = result.get(link.task_id);
+      if (!list) {
+        list = [];
+        result.set(link.task_id, list);
+      }
+      list.push(name);
     }
     return result;
   }, [tags, links]);

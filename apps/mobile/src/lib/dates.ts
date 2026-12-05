@@ -1,14 +1,15 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { getCalendars } from 'expo-localization';
+import { AppState } from 'react-native';
 
 import type { StartOfWeek, TimeFormat } from '@/features/settings/prefs';
 
-import { dueDate, dueMinutes, logicalToday } from './dayMath';
+import { logicalTodayInfo, parsedDue, plainDateEpochDay } from './dayMath';
 import { recurrence, type RecurrenceMode, type Task } from './shared';
 
 export {
   clampDayStart, dueBucket, type DueBucket, dueDate, dueMinutes, instantFor, isPastDue, logicalDateForInstant,
-  logicalDayStart, logicalToday,
+  logicalDayStart, logicalToday, logicalTodayInfo, type LogicalDayInfo, parsedDue, type ParsedDue, plainDateEpochDay,
 } from './dayMath';
 
 export { Temporal };
@@ -18,7 +19,10 @@ const weekdayNames = ['월', '화', '수', '목', '금', '토', '일'] as const;
 const sundayFirstWeekdayNames = ['일', '월', '화', '수', '목', '금', '토'] as const;
 const byDay: Record<string, string> = { MO: '월', TU: '화', WE: '수', TH: '목', FR: '금', SA: '토', SU: '일' };
 
-export function deviceTimeZone(): string {
+let cachedDeviceZone: string | null = null;
+let appStateZoneSubscribed = false;
+
+function readDeviceTimeZone(): string {
   try {
     return getCalendars()[0]?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
   } catch {
@@ -26,9 +30,34 @@ export function deviceTimeZone(): string {
   }
 }
 
+/** Forces a fresh read of the device's current IANA time zone (e.g. after returning from Settings). */
+export function refreshDeviceTimeZone(): string {
+  cachedDeviceZone = readDeviceTimeZone();
+  return cachedDeviceZone;
+}
+
+export function deviceTimeZone(): string {
+  if (!appStateZoneSubscribed) {
+    appStateZoneSubscribed = true;
+    try {
+      AppState?.addEventListener?.('change', (state) => {
+        if (state === 'active') cachedDeviceZone = null;
+      });
+    } catch {
+      // Headless or Node test environment without React Native AppState.
+    }
+  }
+  if (cachedDeviceZone === null) cachedDeviceZone = readDeviceTimeZone();
+  return cachedDeviceZone;
+}
+
 /** Compares two nullable ISO instants by moment, ignoring how each one is formatted. */
 export function sameInstant(a: string | null, b: string | null): boolean {
-  if (a === null || b === null) return a === b;
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  const aMs = Date.parse(a);
+  const bMs = Date.parse(b);
+  if (Number.isFinite(aMs) && Number.isFinite(bMs) && aMs !== bMs) return false;
   try {
     return Temporal.Instant.compare(Temporal.Instant.from(a), Temporal.Instant.from(b)) === 0;
   } catch {
@@ -38,7 +67,9 @@ export function sameInstant(a: string | null, b: string | null): boolean {
 
 export const today = (timeZone: string): PlainDate => Temporal.Now.plainDateISO(timeZone);
 
-export const weekdayName = (date: PlainDate): string => weekdayNames[date.dayOfWeek - 1];
+const weekdayNameForEpochDay = (epochDay: number): string => weekdayNames[(((epochDay + 3) % 7) + 7) % 7];
+
+export const weekdayName = (date: PlainDate): string => weekdayNameForEpochDay(plainDateEpochDay(date));
 
 /** Ordered weekday headers (`월..일` or `일..토`) matching `startOfWeek`. */
 export const weekdayLabels = (startOfWeek: StartOfWeek = 'monday'): readonly string[] =>
@@ -58,15 +89,20 @@ export function formatTime(minutes: number, timeFormat: TimeFormat = '12h'): str
   return period + ' ' + (hour % 12 === 0 ? 12 : hour % 12) + ':' + String(minute).padStart(2, '0');
 }
 
-export function formatDate(date: PlainDate, reference: PlainDate): string {
-  const delta = reference.until(date, { largestUnit: 'days' }).days;
+function formatDateFromEpochDay(date: PlainDate, dateEpochDay: number, refYear: number, refEpochDay: number): string {
+  const delta = dateEpochDay - refEpochDay;
   if (delta === 0) return '오늘';
   if (delta === 1) return '내일';
   if (delta === 2) return '모레';
   if (delta === -1) return '어제';
-  if (delta > 2 && delta < 7) return weekdayName(date) + '요일';
+  const wd = weekdayNameForEpochDay(dateEpochDay);
+  if (delta > 2 && delta < 7) return wd + '요일';
   const base = date.month + '월 ' + date.day + '일';
-  return (date.year === reference.year ? base : date.year + '년 ' + base) + ' (' + weekdayName(date) + ')';
+  return (date.year === refYear ? base : date.year + '년 ' + base) + ' (' + wd + ')';
+}
+
+export function formatDate(date: PlainDate, reference: PlainDate): string {
+  return formatDateFromEpochDay(date, plainDateEpochDay(date), reference.year, plainDateEpochDay(reference));
 }
 
 /** "오늘 오후 7:00", "내일", "11월 25일 (수)" — or null when the task has no schedule. */
@@ -75,11 +111,11 @@ export function formatDue(
   timeFormat: TimeFormat = '12h',
   dayStartHour = 0,
 ): string | null {
-  const date = dueDate(task);
-  if (!date) return null;
-  const minutes = dueMinutes(task);
-  const day = formatDate(date, logicalToday(task.timezone, dayStartHour));
-  return minutes === null ? day : day + ' ' + formatTime(minutes, timeFormat);
+  const due = parsedDue(task);
+  if (!due) return null;
+  const ref = logicalTodayInfo(task.timezone, dayStartHour);
+  const day = formatDateFromEpochDay(due.date, due.epochDay, ref.date.year, ref.epochDay);
+  return task.all_day ? day : day + ' ' + formatTime(due.minutes, timeFormat);
 }
 
 export function describeRecurrence(rule: string | null, mode: RecurrenceMode = 'schedule'): string | null {

@@ -221,17 +221,23 @@ function wire(): void {
   });
 }
 
+function subscribeRoutineRun(listener: () => void): () => void {
+  wire();
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function getRoutineRunSnapshot(): RunState {
+  return state;
+}
+
+function getRoutineRunServerSnapshot(): RunState {
+  return IDLE_RUN;
+}
+
 /** The routine run in progress, if any. */
 export function useRoutineRun(): RunState {
-  return useSyncExternalStore(
-    (listener) => {
-      wire();
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => state,
-    () => IDLE_RUN,
-  );
+  return useSyncExternalStore(subscribeRoutineRun, getRoutineRunSnapshot, getRoutineRunServerSnapshot);
 }
 
 /** Seconds left of a timed routine, or seconds spent on one that lasts until it is marked done; still while paused. */

@@ -52,15 +52,22 @@ const MAX_TOKENS: Record<AiFeature, number> = {
 const TIMEOUT_MS = 180_000;
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
+const CACHE_MIN_CHARS = 1024;
+
 type Sdk = typeof import('@anthropic-ai/sdk');
+type AnthropicClient = InstanceType<Sdk['default']>;
 let sdk: Promise<Sdk> | null = null;
 const loadSdk = () => (sdk ??= import('@anthropic-ai/sdk'));
+let cachedClient: { key: string; client: AnthropicClient } | null = null;
 
-async function clientFor(key: string) {
+async function clientFor(key: string): Promise<AnthropicClient> {
+  if (cachedClient && cachedClient.key === key) return cachedClient.client;
   const { default: Anthropic } = await loadSdk();
   // dangerouslyAllowBrowser: React Native (and the web preview) look like a browser to the SDK. The key is
   // the device owner's own, typed on this device, and goes nowhere but Anthropic.
-  return new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 1, timeout: TIMEOUT_MS, logLevel: 'off' });
+  const client = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 1, timeout: TIMEOUT_MS, logLevel: 'off' });
+  cachedClient = { key, client };
+  return client;
 }
 
 /** Turns anything the SDK throws into an AiError, from its typed classes. */
@@ -102,16 +109,22 @@ async function modelAndKey(): Promise<{ key: string; model: AiModelId }> {
 function usageOf(usage: {
   input_tokens: number; output_tokens: number; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null;
 }): AiUsage {
+  const cacheCreationTokens = usage.cache_creation_input_tokens ?? 0;
+  const cacheReadTokens = usage.cache_read_input_tokens ?? 0;
   return {
-    input: usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0),
+    input: usage.input_tokens + cacheCreationTokens + cacheReadTokens,
     output: usage.output_tokens,
+    ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+    ...(cacheCreationTokens > 0 ? { cacheCreationTokens } : {}),
   };
 }
 
-export async function runAi<T>({ feature, system, user, schema, effort, signal, modelOverride }: {
+export async function runAi<T>({ feature, system, user, userPrefix, schema, effort, signal, modelOverride }: {
   feature: AiFeature;
   system: string;
   user: string;
+  /** Optional stable context block cached ephemerally across turns (e.g. workspace snapshot). */
+  userPrefix?: string;
   schema: AiSchema<T>;
   effort: AiEffort;
   signal?: AbortSignal;
@@ -122,13 +135,22 @@ export async function runAi<T>({ feature, system, user, schema, effort, signal, 
   const model = modelOverride ?? preferredModel;
   try {
     const client = await clientFor(key);
+    const systemParam = system.length >= CACHE_MIN_CHARS
+      ? [{ type: 'text' as const, text: system, cache_control: { type: 'ephemeral' as const } }]
+      : system;
+    const userContent = userPrefix && userPrefix.length > 0
+      ? [
+        { type: 'text' as const, text: userPrefix, cache_control: { type: 'ephemeral' as const } },
+        { type: 'text' as const, text: user },
+      ]
+      : user;
     const send = (withFallback: boolean) => {
       if (signal?.aborted) throw new AiError('cancelled');
       return client.beta.messages.create({
         model,
         max_tokens: MAX_TOKENS[feature],
-        system,
-        messages: [{ role: 'user', content: user }],
+        system: systemParam,
+        messages: [{ role: 'user', content: userContent }],
         output_config: { effort, format: { type: 'json_schema', schema: schema.json } },
         ...(withFallback ? { betas: [FALLBACK_BETA], fallbacks: 'default' as const } : {}),
       }, { signal });

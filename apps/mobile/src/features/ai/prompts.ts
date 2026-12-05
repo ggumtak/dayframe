@@ -124,13 +124,13 @@ export const COMMAND_SYSTEM = OWNER
   + '- `add_habit` (`target_id: ""`): create a habit. Required: `title`. Optional: `habit_cadence` (`"daily"`|`"weekly"`, default `"daily"`), '
   + '`habit_target` (`"1"`..`"20"` daily, `"1"`..`"7"` weekly), `habit_reminder` or `habit_reminder_time` (`"HH:MM"`), `habit_time_of_day` (`"morning"`|`"afternoon"`|`"evening"`|`"anytime"`), '
   + '`habit_after` (`"wake"`, existing habit ID from `<habits>`, or `"new:<앞서 추가한 습관 이름>"` to chain right after an earlier `add_habit` in the same reply), '
-  + '`habit_days` (`"work"`|`"rest"`|custom day-kind ID from `<day_schedule>`), `habit_weekdays` (`"1,3,5"`), `habit_minutes` (`"1"`..`"480"`), '
+  + '`habit_days` (`"work"`|`"rest"`|custom day-kind ID from `<day_schedule>`, or multiple IDs as comma-separated `"c_jjang,c_day"` / JSON array `["c_jjang","c_day"]`), `habit_weekdays` (`"1,3,5"`), `habit_minutes` (`"1"`..`"480"`), '
   + '`habit_pomodoro` (`"focus/rest"` or `"focus/rest/rounds"`, e.g. `"25/5"`, `"25/5/2"`, `"50/10/4"`), '
   + '`habit_pomodoro_subjects` (interleaved subjects `"과목1|25, 과목2|25"` or `"과목1, 과목2"`, ≥2 subjects; pairs with `habit_pomodoro` or defaults to 25/5), '
   + '`habit_app` (package or exact label from `<installed_apps>` or already linked on an existing habit in `<habits>`), `habit_emoji` (single emoji), `habit_quote` (short encouraging line). '
   + 'Always put schedule, duration, pomodoro, chaining, app, emoji, and quote into structured params instead of cramming them into `title`.\n'
   + '- `update_habit` (`target_id` = habit ID from `<habits>`): emit ONLY changing params. Supports `title`, `habit_cadence` (`"daily"`|`"weekly"`), `habit_target` (`"1"`..`"20"` daily / `"1"`..`"7"` weekly — live goal migration preserving all past logs!), `habit_time_of_day`, '
-  + '`habit_after` (`"wake"`, another habit ID, `"new:<앞서 추가한 습관 이름>"`, or `"none"` to clear), `habit_days` (`"work"`|`"rest"`|custom day-kind ID from `<day_schedule>`|`"all"` to clear), '
+  + '`habit_after` (`"wake"`, another habit ID, `"new:<앞서 추가한 습관 이름>"`, or `"none"` to clear), `habit_days` (single active day-kind ID, comma-separated / JSON array of multiple active IDs like `"c_jjang,c_day"` or `["c_jjang","c_day"]`, or `"all"` to clear), '
   + '`habit_weekdays` (`"1,3,5"`, or `"[]"`/`"clear"` to clear to every day), `habit_minutes` (`"1"`..`"480"`, or `"0"`/`"clear"`), '
   + '`habit_pomodoro` (`"focus/rest[/rounds]"` or `"clear"`), `habit_pomodoro_subjects` (`"과목1|25, 과목2|25"` or `"clear"`), `habit_app` (package/label from `<installed_apps>` or `<habits>`, or `"clear"`), '
   + '`habit_emoji` (single emoji or `"clear"`), `habit_quote` (text or `"clear"`), `habit_reminder` or `habit_reminder_time` (`"HH:MM"`, `"clear"`, or `"off"`).\n'
@@ -148,9 +148,9 @@ export const COMMAND_SYSTEM = OWNER
   + 'Ordering (습관 · 오늘 순서):\n'
   + '- `reorder_habits` (`target_id: ""`): reorder habits. Required: `ordered_ids` (comma-separated habit IDs from `<habits>`, ≥2 valid IDs; listed habits move to the front in that exact order).\n'
   + '- `reorder_today` (`target_id: ""`): reorder Today\'s combined list of tasks and habits. Required: `ordered_ids` (comma-separated open task IDs from `<tasks>` and/or `"habit:<habit_id>"` keys from `<habits>`, ≥2 valid entries).\n\n'
-  + 'Day kinds (하루 유형: 출근하는 날 / 쉬는 날 / 사용자 정의 유형):\n'
-  + '- `set_day_kind` (`target_id: ""`): set a specific date\'s day kind. Required: `day_kind` (`"work"` 출근하는 날, `"rest"` 쉬는 날, any custom category ID from `<day_schedule>`, or `"default"` 기본 요일 설정으로 복원). Optional: `date` (YYYY-MM-DD, defaults to today; future dates allowed).\n'
-  + '- `set_weekday_kind` (`target_id: ""`): change the usual day kind of one or more weekdays. Required: `day_kind` (`"work"`|`"rest"`|custom category ID from `<day_schedule>`), `day_weekdays` (ISO `"1"`..`"7"`, e.g. `"6"` 토요일, `"1,2,3,4,5"` 평일).\n\n'
+  + 'Day kinds (하루 유형 — use only active categories listed in `<day_schedule>`, or built-in `work`/`rest` when no `categories=` override is present):\n'
+  + '- `set_day_kind` (`target_id: ""`): set a specific date\'s day kind. Required: `day_kind` (an active category ID from `<day_schedule>`, or `"default"` 기본 요일 설정으로 복원). Optional: `date` (YYYY-MM-DD, defaults to today; future dates allowed).\n'
+  + '- `set_weekday_kind` (`target_id: ""`): change the usual day kind of one or more weekdays. Required: `day_kind` (active category ID from `<day_schedule>`), `day_weekdays` (ISO `"1"`..`"7"`, e.g. `"6"` 토요일, `"1,2,3,4,5"` 평일).\n\n'
   + 'App Settings (`update_setting`, `target_id: ""`; emit one action per changed setting with `setting_key` + `setting_value`):\n'
   + '- Appearance: `theme_mode` (`"system"`|`"light"`|`"dark"`), `accent` (`"blue"`|`"indigo"`|`"teal"`|`"amber"`|`"mono"`), `density` (`"compact"`|`"default"`|`"comfortable"`).\n'
   + '- Time & Today: `day_start_hour` (`"0"`..`"5"`), `start_of_week` (`"monday"`|`"sunday"`), `time_format` (`"12h"`|`"24h"`), `today_habits_position` (`"top"`|`"bottom"`|`"list"`|`"hidden"`), `today_badge_mode` (`"overdue"`|`"off"`), `startup_tab` (`"index"`|`"inbox"`|`"upcoming"`|`"habits"`|`"focus"`|`"diary"`|`"last"`), `quick_add_keep_open` (`"true"`|`"false"`), `quick_add_default_project` (`<listName>` or `"clear"`).\n'
@@ -168,7 +168,7 @@ export const COMMAND_SYSTEM = OWNER
   + 'NEVER encode pomodoro rounds/sets into `habit_target: "2"` unless the owner explicitly wants to run the entire habit multiple separate times per day! When `habit_pomodoro` or `habit_pomodoro_subjects` is set, omit `habit_minutes`.\n'
   + '- When chaining newly created habits in one reply (e.g. "발성연습 넣고 그 다음 루틴으로 책 읽기 넣어줘"), place the earlier habit first in `actions` and set `habit_after: "new:<앞서 추가한 습관 이름>"` matching the earlier `add_habit` title exactly on the following habit.\n'
   + '- `habit_weekdays` (ISO 1=월…7=일): "평일만" → `"1,2,3,4,5"`, "주말에" → `"6,7"`, "월수금" → `"1,3,5"`. Omit when every day; pass `"[]"` or `"clear"` on `update_habit` to clear.\n'
-  + '- `habit_days`: "출근하는 날"/"근무일" → `"work"`, "쉬는 날"/"휴일" → `"rest"`, custom category name → its ID from `<day_schedule>`, "모든 날" → `"all"` (clears on `update_habit`).\n'
+  + '- `habit_days`: supports `"all"` (every day / clears on `update_habit`), a single active day-kind ID (e.g. `"work"`, `"rest"`, `"c_jjang"`), or multiple active day-kind IDs as a comma-separated list or JSON array (e.g. `"c_jjang,c_day"` or `["c_jjang","c_day"]`). Use only active category IDs from `<day_schedule>`.\n'
   + '- `habit_time_of_day`: "아침"/"오전" → `"morning"`, "오후"/"낮" → `"afternoon"`, "저녁"/"밤"/"자기 전" → `"evening"`, "언제든" → `"anytime"`.\n'
   + '- `habit_after`: "기상 후"/"일어나자마자" → `"wake"` (with `habit_time_of_day: "morning"`), "OO 완료 후"/"OO 다음 루틴" → existing habit ID from `<habits>` or `"new:<앞서 추가한 습관 이름>"`, or `"none"` to unlink on `update_habit`.\n'
   + '- Task `reminder_minutes`: "30분 전 알람" → `"30"`, "10분 전" → `"10"`, "1시간 전" → `"60"`, "정각 알람"/"정시 알림" → `"0"`, "알람 꺼줘" → `"-1"` or `"off"`.\n'
@@ -352,7 +352,7 @@ export interface CommandHabitInput {
   startDate?: string;
   timeOfDay?: string | null;
   afterName?: string | null;
-  days?: string | null;
+  days?: string | readonly string[] | null;
   weekdays?: string | null;
   minutes?: number | null;
   archived?: boolean;
@@ -402,6 +402,8 @@ export interface CommandDayScheduleInput {
   weekPattern?: string | null;
   upcomingOverrides?: readonly { date: string; kind: string }[];
   customCategories?: readonly { id: string; label: string }[];
+  /** Full list of active day categories (excluding hidden built-ins); overrides `customCategories` when provided. */
+  activeCategories?: readonly { id: string; label: string }[];
 }
 
 export interface CommandInstalledAppInput {
@@ -437,6 +439,52 @@ export interface CommandUserContext {
   recentInsights?: readonly CommandInsightInput[];
 }
 
+export const MAX_ARCHIVED_HABITS_IN_PROMPT = 15;
+const RECENT_HISTORY_FULL_TURNS = 4;
+const RECENT_HISTORY_MAX_CHARS = 3000;
+const OLDER_HISTORY_MAX_CHARS = 1200;
+
+const INSTALLED_APPS_RE =
+  /앱|어플|루틴|집중|차단|열기|열어|실행|연결|연동|링크|유튜브|안키|인스타|카톡|카카오|리디|밀리|노션|스포티파이|듀오링고|메모장|브라우저|크롬|사파리|넷플릭스|슬랙|디스코드|설정|최적화|\bapps?\b|anki|youtube|insta|kakao|spotify|notion|duolingo|ridi|package|launch|block|focus|routine|optimi[sz]/i;
+
+/** True when the request or recent conversation touches apps, routines, blocking, or focus setup. */
+export function needsInstalledApps(
+  text: string,
+  history?: readonly { role: 'user' | 'assistant'; text: string }[],
+): boolean {
+  if (INSTALLED_APPS_RE.test(text)) return true;
+  if (!history?.length) return false;
+  const recent = history.slice(-RECENT_HISTORY_FULL_TURNS);
+  return recent.some((turn) => INSTALLED_APPS_RE.test(turn.text));
+}
+
+const MEDIUM_EFFORT_RE =
+  /계획|정리|분석|최적화|추천|리뷰|회고|비교|일정\s*짜|루틴\s*짜|루틴\s*설계|시간표|스케줄\s*짜|배치|조정|재배치|전체|모두|전부|다\s*바꿔|다\s*옮겨|교차\s*뽀모도로|로테이션|연결해|이어서|패턴|어떻게\s*하면|개선|조언|피드백|plan|optimi[sz]|analy[sz]|review|compar|schedul|routine|recommend/i;
+
+/** Picks `'low'` for straightforward direct requests and `'medium'` for planning, analysis, or complex prompts. */
+export function pickAskEffort(text: string): 'low' | 'medium' {
+  const trimmed = text.trim();
+  if (!trimmed) return 'low';
+  if (trimmed.length > 120 || trimmed.includes('\n')) return 'medium';
+  if (MEDIUM_EFFORT_RE.test(trimmed)) return 'medium';
+  return 'low';
+}
+
+function capArchivedHabits(habits: readonly CommandHabitInput[]): CommandHabitInput[] {
+  let archivedCount = 0;
+  for (const habit of habits) {
+    if (habit.archived) archivedCount += 1;
+  }
+  if (archivedCount <= MAX_ARCHIVED_HABITS_IN_PROMPT) return habits as CommandHabitInput[];
+
+  const archivedWithIndex = habits
+    .map((habit, index) => ({ habit, index }))
+    .filter(({ habit }) => !!habit.archived)
+    .sort((a, b) => (b.habit.startDate ?? '').localeCompare(a.habit.startDate ?? '') || a.index - b.index);
+  const keptArchived = new Set(archivedWithIndex.slice(0, MAX_ARCHIVED_HABITS_IN_PROMPT).map((item) => item.habit));
+  return habits.filter((habit) => !habit.archived || keptArchived.has(habit));
+}
+
 function formatCommandTaskRows(tasks: readonly CommandTaskInput[], depth = 0, parentId?: string): string[] {
   const rows: string[] = [];
   const prefix = depth > 0 ? `${'  '.repeat(depth)}sub: ` : '';
@@ -465,14 +513,11 @@ function formatCommandTaskRows(tasks: readonly CommandTaskInput[], depth = 0, pa
   return rows;
 }
 
-export function commandUser(
-  requestText: string,
-  now: NowContext,
-  context: CommandUserContext,
-): string {
+function buildCommandWorkspacePrefix(context: CommandUserContext): string {
   const taskRows = formatCommandTaskRows(context.tasks);
+  const promptHabits = capArchivedHabits(context.habits);
 
-  const habitRows = context.habits.map((habit) => {
+  const habitRows = promptHabits.map((habit) => {
     const appText = habit.appLabel && habit.appPackage
       ? `app=${line(habit.appLabel)} (${line(habit.appPackage)})`
       : habit.appLabel
@@ -487,7 +532,7 @@ export function commandUser(
       `target=${habit.target}`,
       habit.timeOfDay ? `time=${line(habit.timeOfDay)}` : null,
       habit.afterName ? `after=${line(habit.afterName)}` : null,
-      habit.days ? `days=${habit.days}` : null,
+      habit.days ? `days=${Array.isArray(habit.days) ? habit.days.join(',') : habit.days}` : null,
       habit.weekdays ? `weekdays=${line(habit.weekdays)}` : null,
       habit.minutes ? `minutes=${habit.minutes}` : null,
       habit.pomodoro ? `pomodoro=${line(habit.pomodoro)}` : null,
@@ -541,10 +586,11 @@ export function commandUser(
     ].filter(Boolean).join(' | ')).join('\n') || '(없음)') + '\n</completed_tasks>']
     : [];
 
+  const categoriesList = context.daySchedule?.activeCategories ?? context.daySchedule?.customCategories;
   const dayScheduleLines = context.daySchedule
     ? [
-      context.daySchedule.customCategories?.length
-        ? `categories=${context.daySchedule.customCategories.map((c) => `${c.id}:${line(c.label)}`).join(', ')}`
+      categoriesList !== undefined
+        ? `categories=${categoriesList.length ? categoriesList.map((c) => `${c.id}:${line(c.label)}`).join(', ') : '(없음)'}`
         : null,
       context.daySchedule.todayKind ? `today=${context.daySchedule.todayKind}` : null,
       context.daySchedule.tomorrowKind ? `tomorrow=${context.daySchedule.tomorrowKind}` : null,
@@ -583,7 +629,6 @@ export function commandUser(
     : [];
 
   return [
-    describeNow(now),
     listsBlock,
     ...sectionsBlock,
     ...tagsBlock,
@@ -595,10 +640,48 @@ export function commandUser(
     ...settingsBlock,
     ...insightsBlock,
     ...installedAppsBlock,
-    ...(context.history?.length ? ['<conversation>\n' + context.history.slice(-24)
-      .map(m => (m.at === undefined ? '' : new Date(m.at).toISOString() + ' ') + m.role + ': ' + line(m.text).slice(0, 3000)).join('\n') + '\n</conversation>'] : []),
-    '<request>\n' + requestText.replace(/<\/request>/gi, '').trim() + '\n</request>',
   ].join('\n');
+}
+
+function buildCommandHistoryBlock(history: CommandUserContext['history']): string[] {
+  if (!history?.length) return [];
+  const recent = history.slice(-24);
+  const fullCutoff = recent.length - RECENT_HISTORY_FULL_TURNS;
+  return [
+    '<conversation>\n'
+    + recent.map((m, idx) => {
+      const maxChars = idx >= fullCutoff ? RECENT_HISTORY_MAX_CHARS : OLDER_HISTORY_MAX_CHARS;
+      return (m.at === undefined ? '' : new Date(m.at).toISOString() + ' ') + m.role + ': ' + line(m.text).slice(0, maxChars);
+    }).join('\n')
+    + '\n</conversation>',
+  ];
+}
+
+/**
+ * Splits the `자유 부탁` user payload into a stable workspace `prefix` (cached ephemerally across turns)
+ * and a per-turn `dynamic` tail holding `describeNow(now)`, `<conversation>`, and `<request>`.
+ */
+export function commandUserParts(
+  requestText: string,
+  now: NowContext,
+  context: CommandUserContext,
+): { prefix: string; dynamic: string } {
+  const prefix = buildCommandWorkspacePrefix(context);
+  const historyBlock = buildCommandHistoryBlock(context.history);
+  const requestBlock = '<request>\n' + requestText.replace(/<\/request>/gi, '').trim() + '\n</request>';
+  const dynamic = [describeNow(now), ...historyBlock, requestBlock].join('\n');
+  return { prefix, dynamic };
+}
+
+export function commandUser(
+  requestText: string,
+  now: NowContext,
+  context: CommandUserContext,
+): string {
+  const prefix = buildCommandWorkspacePrefix(context);
+  const historyBlock = buildCommandHistoryBlock(context.history);
+  const requestBlock = '<request>\n' + requestText.replace(/<\/request>/gi, '').trim() + '\n</request>';
+  return [describeNow(now), prefix, ...historyBlock, requestBlock].join('\n');
 }
 
 export const DIARY_PROMPT_SYSTEM = OWNER

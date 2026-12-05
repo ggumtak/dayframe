@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { type ComponentProps, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -22,7 +22,8 @@ import {
 import { routineRunsAvailable, startRoutineRun, startSingleRoutineRun } from '@/features/routineRun/run';
 import type { SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { logicalToday, Temporal } from '@/lib/dates';
+import { useLogicalTodayKey } from '@/lib/clock';
+import { logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { fontFamily, space, type, useTheme } from '@/theme';
@@ -122,7 +123,7 @@ function SwipeActionButton({ icon, label, color, foreground, translation, thresh
  * One habit as a 40 px circle: its emoji (or first letter) inside a ring. A thin `control` ring while nothing is
  * logged, an arc for a partial day, and a check mark once today is complete.
  */
-function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, readOnly, onPress, onLongPress }: {
+const HabitCircle = memo(function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, readOnly, onPress, onLongPress }: {
   habit: Habit; emoji?: string; ratio: number; settled: boolean; weeklyGoalMet: boolean; readOnly: boolean; onPress: () => void;
   onLongPress: () => void;
 }) {
@@ -169,7 +170,7 @@ function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, readOnly, on
       {weeklyGoalMet ? <Txt variant="caption" tone="muted">주간 달성</Txt> : null}
     </Pressable>
   );
-}
+});
 
 /** How one habit stands on its day, and what a tap and a hold do to it (TodayHabits, 오늘's mixed list). */
 export interface HabitDay {
@@ -207,104 +208,115 @@ export function useHabitDays(
   const habitMeta = useHabitMetaMap();
   const pomodoroProgress = pomodoroProgressStore.useValue();
   const { startOfWeek, dayStartHour } = usePersonalPrefs();
+  const todayKey = useLogicalTodayKey(dayStartHour);
   const actions = useHabitActions();
   const [adjusting, setAdjusting] = useState<{ habit: Habit; date: string; todayLog?: HabitLog } | null>(null);
+  const closeAdjusting = useCallback(() => setAdjusting(null), []);
 
-  const universe = allHabits ?? habits;
-  const nameById = new Map(universe.map((item) => [item.id, item.name]));
-  const knownIds = new Set(universe.map((item) => item.id));
-  const twins = sharedNameIds(habits);
-  const currentYear = Temporal.Now.plainDateISO().year;
+  const days = useMemo(() => {
+    const universe = allHabits ?? habits;
+    const nameById = new Map(universe.map((item) => [item.id, item.name]));
+    const knownIds = new Set(universe.map((item) => item.id));
+    const twins = sharedNameIds(habits);
+    const currentYear = Number(todayKey.slice(0, 4));
+    const todayByTz = new Map<string, string>();
+    const map = new Map<string, HabitDay>();
 
-  const days = new Map<string, HabitDay>();
-  for (const habit of habits) {
-    const date = dates.get(habit.timezone);
-    if (!date) continue;
-    const logs = details.get(habit.id)?.logs ?? [];
-    const todayLog = logs.find((log) => log.log_date === date);
-    const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
-    const weekly = habit.cadence === 'weekly';
-    const progress = weekly ? periodProgress(habit, logs, date, startOfWeek) : todayCount;
-    const settled = dayMet(habit, todayLog);
-    const isMultiDaily = !weekly && habit.target_count > 1;
-    const dateLabel = habitDateLabel(date, logicalToday(habit.timezone, dayStartHour).toString());
-    // A long press opens the same sheet as on the habit card: set today's count, skip, or undo a check-in.
-    const adjust = () => {
-      if (readOnly) return;
-      haptic.medium();
-      setAdjusting({ habit, date, todayLog });
-    };
-    const skip = () => {
-      if (readOnly) return;
-      const prevStatus = todayLog?.status ?? null;
-      const prevCount = todayLog?.count ?? 0;
-      haptic.tap();
-      actions.setLog({ habitId: habit.id, date, status: 'skipped', count: 0 });
-      showHabitUndoToast(`‘${habit.name}’ ${dateLabel} 건너뛰었습니다.`, () => {
-        actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
-      });
-    };
-    const press = () => {
-      if (readOnly) return;
-      if (isMultiDaily && settled) {
-        haptic.tap();
-        setAdjusting({ habit, date, todayLog });
-        return;
+    for (const habit of habits) {
+      const date = dates.get(habit.timezone);
+      if (!date) continue;
+      let todayIso = todayByTz.get(habit.timezone);
+      if (!todayIso) {
+        todayIso = logicalToday(habit.timezone, dayStartHour).toString();
+        todayByTz.set(habit.timezone, todayIso);
       }
-      const prevStatus = todayLog?.status ?? null;
-      const prevCount = todayLog?.count ?? 0;
-      const next = nextCheckIn(habit, todayCount, progress);
-      if (next.reaches) haptic.success();
-      else haptic.light();
-      actions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
-      showHabitUndoToast(checkInMessage(habit, progress, next.count, dateLabel), () => {
-        actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
+      const logs = details.get(habit.id)?.logs ?? [];
+      const todayLog = logs.find((log) => log.log_date === date);
+      const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
+      const weekly = habit.cadence === 'weekly';
+      const progress = weekly ? periodProgress(habit, logs, date, startOfWeek) : todayCount;
+      const settled = dayMet(habit, todayLog);
+      const isMultiDaily = !weekly && habit.target_count > 1;
+      const dateLabel = habitDateLabel(date, todayIso);
+      // A long press opens the same sheet as on the habit card: set today's count, skip, or undo a check-in.
+      const adjust = () => {
+        if (readOnly) return;
+        haptic.medium();
+        setAdjusting({ habit, date, todayLog });
+      };
+      const skip = () => {
+        if (readOnly) return;
+        const prevStatus = todayLog?.status ?? null;
+        const prevCount = todayLog?.count ?? 0;
+        haptic.tap();
+        actions.setLog({ habitId: habit.id, date, status: 'skipped', count: 0 });
+        showHabitUndoToast(`‘${habit.name}’ ${dateLabel} 건너뛰었습니다.`, () => {
+          actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
+        });
+      };
+      const press = () => {
+        if (readOnly) return;
+        if (isMultiDaily && settled) {
+          haptic.tap();
+          setAdjusting({ habit, date, todayLog });
+          return;
+        }
+        const prevStatus = todayLog?.status ?? null;
+        const prevCount = todayLog?.count ?? 0;
+        const next = nextCheckIn(habit, todayCount, progress);
+        if (next.reaches) haptic.success();
+        else haptic.light();
+        actions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
+        showHabitUndoToast(checkInMessage(habit, progress, next.count, dateLabel), () => {
+          actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
+        });
+      };
+
+      const meta = habitMeta[habit.id];
+      const emoji = habitLook(habit.name, meta).emoji;
+      const chainPart = meta?.after === WAKE
+        ? '기상 후'
+        : meta?.after && nameById.has(meta.after)
+          ? `↳ ${nameById.get(meta.after)}`
+          : '';
+      const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
+      const totalSets = habitPlannedTotalSets(meta?.pomodoro);
+      const setProgress = !readOnly && !settled
+        ? getHabitSetProgress(pomodoroProgress, date, habit.id, totalSets)
+        : null;
+      const partialSetBadge = formatHabitSetBadge(setProgress);
+      const durationPart = pomodoro
+        ? pomodoro.subjects && pomodoro.subjects.length >= 2
+          ? `${pomodoro.focus}/${pomodoro.rest} 교차 (${pomodoro.subjects.length}과목)`
+          : `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
+        : meta?.minutes
+          ? minutesLabel(meta.minutes)
+          : '';
+      const weekdays = weekdaysLabel(meta?.weekdays, startOfWeek);
+      // A day ahead has no progress to show: only how often, never a misleading 0/1.
+      const baseGoalLabel = readOnly ? (weekly ? `주 ${habit.target_count}회` : isMultiDaily ? `${habit.target_count}회` : '')
+        : weekly ? `주 ${Math.min(progress, habit.target_count)}/${habit.target_count}회`
+          : isMultiDaily ? `${todayCount}/${habit.target_count}회` : '';
+      const goalLabel = baseGoalLabel || partialSetBadge;
+      const extraSetMeta = baseGoalLabel && partialSetBadge ? partialSetBadge : '';
+      const group = habitTimeGroup(habit.id, (id) => habitMeta[id], knownIds);
+      const groupLabel = group !== 'anytime' ? HABIT_TIME_GROUPS.find((item) => item.key === group)?.label ?? '' : '';
+      const twinPart = twins.has(habit.id) ? (groupLabel || startDateLabel(habit.start_date, currentYear)) : '';
+      const timePart = !chainPart && !twinPart ? groupLabel : '';
+      const metaLabel = [chainPart, extraSetMeta, durationPart, weekdays, twinPart, timePart].filter(Boolean).join(' · ');
+      const countRatio = todayCount / dayTarget(habit);
+      const setRatio = setProgress && setProgress.isPartial ? setProgress.completedSets / setProgress.totalSets : 0;
+
+      map.set(habit.id, {
+        habit, date, settled, emoji, todayCount, ratio: Math.max(countRatio, setRatio),
+        goalLabel,
+        metaLabel,
+        countLabel: [metaLabel, goalLabel].filter(Boolean).join(' · '),
+        weeklyGoalMet: weekly && progress >= habit.target_count, press, adjust, skip, readOnly,
       });
-    };
-
-    const meta = habitMeta[habit.id];
-    const emoji = habitLook(habit.name, meta).emoji;
-    const chainPart = meta?.after === WAKE
-      ? '기상 후'
-      : meta?.after && nameById.has(meta.after)
-        ? `↳ ${nameById.get(meta.after)}`
-        : '';
-    const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
-    const totalSets = habitPlannedTotalSets(meta?.pomodoro);
-    const setProgress = !readOnly && !settled
-      ? getHabitSetProgress(pomodoroProgress, date, habit.id, totalSets)
-      : null;
-    const partialSetBadge = formatHabitSetBadge(setProgress);
-    const durationPart = pomodoro
-      ? pomodoro.subjects && pomodoro.subjects.length >= 2
-        ? `${pomodoro.focus}/${pomodoro.rest} 교차 (${pomodoro.subjects.length}과목)`
-        : `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
-      : meta?.minutes
-        ? minutesLabel(meta.minutes)
-        : '';
-    const weekdays = weekdaysLabel(meta?.weekdays, startOfWeek);
-    // A day ahead has no progress to show: only how often, never a misleading 0/1.
-    const baseGoalLabel = readOnly ? (weekly ? `주 ${habit.target_count}회` : isMultiDaily ? `${habit.target_count}회` : '')
-      : weekly ? `주 ${Math.min(progress, habit.target_count)}/${habit.target_count}회`
-        : isMultiDaily ? `${todayCount}/${habit.target_count}회` : '';
-    const goalLabel = baseGoalLabel || partialSetBadge;
-    const extraSetMeta = baseGoalLabel && partialSetBadge ? partialSetBadge : '';
-    const group = habitTimeGroup(habit.id, (id) => habitMeta[id], knownIds);
-    const groupLabel = group !== 'anytime' ? HABIT_TIME_GROUPS.find((item) => item.key === group)?.label ?? '' : '';
-    const twinPart = twins.has(habit.id) ? (groupLabel || startDateLabel(habit.start_date, currentYear)) : '';
-    const timePart = !chainPart && !twinPart ? groupLabel : '';
-    const metaLabel = [chainPart, extraSetMeta, durationPart, weekdays, twinPart, timePart].filter(Boolean).join(' · ');
-    const countRatio = todayCount / dayTarget(habit);
-    const setRatio = setProgress && setProgress.isPartial ? setProgress.completedSets / setProgress.totalSets : 0;
-
-    days.set(habit.id, {
-      habit, date, settled, emoji, todayCount, ratio: Math.max(countRatio, setRatio),
-      goalLabel,
-      metaLabel,
-      countLabel: [metaLabel, goalLabel].filter(Boolean).join(' · '),
-      weeklyGoalMet: weekly && progress >= habit.target_count, press, adjust, skip, readOnly,
-    });
-  }
+    }
+    return map;
+  }, [actions, allHabits, dates, dayStartHour, details, habitMeta, habits, pomodoroProgress, readOnly, startOfWeek, todayKey]);
 
   const adjustingLog = adjusting
     ? (details.get(adjusting.habit.id)?.logs ?? []).find((log) => log.log_date === adjusting.date)
@@ -312,7 +324,7 @@ export function useHabitDays(
   const sheet = (
     <HabitAdjustSheet
       visible={!!adjusting}
-      onClose={() => setAdjusting(null)}
+      onClose={closeAdjusting}
       habit={adjusting?.habit ?? null}
       date={adjusting?.date ?? ''}
       todayLog={adjustingLog}
@@ -328,7 +340,7 @@ export function useHabitDays(
  * Tapping the left checkbox checks in; tapping the body opens `/habit/[id]` (even on read-only future days); swiping
  * obeys the user's personal swipe actions.
  */
-export function HabitListRow({ day, isLast, hairlineAbove = false }: {
+export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAbove = false }: {
   day: HabitDay; isLast: boolean; hairlineAbove?: boolean;
 }) {
   const { colors, taskTitleFace } = useTheme();
@@ -611,7 +623,7 @@ export function HabitListRow({ day, isLast, hairlineAbove = false }: {
       {row}
     </Swipeable>
   );
-}
+});
 
 /**
  * Today's habits in 오늘: a "습관" card with one row of circles, scrolling sideways when they overflow, or with
@@ -620,7 +632,7 @@ export function HabitListRow({ day, isLast, hairlineAbove = false }: {
  * HabitAdjustSheet; in list mode the left checkbox checks in and the row body opens `/habit/[id]`. Nothing when there
  * are no habits.
  */
-export function TodayHabits({ habits, details, dates, asList = false, afterTasks = false, readOnly = false }: {
+export const TodayHabits = memo(function TodayHabits({ habits, details, dates, asList = false, afterTasks = false, readOnly = false }: {
   habits: Habit[];
   /** A day ahead: the habits are shown, not checked in. */
   readOnly?: boolean;
@@ -653,7 +665,7 @@ export function TodayHabits({ habits, details, dates, asList = false, afterTasks
       {sheet}
     </SectionCard>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingHorizontal: space.lg, paddingTop: 2, paddingBottom: space.sm },

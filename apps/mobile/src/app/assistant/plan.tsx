@@ -17,7 +17,7 @@ import { useAiRequest } from '@/features/ai/useAiRequest';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
-import { deviceTimeZone, formatDurationMinutes, formatTime, instantFor, logicalToday, Temporal } from '@/lib/dates';
+import { deviceTimeZone, formatDurationMinutes, formatTime, instantFor, logicalToday, sameInstant, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import type { TaskPatch } from '@/lib/shared';
@@ -164,10 +164,17 @@ export default function Plan() {
     });
   };
 
-  const chosen = plan?.blocks.filter((block) => !skipped.has(block.candidate.id) && liveOpenById.has(block.candidate.id)) ?? [];
-  const changing = chosen.filter((block) => blockChanges(block).time || blockChanges(block).duration);
-  const movableLeftOut = (plan?.leftOut ?? []).filter(
-    ({ candidate }) => liveOpenById.has(candidate.id) && !postponedIds.has(candidate.id),
+  const chosen = useMemo(
+    () => plan?.blocks.filter((block) => !skipped.has(block.candidate.id) && liveOpenById.has(block.candidate.id)) ?? [],
+    [plan, skipped, liveOpenById],
+  );
+  const changing = useMemo(
+    () => chosen.filter((block) => blockChanges(block).time || blockChanges(block).duration),
+    [chosen],
+  );
+  const movableLeftOut = useMemo(
+    () => (plan?.leftOut ?? []).filter(({ candidate }) => liveOpenById.has(candidate.id) && !postponedIds.has(candidate.id)),
+    [plan, liveOpenById, postponedIds],
   );
 
   const apply = () => {
@@ -180,11 +187,16 @@ export default function Plan() {
       if (!task) continue;
       const { time, duration } = blockChanges(block);
       const dueAt = instantFor(date, block.start, zone);
+      let didUpdate = false;
       if (time && task.recurrence_rule && task.due_at) {
-        // Only this occurrence moves; the series keeps its usual time.
-        flow.update(task.id, { due_at: dueAt, expected_due_at: task.due_at, preserve_recurrence: true });
-        const previous = task.due_at;
-        undo.push(() => flow.update(task.id, { due_at: previous, expected_due_at: dueAt, preserve_recurrence: true }));
+        // Backend `taskPatch` validates `preserve_recurrence` as a strict object without `duration_minutes`,
+        // so only emit the occurrence move when the target instant actually differs.
+        if (!sameInstant(task.due_at, dueAt)) {
+          flow.update(task.id, { due_at: dueAt, expected_due_at: task.due_at, preserve_recurrence: true });
+          const previous = task.due_at;
+          undo.push(() => flow.update(task.id, { due_at: previous, expected_due_at: dueAt, preserve_recurrence: true }));
+          didUpdate = true;
+        }
       }
       const patch: TaskPatch = {};
       const back: TaskPatch = {};
@@ -199,8 +211,9 @@ export default function Plan() {
       if (Object.keys(patch).length) {
         flow.update(task.id, patch);
         undo.push(() => flow.update(task.id, back));
+        didUpdate = true;
       }
-      appliedCount += 1;
+      if (didUpdate) appliedCount += 1;
     }
     if (!appliedCount) {
       showToast('반영할 수 있는 할 일이 없습니다.');

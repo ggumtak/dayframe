@@ -65,8 +65,8 @@ import {
 } from '@/features/today/TodayMenu';
 import { TodayTimeTabs } from '@/features/today/TodayTimeTabs';
 import { UpdateBanner } from '@/features/update/UpdateBanner';
-import { useMinute } from '@/lib/clock';
-import { deviceTimeZone, dueBucket, dueDate, formatTime, logicalToday, Temporal } from '@/lib/dates';
+import { useLogicalTodayKey } from '@/lib/clock';
+import { deviceTimeZone, dueBucket, dueDate, formatTime, logicalDayStart, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { PANE_FRAME_MAX } from '@/lib/layout';
@@ -84,6 +84,11 @@ const taskId = (task: Task) => task.id;
 const NO_HABITS: Habit[] = [];
 const EMPTY_IDS: readonly string[] = [];
 const EMPTY_TASKS: Task[] = [];
+const EMPTY_CHAIN_MAP = new Map<string, ReturnType<typeof chainStatuses> extends Map<string, infer V> ? V : never>();
+const EMPTY_WAIT_MAP = new Map<string, string>();
+const DAY_FADE_IN = FadeIn.duration(120);
+const DAY_SLIDE_RIGHT = SlideInRight.duration(180);
+const DAY_SLIDE_LEFT = SlideInLeft.duration(180);
 
 /**
  * 오늘 (타임페이지): the date, a routine line when one is due, 지난 일 when something is overdue, then one list of today's
@@ -128,11 +133,13 @@ export default function Today() {
   });
   const { data: projects } = useProjects();
 
-  const minute = useMinute();
   const timeZone = deviceTimeZone();
-  const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(minute * 60_000), [minute]);
-  const date = useMemo(() => logicalToday(timeZone, prefs.dayStartHour, nowInstant), [timeZone, prefs.dayStartHour, nowInstant]);
-  const todayIso = date.toString();
+  const todayIso = useLogicalTodayKey(prefs.dayStartHour, timeZone);
+  const date = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
+  const dayRefMs = useMemo(
+    () => logicalDayStart(date, timeZone, prefs.dayStartHour).epochMilliseconds + 12 * 3_600_000,
+    [date, timeZone, prefs.dayStartHour],
+  );
   // The day shown (할 일 is one day at a time): today unless another was picked. A picked day is kept only for the day
   // it was picked on, so the screen is back on today after midnight (or the day-start hour) and on every cold start.
   const [picked, setPicked] = useState<{ day: string; on: string } | null>(null);
@@ -181,14 +188,15 @@ export default function Today() {
   const [dayKindsOpen, setDayKindsOpen] = useState(false);
   const [dayKindManageOpen, setDayKindManageOpen] = useState(false);
   const done = useDoneOn(dayIso);
-  const zonedNow = useMemo(() => nowInstant.toZonedDateTimeISO(timeZone), [nowInstant, timeZone]);
-  const nowMinutes = zonedNow.hour * 60 + zonedNow.minute;
+  const nowClock = new Date();
+  const nowMinutes = nowClock.getHours() * 60 + nowClock.getMinutes();
 
   const foldedGroups = useTodayFoldedGroups(todayIso);
   const overdueOpen = !foldedGroups.has('overdue-rows');
   // 하루 유형 of the day shown: the owner says which it is (any date), and only that kind's habits are shown.
   const [dayKind, toggleDayKind, dayKindPickerOpen, closeDayKindPicker] = useDayKindToggle(dayIso, dayLabel);
-  const kindOf = kindOfDate(dayTypes.useValue());
+  const dayTypeState = dayTypes.useValue();
+  const kindOf = useMemo(() => kindOfDate(dayTypeState), [dayTypeState]);
   const habitMeta = useHabitMetaMap();
   const { startedHabits, habitDates } = useMemo(() => {
     const habitDates = new Map<string, string>();
@@ -197,13 +205,16 @@ export default function Today() {
     const all = habitData ?? [];
     const live = habitDisplayOrder(all.filter(habit => !habit.archived_at), id => habitMeta[id], all.map(habit => habit.id));
     const startedHabits = live.filter(habit => {
-      const on = habitDates.get(habit.timezone)
-        ?? logicalToday(habit.timezone, prefs.dayStartHour, nowInstant).add({ days: dayOffset }).toString();
-      habitDates.set(habit.timezone, on);
+      let on = habitDates.get(habit.timezone);
+      if (!on) {
+        const base = habit.timezone === timeZone ? date : logicalToday(habit.timezone, prefs.dayStartHour);
+        on = dayOffset === 0 ? base.toString() : base.add({ days: dayOffset }).toString();
+        habitDates.set(habit.timezone, on);
+      }
       return habit.start_date <= on;
     });
     return { startedHabits, habitDates };
-  }, [habitData, habitMeta, prefs.dayStartHour, nowInstant, dayOffset]);
+  }, [habitData, habitMeta, prefs.dayStartHour, timeZone, date, dayOffset]);
   const habitDetails = useHabitDetails(startedHabits);
   useDayTypeFreezes(startedHabits, habitDetails, todayIso);
   // How each habit stands today (schedule.ts): off for this kind of day, excused (건너뛰기 / 쉬어가기), done or open.
@@ -236,7 +247,7 @@ export default function Today() {
     initialText: mainView === 'list' ? timeSlotQuickAddPrefill(timeTab) : undefined,
   });
 
-  const smartNowMs = sort === 'smart' ? minute * 60_000 : 0;
+  const smartNowMs = sort === 'smart' ? dayRefMs : 0;
   const savedOrder = todayOrder.useValue();
   // In 직접 정렬 the list waits (a moment, on a cold start) for the saved order, rather than drawing the automatic one and
   // then jumping.
@@ -253,13 +264,13 @@ export default function Today() {
 
   const [reuseToday] = useState(createTodayReuser);
   const { overdue, due } = useMemo(
-    () => reuseToday(deriveToday(tasks, compare, projectIds, minute * 60_000, grouping, prefs.dayStartHour, dayOffset)),
-    [reuseToday, tasks, compare, projectIds, minute, grouping, prefs.dayStartHour, dayOffset],
+    () => reuseToday(deriveToday(tasks, compare, projectIds, dayRefMs, grouping, prefs.dayStartHour, dayOffset)),
+    [reuseToday, tasks, compare, projectIds, dayRefMs, grouping, prefs.dayStartHour, dayOffset],
   );
   // Full overdue list for 오늘 정리 even when opened while viewing another day.
   const allOverdue = useMemo(
-    () => (isToday ? overdue : splitToday(tasks, compare, minute * 60_000, prefs.dayStartHour, 0).overdue),
-    [isToday, overdue, tasks, compare, minute, prefs.dayStartHour],
+    () => (isToday ? overdue : splitToday(tasks, compare, dayRefMs, prefs.dayStartHour, 0).overdue),
+    [isToday, overdue, tasks, compare, dayRefMs, prefs.dayStartHour],
   );
   const allVisibleToday = useMemo(() => [...overdue, ...due], [overdue, due]);
   const estimatedMinutes = useMemo(
@@ -324,10 +335,14 @@ export default function Today() {
   const links = taskLinks.useValue();
   const { dayStartHour } = prefs;
   const { chain, waitLabels } = useMemo(() => {
+    if (Object.keys(links).length === 0 || allVisibleToday.length === 0) {
+      return { chain: EMPTY_CHAIN_MAP, waitLabels: EMPTY_WAIT_MAP };
+    }
     const habitById = new Map(activeHabits.map(habit => [habit.id, habit]));
     const doneTaskIds = new Set(done.map((item) => item.completion.task.id));
     // Ignore orphan links whose parent was deleted, archived, or not scheduled today so they never hijack 지금.
     const activeLinks: Record<string, TaskLink> = {};
+    let activeCount = 0;
     for (const task of allVisibleToday) {
       const link = links[task.id];
       if (!link) continue;
@@ -335,10 +350,15 @@ export default function Today() {
         const status = habitStatus.get(link.id);
         if (habitById.has(link.id) && (status === 'open' || status === 'done')) {
           activeLinks[task.id] = link;
+          activeCount += 1;
         }
       } else if (byId.has(link.id) || doneTaskIds.has(link.id)) {
         activeLinks[task.id] = link;
+        activeCount += 1;
       }
+    }
+    if (activeCount === 0) {
+      return { chain: EMPTY_CHAIN_MAP, waitLabels: EMPTY_WAIT_MAP };
     }
     const blocks = (link: TaskLink) => {
       // A habit skipped today, or not for today, holds nothing up.
@@ -355,7 +375,7 @@ export default function Today() {
       const name = link.kind === 'habit' ? habitById.get(link.id)?.name : byId.get(link.id)?.title;
       if (name) waitLabels.set(id, name + ' 완료 후');
     }
-    return { chain, waitLabels };
+    return { chain, waitLabels: waitLabels.size > 0 ? waitLabels : EMPTY_WAIT_MAP };
   }, [activeHabits, habitStatus, byId, done, allVisibleToday, links, dayStartHour]);
 
   const manual = sort === 'manual';
@@ -811,7 +831,7 @@ export default function Today() {
           // slides in from the side it came from.
           <Animated.View
             key={dayIso} style={styles.cards}
-            entering={reduced ? undefined : (isToday && !picked ? FadeIn.duration(120) : (direction > 0 ? SlideInRight : SlideInLeft).duration(180))}>
+            entering={reduced ? undefined : (isToday && !picked ? DAY_FADE_IN : (direction > 0 ? DAY_SLIDE_RIGHT : DAY_SLIDE_LEFT))}>
             {top}
             {habitsPosition === 'top' ? <TodayHabits habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
             {effectiveGrouped && !emptyLine ? (

@@ -1,6 +1,6 @@
 // Race-safe coordinator that automatically sends a review week's raw mistake notes to Claude Sonnet
 // (`claude-sonnet-5-5`), numbers and summarizes them for Saturday review, and detects recurring patterns.
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 import { type AiResult, runAi } from '@/features/ai/client';
 import { AiError, type AiErrorKind } from '@/features/ai/errors';
@@ -28,13 +28,11 @@ import {
   applySonnetOrganizedWeek,
   getMistakeStore,
   mistakeMemo,
-  setWeekOrganizeError,
-  setWeekOrganizing,
-  setWeekPending,
 } from './store';
 
 /** Mistake Note organization is explicitly pinned to Claude Sonnet. */
 export const MISTAKE_ORGANIZER_MODEL: AiModelId = 'claude-sonnet-5-5';
+const FOLLOW_UP_ORGANIZE_DEBOUNCE_MS = 2500;
 
 export interface WeekOrganizerStatus {
   running: boolean;
@@ -65,6 +63,7 @@ const IDLE_MEMO_STATUS: MemoOrganizerStatus = {
 };
 
 const statuses = new Map<string, WeekOrganizerStatus>();
+const organizingWeeks = new Set<string>();
 const controllers = new Map<string, AbortController>();
 const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const runGenerations = new Map<string, number>();
@@ -74,6 +73,36 @@ let memoStatus: MemoOrganizerStatus = IDLE_MEMO_STATUS;
 let memoController: AbortController | null = null;
 let memoGeneration = 0;
 const memoListeners = new Set<() => void>();
+
+function subscribeWeekOrganizer(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getIdleWeekOrganizerSnapshot(): WeekOrganizerStatus {
+  return IDLE_STATUS;
+}
+
+function subscribeMemoOrganizer(listener: () => void): () => void {
+  memoListeners.add(listener);
+  return () => {
+    memoListeners.delete(listener);
+  };
+}
+
+function getMemoOrganizerSnapshot(): MemoOrganizerStatus {
+  return memoStatus;
+}
+
+function getIdleMemoOrganizerSnapshot(): MemoOrganizerStatus {
+  return IDLE_MEMO_STATUS;
+}
+
+export function isWeekOrganizing(weekSaturday: string): boolean {
+  return organizingWeeks.has(weekSaturday);
+}
 
 function notify() {
   listeners.forEach((listener) => listener());
@@ -110,6 +139,7 @@ function abortInFlight(weekSaturday: string): void {
     controller.abort();
     controllers.delete(weekSaturday);
   }
+  organizingWeeks.delete(weekSaturday);
 }
 
 /** Aborts every pending timer/request and wipes UI status on sign-out, account switch, or backup restore. */
@@ -121,6 +151,7 @@ export function resetAllWeekOrganizers(): void {
   debounceTimers.clear();
   for (const controller of controllers.values()) controller.abort();
   controllers.clear();
+  organizingWeeks.clear();
   if (statuses.size > 0) {
     statuses.clear();
     notify();
@@ -140,15 +171,14 @@ registerAccountStoreReset(resetAllWeekOrganizers);
 registerAccountStoreReload(resetAllWeekOrganizers);
 
 export function useWeekOrganizerStatus(weekSaturday: string): WeekOrganizerStatus {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+  const getSnapshot = useCallback(
     () => statuses.get(weekSaturday) ?? IDLE_STATUS,
-    () => IDLE_STATUS,
+    [weekSaturday],
+  );
+  return useSyncExternalStore(
+    subscribeWeekOrganizer,
+    getSnapshot,
+    getIdleWeekOrganizerSnapshot,
   );
 }
 
@@ -161,7 +191,6 @@ export function clearWeekOrganizerError(weekSaturday: string): void {
 export function cancelWeekOrganization(weekSaturday: string): void {
   bumpGeneration(weekSaturday);
   abortInFlight(weekSaturday);
-  setWeekPending(weekSaturday);
   const current = statuses.get(weekSaturday);
   if (current && (current.running || current.errorKind || current.errorDetail)) {
     setStatus(weekSaturday, { ...current, running: false, errorKind: null, errorDetail: null });
@@ -184,7 +213,6 @@ export function scheduleWeekOrganization(weekSaturday: string, options: Organize
   const { silent = false, delayMs = 0 } = options;
   bumpGeneration(weekSaturday);
   abortInFlight(weekSaturday);
-  setWeekPending(weekSaturday);
   const current = statuses.get(weekSaturday);
   if (current?.running) {
     setStatus(weekSaturday, { ...current, running: false });
@@ -233,8 +261,8 @@ export async function organizeWeekWithSonnet(
 
   const controller = new AbortController();
   controllers.set(weekSaturday, controller);
-
-  setWeekOrganizing(weekSaturday);
+  // Track transient in-flight state in memory rather than writing/syncing the mistake store on every run.
+  organizingWeeks.add(weekSaturday);
   setStatus(weekSaturday, {
     running: true,
     errorKind: null,
@@ -282,7 +310,7 @@ export async function organizeWeekWithSonnet(
 
     // If the user added or edited another mistake in this week while Sonnet was working, organize once more.
     if (hasAddedOrEdited) {
-      scheduleWeekOrganization(weekSaturday, { silent: true, delayMs: 400 });
+      scheduleWeekOrganization(weekSaturday, { silent: true, delayMs: FOLLOW_UP_ORGANIZE_DEBOUNCE_MS });
     }
     return true;
   } catch (error) {
@@ -290,7 +318,6 @@ export async function organizeWeekWithSonnet(
     const kind = error instanceof AiError ? error.kind : 'server';
     const detail = error instanceof AiError ? error.detail : null;
     if (kind === 'cancelled') {
-      setWeekPending(weekSaturday);
       setStatus(weekSaturday, {
         running: false,
         errorKind: null,
@@ -299,7 +326,6 @@ export async function organizeWeekWithSonnet(
       });
       return false;
     }
-    setWeekOrganizeError(weekSaturday);
     setStatus(weekSaturday, {
       running: false,
       errorKind: kind,
@@ -310,20 +336,16 @@ export async function organizeWeekWithSonnet(
   } finally {
     if (controllers.get(weekSaturday) === controller) {
       controllers.delete(weekSaturday);
+      organizingWeeks.delete(weekSaturday);
     }
   }
 }
 
 export function useMemoOrganizerStatus(): MemoOrganizerStatus {
   return useSyncExternalStore(
-    (listener) => {
-      memoListeners.add(listener);
-      return () => {
-        memoListeners.delete(listener);
-      };
-    },
-    () => memoStatus,
-    () => IDLE_MEMO_STATUS,
+    subscribeMemoOrganizer,
+    getMemoOrganizerSnapshot,
+    getIdleMemoOrganizerSnapshot,
   );
 }
 

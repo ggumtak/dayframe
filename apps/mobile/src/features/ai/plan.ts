@@ -70,12 +70,22 @@ export function collectCandidates(
   targetDay: PlanTargetDay = 'today',
 ): PlanCandidate[] {
   const result: PlanCandidate[] = [];
+  const todayByZone = new Map<string, Temporal.PlainDate>();
+  const targetByZone = new Map<string, Temporal.PlainDate>();
   for (const task of tasks) {
     if (task.completed_at || task.parent_task_id) continue;
     const at = zoned(task);
     if (!at) continue;
-    const today = logicalToday(task.timezone, dayStartHour, now);
-    const target = targetDay === 'tomorrow' ? today.add({ days: 1 }) : today;
+    let today = todayByZone.get(task.timezone);
+    if (!today) {
+      today = logicalToday(task.timezone, dayStartHour, now);
+      todayByZone.set(task.timezone, today);
+    }
+    let target = targetByZone.get(task.timezone);
+    if (!target) {
+      target = targetDay === 'tomorrow' ? today.add({ days: 1 }) : today;
+      targetByZone.set(task.timezone, target);
+    }
     const date = at.toPlainDate();
     const order = Temporal.PlainDate.compare(date, target);
     if (order > 0) continue;

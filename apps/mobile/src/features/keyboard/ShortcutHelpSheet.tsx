@@ -20,7 +20,7 @@ import { useLayout } from '@/lib/layoutContext';
 import { elevation, radius, space, type, useMotion, useTheme } from '@/theme';
 
 import { sectionsForContext } from './catalog';
-import { useKeyboard, useKeyHandler } from './manager';
+import { useCurrentScreenContext, useKeyboard, useKeyHandler } from './manager';
 import { formatKeyLabel, matchesCombo } from './normalize';
 import { type HardwareKeyEvent, KEY_PRIORITY, type ShortcutEntry, type ShortcutSection } from './types';
 
@@ -89,7 +89,8 @@ function ShortcutHelpOverlay() {
   const { reduced } = useMotion();
   const insets = useSafeAreaInsets();
   const { sheet } = useLayout();
-  const { screenContext, helpOpen, closeHelp } = useKeyboard();
+  const { helpOpen, closeHelp } = useKeyboard();
+  const screenContext = useCurrentScreenContext();
 
   const scrollRef = useRef<ScrollViewInstance>(null);
   const scrollYRef = useRef(0);

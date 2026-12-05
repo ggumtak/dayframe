@@ -7,7 +7,7 @@ import { StyleSheet, View } from 'react-native';
 import { AiIcon } from '@/components/AiIcon';
 import { Button, Chip, EmptyState, Icon, IconButton, type IconName, Loading, Txt } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
-import { useHabitDetails, useHabits } from '@/data/habits';
+import { useHabits, useRecentHabitLogs } from '@/data/habits';
 import { nextPosition, useProjects, useTaskActions, useTasks } from '@/data/tasks';
 import { type AiResult, runAi } from '@/features/ai/client';
 import { AiErrorView, AiLoading, AiScreen, ErrorDetail, KeyGate, UsageLine } from '@/features/ai/components';
@@ -23,6 +23,7 @@ import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { api } from '@/lib/api';
+import { useLogicalTodayKey } from '@/lib/clock';
 import {
   deviceTimeZone, formatDate, formatMinutes, formatTime, instantFor, logicalDayStart, logicalToday, Temporal,
 } from '@/lib/dates';
@@ -93,8 +94,9 @@ export default function Review() {
   const { colors } = useTheme();
   const zone = deviceTimeZone();
   const { timeFormat, dayStartHour } = usePersonalPrefs();
-  const logicalNow = logicalToday(zone, dayStartHour);
-  const range = reviewRange(logicalNow);
+  const todayIso = useLogicalTodayKey(dayStartHour);
+  const logicalNow = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
+  const range = useMemo(() => reviewRange(logicalNow), [logicalNow]);
   const flow = useTaskFlow();
   const taskActions = useTaskActions();
   const request = useAiRequest<WeeklyReview>(REVIEW_CHANNEL);
@@ -105,7 +107,10 @@ export default function Review() {
   const [cached, setCached] = useState<CachedReview | null | undefined>(undefined);
   const [addedState, setAddedState] = useState<{ key: string | null; ids: Set<string> }>({ key: null, ids: new Set() });
 
-  const from = logicalDayStart(Temporal.PlainDate.from(range.from), zone, dayStartHour).toString();
+  const from = useMemo(
+    () => logicalDayStart(Temporal.PlainDate.from(range.from), zone, dayStartHour).toString(),
+    [range.from, zone, dayStartHour],
+  );
   const completions = useQuery({
     queryKey: ['ai-review', 'completions', range.from, dayStartHour],
     queryFn: () => api.completionsSince(from),
@@ -113,9 +118,9 @@ export default function Review() {
   });
   const { data: openTasks } = useTasks();
   const { data: habits, isPending: habitsPending } = useHabits();
-  const habitList = useMemo(() => habits ?? [], [habits]);
-  const details = useHabitDetails(habitList);
-  const habitDetailsPending = habitsPending || [...details.values()].some((detail) => detail.logsPending);
+  const activeHabits = useMemo(() => (habits ?? []).filter((habit) => !habit.archived_at), [habits]);
+  const recentLogs = useRecentHabitLogs(activeHabits, 14);
+  const habitDetailsPending = habitsPending || [...recentLogs.values()].some((detail) => detail.logsPending);
   const { data: focusSessions } = useFocusSessions();
   const { data: projects } = useProjects();
 
@@ -134,32 +139,36 @@ export default function Review() {
     return () => { active = false; };
   }, []);
 
+  const habitLogsById = useMemo(
+    () => new Map([...recentLogs].map(([id, detail]) => [id, detail.logs])),
+    [recentLogs],
+  );
+  const listNamesById = useMemo(
+    () => new Map((projects ?? []).map((project) => [project.id, project.name])),
+    [projects],
+  );
+
   const buildFacts = (completionRows: TaskCompletion[]) => gatherWeek({
-    range, timeZone: zone, dayStartHour, completions: completionRows, openTasks: openTasks ?? [], habits: habitList,
-    habitLogs: new Map([...details].map(([id, detail]) => [id, detail.logs])), focusSessions: focusSessions ?? [],
-    listNames: new Map((projects ?? []).map((project) => [project.id, project.name])),
+    range, timeZone: zone, dayStartHour, completions: completionRows, openTasks: openTasks ?? [], habits: activeHabits,
+    habitLogs: habitLogsById, focusSessions: focusSessions ?? [], listNames: listNamesById,
   });
 
   const facts = useMemo(() => gatherWeek({
-    range, timeZone: zone, dayStartHour, completions: completions.data ?? [], openTasks: openTasks ?? [], habits: habitList,
-    habitLogs: new Map([...details].map(([id, detail]) => [id, detail.logs])), focusSessions: focusSessions ?? [],
-    listNames: new Map((projects ?? []).map((project) => [project.id, project.name])),
-    // range is recomputed each render from today's date; its strings are what matter.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [range.from, range.to, zone, dayStartHour, completions.data, openTasks, habitList, details, focusSessions, projects]);
+    range, timeZone: zone, dayStartHour, completions: completions.data ?? [], openTasks: openTasks ?? [], habits: activeHabits,
+    habitLogs: habitLogsById, focusSessions: focusSessions ?? [], listNames: listNamesById,
+  }), [range, zone, dayStartHour, completions.data, openTasks, activeHabits, habitLogsById, focusSessions, listNamesById]);
 
   const make = async () => {
     if (habitDetailsPending) return;
-    let completionRows = completions.data;
-    if (!completions.isSuccess || completionRows === undefined) {
+    let freshFacts = facts;
+    if (!completions.isSuccess || completions.data === undefined) {
       const refetched = await completions.refetch();
       if (refetched.isError || !refetched.data) {
         showToast('완료 기록을 불러오지 못했습니다. 연결을 확인해 주세요.', { tone: 'error' });
         return;
       }
-      completionRows = refetched.data;
+      freshFacts = buildFacts(refetched.data);
     }
-    const freshFacts = buildFacts(completionRows);
     const snapshotRange = range;
     await request.run(async (signal) => {
       const res = await runAi({

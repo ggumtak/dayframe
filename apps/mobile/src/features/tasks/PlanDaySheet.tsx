@@ -26,14 +26,7 @@ const runAll = (undos: (() => void)[]) => () => {
   for (const undo of undos) undo();
 };
 
-/**
- * 오늘 정리, the local daily planner: spreads 지난 일 over the coming days without overloading any of them, triages
- * each one in a tap, and suggests what to take on today. Every move is one toast with one undo, and the undo moves a
- * repeating task's occurrence back without touching its series.
- */
-export function PlanDaySheet({
-  visible, onClose, overdue, allOpen, openRoots, subtaskProgress, initialTab,
-}: {
+interface PlanDaySheetProps {
   visible: boolean;
   onClose: () => void;
   overdue: Task[];
@@ -41,7 +34,24 @@ export function PlanDaySheet({
   openRoots: Task[];
   subtaskProgress: Map<string, SubtaskProgress>;
   initialTab?: 'overdue' | 'suggest';
-}) {
+}
+
+/**
+ * 오늘 정리, the local daily planner: spreads 지난 일 over the coming days without overloading any of them, triages
+ * each one in a tap, and suggests what to take on today. Every move is one toast with one undo, and the undo moves a
+ * repeating task's occurrence back without touching its series.
+ */
+export function PlanDaySheet(props: PlanDaySheetProps) {
+  return (
+    <Sheet visible={props.visible} onClose={props.onClose} title="오늘 정리">
+      {props.visible ? <PlanDaySheetInner {...props} /> : null}
+    </Sheet>
+  );
+}
+
+function PlanDaySheetInner({
+  visible, onClose, overdue, allOpen, openRoots, subtaskProgress, initialTab,
+}: PlanDaySheetProps) {
   const { colors } = useTheme();
   const flow = useTaskFlow();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
@@ -54,9 +64,10 @@ export function PlanDaySheet({
   const zonedNow = useMemo(() => nowInstant.toZonedDateTimeISO(zone), [nowInstant, zone]);
   const nowMinutes = zonedNow.hour * 60 + zonedNow.minute;
 
-  const [tab, setTab] = useState<'overdue' | 'suggest'>(
-    initialTab ?? (overdue.length > 0 ? 'overdue' : 'suggest'),
-  );
+  const [tab, setTab] = useState<'overdue' | 'suggest'>(() => {
+    const target = initialTab ?? (overdue.length > 0 ? 'overdue' : 'suggest');
+    return target === 'overdue' && overdue.length === 0 ? 'suggest' : target;
+  });
   const wasVisible = useRef(visible);
 
   useEffect(() => {
@@ -264,7 +275,7 @@ export function PlanDaySheet({
   );
 
   return (
-    <Sheet visible={visible} onClose={onClose} title="오늘 정리">
+    <>
       {plannedMinutes > 0 ? (
         <View style={[styles.plannedPill, { backgroundColor: colors.surfaceMuted }]}>
           <Icon name="clock" size={13} color={colors.textFaint} />
@@ -462,7 +473,7 @@ export function PlanDaySheet({
           onClose();
           router.push(AI_ROUTES.plan);
         }} />
-    </Sheet>
+    </>
   );
 }
 

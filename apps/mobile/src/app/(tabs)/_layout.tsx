@@ -21,7 +21,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { isTabName, parseTabBar, TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { todayBadgeVisible } from '@/features/settings/todayBadge';
-import { useMinute } from '@/lib/clock';
+import { useLogicalTodayKey } from '@/lib/clock';
 import { Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { emitTabReselect } from '@/lib/tabScroll';
@@ -31,19 +31,25 @@ const PERSONAL_PREFS_KEY = 'dayframe-personal-prefs-v1';
 const LAST_TAB_KEY = 'dayframe-last-tab-v1';
 const TAB_BAR_KEY = 'dayframe-tab-bar-v1';
 
+const subscribeOnline = (notify: () => void) => onlineManager.subscribe(notify);
+const getOnlineSnapshot = () => onlineManager.isOnline();
+const getOnlineServerSnapshot = () => true;
+
+const TABS_SCREEN_OPTIONS = { headerShown: false, freezeOnBlur: true } as const;
+
 /**
  * A small red dot on the 할 일 icon while anything is overdue (DESIGN.md rule 21: a dot, never a number). Hidden when
- * 설정 → 할 일 · 시간 기준 → 할 일 탭 빨간 점 is 끄기 (`todayBadgeVisible`). Alone follows the task list and the clock
- * so the bar around it does not re-render every minute.
+ * 설정 → 할 일 · 시간 기준 → 할 일 탭 빨간 점 is 끄기 (`todayBadgeVisible`). Alone follows the task list and the logical
+ * day so the bar around it does not re-render every minute.
  */
 const TodayBadge = memo(function TodayBadge() {
   const { colors } = useTheme();
   const { data: tasks } = useTasks();
   const { todayBadgeMode, dayStartHour } = usePersonalPrefs();
-  const minute = useMinute();
+  const todayKey = useLogicalTodayKey(dayStartHour);
   const overdue = useMemo(
-    () => minute >= 0 && todayBadgeVisible(todayBadgeMode, tasks ?? [], dayStartHour, Temporal.Now.instant()),
-    [tasks, todayBadgeMode, dayStartHour, minute],
+    () => todayKey.length > 0 && todayBadgeVisible(todayBadgeMode, tasks ?? [], dayStartHour, Temporal.Now.instant()),
+    [tasks, todayBadgeMode, dayStartHour, todayKey],
   );
   if (!overdue) return null;
   return <View pointerEvents="none" style={[styles.overdueDot, { backgroundColor: colors.danger }]} />;
@@ -95,7 +101,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   const { colors } = useTheme();
   const { reduced } = useMotion();
   const insets = useSafeAreaInsets();
-  const online = useSyncExternalStore((notify) => onlineManager.subscribe(notify), () => onlineManager.isOnline(), () => true);
+  const online = useSyncExternalStore(subscribeOnline, getOnlineSnapshot, getOnlineServerSnapshot);
   const pendingWrites = usePendingWriteCount();
   const stalled = useWritesStalled();
   const config = useTabBarConfig();
@@ -113,6 +119,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   const initialHasParams = Boolean(focusedRoute?.params && Object.keys(focusedRoute.params as Record<string, unknown>).length > 0);
   const startupSettledRef = useRef(focusedName !== 'index' || initialHasParams);
   const userNavigatedRef = useRef(false);
+  const lastPersistedTabRef = useRef<string | null>(null);
   const stateRef = useRef(state);
   const navigateRef = useRef(navigateToTab);
   const visibleNamesRef = useRef(visibleNames);
@@ -159,10 +166,11 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
     };
   }, []);
 
-  // Persist the last visited visible tab so `startupTab: 'last'` resumes on an active bar tab.
+  // Persist the last visited visible tab once per tab switch so `startupTab: 'last'` resumes on an active bar tab.
   useEffect(() => {
     if (!startupSettledRef.current) return;
-    if (isTabName(focusedName) && visibleNames.includes(focusedName)) {
+    if (isTabName(focusedName) && visibleNames.includes(focusedName) && lastPersistedTabRef.current !== focusedName) {
+      lastPersistedTabRef.current = focusedName;
       recordStorage.setItem(LAST_TAB_KEY, focusedName).catch(() => {});
     }
   }, [focusedName, visibleNames]);
@@ -207,9 +215,6 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
                   if (focused) {
                     emitTabReselect(route.name);
                   } else {
-                    if (isTabName(route.name)) {
-                      recordStorage.setItem(LAST_TAB_KEY, route.name).catch(() => {});
-                    }
                     navigateToTab(route.key);
                   }
                 }}>
@@ -236,11 +241,13 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   );
 }
 
+const renderTabBar = (props: BottomTabBarProps) => <TabBar {...props} />;
+
 export default function TabsLayout() {
   // Loads the profile once per session, which also sets a new account's time zone.
   useProfile();
   return (
-    <Tabs backBehavior="history" screenOptions={{ headerShown: false }} tabBar={(props) => <TabBar {...props} />}>
+    <Tabs backBehavior="history" screenOptions={TABS_SCREEN_OPTIONS} tabBar={renderTabBar}>
       <Tabs.Screen name="index" options={{ title: TAB_LABELS.index }} />
       <Tabs.Screen name="inbox" options={{ title: TAB_LABELS.inbox }} />
       <Tabs.Screen name="upcoming" options={{ title: TAB_LABELS.upcoming }} />
