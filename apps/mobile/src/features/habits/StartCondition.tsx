@@ -4,7 +4,17 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Chip, Divider, Icon, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import { useHabits } from '@/data/habits';
 import { DayKindManageSheet } from '@/features/dayType/DayKindSettings';
-import { allDayKinds, dayKindLabel, dayKindShortLabel, normalizeWeekdays, weekdayKind } from '@/features/dayType/model';
+import {
+  allDayKinds,
+  habitApplies,
+  habitDaysLabel,
+  habitDaysList,
+  habitDaysShortLabel,
+  normalizeWeekdays,
+  toggleHabitDay,
+  weekdayKind,
+  withoutHabitDay,
+} from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { Temporal } from '@/lib/dates';
@@ -33,13 +43,13 @@ export function StartCondition(props: {
   const { colors } = useTheme();
   const { data: habits } = useHabits();
   const { startOfWeek } = usePersonalPrefs();
-  const { custom: customDayKinds } = dayTypes.useValue();
+  const { custom: customDayKinds, hiddenBuiltins } = dayTypes.useValue();
   const links = useHabitMetaMap();
   const [picking, setPicking] = useState(false);
   const effectiveDays = 'days' in props ? props.days : (id ? links[id]?.days : undefined);
   const all = useMemo(() => habits ?? [], [habits]);
   const known = useMemo(() => new Set(all.map((habit) => habit.id)), [all]);
-  // The habits it may start after, as the 습관 tab lists them: never itself, never a loop, and compatible with its day kind.
+  // The habits it may start after, as the 습관 tab lists them: never itself, never a loop, and compatible with its day kind(s).
   const options = useMemo(
     () => habitDisplayOrder(all.filter(h => !h.archived_at), (habitId) => links[habitId], known)
       .filter(h => h.id !== id
@@ -81,7 +91,8 @@ export function StartCondition(props: {
         ? `${parentLook?.emoji ?? ''} ${parent.name} 완료 후`.trim()
         : '다시 선택';
 
-  const effectiveDaysLabel = effectiveDays ? dayKindLabel(effectiveDays, customDayKinds) : null;
+  const effectiveDaysList = habitDaysList(effectiveDays);
+  const effectiveDaysLabel = effectiveDaysList.length > 0 ? habitDaysLabel(effectiveDays, customDayKinds, hiddenBuiltins) : null;
   const filterCaption = effectiveDaysLabel ? `${effectiveDaysLabel} · 모든 날 습관만 표시돼요` : null;
   const emptyOptionsCopy = effectiveDaysLabel
     ? `연결할 수 있는 ${effectiveDaysLabel} · 모든 날 습관이 없어요.`
@@ -157,7 +168,7 @@ export function StartCondition(props: {
           <View style={[styles.conflictBox, { backgroundColor: colors.dangerSoft }]}>
             <Icon name="alert-circle" size={15} color={colors.danger} />
             <Txt variant="small" tone="danger" style={{ flex: 1 }}>
-              ‘{parent.name}’{josa(parent.name, '은/는')} {dayKindLabel(parentDays, customDayKinds)} 습관이라 함께 이어지지 않을 수 있어요
+              ‘{parent.name}’{josa(parent.name, '은/는')} {habitDaysLabel(parentDays, customDayKinds, hiddenBuiltins)} 습관이라 함께 이어지지 않을 수 있어요
             </Txt>
             <Pressable
               accessibilityRole="button"
@@ -212,7 +223,7 @@ export function StartCondition(props: {
               {group.items.map((h) => {
                 const info = links[h.id];
                 const metaParts = [
-                  info?.days ? dayKindShortLabel(info.days, customDayKinds) : '',
+                  info?.days ? habitDaysShortLabel(info.days, customDayKinds, hiddenBuiltins) : '',
                   weekdaysLabel(info?.weekdays, startOfWeek),
                   twins.has(h.id) ? startDateLabel(h.start_date, year) : '',
                 ].filter(Boolean);
@@ -252,12 +263,18 @@ const DAY_SEGMENT_OPTIONS: { value: DaySegmentValue; label: string }[] = [
   { value: 'rest', label: '쉬는 날' },
 ];
 
-/** Which days the habit shows up on. Always offers direct access to create/delete custom day categories. */
+/**
+ * Which day kind(s) the habit shows up on. Supports multi-select (e.g. 짱 + 주간) across all active day kinds
+ * and offers direct access to create/delete categories (including built-ins).
+ */
 export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days']; onChange: (days: HabitMeta['days']) => void }) {
   const { colors } = useTheme();
-  const { custom } = dayTypes.useValue();
+  const { custom, hiddenBuiltins } = dayTypes.useValue();
   const [manageOpen, setManageOpen] = useState(false);
-  const options = allDayKinds(custom);
+  const options = allDayKinds(custom, hiddenBuiltins);
+  const activeIds = useMemo(() => options.map((opt) => opt.id), [options]);
+  const selectedIds = habitDaysList(value);
+  const hasHiddenBuiltins = (hiddenBuiltins?.length ?? 0) > 0;
   const header = (
     <View style={styles.daysHead}>
       <Txt variant="eyebrow" tone="muted" accessibilityRole="header">나오는 날</Txt>
@@ -279,13 +296,14 @@ export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days'];
     <DayKindManageSheet
       visible={manageOpen}
       onClose={() => setManageOpen(false)}
-      onCreated={(created) => onChange(created.id)}
+      onCreated={(created) => onChange(toggleHabitDay(value, created.id, [...activeIds, created.id]))}
       onDeleted={(id) => {
-        if (value === id) onChange(undefined);
+        const next = withoutHabitDay(value, id);
+        if (next !== value) onChange(next);
       }}
     />
   );
-  if (custom.length === 0 && (value === undefined || value === 'work' || value === 'rest')) {
+  if (custom.length === 0 && !hasHiddenBuiltins && !Array.isArray(value) && (value === undefined || value === 'work' || value === 'rest')) {
     const segmentValue: DaySegmentValue = value === 'work' ? 'work' : value === 'rest' ? 'rest' : 'all';
     return (
       <View style={{ gap: space.sm }}>
@@ -302,28 +320,41 @@ export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days'];
   return (
     <View style={{ gap: space.sm }}>
       {header}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-        <Chip
-          label="모든 날"
-          selected={!value}
-          onPress={() => {
-            haptic.tap();
-            onChange(undefined);
-          }}
-        />
-        {options.map((opt) => (
-          <Chip
-            key={opt.id}
-            label={opt.label}
-            icon={opt.icon}
-            selected={value === opt.id}
-            onPress={() => {
-              haptic.tap();
-              onChange(opt.id);
-            }}
-          />
-        ))}
-      </View>
+      {options.length === 0 ? (
+        <Txt variant="small" tone="muted">활성화된 하루 유형이 없어 모든 날에 나와요.</Txt>
+      ) : (
+        <>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            <Chip
+              label="모든 날"
+              selected={selectedIds.length === 0}
+              onPress={() => {
+                haptic.tap();
+                onChange(undefined);
+              }}
+            />
+            {options.map((opt) => (
+              <Chip
+                key={opt.id}
+                label={opt.label}
+                icon={opt.icon}
+                selected={selectedIds.includes(opt.id)}
+                onPress={() => {
+                  haptic.tap();
+                  onChange(toggleHabitDay(value, opt.id, activeIds));
+                }}
+              />
+            ))}
+          </View>
+          {options.length >= 3 ? (
+            <Txt variant="caption" tone="muted">
+              {selectedIds.length >= 2
+                ? `${habitDaysLabel(value, custom, hiddenBuiltins)}에 나와요 (복수 선택됨)`
+                : '여러 유형을 함께 고를 수 있어요.'}
+            </Txt>
+          ) : null}
+        </>
+      )}
       {manageSheet}
     </View>
   );
@@ -352,7 +383,7 @@ export function HabitWeekdaysPicker({
 }) {
   const { colors } = useTheme();
   const { startOfWeek } = usePersonalPrefs();
-  const { week, custom } = dayTypes.useValue();
+  const { week, custom, hiddenBuiltins } = dayTypes.useValue();
   const chosen = normalizeWeekdays(value);
   const chosenKey = chosen ? chosen.join(',') : '';
   const isWorkdays = chosenKey === '1,2,3,4,5';
@@ -373,8 +404,9 @@ export function HabitWeekdaysPicker({
         ? '주말 (토·일)'
         : '매주 ' + order.filter((day) => chosen.includes(day)).map(weekdayShortName).join('·');
 
-  const daysLabel = days ? dayKindLabel(days, custom) : null;
-  const conflictWarning = chosen && days && daysLabel && chosen.every((day) => weekdayKind(day, week, custom) !== days)
+  const hasDays = habitDaysList(days).length > 0;
+  const daysLabel = hasDays ? habitDaysLabel(days, custom, hiddenBuiltins) : null;
+  const conflictWarning = chosen && hasDays && daysLabel && chosen.every((day) => !habitApplies(days, weekdayKind(day, week, custom, hiddenBuiltins)))
     ? `고른 요일은 보통 ${daysLabel}${josa(daysLabel, '이/가')} 아니라 나오지 않을 수 있어요.`
     : chosen && cadence === 'weekly' && target && target > chosen.length
       ? `주 ${target}회 목표인데 고른 요일이 ${chosen.length}일뿐이에요.`

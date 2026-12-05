@@ -9,7 +9,7 @@ import {
 } from '@/features/focus/model';
 import { EMPTY_SESSION_MOD, type FocusSessionMod, setFocusSessionMod } from '@/features/focus/prefs';
 import { endLinkedRest } from '@/features/focus/rest';
-import { type DayKind, dayKindOn, EMPTY_DAY_TYPE_STATE, habitApplies, parseDayTypeState } from '@/features/dayType/model';
+import { dayKindOn, EMPTY_DAY_TYPE_STATE, habitApplies, type HabitDays, parseDayTypeState } from '@/features/dayType/model';
 import { nextCheckIn } from '@/features/habits/checkIn';
 import { dayTarget, periodProgress } from '@/features/habits/goal';
 import { habitDisplayOrder, type HabitPlacementInfo } from '@/features/habits/layout';
@@ -232,12 +232,13 @@ export async function saveWidget(
     subtaskLabel?: (taskId: string) => string | undefined;
   } = {},
 ): Promise<void> {
+  const taskById = tasks && extra.projectName ? new Map(tasks.map((item) => [item.id, item])) : null;
   await update((previous) => (tasks ? {
     signedIn: true,
     tasks: snapshotTasks(tasks, Date.now(), {
-      projectName: extra.projectName
+      projectName: extra.projectName && taskById
         ? (widgetTask) => {
-          const full = tasks.find((item) => item.id === widgetTask.id);
+          const full = taskById.get(widgetTask.id);
           return full ? extra.projectName!(full) : widgetTask.projectName;
         }
         : undefined,
@@ -313,7 +314,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
         }
       };
       const [habitMeta, rawDayType, habitIds] = await Promise.all([
-        stored<Record<string, (HabitPlacementInfo & { days?: DayKind; weekdays?: number[] }) | undefined>>('dayframe-habit-meta-v1', {}),
+        stored<Record<string, (HabitPlacementInfo & { days?: HabitDays; weekdays?: number[] }) | undefined>>('dayframe-habit-meta-v1', {}),
         recordStorage.getItem('dayframe-day-type-v1').catch(() => null),
         stored<string[]>('dayframe-habit-order-v1', []),
       ]);
@@ -321,7 +322,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
       const allHabits = await timeout(api.habits());
       const everyHabit = allHabits.filter((h) => !h.archived_at);
       const kindOn = (h: Habit) =>
-        dayKindOn(logicalToday(h.timezone, prefs.dayStartHour).toString(), dayType.kinds, dayType.week, dayType.custom);
+        dayKindOn(logicalToday(h.timezone, prefs.dayStartHour).toString(), dayType.kinds, dayType.week, dayType.custom, dayType.hiddenBuiltins);
       // Listed as the 습관 tab lists them: by time group, each habit followed by the ones set to start after it.
       const ordered = habitDisplayOrder(
         orderByIds(everyHabit, Array.isArray(habitIds) ? habitIds : []),
@@ -329,7 +330,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
         allHabits.map((h) => h.id),
       );
       const activeHabits = ordered.filter((h) => habitApplies(habitMeta[h.id]?.days, kindOn(h)));
-      const logsList = await timeout(Promise.all(activeHabits.map((h) => api.habitLogs(h.id).catch(() => []))));
+      const logsList = await timeout(Promise.all(activeHabits.map((h) => api.recentHabitLogs(h.id, 35).catch(() => []))));
       // A habit skipped or rested today, or not set for today's weekday, is off 오늘's list and the widget (schedule.ts).
       freshHabits = activeHabits.flatMap((habit, idx) => {
         const d = logicalToday(habit.timezone, prefs.dayStartHour).toString();
@@ -363,7 +364,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
       notice: null,
       tasks: snapshotTasks(tasks, Date.now(), {
         projectName: (wt) => {
-          const full = tasks.find((t) => t.id === wt.id);
+          const full = openById.get(wt.id);
           return full?.project_id ? projectMap.get(full.project_id) : undefined;
         },
         subtaskLabel: (id) => {

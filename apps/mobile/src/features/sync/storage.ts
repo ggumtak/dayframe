@@ -2,14 +2,23 @@ import { recordDisk } from './disk.ts';
 
 import { diaryKey, domainOf, type Json, mergeRecord, pack, recordKeys, same, unpack } from './records.ts';
 
+const CHANGE_BATCH = 24;
+const PAGE_LIMIT = 48;
+const dayPrefix = diaryKey + '/';
+
 interface Row { record_key: string; revision: number; payload: Json }
 interface Change { key: string; revision: number; value: Json }
 interface Replica {
   id: string;
   base: Map<string, Row>;
+  baseLoaded: boolean;
+  baseLoadPromise?: Promise<void>;
+  known: Record<string, number>;
   raw: Map<string, string | null>;
   records: Record<string, Json>;
   changed: Set<string>;
+  dirtyDomains: Set<string>;
+  dirtyRecords: Set<string>;
   pendingDisk: Set<string>;
 }
 
@@ -49,11 +58,14 @@ function publish(key: string, raw: string | null) {
 function remember(r: Replica, key: string, raw: string | null) {
   r.raw.set(key, raw);
   r.changed.add(key);
+  r.dirtyDomains.add(key);
 }
 
 function write(key: string, raw: string | null) {
   const r = replica;
   if (r && allowed.has(key)) {
+    const before = r.raw.get(key) ?? null;
+    if (raw === before && !r.pendingDisk.has(key)) return Promise.resolve();
     remember(r, key, raw);
     r.pendingDisk.add(key);
     edits.forEach(fn => fn());
@@ -114,25 +126,51 @@ export async function bindRecords(id: string, previous: string | null) {
       await recordDisk.multiSet([...restored,[ownerKey,id]]);
       await recordDisk.multiRemove(recordKeys.map(k => shadow(id,k)));
     }
-    const prefix = basePrefix(id);
-    const keys = (await recordDisk.getAllKeys()).filter(k => k.startsWith(prefix));
-    const base = new Map<string, Row>();
-    for (const [storageKey, value] of await recordDisk.multiGet(keys)) {
+    if (marker === null && previous === id) await recordDisk.setItem(ownerKey,id);
+    // Defer loading `account-sync/base/*` until the first `exchangeRecords()` so cold start stays fast.
+    replica = {
+      id,
+      raw,
+      base: new Map(),
+      baseLoaded: false,
+      known: {},
+      records: {},
+      changed: new Set(recordKeys),
+      dirtyDomains: new Set(recordKeys),
+      dirtyRecords: new Set(),
+      pendingDisk: new Set(),
+    };
+    raw.forEach((value, key) => publish(key, value));
+  });
+}
+
+async function ensureBaseLoaded(r: Replica): Promise<void> {
+  if (r.baseLoaded) return;
+  r.baseLoadPromise ??= (async () => {
+    const prefix = basePrefix(r.id);
+    const allKeys = await ordered(() => recordDisk.getAllKeys());
+    if (replica !== r) return;
+    const keys = allKeys.filter(k => k.startsWith(prefix));
+    const pairs = keys.length ? await ordered(() => recordDisk.multiGet(keys)) : [];
+    if (replica !== r) return;
+    for (const [storageKey, value] of pairs) {
       if (value) {
         try {
           const row = JSON.parse(value) as Partial<Row> | null;
           if (row && typeof row.record_key === 'string' && typeof row.revision === 'number') {
-            base.set(row.record_key, row as Row);
+            r.base.set(row.record_key, row as Row);
+            r.known[row.record_key] = row.revision;
           }
         } catch {
           console.warn(`[recordStorage] Ignoring corrupt base row for ${storageKey}`);
         }
       }
     }
-    if (marker === null && previous === id) await recordDisk.setItem(ownerKey,id);
-    replica = { id, raw, base, records: {}, changed: new Set(recordKeys), pendingDisk: new Set() };
-    raw.forEach((value, key) => publish(key, value));
+    r.baseLoaded = true;
+  })().finally(() => {
+    if (!r.baseLoaded) r.baseLoadPromise = undefined;
   });
+  await r.baseLoadPromise;
 }
 
 const widgetRecordKeys = ['dayframe-focus-session-mod', 'dayframe-focus-rest-v1'] as const;
@@ -161,6 +199,20 @@ function refreshRecords(r: Replica) {
   }
 }
 
+function collectCandidateKeys(r: Replica): Set<string> {
+  const candidates = new Set<string>(r.dirtyRecords);
+  for (const domain of r.dirtyDomains) {
+    if (!allowed.has(domain)) continue;
+    if (domain !== diaryKey) {
+      candidates.add(domain);
+    } else {
+      for (const k of Object.keys(r.records)) if (k.startsWith(dayPrefix)) candidates.add(k);
+      for (const k of r.base.keys()) if (k.startsWith(dayPrefix)) candidates.add(k);
+    }
+  }
+  return candidates;
+}
+
 type Exchange = (known: Record<string, number>, changes: Change[]) => Promise<Row[]>;
 
 // Only a single exchange per mounted account runs at once. Re-read edited domains after the
@@ -182,25 +234,58 @@ export async function exchangeRecords(id: string, exchange: Exchange): Promise<b
     });
   }
   if (r !== replica) return false;
+  await ensureBaseLoaded(r);
+  if (r !== replica) return false;
   refreshRecords(r);
+
   const changes: Change[] = [];
-  for (const key of new Set([...Object.keys(r.records), ...r.base.keys()])) {
-    const row = r.base.get(key);
-    const value = r.records[key] ?? null;
-    if (allowed.has(domainOf(key)) && !same(value, row?.payload ?? null)) {
-      changes.push({ key, revision: row?.revision ?? 0, value });
-      if (changes.length === 24) break;
+  const remainingDirty: string[] = [];
+  if (r.dirtyDomains.size > 0 || r.dirtyRecords.size > 0) {
+    for (const key of collectCandidateKeys(r)) {
+      const row = r.base.get(key);
+      const value = r.records[key] ?? null;
+      if (allowed.has(domainOf(key)) && !same(value, row?.payload ?? null)) {
+        if (changes.length < CHANGE_BATCH) {
+          changes.push({ key, revision: row?.revision ?? 0, value });
+        } else {
+          remainingDirty.push(key);
+        }
+      }
     }
+    r.dirtyDomains.clear();
+    r.dirtyRecords.clear();
   }
-  const known = Object.fromEntries([...r.base].map(([k,v]) => [k,v.revision]));
-  const rows = await exchange(known, changes);
-  if (replica !== r || !rows.length) return false;
+  const hasMoreLocalChanges = remainingDirty.length > 0;
+  const restoreDirty = () => {
+    for (const c of changes) r.dirtyRecords.add(c.key);
+    for (const key of remainingDirty) r.dirtyRecords.add(key);
+  };
+
+  let rows: Row[];
+  try {
+    rows = await exchange({ ...r.known }, changes);
+  } catch (error) {
+    restoreDirty();
+    throw error;
+  }
+  if (replica !== r) return false;
+  if (!rows.length) {
+    restoreDirty();
+    return false;
+  }
+
+  for (const key of remainingDirty) r.dirtyRecords.add(key);
+  const hadConcurrentEdit = r.changed.size > 0 || r.dirtyDomains.size > 0;
   refreshRecords(r);
   const nextRecords = { ...r.records };
   const touched = new Set<string>();
   const sent = new Map(changes.map(c => [c.key,c]));
+  const returnedKeys = new Set<string>();
+  let hasUnpushedMerged = false;
+
   for (const row of rows) {
     const key = row.record_key;
+    returnedKeys.add(key);
     const domain = domainOf(key);
     if (!allowed.has(domain) || (domain === diaryKey && key === domain)) continue;
     const current = nextRecords[key] ?? null;
@@ -211,7 +296,17 @@ export async function exchangeRecords(id: string, exchange: Exchange): Promise<b
       nextRecords[key] = merged;
       touched.add(domain);
     }
+    if (!same(merged, row.payload)) {
+      r.dirtyRecords.add(key);
+      hasUnpushedMerged = true;
+    }
   }
+  if (rows.length >= PAGE_LIMIT) {
+    for (const c of changes) {
+      if (!returnedKeys.has(c.key)) r.dirtyRecords.add(c.key);
+    }
+  }
+
   // Queue all disk writes before publishing, so an edit triggered by a subscriber is always later.
   const updates = [...touched].map(k => [k, pack(k,nextRecords)] as const);
   const persisted = ordered(async () => {
@@ -232,7 +327,16 @@ export async function exchangeRecords(id: string, exchange: Exchange): Promise<b
     publish(key,raw);
   }
   await persisted;
+  if (replica !== r) return false;
   for (const [key,raw] of updates) if (r.raw.get(key) === raw) r.pendingDisk.delete(key);
-  for (const row of rows) r.base.set(row.record_key,row);
-  return true;
+  for (const row of rows) {
+    r.base.set(row.record_key,row);
+    r.known[row.record_key] = row.revision;
+  }
+  return hasMoreLocalChanges
+    || rows.length >= PAGE_LIMIT
+    || hasUnpushedMerged
+    || hadConcurrentEdit
+    || r.dirtyDomains.size > 0
+    || r.dirtyRecords.size > 0;
 }

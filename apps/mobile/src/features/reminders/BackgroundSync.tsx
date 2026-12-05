@@ -1,4 +1,4 @@
-import { focusManager, onlineManager, useQueries } from '@tanstack/react-query';
+import { focusManager, onlineManager, useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef } from 'react';
 
@@ -6,20 +6,20 @@ import { invalidateAppQueries, queryClient } from '@/data/client';
 import { useFocusSessions } from '@/data/focus';
 import { keys } from '@/data/keys';
 import { periodProgress, useHabits } from '@/data/habits';
-import type { DayKind } from '@/features/dayType/model';
-import { dayTypes, kindOfDate } from '@/features/dayType/store';
+import { type DayKind, dayKindOn, shiftDate } from '@/features/dayType/model';
+import { dayTypes } from '@/features/dayType/store';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitDisplayOrder } from '@/features/habits/layout';
-import { type HabitDayStatus, habitDayStatus, type HabitSchedule, scheduledOn, showsToday } from '@/features/habits/schedule';
-import { useDoneToday, useProjects, useSubtaskProgress, useTaskIndex, useTasks } from '@/data/tasks';
+import { habitDayStatus, type HabitSchedule, scheduledOn, showsToday } from '@/features/habits/schedule';
+import { useDoneToday, useProjects, useTaskIndex, useTasks } from '@/data/tasks';
 import { type FocusSessionMod, STOPWATCH_MAX_SECONDS, useFocusSessionMod } from '@/features/focus/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { onExternalChange } from '@/features/widget/events';
 import { CALENDAR_RANGE, type WidgetDoneToday, type WidgetFocus, type WidgetHabit } from '@/features/widget/items';
 import { retryPendingQuickAdds, saveWidget } from '@/features/widget/render';
 import { api } from '@/lib/api';
-import { useMinute } from '@/lib/clock';
-import { deviceTimeZone, logicalToday, Temporal, weekStart } from '@/lib/dates';
+import { useLogicalTodayKey } from '@/lib/clock';
+import { deviceTimeZone, logicalDayStart, logicalToday, Temporal, weekStart } from '@/lib/dates';
 import { countByDate } from '@/lib/occurrences';
 import { type Habit, type HabitLog, nextOccurrence, type Task } from '@/lib/shared';
 
@@ -29,21 +29,24 @@ import { useFinishPendingDeletes } from '@/features/tasks/pendingDeletes';
 import { useReminderOverrides, useReminderOverridesReady } from './overrides';
 import { useReminderSettings } from './settings';
 
-type AlertHabit = WidgetHabit & { status: HabitDayStatus; offDates: string[] };
+const combineHabitLogData = (results: UseQueryResult<HabitLog[], Error>[]) =>
+  results.map((result) => result.data);
 
 /** The coming logical days (today and the week after, as far as alerts are planned) a habit is not for. */
 function offDates(habit: Habit, schedule: HabitSchedule | undefined, today: string, kindOf: (date: string) => DayKind): string[] {
-  const first = Temporal.PlainDate.from(today);
-  return Array.from({ length: 8 }, (_, offset) => first.add({ days: offset }).toString())
-    .filter((date) => !scheduledOn(habit, schedule, date, kindOf(date)));
+  const result: string[] = [];
+  for (let offset = 0; offset < 8; offset += 1) {
+    const date = shiftDate(today, offset);
+    if (!scheduledOn(habit, schedule, date, kindOf(date))) result.push(date);
+  }
+  return result;
 }
 
 // The widget counts by the same logical day as the app (a day that starts at `dayStartHour`).
-function habitFigures(habit: Habit, logs: HabitLog[], dayStartHour: number, nowInstant: Temporal.Instant): WidgetHabit {
-  const date = logicalToday(habit.timezone, dayStartHour, nowInstant).toString();
+function habitFigures(habit: Habit, logs: HabitLog[], date: string, todayLog: HabitLog | undefined): WidgetHabit {
   return {
     id: habit.id, name: habit.name, cadence: habit.cadence, target_count: habit.target_count, timezone: habit.timezone, date,
-    todayCount: logs.find((log) => log.log_date === date)?.count ?? 0, progress: periodProgress(habit, logs, date),
+    todayCount: todayLog?.count ?? 0, progress: periodProgress(habit, logs, date),
   };
 }
 
@@ -51,16 +54,30 @@ function focusFigures(
   sessions: { id: string; status: string; started_at: string; ended_at: string | null; planned_seconds: number; task_id: string | null }[],
   dayStartHour: number,
   mod: FocusSessionMod,
-  nowInstant: Temporal.Instant,
+  todayKey: string,
+  zone: string,
 ): WidgetFocus {
-  const zone = deviceTimeZone();
-  const date = logicalToday(zone, dayStartHour, nowInstant).toString();
-  const running = sessions.find((session) => session.status === 'running');
-  const done = sessions.filter((session) => session.status === 'completed' && session.ended_at
-    && logicalToday(zone, dayStartHour, Temporal.Instant.from(session.started_at)).toString() === date);
+  const todayDate = Temporal.PlainDate.from(todayKey);
+  const windowStartMs = logicalDayStart(todayDate, zone, dayStartHour).epochMilliseconds;
+  const windowEndMs = logicalDayStart(todayDate.add({ days: 1 }), zone, dayStartHour).epochMilliseconds;
+  let running: (typeof sessions)[number] | undefined;
+  let count = 0;
+  let seconds = 0;
+  // Pre-filter by today's exact epoch-ms logical day window instead of calling Temporal toZonedDateTimeISO per session.
+  for (const session of sessions) {
+    if (!running && session.status === 'running') running = session;
+    if (session.status !== 'completed' || !session.ended_at) continue;
+    const startMs = Date.parse(session.started_at);
+    if (!Number.isFinite(startMs) || startMs < windowStartMs || startMs >= windowEndMs) continue;
+    const endMs = Date.parse(session.ended_at);
+    if (!Number.isFinite(endMs)) continue;
+    count += 1;
+    seconds += (endMs - startMs) / 1000;
+  }
   return {
-    date, count: done.length,
-    seconds: done.reduce((sum, session) => sum + (Date.parse(session.ended_at!) - Date.parse(session.started_at)) / 1000, 0),
+    date: todayKey,
+    count,
+    seconds,
     // The widget's planned length includes +5분 extensions, as the Focus tab's does.
     running: running ? {
       id: running.id, startedAt: running.started_at, taskId: running.task_id,
@@ -77,14 +94,39 @@ function focusFigures(
 export function BackgroundSync() {
   // Deletes an earlier run left waiting behind an undo toast are finished now (tasks/pendingDeletes).
   useFinishPendingDeletes();
-  const minute = useMinute();
-  const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(minute * 60_000), [minute]);
+  const { dayStartHour, timeFormat } = usePersonalPrefs();
+  const deviceZone = deviceTimeZone();
+  const todayKey = useLogicalTodayKey(dayStartHour, deviceZone);
   const { tasks, children } = useTaskIndex();
   // Nothing is synced until the task list has really loaded; an empty list would withdraw every alert.
   const loaded = useTasks().data !== undefined;
   const { data: projects } = useProjects();
-  const { progress: subtaskProgress } = useSubtaskProgress();
   const doneTodayItems = useDoneToday();
+
+  // Passively read completedTasks if already cached (avoids forcing a 5,000-row completed-tasks fetch at app root).
+  const cachedCompleted = queryClient.getQueryData<Task[]>(keys.completedTasks);
+  const subtaskProgress = useMemo(() => {
+    const completedCounts = new Map<string, number>();
+    if (cachedCompleted) {
+      for (const task of cachedCompleted) {
+        if (!task.parent_task_id) continue;
+        completedCounts.set(task.parent_task_id, (completedCounts.get(task.parent_task_id) ?? 0) + 1);
+      }
+    }
+    const progress = new Map<string, { open: number; completed: number; total: number }>();
+    for (const [parentId, list] of children) {
+      const openCount = list.length;
+      const doneCount = completedCounts.get(parentId) ?? 0;
+      const total = openCount + doneCount;
+      if (total > 0) progress.set(parentId, { open: openCount, completed: doneCount, total });
+    }
+    for (const [parentId, doneCount] of completedCounts) {
+      if (progress.has(parentId) || doneCount <= 0) continue;
+      progress.set(parentId, { open: 0, completed: doneCount, total: doneCount });
+    }
+    return progress;
+  }, [children, cachedCompleted]);
+
   const settings = useReminderSettings();
   const overrides = useReminderOverrides();
   // Alerts are planned only from the saved timing: from the empty default before it is read, a cold start would
@@ -96,59 +138,101 @@ export function BackgroundSync() {
   const habits = useMemo(() => habitDisplayOrder(
     (allHabits ?? []).filter((habit) => !habit.archived_at), (id) => habitMeta[id], (allHabits ?? []).map((habit) => habit.id),
   ), [allHabits, habitMeta]);
-  const habitLogs = useQueries({
-    queries: habits.map((habit) => ({ queryKey: keys.habitLogs(habit.id), queryFn: () => api.habitLogs(habit.id) })),
-  });
+  const habitLogQueries = useMemo(
+    () => habits.map((habit) => ({ queryKey: keys.habitLogs(habit.id), queryFn: () => api.habitLogs(habit.id) })),
+    [habits],
+  );
+  const habitLogs = useQueries({ queries: habitLogQueries, combine: combineHabitLogData });
   const { data: sessions } = useFocusSessions();
-  const { dayStartHour, timeFormat } = usePersonalPrefs();
   const focusMod = useFocusSessionMod();
 
   const dayState = dayTypes.useValue();
-  const kindOf = kindOfDate(dayState);
-  const habitsReady = allHabits !== undefined && habitLogs.every((query) => query.data !== undefined);
-  // Every habit feeds the alerts (they plan the coming days too); the widget lists the ones 오늘 lists (schedule.ts).
-  const alertHabits: AlertHabit[] | undefined = habitsReady ? habits.map((habit, index) => {
-    const logs = habitLogs[index].data!;
-    const figures = habitFigures(habit, logs, dayStartHour, nowInstant);
-    const log = logs.find((item) => item.log_date === figures.date);
-    return {
-      ...figures, status: habitDayStatus(habit, habitMeta[habit.id], log, figures.date, kindOf(figures.date)),
-      offDates: offDates(habit, habitMeta[habit.id], figures.date, kindOf),
-    };
-  }) : undefined;
-  const widgetHabits = alertHabits?.filter((habit) => showsToday(habit.status)).map(({ status: _status, offDates: _off, ...figures }) => figures);
-  const widgetFocus = sessions ? focusFigures(sessions, dayStartHour, focusMod, nowInstant) : undefined;
-  const todayKey = logicalToday(deviceTimeZone(), dayStartHour, nowInstant).toString();
-  const doneToday: WidgetDoneToday = { date: todayKey, count: doneTodayItems.length };
+  const kindOf = useMemo(
+    () => (isoDate: string) =>
+      dayKindOn(isoDate, dayState.kinds, dayState.week, dayState.custom, dayState.hiddenBuiltins),
+    [dayState],
+  );
+  const habitsReady = allHabits !== undefined && habitLogs.every((logs) => logs !== undefined);
 
-  const signature = JSON.stringify([
-    tasks.map((task) => [
-      task.id, task.updated_at, task.title, task.priority, task.project_id, task.parent_task_id,
-      task.due_at, task.all_day, task.timezone, task.recurrence_rule, task.recurrence_mode,
-      task.recurrence_anchor_at, task.recurrence_local_time, task.occurrence_at,
-    ]),
-    [...subtaskProgress].map(([id, p]) => [id, p.completed, p.total]),
-    projects?.map((project) => [project.id, project.name]),
-    doneToday.date, doneToday.count,
-    settings, overrides, alertHabits, widgetFocus, todayKey, dayStartHour, timeFormat,
-  ]);
-  const latest = useRef({
-    tasks, children, subtaskProgress, projects, doneToday, settings, overrides, widgetHabits, alertHabits, widgetFocus, dayStartHour, timeFormat,
-  });
+  // Every habit with a configured alert feeds reminders; the widget lists the ones 오늘 lists (schedule.ts).
+  const { widgetHabits, habitAlerts } = useMemo(() => {
+    if (!habitsReady) return { widgetHabits: undefined, habitAlerts: undefined };
+    const nextWidgetHabits: WidgetHabit[] = [];
+    const nextHabitAlerts: HabitReminderInfo[] = [];
+    for (let index = 0; index < habits.length; index += 1) {
+      const habit = habits[index];
+      const logs = habitLogs[index]!;
+      const date = habit.timezone === deviceZone ? todayKey : logicalToday(habit.timezone, dayStartHour).toString();
+      const log = logs.find((item) => item.log_date === date);
+      const figures = habitFigures(habit, logs, date, log);
+      const status = habitDayStatus(habit, habitMeta[habit.id], log, date, kindOf(date));
+      if (showsToday(status)) nextWidgetHabits.push(figures);
+
+      const time = overrides.habits[habit.id];
+      if (time) {
+        const weekly = habit.cadence === 'weekly';
+        const day = Temporal.PlainDate.from(date);
+        const met = figures.progress >= figures.target_count;
+        nextHabitAlerts.push({
+          id: habit.id, name: habit.name, time, timezone: habit.timezone,
+          // A habit skipped or rested today has no alert left today; a met goal covers its day or its week.
+          doneThrough: met ? (weekly ? weekStart(day).add({ days: 6 }).toString() : date)
+            : status === 'excused' ? date : null,
+          dayStartHour, offDates: offDates(habit, habitMeta[habit.id], date, kindOf),
+          progress: (weekly ? '이번 주 ' : '오늘 ') + figures.progress + '/' + figures.target_count + '회 · 눌러서 기록',
+        });
+      }
+    }
+    return { widgetHabits: nextWidgetHabits, habitAlerts: nextHabitAlerts };
+  }, [habitsReady, habits, habitLogs, deviceZone, todayKey, dayStartHour, habitMeta, kindOf, overrides.habits]);
+
+  const widgetFocus = useMemo(
+    () => (sessions ? focusFigures(sessions, dayStartHour, focusMod, todayKey, deviceZone) : undefined),
+    [sessions, dayStartHour, focusMod, todayKey, deviceZone],
+  );
+  const doneToday = useMemo<WidgetDoneToday>(
+    () => ({ date: todayKey, count: doneTodayItems.length }),
+    [todayKey, doneTodayItems.length],
+  );
+
+  // Separate lightweight signatures so focus/widget updates never reschedule native alarms and reminder changes never redraw widgets.
+  const tasksSig = useMemo(() => JSON.stringify(tasks.map((task) => [
+    task.id, task.updated_at, task.title, task.priority, task.project_id, task.parent_task_id,
+    task.due_at, task.all_day, task.timezone, task.recurrence_rule, task.recurrence_mode,
+    task.recurrence_anchor_at, task.recurrence_local_time, task.occurrence_at,
+  ])), [tasks]);
+  const projectsSig = useMemo(() => JSON.stringify(projects?.map((project) => [project.id, project.name])), [projects]);
+  const subtaskSig = useMemo(
+    () => JSON.stringify([...subtaskProgress].map(([id, p]) => [id, p.completed, p.total])),
+    [subtaskProgress],
+  );
+
+  const widgetSignature = useMemo(() => JSON.stringify([
+    tasksSig, subtaskSig, projectsSig, doneToday.date, doneToday.count,
+    widgetHabits, widgetFocus, todayKey, dayStartHour, timeFormat,
+  ]), [tasksSig, subtaskSig, projectsSig, doneToday, widgetHabits, widgetFocus, todayKey, dayStartHour, timeFormat]);
+
+  const reminderSignature = useMemo(() => JSON.stringify([
+    tasksSig, projectsSig, settings, overrides, habitAlerts, todayKey, dayStartHour, timeFormat,
+  ]), [tasksSig, projectsSig, settings, overrides, habitAlerts, todayKey, dayStartHour, timeFormat]);
+
+  const latestWidget = useRef({ tasks, subtaskProgress, projects, doneToday, widgetHabits, widgetFocus });
   useEffect(() => {
-    latest.current = {
-      tasks, children, subtaskProgress, projects, doneToday, settings, overrides, widgetHabits, alertHabits, widgetFocus, dayStartHour, timeFormat,
-    };
+    latestWidget.current = { tasks, subtaskProgress, projects, doneToday, widgetHabits, widgetFocus };
+  });
+
+  const latestReminders = useRef({ tasks, children, projects, settings, overrides, habitAlerts, timeFormat });
+  useEffect(() => {
+    latestReminders.current = { tasks, children, projects, settings, overrides, habitAlerts, timeFormat };
   });
 
   useEffect(() => {
-    if (!loaded || !overridesReady) return;
+    if (!loaded) return;
     const timer = setTimeout(() => {
       const {
-        tasks: list, children: kids, subtaskProgress: progressMap, projects: groups, doneToday: doneInfo,
-        settings: options, overrides: own, widgetHabits: habitRows, alertHabits: alertRows, widgetFocus: focus,
-        dayStartHour: dayStart, timeFormat: fmt,
-      } = latest.current;
+        tasks: list, subtaskProgress: progressMap, projects: groups, doneToday: doneInfo,
+        widgetHabits: habitRows, widgetFocus: focus,
+      } = latestWidget.current;
       const names = new Map((groups ?? []).map((project) => [project.id, project.name]));
       const month = Temporal.PlainDate.from(doneInfo.date).toPlainYearMonth();
       const end = month.add({ months: CALENDAR_RANGE.ahead });
@@ -166,29 +250,25 @@ export function BackgroundSync() {
           return p.completed > 0 ? `${p.completed}/${p.total}` : `하위 ${p.open}`;
         },
       });
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [loaded, widgetSignature]);
 
-      const habitAlerts: HabitReminderInfo[] | undefined = alertRows?.flatMap((habit) => {
-        const time = own.habits[habit.id];
-        if (!time) return [];
-        const weekly = habit.cadence === 'weekly';
-        const day = Temporal.PlainDate.from(habit.date);
-        const met = habit.progress >= habit.target_count;
-        return [{
-          id: habit.id, name: habit.name, time, timezone: habit.timezone,
-          // A habit skipped or rested today has no alert left today; a met goal covers its day or its week.
-          doneThrough: met ? (weekly ? weekStart(day).add({ days: 6 }).toString() : habit.date)
-            : habit.status === 'excused' ? habit.date : null,
-          dayStartHour: dayStart, offDates: habit.offDates,
-          progress: (weekly ? '이번 주 ' : '오늘 ') + habit.progress + '/' + habit.target_count + '회 · 눌러서 기록',
-        }];
-      });
+  useEffect(() => {
+    if (!loaded || !overridesReady) return;
+    const timer = setTimeout(() => {
+      const {
+        tasks: list, children: kids, projects: groups, settings: options,
+        overrides: own, habitAlerts: alerts, timeFormat: fmt,
+      } = latestReminders.current;
+      const names = new Map((groups ?? []).map((project) => [project.id, project.name]));
       void syncReminders(list, options, {
         projectName: (task: Task) => (task.project_id ? names.get(task.project_id) : undefined),
         openSubtasks: (task: Task) => kids.get(task.id)?.length ?? 0,
-      }, { overrides: own, habits: habitAlerts, timeFormat: fmt });
+      }, { overrides: own, habits: alerts, timeFormat: fmt });
     }, 800);
     return () => clearTimeout(timer);
-  }, [loaded, overridesReady, signature]);
+  }, [loaded, overridesReady, reminderSignature]);
 
   // Widget quick adds that could not reach the server are sent once the app has a signed-in task list.
   useEffect(() => {
@@ -205,7 +285,7 @@ export function BackgroundSync() {
       void queryClient.refetchQueries({
         type: 'active', stale: true, predicate: query => query.queryKey[0] !== keys.update[0],
       }, { cancelRefetch: false });
-    }, 60_000);
+    }, 180_000);
     return () => clearInterval(timer);
   }, []);
 

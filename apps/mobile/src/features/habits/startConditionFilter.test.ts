@@ -33,4 +33,11 @@ test('isCompatibleParentDays covers all 9 combinations of childDays x parentDays
   assert.equal(isCompatibleParentDays('c_jjang', 'c_off'), false);
   assert.equal(isCompatibleParentDays('c_jjang', 'work'), false);
   assert.equal(isCompatibleParentDays(undefined, 'c_jjang'), true);
+
+  // Multi-select day categories are compatible whenever they share at least one day kind.
+  assert.equal(isCompatibleParentDays(['c_jjang', 'c_day'], undefined), true);
+  assert.equal(isCompatibleParentDays(['c_jjang', 'c_day'], 'c_jjang'), true);
+  assert.equal(isCompatibleParentDays(['c_jjang', 'c_day'], ['c_day', 'c_off']), true);
+  assert.equal(isCompatibleParentDays(['c_jjang', 'c_day'], 'c_off'), false);
+  assert.equal(isCompatibleParentDays('c_day', ['c_jjang', 'c_day']), true);
 });

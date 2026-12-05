@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { useHabitDetails, useHabits } from '@/data/habits';
-import { dayTypes, kindOfDate } from '@/features/dayType/store';
+import { useHabitLogsMap, useHabits } from '@/data/habits';
+import { dayKindOn } from '@/features/dayType/model';
+import { dayTypes } from '@/features/dayType/store';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { useMinute } from '@/lib/clock';
+import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, Temporal } from '@/lib/dates';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import type { HabitLog } from '@/lib/shared';
@@ -26,16 +27,28 @@ registerAccountStoreReset(releaseDayLocks);
  * remaining open routines, personal preferences, day type, and Pomodoro long-break state.
  */
 export function useRoutineLockSync(onLongBreak: boolean): void {
+  const personalPrefs = usePersonalPrefs();
+  const quietWanted =
+    personalPrefs.focusQuiet !== 'off'
+    && personalPrefs.focusQuietUntilRoutinesDone
+    && !onLongBreak;
+  const blockWanted = personalPrefs.focusBlockUntilRoutinesDone && !onLongBreak;
+  const lockWanted = quietWanted || blockWanted;
+
   const { data: habitsData } = useHabits();
   const habitsLoaded = habitsData !== undefined;
   const live = useMemo(() => (habitsData ?? []).filter((habit) => !habit.archived_at), [habitsData]);
-  const details = useHabitDetails(live);
+  // Gate log subscriptions behind `lockWanted` so zero habit log/stats queries run when routine locks are off.
+  const logsMap = useHabitLogsMap(live, lockWanted);
   const metaMap = useHabitMetaMap();
   const dayTypeState = dayTypes.useValue();
-  const kindOf = useMemo(() => kindOfDate(dayTypeState), [dayTypeState]);
-  const personalPrefs = usePersonalPrefs();
-  const minute = useMinute();
+  const kindOf = useMemo(
+    () => (isoDate: string) =>
+      dayKindOn(isoDate, dayTypeState.kinds, dayTypeState.week, dayTypeState.custom, dayTypeState.hiddenBuiltins),
+    [dayTypeState],
+  );
   const timeZone = deviceTimeZone();
+  const todayKey = useLogicalTodayKey(personalPrefs.dayStartHour, timeZone);
   const [resumeAt, setResumeAt] = useState(() => Date.now());
 
   useEffect(() => {
@@ -46,16 +59,34 @@ export function useRoutineLockSync(onLongBreak: boolean): void {
   }, []);
 
   const allLogsLoaded = useMemo(
-    () => habitsLoaded && live.every((habit) => !details.get(habit.id)?.logsPending),
-    [habitsLoaded, live, details],
+    () => lockWanted && habitsLoaded && live.every((habit) => !logsMap.get(habit.id)?.logsPending),
+    [lockWanted, habitsLoaded, live, logsMap],
   );
 
-  const { deadlines, quietWanted, blockWanted } = useMemo(() => {
-    const nowMs = Math.max(resumeAt, minute * 60_000);
+  useEffect(() => {
+    void todayKey;
+    void resumeAt;
+    // Cold-start guard: while habits or their logs have not hydrated yet and a lock is still wanted, do not overwrite
+    // an already-armed native lock (or falsely arm on empty pending logs); once hydrated (or turned off / long break),
+    // push the exact deadline.
+    if (!lockWanted) {
+      releaseDayLocks();
+      return;
+    }
+    if (!allLogsLoaded) {
+      if (!quietWanted) {
+        try { guard?.setDayQuietUntil?.(0); } catch { /* Older APK */ }
+      }
+      if (!blockWanted) {
+        try { guard?.setDayBlockUntil?.(0); } catch { /* Older APK */ }
+      }
+      return;
+    }
+    const nowMs = Math.max(resumeAt, Date.now());
     const nowInstant = Temporal.Instant.fromEpochMilliseconds(nowMs);
     const dayEndMs = logicalDayEndMs(timeZone, personalPrefs.dayStartHour, nowInstant);
     const logsByHabitId = new Map<string, readonly HabitLog[]>();
-    for (const habit of live) logsByHabitId.set(habit.id, details.get(habit.id)?.logs ?? []);
+    for (const habit of live) logsByHabitId.set(habit.id, logsMap.get(habit.id)?.logs ?? []);
     const pendingRoutines = countPendingRoutines(
       live,
       metaMap,
@@ -65,7 +96,7 @@ export function useRoutineLockSync(onLongBreak: boolean): void {
       personalPrefs.startOfWeek,
       kindOf,
     );
-    const nextDeadlines = routineLockDeadlines({
+    const deadlines = routineLockDeadlines({
       quietMode: personalPrefs.focusQuiet,
       quietUntilDone: personalPrefs.focusQuietUntilRoutinesDone,
       quietDuringBreaks: personalPrefs.focusQuietBreaks,
@@ -75,20 +106,26 @@ export function useRoutineLockSync(onLongBreak: boolean): void {
       dayEndMs,
       nowMs,
     });
-    return {
-      deadlines: nextDeadlines,
-      quietWanted:
-        personalPrefs.focusQuiet !== 'off'
-        && personalPrefs.focusQuietUntilRoutinesDone
-        && !onLongBreak,
-      blockWanted: personalPrefs.focusBlockUntilRoutinesDone && !onLongBreak,
-    };
+    if (!quietWanted) {
+      try { guard?.setDayQuietUntil?.(0); } catch { /* Older APK */ }
+    } else {
+      try { guard?.setDayQuietUntil?.(deadlines.quietUntil); } catch { /* Older APK */ }
+    }
+    if (!blockWanted) {
+      try { guard?.setDayBlockUntil?.(0); } catch { /* Older APK */ }
+    } else {
+      try { guard?.setDayBlockUntil?.(deadlines.blockUntil); } catch { /* Older APK */ }
+    }
   }, [
-    minute,
+    lockWanted,
+    allLogsLoaded,
+    quietWanted,
+    blockWanted,
+    todayKey,
     resumeAt,
     timeZone,
     live,
-    details,
+    logsMap,
     metaMap,
     personalPrefs.dayStartHour,
     personalPrefs.startOfWeek,
@@ -99,23 +136,6 @@ export function useRoutineLockSync(onLongBreak: boolean): void {
     kindOf,
     onLongBreak,
   ]);
-
-  useEffect(() => {
-    void resumeAt;
-    // Cold-start guard: while habits or their logs have not hydrated yet and a lock is still wanted, do not overwrite
-    // an already-armed native lock (or falsely arm on empty pending logs); once hydrated (or turned off / long break),
-    // push the exact deadline.
-    if (!quietWanted) {
-      try { guard?.setDayQuietUntil?.(0); } catch { /* Older APK */ }
-    } else if (allLogsLoaded) {
-      try { guard?.setDayQuietUntil?.(deadlines.quietUntil); } catch { /* Older APK */ }
-    }
-    if (!blockWanted) {
-      try { guard?.setDayBlockUntil?.(0); } catch { /* Older APK */ }
-    } else if (allLogsLoaded) {
-      try { guard?.setDayBlockUntil?.(deadlines.blockUntil); } catch { /* Older APK */ }
-    }
-  }, [allLogsLoaded, quietWanted, blockWanted, deadlines.quietUntil, deadlines.blockUntil, resumeAt]);
 
   useEffect(() => releaseDayLocks, []);
 }

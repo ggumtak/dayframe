@@ -2,7 +2,7 @@ import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
 import type { IconName } from '@/components/ui';
-import type { DayKind } from '@/features/dayType/model';
+import { type HabitDays, withoutHabitDay } from '@/features/dayType/model';
 import { setHabitReminder } from '@/features/reminders/overrides';
 import type { PomodoroStep } from '@/features/routineRun/durations';
 import type { TaskLink } from '@/features/tasks/taskChain';
@@ -25,8 +25,8 @@ export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
 export interface HabitMeta {
   timeOfDay?: HabitTimeOfDay;
   after?: string;
-  /** The days it belongs to: built-in ('work' | 'rest'), a custom day category id, or (absent) every day. */
-  days?: DayKind;
+  /** The day kind(s) it belongs to: absent = every day, single DayKind, or array of DayKinds. */
+  days?: HabitDays;
   /** 요일 지정: ISO weekdays 1 (월) to 7 (일) it belongs to; absent means every weekday (dayType/model normalizeWeekdays). */
   weekdays?: number[];
   /** Routine runs: the app to open (package and the name it was picked under) and its length in minutes. */
@@ -107,7 +107,7 @@ function applyPatchToCache(habitId: string, patch: Partial<HabitMeta>): {
 
   const merged: Record<string, unknown> = { ...prevMeta };
   for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined || value === '') delete merged[key];
+    if (value === undefined || value === '' || (Array.isArray(value) && value.length === 0)) delete merged[key];
     else merged[key] = value;
   }
 
@@ -215,7 +215,7 @@ onRecordChange(KEY, raw => {
 
 /**
  * Merges `patch` into what is stored for the habit, so setting the time of day keeps its emoji and colour.
- * A field given as an empty string or undefined is removed.
+ * A field given as an empty string, empty array, or undefined is removed.
  * When `after` or `timeOfDay` is updated, propagates the resolved `timeOfDay` down the descendant subtree and
  * synchronizes `todayOrder` so chained or moved habits never stay trapped behind an old routine.
  */
@@ -320,12 +320,14 @@ export function relinkUnarchivedHabit(habitId: string, liveIds: ReadonlySet<stri
   save();
 }
 
-/** Clears `days` back to everyday (`undefined`) on every habit assigned to a deleted custom day category. */
+/** Removes a deleted day category from every habit's `days` (falling back to everyday when none remain). */
 export function clearHabitDayKind(kindId: string): void {
   ensureLoaded();
   for (const [habitId, meta] of Object.entries(cache)) {
-    if (meta?.days === kindId) {
-      setHabitMeta(habitId, { days: undefined });
+    if (!meta?.days) continue;
+    const next = withoutHabitDay(meta.days, kindId);
+    if (next !== meta.days) {
+      setHabitMeta(habitId, { days: next });
     }
   }
 }
@@ -335,14 +337,13 @@ export function getHabitMetaMap(): Record<string, HabitMeta> {
   return cache;
 }
 
+const subscribeHabitMeta = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+const getHabitMetaSnapshot = () => cache;
+
 export function useHabitMetaMap(): Record<string, HabitMeta> {
   ensureLoaded();
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    () => cache,
-    () => cache,
-  );
+  return useSyncExternalStore(subscribeHabitMeta, getHabitMetaSnapshot, getHabitMetaSnapshot);
 }

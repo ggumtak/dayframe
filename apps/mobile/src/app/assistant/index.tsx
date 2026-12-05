@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
@@ -57,8 +57,51 @@ function lastAssistantStatus(room: ChatRoom): ChatMessageStatus | null {
   return null;
 }
 
+/** Isolated quick-prompt input so typing never re-renders the hub's room cards or tool list. */
+const HubPromptBar = memo(function HubPromptBar() {
+  const { colors } = useTheme();
+  const [prompt, setPrompt] = useState('');
+
+  const submitPrompt = useCallback(() => {
+    const trimmed = prompt.trim();
+    if (!trimmed) {
+      router.push(AI_ROUTES.ask);
+      return;
+    }
+    setPrompt('');
+    hubSubmitSeq += 1;
+    router.push(`${AI_ROUTES.ask}?prompt=${encodeURIComponent(trimmed)}&submit=1&req=${hubSubmitSeq}` as never);
+  }, [prompt]);
+
+  return (
+    <View style={[styles.promptBar, { backgroundColor: colors.surfaceMuted }]}>
+      <AiIcon size={18} color={colors.accentText} />
+      <TextInput
+        value={prompt}
+        onChangeText={setPrompt}
+        placeholder="무엇을 도와드릴까요?"
+        placeholderTextColor={colors.textFaint}
+        accessibilityLabel="무엇을 도와드릴까요?"
+        returnKeyType="send"
+        onSubmitEditing={submitPrompt}
+        style={[styles.promptInput, { color: colors.text, fontFamily }]}
+      />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="자유 부탁"
+        onPress={submitPrompt}
+        style={({ pressed }) => [
+          styles.sendBtn,
+          { backgroundColor: colors.accent, opacity: pressed ? 0.85 : 1 },
+        ]}>
+        <Icon name="arrow-up" size={16} color={colors.onAccent} />
+      </Pressable>
+    </View>
+  );
+});
+
 /** One tool: its icon, name, and quiet right-side tag (or live background progress), a hairline under it. */
-function ToolRow({
+const ToolRow = memo(function ToolRow({
   icon,
   name,
   tag,
@@ -92,10 +135,10 @@ function ToolRow({
       <Icon name="chevron-right" size={16} color={colors.textFaint} />
     </Pressable>
   );
-}
+});
 
 /** One room entry inside the AI Hub's 자유 부탁 채팅방 card. */
-function ChatRoomEntry({
+const ChatRoomEntry = memo(function ChatRoomEntry({
   room,
   isActive,
   isLast,
@@ -110,7 +153,7 @@ function ChatRoomEntry({
   isRunning: boolean;
   pendingDraftCount: number;
   pendingPrompt: string;
-  onOpen: () => void;
+  onOpen: (roomId: string) => void;
 }) {
   const { colors } = useTheme();
   const title = room.messages.length === 0 && room.title === DEFAULT_ROOM_TITLE ? '채팅방 열기' : room.title;
@@ -143,7 +186,7 @@ function ChatRoomEntry({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={title === '채팅방 열기' ? '자유 부탁 채팅방 열기' : `${title} 채팅방 열기`}
-      onPress={onOpen}
+      onPress={() => onOpen(room.id)}
       style={({ pressed }) => [
         styles.roomRow,
         !isLast && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
@@ -176,14 +219,13 @@ function ChatRoomEntry({
       <Icon name="chevron-right" size={16} color={colors.textFaint} />
     </Pressable>
   );
-}
+});
 
 /** AI 비서: quick prompt bar, direct access to 자유 부탁 chat rooms with live status, and one line per tool. */
 export default function AssistantHub() {
   const { colors } = useTheme();
   const isFocused = useScreenFocused();
   const { ready, hasKey } = useAiKeyStatus();
-  const [prompt, setPrompt] = useState('');
 
   const chatState = askChat.useValue();
   const activeRoom = getActiveRoom(chatState);
@@ -217,28 +259,17 @@ export default function AssistantHub() {
     return top;
   }, [chatState.rooms, activeRoom, askSummary.activeCount, askSummary.pendingDraftCount]);
 
-  const submitPrompt = () => {
-    const trimmed = prompt.trim();
-    if (!trimmed) {
-      router.push(AI_ROUTES.ask);
-      return;
-    }
-    setPrompt('');
-    hubSubmitSeq += 1;
-    router.push(`${AI_ROUTES.ask}?prompt=${encodeURIComponent(trimmed)}&submit=1&req=${hubSubmitSeq}` as never);
-  };
-
-  const openRoom = (targetRoomId: string) => {
+  const openRoom = useCallback((targetRoomId: string) => {
     haptic.tap();
     switchChatRoom(targetRoomId);
     router.push(AI_ROUTES.ask);
-  };
+  }, []);
 
-  const startNewRoom = () => {
+  const startNewRoom = useCallback(() => {
     haptic.tap();
     createChatRoom();
     router.push(AI_ROUTES.ask);
-  };
+  }, []);
 
   useKeyHandler(
     (event) => {
@@ -289,29 +320,7 @@ export default function AssistantHub() {
         </>
       ) : (
         <>
-          <View style={[styles.promptBar, { backgroundColor: colors.surfaceMuted }]}>
-            <AiIcon size={18} color={colors.accentText} />
-            <TextInput
-              value={prompt}
-              onChangeText={setPrompt}
-              placeholder="무엇을 도와드릴까요?"
-              placeholderTextColor={colors.textFaint}
-              accessibilityLabel="무엇을 도와드릴까요?"
-              returnKeyType="send"
-              onSubmitEditing={submitPrompt}
-              style={[styles.promptInput, { color: colors.text, fontFamily }]}
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="자유 부탁"
-              onPress={submitPrompt}
-              style={({ pressed }) => [
-                styles.sendBtn,
-                { backgroundColor: colors.accent, opacity: pressed ? 0.85 : 1 },
-              ]}>
-              <Icon name="arrow-up" size={16} color={colors.onAccent} />
-            </Pressable>
-          </View>
+          <HubPromptBar />
 
           <SectionCard
             flush
@@ -342,7 +351,7 @@ export default function AssistantHub() {
                   isRunning={isRunning}
                   pendingDraftCount={pendingDraftCount}
                   pendingPrompt={roomState.pendingPrompt}
-                  onOpen={() => openRoom(room.id)} />
+                  onOpen={openRoom} />
               );
             })}
             {chatState.rooms.length > 3 ? (

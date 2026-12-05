@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { Keyboard, Platform } from 'react-native';
 
@@ -35,11 +36,46 @@ interface ContextEntry {
   context: ShortcutContextId;
 }
 
+// Keep volatile screen context stack outside KeyboardContext so tab/screen focus changes only notify
+// ShortcutHelpOverlay instead of re-rendering every mounted consumer of `useKeyboard()`.
+let screenContextStack: ContextEntry[] = [];
+let currentScreenContext: ShortcutContextId = 'global';
+let nextScreenContextId = 1;
+const screenContextListeners = new Set<() => void>();
+
+function notifyScreenContext(): void {
+  const next: ShortcutContextId =
+    screenContextStack.length > 0 ? screenContextStack[screenContextStack.length - 1].context : 'global';
+  if (next === currentScreenContext) return;
+  currentScreenContext = next;
+  screenContextListeners.forEach((listener) => listener());
+}
+
+function subscribeScreenContext(listener: () => void): () => void {
+  screenContextListeners.add(listener);
+  return () => {
+    screenContextListeners.delete(listener);
+  };
+}
+
+function getScreenContextSnapshot(): ShortcutContextId {
+  return currentScreenContext;
+}
+
+function pushScreenContextEntry(context: ShortcutContextId): () => void {
+  const id = nextScreenContextId++;
+  screenContextStack = [...screenContextStack, { id, context }];
+  notifyScreenContext();
+  return () => {
+    screenContextStack = screenContextStack.filter((entry) => entry.id !== id);
+    notifyScreenContext();
+  };
+}
+
 export interface KeyboardContextValue {
   keyboardMode: boolean;
   setKeyboardMode: (enabled: boolean) => void;
   hasNativeModule: boolean;
-  screenContext: ShortcutContextId;
   helpOpen: boolean;
   openHelp: () => void;
   closeHelp: () => void;
@@ -75,7 +111,6 @@ const KeyboardContext = createContext<KeyboardContextValue>({
   keyboardMode: false,
   setKeyboardMode: noop,
   hasNativeModule: false,
-  screenContext: 'global',
   helpOpen: false,
   openHelp: noop,
   closeHelp: noop,
@@ -97,11 +132,9 @@ export function KeyboardProvider({ children }: { children: ReactNode }) {
   const [keyboardMode, setKeyboardMode] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [contextStack, setContextStack] = useState<ContextEntry[]>([]);
 
   const handlersRef = useRef<Map<number, HandlerEntry>>(new Map());
   const nextHandlerIdRef = useRef(1);
-  const nextContextIdRef = useRef(1);
   const captureCountRef = useRef({ tab: 0, arrows: 0 });
   const helpOpenRef = useRef(helpOpen);
   const paletteOpenRef = useRef(paletteOpen);
@@ -144,13 +177,7 @@ export function KeyboardProvider({ children }: { children: ReactNode }) {
     [syncNativeInputCapture],
   );
 
-  const pushScreenContext = useCallback((context: ShortcutContextId) => {
-    const id = nextContextIdRef.current++;
-    setContextStack((prev) => [...prev, { id, context }]);
-    return () => {
-      setContextStack((prev) => prev.filter((entry) => entry.id !== id));
-    };
-  }, []);
+  const pushScreenContext = useCallback((context: ShortcutContextId) => pushScreenContextEntry(context), []);
 
   const dispatch = useCallback((rawEvent: HardwareKeyEvent): boolean => {
     setKeyboardMode((prev) => (prev ? prev : true));
@@ -286,9 +313,6 @@ export function KeyboardProvider({ children }: { children: ReactNode }) {
     Keyboard.dismiss();
   }, []);
 
-  const screenContext: ShortcutContextId =
-    contextStack.length > 0 ? contextStack[contextStack.length - 1].context : 'global';
-
   const registryValue = useMemo<KeyboardRegistryValue>(
     () => ({ registerHandler, registerInputCapture, pushScreenContext }),
     [pushScreenContext, registerHandler, registerInputCapture],
@@ -299,7 +323,6 @@ export function KeyboardProvider({ children }: { children: ReactNode }) {
       keyboardMode,
       setKeyboardMode,
       hasNativeModule,
-      screenContext,
       helpOpen,
       openHelp,
       closeHelp,
@@ -320,7 +343,6 @@ export function KeyboardProvider({ children }: { children: ReactNode }) {
       openHelp,
       openPalette,
       paletteOpen,
-      screenContext,
       toggleHelp,
       togglePalette,
     ],
@@ -335,6 +357,10 @@ export function KeyboardProvider({ children }: { children: ReactNode }) {
 
 export function useKeyboard(): KeyboardContextValue {
   return useContext(KeyboardContext);
+}
+
+export function useCurrentScreenContext(): ShortcutContextId {
+  return useSyncExternalStore(subscribeScreenContext, getScreenContextSnapshot, getScreenContextSnapshot);
 }
 
 export function useKeyHandler(handler: KeyHandler, options?: KeyHandlerOptions): void {

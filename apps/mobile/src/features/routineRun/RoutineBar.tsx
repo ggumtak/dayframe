@@ -1,10 +1,10 @@
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Divider, Icon, IconButton, type IconName, Row, Sheet, Txt } from '@/components/ui';
-import { useHabitDetails, useHabits } from '@/data/habits';
+import { useHabitLogsMap, useHabits } from '@/data/habits';
 import { dayTypes, kindOfDate } from '@/features/dayType/store';
 import { useFocusPrefs } from '@/features/focus/prefs';
 import { useFocusStatus } from '@/features/focus/runtime';
@@ -15,7 +15,7 @@ import { habitDisplayOrder } from '@/features/habits/layout';
 import { RoutineRunner } from '@/features/habits/RoutineRunner';
 import { habitDayStatus } from '@/features/habits/schedule';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { useMinute } from '@/lib/clock';
+import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, formatDuration, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { HabitLog } from '@/lib/shared';
@@ -25,7 +25,7 @@ import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
 import guard from '../../../modules/focus-app-guard';
 import {
   followingCounts, isBreakStepId, isLongBreakStepId, type LongBreakRule, type PlanHabit,
-  routineBarChoices, runPhaseLabel, stepLabel, WAKE_ANCHOR,
+  routineBarChoices, runPhaseLabel, type RunState, stepLabel, WAKE_ANCHOR,
 } from './plan';
 import {
   clearGroupProgress, formatGroupItemBreakdown, formatGroupProgressSummary, formatHabitSetBadge,
@@ -41,38 +41,55 @@ import {
 
 const ACTION_HIT_SLOP = { top: 6, bottom: 6, left: 2, right: 2 } as const;
 
+/** Leaf 1-second clock text so RoutineBar does not re-render every second on Today and Focus tabs. */
+const RoutineClockText = memo(function RoutineClockText({ run, paused, timed }: {
+  run: RunState; paused: boolean; timed: boolean;
+}) {
+  const clock = useRunClock(run);
+  return (
+    <Txt
+      variant="smallStrong" tone={paused ? 'muted' : 'default'} tabular
+      accessibilityLabel={(paused ? '일시정지, ' : '') + (timed ? `${formatDuration(clock)} 남음` : `${formatDuration(clock)} 지남`)}>
+      {formatDuration(clock)}
+    </Txt>
+  );
+});
+
 /** Today's habits as the routine planner sees them plus pending routine-lock count (weekly-met aware). */
-function useRoutineBarData(): { habits: PlanHabit[]; pendingCount: number } {
+function useRoutineBarData(): { habits: PlanHabit[]; pendingCount: number; todayKey: string } {
   const { data: rawHabits } = useHabits();
   const live = useMemo(() => (rawHabits ?? []).filter((habit) => !habit.archived_at), [rawHabits]);
-  const details = useHabitDetails(live);
+  const logsMap = useHabitLogsMap(live);
   const meta = useHabitMetaMap();
   const { dayStartHour, startOfWeek } = usePersonalPrefs();
   const dayTypeState = dayTypes.useValue();
   const kindOf = useMemo(() => kindOfDate(dayTypeState), [dayTypeState]);
-  const minute = useMinute();
-  const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(minute * 60_000), [minute]);
+  const todayKey = useLogicalTodayKey(dayStartHour);
+  const nowInstant = useMemo(() => {
+    void todayKey;
+    return Temporal.Now.instant();
+  }, [todayKey]);
 
   const habits = useMemo(
     () => habitDisplayOrder(live, (id) => meta[id], (rawHabits ?? []).map((habit) => habit.id)).map((habit) => {
-      const date = logicalToday(habit.timezone, dayStartHour, nowInstant).toString();
-      const log = details.get(habit.id)?.logs.find((item) => item.log_date === date);
+      const date = habit.timezone === deviceTimeZone() ? todayKey : logicalToday(habit.timezone, dayStartHour, nowInstant).toString();
+      const log = logsMap.get(habit.id)?.logs.find((item) => item.log_date === date);
       const info = meta[habit.id];
       return {
         id: habit.id, name: habit.name, after: info?.after, app: info?.app, minutes: info?.minutes, pomodoro: info?.pomodoro,
         open: habitDayStatus(habit, info, log, date, kindOf(date)) === 'open',
       };
     }),
-    [live, rawHabits, details, meta, dayStartHour, nowInstant, kindOf],
+    [live, rawHabits, logsMap, meta, dayStartHour, todayKey, nowInstant, kindOf],
   );
 
   const pendingCount = useMemo(() => {
     const logsByHabitId = new Map<string, readonly HabitLog[]>();
-    for (const habit of live) logsByHabitId.set(habit.id, details.get(habit.id)?.logs ?? []);
+    for (const habit of live) logsByHabitId.set(habit.id, logsMap.get(habit.id)?.logs ?? []);
     return countPendingRoutines(live, meta, logsByHabitId, nowInstant, dayStartHour, startOfWeek, kindOf);
-  }, [live, details, meta, nowInstant, dayStartHour, startOfWeek, kindOf]);
+  }, [live, logsMap, meta, nowInstant, dayStartHour, startOfWeek, kindOf]);
 
-  return { habits, pendingCount };
+  return { habits, pendingCount, todayKey };
 }
 
 const startWakeRoutine = () => {
@@ -112,8 +129,7 @@ function RunAction({ icon, label, a11y, accent = false, onPress }: {
 export function RoutineBar({ wake = true }: { wake?: boolean }) {
   const { colors } = useTheme();
   const run = useRoutineRun();
-  const clock = useRunClock(run);
-  const { habits, pendingCount } = useRoutineBarData();
+  const { habits, pendingCount, todayKey } = useRoutineBarData();
   const meta = useHabitMetaMap();
   const { onBreak, rest } = useFocusStatus();
   const focusPrefs = useFocusPrefs();
@@ -131,13 +147,11 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
   const runnerLongBreak = useRoutineRunnerLongBreak();
   const onLongBreak = (onBreak && rest?.long === true) || (run.active && isLongBreakStepId(run.id)) || runnerLongBreak;
   const {
-    dayStartHour,
     focusQuiet,
     focusQuietBreaks,
     focusQuietUntilRoutinesDone,
     focusBlockUntilRoutinesDone,
   } = usePersonalPrefs();
-  const todayKey = logicalToday(deviceTimeZone(), dayStartHour).toString();
   const pomodoroProgress = useTodayPomodoroProgress(todayKey);
   const [choosing, setChoosing] = useState(false);
   const [continuing, setContinuing] = useState(false);
@@ -259,11 +273,7 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
           <View style={styles.line}>
             <Icon name={leadIcon} size={16} color={paused ? colors.textMuted : colors.accentText} />
             <Txt variant="smallStrong" numberOfLines={1} style={styles.text}>{headline}</Txt>
-            <Txt
-              variant="smallStrong" tone={paused ? 'muted' : 'default'} tabular
-              accessibilityLabel={(paused ? '일시정지, ' : '') + (timed ? `${formatDuration(clock)} 남음` : `${formatDuration(clock)} 지남`)}>
-              {formatDuration(clock)}
-            </Txt>
+            <RoutineClockText run={run} paused={paused} timed={timed} />
           </View>
           <Txt variant="meta" tone="muted" numberOfLines={1} tabular style={styles.status}>
             {statusText}
@@ -577,24 +587,28 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
             <Txt tone="muted">오늘 할 루틴이 남아 있지 않아요.</Txt>
           )}
         </ScrollView>
-        {guard?.listenerEnabled && !guard.listenerEnabled() ? (
+        {choosing && guard?.listenerEnabled && !guard.listenerEnabled() ? (
           <Txt variant="small" tone="muted">다른 앱 알림을 숨기려면 설정 &gt; 앱 차단 · 루틴 허용 앱에서 알림 접근을 허용해 주세요.</Txt>
         ) : null}
       </Sheet>
-      <RotationSheet
-        visible={rotationSheetOpen}
-        initialGroup={editingRotation}
-        onClose={() => {
-          setRotationSheetOpen(false);
-          setEditingRotation(null);
-        }}
-        onStart={launchRotation}
-      />
-      <RoutineRunner
-        visible={!!inAppRotation}
-        rotation={inAppRotation}
-        onClose={() => setInAppRotation(null)}
-      />
+      {rotationSheetOpen ? (
+        <RotationSheet
+          visible
+          initialGroup={editingRotation}
+          onClose={() => {
+            setRotationSheetOpen(false);
+            setEditingRotation(null);
+          }}
+          onStart={launchRotation}
+        />
+      ) : null}
+      {inAppRotation ? (
+        <RoutineRunner
+          visible
+          rotation={inAppRotation}
+          onClose={() => setInAppRotation(null)}
+        />
+      ) : null}
     </>
   );
 }

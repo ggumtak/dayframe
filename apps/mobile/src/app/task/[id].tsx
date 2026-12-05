@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextStyle, TextInput,
   type TextInputInstance, useWindowDimensions, View,
@@ -45,10 +45,11 @@ import { positionsFor } from '@/features/tasks/taskOrdering';
 import { saveCustomTemplate } from '@/features/tasks/templates';
 import { toMarkdownChecklist, useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { errorMessage } from '@/lib/api';
-import { describeRecurrence, deviceTimeZone, dueBucket, dueDate, formatDue, formatDurationMinutes, logicalToday, Temporal } from '@/lib/dates';
+import { useLogicalTodayKey } from '@/lib/clock';
+import { describeRecurrence, deviceTimeZone, dueBucket, dueDate, formatDue, formatDurationMinutes, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
-import { analyzeTask, type Priority, type RecurrenceMode, type Task, type TaskPatch } from '@/lib/shared';
+import { analyzeTask, type Priority, type RecurrenceMode, type Section, type Task, type TaskPatch } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, priorityTone, radius, space, type, useTheme } from '@/theme';
 
@@ -185,7 +186,7 @@ function shortStamp(iso: string, zone: string): string {
  * press. In the sortable list the long press belongs to the list (hold = menu, hold and move = reorder), so
  * `onLongPress` is left out there.
  */
-function InlineSubtaskRow({
+const InlineSubtaskRow = memo(function InlineSubtaskRow({
   sub,
   timeFormat,
   dayStartHour,
@@ -297,7 +298,7 @@ function InlineSubtaskRow({
       </View>
     </SwipeDeleteRow>
   );
-}
+});
 
 function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) {
   const { colors, isDark, taskTitleFace } = useTheme();
@@ -318,11 +319,8 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   useScreenContext('task-detail', isFocused);
   const { blurActiveInput } = useKeyboard();
   const personalPrefs = usePersonalPrefs();
-  const todayDate = useMemo(
-    () => logicalToday(deviceTimeZone(), personalPrefs.dayStartHour),
-    [personalPrefs.dayStartHour],
-  );
-  const todayIso = todayDate.toString();
+  const todayIso = useLogicalTodayKey(personalPrefs.dayStartHour);
+  const todayDate = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
   const dailyFocus = useDailyFocus(todayIso);
   const { byId, children } = useTaskIndex();
   const { completedChildren } = useSubtaskProgress();
@@ -387,8 +385,32 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   const startLabel = useStartLabel(startLink);
   const noteLinks = useMemo(() => extractUrls(notes), [notes]);
 
-  const attachedIds = new Set((links ?? []).filter((link) => link.task_id === task.id).map((link) => link.tag_id));
-  const attachedTags = (tags ?? []).filter((tag) => attachedIds.has(tag.id));
+  const attachedIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const link of links ?? []) {
+      if (link.task_id === task.id) ids.add(link.tag_id);
+    }
+    return ids;
+  }, [links, task.id]);
+  const attachedTags = useMemo(
+    () => (tags ?? []).filter((tag) => attachedIds.has(tag.id)),
+    [tags, attachedIds],
+  );
+  const projectSheetGroups = useMemo(() => {
+    if (sheet !== 'project') return [];
+    const byProject = new Map<string, Section[]>();
+    for (const section of sections ?? []) {
+      const list = byProject.get(section.project_id);
+      if (list) list.push(section);
+      else byProject.set(section.project_id, [section]);
+    }
+    byProject.forEach((list) => list.sort((a, b) => a.position - b.position));
+    return orderProjects(projects ?? [], projectMeta).map((project) => ({
+      project,
+      meta: projectMeta[project.id],
+      sections: byProject.get(project.id) ?? [],
+    }));
+  }, [sheet, projects, projectMeta, sections]);
   const projectName = task.project_id ? projects?.find((item) => item.id === task.project_id)?.name : undefined;
   const projMeta = task.project_id ? projectMeta[task.project_id] : undefined;
   const sectionName = task.section_id ? sections?.find((item) => item.id === task.section_id)?.name : undefined;
@@ -1297,60 +1319,64 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
         onClose={() => setSheet(null)} onSelect={applyRepeat} />
 
       <Sheet visible={sheet === 'duration'} onClose={() => setSheet(null)} title="예상 소요 시간">
-        <View style={{ gap: space.md }}>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-            <Chip
-              icon="slash" label="없음" selected={task.duration_minutes === null}
-              onPress={() => {
-                applyDuration(null);
-                setSheet(null);
-              }} />
-            {durationPresets.map((mins) => (
+        {sheet === 'duration' ? (
+          <View style={{ gap: space.md }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
               <Chip
-                key={mins} icon="clock" label={formatDurationMinutes(mins)} selected={task.duration_minutes === mins}
+                icon="slash" label="없음" selected={task.duration_minutes === null}
                 onPress={() => {
-                  applyDuration(mins);
+                  applyDuration(null);
                   setSheet(null);
                 }} />
-            ))}
+              {durationPresets.map((mins) => (
+                <Chip
+                  key={mins} icon="clock" label={formatDurationMinutes(mins)} selected={task.duration_minutes === mins}
+                  onPress={() => {
+                    applyDuration(mins);
+                    setSheet(null);
+                  }} />
+              ))}
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+              <Txt variant="bodyStrong" style={{ flex: 1 }}>직접 조정</Txt>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="5분 줄이기"
+                accessibilityState={{ disabled: task.duration_minutes === null }}
+                disabled={task.duration_minutes === null}
+                hitSlop={8}
+                onPress={() => {
+                  if (task.duration_minutes === null) return;
+                  applyDuration(task.duration_minutes <= 5 ? null : task.duration_minutes - 5);
+                }}
+                style={({ pressed }) => [
+                  styles.durationStepBtn,
+                  {
+                    backgroundColor: colors.surfaceMuted,
+                    opacity: task.duration_minutes === null ? 0.35 : pressed ? 0.65 : 1,
+                  },
+                ]}>
+                <Icon name="minus" size={18} color={task.duration_minutes === null ? colors.textFaint : colors.text} />
+              </Pressable>
+              <Txt variant="bodyStrong" tone={task.duration_minutes === null ? 'faint' : 'default'} style={{ minWidth: 82, textAlign: 'center' }}>
+                {task.duration_minutes !== null ? formatDurationMinutes(task.duration_minutes) : '없음'}
+              </Txt>
+              <IconButton
+                name="plus" label="5분 늘리기" size={18}
+                onPress={() => applyDuration(task.duration_minutes === null ? 15 : Math.min(1440, task.duration_minutes + 5))}
+                style={{ backgroundColor: colors.surfaceMuted, width: 36, height: 36 }} />
+            </View>
+            <Button label="완료" onPress={() => setSheet(null)} />
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-            <Txt variant="bodyStrong" style={{ flex: 1 }}>직접 조정</Txt>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="5분 줄이기"
-              accessibilityState={{ disabled: task.duration_minutes === null }}
-              disabled={task.duration_minutes === null}
-              hitSlop={8}
-              onPress={() => {
-                if (task.duration_minutes === null) return;
-                applyDuration(task.duration_minutes <= 5 ? null : task.duration_minutes - 5);
-              }}
-              style={({ pressed }) => [
-                styles.durationStepBtn,
-                {
-                  backgroundColor: colors.surfaceMuted,
-                  opacity: task.duration_minutes === null ? 0.35 : pressed ? 0.65 : 1,
-                },
-              ]}>
-              <Icon name="minus" size={18} color={task.duration_minutes === null ? colors.textFaint : colors.text} />
-            </Pressable>
-            <Txt variant="bodyStrong" tone={task.duration_minutes === null ? 'faint' : 'default'} style={{ minWidth: 82, textAlign: 'center' }}>
-              {task.duration_minutes !== null ? formatDurationMinutes(task.duration_minutes) : '없음'}
-            </Txt>
-            <IconButton
-              name="plus" label="5분 늘리기" size={18}
-              onPress={() => applyDuration(task.duration_minutes === null ? 15 : Math.min(1440, task.duration_minutes + 5))}
-              style={{ backgroundColor: colors.surfaceMuted, width: 36, height: 36 }} />
-          </View>
-          <Button label="완료" onPress={() => setSheet(null)} />
-        </View>
+        ) : null}
       </Sheet>
 
       <Sheet visible={sheet === 'reminder'} onClose={() => setSheet(null)} title="알림">
-        <TaskReminderPicker
-          taskId={task.id} allDay={task.all_day} dueAt={task.due_at} timezone={task.timezone}
-          repeats={!!task.recurrence_rule} onPicked={() => setSheet(null)} />
+        {sheet === 'reminder' ? (
+          <TaskReminderPicker
+            taskId={task.id} allDay={task.all_day} dueAt={task.due_at} timezone={task.timezone}
+            repeats={!!task.recurrence_rule} onPicked={() => setSheet(null)} />
+        ) : null}
       </Sheet>
 
       <StartAfterSheet
@@ -1358,28 +1384,28 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
         onChange={(link) => setTaskLink(task.id, link)} onClose={() => setSheet(null)} />
 
       <Sheet visible={sheet === 'priority'} onClose={() => setSheet(null)} title="우선순위">
-        <PriorityPicker
-          layout="list" value={task.priority}
-          onChange={(priority) => {
-            haptic.tap();
-            flow.update(task.id, { priority });
-            setSheet(null);
-          }} />
+        {sheet === 'priority' ? (
+          <PriorityPicker
+            layout="list" value={task.priority}
+            onChange={(priority) => {
+              haptic.tap();
+              flow.update(task.id, { priority });
+              setSheet(null);
+            }} />
+        ) : null}
       </Sheet>
 
       <Sheet visible={sheet === 'project'} onClose={() => setSheet(null)} title="목록 · 섹션">
-        <ScrollView style={{ maxHeight: Math.min(420, Math.max(220, windowHeight * 0.56)) }}>
-          <Row
-            icon="inbox" label="미분류"
-            trailing={!task.project_id ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-            onPress={() => {
-              flow.update(task.id, { project_id: null, section_id: null });
-              setSheet(null);
-            }} />
-          {orderProjects(projects ?? [], projectMeta).map((project) => {
-            const projSections = (sections ?? []).filter((s) => s.project_id === project.id).sort((a, b) => a.position - b.position);
-            const meta = projectMeta[project.id];
-            return (
+        {sheet === 'project' ? (
+          <ScrollView style={{ maxHeight: Math.min(420, Math.max(220, windowHeight * 0.56)) }}>
+            <Row
+              icon="inbox" label="미분류"
+              trailing={!task.project_id ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+              onPress={() => {
+                flow.update(task.id, { project_id: null, section_id: null });
+                setSheet(null);
+              }} />
+            {projectSheetGroups.map(({ project, meta, sections: projSections }) => (
               <View key={project.id}>
                 <Row
                   leading={<Icon name={meta?.icon ?? 'hash'} size={20} color={listColor(meta?.color, isDark) ?? colors.textMuted} />}
@@ -1401,90 +1427,94 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                   </View>
                 ))}
               </View>
-            );
-          })}
-        </ScrollView>
+            ))}
+          </ScrollView>
+        ) : null}
       </Sheet>
 
       <Sheet visible={sheet === 'tags'} onClose={() => setSheet(null)} title="태그">
-        <View style={{ gap: space.md }}>
-          {tags?.length ? (
-            <ScrollView style={{ maxHeight: Math.min(280, Math.max(160, windowHeight * 0.36)) }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-                {tags.map((tag) => {
-                  const on = attachedIds.has(tag.id);
-                  return (
-                    <Chip
-                      key={tag.id} icon="tag" label={tag.name} selected={on}
-                      onPress={() => flow.setTags({ taskId: task.id, attach: on ? [] : [tag.id], detach: on ? [tag.id] : [] })} />
-                  );
-                })}
-              </View>
-            </ScrollView>
-          ) : <Txt variant="small" tone="muted">태그 없음</Txt>}
-          <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
-            <TextInput
-              value={newTag} onChangeText={setNewTag} placeholder="새 태그 이름" placeholderTextColor={colors.textFaint} maxLength={120}
-              autoCapitalize="none" returnKeyType="done" onSubmitEditing={addTag} accessibilityLabel="새 태그 이름"
-              style={[type.body, styles.tagInput, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text, flex: 1 }]} />
-            <Button label="추가" kind="secondary" onPress={addTag} disabled={!newTag.trim()} style={{ minHeight: 46 }} />
+        {sheet === 'tags' ? (
+          <View style={{ gap: space.md }}>
+            {tags?.length ? (
+              <ScrollView style={{ maxHeight: Math.min(280, Math.max(160, windowHeight * 0.36)) }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+                  {tags.map((tag) => {
+                    const on = attachedIds.has(tag.id);
+                    return (
+                      <Chip
+                        key={tag.id} icon="tag" label={tag.name} selected={on}
+                        onPress={() => flow.setTags({ taskId: task.id, attach: on ? [] : [tag.id], detach: on ? [tag.id] : [] })} />
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            ) : <Txt variant="small" tone="muted">태그 없음</Txt>}
+            <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
+              <TextInput
+                value={newTag} onChangeText={setNewTag} placeholder="새 태그 이름" placeholderTextColor={colors.textFaint} maxLength={120}
+                autoCapitalize="none" returnKeyType="done" onSubmitEditing={addTag} accessibilityLabel="새 태그 이름"
+                style={[type.body, styles.tagInput, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text, flex: 1 }]} />
+              <Button label="추가" kind="secondary" onPress={addTag} disabled={!newTag.trim()} style={{ minHeight: 46 }} />
+            </View>
           </View>
-        </View>
+        ) : null}
       </Sheet>
 
       <Sheet visible={sheet === 'more'} onClose={() => setSheet(null)} title="더 보기">
-        <ScrollView style={{ maxHeight: moreMaxHeight }} showsVerticalScrollIndicator={false}>
-          {parent ? null : (
-            <>
+        {sheet === 'more' ? (
+          <ScrollView style={{ maxHeight: moreMaxHeight }} showsVerticalScrollIndicator={false}>
+            {parent ? null : (
+              <>
+                <Row
+                  icon="star" label="오늘의 핵심" detail={isMit ? '고정됨' : undefined}
+                  trailing={isMit ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
+                  onPress={() => {
+                    setSheet(null);
+                    handleToggleMit();
+                  }} />
+                <Row
+                  icon="moon" label={isEvening ? '오늘 저녁 해제' : '오늘 저녁으로'}
+                  trailing={isEvening ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
+                  onPress={() => {
+                    setSheet(null);
+                    handleToggleEvening();
+                  }} />
+              </>
+            )}
+            {task.recurrence_rule && task.due_at ? (
               <Row
-                icon="star" label="오늘의 핵심" detail={isMit ? '고정됨' : undefined}
-                trailing={isMit ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
+                icon="skip-forward" label="이번 반복 건너뛰기"
+                onPress={skipRecurrence} />
+            ) : null}
+            <Row
+              icon="copy" label="복사" detail="다른 날짜·목록에 붙여넣기"
+              onPress={copyToClipboard} />
+            <Row
+              icon="copy" label="할 일 복제"
+              onPress={duplicateTask} />
+            {task.parent_task_id ? null : (
+              // Swapping `sheet` closes 더 보기 as AI로 쪼개기 opens, so the two never stack.
+              <Row icon="layers" label="AI로 쪼개기" onPress={openBreakdown} />
+            )}
+            <Row icon="type" label="제목 복사" onPress={copyTitle} />
+            <Row icon="clipboard" label="체크리스트 복사" onPress={copyMarkdown} />
+            <Row
+              icon="bookmark" label="체크리스트 템플릿으로 저장"
+              onPress={saveAsTemplate} />
+            {completedSubtasks.length > 0 ? (
+              <Row
+                icon="rotate-ccw" label="하위 작업 체크 모두 해제"
                 onPress={() => {
                   setSheet(null);
-                  handleToggleMit();
+                  flow.resetChecklist(completedSubtasks);
                 }} />
-              <Row
-                icon="moon" label={isEvening ? '오늘 저녁 해제' : '오늘 저녁으로'}
-                trailing={isEvening ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
-                onPress={() => {
-                  setSheet(null);
-                  handleToggleEvening();
-                }} />
-            </>
-          )}
-          {task.recurrence_rule && task.due_at ? (
+            ) : null}
+            <Divider style={{ marginVertical: space.xs }} />
             <Row
-              icon="skip-forward" label="이번 반복 건너뛰기"
-              onPress={skipRecurrence} />
-          ) : null}
-          <Row
-            icon="copy" label="복사" detail="다른 날짜·목록에 붙여넣기"
-            onPress={copyToClipboard} />
-          <Row
-            icon="copy" label="할 일 복제"
-            onPress={duplicateTask} />
-          {task.parent_task_id ? null : (
-            // Swapping `sheet` closes 더 보기 as AI로 쪼개기 opens, so the two never stack.
-            <Row icon="layers" label="AI로 쪼개기" onPress={openBreakdown} />
-          )}
-          <Row icon="type" label="제목 복사" onPress={copyTitle} />
-          <Row icon="clipboard" label="체크리스트 복사" onPress={copyMarkdown} />
-          <Row
-            icon="bookmark" label="체크리스트 템플릿으로 저장"
-            onPress={saveAsTemplate} />
-          {completedSubtasks.length > 0 ? (
-            <Row
-              icon="rotate-ccw" label="하위 작업 체크 모두 해제"
-              onPress={() => {
-                setSheet(null);
-                flow.resetChecklist(completedSubtasks);
-              }} />
-          ) : null}
-          <Divider style={{ marginVertical: space.xs }} />
-          <Row
-            icon="trash-2" label="할 일 삭제" tone="danger"
-            onPress={deleteTask} />
-        </ScrollView>
+              icon="trash-2" label="할 일 삭제" tone="danger"
+              onPress={deleteTask} />
+          </ScrollView>
+        ) : null}
       </Sheet>
       {sheet === 'breakdown' ? <AiBreakdownSheet task={task} visible onClose={() => setSheet(null)} /> : null}
       <SubtaskMenu task={subtaskMenu} onClose={() => setSubtaskMenu(null)} />

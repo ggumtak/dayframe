@@ -1,22 +1,20 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { memo, useCallback, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 
 import { Icon, IconButton, Txt } from '@/components/ui';
 import { space, useTheme } from '@/theme';
 
-import { useOtaPending, useOtaPendingId } from './ota';
 import { releaseQuery, useUpdate } from './useUpdate';
 import { resolveUpdateMode, updateBannerKey } from './version';
 
 /** A quiet one-line notice that a newer release or OTA update exists. Tapping it opens the app-update screen. */
-export function UpdateBanner() {
+export const UpdateBanner = memo(function UpdateBanner() {
   const { colors } = useTheme();
-  const { available, required, release, ota, checkOtaSilently } = useUpdate();
-  const otaPendingId = useOtaPendingId();
-  const otaReady = useOtaPending() || ota === 'ready';
+  const { available, required, release, ota, otaPending, otaPendingId, checkOtaSilently } = useUpdate();
+  const otaReady = otaPending || ota === 'ready';
   const mode = resolveUpdateMode({ available, required, otaReady });
   const client = useQueryClient();
   useFocusEffect(useCallback(() => {
@@ -49,7 +47,7 @@ export function UpdateBanner() {
       )}
     </Animated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   wrap: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, paddingBottom: space.sm },

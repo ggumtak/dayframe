@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SortableHandle, SortableList, SortScrollContext, useSortableRow, useSortScroll } from '@/components/SortableList';
 import { Button, Chip, Divider, Header, Icon, IconButton, Loading, Row, safeBack, Screen, SectionCard, Sheet, Txt, useRowBackground } from '@/components/ui';
 import { useHabits } from '@/data/habits';
-import { type CustomDayKind, dayKindLabel, habitApplies, type HabitDays, isDayKind } from '@/features/dayType/model';
+import { type BuiltinDayKind, type CustomDayKind, dayKindLabel, habitApplies, type HabitDays, habitDaysLabel, habitDaysList, isDayKind } from '@/features/dayType/model';
 import { dayTypes, useDayKinds } from '@/features/dayType/store';
 import { canFollow, WAKE } from '@/features/habits/chain';
 import { habitLook } from '@/features/habits/display';
@@ -27,8 +27,12 @@ import { CARD_INSET, radius, space, useTheme } from '@/theme';
 const sameList = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((item, index) => item === b[index]);
 
-const parseKindFilter = (value: string | undefined, custom: readonly CustomDayKind[]): HabitKindFilter =>
-  value === 'all' ? 'all' : value && isDayKind(value, custom) ? value : 'all';
+const parseKindFilter = (
+  value: string | undefined,
+  custom: readonly CustomDayKind[],
+  hiddenBuiltins?: readonly BuiltinDayKind[],
+): HabitKindFilter =>
+  value === 'all' ? 'all' : value && isDayKind(value, custom, hiddenBuiltins) ? value : 'all';
 
 const TO_GROUP_LABEL: Record<HabitTimeOfDay, string> = {
   morning: '아침으로',
@@ -98,10 +102,10 @@ function OrderRow({
   const { colors } = useTheme();
   const rowBg = useRowBackground();
   const { pressBlocked } = useSortableRow();
-  const { custom: customDayKinds } = dayTypes.useValue();
+  const { custom: customDayKinds, hiddenBuiltins } = dayTypes.useValue();
   const { habit, parent } = entry;
   const chainMeta = isWake ? '기상 후' : parentName ? `↳ ${parentName} 완료 후` : '';
-  const dayMeta = days ? dayKindLabel(days, customDayKinds) : '';
+  const dayMeta = habitDaysList(days).length > 0 ? habitDaysLabel(days, customDayKinds, hiddenBuiltins) : '';
   const subMeta = [chainMeta, dayMeta].filter(Boolean).join(' · ');
 
   return (
@@ -161,8 +165,13 @@ export default function HabitOrder() {
   const { kind } = useLocalSearchParams<{ kind?: string }>();
   const dayTypeState = dayTypes.useValue();
   const dayKinds = useDayKinds();
-  const [rawKindFilter, setKindFilter] = useState<HabitKindFilter>(() => parseKindFilter(kind, dayTypes.get().custom));
-  const kindFilter: HabitKindFilter = rawKindFilter === 'all' || isDayKind(rawKindFilter, dayTypeState.custom) ? rawKindFilter : 'all';
+  const [rawKindFilter, setKindFilter] = useState<HabitKindFilter>(
+    () => parseKindFilter(kind, dayTypes.get().custom, dayTypes.get().hiddenBuiltins),
+  );
+  const kindFilter: HabitKindFilter = rawKindFilter === 'all'
+    || isDayKind(rawKindFilter, dayTypeState.custom, dayTypeState.hiddenBuiltins)
+    ? rawKindFilter
+    : 'all';
   const { data, isLoading } = useHabits();
   const meta = useHabitMetaMap();
   const [movingHabit, setMovingHabit] = useState<Habit | null>(null);

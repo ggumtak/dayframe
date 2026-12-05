@@ -136,22 +136,23 @@ test('weekday labels stay short and follow the start of the week', () => {
   assert.deepEqual(weekdayOrder('sunday'), [7, 1, 2, 3, 4, 5, 6]);
 });
 
-test('the 습관 tab filter only chooses what is listed, from today\'s kind and weekday', () => {
-  const meta: Record<string, { days?: 'work' | 'rest'; weekdays?: number[] }> = {
-    commute: { days: 'work' }, nap: { days: 'rest' }, water: {}, gym: { weekdays: [6] },
+test('the 습관 tab filter shows the selected day kind in main (only weekday-mismatched habits stay apart)', () => {
+  const meta: Record<string, { days?: 'work' | 'rest' | readonly ('work' | 'rest' | 'c_jjang')[]; weekdays?: number[] }> = {
+    commute: { days: 'work' }, nap: { days: 'rest' }, water: {}, gym: { weekdays: [6] }, combo: { days: ['work', 'rest'] },
   };
-  const list = ['commute', 'nap', 'water', 'gym'].map((id) => ({ id }));
-  const view = (filter: 'all' | 'work' | 'rest', kind: 'work' | 'rest' = 'work') => {
+  const list = ['commute', 'nap', 'water', 'gym', 'combo'].map((id) => ({ id }));
+  const view = (filter: 'all' | 'work' | 'rest', kind: 'work' | 'rest' | 'c_jjang' = 'work') => {
     const { main, apart } = habitsTabView(list, (habit) => meta[habit.id], '2026-12-02', kind, filter);
     return { main: main.map((habit) => habit.id), apart: apart.map((habit) => habit.id) };
   };
-  // Wednesday, a work day: 전체 is what the tab showed before (today's, and the others apart).
-  assert.deepEqual(view('all'), { main: ['commute', 'water'], apart: ['nap', 'gym'] });
-  // 쉬는 날 on a work day: the rest-day habits are listed (apart, since today is not one), work-only ones are not.
-  assert.deepEqual(view('rest'), { main: ['water'], apart: ['nap', 'gym'] });
-  assert.deepEqual(view('work'), { main: ['commute', 'water'], apart: ['gym'] });
-  // On a rest day the same filter puts the rest-day habits first.
-  assert.deepEqual(view('rest', 'rest'), { main: ['nap', 'water'], apart: ['gym'] });
+  // Wednesday, a work day: 전체 shows today's scheduled habits in main and others apart.
+  assert.deepEqual(view('all'), { main: ['commute', 'water', 'combo'], apart: ['nap', 'gym'] });
+  // 쉬는 날 filter on a work or custom day: shows rest-day + everyday + multi-day habits in main, only weekday-off gym apart.
+  assert.deepEqual(view('rest'), { main: ['nap', 'water', 'combo'], apart: ['gym'] });
+  assert.deepEqual(view('rest', 'c_jjang'), { main: ['nap', 'water', 'combo'], apart: ['gym'] });
+  assert.deepEqual(view('work'), { main: ['commute', 'water', 'combo'], apart: ['gym'] });
+  // On a rest day the same filter puts the rest-day habits in main as well.
+  assert.deepEqual(view('rest', 'rest'), { main: ['nap', 'water', 'combo'], apart: ['gym'] });
 });
 
 test('할 일 on another day: habits scheduled by that date\'s kind; past days can be checked in, days ahead cannot', () => {

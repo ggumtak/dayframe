@@ -6,8 +6,8 @@ import { cleanupDeletedHabit, relinkArchivedHabit } from '@/features/habits/habi
 import { habitOrder, orderByIds } from '@/features/habits/habitOrder';
 import { periodProgress, periodStart } from '@/features/habits/goal';
 import { api, ApiFailure } from '@/lib/api';
-import { useMinute } from '@/lib/clock';
-import { deviceTimeZone, logicalToday, Temporal } from '@/lib/dates';
+import { useLogicalTodayKey } from '@/lib/clock';
+import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import type { Habit, HabitInput, HabitLog, HabitLogStatus, HabitStats } from '@/lib/shared';
 
@@ -17,6 +17,7 @@ import { applyOptimisticHabitLog, applyOptimisticHabitStats } from './optimistic
 
 const scope = { id: 'dayframe-writes' };
 const EMPTY_LOGS: HabitLog[] = [];
+const EMPTY_HABITS: Habit[] = [];
 
 const combineHabitLogs = (results: UseQueryResult<HabitLog[], Error>[]) =>
   results.map((result) => ({ data: result.data, isPending: result.isPending }));
@@ -121,39 +122,85 @@ export const useHabitLogs = (id: string) => useQuery({ queryKey: keys.habitLogs(
 
 export function useHabitStats(id: string) {
   const { dayStartHour } = usePersonalPrefs();
-  const minute = useMinute();
   const { data: habits } = useHabits();
   const zone = habits?.find((habit) => habit.id === id)?.timezone ?? deviceTimeZone();
-  const through = logicalToday(zone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(minute * 60_000)).toString();
+  const through = useLogicalTodayKey(dayStartHour, zone);
   return useQuery({
     queryKey: keys.habitStats(id, through),
     queryFn: () => api.habitStats(id, through),
   });
 }
 
-/** Logs and stats for every listed habit, fetched side by side with stable memoized Map references. */
-export function useHabitDetails(habits: Habit[]) {
-  const { dayStartHour } = usePersonalPrefs();
-  const minute = useMinute();
-  const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(minute * 60_000), [minute]);
-  const habitKey = habits.map((habit) => habit.id).join('\0');
+/** Logs only (no stats) for listed habits; shares the `habitLogs` cache so routine/lock hooks avoid N extra stats queries. */
+export function useHabitLogsMap(habits: Habit[], enabled = true) {
+  const activeHabits = enabled ? habits : EMPTY_HABITS;
+  const habitKey = activeHabits.map((habit) => habit.id).join('\0');
   const habitIds = useMemo(() => (habitKey ? habitKey.split('\0') : []), [habitKey]);
-  const logs = useQueries({
-    queries: habits.map((habit) => ({ queryKey: keys.habitLogs(habit.id), queryFn: () => api.habitLogs(habit.id) })),
-    combine: combineHabitLogs,
-  });
-  const stats = useQueries({
-    queries: habits.map((habit) => {
-      const through = logicalToday(habit.timezone, dayStartHour, nowInstant).toString();
-      return { queryKey: keys.habitStats(habit.id, through), queryFn: () => api.habitStats(habit.id, through) };
-    }),
-    combine: combineHabitStats,
-  });
+  const queries = useMemo(
+    () => habitIds.map((id) => ({ queryKey: keys.habitLogs(id), queryFn: () => api.habitLogs(id) })),
+    [habitIds],
+  );
+  const logs = useQueries({ queries, combine: combineHabitLogs });
   return useMemo(() => new Map(habitIds.map((id, index) => [id, {
     logs: logs[index]?.data ?? EMPTY_LOGS,
     logsPending: logs[index]?.isPending,
+  }])), [habitIds, logs]);
+}
+
+/** Bounded recent logs (e.g. last 14–35 entries) for review/summary views that do not need multi-year history. */
+export function useRecentHabitLogs(habits: Habit[], limit = 30, enabled = true) {
+  const activeHabits = enabled ? habits : EMPTY_HABITS;
+  const habitKey = activeHabits.map((habit) => habit.id).join('\0');
+  const habitIds = useMemo(() => (habitKey ? habitKey.split('\0') : []), [habitKey]);
+  const queries = useMemo(
+    () => habitIds.map((id) => ({
+      queryKey: keys.recentHabitLogs(id, limit),
+      queryFn: () => {
+        const full = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(id));
+        if (full) return full;
+        return api.recentHabitLogs(id, limit);
+      },
+    })),
+    [habitIds, limit],
+  );
+  const logs = useQueries({ queries, combine: combineHabitLogs });
+  return useMemo(() => new Map(habitIds.map((id, index) => [id, {
+    logs: logs[index]?.data ?? EMPTY_LOGS,
+    logsPending: logs[index]?.isPending,
+  }])), [habitIds, logs]);
+}
+
+/** Logs and stats for every listed habit, fetched side by side with stable memoized Map references. */
+export function useHabitDetails(habits: Habit[]) {
+  const { dayStartHour } = usePersonalPrefs();
+  const deviceToday = useLogicalTodayKey(dayStartHour);
+  const deviceZone = deviceTimeZone();
+  const habitKey = habits.map((habit) => `${habit.id}\x1f${habit.timezone}`).join('\0');
+  const habitSpecs = useMemo(
+    () => (habitKey ? habitKey.split('\0').map((entry) => {
+      const [id, timezone] = entry.split('\x1f');
+      return { id, timezone };
+    }) : []),
+    [habitKey],
+  );
+  const logQueries = useMemo(
+    () => habitSpecs.map(({ id }) => ({ queryKey: keys.habitLogs(id), queryFn: () => api.habitLogs(id) })),
+    [habitSpecs],
+  );
+  const statQueries = useMemo(
+    () => habitSpecs.map(({ id, timezone }) => {
+      const through = timezone === deviceZone ? deviceToday : logicalToday(timezone, dayStartHour).toString();
+      return { queryKey: keys.habitStats(id, through), queryFn: () => api.habitStats(id, through) };
+    }),
+    [habitSpecs, deviceZone, deviceToday, dayStartHour],
+  );
+  const logs = useQueries({ queries: logQueries, combine: combineHabitLogs });
+  const stats = useQueries({ queries: statQueries, combine: combineHabitStats });
+  return useMemo(() => new Map(habitSpecs.map(({ id }, index) => [id, {
+    logs: logs[index]?.data ?? EMPTY_LOGS,
+    logsPending: logs[index]?.isPending,
     stats: stats[index],
-  }])), [habitIds, logs, stats]);
+  }])), [habitSpecs, logs, stats]);
 }
 
 export function useHabitActions() {

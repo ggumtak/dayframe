@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { Divider, Txt } from '@/components/ui';
 import { DayKindCalendarSheet, DayKindManageSheet, WorkWeekPicker } from '@/features/dayType/DayKindSettings';
-import { weekdayKind } from '@/features/dayType/model';
+import { allDayKinds, weekdayKind } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import { useScreenContext } from '@/features/keyboard';
 import {
@@ -40,13 +40,17 @@ export default function TodaySettings() {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
   const dayState = dayTypes.useValue();
-  const hasCustomKinds = dayState.custom.length > 0;
-  // Compare effective weekday kinds against the default week (Mon–Fri work) so toggling a day off and back on still reads as default.
-  const usualWeek = ALL_WEEKDAYS.every((day) => weekdayKind(day, dayState.week, dayState.custom) === weekdayKind(day));
+  const activeKinds = allDayKinds(dayState.custom, dayState.hiddenBuiltins);
+  const hasBuiltinsOnly = dayState.custom.length === 0 && (dayState.hiddenBuiltins?.length ?? 0) === 0;
+  // Compare effective weekday kinds against the default week so toggling a day off and back on still reads as default.
+  const usualWeek = ALL_WEEKDAYS.every(
+    (day) => weekdayKind(day, dayState.week, dayState.custom, dayState.hiddenBuiltins)
+      === weekdayKind(day, undefined, dayState.custom, dayState.hiddenBuiltins),
+  );
   const customDaysCount = Object.keys(dayState.kinds).length;
-  const customKindsDetail = hasCustomKinds
-    ? dayState.custom.map((item) => item.label).join(' · ')
-    : '출근 · 쉬는 날';
+  const customKindsDetail = activeKinds.length > 0
+    ? activeKinds.map((item) => item.shortLabel).join(' · ')
+    : '없음';
 
   return (
     <SettingsPage title="할 일 · 시간 기준">
@@ -83,26 +87,30 @@ export default function TodaySettings() {
           }} />
       </SettingsGroup>
 
-      <SettingsGroup title={hasCustomKinds ? '하루 유형' : '출근 · 쉬는 날'} list>
+      <SettingsGroup title={hasBuiltinsOnly ? '출근 · 쉬는 날' : '하루 유형'} list>
         <LinkRow
           icon="tag"
           label="하루 유형 관리"
           detail={customKindsDetail}
           onPress={() => setManageOpen(true)} />
-        <Divider />
-        <View style={styles.workWeekBlock}>
-          <Txt variant="body">{hasCustomKinds ? '요일별 기본 유형' : '출근하는 요일'}</Txt>
-          <WorkWeekPicker />
-          <Txt variant="small" tone="muted">
-            {hasCustomKinds ? '날짜별로 따로 지정하지 않은 날에 적용돼요.' : '고르지 않은 요일은 쉬는 날이에요.'}
-          </Txt>
-        </View>
-        <Divider />
-        <LinkRow
-          icon="calendar"
-          label={hasCustomKinds ? '날짜별 하루 유형' : '날짜별 출근 · 쉬는 날'}
-          detail={customDaysCount > 0 ? `직접 지정 ${customDaysCount}일` : '요일 기준 적용 중'}
-          onPress={() => setCalendarOpen(true)} />
+        {activeKinds.length > 0 ? (
+          <>
+            <Divider />
+            <View style={styles.workWeekBlock}>
+              <Txt variant="body">{hasBuiltinsOnly ? '출근하는 요일' : '요일별 기본 유형'}</Txt>
+              <WorkWeekPicker />
+              <Txt variant="small" tone="muted">
+                {hasBuiltinsOnly ? '고르지 않은 요일은 쉬는 날이에요.' : '날짜별로 따로 지정하지 않은 날에 적용돼요.'}
+              </Txt>
+            </View>
+            <Divider />
+            <LinkRow
+              icon="calendar"
+              label={hasBuiltinsOnly ? '날짜별 출근 · 쉬는 날' : '날짜별 하루 유형'}
+              detail={customDaysCount > 0 ? `직접 지정 ${customDaysCount}일` : '요일 기준 적용 중'}
+              onPress={() => setCalendarOpen(true)} />
+          </>
+        ) : null}
       </SettingsGroup>
 
       <SettingsGroup title="할 일 화면" list>

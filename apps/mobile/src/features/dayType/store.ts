@@ -6,6 +6,7 @@ import { createLocalStore } from '@/lib/localStore';
 
 import {
   allDayKinds,
+  type BuiltinDayKind,
   type CustomDayKind,
   type DayKind,
   type DayKindIcon,
@@ -19,7 +20,8 @@ import {
   type WeekPattern,
   withAddedCustomDayKind,
   withDayKind,
-  withRemovedCustomDayKind,
+  withRemovedDayKind,
+  withRestoredBuiltinDayKind,
   withWeekdayKind,
 } from './model';
 
@@ -49,36 +51,49 @@ const recentAuto = (keys: string[], today: string): string[] => {
 
 /** Sets one date's kind (null: back to the usual week for that weekday). */
 export function setDayKind(isoDate: string, kind: DayKind | null): void {
-  dayTypes.set((previous) => ({ ...previous, kinds: withDayKind(previous.kinds, isoDate, kind, previous.week, todayIso()) }));
+  dayTypes.set((previous) => ({
+    ...previous,
+    kinds: withDayKind(previous.kinds, isoDate, kind, previous.week, todayIso(), previous.custom, previous.hiddenBuiltins),
+  }));
 }
 
 /** Sets the usual kind of one weekday (1 = 월 … 7 = 일) and prunes overrides on that weekday that now match the default. */
 export function setWeekdayKind(weekday: number, kind: DayKind): void {
   dayTypes.set((previous) => {
-    const updated = withWeekdayKind(previous.kinds, previous.week, weekday, kind);
+    const updated = withWeekdayKind(previous.kinds, previous.week, weekday, kind, previous.custom, previous.hiddenBuiltins);
     return { ...previous, week: updated.week, kinds: updated.kinds };
   });
 }
 
-/** Creates a new custom day category (e.g. 짱, 주간, 비번). */
+/** Creates a new custom day category (or restores a hidden built-in if typed by name). */
 export function addCustomDayKind(
   label: string,
   icon?: DayKindIcon,
-): { created: CustomDayKind | null; reason?: 'empty' | 'duplicate' | 'limit' } {
-  let outcome: { created: CustomDayKind | null; reason?: 'empty' | 'duplicate' | 'limit' } = { created: null };
+): { created: CustomDayKind | null; restoredBuiltin?: BuiltinDayKind; reason?: 'empty' | 'duplicate' | 'limit' } {
+  let outcome: { created: CustomDayKind | null; restoredBuiltin?: BuiltinDayKind; reason?: 'empty' | 'duplicate' | 'limit' } = {
+    created: null,
+  };
   const id = `c_${uuid().slice(0, 8)}`;
   dayTypes.set((previous) => {
     const res = withAddedCustomDayKind(previous, { id, label, icon });
-    outcome = { created: res.created, reason: res.reason };
+    outcome = { created: res.created, restoredBuiltin: res.restoredBuiltin, reason: res.reason };
     return res.state;
   });
   return outcome;
 }
 
-/** Deletes a custom day category and resets dates, weekdays, and habits referencing it back to defaults. */
-export function removeCustomDayKind(id: string): void {
-  dayTypes.set((previous) => withRemovedCustomDayKind(previous, id));
+/** Deletes any day category (built-in work/rest or custom) and resets dates, weekdays, and habits referencing it. */
+export function removeDayKind(id: string): void {
+  dayTypes.set((previous) => withRemovedDayKind(previous, id));
   clearHabitDayKind(id);
+}
+
+/** Backward-compatible alias for `removeDayKind`. */
+export const removeCustomDayKind = removeDayKind;
+
+/** Restores a previously deleted built-in day category (`work` or `rest`). */
+export function restoreBuiltinDayKind(id: BuiltinDayKind): void {
+  dayTypes.set((previous) => withRestoredBuiltinDayKind(previous, id));
 }
 
 export function recordAutoFreezes(added: string[], removed: string[]): void {
@@ -93,19 +108,20 @@ export function recordAutoFreezes(added: string[], removed: string[]): void {
 }
 
 /** The kind of a date by the one rule (`dayKindOn`) and the stored state. */
-export const kindOfDate = (state: Pick<DayTypeState, 'kinds' | 'week'> & { custom?: readonly CustomDayKind[] }) => (isoDate: string): DayKind =>
-  dayKindOn(isoDate, state.kinds, state.week, state.custom);
+export const kindOfDate = (
+  state: Pick<DayTypeState, 'kinds' | 'week'> & { custom?: readonly CustomDayKind[]; hiddenBuiltins?: readonly BuiltinDayKind[] },
+) => (isoDate: string): DayKind => dayKindOn(isoDate, state.kinds, state.week, state.custom, state.hiddenBuiltins);
 
 export const getDayKind = (isoDate: string): DayKind => kindOfDate(dayTypes.get())(isoDate);
 
 export function useDayKind(isoDate: string): DayKind {
   const state = dayTypes.useValue();
-  return dayKindOn(isoDate, state.kinds, state.week, state.custom);
+  return dayKindOn(isoDate, state.kinds, state.week, state.custom, state.hiddenBuiltins);
 }
 
 export function useDayKinds(): DayKindOption[] {
   const state = dayTypes.useValue();
-  return allDayKinds(state.custom);
+  return allDayKinds(state.custom, state.hiddenBuiltins);
 }
 
 export type { WeekPattern };

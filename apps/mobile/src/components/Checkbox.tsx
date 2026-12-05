@@ -1,5 +1,5 @@
 import Feather from '@expo/vector-icons/Feather';
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { Pressable } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 
@@ -16,7 +16,7 @@ const BORDER_WIDTH = 1.8;
  * completed item that has settled: a quiet grey square with a check. The multi-select mark is round (`SelectBox`), so the
  * two never look alike.
  */
-export function Checkbox({ checked, done, size = 20, priority = 4, onPress, label, canPress }: {
+export const Checkbox = memo(function Checkbox({ checked, done, size = 20, priority = 4, onPress, label, canPress }: {
   checked: boolean; done?: boolean; size?: number; priority?: PriorityLevel; onPress: () => void; label: string;
   /** Optional guard (e.g. a sortable list's tap guard): when false, skips press animation, haptic and `onPress`. */
   canPress?: () => boolean;
@@ -80,4 +80,4 @@ export function Checkbox({ checked, done, size = 20, priority = 4, onPress, labe
       </Animated.View>
     </Pressable>
   );
-}
+});

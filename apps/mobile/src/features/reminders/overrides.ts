@@ -16,6 +16,7 @@ export interface ReminderOverrides {
 
 const KEY = 'dayframe-reminder-overrides';
 let current: ReminderOverrides = { tasks: {}, habits: {} };
+let lastRaw: string | null | undefined;
 let loaded: Promise<ReminderOverrides> | undefined;
 /** Whether `current` holds what is stored (or synced), not the empty value from before the first read. */
 let ready = false;
@@ -50,6 +51,7 @@ function normalizeOverrides(raw: string | null): ReminderOverrides {
 export function loadReminderOverrides(): Promise<ReminderOverrides> {
   loaded ??= recordStorage.getItem(KEY)
     .then((stored) => {
+      lastRaw = stored;
       current = normalizeOverrides(stored);
       ready = true;
       notify();
@@ -64,6 +66,8 @@ export function loadReminderOverrides(): Promise<ReminderOverrides> {
 }
 
 onRecordChange(KEY, raw => {
+  if (ready && lastRaw !== undefined && raw === lastRaw) return;
+  lastRaw = raw;
   current = normalizeOverrides(raw);
   loaded = Promise.resolve(current);
   ready = true;
@@ -71,11 +75,13 @@ onRecordChange(KEY, raw => {
 });
 
 function save(next: ReminderOverrides) {
+  const serialized = JSON.stringify(next);
+  lastRaw = serialized;
   current = next;
   loaded = Promise.resolve(next);
   ready = true;
   notify();
-  recordStorage.setItem(KEY, JSON.stringify(next)).catch(() => {});
+  recordStorage.setItem(KEY, serialized).catch(() => {});
 }
 
 /**
@@ -114,19 +120,19 @@ export function setHabitReminder(habitId: string, time: string | null): void {
   });
 }
 
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  void loadReminderOverrides();
+  return () => { listeners.delete(listener); };
+};
+const getReadySnapshot = () => ready;
+const getOverridesSnapshot = () => current;
+
 /** Whether the saved alert timing has been read: until then nothing may be planned from the empty default. */
 export function useReminderOverridesReady(): boolean {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    void loadReminderOverrides();
-    return () => { listeners.delete(listener); };
-  }, () => ready, () => ready);
+  return useSyncExternalStore(subscribe, getReadySnapshot, getReadySnapshot);
 }
 
 export function useReminderOverrides(): ReminderOverrides {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    void loadReminderOverrides();
-    return () => { listeners.delete(listener); };
-  }, () => current, () => current);
+  return useSyncExternalStore(subscribe, getOverridesSnapshot, getOverridesSnapshot);
 }

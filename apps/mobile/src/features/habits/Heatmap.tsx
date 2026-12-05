@@ -1,10 +1,10 @@
-import { type ComponentRef, useRef } from 'react';
+import { type ComponentRef, memo, useCallback, useMemo, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 
 import { Txt } from '@/components/ui';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { type PlainDate, Temporal, weekdayLabels, weekStart } from '@/lib/dates';
+import { type PlainDate, weekdayLabels, weekStart } from '@/lib/dates';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { space, useTheme } from '@/theme';
 
@@ -15,9 +15,12 @@ const MONTH_ROW_HEIGHT = 16;
 const TRAILING_PAD = 20;
 const AXIS_LABELS = new Set(['월', '수', '금']);
 
+export const heatmapWidth = WEEKS * (CELL + GAP) - GAP + TRAILING_PAD;
+const INITIAL_CONTENT_OFFSET = { x: heatmapWidth, y: 0 } as const;
+
 type CellKind = 'outside' | 'met' | 'partial' | 'frozen' | 'skipped' | 'missed';
 
-function HeatmapCell({ kind, isToday = false, size = CELL }: { kind: CellKind; isToday?: boolean; size?: number }) {
+const HeatmapCell = memo(function HeatmapCell({ kind, isToday = false, size = CELL }: { kind: CellKind; isToday?: boolean; size?: number }) {
   const { colors } = useTheme();
   const radius = size >= 14 ? 4 : 3;
   const todayRing = isToday ? { borderWidth: 1.5, borderStyle: 'solid' as const, borderColor: colors.text } : null;
@@ -70,50 +73,53 @@ function HeatmapCell({ kind, isToday = false, size = CELL }: { kind: CellKind; i
     );
   }
   return <View style={[{ width: size, height: size, borderRadius: radius, backgroundColor: colors.surfaceMuted }, todayRing]} />;
-}
+});
 
 /** Seventeen weeks of check-ins, one column per week, most recent on the right, with weekday axis and density legend. */
-export function Heatmap({ habit, logs, today }: { habit: Habit; logs: HabitLog[]; today: PlainDate }) {
+export const Heatmap = memo(function Heatmap({ habit, logs, today }: { habit: Habit; logs: HabitLog[]; today: PlainDate }) {
   const { colors } = useTheme();
-  const prefs = usePersonalPrefs();
+  const { startOfWeek } = usePersonalPrefs();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const scrolledRef = useRef(false);
 
-  const byDate = new Map(logs.map((log) => [log.log_date, log]));
-  const start = weekStart(today, prefs.startOfWeek).subtract({ weeks: WEEKS - 1 });
-  const first = Temporal.PlainDate.from(habit.start_date);
-  const perDay = habit.cadence === 'daily' ? habit.target_count : 1;
-  const todayIso = today.toString();
-  const months: { column: number; label: string }[] = [];
-  const weekdays = weekdayLabels(prefs.startOfWeek);
+  const { weekdays, months, columns } = useMemo(() => {
+    const byDate = new Map(logs.map((log) => [log.log_date, log]));
+    const start = weekStart(today, startOfWeek).subtract({ weeks: WEEKS - 1 });
+    const perDay = habit.cadence === 'daily' ? habit.target_count : 1;
+    const todayIso = today.toString();
+    const startDate = habit.start_date;
+    const monthLabels: { column: number; label: string }[] = [];
+    const weekdayList = weekdayLabels(startOfWeek);
 
-  const columns = Array.from({ length: WEEKS }, (_, week) => Array.from({ length: 7 }, (_, weekday) => {
-    const date = start.add({ days: week * 7 + weekday });
-    if (weekday === 0 && date.day <= 7) months.push({ column: week, label: date.month + '월' });
-    const key = date.toString();
-    const log = byDate.get(key);
-    const outside = Temporal.PlainDate.compare(date, today) > 0 || Temporal.PlainDate.compare(date, first) < 0;
-    const kind: CellKind = outside
-      ? 'outside'
-      : !log
-        ? 'missed'
-        : log.status === 'frozen'
-          ? 'frozen'
-          : log.status === 'skipped'
-            ? 'skipped'
-            : log.count === 0
-              ? 'missed'
-              : log.count >= perDay
-                ? 'met'
-                : 'partial';
-    return { key, kind, isToday: key === todayIso };
-  }));
+    const grid = Array.from({ length: WEEKS }, (_, week) => Array.from({ length: 7 }, (_, weekday) => {
+      const date = start.add({ days: week * 7 + weekday });
+      if (weekday === 0 && date.day <= 7) monthLabels.push({ column: week, label: date.month + '월' });
+      const key = date.toString();
+      const log = byDate.get(key);
+      const outside = key > todayIso || key < startDate;
+      const kind: CellKind = outside
+        ? 'outside'
+        : !log
+          ? 'missed'
+          : log.status === 'frozen'
+            ? 'frozen'
+            : log.status === 'skipped'
+              ? 'skipped'
+              : log.count === 0
+                ? 'missed'
+                : log.count >= perDay
+                  ? 'met'
+                  : 'partial';
+      return { key, kind, isToday: key === todayIso };
+    }));
+    return { weekdays: weekdayList, months: monthLabels, columns: grid };
+  }, [habit.cadence, habit.start_date, habit.target_count, logs, startOfWeek, today]);
 
-  const handleContentSizeChange = () => {
+  const handleContentSizeChange = useCallback(() => {
     if (scrolledRef.current) return;
     scrolledRef.current = true;
     scrollRef.current?.scrollToEnd({ animated: false });
-  };
+  }, []);
 
   return (
     <View style={styles.root} accessibilityLabel={`최근 ${WEEKS}주 기록`} accessibilityRole="image">
@@ -134,7 +140,7 @@ export function Heatmap({ habit, logs, today }: { habit: Habit; logs: HabitLog[]
           ref={scrollRef}
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentOffset={{ x: heatmapWidth, y: 0 }}
+          contentOffset={INITIAL_CONTENT_OFFSET}
           onContentSizeChange={handleContentSizeChange}
           contentContainerStyle={styles.scrollContent}
           style={styles.scroll}>
@@ -178,9 +184,7 @@ export function Heatmap({ habit, logs, today }: { habit: Habit; logs: HabitLog[]
       </View>
     </View>
   );
-}
-
-export const heatmapWidth = WEEKS * (CELL + GAP) - GAP + TRAILING_PAD;
+});
 
 const styles = StyleSheet.create({
   root: { gap: space.sm },

@@ -47,7 +47,7 @@ import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { api } from '@/lib/api';
-import { useMinute } from '@/lib/clock';
+import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, dueDate, formatDate, logicalDateForInstant, logicalDayStart, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
@@ -156,11 +156,14 @@ export default function Inbox() {
   const [triageQueue, setTriageQueue] = useState<string[] | null>(null);
   const [triageStartCount, setTriageStartCount] = useState(0);
 
-  const nowMs = useMinute() * 60_000;
-  const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(nowMs), [nowMs]);
   const zone = deviceTimeZone();
-  const nowDate = useMemo(() => logicalToday(zone, prefs.dayStartHour, nowInstant), [zone, prefs.dayStartHour, nowInstant]);
-  const todayKey = nowDate.toString();
+  const todayKey = useLogicalTodayKey(prefs.dayStartHour, zone);
+  const nowDate = useMemo(() => Temporal.PlainDate.from(todayKey), [todayKey]);
+  const nowInstant = useMemo(
+    () => logicalDayStart(nowDate, zone, prefs.dayStartHour).add({ hours: 12 }),
+    [nowDate, zone, prefs.dayStartHour],
+  );
+  const nowMs = nowInstant.epochMilliseconds;
 
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(() => new Set());
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -261,7 +264,7 @@ export default function Inbox() {
 
   const savedFilterCounts = useMemo(() => {
     const map = new Map<string, number>();
-    if (savedFilters.length === 0) return map;
+    if (!pickingSavedFilter || savedFilters.length === 0) return map;
     const filterCtx = { subtaskProgress, nowMs, dayStartHour: prefs.dayStartHour };
     const searchCtx = { projectNames, tagNames, subtaskProgress, nowMs, dayStartHour: prefs.dayStartHour };
     for (const filter of savedFilters) {
@@ -274,7 +277,7 @@ export default function Inbox() {
       map.set(filter.id, withoutNestedSubtasks(matched).length);
     }
     return map;
-  }, [savedFilters, allOpenTasks, subtaskProgress, nowMs, prefs.dayStartHour, projectNames, tagNames]);
+  }, [pickingSavedFilter, savedFilters, allOpenTasks, subtaskProgress, nowMs, prefs.dayStartHour, projectNames, tagNames]);
 
   const scopeRoots = useMemo(() => {
     if (activeSavedFilter) {
@@ -1317,28 +1320,32 @@ export default function Inbox() {
       </Sheet>
 
       <Sheet visible={pickingSavedFilter} onClose={() => setPickingSavedFilter(false)} title="저장된 필터">
-        <PlainScroll style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
-          {savedFilters.map((filter) => {
-            const criteria = describeSavedFilter(filter);
-            const matchCount = savedFilterCounts.get(filter.id) ?? 0;
-            const detail = criteria ? `${criteria} · ${matchCount}개` : `${matchCount}개`;
-            return (
-              <Row
-                key={filter.id} icon={savedFilterIcon(filter.icon)} label={filter.name} detail={detail}
-                trailing={effectiveScope === VIEW_PREFIX + filter.id ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-                onPress={() => {
-                  haptic.tap();
-                  setPickingSavedFilter(false);
-                  selectScope(VIEW_PREFIX + filter.id);
-                }} />
-            );
-          })}
-        </PlainScroll>
+        {pickingSavedFilter ? (
+          <PlainScroll style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
+            {savedFilters.map((filter) => {
+              const criteria = describeSavedFilter(filter);
+              const matchCount = savedFilterCounts.get(filter.id) ?? 0;
+              const detail = criteria ? `${criteria} · ${matchCount}개` : `${matchCount}개`;
+              return (
+                <Row
+                  key={filter.id} icon={savedFilterIcon(filter.icon)} label={filter.name} detail={detail}
+                  trailing={effectiveScope === VIEW_PREFIX + filter.id ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+                  onPress={() => {
+                    haptic.tap();
+                    setPickingSavedFilter(false);
+                    selectScope(VIEW_PREFIX + filter.id);
+                  }} />
+              );
+            })}
+          </PlainScroll>
+        ) : null}
       </Sheet>
 
-      <TemplatesSheet
-        visible={showTemplates} onClose={() => setShowTemplates(false)}
-        projectId={selected?.id ?? null} />
+      {showTemplates ? (
+        <TemplatesSheet
+          visible onClose={() => setShowTemplates(false)}
+          projectId={selected?.id ?? null} />
+      ) : null}
 
       <Sheet visible={!!triageQueue} onClose={closeTriage} title="미분류 정리">
         {triageTask ? (
@@ -1693,7 +1700,7 @@ export default function Inbox() {
           showToast(`‘${confirmFilterDelete.name}’ 필터를 삭제했습니다.`);
         }}
         onClose={() => setConfirmFilterDelete(null)} />
-      <TagManageSheet visible={managingTags} onClose={() => setManagingTags(false)} />
+      {managingTags ? <TagManageSheet visible onClose={() => setManagingTags(false)} /> : null}
 
       <Sheet visible={!!sectionEditor} onClose={() => setSectionEditor(null)} title={sectionEditor?.mode === 'rename' ? '섹션 이름' : '새 섹션'}>
         <View style={{ gap: space.md }}>

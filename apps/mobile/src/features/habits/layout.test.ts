@@ -118,7 +118,7 @@ test('the 출근하는 날 / 쉬는 날 view filter and 오늘 아닌 습관 kee
   };
   assert.deepEqual(view('all'), { groups: [['morning', ['work', 'workNext']], ['anytime', ['every']]], apart: ['rest', 'restNext'] });
   assert.deepEqual(view('work'), { groups: [['morning', ['work', 'workNext']], ['anytime', ['every']]], apart: [] });
-  assert.deepEqual(view('rest'), { groups: [['anytime', ['every']]], apart: ['rest', 'restNext'] });
+  assert.deepEqual(view('rest'), { groups: [['morning', ['rest', 'restNext']], ['anytime', ['every']]], apart: [] });
 });
 
 test('loops and self links are tolerated: every habit listed once, in its own group', () => {

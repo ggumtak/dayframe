@@ -156,11 +156,12 @@ export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNo
 
 /**
  * Coarse key so the native Chronometer notification refreshes immediately on state/pause/extend/title/theme changes,
- * and otherwise only about once every ~5% of progress (never on every 500ms tick!).
+ * and otherwise only about once every ~5% of countdown progress (and never every 3s during stopwatch mode, where the
+ * native Chronometer already counts up autonomously from `targetEpochMs`).
  */
 export function liveNotificationSyncKey(spec: FocusLiveNotificationSpec | null): string {
   if (!spec) return 'none';
-  const progressBucket = Math.floor(spec.progress / 50);
+  const progressBucket = spec.phase === 'focus' && !spec.isCountdown ? 'sw' : String(Math.floor(spec.progress / 50));
   const roundedTarget = Math.round(spec.targetEpochMs / 1000);
   return [
     spec.phase,
@@ -171,6 +172,6 @@ export function liveNotificationSyncKey(spec: FocusLiveNotificationSpec | null):
     spec.subtitle,
     spec.canExtend ? '1' : '0',
     spec.accentColor,
-    String(progressBucket),
+    progressBucket,
   ].join('|');
 }

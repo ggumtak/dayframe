@@ -1,6 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
-import { dueDate } from './dayMath.ts';
+import { logicalTodayInfo, parsedDue } from './dayMath.ts';
 import { type NextOccurrence, type OccurrenceTask, occurrenceDates } from './occurrences.ts';
 import type { Task } from './shared.ts';
 
@@ -28,19 +28,23 @@ export function yearCounts(
   const from = Temporal.PlainDate.from({ year, month: 1, day: 1 });
   const to = Temporal.PlainDate.from({ year, month: 12, day: 31 });
   const days = new Map<string, { real: YearCountTask[]; previews: number }>();
+  const fixedTodayIso = today?.toString();
 
   for (const task of tasks) {
-    const due = dueDate(task)?.toString();
+    const due = parsedDue(task)?.isoDate;
     if (!due) continue;
-    const refToday = today ?? Temporal.Now.plainDateISO(task.timezone);
+    const refTodayIso = fixedTodayIso ?? logicalTodayInfo(task.timezone).isoDate;
     for (const date of occurrenceDates(task, from, to, next, 370)) {
       const key = date.toString();
       // A repeat's slots before today are not coming up any more; what is still open there is its real due day.
-      if (key !== due && Temporal.PlainDate.compare(date, refToday) < 0) continue;
-      const entry = days.get(key) ?? { real: [], previews: 0 };
+      if (key !== due && key < refTodayIso) continue;
+      let entry = days.get(key);
+      if (!entry) {
+        entry = { real: [], previews: 0 };
+        days.set(key, entry);
+      }
       if (key === due) entry.real.push(task);
       else entry.previews += 1;
-      days.set(key, entry);
     }
   }
 
@@ -69,7 +73,7 @@ export interface YearMonthSummary {
 export function summarizeYear(counts: Map<string, number>, year: number): YearMonthSummary[] {
   return Array.from({ length: 12 }, (_, index) => {
     const month = index + 1;
-    const days = Temporal.PlainYearMonth.from({ year, month }).daysInMonth;
+    const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
     const prefix = year + '-' + String(month).padStart(2, '0') + '-';
     let total = 0;
     let levels = '';
@@ -99,6 +103,6 @@ export function yearSummaryText(months: YearMonthSummary[]): string {
 
 /** Blank cells before day 1 in a Monday-first (default) or Sunday-first month grid. */
 export function leadingBlanks(year: number, month: number, startOfWeek: 'monday' | 'sunday' = 'monday'): number {
-  const dow = Temporal.PlainDate.from({ year, month, day: 1 }).dayOfWeek;
+  const dow = new Date(Date.UTC(year, month - 1, 1)).getUTCDay() || 7;
   return startOfWeek === 'sunday' ? dow % 7 : dow - 1;
 }

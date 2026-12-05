@@ -48,7 +48,7 @@ export function usePreferenceSync(id: string | undefined) {
     });
     const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') refresh(); });
     const online = onlineManager.subscribe((connected) => { if (connected) refresh(); });
-    const timer = setInterval(refresh, 60_000);
+    const timer = setInterval(refresh, 300_000);
     refresh();
     return () => {
       controller.abort();

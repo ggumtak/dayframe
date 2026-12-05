@@ -18,21 +18,39 @@ function ordered(work: () => Promise<void>) {
 }
 
 function publish(values: Fields) {
-  raw = Object.fromEntries(preferenceKeys.map((key) => [key, joinPreference(key, values)]));
-  listeners.forEach((listener) => listener());
+  const next: Record<string, string | null> = {};
+  let changed = false;
+  for (const key of preferenceKeys) {
+    const value = joinPreference(key, values);
+    next[key] = value;
+    if (value !== (raw[key] ?? null)) changed = true;
+  }
+  raw = next;
+  if (changed) listeners.forEach((listener) => listener());
 }
 
 // The native widgets, backup and headless reminder task read the original keys too.
-function save(current: Owner, mirrorKeys: readonly string[]) {
-  const pairs: [string, string][] = [[cacheKey(current.id), JSON.stringify(current.state)], [ownerMarker, current.id]];
+function save(
+  current: Owner,
+  mirrorKeys: readonly string[],
+  options?: { writeCache?: boolean; writeOwner?: boolean; serializedState?: string },
+) {
+  const pairs: [string, string][] = [];
+  if (options?.writeCache !== false) {
+    pairs.push([cacheKey(current.id), options?.serializedState ?? JSON.stringify(current.state)]);
+  }
+  if (options?.writeOwner !== false) {
+    pairs.push([ownerMarker, current.id]);
+  }
   const removed: string[] = [];
   for (const key of mirrorKeys) {
     const value = joinPreference(key, current.state.values);
     if (value === null) removed.push(key);
     else pairs.push([key, value]);
   }
+  if (!pairs.length && !removed.length) return Promise.resolve();
   return ordered(async () => {
-    await AsyncStorage.multiSet(pairs);
+    if (pairs.length) await AsyncStorage.multiSet(pairs);
     if (removed.length) await AsyncStorage.multiRemove(removed);
   });
 }
@@ -61,7 +79,13 @@ export async function bindPreferences(id: string, previousId: string | null, log
   }
   owner = { id, state, syncing: false };
   publish(state.values);
-  await save(owner, preferenceKeys);
+  const serializedState = JSON.stringify(state);
+  const writeCache = stored[cacheKey(id)] !== serializedState;
+  const writeOwner = stored[ownerMarker] !== id;
+  const changedMirrorKeys = preferenceKeys.filter((key) => (raw[key] ?? null) !== (stored[key] ?? null));
+  if (writeCache || writeOwner || changedMirrorKeys.length) {
+    await save(owner, changedMirrorKeys, { writeCache, writeOwner, serializedState });
+  }
 }
 
 export function unbindPreferences() {
@@ -70,13 +94,42 @@ export function unbindPreferences() {
   return ordered(async () => { await AsyncStorage.multiRemove(preferenceKeys); });
 }
 
+const getServerNull = () => null;
+const snapshotByKey = new Map<string, () => string | null>();
+function getSnapshotForKey(key: string): () => string | null {
+  let getter = snapshotByKey.get(key);
+  if (!getter) {
+    getter = () => raw[key] ?? null;
+    snapshotByKey.set(key, getter);
+  }
+  return getter;
+}
+
+const parsedCache = new WeakMap<
+  (value: string | null) => unknown,
+  Map<string, { raw: string | null; parsed: unknown }>
+>();
+
+function getCachedParsed<T>(key: string, value: string | null, parse: (value: string | null) => T): T {
+  let byKey = parsedCache.get(parse);
+  if (!byKey) {
+    byKey = new Map();
+    parsedCache.set(parse, byKey);
+  }
+  const hit = byKey.get(key);
+  if (hit && hit.raw === value) return hit.parsed as T;
+  const parsed = parse(value);
+  byKey.set(key, { raw: value, parsed });
+  return parsed;
+}
+
 export const getPreference = (key: string) => raw[key] ?? null;
 export function usePreference(key: string): string | null {
-  return useSyncExternalStore(subscribe, () => getPreference(key), () => null);
+  return useSyncExternalStore(subscribe, getSnapshotForKey(key), getServerNull);
 }
 export function useParsedPreference<T>(key: string, parse: (value: string | null) => T): T {
   const value = usePreference(key);
-  return useMemo(() => parse(value), [parse, value]);
+  return useMemo(() => getCachedParsed(key, value, parse), [key, parse, value]);
 }
 export async function readPreference(key: string) {
   return owner ? getPreference(key) : AsyncStorage.getItem(key);

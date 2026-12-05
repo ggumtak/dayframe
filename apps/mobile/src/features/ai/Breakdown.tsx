@@ -1,8 +1,11 @@
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { Button, Loading, Sheet, Txt } from '@/components/ui';
-import { nextPosition, useCompletedTasks, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { keys } from '@/data/keys';
+import { nextPosition, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { api } from '@/lib/api';
 import { deviceTimeZone, formatDurationMinutes } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { registerAccountStoreReset } from '@/lib/localStore';
@@ -27,7 +30,18 @@ function toDrafts(steps: BreakdownStep[]): Draft[] {
   return steps.map((step, index) => ({ ...step, key: index, include: true }));
 }
 
+const MAX_CACHED_DRAFTS = 50;
+const EMPTY_TASKS: Task[] = [];
 const cachedBreakdownDrafts = new Map<string, { result: AiResult<BreakdownStep[]>; drafts: Draft[] }>();
+
+function setCachedBreakdownDrafts(key: string, entry: { result: AiResult<BreakdownStep[]>; drafts: Draft[] }): void {
+  cachedBreakdownDrafts.delete(key);
+  cachedBreakdownDrafts.set(key, entry);
+  if (cachedBreakdownDrafts.size > MAX_CACHED_DRAFTS) {
+    const oldest = cachedBreakdownDrafts.keys().next().value;
+    if (oldest !== undefined) cachedBreakdownDrafts.delete(oldest);
+  }
+}
 
 registerAccountStoreReset(() => {
   cachedBreakdownDrafts.clear();
@@ -43,7 +57,11 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
   const { colors } = useTheme();
   const taskActions = useTaskActions();
   const { children } = useTaskIndex();
-  const { data: completed, isLoading: completedLoading } = useCompletedTasks();
+  const { data: doneSubtasks, isLoading: completedLoading } = useQuery({
+    queryKey: keys.completedSubtasks(task.id),
+    queryFn: () => api.completedSubtasks(task.id),
+    enabled: Boolean(task.id),
+  });
   const { ready: keyReady, hasKey } = useAiKeyStatus();
   const request = useAiRequest<BreakdownStep[]>(channelKey);
   const { state } = request;
@@ -74,7 +92,7 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
       const next = updater(currentDrafts);
       if (next) {
         const entry = { result: state.result, drafts: next };
-        if (channelKey) cachedBreakdownDrafts.set(channelKey, entry);
+        if (channelKey) setCachedBreakdownDrafts(channelKey, entry);
         setDraftEdits(entry);
       } else {
         if (channelKey) cachedBreakdownDrafts.delete(channelKey);
@@ -85,8 +103,8 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
     setFallbackDrafts((prev) => updater(prev));
   };
 
-  const open = useMemo(() => children.get(task.id) ?? [], [children, task.id]);
-  const done = useMemo(() => (completed ?? []).filter((item) => item.parent_task_id === task.id), [completed, task.id]);
+  const open = useMemo(() => children.get(task.id) ?? EMPTY_TASKS, [children, task.id]);
+  const done = doneSubtasks ?? EMPTY_TASKS;
   const existing = useMemo(() => [...open, ...done].map((item) => item.title), [open, done]);
 
   const ask = async (isRetry = false) => {

@@ -82,14 +82,21 @@ export function setFocusSessionMod(next: FocusSessionMod): void {
   else recordStorage.setItem(MOD_KEY, JSON.stringify(next)).catch(() => {});
 }
 
-export function useFocusSessionMod(): FocusSessionMod {
+function subscribeSessionMod(listener: () => void): () => void {
   ensureModLoaded();
-  return useSyncExternalStore(
-    (listener) => {
-      modListeners.add(listener);
-      return () => { modListeners.delete(listener); };
-    },
-    () => currentMod,
-    () => EMPTY_SESSION_MOD,
-  );
+  modListeners.add(listener);
+  return () => { modListeners.delete(listener); };
+}
+
+function getSessionModSnapshot(): FocusSessionMod {
+  ensureModLoaded();
+  return currentMod;
+}
+
+function getSessionModServerSnapshot(): FocusSessionMod {
+  return EMPTY_SESSION_MOD;
+}
+
+export function useFocusSessionMod(): FocusSessionMod {
+  return useSyncExternalStore(subscribeSessionMod, getSessionModSnapshot, getSessionModServerSnapshot);
 }

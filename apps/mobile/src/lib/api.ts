@@ -103,6 +103,49 @@ async function all<T>(path: string, query: Query = {}): Promise<T[]> {
   return items;
 }
 
+/** Follows `nextOffset` up to `maxItems` items (for newest-first endpoints where only recent rows are needed). */
+async function firstPages<T>(path: string, query: Query = {}, maxItems = 100): Promise<T[]> {
+  const items: T[] = [];
+  let offset: number | null = 0;
+  while (offset !== null && items.length < maxItems) {
+    const limit = Math.min(100, maxItems - items.length);
+    const page: Page<T> = await request<Page<T>>(path, { query: { ...query, limit, offset } });
+    items.push(...page.items);
+    if (page.items.length < limit) break;
+    offset = page.nextOffset;
+  }
+  return items;
+}
+
+/**
+ * Fetches pages from a newest-first endpoint until an item falls outside the window (`stopBefore` returns true)
+ * or `maxItems` is reached, returning only rows matching `keep`.
+ */
+async function sincePages<T>(
+  path: string,
+  query: Query,
+  keep: (item: T) => boolean,
+  stopBefore: (item: T) => boolean,
+  maxItems = 400,
+): Promise<T[]> {
+  const items: T[] = [];
+  let offset: number | null = 0;
+  let scanned = 0;
+  while (offset !== null && scanned < maxItems) {
+    const limit = Math.min(100, maxItems - scanned);
+    const page: Page<T> = await request<Page<T>>(path, { query: { ...query, limit, offset } });
+    let reachedOlder = false;
+    for (const item of page.items) {
+      if (keep(item)) items.push(item);
+      if (stopBefore(item)) reachedOlder = true;
+    }
+    scanned += page.items.length;
+    if (reachedOlder || page.items.length < limit) break;
+    offset = page.nextOffset;
+  }
+  return items;
+}
+
 const json = <T>(path: string, method: string, body?: object) => request<T>(path, { method, body: body ?? {} });
 
 export const api = {
@@ -124,6 +167,7 @@ export const api = {
 
   openTasks: () => all<Task>('/tasks', { state: 'open' }),
   completedTasks: () => all<Task>('/tasks', { state: 'completed' }),
+  completedSubtasks: (parentId: string) => all<Task>('/tasks', { state: 'completed', parent_task_id: parentId }),
   completionsSince: (from: string) => all<TaskCompletion>('/task-completions', { from }),
   task: (id: string) => request<Task>('/tasks/' + id),
   createTask: (input: TaskInput) => json<Task>('/tasks', 'POST', input),
@@ -141,12 +185,21 @@ export const api = {
   updateHabit: (id: string, patch: HabitPatch) => json<Habit>('/habits/' + id, 'PATCH', patch),
   deleteHabit: (id: string) => request<void>('/habits/' + id, { method: 'DELETE' }),
   habitLogs: (id: string) => all<HabitLog>('/habits/' + id + '/logs'),
+  recentHabitLogs: (id: string, limit = 90) => firstPages<HabitLog>('/habits/' + id + '/logs', {}, limit),
   setHabitLog: (id: string, date: string, input: HabitLogInput) => json<HabitLog>('/habits/' + id + '/logs/' + date, 'PUT', input),
   deleteHabitLog: (id: string, date: string) => request<void>('/habits/' + id + '/logs/' + date, { method: 'DELETE' }),
   habitStats: (id: string, through?: string) =>
     request<HabitStats>('/habits/' + id + '/stats', through ? { query: { through } } : {}),
 
   focusSessions: () => all<FocusSession>('/focus-sessions'),
+  recentFocusSessions: (sinceIso: string, maxItems = 400) =>
+    sincePages<FocusSession>(
+      '/focus-sessions',
+      {},
+      (session) => session.status === 'running' || session.started_at >= sinceIso,
+      (session) => session.status !== 'running' && session.started_at < sinceIso,
+      maxItems,
+    ),
   focusSession: (id: string) => request<FocusSession>('/focus-sessions/' + id),
   startFocus: (input: FocusInput) => json<FocusSession>('/focus-sessions', 'POST', input),
   finishFocus: (id: string, input: FinishFocusInput) => json<FocusSession>('/focus-sessions/' + id + '/finish', 'POST', input),

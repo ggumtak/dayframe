@@ -85,8 +85,10 @@ function statusOf(current: KeyState): AiKeyStatus {
   return status;
 }
 
+const getStatusSnapshot = (): AiKeyStatus => statusOf(state);
+
 /** Whether a key is saved, and its masked form. Reads secure storage the first time a screen asks. */
 export function useAiKeyStatus(): AiKeyStatus {
   ensureLoaded();
-  return useSyncExternalStore(subscribe, () => statusOf(state), () => statusOf(state));
+  return useSyncExternalStore(subscribe, getStatusSnapshot, getStatusSnapshot);
 }

@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { Card, EmptyState, Header, Icon, IconButton, Loading, safeBack, Screen, Segmented, Txt } from '@/components/ui';
@@ -10,8 +10,8 @@ import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitDisplayOrder } from '@/features/habits/layout';
 import type { StartOfWeek } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { useMinute } from '@/lib/clock';
-import { deviceTimeZone, logicalToday, type PlainDate, Temporal, weekdayLabels, weekdayName, weekStart } from '@/lib/dates';
+import { useLogicalTodayKey } from '@/lib/clock';
+import { type PlainDate, Temporal, weekdayLabels, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { gridColumns } from '@/lib/layout';
 import { useLayout } from '@/lib/layoutContext';
@@ -194,7 +194,6 @@ export default function HabitOverview() {
   const prefs = usePersonalPrefs();
   const { data, isLoading } = useHabits();
   const actions = useHabitActions();
-  useMinute();
   const meta = useHabitMetaMap();
   // In the order the 습관 tab lists them (layout.ts).
   const habits = useMemo(
@@ -209,7 +208,7 @@ export default function HabitOverview() {
   const columns = column.maxWidth === undefined ? 2 : gridColumns(column.width - 2 * space.lg, landscape ? 150 : 200, 3, 4, space.sm);
   const miniWidth = useMemo(() => ({ width: `${(100 - (columns - 1) * 3) / columns}%` } as const), [columns]);
 
-  const todayKey = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
+  const todayKey = useLogicalTodayKey(prefs.dayStartHour);
   const now = useMemo(() => Temporal.PlainDate.from(todayKey), [todayKey]);
   // Logs come back in full from a habit's start (the API pages through all of them), so the oldest start
   // date is as far back as there is anything to show.
@@ -231,7 +230,7 @@ export default function HabitOverview() {
     : `${firstDay.month}월 ${firstDay.day}일 ~ ${lastDay.month === firstDay.month ? '' : lastDay.month + '월 '}${lastDay.day}일`;
   const monthLabel = month.year === now.year ? `${month.month}월` : `${month.year}년 ${month.month}월`;
 
-  const toggleWeekCell = (habit: Habit, date: PlainDate, log: HabitLog | undefined, state: DayState) => {
+  const toggleWeekCell = useCallback((habit: Habit, date: PlainDate, log: HabitLog | undefined, state: DayState) => {
     const key = date.toString();
     const prevStatus = log?.status ?? null;
     const prevCount = log?.count ?? 0;
@@ -249,7 +248,7 @@ export default function HabitOverview() {
     showHabitUndoToast(`‘${habit.name}’ ${dateText} 기록을 ${met ? '지웠습니다.' : '남겼습니다.'}`, () => {
       actions.setLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
     });
-  };
+  }, [actions, todayKey]);
 
   return (
     <Screen>

@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig } from 'react-native-reanimated';
 
@@ -23,6 +23,8 @@ import { useTaskFlow } from './useTaskFlow';
 
 type Fold = 'open' | 'closed';
 const isFold = (value: string): value is Fold => value === 'open' || value === 'closed';
+const DONE_ENTERING = FadeIn.duration(160);
+const DONE_EXITING = FadeOut.duration(100);
 
 const entryOf = (item: Done): CompletedEntry => ({
   key: completedEntryKey(item.completion.task.id, item.completion.completed_at),
@@ -42,7 +44,7 @@ interface DoneRow {
  * rows are the shared 완료한 일 rows: the check (or a left-to-right swipe) takes a completion back, a tap shows the
  * record, a long press selects (Android back ends it), and right-to-left reveals [삭제]. Nothing is deleted without undo.
  */
-export function DoneToday({ items, dayLabel = '오늘', isToday = true }: {
+export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', isToday = true }: {
   items: Done[];
   /** The day shown, as a word (오늘, 어제, 12월 3일), for screen-reader labels. */
   dayLabel?: string;
@@ -77,26 +79,26 @@ export function DoneToday({ items, dayLabel = '오늘', isToday = true }: {
   }, [selecting]));
   useFocusEffect(useCallback(() => () => setSelectedKeys(null), []));
 
-  if (!rows.length) return null;
-  const zone = deviceTimeZone();
-
   // On past days, a repeating task may already have been completed again since; only one-offs (and today's live repeats)
   // are safe to undo here so past-day views never show a false undoable check or rewind a series past later completions.
-  const canUndoItem = (item: Done): boolean => {
+  const canUndoItem = useCallback((item: Done): boolean => {
     if (!item.undoable) return false;
     if (!item.completion.task.recurrence_rule) return true;
     if (!isToday) return false;
     const current = openById.get(item.completion.task.id);
     return !!current && !!item.completion.occurrence_due_at && !sameInstant(current.due_at, item.completion.occurrence_due_at);
-  };
+  }, [isToday, openById]);
 
-  const byKey = new Map<string, { item: Done; subs: Done[] }>();
-  for (const row of rows) {
-    byKey.set(row.entry.key, { item: row.group.item, subs: subtasksCompletedWithParent(row.group) });
-    for (const sub of row.subs) byKey.set(sub.entry.key, { item: sub.item, subs: [] });
-  }
+  const byKey = useMemo(() => {
+    const map = new Map<string, { item: Done; subs: Done[] }>();
+    for (const row of rows) {
+      map.set(row.entry.key, { item: row.group.item, subs: subtasksCompletedWithParent(row.group) });
+      for (const sub of row.subs) map.set(sub.entry.key, { item: sub.item, subs: [] });
+    }
+    return map;
+  }, [rows]);
 
-  const toggleSubs = (parentId: string) => {
+  const toggleSubs = useCallback((parentId: string) => {
     haptic.tap();
     setExpandedParents((prev) => {
       const next = new Set(prev);
@@ -104,20 +106,26 @@ export function DoneToday({ items, dayLabel = '오늘', isToday = true }: {
       else next.add(parentId);
       return next;
     });
-  };
+  }, []);
 
-  const toggleSelect = (entry: CompletedEntry) => {
+  const toggleSelect = useCallback((entry: CompletedEntry) => {
     setSelectedKeys((prev) => {
       const next = new Set(prev ?? []);
       if (next.has(entry.key)) next.delete(entry.key);
       else next.add(entry.key);
       return next;
     });
-  };
+  }, []);
+
+  const handleStartSelect = useCallback((start: CompletedEntry) => {
+    setSelectedKeys(new Set([start.key]));
+  }, []);
+
+  const closeInspect = useCallback(() => setInspecting(null), []);
 
   // Takes completions back (today's repeats return to the occurrence checked off), with subtasks finished alongside them;
   // one 실행 취소 checks them off again.
-  const reopenEntries = (entries: readonly CompletedEntry[]) => {
+  const reopenEntries = useCallback((entries: readonly CompletedEntry[]) => {
     const restored: Done[] = [];
     const seenTaskIds = new Set<string>();
     for (const entry of entries) {
@@ -145,18 +153,23 @@ export function DoneToday({ items, dayLabel = '오늘', isToday = true }: {
         }
       },
     });
-  };
+  }, [actions, byKey, canUndoItem, flow]);
 
-  const reopen = (entry: CompletedEntry) => reopenEntries([entry]);
+  const reopen = useCallback((entry: CompletedEntry) => reopenEntries([entry]), [reopenEntries]);
 
   // A finished one-off parent takes the finished subtasks listed under it along (hidden, then deleted with it).
-  const removeEntries = (entries: readonly CompletedEntry[]) => {
+  const removeEntries = useCallback((entries: readonly CompletedEntry[]) => {
     const alsoHide = entries.flatMap((entry) => {
       const row = rows.find((item) => item.entry.key === entry.key);
       return row && !entry.isRecurring ? row.subs.map((sub) => sub.entry.task.id) : [];
     });
     completed.remove(entries, alsoHide);
-  };
+  }, [completed, rows]);
+
+  const handleDeleteOne = useCallback((target: CompletedEntry) => removeEntries([target]), [removeEntries]);
+
+  if (!rows.length) return null;
+  const zone = deviceTimeZone();
 
   const selectedEntries = selecting ? rows.filter((row) => selectedKeys.has(row.entry.key)).map((row) => row.entry) : [];
   const reopenableSelected = selectedEntries.filter((entry) => {
@@ -263,7 +276,7 @@ export function DoneToday({ items, dayLabel = '오늘', isToday = true }: {
       {/* Fades in when unfolded, not when the screen mounts already unfolded. */}
       <LayoutAnimationConfig skipEntering>
         {open ? (
-        <Animated.View entering={reduced ? undefined : FadeIn.duration(160)} exiting={reduced ? undefined : FadeOut.duration(100)}>
+        <Animated.View entering={reduced ? undefined : DONE_ENTERING} exiting={reduced ? undefined : DONE_EXITING}>
           {rows.map(({ group, entry, subs }) => {
             const { task } = entry;
             const hasSubs = subs.length > 0;
@@ -293,14 +306,14 @@ export function DoneToday({ items, dayLabel = '오늘', isToday = true }: {
                   )}
                   onPress={setInspecting}
                   onToggleSelect={toggleSelect}
-                  onStartSelect={(start) => setSelectedKeys(new Set([start.key]))}
+                  onStartSelect={handleStartSelect}
                   onReopen={reopen}
-                  onDelete={(target) => removeEntries([target])} />
+                  onDelete={handleDeleteOne} />
                 {subsOpen ? subs.map((sub) => (
                   <CompletedTaskRow
                     key={sub.entry.key} entry={sub.entry} nested undoable={canUndoItem(sub.item)} reopensOccurrence={isToday}
                     onPress={setInspecting} onToggleSelect={toggleSelect} onReopen={reopen}
-                    onDelete={(target) => removeEntries([target])} />
+                    onDelete={handleDeleteOne} />
                 )) : null}
               </View>
             );
@@ -317,11 +330,11 @@ export function DoneToday({ items, dayLabel = '오늘', isToday = true }: {
       </LayoutAnimationConfig>
 
       <CompletedInspectSheet
-        entry={inspecting} undoable={inspectingUndoable} onClose={() => setInspecting(null)}
-        onReopen={(entry) => reopen(entry)} onDelete={(entry) => removeEntries([entry])} />
+        entry={inspecting} undoable={inspectingUndoable} onClose={closeInspect}
+        onReopen={reopen} onDelete={handleDeleteOne} />
     </SectionCard>
   );
-}
+});
 
 const styles = StyleSheet.create({
   foldRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingRight: space.lg, minHeight: 34 },

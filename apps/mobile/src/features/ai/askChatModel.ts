@@ -34,6 +34,7 @@ export const DEFAULT_ROOM_ID = 'default';
 export const DEFAULT_ROOM_TITLE = '새 대화';
 export const LEGACY_ROOM_TITLE = '이전 대화';
 export const MAX_ROOMS = 20;
+export const MAX_MESSAGES_PER_ROOM = 200;
 export const DAY_MS = 86_400_000;
 const MAX_ROOM_TITLE_LENGTH = 26;
 
@@ -69,12 +70,97 @@ export function createInitialAskChatState(nowMs = 0): AskChatState {
   };
 }
 
+/** Fast structural equality for AskChatState (avoids serializing large chat histories twice during hydration/sync). */
+export function askChatStateEquals(a: AskChatState, b: AskChatState): boolean {
+  if (a === b) return true;
+  if (
+    a.activeRoomId !== b.activeRoomId
+    || a.autoResetDays !== b.autoResetDays
+    || a.lastAutoResetAt !== b.lastAutoResetAt
+    || a.rooms.length !== b.rooms.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.rooms.length; i += 1) {
+    const ra = a.rooms[i];
+    const rb = b.rooms[i];
+    if (ra === rb) continue;
+    if (
+      ra.id !== rb.id
+      || ra.title !== rb.title
+      || ra.createdAt !== rb.createdAt
+      || ra.updatedAt !== rb.updatedAt
+      || ra.messages.length !== rb.messages.length
+    ) {
+      return false;
+    }
+    for (let j = 0; j < ra.messages.length; j += 1) {
+      const ma = ra.messages[j];
+      const mb = rb.messages[j];
+      if (ma === mb) continue;
+      if (
+        ma.id !== mb.id
+        || ma.at !== mb.at
+        || ma.role !== mb.role
+        || ma.text !== mb.text
+        || ma.status !== mb.status
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 function orderedMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   const byId = new Map<string, ChatMessage>();
   for (const message of messages) {
     byId.set(message.id, message);
   }
-  return [...byId.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+  const sorted = [...byId.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+  return sorted.length > MAX_MESSAGES_PER_ROOM ? sorted.slice(-MAX_MESSAGES_PER_ROOM) : sorted;
+}
+
+/**
+ * Fast-path message append: when incoming timestamps are monotonically >= the room's tail and do not
+ * collide with an existing message id, appends without allocating a Map or running an O(M log M) sort.
+ */
+function appendOrderedMessages(existing: readonly ChatMessage[], incoming: readonly ChatMessage[]): ChatMessage[] {
+  if (incoming.length === 0) {
+    return existing.length > MAX_MESSAGES_PER_ROOM ? existing.slice(-MAX_MESSAGES_PER_ROOM) : [...existing];
+  }
+  let prev = existing.at(-1);
+  let monotonic = true;
+  for (let i = 0; i < incoming.length; i += 1) {
+    const cur = incoming[i];
+    if (prev && !(cur.at > prev.at || (cur.at === prev.at && prev.id.localeCompare(cur.id) < 0))) {
+      monotonic = false;
+      break;
+    }
+    prev = cur;
+  }
+  if (monotonic) {
+    let hasCollision = false;
+    for (let i = 0; i < incoming.length && !hasCollision; i += 1) {
+      const id = incoming[i].id;
+      for (let j = 0; j < existing.length; j += 1) {
+        if (existing[j].id === id) {
+          hasCollision = true;
+          break;
+        }
+      }
+    }
+    if (!hasCollision) {
+      const total = existing.length + incoming.length;
+      if (total <= MAX_MESSAGES_PER_ROOM) return [...existing, ...incoming];
+      const keepFromExisting = Math.max(0, MAX_MESSAGES_PER_ROOM - incoming.length);
+      return [
+        ...(keepFromExisting > 0 ? existing.slice(-keepFromExisting) : []),
+        ...incoming.slice(-MAX_MESSAGES_PER_ROOM),
+      ];
+    }
+  }
+  return orderedMessages([...existing, ...incoming]);
 }
 
 function parseMessages(raw: unknown): ChatMessage[] {
@@ -318,7 +404,7 @@ export function withAppendedMessages(
   let nextRooms: ChatRoom[];
 
   if (existing) {
-    const mergedMessages = orderedMessages([...existing.messages, ...messages]);
+    const mergedMessages = appendOrderedMessages(existing.messages, messages);
     const firstAt = mergedMessages[0]?.at ?? existing.createdAt;
     const lastAt = mergedMessages.at(-1)?.at ?? existing.updatedAt;
     const createdAt = existing.createdAt > 0 ? existing.createdAt : firstAt;

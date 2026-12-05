@@ -4,6 +4,7 @@ import { askChatKey } from '@/features/sync/records';
 
 import {
   type AskChatState,
+  askChatStateEquals,
   AUTO_RESET_OPTIONS,
   type AutoResetDays,
   type ChatMessage,
@@ -14,6 +15,7 @@ import {
   DEFAULT_ROOM_TITLE,
   getActiveRoomFromState,
   getRoomByIdFromState,
+  MAX_MESSAGES_PER_ROOM,
   MAX_ROOMS,
   mergeAskChatState,
   parseAskChatState,
@@ -28,7 +30,7 @@ import {
 import { clearAskRoomRuntime, isAskRoomBusy, registerAskRoomSwitcher } from './askRuntime';
 
 export type { AskChatState, AutoResetDays, ChatMessage, ChatMessageStatus, ChatRoom };
-export { AUTO_RESET_OPTIONS, DEFAULT_ROOM_ID, DEFAULT_ROOM_TITLE, MAX_ROOMS };
+export { AUTO_RESET_OPTIONS, DEFAULT_ROOM_ID, DEFAULT_ROOM_TITLE, MAX_MESSAGES_PER_ROOM, MAX_ROOMS };
 
 export type NewChatMessage = Pick<ChatMessage, 'role' | 'text' | 'status'>;
 
@@ -37,6 +39,7 @@ export const askChat = createLocalStore<AskChatState>({
   initial: createInitialAskChatState(0),
   accountScoped: true,
   parse: parseAskChatState,
+  equals: askChatStateEquals,
   mergeOnHydrate: mergeAskChatState,
 });
 

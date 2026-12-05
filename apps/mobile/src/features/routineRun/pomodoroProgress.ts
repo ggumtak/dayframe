@@ -40,16 +40,25 @@ export const pomodoroProgressStore = createLocalStore<DailyPomodoroProgress>({
   parse: (raw) => normalizePomodoroProgress(JSON.parse(raw)),
 });
 
+let emptyProgressCache: DailyPomodoroProgress = EMPTY_POMODORO_PROGRESS;
+
+function emptyProgressForDate(today: string): DailyPomodoroProgress {
+  if (emptyProgressCache.date !== today) {
+    emptyProgressCache = { date: today, groups: {}, habits: {} };
+  }
+  return emptyProgressCache;
+}
+
 /** Subscribes to today's daily Pomodoro set progress (auto-empty on a new logical day). */
 export function useTodayPomodoroProgress(today: string): DailyPomodoroProgress {
   const state = pomodoroProgressStore.useValue();
-  return state.date === today ? state : { date: today, groups: {}, habits: {} };
+  return state.date === today ? state : emptyProgressForDate(today);
 }
 
 /** Reads today's daily Pomodoro set progress synchronously. */
 export function getTodayPomodoroProgress(today: string): DailyPomodoroProgress {
   const state = pomodoroProgressStore.get();
-  return state.date === today ? state : { date: today, groups: {}, habits: {} };
+  return state.date === today ? state : emptyProgressForDate(today);
 }
 
 /** Map of habitId -> completed Pomodoro sets today (for passing directly to `plan.ts`). */

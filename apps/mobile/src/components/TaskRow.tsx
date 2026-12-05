@@ -290,6 +290,11 @@ export const TaskRow = memo(function TaskRow({
   }, [checked, clearTimers, onComplete, resetFinishing, settleOpacity, task]);
 
   const runFocus = useCallback(() => (onFocus ?? startTaskFocus)(task), [onFocus, startTaskFocus, task]);
+  const { pressBlocked } = sortable;
+  const canCheckPress = useCallback(() => !pressBlocked(), [pressBlocked]);
+  const handleCheckPress = useCallback(() => {
+    if (!pressBlocked()) finish();
+  }, [finish, pressBlocked]);
 
   const lockSwipeAction = useCallback(() => {
     swipeActionLock.current = true;
@@ -567,10 +572,8 @@ export const TaskRow = memo(function TaskRow({
             ) : (
               <Checkbox
                 checked={checked} size={matrix ? 17 : 20} priority={task.priority} label={task.title + ' 완료'}
-                canPress={() => !sortable.pressBlocked()}
-                onPress={() => {
-                  if (!sortable.pressBlocked()) finish();
-                }} />
+                canPress={canCheckPress}
+                onPress={handleCheckPress} />
             )}
           </View>
         </View>

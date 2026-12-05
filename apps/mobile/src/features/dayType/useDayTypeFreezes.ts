@@ -1,14 +1,17 @@
 import { useEffect } from 'react';
 
-import { useHabitActions, type useHabitDetails } from '@/data/habits';
+import { useHabitActions } from '@/data/habits';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
-import { Temporal } from '@/lib/dates';
-import type { Habit } from '@/lib/shared';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { useLogicalTodayKey } from '@/lib/clock';
+import type { Habit, HabitLog } from '@/lib/shared';
 
-import { autoKey, freezePlan, releaseDatesFromAuto } from './model';
-import { dayTypes, kindOfDate, recordAutoFreezes } from './store';
+import { autoKey, type DayKind, dayKindOn, freezePlan, releaseDatesFromAuto, shiftDate } from './model';
+import { dayTypes, recordAutoFreezes } from './store';
 
 const LOOK_BACK_DAYS = 7;
+
+type HabitLogEntry = { logs: readonly HabitLog[]; logsPending?: boolean };
 
 /**
  * Keeps streaks whole across the days a habit sits out: a work-day habit on a day off (and the other way
@@ -16,27 +19,80 @@ const LOOK_BACK_DAYS = 7;
  * any auto-frozen mark (today or a past day) is released cleanly if the owner changes that date's day kind or the
  * habit's schedule back so it is scheduled again. Manual freezes are never touched.
  */
-export function useDayTypeFreezes(habits: Habit[], details: ReturnType<typeof useHabitDetails>, todayIso: string): void {
+export function useDayTypeFreezes(
+  habits: Habit[],
+  details: ReadonlyMap<string, HabitLogEntry>,
+  todayIso?: string,
+): void {
+  const { dayStartHour } = usePersonalPrefs();
+  const logicalTodayIso = useLogicalTodayKey(dayStartHour);
+  const effectiveTodayIso = todayIso ?? logicalTodayIso;
   const meta = useHabitMetaMap();
   const state = dayTypes.useValue();
   const actions = useHabitActions();
   useEffect(() => {
-    if (!habits.length || habits.some((habit) => details.get(habit.id)?.logsPending)) return;
-    const today = Temporal.PlainDate.from(todayIso);
-    const recentDates = Array.from({ length: LOOK_BACK_DAYS }, (_, back) => today.subtract({ days: back }).toString());
-    const releaseDates = releaseDatesFromAuto(recentDates, state.auto, todayIso);
-    const freezeHabits = habits.map((habit) => ({
+    if (!habits.length) return;
+    const dailyHabits = habits.filter((habit) => habit.cadence === 'daily');
+    if (!dailyHabits.length || dailyHabits.some((habit) => details.get(habit.id)?.logsPending)) return;
+
+    const recentDates = Array.from({ length: LOOK_BACK_DAYS }, (_, back) => shiftDate(effectiveTodayIso, -back));
+    const releaseDates = releaseDatesFromAuto(recentDates, state.auto, effectiveTodayIso);
+    const relevantDates = new Set(releaseDates);
+
+    // Build an O(1) Map<log_date, HabitLog> per daily habit restricted to relevant dates instead of O(L) .find() loops.
+    const logsByHabit = new Map<string, Map<string, HabitLog>>();
+    for (const habit of dailyHabits) {
+      const byDate = new Map<string, HabitLog>();
+      for (const log of details.get(habit.id)?.logs ?? []) {
+        if (relevantDates.has(log.log_date)) byDate.set(log.log_date, log);
+      }
+      logsByHabit.set(habit.id, byDate);
+    }
+
+    // Group each habit's own auto-frozen dates (<= today) so release checks never scan O(H × 365).
+    const autoDatesByHabit = new Map<string, Set<string>>();
+    for (const key of state.auto) {
+      const sep = key.indexOf('|');
+      if (sep < 0) continue;
+      const habitId = key.slice(0, sep);
+      const date = key.slice(sep + 1);
+      if (!date || date > effectiveTodayIso) continue;
+      let dates = autoDatesByHabit.get(habitId);
+      if (!dates) {
+        dates = new Set();
+        autoDatesByHabit.set(habitId, dates);
+      }
+      dates.add(date);
+    }
+
+    const freezeHabits = dailyHabits.map((habit) => ({
       id: habit.id, cadence: habit.cadence, start_date: habit.start_date, days: meta[habit.id]?.days, weekdays: meta[habit.id]?.weekdays,
     }));
-    const resolveKind = kindOfDate(state);
-    const logged = (id: string, date: string) => details.get(id)?.logs.find((log) => log.log_date === date)?.status;
+
+    const kindCache = new Map<string, DayKind>();
+    const resolveKind = (date: string): DayKind => {
+      let kind = kindCache.get(date);
+      if (kind === undefined) {
+        kind = dayKindOn(date, state.kinds, state.week, state.custom, state.hiddenBuiltins);
+        kindCache.set(date, kind);
+      }
+      return kind;
+    };
+    const logged = (id: string, date: string) => logsByHabit.get(id)?.get(date)?.status;
     const autoSet = new Set(state.auto);
 
     const { freeze } = freezePlan(freezeHabits, recentDates, resolveKind, logged, autoSet);
-    const { release } = freezePlan(freezeHabits, releaseDates, resolveKind, logged, autoSet);
+    const release: { habitId: string; date: string }[] = [];
+    for (const habit of freezeHabits) {
+      const habitAutoDates = autoDatesByHabit.get(habit.id);
+      if (!habitAutoDates?.size) continue;
+      const plan = freezePlan([habit], [...habitAutoDates], resolveKind, logged, autoSet);
+      for (const item of plan.release) release.push(item);
+    }
+
     if (!freeze.length && !release.length) return;
     for (const mark of freeze) actions.setLog({ habitId: mark.habitId, date: mark.date, status: 'frozen', count: 0 }, false);
     for (const mark of release) actions.setLog({ habitId: mark.habitId, date: mark.date, status: null, count: 0 }, false);
     recordAutoFreezes(freeze.map((mark) => autoKey(mark.habitId, mark.date)), release.map((mark) => autoKey(mark.habitId, mark.date)));
-  }, [habits, details, meta, state, actions, todayIso]);
+  }, [habits, details, meta, state, actions, effectiveTodayIso]);
 }
