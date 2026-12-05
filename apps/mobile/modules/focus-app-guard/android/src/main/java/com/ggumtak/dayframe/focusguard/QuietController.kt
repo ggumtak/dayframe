@@ -103,12 +103,14 @@ internal object QuietController {
   }
 
   /** Until when a focus stretch, a routine run, or today's pending routines keep notifications quiet (0 or past: none). */
-  fun quietUntil(context: Context, now: Long = System.currentTimeMillis()): Long =
-    maxOf(
+  fun quietUntil(context: Context, now: Long = System.currentTimeMillis()): Long {
+    if (RoutineEngine.isOnLongBreak(context)) return 0L
+    return maxOf(
       routineUntil(context, now),
       focusUntil(context).takeIf { it > now } ?: 0L,
       dayQuietUntil(context).takeIf { it > now } ?: 0L,
     )
+  }
 
   /** Whether this controller turned Do Not Disturb on (for the diagnostic log). */
   fun dndEngaged(context: Context): Boolean = prefs(context).getBoolean(KEY_DND, false)

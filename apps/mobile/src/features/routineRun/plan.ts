@@ -9,11 +9,17 @@ export const BREAK_STEP_PREFIX = '__break__:';
 /** Prefix for synthetic long-break steps inserted once cumulative focus time reaches the long-break threshold. */
 export const LONG_BREAK_STEP_PREFIX = '__break__:long:';
 
+/** Prefix for non-habit custom rotation subjects so focus time & partial set progress still reconcile accurately. */
+export const ROTATION_SUBJECT_PREFIX = '__slot__:';
+
 /** True for synthetic break steps (short or long) that must never be checked in or recorded as focus time. */
 export const isBreakStepId = (id: string): boolean => id.startsWith(BREAK_STEP_PREFIX);
 
 /** True for synthetic long-break steps (subset of `isBreakStepId`). */
 export const isLongBreakStepId = (id: string): boolean => id.startsWith(LONG_BREAK_STEP_PREFIX);
+
+/** True for synthetic non-habit rotation subject steps (record focus time + group progress, never habit check-in). */
+export const isSyntheticSlotStepId = (id: string): boolean => id.startsWith(ROTATION_SUBJECT_PREFIX);
 
 /** Maximum alternating focus steps pre-expanded for the native engine (e.g. 8 full cycles for 2 subjects). */
 export const MAX_ROTATION_FOCUS_STEPS = 16;
@@ -60,6 +66,10 @@ export interface ExpandRotationOptions {
   fallbackHabitId: string;
   fallbackApp?: string;
   longBreak?: LongBreakRule;
+  /** Number of already-completed focus slots to skip so resuming runs only the remaining sets. */
+  startSlot?: number;
+  /** Optional prefix used when neither `subject.habitId` nor `fallbackHabitId` is set (`${prefix}${slot}`). */
+  syntheticIdPrefix?: string;
 }
 
 /** What a routine run needs to know about one habit. */
@@ -98,20 +108,27 @@ function expandRotationInternal(
   const restMinutes = typeof opts.rest === 'number' && Number.isInteger(opts.rest)
     ? Math.max(0, Math.min(120, opts.rest))
     : 0;
+  const rawStart = typeof opts.startSlot === 'number' && Number.isFinite(opts.startSlot) && opts.startSlot > 0
+    ? Math.floor(opts.startSlot)
+    : 0;
   const totalFocusSlots = opts.repeatMode === 'cycles'
     ? Math.min(MAX_ROTATION_FOCUS_STEPS, subjects.length * Math.max(1, Math.min(12, Math.round(opts.cycles ?? 1))))
-    : MAX_ROTATION_FOCUS_STEPS;
+    : rawStart + MAX_ROTATION_FOCUS_STEPS;
+  const startSlot = opts.repeatMode === 'cycles' ? Math.min(totalFocusSlots, rawStart) : rawStart;
+  if (startSlot >= totalFocusSlots) return { steps: [], accumulatedFocusMin };
   const rule = resolveLongBreak(opts.longBreak);
   const breakIdPrefix = context?.breakIdPrefix ?? '';
   const hasMoreAfter = context?.hasMoreAfter ?? false;
   const steps: RunStep[] = [];
-  for (let slot = 0; slot < totalFocusSlots; slot += 1) {
+  for (let slot = startSlot; slot < totalFocusSlots; slot += 1) {
     const subject = subjects[slot % subjects.length];
     const cycle = Math.floor(slot / subjects.length) + 1;
     const focusMin = subject.minutes ?? opts.focus;
     const name = cycle > 1 ? `${subject.name} (${cycle}바퀴)` : subject.name;
+    const stepId = subject.habitId
+      ?? (opts.fallbackHabitId || (opts.syntheticIdPrefix ? `${opts.syntheticIdPrefix}${slot}` : ''));
     steps.push({
-      id: subject.habitId ?? opts.fallbackHabitId,
+      id: stepId,
       name,
       app: subject.app ?? (subject.habitId ? '' : (opts.fallbackApp ?? '')),
       seconds: 0,
@@ -170,9 +187,24 @@ function childrenMap(habits: readonly PlanHabit[]): Map<string, PlanHabit[]> {
   return children;
 }
 
-function toRunSteps(habit: PlanHabit): RunStep[] {
+export interface RunPlanOptions {
+  longBreak?: LongBreakRule;
+  /** Completed Pomodoro sets per habitId today; finite Pomodoro habits run only their remaining sets. */
+  completedSetsByHabit?: ReadonlyMap<string, number>;
+  /** Include the starting habit even when already completed today (e.g., explicit swipe-to-focus on a done habit). */
+  includeStartIfDone?: boolean;
+}
+
+function completedSetsFor(habitId: string, options?: RunPlanOptions): number {
+  const raw = options?.completedSetsByHabit?.get(habitId);
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+}
+
+function toRunSteps(habit: PlanHabit, completedSets = 0): RunStep[] {
   const pomodoro = habit.pomodoro ? normalizePomodoro(habit.pomodoro) : null;
   if (pomodoro?.subjects && pomodoro.subjects.length >= 2) {
+    const totalSlots = pomodoro.rounds ? Math.min(MAX_ROTATION_FOCUS_STEPS, pomodoro.subjects.length * pomodoro.rounds) : undefined;
+    const startSlot = totalSlots !== undefined && completedSets >= totalSlots ? 0 : completedSets;
     return expandRotationSteps(pomodoro.subjects, {
       focus: pomodoro.focus,
       rest: pomodoro.rest,
@@ -180,21 +212,29 @@ function toRunSteps(habit: PlanHabit): RunStep[] {
       cycles: pomodoro.rounds,
       fallbackHabitId: habit.id,
       fallbackApp: habit.app,
+      ...(startSlot > 0 ? { startSlot } : {}),
     });
   }
+  if (pomodoro) {
+    const totalRounds = pomodoro.rounds;
+    const remainingRounds = totalRounds !== undefined
+      ? (completedSets > 0 && completedSets < totalRounds ? totalRounds - completedSets : totalRounds)
+      : 0;
+    return [
+      { id: habit.id, name: habit.name, app: habit.app ?? '', seconds: 0, focus: pomodoro.focus * 60, rest: pomodoro.rest * 60, rounds: remainingRounds },
+    ];
+  }
   return [
-    pomodoro
-      ? { id: habit.id, name: habit.name, app: habit.app ?? '', seconds: 0, focus: pomodoro.focus * 60, rest: pomodoro.rest * 60, rounds: pomodoro.rounds ?? 0 }
-      : { id: habit.id, name: habit.name, app: habit.app ?? '', seconds: Math.max(0, Math.round((habit.minutes ?? 0) * 60)) },
+    { id: habit.id, name: habit.name, app: habit.app ?? '', seconds: Math.max(0, Math.round((habit.minutes ?? 0) * 60)) },
   ];
 }
 
-function planOpenHabits(openHabits: readonly PlanHabit[], options?: { longBreak?: LongBreakRule }): RunStep[] {
+function planOpenHabits(openHabits: readonly PlanHabit[], options?: RunPlanOptions): RunStep[] {
   const rule = resolveLongBreak(options?.longBreak);
   if (!rule) {
     const steps: RunStep[] = [];
     for (const habit of openHabits) {
-      steps.push(...toRunSteps(habit));
+      steps.push(...toRunSteps(habit, completedSetsFor(habit.id, options)));
     }
     return steps;
   }
@@ -205,8 +245,11 @@ function planOpenHabits(openHabits: readonly PlanHabit[], options?: { longBreak?
     const habit = openHabits[idx];
     const hasMoreAfter = idx < openHabits.length - 1;
     const pomodoro = habit.pomodoro ? normalizePomodoro(habit.pomodoro) : null;
+    const completedSets = completedSetsFor(habit.id, options);
 
     if (pomodoro?.subjects && pomodoro.subjects.length >= 2) {
+      const totalSlots = pomodoro.rounds ? Math.min(MAX_ROTATION_FOCUS_STEPS, pomodoro.subjects.length * pomodoro.rounds) : undefined;
+      const startSlot = totalSlots !== undefined && completedSets >= totalSlots ? 0 : completedSets;
       const expanded = expandRotationInternal(
         pomodoro.subjects,
         {
@@ -217,6 +260,7 @@ function planOpenHabits(openHabits: readonly PlanHabit[], options?: { longBreak?
           fallbackHabitId: habit.id,
           fallbackApp: habit.app,
           longBreak: options?.longBreak,
+          ...(startSlot > 0 ? { startSlot } : {}),
         },
         { accumulatedFocusMin, hasMoreAfter, breakIdPrefix: `all-${idx}-` },
       );
@@ -227,8 +271,9 @@ function planOpenHabits(openHabits: readonly PlanHabit[], options?: { longBreak?
 
     if (pomodoro && pomodoro.rounds !== undefined) {
       const totalRounds = pomodoro.rounds;
+      const startRound = completedSets > 0 && completedSets < totalRounds ? completedSets : 0;
       const countsForBudget = pomodoro.focus >= MIN_FOCUS_BLOCK_MINUTES;
-      for (let r = 0; r < totalRounds; r += 1) {
+      for (let r = startRound; r < totalRounds; r += 1) {
         steps.push({
           id: habit.id,
           name: totalRounds > 1 ? `${habit.name} (${r + 1}/${totalRounds})` : habit.name,
@@ -307,7 +352,7 @@ function planOpenHabits(openHabits: readonly PlanHabit[], options?: { longBreak?
  * it, and so on down the chain. Habits that are not open today are passed over, but the chain goes on through
  * them. Where several habits follow the same one, they are taken in the order given.
  */
-export function runSteps(startId: string, habits: readonly PlanHabit[], options?: { longBreak?: LongBreakRule }): RunStep[] {
+export function runSteps(startId: string, habits: readonly PlanHabit[], options?: RunPlanOptions): RunStep[] {
   const byId = new Map(habits.map((habit) => [habit.id, habit]));
   const children = childrenMap(habits);
   const openHabits: PlanHabit[] = [];
@@ -316,7 +361,7 @@ export function runSteps(startId: string, habits: readonly PlanHabit[], options?
     const habit = byId.get(id);
     if (!habit || seen.has(id)) return;
     seen.add(id);
-    if (habit.open) openHabits.push(habit);
+    if (habit.open || (options?.includeStartIfDone && id === startId)) openHabits.push(habit);
     for (const next of children.get(id) ?? []) visit(next.id);
   };
   visit(startId);
@@ -327,7 +372,7 @@ export function runSteps(startId: string, habits: readonly PlanHabit[], options?
  * All open habits today in display order as a single continuous run (deduplicated by id).
  * Used for "오늘 남은 루틴 모두 연속 실행".
  */
-export function allOpenRunSteps(habits: readonly PlanHabit[], options?: { longBreak?: LongBreakRule }): RunStep[] {
+export function allOpenRunSteps(habits: readonly PlanHabit[], options?: RunPlanOptions): RunStep[] {
   const openHabits: PlanHabit[] = [];
   const seen = new Set<string>();
   for (const habit of habits) {

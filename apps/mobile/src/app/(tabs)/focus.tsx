@@ -15,6 +15,7 @@ import { useDeleteFocus, useFocusSessions } from '@/data/focus';
 import { periodProgress, useHabitActions, useHabitLogs, useHabits } from '@/data/habits';
 import { bySchedule, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { BreakIdeasCard, BreakIdeasSheet } from '@/features/breakIdeas/BreakIdeas';
+import { resolveHabitFocusLaunch, resolveTaskFocusLaunch } from '@/features/focus/focusLaunch';
 import { MinuteControl } from '@/features/focus/MinuteControl';
 import { MIN_RECORD_SECONDS } from '@/features/focus/model';
 import {
@@ -24,8 +25,10 @@ import { useFocusRuntime } from '@/features/focus/runtime';
 import { checkInLabel, checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { dayMet, logsByDate } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
+import { getHabitMetaMap } from '@/features/habits/habitMeta';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { getHabitProgressToday, habitPlannedTotalSets } from '@/features/routineRun/pomodoroProgress';
 import { RoutineBar } from '@/features/routineRun/RoutineBar';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -273,7 +276,7 @@ export default function Focus() {
     return () => setFabHidden(false);
   }, [isFocused, running, setFabHidden]);
 
-  // Arriving from a task or habit attaches it (with session-local duration & optional 1-tap autostart).
+  // Arriving from a task or habit attaches it (honoring configured timer duration or Pomodoro settings & remaining sets).
   const link = [
     params.taskId ? 'task:' + params.taskId : params.habitId ? 'habit:' + params.habitId : '',
     params.duration ?? '',
@@ -285,14 +288,47 @@ export default function Focus() {
     if (link === appliedLinkRef.current) return;
     appliedLinkRef.current = link;
     if (!params.taskId && !params.habitId && !params.duration && !params.autostart) return;
-    const mins = params.duration ? Number(params.duration) : null;
+    const autoStart = params.autostart === '1' || params.autostart === 'true';
+    const paramMins = params.duration ? Number(params.duration) : null;
+    const validParamMins = paramMins !== null && Number.isFinite(paramMins) && paramMins > 0 ? paramMins : null;
+
+    if (params.habitId) {
+      const habit = habits?.find((item) => item.id === params.habitId);
+      const info = getHabitMetaMap()[params.habitId];
+      const todayDate = logicalToday(habit?.timezone ?? timeZone, personalPrefs.dayStartHour).toString();
+      const totalSets = habitPlannedTotalSets(info?.pomodoro);
+      const completed = getHabitProgressToday(todayDate, params.habitId, totalSets)?.completedSets ?? 0;
+      const launch = resolveHabitFocusLaunch(info, completed);
+      const fallbackLaunch = launch.minutes === null && validParamMins !== null
+        ? { mode: 'timer' as FocusMode, minutes: validParamMins }
+        : { mode: launch.mode, minutes: launch.minutes };
+      startFor({
+        habitId: params.habitId,
+        title: habit?.name,
+        mode: fallbackLaunch.mode,
+        minutes: fallbackLaunch.minutes,
+        shortBreakMinutes: launch.shortBreakMinutes,
+        targetRounds: launch.remainingSets,
+        totalRounds: launch.totalSets,
+        autoStart,
+      });
+      if (autoStart && launch.resumedFromSets > 0 && launch.remainingSets !== null && launch.totalSets !== null) {
+        const label = habit?.name ? `‘${habit.name}’ ` : '';
+        showToast(`${label}남은 ${launch.remainingSets}세트 이어서 집중해요 (${launch.resumedFromSets}/${launch.totalSets}세트 완료).`);
+      }
+      return;
+    }
+
+    const linkedTaskObj = params.taskId ? byId.get(params.taskId) : undefined;
+    const taskLaunch = resolveTaskFocusLaunch({ duration_minutes: validParamMins ?? linkedTaskObj?.duration_minutes ?? null });
     startFor({
       taskId: params.taskId ?? null,
-      habitId: params.habitId ?? null,
-      minutes: mins !== null && Number.isFinite(mins) ? mins : null,
-      autoStart: params.autostart === '1' || params.autostart === 'true',
+      title: linkedTaskObj?.title,
+      mode: taskLaunch.mode,
+      minutes: taskLaunch.minutes,
+      autoStart,
     });
-  }, [link, params.taskId, params.habitId, params.duration, params.autostart, startFor]);
+  }, [byId, habits, link, params.taskId, params.habitId, params.duration, params.autostart, personalPrefs.dayStartHour, startFor, timeZone]);
 
   const weekly = useMemo(
     () => weeklyFocusStats(sessions ?? [], day, timeZone, personalPrefs.dayStartHour),
@@ -376,16 +412,21 @@ export default function Focus() {
     if (item.kind === 'task') {
       setTarget({ kind: 'task', id: item.task.id });
       if (!running) {
-        if (prefs.mode !== 'stopwatch' && item.task.duration_minutes && item.task.duration_minutes <= FOCUS_LIMITS.focus.max) {
-          // Keep task duration session-local so it never overwrites the user's persisted Pomodoro/timer defaults.
-          setDurationOverride(item.task.duration_minutes);
-        } else {
-          setDurationOverride(null);
-        }
+        const launch = resolveTaskFocusLaunch(item.task);
+        if (launch.mode) setFocusPrefs({ mode: launch.mode });
+        setDurationOverride(launch.minutes);
       }
     } else {
       setTarget({ kind: 'habit', id: item.habit.id });
-      if (!running) setDurationOverride(null);
+      if (!running) {
+        const info = getHabitMetaMap()[item.habit.id];
+        const todayDate = logicalToday(item.habit.timezone, personalPrefs.dayStartHour).toString();
+        const totalSets = habitPlannedTotalSets(info?.pomodoro);
+        const completed = getHabitProgressToday(todayDate, item.habit.id, totalSets)?.completedSets ?? 0;
+        const launch = resolveHabitFocusLaunch(info, completed);
+        if (launch.mode) setFocusPrefs({ mode: launch.mode });
+        setDurationOverride(launch.minutes);
+      }
     }
     closePicking();
   };

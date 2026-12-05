@@ -23,6 +23,8 @@ internal data class RoutineStep(
   val focus: Long = 0L, val rest: Long = 0L, val rounds: Int = 0,
 ) {
   val pomodoro get() = focus > 0L
+  val isBreakStep get() = id.startsWith("__break__:")
+  val isLongBreakStep get() = id.startsWith("__break__:long:")
 }
 
 /**
@@ -116,18 +118,30 @@ internal object RoutineEngine {
    */
   fun isArmed(context: Context, now: Long = System.currentTimeMillis()): Boolean = now < armedUntil(context)
 
-  /** Until when the run in progress closes apps (0: no run, or paused: the owner needs the phone for something else). */
+  /** True while the active routine run is on a synthetic long-break step (`__break__:long:...`). */
+  fun isOnLongBreak(context: Context): Boolean =
+    isActive(context) && current()?.isLongBreakStep == true
+
+  /** Until when the run in progress closes apps (0: no run, paused, or on a long break). */
   fun armedUntil(context: Context): Long =
-    if (isActive(context) && pausedAt == 0L) GuardRules.runArmedUntil(startedAt, endsAt) else 0L
+    if (isActive(context) && pausedAt == 0L && current()?.isLongBreakStep != true) {
+      GuardRules.runArmedUntil(startedAt, endsAt)
+    } else {
+      0L
+    }
 
   /**
-   * Until when the run keeps notifications quiet: while it closes apps; while paused only with 휴식 · 일시정지 중에도
-   * 숨기기 (`spanPauses`), and then at most until the pause runs out.
+   * Until when the run keeps notifications quiet: while it closes apps; long breaks always release DND/quiet;
+   * short breaks and pauses stay quiet only with 휴식 · 일시정지 중에도 숨기기 (`spanPauses`).
    */
   fun quietUntil(context: Context, spanPauses: Boolean): Long {
     if (!isActive(context)) return 0L
-    // A 뽀모도로 routine's break follows the same switch as the focus tab's breaks (apps stay closed meanwhile).
-    if (pausedAt == 0L) return if (resting && current()?.pomodoro == true && !spanPauses) 0L else armedUntil(context)
+    val step = current() ?: return 0L
+    if (step.isLongBreakStep) return 0L
+    if (pausedAt == 0L) {
+      val onShortBreak = (resting && step.pomodoro) || step.isBreakStep
+      return if (onShortBreak && !spanPauses) 0L else armedUntil(context)
+    }
     return if (spanPauses) pausedAt + GuardRules.ROUTINE_PAUSE_MS else 0L
   }
 

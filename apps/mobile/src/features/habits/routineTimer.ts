@@ -75,32 +75,47 @@ function longBreakFields(
 }
 
 /** Pre-fills the step timer (paused, ready to start) when the habit has a duration or 뽀모도로 configured. */
-export function defaultTimerFor(meta?: TimerMeta, options?: { longBreak?: LongBreakRule }): TimerMode | null {
+export function defaultTimerFor(
+  meta?: TimerMeta,
+  options?: { longBreak?: LongBreakRule; startRound?: number; startSlot?: number },
+): TimerMode | null {
   const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
   if (pomodoro) {
     const focusSeconds = pomodoro.focus * 60;
     const longBreak = longBreakFields(focusSeconds, options?.longBreak);
     if (pomodoro.subjects && pomodoro.subjects.length >= 2) {
+      const subjectCount = pomodoro.subjects.length;
+      const totalSlots = pomodoro.rounds ? subjectCount * pomodoro.rounds : undefined;
+      const rawSlot = typeof options?.startSlot === 'number' && Number.isFinite(options.startSlot) && options.startSlot > 0
+        ? Math.floor(options.startSlot)
+        : 0;
+      const startSlot = totalSlots !== undefined && rawSlot >= totalSlots ? 0 : rawSlot;
+      const subjectIndex = startSlot % subjectCount;
+      const cycle = Math.floor(startSlot / subjectCount) + 1;
       return {
         kind: 'pomodoro',
         focusSeconds,
         restSeconds: pomodoro.rest * 60,
         phase: 'focus',
-        round: 1,
+        round: startSlot + 1,
         subjects: pomodoro.subjects,
-        subjectIndex: 0,
-        cycle: 1,
+        subjectIndex,
+        cycle,
         ...(pomodoro.rounds ? { cycles: pomodoro.rounds } : {}),
         ...longBreak,
       };
     }
+    const rawRound = typeof options?.startRound === 'number' && Number.isFinite(options.startRound) && options.startRound >= 1
+      ? Math.floor(options.startRound)
+      : 1;
+    const startRound = pomodoro.rounds && rawRound > pomodoro.rounds ? 1 : rawRound;
     return {
       kind: 'pomodoro',
       focusSeconds,
       restSeconds: pomodoro.rest * 60,
       ...(pomodoro.rounds ? { rounds: pomodoro.rounds } : {}),
       phase: 'focus',
-      round: 1,
+      round: startRound,
       ...longBreak,
     };
   }
@@ -118,6 +133,7 @@ export function rotationTimerFor(config: {
   repeatMode: 'loop' | 'cycles';
   cycles?: number;
   longBreak?: LongBreakRule;
+  startSlot?: number;
 }): TimerMode | null {
   const cycles = config.repeatMode === 'cycles'
     ? Math.max(1, Math.min(12, Math.round(config.cycles ?? 1)))
@@ -131,7 +147,10 @@ export function rotationTimerFor(config: {
         subjects: [...config.items],
       },
     },
-    config.longBreak ? { longBreak: config.longBreak } : undefined,
+    {
+      ...(config.longBreak ? { longBreak: config.longBreak } : {}),
+      ...(config.startSlot ? { startSlot: config.startSlot } : {}),
+    },
   );
   return hasRotationSubjects(mode) ? mode : null;
 }

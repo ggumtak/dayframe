@@ -11,16 +11,22 @@ import { habitOrder, orderByIds } from '@/features/habits/habitOrder';
 import { habitDisplayOrder } from '@/features/habits/layout';
 import { habitDayStatus } from '@/features/habits/schedule';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
-import { logicalToday } from '@/lib/dates';
+import { recordStorage } from '@/features/sync/storage';
+import { deviceTimeZone, logicalToday } from '@/lib/dates';
+import { registerAccountStoreReset } from '@/lib/localStore';
 import type { Habit, HabitLog } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import guard from '../../../modules/focus-app-guard';
-import type { PomodoroSubject } from './durations';
+import { normalizePomodoroSubjects, type PomodoroSubject } from './durations';
 import {
   allOpenRunSteps, expandRotationSteps, IDLE_RUN, isBreakStepId, isLongBreakStepId, type LongBreakRule, parseRunState,
-  type PlanHabit, runClockSeconds, type RunState, runSteps, type RunStep,
+  type PlanHabit, ROTATION_SUBJECT_PREFIX, runClockSeconds, type RunPlanOptions, type RunState, runSteps, type RunStep,
 } from './plan';
+import {
+  buildStopSummaryToast, clearGroupProgress, getCompletedSetsByHabit, getGroupProgressToday, getTodayPomodoroProgress,
+  groupPlannedByItem, groupPlannedTotalSlots, habitPlannedTotalSets, rotationItemKey,
+} from './pomodoroProgress';
 import type { PomodoroRotationGroup } from './rotationsModel';
 import { routineApps } from './store';
 
@@ -31,6 +37,99 @@ const DEFAULT_LONG_BREAK: LongBreakRule = {
   roundsBeforeLongBreak: defaultFocusPrefs.roundsBeforeLongBreak,
 };
 
+/** Persisted active-run context so `useRoutineReconcile` can attribute completed slots even after process restart. */
+export const ACTIVE_RUN_META_KEY = 'dayframe-routine-active-meta-v1';
+
+export interface ActiveRunStepMeta {
+  slotIndex?: number;
+  itemKey?: string;
+  stepId: string;
+  habitId?: string;
+  totalSetsForHabit?: number;
+  isFinalSetForHabit?: boolean;
+}
+
+export interface ActiveRunMeta {
+  kind: 'rotation' | 'routine';
+  groupId?: string;
+  groupName?: string;
+  groupTotalSlots?: number | null;
+  groupTotalByItem?: Record<string, number>;
+  /** Slots already completed in the rotation group before this run started (used for accurate stop toast). */
+  groupStartOffset?: number;
+  startedDate: string;
+  focusSteps: ActiveRunStepMeta[];
+  consumedFocusSteps: number;
+}
+
+let activeRunMeta: ActiveRunMeta | null = null;
+let activeRunMetaLoaded = false;
+
+registerAccountStoreReset(() => {
+  activeRunMeta = null;
+  activeRunMetaLoaded = true;
+  return recordStorage.removeItem(ACTIVE_RUN_META_KEY);
+});
+
+function parseActiveRunMeta(raw: string | null | undefined): ActiveRunMeta | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<ActiveRunMeta> | null;
+    if (!parsed || (parsed.kind !== 'rotation' && parsed.kind !== 'routine') || !Array.isArray(parsed.focusSteps)) {
+      return null;
+    }
+    const focusSteps: ActiveRunStepMeta[] = parsed.focusSteps
+      .filter((step): step is ActiveRunStepMeta => !!step && typeof step === 'object' && typeof step.stepId === 'string')
+      .map((step) => ({
+        stepId: step.stepId,
+        ...(typeof step.slotIndex === 'number' ? { slotIndex: step.slotIndex } : {}),
+        ...(typeof step.itemKey === 'string' ? { itemKey: step.itemKey } : {}),
+        ...(typeof step.habitId === 'string' ? { habitId: step.habitId } : {}),
+        ...(typeof step.totalSetsForHabit === 'number' ? { totalSetsForHabit: step.totalSetsForHabit } : {}),
+        ...(typeof step.isFinalSetForHabit === 'boolean' ? { isFinalSetForHabit: step.isFinalSetForHabit } : {}),
+      }));
+    return {
+      kind: parsed.kind,
+      ...(typeof parsed.groupId === 'string' ? { groupId: parsed.groupId } : {}),
+      ...(typeof parsed.groupName === 'string' ? { groupName: parsed.groupName } : {}),
+      ...(parsed.groupTotalSlots === null || typeof parsed.groupTotalSlots === 'number'
+        ? { groupTotalSlots: parsed.groupTotalSlots }
+        : {}),
+      ...(parsed.groupTotalByItem && typeof parsed.groupTotalByItem === 'object'
+        ? { groupTotalByItem: parsed.groupTotalByItem }
+        : {}),
+      ...(typeof parsed.groupStartOffset === 'number' ? { groupStartOffset: parsed.groupStartOffset } : {}),
+      startedDate: typeof parsed.startedDate === 'string' ? parsed.startedDate : '',
+      focusSteps,
+      consumedFocusSteps: typeof parsed.consumedFocusSteps === 'number' && parsed.consumedFocusSteps >= 0
+        ? Math.floor(parsed.consumedFocusSteps)
+        : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function loadActiveRunMeta(): Promise<ActiveRunMeta | null> {
+  if (activeRunMetaLoaded) return activeRunMeta;
+  const raw = await recordStorage.getItem(ACTIVE_RUN_META_KEY).catch(() => null);
+  if (!activeRunMetaLoaded) {
+    activeRunMeta = parseActiveRunMeta(raw);
+    activeRunMetaLoaded = true;
+  }
+  return activeRunMeta;
+}
+
+export function saveActiveRunMeta(next: ActiveRunMeta | null): void {
+  activeRunMeta = next;
+  activeRunMetaLoaded = true;
+  if (next) {
+    recordStorage.setItem(ACTIVE_RUN_META_KEY, JSON.stringify(next)).catch(() => {});
+  } else {
+    recordStorage.removeItem(ACTIVE_RUN_META_KEY).catch(() => {});
+  }
+}
+
 /** True on an APK that has the routine engine (2.2.0 and later). */
 export const routineRunsAvailable = (): boolean => !!guard?.routineStart;
 
@@ -38,6 +137,11 @@ let state: RunState = IDLE_RUN;
 let activeSteps: RunStep[] = [];
 const syncedAtByState = new WeakMap<RunState, number>();
 const listeners = new Set<() => void>();
+
+export const isRoutineRunActive = (): boolean => state.active;
+
+const todayKeyNow = (): string =>
+  logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString();
 
 /** Reads the engine again; called when it says something changed and whenever the app comes back in front. */
 export function refreshRun(): void {
@@ -164,8 +268,42 @@ export function planHabits(): PlanHabit[] {
   });
 }
 
-export function stepsFrom(habitId: string, longBreak?: LongBreakRule): RunStep[] {
-  return runSteps(habitId, planHabits(), longBreak ? { longBreak } : undefined);
+function buildRoutineRunMeta(steps: readonly RunStep[], habits: readonly PlanHabit[], startedDate: string): ActiveRunMeta {
+  const byId = new Map(habits.map((habit) => [habit.id, habit]));
+  const focusStepsRaw = steps.filter((step) => !isBreakStepId(step.id));
+  const lastIndexByHabit = new Map<string, number>();
+  focusStepsRaw.forEach((step, idx) => {
+    lastIndexByHabit.set(step.id, idx);
+  });
+  const focusSteps: ActiveRunStepMeta[] = focusStepsRaw.map((step, idx) => {
+    const habit = byId.get(step.id);
+    const totalSets = habit ? habitPlannedTotalSets(habit.pomodoro) : null;
+    const isMultiSet = totalSets !== null && totalSets > 1;
+    return {
+      stepId: step.id,
+      habitId: step.id,
+      ...(isMultiSet ? { totalSetsForHabit: totalSets, isFinalSetForHabit: lastIndexByHabit.get(step.id) === idx } : {}),
+    };
+  });
+  return {
+    kind: 'routine',
+    startedDate,
+    focusSteps,
+    consumedFocusSteps: 0,
+  };
+}
+
+export function stepsFrom(
+  habitId: string,
+  longBreak?: LongBreakRule,
+  extra?: Pick<RunPlanOptions, 'completedSetsByHabit' | 'includeStartIfDone'>,
+): RunStep[] {
+  const completedSetsByHabit = extra?.completedSetsByHabit ?? getCompletedSetsByHabit(todayKeyNow());
+  return runSteps(habitId, planHabits(), {
+    ...(longBreak ? { longBreak } : {}),
+    completedSetsByHabit,
+    ...(extra?.includeStartIfDone ? { includeStartIfDone: true } : {}),
+  });
 }
 
 /** Resolves `run` inside `activeSteps`, preferring `run.index` so repeated habit IDs across rotation cycles match exactly. */
@@ -191,7 +329,7 @@ export function queuedRoutineIds(run: RunState): Set<string> {
   return ids;
 }
 
-function launchRunSteps(steps: RunStep[]): boolean {
+function launchRunSteps(steps: RunStep[], meta: ActiveRunMeta | null = null): boolean {
   if (!guard?.routineStart) {
     showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
     return false;
@@ -203,9 +341,11 @@ function launchRunSteps(steps: RunStep[]): boolean {
   followAllowedApps();
   try {
     activeSteps = steps;
+    saveActiveRunMeta(meta);
     guard.routineStart(JSON.stringify(steps), allowedPackages());
   } catch {
     activeSteps = [];
+    saveActiveRunMeta(null);
     showToast('루틴을 시작하지 못했어요.', { tone: 'error' });
     return false;
   }
@@ -219,12 +359,33 @@ function launchRunSteps(steps: RunStep[]): boolean {
 }
 
 /** Starts a run at `habitId`. False, with a message on screen, when nothing could be started. */
-export function startRoutineRun(habitId: string, longBreak: LongBreakRule = DEFAULT_LONG_BREAK): boolean {
+export function startRoutineRun(
+  habitId: string,
+  longBreak: LongBreakRule = DEFAULT_LONG_BREAK,
+  options?: { includeStartIfDone?: boolean },
+): boolean {
   if (!guard?.routineStart) {
     showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
     return false;
   }
-  return launchRunSteps(stepsFrom(habitId, longBreak));
+  const today = todayKeyNow();
+  const habits = planHabits();
+  const completedSetsByHabit = getCompletedSetsByHabit(today);
+  const steps = runSteps(habitId, habits, {
+    longBreak,
+    completedSetsByHabit,
+    ...(options?.includeStartIfDone ? { includeStartIfDone: true } : {}),
+  });
+  const ok = launchRunSteps(steps, buildRoutineRunMeta(steps, habits, today));
+  if (ok) {
+    const startHabit = habits.find((item) => item.id === habitId);
+    const totalSets = startHabit ? habitPlannedTotalSets(startHabit.pomodoro) : null;
+    const completed = completedSetsByHabit.get(habitId) ?? 0;
+    if (startHabit && totalSets !== null && completed > 0 && completed < totalSets) {
+      showToast(`‘${startHabit.name}’ 남은 ${totalSets - completed}세트 이어서 시작해요 (${completed}/${totalSets}세트 완료).`);
+    }
+  }
+  return ok;
 }
 
 /** Starts all open routines today in display order as one continuous native run. */
@@ -233,7 +394,11 @@ export function startAllOpenRoutines(longBreak: LongBreakRule = DEFAULT_LONG_BRE
     showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
     return false;
   }
-  return launchRunSteps(allOpenRunSteps(planHabits(), { longBreak }));
+  const today = todayKeyNow();
+  const habits = planHabits();
+  const completedSetsByHabit = getCompletedSetsByHabit(today);
+  const steps = allOpenRunSteps(habits, { longBreak, completedSetsByHabit });
+  return launchRunSteps(steps, buildRoutineRunMeta(steps, habits, today));
 }
 
 export interface CustomRotationRunOptions {
@@ -243,6 +408,9 @@ export interface CustomRotationRunOptions {
   cycles?: number;
   fallbackHabitId?: string;
   longBreak?: LongBreakRule;
+  startSlot?: number;
+  syntheticIdPrefix?: string;
+  runMeta?: ActiveRunMeta | null;
 }
 
 /** Starts an interleaved Pomodoro rotation run across 2+ subjects or habits in the native engine. */
@@ -267,23 +435,81 @@ export function startCustomRotationRun(
     cycles: opts.cycles,
     fallbackHabitId: opts.fallbackHabitId ?? '',
     longBreak: opts.longBreak ?? DEFAULT_LONG_BREAK,
+    ...(opts.startSlot ? { startSlot: opts.startSlot } : {}),
+    ...(opts.syntheticIdPrefix ? { syntheticIdPrefix: opts.syntheticIdPrefix } : {}),
   });
   if (!steps.length) {
     showToast('번갈아 실행할 과목을 2개 이상 선택해 주세요.');
     return false;
   }
-  return launchRunSteps(steps);
+  return launchRunSteps(steps, opts.runMeta ?? null);
 }
 
-/** Starts a saved interleaved Pomodoro rotation group in the native engine. */
+/** Starts a saved interleaved Pomodoro rotation group in the native engine, resuming from any remaining sets today. */
 export function startRotationRun(group: PomodoroRotationGroup, longBreak?: LongBreakRule): boolean {
-  return startCustomRotationRun(group.items, {
+  const today = todayKeyNow();
+  const subjects = normalizePomodoroSubjects(group.items);
+  if (subjects.length < 2) {
+    showToast('번갈아 실행할 과목을 2개 이상 선택해 주세요.');
+    return false;
+  }
+  let progress = getGroupProgressToday(today, group);
+  if (group.repeatMode === 'cycles' && progress.isComplete) {
+    const linkedIds = subjects.flatMap((item) => (item.habitId ? [item.habitId] : []));
+    clearGroupProgress(today, group.id, linkedIds);
+    progress = getGroupProgressToday(today, group);
+  }
+  const startSlot = progress.completedSlots;
+  const totalSlots = groupPlannedTotalSlots(group);
+  const totalByItem = groupPlannedByItem(group);
+  const syntheticIdPrefix = `${ROTATION_SUBJECT_PREFIX}${group.id}:`;
+
+  // Pre-compute step metadata aligned 1:1 with the emitted non-break focus steps.
+  const endSlot = totalSlots !== null ? totalSlots : startSlot + 16;
+  const runningItemCounts: Record<string, number> = { ...progress.completedByItem };
+  const focusSteps: ActiveRunStepMeta[] = [];
+  for (let slot = startSlot; slot < endSlot; slot += 1) {
+    const subject = subjects[slot % subjects.length];
+    const itemKey = rotationItemKey(subject);
+    const stepId = subject.habitId ?? `${syntheticIdPrefix}${slot}`;
+    const itemTarget = totalByItem?.[itemKey];
+    runningItemCounts[itemKey] = (runningItemCounts[itemKey] ?? 0) + 1;
+    const isFinal = itemTarget !== undefined ? runningItemCounts[itemKey] >= itemTarget : true;
+    focusSteps.push({
+      slotIndex: slot,
+      itemKey,
+      stepId,
+      ...(subject.habitId ? { habitId: subject.habitId } : {}),
+      ...(itemTarget !== undefined && itemTarget > 1 ? { totalSetsForHabit: itemTarget, isFinalSetForHabit: isFinal } : {}),
+    });
+  }
+
+  const runMeta: ActiveRunMeta = {
+    kind: 'rotation',
+    groupId: group.id,
+    groupName: group.name,
+    groupTotalSlots: totalSlots,
+    ...(totalByItem ? { groupTotalByItem: totalByItem } : {}),
+    groupStartOffset: startSlot,
+    startedDate: today,
+    focusSteps,
+    consumedFocusSteps: 0,
+  };
+
+  const ok = startCustomRotationRun(group.items, {
     focus: group.focus,
     rest: group.rest,
     repeatMode: group.repeatMode,
     cycles: group.cycles,
     longBreak,
+    startSlot,
+    syntheticIdPrefix,
+    runMeta,
   });
+  if (ok && startSlot > 0 && totalSlots !== null) {
+    showToast(`‘${group.name}’ 남은 ${totalSlots - startSlot}세트 이어서 시작해요 (오늘 ${startSlot}/${totalSlots}세트 완료).`);
+  }
+  return ok;
 }
 
 /**
@@ -320,6 +546,13 @@ export function appendRoutineRun(habitId: string, longBreak: LongBreakRule = DEF
   } else if (currentIdx >= 0) {
     activeSteps = [...activeSteps, ...toAdd];
   }
+  if (activeRunMeta) {
+    const addedMeta = buildRoutineRunMeta(toAdd, planHabits(), activeRunMeta.startedDate).focusSteps;
+    saveActiveRunMeta({
+      ...activeRunMeta,
+      focusSteps: [...activeRunMeta.focusSteps, ...addedMeta],
+    });
+  }
   refreshRun();
   if (prevTotal > 0 && state.active && state.total === prevTotal) {
     showToast('이미 이어서 실행할 목록에 들어 있어요.');
@@ -334,8 +567,12 @@ export function appendRoutineRun(habitId: string, longBreak: LongBreakRule = DEF
  * Switches immediately to `habitId` (and its chain) without ending the run first, so Do Not Disturb / quiet mode
  * stays continuously active across the transition.
  */
-export function switchRoutineRun(habitId: string, longBreak?: LongBreakRule): boolean {
-  return startRoutineRun(habitId, longBreak);
+export function switchRoutineRun(
+  habitId: string,
+  longBreak?: LongBreakRule,
+  options?: { includeStartIfDone?: boolean },
+): boolean {
+  return startRoutineRun(habitId, longBreak, options);
 }
 
 export function finishRunStep(): void {
@@ -353,6 +590,16 @@ export function skipRunStep(run: RunState): void {
   const remaining = knownIdx >= 0
     ? activeSteps.slice(knownIdx + 1)
     : (isBreakStepId(run.id) ? [] : stepsFrom(run.id).slice(1));
+  if (!isBreakStepId(run.id) && activeRunMeta) {
+    const nextIdx = activeRunMeta.focusSteps.findIndex(
+      (step, idx) => idx >= activeRunMeta!.consumedFocusSteps && step.stepId === run.id,
+    );
+    if (nextIdx >= 0) {
+      const nextFocusSteps = [...activeRunMeta.focusSteps];
+      nextFocusSteps.splice(nextIdx, 1);
+      saveActiveRunMeta({ ...activeRunMeta, focusSteps: nextFocusSteps });
+    }
+  }
   try {
     if (remaining.length > 0 && guard?.routineStart) {
       activeSteps = remaining;
@@ -370,9 +617,43 @@ export function skipRunStep(run: RunState): void {
 }
 
 export function stopRoutineRun(): void {
+  const prevRun = state;
+  const prevSteps = activeSteps;
+  const metaSnap = activeRunMeta;
   activeSteps = [];
+  // Keep `activeRunMeta` intact until `useRoutineReconcile` drains any just-finished steps so nothing is lost.
   try { guard?.routineStop?.(); } catch { /* Nothing to stop. */ }
   refreshRun();
+
+  if (!prevRun.active || !metaSnap) return;
+  const today = metaSnap.startedDate || todayKeyNow();
+  const progress = getTodayPomodoroProgress(today);
+  const completedFocusInRun = prevSteps.length > 0 && prevRun.index > 0
+    ? prevSteps.slice(0, Math.min(prevRun.index, prevSteps.length)).filter((step) => !isBreakStepId(step.id)).length
+    : 0;
+
+  if (metaSnap.kind === 'rotation' && metaSnap.groupId) {
+    const storedSlots = progress.groups[metaSnap.groupId]?.completedSlots ?? 0;
+    const completedNow = Math.max(storedSlots, (metaSnap.groupStartOffset ?? 0) + completedFocusInRun);
+    const total = metaSnap.groupTotalSlots ?? null;
+    const remaining = total !== null ? Math.max(0, total - completedNow) : null;
+    const summary = buildStopSummaryToast(completedNow, remaining);
+    if (summary) showToast(summary);
+    return;
+  }
+
+  if (metaSnap.kind === 'routine' && !isBreakStepId(prevRun.id)) {
+    const stepMeta = metaSnap.focusSteps.find((step) => step.stepId === prevRun.id);
+    if (stepMeta?.totalSetsForHabit && stepMeta.totalSetsForHabit > 1) {
+      const stored = progress.habits[prevRun.id]?.completedSets ?? 0;
+      const doneInRunForHabit = prevSteps.slice(0, Math.min(prevRun.index, prevSteps.length))
+        .filter((step) => step.id === prevRun.id).length;
+      const completedNow = Math.min(stepMeta.totalSetsForHabit, Math.max(stored, doneInRunForHabit));
+      const remaining = Math.max(0, stepMeta.totalSetsForHabit - completedNow);
+      const summary = buildStopSummaryToast(completedNow, remaining);
+      if (summary) showToast(summary);
+    }
+  }
 }
 
 /** True on an APK whose routine engine can pause. */

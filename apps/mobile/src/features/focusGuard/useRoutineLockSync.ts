@@ -80,7 +80,7 @@ export function useRoutineLockSync(onLongBreak: boolean): void {
       quietWanted:
         personalPrefs.focusQuiet !== 'off'
         && personalPrefs.focusQuietUntilRoutinesDone
-        && !(onLongBreak && !personalPrefs.focusQuietBreaks),
+        && !onLongBreak,
       blockWanted: personalPrefs.focusBlockUntilRoutinesDone && !onLongBreak,
     };
   }, [
