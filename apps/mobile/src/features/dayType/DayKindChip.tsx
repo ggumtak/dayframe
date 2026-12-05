@@ -13,7 +13,6 @@ import {
   dayKindLabel,
   dayKindOption,
   isoWeekday,
-  otherDayKind,
   weekdayKind,
 } from './model';
 import { dayTypes, setDayKind, useDayKind } from './store';
@@ -32,9 +31,8 @@ export function applyDayKindWithUndo(isoDate: string, next: DayKind, dayLabel = 
 }
 
 /**
- * Day-kind chip beside the date in 할 일 and 습관 headers: with built-in 출근/쉬는 날 only, a tap flips the day;
- * when custom categories exist (e.g. 짱 · 주간 · 비번), a tap opens the quick category picker. Long press always opens
- * the month calendar.
+ * Day-kind button beside the date in 할 일 and 습관 headers: tapping opens the category picker (where the owner
+ * switches the day or opens 날짜별 달력 / 하루 유형 관리); long press jumps directly to the month calendar.
  */
 export function DayKindChip({ kind, dayLabel, compact = false, onToggle, onLongPress }: {
   kind: DayKind;
@@ -48,12 +46,10 @@ export function DayKindChip({ kind, dayLabel, compact = false, onToggle, onLongP
   const { colors } = useTheme();
   const { custom } = dayTypes.useValue();
   const option = dayKindOption(kind, custom);
-  const hasCustom = custom.length > 0;
   const showText = !compact || !option.builtin;
   return (
     <Pressable
-      accessibilityRole={hasCustom ? 'button' : 'switch'}
-      accessibilityState={hasCustom ? undefined : { checked: kind === 'work' }}
+      accessibilityRole="button"
       accessibilityLabel={`${dayLabel}${josa(dayLabel, '은/는')} ${option.label}`}
       hitSlop={8} onPress={onToggle} onLongPress={onLongPress} delayLongPress={350}
       style={({ pressed }) => [styles.chip, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.6 : 1 }]}>
@@ -67,7 +63,7 @@ export function DayKindChip({ kind, dayLabel, compact = false, onToggle, onLongP
   );
 }
 
-/** Quick picker sheet opened when tapping DayKindChip while custom categories exist. */
+/** Quick picker sheet opened when tapping the day-kind button in 할 일 or 습관 headers. */
 export function DayKindPickerSheet({
   visible,
   isoDate,
@@ -134,21 +130,15 @@ export function DayKindPickerSheet({
 }
 
 /**
- * The kind of `isoDate` and a tap handler: toggles directly when only 출근/쉬는 날 exist, or opens the category
- * picker sheet when custom categories exist.
+ * The kind of `isoDate` and a tap handler that opens the category picker sheet (so switching categories,
+ * opening the month calendar, and adding/deleting custom categories are always one tap away).
  */
-export function useDayKindToggle(isoDate: string, dayLabel = '오늘'): [DayKind, () => void, boolean, () => void] {
+export function useDayKindToggle(isoDate: string, _dayLabel = '오늘'): [DayKind, () => void, boolean, () => void] {
   const kind = useDayKind(isoDate);
-  const { custom } = dayTypes.useValue();
   const [pickerOpen, setPickerOpen] = useState(false);
   const toggle = () => {
     haptic.tap();
-    if (custom.length > 0) {
-      setPickerOpen(true);
-      return;
-    }
-    const next = otherDayKind(kind);
-    applyDayKindWithUndo(isoDate, next, dayLabel);
+    setPickerOpen(true);
   };
   return [kind, toggle, pickerOpen, () => setPickerOpen(false)];
 }

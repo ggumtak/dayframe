@@ -87,7 +87,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'gestures', label: '빠른 추가 기본 마감일', keywords: ['새 할 일', '기본 날짜', '오늘로 추가'] },
   { screen: 'gestures', label: '빠른 추가 기본 목록', keywords: ['미분류', '기본 프로젝트', '#목록'] },
   { screen: 'gestures', label: '연속 추가', keywords: ['계속 추가', '여러 개 추가', 'keep open'] },
-  { screen: 'gestures', label: '빠른 입력 칩', keywords: ['프리셋', '자주 쓰는 입력', 'preset'] },
+  { screen: 'gestures', label: '빠른 입력 버튼', keywords: ['프리셋', '자주 쓰는 입력', 'preset', '버튼'] },
   { screen: 'gestures', label: '오른쪽 스와이프', keywords: ['스와이프', '완료', 'swipe right'] },
   { screen: 'gestures', label: '왼쪽 스와이프 버튼', keywords: ['스와이프', '삭제 버튼', '일정 버튼', 'swipe left'] },
   { screen: 'gestures', label: '진동 피드백', keywords: ['햅틱', '진동', 'haptics', 'vibration'] },

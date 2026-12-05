@@ -7,9 +7,10 @@ import { Button, Chip, Divider, Icon, type IconName, Row, Sheet, Txt } from '@/c
 import { queryClient } from '@/data/client';
 import { useHabitActions } from '@/data/habits';
 import { keys } from '@/data/keys';
+import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
+import { DayKindManageSheet } from '@/features/dayType/DayKindSettings';
 import { normalizeWeekdays } from '@/features/dayType/model';
 import { useDayKinds } from '@/features/dayType/store';
-import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { useReminderOverrides } from '@/features/reminders/overrides';
@@ -146,6 +147,7 @@ export function HabitBatchBar({
 
   const [sheet, setSheet] = useState<SheetKind>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [manageDayKinds, setManageDayKinds] = useState(false);
 
   // Batch schedule sheet draft state (tracks whether the user touched days and/or weekdays).
   const [draftDays, setDraftDays] = useState<HabitMeta['days']>(undefined);
@@ -641,9 +643,23 @@ export function HabitBatchBar({
           <View style={{ gap: space.sm }}>
             <View style={styles.sectionHead}>
               <Txt variant="eyebrow" tone="muted" accessibilityRole="header">나오는 날</Txt>
-              {daysMixed && !daysTouched ? (
-                <Txt variant="small" tone="faint">혼합</Txt>
-              ) : null}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+                {daysMixed && !daysTouched ? (
+                  <Txt variant="small" tone="faint">혼합</Txt>
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="하루 유형 관리"
+                  hitSlop={8}
+                  onPress={() => {
+                    haptic.tap();
+                    setManageDayKinds(true);
+                  }}
+                  style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 3, opacity: pressed ? 0.6 : 1 }]}>
+                  <Icon name="plus" size={13} color={colors.accentText} />
+                  <Txt variant="smallStrong" tone="accent">유형 관리</Txt>
+                </Pressable>
+              </View>
             </View>
             <View style={styles.chipRow}>
               <Chip
@@ -659,6 +675,7 @@ export function HabitBatchBar({
                 <Chip
                   key={choice.id}
                   label={choice.label}
+                  icon={choice.icon}
                   selected={!(daysMixed && !daysTouched) && draftDays === choice.id}
                   onPress={() => {
                     setDraftDays(choice.id);
@@ -824,6 +841,23 @@ export function HabitBatchBar({
         message="기록이 모두 사라지며 되돌릴 수 없습니다."
         onConfirm={confirmBatchDelete}
         onClose={() => setConfirmDelete(false)}
+      />
+
+      <DayKindManageSheet
+        visible={manageDayKinds}
+        onClose={() => setManageDayKinds(false)}
+        onCreated={(created) => {
+          setDraftDays(created.id);
+          setDaysMixed(false);
+          setDaysTouched(true);
+        }}
+        onDeleted={(id) => {
+          if (draftDays === id) {
+            setDraftDays(undefined);
+            setDaysMixed(false);
+            setDaysTouched(true);
+          }
+        }}
       />
     </>
   );

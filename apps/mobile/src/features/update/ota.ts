@@ -27,10 +27,23 @@ export async function downloadOta(): Promise<boolean> {
   return result.isNew || result.isRollBackToEmbedded;
 }
 
-/** True when an update downloaded in the background (at launch) is waiting for a restart. */
+/** True when an update downloaded in the background (at launch or in-session) is waiting for a restart. */
 export function useOtaPending(): boolean {
   const { isUpdatePending } = Updates.useUpdates();
   return otaEnabled && isUpdatePending;
+}
+
+/** Identifier of the downloaded pending OTA update, used so dismissing one OTA never hides a newer one. */
+export function useOtaPendingId(): string | null {
+  const { isUpdatePending, downloadedUpdate, availableUpdate } = Updates.useUpdates();
+  if (!otaEnabled || !isUpdatePending) return null;
+  return downloadedUpdate?.updateId ?? availableUpdate?.updateId ?? null;
+}
+
+/** True while expo-updates' own launch check/download is still running. */
+export function useOtaStartupRunning(): boolean {
+  const { isStartupProcedureRunning } = Updates.useUpdates();
+  return otaEnabled && isStartupProcedureRunning;
 }
 
 export function restartIntoUpdate(): Promise<void> {
