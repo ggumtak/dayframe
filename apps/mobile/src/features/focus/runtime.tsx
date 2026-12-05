@@ -38,6 +38,7 @@ import { guardDeadline } from '@/features/focusGuard/deadline';
 import { guard, guardSettings } from '@/features/focusGuard/settings';
 import { useRoutineLockSync } from '@/features/focusGuard/useRoutineLockSync';
 
+import { showBreakPopup } from './PomodoroBreakPopup';
 import { type FocusRestState, restStore } from './rest';
 import { TaskFocusCompletion } from './TaskFocusCompletion';
 
@@ -654,6 +655,11 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       ...(resolvedTarget?.kind === 'habit' ? { habitId: resolvedTarget.id } : {}),
     });
     void scheduleRestAlert(endsAt, earned.long, autoNextFocus);
+    showBreakPopup({
+      event: 'start',
+      long: earned.long,
+      minutes: earned.minutes,
+    });
     return 'resting';
   }, [byId, start, tasksLoaded]);
 
@@ -781,6 +787,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
           if (state.target?.kind === 'task' && state.target.id === finishedRest.taskId) {
             setTargetState(null);
           }
+          showBreakPopup({ event: 'end', long: wasLong });
           showToast(wasLong ? '긴 휴식이 끝났습니다.' : '휴식이 끝났습니다.');
           return;
         }
@@ -796,12 +803,14 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
             target: nextTarget,
             minutes: finishedRest?.nextFocusMinutes ?? null,
           });
+          showBreakPopup({ event: 'end', long: wasLong, detail: '다음 집중을 자동으로 시작합니다' });
           showToast(
             wasLong
               ? '긴 휴식이 끝나 다음 집중을 자동으로 시작했습니다.'
               : '휴식이 끝나 다음 집중을 자동으로 시작했습니다.',
           );
         } else {
+          showBreakPopup({ event: 'end', long: wasLong, detail: '준비되면 다음 집중을 시작해 보세요' });
           showToast(wasLong ? '긴 휴식이 끝났습니다. 준비되면 새 사이클을 시작해 보세요.' : '휴식이 끝났습니다. 다음 집중을 시작해 보세요.');
         }
       }

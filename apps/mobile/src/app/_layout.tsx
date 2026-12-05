@@ -24,6 +24,7 @@ import { installGlobalErrorHandlers } from '@/features/diagnostics/errorLog';
 import { preloadDiaryStores } from '@/features/diary/store';
 import { useDrawerOpen } from '@/features/drawer';
 import { FocusLiveNotificationBridge, FocusLiveTopBar, FocusPillDismissZone, useFocusTopBarVisible } from '@/features/focus/FocusLiveTopBar';
+import { PomodoroBreakPopup } from '@/features/focus/PomodoroBreakPopup';
 import { useRoutineReconcile } from '@/features/routineRun/useRoutineReconcile';
 import { FocusRuntimeProvider } from '@/features/focus/runtime';
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
@@ -111,6 +112,7 @@ function SignedInShell() {
         <Routes signedIn />
       </View>
       <FocusPillDismissZone />
+      <PomodoroBreakPopup />
       <AppDrawer />
       <BackgroundSync />
       <SignedInToast />
