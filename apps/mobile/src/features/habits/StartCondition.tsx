@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { Button, Divider, Icon, Row, Segmented, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, Divider, Icon, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import { useHabits } from '@/data/habits';
-import { DAY_KIND_LABEL, normalizeWeekdays, weekdayKind } from '@/features/dayType/model';
+import { allDayKinds, dayKindLabel, dayKindShortLabel, normalizeWeekdays, weekdayKind } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { josa } from '@/lib/josa';
 import { radius, space, useTheme } from '@/theme';
 
 import { canFollow, WAKE } from './chain';
@@ -31,6 +32,7 @@ export function StartCondition(props: {
   const { colors } = useTheme();
   const { data: habits } = useHabits();
   const { startOfWeek } = usePersonalPrefs();
+  const { custom: customDayKinds } = dayTypes.useValue();
   const links = useHabitMetaMap();
   const [picking, setPicking] = useState(false);
   const effectiveDays = 'days' in props ? props.days : (id ? links[id]?.days : undefined);
@@ -78,17 +80,11 @@ export function StartCondition(props: {
         ? `${parentLook?.emoji ?? ''} ${parent.name} 완료 후`.trim()
         : '다시 선택';
 
-  const filterCaption = effectiveDays === 'work'
-    ? '출근하는 날 · 모든 날 습관만 표시돼요'
-    : effectiveDays === 'rest'
-      ? '쉬는 날 · 모든 날 습관만 표시돼요'
-      : null;
-
-  const emptyOptionsCopy = effectiveDays === 'work'
-    ? '연결할 수 있는 출근하는 날 · 모든 날 습관이 없어요.'
-    : effectiveDays === 'rest'
-      ? '연결할 수 있는 쉬는 날 · 모든 날 습관이 없어요.'
-      : '먼저 연결할 다른 습관을 만들어 주세요.';
+  const effectiveDaysLabel = effectiveDays ? dayKindLabel(effectiveDays, customDayKinds) : null;
+  const filterCaption = effectiveDaysLabel ? `${effectiveDaysLabel} · 모든 날 습관만 표시돼요` : null;
+  const emptyOptionsCopy = effectiveDaysLabel
+    ? `연결할 수 있는 ${effectiveDaysLabel} · 모든 날 습관이 없어요.`
+    : '먼저 연결할 다른 습관을 만들어 주세요.';
 
   return (
     <View style={{ gap: space.md }}>
@@ -160,7 +156,7 @@ export function StartCondition(props: {
           <View style={[styles.conflictBox, { backgroundColor: colors.dangerSoft }]}>
             <Icon name="alert-circle" size={15} color={colors.danger} />
             <Txt variant="small" tone="danger" style={{ flex: 1 }}>
-              ‘{parent.name}’은(는) {DAY_KIND_LABEL[parentDays]} 습관이라 함께 이어지지 않을 수 있어요
+              ‘{parent.name}’{josa(parent.name, '은/는')} {dayKindLabel(parentDays, customDayKinds)} 습관이라 함께 이어지지 않을 수 있어요
             </Txt>
             <Pressable
               accessibilityRole="button"
@@ -215,7 +211,7 @@ export function StartCondition(props: {
               {group.items.map((h) => {
                 const info = links[h.id];
                 const metaParts = [
-                  info?.days === 'work' ? '출근' : info?.days === 'rest' ? '쉬는 날' : '',
+                  info?.days ? dayKindShortLabel(info.days, customDayKinds) : '',
                   weekdaysLabel(info?.weekdays, startOfWeek),
                   twins.has(h.id) ? startDateLabel(h.start_date, year) : '',
                 ].filter(Boolean);
@@ -255,17 +251,48 @@ const DAY_SEGMENT_OPTIONS: { value: DaySegmentValue; label: string }[] = [
   { value: 'rest', label: '쉬는 날' },
 ];
 
-/** Which days the habit shows up on. 오늘 has the switch that says what today is. */
+/** Which days the habit shows up on. Uses wrapping chips whenever user-created day categories exist. */
 export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days']; onChange: (days: HabitMeta['days']) => void }) {
-  const segmentValue: DaySegmentValue = value ?? 'all';
+  const { custom } = dayTypes.useValue();
+  const options = allDayKinds(custom);
+  if (custom.length === 0 && (value === undefined || value === 'work' || value === 'rest')) {
+    const segmentValue: DaySegmentValue = value === 'work' ? 'work' : value === 'rest' ? 'rest' : 'all';
+    return (
+      <View style={{ gap: space.sm }}>
+        <Txt variant="eyebrow" tone="muted" accessibilityRole="header">나오는 날</Txt>
+        <Segmented<DaySegmentValue>
+          value={segmentValue}
+          options={DAY_SEGMENT_OPTIONS}
+          onChange={(next) => onChange(next === 'all' ? undefined : next)}
+        />
+      </View>
+    );
+  }
   return (
     <View style={{ gap: space.sm }}>
       <Txt variant="eyebrow" tone="muted" accessibilityRole="header">나오는 날</Txt>
-      <Segmented<DaySegmentValue>
-        value={segmentValue}
-        options={DAY_SEGMENT_OPTIONS}
-        onChange={(next) => onChange(next === 'all' ? undefined : next)}
-      />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        <Chip
+          label="모든 날"
+          selected={!value}
+          onPress={() => {
+            haptic.tap();
+            onChange(undefined);
+          }}
+        />
+        {options.map((opt) => (
+          <Chip
+            key={opt.id}
+            label={opt.label}
+            icon={opt.icon}
+            selected={value === opt.id}
+            onPress={() => {
+              haptic.tap();
+              onChange(opt.id);
+            }}
+          />
+        ))}
+      </View>
     </View>
   );
 }
@@ -293,7 +320,7 @@ export function HabitWeekdaysPicker({
 }) {
   const { colors } = useTheme();
   const { startOfWeek } = usePersonalPrefs();
-  const { week } = dayTypes.useValue();
+  const { week, custom } = dayTypes.useValue();
   const chosen = normalizeWeekdays(value);
   const chosenKey = chosen ? chosen.join(',') : '';
   const isWorkdays = chosenKey === '1,2,3,4,5';
@@ -314,8 +341,9 @@ export function HabitWeekdaysPicker({
         ? '주말 (토·일)'
         : '매주 ' + order.filter((day) => chosen.includes(day)).map(weekdayShortName).join('·');
 
-  const conflictWarning = chosen && days && chosen.every((day) => weekdayKind(day, week) !== days)
-    ? `고른 요일은 보통 ${DAY_KIND_LABEL[days]}이 아니라 나오지 않을 수 있어요.`
+  const daysLabel = days ? dayKindLabel(days, custom) : null;
+  const conflictWarning = chosen && days && daysLabel && chosen.every((day) => weekdayKind(day, week, custom) !== days)
+    ? `고른 요일은 보통 ${daysLabel}${josa(daysLabel, '이/가')} 아니라 나오지 않을 수 있어요.`
     : chosen && cadence === 'weekly' && target && target > chosen.length
       ? `주 ${target}회 목표인데 고른 요일이 ${chosen.length}일뿐이에요.`
       : null;

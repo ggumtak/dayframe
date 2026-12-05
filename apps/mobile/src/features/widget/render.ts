@@ -9,7 +9,7 @@ import {
 } from '@/features/focus/model';
 import { EMPTY_SESSION_MOD, type FocusSessionMod, setFocusSessionMod } from '@/features/focus/prefs';
 import { endLinkedRest } from '@/features/focus/rest';
-import { dayKindOn, habitApplies, parseWeek } from '@/features/dayType/model';
+import { type DayKind, dayKindOn, EMPTY_DAY_TYPE_STATE, habitApplies, parseDayTypeState } from '@/features/dayType/model';
 import { nextCheckIn } from '@/features/habits/checkIn';
 import { dayTarget, periodProgress } from '@/features/habits/goal';
 import { habitDisplayOrder, type HabitPlacementInfo } from '@/features/habits/layout';
@@ -312,14 +312,16 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
           return fallback;
         }
       };
-      const [habitMeta, dayType, habitIds] = await Promise.all([
-        stored<Record<string, (HabitPlacementInfo & { days?: 'work' | 'rest'; weekdays?: number[] }) | undefined>>('dayframe-habit-meta-v1', {}),
-        stored<{ kinds?: Record<string, 'work' | 'rest'>; week?: unknown }>('dayframe-day-type-v1', {}),
+      const [habitMeta, rawDayType, habitIds] = await Promise.all([
+        stored<Record<string, (HabitPlacementInfo & { days?: DayKind; weekdays?: number[] }) | undefined>>('dayframe-habit-meta-v1', {}),
+        recordStorage.getItem('dayframe-day-type-v1').catch(() => null),
         stored<string[]>('dayframe-habit-order-v1', []),
       ]);
+      const dayType = rawDayType ? parseDayTypeState(rawDayType) : EMPTY_DAY_TYPE_STATE;
       const allHabits = await timeout(api.habits());
       const everyHabit = allHabits.filter((h) => !h.archived_at);
-      const kindOn = (h: Habit) => dayKindOn(logicalToday(h.timezone, prefs.dayStartHour).toString(), dayType.kinds ?? {}, parseWeek(dayType.week));
+      const kindOn = (h: Habit) =>
+        dayKindOn(logicalToday(h.timezone, prefs.dayStartHour).toString(), dayType.kinds, dayType.week, dayType.custom);
       // Listed as the 습관 tab lists them: by time group, each habit followed by the ones set to start after it.
       const ordered = habitDisplayOrder(
         orderByIds(everyHabit, Array.isArray(habitIds) ? habitIds : []),

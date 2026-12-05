@@ -17,8 +17,8 @@ import {
   clipboardSummaryLabel, pasteHabitsFromClipboard, pasteLocationLabel, pasteTasksFromClipboard, useItemClipboard,
 } from '@/features/clipboard/itemClipboard';
 import { PasteBanner } from '@/features/clipboard/PasteBanner';
-import { useDayKindToggle } from '@/features/dayType/DayKindChip';
-import { DayKindCalendarSheet } from '@/features/dayType/DayKindSettings';
+import { DayKindPickerSheet, useDayKindToggle } from '@/features/dayType/DayKindChip';
+import { DayKindCalendarSheet, DayKindManageSheet } from '@/features/dayType/DayKindSettings';
 import { dayTypes, kindOfDate } from '@/features/dayType/store';
 import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
@@ -179,14 +179,15 @@ export default function Today() {
     setPickingDate(true);
   }, [day]);
   const [dayKindsOpen, setDayKindsOpen] = useState(false);
+  const [dayKindManageOpen, setDayKindManageOpen] = useState(false);
   const done = useDoneOn(dayIso);
   const zonedNow = useMemo(() => nowInstant.toZonedDateTimeISO(timeZone), [nowInstant, timeZone]);
   const nowMinutes = zonedNow.hour * 60 + zonedNow.minute;
 
   const foldedGroups = useTodayFoldedGroups(todayIso);
   const overdueOpen = !foldedGroups.has('overdue-rows');
-  // 출근 / 쉬는 날 of the day shown: the owner says which it is (any date), and only that kind's habits are shown.
-  const [dayKind, toggleDayKind] = useDayKindToggle(dayIso, dayLabel);
+  // 하루 유형 of the day shown: the owner says which it is (any date), and only that kind's habits are shown.
+  const [dayKind, toggleDayKind, dayKindPickerOpen, closeDayKindPicker] = useDayKindToggle(dayIso, dayLabel);
   const kindOf = kindOfDate(dayTypes.useValue());
   const habitMeta = useHabitMetaMap();
   const { startedHabits, habitDates } = useMemo(() => {
@@ -951,7 +952,16 @@ export default function Today() {
             }} />
         ) : null}
       </Sheet>
+      <DayKindPickerSheet
+        visible={dayKindPickerOpen}
+        isoDate={dayIso}
+        dayLabel={dayLabel}
+        onClose={closeDayKindPicker}
+        onOpenCalendar={() => setDayKindsOpen(true)}
+        onOpenManage={() => setDayKindManageOpen(true)}
+      />
       <DayKindCalendarSheet visible={dayKindsOpen} onClose={() => setDayKindsOpen(false)} initial={day} />
+      <DayKindManageSheet visible={dayKindManageOpen} onClose={() => setDayKindManageOpen(false)} />
 
       <TodayMenu
         visible={menuOpen} onClose={() => setMenuOpen(false)}

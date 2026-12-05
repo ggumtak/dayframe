@@ -45,7 +45,7 @@ export default function NewHabit() {
     return isTimeOfDay(paramTime) ? paramTime : 'anytime';
   });
   const [after, setAfter] = useState<string>();
-  const [days, setDays] = useState<'work' | 'rest'>();
+  const [days, setDays] = useState<HabitMeta['days']>();
   const [weekdays, setWeekdays] = useState<number[]>();
   const [run, setRun] = useState<Pick<HabitMeta, 'app' | 'appLabel' | 'minutes' | 'pomodoro'>>({});
   const [look, setLook] = useState<HabitLook>(() => {

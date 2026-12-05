@@ -13,10 +13,10 @@ import {
   clipboardSummaryLabel, pasteHabitsFromClipboard, pasteLocationLabel, useItemClipboard,
 } from '@/features/clipboard/itemClipboard';
 import { PasteBanner } from '@/features/clipboard/PasteBanner';
-import { DayKindChip, useDayKindToggle } from '@/features/dayType/DayKindChip';
-import { DayKindCalendarSheet } from '@/features/dayType/DayKindSettings';
-import { DAY_KIND_LABEL, habitApplies } from '@/features/dayType/model';
-import { dayTypes, kindOfDate } from '@/features/dayType/store';
+import { DayKindChip, DayKindPickerSheet, useDayKindToggle } from '@/features/dayType/DayKindChip';
+import { DayKindCalendarSheet, DayKindManageSheet } from '@/features/dayType/DayKindSettings';
+import { dayKindIcon, dayKindLabel, dayKindShortLabel, habitApplies, isDayKind } from '@/features/dayType/model';
+import { dayTypes, kindOfDate, useDayKinds } from '@/features/dayType/store';
 import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
 import { routineSteps, shownLinks, WAKE } from '@/features/habits/chain';
 import { checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
@@ -195,9 +195,13 @@ export default function Habits() {
   // 출근 / 쉬는 날 (set on 할 일, here, or in 설정): habits of the other kind of day are listed apart and stay out of
   // routines. 요일 지정 likewise: a habit set to other weekdays is listed apart today (schedule.ts).
   const todayKey = logicalToday(deviceTimeZone(), prefs.dayStartHour).toString();
-  const [dayKind, toggleDayKind] = useDayKindToggle(todayKey, '오늘');
+  const [dayKind, toggleDayKind, dayKindPickerOpen, closeDayKindPicker] = useDayKindToggle(todayKey, '오늘');
+  const [dayKindManageOpen, setDayKindManageOpen] = useState(false);
+  const dayTypeState = dayTypes.useValue();
+  const dayKinds = useDayKinds();
   // What to list: 전체, or the habits of one kind of day. Only a view: no day's kind changes.
-  const [kindFilter, setKindFilter] = useState<HabitKindFilter>('all');
+  const [rawKindFilter, setKindFilter] = useState<HabitKindFilter>('all');
+  const kindFilter: HabitKindFilter = rawKindFilter === 'all' || isDayKind(rawKindFilter, dayTypeState.custom) ? rawKindFilter : 'all';
   const archived = useMemo(() => (data ?? []).filter((habit) => !!habit.archived_at), [data]);
   const habitNameById = useMemo(() => new Map((data ?? []).map((habit) => [habit.id, habit.name])), [data]);
   // Every live habit in the order it is listed: by time group, each followed by the habits set to start after it
@@ -218,16 +222,15 @@ export default function Habits() {
     () => habitsTabView(liveHabits, (habit) => habitMeta[habit.id], todayKey, dayKind, 'all').main,
     [liveHabits, habitMeta, dayKind, todayKey],
   );
-  // Off today only for its weekdays (not for 출근 / 쉬는 날): the section is then 오늘 아닌 습관.
+  // Off today only for its weekdays (not for day kind): the section is then 오늘 아닌 습관.
   const offByWeekday = (habit: Habit) => habitApplies(habitMeta[habit.id]?.days, dayKind);
-  const restingTitle = kindFilter !== 'all' || resting.some(offByWeekday) ? '오늘 아닌 습관'
+  const restingTitle = kindFilter !== 'all' || dayTypeState.custom.length > 0 || resting.some(offByWeekday) ? '오늘 아닌 습관'
     : dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관';
   // Today's habits and those listed apart in the active filter: the week strip counts each on the days it is for.
   const kept = useMemo(() => [...habits, ...resting], [habits, resting]);
   // Fetch logs/stats for all live habits once so filter switches don't churn queries and auto-freezes stay in sync.
   const details = useHabitDetails(liveHabits);
   useDayTypeFreezes(liveHabits, details, todayKey);
-  const dayTypeState = dayTypes.useValue();
   const kindOf = useMemo(() => kindOfDate(dayTypeState), [dayTypeState]);
 
   const habitDateFor = (habit: Habit) => logicalToday(habit.timezone, prefs.dayStartHour).toString();
@@ -354,17 +357,18 @@ export default function Habits() {
     }
   };
 
-  const pasteLoc = pasteLocationLabel({ dayKindFilter: kindFilter });
+  const activeFilterLabel = kindFilter === 'all' ? undefined : dayKindLabel(kindFilter, dayTypeState.custom);
+  const pasteLoc = pasteLocationLabel({ dayKindFilter: kindFilter, dayKindLabel: activeFilterLabel });
   const pasteHabits = useCallback((targetTimeOfDay?: HabitTimeOfDay) => {
     pasteHabitsFromClipboard(
       { timeOfDay: targetTimeOfDay, dayKindFilter: kindFilter, timezone: deviceTimeZone() },
       {
         create: habitActions.create,
         remove: habitActions.remove,
-        locationLabel: pasteLocationLabel({ timeOfDay: targetTimeOfDay, dayKindFilter: kindFilter }),
+        locationLabel: pasteLocationLabel({ timeOfDay: targetTimeOfDay, dayKindFilter: kindFilter, dayKindLabel: activeFilterLabel }),
       },
     );
-  }, [kindFilter, habitActions.create, habitActions.remove]);
+  }, [kindFilter, activeFilterLabel, habitActions.create, habitActions.remove]);
 
   const openNewRotation = useCallback((subjects?: PomodoroSubject[]) => {
     setEditingRotation(null);
@@ -716,13 +720,23 @@ export default function Habits() {
             contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, paddingBottom: selecting ? 180 : FAB_CLEARANCE, gap: space.md, flexGrow: 1 }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} enabled={scrollEnabled} tintColor={colors.accent} colors={[colors.accent]} />}>
             <View style={styles.kindFilter} accessibilityRole="tablist">
-              {(['all', 'work', 'rest'] as const).map((option) => (
+              <Chip
+                label="전체"
+                selected={kindFilter === 'all'}
+                accessibilityLabel="모든 습관 보기"
+                onPress={() => {
+                  haptic.tap();
+                  setKindFilter('all');
+                }} />
+              {dayKinds.map((opt) => (
                 <Chip
-                  key={option} label={option === 'all' ? '전체' : DAY_KIND_LABEL[option]} selected={kindFilter === option}
-                  accessibilityLabel={option === 'all' ? '모든 습관 보기' : DAY_KIND_LABEL[option] + ' 습관 보기'}
+                  key={opt.id}
+                  label={opt.label}
+                  selected={kindFilter === opt.id}
+                  accessibilityLabel={`${opt.label} 습관 보기`}
                   onPress={() => {
                     haptic.tap();
-                    setKindFilter(option);
+                    setKindFilter(opt.id);
                   }} />
               ))}
             </View>
@@ -926,7 +940,7 @@ export default function Habits() {
                 )
               ) : (
                 <Card style={styles.quietEmpty}>
-                  <Icon name={dayKind === 'rest' ? 'coffee' : 'calendar'} size={16} color={colors.textFaint} />
+                  <Icon name={dayKind === 'work' ? 'calendar' : dayKindIcon(dayKind, dayTypeState.custom)} size={16} color={colors.textFaint} />
                   <Txt variant="small" tone="muted" style={{ flex: 1 }}>
                     오늘 예정된 습관 없음
                   </Txt>
@@ -939,7 +953,7 @@ export default function Habits() {
               action={<Button label="습관 갤러리" kind="ghost" onPress={() => router.push('/routines')} />} />
           ) : (
             <EmptyState
-              title={`${DAY_KIND_LABEL[kindFilter === 'all' ? dayKind : kindFilter]} 습관 없음`}
+              title={`${dayKindLabel(kindFilter === 'all' ? dayKind : kindFilter, dayTypeState.custom)} 습관 없음`}
               action={<Button label="전체 보기" kind="ghost" onPress={() => setKindFilter('all')} />} />
           )}
           {!selecting && savedRotations.length > 0 ? (
@@ -1085,16 +1099,30 @@ export default function Habits() {
                 </View>
               ) : (
                 <View style={styles.cardRows}>
-                  {resting.map((habit) => (
-                    <Row
-                      key={habit.id} icon={offByWeekday(habit) ? 'calendar' : dayKind === 'work' ? 'coffee' : 'briefcase'} label={habit.name}
-                      detail={[
-                        sharedNames.has(habit.id) ? startDateLabel(habit.start_date, Number(todayKey.slice(0, 4))) : '',
-                        weekdaysLabel(habitMeta[habit.id]?.weekdays, prefs.startOfWeek),
-                      ].filter(Boolean).join(' · ') || undefined}
-                      trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
-                      onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
-                  ))}
+                  {resting.map((habit) => {
+                    const habitDays = habitMeta[habit.id]?.days;
+                    const rowIcon = offByWeekday(habit)
+                      ? 'calendar'
+                      : habitDays
+                        ? dayKindIcon(habitDays, dayTypeState.custom)
+                        : 'calendar';
+                    const dayTag = !offByWeekday(habit) && habitDays && dayTypeState.custom.length > 0
+                      ? dayKindShortLabel(habitDays, dayTypeState.custom)
+                      : '';
+                    return (
+                      <Row
+                        key={habit.id}
+                        icon={rowIcon}
+                        label={habit.name}
+                        detail={[
+                          dayTag,
+                          sharedNames.has(habit.id) ? startDateLabel(habit.start_date, Number(todayKey.slice(0, 4))) : '',
+                          weekdaysLabel(habitMeta[habit.id]?.weekdays, prefs.startOfWeek),
+                        ].filter(Boolean).join(' · ') || undefined}
+                        trailing={<Icon name="chevron-right" size={16} color={colors.textFaint} />}
+                        onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })} />
+                    );
+                  })}
                 </View>
               )}
             </SectionCard>
@@ -1202,7 +1230,16 @@ export default function Habits() {
         todayLog={kbdMenuTodayLog}
       />
 
+      <DayKindPickerSheet
+        visible={dayKindPickerOpen}
+        isoDate={todayKey}
+        dayLabel="오늘"
+        onClose={closeDayKindPicker}
+        onOpenCalendar={() => setDayKindsOpen(true)}
+        onOpenManage={() => setDayKindManageOpen(true)}
+      />
       <DayKindCalendarSheet visible={dayKindsOpen} onClose={() => setDayKindsOpen(false)} initial={nowDay} />
+      <DayKindManageSheet visible={dayKindManageOpen} onClose={() => setDayKindManageOpen(false)} />
 
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
         {clipboard?.kind === 'habits' ? (
@@ -1303,7 +1340,7 @@ export default function Habits() {
 }
 
 const styles = StyleSheet.create({
-  kindFilter: { flexDirection: 'row', gap: 6 },
+  kindFilter: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   groupHeader: {
     minHeight: 38,

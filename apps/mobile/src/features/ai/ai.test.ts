@@ -1386,6 +1386,28 @@ test('user messages carry now, the data and the owner\'s text inside tags', () =
   assert.match(memoMsg, /4번 \| plan=반납 전 미리 충전하기 \| context=충전을 깜빡함/);
   assert.match(memoMsg, /5번 \| plan=4번과 같음 \| context=배터리 부족/);
   assert.equal(memoMsg.match(/<\/existing_memo>/g)!.length, 1);
+
+  const customDayParsed = parseCommandReply({
+    intent: 'apply',
+    reply: '내일을 짱으로 설정하고 비번 날 습관을 추가할게요.',
+    actions: [
+      { kind: 'set_day_kind', date: '2026-11-25', day_kind: '짱' },
+      { kind: 'add_habit', title: '충분히 자기', habit_days: 'c_off' },
+      { kind: 'set_day_kind', date: '2026-11-26', day_kind: '없는유형' },
+    ],
+  }, {
+    listNames: [],
+    taskIds: [],
+    habitIds: [],
+    today: TODAY,
+    dayKinds: [
+      { id: 'c_jjang', label: '짱' },
+      { id: 'c_off', label: '비번' },
+    ],
+  });
+  assert.equal(customDayParsed?.actions.length, 2);
+  assert.equal(customDayParsed?.actions[0].dayKind, 'c_jjang');
+  assert.equal(customDayParsed?.actions[1].habitDays, 'c_off');
 });
 
 test('free request chat applies only a resolved request for new entries and never auto-applies deletes/edits/archives', () => {

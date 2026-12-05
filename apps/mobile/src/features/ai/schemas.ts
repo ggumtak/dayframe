@@ -372,14 +372,15 @@ export const COMMAND_LIST_ICONS = [
 
 export type CommandListIcon = typeof COMMAND_LIST_ICONS[number];
 export type CommandHabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
-export type CommandHabitDays = 'all' | 'work' | 'rest';
+export type CommandHabitDays = 'all' | 'work' | 'rest' | (string & {});
 export type CommandTaskAfter = TaskLink | 'none';
 export type CommandHabitLogStatus = 'completed' | 'skipped' | 'frozen' | 'clear';
-export type CommandDayKind = 'work' | 'rest' | 'default';
+export type CommandDayKind = 'work' | 'rest' | 'default' | (string & {});
 export type CommandDiaryMode = 'append' | 'replace';
 export type CommandInsightKind = 'insight' | 'commitment';
 export interface CommandHabitApp { app: string; appLabel: string }
 export interface CommandInstalledApp { package: string; label: string }
+export interface CommandCustomDayKind { id: string; label: string }
 
 export interface CommandAction {
   kind: CommandActionKind;
@@ -500,6 +501,7 @@ export interface CommandContext {
   rotationIds?: readonly string[];
   installedApps?: readonly CommandInstalledApp[];
   taskLinks?: Readonly<Record<string, TaskLink>>;
+  dayKinds?: readonly CommandCustomDayKind[];
 }
 
 export const MAX_COMMAND_ACTIONS = 40;
@@ -809,12 +811,26 @@ function parseHabitAfter(
   return null;
 }
 
-function parseHabitDays(value: unknown, allowAll: boolean): CommandHabitDays | null {
+function matchCustomDayKind(raw: string, dayKinds?: readonly CommandCustomDayKind[]): string | null {
+  if (!dayKinds?.length) return null;
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  const byId = dayKinds.find((item) => item.id.toLowerCase() === lower);
+  if (byId) return byId.id;
+  const byLabel = dayKinds.find((item) => item.label.trim().toLowerCase() === lower);
+  return byLabel ? byLabel.id : null;
+}
+
+function parseHabitDays(
+  value: unknown,
+  allowAll: boolean,
+  dayKinds?: readonly CommandCustomDayKind[],
+): CommandHabitDays | null {
   if (typeof value !== 'string') return null;
   const lower = value.trim().toLowerCase();
   if (lower === 'work' || lower === 'rest') return lower;
   if (lower === 'all') return allowAll ? 'all' : null;
-  return null;
+  return matchCustomDayKind(value, dayKinds);
 }
 
 interface ParsedWeekdayList {
@@ -953,12 +969,16 @@ function parseHabitLogStatus(value: unknown): CommandHabitLogStatus | null {
   return HABIT_LOG_STATUS_SET.has(lower) ? (lower as CommandHabitLogStatus) : null;
 }
 
-function parseDayKind(value: unknown, allowDefault: boolean): CommandDayKind | null {
+function parseDayKind(
+  value: unknown,
+  allowDefault: boolean,
+  dayKinds?: readonly CommandCustomDayKind[],
+): CommandDayKind | null {
   if (typeof value !== 'string') return null;
   const lower = value.trim().toLowerCase();
   if (lower === 'work' || lower === 'rest') return lower;
   if (allowDefault && (lower === 'default' || lower === 'clear')) return 'default';
-  return null;
+  return matchCustomDayKind(value, dayKinds);
 }
 
 /**
@@ -1783,7 +1803,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       }
 
       const rawDays = getRaw('habit_days');
-      const habitDays = parseHabitDays(rawDays, false);
+      const habitDays = parseHabitDays(rawDays, false, context.dayKinds);
       if (hasNonEmptyValue(rawDays) && habitDays === null) {
         const lower = typeof rawDays === 'string' ? rawDays.trim().toLowerCase() : '';
         if (lower !== 'all') paramsValid = false;
@@ -1865,7 +1885,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
           habitAfter = null;
         }
       }
-      const habitDays = parseHabitDays(getRaw('habit_days'), true);
+      const habitDays = parseHabitDays(getRaw('habit_days'), true, context.dayKinds);
       const { result: habitWeekdays } = parseHabitWeekdays(getRaw('habit_weekdays'), true);
       const habitMinutes = parseHabitMinutes(getRaw('habit_minutes'), true);
       let habitPomodoro = parseHabitPomodoro(getRaw('habit_pomodoro'), true);
@@ -1957,7 +1977,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
         habitReminderTime,
       });
     } else if (kind === 'set_day_kind') {
-      const dayKind = parseDayKind(getRaw('day_kind'), true);
+      const dayKind = parseDayKind(getRaw('day_kind'), true, context.dayKinds);
       if (!dayKind) continue;
       const rawDate = getRaw('date');
       let date = todayIso;
@@ -1968,7 +1988,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       }
       actions.push({ ...base, date, dayKind });
     } else if (kind === 'set_weekday_kind') {
-      const dayKind = parseDayKind(getRaw('day_kind'), false);
+      const dayKind = parseDayKind(getRaw('day_kind'), false, context.dayKinds);
       const rawWeekdays = hasNonEmptyValue(getRaw('day_weekdays')) ? getRaw('day_weekdays') : getRaw('habit_weekdays');
       const dayWeekdays = parseDayWeekdays(rawWeekdays);
       if (!dayKind || !dayWeekdays) continue;

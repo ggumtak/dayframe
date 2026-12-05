@@ -2,6 +2,7 @@ import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
 import type { IconName } from '@/components/ui';
+import type { DayKind } from '@/features/dayType/model';
 import { setHabitReminder } from '@/features/reminders/overrides';
 import type { PomodoroStep } from '@/features/routineRun/durations';
 import type { TaskLink } from '@/features/tasks/taskChain';
@@ -24,8 +25,8 @@ export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
 export interface HabitMeta {
   timeOfDay?: HabitTimeOfDay;
   after?: string;
-  /** The days it belongs to: work days only, days off only, or (absent) every day. */
-  days?: 'work' | 'rest';
+  /** The days it belongs to: built-in ('work' | 'rest'), a custom day category id, or (absent) every day. */
+  days?: DayKind;
   /** 요일 지정: ISO weekdays 1 (월) to 7 (일) it belongs to; absent means every weekday (dayType/model normalizeWeekdays). */
   weekdays?: number[];
   /** Routine runs: the app to open (package and the name it was picked under) and its length in minutes. */
@@ -317,6 +318,16 @@ export function relinkUnarchivedHabit(habitId: string, liveIds: ReadonlySet<stri
   if (!applyRelinkUnarchivedToCache(habitId, liveIds)) return;
   notify();
   save();
+}
+
+/** Clears `days` back to everyday (`undefined`) on every habit assigned to a deleted custom day category. */
+export function clearHabitDayKind(kindId: string): void {
+  ensureLoaded();
+  for (const [habitId, meta] of Object.entries(cache)) {
+    if (meta?.days === kindId) {
+      setHabitMeta(habitId, { days: undefined });
+    }
+  }
 }
 
 export function getHabitMetaMap(): Record<string, HabitMeta> {
