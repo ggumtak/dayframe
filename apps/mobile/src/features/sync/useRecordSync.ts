@@ -2,11 +2,19 @@ import { onlineManager } from '@tanstack/react-query';
 import { useEffect, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
+import { redrawWidgets } from '@/features/widget/render';
 import { auth } from '@/lib/auth';
 import { env } from '@/lib/env';
 
 import { syncFetchJson } from './http';
-import { exchangeRecords, onRecordEdit, reloadWidgetRecord } from './storage';
+import { exchangeRecords, onRecordChange, onRecordEdit, reloadWidgetRecord } from './storage';
+
+const WIDGET_SYNC_KEYS = [
+  'dayframe-day-type-v1',
+  'dayframe-habit-meta-v1',
+  'dayframe-habit-order-v1',
+  'dayframe-today-order-v1',
+] as const;
 
 let status = '연결 대기';
 const listeners = new Set<() => void>();
@@ -26,11 +34,16 @@ export function useRecordSync(id?: string) {
     let running = false;
     let again = false;
     let delay: ReturnType<typeof setTimeout>;
+    let widgetRefreshNeeded = false;
+    const unsubs = WIDGET_SYNC_KEYS.map((key) => onRecordChange(key, () => {
+      if (running) widgetRefreshNeeded = true;
+    }));
     const run = async () => {
       if (controller.signal.aborted || AppState.currentState === 'background') return;
       if (!onlineManager.isOnline()) { setStatus('연결되면 동기화'); return; }
       if (running) { again = true; return; }
       running = true;
+      widgetRefreshNeeded = false;
       try {
         do {
           again = false;
@@ -47,7 +60,10 @@ export function useRecordSync(id?: string) {
           }));
           again ||= more;
         } while (again && !controller.signal.aborted && AppState.currentState !== 'background');
-        if (!controller.signal.aborted) setStatus('최근 확인 ' + new Date().toLocaleTimeString('ko-KR'));
+        if (!controller.signal.aborted) {
+          setStatus('최근 확인 ' + new Date().toLocaleTimeString('ko-KR'));
+          if (widgetRefreshNeeded) void redrawWidgets().catch(() => {});
+        }
       } catch {
         if (!controller.signal.aborted) setStatus('동기화 대기 · 자동 재시도');
       } finally { running = false; }
@@ -57,10 +73,19 @@ export function useRecordSync(id?: string) {
       clearTimeout(delay);
       delay = setTimeout(run, 450);
     });
-    const timer = setInterval(run, 60_000);
+    const timer = setInterval(run, 15_000);
     const focus = AppState.addEventListener('change', value => { if (value === 'active') void reloadWidgetRecord(id).then(run).catch(() => {}); });
     const online = onlineManager.subscribe(value => { if (value) void run(); });
     void run();
-    return () => { controller.abort(); clearTimeout(delay); clearInterval(timer); focus.remove(); online(); edit(); setStatus('연결 대기'); };
+    return () => {
+      controller.abort();
+      clearTimeout(delay);
+      clearInterval(timer);
+      focus.remove();
+      online();
+      edit();
+      unsubs.forEach((unsub) => unsub());
+      setStatus('연결 대기');
+    };
   }, [id]);
 }

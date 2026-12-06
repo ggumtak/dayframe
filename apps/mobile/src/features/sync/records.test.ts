@@ -61,8 +61,60 @@ test('AI review merge guards against missing or empty timestamps instead of comp
   assert.deepEqual(mergeRecord(reviewKey, null, emptyLocal, missingRemote), emptyLocal);
 });
 
-test('unpack recovers safely from corrupt JSON and non-object diary blobs', () => {
+test('unpack recovers safely from corrupt JSON and non-object diary blobs and filters invalid diary date keys', () => {
   assert.deepEqual(unpack('dayframe-ai-review-v1', '{not valid json'), {});
   assert.deepEqual(unpack(diaryKey, '["not","an","object"]'), {});
   assert.deepEqual(unpack(diaryKey, 'broken-json'), {});
+  assert.deepEqual(
+    unpack(diaryKey, JSON.stringify({ '2026-12-05': entry('ok'), 'bad-key': entry('skip') })),
+    { [diaryKey + '/2026-12-05']: entry('ok') },
+  );
+});
+
+test('dayframe-day-type-v1 preserves custom categories and hiddenBuiltins even if a legacy device overwrites the server row', () => {
+  const dayTypeKey = 'dayframe-day-type-v1';
+  const modern: Json = {
+    kinds: { '2026-12-05': 'c_jjang', '2026-12-06': 'c_jugan' },
+    auto: ['h1|2026-12-05'],
+    week: { '1': 'c_jjang', '2': 'c_bibeon' },
+    custom: [
+      { id: 'c_jjang', label: '짱', icon: 'shield' },
+      { id: 'c_jugan', label: '주간', icon: 'sun' },
+      { id: 'c_bibeon', label: '비번', icon: 'moon' },
+    ],
+    hiddenBuiltins: ['work', 'rest'],
+  };
+  const legacyOverwrite: Json = {
+    kinds: {},
+    auto: ['h1|2026-12-05', 'h2|2026-12-05'],
+    week: {},
+  };
+
+  // Even when local === base, a legacy remote (missing `custom`) must never wipe custom day kinds.
+  const merged = mergeRecord(dayTypeKey, modern, modern, legacyOverwrite) as Record<string, Json>;
+  assert.deepEqual(merged.custom, modern.custom);
+  assert.deepEqual(merged.hiddenBuiltins, modern.hiddenBuiltins);
+  assert.deepEqual(merged.kinds, modern.kinds);
+  assert.deepEqual(merged.week, modern.week);
+  assert.deepEqual(merged.auto, ['h1|2026-12-05', 'h2|2026-12-05']);
+
+  // Conversely, a device with a legacy local copy adopts custom day kinds from a modern remote.
+  const upgraded = mergeRecord(dayTypeKey, null, legacyOverwrite, modern) as Record<string, Json>;
+  assert.deepEqual(upgraded.custom, modern.custom);
+  assert.deepEqual(upgraded.hiddenBuiltins, modern.hiddenBuiltins);
+  assert.deepEqual(upgraded.kinds, modern.kinds);
+  assert.deepEqual(upgraded.week, modern.week);
+
+  // Explicit deletion on a modern device (custom: []) still propagates cleanly.
+  const explicitDelete: Json = { kinds: {}, auto: [], week: {}, custom: [] };
+  assert.deepEqual(mergeRecord(dayTypeKey, modern, modern, explicitDelete), explicitDelete);
+});
+
+test('dayframe-pomodoro-progress-v1 is synced and prefers the newer date', () => {
+  assert.equal(recordKeys.includes('dayframe-pomodoro-progress-v1'), true);
+  const progressKey = 'dayframe-pomodoro-progress-v1';
+  const older: Json = { date: '2026-12-04', groups: {}, habits: { h1: { completedSets: 2 } } };
+  const newer: Json = { date: '2026-12-05', groups: {}, habits: { h1: { completedSets: 1 } } };
+  assert.deepEqual(mergeRecord(progressKey, null, older, newer), newer);
+  assert.deepEqual(mergeRecord(progressKey, null, newer, older), newer);
 });

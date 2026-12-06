@@ -19,6 +19,7 @@ import {
 import { PasteBanner } from '@/features/clipboard/PasteBanner';
 import { DayKindPickerSheet, useDayKindToggle } from '@/features/dayType/DayKindChip';
 import { DayKindCalendarSheet, DayKindManageSheet } from '@/features/dayType/DayKindSettings';
+import { allDayKinds } from '@/features/dayType/model';
 import { dayTypes, kindOfDate } from '@/features/dayType/store';
 import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
@@ -196,6 +197,10 @@ export default function Today() {
   // 하루 유형 of the day shown: the owner says which it is (any date), and only that kind's habits are shown.
   const [dayKind, toggleDayKind, dayKindPickerOpen, closeDayKindPicker] = useDayKindToggle(dayIso, dayLabel);
   const dayTypeState = dayTypes.useValue();
+  const activeDayKindIds = useMemo(
+    () => allDayKinds(dayTypeState.custom, dayTypeState.hiddenBuiltins).map((opt) => opt.id),
+    [dayTypeState.custom, dayTypeState.hiddenBuiltins],
+  );
   const kindOf = useMemo(() => kindOfDate(dayTypeState), [dayTypeState]);
   const habitMeta = useHabitMetaMap();
   const { startedHabits, habitDates } = useMemo(() => {
@@ -221,8 +226,8 @@ export default function Today() {
   const habitStatus = useMemo(() => new Map(startedHabits.map(habit => {
     const on = habitDates.get(habit.timezone) ?? dayIso;
     const log = habitDetails.get(habit.id)?.logs.find(item => item.log_date === on);
-    return [habit.id, habitDayStatus(habit, habitMeta[habit.id], log, on, kindOf(on))];
-  })), [startedHabits, habitDates, habitDetails, habitMeta, kindOf, dayIso]);
+    return [habit.id, habitDayStatus(habit, habitMeta[habit.id], log, on, kindOf(on), activeDayKindIds)];
+  })), [startedHabits, habitDates, habitDetails, habitMeta, kindOf, dayIso, activeDayKindIds]);
   const scheduledHabits = useMemo(() => startedHabits.filter(habit => habitStatus.get(habit.id) !== 'off'),
     [startedHabits, habitStatus]);
   // A habit skipped (or rested) today leaves 오늘 at once; 실행 취소 on its toast brings it back.

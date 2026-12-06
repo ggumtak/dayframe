@@ -32,15 +32,17 @@ export type HabitDayStatus = 'off' | 'excused' | 'done' | 'open';
  */
 export function scheduledOn(
   habit: Pick<Habit, 'start_date'>, schedule: HabitSchedule | undefined, date: string, kind: DayKind,
+  activeDayKinds?: readonly DayKind[],
 ): boolean {
-  return habit.start_date <= date && habitApplies(schedule?.days, kind) && onWeekday(schedule?.weekdays, date);
+  return habit.start_date <= date && habitApplies(schedule?.days, kind, activeDayKinds) && onWeekday(schedule?.weekdays, date);
 }
 
 export function habitDayStatus(
   habit: Pick<Habit, 'start_date' | 'cadence' | 'target_count'>, schedule: HabitSchedule | undefined,
   log: Pick<HabitLog, 'status' | 'count'> | undefined, date: string, kind: DayKind,
+  activeDayKinds?: readonly DayKind[],
 ): HabitDayStatus {
-  if (!scheduledOn(habit, schedule, date, kind)) return 'off';
+  if (!scheduledOn(habit, schedule, date, kind, activeDayKinds)) return 'off';
   if (log?.status === 'skipped' || log?.status === 'frozen') return 'excused';
   return dayMet(habit, log) ? 'done' : 'open';
 }
@@ -83,11 +85,11 @@ export type HabitKindFilter = 'all' | DayKind;
  */
 export function habitsTabView<H extends { id: string }>(
   habits: readonly H[], scheduleOf: (habit: H) => HabitSchedule | undefined, todayIso: string, todayKind: DayKind,
-  filter: HabitKindFilter,
+  filter: HabitKindFilter, activeDayKinds?: readonly DayKind[],
 ): { main: H[]; apart: H[] } {
-  const keeps = (habit: H) => filter === 'all' || habitApplies(scheduleOf(habit)?.days, filter);
+  const keeps = (habit: H) => filter === 'all' || habitApplies(scheduleOf(habit)?.days, filter, activeDayKinds);
   const activeKind = filter === 'all' ? todayKind : filter;
-  const inMain = (habit: H) => habitApplies(scheduleOf(habit)?.days, activeKind) && onWeekday(scheduleOf(habit)?.weekdays, todayIso);
+  const inMain = (habit: H) => habitApplies(scheduleOf(habit)?.days, activeKind, activeDayKinds) && onWeekday(scheduleOf(habit)?.weekdays, todayIso);
   const kept = habits.filter(keeps);
   return { main: kept.filter(inMain), apart: kept.filter((habit) => !inMain(habit)) };
 }

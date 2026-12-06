@@ -190,8 +190,8 @@ function ensureLoaded() {
       }
       if (raw) {
         cache = stored;
-        notify();
       }
+      notify();
     })
     .catch(() => {
       if (hydrated) return;
@@ -201,6 +201,7 @@ function ensureLoaded() {
         dirtyBeforeHydrate = false;
         save();
       }
+      notify();
     });
 }
 
@@ -342,8 +343,14 @@ const subscribeHabitMeta = (listener: () => void) => {
   return () => { listeners.delete(listener); };
 };
 const getHabitMetaSnapshot = () => cache;
+const getHabitMetaHydrated = () => hydrated;
 
 export function useHabitMetaMap(): Record<string, HabitMeta> {
   ensureLoaded();
   return useSyncExternalStore(subscribeHabitMeta, getHabitMetaSnapshot, getHabitMetaSnapshot);
+}
+
+export function useHabitMetaHydrated(): boolean {
+  ensureLoaded();
+  return useSyncExternalStore(subscribeHabitMeta, getHabitMetaHydrated, getHabitMetaHydrated);
 }

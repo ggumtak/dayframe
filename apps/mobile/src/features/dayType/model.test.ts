@@ -7,7 +7,7 @@ import { logicalToday } from '../../lib/dayMath.ts';
 import {
   allDayKinds, autoKey, dayKindCellBadge, dayKindLabel, dayKindOn, defaultDayKind, EMPTY_DAY_TYPE_STATE,
   freezePlan, habitApplies, habitDaysLabel, habitDaysList, habitDaysShortLabel, hiddenBuiltinOptions,
-  isoWeekday, KEEP_PAST_DAYS, nextDayKind, normalizeHabitDays, normalizeWeekdays, onWeekday,
+  isoWeekday, KEEP_PAST_DAYS, mergeDayTypeStates, nextDayKind, normalizeHabitDays, normalizeWeekdays, onWeekday,
   parseDayTypeState, parseWeek, releaseDatesFromAuto, shiftDate, toggleHabitDay, weekdayKind,
   withAddedCustomDayKind, withDayKind, withoutHabitDay, withRemovedCustomDayKind, withRemovedDayKind,
   withRestoredBuiltinDayKind, withWeekdayKind,
@@ -299,4 +299,51 @@ test('multi-select HabitDays supports combining day kinds, toggling, formatting,
     new Set(),
   );
   assert.deepEqual(plan.freeze, [{ habitId: 'h1', date: '2026-12-07' }]);
+});
+
+test('mergeDayTypeStates preserves disk custom categories and hiddenBuiltins if cold-start writes happen before hydration', () => {
+  const stored = {
+    kinds: { '2026-12-05': 'c_jjang' },
+    auto: ['h1|2026-12-04'],
+    week: { 1: 'c_jjang' },
+    custom: [
+      { id: 'c_jjang', label: '짱', icon: 'shield' as const },
+      { id: 'c_day', label: '주간', icon: 'sun' as const },
+      { id: 'c_off', label: '비번', icon: 'moon' as const },
+    ],
+    hiddenBuiltins: ['work' as const, 'rest' as const],
+  };
+  const earlyWrite = {
+    kinds: {},
+    auto: ['h2|2026-12-05'],
+    week: {},
+    custom: [],
+  };
+  const merged = mergeDayTypeStates(stored, earlyWrite);
+  assert.deepEqual(merged.custom, stored.custom);
+  assert.deepEqual(merged.hiddenBuiltins, stored.hiddenBuiltins);
+  assert.deepEqual(merged.kinds, stored.kinds);
+  assert.deepEqual(merged.week, stored.week);
+  assert.deepEqual(merged.auto, ['h1|2026-12-04', 'h2|2026-12-05']);
+});
+
+test('habitApplies and freezePlan fall back safely when a habit references custom categories not yet synced on this device', () => {
+  const activeBuiltinsOnly = ['work', 'rest'];
+  // Custom category not yet synced: habit stays visible and is never auto-frozen.
+  assert.equal(habitApplies('c_jjang', 'work', activeBuiltinsOnly), true);
+  assert.equal(habitApplies(['c_jjang', 'c_day'], 'rest', activeBuiltinsOnly), true);
+  // Once the custom category is present on this device, normal filtering resumes.
+  const activeWithCustom = ['work', 'rest', 'c_jjang', 'c_day'];
+  assert.equal(habitApplies('c_jjang', 'work', activeWithCustom), false);
+  assert.equal(habitApplies('c_jjang', 'c_jjang', activeWithCustom), true);
+
+  const plan = freezePlan(
+    [{ id: 'h1', cadence: 'daily', start_date: '2026-12-01', days: 'c_jjang' }],
+    ['2026-12-05'],
+    () => 'work',
+    () => undefined,
+    new Set(),
+    activeBuiltinsOnly,
+  );
+  assert.deepEqual(plan.freeze, []);
 });

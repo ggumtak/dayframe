@@ -543,9 +543,46 @@ export function habitDaysIcon(
   return list.length === 0 ? 'calendar' : 'tag';
 }
 
-export function habitApplies(days: HabitDays, kind: DayKind): boolean {
+/**
+ * Merges a persisted `DayTypeState` read from disk with any early writes that happened before initial hydration
+ * finished (e.g. `recordAutoFreezes` on cold start), so persisted custom day categories, hidden built-ins, date
+ * overrides, and weekly patterns are never overwritten by an empty pre-hydration state.
+ */
+export function mergeDayTypeStates(stored: DayTypeState, current: DayTypeState): DayTypeState {
+  const customById = new Map<string, CustomDayKind>();
+  for (const item of stored.custom) customById.set(item.id, item);
+  for (const item of current.custom) customById.set(item.id, item);
+  const custom = [...customById.values()].slice(0, MAX_CUSTOM_DAY_KINDS);
+
+  const hiddenSet = new Set<BuiltinDayKind>([...(stored.hiddenBuiltins ?? []), ...(current.hiddenBuiltins ?? [])]);
+  const hiddenBuiltins = [...hiddenSet];
+
+  const kinds: Record<string, DayKind> = { ...stored.kinds, ...current.kinds };
+  const week: Partial<Record<number, DayKind>> = { ...stored.week, ...current.week };
+  const auto = [...new Set([...stored.auto, ...current.auto])];
+
+  return {
+    kinds,
+    auto,
+    week,
+    custom,
+    ...(hiddenBuiltins.length > 0 ? { hiddenBuiltins } : {}),
+  };
+}
+
+/**
+ * Whether a habit scheduled for `days` applies to `kind`.
+ * When `activeIds` is provided and none of the habit's assigned `days` exist in `activeIds` (e.g. a custom day
+ * category hasn't finished syncing to this device yet), falls back to `true` so habits never vanish from Today/Habits.
+ */
+export function habitApplies(days: HabitDays, kind: DayKind, activeIds?: readonly DayKind[]): boolean {
   const list = habitDaysList(days);
-  return list.length === 0 || !kind || list.includes(kind);
+  if (list.length === 0 || !kind) return true;
+  if (list.includes(kind)) return true;
+  if (activeIds && activeIds.length > 0 && !list.some((id) => activeIds.includes(id))) {
+    return true;
+  }
+  return false;
 }
 
 export interface FreezeHabit { id: string; cadence: 'daily' | 'weekly'; start_date: string; days: HabitDays; weekdays?: HabitWeekdays }
@@ -574,6 +611,7 @@ export function releaseDatesFromAuto(recentDates: readonly string[], auto: reado
 export function freezePlan(
   habits: readonly FreezeHabit[], dates: readonly string[], kindOf: (date: string) => DayKind,
   logged: (habitId: string, date: string) => string | undefined, auto: ReadonlySet<string>,
+  activeIds?: readonly DayKind[],
 ): { freeze: { habitId: string; date: string }[]; release: { habitId: string; date: string }[] } {
   const freeze: { habitId: string; date: string }[] = [];
   const release: { habitId: string; date: string }[] = [];
@@ -583,7 +621,7 @@ export function freezePlan(
       if (habit.start_date > date) continue;
       const status = logged(habit.id, date);
       const key = autoKey(habit.id, date);
-      if (!habitApplies(habit.days, kindOf(date)) || !onWeekday(habit.weekdays, date)) {
+      if (!habitApplies(habit.days, kindOf(date), activeIds) || !onWeekday(habit.weekdays, date)) {
         // A mark already made is not made twice: it may still be on its way, or the owner took it off by hand.
         if (status === undefined && !auto.has(key)) freeze.push({ habitId: habit.id, date });
       } else if (status === 'frozen' && auto.has(key)) {
