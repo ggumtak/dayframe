@@ -76,7 +76,7 @@ internal class BlockOverlay(private val service: AccessibilityService) {
       isClickable = true
       setOnClickListener {
         dismiss()
-        RoutineEngine.launch(service, target)
+        RoutineEngine.launch(service, target, fresh = false)
       }
     }
     val close = TextView(service).apply {

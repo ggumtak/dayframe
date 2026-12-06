@@ -119,6 +119,7 @@ function expandRotationInternal(
   const rule = resolveLongBreak(opts.longBreak);
   const breakIdPrefix = context?.breakIdPrefix ?? '';
   const hasMoreAfter = context?.hasMoreAfter ?? false;
+  const hasSubjectApps = subjects.some((item) => !!item.app);
   const steps: RunStep[] = [];
   for (let slot = startSlot; slot < totalFocusSlots; slot += 1) {
     const subject = subjects[slot % subjects.length];
@@ -130,7 +131,7 @@ function expandRotationInternal(
     steps.push({
       id: stepId,
       name,
-      app: subject.app ?? (subject.habitId ? '' : (opts.fallbackApp ?? '')),
+      app: subject.app ?? (hasSubjectApps || subject.habitId ? '' : (opts.fallbackApp ?? '')),
       seconds: 0,
       focus: focusMin * 60,
       rest: 0,

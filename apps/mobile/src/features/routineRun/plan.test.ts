@@ -220,14 +220,30 @@ test('multi-subject pomodoro habits expand in runSteps/allOpenRunSteps and never
     { id: 'stretch', name: '스트레칭', after: 'study', minutes: 5, open: true },
   ];
 
+  // When any subject configures its own app, subjects without an app stay app-free instead of inheriting stale fallbackApp.
   const chained = runSteps('study', habits);
   assert.deepEqual(chained, [
     { id: 'study', name: '일본어', app: 'com.anki', seconds: 0, focus: 1500, rest: 0, rounds: 1 },
     { id: '__break__:0', name: '휴식', app: '', seconds: 300 },
-    { id: 'study', name: '독서', app: 'com.study', seconds: 0, focus: 1500, rest: 0, rounds: 1 },
+    { id: 'study', name: '독서', app: '', seconds: 0, focus: 1500, rest: 0, rounds: 1 },
     { id: 'stretch', name: '스트레칭', app: '', seconds: 300 },
   ]);
   assert.deepEqual(allOpenRunSteps(habits), chained);
+
+  // Two subjects with distinct apps keep both apps across cycles.
+  const dualApps = expandRotationSteps(
+    [{ name: '안키', app: 'com.anki' }, { name: '독서', app: 'com.ridi' }],
+    { focus: 25, rest: 5, repeatMode: 'cycles', cycles: 2, fallbackHabitId: 'study' },
+  );
+  assert.deepEqual(
+    dualApps.filter((step) => !isBreakStepId(step.id)).map((step) => [step.name, step.app]),
+    [
+      ['안키', 'com.anki'],
+      ['독서', 'com.ridi'],
+      ['안키 (2바퀴)', 'com.anki'],
+      ['독서 (2바퀴)', 'com.ridi'],
+    ],
+  );
 
   // Break steps must not be counted as wake habits!
   const choices = routineBarChoices(habits, { appRuns: true });

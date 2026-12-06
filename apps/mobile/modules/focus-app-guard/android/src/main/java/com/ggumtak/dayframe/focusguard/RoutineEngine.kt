@@ -642,11 +642,39 @@ internal object RoutineEngine {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
   }
 
-  fun launch(context: Context, pkg: String) {
-    val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return
-    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-    // Android lets an app with a connected accessibility service open another app while it is not in front.
-    runCatching { (FocusGuardService.instance ?: context).startActivity(intent) }
+  /**
+   * Opens `pkg` as a standalone app. For external packages with `fresh = true` (starting a routine, moving to the
+   * next subject, or resuming focus after a break), resolves the launcher main activity cleanly and sets
+   * `FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK` via a non-Activity context so the chosen app always
+   * starts cleanly in its own task and never embeds inside Dayframe's task.
+   */
+  fun launch(context: Context, pkg: String, fresh: Boolean = true) {
+    val appContext = context.applicationContext
+    val pm = appContext.packageManager
+    val isSelf = pkg == appContext.packageName
+    val intent = if (!isSelf) {
+      val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg)
+      val activityInfo = pm.queryIntentActivities(query, 0).firstOrNull()?.activityInfo
+      if (activityInfo != null) {
+        Intent(Intent.ACTION_MAIN)
+          .addCategory(Intent.CATEGORY_LAUNCHER)
+          .setPackage(pkg)
+          .setComponent(ComponentName(activityInfo.packageName, activityInfo.name))
+      } else {
+        pm.getLaunchIntentForPackage(pkg)
+      }
+    } else {
+      pm.getLaunchIntentForPackage(pkg)
+    } ?: return
+
+    intent.flags = if (!isSelf && fresh) {
+      Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+    } else {
+      Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+    }
+    // Always launch from a non-Activity context (accessibility service when connected, else applicationContext)
+    // so Android never attaches the target activity onto Dayframe's task stack.
+    runCatching { (FocusGuardService.instance ?: appContext).startActivity(intent) }
   }
 
   private fun alarmIntent(context: Context, forEndsAt: Long): PendingIntent = PendingIntent.getBroadcast(

@@ -60,6 +60,7 @@ export function RotationSheet({ visible, onClose, initialGroup, initialSubjects,
   const [subView, setSubView] = useState<SubView>({ kind: 'main' });
   const [subjectDraft, setSubjectDraft] = useState<SubjectDraft>({ name: '', minutesText: '' });
   const [pickingApp, setPickingApp] = useState(false);
+  const [quickAppIndex, setQuickAppIndex] = useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   if (visible !== wasVisible) {
@@ -83,6 +84,7 @@ export function RotationSheet({ visible, onClose, initialGroup, initialSubjects,
       setSubView({ kind: 'main' });
       setSubjectDraft({ name: '', minutesText: '' });
       setPickingApp(false);
+      setQuickAppIndex(null);
       setConfirmDelete(false);
     }
   }
@@ -330,6 +332,13 @@ export function RotationSheet({ visible, onClose, initialGroup, initialSubjects,
                     subjects={items}
                     defaultFocus={focus}
                     onEdit={openEditSubject}
+                    onPickApp={Platform.OS === 'android' ? (idx) => {
+                      setQuickAppIndex(idx);
+                      setPickingApp(true);
+                    } : undefined}
+                    onClearApp={Platform.OS === 'android' ? (idx) => {
+                      setItems((prev) => prev.map((item, i) => (i === idx ? { ...item, app: undefined, appLabel: undefined } : item)));
+                    } : undefined}
                     onMove={moveSubject}
                     onRemove={removeSubject}
                   />
@@ -436,13 +445,24 @@ export function RotationSheet({ visible, onClose, initialGroup, initialSubjects,
       {Platform.OS === 'android' ? (
         <AppPickerSheet
           visible={pickingApp}
-          title="과목에 연결할 앱"
-          selected={subjectDraft.app ? [subjectDraft.app] : []}
+          title={quickAppIndex !== null && items[quickAppIndex] ? `‘${items[quickAppIndex].name}’ 실행할 앱` : '과목에 연결할 앱'}
+          selected={quickAppIndex !== null
+            ? (items[quickAppIndex]?.app ? [items[quickAppIndex].app!] : [])
+            : (subjectDraft.app ? [subjectDraft.app] : [])}
           onPick={(app) => {
-            setSubjectDraft((prev) => ({ ...prev, app: app.package, appLabel: app.label }));
+            if (quickAppIndex !== null) {
+              const targetIdx = quickAppIndex;
+              setItems((prev) => prev.map((item, idx) => (idx === targetIdx ? { ...item, app: app.package, appLabel: app.label } : item)));
+              setQuickAppIndex(null);
+            } else {
+              setSubjectDraft((prev) => ({ ...prev, app: app.package, appLabel: app.label }));
+            }
             setPickingApp(false);
           }}
-          onClose={() => setPickingApp(false)}
+          onClose={() => {
+            setQuickAppIndex(null);
+            setPickingApp(false);
+          }}
         />
       ) : null}
 
