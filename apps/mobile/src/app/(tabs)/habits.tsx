@@ -199,6 +199,7 @@ export default function Habits() {
   const [dayKindManageOpen, setDayKindManageOpen] = useState(false);
   const dayTypeState = dayTypes.useValue();
   const dayKinds = useDayKinds();
+  const activeDayKindIds = useMemo(() => dayKinds.map((opt) => opt.id), [dayKinds]);
   // What to list: 전체, or the habits of one kind of day. Only a view: no day's kind changes.
   const [rawKindFilter, setKindFilter] = useState<HabitKindFilter>('all');
   const kindFilter: HabitKindFilter = rawKindFilter === 'all' || isDayKind(rawKindFilter, dayTypeState.custom, dayTypeState.hiddenBuiltins)
@@ -219,16 +220,16 @@ export default function Habits() {
   // Two habits with one name are two habits: each row of them also says when it began.
   const sharedNames = useMemo(() => sharedNameIds(liveHabits), [liveHabits]);
   const { main: habits, apart: resting } = useMemo(
-    () => habitsTabView(liveHabits, (habit) => habitMeta[habit.id], todayKey, dayKind, kindFilter),
-    [liveHabits, habitMeta, dayKind, todayKey, kindFilter],
+    () => habitsTabView(liveHabits, (habit) => habitMeta[habit.id], todayKey, dayKind, kindFilter, activeDayKindIds),
+    [liveHabits, habitMeta, dayKind, todayKey, kindFilter, activeDayKindIds],
   );
   // Unfiltered today's habits so incoming 기상 루틴 / chain runs never break when `kindFilter` differs from `dayKind`.
   const todayAllHabits = useMemo(
-    () => habitsTabView(liveHabits, (habit) => habitMeta[habit.id], todayKey, dayKind, 'all').main,
-    [liveHabits, habitMeta, dayKind, todayKey],
+    () => habitsTabView(liveHabits, (habit) => habitMeta[habit.id], todayKey, dayKind, 'all', activeDayKindIds).main,
+    [liveHabits, habitMeta, dayKind, todayKey, activeDayKindIds],
   );
   // Off today only for its weekdays (not for day kind): the section is then 오늘 아닌 습관.
-  const offByWeekday = (habit: Habit) => habitApplies(habitMeta[habit.id]?.days, dayKind);
+  const offByWeekday = (habit: Habit) => habitApplies(habitMeta[habit.id]?.days, dayKind, activeDayKindIds);
   const restingTitle = kindFilter !== 'all' || dayTypeState.custom.length > 0 || (dayTypeState.hiddenBuiltins?.length ?? 0) > 0 || resting.some(offByWeekday) ? '오늘 아닌 습관'
     : dayKind === 'work' ? '쉬는 날 습관' : '출근하는 날 습관';
   // Today's habits and those listed apart in the active filter: the week strip counts each on the days it is for.
@@ -246,7 +247,7 @@ export default function Habits() {
   const isSettledToday = (habit: Habit) => {
     const date = habitDateFor(habit);
     const logs = details.get(habit.id)?.logs ?? NO_LOGS;
-    return habitDayStatus(habit, habitMeta[habit.id], logs.find((log) => log.log_date === date), date, dayKind) !== 'open';
+    return habitDayStatus(habit, habitMeta[habit.id], logs.find((log) => log.log_date === date), date, dayKind, activeDayKindIds) !== 'open';
   };
 
   // Weekly completion summary across all kept habits respecting user startOfWeek and dayStartHour.
@@ -254,10 +255,10 @@ export default function Habits() {
   const { bars: weeklySummary, pct: weeklyPct } = useMemo(
     () => weekHabitSummary(
       kept, (habit) => details.get(habit.id)?.logs ?? NO_LOGS, weekStart(nowDay, prefs.startOfWeek), nowDay,
-      (habit, date) => scheduledOn(habit, habitMeta[habit.id], date, kindOf(date)),
+      (habit, date) => scheduledOn(habit, habitMeta[habit.id], date, kindOf(date), activeDayKindIds),
       prefs.startOfWeek,
     ),
-    [kept, details, nowDay, prefs.startOfWeek, habitMeta, kindOf],
+    [kept, details, nowDay, prefs.startOfWeek, habitMeta, kindOf, activeDayKindIds],
   );
 
   const selectedBar = useMemo(

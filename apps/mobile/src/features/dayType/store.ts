@@ -15,6 +15,7 @@ import {
   type DayTypeState,
   EMPTY_DAY_TYPE_STATE,
   KEEP_PAST_DAYS,
+  mergeDayTypeStates,
   parseDayTypeState,
   shiftDate,
   type WeekPattern,
@@ -33,6 +34,7 @@ export const dayTypes = createLocalStore<DayTypeState>({
   accountScoped: true,
   // Older builds stored only `kinds` and `auto`; a build that does not know `week` or `custom` keeps reading what it knows.
   parse: parseDayTypeState,
+  mergeOnHydrate: mergeDayTypeStates,
 });
 
 const todayIso = () => logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString();

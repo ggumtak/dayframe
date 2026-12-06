@@ -11,7 +11,7 @@ export const recordKeys = [
   'dayframe-focus-guard-v1', 'dayframe-focus-meta-v1', 'dayframe-focus-session-mod', 'dayframe-focus-rest-v1',
   'dayframe-onboarding-dismissed-v1', 'dayframe-last-tab-v1', 'dayframe-habit-order-v1', 'dayframe-task-links-v1',
   'dayframe-day-type-v1', 'dayframe-routine-apps-v1', 'dayframe-insights-v1', 'dayframe-break-ideas-v1',
-  'dayframe-routine-durations-v1', 'dayframe-pomodoro-rotations-v1',
+  'dayframe-routine-durations-v1', 'dayframe-pomodoro-rotations-v1', 'dayframe-pomodoro-progress-v1',
 ];
 /**
  * Rows of the retired quest (RPG) feature. Never synced or backed up again; their local copies (and the parts and
@@ -29,6 +29,8 @@ type Obj = { [key: string]: Json };
 const obj = (x: Json | undefined): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x);
 const plain = new Set(['dayframe-last-tab-v1', 'dayframe-onboarding-dismissed-v1']);
 const dayPrefix = diaryKey + '/';
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const BUILTIN_DAY_KINDS = new Set(['work', 'rest']);
 export const domainOf = (key: string) => key.startsWith(dayPrefix) ? diaryKey : key;
 
 export function unpack(key: string, raw: string | null): Record<string, Json> {
@@ -46,7 +48,11 @@ export function unpack(key: string, raw: string | null): Record<string, Json> {
     console.warn(`[records] Ignoring non-object diary payload for ${key}`);
     return {};
   }
-  return Object.fromEntries(Object.entries(value).map(([date, entry]) => [dayPrefix + date, entry]));
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([date]) => ISO_DATE_RE.test(date))
+      .map(([date, entry]) => [dayPrefix + date, entry]),
+  );
 }
 
 export function pack(key: string, records: Record<string, Json>): string | null {
@@ -97,10 +103,92 @@ function reviewTimestamp(value: Obj): string | null {
   return null;
 }
 
+/**
+ * Legacy builds (before custom day kinds) omit the `custom` key completely and strip custom ids from `kinds`/`week`
+ * plus `hiddenBuiltins` whenever `recordAutoFreezes` writes `dayframe-day-type-v1`. Detect a legacy payload via
+ * missing `custom` and preserve custom categories, hiddenBuiltins, and custom date/weekday assignments from the
+ * modern side so an outdated phone can never wipe another device's custom day kinds.
+ */
+function mergeDayTypeRecord(base: Json, local: Obj, remote: Obj): Obj {
+  const localModern = Object.hasOwn(local, 'custom');
+  const remoteModern = Object.hasOwn(remote, 'custom');
+  if (localModern && !remoteModern) {
+    const restoredRemote: Obj = { ...remote, custom: local.custom };
+    if (Object.hasOwn(local, 'hiddenBuiltins')) restoredRemote.hiddenBuiltins = local.hiddenBuiltins;
+    if (obj(local.kinds)) {
+      const mergedKinds: Obj = obj(remote.kinds) ? { ...remote.kinds } : {};
+      for (const [date, kind] of Object.entries(local.kinds)) {
+        if (typeof kind === 'string' && !BUILTIN_DAY_KINDS.has(kind) && !Object.hasOwn(mergedKinds, date)) {
+          mergedKinds[date] = kind;
+        }
+      }
+      restoredRemote.kinds = mergedKinds;
+    }
+    if (obj(local.week)) {
+      const mergedWeek: Obj = obj(remote.week) ? { ...remote.week } : {};
+      for (const [day, kind] of Object.entries(local.week)) {
+        if (typeof kind === 'string' && !BUILTIN_DAY_KINDS.has(kind) && !Object.hasOwn(mergedWeek, day)) {
+          mergedWeek[day] = kind;
+        }
+      }
+      restoredRemote.week = mergedWeek;
+    }
+    return (mergeValue(base ?? undefined, local, restoredRemote) ?? local) as Obj;
+  }
+  if (!localModern && remoteModern) {
+    const upgradedLocal: Obj = { ...local, custom: remote.custom };
+    if (Object.hasOwn(remote, 'hiddenBuiltins')) upgradedLocal.hiddenBuiltins = remote.hiddenBuiltins;
+    if (obj(remote.kinds)) {
+      const mergedKinds: Obj = obj(local.kinds) ? { ...local.kinds } : {};
+      for (const [date, kind] of Object.entries(remote.kinds)) {
+        if (typeof kind === 'string' && !BUILTIN_DAY_KINDS.has(kind) && !Object.hasOwn(mergedKinds, date)) {
+          mergedKinds[date] = kind;
+        }
+      }
+      upgradedLocal.kinds = mergedKinds;
+    }
+    if (obj(remote.week)) {
+      const mergedWeek: Obj = obj(local.week) ? { ...local.week } : {};
+      for (const [day, kind] of Object.entries(remote.week)) {
+        if (typeof kind === 'string' && !BUILTIN_DAY_KINDS.has(kind) && !Object.hasOwn(mergedWeek, day)) {
+          mergedWeek[day] = kind;
+        }
+      }
+      upgradedLocal.week = mergedWeek;
+    }
+    return (mergeValue(base ?? undefined, upgradedLocal, remote) ?? remote) as Obj;
+  }
+  return (mergeValue(base ?? undefined, local, remote) ?? local) as Obj;
+}
+
+function mergePomodoroProgress(base: Json, local: Obj, remote: Obj): Obj {
+  const localDate = typeof local.date === 'string' ? local.date : '';
+  const remoteDate = typeof remote.date === 'string' ? remote.date : '';
+  if (localDate && remoteDate && localDate !== remoteDate) {
+    return localDate > remoteDate ? local : remote;
+  }
+  if (remoteDate && !localDate) return remote;
+  if (localDate && !remoteDate) return local;
+  return (mergeValue(base ?? undefined, local, remote) ?? local) as Obj;
+}
+
 export function mergeRecord(key: string, base: Json, local: Json, remote: Json): Json {
+  if (key === 'dayframe-day-type-v1' && obj(local) && obj(remote)) {
+    // Check legacy overwrite protection BEFORE the `same(local, base)` shortcut, because a legacy device
+    // may have stripped `custom`/`hiddenBuiltins` from a record that this device hasn't touched since last sync.
+    if (Object.hasOwn(local, 'custom') !== Object.hasOwn(remote, 'custom')) {
+      return mergeDayTypeRecord(base, local, remote);
+    }
+  }
   if (same(local,remote) || same(remote,base)) return local;
   if (same(local,base)) return remote;
   if (local === null || remote === null) return local ?? remote;
+  if (key === 'dayframe-day-type-v1' && obj(local) && obj(remote)) {
+    return mergeDayTypeRecord(base, local, remote);
+  }
+  if (key === 'dayframe-pomodoro-progress-v1' && obj(local) && obj(remote)) {
+    return mergePomodoroProgress(base, local, remote);
+  }
   if (key.startsWith(dayPrefix) && obj(local) && obj(remote)) {
     const merged = mergeValue(base ?? undefined,local,remote) as Obj;
     const versions = new Set([...(Array.isArray(remote.otherTexts) ? remote.otherTexts : []),

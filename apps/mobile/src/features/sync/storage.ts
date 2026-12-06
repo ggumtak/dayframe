@@ -215,9 +215,17 @@ function collectCandidateKeys(r: Replica): Set<string> {
 
 type Exchange = (known: Record<string, number>, changes: Change[]) => Promise<Row[]>;
 
-// Only a single exchange per mounted account runs at once. Re-read edited domains after the
-// request, so typing during a download is merged against the version actually on the screen.
-export async function exchangeRecords(id: string, exchange: Exchange): Promise<boolean> {
+let exchangeQueue: Promise<unknown> = Promise.resolve();
+
+// Serialize exchanges across background sync and manual sync so concurrent calls never race on dirty sets or base rows.
+export function exchangeRecords(id: string, exchange: Exchange): Promise<boolean> {
+  const run = exchangeQueue.then(() => exchangeRecordsOnce(id, exchange));
+  exchangeQueue = run.catch(() => {});
+  return run;
+}
+
+// Re-read edited domains after the request, so typing during a download is merged against the version actually on screen.
+async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<boolean> {
   const r = replica;
   if (!r || r.id !== id) throw new Error('Account storage is not ready');
   await queued;

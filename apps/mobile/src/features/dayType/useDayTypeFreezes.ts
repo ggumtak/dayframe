@@ -1,12 +1,12 @@
 import { useEffect } from 'react';
 
 import { useHabitActions } from '@/data/habits';
-import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { useHabitMetaHydrated, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
 import type { Habit, HabitLog } from '@/lib/shared';
 
-import { autoKey, type DayKind, dayKindOn, freezePlan, releaseDatesFromAuto, shiftDate } from './model';
+import { allDayKinds, autoKey, type DayKind, dayKindOn, freezePlan, releaseDatesFromAuto, shiftDate } from './model';
 import { dayTypes, recordAutoFreezes } from './store';
 
 const LOOK_BACK_DAYS = 7;
@@ -28,13 +28,16 @@ export function useDayTypeFreezes(
   const logicalTodayIso = useLogicalTodayKey(dayStartHour);
   const effectiveTodayIso = todayIso ?? logicalTodayIso;
   const meta = useHabitMetaMap();
+  const metaHydrated = useHabitMetaHydrated();
   const state = dayTypes.useValue();
+  const dayTypesHydrated = dayTypes.useHydrated();
   const actions = useHabitActions();
   useEffect(() => {
-    if (!habits.length) return;
+    if (!dayTypesHydrated || !metaHydrated || !habits.length) return;
     const dailyHabits = habits.filter((habit) => habit.cadence === 'daily');
     if (!dailyHabits.length || dailyHabits.some((habit) => details.get(habit.id)?.logsPending)) return;
 
+    const activeIds = allDayKinds(state.custom, state.hiddenBuiltins).map((opt) => opt.id);
     const recentDates = Array.from({ length: LOOK_BACK_DAYS }, (_, back) => shiftDate(effectiveTodayIso, -back));
     const releaseDates = releaseDatesFromAuto(recentDates, state.auto, effectiveTodayIso);
     const relevantDates = new Set(releaseDates);
@@ -81,12 +84,12 @@ export function useDayTypeFreezes(
     const logged = (id: string, date: string) => logsByHabit.get(id)?.get(date)?.status;
     const autoSet = new Set(state.auto);
 
-    const { freeze } = freezePlan(freezeHabits, recentDates, resolveKind, logged, autoSet);
+    const { freeze } = freezePlan(freezeHabits, recentDates, resolveKind, logged, autoSet, activeIds);
     const release: { habitId: string; date: string }[] = [];
     for (const habit of freezeHabits) {
       const habitAutoDates = autoDatesByHabit.get(habit.id);
       if (!habitAutoDates?.size) continue;
-      const plan = freezePlan([habit], [...habitAutoDates], resolveKind, logged, autoSet);
+      const plan = freezePlan([habit], [...habitAutoDates], resolveKind, logged, autoSet, activeIds);
       for (const item of plan.release) release.push(item);
     }
 
@@ -94,5 +97,5 @@ export function useDayTypeFreezes(
     for (const mark of freeze) actions.setLog({ habitId: mark.habitId, date: mark.date, status: 'frozen', count: 0 }, false);
     for (const mark of release) actions.setLog({ habitId: mark.habitId, date: mark.date, status: null, count: 0 }, false);
     recordAutoFreezes(freeze.map((mark) => autoKey(mark.habitId, mark.date)), release.map((mark) => autoKey(mark.habitId, mark.date)));
-  }, [habits, details, meta, state, actions, effectiveTodayIso]);
+  }, [dayTypesHydrated, metaHydrated, habits, details, meta, state, actions, effectiveTodayIso]);
 }
