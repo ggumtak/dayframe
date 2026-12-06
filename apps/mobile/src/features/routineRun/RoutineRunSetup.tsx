@@ -43,8 +43,9 @@ type ActiveSheet =
   | { kind: 'duration' }
   | { kind: 'timing' }
   | { kind: 'pickHabit' }
-  | { kind: 'addSubject' }
-  | { kind: 'editSubject'; index: number; pickingApp?: boolean };
+  | { kind: 'addSubject'; pickingApp?: boolean }
+  | { kind: 'editSubject'; index: number; pickingApp?: boolean }
+  | { kind: 'subjectApp'; index: number };
 
 const MAX_REST_MINUTES = 120;
 const REMOVE_HIT_SLOP = { top: 8, bottom: 8, left: 0, right: 12 };
@@ -161,23 +162,35 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
     });
   };
 
-  const commitSubjects = (nextList: PomodoroSubject[]) => {
+  const commitSubjects = (nextList: PomodoroSubject[], options?: { clearTopApp?: boolean }) => {
     if (!pomodoro) return;
     const capped = nextList.slice(0, MAX_POMODORO_SUBJECTS);
     if (capped.length >= 2) {
       setDraftSubjects(null);
-      setPomodoro({
-        focus: pomodoro.focus,
-        rest: pomodoro.rest,
-        ...(pomodoro.rounds ? { rounds: pomodoro.rounds } : {}),
-        subjects: capped,
+      const clearTopApp = options?.clearTopApp || capped.some((item) => !!item.app);
+      set({
+        ...(clearTopApp ? { app: undefined, appLabel: undefined } : {}),
+        minutes: undefined,
+        pomodoro: {
+          focus: pomodoro.focus,
+          rest: pomodoro.rest,
+          ...(pomodoro.rounds ? { rounds: pomodoro.rounds } : {}),
+          subjects: capped,
+        },
       });
     } else if (capped.length === 1) {
       setDraftSubjects(capped);
-      setPomodoro({
-        focus: pomodoro.focus,
-        rest: pomodoro.rest,
-        ...(pomodoro.rounds ? { rounds: pomodoro.rounds } : {}),
+      const carried = !value.app && capped[0]?.app
+        ? { app: capped[0].app, appLabel: capped[0].appLabel }
+        : {};
+      set({
+        ...carried,
+        minutes: undefined,
+        pomodoro: {
+          focus: pomodoro.focus,
+          rest: pomodoro.rest,
+          ...(pomodoro.rounds ? { rounds: pomodoro.rounds } : {}),
+        },
       });
     } else {
       setDraftSubjects(null);
@@ -200,7 +213,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
           ...(excludeHabitId ? { habitId: excludeHabitId } : {}),
           ...(value.app ? { app: value.app, ...(value.appLabel ? { appLabel: value.appLabel } : {}) } : {}),
         };
-        commitSubjects([selfSubject, added]);
+        commitSubjects([selfSubject, added], { clearTopApp: !!value.app });
         return;
       }
       commitSubjects([added]);
@@ -219,6 +232,17 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
 
   const removeSubject = (index: number) => {
     commitSubjects(subjects.filter((_, idx) => idx !== index));
+  };
+
+  const updateSubjectApp = (index: number, app?: string, appLabel?: string) => {
+    if (index < 0 || index >= subjects.length) return;
+    const next = subjects.map((item, idx) => (idx === index
+      ? {
+        ...item,
+        ...(app ? { app, ...(appLabel ? { appLabel } : {}) } : { app: undefined, appLabel: undefined }),
+      }
+      : item));
+    commitSubjects(next, { clearTopApp: !!app });
   };
 
   const handleModeChange = (nextMode: RunMode) => {
@@ -265,25 +289,30 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
   };
 
   const editingSubjectIndex = activeSheet?.kind === 'editSubject' ? activeSheet.index : -1;
-  const isPickingSubjectApp = activeSheet?.kind === 'editSubject' && !!activeSheet.pickingApp;
+  const quickSubjectAppIndex = activeSheet?.kind === 'subjectApp' ? activeSheet.index : -1;
+  const isPickingSubjectApp = (activeSheet?.kind === 'editSubject' && !!activeSheet.pickingApp)
+    || (activeSheet?.kind === 'addSubject' && !!activeSheet.pickingApp)
+    || activeSheet?.kind === 'subjectApp';
+  const hasAnySubjectApp = subjects.some((item) => !!item.app);
+  const showTopAppRow = Platform.OS === 'android' && (!isInterleaved || (!!value.app && !hasAnySubjectApp));
 
   return (
     <View style={{ gap: space.md }}>
       <Txt variant="eyebrow" tone="muted" accessibilityRole="header">루틴 실행</Txt>
 
-      {Platform.OS === 'android' ? (
+      {showTopAppRow ? (
         <>
           <View style={styles.appKeyValueWrap}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`실행할 앱, ${value.app ? (value.appLabel || value.app) : '없음'}`}
+              accessibilityLabel={`${isInterleaved ? '공통 실행 앱' : '실행할 앱'}, ${value.app ? (value.appLabel || value.app) : '없음'}`}
               onPress={() => {
                 haptic.tap();
                 setActiveSheet({ kind: 'app' });
               }}
               style={({ pressed }) => [styles.appRow, pressed && { backgroundColor: colors.surfaceMuted }]}>
               <Icon name="smartphone" size={16} color={value.app ? colors.accentText : colors.textMuted} />
-              <Txt variant="body" style={{ flex: 1 }}>실행할 앱</Txt>
+              <Txt variant="body" style={{ flex: 1 }}>{isInterleaved ? '공통 실행 앱' : '실행할 앱'}</Txt>
               <Txt variant="small" tone={value.app ? 'accent' : 'muted'} numberOfLines={1} style={styles.appValue}>
                 {value.app ? (value.appLabel || value.app) : '없음'}
               </Txt>
@@ -306,6 +335,9 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
               </Pressable>
             ) : null}
           </View>
+          {isInterleaved ? (
+            <Txt variant="caption" tone="muted">아래 각 과목에서 실행할 앱을 따로 지정할 수 있어요.</Txt>
+          ) : null}
           <Divider />
         </>
       ) : null}
@@ -476,6 +508,8 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
                   subjects={subjects}
                   defaultFocus={pomodoro.focus}
                   onEdit={openEditSubject}
+                  onPickApp={Platform.OS === 'android' ? (idx) => setActiveSheet({ kind: 'subjectApp', index: idx }) : undefined}
+                  onClearApp={Platform.OS === 'android' ? (idx) => updateSubjectApp(idx, undefined, undefined) : undefined}
                   onMove={moveSubject}
                   onRemove={removeSubject}
                 />
@@ -515,14 +549,25 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
       {Platform.OS === 'android' ? (
         <AppPickerSheet
           visible={isPickingSubjectApp}
-          title="과목에 연결할 앱"
-          selected={subjectDraft.app ? [subjectDraft.app] : []}
+          title={quickSubjectAppIndex >= 0 && subjects[quickSubjectAppIndex]
+            ? `‘${subjects[quickSubjectAppIndex].name}’ 실행할 앱`
+            : '과목에 연결할 앱'}
+          selected={quickSubjectAppIndex >= 0
+            ? (subjects[quickSubjectAppIndex]?.app ? [subjects[quickSubjectAppIndex].app!] : [])
+            : (subjectDraft.app ? [subjectDraft.app] : [])}
           onPick={(app) => {
-            setSubjectDraft((prev) => ({ ...prev, app: app.package, appLabel: app.label }));
-            if (editingSubjectIndex >= 0) setActiveSheet({ kind: 'editSubject', index: editingSubjectIndex });
+            if (quickSubjectAppIndex >= 0) {
+              updateSubjectApp(quickSubjectAppIndex, app.package, app.label);
+              setActiveSheet(null);
+            } else {
+              setSubjectDraft((prev) => ({ ...prev, app: app.package, appLabel: app.label }));
+              if (editingSubjectIndex >= 0) setActiveSheet({ kind: 'editSubject', index: editingSubjectIndex });
+              else setActiveSheet({ kind: 'addSubject' });
+            }
           }}
           onClose={() => {
             if (editingSubjectIndex >= 0) setActiveSheet({ kind: 'editSubject', index: editingSubjectIndex });
+            else if (activeSheet?.kind === 'addSubject') setActiveSheet({ kind: 'addSubject' });
             else setActiveSheet(null);
           }}
         />
@@ -570,7 +615,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
       </Sheet>
 
       <Sheet
-        visible={activeSheet?.kind === 'addSubject'}
+        visible={activeSheet?.kind === 'addSubject' && !activeSheet.pickingApp}
         onClose={() => setActiveSheet(null)}
         title="과목 직접 입력">
         <SubjectEditorBody
@@ -578,7 +623,8 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
           onChangeDraft={setSubjectDraft}
           defaultFocus={pomodoro?.focus ?? POMODORO_PATTERNS[0].focus}
           submitLabel="추가"
-          showAppPicker={false}
+          showAppPicker={Platform.OS === 'android'}
+          onOpenAppPicker={() => setActiveSheet({ kind: 'addSubject', pickingApp: true })}
           onCancel={() => setActiveSheet(null)}
           onSubmit={(subject) => {
             addSubject(subject);
@@ -664,12 +710,16 @@ export function RotationSubjectList({
   subjects,
   defaultFocus,
   onEdit,
+  onPickApp,
+  onClearApp,
   onMove,
   onRemove,
 }: {
   subjects: readonly PomodoroSubject[];
   defaultFocus: number;
   onEdit: (index: number) => void;
+  onPickApp?: (index: number) => void;
+  onClearApp?: (index: number) => void;
   onMove: (from: number, to: number) => void;
   onRemove: (index: number) => void;
 }) {
@@ -677,9 +727,10 @@ export function RotationSubjectList({
   return (
     <View style={[styles.subjectList, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       {subjects.map((subject, index) => {
+        const appName = subject.app ? (subject.appLabel || subject.app) : '';
         const detail = [
           minutesLabel(subject.minutes ?? defaultFocus),
-          subject.appLabel,
+          !onPickApp ? appName : '',
           subject.habitId ? '연결 습관' : '',
         ].filter(Boolean).join(' · ');
         const isFirst = index === 0;
@@ -756,6 +807,49 @@ export function RotationSubjectList({
                 </Pressable>
               </View>
             </View>
+            {onPickApp ? (
+              <View style={styles.subjectAppRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${subject.name} 실행할 앱, ${appName || '선택 안 함'}`}
+                  onPress={() => {
+                    haptic.tap();
+                    onPickApp(index);
+                  }}
+                  style={({ pressed }) => [
+                    styles.subjectAppChip,
+                    {
+                      backgroundColor: appName ? colors.accentSoft : colors.surfaceMuted,
+                      opacity: pressed ? 0.72 : 1,
+                    },
+                  ]}>
+                  <Icon name="smartphone" size={13} color={appName ? colors.accentText : colors.textMuted} />
+                  <Txt
+                    variant="caption"
+                    tone={appName ? 'accent' : 'muted'}
+                    numberOfLines={1}
+                    style={styles.subjectAppLabel}>
+                    {appName || '실행할 앱 선택'}
+                  </Txt>
+                </Pressable>
+                {appName && onClearApp ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${subject.name} 앱 연결 해제`}
+                    hitSlop={CTRL_HIT_SLOP}
+                    onPress={() => {
+                      haptic.tap();
+                      onClearApp(index);
+                    }}
+                    style={({ pressed }) => [
+                      styles.subjectAppClear,
+                      { opacity: pressed ? 0.55 : 1 },
+                    ]}>
+                    <Icon name="x" size={13} color={colors.textFaint} />
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
           </View>
         );
       })}
@@ -1178,6 +1272,16 @@ const styles = StyleSheet.create({
   subjectInfo: { flex: 1, minWidth: 0, gap: 1 },
   subjectControls: { flexDirection: 'row', alignItems: 'center', flexShrink: 0 },
   ctrlBtn: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  subjectAppRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingLeft: space.md + 24 + space.sm, paddingRight: space.md, paddingBottom: space.sm,
+  },
+  subjectAppChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '88%',
+    minHeight: 28, paddingHorizontal: space.sm, paddingVertical: 4, borderRadius: radius.pill,
+  },
+  subjectAppLabel: { flexShrink: 1 },
+  subjectAppClear: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
   addRow: { flexDirection: 'row', gap: space.sm },
   addBtn: {
     flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
