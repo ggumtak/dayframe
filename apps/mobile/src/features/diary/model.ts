@@ -1098,6 +1098,36 @@ export function diaryEndRoom(keyboardFreeHeight: number): number {
   return keyboardFreeHeight > 0 ? Math.round((1 - CARET_COMFORT_LINE) * keyboardFreeHeight) : 0;
 }
 
+/** Line height of the 생각일기 editor (`styles.editor`). */
+export const DIARY_EDITOR_LINE_HEIGHT = 28;
+
+/**
+ * Android: the editor's height, kept `room` taller than its text. An Android EditText scrolls its own text the moment a
+ * new line does not fit between its paddings, and scrolls it back a frame or two later, once React has made the view
+ * taller: every new line shook the page. Bottom padding does not help (the text has to fit above it), so the room is
+ * real height below the text: the new line fits at once, and the view grows after it without anything moving.
+ * `textHeight` is the editor's reported content height (text plus paddings); 0 until it is known.
+ */
+export function diaryEditorMinHeight(baseMinHeight: number, textHeight: number, room: number): number {
+  if (!(textHeight > 0) || !(room > 0)) return baseMinHeight;
+  return Math.max(baseMinHeight, Math.ceil(textHeight + room));
+}
+
+/** How long a comfort scroll is taken to be still running (Android's smooth scroll lasts about 250 ms). */
+export const CARET_COMFORT_SCROLL_MS = 400;
+
+/**
+ * True when a comfort scroll to this same place is still on its way. Every keystroke asks again while the list is
+ * moving, and starting the same animation over from where it stands makes the motion stop and go.
+ */
+export function comfortScrollInFlight(
+  last: { target: number; at: number } | null,
+  target: number,
+  now: number,
+): boolean {
+  return last !== null && Math.abs(last.target - target) <= 2 && now - last.at >= 0 && now - last.at < CARET_COMFORT_SCROLL_MS;
+}
+
 const DEFAULT_LAST_LINE_UNITS = 18;
 const EDITOR_FONT_SIZE = 16;
 
