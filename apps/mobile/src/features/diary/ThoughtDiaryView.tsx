@@ -44,8 +44,11 @@ import {
   buildChronologicalDiaryDates,
   caretComfortScrollTarget,
   caretOnLastLine,
+  comfortScrollInFlight,
+  DIARY_EDITOR_LINE_HEIGHT,
   diaryAnchorMinHeight,
   diaryDatesSet,
+  diaryEditorMinHeight,
   diaryEndRoom,
   type DiaryQuickInsertKind,
   extractDiarySearchSnippet,
@@ -373,11 +376,20 @@ function DiaryEditor({
   const selectionRef = useRef<{ start: number; end: number } | null>(null);
   // Height of the text inside the editor, paddings included (Android: compound paddings + text layout height).
   const textHeightRef = useRef(0);
-  const bottomPadding = space.xs + endRoom;
+  const [textHeight, setTextHeight] = useState(0);
+  const [focused, setFocused] = useState(false);
+  // Android keeps the room below the text as height (`diaryEditorMinHeight`), never as padding: a new line then
+  // fits at once and the editor's own text never jumps. An entry being written always has a spare line.
+  const growRoom = Platform.OS === 'android' ? Math.max(endRoom, focused ? DIARY_EDITOR_LINE_HEIGHT : 0) : 0;
+  const bottomPadding = Platform.OS === 'android' ? space.xs : space.xs + endRoom;
 
-  const minHeight = blockMinHeight
-    ? Math.max(140, blockMinHeight - 60)
-    : (isToday ? 180 : (isActive || storedContent.length > 0 ? 44 : 36));
+  const minHeight = diaryEditorMinHeight(
+    blockMinHeight
+      ? Math.max(140, blockMinHeight - 60)
+      : (isToday ? 180 : (isActive || storedContent.length > 0 ? 44 : 36)),
+    textHeight,
+    growRoom,
+  );
 
   const flush = useCallback(() => {
     if (saveTimerRef.current) {
@@ -551,10 +563,17 @@ function DiaryEditor({
       }}
       onContentSizeChange={(e) => {
         textHeightRef.current = e.nativeEvent.contentSize.height;
+        if (Platform.OS === 'android') setTextHeight(textHeightRef.current);
         onCaretMove();
       }}
-      onFocus={() => onFocusDay(dateIso)}
-      onBlur={flush}
+      onFocus={() => {
+        setFocused(true);
+        onFocusDay(dateIso);
+      }}
+      onBlur={() => {
+        setFocused(false);
+        flush();
+      }}
       onLayout={(e) => {
         const width = e.nativeEvent.layout.width;
         if (width !== layoutWidth.current) {
@@ -667,6 +686,7 @@ export function ThoughtDiaryView({
   const webPrependPrevHeightRef = useRef<number | null>(null);
   const loadingOlderRef = useRef(false);
   const comfortFrameRef = useRef<number | null>(null);
+  const comfortScrollRef = useRef<{ target: number; at: number } | null>(null);
   const scrollTargetIsoRef = useRef<string | null>(null);
   const suppressTopLoadUntilRef = useRef(0);
   const scrollRetryCountRef = useRef(0);
@@ -761,6 +781,10 @@ export function ThoughtDiaryView({
           contentHeight: contentHeightRef.current,
         });
         if (target === null) return;
+        // The same scroll is already running: let it finish instead of starting it over on every keystroke.
+        const now = Date.now();
+        if (comfortScrollInFlight(comfortScrollRef.current, target, now)) return;
+        comfortScrollRef.current = { target, at: now };
         userScrolledRef.current = true;
         scrollOffsetRef.current = target;
         listRef.current?.scrollToOffset({ offset: target, animated: true });
@@ -1002,6 +1026,7 @@ export function ThoughtDiaryView({
 
   const handleScrollBeginDrag = useCallback(() => {
     userScrolledRef.current = true;
+    comfortScrollRef.current = null;
     pendingBottomSyncRef.current = false;
     suppressTopLoadUntilRef.current = 0;
     markInitialPositioned();
@@ -1747,7 +1772,7 @@ const styles = StyleSheet.create({
     ...(type.body as object),
     fontFamily,
     fontSize: 16,
-    lineHeight: 28,
+    lineHeight: DIARY_EDITOR_LINE_HEIGHT,
     paddingTop: space.xs,
     paddingBottom: space.xs,
     paddingHorizontal: 0,

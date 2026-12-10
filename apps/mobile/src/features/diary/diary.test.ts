@@ -15,6 +15,10 @@ import {
   CARET_COMFORT_LINE,
   caretComfortScrollTarget,
   caretOnLastLine,
+  CARET_COMFORT_SCROLL_MS,
+  comfortScrollInFlight,
+  DIARY_EDITOR_LINE_HEIGHT,
+  diaryEditorMinHeight,
   clearDiaryOtherTexts,
   collectWrittenPlansForMemo,
   daysBetweenDates,
@@ -599,4 +603,35 @@ test('applyOrganizedWeek preserves >400-char raw mistake text when splitting and
   assert.equal(options[0]?.isCurrent, true);
   assert.equal(options[0]?.entryCount, 1);
   assert.ok(options.some((opt) => opt.weekSaturday === '2026-08-15' && opt.entryCount === 1));
+});
+
+test('the Android editor is always taller than its text, so a new line fits before the view grows', () => {
+  const paddings = 8;
+  const base = 564;
+  const room = diaryEndRoom(640);
+  assert.equal(diaryEditorMinHeight(base, 0, room), base, 'height not reported yet');
+  assert.equal(diaryEditorMinHeight(base, 120, room), base, 'a short entry keeps the anchor height');
+  assert.equal(diaryEditorMinHeight(44, 36, 0), 44, 'an entry that is not being written gets no room');
+  for (const lines of [1, 5, 11, 12, 40, 200]) {
+    const textHeight = lines * DIARY_EDITOR_LINE_HEIGHT + paddings;
+    for (const [minHeight, spare] of [[base, room], [44, DIARY_EDITOR_LINE_HEIGHT]] as const) {
+      // What the EditText can show without scrolling itself: its height less its paddings.
+      const inner = diaryEditorMinHeight(minHeight, textHeight, spare) - paddings;
+      const nextLine = (lines + 1) * DIARY_EDITOR_LINE_HEIGHT;
+      assert.ok(nextLine <= inner, `line ${lines + 1} fits at once (min ${minHeight})`);
+    }
+  }
+  // The old layout kept the room as bottom padding: from the 11th line on, the next one never fit.
+  const oldInner = (lines: number) => Math.max(base, lines * DIARY_EDITOR_LINE_HEIGHT + paddings + room) - paddings - room;
+  assert.ok(12 * DIARY_EDITOR_LINE_HEIGHT > oldInner(11));
+});
+
+test('a comfort scroll that is still running is not started over', () => {
+  const last = { target: 1200, at: 10_000 };
+  assert.equal(comfortScrollInFlight(null, 1200, 10_050), false);
+  assert.equal(comfortScrollInFlight(last, 1200, 10_050), true, 'next keystroke, same line');
+  assert.equal(comfortScrollInFlight(last, 1201, 10_050), true, 'rounding noise');
+  assert.equal(comfortScrollInFlight(last, 1228, 10_050), false, 'a new line is a new target');
+  assert.equal(comfortScrollInFlight(last, 1200, 10_000 + CARET_COMFORT_SCROLL_MS), false, 'finished: correct it if still off');
+  assert.equal(comfortScrollInFlight(last, 1200, 9_000), false, 'clock moved back');
 });
