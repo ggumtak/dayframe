@@ -39,10 +39,10 @@ export function TodayHeader({
   const weekday = weekdayName(date);
   const spoken = `${date.month}월 ${date.day}일 ${weekday}요일`;
   // Narrow phones (< 395dp) use the short M/D date and icon-only day chip so the bar never truncates.
-  const { width } = useWindowDimensions();
-  const narrow = width < 395;
+  const { width, fontScale } = useWindowDimensions();
+  const narrow = width / Math.max(1, fontScale) < 395;
   const shortDate = !isToday || narrow;
-  const compact = narrow;
+  const tight = !isToday && width / Math.max(1, fontScale) < 350;
   return (
     <View>
       <Header
@@ -58,7 +58,7 @@ export function TodayHeader({
                 <Txt variant="caption" tone="accent" style={styles.todayText}>오늘</Txt>
               </Pressable>
             )}
-            <DayKindChip kind={dayKind} dayLabel={dayLabel} compact={compact} onToggle={onToggleDayKind} onLongPress={onDayKindLongPress} />
+            {!tight ? <DayKindChip kind={dayKind} dayLabel={dayLabel} compact={narrow} onToggle={onToggleDayKind} onLongPress={onDayKindLongPress} /> : null}
           </View>
         )}
         right={(
@@ -67,7 +67,7 @@ export function TodayHeader({
             <IconButton
               name="more-horizontal" label="더 보기" onPress={onMore}
               color={moreActive ? colors.accentText : colors.textMuted} />
-            <IconButton name="settings" label="설정" onPress={onSettings} color={colors.textMuted} />
+            {!narrow ? <IconButton name="settings" label="설정" onPress={onSettings} color={colors.textMuted} /> : null}
           </View>
         )} />
       <View

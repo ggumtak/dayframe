@@ -32,14 +32,16 @@ export function HighlightInput({
   ref?: Ref<TextInputInstance>;
 }) {
   const { colors } = useTheme();
-  const useOverlay = !disableHighlight && tokens.length > 0 && !value.includes('\n');
+  // Use the native scrolling field for long entries. The highlight never paints past the input bounds.
+  const useOverlay = !disableHighlight && tokens.length > 0 && !value.includes('\n') && value.length <= 48;
   const parts = useOverlay ? segments(value, pills(value, tokens)) : [];
 
   return (
-    <View>
+    <View style={styles.clip}>
       {useOverlay ? (
         <Text
           style={[styles.text, styles.layer, { color: colors.text }]}
+          pointerEvents="none"
           accessible={false} importantForAccessibility="no" aria-hidden>
           {parts.map((part, index) => (part.kind ? (
             <Text
@@ -74,6 +76,7 @@ export function HighlightInput({
           styles.text,
           styles.input,
           multilineEnter && styles.inputTall,
+          useOverlay && styles.overInput,
           { color: useOverlay ? 'transparent' : colors.text },
           Platform.select({ web: { caretColor: colors.text } as object, default: {} }),
         ]} />
@@ -87,7 +90,9 @@ const styles = StyleSheet.create({
     fontFamily, fontSize: 17, lineHeight: LINE_HEIGHT, letterSpacing: 0, padding: 0, margin: 0, includeFontPadding: false,
     textAlignVertical: 'top', fontWeight: '400',
   },
-  layer: { position: 'absolute', left: 0, right: 0, top: 0 },
+  clip: { overflow: 'hidden' },
+  layer: { minHeight: LINE_HEIGHT },
+  overInput: { ...StyleSheet.absoluteFill, height: '100%', maxHeight: undefined },
   input: {
     // Keeps the input above the drawn text on the web, where positioned elements paint last.
     position: 'relative', zIndex: 1, minHeight: LINE_HEIGHT, maxHeight: LINE_HEIGHT * 5,

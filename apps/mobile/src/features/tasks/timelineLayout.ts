@@ -233,3 +233,14 @@ export function snapMinutesFromOffsets({
   const snapped = Math.round(raw / snapMinutes) * snapMinutes;
   return Math.max(minMinutes, Math.min(24 * 60 - snapMinutes, snapped));
 }
+
+/** Keep the whole task within the selected day. A full calendar must not move an item. */
+export function findNextFreeSlot(
+  placed: readonly { start: number; duration: number }[], startMinutes: number, duration = 30, bufferMinutes = 5,
+): number | null {
+  const first = Math.ceil((startMinutes + bufferMinutes) / 30) * 30;
+  for (let slot = first; slot + duration <= 1440; slot += 30) {
+    if (!placed.some((b) => slot < b.start + b.duration && slot + duration > b.start)) return slot;
+  }
+  return null;
+}

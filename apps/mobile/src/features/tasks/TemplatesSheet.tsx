@@ -5,7 +5,7 @@ import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View
 import { Button, Chip, Icon, IconButton, Segmented, Sheet, Txt } from '@/components/ui';
 import { nextPosition, useProjects, useTaskActions, useTaskIndex } from '@/data/tasks';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { deviceTimeZone, formatDurationMinutes, instantFor, logicalToday } from '@/lib/dates';
+import { deviceTimeZone, formatDurationMinutes, instantFor, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { showToast } from '@/lib/toast';
@@ -14,7 +14,7 @@ import { radius, space, type, useTheme } from '@/theme';
 import { type ChecklistTemplate, deleteCustomTemplate, restoreCustomTemplate, useChecklistTemplates } from './templates';
 
 type ApplyMode = 'checklist' | 'expand';
-type DueChoice = 'today' | 'tomorrow' | 'none';
+type DueChoice = 'selected' | 'today' | 'tomorrow' | 'none';
 
 const APPLY_MODES: { value: ApplyMode; label: string }[] = [
   { value: 'checklist', label: '체크리스트 1개로 추가' },
@@ -29,13 +29,14 @@ const DUE_CHOICES: { value: DueChoice; label: string; icon: 'sun' | 'sunrise' | 
 
 /** Reusable checklist templates sheet with an interactive pre-apply preview. */
 export function TemplatesSheet({
-  visible, onClose, projectId, sectionId, dueToday,
+  visible, onClose, projectId, sectionId, dueToday, dueDate,
 }: {
   visible: boolean;
   onClose: () => void;
   projectId?: string | null;
   sectionId?: string | null;
   dueToday?: boolean;
+  dueDate?: string;
 }) {
   const { colors } = useTheme();
   const { height } = useWindowDimensions();
@@ -49,7 +50,11 @@ export function TemplatesSheet({
   const [draftTitle, setDraftTitle] = useState('');
   const [checkedItems, setCheckedItems] = useState<boolean[]>([]);
   const [targetProjectId, setTargetProjectId] = useState<string | null>(null);
-  const [dueChoice, setDueChoice] = useState<DueChoice>(dueToday ? 'today' : 'none');
+  const selectedDate = dueDate ? Temporal.PlainDate.from(dueDate) : null;
+  const today = logicalToday(deviceTimeZone(), personalPrefs.dayStartHour);
+  const defaultChoice: DueChoice = !selectedDate ? (dueToday ? 'today' : 'none')
+    : selectedDate.equals(today) ? 'today' : selectedDate.equals(today.add({ days: 1 })) ? 'tomorrow' : 'selected';
+  const [dueChoice, setDueChoice] = useState<DueChoice>(defaultChoice);
   const [applyMode, setApplyMode] = useState<ApplyMode>('checklist');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [wasVisible, setWasVisible] = useState(visible);
@@ -76,7 +81,7 @@ export function TemplatesSheet({
     setDraftTitle(tpl.title);
     setCheckedItems(tpl.items.map(() => true));
     setTargetProjectId(defaultProjectId);
-    setDueChoice(dueToday ? 'today' : 'none');
+    setDueChoice(defaultChoice);
     setApplyMode('checklist');
   };
 
@@ -99,7 +104,9 @@ export function TemplatesSheet({
     if (!selected) return;
     const timezone = deviceTimeZone();
     const todayDate = logicalToday(timezone, personalPrefs.dayStartHour);
-    const dueAt = dueChoice === 'today'
+    const dueAt = dueChoice === 'selected' && selectedDate
+      ? instantFor(selectedDate, null, timezone)
+      : dueChoice === 'today'
       ? instantFor(todayDate, null, timezone)
       : dueChoice === 'tomorrow'
         ? instantFor(todayDate.add({ days: 1 }), null, timezone)
@@ -325,6 +332,10 @@ export function TemplatesSheet({
             <View style={{ gap: 6 }}>
               <Txt variant="caption" tone="muted" style={{ fontWeight: '600' }}>일정</Txt>
               <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                {selectedDate && defaultChoice === 'selected' ? (
+                  <Chip icon="calendar" label={selectedDate.month + '월 ' + selectedDate.day + '일'}
+                    selected={dueChoice === 'selected'} onPress={() => setDueChoice('selected')} />
+                ) : null}
                 {DUE_CHOICES.map((choice) => (
                   <Chip
                     key={choice.value}

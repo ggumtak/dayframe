@@ -5,6 +5,7 @@ import {
   assignRowTracks,
   BASE_HOUR_HEIGHT,
   computeHourOffsets,
+  findNextFreeSlot,
   FOCUS_STRIP_HEIGHT,
   hourRowHeight,
   isTimelinePastDue,
@@ -167,4 +168,12 @@ test('isTimelinePastDue never flags future days, flags past days, and compares s
   assert.equal(isTimelinePastDue(0, 11 * 60, 10 * 60), false);
   // Post-midnight within dayStartHour: logical today's 22:00 has passed at 00:30
   assert.equal(isTimelinePastDue(0, 22 * 60, 30, true), true);
+});
+
+test('auto placement never wraps, overlaps, or moves to an earlier time', () => {
+  assert.equal(findNextFreeSlot([], 1430), null);
+  assert.equal(findNextFreeSlot([{ start: 540, duration: 900 }], 535), null);
+  assert.equal(findNextFreeSlot([], 1390, 90), null);
+  assert.equal(findNextFreeSlot([], 1405, 30), 1410);
+  assert.equal(findNextFreeSlot([{ start: 550, duration: 30 }], 535), 600);
 });

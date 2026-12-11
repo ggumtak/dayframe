@@ -1028,7 +1028,7 @@ export default function Focus() {
                 <View style={styles.targetChipRow}>
                   <Chip
                     icon={linkedHabit ? 'repeat' : 'link'}
-                    label={targetName ?? '대상 연결'}
+                    label={targetName ?? '할 일·습관 연결'}
                     accessibilityLabel={targetName ? `${targetName}, 집중 대상 변경` : '할 일이나 습관 연결'}
                     tone={activeTarget ? 'set' : undefined}
                     onPress={() => setPicking(true)}
@@ -1067,7 +1067,7 @@ export default function Focus() {
                 <View style={styles.targetChipRow}>
                   <Chip
                     icon={linkedHabit ? 'repeat' : 'link'}
-                    label={targetName ?? '연결'}
+                    label={targetName ?? '할 일·습관 연결'}
                     accessibilityLabel={targetName ?? '할 일이나 습관 연결'}
                     tone={target ? 'set' : undefined}
                     onPress={() => setPicking(true)}
@@ -1131,7 +1131,7 @@ export default function Focus() {
                 <View style={styles.targetChipRow}>
                   <Chip
                     icon={linkedHabit ? 'repeat' : 'link'}
-                    label={targetName ?? '연결'}
+                    label={targetName ?? '할 일·습관 연결'}
                     accessibilityLabel={targetName ?? '할 일이나 습관 연결'}
                     tone={target ? 'set' : undefined}
                     onPress={() => setPicking(true)}

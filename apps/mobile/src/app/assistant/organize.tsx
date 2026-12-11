@@ -15,6 +15,7 @@ import { ORGANIZE_SYSTEM, organizeUser } from '@/features/ai/prompts';
 import { type OrganizedTask, organizeSchema } from '@/features/ai/schemas';
 import { nowContext, parseIsoDate } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
+import { finishOrganizedDraft, organizedDraftNotes } from '@/features/quick-add/QuickAdd';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
@@ -198,7 +199,8 @@ export default function Organize() {
   const taskActions = useTaskActions();
   const request = useAiRequest<OrganizedTask[]>(ORGANIZE_CHANNEL);
   // Quick add's "AI로 정리" brings along whatever was typed there.
-  const { text: carried } = useLocalSearchParams<{ text?: string }>();
+  const { text: carried, draftId } = useLocalSearchParams<{ text?: string; draftId?: string }>();
+  const [sourceNotes] = useState(() => organizedDraftNotes(draftId));
   const carriedText = typeof carried === 'string' ? carried : '';
   const [memo, setMemo] = useState(() => carriedText || (request.state.status !== 'idle' ? lastOrganizeMemo : ''));
   const [draftEdits, setDraftEdits] = useState<{ result: AiResult<OrganizedTask[]>; drafts: Draft[] } | null>(() => {
@@ -306,6 +308,7 @@ export default function Organize() {
         createdIds.forEach((id) => taskActions.remove(id));
       },
     });
+    finishOrganizedDraft(draftId, !!sourceNotes && memo.includes(sourceNotes));
     lastOrganizeMemo = '';
     cachedOrganizeDrafts = null;
     setDraftEdits(null);
@@ -358,6 +361,9 @@ export default function Organize() {
           </>
         ) : (
           <>
+            {sourceNotes && !memo.includes(sourceNotes) ? (
+              <Chip icon="plus" label="빠른 추가 메모도 포함" onPress={() => setMemo((current) => [current.trim(), sourceNotes].filter(Boolean).join('\n'))} />
+            ) : null}
             <View style={[styles.memo, { backgroundColor: colors.surfaceMuted }]}>
               <TextInput
                 value={memo} onChangeText={setMemo} multiline textAlignVertical="top" accessibilityLabel="메모"

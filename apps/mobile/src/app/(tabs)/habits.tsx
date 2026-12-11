@@ -1,6 +1,6 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Pressable, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { BackHandler, Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
@@ -158,6 +158,8 @@ const HabitGroupHeaderRow = memo(function HabitGroupHeaderRow({
 });
 
 export default function Habits() {
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width / Math.max(1, fontScale) < 380;
   const { colors } = useTheme();
   const prefs = usePersonalPrefs();
   const isFocused = useScreenFocused();
@@ -687,6 +689,7 @@ export default function Habits() {
         title="습관"
         accessory={(
           <DayKindChip
+            compact={compact}
             kind={dayKind}
             dayLabel="오늘"
             onToggle={toggleDayKind}
@@ -698,6 +701,13 @@ export default function Habits() {
         )}
         right={(
           <View style={styles.headerActions}>
+            {!selecting ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="습관 추가" onPress={() => router.push('/habit/new')}
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 6, opacity: pressed ? 0.6 : 1 })}>
+                <Icon name="plus" size={16} color={colors.accentText} />
+                <Txt variant="smallStrong" tone="accent">새 습관</Txt>
+              </Pressable>
+            ) : null}
             {placed.length > 1 ? (
               <IconButton
                 name="sliders"
@@ -712,7 +722,7 @@ export default function Habits() {
               onPress={() => setMenuOpen(true)}
               color={selecting ? colors.accentText : colors.textMuted}
             />
-            <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
+            {!compact ? <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} /> : null}
           </View>
         )} />
       {isLoading ? <Loading /> : (

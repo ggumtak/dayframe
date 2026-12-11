@@ -16,7 +16,7 @@ export type TodayListEntry = TodayEntry<Task, Habit>;
  * which shows the tasks alone (`TaskRows`).
  */
 export const TodayList = memo(function TodayList({
-  entries, model, habitDetails, habitDates, onReorder, onStartSelect, nowTaskId, focusedTaskId, habitsReadOnly = false, hideDate = false,
+  entries, model, habitDetails, habitDates, onReorder, onStartSelect, badge, focusedTaskId, habitsReadOnly = false, hideDate = false,
 }: {
   /** A day ahead: habit rows are shown, not checked in (they still move in the order). */
   habitsReadOnly?: boolean;
@@ -29,13 +29,13 @@ export const TodayList = memo(function TodayList({
   onReorder: (entries: TodayListEntry[], moved: TodayListEntry) => void;
   /** A task held and released in place (multi-select with it). Left out, the screen's `TaskSelectionContext`. */
   onStartSelect?: (task: Task) => void;
-  nowTaskId?: string | null;
+  badge?: import('@/features/tasks/todayList').TodayBadge | null;
   focusedTaskId?: string | null;
 }) {
   const habits = entries.flatMap((entry) => (entry.kind === 'habit' ? [entry.habit] : []));
   const { days, sheet } = useHabitDays(habits, habitDetails, habitDates, habitsReadOnly);
   const { renderRow, renderSubtasks, hold } = useTaskRowRenderers({
-    model, hideDate, selectedIds: null, onStartSelect, variant: 'today', nowTaskId, focusedTaskId, inSortable: true,
+    model, hideDate, selectedIds: null, onStartSelect, variant: 'today', badge, focusedTaskId, inSortable: true,
   });
   // A habit without a date for its time zone yet has nothing to show.
   const shown = entries.filter((entry) => entry.kind === 'task' || days.has(entry.habit.id));

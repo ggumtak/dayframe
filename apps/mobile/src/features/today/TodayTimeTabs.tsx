@@ -23,10 +23,12 @@ const TAB_HIT_SLOP = { top: 4, bottom: 4, left: 0, right: 0 } as const;
 export function TodayTimeTabs({
   value,
   counts,
+  previews,
   onChange,
 }: {
   value: TodayTimeSlot;
   counts: TodayTimeCounts;
+  previews: TodayTimeCounts;
   onChange: (slot: TodayTimeSlot) => void;
 }) {
   const { colors } = useTheme();
@@ -40,12 +42,13 @@ export function TodayTimeTabs({
       {TIME_TABS.map((tab) => {
         const active = tab.slot === value;
         const count = counts[tab.slot];
+        const preview = previews[tab.slot];
         return (
           <Pressable
             key={tab.slot}
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
-            accessibilityLabel={`${tab.label}, ${count}개`}
+            accessibilityLabel={tab.label + ', 할 일 ' + count + '개' + (preview ? ', 반복 예정 ' + preview + '개' : '')}
             hitSlop={TAB_HIT_SLOP}
             onPress={() => {
               if (active) return;
@@ -73,14 +76,14 @@ export function TodayTimeTabs({
               numberOfLines={1}>
               {tab.label}
             </Txt>
-            {count > 0 ? (
+            {count > 0 || preview ? (
               <Txt
                 variant={active ? 'metaStrong' : 'meta'}
                 tone={active ? 'accent' : 'faint'}
                 tabular
                 numberOfLines={1}
                 style={styles.count}>
-                {count}
+                {count || '↻' + preview}
               </Txt>
             ) : null}
           </Pressable>

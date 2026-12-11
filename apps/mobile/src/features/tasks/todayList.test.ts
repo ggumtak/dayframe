@@ -7,7 +7,7 @@ import type { Task } from '../../lib/shared';
 import {
   buildShareText, createTodayReuser, dayProgress, deriveToday, filterTasksByTimeSlot, groupByPriority, groupByProject,
   groupByTimeOfDay, INBOX_GROUP, partitionDailyFocus, pickNowTask, planAutoTimeSlots, splitToday, taskTimeBucket,
-  timeSlotQuickAddPrefill,
+  timeSlotQuickAddPrefill, todayBadge,
 } from './todayList.ts';
 
 const nowMs = Date.parse('2026-11-23T03:00:00Z'); // Monday 2026-11-23 12:00 KST
@@ -329,4 +329,13 @@ test('timeSlotQuickAddPrefill returns the expected Korean time prefix for each s
   assert.equal(timeSlotQuickAddPrefill('morning'), '오전 9시 ');
   assert.equal(timeSlotQuickAddPrefill('afternoon'), '오후 2시 ');
   assert.equal(timeSlotQuickAddPrefill('evening'), '저녁 7시 ');
+});
+
+test('badge changes at the actual start and end, with no recommendation for a generic fallback', () => {
+  const task = makeTask('a', { due_at: '2026-11-23T00:30:00Z', duration_minutes: 45 });
+  assert.equal(todayBadge(task, 569, false)?.label, '다음');
+  assert.equal(todayBadge(task, 570, false)?.label, '지금');
+  assert.equal(todayBadge(task, 615, false), null);
+  assert.equal(todayBadge(makeTask('b'), 570, true)?.label, '추천');
+  assert.equal(todayBadge(makeTask('b'), 570, false), null);
 });

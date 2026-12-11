@@ -48,7 +48,7 @@ import { elevation, priorityTone, radius, space, type, useMotion, useTheme } fro
 
 import { HighlightInput, type PillPalette } from './HighlightInput';
 import { parseErrorMessage } from './messages';
-import { hasAnchoredDate, onShownDay } from './shownDay';
+import { draftKey, hasAnchoredDate, shiftLiterals, updateBatch } from './shownDay';
 import {
   activeMention, applyMention, applyPresetTokens, applyPriority, applyProject, applyScheduleWord, clearDuration,
   matchNames, parseChecklistEntries, removeChecklistEntry, removeTokens, toggleTag,
@@ -74,26 +74,32 @@ interface SavedQuickAddDraft {
   afterChoice?: TaskLink;
   parentTaskId?: string;
   savedAt: number;
+  sectionId?: string | null;
+  clearedDefaultProject: boolean;
+  literalTokens: TaskToken[];
+  defaults: QuickAddDefaults;
 }
-let savedDraft: SavedQuickAddDraft | null = null;
-function saveQuickAddDraft(draft: SavedQuickAddDraft | null): void {
-  savedDraft = draft;
-}
-function clearSavedQuickAddDraft(): void {
-  savedDraft = null;
-}
-registerAccountStoreReset(() => {
-  savedDraft = null;
-});
+const drafts = new Map<string, SavedQuickAddDraft>();
+registerAccountStoreReset(() => drafts.clear());
 
-function takeRestorableDraft(defaults: QuickAddDefaults): SavedQuickAddDraft | null {
-  if (!savedDraft || defaults.initialText) return null;
-  if (Date.now() - savedDraft.savedAt > DRAFT_TTL_MS) {
-    savedDraft = null;
-    return null;
+function readDraft(key: string) {
+  const draft = drafts.get(key);
+  return draft && Date.now() - draft.savedAt < DRAFT_TTL_MS ? draft : null;
+}
+
+export function organizedDraftNotes(id: string | undefined) {
+  if (!id) return '';
+  for (const [key, draft] of drafts) {
+    if (String(draft.savedAt) === id) return readDraft(key)?.notes.trim() ?? '';
   }
-  if ((savedDraft.parentTaskId ?? undefined) !== (defaults.parentTaskId ?? undefined)) return null;
-  return savedDraft;
+  return '';
+}
+
+export function finishOrganizedDraft(id: string | undefined, includedNotes: boolean) {
+  if (!id) return;
+  for (const [key, draft] of drafts) {
+    if (String(draft.savedAt) === id && (includedNotes || !draft.notes.trim())) drafts.delete(key);
+  }
 }
 
 /** Where a new task lands unless the text says otherwise. */
@@ -118,6 +124,7 @@ interface QuickAddValue {
   /** Opens after a short delay owned by the provider so route transitions (e.g. dayframe:///add) never cancel it. */
   openDeferred: (defaults?: QuickAddDefaults, delayMs?: number) => void;
   setScreenDefaults: (defaults: QuickAddDefaults | null) => void;
+  openQuickMenu: () => void;
   setFabHidden: (hidden: boolean) => void;
   fabHidden: boolean;
 }
@@ -126,6 +133,7 @@ const QuickAddContext = createContext<QuickAddValue>({
   open: () => {},
   openDeferred: () => {},
   setScreenDefaults: () => {},
+  openQuickMenu: () => {},
   setFabHidden: () => {},
   fabHidden: false,
 });
@@ -189,10 +197,10 @@ function formatReminderChip(choice: TaskReminder | undefined, timed: boolean): s
   return leadLabel(normalized);
 }
 
-function analyzeDraft(text: string, timezone: string, isMultiLine: boolean, plainText: boolean): { analysis?: TaskAnalysis; error?: string | null } {
+function analyzeDraft(text: string, timezone: string, isMultiLine: boolean, plainText: boolean, shownDate: string | undefined, literalTokens: TaskToken[]): { analysis?: TaskAnalysis; error?: string | null } {
   if (!text.trim() || isMultiLine || plainText) return {};
   try {
-    return { analysis: analyzeTask({ text, timezone }, { draft: true }) };
+    return { analysis: analyzeTask({ text, timezone }, { draft: true, shownDate, literalTokens }) };
   } catch (error) {
     return { error: parseErrorMessage(error) };
   }
@@ -303,7 +311,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   defaults: QuickAddDefaults;
   frame: StyleProp<ViewStyle>;
   onClose: () => void;
-  onOpenTemplates: (context: { projectId?: string | null; sectionId?: string | null; dueToday?: boolean }) => void;
+  onOpenTemplates: (context: { projectId?: string | null; sectionId?: string | null; dueToday?: boolean; dueDate?: string }) => void;
 }) {
   const { colors, isDark } = useTheme();
   const { reduced } = useMotion();
@@ -319,8 +327,15 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const notesFocusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stickyPrefixRef = useRef('');
 
-  const [restored] = useState<SavedQuickAddDraft | null>(() => takeRestorableDraft(defaults));
-  const [text, setText] = useState(defaults.initialText ?? restored?.text ?? '');
+  const { open: reopenDraft } = useQuickAdd();
+  const [openedDay] = useState(() => logicalToday(deviceTimeZone(), personalPrefs.dayStartHour).toString());
+  const key = draftKey(defaults, openedDay);
+  const [restored] = useState(() => readDraft(key));
+  const [otherDraft] = useState(() => [...drafts.keys()].reverse()
+    .map(readDraft).find((d) => d && !d.defaults.parentTaskId && !d.defaults.initialText));
+  const [literalTokens, setLiteralTokens] = useState<TaskToken[]>(restored?.literalTokens ?? []);
+  const clearSavedQuickAddDraft = useCallback(() => { drafts.delete(key); }, [key]);
+  const [text, setText] = useState(restored?.text ?? defaults.initialText ?? '');
   const [cursor, setCursor] = useState<number | null>(null);
   const [notes, setNotes] = useState(restored?.notes ?? '');
   const [showNotes, setShowNotes] = useState(restored?.showNotes ?? false);
@@ -336,12 +351,12 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const [suggestionIndex, setSuggestionIndex] = useState(0);
   const [calendarCursor, setCalendarCursor] = useState<PlainDate | null>(null);
   const [calendarMonth, setCalendarMonth] = useState<Temporal.PlainYearMonth | null>(null);
-  const [chosenSectionId, setChosenSectionId] = useState<string | null | undefined>(defaults.sectionId);
+  const [chosenSectionId, setChosenSectionId] = useState<string | null | undefined>(restored ? restored.sectionId : defaults.sectionId);
   const [reminderChoice, setReminderChoice] = useState<TaskReminder | undefined>(restored?.reminderChoice);
   // "명상하기 완료 후": the task or habit this one starts after, saved beside the task once it is created.
   const [afterChoice, setAfterChoice] = useState<TaskLink | undefined>(restored?.afterChoice);
   const [undated, setUndated] = useState(restored?.undated ?? false);
-  const [clearedDefaultProject, setClearedDefaultProject] = useState(false);
+  const [clearedDefaultProject, setClearedDefaultProject] = useState(restored?.clearedDefaultProject ?? false);
   const [keepOpenOverride, setKeepOpenOverride] = useState<boolean | null>(defaults.initialKeepOpen ?? null);
 
   const [newTaskDate] = useNewTaskDate();
@@ -369,6 +384,16 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const checklistEntries = useMemo(() => (text.includes('\n') ? parseChecklistEntries(text) : []), [text]);
   const multiLines = useMemo(() => checklistEntries.map((entry) => entry.text), [checklistEntries]);
   const isMultiLine = multiLines.length >= 2;
+  const bulkDateCount = useMemo(() => {
+    if (!isMultiLine || checklistMode || plainText) return null;
+    return multiLines.filter((line) => {
+      try {
+        return !hasAnchoredDate(analyzeTask({ text: line, timezone }, { draft: true }).tokens);
+      } catch {
+        return false;
+      }
+    }).length;
+  }, [isMultiLine, checklistMode, plainText, multiLines, timezone]);
   const firstLine = useMemo(() => {
     const idx = text.indexOf('\n');
     return idx >= 0 ? text.slice(0, idx) : text;
@@ -377,8 +402,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   // In checklist mode, parse line 1 so the parent task still gets full NLP pills & highlighting.
   const analysisSource = checklistMode ? firstLine : text;
   const result = useMemo(
-    () => analyzeDraft(analysisSource, timezone, !checklistMode && isMultiLine, plainText),
-    [analysisSource, timezone, checklistMode, isMultiLine, plainText],
+    () => analyzeDraft(analysisSource, timezone, !checklistMode && isMultiLine, plainText, defaults.dueDate, literalTokens),
+    [analysisSource, timezone, checklistMode, isMultiLine, plainText, defaults.dueDate, literalTokens],
   );
   const { analysis } = result;
   const parsed = plainText ? undefined : (analysis?.task.title ? analysis.task : undefined);
@@ -394,15 +419,13 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
   }, [defaults.dueDate, todayDate]);
   const defaultLabel = datePhrase(defaultDate, todayDate);
-  /** The day 할 일 shows when it is not today (a time typed without a date goes there), else null. */
-  const shownDay = defaults.dueDate ? defaultDate : null;
   const typedDate = !!analysis?.tokens.some((token) => token.kind === 'date');
   const typedTime = !!analysis?.tokens.some((token) => token.kind === 'time');
   const typedPriority = !!analysis?.tokens.some((token) => token.kind === 'priority');
   const typedDuration = !!analysis?.tokens.some((token) => token.kind === 'duration');
   const typedRecurrence = !!analysis?.tokens.some((token) => token.kind === 'recurrence');
   const anchoredDate = !!hasAnchoredDate(analysis?.tokens);
-  const draftDue = onShownDay(draft?.due_at ?? null, draft?.all_day ?? true, anchoredDate, shownDay, timezone);
+  const draftDue = draft?.due_at ?? null;
   const draftPlainDate = draftDue ? dueDate({ due_at: draftDue, timezone }) : (defaultsToToday && !undated ? defaultDate : null);
   const draftDateKey = draftPlainDate?.toString() ?? null;
   const startChoices = useStartChoices(undefined, draftDateKey);
@@ -421,7 +444,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   }
 
   useEffect(() => {
-    const initialLen = (defaults.initialText ?? restored?.text)?.length ?? 0;
+    const initialLen = (restored?.text ?? defaults.initialText)?.length ?? 0;
     if (!initialLen) return;
     const timer = setTimeout(() => {
       const field = input.current as unknown as { setSelection?: (a: number, b: number) => void; setSelectionRange?: (a: number, b: number) => void } | null;
@@ -448,37 +471,32 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
   const draftSnapshotRef = useRef({
     text, notes, showNotes, plainText, checklistMode, undated, reminderChoice, afterChoice: validAfterChoice, parentTaskId: defaults.parentTaskId,
+      sectionId: chosenSectionId, clearedDefaultProject, literalTokens,
   });
   useEffect(() => {
     draftSnapshotRef.current = {
       text, notes, showNotes, plainText, checklistMode, undated, reminderChoice, afterChoice: validAfterChoice, parentTaskId: defaults.parentTaskId,
+      sectionId: chosenSectionId, clearedDefaultProject, literalTokens,
     };
   });
 
   const closeSheet = useCallback((preserveDraft = true) => {
     const snap = draftSnapshotRef.current;
-    const hasUnsentText = !!snap.text.trim() && snap.text !== stickyPrefixRef.current;
+    const hasUnsentText = !!snap.text.trim() && snap.text !== stickyPrefixRef.current && snap.text !== defaults.initialText;
     const hasUnsentNotes = !!snap.notes.trim();
     if (preserveDraft && (hasUnsentText || hasUnsentNotes)) {
-      saveQuickAddDraft({
-        text: snap.text,
-        notes: snap.notes,
-        showNotes: snap.showNotes,
-        plainText: snap.plainText,
-        checklistMode: snap.checklistMode,
-        undated: snap.undated,
-        reminderChoice: snap.reminderChoice,
-        afterChoice: snap.afterChoice,
-        parentTaskId: snap.parentTaskId,
-        savedAt: Date.now(),
-      });
+      const now = Date.now();
+      for (const [k, d] of drafts) if (now - d.savedAt >= DRAFT_TTL_MS) drafts.delete(k);
+      drafts.delete(key);
+      const origin = defaults.dueToday && !defaults.dueDate ? { ...defaults, dueDate: openedDay } : defaults;
+      drafts.set(key, { ...snap, defaults: origin, savedAt: now });
     } else {
       clearSavedQuickAddDraft();
     }
     blurActiveInput();
     Keyboard.dismiss();
     onClose();
-  }, [blurActiveInput, onClose]);
+  }, [blurActiveInput, onClose, defaults, openedDay, key, clearSavedQuickAddDraft]);
 
   const clearDraft = () => {
     haptic.tap();
@@ -486,10 +504,13 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     stickyPrefixRef.current = '';
     setText('');
     setCursor(null);
+    setLiteralTokens([]);
     setNotes('');
     setShowNotes(false);
     setPlainText(false);
     setUndated(false);
+    setClearedDefaultProject(false);
+    setChosenSectionId(defaults.sectionId);
     setReminderChoice(undefined);
     setAfterChoice(undefined);
     closePane();
@@ -553,6 +574,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const updateAnalysisLine = (updater: (line: string, lineTokens: TaskToken[]) => string) => {
     setCursor(null);
     setText((current) => {
+      if (!checklistMode && isMultiLine) return updateBatch(current, timezone, updater);
       if (!checklistMode || !current.includes('\n')) return updater(current, tokens);
       const newlineIndex = current.indexOf('\n');
       const head = current.slice(0, newlineIndex);
@@ -576,14 +598,10 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     let parsedLine: ReturnType<typeof analyzeTask>['task'] | null = null;
     if (!plainText) {
       try {
-        const res = analyzeTask({ text: rawLine, timezone });
-        if (res.task.title) {
-          // On another day of 할 일, a clock time typed without a date is on that day (relative times stay anchored to now).
-          parsedLine = {
-            ...res.task,
-            due_at: onShownDay(res.task.due_at, res.task.all_day, hasAnchoredDate(res.tokens), shownDay, timezone),
-          };
-        }
+        const res = analyzeTask({ text: rawLine, timezone }, {
+          shownDate: defaults.dueDate, literalTokens: checklistMode && !overrideParentId ? literalTokens : [],
+        });
+        if (res.task.title) parsedLine = res.task;
       } catch {
         // Fall back to plain title when line contains non-schedule text.
       }
@@ -632,6 +650,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     stickyPrefixRef.current = stickyPrefix;
     setText(stickyPrefix);
     setCursor(stickyPrefix.length || null);
+    setLiteralTokens([]);
     setNotes('');
     setShowNotes(false);
     setPlainText(false);
@@ -644,7 +663,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       setClearedDefaultProject(false);
       setChosenSectionId(defaults.sectionId);
     }
-    if (toastMessage) showToast(toastMessage);
+    if (toastMessage) showToast(toastMessage, createdIds.length === 1 ? {
+      actionLabel: '보기', onAction: () => router.push({ pathname: '/task/[id]', params: { id: createdIds[0] } }),
+    } : {});
     if (isKeepOpenOn) {
       setAdded((count) => count + countAdded);
       setLastAdded({ ids: createdIds, title: summaryTitle, count: countAdded });
@@ -666,7 +687,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   };
 
   const submitMultiSeparate = () => {
-    const ids = multiLines.map((line, index) => createSingleLine(line, index));
+    const ids = multiLines.map((line, index) => createSingleLine(line, index, notes.trim() ? notes : null));
     afterSubmit(ids, `할 일 ${multiLines.length}개`, multiLines.length, isKeepOpenOn ? undefined : `할 일 ${multiLines.length}개를 추가했습니다.`);
   };
 
@@ -699,7 +720,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
     const title = plainTitle || parsed!.title;
     const fallbackToday = !(parsed?.due_at) && defaultsToToday && !undated;
-    const parsedDue = onShownDay(parsed?.due_at ?? null, parsed?.all_day ?? true, anchoredDate, shownDay, timezone);
+    const parsedDue = parsed?.due_at ?? null;
     const due_at = fallbackToday ? instantFor(defaultDate, null, timezone) : parsedDue;
     const allDay = fallbackToday ? true : (parsed?.all_day ?? true);
     const isTimed = !!due_at && !allDay;
@@ -733,7 +754,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       setTaskReminder(createdId, savedReminder);
     }
     if (validAfterChoice && !parent) setTaskLink(createdId, validAfterChoice);
-    afterSubmit([createdId], title, 1, isKeepOpenOn ? undefined : `‘${title}’${josa(title, '을/를')} 추가했습니다.`);
+    const when = due_at ? formatDue({ due_at, timezone, all_day: allDay }, personalPrefs.timeFormat, personalPrefs.dayStartHour) : null;
+    afterSubmit([createdId], title, 1, isKeepOpenOn ? undefined : (when ? when + ' · ' + title : title + ' 추가됨'));
   };
 
   const effectiveCursor = cursor === null ? text.length : Math.min(cursor, text.length);
@@ -764,7 +786,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     } else {
       setUndated(false);
       const phrase = datePhrase(pickedDate, todayDate);
-      updateAnalysisLine((current, lineTokens) => applyScheduleWord(current, phrase, 'date', lineTokens));
+      updateAnalysisLine((current, lineTokens) => isMultiLine && !checklistMode && hasAnchoredDate(lineTokens) ? current : applyScheduleWord(current, phrase, 'date', lineTokens));
     }
     input.current?.focus();
   };
@@ -812,7 +834,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   };
 
   const toggleCalendarPane = () => {
-    setPlainText(false);
     if (openPane === 'calendar') {
       closePane();
       input.current?.focus();
@@ -831,7 +852,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
   const togglePane = (pane: Exclude<OpenPane, null | 'calendar'>) => {
     haptic.tap();
-    if (pane !== 'reminder' && pane !== 'after') setPlainText(false);
+
     setCustomTimeOpen(false);
     setCustomTimeText('');
     setCalendarCursor(null);
@@ -888,9 +909,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const openAiOrganize = () => {
     haptic.tap();
     const memo = text.trim();
-    clearSavedQuickAddDraft();
-    closeSheet(false);
-    router.push({ pathname: AI_ROUTES.organize, params: memo ? { text: memo } : {} });
+    closeSheet(true);
+    const saved = drafts.get(key);
+    router.push({ pathname: AI_ROUTES.organize, params: { text: memo, draftId: saved ? String(saved.savedAt) : '' } });
   };
 
   const handleOpenTemplates = () => {
@@ -899,6 +920,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       projectId: activeProject?.id ?? effectiveDefaultProjectId,
       sectionId: effectiveSectionId,
       dueToday: defaultsToToday && !undated,
+      dueDate: draftDateKey ?? undefined,
     };
     closeSheet(true);
     onOpenTemplates(context);
@@ -926,16 +948,18 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       if (probe.tokens.length > 1) {
         if (probe.tokens.some((token) => token.kind === 'date')) setUndated(false);
         if (probe.tokens.some((token) => token.kind === 'project')) setClearedDefaultProject(false);
-        const lineCursor = !checklistMode && cursor !== null ? cursor : undefined;
-        updateAnalysisLine((current, lineTokens) => applyPresetTokens(current, trimmed, lineTokens, probe.tokens, lineCursor));
+        const lineCursor = !checklistMode && !isMultiLine && cursor !== null ? cursor : undefined;
+        updateAnalysisLine((current, lineTokens) => isMultiLine && !checklistMode && probe.tokens.some((t) => t.kind === 'date') && hasAnchoredDate(lineTokens)
+          ? current : applyPresetTokens(current, trimmed, lineTokens, probe.tokens, lineCursor));
         input.current?.focus();
         return;
       }
       const firstKind = probe.tokens[0]?.kind;
       if (firstKind === 'date' || firstKind === 'time' || firstKind === 'duration' || firstKind === 'recurrence') {
         if (firstKind === 'date') setUndated(false);
-        const lineCursor = !checklistMode && cursor !== null ? cursor : undefined;
-        updateAnalysisLine((current, lineTokens) => applyScheduleWord(current, trimmed, firstKind, lineTokens, lineCursor));
+        const lineCursor = !checklistMode && !isMultiLine && cursor !== null ? cursor : undefined;
+        updateAnalysisLine((current, lineTokens) => isMultiLine && !checklistMode && firstKind === 'date' && hasAnchoredDate(lineTokens)
+          ? current : applyScheduleWord(current, trimmed, firstKind, lineTokens, lineCursor));
         input.current?.focus();
         return;
       }
@@ -1113,7 +1137,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const showParsedPills = (checklistMode || !isMultiLine) && (hasChips || defaultProjectName || reminderChipLabel || afterName || (defaultsToToday && !due));
   const canSend = (plainText ? !!text.trim() : !!parsed) || isMultiLine;
   const nextMonday = todayDate.add({ days: 8 - todayDate.dayOfWeek });
-  const hasRawTokens = tokens.length > 0 || plainText || !!result.error;
+  const hasRawTokens = tokens.length > 0 || plainText || !!result.error || isMultiLine;
   const hasAnyInput = text.trim().length > 0 || notes.trim().length > 0;
   const draftTagsLower = useMemo(() => new Set((draft?.tags ?? []).map((t) => t.toLowerCase())), [draft?.tags]);
   const presetItems = useMemo(
@@ -1121,7 +1145,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       .filter((label) => !(defaultsToToday && !undated && label.trim() === defaultLabel))
       .map((label) => ({ label, ...presetMetaFor(label, timezone) }))
       .filter((item) => {
-        if (item.kinds.has('date') && (typedDate || anchoredDate)) return false;
+        if (item.kinds.has('date') && (typedDate || anchoredDate || bulkDateCount === 0)) return false;
         if (item.kinds.has('time') && (typedTime || isTimedDraft)) return false;
         if (item.kinds.has('priority') && (typedPriority || (draft && draft.priority < 4))) return false;
         if (item.kinds.has('duration') && (typedDuration || !!draft?.duration_minutes)) return false;
@@ -1131,7 +1155,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         return true;
       }),
     [
-      personalPrefs.quickAddPresets, timezone, defaultsToToday, undated, defaultLabel,
+      personalPrefs.quickAddPresets, timezone, defaultsToToday, undated, defaultLabel, bulkDateCount,
       typedDate, anchoredDate, typedTime, isTimedDraft, typedPriority, typedDuration, typedRecurrence,
       draft, activeProject?.name, draftTagsLower,
     ],
@@ -1175,11 +1199,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           <Txt variant="caption" tone="muted" numberOfLines={1} style={{ flex: 1 }}>
             {parent
               ? `하위 작업 · ${parent.title}`
-              : checklistMode
-                ? `체크리스트${activeProject ? ` · #${activeProject.name}` : ''}`
-                : activeProject
-                  ? `#${activeProject.name}${selectedSectionName ? ` · ${selectedSectionName}` : ''}`
-                  : '새 할 일'}
+              : checklistMode ? '체크리스트' : '새 할 일'}
           </Txt>
           {hasAnyInput ? (
             <Pressable
@@ -1201,10 +1221,21 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           <IconButton name="x" label="닫기" size={18} color={colors.textMuted} onPress={() => closeSheet(true)} style={{ width: 36, height: 36 }} />
         </View>
 
+        {!hasAnyInput && !restored && otherDraft && !parent && !defaults.initialText ? (
+          <Pressable accessibilityRole="button" onPress={() => reopenDraft(otherDraft.defaults)}
+            style={[styles.plainHint, { backgroundColor: colors.surfaceMuted, marginBottom: space.sm }]}>
+            <Icon name="edit-2" size={14} color={colors.textMuted} />
+            <Txt variant="caption" tone="accent" numberOfLines={1} style={{ flex: 1 }}>
+              초안 이어쓰기 · {otherDraft.text || otherDraft.notes}
+            </Txt>
+          </Pressable>
+        ) : null}
+        <ScrollView style={{ maxHeight: windowHeight * 0.62 }} keyboardShouldPersistTaps="always" nestedScrollEnabled>
         <HighlightInput
           ref={input}
           value={text}
           onChangeText={(next) => {
+            setLiteralTokens((prev) => shiftLiterals(text, next, prev));
             setText(next);
             if (lastAdded && next.trim()) setLastAdded(null);
           }}
@@ -1232,7 +1263,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             ref={notesInput}
             value={notes} onChangeText={setNotes} multiline maxLength={10000}
             onFocus={() => { if (openPane === 'calendar') closePane(); }}
-            placeholder="메모" placeholderTextColor={colors.textFaint} accessibilityLabel="메모"
+            placeholder={isMultiLine ? (checklistMode ? '상위 할 일 메모' : '공통 메모') : '메모'} placeholderTextColor={colors.textFaint} accessibilityLabel="메모"
             style={[type.small, styles.notesInput, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
         ) : null}
 
@@ -1246,6 +1277,16 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           </View>
         ) : null}
 
+        {isMultiLine && !parent ? (
+          <View style={[styles.multiBox, { backgroundColor: colors.surfaceMuted }]}>
+            <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
+              <Chip icon="layers" label={'할 일 ' + multiLines.length + '개'} selected={!checklistMode}
+                onPress={() => setChecklistMode(false)} />
+              <Chip icon="git-merge" label={'체크리스트 (' + (multiLines.length - 1) + ')'} selected={checklistMode}
+                onPress={() => setChecklistMode(true)} />
+            </View>
+          </View>
+        ) : null}
         {checklistMode ? (
           <View style={[styles.checklistBox, { backgroundColor: colors.surfaceMuted }]}>
             <View style={styles.checklistHeader}>
@@ -1278,15 +1319,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               </ScrollView>
             ) : null}
           </View>
-        ) : isMultiLine ? (
-          <View style={[styles.multiBox, { backgroundColor: colors.surfaceMuted }]}>
-            <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
-              <Chip icon="layers" label={`할 일 ${multiLines.length}개`} selected onPress={submitMultiSeparate} />
-              {!parent ? (
-                <Chip icon="git-merge" label={`체크리스트 (${multiLines.length - 1})`} onPress={submitMultiAsChecklist} />
-              ) : null}
-            </View>
-          </View>
         ) : null}
 
         {result.error ? (
@@ -1294,7 +1326,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             <Txt variant="small" tone="danger" style={{ flex: 1 }} accessibilityLiveRegion="polite">{result.error}</Txt>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="입력한 그대로 저장"
+              accessibilityLabel="자동 인식 끄기"
               hitSlop={8}
               onPress={() => {
                 haptic.tap();
@@ -1302,7 +1334,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 closePane();
                 input.current?.focus();
               }}>
-              <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>그대로 저장</Txt>
+              <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>자동 인식 끄기</Txt>
             </Pressable>
           </View>
         ) : null}
@@ -1335,15 +1367,15 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
         {openPane === 'calendar' ? (
           <ScrollView
-            style={[styles.paneBox, { backgroundColor: colors.surfaceMuted, maxHeight: Math.min(440, windowHeight * 0.54) }]}
+            style={[styles.paneBox, { backgroundColor: colors.surfaceMuted, maxHeight: Math.min(440, windowHeight * 0.46) }]}
             contentContainerStyle={{ gap: space.xs }}
             keyboardShouldPersistTaps="always"
             showsVerticalScrollIndicator={false}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6 }}>
-              <Chip icon="sun" label="오늘" selected={!!draftPlainDate && draftPlainDate.equals(todayDate)} onPress={() => applyPickedDate(todayDate)} />
-              <Chip icon="sunrise" label="내일" selected={!!draftPlainDate && draftPlainDate.equals(todayDate.add({ days: 1 }))} onPress={() => applyPickedDate(todayDate.add({ days: 1 }))} />
-              <Chip icon="arrow-right" label="다음 주" selected={!!draftPlainDate && draftPlainDate.equals(nextMonday)} onPress={() => applyPickedDate(nextMonday)} />
-              <Chip icon="slash" label="날짜 없음" selected={!draftPlainDate} onPress={() => applyPickedDate(null)} />
+              <Chip icon="sun" label={bulkDateCount === null ? '오늘' : '오늘 · ' + bulkDateCount + '개'} selected={!!draftPlainDate && draftPlainDate.equals(todayDate)} onPress={() => applyPickedDate(todayDate)} />
+              <Chip icon="sunrise" label={bulkDateCount === null ? '내일' : '내일 · ' + bulkDateCount + '개'} selected={!!draftPlainDate && draftPlainDate.equals(todayDate.add({ days: 1 }))} onPress={() => applyPickedDate(todayDate.add({ days: 1 }))} />
+              <Chip icon="arrow-right" label={bulkDateCount === null ? '다음 주' : '다음 주 · ' + bulkDateCount + '개'} selected={!!draftPlainDate && draftPlainDate.equals(nextMonday)} onPress={() => applyPickedDate(nextMonday)} />
+              <Chip icon="slash" label={bulkDateCount === null ? '날짜 없음' : '모두 날짜 없음'} selected={!draftPlainDate} onPress={() => applyPickedDate(null)} />
             </ScrollView>
             <MonthCalendar
               initial={draftPlainDate ?? todayDate}
@@ -1577,6 +1609,29 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         {openPane === 'more' ? (
           <View style={[styles.paneBox, { backgroundColor: colors.surfaceMuted }]}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6 }}>
+              {!isMultiLine && !plainText ? tokens.map((token) => (
+                <Chip key={token.start} icon="type" label={'‘' + token.text + '’ 제목에 남기기'}
+                  onPress={() => {
+                    setLiteralTokens((prev) => [...prev, token]);
+                    closePane();
+                    input.current?.focus();
+                  }} />
+              )) : null}
+              {literalTokens.length > 0 ? (
+                <Chip icon="rotate-ccw" label="다시 인식" onPress={() => setLiteralTokens([])} />
+              ) : null}
+              {hasRawTokens ? (
+                <Chip
+                  icon="type"
+                  label={plainText ? '자동 인식 켜기' : '자동 인식 끄기'}
+                  selected={plainText}
+                  onPress={() => {
+                    haptic.tap();
+                    setPlainText((on) => !on);
+                    closePane();
+                    input.current?.focus();
+                  }} />
+              ) : null}
               <Chip
                 icon="tag"
                 label="태그"
@@ -1616,18 +1671,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   icon="bookmark"
                   label="템플릿"
                   onPress={handleOpenTemplates} />
-              ) : null}
-              {hasRawTokens ? (
-                <Chip
-                  icon="type"
-                  label={plainText ? '자동 인식 켜기' : '그대로 저장'}
-                  selected={plainText}
-                  onPress={() => {
-                    haptic.tap();
-                    setPlainText((on) => !on);
-                    closePane();
-                    input.current?.focus();
-                  }} />
               ) : null}
             </ScrollView>
           </View>
@@ -1798,7 +1841,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           </Animated.View>
         ) : null}
 
-        {presetItems.length > 0 ? (
+        {presetItems.length > 0 && text.trim() && !plainText && openPane === null ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -1810,18 +1853,22 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                 key={item.label}
                 accessibilityRole="button"
                 accessibilityLabel={item.label + ' 넣기'}
+                accessibilityHint={item.kinds.has('date') && bulkDateCount !== null ? '날짜 없는 할 일 ' + bulkDateCount + '개에 적용' : undefined}
                 onPress={() => applyPresetChip(item.label)}
                 style={({ pressed }) => [
                   styles.presetChip,
                   { borderColor: colors.border, backgroundColor: colors.surface, opacity: pressed ? 0.65 : 1 },
                 ]}>
                 <Icon name={item.icon} size={12} color={colors.textFaint} />
-                <Txt variant="caption" tone="muted" style={{ fontWeight: '600' }}>{item.label}</Txt>
+                <Txt variant="caption" tone="muted" style={{ fontWeight: '600' }}>
+                  {item.label}{item.kinds.has('date') && bulkDateCount !== null ? ' · ' + bulkDateCount + '개' : ''}
+                </Txt>
               </Pressable>
             ))}
           </ScrollView>
         ) : null}
 
+        </ScrollView>
         <View style={styles.actionBar}>
           <View style={styles.iconGroup}>
             <Pressable
@@ -1935,6 +1982,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="할 일 추가"
+              accessibilityHint={isMultiLine ? (checklistMode ? '체크리스트 한 개 추가' : multiLines.length + '개 각각 추가') : undefined}
+              disabled={!canSend}
               accessibilityState={{ disabled: !canSend }}
               onPress={submit}
               style={({ pressed }) => [
@@ -2027,7 +2076,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
     setFabHideCount((count) => Math.max(0, count + (hidden ? 1 : -1)));
   }, []);
   const [fabMenuOpen, setFabMenuOpen] = useState(false);
-  const [templatesContext, setTemplatesContext] = useState<null | { projectId?: string | null; sectionId?: string | null; dueToday?: boolean }>(null);
+  const [templatesContext, setTemplatesContext] = useState<null | { projectId?: string | null; sectionId?: string | null; dueToday?: boolean; dueDate?: string }>(null);
   const [planDayOpen, setPlanDayOpen] = useState(false);
   const screenDefaults = useRef<QuickAddDefaults | null>(null);
   const openKey = useRef(0);
@@ -2073,6 +2122,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
     open,
     openDeferred,
     setScreenDefaults,
+    openQuickMenu: () => setFabMenuOpen(true),
     setFabHidden,
     fabHidden,
   }), [open, openDeferred, setScreenDefaults, setFabHidden, fabHidden]);
@@ -2082,8 +2132,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
 
   // The drawer covers the screen; the button would float above its scrim.
   const drawerOpen = useDrawerOpen();
-  const showButton = segments[0] === '(tabs)' && segments[1] !== 'diary' && !fabHidden && !drawerOpen;
-  const onHabits = showButton && segments[1] === 'habits';
+  const showButton = segments[0] === '(tabs)' && !['diary', 'habits', 'upcoming'].includes(segments[1]) && !fabHidden && !drawerOpen;
   const quiet = showButton && segments[1] === 'focus';
   const onToday = segments[0] === '(tabs)' && (segments[1] === undefined || segments[1] === 'index');
   const paneFrame = twoPane && onToday ? twoPane : null;
@@ -2103,16 +2152,15 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
       {children}
       {showButton && !active ? (
         <QuickAddFab
-          label={onHabits ? '습관 추가' : '할 일 빠른 추가'}
+          label="할 일 빠른 추가"
           quiet={quiet}
           bottom={insets.bottom + TAB_BAR_HEIGHT + FAB_MARGIN}
           right={fabRight}
           onPress={() => {
             haptic.light();
-            if (onHabits) router.push('/habit/new');
-            else value.open();
+            value.open();
           }}
-          onLongPress={onHabits ? undefined : () => {
+          onLongPress={() => {
             haptic.medium();
             setFabMenuOpen(true);
           }} />
@@ -2142,6 +2190,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
               projectId: cur?.projectId,
               sectionId: cur?.sectionId,
               dueToday: cur?.dueToday,
+              dueDate: cur?.dueDate,
             });
           }} />
         <Row
@@ -2163,7 +2212,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
           onClose={closeTemplates}
           projectId={templatesContext.projectId}
           sectionId={templatesContext.sectionId}
-          dueToday={templatesContext.dueToday} />
+          dueToday={templatesContext.dueToday} dueDate={templatesContext.dueDate} />
       ) : null}
 
       {planDayOpen ? <QuickAddPlanDayHost onClose={closePlanDay} /> : null}
