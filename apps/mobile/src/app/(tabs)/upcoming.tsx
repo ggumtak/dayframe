@@ -511,6 +511,7 @@ export default function Upcoming() {
         menu title="예정"
         right={(
           <View style={styles.headerActions}>
+            {!selecting ? <IconButton name="plus" label="할 일 빠른 추가" onPress={() => quickAdd.open()} color={colors.accentText} /> : null}
             <IconButton name="search" label="검색" onPress={() => router.push('/search')} color={colors.textMuted} />
             <IconButton
               name="more-horizontal" label="더 보기"

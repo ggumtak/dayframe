@@ -18,10 +18,10 @@ import { INBOX_GROUP, type TodayGroup } from './todayList';
  */
 const GroupSection = memo(function GroupSection({
   group, model, folded, selectedIds, onToggleSelect, focusedTaskId, todayIso, dayIso, isToday = true, hideDate,
-  onOrderChange, nowTaskId,
+  onOrderChange, badge,
 }: {
   group: TodayGroup;
-  nowTaskId?: string | null;
+  badge?: import('@/features/tasks/todayList').TodayBadge | null;
   model: TaskListModel;
   folded: boolean;
   selectedIds: Set<string> | null;
@@ -93,7 +93,7 @@ const GroupSection = memo(function GroupSection({
       {folded ? null : (
         <TaskRows
           model={model} tasks={rows} hideDate={hideDate} hideProject={!!group.hideProject} onOrderChange={onOrderChange} variant="today"
-          selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} nowTaskId={nowTaskId} />
+          selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} badge={badge} />
       )}
     </SectionCard>
   );
@@ -113,11 +113,11 @@ interface TodayGroupsProps {
   model?: TaskListModel;
   onOrderChange?: (tasks: Task[]) => void;
   /** 오늘's 지금 task, badged where it sits. */
-  nowTaskId?: string | null;
+  badge?: import('@/features/tasks/todayList').TodayBadge | null;
 }
 
 function TodayGroupsContent({
-  groups, model, selectedIds, onToggleSelect, focusedTaskId, todayIso, dayIso, isToday, hideDate, onOrderChange, nowTaskId,
+  groups, model, selectedIds, onToggleSelect, focusedTaskId, todayIso, dayIso, isToday, hideDate, onOrderChange, badge,
 }: Omit<TodayGroupsProps, 'onStartSelect' | 'model'> & { model: TaskListModel }) {
   const folded = useTodayFoldedGroups(todayIso);
   return (
@@ -127,7 +127,7 @@ function TodayGroupsContent({
           key={group.key} group={group} model={model} folded={!selectedIds && folded.has(group.key)}
           selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId}
           todayIso={todayIso} dayIso={dayIso} isToday={isToday} hideDate={hideDate}
-          onOrderChange={onOrderChange} nowTaskId={nowTaskId} />
+          onOrderChange={onOrderChange} badge={badge} />
       ))}
     </View>
   );
@@ -150,7 +150,7 @@ export const TodayGroups = memo(function TodayGroups(props: TodayGroupsProps) {
         groups={props.groups} model={props.model} selectedIds={props.selectedIds}
         onToggleSelect={props.onToggleSelect} focusedTaskId={props.focusedTaskId} todayIso={props.todayIso}
         dayIso={props.dayIso} isToday={props.isToday} hideDate={props.hideDate}
-        onOrderChange={props.onOrderChange} nowTaskId={props.nowTaskId} />
+        onOrderChange={props.onOrderChange} badge={props.badge} />
     );
   }
   return <TodayGroupsWithOwnModel {...props} />;

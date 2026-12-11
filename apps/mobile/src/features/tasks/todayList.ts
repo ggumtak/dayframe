@@ -325,6 +325,18 @@ export function pickNowTask(
   return upcoming?.task ?? ordered.find(free) ?? null;
 }
 
+export interface TodayBadge { id: string; label: '지금' | '다음' | '추천' }
+
+/** A recommendation is not a meeting in progress. Keep generic list fallbacks unbadged. */
+export function todayBadge(task: Task | null, nowMinutes: number, recommended: boolean): TodayBadge | null {
+  if (!task) return null;
+  const { minutes } = dueParts(task);
+  const id = task.id;
+  if (minutes === null) return recommended ? { id, label: '추천' } : null;
+  if (minutes > nowMinutes) return { id, label: '다음' };
+  return nowMinutes < minutes + (task.duration_minutes ?? 30) ? { id, label: '지금' } : null;
+}
+
 const NO_CHAIN: ReadonlyMap<string, ChainStatus> = new Map();
 
 /** Share of today's tasks already done, for the hairline under the date; null when there is nothing today. */

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
@@ -9,7 +9,7 @@ import { dueBucket, dueDate, dueMinutes, formatDue, instantFor, logicalToday, ty
 import { datePhrase } from '@/lib/occurrences';
 import { josa } from '@/lib/josa';
 import { nextOccurrence, occurrenceFloor, type Task, type TaskPatch } from '@/lib/shared';
-import { showToast } from '@/lib/toast';
+import { getToastSnapshot, showToast } from '@/lib/toast';
 
 import { completionPlan } from './completionPlan';
 import { deferDelete } from './pendingDeletes';
@@ -67,6 +67,7 @@ export interface RescheduleOptions {
 
 /** Task gestures with their feedback: completion (including repeats), rescheduling, skipping, and deletion can be undone from the toast. */
 export function useTaskFlow() {
+  const recent = useRef<{ action: () => void; count: number; at: number } | null>(null);
   const actions = useTaskActions();
 
   /**
@@ -106,7 +107,7 @@ export function useTaskFlow() {
     const { timeFormat, dayStartHour } = getPersonalPrefs();
     const when = next ? formatDue({ due_at: next, timezone: task.timezone, all_day: task.all_day }, timeFormat, dayStartHour) : null;
     const message = !task.recurrence_rule
-      ? (openDescendants.length > 0 ? `하위 작업 ${openDescendants.length}개와 함께 완료했습니다.` : '완료했습니다.')
+      ? (openDescendants.length > 0 ? `하위 작업 ${openDescendants.length}개와 함께 완료했습니다.` : task.title + ' 완료')
       : completedChildren.length > 0
         ? (when ? `다음 일정: ${when} · 하위 작업 ${completedChildren.length}개 초기화` : `완료했습니다. 하위 작업 ${completedChildren.length}개를 초기화했습니다.`)
         : (when ? `다음 일정: ${when}` : '완료했습니다. 다음 일정으로 넘어갑니다.');
@@ -114,15 +115,26 @@ export function useTaskFlow() {
     const gone = new Set([task.id, ...openDescendants.map((child) => child.id)]);
     const followerId = followersOf(task.id, openTasks.filter((item) => !gone.has(item.id)).map((item) => item.id), taskLinks.get())[0];
     const follower = followerId ? openTasks.find((item) => item.id === followerId) : undefined;
-    showToast(follower ? `완료했습니다. 다음: ${follower.title}` : message, {
-      actionLabel: '실행 취소',
-      onAction: () => {
-        uncomplete(task, task.due_at, next);
-        for (const child of openDescendants) uncomplete(child, child.due_at, childNextById.get(child.id));
-        // The checklist's subtasks were reopened for the next round: checked again, as they were.
-        for (const child of completedChildren) actions.complete(child);
-        options?.onUndo?.();
-      },
+    const undo = () => {
+      uncomplete(task, task.due_at, next);
+      for (const child of openDescendants) uncomplete(child, child.due_at, childNextById.get(child.id));
+      for (const child of completedChildren) actions.complete(child);
+      options?.onUndo?.();
+    };
+    // Group only consecutive simple checks from this screen, while the previous Undo is still visible.
+    const simple = !task.recurrence_rule && !openDescendants.length && !follower && !options?.onUndo;
+    const prior = recent.current;
+    const previous = simple && prior && getToastSnapshot().toast?.onAction === prior.action
+      && Date.now() - prior.at < 3000 && prior.count < 20 ? prior : null;
+    const count = (previous?.count ?? 0) + 1;
+    const action = () => {
+      undo();
+      previous?.action();
+    };
+    recent.current = simple ? { action, count, at: Date.now() } : null;
+    showToast(previous ? '할 일 ' + count + '개 완료' : follower ? '완료 · 다음 할 일 ' + follower.title : message, {
+      actionLabel: previous ? '모두 취소' : '실행 취소',
+      onAction: action,
     });
   }, [actions, uncomplete]);
 

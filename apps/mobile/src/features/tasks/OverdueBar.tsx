@@ -100,7 +100,7 @@ export function OverdueBar({
                 styles.actionPill,
                 { backgroundColor: pressed ? colors.border : colors.surfaceMuted },
               ]}>
-              <Txt variant="caption" tone="default" style={styles.actionText}>오늘로</Txt>
+              <Txt variant="caption" tone="default" style={styles.actionText}>모두 오늘로</Txt>
             </Pressable>
           ) : null}
         </View>
@@ -121,6 +121,6 @@ const styles = StyleSheet.create({
   // On the canvas (no card around it): inset like the list below it, so their hairlines line up.
   openRow: { marginHorizontal: space.lg, paddingHorizontal: 0 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 0 },
-  actionPill: { minHeight: 28, paddingHorizontal: 10, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  actionPill: { minHeight: 28, paddingHorizontal: 8, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   actionText: { fontWeight: '600' },
 });

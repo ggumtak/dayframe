@@ -30,7 +30,7 @@ import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor,
   useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
-import { FAB_CLEARANCE, FAB_MARGIN, FAB_SIZE, useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { RoutineBar } from '@/features/routineRun/RoutineBar';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
@@ -51,7 +51,7 @@ import { arrangeToday, arrangeTodayEntries, manualRank, orderAfterDrop } from '@
 import { TodayGroups } from '@/features/tasks/TodayGroups';
 import {
   buildShareText, buildTodayGroups, createTodayReuser, dayProgress, dayWord, deriveToday, filterTasksByTimeSlot,
-  partitionDailyFocus, pickNowTask, splitToday, taskTimeBucket, timeSlotQuickAddPrefill, type TodayGrouping,
+  partitionDailyFocus, pickNowTask, splitToday, todayBadge, taskTimeBucket, timeSlotQuickAddPrefill, type TodayGrouping,
   type TodayTimeSlot,
 } from '@/features/tasks/todayList';
 import { weekDays } from '@/features/tasks/weekNav';
@@ -66,7 +66,7 @@ import {
 } from '@/features/today/TodayMenu';
 import { TodayTimeTabs } from '@/features/today/TodayTimeTabs';
 import { UpdateBanner } from '@/features/update/UpdateBanner';
-import { useLogicalTodayKey } from '@/lib/clock';
+import { useLogicalTodayKey, useMinute } from '@/lib/clock';
 import { deviceTimeZone, dueBucket, dueDate, formatTime, logicalDayStart, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
@@ -129,9 +129,7 @@ export default function Today() {
   // Sortable rows lock this ScrollView while one is held (Android would otherwise take the finger for scrolling).
   const {
     context: sortScroll, scrollEnabled, onScroll, onScrollBeginDrag, onLayout: onScrollLayout, onContentSizeChange, resetScroll,
-  } = useSortScroll(scrollRef, {
-    edgeInsets: { bottom: selecting ? 0 : FAB_SIZE + FAB_MARGIN },
-  });
+  } = useSortScroll(scrollRef);
   const { data: projects } = useProjects();
 
   const timeZone = deviceTimeZone();
@@ -189,7 +187,7 @@ export default function Today() {
   const [dayKindsOpen, setDayKindsOpen] = useState(false);
   const [dayKindManageOpen, setDayKindManageOpen] = useState(false);
   const done = useDoneOn(dayIso);
-  const nowClock = new Date();
+  const nowClock = new Date(useMinute() * 60_000);
   const nowMinutes = nowClock.getHours() * 60 + nowClock.getMinutes();
 
   const foldedGroups = useTodayFoldedGroups(todayIso);
@@ -251,6 +249,13 @@ export default function Today() {
     dueDate: isToday ? undefined : dayIso,
     initialText: mainView === 'list' ? timeSlotQuickAddPrefill(timeTab) : undefined,
   });
+
+  const { setFabHidden } = quickAdd;
+  useEffect(() => {
+    if (!isFocused || mainView === 'matrix') return;
+    setFabHidden(true);
+    return () => setFabHidden(false);
+  }, [isFocused, mainView, setFabHidden]);
 
   const smartNowMs = sort === 'smart' ? dayRefMs : 0;
   const savedOrder = todayOrder.useValue();
@@ -403,7 +408,12 @@ export default function Today() {
     return null;
   }, [links, habitGroupMap]);
 
-  const includeHabitsInTimeCounts = prefs.todayHabitsPosition !== 'hidden';
+  const previewCounts = useMemo(() => ({
+    all: repeatPreviews.length,
+    morning: filterTasksByTimeSlot(repeatPreviews, 'morning').length,
+    afternoon: filterTasksByTimeSlot(repeatPreviews, 'afternoon').length,
+    evening: filterTasksByTimeSlot(repeatPreviews, 'evening').length,
+  }), [repeatPreviews]);
   const timeCounts = useMemo(() => {
     let morning = 0;
     let afternoon = 0;
@@ -414,21 +424,8 @@ export default function Today() {
       else if (bucket === 'afternoon') afternoon += 1;
       else if (bucket === 'evening') evening += 1;
     }
-    if (includeHabitsInTimeCounts) {
-      for (const habit of activeHabits) {
-        const group = habitGroupMap.get(habit.id);
-        if (group === 'morning') morning += 1;
-        else if (group === 'afternoon') afternoon += 1;
-        else if (group === 'evening') evening += 1;
-      }
-    }
-    return {
-      all: overdue.length + due.length + (includeHabitsInTimeCounts ? activeHabits.length : 0),
-      morning,
-      afternoon,
-      evening,
-    };
-  }, [overdue.length, due, eveningSet, resolveLinkedBucket, includeHabitsInTimeCounts, activeHabits, habitGroupMap]);
+    return { all: overdue.length + due.length, morning, afternoon, evening };
+  }, [overdue.length, due, eveningSet, resolveLinkedBucket]);
 
   const slotDue = useMemo(
     () => (timeTab === 'all' ? due : filterTasksByTimeSlot(due, timeTab, eveningSet, resolveLinkedBucket)),
@@ -491,7 +488,9 @@ export default function Today() {
     [due, timeTab, mitTasks, dayMitTasks, nowMinutes, nowOrdered, chain],
   );
   // 지금 belongs to today only.
-  const nowTaskId = isToday ? nowTask?.id ?? null : null;
+  const badge = useMemo(() => isToday ? todayBadge(nowTask, nowMinutes,
+    !!nowTask && (effectiveMitIds.includes(nowTask.id) || chain.get(nowTask.id) === 'ready')) : null,
+    [isToday, nowTask, nowMinutes, effectiveMitIds, chain]);
 
   // A drop saves the order of every row on screen and switches to 직접 정렬, which then shows exactly that order. Open
   // tasks of other days keep their saved places (one order serves every day).
@@ -773,7 +772,7 @@ export default function Today() {
 
   const slotTitle = timeTab === 'morning' ? '오전' : timeTab === 'afternoon' ? '오후' : timeTab === 'evening' ? '저녁' : undefined;
   const slotPrefill = timeSlotQuickAddPrefill(timeTab);
-  const slotCardCount = slotTitle ? (selecting ? todayList.length : todayEntries.length) : undefined;
+  const slotCardCount = todayList.length;
   const slotQuickAddAction = slotTitle && !selecting ? (
     <Pressable
       accessibilityRole="button"
@@ -806,9 +805,10 @@ export default function Today() {
 
   const timeline = (
     <Timeline
+      onQuickAdd={mainView === 'timeline' ? () => quickAdd.open() : undefined} onQuickMenu={quickAdd.openQuickMenu}
       tasks={due} sessions={sessions ?? []} timeZone={timeZone} day={day} overdueCount={0}
       completedToday={done} repeatPreviews={repeatPreviews}
-      onComplete={flow.complete} onAddAt={addAt} onRescheduleTime={rescheduleOnTimeline}
+      onComplete={flow.complete} onAddAt={addAt} onRescheduleTime={rescheduleOnTimeline} onSchedule={listSheets.setScheduling}
       onPlanOverdue={() => openPlanning('overdue')}
       onMoveOverdueToday={moveOverdue}
       keyboardActive={isFocused && mainView === 'timeline' && !planning && !menuOpen} />
@@ -825,7 +825,7 @@ export default function Today() {
         onLayout={onScrollLayout}
         onContentSizeChange={onContentSizeChange}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
+        contentContainerStyle={{ paddingBottom: selecting ? 180 : space.xl, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} enabled={scrollEnabled} tintColor={colors.accent} colors={[colors.accent]} />}>
         {isError && tasks.length === 0 ? (
           <EmptyState
@@ -844,7 +844,7 @@ export default function Today() {
                 {mitList.length ? (
                   <SectionCard>
                     <TaskRows
-                      model={dayModel} onOrderChange={reorderToday} tasks={mitList} variant="today" hideDate={!isToday} nowTaskId={nowTaskId}
+                      model={dayModel} onOrderChange={reorderToday} tasks={mitList} variant="today" hideDate={!isToday} badge={badge}
                       selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                   </SectionCard>
                 ) : null}
@@ -852,12 +852,12 @@ export default function Today() {
                   <TodayGroups
                     groups={displayGroups} model={dayModel} selectedIds={selectedIds} onToggleSelect={toggleSelect} onStartSelect={startSelect}
                     focusedTaskId={cursor.focusedId} todayIso={todayIso} dayIso={dayIso} isToday={isToday} hideDate={!isToday}
-                    onOrderChange={reorderToday} nowTaskId={nowTaskId} />
+                    onOrderChange={reorderToday} badge={badge} />
                 ) : null}
                 {eveningTasks.length ? (
                   <SectionCard title="저녁" titleTone="faint">
                     <TaskRows
-                      model={dayModel} onOrderChange={reorderToday} tasks={eveningTasks} variant="today" hideDate={!isToday} nowTaskId={nowTaskId}
+                      model={dayModel} onOrderChange={reorderToday} tasks={eveningTasks} variant="today" hideDate={!isToday} badge={badge}
                       selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                   </SectionCard>
                 ) : null}
@@ -871,9 +871,10 @@ export default function Today() {
                 ) : null}
               </>
             ) : holdOrder || (!emptyLine && !todayEntries.length) ? null : (
-              // On 전체, no heading: the card itself sets the list apart from 지난 일 and the habits around it.
+              // Show a local count separately from overdue tasks and habit progress.
               // On 오전/오후/저녁, show the active time slot title, count, and inline quick-add button.
-              <SectionCard title={slotTitle} count={slotCardCount || undefined} action={slotQuickAddAction}>
+              <SectionCard title={slotTitle ?? (slotCardCount && !slotListHabits.length ? dayLabel + ' 할 일' : undefined)}
+                count={slotTitle || !slotListHabits.length ? slotCardCount || undefined : undefined} action={slotQuickAddAction}>
                 {emptyLine ? (
                   <Pressable
                     accessibilityRole="button" accessibilityLabel={slotTitle ? `${dayLabel} ${slotTitle} 할 일 추가` : `${dayLabel} 할 일 추가`}
@@ -886,14 +887,14 @@ export default function Today() {
                   </Pressable>
                 ) : selecting ? (
                   <TaskRows
-                    model={dayModel} tasks={todayList} variant="today" hideDate={!isToday} nowTaskId={nowTaskId}
+                    model={dayModel} tasks={todayList} variant="today" hideDate={!isToday} badge={badge}
                     selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                 ) : (
                   // Tasks and habit rows in one order: hold and drag moves any of them among the others.
                   <TodayList
                     habitsReadOnly={habitsReadOnly} hideDate={!isToday} entries={todayEntries} model={dayModel}
                     habitDetails={habitDetails} habitDates={habitDates}
-                    onReorder={reorderEntries} onStartSelect={startSelect} nowTaskId={nowTaskId} focusedTaskId={cursor.focusedId} />
+                    onReorder={reorderEntries} onStartSelect={startSelect} badge={badge} focusedTaskId={cursor.focusedId} />
                 )}
               </SectionCard>
             )}
@@ -930,7 +931,8 @@ export default function Today() {
         </DaySwipe>
       )}
       {mainView === 'list' ? (
-        <TodayTimeTabs value={timeTab} counts={timeCounts} onChange={selectTimeTab} />
+        <TodayTimeTabs value={timeTab} counts={timeCounts} previews={previewCounts} onChange={selectTimeTab}
+          onAdd={selecting ? undefined : () => quickAdd.open()} onQuickMenu={quickAdd.openQuickMenu} />
       ) : null}
       {!selecting && mainView === 'list' ? (
         <PasteBanner accept="both" locationLabel={pasteLoc} onPaste={handlePaste} />

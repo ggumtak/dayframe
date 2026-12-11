@@ -58,7 +58,7 @@ export interface TaskRowProps {
   /** Marked for "오늘 저녁". */
   isEvening?: boolean;
   /** 오늘's 지금 task (the one to do now): a quiet `지금` badge on the row. */
-  isNow?: boolean;
+  badge?: '지금' | '다음' | '추천';
   /** Selection mode for batch operations. */
   selectable?: boolean;
   selected?: boolean;
@@ -167,7 +167,7 @@ function SwipeSide({ translation, side, threshold, style, children }: {
 
 export const TaskRow = memo(function TaskRow({
   task, projectName, subtaskProgress, subtasksExpanded, onToggleSubtasks, hideDate,
-  isLast, isMit, isEvening, isNow, selectable, selected, onToggleSelect,
+  isLast, isMit, isEvening, badge, selectable, selected, onToggleSelect,
   onPress, onComplete, onSchedule, onPostpone, onFocus, onDelete, onLongPress, swipeEnabled = true, onSurface, focused,
   variant = 'default', isSubtask = !!task.parent_task_id,
 }: TaskRowProps) {
@@ -394,7 +394,7 @@ export const TaskRow = memo(function TaskRow({
             ? { text: formatTime(minutes, prefs.timeFormat), color: colors.textMuted, canSchedule: true }
             : bucket === 'upcoming' && due ? { text: due, color: colors.textMuted, canSchedule: true } : null;
 
-  const hasTodayEnd = isNow || isMit || isEvening || !!task.recurrence_rule || subtaskCount > 0 || !!todayTrail;
+  const hasTodayEnd = badge || isMit || isEvening || !!task.recurrence_rule || subtaskCount > 0 || !!todayTrail;
   const todayBody = (
     <View
       style={[
@@ -420,11 +420,11 @@ export const TaskRow = memo(function TaskRow({
       </Text>
       {hasTodayEnd ? (
         <View style={styles.todayEnd}>
-          {isNow || isMit || isEvening ? (
+          {badge || isMit || isEvening ? (
             <View style={styles.todayBadges}>
-              {isNow ? (
+              {badge ? (
                 <View style={[styles.nowBadge, { backgroundColor: colors.accentSoft }]}>
-                  <Text style={[type.meta as TextStyle, styles.nowText, { color: colors.accentText }]}>지금</Text>
+                  <Text style={[type.meta as TextStyle, styles.nowText, { color: colors.accentText }]}>{badge}</Text>
                 </View>
               ) : null}
               {isMit ? <Feather name="star" size={13} color={colors.accentText} /> : null}
@@ -533,7 +533,7 @@ export const TaskRow = memo(function TaskRow({
         accessibilityRole={selectable ? 'checkbox' : 'button'}
         accessibilityState={selectable ? { checked: !!selected } : undefined}
         accessibilityLabel={taskA11yLabel(task.title, task.priority)
-          + (isNow ? ', 지금 할 일' : '') + (isMit ? ', 오늘의 핵심' : '') + (isEvening ? ', 오늘 저녁' : '')}
+          + (badge ? ', ' + badge + ' 할 일' : '') + (isMit ? ', 오늘의 핵심' : '') + (isEvening ? ', 오늘 저녁' : '')}
         accessibilityHint={selectable ? '눌러서 선택 또는 해제' : '눌러서 자세히 보기'}
         onPressIn={() => {
           longPressed.current = false;

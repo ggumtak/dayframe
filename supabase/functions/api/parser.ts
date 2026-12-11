@@ -41,7 +41,13 @@ function weekday(word: string): Weekday {
  * Parses quick entry and reports where each recognized token sits in the NFC-normalized text.
  * `draft` accepts an entry that has no title yet, so a field can mark "오늘 7시" before the title is typed.
  */
-export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } = {}): TaskAnalysis {
+export function analyzeTask(input: ParseTaskInput, options: {
+  draft?: boolean;
+  /** Calendar day selected in the editor. Explicit dates and relative offsets still win. */
+  shownDate?: string;
+  /** Text ranges the user chose to keep in the title. Offsets refer to the NFC input. */
+  literalTokens?: readonly Pick<TaskToken, "text" | "start" | "end">[];
+} = {}): TaskAnalysis {
   const now = input.now ? Temporal.Instant.from(input.now) : Temporal.Now.instant();
   const localNow = now.toZonedDateTimeISO(input.timezone);
   const today = localNow.toPlainDate();
@@ -49,6 +55,12 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
   const tokens: TaskToken[] = [];
   // Recognized tokens are blanked in place so later offsets still index the original text.
   let remaining = text;
+  const literals = options.literalTokens?.filter(({ start, end, text: word }) =>
+    start >= 0 && end <= text.length && end > start && text.slice(start, end) === word);
+  // Keep offsets stable through recognition, including the smaller words inside a compound date.
+  for (const { start, end } of literals ?? []) {
+    remaining = remaining.slice(0, start) + "X".repeat(end - start) + remaining.slice(end);
+  }
   function consume(pattern: RegExp, kind: TaskTokenKind, handle: (...groups: Array<string | undefined>) => void, boundary = false) {
     remaining = remaining.replace(pattern, (...args: unknown[]) => {
       const match = args[0] as string;
@@ -341,6 +353,13 @@ export function analyzeTask(input: ParseTaskInput, options: { draft?: boolean } 
     }
   }
 
+  for (const { start, end, text: word } of literals ?? []) {
+    remaining = remaining.slice(0, start) + word + remaining.slice(end);
+  }
+  // Apply the calendar anchor BEFORE resolving weekdays/month ends, never by moving a resolved instant.
+  if (options.shownDate && !explicitDate && (clock.time || rule)) {
+    explicitDate = Temporal.PlainDate.from(options.shownDate);
+  }
   const title = remaining.replace(/\s+/g, " ").trim();
   if ((!title && !options.draft) || title.length > 500) throw new InvalidSchedule("Task title must have 1–500 characters");
   const settle = () => clock.time && clock.open && isAfternoon(clock.time) ? clock.time.add({ hours: 12 }) : clock.time;

@@ -223,7 +223,7 @@ export function clearDuration(text: string, tokens: TaskToken[]): string {
   return before + start + (after.startsWith(' ') || !after ? after || ' ' : ' ' + after);
 }
 
-const CHECKLIST_PREFIX = /^(?:[-*•·▪▸]\s*(?:\[[ xX]\]\s*)?|\d+[.)]\s*)/;
+const CHECKLIST_PREFIX = /^(?:[-*•·▪▸]\s*(?:\[[ xX]\]\s*)?|\d+[.)](?:\s+|$))/;
 
 export interface ChecklistEntry {
   /** Exact 0-based line index in `raw.split(/\r?\n/)` so deletion never drifts past blank or bullet-only lines. */

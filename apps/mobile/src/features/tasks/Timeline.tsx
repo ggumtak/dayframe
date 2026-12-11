@@ -27,7 +27,8 @@ import { useMinute } from '@/lib/clock';
 import { dueDate, dueMinutes, formatDurationMinutes, formatTime, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
-import type { FocusSession, Task } from '@/lib/shared';
+import { repeatsOn } from '@/lib/occurrences';
+import { type FocusSession, nextOccurrence, type Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { elevation, priorityMarkStyle, priorityTone, radius, space, type, useTheme } from '@/theme';
 
@@ -39,6 +40,7 @@ import {
   BASE_HOUR_HEIGHT,
   computeHourOffsets,
   EXTRA_TRACK_HEIGHT,
+  findNextFreeSlot,
   FOCUS_STRIP_HEIGHT,
   type HourSlice,
   hourRowHeight,
@@ -144,21 +146,6 @@ function place(entries: PlaceEntry[]): Placed[] {
     .sort((a, b) => a.start - b.start || b.duration - a.duration);
 }
 
-/** Finds the next open 30-minute slot starting after `startMinutes + bufferMinutes` that fits `duration` without overlap. */
-export function findNextFreeSlot(
-  placed: Pick<Placed, 'start' | 'duration'>[],
-  startMinutes: number,
-  duration = 30,
-  bufferMinutes = 5,
-): number {
-  const rounded = Math.ceil((startMinutes + bufferMinutes) / 30) * 30;
-  for (let slot = Math.min(23 * 60 + 30, rounded); slot <= 24 * 60 - Math.min(30, duration); slot += 30) {
-    const overlaps = placed.some((b) => slot < b.start + b.duration && slot + duration > b.start);
-    if (!overlaps) return slot;
-  }
-  return Math.min(23 * 60 + 30, rounded);
-}
-
 function HorizontalTaskBar({
   slice,
   track,
@@ -180,6 +167,7 @@ function HorizontalTaskBar({
   onTapTask,
   onRescheduleTime,
   onDragPreview,
+  onResize,
 }: {
   slice: TaskSlice;
   track: number;
@@ -200,6 +188,7 @@ function HorizontalTaskBar({
   onUncomplete: (task: Task, occurrenceDueAt: string | null) => void;
   onTapTask: (task: Task) => void;
   onRescheduleTime?: (task: Task, minutes: number) => void;
+  onResize: (task: Task, minutes: number) => void;
   onDragPreview: (preview: DragPreview | null) => void;
 }) {
   const { colors, taskTitleFace } = useTheme();
@@ -211,6 +200,11 @@ function HorizontalTaskBar({
   const dragEnabled = !completed && !preview && !!onRescheduleTime;
   const barId = `${preview ? 'preview:' : ''}${task.id}:${slice.hour}`;
 
+  // The right edge of the final slice resizes one-off tasks. Leave short slices and series to the sheet.
+  const barWidth = laneWidth * widthPct / 100;
+  const resizable = dragEnabled && isLast && barWidth >= 88 && !task.recurrence_rule && actualDuration <= 480
+    && start + actualDuration <= 1440;
+  const resizing = useRef(false);
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
   const dragging = useSharedValue(false);
@@ -250,7 +244,7 @@ function HorizontalTaskBar({
     heightsByHour,
     sortScroll,
     activeDragRef,
-    onRescheduleTime,
+    onRescheduleTime, onResize, resizable, barWidth,
     onDragPreview,
   });
   useEffect(() => {
@@ -268,7 +262,7 @@ function HorizontalTaskBar({
       heightsByHour,
       sortScroll,
       activeDragRef,
-      onRescheduleTime,
+      onRescheduleTime, onResize, resizable, barWidth,
       onDragPreview,
     };
   });
@@ -332,10 +326,11 @@ function HorizontalTaskBar({
   const pan = useMemo(() => {
     const updateSnap = (dx: number, totalY: number) => {
       const l = latest.current;
-      dragX.set(dx);
-      dragY.set(totalY);
-      const next = snapMinutesFromOffsets({
-        startMinutes: l.start,
+      const resize = resizing.current;
+      dragX.set(resize ? 0 : dx);
+      dragY.set(resize ? 0 : totalY);
+      const snapped = snapMinutesFromOffsets({
+        startMinutes: resize ? l.actualDuration : l.start,
         deltaX: dx,
         deltaY: totalY,
         laneWidth: l.laneWidth,
@@ -344,13 +339,15 @@ function HorizontalTaskBar({
         heightsByHour: l.heightsByHour,
         anchorHour: l.sliceHour,
         startRowOffset: l.startRowOffset,
-        snapMinutes: SNAP_MINUTES,
-        minMinutes: l.minMinutes,
+        snapMinutes: resize ? 5 : SNAP_MINUTES,
+        minMinutes: resize ? 5 : l.minMinutes,
       });
+      const next = resize ? Math.min(snapped, 480, 1440 - l.start) : snapped;
       if (next !== lastSnapRef.current) {
         lastSnapRef.current = next;
         haptic.tap();
-        l.onDragPreview({ title: l.task.title, start: next, duration: l.actualDuration, sourceHour: l.sliceHour });
+        l.onDragPreview({ title: l.task.title, start: resize ? l.start : next,
+          duration: resize ? next : l.actualDuration, sourceHour: l.sliceHour });
       }
     };
 
@@ -365,6 +362,7 @@ function HorizontalTaskBar({
           if (event.numberOfTouches > 1 || busy) manager.fail();
           return;
         }
+        resizing.current = latest.current.resizable && touch.x >= latest.current.barWidth - 24;
         downAt.current = { x: touch.absoluteX, y: touch.absoluteY };
         holdTimer.current = setTimeout(() => {
           holdTimer.current = null;
@@ -398,7 +396,7 @@ function HorizontalTaskBar({
         dragging.set(true);
         dragX.set(0);
         dragY.set(0);
-        lastSnapRef.current = l.start;
+        lastSnapRef.current = resizing.current ? l.actualDuration : l.start;
         pointer.current = {
           held: true,
           y: event.absoluteY,
@@ -412,6 +410,9 @@ function HorizontalTaskBar({
         haptic.medium();
         l.onDragPreview({ title: l.task.title, start: l.start, duration: l.actualDuration, sourceHour: l.sliceHour });
 
+        // A resize changes the length in place. Edge scrolling during a horizontal pull
+        // would turn the scroll distance into extra hours near the bottom of the screen.
+        if (resizing.current) return;
         const scrollView = l.sortScroll.ref.current;
         if (!scrollView) return;
         scrollView.measureInWindow((_x, top, _width, height) => {
@@ -483,7 +484,7 @@ function HorizontalTaskBar({
         pointer.current.translationY = dy;
         pointer.current.maxTravel = Math.max(pointer.current.maxTravel, travelOf(dx, dy));
         const scrollDelta = latest.current.sortScroll.metrics.current.y - pointer.current.startScroll;
-        updateSnap(dx, dy + scrollDelta);
+        updateSnap(dx, resizing.current ? dy : dy + scrollDelta);
       })
       .onEnd((_event, success) => {
         stopEdgeScroll();
@@ -498,7 +499,9 @@ function HorizontalTaskBar({
         dragX.set(withSpring(0, { damping: 20, stiffness: 280 }));
         dragY.set(withSpring(0, { damping: 20, stiffness: 280 }));
         l.onDragPreview(null);
-        if (success && target !== l.start) {
+        if (resizing.current) {
+          if (success && pointer.current.maxTravel >= 4 && target !== l.actualDuration) l.onResize(l.task, target);
+        } else if (success && target !== l.start) {
           l.onRescheduleTime?.(l.task, target);
         }
       })
@@ -557,7 +560,7 @@ function HorizontalTaskBar({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={(preview ? '반복 예정 ' : completed ? '완료됨 ' : '') + rangeLabel + ' ' + task.title}
-          accessibilityHint={!completed && !preview && onRescheduleTime ? '누르면 빠른 조작, 길게 눌러 옮기면 시간을 바꿀 수 있습니다' : undefined}
+          accessibilityHint={resizable ? '길게 눌러 이동하거나 오른쪽 끝을 끌어 소요 시간을 조절할 수 있습니다' : !completed && !preview && onRescheduleTime ? '누르면 빠른 조작, 길게 눌러 옮기면 시간을 바꿀 수 있습니다' : undefined}
           onPress={() => {
             if (pressBlocked()) return;
             haptic.tap();
@@ -617,11 +620,12 @@ function HorizontalTaskBar({
             {isFirst && !completed && !preview && mark ? <Text style={[styles.mark, { color: tone.text }]}>{mark + ' '}</Text> : null}
             {isFirst ? task.title : `${task.title} (이어짐)`}
           </Text>
-          {showTime ? (
+          {showTime && (!resizable || barWidth >= 195) ? (
             <Txt variant="caption" tone={isPastDue ? 'danger' : 'faint'} tabular numberOfLines={1}>
               {`${formatTime(start, timeFormat)}`}
             </Txt>
           ) : null}
+          {resizable ? <View pointerEvents="none" style={{ width: 3, height: 15, borderRadius: 2, backgroundColor: tone.mark }} /> : null}
         </Pressable>
       </Animated.View>
     </GestureDetector>
@@ -634,7 +638,7 @@ function HorizontalTaskBar({
  */
 export function Timeline({
   tasks, sessions, timeZone, day, overdueCount = 0, completedToday = [], repeatPreviews = [], onComplete, onAddAt, onRescheduleTime,
-  onPlanOverdue, onMoveOverdueToday, keyboardActive = false,
+  onPlanOverdue, onMoveOverdueToday, onSchedule, onQuickAdd, onQuickMenu, keyboardActive = false,
 }: {
   tasks: Task[];
   sessions: FocusSession[];
@@ -647,6 +651,9 @@ export function Timeline({
   onComplete: (task: Task) => void;
   onAddAt: (minutes: number) => void;
   onRescheduleTime?: (task: Task, minutes: number) => void;
+  onSchedule: (task: Task) => void;
+  onQuickAdd?: () => void;
+  onQuickMenu?: () => void;
   onPlanOverdue?: () => void;
   onMoveOverdueToday?: () => void;
   keyboardActive?: boolean;
@@ -750,6 +757,30 @@ export function Timeline({
   }, [tasks, completedToday, repeatPreviews, logicalDay]);
 
   const occupiedForAutoPlace = useMemo(() => placed.filter((item) => !item.completed), [placed]);
+  // Look ahead only on demand. Project scheduled repeats even before the current occurrence is complete.
+  const offerAnotherDay = (task: Task) => {
+    const target = logicalDay.add({ days: 1 });
+    if (dayOrder >= 0 && !task.recurrence_rule) {
+      const open = [...openById.values()].filter((item) => item.id !== task.id && !item.all_day);
+      const entries: PlaceEntry[] = open.filter((item) => dueDate(item)?.equals(target)).map((item) => ({ task: item }));
+      for (const item of repeatsOn(open, target, nextOccurrence)) {
+        const start = previewStartMinutes(item, dueMinutes(item));
+        if (start !== null) entries.push({ task: item, startOverride: start });
+      }
+      const slot = findNextFreeSlot(place(entries), FUTURE_AUTO_PLACE_START, task.duration_minutes ?? DEFAULT_BLOCK_MINUTES, 0);
+      if (slot !== null) {
+        const label = (dayOrder === 0 ? '내일' : target.month + '/' + target.day) + ' ' + formatTime(slot, timeFormat);
+        showToast('이날은 빈 시간이 부족해요.', {
+          actionLabel: label + ' 이동',
+          onAction: () => flow.reschedule(task, target, slot),
+        });
+        return;
+      }
+    }
+    showToast(dayOrder < 0 ? '이미 지난 날짜예요.' : '이날은 남은 빈 시간이 부족해요.', {
+      actionLabel: '날짜 변경', onAction: () => onSchedule(task),
+    });
+  };
   const allDay = useMemo(() => tasks.filter((task) => task.all_day), [tasks]);
   const shownAllDay = allDayExpanded ? allDay : allDay.slice(0, 2);
   const hiddenAllDay = allDay.length - shownAllDay.length;
@@ -1002,6 +1033,14 @@ export function Timeline({
     }
   };
 
+  const resizeTask = (task: Task, minutes: number) => {
+    flow.update(task.id, { duration_minutes: minutes });
+    showToast('소요 시간 · ' + formatDurationMinutes(minutes), {
+      actionLabel: '실행 취소',
+      onAction: () => flow.update(task.id, { duration_minutes: task.duration_minutes }),
+    });
+  };
+
   const setPickedDuration = (minutes: number) => {
     if (!pickedTask) return;
     const clamped = Math.max(5, Math.min(480, minutes));
@@ -1053,9 +1092,16 @@ export function Timeline({
           onMoveToday={onMoveOverdueToday} moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기" />
       ) : null}
 
-      {dailySummary ? (
+      {dailySummary || onQuickAdd ? (
         <View style={[styles.summaryStrip, { borderBottomColor: colors.border }]}>
-          <Txt variant="caption" tone="muted" tabular numberOfLines={1}>{dailySummary}</Txt>
+          <Txt variant="caption" tone="muted" tabular numberOfLines={1} style={{ flex: 1 }}>{dailySummary}</Txt>
+          {onQuickAdd ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="할 일 빠른 추가" onPress={onQuickAdd} onLongPress={onQuickMenu}
+              style={({ pressed }) => ({ minHeight: 40, flexDirection: 'row', alignItems: 'center', opacity: pressed ? 0.6 : 1 })}>
+              <Icon name="plus" size={16} color={colors.accentText} />
+              <Txt variant="smallStrong" tone="accent">할 일 추가</Txt>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
 
@@ -1082,12 +1128,16 @@ export function Timeline({
                     onPress={() => {
                       const searchFrom = dayOrder === 0 ? nowMinutes : FUTURE_AUTO_PLACE_START;
                       const buffer = dayOrder === 0 ? 5 : 0;
-                      const slot = findNextFreeSlot(
+                      const slot = dayOrder < 0 || isPostMidnightLogicalToday ? null : findNextFreeSlot(
                         occupiedForAutoPlace,
                         searchFrom,
                         task.duration_minutes ?? DEFAULT_BLOCK_MINUTES,
                         buffer,
                       );
+                      if (slot === null) {
+                        offerAnotherDay(task);
+                        return;
+                      }
                       haptic.success();
                       onRescheduleTime(task, slot);
                     }}
@@ -1292,6 +1342,7 @@ export function Timeline({
                       onUncomplete={handleUncomplete}
                       onTapTask={(task) => setPickedTaskId(task.id)}
                       onRescheduleTime={onRescheduleTime}
+                      onResize={resizeTask}
                       onDragPreview={setDragPreview} />
                   ))}
 
@@ -1319,7 +1370,7 @@ export function Timeline({
               elevation(colors, 2),
             ]}>
             <Text numberOfLines={1} style={[styles.dragBannerText, { color: colors.background }]}>
-              {`${formatTimeRange(dragPreview.start, dragPreview.duration, timeFormat)} · ${dragPreview.title}`}
+              {`${formatRangeLabel(dragPreview.start, dragPreview.duration, timeFormat)} · ${dragPreview.title}`}
             </Text>
           </View>
         ) : null}
@@ -1464,7 +1515,7 @@ export function Timeline({
 
 const styles = StyleSheet.create({
   summaryStrip: {
-    paddingHorizontal: space.lg, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, minHeight: 30, borderBottomWidth: StyleSheet.hairlineWidth,
   },
   allDay: { flexDirection: 'row', paddingHorizontal: space.lg, paddingVertical: space.sm, borderBottomWidth: StyleSheet.hairlineWidth },
   allDayItem: { flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.sm, paddingLeft: space.sm, paddingRight: 4, minHeight: 34 },

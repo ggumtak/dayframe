@@ -1,7 +1,32 @@
-import { Temporal } from '@js-temporal/polyfill';
-
-import { instantFor } from '../../lib/dayMath.ts';
 import type { TaskToken } from '../../lib/shared.ts';
+
+/** A prefilled time slot can have its own draft, as can each list, day, section and parent. */
+export function draftKey(defaults: {
+  parentTaskId?: string; projectId?: string | null; sectionId?: string | null; dueToday?: boolean;
+  dueDate?: string; initialText?: string; initialMode?: string;
+}, today: string): string {
+  return JSON.stringify([
+    defaults.parentTaskId, defaults.projectId === undefined ? ['default'] : defaults.projectId,
+    defaults.sectionId, defaults.dueDate ?? (defaults.dueToday ? today : null), defaults.initialText, defaults.initialMode,
+  ]);
+}
+
+/** Apply an explicit bulk action once per line. Blank lines and original bullet prefixes stay intact. */
+export function updateBatch(
+  text: string,
+  analyzeLine: (raw: string) => { text: string; tokens: TaskToken[] },
+  update: (line: string, tokens: TaskToken[]) => string,
+): string {
+  return text.split('\n').map((raw) => {
+    if (!raw.trim()) return raw;
+    try {
+      const { text: line, tokens } = analyzeLine(raw);
+      return update(line, tokens).trimEnd();
+    } catch {
+      return raw;
+    }
+  }).join('\n');
+}
 
 /** Matches relative time offsets like "30분 후", "2시간 뒤", "in 30 mins". */
 export const RELATIVE_TIME_PATTERN = /(?:시간|분)\s*(?:후|뒤)|\bin\s+\d/i;
@@ -12,20 +37,19 @@ export function hasAnchoredDate(tokens: readonly Pick<TaskToken, 'kind' | 'text'
   return tokens.some((token) => token.kind === 'date' || (token.kind === 'time' && RELATIVE_TIME_PATTERN.test(token.text)));
 }
 
-/**
- * Quick add on 할 일 showing another day: a time typed without a date ("3시 회의") means that time on the day shown,
- * not today or tomorrow as the parser reads it on its own. Returns the due instant to save: `dueAt` moved to `day`
- * at the same wall-clock time, or `dueAt` unchanged when a date or relative time was typed, the task is all-day, or no day is shown.
- */
-export function onShownDay(
-  dueAt: string | null,
-  allDay: boolean,
-  hasDateToken: boolean,
-  day: Temporal.PlainDate | null,
-  timeZone: string,
-  isRelativeTime = false,
-): string | null {
-  if (!dueAt || allDay || hasDateToken || isRelativeTime || !day) return dueAt;
-  const at = Temporal.Instant.from(dueAt).toZonedDateTimeISO(timeZone);
-  return instantFor(day, at.hour * 60 + at.minute, timeZone);
+/** Keep a deliberately ignored word anchored across edits before or after it. */
+export function shiftLiterals(previous: string, next: string, tokens: TaskToken[]): TaskToken[] {
+  if (!tokens.length) return tokens;
+  const before = previous.normalize('NFC');
+  const after = next.normalize('NFC');
+  let prefix = 0;
+  while (prefix < before.length && before[prefix] === after[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < Math.min(before.length, after.length) - prefix && before.at(-1 - suffix) === after.at(-1 - suffix)) suffix++;
+  const delta = after.length - before.length;
+  return tokens.flatMap((t) => {
+    if (t.end <= prefix) return [t];
+    if (t.start < before.length - suffix) return [];
+    return [{ ...t, start: t.start + delta, end: t.end + delta }];
+  });
 }

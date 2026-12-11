@@ -1049,22 +1049,6 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                 </>
               ) : null}
             </Pressable>
-            {durationLabel ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`소요 시간 ${durationLabel} 변경`}
-                onPress={() => {
-                  haptic.tap();
-                  setSheet('duration');
-                }}
-                style={({ pressed }) => [
-                  styles.durationPill,
-                  { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.7 : 1 },
-                ]}>
-                <Icon name="clock" size={12} color={colors.textMuted} />
-                <Txt variant="caption" tone="muted" style={{ fontWeight: '600' }} numberOfLines={1}>{durationLabel}</Txt>
-              </Pressable>
-            ) : null}
             <View style={{ flex: 1 }} />
             <Pressable
               accessibilityRole="button" accessibilityLabel={priorityA11y(task.priority)} hitSlop={6}
@@ -1151,7 +1135,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                     }}
                     style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 4, opacity: pressed ? 0.6 : 1 })}>
                     <Icon name="rotate-ccw" size={12} color={colors.accentText} />
-                    <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>체크 해제</Txt>
+                    <Txt variant="caption" tone="accent" style={{ fontWeight: '600' }}>완료 {completedSubtasks.length}개 해제</Txt>
                   </Pressable>
                 ) : null}
               </View>
@@ -1556,9 +1540,6 @@ const styles = StyleSheet.create({
   },
   whenText: { flexShrink: 1 },
   whenRepeat: { flexShrink: 2 },
-  durationPill: {
-    flexDirection: 'row', alignItems: 'center', gap: 4, height: 32, paddingHorizontal: 9, borderRadius: radius.pill, flexShrink: 0,
-  },
   flag: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   hero: { paddingHorizontal: space.lg, paddingTop: space.xs, paddingBottom: space.md, gap: space.xs },
   title: { padding: 0, textAlignVertical: 'top' },
