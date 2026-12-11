@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Icon, type IconName, Txt } from '@/components/ui';
 import type { TodayTimeSlot } from '@/features/tasks/todayList';
@@ -25,81 +25,99 @@ export function TodayTimeTabs({
   counts,
   previews,
   onChange,
+  onAdd,
+  onQuickMenu,
 }: {
   value: TodayTimeSlot;
   counts: TodayTimeCounts;
   previews: TodayTimeCounts;
   onChange: (slot: TodayTimeSlot) => void;
+  onAdd?: () => void;
+  onQuickMenu: () => void;
 }) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width / Math.max(1, fontScale) < 380;
   return (
-    <View
-      accessibilityRole="tablist"
-      style={[
-        styles.track,
-        { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
-      ]}>
-      {TIME_TABS.map((tab) => {
-        const active = tab.slot === value;
-        const count = counts[tab.slot];
-        const preview = previews[tab.slot];
-        return (
-          <Pressable
-            key={tab.slot}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: active }}
-            accessibilityLabel={tab.label + ', 할 일 ' + count + '개' + (preview ? ', 반복 예정 ' + preview + '개' : '')}
-            hitSlop={TAB_HIT_SLOP}
-            onPress={() => {
-              if (active) return;
-              haptic.tap();
-              onChange(tab.slot);
-            }}
-            style={({ pressed }) => [
-              styles.tab,
-              {
-                backgroundColor: active ? colors.surface : 'transparent',
-                borderColor: active ? colors.accent : 'transparent',
-                opacity: pressed && !active ? 0.65 : 1,
-              },
-            ]}>
-            {tab.icon ? (
-              <Icon
-                name={tab.icon}
-                size={13}
-                color={active ? colors.accentText : colors.textFaint}
-              />
-            ) : null}
-            <Txt
-              variant={active ? 'smallStrong' : 'small'}
-              tone={active ? 'accent' : 'muted'}
-              numberOfLines={1}>
-              {tab.label}
-            </Txt>
-            {count > 0 || preview ? (
+    <View style={styles.row}>
+      <View
+        accessibilityRole="tablist"
+        style={[
+          styles.track,
+          { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
+        ]}>
+        {TIME_TABS.map((tab) => {
+          const active = tab.slot === value;
+          const count = counts[tab.slot];
+          const preview = previews[tab.slot];
+          return (
+            <Pressable
+              key={tab.slot}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={tab.label + ', 할 일 ' + count + '개' + (preview ? ', 반복 예정 ' + preview + '개' : '')}
+              hitSlop={TAB_HIT_SLOP}
+              onPress={() => {
+                if (active) return;
+                haptic.tap();
+                onChange(tab.slot);
+              }}
+              style={({ pressed }) => [
+                styles.tab,
+                {
+                  backgroundColor: active ? colors.surface : 'transparent',
+                  borderColor: active ? colors.accent : 'transparent',
+                  opacity: pressed && !active ? 0.65 : 1,
+                },
+              ]}>
+              {tab.icon && !compact ? (
+                <Icon
+                  name={tab.icon}
+                  size={13}
+                  color={active ? colors.accentText : colors.textFaint}
+                />
+              ) : null}
               <Txt
-                variant={active ? 'metaStrong' : 'meta'}
-                tone={active ? 'accent' : 'faint'}
-                tabular
-                numberOfLines={1}
-                style={styles.count}>
-                {count || '↻' + preview}
+                variant={active ? 'smallStrong' : 'small'}
+                tone={active ? 'accent' : 'muted'}
+                numberOfLines={1}>
+                {tab.label}
               </Txt>
-            ) : null}
-          </Pressable>
-        );
-      })}
+              {count > 0 || preview ? (
+                <Txt
+                  variant={active ? 'metaStrong' : 'meta'}
+                  tone={active ? 'accent' : 'faint'}
+                  tabular
+                  numberOfLines={1}
+                  style={styles.count}>
+                  {count || '↻' + preview}
+                </Txt>
+              ) : null}
+            </Pressable>
+          );
+        })}
+      </View>
+      {onAdd ? (
+        <Pressable
+          accessibilityRole="button" accessibilityLabel="할 일 빠른 추가" accessibilityHint="길게 눌러 빠른 실행 메뉴 열기"
+          onPress={() => { haptic.light(); onAdd(); }}
+          onLongPress={() => { haptic.medium(); onQuickMenu(); }}
+          style={({ pressed }) => [styles.add, { backgroundColor: colors.accent, opacity: pressed ? 0.72 : 1 }]}>
+          <Icon name="plus" size={23} color={colors.onAccent} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 6, marginHorizontal: CARD_INSET, marginBottom: CARD_GAP },
+  add: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   track: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    marginHorizontal: CARD_INSET,
-    marginBottom: CARD_GAP,
+    flex: 1,
     padding: 3,
     borderRadius: radius.card,
     borderWidth: StyleSheet.hairlineWidth,

@@ -30,7 +30,7 @@ import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor,
   useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
-import { FAB_CLEARANCE, FAB_MARGIN, FAB_SIZE, useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { RoutineBar } from '@/features/routineRun/RoutineBar';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
@@ -129,9 +129,7 @@ export default function Today() {
   // Sortable rows lock this ScrollView while one is held (Android would otherwise take the finger for scrolling).
   const {
     context: sortScroll, scrollEnabled, onScroll, onScrollBeginDrag, onLayout: onScrollLayout, onContentSizeChange, resetScroll,
-  } = useSortScroll(scrollRef, {
-    edgeInsets: { bottom: selecting ? 0 : FAB_SIZE + FAB_MARGIN },
-  });
+  } = useSortScroll(scrollRef);
   const { data: projects } = useProjects();
 
   const timeZone = deviceTimeZone();
@@ -254,7 +252,7 @@ export default function Today() {
 
   const { setFabHidden } = quickAdd;
   useEffect(() => {
-    if (!isFocused || mainView !== 'timeline') return;
+    if (!isFocused || mainView === 'matrix') return;
     setFabHidden(true);
     return () => setFabHidden(false);
   }, [isFocused, mainView, setFabHidden]);
@@ -827,7 +825,7 @@ export default function Today() {
         onLayout={onScrollLayout}
         onContentSizeChange={onContentSizeChange}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
+        contentContainerStyle={{ paddingBottom: selecting ? 180 : space.xl, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} enabled={scrollEnabled} tintColor={colors.accent} colors={[colors.accent]} />}>
         {isError && tasks.length === 0 ? (
           <EmptyState
@@ -933,7 +931,8 @@ export default function Today() {
         </DaySwipe>
       )}
       {mainView === 'list' ? (
-        <TodayTimeTabs value={timeTab} counts={timeCounts} previews={previewCounts} onChange={selectTimeTab} />
+        <TodayTimeTabs value={timeTab} counts={timeCounts} previews={previewCounts} onChange={selectTimeTab}
+          onAdd={selecting ? undefined : () => quickAdd.open()} onQuickMenu={quickAdd.openQuickMenu} />
       ) : null}
       {!selecting && mainView === 'list' ? (
         <PasteBanner accept="both" locationLabel={pasteLoc} onPaste={handlePaste} />
