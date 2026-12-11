@@ -1,4 +1,4 @@
-import { analyzeTask, type TaskToken } from '../../lib/shared.ts';
+import type { TaskToken } from '../../lib/shared.ts';
 
 /** A prefilled time slot can have its own draft, as can each list, day, section and parent. */
 export function draftKey(defaults: {
@@ -12,11 +12,15 @@ export function draftKey(defaults: {
 }
 
 /** Apply an explicit bulk action once per line. Blank lines and original bullet prefixes stay intact. */
-export function updateBatch(text: string, timezone: string, update: (line: string, tokens: TaskToken[]) => string): string {
+export function updateBatch(
+  text: string,
+  analyzeLine: (raw: string) => { text: string; tokens: TaskToken[] },
+  update: (line: string, tokens: TaskToken[]) => string,
+): string {
   return text.split('\n').map((raw) => {
     if (!raw.trim()) return raw;
     try {
-      const { text: line, tokens } = analyzeTask({ text: raw, timezone }, { draft: true });
+      const { text: line, tokens } = analyzeLine(raw);
       return update(line, tokens).trimEnd();
     } catch {
       return raw;

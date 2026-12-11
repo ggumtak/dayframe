@@ -574,7 +574,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const updateAnalysisLine = (updater: (line: string, lineTokens: TaskToken[]) => string) => {
     setCursor(null);
     setText((current) => {
-      if (!checklistMode && isMultiLine) return updateBatch(current, timezone, updater);
+      if (!checklistMode && isMultiLine) {
+        return updateBatch(current, (line) => analyzeTask({ text: line, timezone }, { draft: true }), updater);
+      }
       if (!checklistMode || !current.includes('\n')) return updater(current, tokens);
       const newlineIndex = current.indexOf('\n');
       const head = current.slice(0, newlineIndex);

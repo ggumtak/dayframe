@@ -577,3 +577,43 @@ test("standalone 다음 주, 주말, single-digit dotted dates, trailing 까지,
     assert.equal(parsedTag.task.title, "회의");
   }
 });
+
+const tz = "Asia/Seoul";
+const now = "2026-12-12T05:30:00Z";
+const day = "2026-12-13";
+const analyzeShownDay = (text: string, shownDate?: string) => analyzeTask({ text, timezone: tz, now }, { shownDate });
+const local = (text: string, shownDate: string | undefined = day) => {
+  const at = analyzeShownDay(text, shownDate).task.due_at;
+  return at && Temporal.Instant.from(at).toZonedDateTimeISO(tz).toPlainDateTime().toString().slice(0, 16);
+};
+
+test("use the selected calendar day for unanchored clocks, and leave explicit and relative dates alone", () => {
+  for (const [clock, expected] of [["3시", "15:00"], ["14:00", "14:00"], ["09:00", "09:00"]]) {
+    assert.equal(local(clock + " 회의", "2026-12-09"), "2026-12-09T" + expected);
+  }
+  assert.equal(local("내일 3시 회의", "2026-12-09"), day + "T15:00");
+  assert.equal(local("오늘 3시 회의"), "2026-12-12T15:00");
+  assert.equal(local("30분 후 확인"), "2026-12-12T15:00");
+  assert.equal(local("in 30 mins call"), "2026-12-12T15:00");
+  assert.equal(analyzeShownDay("09:00 회의").task.due_at, "2026-12-13T00:00:00Z");
+  assert.equal(local("회의"), null);
+});
+
+test("calculate the first matching occurrence from the displayed day for all-day and timed series", () => {
+  assert.equal(local("매일 독서하기"), "2026-12-13T00:00");
+  assert.equal(local("매주 월요일 오전 9시 회의"), "2026-12-14T09:00");
+  assert.equal(local("매주 월요일 오전 9시 회의", "2026-12-28"), "2026-12-28T09:00");
+  assert.equal(local("매달 말일 정산", "2027-02-04"), "2027-02-28T00:00");
+  assert.equal(local("오늘 매일 독서하기"), "2026-12-12T00:00");
+  assert.equal(local("매주 금요일 밤 12시 회의"), "2026-12-19T00:00");
+});
+
+test("user can keep a word in the title without discarding unrelated tokens", () => {
+  const text = "매일 경제 읽기 #업무 p2";
+  const first = analyzeShownDay(text).tokens[0];
+  const { task } = analyzeTask({ text, timezone: tz, now }, { literalTokens: [first] });
+  assert.equal(task.title, "매일 경제 읽기");
+  assert.equal(task.project, "업무");
+  assert.equal(task.priority, 2);
+  assert.equal(task.recurrence_rule, null);
+});
