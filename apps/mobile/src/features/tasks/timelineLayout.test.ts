@@ -177,3 +177,15 @@ test('auto placement never wraps, overlaps, or moves to an earlier time', () => 
   assert.equal(findNextFreeSlot([], 1405, 30), 1410);
   assert.equal(findNextFreeSlot([{ start: 550, duration: 30 }], 535), 600);
 });
+
+test('resize uses the hour of the handle and snaps the duration in five-minute increments', () => {
+  const resize = (deltaX: number, deltaY = 0) => snapMinutesFromOffsets({
+    startMinutes: 60, anchorHour: 14, laneWidth: 320, visibleHours: [14, 15],
+    offsets: new Map([[14, 0], [15, 60]]), heightsByHour: new Map([[14, 60], [15, 60]]),
+    deltaX, deltaY, snapMinutes: 5, minMinutes: 5,
+  });
+  assert.equal(resize(-84), 45);
+  assert.equal(resize(84), 75);
+  assert.equal(resize(-330), 5);
+  assert.equal(resize(-84, 60), 105);
+});

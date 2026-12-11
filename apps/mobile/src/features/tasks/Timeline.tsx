@@ -410,6 +410,9 @@ function HorizontalTaskBar({
         haptic.medium();
         l.onDragPreview({ title: l.task.title, start: l.start, duration: l.actualDuration, sourceHour: l.sliceHour });
 
+        // A resize changes the length in place. Edge scrolling during a horizontal pull
+        // would turn the scroll distance into extra hours near the bottom of the screen.
+        if (resizing.current) return;
         const scrollView = l.sortScroll.ref.current;
         if (!scrollView) return;
         scrollView.measureInWindow((_x, top, _width, height) => {
@@ -481,7 +484,7 @@ function HorizontalTaskBar({
         pointer.current.translationY = dy;
         pointer.current.maxTravel = Math.max(pointer.current.maxTravel, travelOf(dx, dy));
         const scrollDelta = latest.current.sortScroll.metrics.current.y - pointer.current.startScroll;
-        updateSnap(dx, dy + scrollDelta);
+        updateSnap(dx, resizing.current ? dy : dy + scrollDelta);
       })
       .onEnd((_event, success) => {
         stopEdgeScroll();
@@ -768,7 +771,7 @@ export function Timeline({
       if (slot !== null) {
         const label = (dayOrder === 0 ? '내일' : target.month + '/' + target.day) + ' ' + formatTime(slot, timeFormat);
         showToast('이날은 빈 시간이 부족해요.', {
-          actionLabel: label + '로 이동',
+          actionLabel: label + ' 이동',
           onAction: () => flow.reschedule(task, target, slot),
         });
         return;
