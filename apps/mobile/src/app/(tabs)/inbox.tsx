@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Children, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, View,
 } from 'react-native';
@@ -227,7 +227,7 @@ export default function Inbox() {
   useEffect(() => {
     resetScroll(0);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
-  }, [effectiveScope, resetScroll]);
+  }, [effectiveScope, listFilter, resetScroll]);
 
   useScreenDefaults({ projectId: selected?.id ?? null });
 
@@ -922,10 +922,7 @@ export default function Inbox() {
         )} />
 
       <View style={styles.chipStripRow}>
-        <PlainScroll
-          horizontal showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingLeft: space.lg, paddingRight: space.md, gap: space.sm, alignItems: 'center' }}
-          style={{ flex: 1 }}>
+        <ChoiceRail activeIndex={scopeOrder.indexOf(effectiveScope)}>
           <Chip
             icon="layers" label={'전체' + (roots.length ? ' ' + roots.length : '')} selected={effectiveScope === 'all'}
             onPress={() => selectScope('all')} />
@@ -974,7 +971,7 @@ export default function Inbox() {
                 onPress={() => selectScope(viewScope)} />
             );
           })}
-        </PlainScroll>
+        </ChoiceRail>
         <View style={[styles.addListWrap, { backgroundColor: colors.background }]}>
           <View style={[styles.chipStripDivider, { backgroundColor: colors.border }]} />
           <IconButton
@@ -1007,10 +1004,7 @@ export default function Inbox() {
       ) : null}
 
       {scopeRoots.length > 0 || listFilter !== 'all' ? (
-        <PlainScroll
-          horizontal showsHorizontalScrollIndicator={false}
-          style={{ flexGrow: 0, flexShrink: 0 }}
-          contentContainerStyle={{ paddingHorizontal: space.lg, gap: 2, paddingTop: 2, paddingBottom: space.xs, alignItems: 'center' }}>
+        <ChoiceRail filters activeIndex={FILTER_ORDER.indexOf(listFilter)}>
           {filterOptions.map((option) => (
             <FilterPill
               key={option.value} label={option.label}
@@ -1018,7 +1012,7 @@ export default function Inbox() {
               selected={listFilter === option.value}
               onPress={() => selectFilter(option.value)} />
           ))}
-        </PlainScroll>
+        </ChoiceRail>
       ) : null}
 
       {!selecting && !activeSavedFilter ? (
@@ -1817,6 +1811,36 @@ function ProjectPie({ value, size = 16 }: { value: number; size?: number }) {
   );
 }
 
+/** Restore the selected chip into view after a drawer jump, keyboard navigation or a resize. */
+function ChoiceRail({ activeIndex, filters, children }: { activeIndex: number; filters?: boolean; children: ReactNode }) {
+  const scroll = useRef<ScrollViewInstance>(null);
+  const width = useRef(0);
+  const positions = useRef(new Map<number, { x: number; width: number }>());
+  const reveal = useCallback(() => {
+    const item = positions.current.get(activeIndex);
+    if (!width.current || !item) return;
+    const inset = Math.max(space.sm, (width.current - item.width) / 2);
+    scroll.current?.scrollTo({ x: Math.max(0, item.x - inset), animated: false });
+  }, [activeIndex]);
+  useEffect(reveal, [reveal]);
+
+  return (
+    <PlainScroll ref={scroll} horizontal showsHorizontalScrollIndicator={false}
+      style={filters ? styles.filterScroll : styles.listScroll}
+      onLayout={({ nativeEvent }) => { width.current = nativeEvent.layout.width; reveal(); }}
+      contentContainerStyle={filters ? styles.filterRail : styles.listRail}>
+      {Children.map(children, (child, index) => (
+        <View style={styles.railItem} onLayout={({ nativeEvent }) => {
+          positions.current.set(index, nativeEvent.layout);
+          if (index === activeIndex) reveal();
+        }}>
+          {child}
+        </View>
+      ))}
+    </PlainScroll>
+  );
+}
+
 /** A filter inside the chosen list: plain text, the selected one on a quiet fill, so it never reads as a second list row. */
 function FilterPill({ label, count, selected, onPress }: { label: string; count?: number; selected: boolean; onPress: () => void }) {
   const { colors } = useTheme();
@@ -1829,10 +1853,10 @@ function FilterPill({ label, count, selected, onPress }: { label: string; count?
       }}
       style={({ pressed }) => [
         styles.filterPill,
-        { backgroundColor: selected ? colors.surfaceMuted : 'transparent', opacity: pressed ? 0.6 : 1 },
+        { backgroundColor: selected ? colors.surface : 'transparent', borderColor: selected ? colors.border : 'transparent', opacity: pressed ? 0.6 : 1 },
       ]}>
       <Txt variant="smallStrong" tone={selected ? 'default' : 'faint'} style={{ fontWeight: selected ? '600' : '500' }}>{label}</Txt>
-      {count ? <Txt variant="caption" tone="faint" tabular>{count}</Txt> : null}
+      {count ? <Txt variant="metaStrong" tone={selected ? 'accent' : 'muted'} tabular>{count}</Txt> : null}
     </Pressable>
   );
 }
@@ -1845,7 +1869,12 @@ const styles = StyleSheet.create({
   projectChipWrap: { flexDirection: 'row', alignItems: 'center' },
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingTop: 2, paddingBottom: space.xs },
   progressHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  filterPill: { height: 30, paddingHorizontal: 10, borderRadius: radius.sm, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  listScroll: { flex: 1 },
+  listRail: { paddingLeft: space.lg, paddingRight: space.md, gap: space.sm, alignItems: 'center', minHeight: 42 },
+  filterScroll: { flexGrow: 0, flexShrink: 0 },
+  railItem: { minHeight: 44, justifyContent: 'center' },
+  filterRail: { paddingHorizontal: CARD_INSET, gap: 2, paddingBottom: space.xs, alignItems: 'center' },
+  filterPill: { minHeight: 38, paddingHorizontal: 9, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', gap: 4 },
   triageCard: {
     borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, padding: space.md, gap: 4,
   },

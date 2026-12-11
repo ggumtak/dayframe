@@ -794,8 +794,8 @@ export default function Habits() {
             <>
               <Card style={styles.weekStrip}>
                 <View style={styles.weekHead}>
-                  <Txt variant="eyebrow" tone="muted" accessibilityRole="header">이번 주</Txt>
-                  <Txt variant="smallStrong" tone="muted" tabular>{weeklyPct}%</Txt>
+                  <Txt variant="section" accessibilityRole="header">이번 주 달성률</Txt>
+                  <Txt variant="bodyStrong" tone="accent" tabular>{weeklyPct}%</Txt>
                 </View>
                 <View style={styles.weekBars}>
                   {weeklySummary.map((bar) => {
@@ -820,7 +820,9 @@ export default function Habits() {
                           isSelected && { backgroundColor: colors.accentSoft, borderRadius: radius.sm },
                           pressed && !bar.future && { opacity: 0.7 },
                         ]}>
-                        <View style={styles.barTrack}>
+                        <Txt variant="caption" tabular numberOfLines={1} adjustsFontSizeToFit
+                          tone={isSelected || isToday ? 'accent' : 'muted'}>{bar.future || !bar.eligible ? '–' : `${bar.met}/${bar.eligible}`}</Txt>
+                        <View style={[styles.barTrack, { backgroundColor: colors.surfaceMuted }]}>
                           <View
                             style={[
                               styles.barFill,
@@ -834,9 +836,9 @@ export default function Habits() {
                         </View>
                         <Txt
                           variant="caption"
-                          tone={isSelected ? 'accent' : isToday ? 'default' : 'faint'}
+                          tone={isSelected || isToday ? 'accent' : 'faint'}
                           style={{ fontWeight: isToday || isSelected ? '700' : '500' }}>
-                          {weekdayName(bar.date)}
+                          {isToday ? '오늘' : weekdayName(bar.date)}
                         </Txt>
                       </Pressable>
                     );
@@ -1517,8 +1519,8 @@ const styles = StyleSheet.create({
   },
   weekBars: { flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
   barCol: { flex: 1, alignItems: 'center', gap: 3, paddingVertical: 4 },
-  barTrack: { height: 38, justifyContent: 'flex-end', width: '100%', alignItems: 'center' },
-  barFill: { width: 18, borderRadius: 5 },
+  barTrack: { height: 38, justifyContent: 'flex-end', width: 18, borderRadius: 6, alignItems: 'center' },
+  barFill: { width: 18, borderRadius: 6 },
   selectedDayHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   dayChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
 });

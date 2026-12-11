@@ -180,6 +180,23 @@ export function taskTimeBucket(
   return 'allday';
 }
 
+/** The time filters count open rows. Overdue tasks and anytime habits only belong to the all-day total. */
+export function timeSlotCounts(
+  due: readonly Task[], overdue: number, eveningIds: ReadonlySet<string>,
+  linkedBucket: (task: Task) => Exclude<TodayTimeSlot, 'all'> | null,
+  openHabitSlots: readonly (Exclude<TodayTimeSlot, 'all'> | 'anytime')[],
+): Record<TodayTimeSlot, number> {
+  const counts = { all: due.length + overdue + openHabitSlots.length, morning: 0, afternoon: 0, evening: 0 };
+  for (const task of due) {
+    const bucket = taskTimeBucket(task, eveningIds, linkedBucket);
+    if (bucket !== 'allday') counts[bucket] += 1;
+  }
+  for (const slot of openHabitSlots) {
+    if (slot !== 'anytime') counts[slot] += 1;
+  }
+  return counts;
+}
+
 /** Filters tasks for the selected time-of-day tab (`전체 · 오전 · 오후 · 저녁`). */
 export function filterTasksByTimeSlot(
   tasks: readonly Task[],
@@ -339,7 +356,7 @@ export function todayBadge(task: Task | null, nowMinutes: number, recommended: b
 
 const NO_CHAIN: ReadonlyMap<string, ChainStatus> = new Map();
 
-/** Share of today's tasks already done, for the hairline under the date; null when there is nothing today. */
+/** Share of today's tasks already done, for the day overview; null when there is nothing today. */
 export function dayProgress(open: number, done: number): number | null {
   const total = open + done;
   if (total <= 0) return null;

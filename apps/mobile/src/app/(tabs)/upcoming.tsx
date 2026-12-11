@@ -4,7 +4,7 @@ import { KeyboardAvoidingView, Pressable, type ScrollViewInstance, StyleSheet, V
 import { Gesture, GestureDetector, RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { EmptyUpcoming } from '@/components/art';
-import { type DayDotMeta, MonthCalendar } from '@/components/MonthCalendar';
+import { MonthCalendar } from '@/components/MonthCalendar';
 import { closeActiveSwipe } from '@/components/SortableList';
 import { YearCalendar } from '@/components/YearCalendar';
 import { Divider, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, Segmented, Sheet, Txt } from '@/components/ui';
@@ -16,7 +16,7 @@ import { PasteBanner } from '@/features/clipboard/PasteBanner';
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
-import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { FAB_CLEARANCE, QuickAddHeaderButton, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
@@ -31,6 +31,8 @@ import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { weekDays, weekRangeLabel } from '@/features/tasks/weekNav';
 import { TaskSelectionContext, useTaskSelection, useTaskSelectionContext } from '@/features/tasks/useTaskSelection';
+import { DateStrip } from '@/features/today/DateStrip';
+import type { DayDotMeta } from '@/lib/calendarDots';
 import { useLogicalTodayKey } from '@/lib/clock';
 import {
   deviceTimeZone, dueBucket, dueDate, formatDate, logicalDayStart, Temporal, weekdayName, weekStart,
@@ -45,6 +47,14 @@ import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
 import { yearCounts } from '@/lib/yearView';
 import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
+
+function dotsForDays(days: ReadonlyMap<string, { real: Task[]; previews: Task[] }>, today: string) {
+  const dots = new Map<string, DayDotMeta>();
+  days.forEach(({ real, previews }, key) => {
+    dots.set(key, { real: real.length, preview: previews.length, overdue: key < today && real.length > 0 });
+  });
+  return dots;
+}
 
 type UpcomingView = 'week' | 'month' | 'year';
 const VIEW_ORDER: readonly UpcomingView[] = ['week', 'month', 'year'];
@@ -174,6 +184,8 @@ export default function Upcoming() {
     });
     return map;
   }, [view, tasks, weekStartDay, weekLastDay, todayKey]);
+
+  const weekDots = useMemo(() => dotsForDays(weekMap, todayKey), [weekMap, todayKey]);
 
   // Collect further-out dated tasks AND repeat previews for the next 30 days after the current week when viewing weekOffset === 0.
   const beyondWeek = useMemo(() => {
@@ -511,7 +523,7 @@ export default function Upcoming() {
         menu title="예정"
         right={(
           <View style={styles.headerActions}>
-            {!selecting ? <IconButton name="plus" label="할 일 빠른 추가" onPress={() => quickAdd.open()} color={colors.accentText} /> : null}
+            {!selecting ? <QuickAddHeaderButton /> : null}
             <IconButton name="search" label="검색" onPress={() => router.push('/search')} color={colors.textMuted} />
             <IconButton
               name="more-horizontal" label="더 보기"
@@ -581,62 +593,9 @@ export default function Upcoming() {
           </View>
 
           <GestureDetector gesture={swipeWeek}>
-            <View style={[styles.week, { borderBottomColor: colors.border }]}>
-              {week.map((date) => {
-                const key = date.toString();
-                const active = key === selected;
-                const isToday = date.equals(now);
-                const isPast = Temporal.PlainDate.compare(date, now) < 0;
-                const entry = weekMap.get(key);
-                const real = entry?.real.length ?? 0;
-                const preview = entry?.previews.length ?? 0;
-                const count = real + preview;
-                const isOverdueDay = isPast && real > 0;
-                // Match MonthCalendar's dot language: danger red for overdue past days, solid muted for real tasks,
-                // hollow ring for future repeat-only previews.
-                const dotKinds: ('overdue' | 'real' | 'preview')[] = isOverdueDay
-                  ? (real >= 3 ? ['overdue', 'overdue'] : ['overdue'])
-                  : real > 0
-                    ? (real >= 3 ? ['real', 'real'] : preview > 0 ? ['real', 'preview'] : ['real'])
-                    : preview > 0
-                      ? (preview >= 3 ? ['preview', 'preview'] : ['preview'])
-                      : [];
-                return (
-                  <Pressable
-                    key={key} accessibilityRole="button" accessibilityState={{ selected: active }}
-                    accessibilityLabel={`${date.month}월 ${date.day}일 ${weekdayName(date)}요일, 할 일 ${count}개`}
-                    onPress={() => {
-                      haptic.tap();
-                      setPicked(active ? null : key);
-                    }}
-                    style={styles.day}>
-                    <Txt variant="caption" tone={isPast ? 'faint' : 'muted'}>{weekdayName(date)}</Txt>
-                    <View
-                      style={[
-                        styles.dayNumber,
-                        active && { backgroundColor: colors.accent },
-                        isToday && !active && { borderWidth: 1.5, borderColor: colors.text },
-                      ]}>
-                      <Txt
-                        variant="bodyStrong" tabular
-                        style={{ color: active ? colors.onAccent : isPast ? colors.textFaint : colors.text }}>
-                        {date.day}
-                      </Txt>
-                    </View>
-                    <View style={styles.dotRow}>
-                      {dotKinds.length > 0 ? dotKinds.map((kind, i) => (
-                        <View
-                          key={i}
-                          style={
-                            kind === 'preview'
-                              ? [styles.dotHollow, { borderColor: colors.textFaint }]
-                              : [styles.dot, { backgroundColor: kind === 'overdue' ? colors.danger : colors.textMuted }]
-                          } />
-                      )) : <View style={[styles.dot, { backgroundColor: 'transparent' }]} />}
-                    </View>
-                  </Pressable>
-                );
-              })}
+            <View collapsable={false} style={styles.week}>
+              <DateStrip days={week} selected={selected} today={todayKey} dots={weekDots}
+                onSelect={(day) => setPicked(day.toString() === selected ? null : day.toString())} />
             </View>
           </GestureDetector>
 
@@ -830,7 +789,7 @@ const styles = StyleSheet.create({
   emptyMonth: { alignItems: 'center', gap: space.sm, paddingVertical: space.lg },
   weekNav: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingHorizontal: space.md, paddingBottom: 2 },
   todayPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
-  week: { flexDirection: 'row', paddingHorizontal: space.sm, paddingBottom: space.sm },
+  week: { paddingBottom: space.sm },
   filterBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: CARD_INSET + space.lg, paddingBottom: space.xs },
   cards: { gap: CARD_GAP, paddingTop: 2 },
   calendarCard: { paddingHorizontal: space.xs, paddingVertical: space.xs },
@@ -840,11 +799,6 @@ const styles = StyleSheet.create({
   monthBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: CARD_INSET + space.lg, paddingVertical: space.sm },
   // A day with nothing on it: one quiet line on the canvas between the cards, no card of its own.
   freeDay: { flexDirection: 'row', alignItems: 'center', minHeight: 36, paddingLeft: CARD_INSET + space.lg, paddingRight: CARD_INSET + space.sm },
-  day: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 4 },
-  dayNumber: { width: 34, height: 34, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  dotRow: { flexDirection: 'row', gap: 2.5, height: 5, alignItems: 'center' },
-  dot: { width: 4, height: 4, borderRadius: 2 },
-  dotHollow: { width: 5, height: 5, borderRadius: 2.5, borderWidth: 1.2, backgroundColor: 'transparent' },
 });
 
 /**
@@ -878,21 +832,7 @@ function MonthView({
   const isCurrentMonth = month.equals(now.toPlainYearMonth());
   const monthLabel = month.year !== now.year ? `${month.year}년 ${month.month}월` : `${month.month}월`;
 
-  const dayDots = useMemo(() => {
-    const map = new Map<string, DayDotMeta>();
-    days.forEach((entry, key) => {
-      const real = entry.real.length;
-      const preview = entry.previews.length;
-      if (real === 0 && preview === 0) return;
-      const isPast = Temporal.PlainDate.compare(Temporal.PlainDate.from(key), now) < 0;
-      map.set(key, {
-        real,
-        preview,
-        overdue: isPast && real > 0,
-      });
-    });
-    return map;
-  }, [days, now]);
+  const dayDots = useMemo(() => dotsForDays(days, now.toString()), [days, now]);
 
   const stepMonthDay = useCallback((delta: -1 | 1) => {
     const base = picked ?? now;

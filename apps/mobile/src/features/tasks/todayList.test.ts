@@ -7,7 +7,7 @@ import type { Task } from '../../lib/shared';
 import {
   buildShareText, createTodayReuser, dayProgress, deriveToday, filterTasksByTimeSlot, groupByPriority, groupByProject,
   groupByTimeOfDay, INBOX_GROUP, partitionDailyFocus, pickNowTask, planAutoTimeSlots, splitToday, taskTimeBucket,
-  timeSlotQuickAddPrefill, todayBadge,
+  timeSlotCounts, timeSlotQuickAddPrefill, todayBadge,
 } from './todayList.ts';
 
 const nowMs = Date.parse('2026-11-23T03:00:00Z'); // Monday 2026-11-23 12:00 KST
@@ -322,6 +322,19 @@ test('filterTasksByTimeSlot filters by slot and preserves order while keeping al
   assert.deepEqual(filterTasksByTimeSlot(list, 'morning', eveningIds, linked).map((t) => t.id), ['am', 'chained-am']);
   assert.deepEqual(filterTasksByTimeSlot(list, 'afternoon', eveningIds, linked).map((t) => t.id), ['pm']);
   assert.deepEqual(filterTasksByTimeSlot(list, 'evening', eveningIds, linked).map((t) => t.id), ['eve', 'marked-eve']);
+});
+
+test('remaining counts include only the matching time slots of open list habits, linked tasks and marked evening tasks', () => {
+  const due = [
+    makeTask('am', { due_at: '2026-11-23T01:00:00Z' }),
+    makeTask('late', { due_at: '2026-11-23T01:00:00Z' }),
+    makeTask('chained'),
+    makeTask('all-day'),
+  ];
+  const counts = timeSlotCounts(due, 2, new Set(['late']), (task) => task.id === 'chained' ? 'afternoon' : null,
+    ['anytime', 'morning', 'morning', 'evening']);
+  assert.deepEqual(counts, { all: 10, morning: 3, afternoon: 1, evening: 2 });
+  assert.deepEqual(timeSlotCounts([], 0, new Set(), () => null, []), { all: 0, morning: 0, afternoon: 0, evening: 0 });
 });
 
 test('timeSlotQuickAddPrefill returns the expected Korean time prefix for each slot', () => {

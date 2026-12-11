@@ -27,7 +27,7 @@ import { PomodoroBreakPopup } from '@/features/focus/PomodoroBreakPopup';
 import { useRoutineReconcile } from '@/features/routineRun/useRoutineReconcile';
 import { FocusRuntimeProvider } from '@/features/focus/runtime';
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
-import { FAB_SIZE, QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { FAB_SIZE, hasQuickAddFab, QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
 import { purgeRetiredRecords } from '@/features/sync/purgeRetired';
 import { UpdateProvider } from '@/features/update/useUpdate';
@@ -141,10 +141,9 @@ function SignedInToast() {
   const stalled = useWritesStalled();
   const inTabs = segments[0] === '(tabs)';
   const onTodayTab = inTabs && (segments[1] === undefined || segments[1] === 'index');
-  const onDiaryTab = inTabs && segments[1] === 'diary';
   const onFocusTab = inTabs && segments[1] === 'focus';
   const onTaskDetail = segments[0] === 'task';
-  // Focus hides the FAB for a distraction-free timer, not a BatchBar; only multi-select lifts toasts above BatchBar.
+  // The focus timer keeps the bottom edge clear for toasts.
   const liftedForBatchBar = fabHidden && !onFocusTab;
   const tabStatusBannerHeight = inTabs && (!online || stalled) ? TAB_STATUS_BANNER_HEIGHT : 0;
   const bottomOffset = inTabs
@@ -155,7 +154,7 @@ function SignedInToast() {
   const bottomInset = liftedForBatchBar ? BATCH_BAR_CLEARANCE : 0;
   // In two-pane Today layout the FAB lives inside the left list pane, so align the toast to the same pane.
   const paneFrame = twoPane && onTodayTab ? twoPane : null;
-  const fabVisible = inTabs && !fabHidden && !onDiaryTab && !drawerOpen;
+  const fabVisible = hasQuickAddFab(segments) && !fabHidden && !drawerOpen;
   const leftInset = paneFrame ? paneFrame.inset : column.inset;
   const rightInset = (paneFrame ? paneFrame.inset + paneFrame.sideWidth : column.inset)
     + (fabVisible ? FAB_SIZE + space.md : 0);

@@ -273,7 +273,7 @@ export default function DiaryTab() {
         )}
       />
 
-      <View style={[styles.segWrap, { borderBottomColor: colors.border }]}>
+      <View style={styles.segWrap}>
         <Segmented value={activeSection} options={SECTION_OPTIONS} onChange={handleChangeSection} />
       </View>
 
@@ -454,6 +454,6 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   segWrap: {
     paddingHorizontal: space.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingBottom: space.xs,
   },
 });

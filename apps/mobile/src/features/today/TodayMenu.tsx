@@ -9,6 +9,12 @@ import { haptic } from '@/lib/haptics';
 import { radius, space, useTheme } from '@/theme';
 
 export type TodayView = 'list' | 'timeline' | 'matrix';
+export const VIEW_LABELS: Record<TodayView, { label: string; icon: IconName }> = {
+  list: { label: '목록', icon: 'list' },
+  timeline: { label: '타임라인', icon: 'clock' },
+  matrix: { label: '매트릭스', icon: 'grid' },
+};
+
 export type TodaySort = 'schedule' | 'smart' | 'priority' | 'manual';
 
 export const sortLabels: Record<TodaySort, string> = {
@@ -109,11 +115,6 @@ export function TodayMenu({
     onClose();
     action();
   };
-  const viewLabels: Record<TodayView, { label: string; icon: IconName }> = {
-    list: { label: '목록', icon: 'list' },
-    timeline: { label: '타임라인', icon: 'clock' },
-    matrix: { label: '매트릭스', icon: 'grid' },
-  };
   const arrangeSummary = grouping === 'none'
     ? sortLabels[sort]
     : `${sortLabels[sort]} · ${groupLabels[grouping]}`;
@@ -128,7 +129,7 @@ export function TodayMenu({
               onView(next);
               onClose();
             }}
-            options={views.map((value) => ({ value, ...viewLabels[value] }))} />
+            options={views.map((value) => ({ value, ...VIEW_LABELS[value] }))} />
         </View>
         {estimatedMinutes > 0 ? (
           <View style={[styles.durationBar, { backgroundColor: colors.surfaceMuted }]}>

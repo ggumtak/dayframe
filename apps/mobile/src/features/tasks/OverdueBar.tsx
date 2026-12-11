@@ -40,7 +40,7 @@ export function OverdueBar({
 
   const label = (
     <>
-      <Txt variant="body" tone="danger" tabular accessibilityRole="header">지난 일 {count}</Txt>
+      <Txt variant="section" tone="danger" tabular accessibilityRole="header">지난 일 {count}</Txt>
       {foldable ? <Animated.View style={arrow}><Icon name="chevron-down" size={16} color={colors.textFaint} /></Animated.View> : null}
     </>
   );
@@ -54,7 +54,7 @@ export function OverdueBar({
           onOpen();
         }}
         style={({ pressed }) => [styles.row, onCard ? styles.cardRow : styles.openRow, edge, { opacity: pressed ? 0.6 : 1 }]}>
-        <Txt variant="body" tone="danger" tabular style={{ flex: 1 }}>지난 일 {count}</Txt>
+        <Txt variant="section" tone="danger" tabular style={{ flex: 1 }}>지난 일 {count}</Txt>
         <Icon name="chevron-right" size={16} color={colors.textFaint} />
       </Pressable>
     );
@@ -76,7 +76,6 @@ export function OverdueBar({
       ) : (
         <View style={styles.label}>{label}</View>
       )}
-      <View style={{ flex: 1 }} />
       {onSpread || onMoveToday ? (
         <View style={styles.actions}>
           {onSpread ? (
@@ -109,18 +108,18 @@ export function OverdueBar({
   );
 }
 
-/** Generous vertical touch targets (44dp+) on the compact 34dp card header line without horizontal overlap. */
+/** Generous vertical touch targets (44dp+) on the compact 40dp card header line without horizontal overlap. */
 const LABEL_HIT = { top: 10, bottom: 10, left: 8, right: 8 };
 const PILL_HIT = { top: 8, bottom: 8, left: 4, right: 4 };
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, paddingHorizontal: space.lg },
-  label: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, minHeight: 44, paddingHorizontal: space.lg },
+  label: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40 },
   // The header line of its card: shorter than a row, its buttons reaching 44dp+ with their hit slop.
-  cardRow: { minHeight: 34 },
+  cardRow: { minHeight: 40 },
   // On the canvas (no card around it): inset like the list below it, so their hairlines line up.
   openRow: { marginHorizontal: space.lg, paddingHorizontal: 0 },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 0 },
-  actionPill: { minHeight: 28, paddingHorizontal: 8, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  actionText: { fontWeight: '600' },
+  actions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.sm, flexShrink: 1 },
+  actionPill: { minHeight: 32, paddingHorizontal: 9, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  actionText: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
 });

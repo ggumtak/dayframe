@@ -3,10 +3,10 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
 import { Txt } from '@/components/ui';
-import { weekDays, type WeekStartDay } from '@/features/tasks/weekNav';
-import { type PlainDate, Temporal, weekdayName } from '@/lib/dates';
+import { calendarDotLabel, calendarDots, type DayDotMeta } from '@/lib/calendarDots';
+import { type PlainDate, weekdayName } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import { CARD_INSET, radius, useTheme } from '@/theme';
+import { CARD_INSET, radius, space, useTheme } from '@/theme';
 
 /** How far (dp) a sideways swipe on the app bar or the strip must travel to move one day. */
 const DAY_SWIPE = 40;
@@ -41,50 +41,42 @@ export function DaySwipe({ onStep, children }: { onStep: (days: 1 | -1) => void;
   );
 }
 
-/**
- * The week holding the selected day, as seven cells (weekday and date). Today's date is in the accent, the selected
- * day sits on `accentSoft`, and a day with open tasks has a small dot. The strip pages by itself when the selected
- * day crosses into another week, and tapping the already-selected cell invokes `onSelectedPress`.
- */
-export function DateStrip({ selected, today, startOfWeek, busy, onSelect, onSelectedPress }: {
-  selected: PlainDate;
-  today: PlainDate;
-  startOfWeek: WeekStartDay;
-  /** Dates (YYYY-MM-DD) with open tasks, from what is already loaded. */
-  busy: ReadonlySet<string>;
+/** A solid date is selected. Today's outline stays visible when browsing another day. */
+export function DateStrip({ days, selected, today, dots, onSelect }: {
+  days: readonly PlainDate[];
+  selected: string | null;
+  today: string;
+  dots: ReadonlyMap<string, DayDotMeta>;
   onSelect: (date: PlainDate) => void;
-  /** Called when tapping the already-selected day cell (e.g. jump to Today, or open MonthCalendar when on Today). */
-  onSelectedPress?: () => void;
 }) {
   const { colors } = useTheme();
-  const days = weekDays(selected, startOfWeek, 0);
   return (
-    <View style={styles.strip} accessibilityRole="tablist">
+    <View style={[styles.strip, { backgroundColor: colors.surface, borderColor: colors.border }]} accessibilityRole="tablist">
       {days.map((day) => {
         const key = day.toString();
-        const isSelected = Temporal.PlainDate.compare(day, selected) === 0;
-        const isToday = Temporal.PlainDate.compare(day, today) === 0;
+        const active = key === selected;
+        const current = key === today;
+        const meta = dots.get(key);
         return (
-          <Pressable
-            key={key} accessibilityRole="tab" accessibilityState={{ selected: isSelected }}
-            accessibilityLabel={`${day.month}월 ${day.day}일 ${weekdayName(day)}요일${isToday ? ', 오늘' : ''}${busy.has(key) ? ', 할 일 있음' : ''}`}
+          <Pressable key={key} accessibilityRole="tab" aria-selected={active}
+            accessibilityLabel={`${day.month}월 ${day.day}일 ${weekdayName(day)}요일${current ? ', 오늘' : ''}${calendarDotLabel(meta)}`}
             onPress={() => {
-              if (isSelected) {
-                if (!onSelectedPress) return;
-                haptic.tap();
-                onSelectedPress();
-                return;
-              }
               haptic.tap();
               onSelect(day);
             }}
-            style={({ pressed }) => [
-              styles.cell,
-              { backgroundColor: isSelected ? colors.accentSoft : pressed ? colors.surfaceMuted : 'transparent' },
-            ]}>
-            <Txt variant="caption" tone={isSelected || isToday ? 'accent' : 'faint'}>{weekdayName(day)}</Txt>
-            <Txt variant="bodyStrong" tabular tone={isSelected || isToday ? 'accent' : 'default'}>{day.day}</Txt>
-            <View style={[styles.dot, { backgroundColor: busy.has(key) ? (isSelected ? colors.accent : colors.textFaint) : 'transparent' }]} />
+            style={({ pressed }) => [styles.cell, pressed && { backgroundColor: colors.surfaceMuted }]}>
+            <Txt variant="metaStrong" tone={active || current ? 'accent' : 'faint'}>{weekdayName(day)}</Txt>
+            <View style={[styles.day, active && { backgroundColor: colors.accent },
+              current && !active && { borderWidth: 1.5, borderColor: colors.accent }]}>
+              <Txt variant="bodyStrong" tabular maxFontSizeMultiplier={1.3}
+                tone={active ? 'onAccent' : current ? 'accent' : key < today ? 'faint' : 'default'}>{day.day}</Txt>
+            </View>
+            <View style={styles.marks}>
+              {calendarDots(meta).map((kind, index) => (
+                <View key={index} style={kind === 'preview' ? [styles.hollow, { borderColor: colors.textMuted }]
+                  : [styles.dot, { backgroundColor: kind === 'overdue' ? colors.danger : colors.textMuted }]} />
+              ))}
+            </View>
           </Pressable>
         );
       })}
@@ -93,7 +85,13 @@ export function DateStrip({ selected, today, startOfWeek, busy, onSelect, onSele
 }
 
 const styles = StyleSheet.create({
-  strip: { flexDirection: 'row', paddingHorizontal: CARD_INSET, paddingBottom: 4, gap: 2 },
-  cell: { flex: 1, minWidth: 0, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingTop: 4, paddingBottom: 3, borderRadius: radius.sm, gap: 1 },
+  strip: {
+    flexDirection: 'row', marginHorizontal: CARD_INSET, borderRadius: radius.card,
+    borderWidth: StyleSheet.hairlineWidth, padding: space.xs,
+  },
+  cell: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, gap: 2, paddingVertical: 2 },
+  day: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill },
+  marks: { flexDirection: 'row', gap: space.xs, height: 5, alignItems: 'center' },
   dot: { width: 4, height: 4, borderRadius: 2 },
+  hollow: { width: 5, height: 5, borderRadius: 3, borderWidth: 1.2 },
 });
