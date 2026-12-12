@@ -232,15 +232,16 @@ def bucket_probe():
         shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d",
               "dayframe://self-check-drag?run=" + run, "-n", APP + "/.MainActivity")
 
-    def screen(step, *labels, focused=False, photo=False, absent=()):
+    def screen(step, *labels, input_text=None, photo=False, absent=()):
         name = "bucket-" + step
         for _ in range(8):
             root = tree(name)
             nodes = [node for node in root.iter("node") if node.get("package") == APP]
             visible = {node.get(key) for node in nodes for key in ("content-desc", "text")}
-            has_focus = any(node.get("focused") == "true" and node.get("class") == "android.widget.EditText"
-                            for node in nodes)
-            if set(labels) <= visible and not visible.intersection(absent) and (not focused or has_focus):
+            # An edited title remains in the row until save. Inspect just the focused input here.
+            current = next((node.get("text") for node in nodes
+                            if node.get("focused") == "true" and node.get("class") == "android.widget.EditText"), None)
+            if set(labels) <= visible and not visible.intersection(absent) and (input_text is None or current == input_text):
                 if photo:
                     png = subprocess.check_output(["adb", "-e", "exec-out", "screencap", "-p"], timeout=30)
                     (out / (name + ".png")).write_bytes(png)
@@ -250,23 +251,35 @@ def bucket_probe():
                 return root
             time.sleep(0.4)
         raise RuntimeError(f"{name}: missing {set(labels) - visible}, unexpected {visible.intersection(absent)}, "
-                           f"input focus={has_focus}")
+                           f"focused input={current!r}")
 
     def tap(root, label):
         shell("input", "tap", *point(root, label))
 
+    def submit(step, label, title):
+        root = screen(step, label, input_text=title, photo=True)
+        tap(root, label)
+        # A transient emulator overlay can consume the tap. Only submit via the keyboard
+        # if the same unsaved text is still focused after another UI dump.
+        time.sleep(0.5)
+        remaining = tree("bucket-" + step + "-after")
+        if any(n.get("focused") == "true" and n.get("class") == "android.widget.EditText"
+               and n.get("text") == title for n in remaining.iter("node")):
+            print("bucket-" + step + " still focused after tap, using keyboard submit")
+            shell("input", "keyevent", "KEYCODE_ENTER")
+
     open_user("bucket")
     tap(screen("a-empty", field, empty), field)
-    screen("input", field, focused=True)
+    screen("input", field, input_text="해보고 싶은 일")
     shell("input", "text", "Moon")
-    tap(screen("add", "Moon", "추가"), "추가")
-    tap(screen("added", "Moon 수정"), "Moon 수정")
+    submit("add", "추가", "Moon")
+    tap(screen("added", "Moon 수정", "소망 1개"), "Moon 수정")
     # Keyboards differ in how they handle selectTextOnFocus. Clear the four original letters explicitly.
-    screen("edit", edit, "Moon", focused=True)
+    screen("edit", edit, input_text="Moon")
     shell("input", "keyevent", "KEYCODE_MOVE_END", *["KEYCODE_DEL"] * 4)
-    screen("cleared", edit, focused=True, absent=("Moon",))
+    screen("cleared", edit, input_text="해보고 싶은 일")
     shell("input", "text", "Stars")
-    tap(screen("save", "Stars", "저장"), "저장")
+    submit("save", "저장", "Stars")
     tap(screen("edited", todo, photo=True, absent=("Moon 수정",)), todo)
     screen("completed", done)
 

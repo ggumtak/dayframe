@@ -21,6 +21,7 @@ export function BucketList({ owner, onBack }: { owner: string; onBack?: () => vo
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const saving = useRef(false);
+  const draftVersion = useRef(0);
   const list = useRef<FlatList<Wish>>(null);
 
   useEffect(() => {
@@ -44,13 +45,15 @@ export function BucketList({ owner, onBack }: { owner: string; onBack?: () => vo
 
   async function save() {
     if (!draft.trim() || saving.current) return;
+    const submitted = draftVersion.current;
     saving.current = true;
     setError('');
     try {
       const items = await (editing ? store.rename(editing, draft) : store.add(uuid(), draft));
       setRows(items);
       if (!editing) list.current?.scrollToOffset({ offset: 0, animated: false });
-      cancelEdit();
+      // A slow disk write must not clear newer input.
+      if (submitted === draftVersion.current) cancelEdit();
     } catch {
       failed();
     } finally {
@@ -72,7 +75,8 @@ export function BucketList({ owner, onBack }: { owner: string; onBack?: () => vo
               <TextInput
                 key={editing ?? 'new'} autoFocus={!!editing} selectTextOnFocus={!!editing}
                 accessibilityLabel={editing ? '버킷리스트 수정' : '버킷리스트 입력'}
-                value={draft} onChangeText={setDraft} placeholder="해보고 싶은 일"
+                value={draft} placeholder="해보고 싶은 일"
+                onChangeText={value => { draftVersion.current++; setDraft(value); }}
                 placeholderTextColor={colors.textMuted} maxLength={300}
                 style={[type.body, styles.field, { color: colors.text }]}
                 onSubmitEditing={save} returnKeyType="done" />
