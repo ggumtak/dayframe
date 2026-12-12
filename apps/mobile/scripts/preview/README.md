@@ -14,6 +14,7 @@ npm run preview                           # same thing
 node scripts/preview/run.mjs --dark       # dark color scheme (system theme follows it)
 node scripts/preview/run.mjs --skip-build --only today,task-detail
 node scripts/preview/run.mjs --out /tmp/shots
+node scripts/preview/run.mjs --shots scripts/preview/daily-ux-shots.mjs   # daily navigation, narrow screens, focus goals
 node scripts/preview/run.mjs --shots my-shots.mjs   # a different shot list (same format as shots.mjs)
 ```
 
@@ -111,6 +112,9 @@ sent. A key containing `wrong` gets a 401, `nocredit` the low-balance 400, `busy
 request that sends `fallbacks` (the client then retries once without it). The run's details list
 each mocked request (model, effort, max_tokens, betas). The web build keeps the key in memory only, so shots save
 it through the UI and move on by tapping instead of reloading.
+
+The `ai-from-focus`, `ai-find-screen`, `ai-change-tabs`, `ai-tabs-applied` and `ai-focus-preview` cases cover
+the entry context, offline screen directory, and the boundary between a proposed change and its application.
 
 ## Web render vs. Android
 

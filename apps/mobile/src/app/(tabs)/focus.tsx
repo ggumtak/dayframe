@@ -26,18 +26,20 @@ import { checkInLabel, checkInMessage, nextCheckIn } from '@/features/habits/che
 import { dayMet, logsByDate } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
 import { getHabitMetaMap } from '@/features/habits/habitMeta';
+import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
-import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { QuickAddHeaderButton } from '@/features/quick-add/QuickAdd';
 import { getHabitProgressToday, habitPlannedTotalSets } from '@/features/routineRun/pomodoroProgress';
 import { RoutineBar } from '@/features/routineRun/RoutineBar';
 import type { TimeFormat } from '@/features/settings/prefs';
-import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { ToggleRow } from '@/features/settings/SettingsKit';
+import { FOCUS_GOAL_OPTIONS } from '@/features/settings/labels';
+import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
+import { ChoiceSheet, ToggleRow } from '@/features/settings/SettingsKit';
 import { toggleSelectAll, toggleSelected } from '@/features/tasks/batchUndo';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import {
-  dueBucket, formatDuration, formatMinutes, formatTime, logicalDateForInstant, logicalToday, Temporal,
+  dueBucket, formatDuration, formatDurationMinutes, formatMinutes, formatTime, logicalDateForInstant, logicalToday, Temporal,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
@@ -47,7 +49,10 @@ import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
 const SIZE = 248;
-const STROKE = 10;
+const STROKE = 7;
+const DIAL_CENTER = SIZE / 2;
+const TICK_RADIUS = DIAL_CENTER - 17;
+const TICK_SPACING = 2 * Math.PI * TICK_RADIUS / 60;
 const DIAL_RADIUS = (SIZE - STROKE) / 2;
 const DIAL_CIRCUMFERENCE = 2 * Math.PI * DIAL_RADIUS;
 const HABIT_RING_SIZE = 32;
@@ -129,7 +134,8 @@ const FocusTimerDial = memo(function FocusTimerDial({
   return (
     <Pressable
       disabled={!canConfigure}
-      accessibilityRole={running || onBreak ? 'timer' : 'button'}
+      accessibilityRole={canConfigure ? 'button' : 'timer'}
+      accessibilityHint={canConfigure ? '시간 설정 열기' : undefined}
       accessibilityLabel={running || onBreak
         ? `${onBreak ? '휴식' : isRunningStopwatch ? '스톱워치' : '집중'} ${formatDuration(shown)}`
         : `타이머 ${formatDuration(shown)}`}
@@ -143,7 +149,12 @@ const FocusTimerDial = memo(function FocusTimerDial({
         opacity: canConfigure && pressed ? 0.75 : 1,
       })}>
       <Svg width={SIZE} height={SIZE} style={StyleSheet.absoluteFill}>
-        <Circle cx={SIZE / 2} cy={SIZE / 2} r={DIAL_RADIUS} stroke={colors.surfaceMuted} strokeWidth={STROKE} fill="none" />
+        <Circle cx={DIAL_CENTER} cy={DIAL_CENTER} r={DIAL_RADIUS} stroke={colors.border} strokeWidth={STROKE} fill={colors.surface} />
+        <Circle cx={DIAL_CENTER} cy={DIAL_CENTER} r={TICK_RADIUS} stroke={colors.border} strokeWidth={4}
+          strokeDasharray={`1.5 ${TICK_SPACING - 1.5}`} fill="none" />
+        <Circle cx={DIAL_CENTER} cy={DIAL_CENTER} r={TICK_RADIUS} stroke={colors.control} strokeWidth={8}
+          strokeDasharray={`2 ${TICK_SPACING * 5 - 2}`} fill="none" />
+        {!showProgress ? <Circle cx={DIAL_CENTER} cy={STROKE / 2 + 1} r={STROKE / 2 + 1} fill={colors.accent} /> : null}
         {showProgress ? (
           <Circle
             cx={SIZE / 2} cy={SIZE / 2} r={DIAL_RADIUS} stroke={ringColor} strokeWidth={STROKE} fill="none" strokeLinecap="round"
@@ -162,14 +173,16 @@ const FocusTimerDial = memo(function FocusTimerDial({
       ) : null}
       <Txt
         variant="display" numberOfLines={1} adjustsFontSizeToFit tabular
-        style={{ fontSize: 58, lineHeight: 68, letterSpacing: -1, maxWidth: SIZE - 44 }}>
+        maxFontSizeMultiplier={1.1}
+        style={{ fontSize: shown >= 3600 ? 38 : 54, lineHeight: 64, letterSpacing: -1, maxWidth: SIZE - 60 }}>
         {formatDuration(shown)}
       </Txt>
       {targetName ? (
-        <Txt variant="small" tone="muted" numberOfLines={1} style={{ maxWidth: SIZE - 64, marginTop: 4 }}>{targetName}</Txt>
+        <Txt variant="small" tone="muted" numberOfLines={1} style={{ maxWidth: SIZE - 92, marginTop: 4 }}>{targetName}</Txt>
       ) : canConfigure ? (
-        <View style={{ marginTop: 8 }}>
-          <Icon name="edit-2" size={13} color={colors.textFaint} />
+        <View style={styles.dialEdit}>
+          <Icon name="edit-2" size={12} color={colors.accentText} />
+          <Txt variant="metaStrong" tone="accent">시간 설정</Txt>
         </View>
       ) : null}
     </Pressable>
@@ -356,7 +369,6 @@ export default function Focus() {
   const { completedChildren } = useSubtaskProgress();
   const deleteFocus = useDeleteFocus();
   const flow = useTaskFlow();
-  const { setFabHidden } = useQuickAdd();
   const prefs = useFocusPrefs();
   const personalPrefs = usePersonalPrefs();
 
@@ -368,9 +380,12 @@ export default function Focus() {
     endRest,
   } = status;
 
+  useAssistantSource(isFocused, { screen: 'focus', view: running ? status.activeMode : prefs.mode,
+    taskIds: activeTarget?.kind === 'task' ? [activeTarget.id] : [], habitIds: activeTarget?.kind === 'habit' ? [activeTarget.id] : [] });
   const [picking, setPicking] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
   const [configuring, setConfiguring] = useState(false);
+  const [choosingGoal, setChoosingGoal] = useState(false);
   const [editingBreakIdeas, setEditingBreakIdeas] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   /** Closes the ⋯ menu, then does what its row says. */
@@ -413,13 +428,6 @@ export default function Focus() {
   const openConfig = useCallback(() => setConfiguring(true), []);
   const configSheetMaxHeight = Math.max(240, Math.round(windowHeight * 0.64));
   const pickerListMaxHeight = Math.max(200, Math.round(windowHeight * 0.48));
-
-  // Keep the focus view distraction-free by hiding the floating + button while a session is running.
-  useEffect(() => {
-    if (!isFocused || !running) return;
-    setFabHidden(true);
-    return () => setFabHidden(false);
-  }, [isFocused, running, setFabHidden]);
 
   // Arriving from a task or habit attaches it (honoring configured timer duration or Pomodoro settings & remaining sets).
   const link = [
@@ -690,6 +698,7 @@ export default function Focus() {
 
   const goalMinutes = personalPrefs.focusDailyGoalMinutes;
   const todayMinutes = Math.round(todayStats.seconds / 60);
+  const reachedGoal = todayStats.seconds >= goalMinutes * 60;
   const chartMax = Math.max(weekly.maxMinutes, goalMinutes > 0 ? goalMinutes : 1);
   const goalLineBottom = goalMinutes > 0 ? Math.min(62, Math.max(4, Math.round((goalMinutes / chartMax) * 64))) : null;
 
@@ -803,7 +812,7 @@ export default function Focus() {
     },
     {
       priority: KEY_PRIORITY.screen,
-      enabled: isFocused && !configuring && !pickerOpen && !pickedRecord && !confirmCancel && !confirmComplete && !confirmRecordDelete && !confirmBatchRecordDelete && !menuOpen,
+      enabled: isFocused && !choosingGoal && !configuring && !pickerOpen && !pickedRecord && !confirmCancel && !confirmComplete && !confirmRecordDelete && !confirmBatchRecordDelete && !menuOpen,
     },
   );
 
@@ -915,7 +924,7 @@ export default function Focus() {
 
   const roundDots = (
     <View
-      style={styles.roundRow}
+      accessible style={styles.roundRow}
       accessibilityLabel={`${rounds}세트 중 ${completedInCycle}세트 완료, 휴식 ${prefs.shortBreakMinutes}분`}>
       <View style={styles.dotsWrap}>
         {Array.from({ length: rounds }, (_, index) => (
@@ -927,7 +936,7 @@ export default function Focus() {
       <Txt variant="caption" tone="muted" tabular>
         {onBreak
           ? `${completedInCycle}/${rounds}`
-          : `${completedInCycle}/${rounds} · ${effectiveMinutes}분 · 휴식 ${prefs.shortBreakMinutes}분`}
+          : `${completedInCycle}/${rounds}세트 완료 · 집중 ${effectiveMinutes}분 · 휴식 ${prefs.shortBreakMinutes}분`}
       </Txt>
     </View>
   );
@@ -988,6 +997,8 @@ export default function Focus() {
         title="집중"
         right={(
           <View style={styles.headerActions}>
+            <AssistantButton />
+            {!running && !onBreak ? <QuickAddHeaderButton /> : null}
             <IconButton
               name="more-horizontal"
               label="더 보기"
@@ -997,15 +1008,23 @@ export default function Focus() {
             <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
           </View>
         )} />
-      <ScrollView ref={scrollRef} contentContainerStyle={{ padding: space.lg, paddingBottom: FAB_CLEARANCE, gap: space.lg, alignItems: 'center' }}>
+      <ScrollView ref={scrollRef} contentContainerStyle={{ padding: space.lg, paddingTop: space.xs, paddingBottom: space.xl, gap: space.md, alignItems: 'center' }}>
         {running ? null : <View style={{ alignSelf: 'stretch', marginHorizontal: -space.lg, marginTop: -space.sm }}><RoutineBar wake={false} /></View>}
         {goalMinutes > 0 ? (
-          <View
-            accessibilityLabel={`오늘 집중 ${todayMinutes}분, 목표 ${goalMinutes}분`}
-            style={styles.goalStrip}>
-            <ProgressBar value={todayMinutes / goalMinutes} height={2} />
-            <Txt variant="meta" tone="faint" tabular style={{ alignSelf: 'flex-end' }}>{`${todayMinutes} / ${goalMinutes}분`}</Txt>
-          </View>
+          <Pressable accessibilityRole="button" accessibilityHint="하루 집중 목표 변경"
+            accessibilityLabel={`오늘 집중 ${todayMinutes}분, 목표 ${goalMinutes}분${reachedGoal ? ', 목표 달성' : ''}`}
+            onPress={() => { haptic.tap(); setChoosingGoal(true); }}
+            style={({ pressed }) => [styles.goalStrip, { backgroundColor: colors.surface, borderColor: colors.border },
+              pressed && { opacity: 0.7 }]}>
+            <View style={styles.goalHeading}>
+              <Icon name={reachedGoal ? 'check-circle' : 'target'} size={16} color={colors.accentText} />
+              <Txt variant="smallStrong" style={{ flex: 1 }} numberOfLines={1}>{reachedGoal ? '목표 달성' : '오늘 집중'}</Txt>
+              <Txt variant="smallStrong" tone="accent" tabular>{formatMinutes(todayStats.seconds)}</Txt>
+              <Txt variant="small" tone="muted" tabular>/ {formatDurationMinutes(goalMinutes)}</Txt>
+              <Icon name="chevron-down" size={14} color={colors.textMuted} />
+            </View>
+            <ProgressBar value={todayStats.seconds / (goalMinutes * 60)} height={5} />
+          </Pressable>
         ) : null}
 
         <View style={sideBySide ? styles.dialRow : styles.dialStack}>
@@ -1139,7 +1158,7 @@ export default function Focus() {
                   {target ? <Chip icon="x" label="해제" onPress={() => setTarget(null)} /> : null}
                 </View>
                 <View style={{ alignSelf: 'stretch' }}>
-                  <Button label="집중 시작" onPress={() => start()} />
+                  <Button label="집중 시작" icon="play" onPress={() => start()} />
                 </View>
               </>
             )}
@@ -1452,11 +1471,17 @@ export default function Focus() {
             {Platform.OS === 'android' ? (
               <Row icon="shield" label="집중 차단" onPress={fromMenu(() => router.push('/focus-block'))} />
             ) : null}
+            <Row icon="target" label="하루 집중 목표" detail={goalMinutes ? formatDurationMinutes(goalMinutes) : '끄기'}
+              onPress={fromMenu(() => setChoosingGoal(true))} />
             <Row icon="coffee" label="쉬는 시간에 할 것" onPress={fromMenu(() => setEditingBreakIdeas(true))} />
             <Row icon="sliders" label="집중 설정" onPress={fromMenu(() => router.push('/settings/focus'))} />
           </>
         ) : null}
       </Sheet>
+
+      <ChoiceSheet visible={choosingGoal} onClose={() => setChoosingGoal(false)} label="하루 집중 목표"
+        options={FOCUS_GOAL_OPTIONS} value={goalMinutes}
+        onChange={(focusDailyGoalMinutes) => setPersonalPrefs({ focusDailyGoalMinutes })} />
 
       <Sheet visible={configuring} onClose={closeConfiguring} title={prefs.mode === 'pomodoro' ? '뽀모도로 설정' : '타이머 설정'}>
         {configuring ? (
@@ -1664,16 +1689,18 @@ export default function Focus() {
 
 const styles = StyleSheet.create({
   goalStrip: {
-    alignSelf: 'stretch',
-    gap: 6,
+    alignSelf: 'stretch', gap: space.sm, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.card,
+    paddingHorizontal: space.lg, paddingVertical: space.md,
   },
+  goalHeading: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dialEdit: { flexDirection: 'row', alignItems: 'center', gap: space.xs, marginTop: space.xs },
   // The dial, then its controls, each as wide as the column: the phone layout.
-  dialStack: { alignSelf: 'stretch', alignItems: 'center', gap: space.lg },
+  dialStack: { alignSelf: 'stretch', alignItems: 'center', gap: space.md },
   dialRow: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: space.xl },
   controlsSide: { flex: 1, alignItems: 'center', gap: space.lg },
   targetChipRow: { flexDirection: 'row', gap: space.sm, alignItems: 'center', justifyContent: 'center', maxWidth: '100%' },
   quickChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, alignItems: 'center', justifyContent: 'center' },
-  roundRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm },
+  roundRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: space.sm },
   dotsWrap: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   roundDot: { width: 6, height: 6, borderRadius: 3 },
   headerActions: { flexDirection: 'row', alignItems: 'center' },

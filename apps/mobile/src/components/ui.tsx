@@ -34,7 +34,7 @@ const CHIP_HIT_SLOP = { top: 6, bottom: 6, left: 2, right: 2 } as const;
 const SKELETON_TITLE_WIDTHS = ['68%', '54%', '76%', '62%', '48%', '70%'] as const;
 const SKELETON_META_WIDTHS = ['34%', '26%', '40%', '30%', '24%', '36%'] as const;
 const DEFAULT_SHEET_HEIGHT = 360;
-/** Room above and below the rows of a SectionCard: square rows then stay inside its 12 dp corners. */
+/** Room above and below the rows of a SectionCard: square rows then stay inside its rounded corners. */
 const CORNER_CLEARANCE = 10;
 
 export function Txt({ variant = 'body', tone = 'default', tabular, style, ...props }: TextProps & {
@@ -118,7 +118,8 @@ export function Header({ title, subtitle, left, right, menu, accessory, titleLab
           <Pressable
             accessibilityRole="button" accessibilityLabel={subtitleLabel} hitSlop={8} onPress={onSubtitlePress}
             style={({ pressed }) => [styles.headerSubButton, pressed && { backgroundColor: colors.surfaceMuted }]}>
-            <Txt variant="small" tone="muted" numberOfLines={1}>{subtitle}</Txt>
+            <Txt variant="smallStrong" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>{subtitle}</Txt>
+            <Icon name="chevron-down" size={14} color={colors.textMuted} />
           </Pressable>
         ) : subtitle ? <Txt variant="small" tone="muted" numberOfLines={1} style={styles.headerSub}>{subtitle}</Txt> : null}
         {accessory}
@@ -317,7 +318,7 @@ export function Card({ children, style }: { children: ReactNode; style?: StylePr
 }
 
 /**
- * Content on the canvas (DESIGN.md → Cards): a `surface` card with a 12 dp radius, 12 dp from the screen edges, holding
+ * Content on the canvas (DESIGN.md → Cards): a `surface` card with rounded corners, 12 dp from the screen edges, holding
  * rows edge to edge. An optional compact header line inside the top (`title`, a count, an action on the right).
  * It never clips its children (`overflow` stays visible), so a row lifted for dragging keeps its shadow and a row's
  * swipe actions stay inside the row. Instead, 10 dp of padding above the first row and below the last keeps the square
@@ -363,8 +364,8 @@ export function SectionCard({ children, style, title, titleTone, count, action, 
         ]}>
         {header ?? (title ? (
           <View style={styles.cardHeader}>
-            <Txt variant="eyebrow" tone={sectionTone(titleTone)} accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1 }}>{title}</Txt>
-            {count ? <Txt variant="meta" tone="faint" tabular>{count}</Txt> : null}
+            <Txt variant="section" tone={titleTone ?? 'default'} accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1 }}>{title}</Txt>
+            {count ? <Txt variant="metaStrong" tone="muted" tabular style={[styles.cardCount, { backgroundColor: colors.surfaceMuted }]}>{count}</Txt> : null}
             <View style={{ flex: 1 }} />
             {action}
           </View>
@@ -459,15 +460,13 @@ export function Loading() {
   return <View style={styles.empty}><ActivityIndicator color={colors.accent} /></View>;
 }
 
-/**
- * A row of text options (타임페이지): no track and no thumb. Options are muted text; the selected one is full ink with a
- * thin accent line under its label. Same API, roles and states as before (a `tablist` of `tab`s).
- */
+/** A single-choice strip. The selected label sits on a raised surface, so it stays distinct in monochrome. */
 export function Segmented<T extends string>({ value, options, onChange }: {
   value: T; options: { value: T; label: string; icon?: IconName }[]; onChange: (value: T) => void;
 }) {
+  const { colors } = useTheme();
   return (
-    <View style={styles.segmented} accessibilityRole="tablist">
+    <View style={[styles.segmented, { backgroundColor: colors.surfaceMuted }]} accessibilityRole="tablist">
       {options.map((option) => (
         <SegmentOption
           key={option.value} label={option.label} icon={option.icon} active={option.value === value}
@@ -481,23 +480,20 @@ function SegmentOption({ label, icon, active, onPress }: { label: string; icon?:
   const { colors } = useTheme();
   const { reduced } = useMotion();
   const shown = useDerivedValue(() => (reduced ? (active ? 1 : 0) : withTiming(active ? 1 : 0, TIMING_FAST)));
-  const line = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ scaleX: 0.4 + shown.value * 0.6 }] }));
-  const ink = active ? colors.text : colors.textMuted;
+  const highlight = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ scale: 0.94 + shown.value * 0.06 }] }));
   return (
     <Pressable
-      accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: active }}
+      accessibilityRole="tab" accessibilityLabel={label} aria-selected={active}
       onPress={() => {
         if (!active) haptic.tap();
         onPress();
       }}
       style={({ pressed }) => [styles.segment, pressed && !active && { opacity: 0.6 }]}>
-      <View>
-        <View style={styles.segmentLabel}>
-          {icon ? <Icon name={icon} size={14} color={active ? colors.text : colors.textFaint} /> : null}
-          <Text style={[type.smallStrong as TextStyle, { color: ink }]} numberOfLines={1}>{label}</Text>
-        </View>
-        <Animated.View style={[styles.segmentLine, { backgroundColor: colors.accent }, line]} />
-      </View>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.segmentFill,
+        { backgroundColor: colors.surface, borderColor: colors.border }, highlight]} />
+      {icon ? <Icon name={icon} size={15} color={active ? colors.accentText : colors.textMuted} /> : null}
+      <Txt variant="smallStrong" tone={active ? 'accent' : 'muted'} numberOfLines={1}
+        adjustsFontSizeToFit style={{ flexShrink: 1, fontWeight: active ? '700' : '500' }}>{label}</Txt>
     </Pressable>
   );
 }
@@ -798,7 +794,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm, paddingHorizontal: 4, paddingVertical: 4, marginHorizontal: -4,
   },
   headerSub: { flexShrink: 1 },
-  headerSubButton: { flexShrink: 1, borderRadius: radius.sm, paddingHorizontal: 4, paddingVertical: 2, marginHorizontal: -4 },
+  headerSubButton: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 2, borderRadius: radius.sm, paddingHorizontal: 4, paddingVertical: 2, marginHorizontal: -4 },
   iconButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   pressScale: { transform: [{ scale: 0.97 }] },
   pressScaleSm: { transform: [{ scale: 0.95 }] },
@@ -820,6 +816,7 @@ const styles = StyleSheet.create({
   sectionCardHeaded: { paddingTop: 6 },
   sectionCardFolded: { paddingTop: 6, paddingBottom: 6 },
   liftedCard: { zIndex: 10 },
+  cardCount: { minWidth: 21, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.sm, textAlign: 'center' },
   cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 38 },
   divider: { height: StyleSheet.hairlineWidth },
   skeletonList: { paddingTop: space.xs },
@@ -833,10 +830,12 @@ const styles = StyleSheet.create({
   emptyArt: { marginBottom: space.xs },
   emptyIcon: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', marginBottom: space.sm },
   emptyAction: { marginTop: space.sm },
-  segmented: { flexDirection: 'row' },
-  segment: { flex: 1, minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.sm },
-  segmentLabel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 6, paddingBottom: 5 },
-  segmentLine: { height: 1.5, borderRadius: 1 },
+  segmented: { flexDirection: 'row', borderRadius: radius.lg, padding: 3, gap: 2 },
+  segment: {
+    flex: 1, minWidth: 0, minHeight: 38, flexDirection: 'row', alignItems: 'center',
+    justifyContent: 'center', gap: 5, paddingHorizontal: 4,
+  },
+  segmentFill: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
   sheet: {
     borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, paddingHorizontal: space.lg, paddingTop: space.sm, flexShrink: 1,
   },

@@ -20,8 +20,9 @@ export interface TodayGroup {
   icon?: 'alert-circle' | 'sunrise' | 'sun' | 'moon' | 'calendar' | 'flag';
   /** Danger tone for an explicit overdue group header. */
   danger?: boolean;
-  /** Optional prefill text when tapping + on this group header. */
+  /** Priority groups prefill text. Time groups also anchor that clock to the displayed day. */
   quickAddText?: string;
+  quickAddSlot?: Exclude<TodayTimeSlot, 'all'>;
   /** Hide project name on rows inside this group (true for project grouping). */
   hideProject?: boolean;
   overdue: Task[];
@@ -142,13 +143,13 @@ export function groupByTimeOfDay(overdue: readonly Task[], due: readonly Task[])
     groups.push({ key: 'time-overdue', projectId: null, title: '기한 지남', icon: 'alert-circle', danger: true, overdue: [...overdue], due: [] });
   }
   if (morning.length > 0) {
-    groups.push({ key: 'time-morning', projectId: null, title: '오전', icon: 'sunrise', quickAddText: '오전 9시 ', overdue: [], due: morning });
+    groups.push({ key: 'time-morning', projectId: null, title: '오전', icon: 'sunrise', quickAddSlot: 'morning', overdue: [], due: morning });
   }
   if (afternoon.length > 0) {
-    groups.push({ key: 'time-afternoon', projectId: null, title: '오후', icon: 'sun', quickAddText: '오후 2시 ', overdue: [], due: afternoon });
+    groups.push({ key: 'time-afternoon', projectId: null, title: '오후', icon: 'sun', quickAddSlot: 'afternoon', overdue: [], due: afternoon });
   }
   if (evening.length > 0) {
-    groups.push({ key: 'time-evening', projectId: null, title: '저녁', icon: 'moon', quickAddText: '저녁 7시 ', overdue: [], due: evening });
+    groups.push({ key: 'time-evening', projectId: null, title: '저녁', icon: 'moon', quickAddSlot: 'evening', overdue: [], due: evening });
   }
   if (allDay.length > 0) {
     groups.push({ key: 'time-allday', projectId: null, title: '종일', icon: 'calendar', overdue: [], due: allDay });
@@ -180,6 +181,23 @@ export function taskTimeBucket(
   return 'allday';
 }
 
+/** The time filters count open rows. Overdue tasks and anytime habits only belong to the all-day total. */
+export function timeSlotCounts(
+  due: readonly Task[], overdue: number, eveningIds: ReadonlySet<string>,
+  linkedBucket: (task: Task) => Exclude<TodayTimeSlot, 'all'> | null,
+  openHabitSlots: readonly (Exclude<TodayTimeSlot, 'all'> | 'anytime')[],
+): Record<TodayTimeSlot, number> {
+  const counts = { all: due.length + overdue + openHabitSlots.length, morning: 0, afternoon: 0, evening: 0 };
+  for (const task of due) {
+    const bucket = taskTimeBucket(task, eveningIds, linkedBucket);
+    if (bucket !== 'allday') counts[bucket] += 1;
+  }
+  for (const slot of openHabitSlots) {
+    if (slot !== 'anytime') counts[slot] += 1;
+  }
+  return counts;
+}
+
 /** Filters tasks for the selected time-of-day tab (`전체 · 오전 · 오후 · 저녁`). */
 export function filterTasksByTimeSlot(
   tasks: readonly Task[],
@@ -197,6 +215,16 @@ export function timeSlotQuickAddPrefill(slot: TodayTimeSlot): string | undefined
   if (slot === 'afternoon') return '오후 2시 ';
   if (slot === 'evening') return '저녁 7시 ';
   return undefined;
+}
+
+/** A prefilled clock stays on the day selected even after that hour has passed.
+ * In today's unfiltered list, keep the parser's usual next-occurrence rule for a bare clock. */
+export function dayQuickAddDefaults(dayIso: string | undefined, isToday: boolean, slot: TodayTimeSlot = 'all') {
+  return {
+    dueToday: true,
+    dueDate: isToday && slot === 'all' ? undefined : dayIso,
+    initialText: timeSlotQuickAddPrefill(slot),
+  };
 }
 
 const prioritySpecs: { priority: Priority; key: string; title: string; quickAddText?: string }[] = [
@@ -339,7 +367,7 @@ export function todayBadge(task: Task | null, nowMinutes: number, recommended: b
 
 const NO_CHAIN: ReadonlyMap<string, ChainStatus> = new Map();
 
-/** Share of today's tasks already done, for the hairline under the date; null when there is nothing today. */
+/** Share of today's tasks already done, for the day overview; null when there is nothing today. */
 export function dayProgress(open: number, done: number): number | null {
   const total = open + done;
   if (total <= 0) return null;
@@ -433,6 +461,7 @@ export function createTodayReuser(): (next: TodayData) => TodayData {
         && old.danger === group.danger
         && old.hideProject === group.hideProject
         && old.quickAddText === group.quickAddText
+        && old.quickAddSlot === group.quickAddSlot
         ? old
         : { ...group, overdue: groupOverdue, due: groupDue };
     });

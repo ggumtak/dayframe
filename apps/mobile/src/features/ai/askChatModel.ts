@@ -10,6 +10,8 @@ export interface ChatMessage {
   text: string;
   /** Optional status tag for assistant outcome summaries (e.g. 'applied' | 'pending' | 'undone'). */
   status?: ChatMessageStatus;
+  /** A reply based on a one-time writing attachment is kept out of subsequent model requests. */
+  localOnly?: true;
 }
 
 export interface ChatRoom {
@@ -103,6 +105,7 @@ export function askChatStateEquals(a: AskChatState, b: AskChatState): boolean {
         || ma.at !== mb.at
         || ma.role !== mb.role
         || ma.text !== mb.text
+        || ma.localOnly !== mb.localOnly
         || ma.status !== mb.status
       ) {
         return false;
@@ -177,6 +180,7 @@ function parseMessages(raw: unknown): ChatMessage[] {
       at: item.at,
       role: item.role,
       text: item.text,
+      ...(item.localOnly === true ? { localOnly: true as const } : {}),
       ...(isMessageStatus(item.status) ? { status: item.status } : {}),
     };
     parsed.push(message);

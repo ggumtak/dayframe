@@ -24,7 +24,7 @@ stranger. Tokens: `apps/mobile/src/theme/tokens.ts`.
 | Faint red wash | `dangerSoft` | `#FDECEC` | `#351E22` |
 
 Theme mode defaults to **시스템** (follows the phone, like the splash screen, so the first paint never flashes the other
-mode); a stored 라이트 or 다크 choice is kept. Task titles use Pretendard Medium 15.5 / 22 in both modes (`type.taskTitle`).
+mode); a stored 라이트 or 다크 choice is kept. Task titles use Pretendard Medium 16 / 22 in both modes (`type.taskTitle`).
 
 Accent (테마 및 화면 → 강조색, `palettes.ts`): **블루** (`blue`, default: `#3B66F0` / `#638CFF`), 인디고, 민트 (`teal`),
 앰버, 모노. Each gives `accent` (the one filled button, FAB, focus ring, progress, a checked no-priority box), `accentText`
@@ -60,33 +60,41 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 
 ## Layout: app bars, cards, drawer (화면 구조)
 
-- **App bar** (`Header` in `components/ui.tsx`): every tab and pushed screen opens with one 52 dp line — the title in
-  20 px bold (`type.appBar`), optionally a quiet sub-label right after it and one accessory, then at most three 40 dp icons
-  on the right with 설정 always last on a tab. 할 일 · 목록 · 예정 start with ☰ (opens the drawer); pushed screens start
-  with a back arrow. 할 일: `☰ 할 일 12월 2일 수 [오늘] [출근]` · AI · ⋯ · 설정 (the date opens a date picker; `오늘`
-  shows only on another day; the chip is that day's 출근 / 쉬는 날, a tap sets that date with 실행 취소, a long press opens
-  the calendar of days), a 2 dp line under the bar for the share of that day already done, then the week date strip
-  (weekday · date; today in the accent, the day shown on `accentSoft`, a dot for days with open tasks). A sideways swipe on
-  the bar or the strip moves one day (right to left: the next); the rows below keep their own swipes. ← / → and T do the
-  same from a keyboard. 습관 lists `전체 · 출근하는 날 · 쉬는 날` as a view filter that never changes a day. No two-line
-  date headers.
-- **Canvas and cards**: content sits on `background` in cards (`SectionCard`: `surface`, 12 dp radius (`radius.card`),
-  hairline border, 12 dp from the screen edges (`CARD_INSET`), 8 dp apart (`CARD_GAP`)). A card's optional header line
-  is inside it (eyebrow title, count, an action on the right); rows run edge to edge inside and keep their own inset
+- **App bar** (`Header` in `components/ui.tsx`) uses one 52 dp line with a 20 dp bold title and optional date and
+  day type. The right side holds screen actions and ends with 설정 when space allows. 할 일 · 목록 · 예정 start with
+  ☰ to open the drawer. Pushed screens start with a back arrow. On 할 일 the date opens the picker and `오늘`
+  shows only on another day. The day type opens its picker and a long press opens the calendar of days.
+  A sideways swipe on the bar moves one day and a swipe on the week strip moves one week. ← / → moves a day and T returns to today.
+  할 일 and 예정 share the week strip. The selected date has a filled circle, today has an outline when unselected, and
+  solid, hollow and red dots indicate open tasks, repeat previews and overdue tasks. The month picker uses the same dots.
+  Below the dates, the ring and counters cover the whole day, including habits shown as list rows. The time filter below
+  changes the list and quick-add time. 목록 · 타임라인 · 매트릭스 are directly accessible beside the summary. On wide
+  tablets the timeline already sits beside the list. 습관 lists `전체 · 출근하는 날 · 쉬는 날` as a view filter.
+- **Navigation and capture**: the selected bottom tab has a tinted icon background and bold label. Segmented controls
+  give the current option a distinct surface. Quick add pairs each toolbar icon with a short label and shows the number
+  of tasks on the add button for multi-line entry. The 연속 switch applies only to the current sheet. 집중 and 예정
+  use a header + button to keep controls clear on short screens.
+- **Canvas and cards**: content sits on `background` in cards (`SectionCard`: `surface`, 16 dp radius (`radius.card`),
+  hairline border, 12 dp from the screen edges (`CARD_INSET`), 10 dp apart (`CARD_GAP`)). A card's optional header line
+  is inside it (section title, count, an action on the right); rows run edge to edge inside and keep their own inset
   hairlines, none under the last row. Padded blocks (settings groups, search filters, the habit week) use `Card`.
   Cards never clip (`overflow` visible): a row lifted for dragging keeps its shadow, and swipe actions stay inside the
   row. 10 dp of padding above the first row and below the last keeps square rows clear of the corners. Inside a card,
   rows paint `surface` at rest (`useRowBackground` / `useOnCard`).
 - **할 일** (route `index`, one day at a time, today on every start and after the day rolls over): (today, when open)
-  routine bar · (today only) 지난 일 card (a 34 dp header: `지난 일 N` with 일정 분산 · 오늘로, folds; a late date
-  there drops its weekday, `11월 30일`, so titles keep one line) · the one
-  sortable list card (no heading; habits shown as list rows are rows of it, in the same drag order) · 습관 card (above or
+  routine bar · (today only) 지난 일 card (a 40 dp folding header with 일정 분산 and 모두 오늘로) · one
+  sortable list card (habit rows share the same drag order) · 습관 card (above or
   below, by setting) · 완료 card (what was completed that day). A day ahead shows its habits faint and not checkable; a
   past day checks them in for that date. 출근 / 쉬는 날 of any date = what was set for it, else the usual week (설정 → 할 일 ·
   시간 기준 → 출근하는 요일), else 월–금 출근 (`dayKindOn`). Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
   목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow
-  the same canvas and cards; 습관 puts its week and its habits in cards; 집중 and 일기 keep their layout.
-- **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · ⋯) → meta line (checkbox ·
+  the same canvas and cards. The habit circles wrap into more rows with a count of hidden habits and an explicit
+  expand or collapse button. 습관 shows achieved counts above the daily bars. 집중 shows a tappable daily goal above
+  the dial and uses the same goal picker as settings.
+- **AI 비서** opens from all six tabs, task and habit detail, and settings. Its first card shows the source,
+  local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
+  shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
+- **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · 에일리 · ⋯) → meta line (checkbox ·
   one `날짜 · 시간 · 반복` button that opens the date sheet, which also holds duration, alert and repeat · the priority
   flag on the right, opening the four-colour picker) → title (20 px bold) and note, link chips, then chips only for what
   is set beyond those (상위 할 일로 분리 for a subtask, 핵심, an own alert, @tags) → 하위 작업 card (`하위 작업 2/5`, a 3 dp

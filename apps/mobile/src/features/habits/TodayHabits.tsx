@@ -1,7 +1,6 @@
 import { router } from 'expo-router';
 import { type ComponentProps, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
-import { ScrollView } from 'react-native-gesture-handler';
+import { Pressable, StyleSheet, Text, type TextStyle, useWindowDimensions, View } from 'react-native';
 import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, {
   Extrapolation, interpolate, type SharedValue, useAnimatedReaction, useAnimatedStyle,
@@ -24,9 +23,11 @@ import type { SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/feat
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { logicalToday } from '@/lib/dates';
+import { gridColumns } from '@/lib/layout';
+import { useLayout } from '@/lib/layoutContext';
 import { haptic } from '@/lib/haptics';
 import type { Habit, HabitLog } from '@/lib/shared';
-import { fontFamily, space, type, useTheme } from '@/theme';
+import { CARD_INSET, fontFamily, space, type, useTheme } from '@/theme';
 
 import { WAKE } from './chain';
 import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn } from './checkIn';
@@ -643,32 +644,52 @@ export const TodayHabits = memo(function TodayHabits({ habits, details, dates, a
   afterTasks?: boolean;
 }) {
   const { days, sheet, habitMeta } = useHabitDays(habits, details, dates, readOnly);
+  const { colors } = useTheme();
+  const { twoPane, column } = useLayout();
+  const { fontScale } = useWindowDimensions();
+  const [expanded, setExpanded] = useState(false);
+  const available = (twoPane?.listWidth ?? column.width) - 2 * (CARD_INSET + space.sm) - 2;
+  const columns = gridColumns(available, 78 * Math.max(1, fontScale), 2, 8);
 
   if (!habits.length) return null;
 
   const shown = habits.map((habit) => days.get(habit.id)).filter((day): day is HabitDay => !!day);
   const doneCount = shown.filter((day) => day.settled).length;
-  const rows = shown.map((day, index) => asList ? (
+  const hidden = shown.length - columns;
+  const visible = asList || expanded ? shown : shown.slice(0, columns);
+  const rows = visible.map((day, index) => asList ? (
     <HabitListRow
       key={day.habit.id} day={day} isLast={index === shown.length - 1} hairlineAbove={index === 0 && afterTasks} />
   ) : (
-    <HabitCircle key={day.habit.id} habit={day.habit} emoji={habitLook(day.habit.name, habitMeta[day.habit.id]).emoji}
-      ratio={day.ratio} settled={day.settled} weeklyGoalMet={day.weeklyGoalMet} readOnly={day.readOnly}
-      onPress={day.press} onLongPress={day.adjust} />
+    <View key={day.habit.id} style={{ width: `${100 / columns}%` }}>
+      <HabitCircle habit={day.habit} emoji={habitLook(day.habit.name, habitMeta[day.habit.id]).emoji}
+        ratio={day.ratio} settled={day.settled} weeklyGoalMet={day.weeklyGoalMet} readOnly={day.readOnly}
+        onPress={day.press} onLongPress={day.adjust} />
+    </View>
   ));
 
   // As list rows they belong to the card around them (오늘 할 일); as circles they are a card of their own.
   if (asList) return <View>{rows}{sheet}</View>;
   return (
-    <SectionCard title="습관" count={shown.length > 0 ? (readOnly ? shown.length : `${doneCount}/${shown.length}`) : undefined}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>{rows}</ScrollView>
+    <SectionCard title="습관" count={shown.length > 0 ? (readOnly ? shown.length : `${doneCount}/${shown.length}`) : undefined}
+      action={hidden > 0 ? (
+        <Pressable accessibilityRole="button" aria-expanded={expanded}
+          accessibilityLabel={expanded ? '습관 접기' : `습관 ${hidden}개 더 보기`}
+          onPress={() => { haptic.tap(); setExpanded((open) => !open); }}
+          style={({ pressed }) => [styles.expand, pressed && { opacity: 0.6 }]}>
+          <Txt variant="metaStrong" tone="accent">{expanded ? '접기' : `${hidden}개 더 보기`}</Txt>
+          <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={15} color={colors.accentText} />
+        </Pressable>
+      ) : undefined}>
+      <View style={styles.row}>{rows}</View>
       {sheet}
     </SectionCard>
   );
 });
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingHorizontal: space.lg, paddingTop: 2, paddingBottom: space.sm },
+  expand: { flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 44 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', rowGap: space.lg, paddingHorizontal: space.sm, paddingTop: 4, paddingBottom: space.sm },
   listRow: { flexDirection: 'row', alignItems: 'center' },
   listCheck: { paddingLeft: space.lg, paddingRight: space.md, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
   listMark: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center' },
@@ -714,7 +735,7 @@ const styles = StyleSheet.create({
   swipeActionLabel: { fontFamily, fontSize: 12, fontWeight: '600' },
   readOnly: { opacity: 0.5 },
   habitName: { textAlign: 'center' },
-  habit: { width: 84, gap: space.xs, alignItems: 'center' },
+  habit: { paddingHorizontal: 2, gap: 6, alignItems: 'center' },
   circle: { width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center' },
   check: { position: 'absolute', right: 0, bottom: 0, width: 15, height: 15, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   emoji: { fontSize: 18, lineHeight: 22, textAlign: 'center' },

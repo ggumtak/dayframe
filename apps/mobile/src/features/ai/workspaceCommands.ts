@@ -1,0 +1,199 @@
+import { isQuickFilterKey, QUICK_FILTER_LABELS } from '../../lib/search.ts';
+import type { NewSavedFilterInput, SavedFilter } from '../tasks/savedFiltersLogic.ts';
+import { type DiaryEntry, MAX_FIX_PLAN_CHARS, MAX_MISTAKE_RAW_CHARS, type MistakeEntry } from '../diary/model.ts';
+import { FOCUS_LIMITS, type FocusMode } from '../focus/model.ts';
+import type { Insight } from '../insights/model.ts';
+import { isMovableTab, MOVABLE_TABS, type MovableTab, TAB_LABELS, type TabBarConfig } from '../settings/tabBar.ts';
+
+import { type GuideEntry, guidePrompt, type ScreenOrigin } from './appGuide.ts';
+import { parseIsoDate } from './time.ts';
+
+export const WORKSPACE_LABELS = {
+  open_screen: '화면 열기', open_task: '할 일 열기', open_list: '목록 열기', open_habit: '습관 열기',
+  search_tasks: '할 일 검색', open_filter: '필터 열기', add_filter: '필터 추가', update_filter: '필터 수정', delete_filter: '필터 삭제',
+  hide_tab: '탭 숨기기', show_tab: '탭 표시', reorder_tabs: '탭 순서',
+  start_focus: '집중 시작', pause_focus: '일시정지', resume_focus: '이어하기', finish_focus: '집중 완료',
+  delete_diary: '일기 삭제', update_insight: '깨달음·다짐 수정', delete_insight: '깨달음·다짐 삭제',
+  add_mistake: '실수 추가', update_mistake: '실수 수정', delete_mistake: '실수 삭제',
+} as const;
+export type WorkspaceKind = keyof typeof WORKSPACE_LABELS;
+export const WORKSPACE_KINDS = Object.keys(WORKSPACE_LABELS) as WorkspaceKind[];
+
+interface Named { id: string; name: string }
+export interface Workspace {
+  guide: readonly GuideEntry[];
+  origin: ScreenOrigin;
+  tabs: TabBarConfig;
+  tasks: Named[];
+  habits: Named[];
+  lists: Named[];
+  filters: SavedFilter[];
+  focus: { id?: string; paused: boolean; rest: boolean; mode: FocusMode; minutes: number; name?: string; count: number; totalMinutes: number };
+  diaries: DiaryEntry[];
+  mistakes: MistakeEntry[];
+  insights: Insight[];
+  shareWriting: boolean;
+}
+
+type Operation =
+  | { kind: 'search_tasks'; query: string }
+  | { kind: 'open_filter'; filter: SavedFilter }
+  | { kind: 'delete_filter'; filter: SavedFilter }
+  | { kind: 'add_filter' | 'update_filter'; before?: SavedFilter; input: NewSavedFilterInput }
+  | { kind: 'open_screen'; screen: GuideEntry; date?: string }
+  | { kind: 'open_task' | 'open_habit' | 'open_list'; target: Named }
+  | { kind: 'hide_tab' | 'show_tab'; tab: MovableTab }
+  | { kind: 'reorder_tabs'; order: MovableTab[]; previous: MovableTab[] }
+  | { kind: 'start_focus'; mode: FocusMode; minutes: number | null; target: { kind: 'task' | 'habit'; id: string } | null }
+  | { kind: 'pause_focus' | 'resume_focus' | 'finish_focus'; session: string }
+  | { kind: 'delete_diary'; entry: DiaryEntry }
+  | { kind: 'delete_insight'; entry: Insight }
+  | { kind: 'update_insight'; entry: Insight; patch: Partial<Pick<Insight, 'text' | 'kind' | 'pinned'>> }
+  | { kind: 'add_mistake'; date: string; text: string }
+  | { kind: 'update_mistake'; entry: MistakeEntry; text?: string; plan?: string; reviewed?: boolean }
+  | { kind: 'delete_mistake'; entry: MistakeEntry };
+
+export type WorkspaceOperation = Operation & { title: string; detail: string };
+const modeNames = { timer: '타이머', stopwatch: '스톱워치', pomodoro: '뽀모도로' };
+const snippet = (s: string) => s.replace(/\s+/g, ' ').slice(0, 60);
+const labels = (tabs: MovableTab[]) => [TAB_LABELS.index, ...tabs.map(t => TAB_LABELS[t])].join(' → ');
+
+/** IDs, routes, and the exact objects being edited come from the app, never from a generated URL or patch. */
+export function parseWorkspaceOperation(
+  kind: string, target: unknown, fields: ReadonlyMap<string, unknown>, w: Workspace, today: string,
+): WorkspaceOperation | null {
+  if (target !== undefined && typeof target !== 'string') return null;
+  const id = target?.trim() ?? '';
+  const get = (key: string, max = 4000) => {
+    const value = fields.get(key);
+    if (typeof value !== 'string') return undefined;
+    const trimmed = value.trim();
+    return trimmed && trimmed.length <= max ? trimmed : undefined;
+  };
+  const only = (...allowed: string[]) => [...fields.keys()].every(key => allowed.includes(key) && get(key) !== undefined);
+  if (kind === 'search_tasks') {
+    const query = get('query', 200);
+    return !id && only('query') && query ? { kind, query, title: query, detail: '검색 결과 열기' } : null;
+  }
+  if (kind === 'open_filter' || kind === 'delete_filter') {
+    const filter = w.filters.find(f => f.id === id);
+    if (!filter || !only()) return null;
+    return { kind, filter, title: filter.name, detail: kind === 'delete_filter' ? '필터만 삭제하고 할 일은 유지' : '목록에서 열기' };
+  }
+  if (kind === 'add_filter' || kind === 'update_filter') {
+    if (!only('title', 'query', 'quick_filters', 'pinned') || !fields.size) return null;
+    const before = w.filters.find(f => f.id === id);
+    if (kind === 'add_filter' ? !!id : !before) return null;
+    const name = fields.has('title') ? get('title', 60) : before?.name;
+    const query = fields.has('query') ? get('query', 200) : before?.query ?? '';
+    const keys = get('quick_filters');
+    const pinned = get('pinned');
+    if (!name || query === undefined || (pinned && !['true', 'false'].includes(pinned))) return null;
+    if (w.filters.some(f => f.name === name && f !== before)) return null;
+    const quickFilters = keys ? keys === 'clear' ? [] : [...new Set(keys.split(',').map(s => s.trim()))] : before?.quickFilters ?? [];
+    const search = query === 'clear' ? '' : query;
+    if (!quickFilters.every(isQuickFilterKey) || (!search && !quickFilters.length)) return null;
+    const input: NewSavedFilterInput = { id: before?.id, name, query: search, icon: before?.icon ?? 'filter', quickFilters,
+      pinned: pinned ? pinned === 'true' : before?.pinned ?? true, includeCompleted: before?.includeCompleted ?? false };
+    const detail = [search, ...quickFilters.map(key => QUICK_FILTER_LABELS[key]), input.pinned ? '고정' : '고정 안 함'].filter(Boolean).join(' · ');
+    return { kind, before, input, title: before && before.name !== name ? before.name + ' → ' + name : name, detail };
+  }
+  if (kind === 'open_screen') {
+    const screen = w.guide.find(entry => entry.id === id);
+    if (!screen || !only('date')) return null;
+    const date = get('date');
+    if (date && (parseIsoDate(date)?.toString() !== date || !['thought', 'upcoming'].includes(id))) return null;
+    return { kind, screen, date, title: screen.title, detail: [screen.location, date].filter(Boolean).join(' · ') };
+  }
+  if (kind === 'open_task' || kind === 'open_habit' || kind === 'open_list') {
+    const items = kind === 'open_task' ? w.tasks : kind === 'open_habit' ? w.habits : w.lists;
+    const item = items.find(row => row.id === id);
+    return only() && item ? { kind, target: item, title: item.name, detail: WORKSPACE_LABELS[kind] } : null;
+  }
+  if (kind === 'show_tab' || kind === 'hide_tab') {
+    if (!only() || !isMovableTab(id) || w.tabs.hidden.includes(id) === (kind === 'hide_tab')) return null;
+    return { kind, tab: id, title: TAB_LABELS[id], detail: kind === 'show_tab' ? '하단에 표시' : '설정에서 다시 열 수 있어요' };
+  }
+  if (kind === 'reorder_tabs') {
+    if (id || !only('ordered_ids')) return null;
+    const order = get('ordered_ids')?.split(',').map(token => token.trim()) ?? [];
+    if (order[0] === 'index') order.shift();
+    if (order.length !== MOVABLE_TABS.length || new Set(order).size !== order.length || !order.every(isMovableTab)) return null;
+    if (order.join() === w.tabs.order.join()) return null;
+    return { kind, order, previous: w.tabs.order, title: '하단 탭 순서', detail: labels(order) + (w.tabs.hidden.length ? ' (숨김 유지)' : '') };
+  }
+  if (kind === 'start_focus') {
+    if (w.focus.id || w.focus.rest || !only('focus_mode', 'duration_minutes')) return null;
+    const mode = get('focus_mode') ?? 'timer';
+    if (mode !== 'stopwatch' && mode !== 'pomodoro' && mode !== 'timer') return null;
+    const duration = get('duration_minutes');
+    if (mode === 'stopwatch' ? !!duration : (!duration || !/^\d+$/.test(duration) || +duration < 1 || +duration > FOCUS_LIMITS.focus.max)) return null;
+    const task = w.tasks.find(item => item.id === id);
+    const habit = w.habits.find(item => item.id === id);
+    if (id && (!!task === !!habit)) return null;
+    return { kind, mode, minutes: duration ? Number(duration) : null,
+      target: id ? { kind: task ? 'task' : 'habit', id } : null,
+      title: modeNames[mode] + (duration ? ' ' + Number(duration) + '분' : ''), detail: task?.name ?? habit?.name ?? '연결 없이 시작' };
+  }
+  if (kind === 'pause_focus' || kind === 'resume_focus' || kind === 'finish_focus') {
+    if (!only() || id || !w.focus.id || w.focus.rest) return null;
+    if (kind !== 'finish_focus' && w.focus.paused !== (kind === 'resume_focus')) return null;
+    return { kind, session: w.focus.id, title: w.focus.name || modeNames[w.focus.mode],
+      detail: kind === 'finish_focus' ? '여기까지 기록하고 종료' : WORKSPACE_LABELS[kind] };
+  }
+  if (kind === 'delete_diary') {
+    const entry = w.diaries.find(row => row.date === id);
+    return only() && entry ? { kind, entry, title: entry.date + ' 생각일기', detail: '이 날짜의 일기와 보관된 다른 버전 모두 삭제' } : null;
+  }
+  if (kind === 'update_insight' || kind === 'delete_insight') {
+    const entry = w.insights.find(row => row.id === id);
+    if (!entry) return null;
+    const title = snippet(entry.text);
+    if (kind === 'delete_insight') return only() ? { kind, entry, title, detail: entry.kind === 'resolve' ? '다짐 삭제' : '깨달음 삭제' } : null;
+    if (!fields.size || !only('insight_kind', 'insight_text', 'pinned')) return null;
+    const text = get('insight_text', 2000);
+    const type = get('insight_kind');
+    const pinned = get('pinned');
+    if ((fields.has('insight_text') && !text) || (type && !['insight', 'commitment'].includes(type)) || (pinned && !['true', 'false'].includes(pinned))) return null;
+    return { kind, entry, title, patch: { ...(text ? { text } : {}),
+      ...(type ? { kind: type === 'commitment' ? 'resolve' : 'insight' } : {}), ...(pinned ? { pinned: pinned === 'true' } : {}) },
+      detail: [text && snippet(text), type && (type === 'insight' ? '깨달음으로 변경' : '다짐으로 변경'), pinned && (pinned === 'true' ? '상단 고정' : '고정 해제')].filter(Boolean).join(' · ') };
+  }
+  if (kind === 'add_mistake') {
+    const date = get('date') ?? today;
+    const text = get('mistake_text', MAX_MISTAKE_RAW_CHARS);
+    return !id && only('date', 'mistake_text') && parseIsoDate(date) && text ? { kind, date, text, title: date + ' 실수노트', detail: snippet(text) } : null;
+  }
+  if (kind === 'update_mistake' || kind === 'delete_mistake') {
+    const entry = w.mistakes.find(row => row.id === id);
+    if (!entry) return null;
+    const title = entry.date + ' · ' + snippet(entry.rawText);
+    if (kind === 'delete_mistake') return only() ? { kind, entry, title, detail: '기록과 개선 계획 삭제' } : null;
+    if (!fields.size || !only('mistake_text', 'fix_plan', 'reviewed')) return null;
+    const text = get('mistake_text', MAX_MISTAKE_RAW_CHARS);
+    const plan = get('fix_plan', MAX_FIX_PLAN_CHARS);
+    if ((fields.has('fix_plan') && !plan) || (fields.has('mistake_text') && !text)) return null;
+    const done = get('reviewed');
+    if (done && !['true', 'false'].includes(done)) return null;
+    return { kind, entry, text, plan, reviewed: done ? done === 'true' : undefined, title,
+      detail: [text && snippet(text), plan && '개선 계획 ' + snippet(plan), done && (done === 'true' ? '검토 완료' : '검토 전')].filter(Boolean).join(' · ') };
+  }
+  return null;
+}
+
+export function workspacePrompt(w: Workspace): string {
+  const { id, ...focus } = w.focus;
+  // The snapshot used to validate drafts is never serialized wholesale. Body sharing is per request.
+  const data = {
+    origin: w.origin,
+    filters: w.filters.map(({ id, name, quickFilters, query, pinned }) => ({ id, name, quickFilters, query, pinned })),
+    tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
+    focus: { ...focus, running: !!id },
+    writingAttached: w.shareWriting,
+    diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && index < 7 ? { text: content.slice(0, 1600) } : {}) })),
+    mistakes: w.mistakes.map(({ date, id, rawText, reviewed, fixPlan }, index) => ({ date, id, reviewed,
+      ...(w.shareWriting && index < 7 ? { text: rawText.slice(0, 500), plan: fixPlan.slice(0, 300) } : {}) })),
+  };
+  return ['<screen_guide>', guidePrompt(w.guide), '</screen_guide>', '<screen_state>',
+    JSON.stringify(data).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e'), '</screen_state>'].join('\n');
+}

@@ -4,6 +4,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { calendarDotLabel, calendarDots, type DayDotMeta } from '@/lib/calendarDots';
 import { type PlainDate, Temporal, weekdayLabels } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { leadingBlanks } from '@/lib/yearView';
@@ -12,17 +13,6 @@ import { radius, space, type, useMotion, useTheme } from '@/theme';
 import { Icon, type IconName, Txt } from './ui';
 
 export type DayMark = 'done' | 'partial' | 'skipped' | 'frozen' | 'missed';
-
-export interface DayDotMeta {
-  /** Real scheduled open tasks on this date (renders solid dots). */
-  real?: number;
-  /** Repeat-preview-only occurrences on this date (renders hollow dots). */
-  preview?: number;
-  /** Overdue open tasks on this date (renders danger red dot). */
-  overdue?: boolean;
-}
-
-type DotKind = 'overdue' | 'real' | 'preview';
 
 const MARK_A11Y: Record<DayMark, string> = {
   done: ', 완료',
@@ -307,40 +297,10 @@ export const MonthCalendar = memo(function MonthCalendar({
                     : colors.text;
                   const fontWeight = isToday || done || isSelected ? '700' : (mark === 'partial' || frozen) ? '600' : '400';
 
-                  let dotKinds: DotKind[] = [];
-                  let dotCount = 0;
-                  let dotSuffix = '';
-                  if (dayDots) {
-                    const meta = dayDots.get(key);
-                    const real = meta?.real ?? 0;
-                    const preview = meta?.preview ?? 0;
-                    const overdue = !!meta?.overdue;
-                    dotCount = real + preview;
-                    if (overdue) {
-                      dotKinds = real >= 3 ? ['overdue', 'overdue'] : ['overdue'];
-                    } else if (real > 0) {
-                      dotKinds = real >= 3 ? ['real', 'real'] : preview > 0 ? ['real', 'preview'] : ['real'];
-                    } else if (preview > 0) {
-                      dotKinds = preview >= 3 ? ['preview', 'preview'] : ['preview'];
-                    }
-                    if (dotCount > 0) {
-                      dotSuffix = dotA11y
-                        ? dotA11y(dotCount)
-                        : overdue
-                          ? `, 기한 지난 일정 ${real || dotCount}개`
-                          : real > 0 && preview > 0
-                            ? `, 일정 ${real}개, 반복 예정 ${preview}개`
-                            : real > 0
-                              ? `, 일정 ${real}개`
-                              : `, 반복 예정 ${preview}개`;
-                    }
-                  } else {
-                    dotCount = dotCounts ? (dotCounts.get(key) ?? 0) : (dots?.has(key) ? 1 : 0);
-                    dotKinds = dotCount >= 3 ? ['real', 'real'] : dotCount >= 1 ? ['real'] : [];
-                    if (dotCount > 0) {
-                      dotSuffix = dotA11y ? dotA11y(dotCount) : `, 일정 ${dotCount}개`;
-                    }
-                  }
+                  const meta = dayDots ? dayDots.get(key) : { real: dotCounts?.get(key) ?? (dots?.has(key) ? 1 : 0) };
+                  const dotKinds = calendarDots(meta);
+                  const dotCount = (meta?.real ?? 0) + (meta?.preview ?? 0);
+                  const dotSuffix = dotCount && dotA11y ? dotA11y(dotCount) : calendarDotLabel(meta);
                   const markSuffix = mark ? MARK_A11Y[mark] : '';
 
                   return (

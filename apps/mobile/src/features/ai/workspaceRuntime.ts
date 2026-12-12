@@ -1,0 +1,117 @@
+import { router } from 'expo-router';
+
+import { createMistake, editMistake, getDiaryMap, getMistakeStore, removeDiaryEntry, removeMistake,
+  restoreDeletedDiary, restoreMistakeChange, saveMistakeFixPlan, toggleMistakeDone } from '@/features/diary/store';
+import type { FocusStatusValue } from '@/features/focus/runtime';
+import { insights, removeInsight, restoreInsight, updateInsight } from '@/features/insights/store';
+import { deleteSavedFilter, getSavedFilters, saveFilter, undoFilterChange } from '@/features/tasks/savedFilters';
+import { setTabHidden } from '@/features/settings/tabBar';
+import { getTabBarConfig, setTabBarConfig } from '@/features/settings/tabBarStore';
+
+import { guideRoute } from './appGuide';
+import type { WorkspaceOperation } from './workspaceCommands';
+
+interface Applied {
+  undo?: () => void;
+  navigate?: () => void;
+  timer?: boolean;
+}
+
+type Targets = { tasks: ReadonlyMap<string, unknown>; lists: ReadonlyMap<string, unknown>; habits: ReadonlyMap<string, unknown> };
+
+/** Called only after preview (and, for deletions, the separate confirmation). A null result is a stale draft. */
+export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Applied | null {
+  switch (op.kind) {
+    case 'search_tasks':
+      return { navigate: () => router.push({ pathname: '/search', params: { q: op.query } }) };
+    case 'open_filter':
+      return getSavedFilters().includes(op.filter) ? { navigate: () => router.navigate({
+        pathname: '/inbox', params: { scope: 'view:' + op.filter.id, at: String(Date.now()) },
+      }) } : null;
+    case 'delete_filter':
+    case 'add_filter':
+    case 'update_filter': {
+      const before = getSavedFilters();
+      if (op.kind === 'delete_filter') {
+        if (!before.includes(op.filter)) return null;
+        deleteSavedFilter(op.filter.id);
+      } else {
+        if (op.before && !before.includes(op.before)) return null;
+        if (before.some(item => item.name === op.input.name && item !== op.before)) return null;
+        saveFilter(op.input);
+      }
+      const after = getSavedFilters();
+      return after === before ? null : { undo: () => undoFilterChange(before, after) };
+    }
+    case 'open_screen':
+      return { navigate: () => router.navigate(guideRoute(op.screen, op.date) as never) };
+    case 'open_task':
+      return current.tasks.has(op.target.id)
+        ? { navigate: () => router.push({ pathname: '/task/[id]', params: { id: op.target.id } }) } : null;
+    case 'open_habit':
+      return current.habits.has(op.target.id)
+        ? { navigate: () => router.push({ pathname: '/habit/[id]', params: { id: op.target.id } }) } : null;
+    case 'open_list':
+      return current.lists.has(op.target.id) ? { navigate: () => router.navigate({
+        pathname: '/inbox', params: { scope: op.target.id, at: String(Date.now()) },
+      }) } : null;
+    case 'hide_tab':
+    case 'show_tab':
+    case 'reorder_tabs': {
+      const before = getTabBarConfig();
+      if (op.kind === 'reorder_tabs' ? op.previous.join() !== before.order.join()
+        : before.hidden.includes(op.tab) === (op.kind === 'hide_tab')) return null;
+      const next = op.kind === 'reorder_tabs' ? { order: op.order, hidden: op.order.filter(tab => before.hidden.includes(tab)) }
+        : setTabHidden(before, op.tab, op.kind === 'hide_tab');
+      setTabBarConfig(next);
+      return { undo: () => {
+        if (JSON.stringify(getTabBarConfig()) === JSON.stringify(next)) setTabBarConfig(before);
+      } };
+    }
+    case 'start_focus':
+      if (focus.running || focus.onBreak || (op.target && !(op.target.kind === 'task'
+        ? current.tasks : current.habits).has(op.target.id))) return null;
+      focus.start({ mode: op.mode, minutes: op.minutes, target: op.target });
+      return { timer: true };
+    case 'pause_focus':
+    case 'resume_focus':
+    case 'finish_focus':
+      if (focus.running?.id !== op.session || focus.onBreak) return null;
+      if (op.kind === 'finish_focus') focus.stop('completed', { skipRest: true });
+      else if (focus.isPaused === (op.kind === 'resume_focus')) focus.togglePause();
+      else return null;
+      return { timer: true };
+    case 'delete_diary':
+      if (getDiaryMap()[op.entry.date] !== op.entry) return null;
+      removeDiaryEntry(op.entry.date);
+      return { undo: () => restoreDeletedDiary(op.entry) };
+    case 'delete_insight':
+    case 'update_insight': {
+      if (!insights.get().includes(op.entry)) return null;
+      if (op.kind === 'delete_insight') {
+        removeInsight(op.entry.id);
+        return { undo: () => restoreInsight(op.entry) };
+      }
+      updateInsight(op.entry.id, op.patch);
+      const edited = insights.get().find(item => item.id === op.entry.id);
+      return { undo: () => insights.set(list => list.map(item => item === edited ? op.entry : item)) };
+    }
+    case 'add_mistake':
+    case 'update_mistake':
+    case 'delete_mistake': {
+      const before = getMistakeStore();
+      if (op.kind === 'add_mistake') createMistake(op.date, op.text);
+      else {
+        if (!before.entries.includes(op.entry)) return null;
+        if (op.kind === 'delete_mistake') removeMistake(op.entry.id);
+        else {
+          if (op.text) editMistake(op.entry.id, op.text);
+          if (op.plan) saveMistakeFixPlan(op.entry.id, op.plan);
+          if (op.reviewed !== undefined && op.reviewed !== op.entry.reviewed) toggleMistakeDone(op.entry.id);
+        }
+      }
+      const after = getMistakeStore();
+      return after === before ? null : { undo: () => restoreMistakeChange(before, after) };
+    }
+  }
+}

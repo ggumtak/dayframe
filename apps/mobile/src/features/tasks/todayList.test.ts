@@ -5,9 +5,9 @@ import { Temporal } from '@js-temporal/polyfill';
 
 import type { Task } from '../../lib/shared';
 import {
-  buildShareText, createTodayReuser, dayProgress, deriveToday, filterTasksByTimeSlot, groupByPriority, groupByProject,
+  buildShareText, createTodayReuser, dayProgress, dayQuickAddDefaults, deriveToday, filterTasksByTimeSlot, groupByPriority, groupByProject,
   groupByTimeOfDay, INBOX_GROUP, partitionDailyFocus, pickNowTask, planAutoTimeSlots, splitToday, taskTimeBucket,
-  timeSlotQuickAddPrefill, todayBadge,
+  timeSlotCounts, timeSlotQuickAddPrefill, todayBadge,
 } from './todayList.ts';
 
 const nowMs = Date.parse('2026-11-23T03:00:00Z'); // Monday 2026-11-23 12:00 KST
@@ -324,11 +324,37 @@ test('filterTasksByTimeSlot filters by slot and preserves order while keeping al
   assert.deepEqual(filterTasksByTimeSlot(list, 'evening', eveningIds, linked).map((t) => t.id), ['eve', 'marked-eve']);
 });
 
+test('remaining counts include only the matching time slots of open list habits, linked tasks and marked evening tasks', () => {
+  const due = [
+    makeTask('am', { due_at: '2026-11-23T01:00:00Z' }),
+    makeTask('late', { due_at: '2026-11-23T01:00:00Z' }),
+    makeTask('chained'),
+    makeTask('all-day'),
+  ];
+  const counts = timeSlotCounts(due, 2, new Set(['late']), (task) => task.id === 'chained' ? 'afternoon' : null,
+    ['anytime', 'morning', 'morning', 'evening']);
+  assert.deepEqual(counts, { all: 10, morning: 3, afternoon: 1, evening: 2 });
+  assert.deepEqual(timeSlotCounts([], 0, new Set(), () => null, []), { all: 0, morning: 0, afternoon: 0, evening: 0 });
+});
+
 test('timeSlotQuickAddPrefill returns the expected Korean time prefix for each slot', () => {
   assert.equal(timeSlotQuickAddPrefill('all'), undefined);
   assert.equal(timeSlotQuickAddPrefill('morning'), '오전 9시 ');
   assert.equal(timeSlotQuickAddPrefill('afternoon'), '오후 2시 ');
   assert.equal(timeSlotQuickAddPrefill('evening'), '저녁 7시 ');
+});
+
+test('quick add pins a slot to the displayed day even when its prefilled time is past', () => {
+  const today = '2026-12-12';
+  const otherDay = '2026-12-09';
+  for (const slot of ['morning', 'afternoon', 'evening'] as const) {
+    assert.deepEqual(dayQuickAddDefaults(today, true, slot), {
+      dueToday: true, dueDate: today, initialText: timeSlotQuickAddPrefill(slot),
+    });
+    assert.equal(dayQuickAddDefaults(otherDay, false, slot).dueDate, otherDay);
+  }
+  assert.equal(dayQuickAddDefaults(today, true).dueDate, undefined);
+  assert.equal(dayQuickAddDefaults(otherDay, false).dueDate, otherDay);
 });
 
 test('badge changes at the actual start and end, with no recommendation for a generic fallback', () => {

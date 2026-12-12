@@ -28,6 +28,7 @@ import { Heatmap } from '@/features/habits/Heatmap';
 import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdaysLabel } from '@/features/habits/schedule';
 import { HabitDaysPicker, HabitWeekdaysPicker, StartCondition } from '@/features/habits/StartCondition';
+import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { useReminderOverrides } from '@/features/reminders/overrides';
 import { HabitReminderChips } from '@/features/reminders/ReminderChips';
@@ -121,6 +122,7 @@ export default function HabitDetail() {
   useScreenContext('habit-detail', isFocused);
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data: habits, isLoading } = useHabits();
+  useAssistantSource(isFocused, { screen: 'habitDetail', habitIds: [id], view: '습관 상세 · 제목과 아이콘 / 목표 / 반복 / 알림 / 기록' });
   const { data: logs } = useHabitLogs(id);
   const { data: stats } = useHabitStats(id);
   const habitMeta = useHabitMetaMap();
@@ -519,6 +521,7 @@ export default function HabitDetail() {
   return (
     <Screen>
       <Header
+        right={<AssistantButton />}
         title={habit.name}
         titleLabel={`${habit.name}, 이름 바꾸기`}
         onTitlePress={() => {

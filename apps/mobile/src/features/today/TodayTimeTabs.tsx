@@ -23,6 +23,7 @@ const TAB_HIT_SLOP = { top: 4, bottom: 4, left: 0, right: 0 } as const;
 export function TodayTimeTabs({
   value,
   counts,
+  includesHabits,
   previews,
   onChange,
   onAdd,
@@ -30,6 +31,7 @@ export function TodayTimeTabs({
 }: {
   value: TodayTimeSlot;
   counts: TodayTimeCounts;
+  includesHabits: boolean;
   previews: TodayTimeCounts;
   onChange: (slot: TodayTimeSlot) => void;
   onAdd?: () => void;
@@ -44,7 +46,7 @@ export function TodayTimeTabs({
         accessibilityRole="tablist"
         style={[
           styles.track,
-          { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
+          { backgroundColor: colors.surfaceMuted },
         ]}>
         {TIME_TABS.map((tab) => {
           const active = tab.slot === value;
@@ -54,8 +56,8 @@ export function TodayTimeTabs({
             <Pressable
               key={tab.slot}
               accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={tab.label + ', 할 일 ' + count + '개' + (preview ? ', 반복 예정 ' + preview + '개' : '')}
+              aria-selected={active}
+              accessibilityLabel={tab.label + (includesHabits ? ', 할 일과 습관 ' : ', 할 일 ') + count + '개' + (preview ? ', 반복 예정 ' + preview + '개' : '')}
               hitSlop={TAB_HIT_SLOP}
               onPress={() => {
                 if (active) return;
@@ -66,11 +68,11 @@ export function TodayTimeTabs({
                 styles.tab,
                 {
                   backgroundColor: active ? colors.surface : 'transparent',
-                  borderColor: active ? colors.accent : 'transparent',
+                  borderColor: active ? colors.border : 'transparent',
                   opacity: pressed && !active ? 0.65 : 1,
                 },
               ]}>
-              {tab.icon && !compact ? (
+              {tab.icon && !compact && count < 10 && (count > 0 || !preview) ? (
                 <Icon
                   name={tab.icon}
                   size={13}
@@ -78,7 +80,7 @@ export function TodayTimeTabs({
                 />
               ) : null}
               <Txt
-                variant={active ? 'smallStrong' : 'small'}
+                variant={active ? 'smallStrong' : 'small'} maxFontSizeMultiplier={1.25}
                 tone={active ? 'accent' : 'muted'}
                 numberOfLines={1}>
                 {tab.label}
@@ -89,7 +91,7 @@ export function TodayTimeTabs({
                   tone={active ? 'accent' : 'faint'}
                   tabular
                   numberOfLines={1}
-                  style={styles.count}>
+                  maxFontSizeMultiplier={1.25} adjustsFontSizeToFit style={styles.count}>
                   {count || '↻' + preview}
                 </Txt>
               ) : null}
@@ -112,27 +114,26 @@ export function TodayTimeTabs({
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 6, marginHorizontal: CARD_INSET, marginBottom: CARD_GAP },
-  add: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  add: { width: 46, height: 46, borderRadius: radius.card, alignItems: 'center', justifyContent: 'center' },
   track: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
     flex: 1,
     padding: 3,
-    borderRadius: radius.card,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.lg,
   },
   tab: {
     flex: 1,
     minWidth: 0,
-    minHeight: 36,
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
-    paddingHorizontal: 4,
-    borderRadius: radius.card - 3,
-    borderWidth: 1,
+    paddingHorizontal: 2,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-  count: { flexShrink: 0 },
+  count: { flexShrink: 1 },
 });

@@ -1,0 +1,106 @@
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import Svg, { Circle } from 'react-native-svg';
+
+import { Icon, Txt } from '@/components/ui';
+import { dayProgress } from '@/features/tasks/todayList';
+import { formatDurationMinutes } from '@/lib/dates';
+import { haptic } from '@/lib/haptics';
+import { CARD_INSET, radius, space, useTheme } from '@/theme';
+
+import { type TodayView, VIEW_LABELS } from './TodayMenu';
+
+const CIRCUMFERENCE = 2 * Math.PI * 18;
+
+/** A whole-day total stays stable while filtering time slots. The matrix has its own multi-day scope. */
+export function DayOverview({ view, views, onView, dayLabel, remaining, done, estimatedMinutes, previews }: {
+  view: TodayView;
+  views: readonly TodayView[];
+  onView: (view: TodayView) => void;
+  dayLabel: string;
+  remaining: number;
+  done: number;
+  estimatedMinutes: number;
+  previews: number;
+}) {
+  const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width / Math.max(1, fontScale) < 370;
+  const progress = dayProgress(remaining, done);
+  const percent = progress === 1 ? 100 : Math.min(99, Math.round((progress ?? 0) * 100));
+  const title = remaining ? `${remaining}개 남음` : done ? '모두 완료' : previews ? `반복 예정 ${previews}개` : '할 일 없음';
+  const estimate = estimatedMinutes > 0 ? ' · 예상 ' + formatDurationMinutes(estimatedMinutes) : '';
+  const detail = progress === null ? dayLabel : `${done}개 완료` + estimate;
+  return (
+    <View style={styles.row}>
+      {view === 'matrix' ? (
+        <Txt variant="bodyStrong" numberOfLines={1} style={{ flex: 1 }}>매트릭스</Txt>
+      ) : (
+        <View accessible accessibilityRole={progress === null ? 'text' : 'progressbar'}
+          accessibilityLabel={progress === null ? `${dayLabel}, ${title}` : `${dayLabel} 진행, ${title}, ${detail}`}
+          accessibilityValue={progress === null ? undefined : { min: 0, max: 100, now: percent }}
+          style={styles.summary}>
+          <View style={styles.ring}>
+            {progress === null ? <Icon name="calendar" size={23} color={colors.textMuted} /> : (
+              <>
+                <Svg width={40} height={40} style={StyleSheet.absoluteFill}>
+                  <Circle cx={20} cy={20} r={18} fill="none" stroke={colors.border} strokeWidth={4} />
+                  {progress > 0 ? (
+                    <Circle cx={20} cy={20} r={18} fill="none" stroke={colors.accent} strokeWidth={4}
+                      strokeDasharray={`${CIRCUMFERENCE * progress} ${CIRCUMFERENCE}`} strokeLinecap="round"
+                      transform="rotate(-90 20 20)" />
+                  ) : null}
+                </Svg>
+                {progress === 1 ? <Icon name="check" size={21} color={colors.accentText} /> : (
+                  <Txt variant="caption" maxFontSizeMultiplier={1.1} tabular style={styles.percent}>{percent}%</Txt>
+                )}
+              </>
+            )}
+          </View>
+          <View style={styles.totals}>
+            <Txt variant="bodyStrong" numberOfLines={1} adjustsFontSizeToFit tabular>
+              {progress !== null && dayLabel.length <= 2 && !compact ? dayLabel + ' ' : ''}{title}
+            </Txt>
+            <Txt variant="meta" tone="muted" numberOfLines={1} tabular>
+              {compact && progress !== null ? `${dayLabel} ${done}개 완료` : detail}
+            </Txt>
+          </View>
+        </View>
+      )}
+      <View accessibilityRole="tablist" accessibilityLabel="할 일 보기" style={styles.views}>
+        {views.map((key) => {
+          const active = key === view;
+          const { icon, label } = VIEW_LABELS[key];
+          return (
+            <Pressable key={key} accessibilityRole="tab" accessibilityLabel={label + ' 보기'}
+              aria-selected={active}
+              onPress={() => {
+                if (active) return;
+                haptic.tap();
+                onView(key);
+              }}
+              style={({ pressed }) => [styles.view, { width: compact ? 48 : 56 },
+                active && { backgroundColor: colors.accentSoft }, pressed && { opacity: 0.65 }]}>
+              <Icon name={icon} size={17} color={active ? colors.accentText : colors.textMuted} />
+              <Txt variant="caption" tone={active ? 'accent' : 'muted'} numberOfLines={1}
+                maxFontSizeMultiplier={1.15} adjustsFontSizeToFit style={active && styles.active}>{label}</Txt>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingLeft: space.lg,
+    paddingRight: CARD_INSET, paddingVertical: space.sm,
+  },
+  summary: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },
+  ring: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  percent: { fontWeight: '700', letterSpacing: -0.4 },
+  totals: { flex: 1, gap: 1 },
+  views: { flexDirection: 'row', gap: 2 },
+  view: { minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, gap: 3 },
+  active: { fontWeight: '700' },
+});

@@ -10,6 +10,7 @@ import { MAX_POMODORO_SUBJECTS, normalizePomodoro, type PomodoroStep, type Pomod
 import type { RotationRepeatMode } from '../routineRun/rotationsModel.ts';
 import { LIST_COLORS, type ListColorId } from '../tasks/listColors.ts';
 import { canFollowTask, type TaskLink } from '../tasks/taskChain.ts';
+import { parseWorkspaceOperation, type Workspace, WORKSPACE_KINDS, type WorkspaceOperation } from './workspaceCommands.ts';
 import { formatHHMM, parseHHMM, parseIsoDate } from './time.ts';
 
 /** A JSON schema for the request plus the check that turns an untyped reply into `T`, or null when unusable. */
@@ -204,7 +205,7 @@ export function parseReview(raw: unknown): WeeklyReview | null {
 // ---------------------------------------------------------------------------------------------------------
 // 자유 부탁
 
-export const COMMAND_KINDS = [
+export const CORE_COMMAND_KINDS = [
   // Tasks / Subtasks
   'add_task',
   'update_task',
@@ -251,6 +252,7 @@ export const COMMAND_KINDS = [
   'add_insight',
 ] as const;
 
+export const COMMAND_KINDS = [...CORE_COMMAND_KINDS, ...WORKSPACE_KINDS] as const;
 export type CommandActionKind = typeof COMMAND_KINDS[number];
 
 export const AI_SETTING_KEYS = [
@@ -354,6 +356,7 @@ export const COMMAND_PARAM_KEYS = [
   'diary_mode',
   'insight_kind',
   'insight_text',
+  'focus_mode', 'pinned', 'mistake_text', 'fix_plan', 'reviewed', 'query', 'quick_filters',
 ] as const;
 
 export type CommandParamKey = typeof COMMAND_PARAM_KEYS[number];
@@ -384,6 +387,7 @@ export interface CommandInstalledApp { package: string; label: string }
 export interface CommandCustomDayKind { id: string; label: string; shortLabel?: string; builtin?: boolean }
 
 export interface CommandAction {
+  operation?: WorkspaceOperation;
   kind: CommandActionKind;
   taskId: string | null;
   habitId: string | null;
@@ -489,6 +493,7 @@ export interface CommandReply {
 }
 
 export interface CommandContext {
+  workspace?: Workspace;
   listNames: string[];
   taskIds: string[];
   habitIds: string[];
@@ -1479,7 +1484,7 @@ const COMMAND_JSON = obj({
   reply: str('Short, natural Korean reply in 합니다체 summarizing what was prepared or answering the question.'),
   actions: arr(obj({
     kind: { type: 'string', enum: [...COMMAND_KINDS] },
-    target_id: str('Existing entity ID from context (<tasks>, <completed_tasks>, <lists>, <sections>, <tags>, <habits>, <rotations>), or empty string "" when not targeting an existing entity.'),
+    target_id: str('Existing entity ID from context (<tasks>, <completed_tasks>, <lists>, <sections>, <tags>, <habits>, <rotations>, <screen_guide>, <screen_state>, <insights>), or empty string "" when not targeting an existing entity.'),
     params: arr(obj({
       key: { type: 'string', enum: [...COMMAND_PARAM_KEYS] },
       value: str('String value for the parameter (e.g. "2026-11-25", "15:00", "2", "true", "1,3,5", "c_jjang,c_day", "25/5/2", "일본어|25, 독서|25", "clear", "off").'),
@@ -1595,7 +1600,16 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     const getRaw = (key: CommandParamKey) => input.scalars.get(key);
     const base = emptyCommandAction(kind);
 
-    if (kind === 'add_task') {
+    if (!input.hasUnknownParam && input.nonEmptyKeys.size === input.scalars.size && context.workspace
+      && (WORKSPACE_KINDS as readonly string[]).includes(kind)) {
+      const operation = parseWorkspaceOperation(kind, input.targetId, input.scalars, context.workspace, todayIso);
+      if (!operation) continue;
+      // Only one foreground destination and one live timer transition make sense per request.
+      const destination = (key: string) => key.startsWith('open_') || key === 'search_tasks';
+      if (actions.some(a => a.operation && ((destination(kind) && destination(a.kind))
+        || (kind.endsWith('_focus') && a.kind.endsWith('_focus'))))) continue;
+      actions.push({ ...base, operation });
+    } else if (kind === 'add_task') {
       const title = cleanText(getRaw('title'));
       if (!title) continue;
 

@@ -32,7 +32,7 @@ import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, dueDate, formatDate, logicalDateForInstant, logicalDayStart, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import {
-  applyQuickFilters, isQuickFilterKey, matchScore, matchSnippet, type QuickFilterKey,
+  applyQuickFilters, isQuickFilterKey, matchScore, matchSnippet, type QuickFilterKey, QUICK_FILTER_LABELS as filterLabels,
   type SearchMatchCue, searchTasks,
 } from '@/lib/search';
 import type { Tag, Task } from '@/lib/shared';
@@ -86,17 +86,6 @@ const filterMeta: { key: QuickFilterKey; label: string; icon: IconName }[] = [
   { key: 'stale', label: '미룬 일', icon: 'clock' },
   { key: 'unscheduled', label: '날짜 없음', icon: 'inbox' },
 ];
-
-const filterLabels: Record<QuickFilterKey, string> = {
-  overdue: '기한 지남',
-  today: '오늘',
-  week: '이번 주',
-  p1: '우선순위 높음',
-  repeating: '반복',
-  checklist: '체크리스트',
-  stale: '미룬 일',
-  unscheduled: '날짜 없음',
-};
 
 /** Renders search results with a quiet 1-line match cue beneath rows matched by notes, tag, or project. */
 function SearchResultRows({

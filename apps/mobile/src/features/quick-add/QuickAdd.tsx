@@ -307,6 +307,29 @@ function EditablePill({
   );
 }
 
+/** Icon and label share one target. Applied values keep their highlight after the picker closes. */
+function AddTool({ label, name, icon, active, onPress, priority }: {
+  label: string;
+  name: string;
+  icon: IconName;
+  active: boolean;
+  onPress: () => void;
+  priority?: ReturnType<typeof priorityTone> | null;
+}) {
+  const { colors } = useTheme();
+  const ink = priority?.text ?? (active ? colors.accentText : colors.textMuted);
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ selected: active }}
+      onPress={onPress}
+      style={({ pressed }) => [styles.barIcon, active && { backgroundColor: priority?.soft ?? colors.accentSoft },
+        pressed && { opacity: 0.6 }]}>
+      <Icon name={icon} size={18} color={ink} />
+      <Txt variant="caption" numberOfLines={1} maxFontSizeMultiplier={1.2} adjustsFontSizeToFit
+        style={[styles.toolText, { color: ink }]}>{label}</Txt>
+    </Pressable>
+  );
+}
+
 function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   defaults: QuickAddDefaults;
   frame: StyleProp<ViewStyle>;
@@ -1198,11 +1221,12 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           frame,
         ]}>
         <View style={styles.topRow}>
-          <Txt variant="caption" tone="muted" numberOfLines={1} style={{ flex: 1 }}>
+          <Txt variant="bodyStrong" accessibilityRole="header" numberOfLines={1} style={{ flex: 1 }}>
             {parent
               ? `하위 작업 · ${parent.title}`
               : checklistMode ? '체크리스트' : '새 할 일'}
           </Txt>
+          {added > 0 && !lastAdded ? <Txt variant="meta" tone="muted" tabular>{added}개 추가됨</Txt> : null}
           {hasAnyInput ? (
             <Pressable
               accessibilityRole="button" accessibilityLabel="입력 내용 지우기" hitSlop={6}
@@ -1871,130 +1895,41 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         ) : null}
 
         </ScrollView>
-        <View style={styles.actionBar}>
-          <View style={styles.iconGroup}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="일정 선택"
-              accessibilityState={{ selected: openPane === 'calendar' || !!due }}
-              hitSlop={4}
-              onPress={() => {
-                haptic.tap();
-                toggleCalendarPane();
-              }}
-              style={({ pressed }) => [
-                styles.barIcon,
-                (openPane === 'calendar' || !!due) && { backgroundColor: colors.accentSoft },
-                { opacity: pressed ? 0.65 : 1 },
-              ]}>
-              <Icon name="calendar" size={18} color={openPane === 'calendar' || !!due ? colors.accentText : colors.textMuted} />
-            </Pressable>
-
-            {!parent ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="목록 선택"
-                accessibilityState={{ selected: openPane === 'project' || !!activeProject }}
-                hitSlop={4}
-                onPress={() => togglePane('project')}
-                style={({ pressed }) => [
-                  styles.barIcon,
-                  (openPane === 'project' || !!draft?.project) && { backgroundColor: colors.accentSoft },
-                  { opacity: pressed ? 0.65 : 1 },
-                ]}>
-                <Icon name="hash" size={18} color={openPane === 'project' || !!draft?.project ? colors.accentText : colors.textMuted} />
-              </Pressable>
-            ) : null}
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="우선순위 선택"
-              accessibilityState={{ selected: openPane === 'priority' || (!!draft && draft.priority < 4) }}
-              hitSlop={4}
-              onPress={() => togglePane('priority')}
-              style={({ pressed }) => [
-                styles.barIcon,
-                draftPriorityTone
-                  ? { backgroundColor: draftPriorityTone.soft }
-                  : openPane === 'priority' && { backgroundColor: colors.accentSoft },
-                { opacity: pressed ? 0.65 : 1 },
-              ]}>
-              <Icon
-                name="flag"
-                size={18}
-                color={draftPriorityTone ? draftPriorityTone.mark : openPane === 'priority' ? colors.accentText : colors.textMuted} />
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="메모 입력"
-              accessibilityState={{ selected: showNotes || !!notes.trim() }}
-              hitSlop={4}
-              onPress={() => {
-                haptic.tap();
-                toggleNotes();
-              }}
-              style={({ pressed }) => [
-                styles.barIcon,
-                (showNotes || !!notes.trim()) && { backgroundColor: colors.accentSoft },
-                { opacity: pressed ? 0.65 : 1 },
-              ]}>
-              <Icon name="align-left" size={18} color={showNotes || !!notes.trim() ? colors.accentText : colors.textMuted} />
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="더 많은 옵션"
-              accessibilityState={{ selected: openPane === 'more' || openPane === 'tag' || checklistMode || plainText || !!draft?.tags.length }}
-              hitSlop={4}
-              onPress={() => togglePane('more')}
-              style={({ pressed }) => [
-                styles.barIcon,
-                (openPane === 'more' || openPane === 'tag' || checklistMode || plainText || !!draft?.tags.length) && { backgroundColor: colors.accentSoft },
-                { opacity: pressed ? 0.65 : 1 },
-              ]}>
-              <Icon
-                name="more-horizontal"
-                size={18}
-                color={openPane === 'more' || openPane === 'tag' || checklistMode || plainText || !!draft?.tags.length ? colors.accentText : colors.textMuted} />
-            </Pressable>
-          </View>
-
-          <View style={styles.sendGroup}>
-            {added > 0 && !lastAdded ? (
-              <Txt variant="caption" tone="muted" tabular>{added}개</Txt>
-            ) : null}
-            <Pressable
-              accessibilityRole="switch"
-              accessibilityState={{ checked: isKeepOpenOn }}
-              accessibilityLabel="연속 추가"
-              hitSlop={4}
-              onPress={toggleKeepOpen}
-              style={({ pressed }) => [
-                styles.keepToggle,
-                {
-                  borderColor: isKeepOpenOn ? colors.accent : colors.border,
-                  backgroundColor: isKeepOpenOn ? colors.accentSoft : 'transparent',
-                  opacity: pressed ? 0.65 : 1,
-                },
-              ]}>
-              <Icon name="plus" size={14} color={isKeepOpenOn ? colors.accentText : colors.textMuted} />
-              <Txt variant="caption" tone={isKeepOpenOn ? 'accent' : 'muted'} style={{ fontWeight: '600' }}>연속</Txt>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="할 일 추가"
-              accessibilityHint={isMultiLine ? (checklistMode ? '체크리스트 한 개 추가' : multiLines.length + '개 각각 추가') : undefined}
-              disabled={!canSend}
-              accessibilityState={{ disabled: !canSend }}
-              onPress={submit}
-              style={({ pressed }) => [
-                styles.send,
-                { backgroundColor: canSend ? colors.accent : colors.surfaceMuted, opacity: pressed ? 0.8 : 1 },
-              ]}>
-              <Icon name="arrow-up" size={20} color={canSend ? colors.onAccent : colors.textFaint} />
-            </Pressable>
-          </View>
+        <View style={[styles.actionBar, { borderTopColor: colors.border }]}>
+          <AddTool name="일정 선택" label="일정" icon="calendar" active={openPane === 'calendar' || !!due}
+            onPress={() => { haptic.tap(); toggleCalendarPane(); }} />
+          {!parent ? (
+            <AddTool name="목록 선택" label="목록" icon="hash" active={openPane === 'project' || !!activeProject || !!draft?.project}
+              onPress={() => togglePane('project')} />
+          ) : null}
+          <AddTool name="우선순위 선택" label="우선순위" icon="flag" active={openPane === 'priority' || !!draftPriorityTone}
+            priority={draftPriorityTone} onPress={() => togglePane('priority')} />
+          <AddTool name="메모 입력" label="메모" icon="align-left" active={showNotes || !!notes.trim()}
+            onPress={() => { haptic.tap(); toggleNotes(); }} />
+          <AddTool name="더 많은 옵션" label="더 보기" icon="more-horizontal"
+            active={openPane === 'more' || openPane === 'tag' || checklistMode || plainText || !!draft?.tags.length}
+            onPress={() => togglePane('more')} />
+          <Pressable
+            accessibilityRole="switch" aria-checked={isKeepOpenOn} accessibilityLabel="연속 추가"
+            onPress={toggleKeepOpen}
+            style={({ pressed }) => [
+              styles.barIcon, isKeepOpenOn && { backgroundColor: colors.accentSoft }, pressed && { opacity: 0.6 },
+            ]}>
+            <Icon name={isKeepOpenOn ? 'toggle-right' : 'toggle-left'} size={19} color={isKeepOpenOn ? colors.accentText : colors.textMuted} />
+            <Txt variant="caption" tone={isKeepOpenOn ? 'accent' : 'muted'} maxFontSizeMultiplier={1.2} style={styles.toolText}>연속</Txt>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button" accessibilityLabel="할 일 추가"
+            accessibilityHint={isMultiLine ? (checklistMode ? '체크리스트 한 개 추가' : multiLines.length + '개 각각 추가') : undefined}
+            disabled={!canSend} accessibilityState={{ disabled: !canSend }} onPress={submit}
+            style={({ pressed }) => [
+              styles.send,
+              { backgroundColor: canSend ? colors.accent : colors.surfaceMuted, opacity: pressed ? 0.8 : 1 },
+            ]}>
+            <Txt variant="section" tone={canSend ? 'onAccent' : 'faint'} numberOfLines={1} adjustsFontSizeToFit>
+              {isMultiLine && !checklistMode ? `${multiLines.length}개 추가` : '추가'}
+            </Txt>
+          </Pressable>
         </View>
 
         {keyboardMode ? (
@@ -2007,14 +1942,28 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   );
 }
 
+/** Keep the timer and calendar controls clear of a floating button. */
+export function QuickAddHeaderButton() {
+  const { open, openQuickMenu } = useQuickAdd();
+  const { colors } = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel="할 일 빠른 추가" accessibilityHint="길게 눌러 빠른 실행 메뉴 열기"
+      onPress={() => { haptic.light(); open(); }}
+      onLongPress={() => { haptic.medium(); openQuickMenu(); }}
+      delayLongPress={320}
+      style={({ pressed }) => [styles.headerAdd, pressed && { backgroundColor: colors.surfaceMuted }]}>
+      <Icon name="plus" size={22} color={colors.accentText} />
+    </Pressable>
+  );
+}
+
 /** Floating quick-add button: tap opens QuickAdd immediately; long-press opens quick actions. */
 export function QuickAddFab({
-  onPress, onLongPress, label = '할 일 빠른 추가', quiet = false, bottom, right,
+  onPress, onLongPress, label = '할 일 빠른 추가', bottom, right,
 }: {
   onPress: () => void;
   onLongPress?: () => void;
   label?: string;
-  quiet?: boolean;
   bottom: number;
   right: number;
 }) {
@@ -2032,11 +1981,10 @@ export function QuickAddFab({
         delayLongPress={320}
         style={({ pressed }) => [
           styles.fab,
-          { backgroundColor: quiet ? colors.surface : colors.accent, transform: [{ scale: pressed && !reduced ? 0.94 : 1 }] },
-          quiet && { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+          { backgroundColor: colors.accent, transform: [{ scale: pressed && !reduced ? 0.94 : 1 }] },
           elevation(colors, 2),
         ]}>
-        <Icon name="plus" size={26} color={quiet ? colors.textMuted : colors.onAccent} />
+        <Icon name="plus" size={26} color={colors.onAccent} />
       </Pressable>
     </Animated.View>
   );
@@ -2066,7 +2014,12 @@ function QuickAddPlanDayHost({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Hosts the floating add button on every signed-in screen and the entry bar it opens. */
+/** The host and toast must reserve the same space for the floating button. */
+export function hasQuickAddFab(segments: readonly string[]) {
+  return segments[0] === '(tabs)' && !['diary', 'habits', 'upcoming', 'focus'].includes(segments[1]);
+}
+
+/** Hosts the floating add button and the entry bar. */
 export function QuickAddProvider({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const { column, twoPane } = useLayout();
@@ -2134,8 +2087,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
 
   // The drawer covers the screen; the button would float above its scrim.
   const drawerOpen = useDrawerOpen();
-  const showButton = segments[0] === '(tabs)' && !['diary', 'habits', 'upcoming'].includes(segments[1]) && !fabHidden && !drawerOpen;
-  const quiet = showButton && segments[1] === 'focus';
+  const showButton = hasQuickAddFab(segments) && !fabHidden && !drawerOpen;
   const onToday = segments[0] === '(tabs)' && (segments[1] === undefined || segments[1] === 'index');
   const paneFrame = twoPane && onToday ? twoPane : null;
   const fabRight = space.lg + (paneFrame ? paneFrame.inset + paneFrame.sideWidth : column.inset);
@@ -2155,7 +2107,6 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
       {showButton && !active ? (
         <QuickAddFab
           label="할 일 빠른 추가"
-          quiet={quiet}
           bottom={insets.bottom + TAB_BAR_HEIGHT + FAB_MARGIN}
           right={fabRight}
           onPress={() => {
@@ -2290,26 +2241,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10, height: 28,
   },
   actionBar: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.xs, marginTop: space.sm,
-  },
-  iconGroup: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', gap: 1,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 2, marginTop: space.sm,
+    borderTopWidth: StyleSheet.hairlineWidth, paddingTop: space.sm, marginHorizontal: -space.xs,
   },
   barIcon: {
-    flex: 1, maxWidth: 40, height: 40, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center',
+    flex: 1, minWidth: 0, maxWidth: 64, minHeight: 50, gap: 4, borderRadius: radius.md,
+    alignItems: 'center', justifyContent: 'center',
   },
-  sendGroup: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-  },
-  keepToggle: {
-    flexDirection: 'row', alignItems: 'center', gap: 3, height: 38, paddingHorizontal: 10,
-    borderRadius: radius.pill, borderWidth: 1,
-  },
+  toolText: { fontWeight: '600', fontSize: 10.5, letterSpacing: -0.3, maxWidth: '100%' },
   keyboardHint: { marginTop: space.sm },
   suggestion: {
     flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: radius.sm, paddingHorizontal: 10, height: 30,
   },
-  send: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  send: { minWidth: 50, maxWidth: 78, paddingHorizontal: 7, minHeight: 46, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
+  headerAdd: { width: 40, height: 44, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
   fabWrap: { position: 'absolute' },
   fab: { width: FAB_SIZE, height: FAB_SIZE, borderRadius: FAB_SIZE / 2, alignItems: 'center', justifyContent: 'center' },
 });

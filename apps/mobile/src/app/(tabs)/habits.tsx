@@ -35,6 +35,7 @@ import { habitGroups, habitTimeGroup, placeHabits } from '@/features/habits/layo
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
 import { habitDayStatus, type HabitKindFilter, habitsTabView, scheduledOn, weekdaysLabel } from '@/features/habits/schedule';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
+import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { useFocusPrefs } from '@/features/focus/prefs';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
@@ -527,6 +528,10 @@ export default function Habits() {
     () => (showArchived ? [...orderedHabits, ...resting, ...archived] : [...orderedHabits, ...resting]),
     [showArchived, orderedHabits, resting, archived],
   );
+  useAssistantSource(isFocused, {
+    screen: 'habits', view: kindFilter, date: selectedDayKey ?? todayKey, habitIds: [...(selectedHabitIds ?? [])],
+    habitRows: visibleSelectableHabits.slice(0, 80).map(habit => habit.id),
+  });
   const selectedHabits = useMemo(() => {
     if (!selectedHabitIds) return [];
     const out: Habit[] = [];
@@ -701,11 +706,12 @@ export default function Habits() {
         )}
         right={(
           <View style={styles.headerActions}>
+            <AssistantButton />
             {!selecting ? (
               <Pressable accessibilityRole="button" accessibilityLabel="습관 추가" onPress={() => router.push('/habit/new')}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 6, opacity: pressed ? 0.6 : 1 })}>
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', minHeight: 44, minWidth: 40, justifyContent: 'center', paddingHorizontal: 6, opacity: pressed ? 0.6 : 1 })}>
                 <Icon name="plus" size={16} color={colors.accentText} />
-                <Txt variant="smallStrong" tone="accent">새 습관</Txt>
+                {width / Math.max(1, fontScale) >= 405 ? <Txt variant="smallStrong" tone="accent">새 습관</Txt> : null}
               </Pressable>
             ) : null}
             {placed.length > 1 ? (
@@ -794,8 +800,8 @@ export default function Habits() {
             <>
               <Card style={styles.weekStrip}>
                 <View style={styles.weekHead}>
-                  <Txt variant="eyebrow" tone="muted" accessibilityRole="header">이번 주</Txt>
-                  <Txt variant="smallStrong" tone="muted" tabular>{weeklyPct}%</Txt>
+                  <Txt variant="section" accessibilityRole="header">이번 주 달성률</Txt>
+                  <Txt variant="bodyStrong" tone="accent" tabular>{weeklyPct}%</Txt>
                 </View>
                 <View style={styles.weekBars}>
                   {weeklySummary.map((bar) => {
@@ -820,7 +826,9 @@ export default function Habits() {
                           isSelected && { backgroundColor: colors.accentSoft, borderRadius: radius.sm },
                           pressed && !bar.future && { opacity: 0.7 },
                         ]}>
-                        <View style={styles.barTrack}>
+                        <Txt variant="caption" tabular numberOfLines={1} adjustsFontSizeToFit
+                          tone={isSelected || isToday ? 'accent' : 'muted'}>{bar.future || !bar.eligible ? '–' : `${bar.met}/${bar.eligible}`}</Txt>
+                        <View style={[styles.barTrack, { backgroundColor: colors.surfaceMuted }]}>
                           <View
                             style={[
                               styles.barFill,
@@ -834,9 +842,9 @@ export default function Habits() {
                         </View>
                         <Txt
                           variant="caption"
-                          tone={isSelected ? 'accent' : isToday ? 'default' : 'faint'}
+                          tone={isSelected || isToday ? 'accent' : 'faint'}
                           style={{ fontWeight: isToday || isSelected ? '700' : '500' }}>
-                          {weekdayName(bar.date)}
+                          {isToday ? '오늘' : weekdayName(bar.date)}
                         </Txt>
                       </Pressable>
                     );
@@ -1517,8 +1525,8 @@ const styles = StyleSheet.create({
   },
   weekBars: { flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
   barCol: { flex: 1, alignItems: 'center', gap: 3, paddingVertical: 4 },
-  barTrack: { height: 38, justifyContent: 'flex-end', width: '100%', alignItems: 'center' },
-  barFill: { width: 18, borderRadius: 5 },
+  barTrack: { height: 38, justifyContent: 'flex-end', width: 18, borderRadius: 6, alignItems: 'center' },
+  barFill: { width: 18, borderRadius: 6 },
   selectedDayHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   dayChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
 });

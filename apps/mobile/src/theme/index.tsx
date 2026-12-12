@@ -14,12 +14,12 @@ export type { Colors } from './tokens';
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 /** `card` is the one radius for content on the canvas: `SectionCard`, `Card`, matrix quadrants, the routine bar. */
-export const radius = { sm: 8, md: 10, card: 12, lg: 14, xl: 20, sheet: 24, pill: 999 } as const;
+export const radius = { sm: 8, md: 10, card: 16, lg: 14, xl: 20, sheet: 24, pill: 999 } as const;
 /** The compact one-line bar at the top of every tab and pushed screen (`Header`). */
 export const APP_BAR_HEIGHT = 52;
 /** How far cards sit from the screen's left and right edges, and from each other. */
 export const CARD_INSET = 12;
-export const CARD_GAP = 8;
+export const CARD_GAP = 10;
 /**
  * The app's own typeface, bundled so text looks the same on every phone. Android picks the right file for
  * each fontWeight from the family registered in app.config.ts; the web build falls back to the system font.
@@ -49,9 +49,9 @@ export const type = {
   /** The 지금 task title. The theme supplies its face. */
   nowTitle: { fontSize: 20, lineHeight: 27, letterSpacing: -0.4, ...androidFontFix },
   /** Task and plan titles in rows, the timeline, search and sheets (the theme supplies Medium). */
-  taskTitle: { fontSize: 15.5, lineHeight: 22, letterSpacing: -0.2, ...androidFontFix },
+  taskTitle: { fontSize: 16, lineHeight: 22, letterSpacing: -0.2, ...androidFontFix },
   /** A small spaced name for a block, said once ("지금", weekdays, section names); accent or muted ink. */
-  eyebrow: { fontSize: 12, lineHeight: 16, fontFamily, fontWeight: '600', letterSpacing: 1, ...androidFontFix },
+  eyebrow: { fontSize: 13, lineHeight: 18, fontFamily, fontWeight: '600', letterSpacing: 0, ...androidFontFix },
   heading: { fontSize: 20, lineHeight: 26, fontFamily, fontWeight: '700', letterSpacing: -0.2, ...androidFontFix },
   section: { fontSize: 14, lineHeight: 20, fontFamily, fontWeight: '700', letterSpacing: -0.1, ...androidFontFix },
   body: { fontSize: 16, lineHeight: 22, fontFamily, fontWeight: '400', letterSpacing: -0.15, ...androidFontFix },

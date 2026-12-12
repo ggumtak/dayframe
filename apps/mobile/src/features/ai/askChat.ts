@@ -32,7 +32,7 @@ import { clearAskRoomRuntime, isAskRoomBusy, registerAskRoomSwitcher } from './a
 export type { AskChatState, AutoResetDays, ChatMessage, ChatMessageStatus, ChatRoom };
 export { AUTO_RESET_OPTIONS, DEFAULT_ROOM_ID, DEFAULT_ROOM_TITLE, MAX_MESSAGES_PER_ROOM, MAX_ROOMS };
 
-export type NewChatMessage = Pick<ChatMessage, 'role' | 'text' | 'status'>;
+export type NewChatMessage = Pick<ChatMessage, 'role' | 'text' | 'status' | 'localOnly'>;
 
 export const askChat = createLocalStore<AskChatState>({
   key: askChatKey,
@@ -59,6 +59,7 @@ function stampMessages(room: ChatRoom | undefined, messages: readonly NewChatMes
     at: baseAt + index,
     role: message.role,
     text: message.text,
+    ...(message.localOnly ? { localOnly: true as const } : {}),
     ...(message.status ? { status: message.status } : {}),
   }));
 }

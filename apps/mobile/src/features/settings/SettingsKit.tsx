@@ -141,32 +141,52 @@ export function ChoiceBlock<T extends string | number | null>({
         </View>
       </Pressable>
 
-      <Sheet visible={open} title={label} onClose={() => setOpen(false)}>
-        <ScrollView style={styles.sheetList} bounces={false}>
-          {options.map((option, index) => {
-            const selected = option.value === value;
-            const off = !!disabled?.includes(option.value) && !selected;
-            return (
-              <View key={String(option.value)} style={off ? styles.disabledOption : undefined}>
-                {index > 0 ? <Divider /> : null}
-                <Row
-                  icon={option.icon}
-                  label={option.label}
-                  detail={off ? '다른 동작에서 사용 중' : undefined}
-                  trailing={selected ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-                  onPress={off ? undefined : () => {
-                    haptic.tap();
-                    onChange(option.value);
-                    setOpen(false);
-                  }}
-                />
-              </View>
-            );
-          })}
-        </ScrollView>
-        {description ? <Txt variant="small" tone="muted" style={styles.sheetDesc}>{description}</Txt> : null}
-      </Sheet>
+      <ChoiceSheet visible={open} onClose={() => setOpen(false)} label={label} description={description}
+        options={options} value={value} disabled={disabled} onChange={onChange} />
     </>
+  );
+}
+
+/** A picker shared by settings rows and controls on the screen they configure. */
+export function ChoiceSheet<T extends string | number | null>({
+  visible, onClose, label, description, options, value, onChange, disabled,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  label: string;
+  description?: string;
+  options: readonly { value: T; label: string; icon?: IconName }[];
+  value: T;
+  onChange: (value: T) => void;
+  disabled?: readonly T[];
+}) {
+  const { colors } = useTheme();
+  return (
+    <Sheet visible={visible} title={label} onClose={onClose}>
+      <ScrollView style={styles.sheetList} bounces={false}>
+        {options.map((option, index) => {
+          const selected = option.value === value;
+          const off = !!disabled?.includes(option.value) && !selected;
+          return (
+            <View key={String(option.value)} style={off ? styles.disabledOption : undefined}>
+              {index > 0 ? <Divider /> : null}
+              <Row
+                icon={option.icon}
+                label={option.label}
+                detail={off ? '다른 동작에서 사용 중' : undefined}
+                trailing={selected ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+                onPress={off ? undefined : () => {
+                  haptic.tap();
+                  onChange(option.value);
+                  onClose();
+                }}
+              />
+            </View>
+          );
+        })}
+      </ScrollView>
+      {description ? <Txt variant="small" tone="muted" style={styles.sheetDesc}>{description}</Txt> : null}
+    </Sheet>
   );
 }
 

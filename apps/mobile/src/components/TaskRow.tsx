@@ -14,6 +14,7 @@ import { priorityMark, taskA11yLabel } from '@/features/tasks/priority';
 import { TaskWaitContext } from '@/features/tasks/taskLinks';
 import { dueBucket, dueDate, dueMinutes, formatDue, formatTime, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
+import { useLayout } from '@/lib/layoutContext';
 import type { Task } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
 import { fontFamily, priorityMarkStyle, priorityTone, space, type, useTheme } from '@/theme';
@@ -380,6 +381,9 @@ export const TaskRow = memo(function TaskRow({
   const markColor = checked ? null : { color: priorityTone(colors, task.priority).text };
   const subtaskTone = subtasksExpanded ? colors.textMuted : colors.textFaint;
   const today = variant === 'today';
+  const { column } = useLayout();
+  // Keep a whole title line on small screens when the trailing controls would take most of it.
+  const stackDetails = column.width < 360;
   const matrix = variant === 'matrix';
   const matrixDue = matrix ? shortMatrixDate(task, prefs.timeFormat, prefs.dayStartHour, hideDate) : null;
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
@@ -399,7 +403,7 @@ export const TaskRow = memo(function TaskRow({
     <View
       style={[
         styles.body,
-        styles.todayBody,
+        stackDetails ? styles.todayStack : styles.todayBody,
         {
           paddingVertical: metrics.paddingVertical,
           minHeight: metrics.minHeight,
@@ -411,7 +415,7 @@ export const TaskRow = memo(function TaskRow({
         numberOfLines={2}
         style={[
           type.taskTitle as TextStyle, taskTitleFace,
-          styles.titleText,
+          !stackDetails && styles.titleText,
           { color: checked ? colors.textFaint : colors.text },
           checked && { textDecorationLine: 'line-through' },
         ]}>
@@ -419,7 +423,7 @@ export const TaskRow = memo(function TaskRow({
         {task.title}
       </Text>
       {hasTodayEnd ? (
-        <View style={styles.todayEnd}>
+        <View style={[styles.todayEnd, stackDetails && styles.stackedEnd]}>
           {badge || isMit || isEvening ? (
             <View style={styles.todayBadges}>
               {badge ? (
@@ -438,7 +442,7 @@ export const TaskRow = memo(function TaskRow({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`하위 작업 ${subtaskProgress?.completed ?? 0}/${subtaskCount}${onToggleSubtasks ? (subtasksExpanded ? ' 접기' : ' 펼치기') : ''}`}
-              disabled={!onToggleSubtasks} hitSlop={10}
+              disabled={!onToggleSubtasks} hitSlop={{ top: 9, bottom: 9, left: 6, right: 3 }}
               style={styles.todaySubtaskBtn}
               onPress={(event) => {
                 event.stopPropagation();
@@ -459,7 +463,7 @@ export const TaskRow = memo(function TaskRow({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="일정 변경"
-                hitSlop={8}
+                hitSlop={{ top: 9, bottom: 9, left: 3, right: 8 }}
                 onPress={(event) => {
                   event.stopPropagation();
                   if (sortable.pressBlocked() || finishing.current || checked) return;
@@ -728,7 +732,12 @@ const styles = StyleSheet.create({
   actionLabel: { fontFamily, fontSize: 12, fontWeight: '600' },
   mark: priorityMarkStyle,
   todayBody: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
-  todayEnd: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 22, flexShrink: 0 },
+  todayStack: { gap: 4, alignItems: 'flex-start' },
+  stackedEnd: { maxWidth: '100%', justifyContent: 'flex-start', gap: 10 },
+  todayEnd: {
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end',
+    gap: 6, minHeight: 22, maxWidth: '55%',
+  },
   todaySubtaskBtn: { flexDirection: 'row', alignItems: 'center', gap: 1 },
   todayTrailPress: { flexShrink: 0 },
   todayTrail: { flexShrink: 0, maxWidth: 104, textAlign: 'right' },

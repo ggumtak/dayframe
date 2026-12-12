@@ -19,7 +19,7 @@ import {
 } from './prompts.ts';
 import { formatReviewCopyText, gatherWeek, reviewRange } from './review.ts';
 import {
-  AI_SETTING_KEYS, breakdownSchema, COMMAND_KINDS, COMMAND_PARAM_KEYS, type CommandAction, commandSchema,
+  AI_SETTING_KEYS, breakdownSchema, COMMAND_KINDS, COMMAND_PARAM_KEYS, type CommandAction, CORE_COMMAND_KINDS, commandSchema,
   diaryPromptSchema, MAX_COMMAND_ACTIONS, mistakeMemoOrganizeSchema, mistakeOrganizeSchema, organizeSchema,
   parseBreakdown, parseCommandReply, parseDiaryPrompts, parseOrganized, parseOrganizedMistakeMemo,
   parseOrganizedMistakeWeek, parseRawPlan, parseReview, parseSubjectsParam, planSchema,
@@ -462,7 +462,7 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
     };
   }).properties;
   assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
-  assert.equal(COMMAND_KINDS.length, 34);
+  assert.equal(COMMAND_KINDS.length, 56);
   assert.equal(AI_SETTING_KEYS.length, 34);
   assert.deepEqual(rootProps.actions.items.properties.kind.enum, [...COMMAND_KINDS]);
   assert.equal(rootProps.actions.items.properties.target_id.type, 'string');
@@ -629,7 +629,7 @@ test('parseCommandReply handles add_habit metadata, update_habit, archive_habit,
   assert.equal(parsed.actions[6].habitId, 'h2');
 });
 
-test('parseCommandReply parses all 34 action kinds in key-value params format with canonical UUID matching', () => {
+test('parseCommandReply parses all 34 core action kinds in key-value params format with canonical UUID matching', () => {
   const taskUuid = '550e8400-e29b-41d4-a716-446655440001';
   const subUuid = '550e8400-e29b-41d4-a716-446655440002';
   const doneUuid = '550e8400-e29b-41d4-a716-446655440003';
@@ -841,9 +841,9 @@ test('parseCommandReply parses all 34 action kinds in key-value params format wi
   assert.equal(parsed.autoAdd, undefined);
   assert.equal(parsed.actions.length, 36);
 
-  // Verify every single one of the 34 COMMAND_KINDS was parsed!
+  // Workspace operations use live screen data and have a separate exhaustive suite.
   const seenKinds = new Set(parsed.actions.map((a) => a.kind));
-  assert.deepEqual([...seenKinds].sort(), [...COMMAND_KINDS].sort());
+  assert.deepEqual([...seenKinds].sort(), [...CORE_COMMAND_KINDS].sort());
 
   // Spot-check key parsed fields:
   const addTask = parsed.actions[0];
@@ -1173,8 +1173,8 @@ test('autoAdd is NEVER true for any delete action, non-add action, or add action
   }
 });
 
-test('commandMeta classifies delete actions, covers all 34 labels, and formats detailed Korean delete confirmation copy', () => {
-  assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_rotation']);
+test('commandMeta classifies delete actions, covers every label, and formats detailed Korean delete confirmation copy', () => {
+  assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_rotation', 'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter']);
   assert.deepEqual(IRREVERSIBLE_DELETE_KINDS, ['delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_rotation']);
 
   for (const kind of COMMAND_KINDS) {

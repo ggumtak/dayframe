@@ -201,7 +201,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
                 key={route.key}
                 accessibilityRole="tab"
                 accessibilityLabel={label}
-                accessibilityState={{ selected: focused }}
+                aria-selected={focused}
                 style={({ pressed }) => [
                   styles.tab,
                   pressed && !reduced && styles.tabPressed,
@@ -219,14 +219,17 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
                   }
                 }}>
                 <View style={styles.tabInner}>
-                  <View>
-                    <Icon name={TAB_ICONS[route.name as TabName] ?? 'circle'} size={20} color={focused ? colors.accentText : colors.textFaint} />
-                    {route.name === 'index' ? <TodayBadge /> : null}
-                    {route.name === 'focus' ? <FocusRunningDot /> : null}
+                  <View style={[styles.tabMark, focused && { backgroundColor: colors.accentSoft }]}>
+                    <View>
+                      <Icon name={TAB_ICONS[route.name as TabName] ?? 'circle'} size={21} color={focused ? colors.accentText : colors.textMuted} />
+                      {route.name === 'index' ? <TodayBadge /> : null}
+                      {route.name === 'focus' ? <FocusRunningDot /> : null}
+                    </View>
                   </View>
                   <Txt
                     variant="caption"
-                    tone={focused ? 'accent' : 'faint'}
+                    tone={focused ? 'accent' : 'muted'}
+                    maxFontSizeMultiplier={1.35}
                     numberOfLines={1}
                     style={[styles.tabLabel, focused && styles.tabLabelFocused]}>
                     {label}
@@ -263,7 +266,8 @@ const styles = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   tab: { flex: 1, maxWidth: 112, alignItems: 'center', justifyContent: 'center', height: TAB_BAR_HEIGHT },
   tabInner: { alignItems: 'center', justifyContent: 'center', gap: 2 },
-  tabLabel: { fontSize: 10, lineHeight: 12 },
+  tabMark: { minWidth: 46, height: 29, alignItems: 'center', justifyContent: 'center', borderRadius: 15 },
+  tabLabel: { fontSize: 11.5, lineHeight: 15 },
   tabLabelFocused: { fontWeight: '700' },
   tabPressed: { transform: [{ scale: 0.92 }] },
   overdueDot: { position: 'absolute', top: -1, right: -5, width: 6, height: 6, borderRadius: 3 },

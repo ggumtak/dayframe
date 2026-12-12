@@ -1,5 +1,6 @@
 // Safety classification, Korean display labels, and deletion permission copy for AI 자유 부탁 actions.
 // Pure: zero React Native imports so Node can test it directly.
+import { WORKSPACE_LABELS } from './workspaceCommands.ts';
 import type { CommandAction, CommandActionKind } from './schemas.ts';
 
 /** Every command kind that deletes an existing entity and therefore always requires explicit confirmation. */
@@ -10,6 +11,7 @@ export const DELETE_ACTION_KINDS: readonly CommandActionKind[] = [
   'delete_tag',
   'delete_habit',
   'delete_rotation',
+  'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter',
 ];
 
 /** Delete kinds that permanently destroy data on the server and cannot be undone via toast undo. */
@@ -40,8 +42,9 @@ export function requiresDeleteConfirmation(actions: readonly CommandAction[]): b
   return actions.some(isDeleteAction);
 }
 
-/** Concise Korean badge labels for all 34 AI command action kinds. */
+/** Concise Korean badge labels for all AI command action kinds. */
 export const COMMAND_KIND_LABEL: Record<CommandActionKind, string> = {
+  ...WORKSPACE_LABELS,
   add_task: '추가',
   update_task: '수정',
   complete_task: '완료',
@@ -102,6 +105,7 @@ function nonNegativeInt(value: number | undefined): number {
 }
 
 function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup): string {
+  if (action.operation) return '• ' + action.operation.title + ' — ' + action.operation.detail;
   if (action.kind === 'delete_list') {
     const name = (action.projectId ? lookup.listName?.(action.projectId) : undefined) ?? '목록';
     const tasks = action.projectId ? nonNegativeInt(lookup.listTaskCount?.(action.projectId)) : 0;
@@ -147,6 +151,7 @@ function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup): s
 }
 
 function singleDeleteTitle(action: CommandAction, lookup: DeleteConfirmLookup): string {
+  if (action.operation) return '이 항목을 삭제할까요?';
   if (action.kind === 'delete_list') {
     const name = (action.projectId ? lookup.listName?.(action.projectId) : undefined) ?? '목록';
     return `#${name} 목록을 삭제할까요?`;
