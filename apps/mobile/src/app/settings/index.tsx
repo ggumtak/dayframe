@@ -4,6 +4,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, TextInput, type TextStyle,
 
 import { Card, Divider, Header, Icon, IconButton, safeBack, Screen, Txt } from '@/components/ui';
 import { useProfile, useSession } from '@/data/session';
+import { AssistantButton } from '@/features/ai/assistantSource';
 import { useScreenContext } from '@/features/keyboard';
 import { availableScreens, searchSettings, SETTINGS_DOMAINS, settingsScreen } from '@/features/settings/settingsIndex';
 import { LinkRow } from '@/features/settings/SettingsKit';
@@ -35,7 +36,7 @@ export default function Settings() {
 
   return (
     <Screen>
-      <Header title="설정" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
+      <Header title="설정" right={<AssistantButton />} left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       <View style={styles.searchWrap}>
         <View style={[styles.search, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
           <Icon name="search" size={16} color={colors.textFaint} />

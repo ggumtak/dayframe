@@ -185,6 +185,20 @@ function command(user) {
   })).filter((habit) => habit.id);
   const requestText = /<request>\n([\s\S]*?)\n<\/request>/.exec(user)?.[1]?.trim() ?? '';
 
+  if (requestText === '집중 탭을 두 번째로 옮기고 설정 열어 줘') {
+    const state = JSON.parse(/<screen_state>\n([^\n]+)\n<\/screen_state>/.exec(user)[1]);
+    return {
+      intent: 'apply', reply: '집중을 할 일 바로 옆으로 옮기고 탭 설정을 열 준비가 됐습니다.',
+      actions: [
+        commandAction('reorder_tabs', '', [['ordered_ids', ['focus', ...state.tabOrder.filter(tab => tab !== 'focus')].join(',')]]),
+        commandAction('open_screen', 'settings.tabBar'),
+      ],
+    };
+  }
+  if (requestText === '25분 집중 타이머 시작해 줘') {
+    return { intent: 'apply', reply: '25분 집중 타이머를 준비했습니다.',
+      actions: [commandAction('start_focus', '', [['focus_mode', 'timer'], ['duration_minutes', '25']])] };
+  }
   if (/목록/.test(requestText) && /삭제|지워|없애/.test(requestText)) {
     const matchedList = lists.find((item) => item.id && item.name && requestText.includes(item.name))
       ?? lists.find((item) => item.id);

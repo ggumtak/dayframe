@@ -23,6 +23,23 @@ const MEMO = '내일 오전 10시에 치과 전화. 금요일까지 분기 보�
 
 export default [
   { name: 'ai-hub-no-key', path: '/assistant' },
+  { name: 'ai-from-focus', path: '/focus', steps: [{ click: { label: '에일리 AI 비서 열기' } }, ...saveKey()] },
+  { name: 'ai-find-screen', path: '/assistant', steps: [
+    { click: { label: '화면 찾기' } }, { fill: { label: '기능 또는 설정 검색', value: '알림' } },
+  ] },
+  { name: 'ai-change-tabs', path: '/', steps: [
+    { click: { label: '에일리 AI 비서 열기' } }, ...saveKey(),
+    { fill: { label: '무엇을 도와드릴까요?', value: '집중 탭을 두 번째로 옮기고 설정 열어 줘' } },
+    { click: { label: '자유 부탁' } }, { wait: 600 },
+  ] },
+  { name: 'ai-tabs-applied', path: '/assistant', steps: [
+    ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '집중 탭을 두 번째로 옮기고 설정 열어 줘' } },
+    { click: { label: '자유 부탁' } }, { wait: 600 }, { click: { label: '선택한 2개 적용' } }, { wait: 500 },
+  ] },
+  { name: 'ai-focus-preview', path: '/focus', viewport: { width: 320, height: 700 }, steps: [
+    { click: { label: '에일리 AI 비서 열기' } }, ...saveKey(), { click: { text: '집중 시작' } },
+    { click: { label: '자유 부탁' } }, { wait: 600 },
+  ] },
   { name: 'ai-key-empty', path: '/ai-key' },
   { name: 'ai-key-saved', path: '/ai-key', steps: [{ fill: { label: 'Anthropic 키', value: KEY } }, { click: { label: '저장' } }, { wait: 300 }] },
   { name: 'ai-key-checked', path: '/ai-key', steps: [

@@ -4,6 +4,7 @@ import '@/data/focus';
 import '@/data/habits';
 import '@/data/tasks';
 
+import { useAssistantRoute } from '@/features/ai/assistantSource';
 import { onlineManager } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useSegments } from 'expo-router';
@@ -136,6 +137,7 @@ function SignedInToast() {
   const { fabHidden } = useQuickAdd();
   const drawerOpen = useDrawerOpen();
   const segments = useSegments() as readonly string[];
+  useAssistantRoute(segments);
   const { column, twoPane } = useLayout();
   const online = useSyncExternalStore(subscribeOnline, getOnlineSnapshot, getOnlineServerSnapshot);
   const stalled = useWritesStalled();

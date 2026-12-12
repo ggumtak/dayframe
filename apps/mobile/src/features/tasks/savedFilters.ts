@@ -45,6 +45,11 @@ export function saveFilter(input: NewSavedFilterInput): void {
   store.set((prev) => addSavedFilter(prev, input));
 }
 
+/** Undo just the last edit if the filter collection is still the one the user approved. */
+export function undoFilterChange(before: SavedFilter[], after: SavedFilter[]): void {
+  store.set(current => current === after ? before : current);
+}
+
 export function deleteSavedFilter(id: string): void {
   store.set((prev) => removeSavedFilter(prev, id));
 }

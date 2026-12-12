@@ -26,6 +26,7 @@ import { checkInLabel, checkInMessage, nextCheckIn } from '@/features/habits/che
 import { dayMet, logsByDate } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
 import { getHabitMetaMap } from '@/features/habits/habitMeta';
+import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { QuickAddHeaderButton } from '@/features/quick-add/QuickAdd';
 import { getHabitProgressToday, habitPlannedTotalSets } from '@/features/routineRun/pomodoroProgress';
@@ -379,6 +380,8 @@ export default function Focus() {
     endRest,
   } = status;
 
+  useAssistantSource(isFocused, { screen: 'focus', view: running ? status.activeMode : prefs.mode,
+    taskIds: activeTarget?.kind === 'task' ? [activeTarget.id] : [], habitIds: activeTarget?.kind === 'habit' ? [activeTarget.id] : [] });
   const [picking, setPicking] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
   const [configuring, setConfiguring] = useState(false);
@@ -994,6 +997,7 @@ export default function Focus() {
         title="집중"
         right={(
           <View style={styles.headerActions}>
+            <AssistantButton />
             {!running && !onBreak ? <QuickAddHeaderButton /> : null}
             <IconButton
               name="more-horizontal"

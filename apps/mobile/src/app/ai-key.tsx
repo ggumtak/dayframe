@@ -254,7 +254,13 @@ export default function AiKeySettings() {
       <Card style={{ paddingVertical: space.xs, marginTop: space.lg }}>
         <View style={styles.infoRow}>
           <Icon name="lock" size={16} color={colors.textMuted} />
-          <Txt variant="small" style={{ flex: 1 }}>기기 암호화 저장</Txt>
+          <Txt variant="small" style={{ flex: 1 }}>API 키는 기기에 암호화해 저장합니다.</Txt>
+        </View>
+        <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
+          <Icon name="send" size={16} color={colors.textMuted} />
+          <Txt variant="small" style={{ flex: 1 }}>
+            대화할 때 화면 정보와 선택 항목, 할 일·습관, 저장 필터, 설정, 최근 깨달음·다짐 등을 Anthropic에 보냅니다. 생각일기와 실수노트 본문은 ‘일기 본문’을 켠 요청에만 포함합니다.
+          </Txt>
         </View>
         <View style={[styles.infoRow, styles.infoDivider, { borderTopColor: colors.border }]}>
           <Icon name="credit-card" size={16} color={colors.textMuted} />

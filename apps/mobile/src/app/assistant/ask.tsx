@@ -114,7 +114,14 @@ import {
   weekdayKind,
 } from '@/features/dayType/model';
 import { dayTypes, setDayKind, setWeekdayKind } from '@/features/dayType/store';
-import { getDiaryMap, removeDiaryEntry, saveDiaryContent } from '@/features/diary/store';
+import { appGuide, screenTitle } from '@/features/ai/appGuide';
+import { assistantSource } from '@/features/ai/assistantSource';
+import { type Workspace, workspacePrompt } from '@/features/ai/workspaceCommands';
+import { applyWorkspaceOperation } from '@/features/ai/workspaceRuntime';
+import { useFocusStatus } from '@/features/focus/runtime';
+import { getSavedFilters } from '@/features/tasks/savedFilters';
+import { getTabBarConfig } from '@/features/settings/tabBarStore';
+import { getDiaryMap, getMistakeStore, removeDiaryEntry, saveDiaryContent } from '@/features/diary/store';
 import { FOCUS_LIMITS, loadFocusPrefs, setFocusPrefs } from '@/features/focus/prefs';
 import { canFollow, WAKE } from '@/features/habits/chain';
 import { sharedNameIds, startDateLabel } from '@/features/habits/display';
@@ -288,6 +295,9 @@ function mergeAvailableApps(
 }
 
 const EXAMPLES: readonly { label: string; prompt: string }[] = [
+  { label: '이 화면 사용법', prompt: '방금 보던 화면의 주요 기능과 버튼 위치를 알려 줘' },
+  { label: '집중 탭 앞으로', prompt: '할 일 바로 옆으로 집중 탭을 옮겨 줘' },
+  { label: '25분 집중', prompt: '지금부터 25분 집중 타이머 시작해 줘' },
   { label: '오늘 루틴 최적화 + 집중 설정', prompt: '오늘 일정이랑 습관 보고 루틴 순서 최적화해주고 집중 잘 되게 설정도 맞춰줘' },
   { label: '교차 뽀모도로 만들기', prompt: '일본어 공부 25분, 독서 25분 번갈아 하는 교차 뽀모도로 그룹 만들어줘' },
   { label: '아침 뽀모도로 루틴 연결', prompt: '아침에 발성연습 뽀모도로 25/5 2세트 추가하고 다음 루틴으로 독서 20분 연결해줘' },
@@ -591,7 +601,18 @@ function describeTaskAfter(
   return `↳ ${target} 완료 후`;
 }
 
+function actionHistory(action: CommandAction, summary: ActionSummary): string {
+  // Local previews can show record text. Never copy those excerpts to a future request.
+  if (action.kind.includes('mistake') || action.kind.includes('diary') || action.kind.includes('insight')) {
+    return [COMMAND_KIND_LABEL[action.kind], action.diaryDate].filter(Boolean).join(' · ');
+  }
+  return [COMMAND_KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · ');
+}
+
 function describeAction(action: CommandAction, context: DescribeContext): ActionSummary {
+  if (action.operation) {
+    return { title: action.operation.title, detail: action.operation.detail, priority: null, subtasks: [], danger: isDeleteAction(action) };
+  }
   const {
     taskById,
     completedTaskById,
@@ -1451,15 +1472,21 @@ const ActionPreviewRow = memo(function ActionPreviewRow({
 const ChatBubble = memo(function ChatBubble({
   message,
   stamp,
+  activeDraft,
   onCopy,
 }: {
+  activeDraft: boolean;
   message: ChatMessage;
   stamp: string;
   onCopy: (text: string) => void;
 }) {
   const { colors } = useTheme();
+  const [expanded, setExpanded] = useState(false);
+  const summary = message.status === 'pending' ? message.text.split('\n적용 전 제안\n')[0] : message.text;
+  const canExpand = !activeDraft && summary !== message.text;
+  const displayed = canExpand && expanded ? message.text : summary;
   const statusLabel = message.role === 'assistant' && message.status
-    ? MESSAGE_STATUS_LABEL[message.status]
+    ? message.status === 'pending' && !activeDraft ? '이전 제안' : MESSAGE_STATUS_LABEL[message.status]
     : null;
 
   return (
@@ -1495,13 +1522,20 @@ const ChatBubble = memo(function ChatBubble({
             accessibilityRole="button"
             accessibilityLabel="AI 답변 복사"
             hitSlop={8}
-            onPress={() => onCopy(message.text)}
+            onPress={() => onCopy(displayed)}
             style={({ pressed }) => [styles.copyBtn, pressed && { opacity: 0.6 }]}>
             <Icon name="copy" size={14} color={colors.textFaint} />
           </Pressable>
         ) : null}
       </View>
-      <Txt selectable variant="body">{message.text}</Txt>
+      <Txt selectable variant="body">{displayed}</Txt>
+      {canExpand ? (
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
+          style={{ minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
+          <Txt variant="smallStrong" tone="accent">{expanded ? '제안 접기' : '제안 내용 보기'}</Txt>
+          <Icon name={expanded ? 'chevron-up' : 'chevron-down'} color={colors.accentText} size={14} />
+        </Pressable>
+      ) : null}
     </View>
   );
 });
@@ -1562,7 +1596,7 @@ const AskComposer = memo(forwardRef<AskComposerHandle, {
         editable={!loading}
         multiline
         accessibilityLabel="자유 부탁 메시지"
-        placeholder={hasMessages ? '답장하거나 새로 부탁하기' : '어떤 일정을 넣을까?'}
+        placeholder={hasMessages ? '답장하거나 새로 부탁하기' : '화면 찾기, 할 일 수정, 집중 시작…'}
         placeholderTextColor={colors.textFaint}
         style={[styles.textInput, { color: colors.text, backgroundColor: colors.surfaceMuted, fontFamily }]} />
       <Button
@@ -1603,6 +1637,13 @@ export default function AskAssistant() {
   const sectionActions = useSectionActions();
   const tagActions = useTagActions();
   const { ready: keyReady, hasKey } = useAiKeyStatus();
+  const focus = useFocusStatus();
+  const focusRef = useRef(focus);
+  useEffect(() => { focusRef.current = focus; }, [focus]);
+  const [origin] = useState(assistantSource);
+  const [attachWriting, setAttachWriting] = useState(false);
+  const [originLabel] = useState(() => screenTitle(origin.screen, appGuide(getTabBarConfig(), Platform.OS === 'android')));
+  const selectionCount = (origin.taskIds?.length ?? 0) + (origin.habitIds?.length ?? 0);
 
   const chatState = askChat.useValue();
   const activeRoom = getActiveRoom(chatState);
@@ -1618,6 +1659,7 @@ export default function AskAssistant() {
     text?: string;
     roomId?: string;
     req?: string;
+    manage?: string;
   }>();
   const paramRoomId = typeof params.roomId === 'string' && params.roomId.trim() ? params.roomId.trim() : '';
   const paramPrompt = typeof params.prompt === 'string' ? params.prompt : '';
@@ -1631,7 +1673,7 @@ export default function AskAssistant() {
   const [initialCarried] = useState(carriedText);
 
   const [visibleCount, setVisibleCount] = useState(40);
-  const [manageOpen, setManageOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(params.manage === '1');
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDeleteRoom, setConfirmDeleteRoom] = useState<ChatRoom | null>(null);
   const [pendingDeleteActions, setPendingDeleteActions] = useState<CommandAction[] | null>(null);
@@ -1874,6 +1916,8 @@ export default function AskAssistant() {
       let allUndoable = true;
       let hadPermanentDelete = false;
       let flowHandledToast = false;
+      let navigate: (() => void) | undefined;
+      let staleCount = 0;
 
       let currentThemeMode: ThemeMode = themeModeRef.current;
       let currentThemeAccent: AccentId = themeAccentRef.current;
@@ -1949,7 +1993,19 @@ export default function AskAssistant() {
         describeCtx.rotationById = new Map(pomodoroRotations.get().map((group) => [group.id, group]));
         const summary = describeAction(action, describeCtx);
 
-        if (action.kind === 'add_list' && action.title) {
+        if (action.operation) {
+          const outcome = applyWorkspaceOperation(action.operation, focusRef.current, {
+            tasks: liveTaskById, lists: liveProjectById, habits: liveHabitById,
+          });
+          if (!outcome) {
+            staleCount += 1;
+            continue;
+          }
+          if (outcome.undo) undoSteps.push(outcome.undo);
+          if (outcome.navigate) navigate = outcome.navigate;
+          if (outcome.timer) allUndoable = false;
+          appliedCount += 1;
+        } else if (action.kind === 'add_list' && action.title) {
           const cleanName = action.title.trim();
           if (!cleanName) continue;
           const norm = normalizeNameKey(cleanName);
@@ -3321,7 +3377,7 @@ export default function AskAssistant() {
         if (appliedCount > countBefore) {
           appliedActions.current.add(action);
           appliedKinds.push(action.kind);
-          applied.push([COMMAND_KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · '));
+          applied.push(actionHistory(action, summary));
         }
       }
 
@@ -3335,7 +3391,7 @@ export default function AskAssistant() {
           );
           return { appliedCount: 0, showedToast: false };
         }
-        showToast('적용할 수 있는 항목이 없습니다.');
+        showToast(staleCount ? '대상이나 상태가 달라졌습니다. 다시 요청해 주세요.' : '적용할 수 있는 항목이 없습니다.');
         return { appliedCount: 0, showedToast: true };
       }
 
@@ -3353,10 +3409,11 @@ export default function AskAssistant() {
         appendChatToRoom(targetRoomId, { role: 'assistant', text: '반영했어요.\n' + applied.join('\n'), status: 'applied' });
       }
 
+      navigate?.();
       if (flowHandledToast) return { appliedCount, showedToast: true };
 
       const onlyDeletes = appliedKinds.every(isDeleteAction);
-      const toastMessage = onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
+      const toastMessage = staleCount ? `${appliedCount}개 적용 · 상태가 바뀐 ${staleCount}개 제외` : onlyDeletes ? `${appliedCount}개 삭제했습니다.` : `${appliedCount}개 반영했습니다.`;
       if (allUndoable && undoSteps.length > 0) {
         showToast(toastMessage, {
           actionLabel: '실행 취소',
@@ -3390,6 +3447,8 @@ export default function AskAssistant() {
     const targetRoomId = targetRoomOverride ?? roomId;
     if (!text || getAskRoomRuntime(targetRoomId).status === 'loading') return;
 
+    const shareWriting = attachWriting && !targetRoomOverride;
+    setAttachWriting(false);
     followEnd.current = true;
     composerRef.current?.clear();
 
@@ -3648,6 +3707,7 @@ export default function AskAssistant() {
     const contextRecentInsights: CommandInsightInput[] = sortInsights(liveInsights)
       .slice(0, 10)
       .map((item) => ({
+        id: item.id,
         kind: item.kind === 'resolve' ? 'commitment' : 'insight',
         text: item.text,
         pinned: item.pinned,
@@ -3658,6 +3718,26 @@ export default function AskAssistant() {
     const deviceApps = wantsApps ? getCachedInstalledApps() : [];
     const schemaApps = mergeAvailableApps(deviceApps, liveHabitMeta);
 
+    const tabConfig = getTabBarConfig();
+    const filters = [...getSavedFilters()].sort((a, b) => Number(b.id === origin.filterId) - Number(a.id === origin.filterId)).slice(0, 60);
+    const activeFocus = focusRef.current;
+    const selectedDate = origin.date;
+    const recent = <T extends { date: string }>(a: T, b: T) =>
+      Number(b.date === selectedDate) - Number(a.date === selectedDate) || b.date.localeCompare(a.date);
+    const workspace: Workspace = {
+      origin, tabs: tabConfig, guide: appGuide(tabConfig, Platform.OS === 'android'),
+      tasks: liveOpen.map(({ id, title }) => ({ id, name: title })),
+      habits: contextHabits, lists: contextLists, filters,
+      focus: {
+        id: activeFocus.running?.id, paused: activeFocus.isPaused, rest: activeFocus.onBreak,
+        mode: activeFocus.activeMode, minutes: activeFocus.effectiveMinutes, name: activeFocus.targetName,
+        count: activeFocus.todayStats.count, totalMinutes: Math.floor(activeFocus.todayStats.seconds / 60),
+      },
+      insights: sortInsights(liveInsights).slice(0, 10),
+      diaries: Object.values(getDiaryMap()).sort(recent).slice(0, 30),
+      mistakes: [...getMistakeStore().entries].reverse().sort(recent).slice(0, 30),
+      shareWriting,
+    };
     const promptParts = commandUserParts(text, nowContext(currentInstant, zone, livePrefs.dayStartHour), {
       listNames: liveListNames,
       lists: contextLists,
@@ -3671,7 +3751,8 @@ export default function AskAssistant() {
       settings: contextSettings,
       recentInsights: contextRecentInsights,
       ...(wantsApps && schemaApps.length > 0 ? { installedApps: schemaApps } : {}),
-      history: targetRoom.messages,
+      workspace: workspacePrompt(workspace),
+      history: targetRoom.messages.filter(message => !message.localOnly),
     });
 
     await runAskInBackground({
@@ -3684,6 +3765,7 @@ export default function AskAssistant() {
         userPrefix: promptParts.prefix,
         user: promptParts.dynamic,
         schema: commandSchema({
+          workspace,
           listNames: liveListNames,
           projectIds: liveProjects.map((project) => project.id),
           sectionIds: liveSections.map((section) => section.id),
@@ -3713,7 +3795,7 @@ export default function AskAssistant() {
         const freshHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
         // CRITICAL SAFETY INVARIANT: NEVER auto-apply any deletion, previewOnly request, or duplicate habit.
         const canAutoApply = result.data.autoAdd === true
-          && !previewOnly
+          && !previewOnly && !shareWriting
           && actions.length > 0
           && !actions.some(isDeleteAction)
           && !requiresDeleteConfirmation(actions)
@@ -3732,13 +3814,14 @@ export default function AskAssistant() {
           const describeCtx = buildLiveDescribeContext(currentToday, overridesRef.current);
           const summaries = actions.map((action) => {
             const summary = describeAction(action, describeCtx);
-            return [COMMAND_KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · ');
+            return actionHistory(action, summary);
           });
           appendChatToRoom(
             finishedRoomId,
             { role: 'user', text },
             {
               role: 'assistant',
+              ...(shareWriting ? { localOnly: true } : {}),
               text: result.data.reply + '\n적용 전 제안\n' + summaries.join('\n'),
               status: 'pending',
             },
@@ -3751,7 +3834,7 @@ export default function AskAssistant() {
         appendChatToRoom(
           finishedRoomId,
           { role: 'user', text },
-          { role: 'assistant', text: result.data.reply },
+          { role: 'assistant', text: result.data.reply, ...(shareWriting ? { localOnly: true } : {}) },
         );
         return undefined;
       },
@@ -3842,6 +3925,7 @@ export default function AskAssistant() {
       showToast('현재 대화가 시작되는 중입니다. 잠시 후 새 대화를 만들어 주세요.');
       return;
     }
+    setAttachWriting(false);
     createChatRoom();
     composerRef.current?.clear();
     setVisibleCount(40);
@@ -3850,6 +3934,7 @@ export default function AskAssistant() {
 
   const handleSwitchRoom = (targetId: string) => {
     haptic.tap();
+    setAttachWriting(false);
     switchChatRoom(targetId);
     setManageOpen(false);
     setVisibleCount(40);
@@ -3969,10 +4054,11 @@ export default function AskAssistant() {
   const renderChatItem = useCallback(({ item }: { item: ChatMessage }) => (
     <ChatBubble
       message={item}
+      activeDraft={!!showDrafts && item.status === 'pending' && item.id === messages.at(-1)?.id}
       stamp={formatMessageTime(item.at, zone, now, todayIso, timeFormat, dayStartHour)}
       onCopy={handleCopyMessage}
     />
-  ), [zone, now, todayIso, timeFormat, dayStartHour, handleCopyMessage]);
+  ), [zone, now, todayIso, timeFormat, dayStartHour, handleCopyMessage, showDrafts, messages]);
 
   const handleChatScroll = useCallback(({ nativeEvent: e }: NativeSyntheticEvent<NativeScrollEvent>) => {
     followEnd.current = e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 80;
@@ -3990,7 +4076,7 @@ export default function AskAssistant() {
     : undefined;
 
   const headerTitle = activeRoom.messages.length === 0 && activeRoom.title === DEFAULT_ROOM_TITLE
-    ? '자유 부탁'
+    ? '에일리와 대화'
     : activeRoom.title;
 
   const headerRight = (
@@ -4001,14 +4087,30 @@ export default function AskAssistant() {
   );
 
   const footer = (
-    <AskComposer
-      ref={composerRef}
-      initialText={initialCarried}
-      loading={loading}
-      hasMessages={messages.length > 0}
-      showDrafts={showDrafts}
-      onSubmit={handleComposerSubmit}
-    />
+    <View style={{ gap: space.sm }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
+        <Icon name="map-pin" size={14} color={colors.textMuted} />
+        <Txt variant="small" tone="muted" numberOfLines={1} style={{ flex: 1 }}>
+          {[originLabel, origin.date, selectionCount ? `${selectionCount}개 선택` : null].filter(Boolean).join(' · ')}
+        </Txt>
+        <Pressable accessibilityRole="switch" accessibilityLabel="이번 요청에 일기 본문 포함" aria-checked={attachWriting}
+          disabled={loading} onPress={() => setAttachWriting(prev => !prev)}
+          style={{ flexDirection: 'row', minHeight: 36, alignItems: 'center', gap: space.xs, paddingHorizontal: space.sm,
+            borderRadius: radius.md, backgroundColor: attachWriting ? colors.accentSoft : colors.surfaceMuted }}>
+          <Icon name={attachWriting ? 'check-square' : 'square'} size={14} color={attachWriting ? colors.accentText : colors.textMuted} />
+          <Txt variant="smallStrong" tone={attachWriting ? 'accent' : 'muted'}>일기 본문</Txt>
+        </Pressable>
+      </View>
+      {attachWriting ? <Txt variant="small" tone="muted">이번 요청에만 일기와 실수노트 본문을 최대 7건씩 발췌해 Anthropic으로 보냅니다. 선택한 날짜의 기록을 먼저 포함합니다.</Txt> : null}
+      <AskComposer
+        ref={composerRef}
+        initialText={initialCarried}
+        loading={loading}
+        hasMessages={messages.length > 0}
+        showDrafts={showDrafts}
+        onSubmit={handleComposerSubmit}
+      />
+    </View>
   );
 
   const listHeader = messages.length > visibleCount ? (
@@ -4049,6 +4151,7 @@ export default function AskAssistant() {
 
       {showDrafts && describeContext ? (
         <View style={styles.drafts}>
+          <Txt variant="bodyStrong">적용할 변경 {chosen.length}/{drafts.length}</Txt>
           {drafts.map((draft) => (
             <ActionPreviewRow
               key={draft.key}
@@ -4079,6 +4182,8 @@ export default function AskAssistant() {
               label={
                 !chosen.length
                   ? '선택한 항목 없음'
+                  : chosen.length === 1 && (chosen[0].action.kind.startsWith('open_') || chosen[0].action.kind === 'search_tasks')
+                    ? '화면 열기'
                   : allDelete
                     ? `선택한 ${chosen.length}개 삭제 확인`
                     : hasDelete

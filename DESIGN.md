@@ -91,7 +91,10 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   the same canvas and cards. The habit circles wrap into more rows with a count of hidden habits and an explicit
   expand or collapse button. 습관 shows achieved counts above the daily bars. 집중 shows a tappable daily goal above
   the dial and uses the same goal picker as settings.
-- **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · ⋯) → meta line (checkbox ·
+- **AI 비서** opens from all six tabs, task and habit detail, and settings. Its first card shows the source,
+  local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
+  shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
+- **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · 에일리 · ⋯) → meta line (checkbox ·
   one `날짜 · 시간 · 반복` button that opens the date sheet, which also holds duration, alert and repeat · the priority
   flag on the right, opening the four-colour picker) → title (20 px bold) and note, link chips, then chips only for what
   is set beyond those (상위 할 일로 분리 for a subtask, 핵심, an own alert, @tags) → 하위 작업 card (`하위 작업 2/5`, a 3 dp

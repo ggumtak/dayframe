@@ -1,0 +1,102 @@
+import type { IconName } from '@/components/ui';
+import { availableScreens, SETTINGS_DOMAINS, SETTINGS_ENTRIES } from '../settings/settingsIndex.ts';
+import { hiddenTabs, TAB_ICONS, TAB_LABELS, type TabBarConfig, type TabName, visibleTabs } from '../settings/tabBar.ts';
+import { AI_ROUTES } from './routes.ts';
+
+export interface ScreenOrigin {
+  screen: string;
+  view?: string;
+  date?: string;
+  listId?: string;
+  filterId?: string;
+  /** Ordered rows are distinct from the explicit selection, even when just one item is shown. */
+  taskRows?: string[];
+  habitRows?: string[];
+  taskIds?: string[];
+  habitIds?: string[];
+}
+
+export interface GuideEntry {
+  id: string;
+  title: string;
+  icon: IconName;
+  location: string;
+  description: string;
+  route: string;
+  search?: string;
+}
+
+const guides: Record<TabName, string> = {
+  index: '상단 주간 달력에서 날짜를 고르고, 진행률 옆에서 목록·타임라인·매트릭스를 바꿔요. 시간대 옆 +로 할 일을 추가해요.',
+  inbox: '위쪽은 목록과 고정 필터, 그 아래는 오늘까지·날짜 없음·중요·하위 작업 필터예요. 항목을 길게 누르면 여러 개를 선택할 수 있어요.',
+  upcoming: '상단에서 주·월·년을 바꿔요. 달력의 날짜를 누르면 아래에 일정이 나와요. 빨간 점은 지난 일, 빈 점은 반복 예정이에요.',
+  habits: '위에서 하루 유형과 주간 달성률을 확인해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',
+  focus: '위에서 하루 목표와 뽀모도로·타이머·스톱워치를 선택해요. 시계 아래에서 시간을 정하고 할 일·습관을 연결해요. 기록은 시작 버튼 아래에 있어요.',
+  diary: '상단에서 생각일기·실수노트·깨달음을 바꿔요. 오른쪽 위 더 보기에서 날짜별 일기와 기록 관리 메뉴를 열어요.',
+};
+
+const other: GuideEntry[] = [
+  { id: 'settings', title: '설정', icon: 'settings', location: '서랍 · 오른쪽 위 톱니바퀴', description: '위쪽 검색창에서 설정 이름을 찾을 수 있어요.', route: '/settings' },
+  { id: 'search', title: '검색', icon: 'search', location: '왼쪽 위 서랍 · 목록 · 예정', description: '할 일을 검색하고 결과를 눌러 상세 화면을 열어요.', route: '/search' },
+  { id: 'completed', title: '완료한 일', icon: 'check-circle', location: '왼쪽 위 서랍', description: '완료 기록을 확인하고 할 일을 다시 열어요.', route: '/completed' },
+  { id: 'routines', title: '루틴', icon: 'play', location: '습관', description: '습관을 정해 둔 순서로 실행해요.', route: '/routines' },
+  { id: 'newHabit', title: '새 습관', icon: 'plus', location: '습관 오른쪽 위', description: '목표 횟수, 요일, 알림, 순서를 정해요.', route: '/habit/new' },
+  { id: 'habitOrder', title: '습관 순서', icon: 'sliders', location: '습관 오른쪽 위', description: '하루 유형에 맞춰 습관을 정렬해요.', route: '/habit-order' },
+  { id: 'habitOverview', title: '습관 한눈에 보기', icon: 'grid', location: '습관 → 더 보기', description: '여러 습관의 기록을 한눈에 비교해요.', route: '/habit/overview' },
+  { id: 'list', title: '하루 목록', icon: 'list', location: '할 일 → 목록', description: '시간대별로 할 일과 습관을 확인해요.', route: '/?view=list' },
+  { id: 'timeline', title: '타임라인', icon: 'clock', location: '할 일 → 타임라인', description: '시간별 일정을 봐요. 넓은 화면에서는 목록 오른쪽에 보여요.', route: '/?view=timeline' },
+  { id: 'matrix', title: '매트릭스', icon: 'grid', location: '할 일 → 매트릭스', description: '먼저·계획·오늘·나중으로 일의 순서를 정해요.', route: '/?view=matrix' },
+  { id: 'thought', title: '생각일기', icon: 'book-open', location: '일기 → 생각일기', description: '날짜별로 일기를 쓰고 주제를 추천받아요.', route: '/diary?section=thought' },
+  { id: 'mistake', title: '실수노트', icon: 'edit-3', location: '일기 → 실수노트', description: '실수와 개선 계획을 기록해요.', route: '/diary?section=mistake' },
+  { id: 'insight', title: '깨달음', icon: 'sun', location: '일기 → 깨달음', description: '깨달음과 다짐을 적고 중요한 항목을 고정해요.', route: '/diary?section=insight' },
+  { id: 'organize', title: '메모 정리', icon: 'edit-3', location: 'AI 비서', description: '긴 메모를 할 일로 나눠요.', route: AI_ROUTES.organize },
+  { id: 'plan', title: 'AI 하루 계획', icon: 'clock', location: 'AI 비서', description: '할 일을 빈 시간에 배치해요.', route: AI_ROUTES.plan },
+  { id: 'breakdown', title: '큰 일 쪼개기', icon: 'layers', location: 'AI 비서', description: '큰 할 일을 작은 단계로 나눠요.', route: AI_ROUTES.breakdown },
+  { id: 'review', title: '주간 돌아보기', icon: 'bar-chart-2', location: 'AI 비서', description: '최근 7일 기록을 요약해요.', route: AI_ROUTES.review },
+];
+
+/** Shared by the offline screen finder, model context and the route allowlist. */
+export function appGuide(config: TabBarConfig, android: boolean): GuideEntry[] {
+  const shown = visibleTabs(config);
+  const tabs: GuideEntry[] = [...shown, ...hiddenTabs(config)].map((id, index) => ({
+    id, title: TAB_LABELS[id], icon: TAB_ICONS[id], description: guides[id],
+    location: index < shown.length ? '하단 ' + (index + 1) + '번째' : '숨긴 탭 · 설정에서 열기',
+    route: id === 'index' ? '/' : '/' + id,
+  }));
+  return [...tabs, ...other, ...availableScreens(android).map(screen => {
+    const domain = SETTINGS_DOMAINS.find(d => d.id === screen.domain);
+    const entries = SETTINGS_ENTRIES.filter(e => e.screen === screen.id && (android || !e.androidOnly));
+    return {
+      id: 'settings.' + screen.id, title: screen.title, icon: screen.icon, route: screen.route,
+      location: '설정 → ' + (domain?.title ?? '프로필'),
+      description: entries.map(entry => entry.label).join(' · ') || screen.title,
+      search: [...screen.keywords, ...entries.flatMap(entry => entry.keywords ?? [])].join(' '),
+    };
+  })];
+}
+
+export function screenTitle(id: string, guide: readonly GuideEntry[]): string {
+  return guide.find(entry => entry.id === id)?.title
+    ?? (id === 'taskDetail' ? '할 일 상세' : id === 'habitDetail' ? '습관 상세' : 'Dayframe');
+}
+
+export function guideMatches(guide: readonly GuideEntry[], query: string): GuideEntry[] {
+  const compact = (s: string) => s.toLowerCase().replace(/\s/g, '');
+  const q = compact(query);
+  if (!q) return [...guide];
+  const rank = (entry: GuideEntry) => compact(entry.title) === q ? 0 : compact(entry.title).includes(q) ? 1
+    : compact(entry.search ?? '').includes(q) ? 2 : 3;
+  return guide.filter(entry => compact([entry.title, entry.location, entry.description, entry.search].join(' ')).includes(q))
+    .sort((a, b) => rank(a) - rank(b));
+}
+
+export function guidePrompt(guide: readonly GuideEntry[]): string {
+  return guide.map(entry => entry.id + ' | ' + entry.title + ' | ' + entry.location + ' | ' + entry.description).join('\n');
+}
+
+export function guideRoute(entry: GuideEntry, date?: string): string {
+  let route = entry.route;
+  if (date && entry.id === 'upcoming') route += '?view=month&date=' + date;
+  if (date && entry.id === 'thought') route += '&date=' + date;
+  return route.includes('?') ? route + '&at=' + Date.now() : route;
+}

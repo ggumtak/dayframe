@@ -17,6 +17,7 @@ import { type ThoughtDiaryActions, ThoughtDiaryView } from '@/features/diary/Tho
 import { InsightView } from '@/features/insights/InsightView';
 import { INSIGHT_KIND_LABEL, sortInsights } from '@/features/insights/model';
 import { insights } from '@/features/insights/store';
+import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -142,6 +143,8 @@ export default function DiaryTab() {
   const activeDateIso = pinnedDateIso ?? todayIso;
   const isViewingToday = activeDateIso === todayIso;
   const targetDiaryDateIso = visibleDateIso ?? activeDateIso;
+  useAssistantSource(isFocused, { screen: 'diary', view: SECTION_OPTIONS.find(item => item.value === activeSection)?.label,
+    date: activeSection === 'thought' ? targetDiaryDateIso : activeSection === 'mistake' ? (pinnedWeekSatIso ?? currentWeekSatIso) : undefined });
   const activeWeekSatIso = pinnedWeekSatIso ?? currentWeekSatIso;
   const isViewingCurrentWeek = activeWeekSatIso === currentWeekSatIso;
 
@@ -260,6 +263,7 @@ export default function DiaryTab() {
         title="일기"
         right={(
           <View style={styles.headerActions}>
+            <AssistantButton onOpen={() => { thoughtActionsRef.current?.flush(); mistakeFlushRef.current?.(); }} />
             {menuHasItems ? (
               <IconButton
                 name="more-horizontal"

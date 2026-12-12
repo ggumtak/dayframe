@@ -91,6 +91,16 @@ export function removeDiaryEntry(date: string): void {
   diaryStore.set((prev) => deleteDiaryEntry(prev, date));
 }
 
+/** A command undo must never overwrite more recent edits or lose a conflict copy. */
+export function restoreDeletedDiary(entry: DiaryMap[string]): void {
+  diaryStore.set(prev => prev[entry.date] ? prev : { ...prev, [entry.date]: entry });
+}
+
+/** The last mistake in a week can carry a review. Restore both, only if no further change was made. */
+export function restoreMistakeChange(before: MistakeStoreState, after: MistakeStoreState): void {
+  mistakeStore.set(current => current === after ? before : current);
+}
+
 export function clearDiaryOtherTexts(date: string, index?: number): void {
   diaryStore.set((prev) => clearDiaryOtherTextsInMap(prev, date, index));
 }

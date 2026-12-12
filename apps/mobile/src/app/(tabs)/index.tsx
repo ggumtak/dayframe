@@ -1,3 +1,4 @@
+import { useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -544,6 +545,13 @@ export default function Today() {
     setPlanning(true);
   }, []);
 
+  useAssistantSource(isFocused, {
+    screen: 'index', date: dayIso,
+    view: [mainView, mainView === 'list' ? timeTab : '', twoPane ? '목록과 타임라인 나란히' : ''].filter(Boolean).join(' · '),
+    taskIds: [...(selectedIds ?? [])],
+    taskRows: mainView === 'list' ? visibleListTasks.slice(0, 80).map(taskId) : undefined,
+    habitRows: mainView === 'list' && prefs.todayHabitsPosition !== 'hidden' ? slotHabits.slice(0, 80).map(habit => habit.id) : undefined,
+  });
   const openAssistant = () => router.push(AI_ROUTES.hub);
   const openSettings = () => router.push('/settings');
   const openMenu = useCallback(() => {

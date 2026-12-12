@@ -2,6 +2,7 @@ import { getPreference, useParsedPreference, writePreference } from './accountPr
 import { parseTabBar, type TabBarConfig } from './tabBar';
 
 const KEY = 'dayframe-tab-bar-v1';
+export const getTabBarConfig = () => parseTabBar(getPreference(KEY));
 export function setTabBarConfig(next: TabBarConfig): void {
   const old = parseTabBar(getPreference(KEY));
   const patch = Object.fromEntries((['order', 'hidden'] as const)

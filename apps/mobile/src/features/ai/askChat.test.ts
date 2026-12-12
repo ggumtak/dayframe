@@ -34,6 +34,19 @@ function msg(id: string, at: number, role: 'user' | 'assistant', text: string, s
   return status ? { id, at, role, text, status } : { id, at, role, text };
 }
 
+test('a reply with one-time record context stays marked after persistence and merge', () => {
+  const state = createInitialAskChatState(100);
+  const original = createInitialAskChatState(100);
+  const message: ChatMessage = { id: 'private', role: 'assistant', at: 120, text: '기록 분석', localOnly: true };
+  state.rooms[0].messages.push(message);
+  original.rooms[0].messages.push({ ...message, localOnly: undefined });
+  assert.equal(askChatStateEquals(original, state), false);
+  const stored = parseAskChatState(JSON.stringify(state));
+  assert.equal(stored.rooms[0].messages[0].localOnly, true);
+  const merged = mergeAskChatState(createInitialAskChatState(0), stored);
+  assert.equal(merged.rooms[0].messages[0].localOnly, true);
+});
+
 function room(id: string, updatedAt: number, messages: ChatMessage[], title = DEFAULT_ROOM_TITLE, createdAt = updatedAt): ChatRoom {
   return { id, title, createdAt, updatedAt, messages };
 }

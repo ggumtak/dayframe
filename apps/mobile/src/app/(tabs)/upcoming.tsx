@@ -1,3 +1,4 @@
+import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, type ScrollViewInstance, StyleSheet, View } from 'react-native';
@@ -300,6 +301,12 @@ export default function Upcoming() {
   }, [view, monthListed, monthDays]);
 
   const activeVisibleTasks = view === 'week' ? weekVisibleTasks : view === 'month' ? monthVisibleTasks : [];
+  useAssistantSource(isFocused, {
+    screen: 'upcoming', date: (view === 'week' ? picked : view === 'month' ? monthDay : null) ?? undefined,
+    view: view === 'week' ? '주 ' + weekStartDay.toString() + ' ~ ' + weekLastDay.toString()
+      : view === 'month' ? '월 ' + shownMonth : '년 ' + (yearShown ?? now.year),
+    taskIds: [...(selection.selectedIds ?? [])], taskRows: activeVisibleTasks.slice(0, 80).map(taskIdOf),
+  });
   const canSelect = selecting || (
     view !== 'year' && (activeVisibleTasks.length > 0 || (view === 'week' && weekOffset === 0 && !selected && overdue.length > 0))
   );
@@ -523,6 +530,7 @@ export default function Upcoming() {
         menu title="예정"
         right={(
           <View style={styles.headerActions}>
+            <AssistantButton />
             {!selecting ? <QuickAddHeaderButton /> : null}
             <IconButton name="search" label="검색" onPress={() => router.push('/search')} color={colors.textMuted} />
             <IconButton

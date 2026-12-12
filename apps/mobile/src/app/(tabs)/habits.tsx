@@ -35,6 +35,7 @@ import { habitGroups, habitTimeGroup, placeHabits } from '@/features/habits/layo
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
 import { habitDayStatus, type HabitKindFilter, habitsTabView, scheduledOn, weekdaysLabel } from '@/features/habits/schedule';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
+import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { useFocusPrefs } from '@/features/focus/prefs';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
@@ -527,6 +528,10 @@ export default function Habits() {
     () => (showArchived ? [...orderedHabits, ...resting, ...archived] : [...orderedHabits, ...resting]),
     [showArchived, orderedHabits, resting, archived],
   );
+  useAssistantSource(isFocused, {
+    screen: 'habits', view: kindFilter, date: selectedDayKey ?? todayKey, habitIds: [...(selectedHabitIds ?? [])],
+    habitRows: visibleSelectableHabits.slice(0, 80).map(habit => habit.id),
+  });
   const selectedHabits = useMemo(() => {
     if (!selectedHabitIds) return [];
     const out: Habit[] = [];
@@ -701,11 +706,12 @@ export default function Habits() {
         )}
         right={(
           <View style={styles.headerActions}>
+            <AssistantButton />
             {!selecting ? (
               <Pressable accessibilityRole="button" accessibilityLabel="습관 추가" onPress={() => router.push('/habit/new')}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 6, opacity: pressed ? 0.6 : 1 })}>
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', minHeight: 44, minWidth: 40, justifyContent: 'center', paddingHorizontal: 6, opacity: pressed ? 0.6 : 1 })}>
                 <Icon name="plus" size={16} color={colors.accentText} />
-                <Txt variant="smallStrong" tone="accent">새 습관</Txt>
+                {width / Math.max(1, fontScale) >= 405 ? <Txt variant="smallStrong" tone="accent">새 습관</Txt> : null}
               </Pressable>
             ) : null}
             {placed.length > 1 ? (

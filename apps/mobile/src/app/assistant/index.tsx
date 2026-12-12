@@ -1,9 +1,9 @@
 import { router } from 'expo-router';
 import { memo, useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
-import { Icon, IconButton, type IconName, safeBack, SectionCard, Txt } from '@/components/ui';
+import { Card, Chip, Icon, IconButton, type IconName, safeBack, SectionCard, Txt } from '@/components/ui';
 import {
   askChat,
   type ChatMessageStatus,
@@ -18,6 +18,10 @@ import {
   useAskGlobalSummary,
   useAskRoomRuntime,
 } from '@/features/ai/askRuntime';
+import { appGuide, screenTitle, type ScreenOrigin } from '@/features/ai/appGuide';
+import { assistantSource, useAssistantSource } from '@/features/ai/assistantSource';
+import { ScreenFinder } from '@/features/ai/ScreenFinder';
+import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { AiScreen } from '@/features/ai/components';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
@@ -39,7 +43,7 @@ const SHORTCUT_ROUTES = [AI_ROUTES.ask, ...TOOLS.map((tool) => tool.route)] as c
 
 const ROOM_STATUS_LABEL: Record<ChatMessageStatus, string> = {
   applied: '적용됨',
-  pending: '대기 중',
+  pending: '이전 제안',
   undone: '취소됨',
 };
 
@@ -57,8 +61,20 @@ function lastAssistantStatus(room: ChatRoom): ChatMessageStatus | null {
   return null;
 }
 
-/** Isolated quick-prompt input so typing never re-renders the hub's room cards or tool list. */
-const HubPromptBar = memo(function HubPromptBar() {
+function contextExample(source: ScreenOrigin): [string, string] {
+  if (source.taskIds?.length) return ['선택한 일 변경', '선택한 할 일을 내일로 옮겨 줘'];
+  if (source.habitIds?.length) return ['습관 수정', '선택한 습관의 알림을 오전 8시로 바꿔 줘'];
+  switch (source.screen) {
+    case 'diary': return ['일기 쓰기', (source.date ?? '오늘') + ' 생각일기에 이어서 적어 줘. '];
+    case 'focus': return ['목표 바꾸기', '하루 집중 목표를 90분으로 바꿔 줘'];
+    case 'habits': return ['습관 추가', '저녁에 산책 20분 습관을 추가해 줘'];
+    case 'inbox': return ['목록 정리', '지금 보고 있던 목록에서 급한 일부터 정리해 줘'];
+    case 'upcoming': return ['일정 확인', '보고 있던 기간의 일정을 요약해 줘'];
+    default: return ['하루 정리', (source.date ?? '오늘') + ' 남은 일과 습관을 추천 순서대로 정리해 줘'];
+  }
+}
+
+const HubPromptBar = memo(function HubPromptBar({ source, busy }: { source: ScreenOrigin; busy: boolean }) {
   const { colors } = useTheme();
   const [prompt, setPrompt] = useState('');
 
@@ -68,39 +84,47 @@ const HubPromptBar = memo(function HubPromptBar() {
       router.push(AI_ROUTES.ask);
       return;
     }
+    if (busy) createChatRoom();
     setPrompt('');
     hubSubmitSeq += 1;
     router.push(`${AI_ROUTES.ask}?prompt=${encodeURIComponent(trimmed)}&submit=1&req=${hubSubmitSeq}` as never);
-  }, [prompt]);
+  }, [prompt, busy]);
 
+  const [label, example] = contextExample(source);
   return (
-    <View style={[styles.promptBar, { backgroundColor: colors.surfaceMuted }]}>
-      <AiIcon size={18} color={colors.accentText} />
-      <TextInput
-        value={prompt}
-        onChangeText={setPrompt}
-        placeholder="무엇을 도와드릴까요?"
-        placeholderTextColor={colors.textFaint}
-        accessibilityLabel="무엇을 도와드릴까요?"
-        returnKeyType="send"
-        onSubmitEditing={submitPrompt}
-        style={[styles.promptInput, { color: colors.text, fontFamily }]}
-      />
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="자유 부탁"
-        onPress={submitPrompt}
-        style={({ pressed }) => [
-          styles.sendBtn,
-          { backgroundColor: colors.accent, opacity: pressed ? 0.85 : 1 },
-        ]}>
-        <Icon name="arrow-up" size={16} color={colors.onAccent} />
-      </Pressable>
-    </View>
+    <>
+      <View style={[styles.promptBar, { backgroundColor: colors.surfaceMuted }]}>
+        <TextInput
+          value={prompt}
+          onChangeText={setPrompt}
+          placeholder={busy ? '새 대화로 요청하기' : '무엇을 도와드릴까요?'}
+          multiline submitBehavior="submit"
+          placeholderTextColor={colors.textFaint}
+          accessibilityLabel="무엇을 도와드릴까요?"
+          returnKeyType="send"
+          onSubmitEditing={submitPrompt}
+          style={[styles.promptInput, { color: colors.text, fontFamily }]}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="자유 부탁"
+          onPress={submitPrompt}
+          style={({ pressed }) => [
+            styles.sendBtn,
+            { backgroundColor: colors.accent, opacity: pressed ? 0.85 : 1 },
+          ]}>
+          <Icon name={prompt.trim() ? 'arrow-up' : 'message-circle'} size={19} color={colors.onAccent} />
+        </Pressable>
+      </View>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.xs }}>
+        <Chip label="화면 안내" onPress={() => setPrompt('방금 보던 화면에서 무엇을 어디서 할 수 있어?')} />
+        <Chip label={label} onPress={() => setPrompt(example)} />
+        <Chip label="집중 시작" onPress={() => setPrompt('25분 집중 타이머 시작해 줘')} />
+      </View>
+    </>
   );
 });
 
-/** One tool: its icon, name, and quiet right-side tag (or live background progress), a hairline under it. */
 const ToolRow = memo(function ToolRow({
   icon,
   name,
@@ -121,18 +145,20 @@ const ToolRow = memo(function ToolRow({
       accessibilityLabel={name}
       accessibilityHint={running ? '진행 중' : tag}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, { borderBottomColor: colors.border }, pressed && { backgroundColor: colors.surfaceMuted }]}>
-      <Icon name={icon} size={18} color={running ? colors.accentText : colors.textMuted} />
-      <Txt variant="body" numberOfLines={1} style={{ flex: 1 }}>{name}</Txt>
+      style={({ pressed }) => [styles.tool, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
+      <View style={styles.roomTitleLine}>
+        <Icon name={icon} size={19} color={colors.accentText} />
+        <Icon name="arrow-up-right" size={14} color={colors.textFaint} />
+      </View>
+      <Txt variant="bodyStrong">{name}</Txt>
       {running ? (
         <View style={styles.runningBadge}>
           <ActivityIndicator size="small" color={colors.accent} />
           <Txt variant="small" tone="accent" numberOfLines={1}>진행 중…</Txt>
         </View>
       ) : (
-        <Txt variant="small" tone="faint" numberOfLines={1}>{tag}</Txt>
+        <Txt variant="small" tone="muted">{tag}</Txt>
       )}
-      <Icon name="chevron-right" size={16} color={colors.textFaint} />
     </Pressable>
   );
 });
@@ -156,7 +182,7 @@ const ChatRoomEntry = memo(function ChatRoomEntry({
   onOpen: (roomId: string) => void;
 }) {
   const { colors } = useTheme();
-  const title = room.messages.length === 0 && room.title === DEFAULT_ROOM_TITLE ? '채팅방 열기' : room.title;
+  const title = room.messages.length === 0 && room.title === DEFAULT_ROOM_TITLE ? '대화 시작하기' : room.title;
   const lastMsg = room.messages.at(-1);
   const status = lastAssistantStatus(room);
 
@@ -180,12 +206,12 @@ const ChatRoomEntry = memo(function ChatRoomEntry({
     ? (pendingPrompt ? collapsePreview(pendingPrompt) : '답변을 준비하고 있어요')
     : lastMsg
       ? collapsePreview(lastMsg.text)
-      : '이전 요청과 적용 결과를 확인할 수 있어요';
+      : '할 일 수정 · 탭 정리 · 집중 시작';
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={title === '채팅방 열기' ? '자유 부탁 채팅방 열기' : `${title} 채팅방 열기`}
+      accessibilityLabel={title === '대화 시작하기' ? '자유 부탁 채팅방 열기' : `${title} 채팅방 열기`}
       onPress={() => onOpen(room.id)}
       style={({ pressed }) => [
         styles.roomRow,
@@ -227,6 +253,12 @@ export default function AssistantHub() {
   const isFocused = useScreenFocused();
   const { ready, hasKey } = useAiKeyStatus();
 
+  const tabBar = useTabBarConfig();
+  const guide = useMemo(() => appGuide(tabBar, Platform.OS === 'android'), [tabBar]);
+  const [source] = useState(assistantSource);
+  useAssistantSource(isFocused, source);
+  const selectionCount = (source.taskIds?.length ?? 0) + (source.habitIds?.length ?? 0);
+  const screen = guide.find(entry => entry.id === source.screen);
   const chatState = askChat.useValue();
   const activeRoom = getActiveRoom(chatState);
   const askSummary = useAskGlobalSummary();
@@ -294,81 +326,83 @@ export default function AssistantHub() {
     <AiScreen
       title="AI 비서"
       right={<IconButton name="settings" label="AI 비서 설정" onPress={() => router.push(AI_ROUTES.key)} color={colors.textMuted} />}>
-      {!ready ? (
-        <View accessible={false} style={[styles.promptBar, { backgroundColor: colors.surfaceMuted, opacity: 0.5 }]} />
-      ) : !hasKey ? (
-        <>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="먼저 키를 저장해 주세요"
-            accessibilityHint="Anthropic API 키 필요"
-            onPress={() => router.push(AI_ROUTES.key)}
-            style={({ pressed }) => [styles.row, { borderBottomColor: colors.border }, pressed && { backgroundColor: colors.surfaceMuted }]}>
-            <Icon name="key" size={18} color={colors.accentText} />
-            <Txt variant="body" tone="accent" style={{ flex: 1 }}>먼저 키를 저장해 주세요</Txt>
-            <Icon name="chevron-right" size={16} color={colors.textFaint} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="자유 부탁"
-            onPress={() => router.push(AI_ROUTES.ask)}
-            style={({ pressed }) => [styles.row, { borderBottomColor: colors.border }, pressed && { backgroundColor: colors.surfaceMuted }]}>
-            <AiIcon size={18} color={colors.textMuted} />
-            <Txt variant="body" style={{ flex: 1 }}>자유 부탁</Txt>
-            <Icon name="chevron-right" size={16} color={colors.textFaint} />
-          </Pressable>
-        </>
-      ) : (
-        <>
-          <HubPromptBar />
-
-          <SectionCard
-            flush
-            title="자유 부탁 채팅방"
-            count={chatState.rooms.length > 1 ? chatState.rooms.length : undefined}
-            action={(
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="새 대화"
-                hitSlop={8}
-                onPress={startNewRoom}
-                style={({ pressed }) => [styles.newRoomBtn, pressed && { opacity: 0.65 }]}>
-                <Icon name="plus" size={14} color={colors.accentText} />
-                <Txt variant="smallStrong" tone="accent">새 대화</Txt>
-              </Pressable>
-            )}>
-            {recentRooms.map((room, index) => {
-              const roomState = room.id === activeRoom.id ? activeRuntime : getAskRoomRuntime(room.id);
-              const isRunning = roomState.status === 'loading' || askSummary.runningRoomIds.includes(room.id);
-              const pendingDraftCount = roomState.drafts?.length ?? 0;
-              const isLastRow = index === recentRooms.length - 1 && chatState.rooms.length <= 3;
-              return (
-                <ChatRoomEntry
-                  key={room.id}
-                  room={room}
-                  isActive={room.id === activeRoom.id}
-                  isLast={isLastRow}
-                  isRunning={isRunning}
-                  pendingDraftCount={pendingDraftCount}
-                  pendingPrompt={roomState.pendingPrompt}
-                  onOpen={openRoom} />
-              );
-            })}
-            {chatState.rooms.length > 3 ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`전체 대화 ${chatState.rooms.length}개 보기`}
-                onPress={() => router.push(AI_ROUTES.ask)}
-                style={({ pressed }) => [styles.moreRoomsRow, pressed && { backgroundColor: colors.surfaceMuted }]}>
-                <Txt variant="small" tone="accent">전체 대화 보기 ({chatState.rooms.length}개)</Txt>
-                <Icon name="chevron-right" size={14} color={colors.accentText} />
-              </Pressable>
-            ) : null}
-          </SectionCard>
-        </>
-      )}
-
-      <View>
+      <Card style={{ gap: space.md }}>
+        <View style={styles.roomTitleLine}>
+          <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center', flex: 1 }}>
+            <View style={{ backgroundColor: colors.accentSoft, padding: space.sm, borderRadius: radius.md }}>
+              <AiIcon size={23} color={colors.accentText} />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Txt variant="bodyStrong">에일리</Txt>
+              <Txt variant="meta" tone="muted" numberOfLines={2}>
+                {[screenTitle(source.screen, guide), source.date, selectionCount ? selectionCount + '개 선택' : null].filter(Boolean).join(' · ')}
+              </Txt>
+            </View>
+          </View>
+          <ScreenFinder guide={guide} />
+        </View>
+        {!ready ? <ActivityIndicator color={colors.accent} /> : hasKey ? (
+          <HubPromptBar source={source} busy={activeRuntime.status === 'loading' || !!activeRuntime.drafts?.length} />
+        ) : (
+          <>
+            <Txt variant="small" tone="muted">{screen?.description ?? '화면 찾기에서 탭별 기능과 설정 위치를 확인할 수 있어요.'}</Txt>
+            <Pressable accessibilityRole="button" accessibilityLabel="먼저 키를 저장해 주세요" accessibilityHint="Anthropic API 키로 AI 비서 연결"
+              onPress={() => router.push(AI_ROUTES.key)}
+              style={({ pressed }) => [styles.keyButton, { backgroundColor: colors.accent, opacity: pressed ? 0.7 : 1 }]}>
+              <Icon name="key" size={16} color={colors.onAccent} />
+              <Txt variant="bodyStrong" style={{ color: colors.onAccent }}>AI 비서 연결하기</Txt>
+            </Pressable>
+            <Txt variant="meta" tone="muted">대화와 AI 도구에는 Anthropic API 키가 필요해요.</Txt>
+          </>
+        )}
+      </Card>
+      {ready && hasKey ? (
+        <SectionCard
+          flush
+          title="최근 대화"
+          count={chatState.rooms.length > 1 ? chatState.rooms.length : undefined}
+          action={(
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="새 대화"
+              hitSlop={8}
+              onPress={startNewRoom}
+              style={({ pressed }) => [styles.newRoomBtn, pressed && { opacity: 0.65 }]}>
+              <Icon name="plus" size={14} color={colors.accentText} />
+              <Txt variant="smallStrong" tone="accent">새 대화</Txt>
+            </Pressable>
+          )}>
+          {recentRooms.map((room, index) => {
+            const roomState = room.id === activeRoom.id ? activeRuntime : getAskRoomRuntime(room.id);
+            const isRunning = roomState.status === 'loading' || askSummary.runningRoomIds.includes(room.id);
+            const pendingDraftCount = roomState.drafts?.length ?? 0;
+            const isLastRow = index === recentRooms.length - 1 && chatState.rooms.length <= 3;
+            return (
+              <ChatRoomEntry
+                key={room.id}
+                room={room}
+                isActive={room.id === activeRoom.id}
+                isLast={isLastRow}
+                isRunning={isRunning}
+                pendingDraftCount={pendingDraftCount}
+                pendingPrompt={roomState.pendingPrompt}
+                onOpen={openRoom} />
+            );
+          })}
+          {chatState.rooms.length > 3 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`전체 대화 ${chatState.rooms.length}개 보기`}
+              onPress={() => router.push((AI_ROUTES.ask + '?manage=1') as never)}
+              style={({ pressed }) => [styles.moreRoomsRow, pressed && { backgroundColor: colors.surfaceMuted }]}>
+              <Txt variant="small" tone="accent">전체 대화 보기 ({chatState.rooms.length}개)</Txt>
+              <Icon name="chevron-right" size={14} color={colors.accentText} />
+            </Pressable>
+          ) : null}
+        </SectionCard>
+      ) : null}
+      <Txt variant="section" accessibilityRole="header" style={{ marginTop: space.xs }}>AI 도구</Txt>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
         {TOOLS.map((tool) => (
           <ToolRow
             key={tool.route}
@@ -385,14 +419,9 @@ export default function AssistantHub() {
 }
 
 const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.md,
-    minHeight: 52,
-    paddingHorizontal: space.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
+  keyButton: { minHeight: 48, borderRadius: radius.lg, gap: space.sm, flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
+  tool: { minWidth: '45%', flexBasis: 0, flexGrow: 1, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth,
+    padding: space.lg, gap: space.xs },
   runningBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -410,12 +439,14 @@ const styles = StyleSheet.create({
   },
   promptInput: {
     flex: 1,
-    fontSize: 15,
+    fontSize: 16,
+    lineHeight: 22,
+    maxHeight: 106,
     paddingVertical: 6,
   },
   sendBtn: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -446,6 +477,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   roomTitleLine: {
+    justifyContent: 'space-between',
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,

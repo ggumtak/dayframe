@@ -1,3 +1,4 @@
+import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Children, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -772,6 +773,11 @@ export default function Inbox() {
     return tasks;
   }, [allProjectGroups, collapsedSections, hasSections, projectSections, selectedIds, tasks, tasksBySection, unsectionedTasks]);
 
+  useAssistantSource(isFocused, {
+    screen: 'inbox', view: [title, filterOptions.find(item => item.value === listFilter)?.label, sortLabels[sort]].join(' · '),
+    listId: selected?.id, filterId: activeSavedFilter?.id, taskIds: [...(selectedIds ?? [])],
+    taskRows: visibleTasks.slice(0, 80).map(taskIdOf),
+  });
   const scopeOrder = useMemo<Scope[]>(
     () => ['all', 'inbox', ...orderedProjects.map((p) => p.id), ...pinnedViews.map((v) => VIEW_PREFIX + v.id)],
     [orderedProjects, pinnedViews],
@@ -909,6 +915,7 @@ export default function Inbox() {
         menu title={title}
         right={(
           <View style={styles.headerActions}>
+            <AssistantButton />
             <IconButton name="search" label="검색" onPress={() => router.push('/search')} color={colors.textMuted} />
             <IconButton
               name="more-horizontal" label="더 보기"

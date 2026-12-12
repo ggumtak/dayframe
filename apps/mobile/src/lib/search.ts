@@ -63,6 +63,17 @@ export type SearchDueFilter = 'today' | 'overdue' | 'week' | 'none';
 
 export type QuickFilterKey = 'overdue' | 'today' | 'week' | 'p1' | 'repeating' | 'checklist' | 'stale' | 'unscheduled';
 
+export const QUICK_FILTER_LABELS: Record<QuickFilterKey, string> = {
+  overdue: '기한 지남',
+  today: '오늘',
+  week: '이번 주',
+  p1: '우선순위 높음',
+  repeating: '반복',
+  checklist: '체크리스트',
+  stale: '미룬 일',
+  unscheduled: '날짜 없음',
+};
+
 export const QUICK_FILTER_KEYS: readonly QuickFilterKey[] = [
   'overdue', 'today', 'week', 'p1', 'repeating', 'checklist', 'stale', 'unscheduled',
 ];

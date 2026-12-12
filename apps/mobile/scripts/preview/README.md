@@ -113,6 +113,9 @@ request that sends `fallbacks` (the client then retries once without it). The ru
 each mocked request (model, effort, max_tokens, betas). The web build keeps the key in memory only, so shots save
 it through the UI and move on by tapping instead of reloading.
 
+The `ai-from-focus`, `ai-find-screen`, `ai-change-tabs`, `ai-tabs-applied` and `ai-focus-preview` cases cover
+the entry context, offline screen directory, and the boundary between a proposed change and its application.
+
 ## Web render vs. Android
 
 The web export runs the same screens and data code, but some things differ or are missing:

@@ -22,6 +22,7 @@ import { AiBreakdownSheet } from '@/features/ai';
 import { copyTasksToClipboard } from '@/features/clipboard/itemClipboard';
 import { orderProjects } from '@/features/drawer/model';
 import { useDrawerOpen } from '@/features/drawer/store';
+import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { parseChecklistLines } from '@/features/quick-add/suggest';
 import { reminderSummary } from '@/features/reminders/lead';
@@ -316,6 +317,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
     };
   }, []);
   const isFocused = useScreenFocused();
+  useAssistantSource(isFocused, { screen: 'taskDetail', taskIds: [task.id], view: '할 일 상세 · 상단 목록 / 제목 / 일정 / 메모 / 하위 작업 / 아래 도구' });
   useScreenContext('task-detail', isFocused);
   const { blurActiveInput } = useKeyboard();
   const personalPrefs = usePersonalPrefs();
@@ -1016,6 +1018,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
           </Pressable>
         )}
         <View style={{ flex: 1 }} />
+        <AssistantButton onOpen={flushEdits} />
         <IconButton name="more-horizontal" label="더 보기" color={colors.textMuted} onPress={openMoreMenu} />
       </View>
 
