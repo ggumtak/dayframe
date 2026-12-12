@@ -38,12 +38,12 @@ function ToastKeyboardTracker({ onHeight }: { onHeight: (height: number) => void
 
 type ActiveToast = NonNullable<ReturnType<typeof getToastSnapshot>['toast']>;
 
-function ToastCard({ toast }: { toast: ActiveToast }) {
+function ToastCard({ toast, carried }: { toast: ActiveToast; carried?: boolean }) {
   const { colors, isDark } = useTheme();
   const { reduced } = useMotion();
   const isError = toast.tone === 'error';
   const { completionEffect } = usePersonalPrefs();
-  const cheer = toast.cheer && !isError && completionEffect === 'ailey';
+  const cheer = toast.cheer && !carried && !isError && completionEffect === 'ailey';
   // One neutral, inverted toast for every message; an error adds only a small red icon, never a red fill.
   const background = isDark ? colors.surfaceElevated : colors.text;
   const foreground = isDark ? colors.text : colors.background;
@@ -145,11 +145,13 @@ function ToastCard({ toast }: { toast: ActiveToast }) {
  * open Sheet), so a toast is never hidden under a sheet and never shows twice.
  */
 export function ToastHost({
+  inSheet = false,
   bottomOffset = 0,
   bottomInset = 0,
   rightInset = 0,
   leftInset = 0,
 }: {
+  inSheet?: boolean;
   bottomOffset?: number;
   bottomInset?: number;
   rightInset?: number;
@@ -162,16 +164,20 @@ export function ToastHost({
   useEffect(() => registerToastHost(hostId), [hostId]);
 
   const toast = snapshot.hostId === hostId ? snapshot.toast : null;
+  // Keep a pending undo above the sheet, out of the way of its last row and action buttons.
+  const inline = inSheet && snapshot.carried && toast?.cheer;
   const bottom = Math.max(insets.bottom + bottomOffset + bottomInset, keyboardHeight) + space.lg;
 
   return (
     <View
       pointerEvents="box-none"
-      style={[styles.wrap, { bottom, left: space.lg + leftInset, right: space.lg + rightInset }]}>
+      style={inline
+        ? [styles.aboveSheet, { paddingTop: insets.top + space.xs }]
+        : [styles.wrap, inSheet && { zIndex: 1 }, { bottom, left: space.lg + leftInset, right: space.lg + rightInset }]}>
       {toast ? (
         <>
           <ToastKeyboardTracker onHeight={setKeyboardHeight} />
-          <ToastCard key={toast.id} toast={toast} />
+          <ToastCard key={toast.id} toast={toast} carried={snapshot.carried} />
         </>
       ) : null}
     </View>
@@ -179,6 +185,7 @@ export function ToastHost({
 }
 
 const styles = StyleSheet.create({
+  aboveSheet: { alignItems: 'center', paddingHorizontal: space.lg, paddingBottom: space.sm },
   wrap: { position: 'absolute', left: space.lg, right: space.lg, alignItems: 'center' },
   toastOuter: { maxWidth: 520, width: '100%' },
   toast: {
