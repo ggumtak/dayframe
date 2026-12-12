@@ -15,6 +15,8 @@ import { TodayList, type TodayListEntry } from '@/features/today/TodayList';
 import type { Habit, Task } from '@/lib/shared';
 import { CARD_GAP, useTheme } from '@/theme';
 
+import { TransferCheck } from './TransferCheck';
+
 // Smoke-test builds only (EXPO_PUBLIC_SELF_CHECK=1; the root layout leaves this module out of every other build).
 // `adb shell am start -d dayframe:///self-check-drag?run=N` opens the production rows of 오늘 with sample tasks and
 // habits, inside the app's own root (gesture root, key scope, providers, stack); .github/scripts/android-smoke-test.sh then drives them with real touches and reads these lines.
@@ -53,6 +55,9 @@ export function DragCheckScreen() {
   const { run } = useLocalSearchParams<{ run?: string }>();
   if (run === 'bucket' || run === 'bucket2') {
     return <BucketList key={run} owner={'self-check-' + run} />;
+  }
+  if (run === 'transfer-export' || run === 'transfer-import' || run === 'transfer-restart' || run === 'transfer-rows') {
+    return <TransferCheck key={run} step={run} task={TASKS[0]} habit={HABITS[0]} />;
   }
   if (run === 'completion') return <CompletionCheck />;
   const runNumber = Number(run ?? 0) || 0;

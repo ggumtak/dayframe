@@ -6,9 +6,10 @@ set -euo pipefail
 apk="$1"
 out="${2:-smoke}"
 package="com.ggumtak.dayframe"
-# The release comparison is opt-in and runs only on this PR's disposable AVDs.
+# The release comparison is opt-in and runs only on these PRs' disposable AVDs.
 upgrade=false
-if [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_HEAD_REF:-}" == feat/today-release-check ]]; then
+if [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == pull_request &&
+      ( "${GITHUB_HEAD_REF:-}" == feat/today-release-check || "${GITHUB_HEAD_REF:-}" == feat/bucket-sync-transfer ) ]]; then
   upgrade=true
   python3 -u .github/scripts/android-upgrade-check.py before "$out" "$apk"
 fi

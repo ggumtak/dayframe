@@ -1,11 +1,13 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { useMemo, useSyncExternalStore } from 'react';
+import { skipToken, useMutation, useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
+import { type CompletionArchive, historyKey, withArchivedDay } from '@/features/backup/offlineHistory';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { completionDismissKey, useDismissedCompletions } from '@/features/tasks/dismissedCompletions';
 import { api, ApiFailure, rejectsField } from '@/lib/api';
 import { deviceTimeZone, logicalDayStart, logicalToday, parsedDue, sameInstant, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
+import { showToast } from '@/lib/toast';
 import {
   movedOccurrenceSlot, nextOccurrence, occurrenceFloor, type Project, type Section, type SectionInput, type SectionPatch,
   type CompleteTaskInput, type Tag, type Task, type TaskCompletion, type TaskInput, type TaskPatch, type TaskTag, type User,
@@ -608,12 +610,13 @@ export function useDoneOn(isoDate?: string): DoneToday[] {
     meta: { persist: false },
     enabled: !ahead,
   });
+  const completions = useWithArchivedCompletions(data, startMs, endMs);
   return useMemo(() => {
     void version;
     const current = new Map((open ?? []).map((task) => [task.id, task]));
     const seen = new Set<string>();
     const list: DoneToday[] = [];
-    for (const completion of ahead ? [] : data ?? []) {
+    for (const completion of ahead ? [] : completions) {
       const completedMs = Date.parse(completion.completed_at);
       if (completedMs < startMs || completedMs >= endMs) continue;
       if (hiddenIds.has(completion.task.id)) continue;
@@ -627,7 +630,21 @@ export function useDoneOn(isoDate?: string): DoneToday[] {
       seen.add(completion.task.id);
     }
     return list;
-  }, [data, open, version, dismissed, ahead, startMs, endMs]);
+  }, [completions, open, version, dismissed, ahead, startMs, endMs]);
+}
+
+export function useWithArchivedCompletions(current: TaskCompletion[] | undefined, startMs: number, endMs = Infinity) {
+  const { data: history } = useQuery<CompletionArchive>({
+    queryKey: historyKey, queryFn: skipToken, gcTime: Infinity, meta: { persist: false },
+  });
+  useEffect(() => {
+    if (!history?.loadOlder || !history.rows.length) return;
+    if (startMs > Date.parse(history.rows[history.rows.length - 1].completed_at)) return;
+    void history.loadOlder().catch(error => {
+      if (error?.message !== 'owner') showToast('이전 완료 기록을 불러오지 못했습니다.', { tone: 'error' });
+    });
+  }, [history, startMs]);
+  return useMemo(() => withArchivedDay(current, history?.rows, startMs, endMs), [current, history, startMs, endMs]);
 }
 
 /** Open tasks, minus any that are hidden behind a pending "undo delete". */

@@ -12,7 +12,7 @@ function count(raw: string | null): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
 }
 
-async function multiGet(keys: readonly string[]): Promise<[string, string | null][]> {
+async function multiGet(keys: readonly string[], strict = false): Promise<[string, string | null][]> {
   const rows = await AsyncStorage.multiGet(keys);
   const parts: string[] = [];
   for (const [key, raw] of rows) {
@@ -28,6 +28,7 @@ async function multiGet(keys: readonly string[]): Promise<[string, string | null
     for (let i = 0; i < size; i++) {
       const part = values.get(partKey(key,i));
       if (part == null) {
+        if (strict) throw new Error('Incomplete local record');
         console.warn(`[recordDisk] Missing record part ${i}/${size} for ${key}; falling back to empty.`);
         return [key, null];
       }
@@ -71,6 +72,7 @@ async function multiRemove(keys: readonly string[]) {
 export const recordDisk = {
   multiGet, multiSet, multiRemove,
   getAllKeys: () => AsyncStorage.getAllKeys(),
+  getStrict: async (key: string) => (await multiGet([key], true))[0][1],
   getItem: async (key: string) => (await multiGet([key]))[0][1],
   setItem: (key: string, raw: string) => multiSet([[key,raw]]),
   removeItem: (key: string) => multiRemove([key]),

@@ -1,3 +1,5 @@
+import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucket } from '../bucket/state.ts';
+
 import { recordDisk } from './disk.ts';
 
 import { diaryKey, domainOf, type Json, mergeRecord, pack, recordKeys, same, unpack } from './records.ts';
@@ -10,6 +12,7 @@ interface Row { record_key: string; revision: number; payload: Json }
 interface Change { key: string; revision: number; value: Json }
 interface Replica {
   id: string;
+  bucket?: BucketState;
   base: Map<string, Row>;
   baseLoaded: boolean;
   baseLoadPromise?: Promise<void>;
@@ -76,11 +79,46 @@ function write(key: string, raw: string | null) {
   });
 }
 
+// Only apply a previewed account record if no local edit or incoming sync has changed it.
+export async function restoreRecord(owner: string, key: string, expected: string | null, raw: string): Promise<void> {
+  const r = replica;
+  if (!r || r.id !== owner || !allowed.has(key) || (r.raw.get(key) ?? null) !== expected) {
+    throw new Error('changed');
+  }
+  await write(key, raw);
+  if (replica === r && r.raw.get(key) === raw) publish(key, raw);
+}
+
 export const recordStorage = {
   getItem: (key: string) => ordered(() => recordDisk.getItem(key)),
   setItem: (key: string, raw: string) => write(key, raw),
   removeItem: (key: string) => write(key, null),
 };
+
+// Bucket data already lives under the owner's key. Keep it out of the shared legacy
+// mirror, but use the same disk queue, exchange, retry timer and account-change guard.
+export function accessBucket(owner: string, change?: (before: BucketState) => BucketState): Promise<BucketState> {
+  const r = replica;
+  const synthetic = !r && process.env.EXPO_PUBLIC_SELF_CHECK === '1' && owner.startsWith('self-check-');
+  function guard() {
+    if (replica !== r || (!synthetic && r?.id !== owner)) throw new Error('Bucket account changed');
+  }
+  return ordered(async () => {
+    guard();
+    const before = r?.bucket ?? await loadBucket(owner, recordDisk);
+    guard();
+    const next = change ? change(before) : before;
+    if (next !== before) {
+      const key = bucketDiskKey(owner);
+      await recordDisk.setItem(key, JSON.stringify(next));
+      guard();
+      if (r) r.bucket = next;
+      publish(key, null);
+      if (r) edits.forEach(fn => fn());
+    } else if (r) r.bucket = before;
+    return next;
+  });
+}
 
 // Back up an outgoing account's local-only changes before clearing the shared legacy keys.
 export async function detachRecords(previous: string | null) {
@@ -150,7 +188,9 @@ async function ensureBaseLoaded(r: Replica): Promise<void> {
     const prefix = basePrefix(r.id);
     const allKeys = await ordered(() => recordDisk.getAllKeys());
     if (replica !== r) return;
-    const keys = allKeys.filter(k => k.startsWith(prefix));
+    // 3.4.1 cached unknown records without applying them. Its revision does
+    // not acknowledge a bucket until this version actually merges the row.
+    const keys = allKeys.filter(k => k.startsWith(prefix) && k !== prefix + bucketRecord);
     const pairs = keys.length ? await ordered(() => recordDisk.multiGet(keys)) : [];
     if (replica !== r) return;
     for (const [storageKey, value] of pairs) {
@@ -244,9 +284,20 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   if (r !== replica) return false;
   await ensureBaseLoaded(r);
   if (r !== replica) return false;
+  let bucketError: unknown;
+  // Load lazily. A corrupt bucket must not prevent other account records syncing.
+  if (!r.bucket) {
+    try { await accessBucket(id); } catch (error) { bucketError = error; }
+  }
+  if (replica !== r) return false;
   refreshRecords(r);
 
   const changes: Change[] = [];
+  const bucket = r.bucket;
+  if (bucket?.pending) {
+    bucket.unconfirmed ??= bucket.pending;
+    changes.push({ key: bucketRecord, revision: bucket.revision, value: bucket.pending });
+  }
   const remainingDirty: string[] = [];
   if (r.dirtyDomains.size > 0 || r.dirtyRecords.size > 0) {
     for (const key of collectCandidateKeys(r)) {
@@ -265,13 +316,15 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   }
   const hasMoreLocalChanges = remainingDirty.length > 0;
   const restoreDirty = () => {
-    for (const c of changes) r.dirtyRecords.add(c.key);
+    for (const c of changes) if (c.key !== bucketRecord) r.dirtyRecords.add(c.key);
     for (const key of remainingDirty) r.dirtyRecords.add(key);
   };
 
   let rows: Row[];
   try {
-    rows = await exchange({ ...r.known }, changes);
+    const known = { ...r.known };
+    if (bucket?.revision) known[bucketRecord] = bucket.revision;
+    rows = await exchange(known, changes);
   } catch (error) {
     restoreDirty();
     throw error;
@@ -279,6 +332,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   if (replica !== r) return false;
   if (!rows.length) {
     restoreDirty();
+    if (bucketError) throw bucketError;
     return false;
   }
 
@@ -311,12 +365,14 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   }
   if (rows.length >= PAGE_LIMIT) {
     for (const c of changes) {
-      if (!returnedKeys.has(c.key)) r.dirtyRecords.add(c.key);
+      if (c.key !== bucketRecord && !returnedKeys.has(c.key)) r.dirtyRecords.add(c.key);
     }
   }
 
   // Queue all disk writes before publishing, so an edit triggered by a subscriber is always later.
   const updates = [...touched].map(k => [k, pack(k,nextRecords)] as const);
+  const incomingBucket = rows.find(row => row.record_key === bucketRecord);
+  const mirrorRows = incomingBucket ? rows.filter(row => row !== incomingBucket) : rows;
   const persisted = ordered(async () => {
     const pairs: [string,string][] = [];
     const removes: string[] = [];
@@ -326,7 +382,20 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     }
     if (removes.length) await recordDisk.multiRemove(removes);
     if (pairs.length) await recordDisk.multiSet(pairs);
-    await recordDisk.multiSet(rows.map(row => [basePrefix(id) + row.record_key, JSON.stringify(row)]));
+    if (mirrorRows.length) await recordDisk.multiSet(mirrorRows.map(row => [basePrefix(id) + row.record_key, JSON.stringify(row)]));
+    if (replica === r && r.bucket && incomingBucket) {
+      try {
+        const { revision, payload } = incomingBucket;
+        const next = receiveBucket(r.bucket, revision, payload, sent.get(bucketRecord)?.value);
+        const key = bucketDiskKey(id);
+        // Persist content and acknowledgement together, never advancing on a failed write.
+        await recordDisk.setItem(key, JSON.stringify(next));
+        if (replica === r) {
+          r.bucket = next;
+          publish(key, null);
+        }
+      } catch (error) { bucketError = error; }
+    }
   });
   r.records = nextRecords;
   for (const [key,raw] of updates) {
@@ -337,11 +406,13 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   await persisted;
   if (replica !== r) return false;
   for (const [key,raw] of updates) if (r.raw.get(key) === raw) r.pendingDisk.delete(key);
-  for (const row of rows) {
+  for (const row of mirrorRows) {
     r.base.set(row.record_key,row);
     r.known[row.record_key] = row.revision;
   }
+  if (bucketError) throw bucketError;
   return hasMoreLocalChanges
+    || !!r.bucket?.pending
     || rows.length >= PAGE_LIMIT
     || hasUnpushedMerged
     || hadConcurrentEdit

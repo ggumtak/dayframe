@@ -3,12 +3,14 @@ import type {
   CompleteTaskInput, FocusSession, Habit, HabitLog, HabitLogInput, Project, Section, Tag, Task, TaskCompletion, TaskInput,
   TaskTag, User, UserPatch,
 } from '../../lib/shared.ts';
-import { retiredRecordKeys } from '../sync/records.ts';
+import { parseList, type BucketWish } from '../bucket/list.ts';
+import { sanitizeDevice, transferableDeviceKey } from './device.ts';
+import { checkedServer, object, validId } from './serverRows.ts';
 
 // The backup file and the rules for restoring it, free of React Native so they can be tested with node:test.
 
 export const BACKUP_FORMAT = 'dayframe-backup';
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
 
 export interface BackupServerData {
   profile: User | null;
@@ -26,90 +28,88 @@ export interface BackupServerData {
 
 export interface BackupFile {
   format: typeof BACKUP_FORMAT;
-  version: typeof BACKUP_VERSION;
+  version: 1 | typeof BACKUP_VERSION;
   exported_at: string;
   app: { version: string; update: string };
   server: BackupServerData;
-  /** AsyncStorage rows that live only on this device (preferences, screen choices, local metadata). */
   device: Record<string, string>;
+  owner: string;
+  bucket: BucketWish[];
+  deletedIds: string[];
+  /** Only the data available on the exporting device was included. */
+  partial: boolean;
 }
 
-// Rows that belong to the session, to this install, or to transient local queues, never to a backup: the sign-in,
-// the query cache (which also holds queued writes), the owner check, the widget's snapshot and pending quick-add
-// queue, pending undo deletes, active focus pause/rest state, OS permission prompts, diagnostic logs, and routines
-// not yet recorded (`ROUTINE_PENDING_KEY`: restored, they would be recorded twice). Retired quest rows are excluded.
-const DEVICE_EXCLUDED = new Set([
-  'dayframe-query-cache', 'dayframe-account', 'dayframe-widget', 'dayframe-widget-pending-adds',
-  'dayframe-error-log', 'dayframe-last-sync', 'dayframe-backup-folder', 'dayframe-routine-pending-v1',
-  'dayframe-pending-deletes-v1', 'dayframe-focus-session-mod', 'dayframe-focus-rest-v1',
-  'dayframe-notification-permission-asked', ...retiredRecordKeys,
-]);
+export const isDeviceStoreKey = transferableDeviceKey;
+type Extras = Pick<BackupFile, 'owner' | 'bucket' | 'deletedIds' | 'partial'>;
 
-/** AsyncStorage keys a backup carries. */
-export function isDeviceStoreKey(key: string): boolean {
-  return key.startsWith('dayframe-') && !key.startsWith('dayframe-auth') && !DEVICE_EXCLUDED.has(key);
+export function buildBackup(server: BackupServerData, device: Record<string, string>, app: BackupFile['app'], now: Date,
+  extra: Extras = { owner: server.profile?.id ?? server.tasks[0]?.user_id ?? '', bucket: [], deletedIds: [], partial: false },
+): BackupFile {
+  const { owner, partial } = extra;
+  if (!validId(owner)) throw new Error('owner');
+  const { wishes, deletedIds } = parseList({ wishes: extra.bucket, deletedIds: extra.deletedIds });
+  return {
+    format: BACKUP_FORMAT, version: BACKUP_VERSION, exported_at: now.toISOString(),
+    app: { version: app.version, update: app.update }, owner, partial, bucket: wishes, deletedIds,
+    server: checkedServer(server, owner), device: sanitizeDevice(device),
+  };
 }
 
-export function buildBackup(server: BackupServerData, device: Record<string, string>, app: BackupFile['app'], now: Date): BackupFile {
-  const kept = Object.fromEntries(Object.entries(device).filter(([key]) => isDeviceStoreKey(key)));
-  return { format: BACKUP_FORMAT, version: BACKUP_VERSION, exported_at: now.toISOString(), app, server, device: kept };
-}
-
-/** `dayframe-backup-2026-11-28-1530.json`, in local time. */
-export function backupFileName(now: Date): string {
+export function backupFileName(now: Date, version: 1 | 2 = 1): string {
   const pad = (value: number) => String(value).padStart(2, '0');
-  return `dayframe-backup-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.json`;
+  const date = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join('-');
+  const name = `dayframe-backup-${date}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+  return version === 2 ? `${name}${pad(now.getSeconds())}-${String(now.getMilliseconds()).padStart(3, '0')}.jsonl` : name + '.json';
 }
 
 export type ParseResult = { ok: true; backup: BackupFile } | { ok: false; reason: 'not-json' | 'not-backup' | 'newer-version' };
+const invalid = { ok: false, reason: 'not-backup' } as const;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
-const hasId = (row: unknown): boolean => isRecord(row) && typeof row.id === 'string' && row.id.length > 0;
-
-function rows<T>(value: unknown, valid: (row: unknown) => boolean): T[] {
-  return Array.isArray(value) ? (value.filter(valid) as T[]) : [];
-}
-
-/** Reads a backup file, keeping only well-formed rows. */
 export function parseBackup(text: string): ParseResult {
-  let value: unknown;
   try {
-    value = JSON.parse(text);
+    return validateBackup(JSON.parse(text));
   } catch {
     return { ok: false, reason: 'not-json' };
   }
-  if (!isRecord(value) || value.format !== BACKUP_FORMAT || typeof value.version !== 'number' || !isRecord(value.server)) {
-    return { ok: false, reason: 'not-backup' };
-  }
+}
+
+export function validateBackup(value: unknown): ParseResult {
+  if (!object(value) || value.format !== BACKUP_FORMAT || typeof value.version !== 'number') return invalid;
   if (value.version > BACKUP_VERSION) return { ok: false, reason: 'newer-version' };
-  if (value.version !== BACKUP_VERSION) return { ok: false, reason: 'not-backup' };
+  if ((value.version !== 1 && value.version !== 2) || !object(value.server)) return invalid;
   const server = value.server;
-  const named = (row: unknown) => hasId(row) && typeof (row as { name?: unknown }).name === 'string';
-  const device = isRecord(value.device)
-    ? Object.fromEntries(Object.entries(value.device).filter(([key, raw]) => isDeviceStoreKey(key) && typeof raw === 'string')) as Record<string, string>
-    : {};
-  const app = isRecord(value.app) ? value.app : {};
-  return {
-    ok: true,
-    backup: {
-      format: BACKUP_FORMAT, version: BACKUP_VERSION,
-      exported_at: typeof value.exported_at === 'string' ? value.exported_at : '',
+  const app = object(value.app) ? value.app : {};
+  const legacy = value.version === 1;
+  const owner = legacy ? (object(server.profile) ? server.profile.id : '') : value.owner;
+  try {
+    if (!legacy && (!validId(owner) || typeof value.partial !== 'boolean' || typeof value.exported_at !== 'string'
+      || !Number.isFinite(Date.parse(value.exported_at)) || typeof app.version !== 'string' || typeof app.update !== 'string'
+      || !object(value.device) || Object.values(value.device).some(raw => typeof raw !== 'string'))) return invalid;
+    const device = object(value.device)
+      ? Object.fromEntries(Object.entries(value.device).filter((pair): pair is [string, string] => typeof pair[1] === 'string')) : {};
+    const list = legacy ? { wishes: [], deletedIds: [] } : parseList({ wishes: value.bucket, deletedIds: value.deletedIds });
+    // An ownerless legacy file can be inspected by the parser, but never accepted for import.
+    let rows: BackupServerData;
+    if (legacy && !owner) {
+      rows = {
+        profile: null, projects: [], sections: [], tags: [], tasks: Array.isArray(server.tasks)
+          ? server.tasks.filter(row => object(row) && validId(row.id) && typeof row.title === 'string') : [],
+        task_tags: [], task_completions: [], habits: [], habit_logs: [], focus_sessions: [],
+      };
+    } else {
+      if (!validId(owner)) return invalid;
+      rows = checkedServer(server as unknown as BackupServerData, owner);
+    }
+    return { ok: true, backup: {
+      format: BACKUP_FORMAT, version: value.version, exported_at: typeof value.exported_at === 'string' ? value.exported_at : '',
       app: { version: String(app.version ?? ''), update: String(app.update ?? '') },
-      device,
-      server: {
-        profile: isRecord(server.profile) ? (server.profile as unknown as User) : null,
-        projects: rows<Project>(server.projects, named),
-        sections: rows<Section>(server.sections, (row) => named(row) && typeof (row as Section).project_id === 'string'),
-        tags: rows<Tag>(server.tags, named),
-        tasks: rows<Task>(server.tasks, (row) => hasId(row) && typeof (row as Task).title === 'string'),
-        task_tags: rows<TaskTag>(server.task_tags, (row) => isRecord(row) && typeof row.task_id === 'string' && typeof row.tag_id === 'string'),
-        task_completions: rows<TaskCompletion>(server.task_completions, (row) => isRecord(row) && isRecord(row.task)),
-        habits: rows<Habit>(server.habits, named),
-        habit_logs: rows<HabitLog>(server.habit_logs, (row) => isRecord(row) && typeof row.habit_id === 'string' && typeof row.log_date === 'string'),
-        focus_sessions: rows<FocusSession>(server.focus_sessions, (row) => hasId(row) && typeof (row as FocusSession).started_at === 'string'),
-      },
-    },
-  };
+      owner: typeof owner === 'string' ? owner : '', partial: value.partial === true,
+      server: rows, device: sanitizeDevice(device), bucket: list.wishes, deletedIds: list.deletedIds,
+    } };
+  } catch {
+    return invalid;
+  }
 }
 
 /** What the server holds now, in the same shape (completions are not compared). */
@@ -120,7 +120,7 @@ export interface RestorePlan {
   projectIds: Map<string, string>;
   sectionIds: Map<string, string>;
   tagIds: Map<string, string>;
-  /** Rows the server lacks. Lists, sections and tags get new IDs; everything else keeps its own. */
+  /** Rows the server lacks. Missing rows retain their original IDs. */
   projects: Project[];
   sections: Section[];
   tags: Tag[];
@@ -132,40 +132,35 @@ export interface RestorePlan {
   focusSessions: FocusSession[];
 }
 
-const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-
 function matchByIdOrName<T extends { id: string; name: string }>(
-  backup: T[], server: T[], sameScope: (backupRow: T, serverRow: T) => boolean = () => true,
+  backup: T[], server: T[], scope: (row: T, source: boolean) => string = () => '',
 ): { ids: Map<string, string>; missing: T[] } {
   const ids = new Map<string, string>();
   const missing: T[] = [];
-  const byId = new Set(server.map((row) => row.id));
+  const byId = new Set(server.map(row => row.id));
+  const key = (row: T, source: boolean) => scope(row, source) + ':' + row.name.trim().toLowerCase();
+  const names = new Map(server.map(row => [key(row, false), row.id]));
   for (const row of backup) {
-    if (byId.has(row.id)) ids.set(row.id, row.id);
-    else {
-      const twin = server.find((candidate) => sameName(candidate.name, row.name) && sameScope(row, candidate));
-      if (twin) ids.set(row.id, twin.id);
-      else missing.push(row);
-    }
+    const match = byId.has(row.id) ? row.id : names.get(key(row, true));
+    if (match) ids.set(row.id, match);
+    else missing.push(row);
   }
   return { ids, missing };
 }
 
-/** Parents first, so every subtask's parent exists by the time it is created. */
+/** Linear parent-first traversal, even for a deeply nested file. */
 function parentsFirst(tasks: Task[]): Task[] {
-  const ids = new Set(tasks.map((task) => task.id));
-  const placed = new Set<string>();
+  const remaining = new Map(tasks.map(task => [task.id, task]));
   const ordered: Task[] = [];
-  let remaining = tasks;
-  while (remaining.length) {
-    const ready = remaining.filter((task) => !task.parent_task_id || !ids.has(task.parent_task_id) || placed.has(task.parent_task_id));
-    // A cycle cannot come from the server; place whatever is left rather than loop.
-    const batch = ready.length ? ready : remaining;
-    for (const task of batch) {
-      ordered.push(task);
-      placed.add(task.id);
+  for (const row of tasks) {
+    const chain: Task[] = [];
+    let task = remaining.get(row.id);
+    while (task) {
+      remaining.delete(task.id);
+      chain.push(task);
+      task = task.parent_task_id ? remaining.get(task.parent_task_id) : undefined;
     }
-    remaining = remaining.filter((task) => !placed.has(task.id));
+    for (let i = chain.length - 1; i >= 0; i--) ordered.push(chain[i]);
   }
   return ordered;
 }
@@ -173,18 +168,17 @@ function parentsFirst(tasks: Task[]): Task[] {
 /** The rows a backup has that the server does not. Nothing on the server is ever changed or removed. */
 export function planRestore(backup: BackupServerData, server: ServerSnapshot): RestorePlan {
   const projects = matchByIdOrName(backup.projects, server.projects);
+  const knownProjects = new Set([...backup.projects, ...server.projects].map(row => row.id));
   const sections = matchByIdOrName(
-    backup.sections.filter((section) => backup.projects.some((project) => project.id === section.project_id)
-      || server.projects.some((project) => project.id === section.project_id)),
-    server.sections,
-    (row, candidate) => (projects.ids.get(row.project_id) ?? row.project_id) === candidate.project_id,
+    backup.sections.filter(row => knownProjects.has(row.project_id)), server.sections,
+    (row, source) => source ? projects.ids.get(row.project_id) ?? row.project_id : row.project_id,
   );
   const tags = matchByIdOrName(backup.tags, server.tags);
 
   const serverTaskIds = new Set(server.tasks.map((task) => task.id));
   const tasks = parentsFirst(backup.tasks.filter((task) => !serverTaskIds.has(task.id)));
   const knownTasks = new Set([...serverTaskIds, ...tasks.map((task) => task.id)]);
-  const knownTags = new Set(backup.tags.map((tag) => tag.id));
+  const knownTags = new Set([...backup.tags, ...server.tags].map((tag) => tag.id));
   const linked = new Set(server.task_tags.map((link) => link.task_id + ':' + link.tag_id));
   const taskTags = backup.task_tags.filter((link) => knownTasks.has(link.task_id) && knownTags.has(link.tag_id)
     && !linked.has(link.task_id + ':' + (tags.ids.get(link.tag_id) ?? link.tag_id)));
