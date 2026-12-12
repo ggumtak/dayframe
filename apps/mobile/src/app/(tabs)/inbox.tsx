@@ -1,16 +1,15 @@
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Children, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Children, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, View,
+  KeyboardAvoidingView, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View,
 } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import Svg, { Circle } from 'react-native-svg';
 
-import { EmptyList } from '@/components/art';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import {
-  AppSwitch, Button, Chip, Divider, EMPTY_ART, EmptyState, Header, Icon, IconButton, type IconName, Loading, ProgressBar, Row, Screen,
+  AppSwitch, Button, Chip, Divider, Header, Icon, IconButton, type IconName, Loading, ProgressBar, Row, Screen,
   SectionCard, Sheet, Txt,
 } from '@/components/ui';
 import { SortScrollContext, useSortScroll } from '@/components/SortableList';
@@ -32,6 +31,7 @@ import { FAB_CLEARANCE, FAB_MARGIN, FAB_SIZE, useQuickAdd } from '@/features/qui
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
+import { EmptyTaskCard } from '@/features/tasks/EmptyTaskCard';
 import { LIST_COLORS, listColor, listColorEntry } from '@/features/tasks/listColors';
 import { AssignDate } from '@/features/tasks/PlanDates';
 import { unscheduledIds } from '@/features/tasks/planningDays';
@@ -799,6 +799,12 @@ export default function Inbox() {
       ? activeSavedFilter.name
       : selected?.name ?? '미분류';
 
+  // The drawer and four actions leave little room for long names at larger text sizes.
+  const { width, fontScale } = useWindowDimensions();
+  const separateTitle = !!(selected || activeSavedFilter) && title.length * 20 * fontScale > width - 220;
+  const chipLimit = Math.max(5, Math.floor((width - 150) / (13 * Math.max(1, fontScale))));
+  const shortName = (name: string) => name.length > chipLimit ? Array.from(name).slice(0, chipLimit - 1).join('').trimEnd() + '…' : name;
+
   const visibleTasks = useMemo(() => {
     if (allProjectGroups && allProjectGroups.length > 0) {
       return allProjectGroups.flatMap((group) => (!selectedIds && collapsedSections.has(group.key) ? [] : group.tasks));
@@ -822,6 +828,8 @@ export default function Inbox() {
     [orderedProjects, pinnedViews],
   );
 
+  // The local bucket list is a screen, not a task scope or keyboard shortcut.
+  const scopeIndex = scopeOrder.indexOf(effectiveScope);
   const anySheetOpen = pickingSort || projectMenu || savedViewMenu || listMenu || pickingSavedFilter || showTemplates || pickingDoneWindow
     || !!editor || !!sectionEditor || !!managingSection || confirmDelete
     || !!confirmSectionDelete || !!confirmFilterDelete || !!editingFilter || managingTags || !!triageQueue || !!dateQueue
@@ -951,7 +959,7 @@ export default function Inbox() {
   return (
     <TaskSelectionContext.Provider value={selection}><Screen>
       <Header
-        menu title={title}
+        menu title={separateTitle ? '목록' : title}
         right={(
           <View style={styles.headerActions}>
             <AssistantButton />
@@ -967,23 +975,27 @@ export default function Inbox() {
           </View>
         )} />
 
+      {separateTitle ? (
+        <Txt variant="bodyStrong" accessibilityRole="header" textBreakStrategy="balanced" lineBreakStrategyIOS="hangul-word" numberOfLines={2} style={styles.scopeTitle}>{title}</Txt>
+      ) : null}
       <View style={styles.chipStripRow}>
-        <ChoiceRail activeIndex={scopeOrder.indexOf(effectiveScope)}>
+        <ChoiceRail activeIndex={scopeIndex > 0 ? scopeIndex + 1 : scopeIndex}>
           <Chip
             icon="layers" label={'전체' + (roots.length ? ' ' + roots.length : '')} selected={effectiveScope === 'all'}
             onPress={() => selectScope('all')} />
+          <Chip icon="star" label="버킷리스트" onPress={() => router.push('/bucket-list')} />
           <Chip
             icon="inbox" label={'미분류' + (counts.get(null) ? ' ' + counts.get(null) : '')} selected={effectiveScope === 'inbox'}
             onPress={() => selectScope('inbox')} />
           {orderedProjects.map((project) => {
             const meta = projectMeta[project.id];
             const isSelected = selected?.id === project.id;
-            const label = project.name + (counts.get(project.id) ? ' ' + counts.get(project.id) : '');
+            const count = counts.get(project.id) ? ' ' + counts.get(project.id) : '';
             return (
               <Pressable
                 key={project.id}
                 accessibilityRole="button"
-                accessibilityLabel={label}
+                accessibilityLabel={project.name + count}
                 accessibilityHint="길게 눌러 목록 관리"
                 accessibilityState={{ selected: isSelected }}
                 delayLongPress={350}
@@ -1000,7 +1012,7 @@ export default function Inbox() {
                 <Chip
                   icon={meta?.icon ?? 'hash'}
                   color={listColor(meta?.color, isDark)}
-                  label={meta?.pinned ? '· ' + label : label}
+                  label={(meta?.pinned ? '· ' : '') + shortName(project.name) + count}
                   selected={isSelected} />
               </Pressable>
             );
@@ -1012,7 +1024,8 @@ export default function Inbox() {
               <Chip
                 key={view.id}
                 icon={savedFilterIcon(view.icon)}
-                label={viewCount ? `${view.name} ${viewCount}` : view.name}
+                label={shortName(view.name) + (viewCount ? ' ' + viewCount : '')}
+                accessibilityLabel={viewCount ? `${view.name} ${viewCount}` : view.name}
                 selected={effectiveScope === viewScope}
                 onPress={() => selectScope(viewScope)} />
             );
@@ -1098,9 +1111,8 @@ export default function Inbox() {
           refreshControl={<RefreshControl enabled={scrollEnabled} refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
           <View style={styles.cards}>
           {tasks.length === 0 && listFilter !== 'all' ? (
-            <EmptyState
-              icon="filter" title="일치하는 할 일 없음"
-              action={<Button label="필터 해제" kind="secondary" onPress={() => selectFilter('all')} />} />
+            <EmptyTaskCard title="일치하는 할 일 없음"
+              action={{ label: '필터 해제', icon: 'x', onPress: () => selectFilter('all') }} />
           ) : allProjectGroups && allProjectGroups.length > 0 ? (
             allProjectGroups.map((group) => {
               const collapsed = !selectedIds && collapsedSections.has(group.key);
@@ -1223,20 +1235,18 @@ export default function Inbox() {
               <Txt variant="bodyStrong">모두 완료</Txt>
             </View>
           ) : (
-            <EmptyState
-              icon={activeSavedFilter
-                ? savedFilterIcon(activeSavedFilter.icon)
-                : selected
-                  ? (projectMeta[selected.id]?.icon ?? 'hash')
-                  : effectiveScope === 'all' ? 'layers' : 'inbox'}
-              art={<EmptyList size={EMPTY_ART} />}
-              title={activeSavedFilter ? '일치하는 할 일 없음' : effectiveScope === 'inbox' ? '미분류 비어 있음' : '비어 있음'}
-              action={!activeSavedFilter ? (
-                <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.sm }}>
+            <EmptyTaskCard
+              title={activeSavedFilter ? '일치하는 할 일 없음' : effectiveScope === 'inbox' ? '미분류 할 일 없음' : '할 일 없음'}
+              action={activeSavedFilter
+                ? { label: '전체 보기', icon: 'layers', onPress: () => selectScope('all') }
+                : { label: '할 일 추가', icon: 'plus', onPress: () => quickAdd.open({ projectId: selected?.id ?? null }) }}>
+              {!activeSavedFilter ? (
+                <View style={styles.emptyActions}>
                   <Button label="템플릿" kind="secondary" icon="bookmark" onPress={() => setShowTemplates(true)} />
                   {selected ? <Button label="섹션 추가" kind="ghost" icon="plus" onPress={openCreateSection} /> : null}
                 </View>
-              ) : undefined} />
+              ) : null}
+            </EmptyTaskCard>
           )}
 
           {!selectedIds && isChecklistProject && projectCompletedRoots.length > 0 ? (
@@ -1904,25 +1914,33 @@ function ChoiceRail({ activeIndex, filters, children }: { activeIndex: number; f
   const scroll = useRef<ScrollViewInstance>(null);
   const width = useRef(0);
   const positions = useRef(new Map<number, { x: number; width: number }>());
+  // Initial measurements may arrive after a deep link has already switched the active list.
+  const selectedIndex = useRef(activeIndex);
   const reveal = useCallback(() => {
-    const item = positions.current.get(activeIndex);
+    const item = positions.current.get(selectedIndex.current);
     if (!width.current || !item) return;
     const inset = Math.max(space.sm, (width.current - item.width) / 2);
-    // Keep the first filters visible when the selected one already fits with them.
-    const fits = filters && item.x + item.width + space.sm <= width.current;
-    scroll.current?.scrollTo({ x: fits ? 0 : Math.max(0, item.x - inset), animated: false });
-  }, [activeIndex, filters]);
-  useEffect(reveal, [reveal]);
+    // Keep the first choices visible when the selected one already fits with them.
+    const overflow = item.x + item.width + space.sm - width.current;
+    // On narrow screens reveal Inbox with the adjacent bucket shortcut still in view.
+    const offset = !filters && selectedIndex.current === 2 ? overflow : item.x - inset;
+    scroll.current?.scrollTo({ x: overflow <= 0 ? 0 : Math.max(0, offset), animated: false });
+  }, [filters]);
+  useLayoutEffect(() => {
+    selectedIndex.current = activeIndex;
+    reveal();
+  }, [activeIndex, reveal]);
 
   return (
     <PlainScroll ref={scroll} horizontal showsHorizontalScrollIndicator={false}
       style={filters ? styles.filterScroll : styles.listScroll}
+      onContentSizeChange={reveal}
       onLayout={({ nativeEvent }) => { width.current = nativeEvent.layout.width; reveal(); }}
       contentContainerStyle={filters ? styles.filterRail : styles.listRail}>
       {Children.map(children, (child, index) => (
         <View style={styles.railItem} onLayout={({ nativeEvent }) => {
           positions.current.set(index, nativeEvent.layout);
-          if (index === activeIndex) reveal();
+          if (index === selectedIndex.current) reveal();
         }}>
           {child}
         </View>
@@ -1945,7 +1963,7 @@ function FilterPill({ label, count, selected, onPress }: { label: string; count?
         styles.filterPill,
         { backgroundColor: selected ? colors.surface : 'transparent', borderColor: selected ? colors.border : 'transparent', opacity: pressed ? 0.6 : 1 },
       ]}>
-      <Txt variant="smallStrong" tone={selected ? 'default' : 'faint'} style={{ fontWeight: selected ? '600' : '500' }}>{label}</Txt>
+      <Txt variant="smallStrong" tone={selected ? 'accent' : 'muted'} style={{ fontWeight: selected ? '700' : '500' }}>{label}</Txt>
       {count ? <Txt variant="metaStrong" tone={selected ? 'accent' : 'muted'} tabular>{count}</Txt> : null}
     </Pressable>
   );
@@ -1953,21 +1971,26 @@ function FilterPill({ label, count, selected, onPress }: { label: string; count?
 
 const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center' },
+  scopeTitle: {
+    paddingHorizontal: space.lg, paddingBottom: space.xs,
+    ...Platform.select({ web: { textWrap: 'balance', wordBreak: 'keep-all', overflowWrap: 'anywhere' } }),
+  },
+  emptyActions: { flexDirection: 'row', gap: space.sm, flexWrap: 'wrap', justifyContent: 'center', paddingHorizontal: space.sm },
   chipStripRow: { flexDirection: 'row', alignItems: 'center', paddingBottom: space.xs },
   addListWrap: { flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: space.sm, paddingLeft: space.xs, paddingRight: space.md },
   chipStripDivider: { width: StyleSheet.hairlineWidth, height: 18 },
-  projectChipWrap: { flexDirection: 'row', alignItems: 'center' },
+  projectChipWrap: { flexDirection: 'row', alignItems: 'center', minHeight: 44 },
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingTop: 2, paddingBottom: space.xs },
   progressHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   listScroll: { flex: 1 },
-  listRail: { paddingLeft: space.lg, paddingRight: space.md, gap: space.sm, alignItems: 'center', minHeight: 42 },
+  listRail: { paddingLeft: CARD_INSET, paddingRight: space.md, gap: space.sm, alignItems: 'center', minHeight: 42 },
   filterScroll: { flex: 1 },
   lastDate: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingBottom: space.sm, minHeight: 38 },
   planButton: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 38, borderRadius: radius.md,
     paddingHorizontal: space.sm, marginLeft: space.xs, marginRight: CARD_INSET },
   railItem: { minHeight: 44, justifyContent: 'center' },
   filterRail: { paddingHorizontal: CARD_INSET, gap: 2, alignItems: 'center' },
-  filterPill: { minHeight: 38, paddingHorizontal: 9, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  filterPill: { minHeight: 38, minWidth: 44, justifyContent: 'center', paddingHorizontal: 9, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', gap: 4 },
   triageCard: {
     borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, padding: space.md, gap: 4,
   },

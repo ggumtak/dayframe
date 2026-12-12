@@ -249,7 +249,7 @@ export default function Account() {
 
       <Sheet visible={confirm} onClose={() => setConfirm(false)} title="로그아웃할까요?">
         <Txt tone="muted" style={{ marginBottom: space.lg }}>
-          로그아웃하면 이 기기의 미동기화 데이터와 캐시가 지워집니다.
+          로그아웃하면 이 기기의 미동기화 데이터와 캐시가 지워집니다. 버킷리스트는 이 기기에 남아 같은 계정으로 다시 로그인하면 볼 수 있습니다.
         </Txt>
         <View style={{ gap: space.sm }}>
           <Button

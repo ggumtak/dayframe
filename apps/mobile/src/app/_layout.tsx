@@ -67,6 +67,7 @@ function Routes({ signedIn }: { signedIn: boolean }) {
     <Stack screenOptions={screenOptions}>
       <Stack.Protected guard={signedIn}>
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="bucket-list" />
         <Stack.Screen name="task/[id]" />
         <Stack.Screen name="habit/[id]" />
         <Stack.Screen name="habit/new" options={{ presentation: 'modal' }} />
@@ -134,7 +135,7 @@ function SignedInShell() {
 }
 
 function SignedInToast() {
-  const { fabHidden } = useQuickAdd();
+  const { fabHidden, batchBarVisible } = useQuickAdd();
   const drawerOpen = useDrawerOpen();
   const segments = useSegments() as readonly string[];
   useAssistantRoute(segments);
@@ -143,17 +144,16 @@ function SignedInToast() {
   const stalled = useWritesStalled();
   const inTabs = segments[0] === '(tabs)';
   const onTodayTab = inTabs && (segments[1] === undefined || segments[1] === 'index');
-  const onFocusTab = inTabs && segments[1] === 'focus';
+  const taskChecks = onTodayTab || (inTabs && (segments[1] === 'inbox' || segments[1] === 'upcoming'));
+  const habitChecks = inTabs && segments[1] === 'habits';
   const onTaskDetail = segments[0] === 'task';
-  // The focus timer keeps the bottom edge clear for toasts.
-  const liftedForBatchBar = fabHidden && !onFocusTab;
   const tabStatusBannerHeight = inTabs && (!online || stalled) ? TAB_STATUS_BANNER_HEIGHT : 0;
   const bottomOffset = inTabs
     ? TAB_BAR_HEIGHT + tabStatusBannerHeight
     : onTaskDetail
       ? TASK_TOOLBAR_HEIGHT
       : 0;
-  const bottomInset = liftedForBatchBar ? BATCH_BAR_CLEARANCE : 0;
+  const bottomInset = batchBarVisible ? BATCH_BAR_CLEARANCE : 0;
   // In two-pane Today layout the FAB lives inside the left list pane, so align the toast to the same pane.
   const paneFrame = twoPane && onTodayTab ? twoPane : null;
   const fabVisible = hasQuickAddFab(segments) && !fabHidden && !drawerOpen;
@@ -162,6 +162,7 @@ function SignedInToast() {
     + (fabVisible ? FAB_SIZE + space.md : 0);
   return (
     <ToastHost
+      clearChecks={taskChecks ? 'left' : habitChecks ? 'right' : undefined}
       bottomOffset={bottomOffset}
       bottomInset={bottomInset}
       rightInset={rightInset}

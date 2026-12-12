@@ -1,6 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
-import { logicalToday } from '../../lib/dayMath.ts';
+import { logicalToday, parsedDue } from '../../lib/dayMath.ts';
 import type { Priority, Task } from '../../lib/shared.ts';
 import type { ChainStatus } from './taskChain.ts';
 
@@ -37,23 +37,10 @@ export interface TodayData {
 
 const weekdayNames = ['월', '화', '수', '목', '금', '토', '일'];
 
-const dueDateCache = new WeakMap<Task, { date: Temporal.PlainDate | null; minutes: number | null }>();
-
-function dueParts(task: Task): { date: Temporal.PlainDate | null; minutes: number | null } {
-  let parts = dueDateCache.get(task);
-  if (!parts) {
-    parts = { date: null, minutes: null };
-    if (task.due_at) {
-      try {
-        const at = Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone);
-        parts = { date: at.toPlainDate(), minutes: task.all_day ? null : at.hour * 60 + at.minute };
-      } catch {
-        // An unreadable date counts as unscheduled, as `dueBucket` does.
-      }
-    }
-    dueDateCache.set(task, parts);
-  }
-  return parts;
+// Calendar dots, rows and this screen share one bounded date/time decomposition.
+function dueParts(task: Task) {
+  const due = parsedDue(task);
+  return { date: due?.date ?? null, minutes: task.all_day ? null : due?.minutes ?? null };
 }
 
 /**

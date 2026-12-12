@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import type { TaskLinks } from './taskChain.ts';
 import {
-  arrangeToday, arrangeTodayEntries, manualRank, orderAfterDrop, repositionInTodayOrder, syncHabitsInTodayOrder,
+  arrangeToday, arrangeTodayEntries, leadSchedule, manualRank, orderAfterDrop, repositionInTodayOrder, syncHabitsInTodayOrder,
   type TodayArrangement, withSectionOrder,
 } from './todayOrder.ts';
 
@@ -181,4 +181,22 @@ test('automatic arrangeTodayEntries places tasks linked to a habit (and their ta
     'habit:h1', 'afterH1', 'afterT', 'afterH1Second',
     'habit:h2',
   ]);
+});
+
+test('the schedule lead is a single checkable row and leaves the data order intact', () => {
+  const source = rows('early', 'next', 'last');
+  const lead = leadSchedule(source, source[1], auto());
+  assert.deepEqual(idsOf(lead), ['next', 'early', 'last']);
+  assert.deepEqual(idsOf(source), ['early', 'next', 'last']);
+  assert.equal(lead[0], source[1]);
+  assert.equal(leadSchedule(source, null, auto()), source);
+  assert.equal(leadSchedule(source, { id: 'absent' }, auto()), source);
+});
+
+test('manual choices, time groups, pinned items and linked steps keep their place', () => {
+  const source = rows('a', 'b', 'c');
+  for (const opts of [
+    auto({ manualIds: [] }), auto({ eveningIds: ['b'] }), auto({ mitIds: ['a'] }),
+    auto({ links: { b: { kind: 'habit', id: 'h' } } }), auto({ links: { c: { kind: 'task', id: 'b' } } }),
+  ]) assert.equal(leadSchedule(source, source[1], opts), source);
 });

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocalSearchParams } from 'expo-router';
 import { KeyboardAvoidingView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
@@ -5,8 +6,11 @@ import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { SortScrollContext, sortableTrace, useSortScroll } from '@/components/SortableList';
 import { SectionCard } from '@/components/ui';
-import type { TaskListModel } from '@/features/tasks/TaskList';
+import { writes } from '@/data/keys';
+import { BucketList } from '@/features/bucket/BucketList';
+import { type TaskListModel, TaskRows } from '@/features/tasks/TaskList';
 import { arrangeTodayEntries } from '@/features/tasks/todayOrder';
+import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { TodayList, type TodayListEntry } from '@/features/today/TodayList';
 import type { Habit, Task } from '@/lib/shared';
 import { CARD_GAP, useTheme } from '@/theme';
@@ -47,6 +51,10 @@ const short = (key: string) => key.replace('habit:', '');
 /** The route `/self-check-drag?run=N` (app/self-check-drag.tsx): each run starts over from the sample order. */
 export function DragCheckScreen() {
   const { run } = useLocalSearchParams<{ run?: string }>();
+  if (run === 'bucket' || run === 'bucket2') {
+    return <BucketList key={run} owner={'self-check-' + run} />;
+  }
+  if (run === 'completion') return <CompletionCheck />;
   const runNumber = Number(run ?? 0) || 0;
   return <DragCheckSurface key={runNumber} run={runNumber} />;
 }
@@ -130,3 +138,51 @@ const styles = StyleSheet.create({
   cards: { gap: CARD_GAP, paddingTop: 2 },
   filler: { height: 120 },
 });
+
+// The same checkbox, sortable rows, completion flow and undo toast as Today. Only the two writes
+// are simulated, in a private, non-persisted client. Never point a test action at the account API.
+const sample = Array.from({ length: 157 }, (_, i) => task('smoke-' + i, 'Schedule ' + (i + 1)));
+const ignore = () => {};
+function CompletionCheck() {
+  const [rows, setRows] = useState(sample);
+  const [client] = useState(() => {
+    const store = new QueryClient({ defaultOptions: { mutations: { networkMode: 'always', retry: false } } });
+    store.setMutationDefaults(writes.completeTask, {
+      mutationFn: async ({ id }: { id: string }) => setRows(list => list.filter(row => row.id !== id)),
+    });
+    store.setMutationDefaults(writes.reopenTask, {
+      mutationFn: async (item: Task) => {
+        setRows(list => sample.filter(row => list.includes(row) || row.id === item.id));
+        return item;
+      },
+    });
+    return store;
+  });
+  return (
+    <QueryClientProvider client={client}>
+      <CompletionList rows={rows} />
+    </QueryClientProvider>
+  );
+}
+
+function CompletionList({ rows }: { rows: Task[] }) {
+  const { complete } = useTaskFlow();
+  const model = useMemo<TaskListModel>(() => ({
+    children: new Map(), completedChildren: new Map(), progress: new Map(), projectNames: new Map(), expanded: new Set(),
+    open: ignore, toggleSubtasks: ignore, addSubtask: ignore, complete, remove: ignore, reopen: ignore,
+    reorder: ignore, setScheduling: ignore, setMenu: ignore,
+  }), [complete]);
+  useEffect(() => {
+    log('sample count=' + rows.length + ' first=' + rows[0]?.id + ' second=' + rows[1]?.id);
+  }, [rows]);
+  return (
+    <View style={styles.host}>
+      <ScrollView onScrollEndDrag={e => log('sample scroll=' + Math.round(e.nativeEvent.contentOffset.y))}>
+        <SectionCard>
+          <TaskRows tasks={rows} model={model} variant="today" badge={{ id: rows[0]?.id, label: '다음' }}
+            onOrderChange={ignore} />
+        </SectionCard>
+      </ScrollView>
+    </View>
+  );
+}

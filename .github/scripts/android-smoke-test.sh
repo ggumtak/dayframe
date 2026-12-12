@@ -6,6 +6,12 @@ set -euo pipefail
 apk="$1"
 out="${2:-smoke}"
 package="com.ggumtak.dayframe"
+# The release comparison is opt-in and runs only on this PR's disposable AVDs.
+upgrade=false
+if [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_HEAD_REF:-}" == feat/today-release-check ]]; then
+  upgrade=true
+  python3 -u .github/scripts/android-upgrade-check.py before "$out" "$apk"
+fi
 mkdir -p "$out"
 
 adb install -r "$apk"
@@ -316,6 +322,10 @@ if [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 36 ]]; then
   grep -q "PROMOTED_ONGOING" "$out/notifications-timer.txt" || fail "The focus timer was not promoted to a Live Update."
 else
   grep -q "DAYFRAME_SELF_CHECK_CHIP skipped" "$out/logcat.txt" || fail "The focus timer check did not run."
+fi
+
+if [[ "$upgrade" == true ]]; then
+  python3 -u .github/scripts/android-upgrade-check.py after "$out" | tee "$out/upgrade-after.txt"
 fi
 
 if (( ${#drag_failures[@]} )); then

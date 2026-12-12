@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from 'react';
+import { memo, type ReactNode, useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
@@ -54,35 +54,49 @@ export function DateStrip({ days, selected, today, dots, onSelect }: {
     <View style={[styles.strip, { backgroundColor: colors.surface, borderColor: colors.border }]} accessibilityRole="tablist">
       {days.map((day) => {
         const key = day.toString();
-        const active = key === selected;
-        const current = key === today;
         const meta = dots.get(key);
         return (
-          <Pressable key={key} accessibilityRole="tab" aria-selected={active}
-            accessibilityLabel={`${day.month}월 ${day.day}일 ${weekdayName(day)}요일${current ? ', 오늘' : ''}${calendarDotLabel(meta)}`}
-            onPress={() => {
-              haptic.tap();
-              onSelect(day);
-            }}
-            style={({ pressed }) => [styles.cell, pressed && { backgroundColor: colors.surfaceMuted }]}>
-            <Txt variant="metaStrong" tone={active || current ? 'accent' : 'faint'}>{weekdayName(day)}</Txt>
-            <View style={[styles.day, active && { backgroundColor: colors.accent },
-              current && !active && { borderWidth: 1.5, borderColor: colors.accent }]}>
-              <Txt variant="bodyStrong" tabular maxFontSizeMultiplier={1.3}
-                tone={active ? 'onAccent' : current ? 'accent' : key < today ? 'faint' : 'default'}>{day.day}</Txt>
-            </View>
-            <View style={styles.marks}>
-              {calendarDots(meta).map((kind, index) => (
-                <View key={index} style={kind === 'preview' ? [styles.hollow, { borderColor: colors.textMuted }]
-                  : [styles.dot, { backgroundColor: kind === 'overdue' ? colors.danger : colors.textMuted }]} />
-              ))}
-            </View>
-          </Pressable>
+          <DateCell key={key} day={day} active={key === selected} current={key === today} past={key < today}
+            real={meta?.real} preview={meta?.preview} overdue={meta?.overdue} onSelect={onSelect} />
         );
       })}
     </View>
   );
 }
+
+// A check or quick add usually changes one date. Pass primitive counts so the other six cells can skip rendering.
+const DateCell = memo(function DateCell({ day, active, current, past, real, preview, overdue, onSelect }: DayDotMeta & {
+  day: PlainDate;
+  active: boolean;
+  current: boolean;
+  past: boolean;
+  onSelect: (date: PlainDate) => void;
+}) {
+  const { colors } = useTheme();
+  const meta = { real, preview, overdue };
+  return (
+    <Pressable accessibilityRole="tab" aria-selected={active}
+      accessibilityLabel={`${day.month}월 ${day.day}일 ${weekdayName(day)}요일${current ? ', 오늘' : ''}${calendarDotLabel(meta)}`}
+      onPress={() => {
+        haptic.tap();
+        onSelect(day);
+      }}
+      style={({ pressed }) => [styles.cell, pressed && { backgroundColor: colors.surfaceMuted }]}>
+      <Txt variant="metaStrong" tone={active || current ? 'accent' : 'faint'}>{weekdayName(day)}</Txt>
+      <View style={[styles.day, active && { backgroundColor: colors.accent },
+        current && !active && { borderWidth: 1.5, borderColor: colors.accent }]}>
+        <Txt variant="bodyStrong" tabular maxFontSizeMultiplier={1.3}
+          tone={active ? 'onAccent' : current ? 'accent' : past ? 'faint' : 'default'}>{day.day}</Txt>
+      </View>
+      <View style={styles.marks}>
+        {calendarDots(meta).map((kind, index) => (
+          <View key={index} style={kind === 'preview' ? [styles.hollow, { borderColor: colors.textMuted }]
+            : [styles.dot, { backgroundColor: kind === 'overdue' ? colors.danger : colors.textMuted }]} />
+        ))}
+      </View>
+    </Pressable>
+  );
+});
 
 const styles = StyleSheet.create({
   strip: {

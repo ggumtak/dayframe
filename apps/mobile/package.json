@@ -1,6 +1,6 @@
 {
   "name": "dayframe-mobile",
-  "version": "1.0.0",
+  "version": "3.4.1",
   "main": "./index.ts",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.13.0",

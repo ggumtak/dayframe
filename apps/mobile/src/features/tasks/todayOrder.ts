@@ -64,6 +64,19 @@ export function arrangeToday<T extends { id: string }>(due: readonly T[], arrang
 }
 
 /**
+ * Surface one real row in the default schedule. Never orphan a linked chain, re-rank a
+ * manual sort, or move explicit morning/evening priorities. Keep all other slots stable.
+ */
+export function leadSchedule<T extends { id: string }>(ordered: T[], next: T | null, options: TodayArrangement): T[] {
+  if (!next || options.manualIds || options.mitIds.some(id => ordered.some(row => row.id === id))
+    || options.eveningIds.includes(next.id) || options.links[next.id]
+    || Object.values(options.links).some(link => link?.kind === 'task' && link.id === next.id)) return ordered;
+  const index = ordered.findIndex(row => row.id === next.id);
+  if (index < 1) return ordered;
+  return [ordered[index], ...ordered.slice(0, index), ...ordered.slice(index + 1)];
+}
+
+/**
  * The saved 직접 정렬 order holds keys: a task's own id (as it always has, so orders saved before habits joined the list
  * still read the same, and an older build reading a newer order still finds its tasks) or `habit:<id>` for a habit shown
  * as a row of the list.

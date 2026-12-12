@@ -87,6 +87,18 @@ export function clampDragOffset(
   return Math.max(min, Math.min(max, distance));
 }
 
+/** Android can deliver UP without a final Pan update. Measure from the lift, as Pan translation may restart. */
+export function releaseMotion(
+  lift: { startX: number; startY: number; startScroll: number; maxTravel: number },
+  end: { absoluteX: number; absoluteY: number },
+  scrollY: number,
+) {
+  const translationX = end.absoluteX - lift.startX;
+  const translationY = end.absoluteY - lift.startY + (scrollY - lift.startScroll);
+  const maxTravel = Math.max(lift.maxTravel, travelOf(translationX, translationY));
+  return { translationX, translationY, maxTravel };
+}
+
 export type ReleaseOutcome = 'hold' | 'drop' | 'cancel';
 
 /**

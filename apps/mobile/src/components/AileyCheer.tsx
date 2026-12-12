@@ -1,41 +1,37 @@
-import { useEffect, useState } from 'react';
-import { Image, View } from 'react-native';
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { useEffect } from 'react';
+import { View } from 'react-native';
+import Animated, { cancelAnimation, Easing, interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { useMotion } from '@/theme';
 
-// See scripts/art/ailey.py. One decode and a clipped translation on the UI thread.
-// The last frame is the resting pose. No looping or frame-by-frame JS timers.
-const COLUMNS = 6;
-const ROWS = 4;
-const FRAMES = COLUMNS * ROWS;
-const atlas = require('../../assets/images/ailey-cheer.png');
+import { AileyBunny } from './AileyBunny';
 
+/** A single quick hop. Only the wrapper moves, with no per-frame React work. */
 export function AileyCheer({ size, still = false }: { size: number; still?: boolean }) {
   const { reduced } = useMotion();
-  const [loaded, setLoaded] = useState(false);
   const progress = useSharedValue(0);
   const animate = !reduced && !still;
   useEffect(() => {
-    if (!loaded || !animate) return;
+    if (!animate) return;
     progress.set(0);
-    progress.set(withTiming(FRAMES, { duration: 1000, easing: Easing.linear }));
+    progress.set(withTiming(1, { duration: 440, easing: Easing.linear }));
     return () => cancelAnimation(progress);
-  }, [animate, loaded, progress]);
+  }, [animate, progress]);
 
-  const pose = useAnimatedStyle(() => {
-    const index = animate ? Math.min(FRAMES - 1, Math.floor(progress.value)) : FRAMES - 1;
+  const hop = useAnimatedStyle(() => {
+    const t = animate ? progress.value : 1;
     return {
-      transform: [{ translateX: -(index % COLUMNS) * size }, { translateY: -Math.floor(index / COLUMNS) * size }],
+      transform: [
+        { translateY: size * interpolate(t, [0, 0.12, 0.38, 0.47, 0.73, 1], [0, 0.03, -0.12, -0.12, 0.02, 0]) },
+        { rotate: `${interpolate(t, [0, 0.4, 0.75, 1], [0, -9, 3, 0])}deg` },
+      ],
     };
   });
-  const sheet = { width: COLUMNS * size, height: ROWS * size };
   return (
     <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={{ width: size, height: size, overflow: 'hidden', flexShrink: 0 }}>
-      <Animated.View style={[sheet, pose]}>
-        <Image accessible={false} source={atlas} resizeMode="stretch" fadeDuration={0} style={sheet}
-          onLoad={() => setLoaded(true)} />
+      style={{ width: size, height: size, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
+      <Animated.View style={hop}>
+        <AileyBunny size={size * 0.92} happy={!still} />
       </Animated.View>
     </View>
   );

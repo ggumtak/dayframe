@@ -14,26 +14,27 @@ export function CheckSpark({ color, size }: { color: string; size: number }) {
   const phase = useSharedValue(0);
   const style = useAnimatedStyle(() => ({
     opacity: Math.min(1, (1 - phase.value) * 2.3),
-    transform: [{ translateY: -size * (0.5 + 0.57 * phase.value) }, { scaleY: 1 - phase.value * 0.55 }],
+    transform: [{ scale: 0.84 + phase.value * 0.76 }],
   }));
   useEffect(() => {
     if (completionEffect === 'off') return;
-    phase.set(withTiming(1, { duration: 225, easing: Easing.out(Easing.quad) }));
+    phase.set(withTiming(1, { duration: 150, easing: Easing.out(Easing.quad) }));
     return () => cancelAnimation(phase);
   }, [phase, completionEffect]);
   if (completionEffect === 'off') return null;
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    <Animated.View style={[styles.burst, style]} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       {angles.map((rotate, i) => (
-        <View key={rotate} style={[styles.arm, { transform: [{ rotate }] }]}>
-          <Animated.View style={[styles.ray, { backgroundColor: i % 2 ? colors.accent : color }, style]} />
-        </View>
+        <View key={rotate} style={[styles.ray, {
+          transform: [{ rotate }, { translateY: -size * 0.7 }],
+          backgroundColor: i % 2 ? colors.accent : color,
+        }]} />
       ))}
-    </View>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  arm: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
-  ray: { width: 2.5, height: 6, borderRadius: 2 },
+  burst: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
+  ray: { position: 'absolute', width: 2, height: 4, borderRadius: 2 },
 });

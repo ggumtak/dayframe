@@ -11,6 +11,23 @@ import { type AccentColors, accentPalette, type AccentId } from '../features/set
 
 import { mixHex } from './color.ts';
 
+// Ailey's illustration keeps the same warm fur and lilac ear clip on both surfaces.
+export const bunnyColors = {
+  crown: '#fffef7',
+  fur: '#fff4e5',
+  chin: '#ffdbbf',
+  outline: '#79453c',
+  innerEar: '#ffabac',
+  blush: '#ff9c9d',
+  eyes: '#482a30',
+  glint: '#ffffff',
+  smile: '#593338',
+  nose: '#b96260',
+  paws: '#fff6e9',
+  heart: '#b09aff',
+  heartEdge: '#603f87',
+} as const;
+
 const lightBase = {
   // Light: a pale grey canvas with near-white cards and near-black ink.
   background: '#F3F4F6',

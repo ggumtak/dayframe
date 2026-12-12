@@ -125,6 +125,9 @@ interface QuickAddValue {
   openDeferred: (defaults?: QuickAddDefaults, delayMs?: number) => void;
   setScreenDefaults: (defaults: QuickAddDefaults | null) => void;
   openQuickMenu: () => void;
+  /** The Today list / timeline has its own add button, even without a selection toolbar. */
+  setInlineAddVisible: (visible: boolean) => void;
+  batchBarVisible: boolean;
   setFabHidden: (hidden: boolean) => void;
   fabHidden: boolean;
 }
@@ -134,6 +137,8 @@ const QuickAddContext = createContext<QuickAddValue>({
   openDeferred: () => {},
   setScreenDefaults: () => {},
   openQuickMenu: () => {},
+  setInlineAddVisible: () => {},
+  batchBarVisible: false,
   setFabHidden: () => {},
   fabHidden: false,
 });
@@ -351,7 +356,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const stickyPrefixRef = useRef('');
 
   const { open: reopenDraft } = useQuickAdd();
-  const [openedDay] = useState(() => logicalToday(deviceTimeZone(), personalPrefs.dayStartHour).toString());
+  const [timezone] = useState(deviceTimeZone);
+  const todayDate = useMemo(() => logicalToday(timezone, personalPrefs.dayStartHour), [timezone, personalPrefs.dayStartHour]);
+  const [openedDay] = useState(() => todayDate.toString());
   const key = draftKey(defaults, openedDay);
   const [restored] = useState(() => readDraft(key));
   const [otherDraft] = useState(() => [...drafts.keys()].reverse()
@@ -389,7 +396,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const { data: sections } = useSections();
   const { data: tags } = useTags();
   const actions = useTaskActions();
-  const [timezone] = useState(deviceTimeZone);
 
   const parent = defaults.parentTaskId ? byId.get(defaults.parentTaskId) : undefined;
   const isKeepOpenOn = keepOpenOverride ?? personalPrefs.quickAddKeepOpen;
@@ -432,7 +438,6 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const parsed = plainText ? undefined : (analysis?.task.title ? analysis.task : undefined);
   const draft = plainText ? undefined : analysis?.task;
   const draftProject = draft?.project;
-  const todayDate = useMemo(() => logicalToday(timezone, personalPrefs.dayStartHour), [timezone, personalPrefs.dayStartHour]);
   // The date a task gets when none is typed: the day the screen shows (할 일 on another day), else today.
   const defaultDate = useMemo(() => {
     try {
@@ -451,7 +456,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const draftDue = draft?.due_at ?? null;
   const draftPlainDate = draftDue ? dueDate({ due_at: draftDue, timezone }) : (defaultsToToday && !undated ? defaultDate : null);
   const draftDateKey = draftPlainDate?.toString() ?? null;
-  const startChoices = useStartChoices(undefined, draftDateKey);
+  // Opening a blank sheet does not require sorting every possible predecessor.
+  const startChoices = useStartChoices(undefined, draftDateKey, openPane === 'after' || !!afterChoice);
   const afterName = afterChoice
     ? startChoices.find((choice) => choice.link.kind === afterChoice.kind && choice.link.id === afterChoice.id)?.name
     : undefined;
@@ -1165,22 +1171,32 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const hasRawTokens = tokens.length > 0 || plainText || !!result.error || isMultiLine;
   const hasAnyInput = text.trim().length > 0 || notes.trim().length > 0;
   const draftTagsLower = useMemo(() => new Set((draft?.tags ?? []).map((t) => t.toLowerCase())), [draft?.tags]);
+  // Keep parsing off the opening frame. A fast first keystroke can use the same result without waiting on idle work.
+  const presetLabels = personalPrefs.quickAddPresets;
+  const readPresets = useMemo(() => {
+    let items: (PresetMeta & { label: string })[] | undefined;
+    return () => items ??= presetLabels.map((label) => ({ label, ...presetMetaFor(label, timezone) }));
+  }, [presetLabels, timezone]);
+  useEffect(() => {
+    if (typeof requestIdleCallback !== 'function') return;
+    const idle = requestIdleCallback(() => { readPresets(); });
+    return () => cancelIdleCallback(idle);
+  }, [readPresets]);
+  const showPresets = !!text.trim() && !plainText && openPane === null;
   const presetItems = useMemo(
-    () => personalPrefs.quickAddPresets
-      .filter((label) => !(defaultsToToday && !undated && label.trim() === defaultLabel))
-      .map((label) => ({ label, ...presetMetaFor(label, timezone) }))
-      .filter((item) => {
-        if (item.kinds.has('date') && (typedDate || anchoredDate || bulkDateCount === 0)) return false;
-        if (item.kinds.has('time') && (typedTime || isTimedDraft)) return false;
-        if (item.kinds.has('priority') && (typedPriority || (draft && draft.priority < 4))) return false;
-        if (item.kinds.has('duration') && (typedDuration || !!draft?.duration_minutes)) return false;
-        if (item.kinds.has('recurrence') && (typedRecurrence || !!draft?.recurrence_rule)) return false;
-        if (item.kinds.has('project') && (!!draft?.project || (item.projectName && activeProject?.name.toLowerCase() === item.projectName.toLowerCase()))) return false;
-        if (item.tagNames.length > 0 && item.tagNames.every((tagName) => draftTagsLower.has(tagName.toLowerCase()))) return false;
-        return true;
-      }),
+    () => showPresets ? readPresets().filter((item) => {
+      if (defaultsToToday && !undated && item.label.trim() === defaultLabel) return false;
+      if (item.kinds.has('date') && (typedDate || anchoredDate || bulkDateCount === 0)) return false;
+      if (item.kinds.has('time') && (typedTime || isTimedDraft)) return false;
+      if (item.kinds.has('priority') && (typedPriority || (draft && draft.priority < 4))) return false;
+      if (item.kinds.has('duration') && (typedDuration || !!draft?.duration_minutes)) return false;
+      if (item.kinds.has('recurrence') && (typedRecurrence || !!draft?.recurrence_rule)) return false;
+      if (item.kinds.has('project') && (!!draft?.project || (item.projectName && activeProject?.name.toLowerCase() === item.projectName.toLowerCase()))) return false;
+      if (item.tagNames.length > 0 && item.tagNames.every((tagName) => draftTagsLower.has(tagName.toLowerCase()))) return false;
+      return true;
+    }) : [],
     [
-      personalPrefs.quickAddPresets, timezone, defaultsToToday, undated, defaultLabel, bulkDateCount,
+      readPresets, showPresets, defaultsToToday, undated, defaultLabel, bulkDateCount,
       typedDate, anchoredDate, typedTime, isTimedDraft, typedPriority, typedDuration, typedRecurrence,
       draft, activeProject?.name, draftTagsLower,
     ],
@@ -1867,7 +1883,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           </Animated.View>
         ) : null}
 
-        {presetItems.length > 0 && text.trim() && !plainText && openPane === null ? (
+        {presetItems.length > 0 ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -2026,7 +2042,9 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   const segments: string[] = useSegments();
   const [active, setActive] = useState<{ key: number; defaults: QuickAddDefaults } | null>(null);
   const [fabHideCount, setFabHideCount] = useState(0);
-  const fabHidden = fabHideCount > 0;
+  const [inlineAddVisible, setInlineAddVisible] = useState(false);
+  const batchBarVisible = fabHideCount > 0;
+  const fabHidden = inlineAddVisible || batchBarVisible;
   const setFabHidden = useCallback((hidden: boolean) => {
     setFabHideCount((count) => Math.max(0, count + (hidden ? 1 : -1)));
   }, []);
@@ -2078,9 +2096,11 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
     openDeferred,
     setScreenDefaults,
     openQuickMenu: () => setFabMenuOpen(true),
+    setInlineAddVisible,
+    batchBarVisible,
     setFabHidden,
     fabHidden,
-  }), [open, openDeferred, setScreenDefaults, setFabHidden, fabHidden]);
+  }), [open, openDeferred, setScreenDefaults, setFabHidden, fabHidden, batchBarVisible]);
   const close = useCallback(() => setActive(null), []);
   const closeTemplates = useCallback(() => setTemplatesContext(null), []);
   const closePlanDay = useCallback(() => setPlanDayOpen(false), []);
