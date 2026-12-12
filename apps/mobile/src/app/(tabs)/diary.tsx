@@ -41,7 +41,7 @@ export default function DiaryTab() {
   const { colors } = useTheme();
   const isFocused = useScreenFocused();
   useScreenContext('diary', isFocused);
-  const params = useLocalSearchParams<{ section?: string; date?: string; at?: string }>();
+  const params = useLocalSearchParams<{ section?: string; date?: string; at?: string; review?: string }>();
   const prefs = usePersonalPrefs();
 
   const [section, setSection] = usePersistentState<DiarySection>('dayframe-diary-section', 'thought', isDiarySection);
@@ -73,13 +73,17 @@ export default function DiaryTab() {
   const [deepLinkJump, setDeepLinkJump] = useState<{ iso: string; nonce: number } | null>(
     initialParamDate ? { iso: initialParamDate, nonce: 1 } : null,
   );
-  const paramToken = `${params.section ?? ''}|${params.date ?? ''}|${params.at ?? ''}`;
+  const reviewTarget = params.review === '1' && (!params.section || params.section === 'thought')
+    && initialParamDate && initialParamDate <= todayIso ? initialParamDate : null;
+  const [reviewDate, setReviewDate] = useState(reviewTarget);
+  const paramToken = `${params.section ?? ''}|${params.date ?? ''}|${params.at ?? ''}|${params.review ?? ''}`;
   const [sectionOverride, setSectionOverride] = useState<DiarySection | null>(
     isDiarySection(params.section) ? params.section : initialParamDate ? 'thought' : null,
   );
   const [seenParamToken, setSeenParamToken] = useState(paramToken);
   if (paramToken !== seenParamToken) {
     setSeenParamToken(paramToken);
+    setReviewDate(reviewTarget);
     const validParamDate = typeof params.date === 'string' && parsePlainDate(params.date) ? params.date : null;
     if (isDiarySection(params.section)) {
       setSectionOverride(params.section);
@@ -99,6 +103,7 @@ export default function DiaryTab() {
     thoughtActionsRef.current?.flush();
     mistakeFlushRef.current?.();
     setInsightSelecting(false);
+    setReviewDate(null);
     setSectionOverride(null);
     setSection(next);
   }, [setSection]);
@@ -213,7 +218,7 @@ export default function DiaryTab() {
 
   useKeyHandler(
     (event) => {
-      if (event.modal || menuOpen || calendarOpen || searchOpen || !!deleteTargetDateIso) return false;
+      if (event.modal || reviewDate || menuOpen || calendarOpen || searchOpen || !!deleteTargetDateIso) return false;
       if (activeSection === 'thought' && (matchesCombo(event, 'ctrl+1') || matchesCombo(event, 'ctrl+2'))) {
         if (!event.repeat) thoughtActionsRef.current?.quickInsert(event.key === '1' ? 'arrow' : 'timestamp');
         return true;
@@ -288,6 +293,8 @@ export default function DiaryTab() {
           activeDateIso={activeDateIso}
           isViewingToday={isViewingToday}
           jumpRequest={deepLinkJump}
+          reviewDate={reviewDate}
+          onReviewDateChange={setReviewDate}
           onSelectDate={handleSelectDate}
           onDisplayDateChange={setVisibleDateIso}
           onReturnToday={handleReturnToday}

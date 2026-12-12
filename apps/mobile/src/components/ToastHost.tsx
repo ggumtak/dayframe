@@ -7,6 +7,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AileyCheer } from '@/components/AileyCheer';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { dismissToast, getToastSnapshot, newToastHostId, registerToastHost, subscribeToastStore, triggerActiveToastAction } from '@/lib/toast';
 import { elevation, radius, space, SPRING_GENTLE, type, useMotion, useTheme } from '@/theme';
 
@@ -40,6 +42,8 @@ function ToastCard({ toast }: { toast: ActiveToast }) {
   const { colors, isDark } = useTheme();
   const { reduced } = useMotion();
   const isError = toast.tone === 'error';
+  const { completionEffect } = usePersonalPrefs();
+  const cheer = toast.cheer && !isError && completionEffect === 'ailey';
   // One neutral, inverted toast for every message; an error adds only a small red icon, never a red fill.
   const background = isDark ? colors.surfaceElevated : colors.text;
   const foreground = isDark ? colors.text : colors.background;
@@ -92,6 +96,7 @@ function ToastCard({ toast }: { toast: ActiveToast }) {
           accessibilityRole="alert"
           style={[
             styles.toast,
+            cheer && styles.cheer,
             { backgroundColor: background },
             isDark && { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
             elevation(colors, 2),
@@ -102,6 +107,7 @@ function ToastCard({ toast }: { toast: ActiveToast }) {
             accessibilityLabel={`${toast.message}, 닫기`}
             onPress={dismissToast}
             style={({ pressed }) => [styles.messageHit, pressed && styles.messagePressed]}>
+            {cheer ? <AileyCheer size={54} /> : null}
             {isError ? <Feather name="alert-circle" size={18} color={colors.danger} /> : null}
             <Text style={[type.small as TextStyle, { color: foreground, flex: 1 }]} numberOfLines={2}>
               {toast.message}
@@ -179,6 +185,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.md, borderRadius: radius.md, paddingHorizontal: space.lg,
     minHeight: 58, paddingVertical: space.sm, width: '100%',
   },
+  cheer: { paddingVertical: 2, paddingLeft: 4 },
   messageHit: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 42,
   },

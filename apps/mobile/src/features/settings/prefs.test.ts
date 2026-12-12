@@ -34,6 +34,7 @@ test('a valid full PersonalPrefs object round-trips through JSON', () => {
     startOfWeek: 'sunday',
     timeFormat: '24h',
     density: 'compact',
+    completionEffect: 'spark',
     showNotePreview: false,
     swipeLeft: 'tomorrow',
     swipeRightPrimary: 'focus',
@@ -185,4 +186,13 @@ test('a group reset patches only that group, back to the defaults', () => {
   assert.equal(reset.focusQuiet, 'off');
   assert.equal(reset.density, 'compact');
   assert.equal(groupIsDefault(DEFAULT_PERSONAL_PREFS, 'gestures'), true);
+});
+
+test('completion effects survive reload and reset with appearance, existing preferences get the default', () => {
+  const prior = parsePersonalPrefs('{"density":"compact"}');
+  assert.equal(prior.completionEffect, 'ailey');
+  const changed = mergePersonalPrefs(prior, { completionEffect: 'off' });
+  assert.equal(parsePersonalPrefs(JSON.stringify(changed)).completionEffect, 'off');
+  assert.equal(normalizePersonalPrefs({ completionEffect: 'bogus' }).completionEffect, 'ailey');
+  assert.equal(mergePersonalPrefs(changed, groupDefaults('appearance')).completionEffect, 'ailey');
 });

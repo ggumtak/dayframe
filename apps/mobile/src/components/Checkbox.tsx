@@ -3,6 +3,7 @@ import { memo, useEffect, useRef } from 'react';
 import { Pressable } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 
+import { CheckSpark } from '@/components/CheckSpark';
 import { haptic } from '@/lib/haptics';
 import { type PriorityLevel, priorityTone, SPRING_SNAPPY, useMotion, useTheme } from '@/theme';
 
@@ -78,6 +79,7 @@ export const Checkbox = memo(function Checkbox({ checked, done, size = 20, prior
           </Animated.View>
         ) : null}
       </Animated.View>
+      {checked && !done && !reduced ? <CheckSpark size={size} color={fill} /> : null}
     </Pressable>
   );
 });

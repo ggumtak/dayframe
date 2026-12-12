@@ -198,6 +198,7 @@ export function HabitBatchBar({
         ? `${activeSubject} 오늘 건너뛰었습니다.`
         : `${activeSubject} 오늘 쉬어가기로 표시했습니다.`;
     showToast(message, {
+      cheer: status === 'completed',
       actionLabel: '실행 취소',
       onAction: () => {
         haptic.light();

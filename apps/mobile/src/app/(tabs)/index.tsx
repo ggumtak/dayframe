@@ -60,6 +60,8 @@ import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { timeChangeScope, useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { DateStrip, DaySwipe } from '@/features/today/DateStrip';
+import { habitRemaining } from '@/features/habits/remaining';
+import { DayPanel } from '@/features/today/DayPanel';
 import { DayOverview } from '@/features/today/DayOverview';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import { TodayList, type TodayListEntry } from '@/features/today/TodayList';
@@ -126,6 +128,7 @@ export default function Today() {
   const [sort, setSort] = usePersistentState<TodaySort>('dayframe-today-sort', 'schedule', isTodaySort);
   const [grouping, setGrouping] = usePersistentState<TodayGrouping>('dayframe-today-group', 'none', isTodayGrouping);
   const [timeTab, setTimeTab] = useState<TodayTimeSlot>('all');
+  const [overview, setOverview] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [planInitialTab, setPlanInitialTab] = useState<'overdue' | 'suggest' | undefined>(undefined);
@@ -567,14 +570,15 @@ export default function Today() {
 
   // The drawer's 매트릭스 opens this tab on the matrix (`view`); `at` differs on every tap. Applied while rendering (as
   // 예정 does with its links), then cleared.
-  const params = useLocalSearchParams<{ view?: string; at?: string }>();
+  const params = useLocalSearchParams<{ view?: string; at?: string; overview?: string }>();
   const [appliedLink, setAppliedLink] = useState('');
   if (params.at && params.at !== appliedLink) {
     setAppliedLink(params.at);
+    if (params.overview === '1') setOverview(true);
     if (params.view && isTodayView(params.view)) switchView(params.view);
   }
   useEffect(() => {
-    if (params.at && params.at === appliedLink) router.setParams({ view: undefined, at: undefined });
+    if (params.at && params.at === appliedLink) router.setParams({ view: undefined, overview: undefined, at: undefined });
   }, [params.at, appliedLink]);
 
   const handleTodayKey = useCallback((event: HardwareKeyEvent): boolean => {
@@ -626,7 +630,7 @@ export default function Today() {
     return false;
   }, [views, mainView, switchView, openPlanning, openMenu, overdue.length, moveOverdue, refresh, stepDay, cursor.focusedId, isToday, showDay, date]);
 
-  const todayShortcutsEnabled = isFocused && !planning && !menuOpen && !listSheets.scheduling && !listSheets.menu;
+  const todayShortcutsEnabled = isFocused && !overview && !planning && !menuOpen && !listSheets.scheduling && !listSheets.menu;
 
   useTaskShortcuts(cursor, {
     enabled: todayShortcutsEnabled && mainView === 'list',
@@ -897,6 +901,7 @@ export default function Today() {
         </DaySwipe>
       )}
       <DayOverview
+        onOverview={selecting || isLoading || (isError && !tasks.length) ? undefined : () => { haptic.tap(); setOverview(true); }}
         view={mainView} views={views} onView={switchView} dayLabel={dayLabel}
         remaining={timeCounts.all} done={doneTopLevel.length + listHabitsDone}
         estimatedMinutes={estimatedMinutes} previews={repeatPreviews.length} />
@@ -932,6 +937,19 @@ export default function Today() {
         ) : null}
       </View>
 
+      <Sheet visible={overview} title="하루 한눈에" onClose={() => setOverview(false)}>
+        {overview ? (
+          <DayPanel day={day} offset={dayOffset} done={doneTopLevel.length} remaining={allVisibleToday.length}
+            estimate={estimatedMinutes} previews={repeatPreviews.length} overdue={overdue.length}
+            undated={roots.filter(task => !task.due_at).length}
+            pendingHabits={isToday ? activeHabits.filter(habit => {
+              const on = habitDates.get(habit.timezone) ?? dayIso;
+              return habitRemaining(habit, habitMeta[habit.id], habitDetails.get(habit.id)?.logs ?? [], on,
+                kindOf(on), activeDayKindIds, prefs.startOfWeek);
+            }).length : 0}
+            next={nowTask} close={() => setOverview(false)} plan={() => openPlanning(overdue.length ? 'overdue' : 'suggest')} />
+        ) : null}
+      </Sheet>
       <PlanDaySheet
         visible={planning} onClose={() => setPlanning(false)} initialTab={planInitialTab}
         overdue={allOverdue} allOpen={tasks} openRoots={roots} subtaskProgress={subtaskProgress} />

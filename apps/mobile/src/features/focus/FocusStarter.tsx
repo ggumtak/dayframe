@@ -1,0 +1,78 @@
+import { useMemo, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+
+import { Card, Chip, Icon, Txt } from '@/components/ui';
+import { useHabitLogsMap } from '@/data/habits';
+import { dayTypes, kindOfDate, useDayKinds } from '@/features/dayType/store';
+import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { useDailyFocus } from '@/features/tasks/mitStore';
+import { taskLinks } from '@/features/tasks/taskLinks';
+import { useMinute } from '@/lib/clock';
+import type { Habit, Task } from '@/lib/shared';
+import { radius, space, useTheme } from '@/theme';
+
+import { useFocusStatus } from './runtime';
+import { focusSuggestions } from './suggestions';
+
+export function FocusStarter({ tasks, habits }: { tasks: Task[]; habits: Habit[] }) {
+  const { colors } = useTheme();
+  const { day, start } = useFocusStatus();
+  const { dayStartHour, startOfWeek } = usePersonalPrefs();
+  const { mitIds, eveningIds } = useDailyFocus(day.toString());
+  const links = taskLinks.useValue();
+  const meta = useHabitMetaMap();
+  const dayState = dayTypes.useValue();
+  const kinds = useDayKinds();
+  const live = useMemo(() => habits.filter(habit => !habit.archived_at), [habits]);
+  const details = useHabitLogsMap(live);
+  const nowMs = useMinute() * 60_000;
+  const suggestions = useMemo(() => focusSuggestions({
+    tasks, habits: live, meta, details, kindOf: kindOfDate(dayState), dayKinds: kinds.map(item => item.id),
+    links, mitIds, eveningIds, dayStartHour, startOfWeek, nowMs, hour: new Date(nowMs).getHours(),
+  }), [tasks, live, meta, details, dayState, kinds, links, mitIds, eveningIds, dayStartHour, startOfWeek, nowMs]);
+
+  const [chosen, setChosen] = useState<string>();
+  const index = Math.max(0, suggestions.findIndex(item => item.id === chosen));
+  const item = suggestions[index];
+  if (!item) return null;
+  return (
+    <Card style={styles.card}>
+      <View style={styles.head}>
+        <Txt variant="section" accessibilityRole="header">오늘의 추천</Txt>
+        {suggestions.length > 1 ? (
+          <Chip label="다른 추천" icon="refresh-cw" onPress={() => setChosen(suggestions[(index + 1) % suggestions.length].id)} />
+        ) : null}
+      </View>
+      <View style={styles.row}>
+        <View style={styles.item} accessibilityLiveRegion="polite">
+          <View style={styles.kind}>
+            <Icon name={item.kind === 'habit' ? 'repeat' : 'check-square'} size={13} color={colors.textMuted} />
+            <Txt variant="meta" tone="muted">{item.label}</Txt>
+          </View>
+          <Txt variant="bodyStrong" numberOfLines={2}>{item.title}</Txt>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${item.title}, ${item.minutes}분 집중 시작`}
+          onPress={() => start({ target: { kind: item.kind, id: item.id }, mode: 'timer', minutes: item.minutes })}
+          style={({ pressed }) => [styles.action, { borderColor: colors.accent, backgroundColor: pressed ? colors.accentSoft : colors.surface }]}>
+          <Icon name="play" size={14} color={colors.accentText} />
+          <Txt variant="smallStrong" tone="accent">{item.minutes}분만 시작</Txt>
+        </Pressable>
+      </View>
+    </Card>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { alignSelf: 'stretch', gap: space.sm, paddingVertical: space.md },
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: space.xs },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
+  item: { flex: 1, minWidth: 110, gap: space.xs },
+  kind: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  action: {
+    flexDirection: 'row', alignItems: 'center', gap: space.xs, borderWidth: 1, borderRadius: radius.pill,
+    paddingHorizontal: space.md, minHeight: 42,
+  },
+});

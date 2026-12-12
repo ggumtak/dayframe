@@ -8,6 +8,7 @@ import type { Temporal } from '@js-temporal/polyfill';
 import { type BuiltinDayKind, type DayKind, normalizeHabitDays, normalizeWeekdays } from '../dayType/model.ts';
 import { MAX_POMODORO_SUBJECTS, normalizePomodoro, type PomodoroStep, type PomodoroSubject } from '../routineRun/durations.ts';
 import type { RotationRepeatMode } from '../routineRun/rotationsModel.ts';
+import { COMPLETION_EFFECTS } from '../settings/prefs.ts';
 import { LIST_COLORS, type ListColorId } from '../tasks/listColors.ts';
 import { canFollowTask, type TaskLink } from '../tasks/taskChain.ts';
 import { parseWorkspaceOperation, type Workspace, WORKSPACE_KINDS, type WorkspaceOperation } from './workspaceCommands.ts';
@@ -260,6 +261,7 @@ export const AI_SETTING_KEYS = [
   'theme_mode',
   'accent',
   'density',
+  'completion_effect',
   // Time & Today
   'day_start_hour',
   'start_of_week',
@@ -1182,6 +1184,8 @@ function parseSettingValue(key: AiSettingKey, value: unknown, allowedListNames: 
       return parseSettingEnum(value, SETTING_THEME_MODES);
     case 'accent':
       return parseSettingEnum(value, SETTING_ACCENTS);
+    case 'completion_effect':
+      return parseSettingEnum(value, new Set(COMPLETION_EFFECTS));
     case 'density':
       return parseSettingEnum(value, SETTING_DENSITIES);
     case 'day_start_hour':

@@ -16,6 +16,7 @@ import { periodProgress, useHabitActions, useHabitLogs, useHabits } from '@/data
 import { bySchedule, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { BreakIdeasCard, BreakIdeasSheet } from '@/features/breakIdeas/BreakIdeas';
 import { resolveHabitFocusLaunch, resolveTaskFocusLaunch } from '@/features/focus/focusLaunch';
+import { FocusStarter } from '@/features/focus/FocusStarter';
 import { MinuteControl } from '@/features/focus/MinuteControl';
 import { MIN_RECORD_SECONDS } from '@/features/focus/model';
 import {
@@ -1228,6 +1229,10 @@ export default function Focus() {
               <Chip icon="link" label="다른 할 일 연결" onPress={() => setPicking(true)} />
             </View>
           </Card>
+        ) : null}
+
+        {isFocused && sessions && habits && !running && !onBreak && !activeTarget && !showDone && !selectingRecords ? (
+          <FocusStarter tasks={tasks} habits={habits} />
         ) : null}
 
         {weekly.totalCount > 0 || allRecent.length > 0 ? (

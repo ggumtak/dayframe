@@ -1,5 +1,5 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
@@ -32,6 +32,7 @@ import {
 } from '@/features/habits/habitMeta';
 import { habitOrder } from '@/features/habits/habitOrder';
 import { habitGroups, habitTimeGroup, placeHabits } from '@/features/habits/layout';
+import { habitRemaining } from '@/features/habits/remaining';
 import { RoutineRunner, type RoutineRunnerItem } from '@/features/habits/RoutineRunner';
 import { habitDayStatus, type HabitKindFilter, habitsTabView, scheduledOn, weekdaysLabel } from '@/features/habits/schedule';
 import { weekHabitSummary } from '@/features/habits/weekSummary';
@@ -175,10 +176,14 @@ export default function Habits() {
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [kbdMenuHabit, setKbdMenuHabit] = useState<Habit | null>(null);
   const [dayKindsOpen, setDayKindsOpen] = useState(false);
-  const { after, chainRun } = useLocalSearchParams<{ after?: string; chainRun?: string }>();
+  const { after, chainRun, remaining: remainingParam, at } = useLocalSearchParams<{
+    after?: string; chainRun?: string; remaining?: string; at?: string;
+  }>();
   const [closedRun, closeRun] = useState<string>();
   const anchor = after && chainRun && chainRun !== closedRun ? after : undefined;
   const [runnerGroup, setRunnerGroup] = useState<HabitTimeOfDay | null>(null);
+  const [remainingDay, setRemainingDay] = useState<string | null>(null);
+  const [remainingRun, setRemainingRun] = useState<RoutineRunnerItem[] | null>(null);
   const [latchedRunKey, setLatchedRunKey] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [rotationSheetOpen, setRotationSheetOpen] = useState(false);
@@ -205,6 +210,21 @@ export default function Habits() {
   const activeDayKindIds = useMemo(() => dayKinds.map((opt) => opt.id), [dayKinds]);
   // What to list: 전체, or the habits of one kind of day. Only a view: no day's kind changes.
   const [rawKindFilter, setKindFilter] = useState<HabitKindFilter>('all');
+  // The timestamp distinguishes a new request from returning to the same tab after clearing its filter.
+  const remainingLink = remainingParam === '1' ? (at ?? 'remaining') : null;
+  const [appliedRemainingLink, setAppliedRemainingLink] = useState<string | null>(null);
+  if (isFocused && remainingLink !== appliedRemainingLink) {
+    setAppliedRemainingLink(remainingLink);
+    if (remainingLink) {
+      setKindFilter('all');
+      setSelectedHabitIds(null);
+      setSelectedDayKey(null);
+      setRemainingDay(todayKey);
+    }
+  }
+  useEffect(() => {
+    if (appliedRemainingLink) scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [appliedRemainingLink]);
   const kindFilter: HabitKindFilter = rawKindFilter === 'all' || isDayKind(rawKindFilter, dayTypeState.custom, dayTypeState.hiddenBuiltins)
     ? rawKindFilter
     : 'all';
@@ -245,6 +265,24 @@ export default function Habits() {
   const habitDateFor = useCallback((habit: Habit) => (
     habit.timezone === localTimeZone ? todayKey : logicalToday(habit.timezone, prefs.dayStartHour).toString()
   ), [localTimeZone, prefs.dayStartHour, todayKey]);
+
+  const remainingOnly = remainingDay === todayKey && kept.length > 0 && !previewFilterKind && !selecting;
+  const logsPending = habits.some(habit => details.get(habit.id)?.logsPending);
+  const remaining = useMemo(() => habits.filter(habit => {
+    const date = habitDateFor(habit);
+    return habitRemaining(habit, habitMeta[habit.id], details.get(habit.id)?.logs ?? NO_LOGS,
+      date, kindOf(date), activeDayKindIds, prefs.startOfWeek);
+  }), [habits, habitMeta, details, habitDateFor, kindOf, activeDayKindIds, prefs.startOfWeek]);
+
+  const runRemaining = () => {
+    if (!remaining.length || logsPending) return;
+    const links = shownLinks(remaining.map(habit => habit.id), habitMeta);
+    // Keep this run's membership stable as each check-in removes a row from the list underneath.
+    setRemainingRun(remaining.map(habit => ({
+      habit, date: habitDateFor(habit), meta: habitMeta[habit.id], parent: links[habit.id]?.after,
+      logs: details.get(habit.id)?.logs ?? NO_LOGS,
+    })));
+  };
 
   // Done, skipped or rested today: nothing left to run (schedule.ts).
   const isSettledToday = (habit: Habit) => {
@@ -443,6 +481,9 @@ export default function Habits() {
   const todayAllLinks = useMemo(() => shownLinks(todayAllHabits.map((habit) => habit.id), habitMeta), [todayAllHabits, habitMeta]);
 
   const runnerItems = useMemo<RoutineRunnerItem[]>(() => {
+    if (!anchor && remainingRun) {
+      return remainingRun.map(item => ({ ...item, logs: details.get(item.habit.id)?.logs ?? item.logs }));
+    }
     if (!runnerGroup && !anchor) return [];
     // Incoming chain/wake runs always resolve against ALL of today's scheduled habits, independent of `kindFilter`.
     const pool = anchor ? todayAllHabits : habits;
@@ -461,9 +502,9 @@ export default function Habits() {
       if (habit.start_date > date) return [];
       return [{ habit, date, parent: step.parent, logs: details.get(habit.id)?.logs ?? NO_LOGS, meta: habitMeta[habit.id] }];
     });
-  }, [anchor, runnerGroup, groupedHabits, habits, todayAllHabits, details, habitMeta, todayLinks, todayAllLinks, prefs.dayStartHour]);
+  }, [anchor, remainingRun, runnerGroup, groupedHabits, habits, todayAllHabits, details, habitMeta, todayLinks, todayAllLinks, prefs.dayStartHour]);
 
-  const activeRunKey = anchor ? `chain:${chainRun}` : runnerGroup ? `group:${runnerGroup}` : null;
+  const activeRunKey = anchor ? `chain:${chainRun}` : remainingRun ? 'remaining' : runnerGroup ? `group:${runnerGroup}` : null;
   const runnerReadyToOpen = !!activeRunKey
     && runnerItems.length > 0
     && !runnerItems.some((item) => details.get(item.habit.id)?.logsPending);
@@ -515,6 +556,7 @@ export default function Habits() {
 
   const enterHabitSelection = useCallback(() => {
     haptic.tap();
+    setRemainingDay(null);
     if (liveHabits.length === 0 && archived.length > 0) setShowArchived(true);
     setSelectedHabitIds(new Set());
   }, [liveHabits.length, archived.length]);
@@ -525,11 +567,11 @@ export default function Habits() {
   }, []);
 
   const visibleSelectableHabits = useMemo(
-    () => (showArchived ? [...orderedHabits, ...resting, ...archived] : [...orderedHabits, ...resting]),
-    [showArchived, orderedHabits, resting, archived],
+    () => remainingOnly ? remaining : (showArchived ? [...orderedHabits, ...resting, ...archived] : [...orderedHabits, ...resting]),
+    [remainingOnly, remaining, showArchived, orderedHabits, resting, archived],
   );
   useAssistantSource(isFocused, {
-    screen: 'habits', view: kindFilter, date: selectedDayKey ?? todayKey, habitIds: [...(selectedHabitIds ?? [])],
+    screen: 'habits', view: remainingOnly ? '오늘 남은 습관' : kindFilter, date: selectedDayKey ?? todayKey, habitIds: [...(selectedHabitIds ?? [])],
     habitRows: visibleSelectableHabits.slice(0, 80).map(habit => habit.id),
   });
   const selectedHabits = useMemo(() => {
@@ -550,10 +592,10 @@ export default function Habits() {
     setSelectedHabitIds((prev) => toggleSelectAll(prev, visibleSelectableHabits.map((habit) => habit.id)));
   }, [visibleSelectableHabits]);
 
-  const cursor = useListCursor(orderedHabits, habitId, {
+  const cursor = useListCursor(remainingOnly ? remaining : orderedHabits, habitId, {
     enabled: isFocused && !selecting,
     scrollRef,
-    estimatedRowHeight: 132,
+    estimatedRowHeight: remainingOnly ? 76 : 132,
     headerOffset: 150,
   });
 
@@ -751,6 +793,7 @@ export default function Habits() {
                   accessibilityLabel="모든 습관 보기"
                   onPress={() => {
                     haptic.tap();
+                    setRemainingDay(null);
                     setKindFilter('all');
                   }} />
                 {dayKinds.map((opt) => (
@@ -761,6 +804,7 @@ export default function Habits() {
                     accessibilityLabel={`${opt.label} 습관 보기`}
                     onPress={() => {
                       haptic.tap();
+                      setRemainingDay(null);
                       setKindFilter(opt.id);
                     }} />
                 ))}
@@ -800,8 +844,21 @@ export default function Habits() {
             <>
               <Card style={styles.weekStrip}>
                 <View style={styles.weekHead}>
-                  <Txt variant="section" accessibilityRole="header">이번 주 달성률</Txt>
-                  <Txt variant="bodyStrong" tone="accent" tabular>{weeklyPct}%</Txt>
+                  <View style={styles.weekTitle}>
+                    <Txt variant="section" accessibilityRole="header">이번 주 달성률</Txt>
+                    <Txt variant="bodyStrong" tone="accent" tabular>{weeklyPct}%</Txt>
+                  </View>
+                  {!selecting && !previewFilterKind && (remainingOnly || (!logsPending && remaining.length > 0)) ? (
+                    <Chip
+                      icon={remainingOnly ? 'x' : 'filter'}
+                      selected={remainingOnly}
+                      label={remainingOnly ? '전체 보기' : `오늘 남은 ${remaining.length}개`}
+                      accessibilityLabel={remainingOnly ? '남은 습관 필터 해제' : `오늘 남은 습관 ${remaining.length}개만 보기`}
+                      onPress={() => {
+                        setRemainingDay(remainingOnly ? null : todayKey);
+                        setSelectedDayKey(null);
+                      }} />
+                  ) : null}
                 </View>
                 <View style={styles.weekBars}>
                   {weeklySummary.map((bar) => {
@@ -901,7 +958,28 @@ export default function Habits() {
                 ) : null}
               </Card>
 
-              {habits.length ? (
+              {remainingOnly ? (
+                logsPending ? <Loading /> : remaining.length ? (
+                  <SectionCard flush title="오늘 남은 습관" count={remaining.length}
+                    action={<Chip icon="play" label="차례로 시작" onPress={runRemaining} disabled={logsPending}
+                      accessibilityLabel={`남은 습관 ${remaining.length}개 차례로 시작`} />}>
+                    {remaining.map((habit, index) => (
+                      <Fragment key={habit.id}>
+                        {index ? <Divider inset={space.lg} /> : null}
+                        <HabitCard part="header" habit={habit} logs={details.get(habit.id)?.logs ?? NO_LOGS}
+                          stats={details.get(habit.id)?.stats} meta={habitMeta[habit.id]} date={habitDateFor(habit)}
+                          focused={cursor.focusedId === habit.id} sharedName={sharedNames.has(habit.id)}
+                          parentName={habitNameById.get(habitMeta[habit.id]?.after ?? '')} />
+                      </Fragment>
+                    ))}
+                  </SectionCard>
+                ) : (
+                  <Card style={styles.quietEmpty}>
+                    <Icon name="check-circle" size={18} color={colors.accentText} />
+                    <Txt variant="bodyStrong" style={{ flex: 1 }}>오늘 남은 습관 없음</Txt>
+                  </Card>
+                )
+              ) : habits.length ? (
                 selecting ? groupedHabits.map((group) => {
                   const groupIds = new Set(group.items.map((habit) => habit.id));
                   return (
@@ -1018,7 +1096,7 @@ export default function Habits() {
               })()}
               action={<Button label="전체 보기" kind="ghost" onPress={() => setKindFilter('all')} />} />
           )}
-          {!selecting && savedRotations.length > 0 ? (
+          {!selecting && !remainingOnly && savedRotations.length > 0 ? (
             <SectionCard
               flush
               title="번갈아 뽀모도로"
@@ -1120,7 +1198,7 @@ export default function Habits() {
               })}
             </SectionCard>
           ) : null}
-          {resting.length ? (
+          {!remainingOnly && resting.length ? (
             <SectionCard flush title={restingTitle} titleTone="faint" count={resting.length}>
               {selecting ? (
                 <View>
@@ -1190,7 +1268,7 @@ export default function Habits() {
               )}
             </SectionCard>
           ) : null}
-          {archived.length ? (
+          {!remainingOnly && archived.length ? (
             <SectionCard
               flush
               folded={!showArchived}
@@ -1388,12 +1466,13 @@ export default function Habits() {
       {runnerVisible ? (
         <RoutineRunner
           key={activeRunKey ?? 'idle'}
-          group={anchor ? (anchor === WAKE ? 'morning' : habitTimeGroup(anchor, (id) => habitMeta[id], new Set((data ?? []).map((habit) => habit.id)))) : runnerGroup}
+          group={anchor ? (anchor === WAKE ? 'morning' : habitTimeGroup(anchor, (id) => habitMeta[id], new Set((data ?? []).map((habit) => habit.id)))) : remainingRun ? 'anytime' : runnerGroup}
           visible
-          title={anchor === WAKE ? '기상 후 루틴' : anchor ? '이어지는 루틴' : runnerGroup ? ROUTINE_TITLES[runnerGroup] : '오늘의 루틴'}
+          title={anchor === WAKE ? '기상 후 루틴' : anchor ? '이어지는 루틴' : remainingRun ? '오늘 남은 습관' : runnerGroup ? ROUTINE_TITLES[runnerGroup] : '오늘의 루틴'}
           items={runnerItems}
           onClose={() => {
             closeRun(chainRun);
+            setRemainingRun(null);
             setRunnerGroup(null);
             setLatchedRunKey(null);
             if (after || chainRun) router.setParams({ after: undefined, chainRun: undefined });
@@ -1520,9 +1599,12 @@ const styles = StyleSheet.create({
   weekStrip: { gap: space.sm, paddingVertical: space.md },
   weekHead: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.xs,
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  weekTitle: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   weekBars: { flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
   barCol: { flex: 1, alignItems: 'center', gap: 3, paddingVertical: 4 },
   barTrack: { height: 38, justifyContent: 'flex-end', width: 18, borderRadius: 6, alignItems: 'center' },

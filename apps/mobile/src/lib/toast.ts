@@ -1,6 +1,8 @@
 export interface Toast {
   id: number;
   message: string;
+  /** Opt in only for user completions, never for skipped or undone records. */
+  cheer?: boolean;
   tone?: 'default' | 'error';
   actionLabel?: string;
   onAction?: () => void;

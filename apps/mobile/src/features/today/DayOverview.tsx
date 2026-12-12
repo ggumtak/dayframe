@@ -12,7 +12,7 @@ import { type TodayView, VIEW_LABELS } from './TodayMenu';
 const CIRCUMFERENCE = 2 * Math.PI * 18;
 
 /** A whole-day total stays stable while filtering time slots. The matrix has its own multi-day scope. */
-export function DayOverview({ view, views, onView, dayLabel, remaining, done, estimatedMinutes, previews }: {
+export function DayOverview({ view, views, onView, dayLabel, remaining, done, estimatedMinutes, previews, onOverview }: {
   view: TodayView;
   views: readonly TodayView[];
   onView: (view: TodayView) => void;
@@ -21,6 +21,7 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
   done: number;
   estimatedMinutes: number;
   previews: number;
+  onOverview?: () => void;
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -35,10 +36,11 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
       {view === 'matrix' ? (
         <Txt variant="bodyStrong" numberOfLines={1} style={{ flex: 1 }}>매트릭스</Txt>
       ) : (
-        <View accessible accessibilityRole={progress === null ? 'text' : 'progressbar'}
+        <Pressable accessible accessibilityRole={onOverview ? 'button' : 'text'} disabled={!onOverview}
+          onPress={onOverview} accessibilityHint={onOverview ? '하루 한눈에 열기' : undefined}
           accessibilityLabel={progress === null ? `${dayLabel}, ${title}` : `${dayLabel} 진행, ${title}, ${detail}`}
           accessibilityValue={progress === null ? undefined : { min: 0, max: 100, now: percent }}
-          style={styles.summary}>
+          style={({ pressed }) => [styles.summary, pressed && { opacity: 0.65 }]}>
           <View style={styles.ring}>
             {progress === null ? <Icon name="calendar" size={23} color={colors.textMuted} /> : (
               <>
@@ -57,14 +59,17 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
             )}
           </View>
           <View style={styles.totals}>
-            <Txt variant="bodyStrong" numberOfLines={1} adjustsFontSizeToFit tabular>
-              {progress !== null && dayLabel.length <= 2 && !compact ? dayLabel + ' ' : ''}{title}
-            </Txt>
+            <View style={styles.title}>
+              <Txt variant="bodyStrong" numberOfLines={1} adjustsFontSizeToFit tabular style={{ flexShrink: 1 }}>
+                {progress !== null && dayLabel.length <= 2 && !compact ? dayLabel + ' ' : ''}{title}
+              </Txt>
+              {onOverview ? <Icon name="chevron-down" color={colors.textMuted} size={15} /> : null}
+            </View>
             <Txt variant="meta" tone="muted" numberOfLines={1} tabular>
               {compact && progress !== null ? `${dayLabel} ${done}개 완료` : detail}
             </Txt>
           </View>
-        </View>
+        </Pressable>
       )}
       <View accessibilityRole="tablist" accessibilityLabel="할 일 보기" style={styles.views}>
         {views.map((key) => {
@@ -96,7 +101,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingLeft: space.lg,
     paddingRight: CARD_INSET, paddingVertical: space.sm,
   },
-  summary: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },
+  title: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  summary: { minHeight: 46, flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },
   ring: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   percent: { fontWeight: '700', letterSpacing: -0.4 },
   totals: { flex: 1, gap: 1 },
