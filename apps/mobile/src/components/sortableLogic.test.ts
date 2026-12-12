@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  applyEdgeInsets, clampDragOffset, classifyRelease, DRAG_BOUND_OVERSHOOT, DROP_SETTLE_MS, EDGE_SPEED_MAX, EDGE_SPEED_MIN, EDGE_START_SLOP, EDGE_ZONE, edgeScrollStep, HOLD_SLOP, HOLD_TOLERANCE, isListBoundaryReached, isPressBlocked, leftHold, moveItem, nextScroll, resolvePendingMove, settleDistance, slotFor, TAP_GUARD_MS, travelOf,
+  applyEdgeInsets, clampDragOffset, classifyRelease, DRAG_BOUND_OVERSHOOT, DROP_SETTLE_MS, EDGE_SPEED_MAX, EDGE_SPEED_MIN, EDGE_START_SLOP, EDGE_ZONE, edgeScrollStep, HOLD_SLOP, HOLD_TOLERANCE, isListBoundaryReached, isPressBlocked, leftHold, moveItem, nextScroll, releaseMotion, resolvePendingMove, settleDistance, slotFor, TAP_GUARD_MS, travelOf,
 } from './sortableLogic.ts';
 
 const rows = [50, 50, 80, 50];
@@ -33,6 +33,29 @@ test('clampDragOffset bounds lifted row visual travel near list ends', () => {
   assert.equal(clampDragOffset(rows, 1, rows.length, -500), -50 - DRAG_BOUND_OVERSHOOT);
   assert.equal(clampDragOffset(rows, 1, rows.length, 500), 80 + 50 + DRAG_BOUND_OVERSHOOT);
   assert.equal(clampDragOffset([], 0, 0, 100), 0);
+});
+
+test('API 37 releases Echo at y=229 even when the last update overshot to y=217', () => {
+  const sizes = [48, 48, 48, 48, 47, 47];
+  const lift = { startX: 38, startY: 387, startScroll: 0, maxTravel: 170 };
+  const slot = (dy: number) => slotFor(sizes, 4, sizes.length, clampDragOffset(sizes, 4, sizes.length, dy));
+  assert.equal(slot(217 - lift.startY), 0);
+  const up = { absoluteX: 38, absoluteY: 229, translationY: -131 };
+  const release = releaseMotion(lift, up, 0);
+  assert.deepEqual(release, { translationX: 0, translationY: -158, maxTravel: 170 });
+  assert.deepEqual(moveItem(['a', 'b', 'c', 'd', 'e', 'f'], 4, slot(release.translationY)), ['a', 'e', 'b', 'c', 'd', 'f']);
+});
+
+test('release counts final finger motion and edge scroll once, preserving hold and cancel', () => {
+  const lift = { startX: 20, startY: 120, startScroll: 50, maxTravel: 0 };
+  const end = { absoluteX: 23, absoluteY: 124 };
+  const still = releaseMotion(lift, end, 50);
+  assert.equal(classifyRelease({ ...still, success: true, canHold: true }), 'hold');
+  const scrolled = releaseMotion(lift, end, 90);
+  assert.equal(scrolled.translationY, 44);
+  assert.equal(scrolled.translationX, 3);
+  assert.equal(classifyRelease({ ...scrolled, success: true, canHold: true }), 'drop');
+  assert.equal(classifyRelease({ ...scrolled, success: false, canHold: true }), 'cancel');
 });
 
 test('a release that never moved is a hold; a moved one is a drop', () => {

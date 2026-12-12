@@ -9,7 +9,7 @@ import { haptic } from '@/lib/haptics';
 import { elevation, useTheme } from '@/theme';
 
 import {
-  applyEdgeInsets, clampDragOffset, classifyRelease, DEFAULT_ROW_HEIGHT, DRAG_BOUND_OVERSHOOT, DROP_SETTLE_MS, EDGE_START_SLOP, EDGE_ZONE, type EdgeInsets, edgeScrollStep, HOLD_DELAY_MS, isListBoundaryReached, isPressBlocked, leftHold, moveItem, nextScroll, type PressGuardState, resolvePendingMove, settleDistance, slotFor, travelOf,
+  applyEdgeInsets, clampDragOffset, classifyRelease, DEFAULT_ROW_HEIGHT, DRAG_BOUND_OVERSHOOT, DROP_SETTLE_MS, EDGE_START_SLOP, EDGE_ZONE, type EdgeInsets, edgeScrollStep, HOLD_DELAY_MS, isListBoundaryReached, isPressBlocked, leftHold, moveItem, nextScroll, type PressGuardState, releaseMotion, resolvePendingMove, settleDistance, slotFor, travelOf,
 } from './sortableLogic';
 
 /** A swipeable row handle that can be closed programmatically when another row opens or a drag begins. */
@@ -283,7 +283,7 @@ const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, gua
   const lastFrameTime = useRef(0);
   const didAutoScroll = useRef(false);
   const cardLifted = useRef(false);
-  const pointer = useRef({ held: false, y: 0, startX: 0, startY: 0, translationX: 0, translation: 0, startScroll: 0, maxTravel: 0 });
+  const pointer = useRef({ held: false, y: 0, startX: 0, startY: 0, translation: 0, startScroll: 0, maxTravel: 0 });
   const scrollLocked = useRef(false);
   /** Which of the row's two pick-up gestures holds it now. */
   const owner = useRef<'hold' | 'handle' | null>(null);
@@ -351,16 +351,17 @@ const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, gua
     if (guard.state.activeIndex === index) guard.end();
   }, [guard, index, stopEdgeScroll, unlockScroll, clearHold]);
 
-  const moveRow = (rawDistance: number) => {
+  const moveRow = (rawDistance: number, releasing = false) => {
     const distance = clampDragOffset(sizesRef.current, index, count, rawDistance, DRAG_BOUND_OVERSHOOT, minSlot);
-    offset.set(distance);
+    if (!releasing) offset.set(distance);
     const slot = slotFor(sizesRef.current, index, count, distance, minSlot);
-    trace?.(`hold update row=${index} distance=${Math.round(distance)} slot=${slot} sizes=${sizesRef.current.map(Math.round).join('/')}`);
+    trace?.(`${releasing ? 'release' : 'hold update'} row=${index} distance=${Math.round(distance)} slot=${slot} sizes=${sizesRef.current.map(Math.round).join('/')}`);
     if (slot !== slotRef.current) {
       slotRef.current = slot;
-      haptic.tap();
+      if (!releasing) haptic.tap();
       target.set(slot);
     }
+    return slot;
   };
 
   const resetRow = (duration: number) => {
@@ -454,7 +455,6 @@ const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, gua
           y: event.absoluteY,
           startX: event.absoluteX,
           startY: event.absoluteY,
-          translationX: 0,
           translation: 0,
           startScroll: scroll?.metrics.current.y ?? 0,
           maxTravel: 0,
@@ -560,13 +560,12 @@ const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, gua
         // first move after a long-press activation, which left the row trailing the finger.
         const translationX = event.absoluteX - pointer.current.startX;
         const translation = event.absoluteY - pointer.current.startY;
-        pointer.current.translationX = translationX;
         pointer.current.translation = translation;
         pointer.current.maxTravel = Math.max(pointer.current.maxTravel, travelOf(translationX, translation));
         moveRow(translation + (scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0));
       })
       .onEnd((event, success) => {
-        trace?.(`${kind} end row=${index} success=${success} mine=${mine()} dy=${Math.round(event.translationY)} t=${Date.now()}`);
+        trace?.(`${kind} end row=${index} success=${success} mine=${mine()} y=${Math.round(event.absoluteY)} dy=${Math.round(event.translationY)} t=${Date.now()}`);
         if (!mine()) return;
         stopEdgeScroll();
         unlockScroll();
@@ -575,13 +574,10 @@ const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, gua
           return;
         }
         onCancelDrop();
-        const scrollDelta = scroll ? scroll.metrics.current.y - pointer.current.startScroll : 0;
-        const totalY = pointer.current.translation + scrollDelta;
+        const release = releaseMotion(pointer.current, event, scroll?.metrics.current.y ?? 0);
         const outcome = classifyRelease({
           success,
-          maxTravel: Math.max(pointer.current.maxTravel, travelOf(pointer.current.translationX, totalY)),
-          translationX: pointer.current.translationX,
-          translationY: totalY,
+          ...release,
           canHold: !viaHandle && !!holdRef.current,
         });
         guard.end();
@@ -596,7 +592,7 @@ const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, gua
           return;
         }
         isLifted.current = false;
-        const slot = slotRef.current;
+        const slot = moveRow(release.translationY, true);
         offset.set(withTiming(settleDistance(sizesRef.current, index, slot), { duration: 140 }));
         // Commit after the row has slid into its slot, so the list re-renders in place.
         onScheduleDrop(index, slot);
