@@ -5,7 +5,7 @@ import { Temporal } from '@js-temporal/polyfill';
 
 import type { Task } from '../../lib/shared';
 import {
-  buildShareText, createTodayReuser, dayProgress, deriveToday, filterTasksByTimeSlot, groupByPriority, groupByProject,
+  buildShareText, createTodayReuser, dayProgress, dayQuickAddDefaults, deriveToday, filterTasksByTimeSlot, groupByPriority, groupByProject,
   groupByTimeOfDay, INBOX_GROUP, partitionDailyFocus, pickNowTask, planAutoTimeSlots, splitToday, taskTimeBucket,
   timeSlotCounts, timeSlotQuickAddPrefill, todayBadge,
 } from './todayList.ts';
@@ -342,6 +342,19 @@ test('timeSlotQuickAddPrefill returns the expected Korean time prefix for each s
   assert.equal(timeSlotQuickAddPrefill('morning'), '오전 9시 ');
   assert.equal(timeSlotQuickAddPrefill('afternoon'), '오후 2시 ');
   assert.equal(timeSlotQuickAddPrefill('evening'), '저녁 7시 ');
+});
+
+test('quick add pins a slot to the displayed day even when its prefilled time is past', () => {
+  const today = '2026-12-12';
+  const otherDay = '2026-12-09';
+  for (const slot of ['morning', 'afternoon', 'evening'] as const) {
+    assert.deepEqual(dayQuickAddDefaults(today, true, slot), {
+      dueToday: true, dueDate: today, initialText: timeSlotQuickAddPrefill(slot),
+    });
+    assert.equal(dayQuickAddDefaults(otherDay, false, slot).dueDate, otherDay);
+  }
+  assert.equal(dayQuickAddDefaults(today, true).dueDate, undefined);
+  assert.equal(dayQuickAddDefaults(otherDay, false).dueDate, otherDay);
 });
 
 test('badge changes at the actual start and end, with no recommendation for a generic fallback', () => {

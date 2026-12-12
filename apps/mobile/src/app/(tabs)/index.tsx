@@ -51,8 +51,8 @@ import { todayOrder } from '@/features/tasks/todayOrderStore';
 import { arrangeToday, arrangeTodayEntries, manualRank, orderAfterDrop } from '@/features/tasks/todayOrder';
 import { TodayGroups } from '@/features/tasks/TodayGroups';
 import {
-  buildShareText, buildTodayGroups, createTodayReuser, dayWord, deriveToday, filterTasksByTimeSlot,
-  partitionDailyFocus, pickNowTask, splitToday, todayBadge, timeSlotCounts, timeSlotQuickAddPrefill, type TodayGrouping,
+  buildShareText, buildTodayGroups, createTodayReuser, dayQuickAddDefaults, dayWord, deriveToday, filterTasksByTimeSlot,
+  partitionDailyFocus, pickNowTask, splitToday, todayBadge, timeSlotCounts, type TodayGrouping,
   type TodayTimeSlot,
 } from '@/features/tasks/todayList';
 import { weekDays } from '@/features/tasks/weekNav';
@@ -251,11 +251,8 @@ export default function Today() {
   // A day ahead shows its habits, but they are checked in on their day.
   const habitsReadOnly = !habitsCheckableOn(dayOffset);
   // The + button adds to the day shown (and prefills the active time slot while in the list view).
-  useScreenDefaults({
-    dueToday: true,
-    dueDate: isToday ? undefined : dayIso,
-    initialText: mainView === 'list' ? timeSlotQuickAddPrefill(timeTab) : undefined,
-  });
+  const slotDefaults = dayQuickAddDefaults(dayIso, isToday, timeTab);
+  useScreenDefaults(mainView === 'list' ? slotDefaults : dayQuickAddDefaults(dayIso, isToday));
 
   const { setFabHidden } = quickAdd;
   useEffect(() => {
@@ -734,7 +731,6 @@ export default function Today() {
   ) : null;
 
   const slotTitle = timeTab === 'morning' ? '오전' : timeTab === 'afternoon' ? '오후' : timeTab === 'evening' ? '저녁' : undefined;
-  const slotPrefill = timeSlotQuickAddPrefill(timeTab);
   const slotCardCount = todayList.length;
   const slotQuickAddAction = slotTitle && !selecting ? (
     <Pressable
@@ -743,7 +739,7 @@ export default function Today() {
       hitSlop={8}
       onPress={() => {
         haptic.tap();
-        quickAdd.open({ dueToday: true, dueDate: isToday ? undefined : dayIso, initialText: slotPrefill });
+        quickAdd.open(slotDefaults);
       }}
       style={({ pressed }) => [styles.slotAddBtn, { opacity: pressed ? 0.6 : 1 }]}>
       <Icon name="plus" size={16} color={colors.textFaint} />
@@ -843,7 +839,7 @@ export default function Today() {
                     accessibilityRole="button" accessibilityLabel={slotTitle ? `${dayLabel} ${slotTitle} 할 일 추가` : `${dayLabel} 할 일 추가`}
                     onPress={() => {
                       haptic.tap();
-                      quickAdd.open({ dueToday: true, dueDate: isToday ? undefined : dayIso, initialText: slotPrefill });
+                      quickAdd.open(slotDefaults);
                     }}
                     style={({ pressed }) => [styles.emptyPress, { opacity: pressed ? 0.6 : 1 }]}>
                     <Txt variant="bodyStrong" tone="muted" style={styles.emptyLine}>{emptyLine}</Txt>

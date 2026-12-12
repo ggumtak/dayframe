@@ -9,7 +9,7 @@ import { CARD_GAP, space, useTheme } from '@/theme';
 
 import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel } from './TaskList';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from './todayFold';
-import { INBOX_GROUP, type TodayGroup } from './todayList';
+import { dayQuickAddDefaults, INBOX_GROUP, type TodayGroup } from './todayList';
 
 /**
  * One group of 오늘 when a grouping is picked in the 오늘 menu, as its own card: an eyebrow name with task count
@@ -46,8 +46,7 @@ const GroupSection = memo(function GroupSection({
     haptic.tap();
     const isProjectGroup = group.projectId !== null || group.key === INBOX_GROUP;
     quickAdd.open({
-      dueToday: true,
-      dueDate: isToday ? undefined : dayIso,
+      ...dayQuickAddDefaults(dayIso, isToday, group.quickAddSlot),
       ...(isProjectGroup ? { projectId: group.projectId } : {}),
       ...(group.quickAddText ? { initialText: group.quickAddText } : {}),
     });
