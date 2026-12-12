@@ -332,6 +332,7 @@ export function BatchBar({
     for (const task of plan.complete) actions.complete(task);
     for (const child of plan.reopen) actions.reopen(child);
     showToast(plan.carried > 0 ? `할 일 ${count}개를 하위 작업 ${plan.carried}개와 함께 완료했습니다.` : `할 일 ${count}개를 완료했습니다.`, {
+      cheer: true,
       actionLabel: '실행 취소',
       onAction: () => {
         for (const task of plan.complete) flow.uncomplete(task, task.due_at);

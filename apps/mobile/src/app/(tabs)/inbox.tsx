@@ -33,6 +33,8 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { LIST_COLORS, listColor, listColorEntry } from '@/features/tasks/listColors';
+import { AssignDate } from '@/features/tasks/PlanDates';
+import { unscheduledIds } from '@/features/tasks/planningDays';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { deleteProjectMeta, patchProjectMeta, PROJECT_COLORS, PROJECT_ICONS, setProjectMeta, useProjectMetaMap } from '@/features/tasks/projectMeta';
@@ -154,6 +156,8 @@ export default function Inbox() {
   const [pickingDoneWindow, setPickingDoneWindow] = useState(false);
 
   // Inbox rapid-triage sheet state (remaining ID queue avoids stalling when the list mutates mid-triage).
+  const [dateQueue, setDateQueue] = useState<string[] | null>(null);
+  const [lastDate, setLastDate] = useState<{ id: string; label: string; undo: () => void } | null>(null);
   const [triageQueue, setTriageQueue] = useState<string[] | null>(null);
   const [triageStartCount, setTriageStartCount] = useState(0);
 
@@ -571,12 +575,13 @@ export default function Inbox() {
   // The drawer opens a list, a saved filter, 미분류 or 전체 here (`scope`), or 새 목록 (`create`); `at` differs on every tap,
   // so the same list can be opened twice. Local modal/filter state updates cleanly while the external scope preference
   // write and URL param cleanup run in an effect.
-  const params = useLocalSearchParams<{ scope?: string; create?: string; at?: string }>();
+  const params = useLocalSearchParams<{ scope?: string; filter?: string; create?: string; at?: string }>();
   const [appliedLink, setAppliedLink] = useState('');
   if (params.at && params.at !== appliedLink) {
     setAppliedLink(params.at);
     if (params.scope) {
-      setListFilter('all');
+      setListFilter(params.filter === 'undated' ? 'undated' : 'all');
+      if (params.filter === 'undated') setCollapsedSections(new Set());
       setChecklistDoneCollapsed(false);
     }
     if (params.create === '1') {
@@ -590,9 +595,12 @@ export default function Inbox() {
   useEffect(() => {
     if (!params.at || params.at === appliedScopeLinkRef.current) return;
     appliedScopeLinkRef.current = params.at;
-    if (params.scope) setScope(params.scope);
-    router.setParams({ scope: undefined, create: undefined, at: undefined });
-  }, [params.at, params.scope, setScope]);
+    if (params.scope) {
+      clearSelection();
+      setScope(params.scope);
+    }
+    router.setParams({ scope: undefined, filter: undefined, create: undefined, at: undefined });
+  }, [params.at, params.scope, setScope, clearSelection]);
 
   const samePinProjects = useMemo(() => {
     if (!selected) return [];
@@ -716,6 +724,37 @@ export default function Inbox() {
     });
   };
 
+  // Scope and active filter decide the queue once. Drop any item already scheduled elsewhere.
+  const offerTriage = effectiveScope === 'inbox' && listFilter === 'all' && scopeRoots.length > 0;
+  const offerDates = !offerTriage && tasks.some(t => !t.due_at && !t.recurrence_rule);
+  const remainingDates = useMemo(() => {
+    if (!dateQueue) return [];
+    const eligible = new Set(tasks.filter(t => !t.due_at && !t.recurrence_rule).map(taskIdOf));
+    return dateQueue.filter(id => eligible.has(id));
+  }, [dateQueue, tasks]);
+  const dateTask = remainingDates.length ? byId.get(remainingDates[0]) : null;
+  // While more items remain, keep undo inline so a toast cannot cover the date controls.
+  const closeDates = () => {
+    if (lastDate) showToast(lastDate.label, { actionLabel: '실행 취소', onAction: lastDate.undo });
+    setDateQueue(null);
+    setLastDate(null);
+  };
+  const assignDate = (day: Temporal.PlainDate) => {
+    if (!dateTask) return;
+    const last = remainingDates.length === 1;
+    const undo = flow.reschedule(dateTask, day, undefined, { silent: !last });
+    setLastDate(last ? null : {
+      id: dateTask.id,
+      label: formatDate(day, nowDate) + ' · ' + dateTask.title,
+      undo: () => {
+        // The item may have been changed on another device since this sheet was opened.
+        const latest = queryClient.getQueryData<Task[]>(keys.tasks)?.find(t => t.id === dateTask.id);
+        if (latest?.all_day && !latest.recurrence_rule && dueDate(latest)?.equals(day)) undo();
+      },
+    });
+    setDateQueue(last ? null : remainingDates.slice(1));
+  };
+
   // Inbox rapid-triage helpers: track remaining task IDs so mid-triage mutations never stall the index.
   const openTriage = () => {
     if (scopeRoots.length === 0) return;
@@ -785,7 +824,7 @@ export default function Inbox() {
 
   const anySheetOpen = pickingSort || projectMenu || savedViewMenu || listMenu || pickingSavedFilter || showTemplates || pickingDoneWindow
     || !!editor || !!sectionEditor || !!managingSection || confirmDelete
-    || !!confirmSectionDelete || !!confirmFilterDelete || !!editingFilter || managingTags || !!triageQueue
+    || !!confirmSectionDelete || !!confirmFilterDelete || !!editingFilter || managingTags || !!triageQueue || !!dateQueue
     || !!sheets.scheduling || !!sheets.menu;
 
   const cursor = useListCursor(visibleTasks, taskIdOf, {
@@ -1011,15 +1050,32 @@ export default function Inbox() {
       ) : null}
 
       {scopeRoots.length > 0 || listFilter !== 'all' ? (
-        <ChoiceRail filters activeIndex={FILTER_ORDER.indexOf(listFilter)}>
-          {filterOptions.map((option) => (
-            <FilterPill
-              key={option.value} label={option.label}
-              count={filterCounts[option.value]}
-              selected={listFilter === option.value}
-              onPress={() => selectFilter(option.value)} />
-          ))}
-        </ChoiceRail>
+        <View style={styles.chipStripRow}>
+          <ChoiceRail filters activeIndex={FILTER_ORDER.indexOf(listFilter)}>
+            {filterOptions.map((option) => (
+              <FilterPill
+                key={option.value} label={option.label}
+                count={filterCounts[option.value]}
+                selected={listFilter === option.value}
+                onPress={() => selectFilter(option.value)} />
+            ))}
+          </ChoiceRail>
+          {!selecting && (offerTriage || offerDates) ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={offerTriage ? '미분류 정리' : '날짜 정리'} hitSlop={{ top: 3, bottom: 3 }}
+              accessibilityHint={offerTriage ? '한 번에 한 항목씩 목록과 우선순위, 날짜를 정합니다.' : '날짜 없는 일을 우선순위순으로 하나씩 보고 앞으로 7일 중 날짜를 정합니다.'}
+              onPress={() => {
+                if (offerTriage) openTriage();
+                else {
+                  haptic.tap();
+                  setDateQueue(unscheduledIds(tasks));
+                }
+              }}
+              style={({ pressed }) => [styles.planButton, { backgroundColor: colors.accentSoft, opacity: pressed ? 0.6 : 1 }]}>
+              <Icon name={offerTriage ? 'zap' : 'calendar'} color={colors.accentText} size={14} />
+              <Txt variant="smallStrong" tone="accent">{offerTriage ? '정리' : '날짜 정리'}</Txt>
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
 
       {!selecting && !activeSavedFilter ? (
@@ -1348,9 +1404,33 @@ export default function Inbox() {
           projectId={selected?.id ?? null} />
       ) : null}
 
+      <Sheet visible={!!dateQueue} onClose={closeDates} title="날짜 정리">
+        {lastDate ? (
+          <View style={styles.lastDate}>
+            <Icon name="check-circle" size={15} color={colors.accentText} />
+            <Txt variant="small" tone="muted" tabular numberOfLines={1} style={{ flex: 1 }}>{lastDate.label}</Txt>
+            <Pressable accessibilityRole="button" accessibilityLabel="실행 취소" hitSlop={8}
+              onPress={() => {
+                lastDate.undo();
+                setDateQueue([lastDate.id, ...remainingDates]);
+                setLastDate(null);
+              }}>
+              <Txt variant="smallStrong" tone="accent">실행 취소</Txt>
+            </Pressable>
+          </View>
+        ) : null}
+        {dateTask ? (
+          <AssignDate key={dateTask.id + todayKey} task={dateTask} today={nowDate}
+            projectName={dateTask.project_id ? projectNames.get(dateTask.project_id) : undefined}
+            remaining={remainingDates.length} allOpenTasks={allOpenTasks}
+            onSkip={() => remainingDates.length === 1 ? closeDates() : setDateQueue(remainingDates.slice(1))}
+            onAssign={assignDate} />
+        ) : <Button kind="secondary" label="닫기" onPress={closeDates} />}
+      </Sheet>
+
       <Sheet visible={!!triageQueue} onClose={closeTriage} title="미분류 정리">
         {triageTask ? (
-          <View style={{ gap: space.md }}>
+          <PlainScroll keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }} contentContainerStyle={{ gap: space.md }}>
             <View style={{ gap: 6 }}>
               <View style={styles.progressHeader}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -1359,7 +1439,7 @@ export default function Inbox() {
                     {triageStep}/{triageTotal}
                   </Txt>
                 </View>
-                <Pressable hitSlop={8} onPress={() => advanceTriage(triageTask.id)}>
+                <Pressable accessibilityRole="button" accessibilityLabel="건너뛰기" hitSlop={8} onPress={() => advanceTriage(triageTask.id)}>
                   <Txt variant="caption" tone="muted">건너뛰기</Txt>
                 </Pressable>
               </View>
@@ -1434,14 +1514,15 @@ export default function Inbox() {
 
             <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.xs }}>
               <Button
-                label="완료" kind="secondary" icon="check" style={{ flex: 1 }}
+                label="완료" kind="secondary" icon="check" style={{ flex: 1, paddingHorizontal: space.xs }}
                 onPress={() => {
                   const id = triageTask.id;
                   flow.complete(triageTask);
                   advanceTriage(id);
                 }} />
               <Button
-                label="삭제" kind="danger" icon="trash-2" style={{ flex: 1 }}
+                label="삭제" kind="danger" icon="trash-2" style={{ flex: 1, paddingHorizontal: space.xs }}
+                accessibilityHint="하위 작업도 함께 삭제합니다. 삭제 직후 실행 취소할 수 있습니다."
                 onPress={() => {
                   const id = triageTask.id;
                   flow.remove(triageTask);
@@ -1450,10 +1531,10 @@ export default function Inbox() {
               <Button
                 label={(remainingTriage?.length ?? 0) <= 1 ? '마치기' : '다음'}
                 icon={(remainingTriage?.length ?? 0) <= 1 ? 'check-circle' : 'arrow-right'}
-                style={{ flex: 1.2 }}
+                style={{ flex: 1.2, paddingHorizontal: space.xs }}
                 onPress={() => advanceTriage(triageTask.id)} />
             </View>
-          </View>
+          </PlainScroll>
         ) : (
           <View style={{ alignItems: 'center', gap: space.md, paddingVertical: space.lg }}>
             <Icon name="check-circle" size={28} color={colors.accentText} />
@@ -1827,8 +1908,10 @@ function ChoiceRail({ activeIndex, filters, children }: { activeIndex: number; f
     const item = positions.current.get(activeIndex);
     if (!width.current || !item) return;
     const inset = Math.max(space.sm, (width.current - item.width) / 2);
-    scroll.current?.scrollTo({ x: Math.max(0, item.x - inset), animated: false });
-  }, [activeIndex]);
+    // Keep the first filters visible when the selected one already fits with them.
+    const fits = filters && item.x + item.width + space.sm <= width.current;
+    scroll.current?.scrollTo({ x: fits ? 0 : Math.max(0, item.x - inset), animated: false });
+  }, [activeIndex, filters]);
   useEffect(reveal, [reveal]);
 
   return (
@@ -1878,9 +1961,12 @@ const styles = StyleSheet.create({
   progressHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   listScroll: { flex: 1 },
   listRail: { paddingLeft: space.lg, paddingRight: space.md, gap: space.sm, alignItems: 'center', minHeight: 42 },
-  filterScroll: { flexGrow: 0, flexShrink: 0 },
+  filterScroll: { flex: 1 },
+  lastDate: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingBottom: space.sm, minHeight: 38 },
+  planButton: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 38, borderRadius: radius.md,
+    paddingHorizontal: space.sm, marginLeft: space.xs, marginRight: CARD_INSET },
   railItem: { minHeight: 44, justifyContent: 'center' },
-  filterRail: { paddingHorizontal: CARD_INSET, gap: 2, paddingBottom: space.xs, alignItems: 'center' },
+  filterRail: { paddingHorizontal: CARD_INSET, gap: 2, alignItems: 'center' },
   filterPill: { minHeight: 38, paddingHorizontal: 9, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', gap: 4 },
   triageCard: {
     borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, padding: space.md, gap: 4,

@@ -39,6 +39,8 @@ import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
+import { appendDayReview } from './dayReview';
+import { DayReview } from './DayReviewSheet';
 import {
   applyDiaryQuickInsert,
   buildChronologicalDiaryDates,
@@ -174,6 +176,7 @@ interface DayBlockHandle {
   isFocused: () => boolean;
   getDraft: () => string;
   insertPrompt: (prompt: string) => void;
+  applyReview: (content: string) => void;
   quickInsert: (kind: DiaryQuickInsertKind, hhmm: string) => void;
   /** The focused editor and the bottom of its caret's line inside it, while the caret is on the last line. */
   caretLine: () => { input: TextInputInstance; bottom: number } | null;
@@ -192,6 +195,8 @@ export interface ThoughtDiaryViewProps {
   activeDateIso: string;
   isViewingToday: boolean;
   jumpRequest?: { iso: string; nonce: number } | null;
+  reviewDate: string | null;
+  onReviewDateChange: (iso: string | null) => void;
   onSelectDate: (iso: string) => void;
   onDisplayDateChange?: (iso: string) => void;
   onReturnToday: () => void;
@@ -531,6 +536,12 @@ function DiaryEditor({
       isFocused: () => Boolean(inputRef.current?.isFocused()),
       getDraft: () => draftRef.current,
       insertPrompt,
+      applyReview: content => {
+        handleChangeText(content);
+        replaceText(content);
+        flush();
+        moveCaret(content.length);
+      },
       quickInsert,
       caretLine: () => {
         const input = inputRef.current;
@@ -544,7 +555,7 @@ function DiaryEditor({
       flush();
       registerHandle(dateIso, null);
     };
-  }, [bottomPadding, dateIso, discard, flush, insertPrompt, quickInsert, registerHandle, inputRef]);
+  }, [bottomPadding, dateIso, discard, flush, handleChangeText, insertPrompt, moveCaret, quickInsert, registerHandle, replaceText, inputRef]);
 
   const placeholder = isToday
     ? '지금 떠오른 생각이나 고민을 편하게 적어보세요'
@@ -607,6 +618,8 @@ export function ThoughtDiaryView({
   activeDateIso,
   isViewingToday,
   jumpRequest,
+  reviewDate,
+  onReviewDateChange,
   onSelectDate,
   onDisplayDateChange,
   onReturnToday,
@@ -618,7 +631,7 @@ export function ThoughtDiaryView({
   actionsRef,
 }: ThoughtDiaryViewProps) {
   const { colors } = useTheme();
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, width, fontScale } = useWindowDimensions();
   const { dayStartHour } = usePersonalPrefs();
   const diaryMap = useDiaryMap();
   const aiKey = useAiKeyStatus();
@@ -1242,6 +1255,29 @@ export function ThoughtDiaryView({
     }
   }, [activePrompt, jumpToDate, onSelectDate, resolveTargetDateIso]);
 
+  const handleOpenReview = () => {
+    haptic.tap();
+    const iso = resolveTargetDateIso();
+    Keyboard.dismiss();
+    flushAllBlocks();
+    onReviewDateChange(iso);
+  };
+
+  const handleAppendReview = (lines: string[], starter: string | null) => {
+    if (!reviewDate) return;
+    const mounted = handlesRef.current.get(reviewDate);
+    const current = mounted?.getDraft() ?? getDiaryMap()[reviewDate]?.content ?? '';
+    const result = appendDayReview(current, lines, starter);
+    if (result.status !== 'ok') {
+      showToast(result.status === 'empty' ? '이미 일기에 있는 내용입니다.' : '일기 글자 수를 초과합니다. 항목을 줄여 주세요.');
+      return;
+    }
+    onReviewDateChange(null);
+    if (mounted) mounted.applyReview(result.content);
+    else saveDiaryContent(reviewDate, result.content, undefined, current);
+    jumpToDate(reviewDate, true);
+  };
+
   const handlePickDate = useCallback((date: Temporal.PlainDate) => {
     const iso = date.toString();
     const isBlankDay = !diaryMap[iso]?.content.trim();
@@ -1278,6 +1314,8 @@ export function ThoughtDiaryView({
   const headerDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
   const dateStamp = formatDiaryDateStamp(headerDate);
   const isAtToday = isViewingToday && displayDateIso === todayIso && streamBottomIso === null;
+  const compactTools = width / fontScale < (isAtToday ? 390 : 428);
+  const shortDate = compactTools && headerDate.year === today.year ? dateStamp.slice(5) : dateStamp;
   const noKeyNeedsNotice = promptVisible && aiKey.ready && !aiKey.hasKey && promptBatch.length === 0 && promptState.status !== 'loading';
   const calendarDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
 
@@ -1298,9 +1336,18 @@ export function ThoughtDiaryView({
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-      {/* Quiet sticky top bar: AI prompt button on left, date stamp & 1-tap search on right */}
+      {/* Local reflection and AI prompts share the toolbar, separate from the scrollable editor. */}
       <View style={styles.paperTopRow}>
         <View style={styles.paperTopLeft}>
+          {displayDateIso <= todayIso ? (
+            <Pressable
+              accessibilityRole="button" accessibilityLabel="하루 돌아보기"
+              onPress={handleOpenReview} hitSlop={4}
+              style={({ pressed }) => [styles.promptTrigger, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
+              <Icon name="sun" size={14} color={colors.accentText} />
+              <Txt variant="metaStrong" tone="accent">{compactTools ? '돌아보기' : '하루 돌아보기'}</Txt>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="AI 주제 받기"
@@ -1311,7 +1358,7 @@ export function ThoughtDiaryView({
               { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
             ]}>
             <AiIcon size={13} color={colors.textFaint} />
-            <Txt variant="metaStrong" tone="muted">주제 받기</Txt>
+            <Txt variant="metaStrong" tone="muted">{compactTools ? '주제' : '주제 받기'}</Txt>
           </Pressable>
         </View>
 
@@ -1335,7 +1382,7 @@ export function ThoughtDiaryView({
               onCalendarOpenChange(true);
             }}
             style={({ pressed }) => [styles.dateStampBtn, pressed && { opacity: 0.6 }]}>
-            <Txt variant="meta" tone={isAtToday ? 'faint' : 'accent'} tabular>{dateStamp}</Txt>
+            <Txt variant="meta" tone={isAtToday ? 'faint' : 'accent'} tabular>{shortDate}</Txt>
             <Icon name="chevron-down" size={12} color={isAtToday ? colors.textFaint : colors.accentText} />
           </Pressable>
           <Pressable
@@ -1535,6 +1582,14 @@ export function ThoughtDiaryView({
         </View>
       </View>
 
+      <Sheet visible={!!reviewDate} onClose={() => onReviewDateChange(null)}
+        title={reviewDate ? formatDiaryDividerDate(Temporal.PlainDate.from(reviewDate), today) + ' 돌아보기' : undefined}>
+        {reviewDate ? (
+          <DayReview key={reviewDate} date={reviewDate} today={today} timeZone={timeZone} dayStartHour={dayStartHour}
+            onAppend={handleAppendReview} onCancel={() => onReviewDateChange(null)} />
+        ) : null}
+      </Sheet>
+
       {/* Date Picker Sheet — mounted only while open so MonthCalendar always opens on activeDate's month */}
       <Sheet visible={calendarOpen} onClose={() => onCalendarOpenChange(false)} title="날짜 선택">
         {calendarOpen ? (
@@ -1638,6 +1693,7 @@ export function ThoughtDiaryView({
 const styles = StyleSheet.create({
   paperTopRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: space.sm,
@@ -1653,6 +1709,7 @@ const styles = StyleSheet.create({
   },
   paperTopRight: {
     flexDirection: 'row',
+    marginLeft: 'auto',
     alignItems: 'center',
     gap: space.xs,
     flexShrink: 0,

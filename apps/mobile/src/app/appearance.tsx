@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { AileyCheer } from '@/components/AileyCheer';
 import { Checkbox } from '@/components/Checkbox';
 import { Chip, Divider, Icon, Segmented, Txt } from '@/components/ui';
 import { useScreenContext } from '@/features/keyboard';
 import { accentPalette, DEFAULT_ACCENT, MODE_LABELS } from '@/features/settings/palettes';
-import { type Density, groupDefaults, groupIsDefault, type TimeFormat } from '@/features/settings/prefs';
+import { COMPLETION_EFFECTS, COMPLETION_LABELS, type CompletionEffect, type Density, groupDefaults, groupIsDefault, type TimeFormat } from '@/features/settings/prefs';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { ResetDefaults, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
@@ -93,13 +94,19 @@ export default function Appearance() {
           ]} />
       </SettingsGroup>
 
+      <SettingsGroup title="완료 효과">
+        <Segmented<CompletionEffect> value={prefs.completionEffect}
+          onChange={completionEffect => setPersonalPrefs({ completionEffect })}
+          options={COMPLETION_EFFECTS.map(value => ({ value, label: COMPLETION_LABELS[value] }))} />
+      </SettingsGroup>
+
       <SettingsGroup title="미리보기">
         <Preview density={prefs.density} timeFormat={prefs.timeFormat} />
       </SettingsGroup>
 
       <ResetDefaults
         screen="테마 및 화면"
-        items={['화면 모드', '강조색', '목록 밀도']}
+        items={['화면 모드', '강조색', '목록 밀도', '완료 효과']}
         isDefault={mode === DEFAULT_MODE && accent === DEFAULT_ACCENT && groupIsDefault(prefs, 'appearance')}
         onReset={() => {
           setMode(DEFAULT_MODE);
@@ -115,14 +122,16 @@ export default function Appearance() {
 /** A live sample of theme, accent and density using the app's own components. */
 function Preview({ density, timeFormat }: { density: Density; timeFormat: TimeFormat }) {
   const [done, setDone] = useState(false);
+  const [cheers, setCheers] = useState(0);
   const [doneSecond, setDoneSecond] = useState(false);
   const metrics = DENSITY_METRICS[density];
+  const { completionEffect } = usePersonalPrefs();
 
   return (
     <>
       <View>
         <View style={[styles.previewRow, { paddingVertical: metrics.paddingVertical, minHeight: metrics.minHeight }]}>
-          <Checkbox checked={done} priority={1} label="미리보기 할 일 완료" onPress={() => setDone((value) => !value)} />
+          <Checkbox checked={done} priority={1} label="미리보기 할 일 완료" onPress={() => { if (!done) setCheers(c => c + 1); setDone(!done); }} />
           <View style={{ flex: 1, gap: metrics.gap }}>
             <Txt variant="taskTitle" tone={done ? 'faint' : 'default'} style={done ? { textDecorationLine: 'line-through' } : undefined}>
               <PriorityMark priority={1} muted={done} />장보기 목록 정리하기
@@ -132,7 +141,7 @@ function Preview({ density, timeFormat }: { density: Density; timeFormat: TimeFo
         </View>
         <Divider inset={34} />
         <View style={[styles.previewRow, { paddingVertical: metrics.paddingVertical, minHeight: metrics.minHeight }]}>
-          <Checkbox checked={doneSecond} priority={3} label="두 번째 미리보기 할 일 완료" onPress={() => setDoneSecond((value) => !value)} />
+          <Checkbox checked={doneSecond} priority={3} label="두 번째 미리보기 할 일 완료" onPress={() => { if (!doneSecond) setCheers(c => c + 1); setDoneSecond(!doneSecond); }} />
           <View style={{ flex: 1, gap: metrics.gap }}>
             <Txt variant="taskTitle" tone={doneSecond ? 'faint' : 'default'} style={doneSecond ? { textDecorationLine: 'line-through' } : undefined}>
               <PriorityMark priority={3} muted={doneSecond} />주간 회고 작성하기
@@ -144,6 +153,11 @@ function Preview({ density, timeFormat }: { density: Density; timeFormat: TimeFo
       <View style={styles.previewMeta}>
         <Chip label="집안일" icon="hash" selected />
         <Chip label="예정" icon="calendar" />
+        {completionEffect === 'ailey' ? (
+          <View style={{ marginLeft: 'auto' }}>
+            <AileyCheer key={cheers} size={60} />
+          </View>
+        ) : null}
       </View>
     </>
   );

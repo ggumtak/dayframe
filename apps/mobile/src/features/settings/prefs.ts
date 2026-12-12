@@ -3,6 +3,10 @@
  * Kept free of React Native and storage imports so it can be unit-tested directly with Node.
  */
 
+export const COMPLETION_EFFECTS = ['ailey', 'spark', 'off'] as const;
+export type CompletionEffect = (typeof COMPLETION_EFFECTS)[number];
+export const COMPLETION_LABELS = { ailey: '에일리', spark: '반짝임만', off: '끄기' } as const;
+
 export const DENSITIES = ['compact', 'default', 'comfortable'] as const;
 export type Density = (typeof DENSITIES)[number];
 
@@ -61,6 +65,7 @@ export interface PersonalPrefs {
   startOfWeek: StartOfWeek;
   timeFormat: TimeFormat;
   density: Density;
+  completionEffect: CompletionEffect;
   /** Retired (rows show title + one meta, DESIGN rule 19): no setting and no row reads it. Still parsed. */
   showNotePreview: boolean;
   /** Revealed when dragging right (left side of the row). Default `'complete'` matches existing swipe gesture. */
@@ -111,6 +116,7 @@ export const DEFAULT_PERSONAL_PREFS: PersonalPrefs = {
   startOfWeek: 'monday',
   timeFormat: '12h',
   density: 'default',
+  completionEffect: 'ailey',
   showNotePreview: false,
   swipeLeft: 'complete',
   swipeRightPrimary: 'schedule',
@@ -187,6 +193,7 @@ export function normalizePersonalPrefs(value: unknown): PersonalPrefs {
     dayStartHour: clampInt(source.dayStartHour, DAY_START_HOUR_MIN, DAY_START_HOUR_MAX, DEFAULT_PERSONAL_PREFS.dayStartHour),
     startOfWeek: oneOf(source.startOfWeek, START_OF_WEEK_OPTIONS, DEFAULT_PERSONAL_PREFS.startOfWeek),
     timeFormat: oneOf(source.timeFormat, TIME_FORMATS, DEFAULT_PERSONAL_PREFS.timeFormat),
+    completionEffect: oneOf(source.completionEffect, COMPLETION_EFFECTS, DEFAULT_PERSONAL_PREFS.completionEffect),
     density: oneOf(source.density, DENSITIES, DEFAULT_PERSONAL_PREFS.density),
     showNotePreview: bool(source.showNotePreview, DEFAULT_PERSONAL_PREFS.showNotePreview),
     swipeLeft: oneOf(source.swipeLeft, SWIPE_ACTIONS, DEFAULT_PERSONAL_PREFS.swipeLeft),
@@ -257,7 +264,7 @@ export const PREF_GROUPS = {
     'focusDailyGoalMinutes', 'focusKeepAwake', 'focusQuiet', 'focusQuietBreaks',
     'focusQuietUntilRoutinesDone', 'focusBlockUntilRoutinesDone', 'focusSound', 'focusOverlay',
   ],
-  appearance: ['density'],
+  appearance: ['density', 'completionEffect'],
   tabBar: ['startupTab'],
   keyboard: ['singleKeyShortcuts'],
 } as const satisfies Record<string, readonly (keyof PersonalPrefs)[]>;

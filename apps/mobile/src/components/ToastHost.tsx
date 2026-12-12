@@ -7,6 +7,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AileyCheer } from '@/components/AileyCheer';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { dismissToast, getToastSnapshot, newToastHostId, registerToastHost, subscribeToastStore, triggerActiveToastAction } from '@/lib/toast';
 import { elevation, radius, space, SPRING_GENTLE, type, useMotion, useTheme } from '@/theme';
 
@@ -36,10 +38,12 @@ function ToastKeyboardTracker({ onHeight }: { onHeight: (height: number) => void
 
 type ActiveToast = NonNullable<ReturnType<typeof getToastSnapshot>['toast']>;
 
-function ToastCard({ toast }: { toast: ActiveToast }) {
+function ToastCard({ toast, carried }: { toast: ActiveToast; carried?: boolean }) {
   const { colors, isDark } = useTheme();
   const { reduced } = useMotion();
   const isError = toast.tone === 'error';
+  const { completionEffect } = usePersonalPrefs();
+  const cheer = toast.cheer && !carried && !isError && completionEffect === 'ailey';
   // One neutral, inverted toast for every message; an error adds only a small red icon, never a red fill.
   const background = isDark ? colors.surfaceElevated : colors.text;
   const foreground = isDark ? colors.text : colors.background;
@@ -92,6 +96,7 @@ function ToastCard({ toast }: { toast: ActiveToast }) {
           accessibilityRole="alert"
           style={[
             styles.toast,
+            cheer && styles.cheer,
             { backgroundColor: background },
             isDark && { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
             elevation(colors, 2),
@@ -102,6 +107,7 @@ function ToastCard({ toast }: { toast: ActiveToast }) {
             accessibilityLabel={`${toast.message}, 닫기`}
             onPress={dismissToast}
             style={({ pressed }) => [styles.messageHit, pressed && styles.messagePressed]}>
+            {cheer ? <AileyCheer size={54} /> : null}
             {isError ? <Feather name="alert-circle" size={18} color={colors.danger} /> : null}
             <Text style={[type.small as TextStyle, { color: foreground, flex: 1 }]} numberOfLines={2}>
               {toast.message}
@@ -139,11 +145,13 @@ function ToastCard({ toast }: { toast: ActiveToast }) {
  * open Sheet), so a toast is never hidden under a sheet and never shows twice.
  */
 export function ToastHost({
+  inSheet = false,
   bottomOffset = 0,
   bottomInset = 0,
   rightInset = 0,
   leftInset = 0,
 }: {
+  inSheet?: boolean;
   bottomOffset?: number;
   bottomInset?: number;
   rightInset?: number;
@@ -156,16 +164,20 @@ export function ToastHost({
   useEffect(() => registerToastHost(hostId), [hostId]);
 
   const toast = snapshot.hostId === hostId ? snapshot.toast : null;
+  // Keep a pending undo above the sheet, out of the way of its last row and action buttons.
+  const inline = inSheet && snapshot.carried && toast?.cheer;
   const bottom = Math.max(insets.bottom + bottomOffset + bottomInset, keyboardHeight) + space.lg;
 
   return (
     <View
       pointerEvents="box-none"
-      style={[styles.wrap, { bottom, left: space.lg + leftInset, right: space.lg + rightInset }]}>
+      style={inline
+        ? [styles.aboveSheet, { paddingTop: insets.top + space.xs }]
+        : [styles.wrap, inSheet && { zIndex: 1 }, { bottom, left: space.lg + leftInset, right: space.lg + rightInset }]}>
       {toast ? (
         <>
           <ToastKeyboardTracker onHeight={setKeyboardHeight} />
-          <ToastCard key={toast.id} toast={toast} />
+          <ToastCard key={toast.id} toast={toast} carried={snapshot.carried} />
         </>
       ) : null}
     </View>
@@ -173,12 +185,14 @@ export function ToastHost({
 }
 
 const styles = StyleSheet.create({
+  aboveSheet: { alignItems: 'center', paddingHorizontal: space.lg, paddingBottom: space.sm },
   wrap: { position: 'absolute', left: space.lg, right: space.lg, alignItems: 'center' },
   toastOuter: { maxWidth: 520, width: '100%' },
   toast: {
     flexDirection: 'row', alignItems: 'center', gap: space.md, borderRadius: radius.md, paddingHorizontal: space.lg,
     minHeight: 58, paddingVertical: space.sm, width: '100%',
   },
+  cheer: { paddingVertical: 2, paddingLeft: 4 },
   messageHit: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 42,
   },

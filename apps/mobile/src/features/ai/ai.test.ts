@@ -463,7 +463,7 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
   }).properties;
   assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
   assert.equal(COMMAND_KINDS.length, 56);
-  assert.equal(AI_SETTING_KEYS.length, 34);
+  assert.equal(AI_SETTING_KEYS.length, 35);
   assert.deepEqual(rootProps.actions.items.properties.kind.enum, [...COMMAND_KINDS]);
   assert.equal(rootProps.actions.items.properties.target_id.type, 'string');
   assert.deepEqual(rootProps.actions.items.properties.params.items.properties.key.enum, [...COMMAND_PARAM_KEYS]);

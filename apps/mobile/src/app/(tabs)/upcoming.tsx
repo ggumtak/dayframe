@@ -24,6 +24,8 @@ import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
 import { dayWord } from '@/features/tasks/todayList';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
+import { DayEstimate, PlanDates } from '@/features/tasks/PlanDates';
+import { planDays } from '@/features/tasks/planningDays';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { RepeatPreview } from '@/features/tasks/RepeatPreview';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
@@ -82,6 +84,7 @@ export default function Upcoming() {
   const [picked, setPicked] = useState<string | null>(null);
   const [weekOffset, setWeekOffset] = useState(0);
   const [showPlanDay, setShowPlanDay] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [view, setStoredView] = usePersistentState<UpcomingView>('dayframe-upcoming-view', 'week', isUpcomingView);
   const clearSelection = selection.clear;
@@ -167,23 +170,7 @@ export default function Upcoming() {
   // Expand both real tasks AND future repeat previews across the visible week window.
   const weekMap = useMemo(() => {
     if (view !== 'week') return EMPTY_WEEK_MAP;
-    const map = new Map<string, { real: Task[]; previews: Task[] }>();
-    for (const task of tasks) {
-      const due = dueDate(task)?.toString();
-      for (const date of occurrenceDates(task, weekStartDay, weekLastDay, nextOccurrence)) {
-        const key = date.toString();
-        // A repeat's slots before today are not coming up any more; what is still open there is its real due day.
-        if (key !== due && key < todayKey) continue;
-        const entry = map.get(key) ?? { real: [], previews: [] };
-        (key === due ? entry.real : entry.previews).push(task);
-        map.set(key, entry);
-      }
-    }
-    map.forEach((entry) => {
-      entry.real = withoutNestedSubtasks(entry.real).sort(bySchedule);
-      entry.previews.sort(bySchedule);
-    });
-    return map;
+    return planDays(tasks, weekStartDay, weekLastDay, todayKey, nextOccurrence, bySchedule);
   }, [view, tasks, weekStartDay, weekLastDay, todayKey]);
 
   const weekDots = useMemo(() => dotsForDays(weekMap, todayKey), [weekMap, todayKey]);
@@ -255,28 +242,11 @@ export default function Upcoming() {
   }, [view, weekOffset, selected, selecting, overdueOpen, overdue, plannerDays]);
 
   const monthDays = useMemo(() => {
-    const map = new Map<string, { real: Task[]; previews: Task[] }>();
-    if (view !== 'month') return map;
+    if (view !== 'month') return EMPTY_WEEK_MAP;
     const shown = Temporal.PlainYearMonth.from(shownMonth);
     const first = shown.toPlainDate({ day: 1 });
     const last = shown.toPlainDate({ day: shown.daysInMonth });
-    for (const task of tasks) {
-      const due = dueDate(task)?.toString();
-      for (const date of occurrenceDates(task, first, last, nextOccurrence)) {
-        const key = date.toString();
-        // A repeat's slots before today are not coming up any more; what is still open there is its real due day.
-        if (key !== due && key < todayKey) continue;
-        const entry = map.get(key) ?? { real: [], previews: [] };
-        (key === due ? entry.real : entry.previews).push(task);
-        map.set(key, entry);
-      }
-    }
-    // Sorted once here, not on every render of every day section.
-    map.forEach((entry) => {
-      entry.real = withoutNestedSubtasks(entry.real).sort(bySchedule);
-      entry.previews.sort(bySchedule);
-    });
-    return map;
+    return planDays(tasks, first, last, todayKey, nextOccurrence, bySchedule);
   }, [view, tasks, shownMonth, todayKey]);
 
   const monthListed = useMemo(() => {
@@ -311,7 +281,7 @@ export default function Upcoming() {
     view !== 'year' && (activeVisibleTasks.length > 0 || (view === 'week' && weekOffset === 0 && !selected && overdue.length > 0))
   );
 
-  const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay || menuOpen;
+  const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay || menuOpen || comparing;
 
   const swipeWeek = useMemo(() => Gesture.Pan()
     .activeOffsetX([-24, 24])
@@ -575,9 +545,21 @@ export default function Upcoming() {
                 setWeekOffset((w) => w - 1);
               }}
               style={{ width: 32, height: 32 }} />
-            <Txt variant="smallStrong" tone="muted" tabular style={{ flex: 1, textAlign: 'center' }}>
-              {weekRangeLabel(week, now)}
+            <Txt variant="smallStrong" tone="muted" tabular numberOfLines={1} adjustsFontSizeToFit
+              accessibilityLabel={weekRangeLabel(week, now)} style={{ flex: 1, textAlign: 'center' }}>
+              {weekStartDay.year === now.year && weekLastDay.year === now.year
+                ? weekRangeLabel(week, now)
+                : `${weekStartDay.year}. ${weekStartDay.month}/${weekStartDay.day} ~ ${weekLastDay.month}/${weekLastDay.day}`}
             </Txt>
+            {!selecting && !isLoading ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="주간 비교" hitSlop={{ top: 6, bottom: 6 }}
+                accessibilityHint="요일별 남은 일정과 예상 시간을 비교하고 원하는 날짜로 이동합니다."
+                onPress={() => { haptic.tap(); setComparing(true); }}
+                style={({ pressed }) => [styles.compare, { backgroundColor: colors.accentSoft, opacity: pressed ? 0.6 : 1 }]}>
+                <Icon name="bar-chart-2" color={colors.accentText} size={14} />
+                <Txt variant="caption" tone="accent" style={{ fontWeight: '700' }}>주간 비교</Txt>
+              </Pressable>
+            ) : null}
             {weekOffset !== 0 || (selected !== null && selected !== todayKey) ? (
               <Pressable
                 accessibilityRole="button" accessibilityLabel="이번 주로 돌아가기" hitSlop={8}
@@ -700,6 +682,7 @@ export default function Upcoming() {
                             </Txt>
                             <Txt variant="meta" tone="faint" tabular>{total}</Txt>
                           </Pressable>
+                          <DayEstimate entry={day} />
                           {canAdd ? <AddButton date={date} onPress={() => addOn(date)} /> : null}
                         </View>
                       )}>
@@ -718,6 +701,16 @@ export default function Upcoming() {
           <SelectionBatchBar selection={selection} inView={weekVisibleTasks} />
         </>
       )}
+
+      <Sheet visible={comparing} onClose={() => setComparing(false)} title={weekRangeLabel(week, now)}>
+        <ScrollView style={{ flexShrink: 1 }}>
+          <PlanDates dates={week} today={now} entries={weekMap} onPick={date => {
+            setComparing(false);
+            setPicked(date.toString());
+            listScroll.current?.scrollTo({ y: 0, animated: false });
+          }} />
+        </ScrollView>
+      </Sheet>
 
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
         {canPasteTasks && clipboard ? (
@@ -796,6 +789,8 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   emptyMonth: { alignItems: 'center', gap: space.sm, paddingVertical: space.lg },
   weekNav: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingHorizontal: space.md, paddingBottom: 2 },
+  compare: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: radius.md,
+    paddingHorizontal: space.sm, minHeight: 32 },
   todayPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
   week: { paddingBottom: space.sm },
   filterBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: CARD_INSET + space.lg, paddingBottom: space.xs },
@@ -967,7 +962,12 @@ function MonthView({
                 <SectionCard
                   key={key} title={title(date)} count={entry.real.length + entry.previews.length}
                   titleTone={Temporal.PlainDate.compare(date, now) < 0 ? 'danger' : undefined}
-                  action={canAdd ? <AddButton date={date} onPress={() => onAdd(date)} /> : undefined}>
+                  action={(
+                    <>
+                      <DayEstimate entry={entry} />
+                      {canAdd ? <AddButton date={date} onPress={() => onAdd(date)} /> : null}
+                    </>
+                  )}>
                   {entry.real.length ? <TaskRows model={model} tasks={entry.real} hideDate focusedTaskId={cursor.focusedId} /> : null}
                   {entry.real.length > 0 && entry.previews.length > 0 ? <Divider inset={space.lg} /> : null}
                   {entry.previews.map((task, index) => (

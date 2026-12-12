@@ -34,6 +34,24 @@ test('only the top-most host shows the toast, and it falls back when a sheet hos
   assert.equal(getToastSnapshot().hostId, null);
 });
 
+test('a completion can be undone across sheets without restarting its celebration', () => {
+  const root = mountHost();
+  let undone = 0;
+  const complete = () => showToast('완료', { cheer: true, actionLabel: '실행 취소', onAction: () => { undone++; } });
+  complete();
+  assert.ok(!getToastSnapshot().carried);
+  const sheet = mountHost();
+  assert.ok(getToastSnapshot().carried);
+  sheet.unregister();
+  assert.ok(getToastSnapshot().carried);
+  assert.ok(triggerActiveToastAction());
+  assert.equal(undone, 1);
+  complete();
+  assert.ok(!getToastSnapshot().carried);
+  dismissToast();
+  root.unregister();
+});
+
 test('a replaced toast runs onDismiss; the action runs onAction but not onDismiss', () => {
   const host = mountHost();
   const calls: string[] = [];

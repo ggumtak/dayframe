@@ -1,6 +1,8 @@
 export interface Toast {
   id: number;
   message: string;
+  /** Opt in only for user completions, never for skipped or undone records. */
+  cheer?: boolean;
   tone?: 'default' | 'error';
   actionLabel?: string;
   onAction?: () => void;
@@ -20,6 +22,8 @@ export interface ShowToastOptions extends Omit<Toast, 'id' | 'message'> {
 export interface ToastSnapshot {
   toast: Toast | null;
   hostId: number | null;
+  /** The visible message predates a newly opened sheet. Never replay its celebration. */
+  carried?: boolean;
 }
 
 /** Legacy default export kept for compatibility. */
@@ -154,11 +158,11 @@ export function newToastHostId(): number {
 /** Registers a mounted host; the most recently registered one renders the toast. Returns its unregister. */
 export function registerToastHost(id: number): () => void {
   hosts.push(id);
-  emit({ toast: snapshot.toast, hostId: topHost() });
+  emit({ ...snapshot, hostId: topHost(), carried: !!snapshot.toast });
   return () => {
     const index = hosts.indexOf(id);
     if (index < 0) return;
     hosts.splice(index, 1);
-    emit({ toast: snapshot.toast, hostId: topHost() });
+    emit({ ...snapshot, hostId: topHost() });
   };
 }

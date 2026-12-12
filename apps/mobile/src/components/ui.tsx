@@ -653,6 +653,8 @@ function SheetInner({ visible, onClose, onExited, title, children }: {
             <Animated.View style={[StyleSheet.absoluteFill, backdropStyle]}>
               <Pressable accessibilityLabel="닫기" style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay }]} onPress={onClose} />
             </Animated.View>
+            {/* A Modal covers the root host. An existing completion can sit above the sheet. */}
+            {visible ? <ToastHost inSheet /> : null}
             <Animated.View
               onLayout={(event) => {
                 const h = event.nativeEvent.layout.height;
@@ -674,8 +676,6 @@ function SheetInner({ visible, onClose, onExited, title, children }: {
               </FrozenSheetContent>
             </Animated.View>
           </KeyboardAvoidingView>
-          {/* A sheet's Modal covers the root toast host, so undo toasts raised here show above the sheet. */}
-          {visible ? <ToastHost /> : null}
         </HardwareKeyScope>
       </GestureHandlerRootView>
     </Modal>

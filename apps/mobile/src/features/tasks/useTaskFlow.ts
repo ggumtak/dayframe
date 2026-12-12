@@ -133,6 +133,7 @@ export function useTaskFlow() {
     };
     recent.current = simple ? { action, count, at: Date.now() } : null;
     showToast(previous ? '할 일 ' + count + '개 완료' : follower ? '완료 · 다음 할 일 ' + follower.title : message, {
+      cheer: true,
       actionLabel: previous ? '모두 취소' : '실행 취소',
       onAction: action,
     });

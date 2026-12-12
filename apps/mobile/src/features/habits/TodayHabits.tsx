@@ -270,7 +270,7 @@ export function useHabitDays(
         actions.setLog({ habitId: habit.id, date, status: next.status, count: next.count });
         showHabitUndoToast(checkInMessage(habit, progress, next.count, dateLabel), () => {
           actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
-        });
+        }, next.reaches);
       };
 
       const meta = habitMeta[habit.id];

@@ -107,3 +107,24 @@ test('invalid destinations, IDs, date ranges, tab configs, timer states and reco
   assert.equal(parse([make('open_screen', 'inbox'), make('open_screen', 'settings')]).actions.length, 1);
   assert.equal(parse([make('finish_focus'), make('pause_focus')], running).actions.length, 1);
 });
+
+test('a day review uses an explicit day, defaults to today, and excludes future records', () => {
+  for (const when of [date, '2026-12-11']) {
+    const op = parse([make('open_screen', 'dayReview', when === date ? {} : { date: when })]).actions[0]?.operation;
+    assert.ok(op?.kind === 'open_screen');
+    assert.equal(op.date, when);
+    assert.ok(guideRoute(op.screen, op.date).startsWith('/diary?section=thought&review=1&date=' + when + '&at='));
+  }
+  assert.deepEqual(parse([make('open_screen', 'dayReview', { date: '2026-12-13' })]).actions, []);
+  for (const id of ['overview', 'remaining', 'undated']) {
+    assert.equal(parse([make('open_screen', id)]).actions[0]?.operation?.kind, 'open_screen');
+  }
+});
+
+test('completion style allows only options from appearance settings and requires preview', () => {
+  for (const value of ['ailey', 'spark', 'off', 'unknown']) {
+    const result = parse([make('update_setting', '', { setting_key: 'completion_effect', setting_value: value })]);
+    assert.equal(result.autoAdd, undefined);
+    assert.equal(result.actions[0]?.settingValue, value === 'unknown' ? undefined : value);
+  }
+});

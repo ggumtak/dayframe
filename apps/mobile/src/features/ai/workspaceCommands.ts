@@ -101,8 +101,9 @@ export function parseWorkspaceOperation(
   if (kind === 'open_screen') {
     const screen = w.guide.find(entry => entry.id === id);
     if (!screen || !only('date')) return null;
-    const date = get('date');
-    if (date && (parseIsoDate(date)?.toString() !== date || !['thought', 'upcoming'].includes(id))) return null;
+    const date = get('date') ?? (id === 'dayReview' ? today : undefined);
+    if (date && (parseIsoDate(date)?.toString() !== date || !['thought', 'upcoming', 'dayReview'].includes(id))) return null;
+    if (id === 'dayReview' && date && date > today) return null;
     return { kind, screen, date, title: screen.title, detail: [screen.location, date].filter(Boolean).join(' · ') };
   }
   if (kind === 'open_task' || kind === 'open_habit' || kind === 'open_list') {

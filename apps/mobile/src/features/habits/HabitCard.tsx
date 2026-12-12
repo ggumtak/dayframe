@@ -43,8 +43,10 @@ const DAY_CELL_HIT_SLOP = { top: 6, bottom: 6, left: 1, right: 1 } as const;
 export function showHabitUndoToast(
   message: string,
   restore: () => void,
+  cheer = false,
 ) {
   showToast(message, {
+    cheer,
     actionLabel: '실행 취소',
     onAction: () => {
       haptic.light();
@@ -112,7 +114,7 @@ function HabitAdjustSheetBody({
     actions.setLog({ habitId: habit.id, date, status: nextStatus, count: nextCount });
     showHabitUndoToast(message, () => {
       actions.setLog({ habitId: habit.id, date, status: prevStatus, count: prevCount });
-    });
+    }, nextStatus === 'completed' && nextCount > todayCount && nextCount >= habit.target_count);
   };
 
   const bump = (delta: -1 | 1) => {
@@ -525,7 +527,7 @@ const HabitWeekStrip = memo(function HabitWeekStrip({
               const dateText = isToday ? '오늘' : `${item.month}월 ${item.day}일`;
               showHabitUndoToast(`${dateText} 기록을 ${met ? '지웠습니다.' : '남겼습니다.'}`, () => {
                 onSetLog({ habitId: habit.id, date: key, status: prevStatus, count: prevCount });
-              });
+              }, !met);
             }}
             style={({ pressed }) => [styles.dayCell, { opacity: outside ? 0.35 : pressed ? 0.65 : unscheduled ? 0.5 : 1 }]}>
             <View style={[styles.dot, { backgroundColor: fill }, dotBorder]}>
@@ -713,7 +715,7 @@ const HabitCardMain = memo(function HabitCardMain({
     actions.setLog({ habitId: habit.id, date: activeDate, status: next.status, count: next.count });
     showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
       actions.setLog({ habitId: habit.id, date: activeDate, status: prevStatus, count: prevCount });
-    });
+    }, next.reaches);
   }, [actions, activeDate, done, habit, isMultiDaily, pressBlocked, progress, todayCount, todayLog]);
 
   const openMenuLongPress = useCallback(() => {

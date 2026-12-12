@@ -224,6 +224,7 @@ import {
   logicalToday,
   Temporal,
 } from '@/lib/dates';
+import { COMPLETION_LABELS } from '@/features/settings/prefs';
 import { haptic, setHapticsEnabled } from '@/lib/haptics';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import {
@@ -333,6 +334,7 @@ const SETTING_LABEL: Record<AiSettingKey, string> = {
   theme_mode: '화면 모드',
   accent: '강조색',
   density: '목록 밀도',
+  completion_effect: '완료 효과',
   day_start_hour: '하루 시작 시각',
   start_of_week: '주 시작 요일',
   time_format: '시간 표시',
@@ -372,6 +374,8 @@ function formatSettingValue(key: AiSettingKey, value: string, timeFormat: TimeFo
       return MODE_LABELS[value as ThemeMode] ?? value;
     case 'accent':
       return accentPalette(value as AccentId).label;
+    case 'completion_effect':
+      return COMPLETION_LABELS[value as PersonalPrefs['completionEffect']] ?? value;
     case 'density':
       return DENSITY_LABELS[value as Density] ?? value;
     case 'day_start_hour':
@@ -3070,6 +3074,9 @@ export default function AskAssistant() {
               undoSteps.push(() => applyAccentWithWidget(prevAccent));
               break;
             }
+            case 'completion_effect':
+              applyPersonalField('completionEffect', val as PersonalPrefs['completionEffect']);
+              break;
             case 'density':
               applyPersonalField('density', val as Density);
               break;
@@ -3669,6 +3676,7 @@ export default function AskAssistant() {
       theme_mode: themeModeRef.current,
       accent: themeAccentRef.current,
       density: livePrefs.density,
+      completion_effect: livePrefs.completionEffect,
       day_start_hour: livePrefs.dayStartHour,
       start_of_week: livePrefs.startOfWeek,
       time_format: livePrefs.timeFormat,

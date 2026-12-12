@@ -15,6 +15,12 @@
 4. [화면·기록 명령](apps/mobile/src/features/ai/workspaceCommands.ts)은 허용된 화면과 실제 대상만 제안으로 바꿉니다. [삭제 확인](apps/mobile/src/features/ai/commandMeta.ts)과 선택 단계를 거쳐 [실행 코드](apps/mobile/src/features/ai/workspaceRuntime.ts)가 기존 저장소와 집중 타이머를 호출합니다. 할 일·습관 등의 기존 작업은 대화 화면의 적용 함수에서 처리합니다.
 5. 이 흐름은 앱 안의 에일리 대화에 적용됩니다. [외부 AI 연결](supabase/functions/api/mcp.ts)은 권한과 지원 도구를 별도로 관리합니다.
 
+## 완료와 하루의 기록
+
+- [Blender 원본 생성기](apps/mobile/scripts/art/ailey.py)로 24프레임을 렌더링하고 투명 PNG 한 장에 담습니다. [에일리](apps/mobile/src/components/AileyCheer.tsx)는 이 이미지를 이동해 재생합니다. 실행 중 3D 엔진이나 원격 자원을 사용하지 않습니다.
+- [하루 한눈에](apps/mobile/src/features/today/DayPanel.tsx)는 기존 날짜별 집계와 타이머를 연결합니다. [주간 집계](apps/mobile/src/features/tasks/planningDays.ts)는 목록·예정이, [남은 습관](apps/mobile/src/features/habits/remaining.ts)은 할 일·습관·집중이 공유합니다.
+- [집중 추천](apps/mobile/src/features/focus/suggestions.ts)과 [회고 문구](apps/mobile/src/features/diary/dayReview.ts)는 기기에 있는 데이터로 계산합니다. 회고 삽입은 기존 일기의 저장 절차를 따릅니다.
+
 ## 검증과 배포
 
 [모바일 검사](apps/mobile/AGENTS.md), [화면 확인](apps/mobile/scripts/preview/README.md), [저장소 배포 절차](AGENTS.md)를 따릅니다. 앱의 버전 확인은 서버와 GitHub Releases를 함께 조회합니다. [업데이트 비교](apps/mobile/src/features/update/version.ts)에서 출처, 버전과 설치 후보를 확인합니다.

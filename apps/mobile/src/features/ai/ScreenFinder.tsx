@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { Icon, IconButton, Sheet, Txt } from '@/components/ui';
+import { getPersonalPrefs } from '@/features/settings/prefsStore';
+import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
 import { type GuideEntry, guideMatches, guideRoute } from './appGuide';
@@ -15,7 +17,8 @@ export function ScreenFinder({ guide }: { guide: GuideEntry[] }) {
   const matches = guideMatches(guide, query);
   const go = (item: GuideEntry) => {
     setOpen(false);
-    router.navigate(guideRoute(item) as never);
+    const today = item.id === 'dayReview' ? logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString() : undefined;
+    router.navigate(guideRoute(item, today) as never);
   };
   return (
     <>
