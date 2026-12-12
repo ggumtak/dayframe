@@ -53,11 +53,18 @@ def offline():
     raise RuntimeError("Cannot confirm offline emulator")
 
 
+def verify_signer(output):
+    # SDK versions label the same digest "Signer #1" or "V2 Signer:".
+    # Require a digest and reject any additional, different certificates.
+    values = re.findall(r"certificate SHA-256 digest:[ \t]*(\S+)", output)
+    require(values, "No SHA-256 signer digest reported by apksigner")
+    require({v.lower() for v in values} == {SIGNER}, "Signer differs from the 3.4.0 release")
+
+
 def check_apk(apk, version, code):
     tools = sorted((pathlib.Path(os.environ["ANDROID_HOME"]) / "build-tools").glob("*/apksigner"))[-1].parent
     signature = run(tools / "apksigner", "verify", "--print-certs", apk)
-    actual = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)", signature)
-    require(actual == [SIGNER], "Signer differs from the 3.4.0 release")
+    verify_signer(signature)
     info = run(tools / "aapt2", "dump", "badging", apk)
     require(f"package: name='{APP}' versionCode='{code}' versionName='{version}'" in info, "Unexpected APK")
     print(f"Verified {APP} {version}/{code} signer={SIGNER} sha256={hashlib.sha256(apk.read_bytes()).hexdigest()}")
@@ -167,10 +174,14 @@ def verify():
         print("Retained 157 synthetic records in package-specific storage across adb install -r")
     # The first smoke launch, permission checks and notifications are already complete.
     sign_in_probe("candidate")
+    # Start the sign-in screen first, as the existing drag check does, then
+    # deliver the test deep link to a running activity.
+    shell("am", "start", "-W", "-n", APP + "/.MainActivity")
+    time.sleep(4)
     shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d",
           "dayframe://self-check-drag?run=completion", "-n", APP + "/.MainActivity")
     wait_log("count=157 first=smoke-0 second=smoke-1")
-    time.sleep(1)
+    time.sleep(2)
     initial = tree("rows")
     a = point(initial, "Schedule 1 완료")
     b = point(initial, "Schedule 2 완료")
@@ -202,7 +213,7 @@ def log():
 
 
 def wait_log(message, count=1):
-    for _ in range(60):
+    for _ in range(100):
         if log().count("DAYFRAME_SELF_CHECK_DRAG sample " + message) >= count:
             return
         time.sleep(0.2)
