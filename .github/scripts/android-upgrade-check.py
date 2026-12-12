@@ -39,6 +39,13 @@ def require(condition, message):
 
 
 def offline():
+    # The runner discards these AVDs without saving a snapshot. Simulate a
+    # flight with both radios off throughout the run, including API 37's
+    # delayed cellular registration. Never run on a connected phone.
+    if shell("cmd", "connectivity", "airplane-mode") != "enabled":
+        shell("cmd", "connectivity", "airplane-mode", "enable")
+    shell("svc", "wifi", "disable")
+    shell("svc", "data", "disable")
     # Fail closed before either APK is installed. The release checks OTA on launch.
     for _ in range(30):
         info = shell("dumpsys", "connectivity")
@@ -50,6 +57,7 @@ def offline():
             if "dev lo" in routes and "denied" not in routes.lower() and not re.search(r"^default ", routes, re.M):
                 return
         time.sleep(1)
+    shell("am", "force-stop", APP)
     raise RuntimeError("Cannot confirm offline emulator")
 
 
@@ -182,20 +190,24 @@ def verify():
           "dayframe://self-check-drag?run=completion", "-n", APP + "/.MainActivity")
     wait_log("count=157 first=smoke-0 second=smoke-1")
     time.sleep(2)
+    # Avoid the top of the screen occupied by the notification smoke check.
     initial = tree("rows")
-    a = point(initial, "Schedule 1 완료")
-    b = point(initial, "Schedule 2 완료")
+    a = point(initial, "Schedule 4 완료")
+    b = point(initial, "Schedule 5 완료")
     shell("dumpsys", "gfxinfo", APP, "reset")
     # Lower row first, so a removal cannot move the second target out from under the tap.
-    shell(f"input tap {b[0]} {b[1]}; input tap {a[0]} {a[1]}")
-    wait_log("count=155 first=smoke-2")
-    undo = point(tree("checked"), "모두 취소")
+    shell(f"input tap {b[0]} {b[1]}; sleep 0.12; input tap {a[0]} {a[1]}")
+    wait_log("count=155 first=smoke-0 second=smoke-1")
+    checked = tree("checked")
+    undo = point(checked, "모두 취소")
+    require(not any(row.get("content-desc") in {"Schedule 4 완료", "Schedule 5 완료"}
+                    for row in checked.iter("node")), "Completed rows stayed on screen")
     shell("input", "tap", *undo)
     wait_log("count=157 first=smoke-0 second=smoke-1", 2)
     time.sleep(1)
     restored = tree("restored")
-    point(restored, "Schedule 1 완료")
-    point(restored, "Schedule 2 완료")
+    point(restored, "Schedule 4 완료")
+    point(restored, "Schedule 5 완료")
     frames("completion")
     shell("dumpsys", "gfxinfo", APP, "reset")
     _, _, width, height = map(int, re.findall(r"\d+", initial[0].attrib["bounds"]))
@@ -203,7 +215,9 @@ def verify():
         shell("input", "swipe", str(width//2), str(height*3//4), str(width//2), str(height//4), "450")
         time.sleep(0.7)
     time.sleep(1)
-    require(point_from_scroll(), "No scroll offset reported")
+    scrolled = tree("scrolled")
+    require(point_from_scroll() and not any(row.get("content-desc") == "Schedule 4 완료"
+                                            for row in scrolled.iter("node")), "No scroll offset reported")
     frames("list-scroll")
     print("157-row scroll, two checks and grouped undo passed")
 
@@ -234,8 +248,6 @@ if __name__ == "__main__":
         out.mkdir(parents=True, exist_ok=True)
         # Simulate network loss until the runner discards the AVD (-no-snapshot-save).
         # Never allow the installed release to contact its production feeds.
-        shell("svc", "wifi", "disable")
-        shell("svc", "data", "disable")
         offline()
         install(pathlib.Path(sys.argv[3]).resolve())
     else:
