@@ -125,6 +125,9 @@ interface QuickAddValue {
   openDeferred: (defaults?: QuickAddDefaults, delayMs?: number) => void;
   setScreenDefaults: (defaults: QuickAddDefaults | null) => void;
   openQuickMenu: () => void;
+  /** The Today list / timeline has its own add button, even without a selection toolbar. */
+  setInlineAddVisible: (visible: boolean) => void;
+  batchBarVisible: boolean;
   setFabHidden: (hidden: boolean) => void;
   fabHidden: boolean;
 }
@@ -134,6 +137,8 @@ const QuickAddContext = createContext<QuickAddValue>({
   openDeferred: () => {},
   setScreenDefaults: () => {},
   openQuickMenu: () => {},
+  setInlineAddVisible: () => {},
+  batchBarVisible: false,
   setFabHidden: () => {},
   fabHidden: false,
 });
@@ -2037,7 +2042,9 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   const segments: string[] = useSegments();
   const [active, setActive] = useState<{ key: number; defaults: QuickAddDefaults } | null>(null);
   const [fabHideCount, setFabHideCount] = useState(0);
-  const fabHidden = fabHideCount > 0;
+  const [inlineAddVisible, setInlineAddVisible] = useState(false);
+  const batchBarVisible = fabHideCount > 0;
+  const fabHidden = inlineAddVisible || batchBarVisible;
   const setFabHidden = useCallback((hidden: boolean) => {
     setFabHideCount((count) => Math.max(0, count + (hidden ? 1 : -1)));
   }, []);
@@ -2089,9 +2096,11 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
     openDeferred,
     setScreenDefaults,
     openQuickMenu: () => setFabMenuOpen(true),
+    setInlineAddVisible,
+    batchBarVisible,
     setFabHidden,
     fabHidden,
-  }), [open, openDeferred, setScreenDefaults, setFabHidden, fabHidden]);
+  }), [open, openDeferred, setScreenDefaults, setFabHidden, fabHidden, batchBarVisible]);
   const close = useCallback(() => setActive(null), []);
   const closeTemplates = useCallback(() => setTemplatesContext(null), []);
   const closePlanDay = useCallback(() => setPlanDayOpen(false), []);

@@ -1,8 +1,10 @@
-import { Image, Pressable, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 import { haptic } from '@/lib/haptics';
 import { useMotion, useTheme } from '@/theme';
+
+import { AileyBunny } from './AileyBunny';
 
 /** Cute monochrome AI assistant buddy mark; decorative, inherits theme colour. */
 export function AiIcon({ size = 20, color }: { size?: number; color?: string }) {
@@ -39,8 +41,7 @@ export function AiIconButton({ onPress }: { onPress: () => void }) {
         pressed && { backgroundColor: colors.surfaceMuted, opacity: 0.9 },
         pressed && !reduced && styles.pressScale,
       ]}>
-      <Image source={require('../../assets/images/ailey.png')} style={styles.portrait}
-        resizeMode="contain" accessible={false} />
+      <AileyBunny size={36} />
     </Pressable>
   );
 }
@@ -48,6 +49,5 @@ export function AiIconButton({ onPress }: { onPress: () => void }) {
 const styles = StyleSheet.create({
   // As big as the header's other icon buttons (40), so the row of actions lines up.
   button: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  portrait: { width: 34, height: 34 },
   pressScale: { transform: [{ scale: 0.94 }] },
 });

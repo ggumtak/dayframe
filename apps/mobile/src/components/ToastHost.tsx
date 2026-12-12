@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Keyboard, Platform, Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
+import { Keyboard, Platform, Pressable, StyleSheet, Text, type TextStyle, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation, FadeInDown, FadeOutDown, interpolate, useAnimatedStyle, useSharedValue, withSpring,
@@ -38,12 +38,15 @@ function ToastKeyboardTracker({ onHeight }: { onHeight: (height: number) => void
 
 type ActiveToast = NonNullable<ReturnType<typeof getToastSnapshot>['toast']>;
 
-function ToastCard({ toast, carried }: { toast: ActiveToast; carried?: boolean }) {
+function ToastCard({ toast, carried, compact, width }: {
+  toast: ActiveToast; carried?: boolean; compact: boolean; width: number;
+}) {
   const { colors, isDark } = useTheme();
   const { reduced } = useMotion();
   const isError = toast.tone === 'error';
   const { completionEffect } = usePersonalPrefs();
   const cheer = toast.cheer && !carried && !isError && completionEffect === 'ailey';
+  const small = compact && width < 226;
   // One neutral, inverted toast for every message; an error adds only a small red icon, never a red fill.
   const background = isDark ? colors.surfaceElevated : colors.text;
   const foreground = isDark ? colors.text : colors.background;
@@ -96,7 +99,8 @@ function ToastCard({ toast, carried }: { toast: ActiveToast; carried?: boolean }
           accessibilityRole="alert"
           style={[
             styles.toast,
-            cheer && styles.cheer,
+            (cheer || compact) && styles.compact,
+            compact && !cheer && { paddingLeft: space.md },
             { backgroundColor: background },
             isDark && { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
             elevation(colors, 2),
@@ -106,8 +110,8 @@ function ToastCard({ toast, carried }: { toast: ActiveToast; carried?: boolean }
             accessibilityRole="button"
             accessibilityLabel={`${toast.message}, 닫기`}
             onPress={dismissToast}
-            style={({ pressed }) => [styles.messageHit, cheer && { gap: space.xs }, pressed && styles.messagePressed]}>
-            {cheer ? <AileyCheer size={46} /> : null}
+            style={({ pressed }) => [styles.messageHit, (cheer || compact) && { gap: space.xs }, pressed && styles.messagePressed]}>
+            {cheer ? <AileyCheer size={small ? 34 : 46} /> : null}
             {isError ? <Feather name="alert-circle" size={18} color={colors.danger} /> : null}
             <Text style={[type.small as TextStyle, { color: foreground, flex: 1 }]} numberOfLines={2}>
               {toast.message}
@@ -121,6 +125,7 @@ function ToastCard({ toast, carried }: { toast: ActiveToast; carried?: boolean }
               onPress={() => { if (!triggerActiveToastAction()) dismissToast(); }}
               style={({ pressed }) => [
                 styles.actionPill,
+                compact && { paddingHorizontal: small ? space.xs : space.sm },
                 isDark
                   ? { backgroundColor: pressed ? colors.border : colors.surfaceMuted }
                   : {
@@ -129,7 +134,7 @@ function ToastCard({ toast, carried }: { toast: ActiveToast; carried?: boolean }
                     backgroundColor: pressed ? colors.textMuted : 'transparent',
                   },
               ]}>
-              <Text style={[type.smallStrong as TextStyle, { color: isDark ? colors.accentText : colors.background }]}>
+              <Text maxFontSizeMultiplier={compact ? 1.35 : undefined} style={[type.smallStrong as TextStyle, { color: isDark ? colors.accentText : colors.background }]}>
                 {toast.actionLabel}
               </Text>
             </Pressable>
@@ -146,42 +151,46 @@ function ToastCard({ toast, carried }: { toast: ActiveToast; carried?: boolean }
  */
 export function ToastHost({
   inSheet = false,
-  clearChecks = false,
+  clearChecks,
   bottomOffset = 0,
   bottomInset = 0,
   rightInset = 0,
   leftInset = 0,
 }: {
   inSheet?: boolean;
-  clearChecks?: boolean;
+  clearChecks?: 'left' | 'right';
   bottomOffset?: number;
   bottomInset?: number;
   rightInset?: number;
   leftInset?: number;
 }) {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const [hostId] = useState(newToastHostId);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const snapshot = useSyncExternalStore(subscribeToastStore, getToastSnapshot, getToastSnapshot);
   useEffect(() => registerToastHost(hostId), [hostId]);
 
   const toast = snapshot.hostId === hostId ? snapshot.toast : null;
-  // Keep a pending undo above the sheet, out of the way of its last row and action buttons.
-  // The toast can overlap the last visible task. Keep the checkbox hit area clear during a streak.
-  const checkInset = clearChecks && toast?.cheer ? 48 : 0;
+  // Leave the check column tappable for every undo, including partial / reversed habit check-ins.
+  // The cheer flag only controls animation. It must not move the undo button.
+  const compact = !!(clearChecks && toast?.onAction && toast.actionLabel && toast.tone !== 'error');
+  const left = leftInset + (compact && clearChecks === 'left' ? 64 : space.lg);
+  const right = rightInset + (compact && clearChecks === 'right' ? 86 : space.lg);
   const inline = inSheet && snapshot.carried && toast?.cheer;
-  const bottom = Math.max(insets.bottom + bottomOffset + bottomInset, keyboardHeight) + space.lg;
+  const bottom = Math.max(insets.bottom + bottomOffset + bottomInset, keyboardHeight) + (compact ? 5 : space.lg);
 
   return (
     <View
       pointerEvents="box-none"
       style={inline
         ? [styles.aboveSheet, { paddingTop: insets.top + space.xs }]
-        : [styles.wrap, inSheet && { zIndex: 1 }, { bottom, left: space.lg + leftInset + checkInset, right: space.lg + rightInset }]}>
+        : [styles.wrap, inSheet && { zIndex: 1 }, { bottom, left, right }]}>
       {toast ? (
         <>
           <ToastKeyboardTracker onHeight={setKeyboardHeight} />
-          <ToastCard key={toast.cheer ? 'completion' : toast.id} toast={toast} carried={snapshot.carried} />
+          <ToastCard key={toast.cheer ? 'completion' : toast.id} toast={toast} carried={snapshot.carried}
+            compact={compact} width={width - left - right} />
         </>
       ) : null}
     </View>
@@ -196,7 +205,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.md, borderRadius: radius.md, paddingHorizontal: space.lg,
     minHeight: 58, paddingVertical: space.sm, width: '100%',
   },
-  cheer: { paddingVertical: 2, paddingLeft: 4, paddingRight: space.sm, gap: space.xs, minHeight: 50 },
+  compact: { paddingVertical: 2, paddingLeft: 4, paddingRight: space.sm, gap: space.xs, minHeight: 50 },
   messageHit: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 42,
   },

@@ -260,12 +260,12 @@ export default function Today() {
   const slotDefaults = dayQuickAddDefaults(dayIso, isToday, timeTab);
   useScreenDefaults(mainView === 'list' ? slotDefaults : dayQuickAddDefaults(dayIso, isToday));
 
-  const { setFabHidden } = quickAdd;
+  const { setInlineAddVisible } = quickAdd;
   useEffect(() => {
     if (!isFocused || mainView === 'matrix') return;
-    setFabHidden(true);
-    return () => setFabHidden(false);
-  }, [isFocused, mainView, setFabHidden]);
+    setInlineAddVisible(true);
+    return () => setInlineAddVisible(false);
+  }, [isFocused, mainView, setInlineAddVisible]);
 
   const smartNowMs = sort === 'smart' ? dayRefMs : 0;
   const savedOrder = todayOrder.useValue();
