@@ -1,5 +1,6 @@
 import { ApiFailure } from './apiErrors';
 import { accessToken, refreshedToken } from './auth';
+import { type BackupRows, type BackupTable, prepareInsert } from './backupAccess';
 import { apiBase, env } from './env';
 import type {
   ApiError, AppVersion, CompleteTaskInput, FinishFocusInput, FocusInput, FocusSession, Habit, HabitInput, HabitLog,
@@ -35,7 +36,10 @@ export function errorMessage(error: unknown): string {
 }
 
 type Query = Record<string, string | number | undefined>;
-interface Options { method?: string; body?: object; query?: Query; anonymous?: boolean; timeoutMs?: number }
+interface Options {
+  method?: string; body?: object; query?: Query; anonymous?: boolean; timeoutMs?: number;
+  owner?: string; insertTable?: BackupTable;
+}
 
 interface Exchange { status: number; ok: boolean; text: string }
 
@@ -51,7 +55,8 @@ async function send(path: string, options: Options, token: string | null): Promi
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(apiBase + path + (search ? '?' + search : ''), {
+    const url = options.insertTable ? env.supabaseUrl + '/rest/v1/' + options.insertTable : apiBase + path;
+    const response = await fetch(url + (search ? '?' + search : ''), {
       method: options.method ?? 'GET',
       headers: {
         apikey: env.supabaseKey,
@@ -69,12 +74,12 @@ async function send(path: string, options: Options, token: string | null): Promi
 }
 
 async function request<T>(path: string, options: Options = {}): Promise<T> {
-  let token = options.anonymous ? null : await accessToken();
+  let token = options.anonymous ? null : await accessToken(options.owner);
   if (!options.anonymous && !token) throw new ApiFailure(401, 'UNAUTHORIZED', 'No session');
   let response = await send(path, options, token);
   if (response.status === 401 && !options.anonymous) {
     // The token can expire between the local check and the server's; refresh once and retry.
-    token = await refreshedToken();
+    token = await refreshedToken(options.owner);
     if (token) response = await send(path, options, token);
   }
   if (response.status === 204) return undefined as T;
@@ -85,10 +90,30 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
     payload = undefined;
   }
   if (!response.ok) {
+    if (options.insertTable) {
+      // A foreign-key rejection and a duplicate can both be HTTP 409. Only 23505 is a duplicate.
+      const code = (payload as { code?: string } | null)?.code;
+      if (code === '23505') throw new ApiFailure(409, 'CONFLICT', 'Already exists');
+      if (response.status === 409) throw new ApiFailure(400, 'INVALID_REFERENCE', 'Rejected relation');
+      throw new ApiFailure(response.status, 'HTTP_' + response.status, 'Insert rejected');
+    }
     const detail = (payload as ApiError | undefined)?.error;
     throw new ApiFailure(response.status, detail?.code ?? 'HTTP_' + response.status, detail?.message ?? 'Request failed', detail?.fields);
   }
   return payload as T;
+}
+
+/** A manual transfer must never pick up a different account's session between pages or writes. */
+export function accountRead<T>(owner: string, path: string, query?: Query): Promise<T> {
+  if (!owner) throw new ApiFailure(401, 'UNAUTHORIZED', 'Missing account');
+  return request<T>(path, { owner, query });
+}
+
+/** PostgREST defaults to a plain INSERT. Never send an upsert preference or an on_conflict query. */
+export async function accountInsert<K extends BackupTable>(
+  owner: string, table: K, rows: BackupRows[K] | readonly BackupRows[K][],
+): Promise<void> {
+  return request<void>('', { owner, insertTable: table, method: 'POST', body: prepareInsert(owner, table, rows) });
 }
 
 /** Follows `nextOffset` until the collection is exhausted. */

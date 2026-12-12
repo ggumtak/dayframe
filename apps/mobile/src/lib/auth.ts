@@ -34,18 +34,19 @@ export class AuthUnreachable extends Error {
 /**
  * A valid access token, refreshed first when it is close to expiry. Null means there is no session.
  * A refresh that fails for lack of a connection throws instead, so callers retry rather than sign out.
+ * An account-bound transfer must stop if auth now belongs to a different user, including on a 401 retry.
  */
-export async function accessToken(): Promise<string | null> {
+export async function accessToken(owner?: string): Promise<string | null> {
   const { data, error } = await auth.getSession();
-  if (data.session) return data.session.access_token;
+  if (data.session) return owner === undefined || data.session.user.id === owner ? data.session.access_token : null;
   if (error && isAuthRetryableFetchError(error)) throw new AuthUnreachable();
   return null;
 }
 
 /** Forces a refresh after the API rejected a token. Same contract as `accessToken`. */
-export async function refreshedToken(): Promise<string | null> {
+export async function refreshedToken(owner?: string): Promise<string | null> {
   const { data, error } = await auth.refreshSession();
-  if (data.session) return data.session.access_token;
+  if (data.session) return owner === undefined || data.session.user.id === owner ? data.session.access_token : null;
   if (error && isAuthRetryableFetchError(error)) throw new AuthUnreachable();
   return null;
 }

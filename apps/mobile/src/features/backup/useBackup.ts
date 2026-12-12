@@ -1,82 +1,94 @@
-import * as Updates from 'expo-updates';
-import { useState } from 'react';
-import { DevSettings } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useEffect, useState } from 'react';
 
-import { recordError } from '@/features/diagnostics/errorLog';
-import { errorMessage } from '@/lib/api';
-import { showToast } from '@/lib/toast';
+import { claimedAccountId } from '@/data/client';
+import { useSession } from '@/data/session';
+import { ApiFailure, errorMessage } from '@/lib/api';
+import { dismissToast, getToastSnapshot, showToast } from '@/lib/toast';
 
-import { describeBackup, exportBackup, pickBackup, restoreBackup } from './backup';
 import type { BackupFile } from './format';
+import { transferKey } from './offlineHistory';
 
-const pickMessages = {
-  'not-json': '백업 파일이 아닙니다.',
-  'not-backup': '백업 파일이 아닙니다.',
-  'newer-version': '새 버전 앱에서 만든 백업입니다. 앱을 업데이트한 뒤 가져와 주세요.',
-  unreadable: '파일을 읽지 못했습니다.',
-} as const;
-
-const restart = () => {
-  Updates.reloadAsync().catch(() => DevSettings.reload());
+const messages = new Map([
+  ['not-json', 'DayFrame 백업 파일을 선택해 주세요.'],
+  ['not-backup', '파일이 손상됐거나 형식이 맞지 않아요. 원본을 확인해 주세요.'],
+  ['newer-version', '더 최신 형식이에요. 앱을 업데이트한 뒤 다시 선택해 주세요.'],
+  ['too-large', '백업 크기 제한을 넘었습니다. 원본 파일을 보관해 주세요.'],
+  ['owner', '백업을 만든 계정으로 로그인해 주세요.'],
+  ['changed', '기록이 바뀌어 중단했어요. 같은 파일로 다시 시도해 주세요.'],
+  ['offline', '인터넷 연결 후 다시 시도해 주세요.'],
+]);
+type Action = 'export' | 'pick' | 'import' | 'send';
+const failed: Record<Action, string> = {
+  export: '저장하지 못했어요. 폴더와 남은 용량을 확인해 주세요.',
+  pick: '파일을 읽지 못했어요. 원본 파일을 확인해 주세요.',
+  import: '가져오기가 중단됐어요. 같은 파일을 다시 선택하면 이어서 추가해요.',
+  send: '기기에 보관 중이에요. 연결 후 다시 보내 주세요.',
 };
+// A picker can outlive the screen. Never let a second screen start an overlapping transfer.
+let transferring = false;
 
-/** 백업 내보내기 / 가져오기 for the settings screen. Import waits for `confirm` after the file checks out. */
+async function readPending(owner: string) {
+  const marker = await AsyncStorage.getItem(transferKey(owner));
+  return !!marker && JSON.parse(marker).pending === true;
+}
+
 export function useBackup() {
-  const [busy, setBusy] = useState<'export' | 'import' | null>(null);
-  const [pending, setPending] = useState<{ backup: BackupFile; summary: string } | null>(null);
+  const owner = useSession().account?.id;
+  const [busy, setBusy] = useState<Action | null>(null);
+  const [pending, setPending] = useState<{ file: BackupFile; summary: string } | null>(null);
+  const [hasPending, setHasPending] = useState(false);
+  useEffect(() => {
+    if (!owner) return;
+    let active = true;
+    void readPending(owner).then(value => {
+      if (active) setHasPending(value);
+    }).catch(() => showToast('보관한 기록을 읽지 못했어요. 원본 파일을 보관해 주세요.'));
+    return () => { active = false; };
+  }, [owner]);
 
-  const fail = (error: unknown, context: string) => {
-    recordError(error, 'error', context);
-    showToast(errorMessage(error), { tone: 'error' });
-  };
-
-  const exportNow = async () => {
-    if (busy) return;
-    setBusy('export');
+  const run = async (action: Action) => {
+    if (!owner || transferring) return;
+    transferring = true;
+    setBusy(action);
     try {
-      const result = await exportBackup();
-      if (result.saved) showToast('백업을 저장했습니다');
+      const transfer = await import('./backup');
+      if (action === 'export') {
+        const result = await transfer.exportBackup(owner);
+        if (result.saved) showToast(result.partial ? '오프라인 · 기기에 있는 자료만 저장했어요.' : '백업 파일을 저장했어요.');
+      } else if (action === 'pick') {
+        const preview = await transfer.pickBackup(owner);
+        if (preview && getToastSnapshot().toast?.tone === 'error') dismissToast();
+        setPending(preview);
+      } else if (action === 'import' && pending) {
+        const result = await transfer.restoreBackup(owner, pending.file);
+        setPending(null);
+        showToast(result.added ? `${result.added}개를 이 기기에 추가했어요.` : '새로 추가할 자료가 없어요.');
+      } else if (action === 'send') {
+        const result = await transfer.sendPending(owner);
+        showToast(result.failed ? `${result.failed}개가 남았어요. 다시 보내 주세요.` : `계정에 ${result.added}개를 추가했어요.`);
+      }
     } catch (error) {
-      fail(error, '백업 내보내기');
+      if (action === 'import') setPending(null);
+      const message = error instanceof Error && messages.get(error.message);
+      showToast(message || (error instanceof ApiFailure ? errorMessage(error) : failed[action]), { tone: 'error' });
     } finally {
-      setBusy(null);
-    }
-  };
-
-  const pick = async () => {
-    if (busy) return;
-    try {
-      const result = await pickBackup();
-      if (result.ok) setPending({ backup: result.backup, summary: describeBackup(result.backup) });
-      else if (result.reason !== 'cancelled') showToast(pickMessages[result.reason], { tone: 'error' });
-    } catch (error) {
-      fail(error, '백업 가져오기');
-    }
-  };
-
-  const confirm = async () => {
-    if (!pending || busy) return;
-    setBusy('import');
-    try {
-      const result = await restoreBackup(pending.backup);
-      setPending(null);
-      const message = result.restored > 0 ? `${result.restored}개 복원했습니다` : '새로 복원할 항목이 없습니다';
-      showToast(message, result.deviceRestored ? { actionLabel: '다시 시작', onAction: restart } : {});
-    } catch (error) {
-      fail(error, '백업 복원');
-    } finally {
+      if (action === 'import' || action === 'send') {
+        const waiting = await readPending(owner).catch(() => true);
+        if (owner === claimedAccountId()) setHasPending(waiting);
+      }
+      transferring = false;
       setBusy(null);
     }
   };
 
   return {
-    exporting: busy === 'export',
-    importing: busy === 'import',
-    /** The checked file waiting for the owner's go-ahead. */
-    pending: pending?.summary ?? null,
-    exportNow: () => void exportNow(),
-    pick: () => void pick(),
-    confirm: () => void confirm(),
+    busy, hasPending,
+    pending: pending?.file.owner === owner ? pending?.summary : undefined,
+    exportNow: () => void run('export'),
+    pick: () => void run('pick'),
+    confirm: () => void run('import'),
+    send: () => void run('send'),
     cancel: () => setPending(null),
   };
 }

@@ -41,6 +41,14 @@ test('only allowed preference fields cross the account boundary', () => {
   assert.deepEqual(safeFields({ email: 'x', df1_theme: 'system', df1_unknown: 'x' }), theme('system'));
 });
 
+test('the next focus toggle travels as a preference, without a running timer or permission state', () => {
+  const key = 'dayframe-focus-prefs';
+  const values = splitPreference(key, JSON.stringify({ autoNextFocus: false, endsAt: 1, dndGranted: true }));
+  assert.deepEqual(values, { df1_focus_prefs_autoNextFocus: 'false' });
+  const sent = preferencePatch({ ...fresh(), values }, {}, 'aaaaaaaa');
+  assert.equal(joinPreference(key, acceptPreferences(fresh(), sent, {}).values), '{"autoNextFocus":false}');
+});
+
 test('two simultaneous writes converge even if the backing service returned stale metadata', () => {
   const a = { ...fresh(), values: theme('dark'), pending: theme('dark') };
   const b = { ...fresh(), values: personal({ timeFormat: '24h' }), pending: personal({ timeFormat: '24h' }) };

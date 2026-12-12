@@ -8,6 +8,7 @@ import type { PersistedClient, PersistQueryClientOptions } from '@tanstack/react
 import { useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
 
+import { transferKey } from '@/features/backup/offlineHistory';
 import { recordError } from '@/features/diagnostics/errorLog';
 import { markSynced } from '@/features/diagnostics/lastSync';
 import { clearPendingQuickAdds } from '@/features/widget/store';
@@ -212,6 +213,24 @@ const sessionGate = new SessionClaimGate(isConfigured);
 let writesHydrated = false;
 let resumingCount = 0;
 
+export const claimedAccountId = () => sessionGate.claimedAccountId;
+let checkedTransfer: string | null = null;
+
+// Run only after BOTH the session claim and query hydration. No file scan, network or startup wait.
+// A device without an import needs just the small manifest lookup, once per signed-in session.
+function restoreTransferIfReady(): void {
+  const owner = claimedAccountId();
+  if (!writesHydrated || !owner || owner === checkedTransfer) return;
+  checkedTransfer = owner;
+  void AsyncStorage.getItem(transferKey(owner)).then(async (marker) => {
+    if (!marker || claimedAccountId() !== owner) return;
+    const { hydrateTransfer } = await import('../features/backup/offline');
+    await hydrateTransfer(owner);
+  }).catch(() => {
+    if (claimedAccountId() === owner) showToast('가져온 자료를 열지 못했습니다. 원본 파일을 보관해 주세요.', { tone: 'error' });
+  });
+}
+
 /** Registers an in-flight `claimLocalData` / sign-out cleanup so `resumeWrites()` never races it. */
 export function trackSessionClaim(claim: Promise<unknown>): void {
   sessionGate.trackClaim(claim);
@@ -220,6 +239,8 @@ export function trackSessionClaim(claim: Promise<unknown>): void {
 /** Updates the active claimed account (or null on sign-out) and opens the initial startup gate. */
 export function setClaimedAccount(accountId: string | null): void {
   sessionGate.setAccount(accountId);
+  if (!accountId) checkedTransfer = null;
+  restoreTransferIfReady();
 }
 
 /** Sends the writes left over from the last run, oldest first, then refreshes what the screens show. */
@@ -229,6 +250,7 @@ export async function resumeWrites(): Promise<void> {
   try {
     const accountAtStart = await sessionGate.waitReady();
     if (!accountAtStart) return;
+    restoreTransferIfReady();
     const pending = queryClient.getMutationCache().getAll().filter((mutation) => mutation.state.status === 'pending');
     if (pending.length === 0) return;
     // The restored lists already carry these writes' optimistic edits. Marking them fresh stops screens from
@@ -259,6 +281,7 @@ export function usePendingWriteCount(): number {
 
 /** Forgets one account's data before another signs in on the same device. */
 export async function clearLocalData(): Promise<void> {
+  setClaimedAccount(null);
   pendingPersistedClient = null;
   persistGeneration += 1;
   const abortedError = new MutationAbortedError();

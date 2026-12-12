@@ -140,6 +140,21 @@ export function onPreferenceEdit(callback: () => void) {
   return () => { if (requestSync === callback) requestSync = null; };
 }
 
+// A file is a source of missing fields, not a new edit. Reuse the first-sync
+// migration rule: any existing account value wins when this device reconnects.
+export async function restorePreference(id: string, key: string, expected: string | null, value: string) {
+  const current = owner;
+  if (!current || current.id !== id || getPreference(key) !== expected) throw new Error('changed');
+  const fields = splitPreference(key, value);
+  const missing = Object.entries(fields).filter(([field]) => !Object.hasOwn(current.state.values, field));
+  if (!missing.length) return;
+  Object.assign(current.state.values, Object.fromEntries(missing));
+  current.state.migrating = true;
+  publish(current.state.values);
+  await save(current, [key]);
+  requestSync?.();
+}
+
 export function writePreference(key: string, value: string): Promise<void> {
   const current = owner;
   if (!current) return Promise.resolve();

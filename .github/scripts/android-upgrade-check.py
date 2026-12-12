@@ -1,4 +1,4 @@
-"""Offline 3.4.0 upgrade probe, only on a fresh, disposable GitHub Actions emulator.
+"""Offline APK upgrade probe, only on a fresh, disposable GitHub Actions emulator.
 
 The stock APK exposes no signed-out schedule editor. Check package-scoped file
 retention separately from the candidate's in-memory TaskRows exercise.
@@ -15,8 +15,14 @@ import time
 import xml.etree.ElementTree as ET
 
 APP = "com.ggumtak.dayframe"
-OLD = "https://github.com/ggumtak/dayframe/releases/download/v3.4.0/dayframe.apk"
-DIGEST = "1e29280631ea1461f321ce6fd3e9f6e9b97c1ec8e5f3c3ef1867a3d71fa6ceab"
+TRANSFER = os.getenv("GITHUB_HEAD_REF") == "feat/bucket-sync-transfer"
+if TRANSFER:
+    BASE, CODE = "3.4.1", 30401
+    DIGEST = "390bf40962f94a8cfd5fd49ab07ca769693c813517e3f96f015e2f5481eb6964"
+else:
+    BASE, CODE = "3.4.0", 30400
+    DIGEST = "1e29280631ea1461f321ce6fd3e9f6e9b97c1ec8e5f3c3ef1867a3d71fa6ceab"
+OLD = f"https://github.com/ggumtak/dayframe/releases/download/v{BASE}/dayframe.apk"
 SIGNER = "fc8efebbee95242955461a1563aa7244c4a030712253fa9c734598863aff5403"
 MARKER = f"/sdcard/Android/data/{APP}/files/synthetic-agenda.json"
 
@@ -146,7 +152,7 @@ def install(apk):
         old = pathlib.Path(tmp) / "old.apk"
         run("curl", "-fsSL", "--proto", "=https", "--retry", "2", "--max-time", "30", OLD, "-o", old)
         require(hashlib.sha256(old.read_bytes()).hexdigest() == DIGEST, "Unexpected baseline")
-        check_apk(old, "3.4.0", 30400)
+        check_apk(old, BASE, CODE)
         offline()
         print(adb("install", old))
         stamp = installation()
@@ -176,7 +182,7 @@ def verify():
     require("versionCode=30401 " in installed and "versionName=3.4.1" in installed, "Wrong installed version")
     if (out / "installation.txt").exists():
         require(installation() == (out / "installation.txt").read_text(), "Package UID or install time changed")
-        print("3.4.0 → 3.4.1 installed with original UID and first install time")
+        print(f"{BASE} → 3.4.1 PR APK installed with original UID and first install time")
     if (out / "agenda.json").exists():
         require(json.loads(shell("cat", MARKER)) == json.loads((out / "agenda.json").read_text()), "Lost test data")
         print("Retained 157 synthetic records in package-specific storage across adb install -r")
@@ -295,6 +301,28 @@ def bucket_probe():
     screen("a-returned", todo)
     print("Bucket add, edit, completion, restart, reopen and account isolation passed")
 
+    if TRANSFER:
+        # The test never signs in or grants external storage access. Cross a process
+        # boundary before reading the app-private file and again after importing it.
+        offline()
+        open_user("transfer-export")
+        screen("transfer-export", "합성 파일 저장 완료")
+        first, second = "바다 보기 완료 해제", "등산하기 완료"
+        for step in ("transfer-import", "transfer-restart"):
+            shell("am", "force-stop", APP)
+            offline()
+            shell("am", "start", "-W", "-n", APP + "/.MainActivity")
+            screen(step + "-signed-out", "계정 만들기로 전환")
+            open_user(step)
+            root = screen(step, field, "소망 2개", "1개 완료", first, second,
+                          photo=True, absent=(todo, done, "가방 챙기기", "삭제한 소망 수정"))
+            require(int(point(root, first)[1]) < int(point(root, second)[1]), "Changed bucket order")
+        open_user("transfer-rows")
+        screen("transfer-rows", "가방 챙기기", photo=True, absent=(first, second, "바다 보기", "등산하기"))
+        open_user("bucket")
+        screen("a-after-transfer", todo, "소망 1개", absent=(first, second))
+        print("Offline synthetic file export, duplicate-safe bucket import, restart and isolation passed")
+
 
 def log():
     return adb("logcat", "-d", "-s", "ReactNativeJS:V")
@@ -314,7 +342,7 @@ def point_from_scroll():
 
 if __name__ == "__main__":
     require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("GITHUB_EVENT_NAME") == "pull_request"
-            and os.getenv("GITHUB_HEAD_REF") == "feat/today-release-check"
+            and (TRANSFER or os.getenv("GITHUB_HEAD_REF") == "feat/today-release-check")
             and (shell("getprop", "ro.kernel.qemu") == "1" or shell("getprop", "ro.boot.qemu") == "1"),
             "Disposable Actions emulator required")
     out = pathlib.Path(sys.argv[2])
@@ -328,4 +356,5 @@ if __name__ == "__main__":
         try:
             verify()
         finally:
-            (out / "agenda-log.txt").write_text("\n".join(x for x in log().splitlines() if "DRAG sample " in x))
+            (out / "agenda-log.txt").write_text("\n".join(
+                x for x in log().splitlines() if "DRAG sample " in x or "DAYFRAME_SELF_CHECK_TRANSFER" in x))

@@ -14,7 +14,7 @@ import {
 } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { useCompletedTasks, useProjects, useSubtaskProgress, useTagNames, useTaskActions, useTaskIndex } from '@/data/tasks';
+import { useCompletedTasks, useProjects, useSubtaskProgress, useTagNames, useTaskActions, useTaskIndex, useWithArchivedCompletions } from '@/data/tasks';
 import { orderProjects } from '@/features/drawer/model';
 import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -86,6 +86,7 @@ export default function Completed() {
     queryFn: () => api.completionsSince(sinceIso),
     meta: { persist: false },
   });
+  const completions = useWithArchivedCompletions(completionsQuery.data, Date.parse(sinceIso));
   const { data: projects } = useProjects();
   const projectMeta = useProjectMetaMap();
   const orderedProjects = useMemo(() => orderProjects(projects ?? [], projectMeta), [projects, projectMeta]);
@@ -146,7 +147,7 @@ export default function Completed() {
       entries.push({ key: task.id, task, completedAt: task.completed_at, isRecurring: false, logicalDayKey, timeMinutes });
     }
     const seenRecurring = new Set<string>();
-    for (const completion of completionsQuery.data ?? []) {
+    for (const completion of completions) {
       if (!completion.task.recurrence_rule) continue;
       const current = openById.get(completion.task.id);
       // Skip a recurring occurrence whose completion was undone (the task moved back to that slot).
@@ -165,7 +166,7 @@ export default function Completed() {
       });
     }
     return entries.sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt));
-  }, [query.data, completionsQuery.data, dismissedCompletions, openById, zone, prefs.dayStartHour]);
+  }, [query.data, completions, dismissedCompletions, openById, zone, prefs.dayStartHour]);
 
   const weekStartKey = useMemo(() => weekStart(now, prefs.startOfWeek).toString(), [now, prefs.startOfWeek]);
   const monthStartKey = useMemo(() => now.with({ day: 1 }).toString(), [now]);

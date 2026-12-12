@@ -62,7 +62,7 @@ test('a built backup reads back the same', () => {
 test('files that are not a backup, or from a newer app, are refused', () => {
   assert.deepEqual(parseBackup('nope'), { ok: false, reason: 'not-json' });
   assert.deepEqual(parseBackup('{"format":"other","version":1,"server":{}}'), { ok: false, reason: 'not-backup' });
-  assert.deepEqual(parseBackup('{"format":"dayframe-backup","version":2,"server":{}}'), { ok: false, reason: 'newer-version' });
+  assert.deepEqual(parseBackup('{"format":"dayframe-backup","version":3,"server":{}}'), { ok: false, reason: 'newer-version' });
   const sparse = parseBackup('{"format":"dayframe-backup","version":1,"server":{"tasks":[{"id":"a","title":"x"},{"title":"no id"}]}}');
   assert.ok(sparse.ok);
   assert.equal(sparse.backup.server.tasks.length, 1);
@@ -160,4 +160,70 @@ test('completeTaskInputFor keeps valid completed_at and omits malformed timestam
   assert.deepEqual(completeTaskInputFor('', '2026-11-28T00:00:00Z', 'req-3'), {
     request_id: 'req-3', expected_updated_at: '2026-11-28T00:00:00Z',
   });
+});
+
+test('v2 only carries public fields and refuses foreign nested owners, invalid dates and cyclic parents', () => {
+  const row = { ...task('ok'), token: 'discard' };
+  const backup = buildBackup({
+    ...empty, tasks: [row], task_completions: [{ task: row, completed_at: row.updated_at, occurrence_due_at: null }],
+  }, {}, { version: '3.4.1', update: 'test' }, new Date());
+  assert.equal(JSON.stringify(backup).includes('discard'), false);
+  for (const server of [
+    { ...backup.server, tasks: [row, row] },
+    { ...backup.server, tasks: [task('bad', { due_at: 'x' })] },
+    { ...backup.server, tasks: [task('bad', { timezone: 'invalid' })] },
+    { ...backup.server, tasks: [task('a', { parent_task_id: 'b' }), task('b', { parent_task_id: 'a' })] },
+    { ...backup.server, task_completions: [{ ...backup.server.task_completions[0], task: { ...row, user_id: 'other' } }] },
+  ]) assert.deepEqual(parseBackup(JSON.stringify({ ...backup, server })), { ok: false, reason: 'not-backup' });
+});
+
+test('manual account transfer skips conflicts, preserves IDs and safely resumes after a lost response', async () => {
+  const { insertMissing } = await import('./serverRestore.ts');
+  const current = { ...empty, tasks: [task('local')], tags: [tag('tag', '유지')], projects: [project('a', '여행')] };
+  const child = task('child', { parent_task_id: 'parent', completed_at: base.created_at });
+  const incoming = {
+    ...empty, projects: [project('b', '여행')], tasks: [
+      child, task('parent', { project_id: 'b' }), task('local', { title: 'from file' }),
+    ],
+    task_tags: [{ task_id: 'child', tag_id: 'tag', user_id: 'u' }],
+    task_completions: [{ task: child, completed_at: base.created_at, occurrence_due_at: null }],
+  };
+  const calls: string[] = [];
+  const api = {
+    insert: async (key: string, rows: Task[]) => {
+      calls.push(key);
+      if (key === 'tasks') {
+        current.tasks.push(...rows);
+        throw new TypeError('response lost');
+      }
+      assert.deepEqual(rows, incoming.task_tags);
+    },
+  };
+  await assert.rejects(insertMissing('u', incoming, current, api, () => {}), /lost/);
+  assert.deepEqual(current.tasks.map(t => t.id), ['local', 'parent', 'child']);
+  assert.equal(current.tasks[0].title, 'T local');
+  assert.equal(current.tasks[1].project_id, 'a');
+  assert.equal(current.tasks[2].completed_at, child.completed_at);
+  assert.deepEqual(await insertMissing('u', incoming, current, api, () => {}), { added: 1, failed: 0 });
+  assert.deepEqual(calls, ['tasks', 'task_tags']);
+  await assert.rejects(insertMissing('other', incoming, current, api, () => {}));
+  await assert.rejects(insertMissing('u', incoming, current, api, () => { throw new Error('signed out'); }), /signed out/);
+  assert.equal(calls.length, 2);
+});
+
+test('a racing habit check-in cannot overwrite a stored value or discard independent rows', async () => {
+  const { insertMissing } = await import('./serverRestore.ts');
+  const current = { ...empty, habits: [habit('h')] };
+  const added: string[] = [];
+  const result = await insertMissing('u', {
+    ...empty, habit_logs: [log('h', '2026-12-01'), log('h', '2026-12-02')],
+  }, current, {
+    insert: async (table: string, rows: HabitLog[]) => {
+      assert.equal(table, 'habit_logs');
+      if (rows.some(row => row.log_date === '2026-12-01')) throw new ApiFailure(409, 'CONFLICT', 'existing');
+      added.push(...rows.map(row => row.log_date));
+    },
+  }, () => {});
+  assert.deepEqual(result, { added: 1, failed: 1 });
+  assert.deepEqual(added, ['2026-12-02']);
 });

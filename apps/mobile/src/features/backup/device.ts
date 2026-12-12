@@ -1,0 +1,291 @@
+import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askChatModel.ts';
+import { isModelId } from '../ai/models.ts';
+import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState } from '../dayType/model.ts';
+import { parseDiaryMap, parseMistakeStoreState } from '../diary/model.ts';
+import { normalizeFocusPrefs } from '../focus/model.ts';
+import { parseInsights } from '../insights/model.ts';
+import { cleanReminder } from '../reminders/lead.ts';
+import { normalizeDurations, normalizePomodoro } from '../routineRun/durations.ts';
+import { normalizePomodoroProgress } from '../routineRun/pomodoroProgressModel.ts';
+import { normalizeRotationGroups } from '../routineRun/rotationsModel.ts';
+import { isAccentId, MODE_LABELS } from '../settings/palettes.ts';
+import { joinPreference, splitPreference } from '../settings/preferenceFields.ts';
+import { normalizePersonalPrefs } from '../settings/prefs.ts';
+import { isTabName, normalizeTabBar } from '../settings/tabBar.ts';
+import { askChatKey, diaryKey, type Json, mistakeMemoKey, same } from '../sync/records.ts';
+import { parseDismissedCompletions } from '../tasks/dismissedCompletionsModel.ts';
+import { MAX_MIT_COUNT, normalizeDailyFocus } from '../tasks/mit.ts';
+import { parseSavedFilters } from '../tasks/savedFiltersLogic.ts';
+
+type Device = Record<string, string>;
+type Row = Record<string, Json>;
+const object = (v: Json): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
+const text = (v: Json) => typeof v === 'string';
+const strings = (v: Json) => Array.isArray(v) ? v.filter(text) : [];
+const validId = (id: string) => !!id && !Object.hasOwn(Object.prototype, id) && id !== 'prototype' && !id.includes('://');
+const day = /^\d{4}-\d{2}-\d{2}$/;
+
+// Explicit file boundary, separate from account sync. Adding a new store must never opt it
+// into a plaintext backup. The bucket has its own owner-checked section outside device.
+const plain: Record<string, (raw: string) => boolean> = {
+  'dayframe-theme': raw => Object.hasOwn(MODE_LABELS, raw),
+  'dayframe-accent': isAccentId,
+  'dayframe-haptics-enabled': raw => raw === '1' || raw === '0',
+  'dayframe-today-view': raw => ['list', 'timeline', 'matrix'].includes(raw),
+  'dayframe-today-sort': raw => ['schedule', 'smart', 'priority', 'manual'].includes(raw),
+  'dayframe-today-group': raw => ['none', 'project', 'time', 'priority'].includes(raw),
+  'dayframe-today-done': raw => ['open', 'closed'].includes(raw),
+  'dayframe-upcoming-view': raw => ['week', 'month', 'year'].includes(raw),
+  'dayframe-list-scope': raw => /^[\w:-]{1,128}$/.test(raw) && validId(raw),
+  'dayframe-list-sort': raw => ['manual', 'smart', 'schedule', 'priority', 'title'].includes(raw),
+  'dayframe-list-done-window': raw => ['today', '3', '7', '30', 'all'].includes(raw),
+  'dayframe-matrix-scope': raw => raw === 'near' || raw === 'all',
+  'dayframe-matrix-collapsed': raw => raw === '' || /^q[1-4](,q[1-4]){0,3}$/.test(raw),
+  'dayframe-diary-section': raw => ['thought', 'mistake', 'insight'].includes(raw),
+  'dayframe-last-tab-v1': isTabName,
+  'dayframe-onboarding-dismissed-v1': raw => raw === '1',
+};
+
+const preferences: Record<string, (row: Row) => object> = {
+  'dayframe-personal-prefs-v1': normalizePersonalPrefs,
+  'dayframe-tab-bar-v1': normalizeTabBar,
+  'dayframe-focus-prefs': normalizeFocusPrefs,
+  'dayframe-ai-prefs-v1': v => ({
+    model: isModelId(v.model) ? v.model : undefined,
+    dayStart: typeof v.dayStart === 'number' ? v.dayStart : undefined,
+    dayEnd: typeof v.dayEnd === 'number' ? v.dayEnd : undefined,
+  }),
+  'dayframe-reminder-settings': v => ({
+    enabled: typeof v.enabled === 'boolean' ? v.enabled : undefined,
+    leadMinutes: typeof v.leadMinutes === 'number' ? v.leadMinutes : undefined,
+    allDayHour: typeof v.allDayHour === 'number' || v.allDayHour === null ? v.allDayHour : undefined,
+    briefingHour: typeof v.briefingHour === 'number' || v.briefingHour === null ? v.briefingHour : undefined,
+  }),
+};
+
+function keyed(value: Json, clean: (item: Json) => unknown) {
+  if (!object(value)) return undefined;
+  const result: Record<string, unknown> = {};
+  for (const [id, item] of Object.entries(value)) {
+    if (!validId(id)) continue;
+    const row = clean(item);
+    if (row !== undefined) result[id] = row;
+  }
+  return result;
+}
+
+function pick(row: Row, names: string[]) {
+  return Object.fromEntries(names.filter(k => text(row[k])).map(k => [k, row[k]]));
+}
+
+// A habit, a Pomodoro subject and a saved rotation can each launch an installed app.
+// Preserve the schedule and subject names, without transferring Android package bindings.
+const subject = (item: { name: string; minutes?: number; habitId?: string }) =>
+  ({ name: item.name, minutes: item.minutes, habitId: item.habitId });
+
+function habit(v: Json) {
+  if (!object(v)) return;
+  const step = normalizePomodoro(v.pomodoro);
+  const fields = {
+    ...pick(v, ['after', 'emoji', 'color', 'quote']),
+    timeOfDay: text(v.timeOfDay) && ['morning', 'afternoon', 'evening', 'anytime'].includes(v.timeOfDay) ? v.timeOfDay : undefined,
+    days: normalizeHabitDays(v.days), weekdays: normalizeWeekdays(v.weekdays),
+    minutes: typeof v.minutes === 'number' && v.minutes > 0 && v.minutes <= 480 ? v.minutes : undefined,
+    pomodoro: step ? { ...step, subjects: step.subjects?.map(subject) } : undefined,
+  };
+  return Object.values(fields).some(value => value !== undefined) ? fields : undefined;
+}
+
+function review(v: Row) {
+  const r = v.review;
+  if (!object(r) || !text(r.headline) || !object(v.range) || !object(v.usage) || !isModelId(v.model)) return;
+  return {
+    ...pick(v, ['createdAt', 'model']), range: pick(v.range, ['from', 'to']),
+    usage: { input: Number(v.usage.input) || 0, output: Number(v.usage.output) || 0 },
+    review: {
+      headline: r.headline, wins: strings(r.wins), slipped: strings(r.slipped), patterns: strings(r.patterns),
+      suggestions: Array.isArray(r.suggestions) ? r.suggestions.filter(object).filter(s => text(s.title))
+        .map(s => ({ title: s.title, asTask: s.asTask === true })) : [],
+    },
+  };
+}
+
+const notes: Record<string, (raw: string) => object | undefined> = {
+  [diaryKey]: raw => {
+    const diary = parseDiaryMap(raw);
+    return Object.keys(diary).length ? diary : undefined;
+  },
+  'dayframe-mistake-notes-v1': raw => {
+    const state = parseMistakeStoreState(raw);
+    return state.entries.length || Object.keys(state.reviews).length ? state : undefined;
+  },
+};
+
+const maps: Record<string, (v: Row, raw: string) => object | undefined> = {
+  'dayframe-habit-meta-v1': v => keyed(v, habit),
+  'dayframe-project-meta-v1': v => keyed(v, item => object(item) ? {
+    ...pick(item, ['color', 'icon']),
+    ...Object.fromEntries(['checklistMode', 'pinned', 'showProgress'].filter(k => typeof item[k] === 'boolean').map(k => [k, item[k]])),
+  } : undefined),
+  'dayframe-task-links-v1': v => keyed(v, link => object(link) && (link.kind === 'task' || link.kind === 'habit') && text(link.id)
+    ? { kind: link.kind, id: link.id } : undefined),
+  'dayframe-reminder-overrides': v => ({
+    tasks: keyed(v.tasks, cleanReminder), habits: keyed(v.habits, t => text(t) && /^([01]?\d|2[0-3]):[0-5]\d$/.test(t) ? t : undefined),
+  }),
+  'dayframe-focus-meta-v1': v => {
+    const modes = keyed(v.modes, m => text(m) && ['pomodoro', 'timer', 'stopwatch'].includes(m) ? m : undefined);
+    return modes && Object.keys(modes).length ? { modes } : undefined;
+  },
+  'dayframe-ai-review-v1': review,
+  'dayframe-daily-focus-v1': v => normalizeDailyFocus(v),
+  'dayframe-today-folded': v => text(v.date) && day.test(v.date) ? { date: v.date, keys: strings(v.keys) } : undefined,
+  'dayframe-pomodoro-progress-v1': v => normalizePomodoroProgress(v),
+  // An auto marker authorizes releasing a frozen log. An imported file cannot claim that ownership.
+  'dayframe-day-type-v1': (_, raw) => ({ ...parseDayTypeState(raw), auto: [] }),
+};
+
+const lists: Record<string, (v: Json[], raw: string) => unknown[]> = {
+  'dayframe-habit-order-v1': strings,
+  'dayframe-today-order-v1': strings,
+  'dayframe-recent-searches-v1': v => strings(v).slice(0, 10),
+  'dayframe-dismissed-completions-v1': parseDismissedCompletions,
+  'dayframe-routine-durations-v1': normalizeDurations,
+  'dayframe-pomodoro-rotations-v1': v => normalizeRotationGroups(v).map(g => ({ ...g, items: g.items.map(subject) })),
+  'dayframe-saved-filters-v1': (_, raw) => parseSavedFilters(raw),
+  'dayframe-insights-v1': (_, raw) => parseInsights(raw).map(({ id, kind, text, createdAt, pinned }) =>
+    ({ id, kind, text, createdAt, ...(pinned === true ? { pinned } : {}) })),
+  'dayframe-break-ideas-v1': v => v.filter(object).filter(item => text(item.id) && text(item.text)).map(item => pick(item, ['id', 'text'])),
+  'dayframe-checklist-templates': v => v.filter(object).filter(t => text(t.id) && text(t.title) && Array.isArray(t.items)).map(t => ({
+    ...pick(t, ['id', 'title', 'icon', 'notes']), items: strings(t.items), tags: Array.isArray(t.tags) ? strings(t.tags) : undefined,
+    priority: typeof t.priority === 'number' ? t.priority : undefined,
+    defaultDurationMinutes: typeof t.defaultDurationMinutes === 'number' ? t.defaultDurationMinutes : undefined,
+  })),
+};
+
+export function transferableDeviceKey(key: string): boolean {
+  return key === askChatKey || key === mistakeMemoKey || [plain, preferences, notes, maps, lists].some(group => Object.hasOwn(group, key));
+}
+
+function sanitize(key: string, raw: string): string | null | undefined {
+  if (plain[key]) return plain[key](raw) ? raw : null;
+  // Avoid a second whole-map parse of the largest values.
+  if (notes[key]) return JSON.stringify(notes[key](raw));
+  const value: Json = JSON.parse(raw);
+  if (key === mistakeMemoKey) return text(value) ? raw : null;
+  if (key === askChatKey && (Array.isArray(value) || (object(value) && value.version === 2 && Array.isArray(value.rooms)))) {
+    return JSON.stringify(parseAskChatState(raw));
+  }
+  if (lists[key] && Array.isArray(value)) return JSON.stringify(append([], lists[key](value, raw) as Json[]));
+  if (!object(value)) return null;
+  if (maps[key]) {
+    const clean = maps[key](value, raw);
+    return clean && Object.keys(clean).length ? JSON.stringify(clean) : undefined;
+  }
+  if (preferences[key]) {
+    // Keep only fields the account preferences store can actually write. In particular
+    // never fill a missing preference from this version's defaults during a transfer.
+    const fields = Object.entries(preferences[key](value)).filter(([k, v]) => Object.hasOwn(value, k) && same(v, value[k])
+      && (k !== 'quickAddDefaultProjectId' || v === null || (text(v) && validId(v))));
+    return joinPreference(key, splitPreference(key, JSON.stringify(Object.fromEntries(fields))));
+  }
+}
+
+export function sanitizeDevice(device: Device): Device {
+  const kept: Device = {};
+  for (const [key, raw] of Object.entries(device)) {
+    if (!transferableDeviceKey(key) || typeof raw !== 'string') continue;
+    try {
+      const value = sanitize(key, raw);
+      if (value != null) kept[key] = value;
+    } catch { /* An unreadable row cannot displace any stored values. */ }
+  }
+  return kept;
+}
+
+// File import is additive. Unlike a live sync exchange, the file has no common
+// base revision and cannot replace a row, remove an ID or reorder local items.
+function append(local: Json[], incoming: Json[], limit = Infinity): Json[] {
+  const id = (item: Json) => object(item) ? item.id : item;
+  const seen = new Set(local.map(id));
+  const result = [...local];
+  for (const item of incoming) {
+    if (result.length >= limit) break;
+    if (seen.has(id(item))) continue;
+    seen.add(id(item));
+    result.push(item);
+  }
+  return result;
+}
+
+function mergeRows(key: string, local: Json, incoming: Json): Json {
+  if (Array.isArray(local) && Array.isArray(incoming)) {
+    const limit = key === 'dayframe-recent-searches-v1' ? 10 : key === 'dayframe-dismissed-completions-v1' ? 500 : Infinity;
+    return append(local, incoming, limit);
+  }
+  if (!object(local) || !object(incoming) || key === 'dayframe-ai-review-v1') return local;
+  if (preferences[key]) return { ...incoming, ...local };
+  if (key === askChatKey) {
+    if (local.version !== 2 || !Array.isArray(local.rooms) || !Array.isArray(incoming.rooms)) return local;
+    const rooms = new Map(incoming.rooms.filter(object).map(room => [room.id, room]));
+    const kept = local.rooms.map(room => {
+      if (!object(room) || !Array.isArray(room.messages)) return room;
+      const messages = rooms.get(room.id)?.messages;
+      return Array.isArray(messages) ? { ...room, messages: append(room.messages, messages, MAX_MESSAGES_PER_ROOM) } : room;
+    });
+    return { ...local, rooms: append(kept, incoming.rooms, MAX_ROOMS) };
+  }
+  if (['dayframe-daily-focus-v1', 'dayframe-today-folded', 'dayframe-pomodoro-progress-v1'].includes(key)
+    && local.date !== incoming.date) return local;
+
+  const merged = { ...local };
+  for (const [id, next] of Object.entries(incoming)) {
+    const prior = local[id];
+    if (key === 'dayframe-day-type-v1' && id === 'hiddenBuiltins') continue;
+    if (!Object.hasOwn(local, id)) {
+      // Parsers add empty containers to legacy rows, e.g. reviews or eveningIds.
+      // Importing the same data back should not dirty those stores.
+      if (Array.isArray(next) ? !next.length : object(next) && !Object.keys(next).length) continue;
+      merged[id] = next;
+    } else if (key === diaryKey && object(prior) && object(next)) {
+      const otherTexts = new Set([...strings(prior.otherTexts), ...strings(next.otherTexts)]);
+      if (text(next.content) && next.content.trim()) otherTexts.add(next.content);
+      if (text(prior.content)) otherTexts.delete(prior.content);
+      if (otherTexts.size) merged[id] = { ...prior, otherTexts: [...otherTexts] };
+    } else if (Array.isArray(prior) && Array.isArray(next)) {
+      merged[id] = append(prior, next, id === 'mitIds' ? MAX_MIT_COUNT : Infinity);
+    } else if (object(prior) && object(next) && key !== 'dayframe-task-links-v1') {
+      // Keys such as reminders store their ID maps one level deeper (tasks, habits).
+      const fields = { ...next, ...prior };
+      if (key === 'dayframe-habit-meta-v1') {
+        // Adding a competing mode would change what the local habit actually does,
+        // even though neither side wrote to the same field.
+        for (const group of [['minutes', 'pomodoro'], ['after', 'timeOfDay'], ['days', 'weekdays']]) {
+          if (group.some(k => Object.hasOwn(prior, k))) {
+            for (const k of group) if (!Object.hasOwn(prior, k)) delete fields[k];
+          }
+        }
+      }
+      merged[id] = fields;
+    }
+  }
+  return merged;
+}
+
+/** Pass the *original* destination rows so local app bindings, active sessions, etc.
+ * survive. The result is a write set for this device only. Never export it as-is. */
+export function mergeDevice(current: Device, incoming: Device): Device {
+  const writes: Device = {};
+  for (const [key, raw] of Object.entries(sanitizeDevice(incoming))) {
+    if (!Object.hasOwn(current, key)) {
+      writes[key] = raw;
+      continue;
+    }
+    if (current[key] === raw || plain[key] || key === mistakeMemoKey) continue;
+    try {
+      const prior: Json = JSON.parse(current[key]);
+      const result = mergeRows(key, prior, JSON.parse(raw));
+      if (!same(prior, result)) writes[key] = JSON.stringify(result);
+    } catch { /* An unreadable local value is still owned by the user. Leave it untouched. */ }
+  }
+  return writes;
+}
