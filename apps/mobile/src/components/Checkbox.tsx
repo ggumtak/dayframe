@@ -50,7 +50,7 @@ export const Checkbox = memo(function Checkbox({ checked, done, size = 20, prior
 
   return (
     <Pressable
-      accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked }} hitSlop={10}
+      accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked }} aria-checked={checked} hitSlop={10}
       onPressIn={() => {
         if (canPress && !canPress()) return;
         if (!reduced) scale.set(withTiming(0.88, { duration: 70 }));

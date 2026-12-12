@@ -27,7 +27,7 @@ export interface StartChoice {
  * What a task can be set to start after: active habits in `habitDisplayOrder` (with time-group and start-date
  * disambiguation for duplicates), and root tasks matching `targetDate` (with overdue tasks sharing today's pool).
  */
-export function useStartChoices(taskId?: string, targetDate?: string | null): StartChoice[] {
+export function useStartChoices(taskId?: string, targetDate?: string | null, enabled = true): StartChoice[] {
   const { data: habits } = useHabits();
   const habitMeta = useHabitMetaMap();
   const { roots, byId } = useTaskIndex();
@@ -35,6 +35,7 @@ export function useStartChoices(taskId?: string, targetDate?: string | null): St
   const links = taskLinks.useValue();
 
   return useMemo(() => {
+    if (!enabled) return [];
     const allHabits = habits ?? [];
     const activeHabits = allHabits.filter((habit) => !habit.archived_at);
     const activeHabitIds = new Set(activeHabits.map((habit) => habit.id));
@@ -93,7 +94,7 @@ export function useStartChoices(taskId?: string, targetDate?: string | null): St
       });
 
     return [...fromHabits, ...fromTasks];
-  }, [habits, habitMeta, roots, byId, links, taskId, targetDate, dayStartHour, timeFormat]);
+  }, [enabled, habits, habitMeta, roots, byId, links, taskId, targetDate, dayStartHour, timeFormat]);
 }
 
 /** "명상하기 완료 후", or null when the link points at something archived or no longer present. */

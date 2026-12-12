@@ -84,13 +84,14 @@ export interface TaskListSheetState {
   reschedule: ReturnType<typeof useTaskFlow>['reschedule'];
 }
 
-export function useTaskListModel(): { model: TaskListModel; sheets: TaskListSheetState } {
+export function useTaskListModel() {
   const flow = useTaskFlow();
   const quickAdd = useQuickAdd();
   const prefs = usePersonalPrefs();
   const logicalDate = useLogicalTodayKey(prefs.dayStartHour);
   const dailyFocus = useDailyFocus(logicalDate);
-  const { children } = useTaskIndex();
+  const index = useTaskIndex();
+  const { children } = index;
   const { completedChildren, progress } = useSubtaskProgress();
   const { data: projects } = useProjects();
   const [scheduling, setScheduling] = useState<Task | null>(null);
@@ -129,7 +130,7 @@ export function useTaskListModel(): { model: TaskListModel; sheets: TaskListShee
     () => ({ scheduling, menu, setScheduling, setMenu, reschedule }),
     [scheduling, menu, reschedule],
   );
-  return { model, sheets };
+  return { model, sheets, flow, index, dailyFocus };
 }
 
 /**

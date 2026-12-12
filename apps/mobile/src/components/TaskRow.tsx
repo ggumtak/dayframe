@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { type ComponentProps, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
+import { PixelRatio, Platform, Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
 import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, {
   Extrapolation, interpolate, type SharedValue, useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming,
@@ -12,12 +12,12 @@ import type { Density, SwipeAction as SwipeActionKind, SwipeRightSecondary } fro
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { priorityMark, taskA11yLabel } from '@/features/tasks/priority';
 import { TaskWaitContext } from '@/features/tasks/taskLinks';
-import { dueBucket, dueDate, dueMinutes, formatDue, formatTime, logicalToday } from '@/lib/dates';
+import { dueBucket, dueDate, dueMinutes, formatDue, formatDurationMinutes, formatTime, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
 import type { Task } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
-import { fontFamily, priorityMarkStyle, priorityTone, space, type, useTheme } from '@/theme';
+import { fontFamily, priorityMarkStyle, priorityTone, space, type, useMotion, useTheme } from '@/theme';
 
 import { Checkbox } from './Checkbox';
 import { closeOtherOpenSwipe, registerOpenSwipe, unregisterOpenSwipe, useSortableRow } from './SortableList';
@@ -25,6 +25,9 @@ import { SelectBox, useOnCard } from './ui';
 
 type AnySwipeAction = SwipeActionKind | SwipeRightSecondary;
 type SwipeIconName = 'check' | 'sunrise' | 'clock' | 'play' | 'trash-2';
+
+// Keep Korean words together where the platform supports it. Long, unspaced names still wrap.
+const titleWrap = Platform.OS === 'web' ? { wordBreak: 'keep-all', overflowWrap: 'anywhere' } as TextStyle : null;
 
 const LEFT_THRESHOLD = 72;
 const RIGHT_THRESHOLD = 40;
@@ -58,7 +61,7 @@ export interface TaskRowProps {
   isMit?: boolean;
   /** Marked for "오늘 저녁". */
   isEvening?: boolean;
-  /** 오늘's 지금 task (the one to do now): a quiet `지금` badge on the row. */
+  /** The highlighted task stays a normal, actionable row. */
   badge?: '지금' | '다음' | '추천';
   /** Selection mode for batch operations. */
   selectable?: boolean;
@@ -245,11 +248,15 @@ export const TaskRow = memo(function TaskRow({
 
   const settleStyle = useAnimatedStyle(() => ({ opacity: settleOpacity.value }));
 
-  const due = formatDue(task, prefs.timeFormat, prefs.dayStartHour);
+  const { reduced } = useMotion();
+  const today = variant === 'today';
+  const matrix = variant === 'matrix';
   // 오늘: a task that starts after another one says so where its time would be.
   const waitLabel = useContext(TaskWaitContext).get(task.id);
   const bucket = dueBucket(task, prefs.dayStartHour);
   const overdue = bucket === 'overdue';
+  const due = matrix || (today && (hideDate || bucket === 'today'))
+    ? null : formatDue(task, prefs.timeFormat, prefs.dayStartHour);
 
   const subtaskCount = subtaskProgress?.total ?? 0;
   const subtaskLabel = subtaskProgress
@@ -259,14 +266,14 @@ export const TaskRow = memo(function TaskRow({
   const resetFinishing = useCallback(() => {
     finishing.current = false;
     setChecked(false);
-    settleOpacity.set(withTiming(1, { duration: 140 }));
-  }, [settleOpacity]);
+    settleOpacity.set(reduced ? 1 : withTiming(1, { duration: 115 }));
+  }, [reduced, settleOpacity]);
 
   const finish = useCallback(() => {
     if (checked || finishing.current) return;
     finishing.current = true;
     setChecked(true);
-    settleOpacity.set(withTiming(0.45, { duration: 220 }));
+    if (!reduced) settleOpacity.set(withTiming(0.58, { duration: 145 }));
     clearTimers();
     pendingComplete.current = () => onComplete(task);
     finishTimer.current = setTimeout(() => {
@@ -287,8 +294,8 @@ export const TaskRow = memo(function TaskRow({
           resetFinishing();
         }, 650);
       }
-    }, 240);
-  }, [checked, clearTimers, onComplete, resetFinishing, settleOpacity, task]);
+    }, reduced ? 0 : 160);
+  }, [checked, clearTimers, onComplete, reduced, resetFinishing, settleOpacity, task]);
 
   const runFocus = useCallback(() => (onFocus ?? startTaskFocus)(task), [onFocus, startTaskFocus, task]);
   const { pressBlocked } = sortable;
@@ -364,7 +371,7 @@ export const TaskRow = memo(function TaskRow({
     weight?: '500' | '600'; tabular?: boolean;
   }[] = [];
   const minutes = dueMinutes(task);
-  if (due && !(hideDate && minutes === null)) {
+  if (!today && due && !(hideDate && minutes === null)) {
     const timeOnly = hideDate && minutes !== null;
     meta.push({
       key: 'due', text: timeOnly ? formatTime(minutes, prefs.timeFormat) : due,
@@ -373,18 +380,17 @@ export const TaskRow = memo(function TaskRow({
       tabular: true,
     });
   }
-  if (subtaskCount && !onToggleSubtasks) {
+  if (!today && !matrix && subtaskCount && !onToggleSubtasks) {
     meta.push({ key: 'subtasks', text: subtaskLabel, color: colors.textFaint, tabular: true });
   }
   const mark = priorityMark(task.priority);
   // The mark wears the priority's colour until the task is checked, then fades with the title.
   const markColor = checked ? null : { color: priorityTone(colors, task.priority).text };
   const subtaskTone = subtasksExpanded ? colors.textMuted : colors.textFaint;
-  const today = variant === 'today';
   const { column } = useLayout();
   // Keep a whole title line on small screens when the trailing controls would take most of it.
-  const stackDetails = column.width < 360;
-  const matrix = variant === 'matrix';
+  const lead = today && !!badge;
+  const stackDetails = today && (lead || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
   const matrixDue = matrix ? shortMatrixDate(task, prefs.timeFormat, prefs.dayStartHour, hideDate) : null;
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
   // When `hideDate` is true (non-today day on 할 일), show only time (if timed) or `waitLabel` without repeating "내일"/"어제".
@@ -399,22 +405,95 @@ export const TaskRow = memo(function TaskRow({
             : bucket === 'upcoming' && due ? { text: due, color: colors.textMuted, canSchedule: true } : null;
 
   const hasTodayEnd = badge || isMit || isEvening || !!task.recurrence_rule || subtaskCount > 0 || !!todayTrail;
-  const todayBody = (
+  const duration = lead && task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;
+  const trail = todayTrail && (duration ? todayTrail.text + ' · ' + duration : todayTrail.text);
+  const details = today && hasTodayEnd ? (
+    <View style={[styles.todayEnd, stackDetails && styles.stackedEnd, lead && styles.leadEnd]}>
+      {badge || isMit || isEvening ? (
+        <View style={styles.todayBadges}>
+          {badge ? (
+            <Text style={[type.smallStrong as TextStyle, styles.nowText, { color: colors.accentText }]}>
+              {badge + ' 할 일'}
+            </Text>
+          ) : null}
+          {isMit ? <Feather name="star" size={13} color={colors.accentText} /> : null}
+          {isEvening ? <Feather name="moon" size={13} color={colors.textMuted} /> : null}
+        </View>
+      ) : null}
+      {task.recurrence_rule ? (
+        <Feather name="repeat" size={11} color={colors.textFaint} />
+      ) : null}
+      {subtaskCount ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`하위 작업 ${subtaskProgress?.completed ?? 0}/${subtaskCount}${onToggleSubtasks ? (subtasksExpanded ? ' 접기' : ' 펼치기') : ''}`}
+          disabled={!onToggleSubtasks} hitSlop={{ top: 9, bottom: 9, left: 6, right: 3 }}
+          style={styles.todaySubtaskBtn}
+          onPress={(event) => {
+            event.stopPropagation();
+            if (sortable.pressBlocked() || finishing.current || checked) return;
+            haptic.tap();
+            onToggleSubtasks?.(task);
+          }}>
+          <Text style={[type.meta as TextStyle, styles.tabular, { color: subtaskTone }]}>
+            {`${subtaskProgress?.completed ?? 0}/${subtaskCount}`}
+          </Text>
+          {onToggleSubtasks ? (
+            <Feather name={subtasksExpanded ? 'chevron-up' : 'chevron-down'} size={11} color={subtaskTone} />
+          ) : null}
+        </Pressable>
+      ) : null}
+      {todayTrail ? (
+        todayTrail.canSchedule && onSchedule && !selectable ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="일정 변경"
+            hitSlop={{ top: 9, bottom: 9, left: 3, right: 8 }}
+            onPress={(event) => {
+              event.stopPropagation();
+              if (sortable.pressBlocked() || finishing.current || checked) return;
+              haptic.tap();
+              onSchedule(task);
+            }}
+            style={({ pressed }) => [styles.todayTrailPress, lead && styles.leadTime, { opacity: pressed ? 0.6 : 1 }]}>
+            <Text numberOfLines={1} style={[(lead ? type.smallStrong : type.small) as TextStyle, styles.tabular, styles.todayTrail, { color: todayTrail.color }]}>
+              {trail}
+            </Text>
+          </Pressable>
+        ) : (
+          <Text numberOfLines={1} style={[(lead ? type.smallStrong : type.small) as TextStyle, styles.tabular, styles.todayTrail, { color: todayTrail.color }]}>
+            {trail}
+          </Text>
+        )
+      ) : null}
+      {duration && !todayTrail ? (
+        <Text style={[type.meta as TextStyle, styles.tabular, { color: colors.textMuted }]}>
+          {duration}
+        </Text>
+      ) : null}
+    </View>
+  ) : null;
+
+  const todayBody = today && (
     <View
       style={[
         styles.body,
         stackDetails ? styles.todayStack : styles.todayBody,
+        lead && styles.lead,
         {
-          paddingVertical: metrics.paddingVertical,
-          minHeight: metrics.minHeight,
+          paddingVertical: metrics.paddingVertical + (lead ? 4 : 1),
+          minHeight: metrics.minHeight + 2,
           borderBottomColor: colors.border,
-          borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth,
+          borderBottomWidth: isLast || lead ? 0 : StyleSheet.hairlineWidth,
         },
       ]}>
+      {lead ? details : null}
       <Text
-        numberOfLines={2}
+        numberOfLines={lead ? 6 : stackDetails ? 5 : 2}
+        textBreakStrategy="balanced" lineBreakStrategyIOS="hangul-word"
         style={[
-          type.taskTitle as TextStyle, taskTitleFace,
+          lead ? type.nowTitle as TextStyle : type.taskTitle as TextStyle, taskTitleFace,
+          titleWrap, lead && styles.leadTitle,
           !stackDetails && styles.titleText,
           { color: checked ? colors.textFaint : colors.text },
           checked && { textDecorationLine: 'line-through' },
@@ -422,71 +501,11 @@ export const TaskRow = memo(function TaskRow({
         {mark ? <Text style={[styles.mark, markColor]}>{mark + ' '}</Text> : null}
         {task.title}
       </Text>
-      {hasTodayEnd ? (
-        <View style={[styles.todayEnd, stackDetails && styles.stackedEnd]}>
-          {badge || isMit || isEvening ? (
-            <View style={styles.todayBadges}>
-              {badge ? (
-                <View style={[styles.nowBadge, { backgroundColor: colors.accentSoft }]}>
-                  <Text style={[type.meta as TextStyle, styles.nowText, { color: colors.accentText }]}>{badge}</Text>
-                </View>
-              ) : null}
-              {isMit ? <Feather name="star" size={13} color={colors.accentText} /> : null}
-              {isEvening ? <Feather name="moon" size={13} color={colors.textMuted} /> : null}
-            </View>
-          ) : null}
-          {task.recurrence_rule ? (
-            <Feather name="repeat" size={11} color={colors.textFaint} />
-          ) : null}
-          {subtaskCount ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`하위 작업 ${subtaskProgress?.completed ?? 0}/${subtaskCount}${onToggleSubtasks ? (subtasksExpanded ? ' 접기' : ' 펼치기') : ''}`}
-              disabled={!onToggleSubtasks} hitSlop={{ top: 9, bottom: 9, left: 6, right: 3 }}
-              style={styles.todaySubtaskBtn}
-              onPress={(event) => {
-                event.stopPropagation();
-                if (sortable.pressBlocked() || finishing.current || checked) return;
-                haptic.tap();
-                onToggleSubtasks?.(task);
-              }}>
-              <Text style={[type.meta as TextStyle, styles.tabular, { color: subtaskTone }]}>
-                {`${subtaskProgress?.completed ?? 0}/${subtaskCount}`}
-              </Text>
-              {onToggleSubtasks ? (
-                <Feather name={subtasksExpanded ? 'chevron-up' : 'chevron-down'} size={11} color={subtaskTone} />
-              ) : null}
-            </Pressable>
-          ) : null}
-          {todayTrail ? (
-            todayTrail.canSchedule && onSchedule && !selectable ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="일정 변경"
-                hitSlop={{ top: 9, bottom: 9, left: 3, right: 8 }}
-                onPress={(event) => {
-                  event.stopPropagation();
-                  if (sortable.pressBlocked() || finishing.current || checked) return;
-                  haptic.tap();
-                  onSchedule(task);
-                }}
-                style={({ pressed }) => [styles.todayTrailPress, { opacity: pressed ? 0.6 : 1 }]}>
-                <Text numberOfLines={1} style={[type.small as TextStyle, styles.tabular, styles.todayTrail, { color: todayTrail.color }]}>
-                  {todayTrail.text}
-                </Text>
-              </Pressable>
-            ) : (
-              <Text numberOfLines={1} style={[type.small as TextStyle, styles.tabular, styles.todayTrail, { color: todayTrail.color }]}>
-                {todayTrail.text}
-              </Text>
-            )
-          ) : null}
-        </View>
-      ) : null}
+      {!lead ? details : null}
     </View>
   );
 
-  const matrixBody = (
+  const matrixBody = matrix && (
     <View
       style={[
         styles.matrixBody,
@@ -567,15 +586,16 @@ export const TaskRow = memo(function TaskRow({
           matrix && styles.matrixRow,
           { backgroundColor: selected ? colors.accentSoft : pressed ? colors.surfaceMuted : focused ? colors.accentSoft : onCard ? colors.surface : colors.background },
         ]}>
+        {lead ? <View pointerEvents="none" style={[styles.leadPanel, { backgroundColor: colors.accentSoft }]} /> : null}
         {focused ? <View pointerEvents="none" style={[styles.focusBar, { backgroundColor: colors.accent }]} /> : null}
-        <View style={[styles.check, matrix ? styles.matrixCheck : { paddingTop: metrics.checkTop }]}>
+        <View style={[styles.check, matrix ? styles.matrixCheck : lead ? styles.leadCheck : { paddingTop: metrics.checkTop + (today ? 1 : 0) }]}>
           {/* One 22dp slot (18dp in matrix), so swapping the square check for the round select mark never shifts the title. */}
           <View style={matrix ? styles.matrixCheckSlot : styles.checkSlot}>
             {selectable ? (
               <SelectBox selected={!!selected} size={matrix ? 18 : 22} />
             ) : (
               <Checkbox
-                checked={checked} size={matrix ? 17 : 20} priority={task.priority} label={task.title + ' 완료'}
+                checked={checked} size={matrix ? 17 : lead ? 22 : 20} priority={task.priority} label={task.title + ' 완료'}
                 canPress={canCheckPress}
                 onPress={handleCheckPress} />
             )}
@@ -594,10 +614,11 @@ export const TaskRow = memo(function TaskRow({
           ]}>
           <View style={styles.titleRow}>
             <Text
-              numberOfLines={2}
+              numberOfLines={column.width < 400 ? 5 : 3}
+              textBreakStrategy="balanced" lineBreakStrategyIOS="hangul-word"
               style={[
                 type.taskTitle as TextStyle, taskTitleFace,
-                styles.titleText,
+                styles.titleText, titleWrap,
                 { color: checked ? colors.textFaint : colors.text },
                 checked && { textDecorationLine: 'line-through' },
               ]}>
@@ -733,16 +754,21 @@ const styles = StyleSheet.create({
   mark: priorityMarkStyle,
   todayBody: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   todayStack: { gap: 4, alignItems: 'flex-start' },
+  lead: { gap: 5, paddingRight: space.xl },
+  leadPanel: { position: 'absolute', left: 6, right: 6, top: 0, bottom: 0, borderRadius: 12 },
+  leadTime: { marginLeft: 'auto' },
+  leadTitle: { fontWeight: '700', width: '100%' },
+  leadCheck: { alignSelf: 'center', paddingTop: 0 },
+  leadEnd: { width: '100%', columnGap: space.sm, rowGap: 3 },
   stackedEnd: { maxWidth: '100%', justifyContent: 'flex-start', gap: 10 },
   todayEnd: {
     flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end',
     gap: 6, minHeight: 22, maxWidth: '55%',
   },
   todaySubtaskBtn: { flexDirection: 'row', alignItems: 'center', gap: 1 },
-  todayTrailPress: { flexShrink: 0 },
-  todayTrail: { flexShrink: 0, maxWidth: 104, textAlign: 'right' },
+  todayTrailPress: { flexShrink: 0, maxWidth: '100%' },
+  todayTrail: { flexShrink: 1, textAlign: 'right' },
   todayBadges: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 },
-  nowBadge: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6 },
   nowText: { fontWeight: '700' },
   matrixRow: { paddingLeft: 10 },
   matrixCheck: { paddingTop: 9, paddingRight: 8 },

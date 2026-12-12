@@ -162,6 +162,7 @@ function SignedInToast() {
     + (fabVisible ? FAB_SIZE + space.md : 0);
   return (
     <ToastHost
+      clearChecks={onTodayTab}
       bottomOffset={bottomOffset}
       bottomInset={bottomInset}
       rightInset={rightInset}

@@ -87,8 +87,8 @@ function ToastCard({ toast, carried }: { toast: ActiveToast; carried?: boolean }
 
   return (
     <Animated.View
-      entering={reduced ? undefined : FadeInDown.duration(180)}
-      exiting={reduced ? undefined : FadeOutDown.duration(160)}
+      entering={reduced ? undefined : FadeInDown.duration(toast.cheer ? 110 : 180)}
+      exiting={reduced ? undefined : FadeOutDown.duration(toast.cheer ? 85 : 160)}
       style={styles.toastOuter}>
       <GestureDetector gesture={swipeDismiss}>
         <Animated.View
@@ -106,8 +106,8 @@ function ToastCard({ toast, carried }: { toast: ActiveToast; carried?: boolean }
             accessibilityRole="button"
             accessibilityLabel={`${toast.message}, 닫기`}
             onPress={dismissToast}
-            style={({ pressed }) => [styles.messageHit, pressed && styles.messagePressed]}>
-            {cheer ? <AileyCheer size={54} /> : null}
+            style={({ pressed }) => [styles.messageHit, cheer && { gap: space.xs }, pressed && styles.messagePressed]}>
+            {cheer ? <AileyCheer size={46} /> : null}
             {isError ? <Feather name="alert-circle" size={18} color={colors.danger} /> : null}
             <Text style={[type.small as TextStyle, { color: foreground, flex: 1 }]} numberOfLines={2}>
               {toast.message}
@@ -146,12 +146,14 @@ function ToastCard({ toast, carried }: { toast: ActiveToast; carried?: boolean }
  */
 export function ToastHost({
   inSheet = false,
+  clearChecks = false,
   bottomOffset = 0,
   bottomInset = 0,
   rightInset = 0,
   leftInset = 0,
 }: {
   inSheet?: boolean;
+  clearChecks?: boolean;
   bottomOffset?: number;
   bottomInset?: number;
   rightInset?: number;
@@ -165,6 +167,8 @@ export function ToastHost({
 
   const toast = snapshot.hostId === hostId ? snapshot.toast : null;
   // Keep a pending undo above the sheet, out of the way of its last row and action buttons.
+  // The toast can overlap the last visible task. Keep the checkbox hit area clear during a streak.
+  const checkInset = clearChecks && toast?.cheer ? 48 : 0;
   const inline = inSheet && snapshot.carried && toast?.cheer;
   const bottom = Math.max(insets.bottom + bottomOffset + bottomInset, keyboardHeight) + space.lg;
 
@@ -173,11 +177,11 @@ export function ToastHost({
       pointerEvents="box-none"
       style={inline
         ? [styles.aboveSheet, { paddingTop: insets.top + space.xs }]
-        : [styles.wrap, inSheet && { zIndex: 1 }, { bottom, left: space.lg + leftInset, right: space.lg + rightInset }]}>
+        : [styles.wrap, inSheet && { zIndex: 1 }, { bottom, left: space.lg + leftInset + checkInset, right: space.lg + rightInset }]}>
       {toast ? (
         <>
           <ToastKeyboardTracker onHeight={setKeyboardHeight} />
-          <ToastCard key={toast.id} toast={toast} carried={snapshot.carried} />
+          <ToastCard key={toast.cheer ? 'completion' : toast.id} toast={toast} carried={snapshot.carried} />
         </>
       ) : null}
     </View>
@@ -192,7 +196,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.md, borderRadius: radius.md, paddingHorizontal: space.lg,
     minHeight: 58, paddingVertical: space.sm, width: '100%',
   },
-  cheer: { paddingVertical: 2, paddingLeft: 4 },
+  cheer: { paddingVertical: 2, paddingLeft: 4, paddingRight: space.sm, gap: space.xs, minHeight: 50 },
   messageHit: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 42,
   },

@@ -235,12 +235,9 @@ interface Drag {
   /** Slot the dragged row would land in if released now. */
   target: SharedValue<number>;
   offset: SharedValue<number>;
-  heights: SharedValue<number[]>;
-  /**
-   * The same row heights, kept on the JS thread and always complete. On a device a shared value written from JS reaches
-   * the UI thread later, so rows that measure in the same frame and each copy `heights.get()` lose each other's entries
-   * (the web has no second thread, so it never showed); every row writes here and the whole array is sent on.
-   */
+  /** Only the lifted row's height is needed by sibling animations. Publish it once per lift. */
+  liftedHeight: SharedValue<number>;
+  /** On JS, slot calculation still needs every measured height, including expanded subtasks. */
   sizesRef: RefObject<number[]>;
 }
 
@@ -278,7 +275,7 @@ const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, gua
   children: ReactNode;
 }) {
   const { colors, isDark } = useTheme();
-  const { active, target, offset, heights, sizesRef } = drag;
+  const { active, target, offset, liftedHeight, sizesRef } = drag;
   const scroll = useContext(SortScrollContext);
   const liftCard = useContext(SortLiftContext);
   const edgeRaf = useRef<number | null>(null);
@@ -447,6 +444,7 @@ const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, gua
         offset.set(0);
         target.set(index);
         slotRef.current = index;
+        liftedHeight.set(sizesRef.current[index] ?? DEFAULT_ROW_HEIGHT);
         active.set(index);
         stopEdgeScroll();
         const session = ++dragSessionRef.current;
@@ -632,7 +630,7 @@ const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, gua
     }
     let shift = 0;
     if (dragging !== -1) {
-      const size = heights.value[dragging] ?? DEFAULT_ROW_HEIGHT;
+      const size = liftedHeight.value;
       if (dragging < index && index <= target.value) shift = -size;
       else if (target.value <= index && index < dragging) shift = size;
     }
@@ -711,10 +709,10 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
   const active = useSharedValue(-1);
   const target = useSharedValue(-1);
   const offset = useSharedValue(0);
-  const heights = useSharedValue<number[]>([]);
+  const liftedHeight = useSharedValue(DEFAULT_ROW_HEIGHT);
   const sizesRef = useRef<number[]>([]);
   const heightByKeyRef = useRef<Map<string, number>>(new Map());
-  const drag = useMemo<Drag>(() => ({ active, target, offset, heights, sizesRef }), [active, target, offset, heights]);
+  const drag = useMemo<Drag>(() => ({ active, target, offset, liftedHeight, sizesRef }), [active, target, offset, liftedHeight]);
   const keys = items.map(keyOf);
   const order = keys.join('|');
   const minSlot = canDragItem && items.length > 0 && !canDragItem(items[0]) ? 1 : 0;
@@ -832,14 +830,13 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
     const map = heightByKeyRef.current;
     const nextSizes = currentKeys.map((k) => map.get(k) ?? DEFAULT_ROW_HEIGHT);
     sizesRef.current = nextSizes;
-    heights.set(nextSizes.slice());
     if (map.size > currentKeys.length + 16) {
       const keep = new Set(currentKeys);
       map.forEach((_value, key) => {
         if (!keep.has(key)) map.delete(key);
       });
     }
-  }, [heights]);
+  }, []);
 
   useLayoutEffect(() => {
     syncSizes(latest.current.keys);
@@ -858,8 +855,8 @@ export function SortableList<T>({ items, keyOf, renderItem, renderDetail, onReor
     if (prev === height && sizesRef.current[index] === height) return;
     heightByKeyRef.current.set(key, height);
     sizesRef.current[index] = height;
-    heights.set(sizesRef.current.slice());
-  }, [heights]);
+    if (guard.state.activeIndex === index) liftedHeight.set(height);
+  }, [guard, liftedHeight]);
 
   const scheduleDrop = useCallback((from: number, to: number) => {
     clearTimers();

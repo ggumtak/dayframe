@@ -251,7 +251,8 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
               setFold(open ? 'closed' : 'open');
             }}
             style={({ pressed }) => [styles.fold, { opacity: pressed ? 0.6 : 1 }]}>
-            <Txt variant="small" tone="faint" tabular>완료 {rows.length}</Txt>
+            <Icon name="check-circle" size={16} color={colors.textMuted} />
+            <Txt variant="smallStrong" tone="muted" tabular>완료한 일 {rows.length}개</Txt>
             <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} color={colors.textFaint} />
           </Pressable>
           <View style={{ flex: 1 }} />
@@ -338,7 +339,7 @@ export const DoneToday = memo(function DoneToday({ items, dayLabel = '오늘', i
 
 const styles = StyleSheet.create({
   foldRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingRight: space.lg, minHeight: 34 },
-  fold: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: space.lg, paddingRight: space.sm, minHeight: 34 },
+  fold: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: space.lg, paddingRight: space.sm, minHeight: 44 },
   selectedLead: { flex: 1, paddingLeft: space.lg, minWidth: 0 },
   selectActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 0 },
   foldBtn: { paddingHorizontal: 4, paddingVertical: 6 },

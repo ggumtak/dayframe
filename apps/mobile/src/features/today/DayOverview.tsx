@@ -26,9 +26,11 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const compact = width / Math.max(1, fontScale) < 370;
+  const small = width / Math.max(1, fontScale) < 345;
   const progress = dayProgress(remaining, done);
   const percent = progress === 1 ? 100 : Math.min(99, Math.round((progress ?? 0) * 100));
   const title = remaining ? `${remaining}개 남음` : done ? '모두 완료' : previews ? `반복 예정 ${previews}개` : '할 일 없음';
+  const visibleTitle = small && remaining ? '남음 ' + remaining : title;
   const estimate = estimatedMinutes > 0 ? ' · 예상 ' + formatDurationMinutes(estimatedMinutes) : '';
   const detail = progress === null ? dayLabel : `${done}개 완료` + estimate;
   return (
@@ -40,8 +42,8 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
           onPress={onOverview} accessibilityHint={onOverview ? '하루 한눈에 열기' : undefined}
           accessibilityLabel={progress === null ? `${dayLabel}, ${title}` : `${dayLabel} 진행, ${title}, ${detail}`}
           accessibilityValue={progress === null ? undefined : { min: 0, max: 100, now: percent }}
-          style={({ pressed }) => [styles.summary, pressed && { opacity: 0.65 }]}>
-          <View style={styles.ring}>
+          style={({ pressed }) => [styles.summary, small && { gap: 3 }, pressed && { opacity: 0.65 }]}>
+          <View style={[styles.ring, small && { transform: [{ scale: 0.9 }] }]}>
             {progress === null ? <Icon name="calendar" size={23} color={colors.textMuted} /> : (
               <>
                 <Svg width={40} height={40} style={StyleSheet.absoluteFill}>
@@ -60,13 +62,13 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
           </View>
           <View style={styles.totals}>
             <View style={styles.title}>
-              <Txt variant="bodyStrong" numberOfLines={1} adjustsFontSizeToFit tabular style={{ flexShrink: 1 }}>
-                {progress !== null && dayLabel.length <= 2 && !compact ? dayLabel + ' ' : ''}{title}
+              <Txt variant={small ? 'section' : 'bodyStrong'} numberOfLines={small ? 2 : 1} adjustsFontSizeToFit tabular style={{ flexShrink: 1 }} maxFontSizeMultiplier={small ? 1.15 : 1.4}>
+                {progress !== null && dayLabel.length <= 2 && !compact ? dayLabel + ' ' : ''}{visibleTitle}
               </Txt>
               {onOverview ? <Icon name="chevron-down" color={colors.textMuted} size={15} /> : null}
             </View>
             <Txt variant="meta" tone="muted" numberOfLines={1} tabular>
-              {compact && progress !== null ? `${dayLabel} ${done}개 완료` : detail}
+              {compact && progress !== null ? (small ? `완료 ${done}` : `${dayLabel} ${done}개 완료`) : detail}
             </Txt>
           </View>
         </Pressable>
@@ -83,11 +85,11 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
                 haptic.tap();
                 onView(key);
               }}
-              style={({ pressed }) => [styles.view, { width: compact ? 48 : 56 },
+              style={({ pressed }) => [styles.view, { width: compact ? 52 : 56 },
                 active && { backgroundColor: colors.accentSoft }, pressed && { opacity: 0.65 }]}>
               <Icon name={icon} size={17} color={active ? colors.accentText : colors.textMuted} />
               <Txt variant="caption" tone={active ? 'accent' : 'muted'} numberOfLines={1}
-                maxFontSizeMultiplier={1.15} adjustsFontSizeToFit style={active && styles.active}>{label}</Txt>
+                maxFontSizeMultiplier={1.15} adjustsFontSizeToFit style={[styles.viewLabel, active && styles.active]}>{label}</Txt>
             </Pressable>
           );
         })}
@@ -108,5 +110,6 @@ const styles = StyleSheet.create({
   totals: { flex: 1, gap: 1 },
   views: { flexDirection: 'row', gap: 2 },
   view: { minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, gap: 3 },
+  viewLabel: { letterSpacing: -0.35 },
   active: { fontWeight: '700' },
 });

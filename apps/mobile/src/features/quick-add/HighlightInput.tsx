@@ -58,6 +58,8 @@ export function HighlightInput({
         ref={ref}
         value={value}
         multiline
+        // React Native Web still checks blurOnSubmit for multiline Enter. Its handler also guards IME composition.
+        blurOnSubmit={Platform.OS === 'web' ? !multilineEnter : undefined}
         submitBehavior={multilineEnter ? 'newline' : 'submit'}
         returnKeyType={multilineEnter ? 'default' : 'done'}
         autoCapitalize="none"

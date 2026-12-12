@@ -32,10 +32,10 @@ export function TodayHeader({
   const { colors } = useTheme();
   const weekday = weekdayName(date);
   const spoken = `${date.month}월 ${date.day}일 ${weekday}요일`;
-  // Narrow phones (< 395dp) use the short M/D date and icon-only day chip so the bar never truncates.
+  // Keep the Korean date at standard widths. Collapse the day chip before shortening the date.
   const { width, fontScale } = useWindowDimensions();
   const narrow = width / Math.max(1, fontScale) < 395;
-  const shortDate = !isToday || narrow;
+  const shortDate = !isToday || width / Math.max(1, fontScale) < 365;
   const tight = !isToday && width / Math.max(1, fontScale) < 350;
   return (
     <Header

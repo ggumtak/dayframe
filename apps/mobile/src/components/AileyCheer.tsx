@@ -19,7 +19,7 @@ export function AileyCheer({ size, still = false }: { size: number; still?: bool
   useEffect(() => {
     if (!loaded || !animate) return;
     progress.set(0);
-    progress.set(withTiming(FRAMES, { duration: 1000, easing: Easing.linear }));
+    progress.set(withTiming(FRAMES, { duration: 600, easing: Easing.linear }));
     return () => cancelAnimation(progress);
   }, [animate, loaded, progress]);
 
