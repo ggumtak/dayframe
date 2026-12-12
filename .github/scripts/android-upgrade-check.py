@@ -220,6 +220,67 @@ def verify():
                                             for row in scrolled.iter("node")), "No scroll offset reported")
     frames("list-scroll")
     print("157-row scroll, two checks and grouped undo passed")
+    bucket_probe()
+
+
+def bucket_probe():
+    # The self-check route renders the real local store with two synthetic IDs.
+    field, edit = "버킷리스트 입력", "버킷리스트 수정"
+    empty, todo, done = "첫 번째 소망을 적어보세요", "Stars 완료", "Stars 완료 해제"
+
+    def open_user(run):
+        shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d",
+              "dayframe://self-check-drag?run=" + run, "-n", APP + "/.MainActivity")
+
+    def screen(step, *labels, focused=False, photo=False, absent=()):
+        name = "bucket-" + step
+        for _ in range(8):
+            root = tree(name)
+            nodes = [node for node in root.iter("node") if node.get("package") == APP]
+            visible = {node.get(key) for node in nodes for key in ("content-desc", "text")}
+            has_focus = any(node.get("focused") == "true" and node.get("class") == "android.widget.EditText"
+                            for node in nodes)
+            if set(labels) <= visible and not visible.intersection(absent) and (not focused or has_focus):
+                if photo:
+                    png = subprocess.check_output(["adb", "-e", "exec-out", "screencap", "-p"], timeout=30)
+                    (out / (name + ".png")).write_bytes(png)
+                print(name, *labels)
+                with (out / "bucket-log.txt").open("a") as trace:
+                    print(name, *labels, file=trace)
+                return root
+            time.sleep(0.4)
+        raise RuntimeError(f"{name}: missing {set(labels) - visible}, unexpected {visible.intersection(absent)}, "
+                           f"input focus={has_focus}")
+
+    def tap(root, label):
+        shell("input", "tap", *point(root, label))
+
+    open_user("bucket")
+    tap(screen("a-empty", field, empty), field)
+    screen("input", field, focused=True)
+    shell("input", "text", "Moon")
+    tap(screen("add", "Moon", "추가"), "추가")
+    tap(screen("added", "Moon 수정"), "Moon 수정")
+    # Keyboards differ in how they handle selectTextOnFocus. Clear the four original letters explicitly.
+    screen("edit", edit, "Moon", focused=True)
+    shell("input", "keyevent", "KEYCODE_MOVE_END", *["KEYCODE_DEL"] * 4)
+    screen("cleared", edit, focused=True, absent=("Moon",))
+    shell("input", "text", "Stars")
+    tap(screen("save", "Stars", "저장"), "저장")
+    tap(screen("edited", todo, photo=True, absent=("Moon 수정",)), todo)
+    screen("completed", done)
+
+    shell("am", "force-stop", APP)
+    shell("am", "start", "-W", "-n", APP + "/.MainActivity")
+    screen("restart", "계정 만들기로 전환")
+    open_user("bucket")
+    tap(screen("a-reloaded", done, photo=True), done)
+    screen("unchecked", todo)
+    open_user("bucket2")
+    screen("b-empty", field, empty, photo=True, absent=(todo, done, "Stars 수정", "Stars"))
+    open_user("bucket")
+    screen("a-returned", todo)
+    print("Bucket add, edit, completion, restart, reopen and account isolation passed")
 
 
 def log():

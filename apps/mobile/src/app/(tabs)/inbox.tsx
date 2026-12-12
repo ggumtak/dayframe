@@ -828,6 +828,8 @@ export default function Inbox() {
     [orderedProjects, pinnedViews],
   );
 
+  // The local bucket list is a screen, not a task scope or keyboard shortcut.
+  const scopeIndex = scopeOrder.indexOf(effectiveScope);
   const anySheetOpen = pickingSort || projectMenu || savedViewMenu || listMenu || pickingSavedFilter || showTemplates || pickingDoneWindow
     || !!editor || !!sectionEditor || !!managingSection || confirmDelete
     || !!confirmSectionDelete || !!confirmFilterDelete || !!editingFilter || managingTags || !!triageQueue || !!dateQueue
@@ -977,10 +979,11 @@ export default function Inbox() {
         <Txt variant="bodyStrong" accessibilityRole="header" textBreakStrategy="balanced" lineBreakStrategyIOS="hangul-word" numberOfLines={2} style={styles.scopeTitle}>{title}</Txt>
       ) : null}
       <View style={styles.chipStripRow}>
-        <ChoiceRail activeIndex={scopeOrder.indexOf(effectiveScope)}>
+        <ChoiceRail activeIndex={scopeIndex > 0 ? scopeIndex + 1 : scopeIndex}>
           <Chip
             icon="layers" label={'전체' + (roots.length ? ' ' + roots.length : '')} selected={effectiveScope === 'all'}
             onPress={() => selectScope('all')} />
+          <Chip icon="star" label="버킷리스트" onPress={() => router.push('/bucket-list')} />
           <Chip
             icon="inbox" label={'미분류' + (counts.get(null) ? ' ' + counts.get(null) : '')} selected={effectiveScope === 'inbox'}
             onPress={() => selectScope('inbox')} />
@@ -1918,9 +1921,11 @@ function ChoiceRail({ activeIndex, filters, children }: { activeIndex: number; f
     if (!width.current || !item) return;
     const inset = Math.max(space.sm, (width.current - item.width) / 2);
     // Keep the first choices visible when the selected one already fits with them.
-    const fits = item.x + item.width + space.sm <= width.current;
-    scroll.current?.scrollTo({ x: fits ? 0 : Math.max(0, item.x - inset), animated: false });
-  }, []);
+    const overflow = item.x + item.width + space.sm - width.current;
+    // On narrow screens reveal Inbox with the adjacent bucket shortcut still in view.
+    const offset = !filters && selectedIndex.current === 2 ? overflow : item.x - inset;
+    scroll.current?.scrollTo({ x: overflow <= 0 ? 0 : Math.max(0, offset), animated: false });
+  }, [filters]);
   useLayoutEffect(() => {
     selectedIndex.current = activeIndex;
     reveal();

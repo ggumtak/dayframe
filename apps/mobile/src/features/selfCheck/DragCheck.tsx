@@ -7,6 +7,7 @@ import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import { SortScrollContext, sortableTrace, useSortScroll } from '@/components/SortableList';
 import { SectionCard } from '@/components/ui';
 import { writes } from '@/data/keys';
+import { BucketList } from '@/features/bucket/BucketList';
 import { type TaskListModel, TaskRows } from '@/features/tasks/TaskList';
 import { arrangeTodayEntries } from '@/features/tasks/todayOrder';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
@@ -50,6 +51,9 @@ const short = (key: string) => key.replace('habit:', '');
 /** The route `/self-check-drag?run=N` (app/self-check-drag.tsx): each run starts over from the sample order. */
 export function DragCheckScreen() {
   const { run } = useLocalSearchParams<{ run?: string }>();
+  if (run === 'bucket' || run === 'bucket2') {
+    return <BucketList key={run} owner={'self-check-' + run} />;
+  }
   if (run === 'completion') return <CompletionCheck />;
   const runNumber = Number(run ?? 0) || 0;
   return <DragCheckSurface key={runNumber} run={runNumber} />;
