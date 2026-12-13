@@ -1,6 +1,6 @@
 import { useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView, Pressable, type ScrollViewInstance, Share, StyleSheet, View,
 } from 'react-native';
@@ -9,7 +9,7 @@ import Animated, { SlideInLeft, SlideInRight } from 'react-native-reanimated';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
 import { SortScrollContext, useSortScroll } from '@/components/SortableList';
-import { Button, EmptyState, Icon, Loading, Screen, SectionCard, Sheet } from '@/components/ui';
+import { Button, EmptyState, Icon, Loading, Row, Screen, SectionCard, Sheet } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
 import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { byPosition, byPriority, bySchedule, useDoneOn, useTaskActions } from '@/data/tasks';
@@ -64,7 +64,7 @@ import { DayOverview } from '@/features/today/DayOverview';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import { TodayList, type TodayListEntry } from '@/features/today/TodayList';
 import {
-  isTodayGrouping, isTodaySort, isTodayView, TodayMenu, type TodaySort, type TodayView,
+  isTodayGrouping, isTodaySort, isTodayView, TodayMenu, type TodaySort, type TodayView, VIEW_LABELS,
 } from '@/features/today/TodayMenu';
 import { compactTaskSection } from '@/features/today/compactTaskSection';
 import { TodayTimeTabs } from '@/features/today/TodayTimeTabs';
@@ -126,7 +126,8 @@ export default function Today() {
   const { twoPane, widthClass } = useLayout();
   const views = twoPane ? SPLIT_VIEWS : PHONE_VIEWS;
   const mainView: TodayView = twoPane && view === 'timeline' ? 'list' : view;
-  const condensed = widthClass === 'compact' && mainView === 'list';
+  const phone = widthClass === 'compact';
+  const condensed = phone && mainView === 'list';
   const listCardStyle = condensed ? styles.phoneListCard : undefined;
   const taskSectionStyle = condensed ? compactTaskSection : undefined;
   const [sort, setSort] = usePersistentState<TodaySort>('dayframe-today-sort', 'schedule', isTodaySort);
@@ -134,6 +135,7 @@ export default function Today() {
   const [timeTab, setTimeTab] = useState<TodayTimeSlot>('all');
   const [overview, setOverview] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [viewPickerOpen, setViewPickerOpen] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [planInitialTab, setPlanInitialTab] = useState<'overdue' | 'suggest' | undefined>(undefined);
   const selection = useTaskSelection();
@@ -264,12 +266,12 @@ export default function Today() {
   const slotDefaults = dayQuickAddDefaults(dayIso, isToday, timeTab);
   useScreenDefaults(mainView === 'list' ? slotDefaults : dayQuickAddDefaults(dayIso, isToday));
 
-  const { setInlineAddVisible } = quickAdd;
-  useEffect(() => {
-    if (!isFocused || mainView === 'matrix') return;
-    setInlineAddVisible(true);
-    return () => setInlineAddVisible(false);
-  }, [isFocused, mainView, setInlineAddVisible]);
+  const { setMatrixFabVisible } = quickAdd;
+  useLayoutEffect(() => {
+    if (!isFocused || mainView !== 'matrix') return;
+    setMatrixFabVisible(true);
+    return () => setMatrixFabVisible(false);
+  }, [isFocused, mainView, setMatrixFabVisible]);
 
   const smartNowMs = sort === 'smart' ? dayRefMs : 0;
   const savedOrder = todayOrder.useValue();
@@ -654,7 +656,7 @@ export default function Today() {
     return false;
   }, [views, mainView, switchView, openPlanning, openMenu, overdue.length, moveOverdue, refresh, stepDay, cursor.focusedId, isToday, showDay, date]);
 
-  const todayShortcutsEnabled = isFocused && !overview && !planning && !menuOpen && !listSheets.scheduling && !listSheets.menu;
+  const todayShortcutsEnabled = isFocused && !overview && !planning && !menuOpen && !viewPickerOpen && !listSheets.scheduling && !listSheets.menu;
 
   useTaskShortcuts(cursor, {
     enabled: todayShortcutsEnabled && mainView === 'list',
@@ -759,8 +761,10 @@ export default function Today() {
 
   const slotTitle = timeTab === 'morning' ? '오전' : timeTab === 'afternoon' ? '오후' : timeTab === 'evening' ? '저녁' : undefined;
   const slotCardCount = todayList.length;
+  const hideSlotHeading = phone && !!slotTitle;
+  const filteredHabitTime = phone && timeTab !== 'all' ? timeTab : undefined;
   const leadIsFirst = !slotTitle && !selecting && leadBadge && todayEntries[0]?.key === leadBadge.id;
-  const slotQuickAddAction = slotTitle && !selecting ? (
+  const slotQuickAddAction = !phone && slotTitle && !selecting ? (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${slotTitle}에 할 일 추가`}
@@ -798,7 +802,7 @@ export default function Today() {
       onComplete={flow.complete} onAddAt={addAt} onRescheduleTime={rescheduleOnTimeline} onSchedule={listSheets.setScheduling}
       onPlanOverdue={() => openPlanning('overdue')}
       onMoveOverdueToday={moveOverdue}
-      keyboardActive={isFocused && mainView === 'timeline' && !planning && !menuOpen} />
+      keyboardActive={isFocused && mainView === 'timeline' && !planning && !menuOpen && !viewPickerOpen} />
   );
 
   const list = (
@@ -842,7 +846,7 @@ export default function Today() {
                     onOrderChange={reorderToday} badge={badge} condensed={condensed} />
                 ) : null}
                 {eveningTasks.length ? (
-                  <SectionCard style={taskSectionStyle} title="저녁" titleTone="faint">
+                  <SectionCard style={taskSectionStyle} title={phone && timeTab === 'evening' ? undefined : '저녁'} titleTone="faint">
                     <TaskRows
                       model={dayModel} onOrderChange={reorderToday} tasks={eveningTasks} variant="today" hideDate={!isToday} badge={badge}
                       selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
@@ -850,24 +854,24 @@ export default function Today() {
                 ) : null}
                 {showListHabits ? (
                   <SectionCard style={listCardStyle}
-                    title={slotTitle && !mitList.length && !displayGroups.length ? slotTitle : undefined}
-                    count={slotTitle && !mitList.length && !displayGroups.length ? slotListHabits.length : undefined}
+                    title={!hideSlotHeading && slotTitle && !mitList.length && !displayGroups.length ? slotTitle : undefined}
+                    count={!hideSlotHeading && slotTitle && !mitList.length && !displayGroups.length ? slotListHabits.length : undefined}
                     action={slotTitle && !mitList.length && !displayGroups.length ? slotQuickAddAction : undefined}>
-                    <TodayHabits habits={slotListHabits} details={habitDetails} dates={habitDates} asList readOnly={habitsReadOnly} />
+                    <TodayHabits habits={slotListHabits} details={habitDetails} dates={habitDates} asList filteredTime={filteredHabitTime} readOnly={habitsReadOnly} />
                   </SectionCard>
                 ) : null}
               </>
             ) : holdOrder ? null : emptyLine ? (
-              <EmptyTaskCard title={emptyLine} action={{
+              <EmptyTaskCard title={emptyLine} action={phone && !selecting ? undefined : {
                 label: slotTitle ? `${slotTitle}에 추가` : '할 일 추가',
                 accessibilityLabel: slotTitle ? `${dayLabel} ${slotTitle} 할 일 추가` : `${dayLabel} 할 일 추가`,
                 icon: 'plus', onPress: () => quickAdd.open(slotDefaults),
               }} />
             ) : !todayEntries.length ? null : (
               // Show a local count separately from overdue tasks and habit progress.
-              // On 오전/오후/저녁, show the active time slot title, count, and inline quick-add button.
-              <SectionCard style={taskSectionStyle} title={leadIsFirst ? undefined : slotTitle ?? (slotCardCount && !slotListHabits.length ? dayLabel + ' 할 일' : undefined)}
-                count={!leadIsFirst && (slotTitle || !slotListHabits.length) ? slotCardCount || undefined : undefined} action={slotQuickAddAction}>
+              // On phones the selected time tab and its + already identify the slot.
+              <SectionCard style={taskSectionStyle} title={leadIsFirst || hideSlotHeading ? undefined : slotTitle ?? (slotCardCount && !slotListHabits.length ? dayLabel + ' 할 일' : undefined)}
+                count={!leadIsFirst && !hideSlotHeading && (slotTitle || !slotListHabits.length) ? slotCardCount || undefined : undefined} action={slotQuickAddAction}>
                 {selecting || !slotListHabits.length ? (
                   <TaskRows
                     model={dayModel} tasks={todayList} variant="today" hideDate={!isToday} badge={leadBadge}
@@ -876,7 +880,7 @@ export default function Today() {
                 ) : (
                   // Tasks and habit rows in one order: hold and drag moves any of them among the others.
                   <TodayList
-                    habitsReadOnly={habitsReadOnly} hideDate={!isToday} entries={todayEntries} model={dayModel}
+                    habitsReadOnly={habitsReadOnly} filteredHabitTime={filteredHabitTime} hideDate={!isToday} entries={todayEntries} model={dayModel}
                     habitDetails={habitDetails} habitDates={habitDates}
                     onReorder={reorderEntries} onStartSelect={startSelect} badge={leadBadge} focusedTaskId={cursor.focusedId} />
                 )}
@@ -911,17 +915,17 @@ export default function Today() {
           </DaySwipe>
           {mainView === 'matrix' ? null : (
             <DaySwipe onStep={stepWeek}>
-              <DateStrip days={week} selected={dayIso} today={todayIso} dots={weekDots} onSelect={selectDate} compact={condensed} />
+              <DateStrip days={week} selected={dayIso} today={todayIso} dots={weekDots} onSelect={selectDate} compact={phone} flat={phone} />
             </DaySwipe>
           )}
           <DayOverview
             onOverview={selecting || isLoading || (isError && !tasks.length) ? undefined : () => { haptic.tap(); setOverview(true); }}
-            view={mainView} views={views} onView={switchView} dayLabel={dayLabel} condensed={condensed}
+            view={mainView} views={views} onView={switchView} dayLabel={dayLabel} onChooseView={phone ? () => { haptic.tap(); setViewPickerOpen(true); } : undefined}
             remaining={timeCounts.all} done={doneTopLevel.length + listHabitsDone}
             estimatedMinutes={estimatedMinutes} previews={repeatPreviews.length} />
           {mainView === 'list' ? (
             <TodayTimeTabs condensed={condensed} value={timeTab} counts={timeCounts} includesHabits={listHabits.length > 0} previews={previewCounts} onChange={selectTimeTab}
-              onAdd={selecting ? undefined : () => quickAdd.open()} onQuickMenu={quickAdd.openQuickMenu} />
+              onAdd={selecting ? undefined : () => quickAdd.open(slotDefaults)} onQuickMenu={quickAdd.openQuickMenu} />
           ) : null}
           {!selecting && mainView === 'list' ? (
             <PasteBanner accept="both" locationLabel={pasteLoc} onPaste={handlePaste} />
@@ -939,7 +943,7 @@ export default function Today() {
                   <EisenhowerView
                     roots={roots} subtaskProgress={subtaskProgress} refreshing={refreshing} onRefresh={refresh}
                     selection={selection}
-                    keyboardActive={isFocused && mainView === 'matrix' && !planning && !menuOpen} />
+                    keyboardActive={isFocused && mainView === 'matrix' && !planning && !menuOpen && !viewPickerOpen} />
                 )}
               </Suspense>
             </>
@@ -954,6 +958,17 @@ export default function Today() {
         ) : null}
       </View>
 
+      <Sheet visible={viewPickerOpen} title="할 일 보기" onClose={() => setViewPickerOpen(false)}>
+        {viewPickerOpen ? views.map((key) => (
+          <Row key={key} icon={VIEW_LABELS[key].icon} label={VIEW_LABELS[key].label + ' 보기'}
+            radioChecked={key === mainView}
+            trailing={key === mainView ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
+            onPress={() => {
+              setViewPickerOpen(false);
+              if (key !== mainView) switchView(key);
+            }} />
+        )) : null}
+      </Sheet>
       <Sheet visible={overview} title="하루 한눈에" onClose={() => setOverview(false)}>
         {overview ? (
           <DayPanel day={day} offset={dayOffset} done={doneTopLevel.length} remaining={allVisibleToday.length}

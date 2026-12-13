@@ -762,14 +762,16 @@ export function AppSwitch({ value, onValueChange, label, disabled }: {
 }
 
 /** A full-width row for sheets and settings lists. */
-export function Row({ icon, leading, label, detail, onPress, tone = 'default', trailing }: {
+export function Row({ icon, leading, label, detail, onPress, tone = 'default', trailing, radioChecked }: {
   icon?: IconName; leading?: ReactNode; label: string; detail?: string; onPress?: () => void; tone?: 'default' | 'danger'; trailing?: ReactNode;
+  radioChecked?: boolean;
 }) {
   const { colors } = useTheme();
   const color = tone === 'danger' ? colors.danger : colors.text;
   return (
     <Pressable
-      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityRole={radioChecked !== undefined ? 'radio' : onPress ? 'button' : undefined}
+      aria-checked={radioChecked}
       accessibilityLabel={detail ? `${label}, ${detail}` : label}
       disabled={!onPress}
       onPress={onPress}

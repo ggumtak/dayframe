@@ -5,14 +5,24 @@ const quickAdd = [
   { fill: { label: '할 일 입력', value: '내일 저녁 7시 운동 #건강 p1' } },
   tap('연속 추가'),
 ];
+const chooseView = (text) => [tap('할 일 보기 변경'), tap(text + ' 보기')];
 const narrow = { width: 320, height: 700 };
 export default [
   { name: 'daily-narrow', path: '/', viewport: narrow },
-  { name: 'daily-timeline', path: '/', steps: [tap('타임라인 보기')] },
-  { name: 'daily-matrix', path: '/', steps: [tap('매트릭스 보기')] },
-  { name: 'daily-list', path: '/', steps: [tap('타임라인 보기'), tap('목록 보기')] },
+  { name: 'daily-timeline', path: '/', steps: chooseView('타임라인') },
+  { name: 'daily-view-picker-narrow', path: '/', viewport: narrow, steps: [...chooseView('타임라인'), tap('할 일 보기 변경')] },
+  { name: 'daily-matrix', path: '/', steps: chooseView('매트릭스') },
+  { name: 'daily-list', path: '/', steps: [...chooseView('타임라인'), ...chooseView('목록')] },
   { name: 'daily-add', path: '/', steps: quickAdd },
   { name: 'daily-add-narrow', path: '/', viewport: narrow, steps: quickAdd },
+  { name: 'daily-evening-add', path: '/', viewport: narrow, steps: [{ click: { text: '저녁' } }, tap('할 일 빠른 추가')] },
+  { name: 'daily-grouped-evening', path: '/', viewport: narrow, storage: { 'dayframe-today-group': 'project' },
+    steps: [{ click: { text: '저녁' } }] },
+  { name: 'daily-add-menu', path: '/', viewport: narrow, steps: [{ hold: { label: '할 일 빠른 추가' } }] },
+  { name: 'daily-add-touch-menu', path: '/', viewport: narrow, steps: [
+    { drag: { label: '할 일 빠른 추가', hold: 900, steps: 0, release: true } },
+    { snap: 'open' }, tap('체크리스트'),
+  ] },
   { name: 'weekly', path: '/upcoming', viewport: narrow },
   { name: 'daily-goal', path: '/focus', steps: [tap('더 보기'), { click: { text: '하루 집중 목표' } }] },
   { name: 'focus-narrow', path: '/focus', viewport: narrow },

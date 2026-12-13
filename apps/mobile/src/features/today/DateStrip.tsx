@@ -42,17 +42,18 @@ export function DaySwipe({ onStep, children }: { onStep: (days: 1 | -1) => void;
 }
 
 /** A solid date is selected. Today's outline stays visible when browsing another day. */
-export function DateStrip({ days, selected, today, dots, onSelect, compact = false }: {
+export function DateStrip({ days, selected, today, dots, onSelect, compact = false, flat = false }: {
   days: readonly PlainDate[];
   selected: string | null;
   today: string;
   dots: ReadonlyMap<string, DayDotMeta>;
   onSelect: (date: PlainDate) => void;
   compact?: boolean;
+  flat?: boolean;
 }) {
   const { colors } = useTheme();
   return (
-    <View style={[styles.strip, compact && styles.compactStrip, { backgroundColor: colors.surface, borderColor: colors.border }]} accessibilityRole="tablist">
+    <View style={[styles.strip, compact && styles.compactStrip, flat ? styles.flatStrip : { backgroundColor: colors.surface, borderColor: colors.border }]} accessibilityRole="tablist">
       {days.map((day) => {
         const key = day.toString();
         const meta = dots.get(key);
@@ -105,6 +106,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', marginHorizontal: CARD_INSET, borderRadius: radius.card,
     borderWidth: StyleSheet.hairlineWidth, padding: space.xs,
   },
+  flatStrip: { borderWidth: 0, paddingVertical: 0 },
   compactStrip: { marginHorizontal: space.sm, padding: 2 },
   compactCell: { minHeight: 48, paddingVertical: 1, gap: 1 },
   compactDay: { width: 28, height: 28 },
