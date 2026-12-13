@@ -34,10 +34,12 @@ export function applyDayKindWithUndo(isoDate: string, next: DayKind, dayLabel = 
  * Day-kind button beside the date in 할 일 and 습관 headers: tapping opens the category picker (where the owner
  * switches the day or opens 날짜별 달력 / 하루 유형 관리); long press jumps directly to the month calendar.
  */
-export function DayKindChip({ kind, dayLabel, compact = false, onToggle, onLongPress }: {
+export function DayKindChip({ kind, dayLabel, compact = false, iconOnly = false, onToggle, onLongPress }: {
   kind: DayKind;
   /** Built-in kinds show icon only when compact; custom kinds keep a short label so shifts stay readable. */
   compact?: boolean;
+  /** At the smallest app-bar widths, the accessibility label still announces custom kinds. */
+  iconOnly?: boolean;
   /** The date it is for, as said aloud: 오늘, 내일, 12월 5일. */
   dayLabel: string;
   onToggle: () => void;
@@ -48,7 +50,7 @@ export function DayKindChip({ kind, dayLabel, compact = false, onToggle, onLongP
   const activeKinds = allDayKinds(custom, hiddenBuiltins);
   if (activeKinds.length === 0 || !kind) return null;
   const option = dayKindOption(kind, custom, hiddenBuiltins);
-  const showText = !compact || !option.builtin;
+  const showText = !iconOnly && (!compact || !option.builtin);
   return (
     <Pressable
       accessibilityRole="button"
