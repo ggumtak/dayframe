@@ -4,14 +4,16 @@ import { useLocalSearchParams } from 'expo-router';
 import { KeyboardAvoidingView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
+import { UpcomingScreen, type UpcomingView } from '@/app/(tabs)/upcoming';
 import { SortScrollContext, sortableTrace, useSortScroll } from '@/components/SortableList';
 import { SectionCard } from '@/components/ui';
-import { writes } from '@/data/keys';
+import { keys, writes } from '@/data/keys';
 import { BucketList } from '@/features/bucket/BucketList';
 import { type TaskListModel, TaskRows } from '@/features/tasks/TaskList';
 import { arrangeTodayEntries } from '@/features/tasks/todayOrder';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { TodayList, type TodayListEntry } from '@/features/today/TodayList';
+import { deviceTimeZone } from '@/lib/dates';
 import type { Habit, Task } from '@/lib/shared';
 import { CARD_GAP, useTheme } from '@/theme';
 
@@ -60,6 +62,7 @@ export function DragCheckScreen() {
     return <TransferCheck key={run} step={run} task={TASKS[0]} habit={HABITS[0]} />;
   }
   if (run === 'completion') return <CompletionCheck />;
+  if (run === 'calendar') return <CalendarCheck />;
   const runNumber = Number(run ?? 0) || 0;
   return <DragCheckSurface key={runNumber} run={runNumber} />;
 }
@@ -77,7 +80,7 @@ function DragCheckSurface({ run }: { run: number }) {
   const entries = useMemo(() => arrangeTodayEntries(TASKS, HABITS, order), [order]);
 
   useEffect(() => {
-    log(`ready run=${run} ` + (run === 8 ? `calendar=${sample.length}` : `order=${entries.map((entry) => short(entry.key)).join(',')}`));
+    log(`ready run=${run} order=${entries.map((entry) => short(entry.key)).join(',')}`);
     // Logged once per run on purpose: the order lines below are what the smoke test compares.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -119,13 +122,9 @@ function DragCheckSurface({ run }: { run: number }) {
               {/* A card above the list, as 지난 일 sits above 할 일's list: the lifted row must draw over it. */}
               <SectionCard title="Earlier" />
               <SectionCard>
-                {run === 8 ? (
-                  <TaskRows staticLayout hideDate tasks={sample} model={model} />
-                ) : (
-                  <TodayList
-                    entries={entries} model={model} habitDetails={NO_DETAILS} habitDates={DATES} onReorder={onReorder}
-                    onStartSelect={(item: Task) => log(`hold run=${run} key=${item.id}`)} />
-                )}
+                <TodayList
+                  entries={entries} model={model} habitDetails={NO_DETAILS} habitDates={DATES} onReorder={onReorder}
+                  onStartSelect={(item: Task) => log(`hold run=${run} key=${item.id}`)} />
               </SectionCard>
               <SectionCard title="Done" />
               <View style={styles.filler} />
@@ -148,9 +147,36 @@ const styles = StyleSheet.create({
   filler: { height: 120 },
 });
 
+const sample = Array.from({ length: 157 }, (_, i) => task('smoke-' + i, 'Schedule ' + (i + 1)));
+
+// Exercise Upcoming itself. Supply a signed-in day's rows and the view preference in memory
+// so switching views never requires a session, fetches data or writes an account preference.
+function CalendarCheck() {
+  const [client] = useState(() => {
+    const store = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
+    const due_at = new Date().toISOString();
+    const timezone = deviceTimeZone();
+    store.setQueryData(keys.tasks, sample.map((item, position) => ({ ...item, due_at, timezone, position })));
+    return store;
+  });
+  const [view, setView] = useState<UpcomingView>('week');
+  const pressed = useRef<number | null>(null);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const elapsed = pressed.current === null ? '' : ' jsFrameMs=' + (Date.now() - pressed.current);
+      log(`ready run=calendar view=${view}${elapsed}`);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [view]);
+  return (
+    <QueryClientProvider client={client}>
+      <UpcomingScreen view={view} setStoredView={(next) => { pressed.current = Date.now(); setView(next); }} />
+    </QueryClientProvider>
+  );
+}
+
 // The same checkbox, sortable rows, completion flow and undo toast as Today. Only the two writes
 // are simulated, in a private, non-persisted client. Never point a test action at the account API.
-const sample = Array.from({ length: 157 }, (_, i) => task('smoke-' + i, 'Schedule ' + (i + 1)));
 const ignore = () => {};
 function CompletionCheck() {
   const [rows, setRows] = useState(sample);
