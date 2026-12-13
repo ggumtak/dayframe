@@ -21,7 +21,6 @@ import {
 import { routineRunsAvailable, startRoutineRun, startSingleRoutineRun } from '@/features/routineRun/run';
 import type { SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import type { TodayTimeSlot } from '@/features/tasks/todayList';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { logicalToday } from '@/lib/dates';
 import { gridColumns } from '@/lib/layout';
@@ -185,8 +184,6 @@ export interface HabitDay {
   goalLabel: string;
   /** Quiet secondary metadata (`기상 후 · 25분 · 평일`) shown beneath the title when present. */
   metaLabel: string;
-  /** Only the standalone time bucket is redundant in a matching filter; keep twin and chain labels. */
-  standaloneTime?: { group: Exclude<TodayTimeSlot, 'all'>; label: string };
   emoji?: string;
   todayCount: number;
   ratio: number;
@@ -315,7 +312,6 @@ export function useHabitDays(
         habit, date, settled, emoji, todayCount, ratio: Math.max(countRatio, setRatio),
         goalLabel,
         metaLabel,
-        standaloneTime: timePart && group !== 'anytime' ? { group, label: timePart } : undefined,
         countLabel: [metaLabel, goalLabel].filter(Boolean).join(' · '),
         weeklyGoalMet: weekly && progress >= habit.target_count, press, adjust, skip, readOnly,
       });
@@ -345,8 +341,8 @@ export function useHabitDays(
  * Tapping the left checkbox checks in; tapping the body opens `/habit/[id]` (even on read-only future days); swiping
  * obeys the user's personal swipe actions.
  */
-export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAbove = false, filteredTime }: {
-  day: HabitDay; isLast: boolean; hairlineAbove?: boolean; filteredTime?: Exclude<TodayTimeSlot, 'all'>;
+export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAbove = false }: {
+  day: HabitDay; isLast: boolean; hairlineAbove?: boolean;
 }) {
   const { colors, taskTitleFace } = useTheme();
   const rowBackground = useRowBackground();
@@ -365,10 +361,7 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
     focusPrefs.roundsBeforeLongBreak,
   ]);
   const { dragging, pressBlocked } = useSortableRow();
-  const { habit, settled, todayCount, ratio, readOnly, goalLabel, standaloneTime } = day;
-  const metaLabel = standaloneTime && standaloneTime.group === filteredTime
-    ? day.metaLabel.slice(0, -standaloneTime.label.length).replace(/ · $/, '')
-    : day.metaLabel;
+  const { habit, settled, todayCount, ratio, readOnly, goalLabel, metaLabel } = day;
   const showPartial = !settled && !readOnly && ratio > 0;
   const swipe = useRef<SwipeableMethods>(null);
   const swipeToken = useMemo(() => ({ close: () => swipe.current?.close() }), []);
@@ -640,18 +633,18 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
  * HabitAdjustSheet; in list mode the left checkbox checks in and the row body opens `/habit/[id]`. Nothing when there
  * are no habits.
  */
-export const TodayHabits = memo(function TodayHabits({ habits, details, dates, asList = false, afterTasks = false, readOnly = false, filteredTime }: {
+export const TodayHabits = memo(function TodayHabits({ habits, details, dates, asList = false, afterTasks = false, readOnly = false, dayHabits = habits }: {
   habits: Habit[];
   /** A day ahead: the habits are shown, not checked in. */
   readOnly?: boolean;
   details: ReturnType<typeof useHabitDetails>;
   dates: ReadonlyMap<string, string>;
   asList?: boolean;
-  filteredTime?: Exclude<TodayTimeSlot, 'all'>;
+  dayHabits?: Habit[];
   /** As list rows right under task rows in the same card: a hairline above the first, where the last task has none. */
   afterTasks?: boolean;
 }) {
-  const { days, sheet, habitMeta } = useHabitDays(habits, details, dates, readOnly);
+  const { days, sheet, habitMeta } = useHabitDays(dayHabits, details, dates, readOnly);
   const { colors } = useTheme();
   const { twoPane, column } = useLayout();
   const { fontScale } = useWindowDimensions();
@@ -667,7 +660,7 @@ export const TodayHabits = memo(function TodayHabits({ habits, details, dates, a
   const visible = asList || expanded ? shown : shown.slice(0, columns);
   const rows = visible.map((day, index) => asList ? (
     <HabitListRow
-      key={day.habit.id} day={day} filteredTime={filteredTime} isLast={index === shown.length - 1} hairlineAbove={index === 0 && afterTasks} />
+      key={day.habit.id} day={day} isLast={index === shown.length - 1} hairlineAbove={index === 0 && afterTasks} />
   ) : (
     <View key={day.habit.id} style={{ width: `${100 / columns}%` }}>
       <HabitCircle habit={day.habit} emoji={habitLook(day.habit.name, habitMeta[day.habit.id]).emoji}

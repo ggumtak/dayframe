@@ -16,11 +16,12 @@ export type TodayListEntry = TodayEntry<Task, Habit>;
  * which shows the tasks alone (`TaskRows`).
  */
 export const TodayList = memo(function TodayList({
-  entries, model, habitDetails, habitDates, onReorder, onStartSelect, badge, focusedTaskId, habitsReadOnly = false, hideDate = false, filteredHabitTime,
+  entries, model, habitDetails, habitDates, onReorder, onStartSelect, badge, focusedTaskId, habitsReadOnly = false, hideDate = false, dayHabits,
 }: {
   /** A day ahead: habit rows are shown, not checked in (they still move in the order). */
   habitsReadOnly?: boolean;
-  filteredHabitTime?: Exclude<import('@/features/tasks/todayList').TodayTimeSlot, 'all'>;
+  /** Resolve duplicate-name labels against the whole day, even when only some rows are visible. */
+  dayHabits?: Habit[];
   /** Hides the repeated day word on non-today days, showing time only. */
   hideDate?: boolean;
   entries: TodayListEntry[];
@@ -33,7 +34,7 @@ export const TodayList = memo(function TodayList({
   badge?: import('@/features/tasks/todayList').TodayBadge | null;
   focusedTaskId?: string | null;
 }) {
-  const habits = entries.flatMap((entry) => (entry.kind === 'habit' ? [entry.habit] : []));
+  const habits = dayHabits ?? entries.flatMap((entry) => (entry.kind === 'habit' ? [entry.habit] : []));
   const { days, sheet } = useHabitDays(habits, habitDetails, habitDates, habitsReadOnly);
   const { renderRow, renderSubtasks, hold } = useTaskRowRenderers({
     model, hideDate, selectedIds: null, onStartSelect, variant: 'today', badge, focusedTaskId, inSortable: true,
@@ -53,7 +54,7 @@ export const TodayList = memo(function TodayList({
         items={shown} keyOf={(entry) => entry.key}
         renderItem={(entry, index) => entry.kind === 'task'
           ? renderRow(entry.task, index === last)
-          : <HabitListRow day={days.get(entry.habit.id) as HabitDay} filteredTime={filteredHabitTime} isLast={index === last} />}
+          : <HabitListRow day={days.get(entry.habit.id) as HabitDay} isLast={index === last} />}
         renderDetail={(entry, index) => (entry.kind === 'task' ? renderSubtasks(entry.task, index === last) : null)}
         onReorder={onReorder} onHold={holdEntry} canHoldItem={canHoldEntry} />
       {sheet}
