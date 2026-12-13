@@ -12,7 +12,7 @@ import { type TodayView, VIEW_LABELS } from './TodayMenu';
 const CIRCUMFERENCE = 2 * Math.PI * 18;
 
 /** A whole-day total stays stable while filtering time slots. The matrix has its own multi-day scope. */
-export function DayOverview({ view, views, onView, dayLabel, remaining, done, estimatedMinutes, previews, onOverview, onChooseView }: {
+export function DayOverview({ view, views, onView, dayLabel, remaining, done, estimatedMinutes, previews, onOverview, onChooseView, overdue }: {
   view: TodayView;
   views: readonly TodayView[];
   onView: (view: TodayView) => void;
@@ -23,6 +23,7 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
   previews: number;
   onOverview?: () => void;
   onChooseView?: () => void;
+  overdue?: { count: number; expand: () => void };
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -49,7 +50,7 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
               {progress === null ? title : `${done}/${remaining + done} 완료`}
             </Txt>
             {onOverview ? <Icon name="chevron-down" size={14} color={colors.textMuted} /> : null}
-            {progress !== null ? (
+            {progress !== null && !(small && overdue) ? (
               <View accessible={false} importantForAccessibility="no"
                 style={[styles.progressTrack, { backgroundColor: colors.border }]}>
                 <View style={[styles.progressFill, { width: `${progress * 100}%`, backgroundColor: colors.accent }]} />
@@ -57,6 +58,16 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
             ) : null}
           </Pressable>
         )}
+        {overdue ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={`기한 지난 할 일 ${overdue.count}개 펼치기`}
+            aria-expanded={false} onPress={() => { haptic.tap(); overdue.expand(); }}
+            style={({ pressed }) => [styles.viewPicker, styles.past, pressed && styles.pressed]}>
+            <Txt variant="smallStrong" numberOfLines={1} adjustsFontSizeToFit tone="danger" tabular style={styles.compactText}>
+              지난 일 {overdue.count}
+            </Txt>
+            <Icon name="chevron-down" size={14} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
         <Pressable accessibilityRole="button" accessibilityLabel="할 일 보기 변경"
           accessibilityHint={`현재 ${label} 보기`} onPress={onChooseView}
           style={({ pressed }) => [styles.viewPicker, pressed && styles.pressed]}>
@@ -139,6 +150,7 @@ const styles = StyleSheet.create({
   compactRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.md },
   compactSummary: { minHeight: 44, minWidth: 0, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
   compactText: { flexShrink: 1 },
+  past: { maxWidth: '33%' },
   // Give the count first claim on space when the text is large.
   progressTrack: { flex: 1, maxWidth: 48, height: 3, marginLeft: 3, borderRadius: 2, overflow: 'hidden' },
   progressFill: { height: 3, borderRadius: 2 },

@@ -1,5 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+import { dueDate } from './dayMath.ts';
 import type { Task } from './shared';
 
 export type OccurrenceTask = Pick<Task, 'id' | 'due_at' | 'all_day' | 'timezone' | 'recurrence_rule' | 'recurrence_anchor_at' | 'recurrence_local_time'>
@@ -74,6 +75,13 @@ export function occurrenceDates(
   limit?: number,
 ): Temporal.PlainDate[] {
   if (!task.due_at) return [];
+  // Week, month and future sections inspect the same one-off tasks. Reuse the zoned due
+  // date rather than parsing the instant and calculating a recurrence budget for each pass.
+  if (!task.recurrence_rule) {
+    const date = dueDate(task);
+    return date && (limit === undefined || limit > 0)
+      && Temporal.PlainDate.compare(date, from) >= 0 && Temporal.PlainDate.compare(date, to) <= 0 ? [date] : [];
+  }
   const spanDays = Math.max(0, from.until(to).days);
   const maxSteps = limit ?? Math.max(120, Math.min(400, spanDays + 16));
   const dates: Temporal.PlainDate[] = [];
@@ -87,7 +95,6 @@ export function occurrenceDates(
     }
     if (Temporal.PlainDate.compare(date, to) > 0) break;
     if (Temporal.PlainDate.compare(date, from) >= 0) dates.push(date);
-    if (!task.recurrence_rule) break;
     try {
       // The first step also passes the slot a moved occurrence came from, so that slot is not shown twice.
       let after = Temporal.Instant.from(at);

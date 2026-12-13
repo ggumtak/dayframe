@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { memo, useEffect, useRef } from 'react';
-import { Pressable } from 'react-native';
+import { Pressable, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 
 import { CheckSpark } from '@/components/CheckSpark';
@@ -10,6 +10,29 @@ import { type PriorityLevel, priorityTone, SPRING_SNAPPY, useMotion, useTheme } 
 /** The outline: firm enough to carry the priority colour at 20dp. */
 const BORDER_WIDTH = 1.8;
 
+type CheckProps = { checked: boolean; done?: boolean; size?: number; priority?: PriorityLevel };
+
+function useCheckAppearance({ checked, done, size = 20, priority = 4 }: CheckProps) {
+  const { colors } = useTheme();
+  const tone = priorityTone(colors, priority);
+  const fill = done ? colors.textFaint : tone.fill;
+  return {
+    fill,
+    box: {
+      width: size, height: size, borderRadius: Math.round(size * 0.25), borderWidth: size < 18 ? 1.5 : BORDER_WIDTH,
+      borderColor: checked ? fill : tone.mark, backgroundColor: checked ? fill : tone.soft,
+      alignItems: 'center' as const, justifyContent: 'center' as const,
+    },
+    mark: checked ? <Feather name="check" size={Math.round(size * 0.7)} color={done ? colors.surface : colors.onAccent} /> : null,
+  };
+}
+
+/** For a whole row that is already a checkbox. No nested touch target, sound or screen reader stop. */
+export function CheckMark(props: CheckProps) {
+  const { box, mark } = useCheckAppearance(props);
+  return <View pointerEvents="none" aria-hidden style={box}>{mark}</View>;
+}
+
 /**
  * A task's check: a rounded square in the task's priority colour (DESIGN.md "우선순위 4색"). Unchecked, the outline is the
  * priority colour with its faint wash inside (no priority: the neutral `control` outline, empty). Checking fills it with
@@ -17,12 +40,12 @@ const BORDER_WIDTH = 1.8;
  * completed item that has settled: a quiet grey square with a check. The multi-select mark is round (`SelectBox`), so the
  * two never look alike.
  */
-export const Checkbox = memo(function Checkbox({ checked, done, size = 20, priority = 4, onPress, label, canPress }: {
-  checked: boolean; done?: boolean; size?: number; priority?: PriorityLevel; onPress: () => void; label: string;
+export const Checkbox = memo(function Checkbox({ checked, done, size = 20, priority = 4, onPress, label, canPress }: CheckProps & {
+  onPress: () => void; label: string;
   /** Optional guard (e.g. a sortable list's tap guard): when false, skips press animation, haptic and `onPress`. */
   canPress?: () => boolean;
 }) {
-  const { colors } = useTheme();
+  const { fill, box, mark } = useCheckAppearance({ checked, done, size, priority });
   const { reduced } = useMotion();
   const scale = useSharedValue(1);
   const checkScale = useSharedValue(checked ? 1 : 0.5);
@@ -44,9 +67,6 @@ export const Checkbox = memo(function Checkbox({ checked, done, size = 20, prior
 
   const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
   const checkAnimated = useAnimatedStyle(() => ({ transform: [{ scale: checkScale.value }] }));
-  const tone = priorityTone(colors, priority);
-  const fill = done ? colors.textFaint : tone.fill;
-  const borderWidth = size < 18 ? 1.5 : BORDER_WIDTH;
 
   return (
     <Pressable
@@ -67,17 +87,8 @@ export const Checkbox = memo(function Checkbox({ checked, done, size = 20, prior
         else haptic.success();
         onPress();
       }}>
-      <Animated.View
-        style={[{
-          width: size, height: size, borderRadius: Math.round(size * 0.25), borderWidth,
-          borderColor: checked ? fill : tone.mark,
-          backgroundColor: checked ? fill : tone.soft, alignItems: 'center', justifyContent: 'center',
-        }, animated]}>
-        {checked ? (
-          <Animated.View style={checkAnimated}>
-            <Feather name="check" size={Math.round(size * 0.7)} color={done ? colors.surface : colors.onAccent} />
-          </Animated.View>
-        ) : null}
+      <Animated.View style={[box, animated]}>
+        {checked ? <Animated.View style={checkAnimated}>{mark}</Animated.View> : null}
       </Animated.View>
       {checked && !done && !reduced ? <CheckSpark size={size} color={fill} /> : null}
     </Pressable>

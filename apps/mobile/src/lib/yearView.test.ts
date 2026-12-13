@@ -78,6 +78,30 @@ test('yearCounts skips past repeat previews and nested subtasks whose parent is 
   assert.equal(counts.get('2026-06-12'), 1); // standalone child counted
 });
 
+test('the year view retains overdue dates without stepping through a year of discarded repeats', () => {
+  const today = Temporal.PlainDate.from('2026-12-30');
+  const daily = { ...base, id: 'a', due_at: '2026-01-01T00:00:00Z', recurrence_rule: 'FREQ=DAILY' };
+  const previous = { ...daily, id: 'b', due_at: '2025-12-31T00:00:00Z' };
+  let steps = 0;
+  const next: typeof nextOccurrence = (...args) => {
+    steps++;
+    return nextOccurrence(...args);
+  };
+  const past = yearCounts([daily, previous], 2025, next, today);
+  assert.deepEqual([...past], [['2025-12-31', 1]]);
+  assert.equal(steps, 0);
+  const counts = yearCounts([daily, previous], 2026, next, today);
+  assert.deepEqual([...counts].sort(), [['2026-01-01', 1], ['2026-12-30', 2], ['2026-12-31', 2]]);
+  assert.ok(steps <= 8, 'advance directly to the visible preview window');
+});
+
+test('a moved repeat keeps its real date but does not preview the skipped slot', () => {
+  const moved = { ...base, id: 'm', due_at: '2026-09-12T00:00:00Z', occurrence_at: '2026-12-30T00:00:00Z',
+    recurrence_rule: 'FREQ=DAILY' };
+  const counts = yearCounts([moved], 2026, nextOccurrence, Temporal.PlainDate.from('2026-12-29'));
+  assert.deepEqual([...counts].sort(), [['2026-09-12', 1], ['2026-12-31', 1]]);
+});
+
 test('the summary names the total and the busiest month, the earliest on a tie', () => {
   const counts = new Map([['2026-02-01', 2], ['2026-02-28', 5], ['2026-07-04', 7], ['2026-12-31', 1]]);
   const months = summarizeYear(counts, 2026);
