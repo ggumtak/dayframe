@@ -106,8 +106,10 @@ export function TodayTimeTabs({
           accessibilityRole="button" accessibilityLabel="할 일 빠른 추가" accessibilityHint="길게 눌러 빠른 실행 메뉴 열기"
           onPress={() => { haptic.light(); onAdd(); }}
           onLongPress={() => { haptic.medium(); onQuickMenu(); }}
-          style={({ pressed }) => [styles.add, condensed && styles.compactAdd, { backgroundColor: colors.accent, opacity: pressed ? 0.72 : 1 }]}>
-          <Icon name="plus" size={23} color={colors.onAccent} />
+          style={({ pressed }) => [styles.addTarget, condensed && styles.compactAddTarget, pressed && { opacity: 0.72 }]}>
+          <View pointerEvents="none" style={[styles.addVisual, condensed && styles.compactAddVisual, { backgroundColor: colors.accent }]}>
+            <Icon name="plus" size={23} color={colors.onAccent} />
+          </View>
         </Pressable>
       ) : null}
     </View>
@@ -119,8 +121,10 @@ const styles = StyleSheet.create({
   condensedRow: { marginHorizontal: 8, marginBottom: 2 },
   flatTrack: { padding: 0, gap: 1, borderRadius: 0 },
   flatTab: { minHeight: 44, borderRadius: 0, borderWidth: 0, borderBottomWidth: 2 },
-  add: { width: 46, height: 46, borderRadius: radius.card, alignItems: 'center', justifyContent: 'center' },
-  compactAdd: { width: 44, height: 44, borderRadius: radius.md },
+  addTarget: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
+  compactAddTarget: { width: 48, height: 48 },
+  addVisual: { width: 46, height: 46, borderRadius: radius.card, alignItems: 'center', justifyContent: 'center' },
+  compactAddVisual: { width: 44, height: 44, borderRadius: radius.md },
   track: {
     flexDirection: 'row',
     alignItems: 'center',
