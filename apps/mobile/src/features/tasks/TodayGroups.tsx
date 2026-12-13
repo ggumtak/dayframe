@@ -14,8 +14,8 @@ import { dayQuickAddDefaults, INBOX_GROUP, type TodayGroup } from './todayList';
 
 /**
  * One group of 오늘 when a grouping is picked in the 오늘 menu, with a section header: an eyebrow name with task count
- * that folds the group (a red dot when folded rows include overdue ones), an inline `+` to capture directly into
- * that group, then the rows.
+ * that folds the group (a red dot when folded rows include overdue ones), then the rows. On tablets the header
+ * also offers an inline `+`; phones use the single add button beside the time tabs.
  */
 const GroupSection = memo(function GroupSection({
   group, model, folded, selectedIds, onToggleSelect, focusedTaskId, todayIso, dayIso, isToday = true, hideDate,
@@ -42,7 +42,7 @@ const GroupSection = memo(function GroupSection({
   const hiddenOverdue = folded && !group.danger ? group.overdue.length : 0;
   // One run of rows (overdue first) so the hairlines between them stay continuous; the 오늘 row shows the date itself.
   const rows = useMemo(() => [...group.overdue, ...group.due], [group.overdue, group.due]);
-  const canQuickAdd = !group.danger && !selectedIds;
+  const canQuickAdd = !condensed && !group.danger && !selectedIds;
 
   const openGroupQuickAdd = () => {
     haptic.tap();

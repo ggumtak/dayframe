@@ -1,6 +1,6 @@
 import { useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView, Pressable, type ScrollViewInstance, Share, StyleSheet, View,
 } from 'react-native';
@@ -266,12 +266,12 @@ export default function Today() {
   const slotDefaults = dayQuickAddDefaults(dayIso, isToday, timeTab);
   useScreenDefaults(mainView === 'list' ? slotDefaults : dayQuickAddDefaults(dayIso, isToday));
 
-  const { setInlineAddVisible } = quickAdd;
-  useEffect(() => {
-    if (!isFocused || mainView === 'matrix') return;
-    setInlineAddVisible(true);
-    return () => setInlineAddVisible(false);
-  }, [isFocused, mainView, setInlineAddVisible]);
+  const { setMatrixFabVisible } = quickAdd;
+  useLayoutEffect(() => {
+    if (!isFocused || mainView !== 'matrix') return;
+    setMatrixFabVisible(true);
+    return () => setMatrixFabVisible(false);
+  }, [isFocused, mainView, setMatrixFabVisible]);
 
   const smartNowMs = sort === 'smart' ? dayRefMs : 0;
   const savedOrder = todayOrder.useValue();
@@ -961,7 +961,7 @@ export default function Today() {
       <Sheet visible={viewPickerOpen} title="할 일 보기" onClose={() => setViewPickerOpen(false)}>
         {viewPickerOpen ? views.map((key) => (
           <Row key={key} icon={VIEW_LABELS[key].icon} label={VIEW_LABELS[key].label + ' 보기'}
-            detail={key === mainView ? '현재 보기' : undefined}
+            radioChecked={key === mainView}
             trailing={key === mainView ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
             onPress={() => {
               setViewPickerOpen(false);

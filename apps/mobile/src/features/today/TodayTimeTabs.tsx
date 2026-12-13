@@ -1,4 +1,5 @@
-import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useRef } from 'react';
+import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Icon, type IconName, Txt } from '@/components/ui';
 import type { TodayTimeSlot } from '@/features/tasks/todayList';
@@ -42,6 +43,7 @@ export function TodayTimeTabs({
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const compact = width / Math.max(1, fontScale) < 380;
+  const openedMenu = useRef(false);
   return (
     <View style={[styles.row, condensed && styles.condensedRow]}>
       <View
@@ -104,8 +106,11 @@ export function TodayTimeTabs({
       {onAdd ? (
         <Pressable
           accessibilityRole="button" accessibilityLabel="할 일 빠른 추가" accessibilityHint="길게 눌러 빠른 실행 메뉴 열기"
+          onPressIn={() => { openedMenu.current = false; }}
           onPress={() => { haptic.light(); onAdd(); }}
-          onLongPress={() => { haptic.medium(); onQuickMenu(); }}
+          onLongPress={() => { openedMenu.current = true; haptic.medium(); onQuickMenu(); }}
+          // Touch browsers otherwise send a click to the newly opened sheet's backdrop on release.
+          onTouchEnd={Platform.OS === 'web' ? (event) => { if (openedMenu.current) event.preventDefault(); } : undefined}
           style={({ pressed }) => [styles.addTarget, condensed && styles.compactAddTarget, pressed && { opacity: 0.72 }]}>
           <View pointerEvents="none" style={[styles.addVisual, condensed && styles.compactAddVisual, { backgroundColor: colors.accent }]}>
             <Icon name="plus" size={23} color={colors.onAccent} />

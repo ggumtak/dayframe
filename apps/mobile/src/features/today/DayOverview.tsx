@@ -45,7 +45,7 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
             onPress={onOverview} accessibilityHint={onOverview ? '하루 한눈에 열기' : undefined}
             accessibilityLabel={summaryLabel} accessibilityValue={summaryValue}
             style={({ pressed }) => [styles.compactSummary, pressed && styles.pressed]}>
-            <Txt variant="smallStrong" numberOfLines={1} tabular style={styles.compactText}>
+            <Txt variant="smallStrong" numberOfLines={1} adjustsFontSizeToFit tabular style={styles.compactText}>
               {progress === null ? title : `${done}/${remaining + done} 완료`}
             </Txt>
             {onOverview ? <Icon name="chevron-down" size={14} color={colors.textMuted} /> : null}
@@ -61,7 +61,7 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
           accessibilityHint={`현재 ${label} 보기`} onPress={onChooseView}
           style={({ pressed }) => [styles.viewPicker, pressed && styles.pressed]}>
           <Icon name={icon} size={15} color={colors.textMuted} />
-          <Txt variant="smallStrong" numberOfLines={1} style={styles.compactText}>{label}</Txt>
+          <Txt variant="smallStrong" numberOfLines={1} adjustsFontSizeToFit style={styles.compactText}>{label}</Txt>
           <Icon name="chevron-down" size={14} color={colors.textMuted} />
         </Pressable>
       </View>
@@ -139,7 +139,8 @@ const styles = StyleSheet.create({
   compactRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.md },
   compactSummary: { minHeight: 44, minWidth: 0, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
   compactText: { flexShrink: 1 },
-  progressTrack: { width: 48, maxWidth: '27%', flexShrink: 1, height: 3, marginLeft: 3, borderRadius: 2, overflow: 'hidden' },
+  // Give the count first claim on space when the text is large.
+  progressTrack: { flex: 1, maxWidth: 48, height: 3, marginLeft: 3, borderRadius: 2, overflow: 'hidden' },
   progressFill: { height: 3, borderRadius: 2 },
   viewPicker: { flexDirection: 'row', alignItems: 'center', minHeight: 44, maxWidth: '50%', paddingHorizontal: 4, gap: 5 },
   pressed: { opacity: 0.65 },

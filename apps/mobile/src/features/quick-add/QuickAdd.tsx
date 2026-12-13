@@ -125,8 +125,8 @@ interface QuickAddValue {
   openDeferred: (defaults?: QuickAddDefaults, delayMs?: number) => void;
   setScreenDefaults: (defaults: QuickAddDefaults | null) => void;
   openQuickMenu: () => void;
-  /** The Today list / timeline has its own add button, even without a selection toolbar. */
-  setInlineAddVisible: (visible: boolean) => void;
+  /** Only the matrix needs the floating button on the Today tab. */
+  setMatrixFabVisible: (visible: boolean) => void;
   batchBarVisible: boolean;
   setFabHidden: (hidden: boolean) => void;
   fabHidden: boolean;
@@ -137,7 +137,7 @@ const QuickAddContext = createContext<QuickAddValue>({
   openDeferred: () => {},
   setScreenDefaults: () => {},
   openQuickMenu: () => {},
-  setInlineAddVisible: () => {},
+  setMatrixFabVisible: () => {},
   batchBarVisible: false,
   setFabHidden: () => {},
   fabHidden: false,
@@ -2040,11 +2040,13 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const { column, twoPane } = useLayout();
   const segments: string[] = useSegments();
+  const onToday = segments[0] === '(tabs)' && (segments[1] === undefined || segments[1] === 'index');
   const [active, setActive] = useState<{ key: number; defaults: QuickAddDefaults } | null>(null);
   const [fabHideCount, setFabHideCount] = useState(0);
-  const [inlineAddVisible, setInlineAddVisible] = useState(false);
+  // Keep the floating button off while Today mounts and restores the saved view.
+  const [matrixFabVisible, setMatrixFabVisible] = useState(false);
   const batchBarVisible = fabHideCount > 0;
-  const fabHidden = inlineAddVisible || batchBarVisible;
+  const fabHidden = (onToday && !matrixFabVisible) || batchBarVisible;
   const setFabHidden = useCallback((hidden: boolean) => {
     setFabHideCount((count) => Math.max(0, count + (hidden ? 1 : -1)));
   }, []);
@@ -2096,7 +2098,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
     openDeferred,
     setScreenDefaults,
     openQuickMenu: () => setFabMenuOpen(true),
-    setInlineAddVisible,
+    setMatrixFabVisible,
     batchBarVisible,
     setFabHidden,
     fabHidden,
@@ -2108,7 +2110,6 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   // The drawer covers the screen; the button would float above its scrim.
   const drawerOpen = useDrawerOpen();
   const showButton = hasQuickAddFab(segments) && !fabHidden && !drawerOpen;
-  const onToday = segments[0] === '(tabs)' && (segments[1] === undefined || segments[1] === 'index');
   const paneFrame = twoPane && onToday ? twoPane : null;
   const fabRight = space.lg + (paneFrame ? paneFrame.inset + paneFrame.sideWidth : column.inset);
   const barFrame = useMemo<StyleProp<ViewStyle>>(() => (
