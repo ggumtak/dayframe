@@ -161,6 +161,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
   const pomodoroProgress = useTodayPomodoroProgress(todayKey);
   const [choosing, setChoosing] = useState(false);
   const [continuing, setContinuing] = useState(false);
+  const [expandedRun, setExpandedRun] = useState<number | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
   const [rotationSheetOpen, setRotationSheetOpen] = useState(false);
   const [editingRotation, setEditingRotation] = useState<PomodoroRotationGroup | null>(null);
@@ -273,49 +274,83 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
       : (paused ? '일시정지 · ' : '') + (runPhaseLabel(run) ? runPhaseLabel(run) + ' · ' : '') + `루틴 ${run.index + 1}/${run.total}`
         + (run.next ? ` · 다음 ${run.next}` : '');
 
-    // Two lines: the routine and its clock, then where the run stands and its actions, so neither the name nor the
-    // status is cut to a few letters at 360 dp. 완료/휴식 건너뛰기 is outlined: the FAB stays the screen's one filled button.
+    const compact = condensed && !!renderToday;
+    const expanded = compact && expandedRun === run.startedAt;
+    const canPause = routinePauseAvailable();
+    const resume = paused && canPause;
+    const togglePause = () => { setExpandedRun(null); haptic.tap(); toggleRoutinePause(paused); };
+    const skip = () => { setExpandedRun(null); haptic.tap(); skipRunStep(run); };
+    const finish = isBreak ? (
+      <RunAction icon="skip-forward" label={compact ? '건너뛰기' : '휴식 건너뛰기'}
+        a11y={isLongBreak ? '긴 휴식 건너뛰기' : '휴식 건너뛰기'} accent onPress={skip} />
+    ) : (
+      <RunAction icon="check" label="완료" a11y={run.name + ' 완료'} accent
+        onPress={() => { setExpandedRun(null); haptic.success(); finishRunStep(); }} />
+    );
+    // Short Pomodoro rests still belong to the same habit. Completing it would end the entire step.
+    const resting = run.phase === 'rest' && !isBreak;
+    const phase = paused ? '일시정지' : runPhaseLabel(run);
     return (
       <>
         {renderToday?.()}
-        <View style={[styles.bar, styles.runBar, condensed && styles.condensedOuter, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <View style={styles.line}>
-            <Icon name={leadIcon} size={16} color={paused ? colors.textMuted : colors.accentText} />
-            <Txt variant="smallStrong" numberOfLines={1} style={styles.text}>{headline}</Txt>
-            <RoutineClockText run={run} paused={paused} timed={timed} />
-          </View>
-          <Txt variant="meta" tone="muted" numberOfLines={1} tabular style={styles.status}>
-            {statusText}
-          </Txt>
-          <View style={styles.actions}>
-            {routinePauseAvailable() ? (
-              <RunAction
-                icon={paused ? 'play' : 'pause'} label={paused ? '재개' : '일시정지'} a11y={paused ? '루틴 다시 시작' : '루틴 일시정지'}
-                onPress={() => { haptic.tap(); toggleRoutinePause(paused); }} />
-            ) : null}
-            {!isBreak && hasNextStep ? (
-              <RunAction
-                icon="skip-forward" label="건너뛰기" a11y={`${run.name} 건너뛰기`}
-                onPress={() => { haptic.tap(); skipRunStep(run); }} />
-            ) : null}
-            {appRuns && otherOpenHabits.length > 0 ? (
-              <RunAction
-                icon="plus" label="이어서" a11y="다음 루틴 이어서 실행"
-                onPress={() => { haptic.tap(); setContinuing(true); }} />
-            ) : null}
-            {isBreak ? (
-              <RunAction
-                icon="skip-forward" label="휴식 건너뛰기" a11y={isLongBreak ? '긴 휴식 건너뛰기' : '휴식 건너뛰기'} accent
-                onPress={() => { haptic.tap(); skipRunStep(run); }} />
-            ) : (
-              <RunAction
-                icon="check" label="완료" a11y={run.name + ' 완료'} accent
-                onPress={() => { haptic.success(); finishRunStep(); }} />
-            )}
-            <RunAction
-              icon="square" label="종료" a11y="루틴 종료"
-              onPress={() => { haptic.tap(); setConfirmStop(true); }} />
-          </View>
+        <View style={[styles.bar, styles.runBar, condensed && styles.condensedOuter,
+          compact && styles.compactRun, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          {compact ? (
+            <View style={styles.compactLine}>
+              <View style={styles.headline}>
+                <Txt variant="smallStrong" numberOfLines={2}>{headline}</Txt>
+                <View style={styles.clockLine}>
+                  <RoutineClockText run={run} paused={paused} timed={timed} />
+                  <Txt variant="meta" tone="muted" tabular style={styles.phase}
+                    accessibilityLabel={phase || `루틴 전체 ${run.total}단계 중 ${run.index + 1}단계`}>
+                    {phase || `${run.index + 1}/${run.total}단계`}
+                  </Txt>
+                </View>
+              </View>
+              {resume ? (
+                <RunAction icon="play" label="재개" a11y="루틴 다시 시작" accent onPress={togglePause} />
+              ) : (
+                <>
+                  {canPause ? <IconButton name="pause" label="루틴 일시정지" onPress={togglePause} size={17} color={colors.textMuted} /> : null}
+                  {resting ? null : finish}
+                </>
+              )}
+              <Pressable accessibilityRole="button" accessibilityLabel="루틴 추가 동작" aria-expanded={expanded}
+                onPress={() => { haptic.tap(); setExpandedRun(expanded ? null : run.startedAt); }}
+                style={({ pressed }) => [styles.more, pressed && { backgroundColor: colors.surfaceMuted }]}>
+                <Icon name={expanded ? 'chevron-up' : 'more-horizontal'} size={18} color={colors.textMuted} />
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.line}>
+              <Icon name={leadIcon} size={16} color={paused ? colors.textMuted : colors.accentText} />
+              <Txt variant="smallStrong" numberOfLines={1} style={styles.text}>{headline}</Txt>
+              <RoutineClockText run={run} paused={paused} timed={timed} />
+            </View>
+          )}
+          {!compact || expanded ? (
+            <>
+              <Txt variant="meta" tone="muted" numberOfLines={compact ? 2 : 1} tabular style={!compact && styles.status}>
+                {statusText}
+              </Txt>
+              <View style={styles.actions}>
+                {!compact && canPause ? (
+                  <RunAction icon={paused ? 'play' : 'pause'} label={paused ? '재개' : '일시정지'}
+                    a11y={paused ? '루틴 다시 시작' : '루틴 일시정지'} onPress={togglePause} />
+                ) : null}
+                {!isBreak && hasNextStep ? (
+                  <RunAction icon="skip-forward" label="건너뛰기" a11y={`${run.name} 건너뛰기`} onPress={skip} />
+                ) : null}
+                {appRuns && otherOpenHabits.length > 0 ? (
+                  <RunAction icon="plus" label="이어서" a11y="다음 루틴 이어서 실행"
+                    onPress={() => { setExpandedRun(null); haptic.tap(); setContinuing(true); }} />
+                ) : null}
+                {!compact || resume || resting ? finish : null}
+                <RunAction icon="square" label="종료" a11y="루틴 종료"
+                  onPress={() => { setExpandedRun(null); haptic.tap(); setConfirmStop(true); }} />
+              </View>
+            </>
+          ) : null}
         </View>
         <Sheet visible={continuing} onClose={() => setContinuing(false)} title="다음 루틴 이어서 실행">
           <ScrollView style={{ maxHeight: 380 }}>
@@ -666,6 +701,12 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, flexShrink: 0,
   },
   text: { flex: 1 },
+  compactRun: { paddingTop: 6, paddingBottom: 6, paddingRight: space.xs },
+  compactLine: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  headline: { minWidth: 0, flex: 1, gap: 1 },
+  clockLine: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.sm, alignItems: 'center' },
+  phase: { flexShrink: 1 },
+  more: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill },
   runBar: { flexDirection: 'column', alignItems: 'stretch', gap: 2, paddingTop: space.sm, paddingBottom: 8 },
   line: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   // Under the name, past the icon (16 + gap).

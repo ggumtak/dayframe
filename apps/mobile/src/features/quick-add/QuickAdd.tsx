@@ -1,7 +1,7 @@
 import { router, useSegments } from 'expo-router';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, type StyleProp, StyleSheet,
+  BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, type StyleProp, StyleSheet,
   TextInput, type TextInputInstance, useWindowDimensions, View, type ViewStyle,
 } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeOut, ZoomIn } from 'react-native-reanimated';
@@ -1224,7 +1224,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       </Animated.View>
       <View style={{ flex: 1 }} pointerEvents="none" />
       <Animated.View
-        entering={reduced ? undefined : FadeInDown.duration(180)}
+        // Web entry effects hide the field at mount, so autoFocus would leave the cursor on +.
+        entering={reduced || Platform.OS === 'web' ? undefined : FadeInDown.duration(180)}
         style={[
           styles.bar,
           {

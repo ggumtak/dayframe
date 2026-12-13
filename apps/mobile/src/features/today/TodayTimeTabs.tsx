@@ -106,11 +106,13 @@ export function TodayTimeTabs({
       {onAdd ? (
         <Pressable
           accessibilityRole="button" accessibilityLabel="할 일 빠른 추가" accessibilityHint="길게 눌러 빠른 실행 메뉴 열기"
-          onPressIn={() => { openedMenu.current = false; }}
+          // A fast tap can end before the web press-in delay. Reset on contact so the
+          // previous hold only suppresses its own click, never the next tap.
+          onTouchStart={Platform.OS === 'web' ? () => { openedMenu.current = false; } : undefined}
           onPress={() => { haptic.light(); onAdd(); }}
           onLongPress={() => { openedMenu.current = true; haptic.medium(); onQuickMenu(); }}
           // Touch browsers otherwise send a click to the newly opened sheet's backdrop on release.
-          onTouchEnd={Platform.OS === 'web' ? (event) => { if (openedMenu.current) event.preventDefault(); } : undefined}
+          onTouchEnd={Platform.OS === 'web' ? (event) => { if (openedMenu.current && event.cancelable) event.preventDefault(); } : undefined}
           style={({ pressed }) => [styles.addTarget, condensed && styles.compactAddTarget, pressed && { opacity: 0.72 }]}>
           <View pointerEvents="none" style={[styles.addVisual, condensed && styles.compactAddVisual, { backgroundColor: colors.accent }]}>
             <Icon name="plus" size={23} color={colors.onAccent} />

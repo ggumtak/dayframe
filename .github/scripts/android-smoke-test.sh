@@ -366,6 +366,39 @@ if [[ "$upgrade" == true ]]; then
   python3 -u .github/scripts/android-upgrade-check.py after "$out" | tee "$out/upgrade-after.txt"
 fi
 
+# Production inline child, context menu and undo. Only mutations in the private test client are logged.
+checklist_dump() {
+  adb shell uiautomator dump /sdcard/checklist.xml > /dev/null
+  adb shell cat /sdcard/checklist.xml > "$out/checklist-$1.xml"
+}
+open_drag checklist || fail "Checklist sample did not mount."
+checklist_dump open
+read -r x y h left right < <(row_of "Checklist step 완료" "$out/checklist-open.xml") || fail "Missing child checkbox."
+adb shell input swipe "$x" "$y" "$(( right - 10 ))" "$y" 180
+if (( has_motionevent )) && adb shell input 2>&1 | grep -q 'CANCEL'; then
+  adb shell "input motionevent DOWN $x $y; input motionevent CANCEL $x $y"
+fi
+adb shell input swipe "$x" "$y" "$x" "$y" 800
+drag_expect checklist "open=true menu=true" "complete run=" "holding a child opens only its menu"
+checklist_dump menu
+adb exec-out screencap -p > "$out/checklist-menu.png"
+grep -q "이름 수정" "$out/checklist-menu.xml" && grep -q "세부 설정 열기" "$out/checklist-menu.xml" || fail "Missing child edit actions."
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+adb shell input tap "$x" "$y"
+drag_expect checklist "complete run=checklist key=child" "" "a tap checks the child"
+checklist_dump checked
+read -r ux uy _ _ _ < <(row_of "실행 취소" "$out/checklist-checked.xml") || fail "Missing child Undo."
+adb shell input tap "$ux" "$uy"
+drag_expect checklist "undo run=checklist key=child" "" "Undo restores the same child"
+checklist_dump restored
+read -r x y h _ _ < <(row_of "Checklist step 완료" "$out/checklist-restored.xml") || fail "Child did not return."
+adb shell input swipe "$x" "$y" "$x" "$(( y - 2 * h ))" 190
+drag_expect checklist "scroll run=checklist y=[1-9]" "" "swiping on a child scrolls the list"
+drag_lines | grep "run=checklist " > "$out/checklist.txt"
+[[ "$(grep -c 'complete run=' "$out/checklist.txt")" == 1 && "$(grep -c 'undo run=' "$out/checklist.txt")" == 1 ]] \
+  || fail "A gesture also completed another task."
+
 if (( ${#drag_failures[@]} )); then
   for failure in "${drag_failures[@]}"; do echo "::error::Drag check: $failure"; done
   exit 1

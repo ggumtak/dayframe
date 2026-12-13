@@ -5,6 +5,9 @@
 /** How long a finger must stay still before a row is picked up (Pan `activateAfterLongPress`, ms). */
 export const HOLD_DELAY_MS = 280;
 
+/** Let already queued finger-up events cancel a hold after a busy JS frame. */
+export const HOLD_INPUT_GRACE_MS = 16;
+
 /**
  * How far (dp) a finger may wander while it waits for the pick-up. Wider than Android's touch slop (8 dp, where Pan's own
  * `activateAfterLongPress` gives up): a real fingertip shifts a few dp while held, and the system's touch resampling

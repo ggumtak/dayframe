@@ -23,6 +23,12 @@ export default [
     { drag: { label: '할 일 빠른 추가', hold: 900, steps: 0, release: true } },
     { snap: 'open' }, tap('체크리스트'),
   ] },
+  // The next short tap after a hold must accept the first keystroke without tapping the field.
+  { name: 'daily-add-after-hold', path: '/', viewport: narrow, steps: [
+    { drag: { label: '할 일 빠른 추가', hold: 900, steps: 0, release: true } },
+    { press: 'Escape' }, { drag: { label: '할 일 빠른 추가', steps: 0, release: true } },
+    { press: 'k' }, { snap: 'typed' }, tap('입력 내용 지우기'),
+  ] },
   { name: 'weekly', path: '/upcoming', viewport: narrow },
   { name: 'daily-goal', path: '/focus', steps: [tap('더 보기'), { click: { text: '하루 집중 목표' } }] },
   { name: 'focus-narrow', path: '/focus', viewport: narrow },

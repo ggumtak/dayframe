@@ -185,6 +185,8 @@ export interface HabitDay {
   goalLabel: string;
   /** Quiet secondary metadata (`기상 후 · 25분 · 평일`) shown beneath the title when present. */
   metaLabel: string;
+  /** Keep disambiguation and set progress even when the time or schedule is redundant. */
+  essentialMeta: string;
   /** Only the standalone time bucket is redundant in a matching filter; keep twin and chain labels. */
   standaloneTime?: { group: Exclude<TodayTimeSlot, 'all'>; label: string };
   emoji?: string;
@@ -281,7 +283,7 @@ export function useHabitDays(
       const chainPart = meta?.after === WAKE
         ? '기상 후'
         : meta?.after && nameById.has(meta.after)
-          ? `↳ ${nameById.get(meta.after)}`
+          ? `${nameById.get(meta.after)} 후`
           : '';
       const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
       const totalSets = habitPlannedTotalSets(meta?.pomodoro);
@@ -314,7 +316,7 @@ export function useHabitDays(
       map.set(habit.id, {
         habit, date, settled, emoji, todayCount, ratio: Math.max(countRatio, setRatio),
         goalLabel,
-        metaLabel,
+        metaLabel, essentialMeta: [extraSetMeta, twinPart].filter(Boolean).join(' · '),
         standaloneTime: timePart && group !== 'anytime' ? { group, label: timePart } : undefined,
         countLabel: [metaLabel, goalLabel].filter(Boolean).join(' · '),
         weeklyGoalMet: weekly && progress >= habit.target_count, press, adjust, skip, readOnly,
@@ -345,8 +347,9 @@ export function useHabitDays(
  * Tapping the left checkbox checks in; tapping the body opens `/habit/[id]` (even on read-only future days); swiping
  * obeys the user's personal swipe actions.
  */
-export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAbove = false, filteredTime }: {
+export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAbove = false, filteredTime, compact, cue, inRun }: {
   day: HabitDay; isLast: boolean; hairlineAbove?: boolean; filteredTime?: Exclude<TodayTimeSlot, 'all'>;
+  compact?: boolean; cue?: '진행 중' | '다음'; inRun?: boolean;
 }) {
   const { colors, taskTitleFace } = useTheme();
   const rowBackground = useRowBackground();
@@ -366,10 +369,11 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
   ]);
   const { dragging, pressBlocked } = useSortableRow();
   const { habit, settled, todayCount, ratio, readOnly, goalLabel, standaloneTime } = day;
-  const metaLabel = standaloneTime && standaloneTime.group === filteredTime
+  const metaLabel = compact && (settled || cue === '진행 중') ? day.essentialMeta : standaloneTime && standaloneTime.group === filteredTime
     ? day.metaLabel.slice(0, -standaloneTime.label.length).replace(/ · $/, '')
     : day.metaLabel;
   const showPartial = !settled && !readOnly && ratio > 0;
+  const checked = settled ? true : todayCount > 0 ? 'mixed' : false;
   const swipe = useRef<SwipeableMethods>(null);
   const swipeToken = useMemo(() => ({ close: () => swipe.current?.close() }), []);
   const swipeActionLock = useRef(false);
@@ -451,18 +455,20 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
   const partialFillHeight = Math.max(3, Math.round(ROW_CHECK_INNER * Math.min(1, ratio)));
 
   const row = (
-    <View style={[styles.listRow, { backgroundColor: rowBackground }]}>
+    <View style={[styles.listRow, { backgroundColor: cue ? colors.accentSoft : rowBackground }]}>
+      {cue ? <View pointerEvents="none" style={[styles.cueRail, { backgroundColor: colors.accent }]} /> : null}
       <Pressable
         accessibilityRole="checkbox"
         accessibilityLabel={readOnly ? habit.name : checkInLabel(habit, settled, day.weeklyGoalMet)}
-        accessibilityState={{ checked: settled ? true : todayCount > 0 ? 'mixed' : false, disabled: readOnly }}
+        aria-checked={checked} accessibilityState={{ checked, disabled: readOnly }}
+        accessibilityHint={[cue, goalLabel].filter(Boolean).join(' · ') || undefined}
         disabled={readOnly}
         hitSlop={CHECK_HIT_SLOP}
         onPressIn={() => closeOtherOpenSwipe(swipeToken)}
         onPress={() => {
           if (!pressBlocked()) day.press();
         }}
-        style={({ pressed }) => [styles.listCheck, pressed && !readOnly && { backgroundColor: colors.surfaceMuted }]}>
+        style={({ pressed }) => [styles.listCheck, compact && styles.compactCheck, pressed && !readOnly && { backgroundColor: colors.surfaceMuted }]}>
         <View style={[styles.listMark, readOnly && styles.readOnly]}>
           <View
             style={[
@@ -502,6 +508,7 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
           }}
           style={({ pressed }) => [
             styles.listBody,
+            compact && styles.compactBody,
             readOnly && { paddingRight: space.lg },
             pressed && { backgroundColor: colors.surfaceMuted },
           ]}>
@@ -514,10 +521,11 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
                   </Text>
                 ) : null}
                 <Text
-                  numberOfLines={1}
+                  numberOfLines={compact ? 2 : 1}
                   style={[
                     type.taskTitle as TextStyle, taskTitleFace, styles.listTitle,
-                    { color: settled || readOnly ? colors.textFaint : colors.text },
+                    { color: settled || readOnly ? (compact ? colors.textMuted : colors.textFaint) : colors.text },
+                    cue && styles.cueTitle,
                     settled && { textDecorationLine: 'line-through' },
                   ]}>
                   {habit.name}
@@ -533,16 +541,20 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
                 </Txt>
               ) : null}
             </View>
-            {metaLabel ? (
-              <Txt variant="meta" tone="faint" numberOfLines={1}>{metaLabel}</Txt>
+            {cue || metaLabel ? (
+              <Txt variant="meta" tone={compact ? 'muted' : 'faint'} numberOfLines={1}>
+                {cue ? <Txt variant="metaStrong" tone="accent">{cue}</Txt> : null}
+                {cue && metaLabel ? ' · ' : ''}
+                {metaLabel}
+              </Txt>
             ) : null}
           </View>
         </Pressable>
-        {!readOnly ? (
+        {!readOnly && !inRun ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${habit.name} 단일 시작`}
-            hitSlop={6}
+            hitSlop={compact ? 0 : 6}
             onPressIn={() => closeOtherOpenSwipe(swipeToken)}
             onPress={() => {
               if (pressBlocked()) return;
@@ -555,12 +567,13 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
             }}
             style={({ pressed }) => [
               styles.singleStartBtn,
+              compact && styles.compactStart,
               {
                 borderColor: colors.border,
                 backgroundColor: pressed ? colors.surfaceMuted : 'transparent',
               },
             ]}>
-            <Icon name="play" size={11} color={settled ? colors.textFaint : colors.accentText} />
+            <Icon name="play" size={compact ? 14 : 11} color={settled ? colors.textFaint : compact && !cue ? colors.textMuted : colors.accentText} />
           </Pressable>
         ) : null}
       </View>
@@ -699,6 +712,11 @@ const styles = StyleSheet.create({
   expand: { flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 44 },
   row: { flexDirection: 'row', flexWrap: 'wrap', rowGap: space.lg, paddingHorizontal: space.sm, paddingTop: 4, paddingBottom: space.sm },
   listRow: { flexDirection: 'row', alignItems: 'center' },
+  cueRail: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3 },
+  cueTitle: { fontWeight: '700' },
+  compactCheck: { paddingLeft: 12, paddingRight: 8 },
+  compactBody: { paddingVertical: 6 },
+  compactStart: { width: 44, height: 44, marginLeft: 0, marginRight: 0, borderWidth: 0 },
   listCheck: { paddingLeft: space.lg, paddingRight: space.md, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
   listMark: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center' },
   listCheckbox: {

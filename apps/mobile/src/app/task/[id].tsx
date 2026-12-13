@@ -8,7 +8,8 @@ import {
 import { ScrollView as GestureScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Checkbox } from '@/components/Checkbox';
+import { Checkbox, CheckMark } from '@/components/Checkbox';
+import { SubtaskCheck } from '@/components/SubtaskCheck';
 import { SortableHandle, SortableList, SortScrollContext, useSortableRow, useSortScroll } from '@/components/SortableList';
 import {
   Button, Chip, Divider, EmptyState, Icon, IconButton, type IconName, Loading, ProgressBar, Row, safeBack, Screen, SectionCard, Sheet, Txt,
@@ -181,25 +182,19 @@ function shortStamp(iso: string, zone: string): string {
   return `${dt.year}.${String(dt.month).padStart(2, '0')}.${String(dt.day).padStart(2, '0')}`;
 }
 
-/**
- * One open subtask on its parent's screen: a tap renames it in place, ⋯ (or a long press) opens SubtaskMenu, the check
- * or a left-to-right swipe completes it, right-to-left shows [삭제] (acting only on a tap). Never deleted by a long
- * press. In the sortable list the long press belongs to the list (hold = menu, hold and move = reorder), so
- * `onLongPress` is left out there.
- */
+/** The title and the square are a single target. A drag or a held release belongs to SortableList. */
 const InlineSubtaskRow = memo(function InlineSubtaskRow({
   sub,
   timeFormat,
   dayStartHour,
   editing,
   draftTitle,
-  onStartEdit,
   onChangeDraft,
   onCommitEdit,
   onComplete,
   onDelete,
   onMenu,
-  onLongPress,
+  listOwnsHold,
   showHandle,
 }: {
   sub: Task;
@@ -209,17 +204,16 @@ const InlineSubtaskRow = memo(function InlineSubtaskRow({
   showHandle?: boolean;
   editing: boolean;
   draftTitle: string;
-  onStartEdit: () => void;
   onChangeDraft: (next: string) => void;
   onCommitEdit: (focusNext: boolean) => void;
   onComplete: () => void;
   onDelete: () => void;
   onMenu: () => void;
-  onLongPress?: () => void;
+  listOwnsHold: boolean;
 }) {
   const { colors, taskTitleFace } = useTheme();
   const resting = useRowBackground();
-  const { dragging, pressBlocked } = useSortableRow();
+  const { dragging } = useSortableRow();
   const [checked, setChecked] = useState(false);
   const subDue = formatDue(sub, timeFormat, dayStartHour);
   const subDuration = sub.duration_minutes ? formatDurationMinutes(sub.duration_minutes) : null;
@@ -235,17 +229,11 @@ const InlineSubtaskRow = memo(function InlineSubtaskRow({
   };
 
   return (
-    <SwipeDeleteRow
-      enabled={!editing && !dragging} label={sub.title + ' 삭제'} onDelete={onDelete}
-      onSwipeRight={handleCheck} rightLabel="완료" rightIcon="check">
-      <View style={[styles.subRow, { backgroundColor: resting }]}>
-        <Checkbox
-          checked={checked} size={18} priority={sub.priority} label={sub.title + ' 완료'}
-          onPress={() => {
-            if (!pressBlocked()) handleCheck();
-          }} />
-        <View style={[styles.subRowBody, { borderBottomColor: colors.border }]}>
-          {editing ? (
+    <SwipeDeleteRow enabled={!editing && !dragging} label={sub.title + ' 삭제'} onDelete={onDelete}>
+      <View style={[styles.subRow, { backgroundColor: resting, borderBottomColor: colors.border }]}>
+        {editing ? (
+          <View style={styles.subTitleTouch}>
+            <Checkbox checked={checked} size={18} priority={sub.priority} label={sub.title + ' 완료'} onPress={handleCheck} />
             <TextInput
               autoFocus
               value={draftTitle}
@@ -257,19 +245,13 @@ const InlineSubtaskRow = memo(function InlineSubtaskRow({
               maxLength={500}
               accessibilityLabel={sub.title + ' 제목 수정'}
               style={[type.taskTitle, taskTitleFace, styles.subInlineInput, { color: colors.text }]} />
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={sub.title + ' 이름 수정'}
-              onPress={() => {
-                if (!pressBlocked()) onStartEdit();
-              }}
-              onLongPress={onLongPress ? () => {
-                haptic.medium();
-                onLongPress();
-              } : undefined}
-              delayLongPress={350}
-              style={({ pressed }) => [styles.subTitleTouch, { opacity: pressed ? 0.65 : 1 }]}>
+          </View>
+        ) : (
+          <SubtaskCheck
+            label={sub.title + ' 완료'} checked={checked} onToggle={handleCheck} onMenu={onMenu} listOwnsHold={listOwnsHold}
+            style={({ pressed }) => [styles.subTitleTouch, pressed && { opacity: 0.65 }]}>
+            <CheckMark checked={checked} size={18} priority={sub.priority} />
+            <View style={{ flex: 1, gap: 2 }}>
               <Txt variant="taskTitle" numberOfLines={3} style={checked ? { color: colors.textFaint, textDecorationLine: 'line-through' } : undefined}>
                 <PriorityMark priority={sub.priority} muted={checked} />
                 {sub.title}
@@ -279,23 +261,23 @@ const InlineSubtaskRow = memo(function InlineSubtaskRow({
                   {subMeta}
                 </Txt>
               ) : null}
-            </Pressable>
-          )}
-          {showHandle && !editing ? (
-            <SortableHandle>
-              <View accessibilityLabel={sub.title + ' 순서 바꾸기'} style={styles.handle}>
-                <Icon name="menu" size={16} color={colors.textFaint} />
-              </View>
-            </SortableHandle>
-          ) : null}
-          <IconButton
-            name="more-horizontal"
-            label={sub.title + ' 하위 작업 메뉴'}
-            size={17}
-            color={colors.textFaint}
-            onPress={onMenu}
-            style={{ width: 32, height: 32 }} />
-        </View>
+            </View>
+          </SubtaskCheck>
+        )}
+        {showHandle && !editing ? (
+          <SortableHandle>
+            <View accessibilityLabel={sub.title + ' 순서 바꾸기'} style={styles.handle}>
+              <Icon name="menu" size={16} color={colors.textFaint} />
+            </View>
+          </SortableHandle>
+        ) : null}
+        <IconButton
+          name="more-horizontal"
+          label={sub.title + ' 하위 작업 메뉴'}
+          size={17}
+          color={colors.textFaint}
+          onPress={onMenu}
+          style={{ width: 36, height: 40 }} />
       </View>
     </SwipeDeleteRow>
   );
@@ -1162,13 +1144,12 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                     editing={editingSubId === sub.id}
                     draftTitle={editingSubTitle}
                     showHandle={sortable && subtasks.length > 1}
-                    onStartEdit={() => startInlineSubtaskEdit(sub)}
                     onChangeDraft={changeSubDraft}
                     onCommitEdit={(focusNext) => commitInlineSubtaskEdit(sub, focusNext)}
                     onComplete={() => flow.complete(sub)}
                     onDelete={() => flow.remove(sub)}
                     onMenu={() => openSubtaskMenu(sub)}
-                    onLongPress={sortable ? undefined : () => openSubtaskMenu(sub)} />
+                    listOwnsHold={sortable} />
                 )} />
             ) : null}
 
@@ -1229,27 +1210,18 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                   </Txt>
                 </Pressable>
                 {showCompletedSubs ? completedSubtasks.map((sub, index) => (
-                  <View key={sub.id} style={styles.completedSubRow}>
-                    <Checkbox
-                      checked done size={18} priority={sub.priority}
-                      onPress={() => {
-                        haptic.tap();
-                        flow.reopen(sub);
-                      }}
-                      label={sub.title + ' 완료 취소'} />
-                    <View
-                      style={[
-                        styles.completedSubBody,
-                        { borderBottomColor: colors.border },
-                        index === completedSubtasks.length - 1 && { borderBottomWidth: 0 },
-                      ]}>
+                  <View key={sub.id} style={[styles.subRow, { borderBottomColor: colors.border },
+                    index === completedSubtasks.length - 1 && { borderBottomWidth: 0 }]}>
+                    <SubtaskCheck checked label={sub.title + ' 완료 취소'} onToggle={() => flow.reopen(sub)}
+                      onMenu={() => openSubtaskMenu(sub)} style={({ pressed }) => [styles.subTitleTouch, pressed && { opacity: 0.65 }]}>
+                      <CheckMark checked done size={18} priority={sub.priority} />
                       <Text numberOfLines={2} style={[type.taskTitle as TextStyle, taskTitleFace, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
                         {sub.title}
                       </Text>
-                      <IconButton
-                        name="more-horizontal" label={sub.title + ' 하위 작업 메뉴'} size={16} color={colors.textFaint}
-                        onPress={() => openSubtaskMenu(sub)} style={{ width: 32, height: 32 }} />
-                    </View>
+                    </SubtaskCheck>
+                    <IconButton
+                      name="more-horizontal" label={sub.title + ' 하위 작업 메뉴'} size={16} color={colors.textFaint}
+                      onPress={() => openSubtaskMenu(sub)} style={{ width: 36, height: 40 }} />
                   </View>
                 )) : null}
               </View>
@@ -1504,7 +1476,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
         ) : null}
       </Sheet>
       {sheet === 'breakdown' ? <AiBreakdownSheet task={task} visible onClose={() => setSheet(null)} /> : null}
-      <SubtaskMenu task={subtaskMenu} onClose={() => setSubtaskMenu(null)} />
+      <SubtaskMenu task={subtaskMenu} onClose={() => setSubtaskMenu(null)} onRename={startInlineSubtaskEdit} />
     </Screen>
   );
 }
@@ -1555,12 +1527,14 @@ const styles = StyleSheet.create({
   subCard: { marginTop: space.xs },
   subtaskHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 38 },
   progressWrap: { paddingHorizontal: space.lg, paddingBottom: space.xs },
-  subRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg },
-  subRowBody: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingRight: space.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 44,
+  subRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, paddingRight: space.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  subTitleTouch: { flex: 1, gap: 2, justifyContent: 'center' },
+  subTitleTouch: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', gap: space.md,
+    minHeight: 48, paddingVertical: 8, paddingLeft: space.lg,
+  },
   subInlineInput: { flex: 1, paddingVertical: 0, paddingHorizontal: 0 },
   handle: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   inlineAdd: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg, paddingRight: space.md, minHeight: 44 },
@@ -1571,11 +1545,6 @@ const styles = StyleSheet.create({
   },
   completedWrap: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: space.xs },
   completedToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, paddingVertical: space.sm },
-  completedSubRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg },
-  completedSubBody: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 6, paddingRight: space.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
   allDoneCard: {
     flexDirection: 'row', alignItems: 'center', gap: space.sm,
     marginHorizontal: CARD_INSET, marginTop: space.sm,
