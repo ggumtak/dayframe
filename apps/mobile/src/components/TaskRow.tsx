@@ -393,8 +393,6 @@ export const TaskRow = memo(function TaskRow({
   const subtaskTone = subtasksExpanded ? colors.textMuted : colors.textFaint;
   const { column, widthClass } = useLayout();
   const phoneToday = today && widthClass === 'compact';
-  // Keep the existing Comfortable option and checkbox targets; reclaim decorative row padding first.
-  const trimRow = phoneToday && prefs.density === 'default' ? 3 : 0;
   // Keep a whole title line on small screens when the trailing controls would take most of it.
   const cue = phoneToday && !!badge;
   const lead = today && !phoneToday && !!badge;
@@ -415,8 +413,13 @@ export const TaskRow = memo(function TaskRow({
   const hasTodayEnd = badge || isMit || isEvening || !!task.recurrence_rule || subtaskCount > 0 || !!todayTrail;
   const duration = (lead || cue) && task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;
   const trail = todayTrail && (duration ? todayTrail.text + ' · ' + duration : todayTrail.text);
+  // Move 2 dp from each outer inset between the title and its controls. This keeps the row
+  // height while preventing a tap on the title's lower edge from hitting progress or time.
+  const stackedControls = phoneToday && stackDetails && !inlineSubtask && (subtaskCount > 0 || !!todayTrail?.canSchedule);
+  const trimRow = (phoneToday && prefs.density === 'default' ? 3 : 0) + (stackedControls ? 2 : 0);
+  const alignTime = lead || stackedControls;
   const details = today && hasTodayEnd ? (
-    <View style={[styles.todayEnd, stackDetails && styles.stackedEnd, lead && styles.leadEnd]}>
+    <View style={[styles.todayEnd, stackDetails && styles.stackedEnd, alignTime && styles.leadEnd]}>
       {badge || isMit || isEvening ? (
         <View style={styles.todayBadges}>
           {badge ? (
@@ -463,7 +466,7 @@ export const TaskRow = memo(function TaskRow({
               haptic.tap();
               onSchedule(task);
             }}
-            style={({ pressed }) => [styles.todayTrailPress, lead && styles.leadTime, { opacity: pressed ? 0.6 : 1 }]}>
+            style={({ pressed }) => [styles.todayTrailPress, alignTime && styles.leadTime, { opacity: pressed ? 0.6 : 1 }]}>
             <Text numberOfLines={1} style={[(lead ? type.smallStrong : type.small) as TextStyle, styles.tabular, styles.todayTrail, { color: todayTrail.color }]}>
               {trail}
             </Text>
@@ -487,6 +490,7 @@ export const TaskRow = memo(function TaskRow({
       style={[
         styles.body,
         stackDetails ? styles.todayStack : styles.todayBody,
+        stackedControls && styles.phoneControlStack,
         lead && styles.lead,
         phoneToday && styles.phoneTodayBody,
         {
@@ -791,6 +795,7 @@ const styles = StyleSheet.create({
   phoneStackTitle: { width: '100%' },
   todayBody: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   todayStack: { gap: 4, alignItems: 'flex-start' },
+  phoneControlStack: { gap: 8 },
   lead: { gap: 5, paddingRight: space.xl },
   leadPanel: { position: 'absolute', left: 6, right: 6, top: 0, bottom: 0, borderRadius: 12 },
   leadTime: { marginLeft: 'auto' },

@@ -52,6 +52,13 @@ grep -q "DAYFRAME_SELF_CHECK ok" "$out/logcat.txt" || fail "The on-device self-c
 adb shell pidof "$package" > /dev/null || fail "The app is no longer running."
 grep -q 'text="Dayframe"' "$out/window.xml" || fail "The sign-in screen is not showing."
 
+# Separate first launch from the later interaction sample. Runner timing is diagnostic only.
+report_frames() {
+  adb shell dumpsys gfxinfo "$package" framestats > "$out/$1-frames.txt" || return 0
+  grep -E 'Total frames rendered:|Janky frames:|95th percentile:' "$out/$1-frames.txt" | head -3 | sed "s/^/$1 /" || true
+}
+report_frames launch
+
 # One interaction end to end: switching to sign-up must re-render the form.
 bounds="$(grep -o 'content-desc="계정 만들기로 전환"[^>]*bounds="[^"]*"' "$out/window.xml" | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)"
 [[ -n "$bounds" ]] || fail "The sign-up toggle is missing from the screen."
@@ -374,9 +381,11 @@ checklist_dump() {
 open_drag checklist || fail "Checklist sample did not mount."
 checklist_dump open
 read -r x y h left right < <(row_of "Checklist step 완료" "$out/checklist-open.xml") || fail "Missing child checkbox."
+adb shell dumpsys gfxinfo "$package" reset > /dev/null
 adb shell input swipe "$x" "$y" "$(( right - 10 ))" "$y" 180
 if (( has_motionevent )) && adb shell input 2>&1 | grep -q 'CANCEL'; then
   adb shell "input motionevent DOWN $x $y; input motionevent CANCEL $x $y"
+  echo "Checklist touch cancel sent."
 fi
 adb shell input swipe "$x" "$y" "$x" "$y" 800
 drag_expect checklist "open=true menu=true" "complete run=" "holding a child opens only its menu"
@@ -398,6 +407,7 @@ drag_expect checklist "scroll run=checklist y=[1-9]" "" "swiping on a child scro
 drag_lines | grep "run=checklist " > "$out/checklist.txt"
 [[ "$(grep -c 'complete run=' "$out/checklist.txt")" == 1 && "$(grep -c 'undo run=' "$out/checklist.txt")" == 1 ]] \
   || fail "A gesture also completed another task."
+report_frames checklist
 
 if (( ${#drag_failures[@]} )); then
   for failure in "${drag_failures[@]}"; do echo "::error::Drag check: $failure"; done

@@ -118,8 +118,9 @@ async function runStep(page, step) {
     // Horizontal drag from the first visible match (text or accessibility label), e.g. a task row's swipe actions.
     // The finger stays down unless `release` is set, so the shot shows the row mid-swipe.
     // `hold` keeps the finger still first (ms), for lists that pick a row up on a long press.
-    const { text, label, dx = 0, dy = 0, steps = 12, release = false, hold = 0 } = step.drag;
-    const target = label !== undefined ? page.locator(`[aria-label="${label.replaceAll('"', '\\"')}"]`) : page.getByText(text);
+    const { text, label, within, dx = 0, dy = 0, steps = 12, release = false, hold = 0 } = step.drag;
+    const scope = within ? page.getByRole('button', { name: within, exact: true }) : page;
+    const target = label !== undefined ? scope.locator(`[aria-label="${label.replaceAll('"', '\\"')}"]`) : scope.getByText(text);
     const box = await visible(target).boundingBox({ timeout: 5000 });
     if (!box) throw new Error('drag target has no box');
     const width = page.viewportSize()?.width ?? VIEWPORT.width;
@@ -240,6 +241,12 @@ async function takeShot(browser, baseUrl, shot, options) {
     });
 
     const page = await context.newPage();
+    // Keep a timed row current whatever time of day the preview runs.
+    if (shot.atTask) {
+      const due = api.db.tasks.find((task) => task.id === shot.atTask)?.due_at;
+      if (!due) throw new Error('The preview task has no due time');
+      await page.clock.setFixedTime(new Date(due));
+    }
     const inflight = new Set();
     page.on('request', (r) => inflight.add(r));
     page.on('requestfinished', (r) => inflight.delete(r));
