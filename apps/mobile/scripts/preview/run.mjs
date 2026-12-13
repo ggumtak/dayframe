@@ -91,6 +91,7 @@ async function settle(page, inflight) {
 
 async function runStep(page, step) {
   const visible = (locator) => locator.filter({ visible: true }).first();
+  if (step.expectText !== undefined) return visible(page.getByText(step.expectText, { exact: true })).waitFor({ timeout: 3000 });
   if (step.click?.text !== undefined) return visible(page.getByText(step.click.text)).click({ timeout: 5000 });
   if (step.click?.label !== undefined) {
     return visible(page.locator(`[aria-label="${step.click.label.replaceAll('"', '\\"')}"]`)).click({ timeout: 5000 });

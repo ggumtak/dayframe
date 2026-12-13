@@ -199,6 +199,10 @@ export const TaskRow = memo(function TaskRow({
    * deselect the task that was just selected.
    */
   const longPressed = useRef(false);
+  // On web, releasing a hold can remount the list before the synthetic click.
+  // Only the selected row got a pointer-down. A different row may now be under the finger.
+  const selectionPointer = useRef(false);
+  const trackSelection = Platform.OS === 'web' && selectable;
 
   // Entering selection (or a drag starting) with the row swiped open puts it back first.
   const swipeOff = !swipeEnabled || !!selectable || sortable.dragging;
@@ -673,17 +677,22 @@ export const TaskRow = memo(function TaskRow({
           accessibilityLabel={taskA11yLabel(task.title, task.priority)
             + (badge ? ', ' + badge + ' 할 일' : '') + (isMit ? ', 오늘의 핵심' : '') + (isEvening ? ', 오늘 저녁' : '')}
           accessibilityHint={selectable ? '눌러서 선택 또는 해제' : '눌러서 자세히 보기'}
+          onPointerDown={trackSelection ? () => { selectionPointer.current = true; } : undefined}
+          onPointerCancel={trackSelection ? () => { selectionPointer.current = false; } : undefined}
           onPressIn={() => {
             longPressed.current = false;
             closeOtherOpenSwipe(swipeToken);
           }}
-          onPress={() => {
+          onPress={({ nativeEvent }) => {
             if (longPressed.current) {
               longPressed.current = false;
               return;
             }
             if (sortable.pressBlocked() || finishing.current || checked) return;
             if (selectable && onToggleSelect) {
+              // Keyboard and assistive activations have a click count of zero.
+              if (trackSelection && nativeEvent && 'detail' in nativeEvent && nativeEvent.detail && !selectionPointer.current) return;
+              selectionPointer.current = false;
               haptic.tap();
               onToggleSelect(task);
               return;

@@ -13,6 +13,20 @@ export default [
   { name: 'daily-view-picker-narrow', path: '/', viewport: narrow, steps: [...chooseView('타임라인'), tap('할 일 보기 변경')] },
   { name: 'daily-matrix', path: '/', steps: chooseView('매트릭스') },
   { name: 'daily-list', path: '/', steps: [...chooseView('타임라인'), ...chooseView('목록')] },
+  // A long press remounts the list and expands overdue tasks. Its click must not select a second row.
+  { name: 'daily-selection-release', path: '/', steps: [
+    { drag: { text: '디자인 리뷰 피드백 정리', hold: 800, steps: 0, release: true } },
+    { expectText: '1개 선택됨' },
+    { drag: { text: '우유랑 계란 사기', steps: 0, release: true } },
+    { expectText: '2개 선택됨' },
+  ] },
+  { name: 'daily-subtask', path: '/', steps: [
+    tap('하위 작업 1/3 펼치기'),
+    { drag: { text: '우선순위 붙이기', steps: 0, release: true } },
+    { snap: 'checked' }, tap('실행 취소'),
+    { drag: { text: '우선순위 붙이기', hold: 800, steps: 0, release: true } },
+    { expectText: '이름 수정' }, { expectText: '세부 설정 열기' },
+  ] },
   { name: 'daily-add', path: '/', steps: quickAdd },
   { name: 'daily-add-narrow', path: '/', viewport: narrow, steps: quickAdd },
   { name: 'daily-evening-add', path: '/', viewport: narrow, steps: [{ click: { text: '저녁' } }, tap('할 일 빠른 추가')] },
