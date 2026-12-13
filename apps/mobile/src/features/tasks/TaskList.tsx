@@ -1,3 +1,4 @@
+import { useLayout } from '@/lib/layoutContext';
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -300,6 +301,8 @@ export function useTaskRowRenderers({
   onSurface, focusedTaskId, variant, badge, inSortable,
 }: TaskRowRendererProps) {
   const { colors, taskTitleFace } = useTheme();
+  const { widthClass } = useLayout();
+  const phoneToday = variant === 'today' && widthClass === 'compact';
   const selection = useContext(TaskSelectionContext);
   const selectedIds = selectedProp !== undefined ? selectedProp : selection?.selectedIds ?? null;
   const onToggleSelect = toggleProp ?? selection?.toggle;
@@ -365,7 +368,7 @@ export function useTaskRowRenderers({
     const doneSubtasks = completedChildren.get(task.id) ?? [];
     const collapseDone = doneSubtasks.length > 2 && !expandedDone.has(task.id);
     return (
-      <View style={{ marginLeft: 28, borderLeftWidth: 1.5, borderLeftColor: colors.border }}>
+      <View style={{ marginLeft: phoneToday ? 20 : 28, borderLeftWidth: 1.5, borderLeftColor: colors.border }}>
         {openSubtasks.map((child) => (
           <View key={child.id}>{renderRow(child, false, true)}</View>
         ))}

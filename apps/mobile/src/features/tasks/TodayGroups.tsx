@@ -18,9 +18,10 @@ import { dayQuickAddDefaults, INBOX_GROUP, type TodayGroup } from './todayList';
  */
 const GroupSection = memo(function GroupSection({
   group, model, folded, selectedIds, onToggleSelect, focusedTaskId, todayIso, dayIso, isToday = true, hideDate,
-  onOrderChange, badge,
+  onOrderChange, badge, condensed = false,
 }: {
   group: TodayGroup;
+  condensed?: boolean;
   badge?: import('@/features/tasks/todayList').TodayBadge | null;
   model: TaskListModel;
   folded: boolean;
@@ -88,7 +89,7 @@ const GroupSection = memo(function GroupSection({
   );
 
   return (
-    <SectionCard header={header} folded={folded}>
+    <SectionCard header={header} folded={folded} style={condensed && styles.condensedCard}>
       {folded ? null : (
         <TaskRows
           model={model} tasks={rows} hideDate={hideDate} hideProject={!!group.hideProject} onOrderChange={onOrderChange} variant="today"
@@ -100,6 +101,7 @@ const GroupSection = memo(function GroupSection({
 
 interface TodayGroupsProps {
   groups: TodayGroup[];
+  condensed?: boolean;
   selectedIds: Set<string> | null;
   onToggleSelect: (task: Task) => void;
   onStartSelect: (task: Task) => void;
@@ -116,17 +118,17 @@ interface TodayGroupsProps {
 }
 
 function TodayGroupsContent({
-  groups, model, selectedIds, onToggleSelect, focusedTaskId, todayIso, dayIso, isToday, hideDate, onOrderChange, badge,
+  groups, model, selectedIds, onToggleSelect, focusedTaskId, todayIso, dayIso, isToday, hideDate, onOrderChange, badge, condensed,
 }: Omit<TodayGroupsProps, 'onStartSelect' | 'model'> & { model: TaskListModel }) {
   const folded = useTodayFoldedGroups(todayIso);
   return (
-    <View style={styles.list}>
+    <View style={[styles.list, condensed && styles.condensedList]}>
       {groups.map((group) => (
         <GroupSection
           key={group.key} group={group} model={model} folded={!selectedIds && folded.has(group.key)}
           selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId}
           todayIso={todayIso} dayIso={dayIso} isToday={isToday} hideDate={hideDate}
-          onOrderChange={onOrderChange} badge={badge} />
+          onOrderChange={onOrderChange} badge={badge} condensed={condensed} />
       ))}
     </View>
   );
@@ -156,6 +158,8 @@ export const TodayGroups = memo(function TodayGroups(props: TodayGroupsProps) {
 });
 
 const styles = StyleSheet.create({
+  condensedCard: { marginHorizontal: space.sm, paddingBottom: 6 },
+  condensedList: { gap: 6 },
   list: { gap: CARD_GAP },
   headerRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.lg, paddingRight: space.sm, minHeight: 34 },
   headerToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34, minWidth: 0 },

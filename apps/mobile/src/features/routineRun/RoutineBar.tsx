@@ -126,7 +126,7 @@ function RunAction({ icon, label, a11y, accent = false, onPress }: {
  * routine-lock mode (방해금지 · 앱 차단 유지) is actively holding. While a run is going it shows the routine, its live
  * clock, 일시정지, 건너뛰기, 이어서, 완료 and 종료 (with confirmation).
  */
-export function RoutineBar({ wake = true }: { wake?: boolean }) {
+export function RoutineBar({ wake = true, condensed = false }: { wake?: boolean; condensed?: boolean }) {
   const { colors } = useTheme();
   const run = useRoutineRun();
   const { habits, pendingCount, todayKey } = useRoutineBarData();
@@ -269,7 +269,7 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
     // status is cut to a few letters at 360 dp. 완료/휴식 건너뛰기 is outlined: the FAB stays the screen's one filled button.
     return (
       <>
-        <View style={[styles.bar, styles.runBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <View style={[styles.bar, styles.runBar, condensed && styles.condensedOuter, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.line}>
             <Icon name={leadIcon} size={16} color={paused ? colors.textMuted : colors.accentText} />
             <Txt variant="smallStrong" numberOfLines={1} style={styles.text}>{headline}</Txt>
@@ -379,6 +379,7 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
       onPress={openFocusBlock}
       style={({ pressed }) => [
         hasIdleLaunch ? styles.lockCue : styles.bar,
+        !hasIdleLaunch && condensed && styles.condensedOuter,
         !hasIdleLaunch && { backgroundColor: colors.surface, borderColor: colors.border },
         pressed && { opacity: 0.7 },
       ]}>
@@ -391,7 +392,7 @@ export function RoutineBar({ wake = true }: { wake?: boolean }) {
   return (
     <>
       {hasIdleLaunch ? (
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <View style={[styles.card, condensed && styles.condensedOuter, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {wakeOpen ? (
             <View style={[styles.barInner, styles.splitBar]}>
               <Pressable
@@ -623,6 +624,7 @@ const styles = StyleSheet.create({
     marginHorizontal: CARD_INSET, marginBottom: CARD_GAP, paddingHorizontal: space.md, paddingVertical: 6,
     borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth,
   },
+  condensedOuter: { marginHorizontal: space.sm, marginBottom: 6 },
   barInner: {
     flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44,
     paddingHorizontal: space.md, paddingVertical: 6,

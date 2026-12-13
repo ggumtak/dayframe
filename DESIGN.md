@@ -82,7 +82,9 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   row. 10 dp of padding above the first row and below the last keeps square rows clear of the corners. Inside a card,
   rows paint `surface` at rest (`useRowBackground` / `useOnCard`).
 - **할 일** (route `index`, one day at a time, today on every start and after the day rolls over): (today, when open)
-  routine bar · (today only) 지난 일 card (a 40 dp folding header with 일정 분산 and 모두 오늘로) · one
+  phone list mode reduces calendar and card spacing, trims the nested-list indent, and gives long titles more width without
+  reducing title type or removing controls. Wider tablet panes, the timeline, and the matrix keep their own layouts.
+  The list starts with the routine bar · (today only) 지난 일 card (a 40 dp folding header with 일정 분산 and 모두 오늘로) · one
   sortable list card (habit rows share the same drag order) · 습관 card (above or
   below, by setting) · 완료 card (what was completed that day). A day ahead shows its habits faint and not checkable; a
   past day checks them in for that date. 출근 / 쉬는 날 of any date = what was set for it, else the usual week (설정 → 할 일 ·

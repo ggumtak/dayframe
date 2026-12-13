@@ -12,7 +12,7 @@ import { type TodayView, VIEW_LABELS } from './TodayMenu';
 const CIRCUMFERENCE = 2 * Math.PI * 18;
 
 /** A whole-day total stays stable while filtering time slots. The matrix has its own multi-day scope. */
-export function DayOverview({ view, views, onView, dayLabel, remaining, done, estimatedMinutes, previews, onOverview }: {
+export function DayOverview({ view, views, onView, dayLabel, remaining, done, estimatedMinutes, previews, onOverview, condensed = false }: {
   view: TodayView;
   views: readonly TodayView[];
   onView: (view: TodayView) => void;
@@ -22,6 +22,7 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
   estimatedMinutes: number;
   previews: number;
   onOverview?: () => void;
+  condensed?: boolean;
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -34,7 +35,7 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
   const estimate = estimatedMinutes > 0 ? ' · 예상 ' + formatDurationMinutes(estimatedMinutes) : '';
   const detail = progress === null ? dayLabel : `${done}개 완료` + estimate;
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, condensed && styles.condensedRow]}>
       {view === 'matrix' ? (
         <Txt variant="bodyStrong" numberOfLines={1} style={{ flex: 1 }}>매트릭스</Txt>
       ) : (
@@ -103,6 +104,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingLeft: space.lg,
     paddingRight: CARD_INSET, paddingVertical: space.sm,
   },
+  condensedRow: { paddingLeft: 12, paddingRight: space.sm, paddingVertical: 4 },
   title: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   summary: { minHeight: 46, flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },
   ring: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },

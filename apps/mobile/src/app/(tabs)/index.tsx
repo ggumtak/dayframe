@@ -122,9 +122,11 @@ export default function Today() {
   const { progress: subtaskProgress, projectNames } = listModel;
 
   const [view, setView] = usePersistentState<TodayView>('dayframe-today-view', 'list', isTodayView);
-  const { twoPane } = useLayout();
+  const { twoPane, widthClass } = useLayout();
   const views = twoPane ? SPLIT_VIEWS : PHONE_VIEWS;
   const mainView: TodayView = twoPane && view === 'timeline' ? 'list' : view;
+  const condensed = widthClass === 'compact' && mainView === 'list';
+  const listCardStyle = condensed ? styles.phoneListCard : undefined;
   const [sort, setSort] = usePersistentState<TodaySort>('dayframe-today-sort', 'schedule', isTodaySort);
   const [grouping, setGrouping] = usePersistentState<TodayGrouping>('dayframe-today-group', 'none', isTodayGrouping);
   const [timeTab, setTimeTab] = useState<TodayTimeSlot>('all');
@@ -738,7 +740,7 @@ export default function Today() {
   const showOverdueRow = mainView === 'list' ? slotOverdue.length > 0 : overdue.length > 0;
   const top = showOverdueRow ? (
     mainView === 'list' ? (
-      <SectionCard
+      <SectionCard style={listCardStyle}
         header={(
           <OverdueBar count={slotOverdue.length} open={selecting || overdueOpen}
             onToggle={selecting ? undefined : togglePast}
@@ -818,14 +820,14 @@ export default function Today() {
           // Cards on the canvas: 지난 일 · (habits above) · 할 일 (one sortable list) · (habits below) · 완료. Each day
           // slides in from the side it came from.
           <Animated.View
-            key={dayIso} style={styles.cards}
+            key={dayIso} style={[styles.cards, condensed && styles.phoneCards]}
             entering={reduced || (isToday && !picked) ? undefined : (direction > 0 ? DAY_SLIDE_RIGHT : DAY_SLIDE_LEFT)}>
             {top}
             {habitsPosition === 'top' ? <TodayHabits habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
             {effectiveGrouped && !emptyLine ? (
               <>
                 {mitList.length ? (
-                  <SectionCard>
+                  <SectionCard style={listCardStyle}>
                     <TaskRows
                       model={dayModel} onOrderChange={reorderToday} tasks={mitList} variant="today" hideDate={!isToday} badge={badge}
                       selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
@@ -835,17 +837,17 @@ export default function Today() {
                   <TodayGroups
                     groups={displayGroups} model={dayModel} selectedIds={selectedIds} onToggleSelect={toggleSelect} onStartSelect={startSelect}
                     focusedTaskId={cursor.focusedId} todayIso={todayIso} dayIso={dayIso} isToday={isToday} hideDate={!isToday}
-                    onOrderChange={reorderToday} badge={badge} />
+                    onOrderChange={reorderToday} badge={badge} condensed={condensed} />
                 ) : null}
                 {eveningTasks.length ? (
-                  <SectionCard title="저녁" titleTone="faint">
+                  <SectionCard style={listCardStyle} title="저녁" titleTone="faint">
                     <TaskRows
                       model={dayModel} onOrderChange={reorderToday} tasks={eveningTasks} variant="today" hideDate={!isToday} badge={badge}
                       selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                   </SectionCard>
                 ) : null}
                 {showListHabits ? (
-                  <SectionCard
+                  <SectionCard style={listCardStyle}
                     title={slotTitle && !mitList.length && !displayGroups.length ? slotTitle : undefined}
                     count={slotTitle && !mitList.length && !displayGroups.length ? slotListHabits.length : undefined}
                     action={slotTitle && !mitList.length && !displayGroups.length ? slotQuickAddAction : undefined}>
@@ -862,7 +864,7 @@ export default function Today() {
             ) : !todayEntries.length ? null : (
               // Show a local count separately from overdue tasks and habit progress.
               // On 오전/오후/저녁, show the active time slot title, count, and inline quick-add button.
-              <SectionCard title={leadIsFirst ? undefined : slotTitle ?? (slotCardCount && !slotListHabits.length ? dayLabel + ' 할 일' : undefined)}
+              <SectionCard style={listCardStyle} title={leadIsFirst ? undefined : slotTitle ?? (slotCardCount && !slotListHabits.length ? dayLabel + ' 할 일' : undefined)}
                 count={!leadIsFirst && (slotTitle || !slotListHabits.length) ? slotCardCount || undefined : undefined} action={slotQuickAddAction}>
                 {selecting || !slotListHabits.length ? (
                   <TaskRows
@@ -879,7 +881,7 @@ export default function Today() {
               </SectionCard>
             )}
             {slotRepeatPreviews.length && !selecting ? (
-              <SectionCard title="반복 예정" titleTone="faint" count={slotRepeatPreviews.length}>
+              <SectionCard style={listCardStyle} title="반복 예정" titleTone="faint" count={slotRepeatPreviews.length}>
                 {slotRepeatPreviews.map((task, index) => (
                   <RepeatPreview key={task.id} task={task} timeFormat={prefs.timeFormat} isLast={index === slotRepeatPreviews.length - 1} />
                 ))}
@@ -905,23 +907,23 @@ export default function Today() {
       </DaySwipe>
       {mainView === 'matrix' ? null : (
         <DaySwipe onStep={stepWeek}>
-          <DateStrip days={week} selected={dayIso} today={todayIso} dots={weekDots} onSelect={selectDate} />
+          <DateStrip days={week} selected={dayIso} today={todayIso} dots={weekDots} onSelect={selectDate} compact={condensed} />
         </DaySwipe>
       )}
       <DayOverview
         onOverview={selecting || isLoading || (isError && !tasks.length) ? undefined : () => { haptic.tap(); setOverview(true); }}
-        view={mainView} views={views} onView={switchView} dayLabel={dayLabel}
+        view={mainView} views={views} onView={switchView} dayLabel={dayLabel} condensed={condensed}
         remaining={timeCounts.all} done={doneTopLevel.length + listHabitsDone}
         estimatedMinutes={estimatedMinutes} previews={repeatPreviews.length} />
       {mainView === 'list' ? (
-        <TodayTimeTabs value={timeTab} counts={timeCounts} includesHabits={listHabits.length > 0} previews={previewCounts} onChange={selectTimeTab}
+        <TodayTimeTabs condensed={condensed} value={timeTab} counts={timeCounts} includesHabits={listHabits.length > 0} previews={previewCounts} onChange={selectTimeTab}
           onAdd={selecting ? undefined : () => quickAdd.open()} onQuickMenu={quickAdd.openQuickMenu} />
       ) : null}
       {!selecting && mainView === 'list' ? (
         <PasteBanner accept="both" locationLabel={pasteLoc} onPaste={handlePaste} />
       ) : null}
       <UpdateBanner />
-      {selecting || !isToday ? null : <RoutineBar />}
+      {selecting || !isToday ? null : <RoutineBar condensed={condensed} />}
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
           {isLoading ? <Loading /> : mainView === 'list' ? list : (
@@ -1017,6 +1019,8 @@ const styles = StyleSheet.create({
   panes: { flex: 1, flexDirection: 'row' },
   side: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth },
   cards: { gap: CARD_GAP, paddingTop: 2 },
+  phoneCards: { gap: 6 },
+  phoneListCard: { marginHorizontal: space.sm, paddingBottom: 6 },
   overdueAbove: { marginBottom: CARD_GAP },
   slotAddBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginRight: -space.sm },
 });
