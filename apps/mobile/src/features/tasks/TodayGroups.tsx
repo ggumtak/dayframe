@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Icon, SectionCard, Txt } from '@/components/ui';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { compactTaskSection } from '@/features/today/compactTaskSection';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 import { CARD_GAP, space, useTheme } from '@/theme';
@@ -12,7 +13,7 @@ import { toggleTodayGroupFold, useTodayFoldedGroups } from './todayFold';
 import { dayQuickAddDefaults, INBOX_GROUP, type TodayGroup } from './todayList';
 
 /**
- * One group of 오늘 when a grouping is picked in the 오늘 menu, as its own card: an eyebrow name with task count
+ * One group of 오늘 when a grouping is picked in the 오늘 menu, with a section header: an eyebrow name with task count
  * that folds the group (a red dot when folded rows include overdue ones), an inline `+` to capture directly into
  * that group, then the rows.
  */
@@ -89,7 +90,7 @@ const GroupSection = memo(function GroupSection({
   );
 
   return (
-    <SectionCard header={header} folded={folded} style={condensed && styles.condensedCard}>
+    <SectionCard header={header} folded={folded} style={condensed && compactTaskSection}>
       {folded ? null : (
         <TaskRows
           model={model} tasks={rows} hideDate={hideDate} hideProject={!!group.hideProject} onOrderChange={onOrderChange} variant="today"
@@ -151,14 +152,13 @@ export const TodayGroups = memo(function TodayGroups(props: TodayGroupsProps) {
         groups={props.groups} model={props.model} selectedIds={props.selectedIds}
         onToggleSelect={props.onToggleSelect} focusedTaskId={props.focusedTaskId} todayIso={props.todayIso}
         dayIso={props.dayIso} isToday={props.isToday} hideDate={props.hideDate}
-        onOrderChange={props.onOrderChange} badge={props.badge} />
+        onOrderChange={props.onOrderChange} badge={props.badge} condensed={props.condensed} />
     );
   }
   return <TodayGroupsWithOwnModel {...props} />;
 });
 
 const styles = StyleSheet.create({
-  condensedCard: { marginHorizontal: space.sm, paddingBottom: 6 },
   condensedList: { gap: 6 },
   list: { gap: CARD_GAP },
   headerRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.lg, paddingRight: space.sm, minHeight: 34 },

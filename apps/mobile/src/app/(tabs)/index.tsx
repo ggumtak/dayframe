@@ -66,6 +66,7 @@ import { TodayList, type TodayListEntry } from '@/features/today/TodayList';
 import {
   isTodayGrouping, isTodaySort, isTodayView, TodayMenu, type TodaySort, type TodayView,
 } from '@/features/today/TodayMenu';
+import { compactTaskSection } from '@/features/today/compactTaskSection';
 import { TodayTimeTabs } from '@/features/today/TodayTimeTabs';
 import { UpdateBanner } from '@/features/update/UpdateBanner';
 import { taskDayDots } from '@/lib/calendarDots';
@@ -127,6 +128,7 @@ export default function Today() {
   const mainView: TodayView = twoPane && view === 'timeline' ? 'list' : view;
   const condensed = widthClass === 'compact' && mainView === 'list';
   const listCardStyle = condensed ? styles.phoneListCard : undefined;
+  const taskSectionStyle = condensed ? compactTaskSection : undefined;
   const [sort, setSort] = usePersistentState<TodaySort>('dayframe-today-sort', 'schedule', isTodaySort);
   const [grouping, setGrouping] = usePersistentState<TodayGrouping>('dayframe-today-group', 'none', isTodayGrouping);
   const [timeTab, setTimeTab] = useState<TodayTimeSlot>('all');
@@ -827,7 +829,7 @@ export default function Today() {
             {effectiveGrouped && !emptyLine ? (
               <>
                 {mitList.length ? (
-                  <SectionCard style={listCardStyle}>
+                  <SectionCard style={taskSectionStyle}>
                     <TaskRows
                       model={dayModel} onOrderChange={reorderToday} tasks={mitList} variant="today" hideDate={!isToday} badge={badge}
                       selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
@@ -840,7 +842,7 @@ export default function Today() {
                     onOrderChange={reorderToday} badge={badge} condensed={condensed} />
                 ) : null}
                 {eveningTasks.length ? (
-                  <SectionCard style={listCardStyle} title="저녁" titleTone="faint">
+                  <SectionCard style={taskSectionStyle} title="저녁" titleTone="faint">
                     <TaskRows
                       model={dayModel} onOrderChange={reorderToday} tasks={eveningTasks} variant="today" hideDate={!isToday} badge={badge}
                       selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
@@ -864,7 +866,7 @@ export default function Today() {
             ) : !todayEntries.length ? null : (
               // Show a local count separately from overdue tasks and habit progress.
               // On 오전/오후/저녁, show the active time slot title, count, and inline quick-add button.
-              <SectionCard style={listCardStyle} title={leadIsFirst ? undefined : slotTitle ?? (slotCardCount && !slotListHabits.length ? dayLabel + ' 할 일' : undefined)}
+              <SectionCard style={taskSectionStyle} title={leadIsFirst ? undefined : slotTitle ?? (slotCardCount && !slotListHabits.length ? dayLabel + ' 할 일' : undefined)}
                 count={!leadIsFirst && (slotTitle || !slotListHabits.length) ? slotCardCount || undefined : undefined} action={slotQuickAddAction}>
                 {selecting || !slotListHabits.length ? (
                   <TaskRows
