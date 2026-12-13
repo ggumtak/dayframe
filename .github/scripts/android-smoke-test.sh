@@ -128,7 +128,7 @@ open_drag() {
 # Centre and height (px) of the row whose accessibility label starts with $1, from the dump in $out/drag.xml.
 row_of() {
   local bounds
-  bounds="$(grep -o "content-desc=\"$1[^\"]*\"[^>]*bounds=\"[^\"]*\"" "$out/drag.xml" | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)"
+  bounds="$(grep -o "content-desc=\"$1[^\"]*\"[^>]*bounds=\"[^\"]*\"" "${2:-$out/drag.xml}" | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)"
   [[ -n "$bounds" ]] || return 1
   read -r l t r b <<< "$(echo "$bounds" | tr -c '0-9' ' ')"
   echo "$(( (l + r) / 2 )) $(( (t + b) / 2 )) $(( b - t )) $l $r"
@@ -324,6 +324,43 @@ if [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 36 ]]; then
 else
   grep -q "DAYFRAME_SELF_CHECK_CHIP skipped" "$out/logcat.txt" || fail "The focus timer check did not run."
 fi
+
+# Use actual Upcoming and the same private 157-row fixture. Check rendered content as well as
+# the JS marker: returning through the launcher must keep the calendar visible and interactive.
+calendar_dump() {
+  adb shell uiautomator dump "/sdcard/calendar-$1.xml" > /dev/null
+  adb shell cat "/sdcard/calendar-$1.xml" > "$out/calendar-$1.xml"
+  adb exec-out screencap -p > "$out/calendar-$1.png"
+}
+open_drag calendar || fail "Upcoming did not mount."
+calendar_dump week
+grep -q 'Schedule 4' "$out/calendar-week.xml" || fail "The populated week did not appear."
+read -r x y _ _ _ < <(row_of "연" "$out/calendar-week.xml") || fail "Missing Year tab."
+adb shell dumpsys gfxinfo "$package" reset > /dev/null
+adb shell input tap "$x" "$y"
+drag_expect calendar "view=year jsFrameMs=" "" "Upcoming Week to Year"
+calendar_dump year
+grep -q '예정된 일 157개' "$out/calendar-year.xml" || fail "Year did not display all 157 entries."
+for cycle in 1 2 3; do
+  adb shell input keyevent KEYCODE_HOME
+  sleep 1
+  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$package/.MainActivity"
+  sleep 1
+done
+calendar_dump resumed
+grep -q '예정된 일 157개' "$out/calendar-resumed.xml" || fail "Year lost on resume."
+read -r x y _ _ _ < <(row_of "주" "$out/calendar-resumed.xml") || fail "Missing Week tab."
+adb shell input tap "$x" "$y"
+drag_expect calendar "view=week jsFrameMs=" "" "Upcoming Year to Week after three resumes"
+drag_lines | grep 'run=calendar ' || true
+calendar_dump back
+read -r x y h _ _ < <(row_of "Schedule 4" "$out/calendar-back.xml") || fail "Week did not return."
+adb shell input swipe "$x" "$(( y + h ))" "$x" "$(( y - 2 * h ))" 350
+calendar_dump scrolled
+grep -q 'Schedule ' "$out/calendar-scrolled.xml" || fail "Week blank after scrolling."
+if grep -q 'content-desc="Schedule 1"' "$out/calendar-scrolled.xml"; then fail "Week did not scroll."; fi
+adb shell dumpsys gfxinfo "$package" framestats > "$out/calendar-frames.txt"
+grep -E 'Total frames rendered|Janky frames|95th percentile' "$out/calendar-frames.txt" | head -3 || true
 
 if [[ "$upgrade" == true ]]; then
   python3 -u .github/scripts/android-upgrade-check.py after "$out" | tee "$out/upgrade-after.txt"

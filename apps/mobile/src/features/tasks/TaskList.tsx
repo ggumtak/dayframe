@@ -262,6 +262,8 @@ const InlineSubtaskAdd = memo(function InlineSubtaskAdd({
 export interface TaskRowsProps {
   model: TaskListModel;
   tasks: Task[];
+  /** Multi-day calendars replace many whole sections at once. Keep row gestures, skip per-row layout work. */
+  staticLayout?: boolean;
   hideDate?: boolean;
   /** Leaves the project name off each row, for lists already grouped by project. */
   hideProject?: boolean;
@@ -423,7 +425,7 @@ export function useTaskRowRenderers({
 /** The rows of a task list without its sheets; see `useTaskListModel`. */
 export const TaskRows = memo(function TaskRows({
   model, tasks, hideDate, hideProject, sortable, onOrderChange, selectedIds, onToggleSelect, onStartSelect, onSurface,
-  focusedTaskId, variant, badge,
+  focusedTaskId, variant, badge, staticLayout,
 }: TaskRowsProps) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
@@ -439,7 +441,7 @@ export const TaskRows = memo(function TaskRows({
   const { reorder } = model;
 
   const renderTask = (task: Task, isLastRow: boolean) => (
-    <View>
+    <View key={task.id}>
       {renderRow(task, isLastRow)}
       {renderSubtasks(task, isLastRow)}
     </View>
@@ -452,6 +454,13 @@ export const TaskRows = memo(function TaskRows({
         renderItem={(task, index) => renderRow(task, index === tasks.length - 1)}
         renderDetail={(task, index) => renderSubtasks(task, index === tasks.length - 1)}
         onReorder={onOrderChange ?? ((ordered, moved) => reorder(positionsFor(ordered, moved)))} onHold={hold} />
+    );
+  }
+  if (staticLayout) {
+    return (
+      <View style={{ backgroundColor: rowBackground }}>
+        {tasks.map((task, index) => renderTask(task, index === tasks.length - 1))}
+      </View>
     );
   }
   return (

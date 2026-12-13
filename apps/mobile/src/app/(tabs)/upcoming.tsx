@@ -59,7 +59,7 @@ function dotsForDays(days: ReadonlyMap<string, { real: Task[]; previews: Task[] 
   return dots;
 }
 
-type UpcomingView = 'week' | 'month' | 'year';
+export type UpcomingView = 'week' | 'month' | 'year';
 const VIEW_ORDER: readonly UpcomingView[] = ['week', 'month', 'year'];
 const isUpcomingView = (value: string): value is UpcomingView => value === 'week' || value === 'month' || value === 'year';
 const taskIdOf = (task: Task) => task.id;
@@ -68,6 +68,13 @@ const EMPTY_WEEK_MAP = new Map<string, { real: Task[]; previews: Task[] }>();
 const EMPTY_BEYOND_WEEK: { key: string; real: Task[]; previews: Task[] }[] = [];
 
 export default function Upcoming() {
+  const [view, setStoredView] = usePersistentState<UpcomingView>('dayframe-upcoming-view', 'week', isUpcomingView);
+  return <UpcomingScreen view={view} setStoredView={setStoredView} />;
+}
+
+export function UpcomingScreen({ view, setStoredView }: {
+  view: UpcomingView; setStoredView: (next: UpcomingView) => void;
+}) {
   const { colors } = useTheme();
   const isFocused = useScreenFocused();
   useScreenContext('upcoming', isFocused);
@@ -86,7 +93,6 @@ export default function Upcoming() {
   const [showPlanDay, setShowPlanDay] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [view, setStoredView] = usePersistentState<UpcomingView>('dayframe-upcoming-view', 'week', isUpcomingView);
   const clearSelection = selection.clear;
   // A selection belongs to the list it was made in.
   const setView = useCallback((next: UpcomingView) => {
@@ -634,7 +640,7 @@ export default function Upcoming() {
                       }}
                       moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기" />
                   )}>
-                    {selecting || overdueOpen ? <TaskRows model={model} tasks={overdue} focusedTaskId={weekCursor.focusedId} /> : null}
+                    {selecting || overdueOpen ? <TaskRows staticLayout model={model} tasks={overdue} focusedTaskId={weekCursor.focusedId} /> : null}
                   </SectionCard>
                 ) : null}
 
@@ -696,7 +702,7 @@ export default function Upcoming() {
                           {canAdd ? <AddButton date={date} onPress={() => addOn(date)} /> : null}
                         </View>
                       )}>
-                      {day.real.length ? <TaskRows model={model} tasks={day.real} hideDate focusedTaskId={weekCursor.focusedId} /> : null}
+                      {day.real.length ? <TaskRows staticLayout model={model} tasks={day.real} hideDate focusedTaskId={weekCursor.focusedId} /> : null}
                       {day.real.length > 0 && day.previews.length > 0 ? <Divider inset={space.lg} /> : null}
                       {day.previews.map((task, index) => (
                         <RepeatPreview key={task.id + '-' + day.key} task={task} timeFormat={prefs.timeFormat} isLast={index === day.previews.length - 1} />
@@ -984,7 +990,7 @@ function MonthView({
                       {canAdd ? <AddButton date={date} onPress={() => onAdd(date)} /> : null}
                     </>
                   )}>
-                  {entry.real.length ? <TaskRows model={model} tasks={entry.real} hideDate focusedTaskId={cursor.focusedId} /> : null}
+                  {entry.real.length ? <TaskRows staticLayout model={model} tasks={entry.real} hideDate focusedTaskId={cursor.focusedId} /> : null}
                   {entry.real.length > 0 && entry.previews.length > 0 ? <Divider inset={space.lg} /> : null}
                   {entry.previews.map((task, index) => (
                     <RepeatPreview key={task.id + '-' + key} task={task} timeFormat={timeFormat} isLast={index === entry.previews.length - 1} />

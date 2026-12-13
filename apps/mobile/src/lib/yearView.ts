@@ -28,23 +28,28 @@ export function yearCounts(
   const from = Temporal.PlainDate.from({ year, month: 1, day: 1 });
   const to = Temporal.PlainDate.from({ year, month: 12, day: 31 });
   const days = new Map<string, { real: YearCountTask[]; previews: number }>();
-  const fixedTodayIso = today?.toString();
+  const entryFor = (key: string) => {
+    let entry = days.get(key);
+    if (!entry) {
+      entry = { real: [], previews: 0 };
+      days.set(key, entry);
+    }
+    return entry;
+  };
 
   for (const task of tasks) {
-    const due = parsedDue(task)?.isoDate;
-    if (!due) continue;
-    const refTodayIso = fixedTodayIso ?? logicalTodayInfo(task.timezone).isoDate;
-    for (const date of occurrenceDates(task, from, to, next, 370)) {
+    const due = parsedDue(task);
+    if (!due || due.date.year > year) continue;
+    // A past due date is still real. Count it separately so an overdue series can jump straight
+    // to today's previews instead of walking hundreds of past dates on the navigation frame.
+    if (due.date.year === year) entryFor(due.isoDate).real.push(task);
+    if (!task.recurrence_rule) continue;
+    const current = today ?? logicalTodayInfo(task.timezone).date;
+    if (current.year > year) continue;
+    const previewFrom = current.year === year ? current : from;
+    for (const date of occurrenceDates(task, previewFrom, to, next, 370)) {
       const key = date.toString();
-      // A repeat's slots before today are not coming up any more; what is still open there is its real due day.
-      if (key !== due && key < refTodayIso) continue;
-      let entry = days.get(key);
-      if (!entry) {
-        entry = { real: [], previews: 0 };
-        days.set(key, entry);
-      }
-      if (key === due) entry.real.push(task);
-      else entry.previews += 1;
+      if (key !== due.isoDate) entryFor(key).previews += 1;
     }
   }
 
