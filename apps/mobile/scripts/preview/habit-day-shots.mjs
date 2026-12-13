@@ -22,10 +22,10 @@ const storage = (extra = {}, prefs = listMode) => ({
 });
 
 // The routine engine only exists in the APK; this stands in for it so the bar shows a run (paused or running).
-const routine = (paused) => `(() => {
+const routine = (paused, active = true) => `(() => {
   const now = Date.now();
   const state = {
-    active: true, index: 0, total: 3, id: 'preview-run', name: '애니 5편 이상 보기', app: 'com.example.anime',
+    active: ${active}, index: 0, total: 3, id: 'preview-run', name: '애니 5편 이상 보기', app: 'com.example.anime',
     startedAt: now - 300000, endsAt: now + 621000, next: '개호흡 10분', pausedAt: ${paused ? 'now - 60000' : 0}, remaining: 621000,
   };
   const noop = () => {};
@@ -58,6 +58,10 @@ export default [
   { name: 'today-circles', path: '/', storage: storage({}, JSON.stringify({ todayHabitsPosition: 'top' })) },
   { name: 'today-circles-skipped', path: '/', storage: storage({}, JSON.stringify({ todayHabitsPosition: 'top' })), steps: skip('명상 10분 기록') },
   { name: 'habits-skipped', path: '/habits', storage: storage(), steps: [{ scroll: 900 }, ...skip('이불 빨래 기록'), { wait: 300 }] },
+  { name: 'routine-launcher-320', path: '/', storage: storage(), viewport: { width: 320, height: 680 },
+    initScript: routine(false, false) },
+  { name: 'routine-chooser-360', path: '/', storage: storage(), viewport: SMALL,
+    initScript: routine(false, false), steps: [{ click: { label: '루틴 시작' } }] },
   { name: 'routine-paused-360', path: '/', storage: storage(), viewport: SMALL, initScript: routine(true) },
   { name: 'routine-running-360', path: '/', storage: storage(), viewport: SMALL, initScript: routine(false) },
   { name: 'routine-paused-412', path: '/', storage: storage(), initScript: routine(true) },
