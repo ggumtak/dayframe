@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { memo, useMemo, useState } from 'react';
+import { memo, type ReactNode, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
@@ -126,7 +126,13 @@ function RunAction({ icon, label, a11y, accent = false, onPress }: {
  * routine-lock mode (방해금지 · 앱 차단 유지) is actively holding. While a run is going it shows the routine, its live
  * clock, 일시정지, 건너뛰기, 이어서, 완료 and 종료 (with confirmation).
  */
-export function RoutineBar({ wake = true, condensed = false }: { wake?: boolean; condensed?: boolean }) {
+export function RoutineBar({ wake = true, condensed = false, hidden = false, renderToday }: {
+  wake?: boolean;
+  condensed?: boolean;
+  hidden?: boolean;
+  /** Today puts the idle launcher beside AI without relocating the active controls. */
+  renderToday?: (launcher?: ReactNode) => ReactNode;
+}) {
   const { colors } = useTheme();
   const run = useRoutineRun();
   const { habits, pendingCount, todayKey } = useRoutineBarData();
@@ -251,6 +257,8 @@ export function RoutineBar({ wake = true, condensed = false }: { wake?: boolean;
     onLongBreak,
   ]);
 
+  if (hidden) return <>{renderToday?.()}</>;
+
   if (run.active) {
     const timed = run.endsAt > 0;
     const paused = run.pausedAt > 0;
@@ -269,6 +277,7 @@ export function RoutineBar({ wake = true, condensed = false }: { wake?: boolean;
     // status is cut to a few letters at 360 dp. 완료/휴식 건너뛰기 is outlined: the FAB stays the screen's one filled button.
     return (
       <>
+        {renderToday?.()}
         <View style={[styles.bar, styles.runBar, condensed && styles.condensedOuter, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.line}>
             <Icon name={leadIcon} size={16} color={paused ? colors.textMuted : colors.accentText} />
@@ -367,7 +376,9 @@ export function RoutineBar({ wake = true, condensed = false }: { wake?: boolean;
 
   const hasRotations = savedRotations.length > 0 && (appRuns || habits.length > 0);
   const hasIdleLaunch = wakeOpen > 0 || startable.length > 0 || hasRotations;
-  if (!hasIdleLaunch && !lockCue && !rotationSheetOpen && !inAppRotation) return null;
+  if (!hasIdleLaunch && !lockCue && !choosing && !rotationSheetOpen && !inAppRotation) {
+    return <>{renderToday?.()}</>;
+  }
 
   const showOtherChooser = startable.length > 0 || hasRotations || habits.length >= 2;
   const visibleChoiceRows = appRuns ? choiceRows : [];
@@ -376,11 +387,14 @@ export function RoutineBar({ wake = true, condensed = false }: { wake?: boolean;
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${lockCue.label}, 설정 열기`}
-      onPress={openFocusBlock}
+      onPress={() => {
+        if (renderToday) setChoosing(false);
+        openFocusBlock();
+      }}
       style={({ pressed }) => [
-        hasIdleLaunch ? styles.lockCue : styles.bar,
-        !hasIdleLaunch && condensed && styles.condensedOuter,
-        !hasIdleLaunch && { backgroundColor: colors.surface, borderColor: colors.border },
+        renderToday || hasIdleLaunch ? styles.lockCue : styles.bar,
+        !renderToday && !hasIdleLaunch && condensed && styles.condensedOuter,
+        !renderToday && !hasIdleLaunch && { backgroundColor: colors.surface, borderColor: colors.border },
         pressed && { opacity: 0.7 },
       ]}>
       <Icon name={lockCue.icon} size={14} color={colors.accentText} />
@@ -389,9 +403,25 @@ export function RoutineBar({ wake = true, condensed = false }: { wake?: boolean;
     </Pressable>
   ) : null;
 
+  const openChooser = () => {
+    haptic.tap();
+    setChoosing(true);
+  };
+  const headerLauncher = renderToday && (hasIdleLaunch || lockCue) ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="루틴 시작"
+      accessibilityHint="실행할 루틴을 선택해요"
+      onPress={openChooser}
+      style={({ pressed }) => [styles.headerLauncher, pressed && { backgroundColor: colors.surfaceMuted }]}>
+      <Icon name="play" size={20} color={colors.accentText} />
+    </Pressable>
+  ) : undefined;
+
   return (
     <>
-      {hasIdleLaunch ? (
+      {renderToday?.(headerLauncher)}
+      {renderToday ? null : hasIdleLaunch ? (
         <View style={[styles.card, condensed && styles.condensedOuter, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {wakeOpen ? (
             <View style={[styles.barInner, styles.splitBar]}>
@@ -410,10 +440,7 @@ export function RoutineBar({ wake = true, condensed = false }: { wake?: boolean;
                   accessibilityRole="button"
                   accessibilityLabel="다른 루틴 선택"
                   hitSlop={ACTION_HIT_SLOP}
-                  onPress={() => {
-                    haptic.tap();
-                    setChoosing(true);
-                  }}
+                  onPress={openChooser}
                   style={({ pressed }) => [
                     styles.barAlt,
                     { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
@@ -429,10 +456,7 @@ export function RoutineBar({ wake = true, condensed = false }: { wake?: boolean;
               accessibilityLabel={startable.length > 0
                 ? `루틴 시작, ${startable.length}개 남음`
                 : `번갈아 뽀모도로, ${savedRotations.length}개 그룹`}
-              onPress={() => {
-                haptic.tap();
-                setChoosing(true);
-              }}
+              onPress={openChooser}
               style={({ pressed }) => [styles.barInner, pressed && { opacity: 0.7 }]}>
               <Icon name={startable.length > 0 ? 'play-circle' : 'repeat'} size={16} color={colors.accentText} />
               <Txt variant="smallStrong" numberOfLines={1}>
@@ -454,6 +478,7 @@ export function RoutineBar({ wake = true, condensed = false }: { wake?: boolean;
       ) : lockRow}
       <Sheet visible={choosing} onClose={() => setChoosing(false)} title="어느 루틴부터 시작할까요?">
         <ScrollView style={{ maxHeight: 400 }}>
+          {renderToday && lockRow ? <>{lockRow}<Divider /></> : null}
           {savedRotations.length > 0 ? (
             <>
               <Txt variant="eyebrow" tone="muted" style={styles.sheetSectionHead}>번갈아 뽀모도로</Txt>
@@ -615,6 +640,7 @@ export function RoutineBar({ wake = true, condensed = false }: { wake?: boolean;
 }
 
 const styles = StyleSheet.create({
+  headerLauncher: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   card: {
     marginHorizontal: CARD_INSET, marginBottom: CARD_GAP,
     borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden',

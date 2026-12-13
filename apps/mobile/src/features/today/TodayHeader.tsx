@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { AiIconButton } from '@/components/AiIcon';
@@ -10,7 +11,7 @@ import { useTheme } from '@/theme';
 /** Date navigation, day type and screen actions share the app bar. */
 export function TodayHeader({
   date, isToday, dayLabel, onMore, onAi, onSettings, moreActive, dayKind, onToggleDayKind, onDayKindLongPress,
-  onPickDate, onToday,
+  onPickDate, onToday, routineLauncher,
 }: {
   /** The day shown. */
   date: Temporal.PlainDate;
@@ -23,6 +24,7 @@ export function TodayHeader({
   onDayKindLongPress?: () => void;
   onMore: () => void;
   onAi: () => void;
+  routineLauncher?: ReactNode;
   onSettings: () => void;
   onPickDate: () => void;
   onToday: () => void;
@@ -34,12 +36,15 @@ export function TodayHeader({
   const spoken = `${date.month}월 ${date.day}일 ${weekday}요일`;
   // Keep the Korean date at standard widths. Collapse the day chip before shortening the date.
   const { width, fontScale } = useWindowDimensions();
-  const narrow = width / Math.max(1, fontScale) < 395;
-  const shortDate = !isToday || width / Math.max(1, fontScale) < 365;
-  const tight = !isToday && width / Math.max(1, fontScale) < 350;
+  const effectiveWidth = (width - (routineLauncher ? 44 : 0)) / Math.max(1, fontScale);
+  const narrow = effectiveWidth < 395;
+  const shortDate = !isToday || effectiveWidth < 365;
+  const tight = !isToday && effectiveWidth < 350;
+  const numericDate = routineLauncher && effectiveWidth < 310;
+  const subtitle = shortDate ? `${date.month}/${date.day}${numericDate ? '' : ` ${weekday}`}` : `${date.month}월 ${date.day}일 ${weekday}`;
   return (
     <Header
-      menu title="할 일" subtitle={shortDate ? `${date.month}/${date.day} ${weekday}` : `${date.month}월 ${date.day}일 ${weekday}`}
+      menu title="할 일" subtitle={subtitle}
       titleLabel={`할 일, ${isToday ? '오늘, ' : ''}${spoken}`}
       onSubtitlePress={onPickDate} subtitleLabel={`${spoken}, 날짜 고르기`}
       accessory={(
@@ -51,12 +56,13 @@ export function TodayHeader({
               <Txt variant="caption" tone="accent" style={styles.todayText}>오늘</Txt>
             </Pressable>
           )}
-          {!tight ? <DayKindChip kind={dayKind} dayLabel={dayLabel} compact={narrow} onToggle={onToggleDayKind} onLongPress={onDayKindLongPress} /> : null}
+          {!tight ? <DayKindChip kind={dayKind} dayLabel={dayLabel} compact={narrow} iconOnly={!!numericDate} onToggle={onToggleDayKind} onLongPress={onDayKindLongPress} /> : null}
         </View>
       )}
       right={(
         <View style={styles.actions}>
           <AiIconButton onPress={onAi} />
+          {routineLauncher}
           <IconButton
             name="more-horizontal" label="더 보기" onPress={onMore}
             color={moreActive ? colors.accentText : colors.textMuted} />

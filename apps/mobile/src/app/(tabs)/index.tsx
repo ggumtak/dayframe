@@ -101,7 +101,7 @@ const DAY_SLIDE_RIGHT = SlideInRight.duration(180);
 const DAY_SLIDE_LEFT = SlideInLeft.duration(180);
 
 /**
- * 오늘 (타임페이지): the date, a routine line when one is due, 지난 일 when something is overdue, then one list of today's
+ * 오늘 (타임페이지): the date with a routine shortcut, 지난 일 when something is overdue, then one list of today's
  * tasks that can be dragged into any order (the task to do now, pinned MITs and 저녁 tasks are badges on their rows),
  * the habit circles and a folded 완료 line. Everything secondary lives in the 더 보기 menu; 설정 is the header's last icon.
  */
@@ -897,33 +897,36 @@ export default function Today() {
 
   return (
     <TaskSelectionContext.Provider value={selection}><Screen maxWidth={twoPane ? PANE_FRAME_MAX : undefined}>
-      {/* Swiping the app bar steps ±1 day; swiping the week strip steps ±1 week. Rows below keep their own swipes. */}
-      <DaySwipe onStep={stepDay}>
-        <TodayHeader
-          date={day} isToday={isToday} dayLabel={dayLabel} onMore={openMenu} onAi={openAssistant}
-          onSettings={openSettings} moreActive={selecting || sort !== 'schedule' || grouping !== 'none' || mainView !== 'list'}
-          dayKind={dayKind} onToggleDayKind={toggleDayKind}
-          onDayKindLongPress={() => setDayKindsOpen(true)} onPickDate={openDatePicker} onToday={() => showDay(date)} />
-      </DaySwipe>
-      {mainView === 'matrix' ? null : (
-        <DaySwipe onStep={stepWeek}>
-          <DateStrip days={week} selected={dayIso} today={todayIso} dots={weekDots} onSelect={selectDate} compact={condensed} />
-        </DaySwipe>
-      )}
-      <DayOverview
-        onOverview={selecting || isLoading || (isError && !tasks.length) ? undefined : () => { haptic.tap(); setOverview(true); }}
-        view={mainView} views={views} onView={switchView} dayLabel={dayLabel} condensed={condensed}
-        remaining={timeCounts.all} done={doneTopLevel.length + listHabitsDone}
-        estimatedMinutes={estimatedMinutes} previews={repeatPreviews.length} />
-      {mainView === 'list' ? (
-        <TodayTimeTabs condensed={condensed} value={timeTab} counts={timeCounts} includesHabits={listHabits.length > 0} previews={previewCounts} onChange={selectTimeTab}
-          onAdd={selecting ? undefined : () => quickAdd.open()} onQuickMenu={quickAdd.openQuickMenu} />
-      ) : null}
-      {!selecting && mainView === 'list' ? (
-        <PasteBanner accept="both" locationLabel={pasteLoc} onPaste={handlePaste} />
-      ) : null}
-      <UpdateBanner />
-      {selecting || !isToday ? null : <RoutineBar condensed={condensed} />}
+      <RoutineBar condensed={condensed} hidden={selecting || !isToday} renderToday={(launcher) => (
+        <>
+          {/* Swiping the app bar steps ±1 day; swiping the week strip steps ±1 week. Rows below keep their own swipes. */}
+          <DaySwipe onStep={stepDay}>
+            <TodayHeader
+              date={day} isToday={isToday} dayLabel={dayLabel} onMore={openMenu} onAi={openAssistant}
+              routineLauncher={launcher} onSettings={openSettings} moreActive={selecting || sort !== 'schedule' || grouping !== 'none' || mainView !== 'list'}
+              dayKind={dayKind} onToggleDayKind={toggleDayKind}
+              onDayKindLongPress={() => setDayKindsOpen(true)} onPickDate={openDatePicker} onToday={() => showDay(date)} />
+          </DaySwipe>
+          {mainView === 'matrix' ? null : (
+            <DaySwipe onStep={stepWeek}>
+              <DateStrip days={week} selected={dayIso} today={todayIso} dots={weekDots} onSelect={selectDate} compact={condensed} />
+            </DaySwipe>
+          )}
+          <DayOverview
+            onOverview={selecting || isLoading || (isError && !tasks.length) ? undefined : () => { haptic.tap(); setOverview(true); }}
+            view={mainView} views={views} onView={switchView} dayLabel={dayLabel} condensed={condensed}
+            remaining={timeCounts.all} done={doneTopLevel.length + listHabitsDone}
+            estimatedMinutes={estimatedMinutes} previews={repeatPreviews.length} />
+          {mainView === 'list' ? (
+            <TodayTimeTabs condensed={condensed} value={timeTab} counts={timeCounts} includesHabits={listHabits.length > 0} previews={previewCounts} onChange={selectTimeTab}
+              onAdd={selecting ? undefined : () => quickAdd.open()} onQuickMenu={quickAdd.openQuickMenu} />
+          ) : null}
+          {!selecting && mainView === 'list' ? (
+            <PasteBanner accept="both" locationLabel={pasteLoc} onPaste={handlePaste} />
+          ) : null}
+          <UpdateBanner />
+        </>
+      )} />
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
           {isLoading ? <Loading /> : mainView === 'list' ? list : (
