@@ -48,7 +48,7 @@ export function TodayTimeTabs({
         accessibilityRole="tablist"
         style={[
           styles.track,
-          { backgroundColor: colors.surfaceMuted },
+          condensed ? styles.flatTrack : { backgroundColor: colors.surfaceMuted },
         ]}>
         {TIME_TABS.map((tab) => {
           const active = tab.slot === value;
@@ -67,14 +67,14 @@ export function TodayTimeTabs({
                 onChange(tab.slot);
               }}
               style={({ pressed }) => [
-                styles.tab,
+                styles.tab, condensed && styles.flatTab,
                 {
-                  backgroundColor: active ? colors.surface : 'transparent',
-                  borderColor: active ? colors.border : 'transparent',
+                  backgroundColor: !condensed && active ? colors.surface : 'transparent',
+                  borderColor: condensed ? (active ? colors.accent : 'transparent') : (active ? colors.border : 'transparent'),
                   opacity: pressed && !active ? 0.65 : 1,
                 },
               ]}>
-              {tab.icon && !compact && count < 10 && (count > 0 || !preview) ? (
+              {tab.icon && !condensed && !compact && count < 10 && (count > 0 || !preview) ? (
                 <Icon
                   name={tab.icon}
                   size={13}
@@ -106,7 +106,7 @@ export function TodayTimeTabs({
           accessibilityRole="button" accessibilityLabel="할 일 빠른 추가" accessibilityHint="길게 눌러 빠른 실행 메뉴 열기"
           onPress={() => { haptic.light(); onAdd(); }}
           onLongPress={() => { haptic.medium(); onQuickMenu(); }}
-          style={({ pressed }) => [styles.add, { backgroundColor: colors.accent, opacity: pressed ? 0.72 : 1 }]}>
+          style={({ pressed }) => [styles.add, condensed && styles.compactAdd, { backgroundColor: colors.accent, opacity: pressed ? 0.72 : 1 }]}>
           <Icon name="plus" size={23} color={colors.onAccent} />
         </Pressable>
       ) : null}
@@ -116,8 +116,11 @@ export function TodayTimeTabs({
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 6, marginHorizontal: CARD_INSET, marginBottom: CARD_GAP },
-  condensedRow: { marginHorizontal: 8, marginBottom: 5 },
+  condensedRow: { marginHorizontal: 8, marginBottom: 2 },
+  flatTrack: { padding: 0, gap: 1, borderRadius: 0 },
+  flatTab: { minHeight: 44, borderRadius: 0, borderWidth: 0, borderBottomWidth: 2 },
   add: { width: 46, height: 46, borderRadius: radius.card, alignItems: 'center', justifyContent: 'center' },
+  compactAdd: { width: 44, height: 44, borderRadius: radius.md },
   track: {
     flexDirection: 'row',
     alignItems: 'center',

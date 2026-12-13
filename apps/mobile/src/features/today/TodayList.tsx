@@ -16,10 +16,11 @@ export type TodayListEntry = TodayEntry<Task, Habit>;
  * which shows the tasks alone (`TaskRows`).
  */
 export const TodayList = memo(function TodayList({
-  entries, model, habitDetails, habitDates, onReorder, onStartSelect, badge, focusedTaskId, habitsReadOnly = false, hideDate = false,
+  entries, model, habitDetails, habitDates, onReorder, onStartSelect, badge, focusedTaskId, habitsReadOnly = false, hideDate = false, filteredHabitTime,
 }: {
   /** A day ahead: habit rows are shown, not checked in (they still move in the order). */
   habitsReadOnly?: boolean;
+  filteredHabitTime?: Exclude<import('@/features/tasks/todayList').TodayTimeSlot, 'all'>;
   /** Hides the repeated day word on non-today days, showing time only. */
   hideDate?: boolean;
   entries: TodayListEntry[];
@@ -52,7 +53,7 @@ export const TodayList = memo(function TodayList({
         items={shown} keyOf={(entry) => entry.key}
         renderItem={(entry, index) => entry.kind === 'task'
           ? renderRow(entry.task, index === last)
-          : <HabitListRow day={days.get(entry.habit.id) as HabitDay} isLast={index === last} />}
+          : <HabitListRow day={days.get(entry.habit.id) as HabitDay} filteredTime={filteredHabitTime} isLast={index === last} />}
         renderDetail={(entry, index) => (entry.kind === 'task' ? renderSubtasks(entry.task, index === last) : null)}
         onReorder={onReorder} onHold={holdEntry} canHoldItem={canHoldEntry} />
       {sheet}

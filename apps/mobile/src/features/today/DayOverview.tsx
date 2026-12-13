@@ -12,7 +12,7 @@ import { type TodayView, VIEW_LABELS } from './TodayMenu';
 const CIRCUMFERENCE = 2 * Math.PI * 18;
 
 /** A whole-day total stays stable while filtering time slots. The matrix has its own multi-day scope. */
-export function DayOverview({ view, views, onView, dayLabel, remaining, done, estimatedMinutes, previews, onOverview, condensed = false }: {
+export function DayOverview({ view, views, onView, dayLabel, remaining, done, estimatedMinutes, previews, onOverview, onChooseView }: {
   view: TodayView;
   views: readonly TodayView[];
   onView: (view: TodayView) => void;
@@ -22,7 +22,7 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
   estimatedMinutes: number;
   previews: number;
   onOverview?: () => void;
-  condensed?: boolean;
+  onChooseView?: () => void;
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -34,15 +34,47 @@ export function DayOverview({ view, views, onView, dayLabel, remaining, done, es
   const visibleTitle = small && remaining ? '남음 ' + remaining : title;
   const estimate = estimatedMinutes > 0 ? ' · 예상 ' + formatDurationMinutes(estimatedMinutes) : '';
   const detail = progress === null ? dayLabel : `${done}개 완료` + estimate;
+  const summaryLabel = progress === null ? `${dayLabel}, ${title}` : `${dayLabel} 진행, ${title}, ${detail}`;
+  const summaryValue = progress === null ? undefined : { min: 0, max: 100, now: percent };
+  if (onChooseView) {
+    const { icon, label } = VIEW_LABELS[view];
+    return (
+      <View style={styles.compactRow}>
+        {view === 'matrix' ? <View style={styles.compactSummary} /> : (
+          <Pressable accessible accessibilityRole={onOverview ? 'button' : 'text'} disabled={!onOverview}
+            onPress={onOverview} accessibilityHint={onOverview ? '하루 한눈에 열기' : undefined}
+            accessibilityLabel={summaryLabel} accessibilityValue={summaryValue}
+            style={({ pressed }) => [styles.compactSummary, pressed && styles.pressed]}>
+            <Txt variant="smallStrong" numberOfLines={1} tabular style={styles.compactText}>
+              {progress === null ? title : `${done}/${remaining + done} 완료`}
+            </Txt>
+            {onOverview ? <Icon name="chevron-down" size={14} color={colors.textMuted} /> : null}
+            {progress !== null ? (
+              <View accessible={false} importantForAccessibility="no"
+                style={[styles.progressTrack, { backgroundColor: colors.border }]}>
+                <View style={[styles.progressFill, { width: `${progress * 100}%`, backgroundColor: colors.accent }]} />
+              </View>
+            ) : null}
+          </Pressable>
+        )}
+        <Pressable accessibilityRole="button" accessibilityLabel="할 일 보기 변경"
+          accessibilityHint={`현재 ${label} 보기`} onPress={onChooseView}
+          style={({ pressed }) => [styles.viewPicker, pressed && styles.pressed]}>
+          <Icon name={icon} size={15} color={colors.textMuted} />
+          <Txt variant="smallStrong" numberOfLines={1} style={styles.compactText}>{label}</Txt>
+          <Icon name="chevron-down" size={14} color={colors.textMuted} />
+        </Pressable>
+      </View>
+    );
+  }
   return (
-    <View style={[styles.row, condensed && styles.condensedRow]}>
+    <View style={styles.row}>
       {view === 'matrix' ? (
         <Txt variant="bodyStrong" numberOfLines={1} style={{ flex: 1 }}>매트릭스</Txt>
       ) : (
         <Pressable accessible accessibilityRole={onOverview ? 'button' : 'text'} disabled={!onOverview}
           onPress={onOverview} accessibilityHint={onOverview ? '하루 한눈에 열기' : undefined}
-          accessibilityLabel={progress === null ? `${dayLabel}, ${title}` : `${dayLabel} 진행, ${title}, ${detail}`}
-          accessibilityValue={progress === null ? undefined : { min: 0, max: 100, now: percent }}
+          accessibilityLabel={summaryLabel} accessibilityValue={summaryValue}
           style={({ pressed }) => [styles.summary, small && { gap: 3 }, pressed && { opacity: 0.65 }]}>
           <View style={[styles.ring, small && { transform: [{ scale: 0.9 }] }]}>
             {progress === null ? <Icon name="calendar" size={23} color={colors.textMuted} /> : (
@@ -104,7 +136,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingLeft: space.lg,
     paddingRight: CARD_INSET, paddingVertical: space.sm,
   },
-  condensedRow: { paddingLeft: 12, paddingRight: space.sm, paddingVertical: 4 },
+  compactRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.md },
+  compactSummary: { minHeight: 44, minWidth: 0, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  compactText: { flexShrink: 1 },
+  progressTrack: { width: 48, maxWidth: '27%', flexShrink: 1, height: 3, marginLeft: 3, borderRadius: 2, overflow: 'hidden' },
+  progressFill: { height: 3, borderRadius: 2 },
+  viewPicker: { flexDirection: 'row', alignItems: 'center', minHeight: 44, maxWidth: '50%', paddingHorizontal: 4, gap: 5 },
+  pressed: { opacity: 0.65 },
   title: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   summary: { minHeight: 46, flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },
   ring: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
