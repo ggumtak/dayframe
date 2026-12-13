@@ -47,6 +47,7 @@ const onToday = {
   [ids.weeklyHabit]: { emoji: '🛏️', weekdays: [weekday] },
   [stretching]: { weekdays: [otherDays[0], weekday] },
 };
+const launcherStorage = storage({ [ids.weeklyHabit]: { emoji: '🛏️', after: 'wake', minutes: 10 } });
 const offToday = { [ids.weeklyHabit]: { emoji: '🛏️', weekdays: otherDays } };
 
 export default [
@@ -58,9 +59,9 @@ export default [
   { name: 'today-circles', path: '/', storage: storage({}, JSON.stringify({ todayHabitsPosition: 'top' })) },
   { name: 'today-circles-skipped', path: '/', storage: storage({}, JSON.stringify({ todayHabitsPosition: 'top' })), steps: skip('명상 10분 기록') },
   { name: 'habits-skipped', path: '/habits', storage: storage(), steps: [{ scroll: 900 }, ...skip('이불 빨래 기록'), { wait: 300 }] },
-  { name: 'routine-launcher-320', path: '/', storage: storage(), viewport: { width: 320, height: 680 },
+  { name: 'routine-launcher-320', path: '/', storage: launcherStorage, viewport: { width: 320, height: 680 },
     initScript: routine(false, false) },
-  { name: 'routine-chooser-360', path: '/', storage: storage(), viewport: SMALL,
+  { name: 'routine-chooser-360', path: '/', storage: launcherStorage, viewport: SMALL,
     initScript: routine(false, false), steps: [{ click: { label: '루틴 시작' } }] },
   { name: 'routine-paused-360', path: '/', storage: storage(), viewport: SMALL, initScript: routine(true) },
   { name: 'routine-running-360', path: '/', storage: storage(), viewport: SMALL, initScript: routine(false) },
