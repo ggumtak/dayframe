@@ -278,18 +278,25 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
     const expanded = compact && expandedRun === run.startedAt;
     const canPause = routinePauseAvailable();
     const resume = paused && canPause;
+    // A short Pomodoro rest is part of the current habit. Finishing would end that step.
+    const resting = run.phase === 'rest' && !isBreak;
+    const phase = paused ? '일시정지' : runPhaseLabel(run);
+    const finishPrimary = !compact || (!resume && !resting);
+    // Only disclose what isn't already next to the clock.
+    const details = compact ? [
+      paused && !isBreak && runPhaseLabel(run),
+      phase && `루틴 ${run.index + 1}/${run.total}`,
+      run.next && `다음 ${run.next}`,
+    ].filter(Boolean).join(' · ') : statusText;
     const togglePause = () => { setExpandedRun(null); haptic.tap(); toggleRoutinePause(paused); };
     const skip = () => { setExpandedRun(null); haptic.tap(); skipRunStep(run); };
     const finish = isBreak ? (
       <RunAction icon="skip-forward" label={compact ? '건너뛰기' : '휴식 건너뛰기'}
-        a11y={isLongBreak ? '긴 휴식 건너뛰기' : '휴식 건너뛰기'} accent onPress={skip} />
+        a11y={isLongBreak ? '긴 휴식 건너뛰기' : '휴식 건너뛰기'} accent={finishPrimary} onPress={skip} />
     ) : (
-      <RunAction icon="check" label="완료" a11y={run.name + ' 완료'} accent
+      <RunAction icon="check" label="완료" a11y={run.name + ' 완료'} accent={finishPrimary}
         onPress={() => { setExpandedRun(null); haptic.success(); finishRunStep(); }} />
     );
-    // Short Pomodoro rests still belong to the same habit. Completing it would end the entire step.
-    const resting = run.phase === 'rest' && !isBreak;
-    const phase = paused ? '일시정지' : runPhaseLabel(run);
     return (
       <>
         {renderToday?.()}
@@ -330,9 +337,11 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
           )}
           {!compact || expanded ? (
             <>
-              <Txt variant="meta" tone="muted" numberOfLines={compact ? 2 : 1} tabular style={!compact && styles.status}>
-                {statusText}
-              </Txt>
+              {details ? (
+                <Txt variant="meta" tone="muted" numberOfLines={compact ? 2 : 1} tabular style={!compact && styles.status}>
+                  {details}
+                </Txt>
+              ) : null}
               <View style={styles.actions}>
                 {!compact && canPause ? (
                   <RunAction icon={paused ? 'play' : 'pause'} label={paused ? '재개' : '일시정지'}
