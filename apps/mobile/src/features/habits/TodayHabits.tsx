@@ -21,6 +21,7 @@ import {
 import { routineRunsAvailable, startRoutineRun, startSingleRoutineRun } from '@/features/routineRun/run';
 import type { SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import type { TodayTimeSlot } from '@/features/tasks/todayList';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { logicalToday } from '@/lib/dates';
 import { gridColumns } from '@/lib/layout';
@@ -36,7 +37,6 @@ import { dayMet, dayTarget } from './goal';
 import { HabitAdjustSheet, showHabitUndoToast } from './HabitCard';
 import { HABIT_TIME_GROUPS, useHabitMetaMap } from './habitMeta';
 import { habitTimeGroup } from './layout';
-import type { TodayTimeSlot } from '@/features/tasks/todayList';
 import { weekdaysLabel } from './schedule';
 
 const SIZE = 40;

@@ -869,7 +869,7 @@ export default function Today() {
               }} />
             ) : !todayEntries.length ? null : (
               // Show a local count separately from overdue tasks and habit progress.
-              // On 오전/오후/저녁, show the active time slot title, count, and inline quick-add button.
+              // On phones the selected time tab and its + already identify the slot.
               <SectionCard style={taskSectionStyle} title={leadIsFirst || hideSlotHeading ? undefined : slotTitle ?? (slotCardCount && !slotListHabits.length ? dayLabel + ' 할 일' : undefined)}
                 count={!leadIsFirst && !hideSlotHeading && (slotTitle || !slotListHabits.length) ? slotCardCount || undefined : undefined} action={slotQuickAddAction}>
                 {selecting || !slotListHabits.length ? (
@@ -960,7 +960,7 @@ export default function Today() {
 
       <Sheet visible={viewPickerOpen} title="할 일 보기" onClose={() => setViewPickerOpen(false)}>
         {viewPickerOpen ? views.map((key) => (
-          <Row key={key} icon={VIEW_LABELS[key].icon} label={VIEW_LABELS[key].label}
+          <Row key={key} icon={VIEW_LABELS[key].icon} label={VIEW_LABELS[key].label + ' 보기'}
             detail={key === mainView ? '현재 보기' : undefined}
             trailing={key === mainView ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
             onPress={() => {

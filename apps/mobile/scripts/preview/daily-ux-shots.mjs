@@ -5,7 +5,7 @@ const quickAdd = [
   { fill: { label: '할 일 입력', value: '내일 저녁 7시 운동 #건강 p1' } },
   tap('연속 추가'),
 ];
-const chooseView = (text) => [tap('할 일 보기 변경'), { click: { text } }];
+const chooseView = (text) => [tap('할 일 보기 변경'), tap(text + ' 보기')];
 const narrow = { width: 320, height: 700 };
 export default [
   { name: 'daily-narrow', path: '/', viewport: narrow },
