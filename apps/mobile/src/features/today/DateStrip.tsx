@@ -42,21 +42,22 @@ export function DaySwipe({ onStep, children }: { onStep: (days: 1 | -1) => void;
 }
 
 /** A solid date is selected. Today's outline stays visible when browsing another day. */
-export function DateStrip({ days, selected, today, dots, onSelect }: {
+export function DateStrip({ days, selected, today, dots, onSelect, compact = false }: {
   days: readonly PlainDate[];
   selected: string | null;
   today: string;
   dots: ReadonlyMap<string, DayDotMeta>;
   onSelect: (date: PlainDate) => void;
+  compact?: boolean;
 }) {
   const { colors } = useTheme();
   return (
-    <View style={[styles.strip, { backgroundColor: colors.surface, borderColor: colors.border }]} accessibilityRole="tablist">
+    <View style={[styles.strip, compact && styles.compactStrip, { backgroundColor: colors.surface, borderColor: colors.border }]} accessibilityRole="tablist">
       {days.map((day) => {
         const key = day.toString();
         const meta = dots.get(key);
         return (
-          <DateCell key={key} day={day} active={key === selected} current={key === today} past={key < today}
+          <DateCell key={key} day={day} active={key === selected} current={key === today} past={key < today} compact={compact}
             real={meta?.real} preview={meta?.preview} overdue={meta?.overdue} onSelect={onSelect} />
         );
       })}
@@ -65,11 +66,12 @@ export function DateStrip({ days, selected, today, dots, onSelect }: {
 }
 
 // A check or quick add usually changes one date. Pass primitive counts so the other six cells can skip rendering.
-const DateCell = memo(function DateCell({ day, active, current, past, real, preview, overdue, onSelect }: DayDotMeta & {
+const DateCell = memo(function DateCell({ day, active, current, past, real, preview, overdue, onSelect, compact }: DayDotMeta & {
   day: PlainDate;
   active: boolean;
   current: boolean;
   past: boolean;
+  compact: boolean;
   onSelect: (date: PlainDate) => void;
 }) {
   const { colors } = useTheme();
@@ -81,9 +83,9 @@ const DateCell = memo(function DateCell({ day, active, current, past, real, prev
         haptic.tap();
         onSelect(day);
       }}
-      style={({ pressed }) => [styles.cell, pressed && { backgroundColor: colors.surfaceMuted }]}>
+      style={({ pressed }) => [styles.cell, compact && styles.compactCell, pressed && { backgroundColor: colors.surfaceMuted }]}>
       <Txt variant="metaStrong" tone={active || current ? 'accent' : 'faint'}>{weekdayName(day)}</Txt>
-      <View style={[styles.day, active && { backgroundColor: colors.accent },
+      <View style={[styles.day, compact && styles.compactDay, active && { backgroundColor: colors.accent },
         current && !active && { borderWidth: 1.5, borderColor: colors.accent }]}>
         <Txt variant="bodyStrong" tabular maxFontSizeMultiplier={1.3}
           tone={active ? 'onAccent' : current ? 'accent' : past ? 'faint' : 'default'}>{day.day}</Txt>
@@ -103,6 +105,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row', marginHorizontal: CARD_INSET, borderRadius: radius.card,
     borderWidth: StyleSheet.hairlineWidth, padding: space.xs,
   },
+  compactStrip: { marginHorizontal: space.sm, padding: 2 },
+  compactCell: { minHeight: 48, paddingVertical: 1, gap: 1 },
+  compactDay: { width: 28, height: 28 },
   cell: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, gap: 2, paddingVertical: 2 },
   day: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill },
   marks: { flexDirection: 'row', gap: space.xs, height: 5, alignItems: 'center' },

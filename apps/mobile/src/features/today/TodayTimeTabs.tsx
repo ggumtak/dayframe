@@ -28,6 +28,7 @@ export function TodayTimeTabs({
   onChange,
   onAdd,
   onQuickMenu,
+  condensed = false,
 }: {
   value: TodayTimeSlot;
   counts: TodayTimeCounts;
@@ -36,12 +37,13 @@ export function TodayTimeTabs({
   onChange: (slot: TodayTimeSlot) => void;
   onAdd?: () => void;
   onQuickMenu: () => void;
+  condensed?: boolean;
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const compact = width / Math.max(1, fontScale) < 380;
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, condensed && styles.condensedRow]}>
       <View
         accessibilityRole="tablist"
         style={[
@@ -114,6 +116,7 @@ export function TodayTimeTabs({
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 6, marginHorizontal: CARD_INSET, marginBottom: CARD_GAP },
+  condensedRow: { marginHorizontal: 8, marginBottom: 5 },
   add: { width: 46, height: 46, borderRadius: radius.card, alignItems: 'center', justifyContent: 'center' },
   track: {
     flexDirection: 'row',

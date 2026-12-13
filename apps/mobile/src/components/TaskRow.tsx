@@ -387,7 +387,10 @@ export const TaskRow = memo(function TaskRow({
   // The mark wears the priority's colour until the task is checked, then fades with the title.
   const markColor = checked ? null : { color: priorityTone(colors, task.priority).text };
   const subtaskTone = subtasksExpanded ? colors.textMuted : colors.textFaint;
-  const { column } = useLayout();
+  const { column, widthClass } = useLayout();
+  const phoneToday = today && widthClass === 'compact';
+  // Keep the existing Comfortable option and checkbox targets; reclaim decorative row padding first.
+  const trimRow = phoneToday && !badge && prefs.density === 'default' ? 3 : 0;
   // Keep a whole title line on small screens when the trailing controls would take most of it.
   const lead = today && !!badge;
   const stackDetails = today && (lead || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
@@ -480,9 +483,10 @@ export const TaskRow = memo(function TaskRow({
         styles.body,
         stackDetails ? styles.todayStack : styles.todayBody,
         lead && styles.lead,
+        phoneToday && styles.phoneTodayBody,
         {
-          paddingVertical: metrics.paddingVertical + (lead ? 4 : 1),
-          minHeight: metrics.minHeight + 2,
+          paddingVertical: metrics.paddingVertical + (lead ? 4 : 1) - trimRow,
+          minHeight: metrics.minHeight + 2 - trimRow,
           borderBottomColor: colors.border,
           borderBottomWidth: isLast || lead ? 0 : StyleSheet.hairlineWidth,
         },
@@ -494,7 +498,7 @@ export const TaskRow = memo(function TaskRow({
         style={[
           lead ? type.nowTitle as TextStyle : type.taskTitle as TextStyle, taskTitleFace,
           titleWrap, lead && styles.leadTitle,
-          !stackDetails && styles.titleText,
+          stackDetails ? (phoneToday && styles.phoneStackTitle) : styles.titleText,
           { color: checked ? colors.textFaint : colors.text },
           checked && { textDecorationLine: 'line-through' },
         ]}>
@@ -584,11 +588,12 @@ export const TaskRow = memo(function TaskRow({
         style={({ pressed }) => [
           styles.row,
           matrix && styles.matrixRow,
+          phoneToday && styles.phoneTodayRow,
           { backgroundColor: selected ? colors.accentSoft : pressed ? colors.surfaceMuted : focused ? colors.accentSoft : onCard ? colors.surface : colors.background },
         ]}>
         {lead ? <View pointerEvents="none" style={[styles.leadPanel, { backgroundColor: colors.accentSoft }]} /> : null}
         {focused ? <View pointerEvents="none" style={[styles.focusBar, { backgroundColor: colors.accent }]} /> : null}
-        <View style={[styles.check, matrix ? styles.matrixCheck : lead ? styles.leadCheck : { paddingTop: metrics.checkTop + (today ? 1 : 0) }]}>
+        <View style={[styles.check, phoneToday && styles.phoneTodayCheck, matrix ? styles.matrixCheck : lead ? styles.leadCheck : { paddingTop: metrics.checkTop + (today ? 1 : 0) - trimRow }]}>
           {/* One 22dp slot (18dp in matrix), so swapping the square check for the round select mark never shifts the title. */}
           <View style={matrix ? styles.matrixCheckSlot : styles.checkSlot}>
             {selectable ? (
@@ -752,6 +757,10 @@ const styles = StyleSheet.create({
   action: { width: 76, alignItems: 'center', justifyContent: 'center', gap: 4 },
   actionLabel: { fontFamily, fontSize: 12, fontWeight: '600' },
   mark: priorityMarkStyle,
+  phoneTodayRow: { paddingLeft: 12 },
+  phoneTodayCheck: { paddingRight: 8 },
+  phoneTodayBody: { paddingRight: 12 },
+  phoneStackTitle: { width: '100%' },
   todayBody: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   todayStack: { gap: 4, alignItems: 'flex-start' },
   lead: { gap: 5, paddingRight: space.xl },
