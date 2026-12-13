@@ -1,4 +1,4 @@
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 
 import { SortableList } from '@/components/SortableList';
 import type { useHabitDetails } from '@/data/habits';
@@ -6,6 +6,8 @@ import { type HabitDay, HabitListRow, useHabitDays } from '@/features/habits/Tod
 import { type TaskListModel, useTaskRowRenderers } from '@/features/tasks/TaskList';
 import type { TodayEntry } from '@/features/tasks/todayOrder';
 import type { Habit, Task } from '@/lib/shared';
+
+import type { HabitCue } from './listCue';
 
 export type TodayListEntry = TodayEntry<Task, Habit>;
 
@@ -17,7 +19,11 @@ export type TodayListEntry = TodayEntry<Task, Habit>;
  */
 export const TodayList = memo(function TodayList({
   entries, model, habitDetails, habitDates, onReorder, onStartSelect, badge, focusedTaskId, habitsReadOnly = false, hideDate = false, filteredHabitTime,
+  compact, habitCue, activeStepId,
 }: {
+  compact?: boolean;
+  habitCue?: HabitCue;
+  activeStepId?: string;
   /** A day ahead: habit rows are shown, not checked in (they still move in the order). */
   habitsReadOnly?: boolean;
   filteredHabitTime?: Exclude<import('@/features/tasks/todayList').TodayTimeSlot, 'all'>;
@@ -33,13 +39,13 @@ export const TodayList = memo(function TodayList({
   badge?: import('@/features/tasks/todayList').TodayBadge | null;
   focusedTaskId?: string | null;
 }) {
-  const habits = entries.flatMap((entry) => (entry.kind === 'habit' ? [entry.habit] : []));
+  const habits = useMemo(() => entries.flatMap((entry) => (entry.kind === 'habit' ? [entry.habit] : [])), [entries]);
   const { days, sheet } = useHabitDays(habits, habitDetails, habitDates, habitsReadOnly);
   const { renderRow, renderSubtasks, hold } = useTaskRowRenderers({
     model, hideDate, selectedIds: null, onStartSelect, variant: 'today', badge, focusedTaskId, inSortable: true,
   });
   // A habit without a date for its time zone yet has nothing to show.
-  const shown = entries.filter((entry) => entry.kind === 'task' || days.has(entry.habit.id));
+  const shown = useMemo(() => entries.filter((entry) => entry.kind === 'task' || days.has(entry.habit.id)), [entries, days]);
   const last = shown.length - 1;
 
   const canHoldEntry = useCallback((entry: TodayListEntry) => entry.kind === 'task', []);
@@ -53,7 +59,9 @@ export const TodayList = memo(function TodayList({
         items={shown} keyOf={(entry) => entry.key}
         renderItem={(entry, index) => entry.kind === 'task'
           ? renderRow(entry.task, index === last)
-          : <HabitListRow day={days.get(entry.habit.id) as HabitDay} filteredTime={filteredHabitTime} isLast={index === last} />}
+          : <HabitListRow day={days.get(entry.habit.id) as HabitDay} filteredTime={filteredHabitTime} isLast={index === last}
+              compact={compact} inRun={activeStepId === entry.habit.id}
+              cue={habitCue?.id === entry.habit.id ? habitCue.label : undefined} />}
         renderDetail={(entry, index) => (entry.kind === 'task' ? renderSubtasks(entry.task, index === last) : null)}
         onReorder={onReorder} onHold={holdEntry} canHoldItem={canHoldEntry} />
       {sheet}

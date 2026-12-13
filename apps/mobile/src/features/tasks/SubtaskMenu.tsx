@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Platform, StyleSheet, TextInput, View } from 'react-native';
 
 import { Divider, Row, Sheet, Txt } from '@/components/ui';
@@ -161,7 +161,9 @@ export function usePromoteSubtask() {
  * The one menu a subtask gets (UX law 3): 이름 수정 · 상위 할 일로 분리 · 세부 설정 열기, then 삭제 (undo in its toast).
  * Never the parent's TaskMenu, and nothing here deletes without an undo.
  */
-export function SubtaskMenu({ task, onClose }: { task: Task | null; onClose: () => void }) {
+type SubtaskMenuProps = { task: Task | null; onClose: () => void; onRename?: (task: Task) => void };
+
+export function SubtaskMenu({ task, onClose, onRename }: SubtaskMenuProps) {
   const [lastTask, setLastTask] = useState<Task | null>(task);
   const [openId, setOpenId] = useState(0);
   const [wasOpen, setWasOpen] = useState(!!task);
@@ -176,10 +178,10 @@ export function SubtaskMenu({ task, onClose }: { task: Task | null; onClose: () 
     setLastTask(task);
   }
   if (!lastTask) return null;
-  return <SubtaskMenuContent key={`${lastTask.id}-${openId}`} visible={!!task} task={lastTask} onClose={onClose} />;
+  return <SubtaskMenuContent key={`${lastTask.id}-${openId}`} visible={!!task} task={lastTask} onClose={onClose} onRename={onRename} />;
 }
 
-function SubtaskMenuContent({ visible, task: opened, onClose }: { visible: boolean; task: Task; onClose: () => void }) {
+function SubtaskMenuContent({ visible, task: opened, onClose, onRename }: SubtaskMenuProps & { visible: boolean; task: Task }) {
   const { colors } = useTheme();
   const flow = useTaskFlow();
   const actions = useTaskActions();
@@ -190,6 +192,14 @@ function SubtaskMenuContent({ visible, task: opened, onClose }: { visible: boole
   const parent = task.parent_task_id ? byId.get(task.parent_task_id) : undefined;
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(task.title);
+  const pendingRename = useRef(false);
+
+  const rename = () => {
+    if (!onRename) return setRenaming(true);
+    // An input mounted under the closing modal loses focus (and commits on blur).
+    pendingRename.current = true;
+    onClose();
+  };
 
   const saveName = () => {
     const title = draft.trim();
@@ -235,7 +245,7 @@ function SubtaskMenuContent({ visible, task: opened, onClose }: { visible: boole
       }
       if (event.editing) return false;
       if (!isCompleted && matchesCombo(event, 'r')) {
-        setRenaming(true);
+        rename();
         return true;
       }
       if (matchesCombo(event, 'enter') || matchesCombo(event, 'o')) {
@@ -252,7 +262,11 @@ function SubtaskMenuContent({ visible, task: opened, onClose }: { visible: boole
   );
 
   return (
-    <Sheet visible={visible} onClose={onClose}>
+    <Sheet visible={visible} onClose={onClose} onExited={() => {
+      if (!pendingRename.current) return;
+      pendingRename.current = false;
+      onRename?.(task);
+    }}>
       <View style={styles.head}>
         <Txt variant="heading" numberOfLines={2}>{task.title}</Txt>
         {parent ? <Txt variant="small" tone="muted" numberOfLines={1}>{'↑ ' + parent.title}</Txt> : null}
@@ -278,7 +292,7 @@ function SubtaskMenuContent({ visible, task: opened, onClose }: { visible: boole
               <Row icon="check" label="저장" onPress={saveName} />
             </View>
           ) : (
-            <Row icon="edit-3" label="이름 수정" onPress={() => setRenaming(true)} />
+            <Row icon="edit-3" label="이름 수정" onPress={rename} />
           )}
           <Row icon="corner-left-up" label="상위 할 일로 분리" onPress={promote} />
           <Row icon="sliders" label="세부 설정 열기" onPress={openDetail} />

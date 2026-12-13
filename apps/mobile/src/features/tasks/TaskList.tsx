@@ -5,8 +5,9 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, us
 import { Pressable, StyleSheet, Text, TextInput, type TextInputInstance, type TextStyle, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
 
-import { Checkbox } from '@/components/Checkbox';
+import { CheckMark } from '@/components/Checkbox';
 import { SortableList } from '@/components/SortableList';
+import { SubtaskCheck } from '@/components/SubtaskCheck';
 import { TaskRow } from '@/components/TaskRow';
 import { useRowBackground } from '@/components/ui';
 import { nextPosition, useProjects, useSubtaskProgress, useTagNames, useTaskIndex } from '@/data/tasks';
@@ -355,10 +356,9 @@ export function useTaskRowRenderers({
         subtasksExpanded={isExpanded} onToggleSubtasks={!nested && !selecting && hasAnySubtasks ? toggleSubtasks : undefined}
         selectable={selecting && !nested} selected={selecting ? selectedIds.has(task.id) : false}
         onToggleSelect={onToggleSelect}
-        // An inline subtask opens its menu on a tap too (rename, split off, details, delete).
-        onPress={nested ? setMenu : open} onComplete={complete} onSchedule={setScheduling} onPostpone={postpone} onDelete={remove}
+        onPress={open} onComplete={complete} onSchedule={setScheduling} onPostpone={postpone} onDelete={remove}
         onLongPress={inSortable && !nested ? undefined : hold}
-        isSubtask={nested || !!task.parent_task_id}
+        isSubtask={nested || !!task.parent_task_id} inlineSubtask={nested}
         swipeEnabled={!selecting && variant !== 'matrix'} onSurface={onSurface} focused={focusedTaskId === task.id} variant={variant} />
     );
   };
@@ -385,18 +385,15 @@ export function useTaskRowRenderers({
         ) : (
           <>
             {doneSubtasks.map((child) => (
-              <Pressable
-                key={child.id} accessibilityRole="button" accessibilityLabel={child.title + ' 완료 해제'}
-                onPress={() => {
-                  haptic.tap();
-                  reopen(child);
-                }}
+              <SubtaskCheck
+                key={child.id} checked label={child.title + ' 완료 해제'}
+                onToggle={() => reopen(child)} onMenu={() => setMenu(child)}
                 style={({ pressed }) => [styles.doneSubRow, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-                <Checkbox checked done size={18} priority={child.priority} onPress={() => reopen(child)} label={child.title + ' 완료 해제'} />
+                <CheckMark checked done size={18} priority={child.priority} />
                 <Text numberOfLines={1} style={[type.taskTitle as TextStyle, taskTitleFace, { color: colors.textFaint, textDecorationLine: 'line-through', flex: 1 }]}>
                   {child.title}
                 </Text>
-              </Pressable>
+              </SubtaskCheck>
             ))}
             {doneSubtasks.length > 2 ? (
               <Pressable

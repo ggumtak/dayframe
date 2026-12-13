@@ -9,7 +9,7 @@ import { haptic } from '@/lib/haptics';
 import { elevation, useTheme } from '@/theme';
 
 import {
-  applyEdgeInsets, clampDragOffset, classifyRelease, DEFAULT_ROW_HEIGHT, DRAG_BOUND_OVERSHOOT, DROP_SETTLE_MS, EDGE_START_SLOP, EDGE_ZONE, type EdgeInsets, edgeScrollStep, HOLD_DELAY_MS, isListBoundaryReached, isPressBlocked, leftHold, moveItem, nextScroll, type PressGuardState, releaseMotion, resolvePendingMove, settleDistance, slotFor, travelOf,
+  applyEdgeInsets, clampDragOffset, classifyRelease, DEFAULT_ROW_HEIGHT, DRAG_BOUND_OVERSHOOT, DROP_SETTLE_MS, EDGE_START_SLOP, EDGE_ZONE, type EdgeInsets, edgeScrollStep, HOLD_DELAY_MS, HOLD_INPUT_GRACE_MS, isListBoundaryReached, isPressBlocked, leftHold, moveItem, nextScroll, type PressGuardState, releaseMotion, resolvePendingMove, settleDistance, slotFor, travelOf,
 } from './sortableLogic';
 
 /** A swipeable row handle that can be closed programmatically when another row opens or a drag begins. */
@@ -399,10 +399,16 @@ const SortableRow = memo(function SortableRow({ itemKey, index, count, drag, gua
             return;
           }
           downAt.current = { x: touch.absoluteX, y: touch.absoluteY };
-          holdTimer.current = setTimeout(() => {
+          const due = performance.now() + HOLD_DELAY_MS;
+          const activate = () => {
             holdTimer.current = null;
             trace?.(`${kind} activate row=${index} t=${Date.now()}`);
             manager.activate();
+          };
+          holdTimer.current = setTimeout(() => {
+            // Only a late timer can outrun an already queued finger-up during a JS stall.
+            if (performance.now() - due >= HOLD_INPUT_GRACE_MS) holdTimer.current = setTimeout(activate, HOLD_INPUT_GRACE_MS);
+            else activate();
           }, HOLD_DELAY_MS);
         })
         .onTouchesMove((event, manager) => {

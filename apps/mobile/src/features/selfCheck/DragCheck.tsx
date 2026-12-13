@@ -9,6 +9,7 @@ import { SortScrollContext, sortableTrace, useSortScroll } from '@/components/So
 import { SectionCard } from '@/components/ui';
 import { keys, writes } from '@/data/keys';
 import { BucketList } from '@/features/bucket/BucketList';
+import { SubtaskMenu } from '@/features/tasks/SubtaskMenu';
 import { type TaskListModel, TaskRows } from '@/features/tasks/TaskList';
 import { arrangeTodayEntries } from '@/features/tasks/todayOrder';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
@@ -55,6 +56,7 @@ const short = (key: string) => key.replace('habit:', '');
 /** The route `/self-check-drag?run=N` (app/self-check-drag.tsx): each run starts over from the sample order. */
 export function DragCheckScreen() {
   const { run } = useLocalSearchParams<{ run?: string }>();
+  if (run === 'checklist') return <CompletionCheck key={run} checklist />;
   if (run === 'bucket' || run === 'bucket2') {
     return <BucketList key={run} owner={'self-check-' + run} />;
   }
@@ -123,6 +125,7 @@ function DragCheckSurface({ run }: { run: number }) {
               <SectionCard title="Earlier" />
               <SectionCard>
                 <TodayList
+                  compact habitCue={{ kind: 'habit', id: 'e', label: '다음' }}
                   entries={entries} model={model} habitDetails={NO_DETAILS} habitDates={DATES} onReorder={onReorder}
                   onStartSelect={(item: Task) => log(`hold run=${run} key=${item.id}`)} />
               </SectionCard>
@@ -178,16 +181,23 @@ function CalendarCheck() {
 // The same checkbox, sortable rows, completion flow and undo toast as Today. Only the two writes
 // are simulated, in a private, non-persisted client. Never point a test action at the account API.
 const ignore = () => {};
-function CompletionCheck() {
-  const [rows, setRows] = useState(sample);
+const child = { ...task('child', 'Checklist step'), parent_task_id: TASKS[1].id };
+const checklistRows = [...TASKS, child];
+function CompletionCheck({ checklist = false }: { checklist?: boolean }) {
+  const initial = checklist ? checklistRows : sample;
+  const [rows, setRows] = useState(initial);
   const [client] = useState(() => {
-    const store = new QueryClient({ defaultOptions: { mutations: { networkMode: 'always', retry: false } } });
+    const store = new QueryClient({ defaultOptions: { queries: { enabled: false }, mutations: { networkMode: 'always', retry: false } } });
     store.setMutationDefaults(writes.completeTask, {
-      mutationFn: async ({ id }: { id: string }) => setRows(list => list.filter(row => row.id !== id)),
+      mutationFn: async ({ id }: { id: string }) => {
+        if (checklist) log('complete run=checklist key=' + id);
+        setRows(list => list.filter(row => row.id !== id));
+      },
     });
     store.setMutationDefaults(writes.reopenTask, {
       mutationFn: async (item: Task) => {
-        setRows(list => sample.filter(row => list.includes(row) || row.id === item.id));
+        if (checklist) log('undo run=checklist key=' + item.id);
+        setRows(list => initial.filter(row => list.includes(row) || row.id === item.id));
         return item;
       },
     });
@@ -195,29 +205,37 @@ function CompletionCheck() {
   });
   return (
     <QueryClientProvider client={client}>
-      <CompletionList rows={rows} />
+      <CompletionList rows={rows} checklist={checklist} />
     </QueryClientProvider>
   );
 }
 
-function CompletionList({ rows }: { rows: Task[] }) {
+function CompletionList({ rows, checklist }: { rows: Task[]; checklist: boolean }) {
   const { complete } = useTaskFlow();
+  const [menu, setMenu] = useState<Task | null>(null);
+  const open = checklist && rows.includes(child);
   const model = useMemo<TaskListModel>(() => ({
-    children: new Map(), completedChildren: new Map(), progress: new Map(), projectNames: new Map(), expanded: new Set(),
+    children: new Map(open ? [[child.parent_task_id, [child]]] : []),
+    completedChildren: new Map(checklist && !open ? [[child.parent_task_id, [{ ...child, completed_at: NOW }]]] : []),
+    progress: new Map(checklist ? [[child.parent_task_id, { completed: open ? 0 : 1, open: open ? 1 : 0, total: 1 }]] : []),
+    projectNames: new Map(), expanded: new Set(checklist ? [child.parent_task_id] : []),
     open: ignore, toggleSubtasks: ignore, addSubtask: ignore, complete, remove: ignore, reopen: ignore,
-    reorder: ignore, setScheduling: ignore, setMenu: ignore,
-  }), [complete]);
+    reorder: ignore, setScheduling: ignore, setMenu,
+  }), [checklist, complete, open]);
   useEffect(() => {
-    log('sample count=' + rows.length + ' first=' + rows[0]?.id + ' second=' + rows[1]?.id);
-  }, [rows]);
+    if (checklist) log('ready run=checklist open=' + open + ' menu=' + !!menu);
+    else log('sample count=' + rows.length + ' first=' + rows[0]?.id + ' second=' + rows[1]?.id);
+  }, [rows, checklist, open, menu]);
   return (
     <View style={styles.host}>
-      <ScrollView onScrollEndDrag={e => log('sample scroll=' + Math.round(e.nativeEvent.contentOffset.y))}>
+      <ScrollView style={checklist && { maxHeight: 440 }}
+        onScrollEndDrag={e => log((checklist ? 'scroll run=checklist y=' : 'sample scroll=') + Math.round(e.nativeEvent.contentOffset.y))}>
         <SectionCard>
-          <TaskRows tasks={rows} model={model} variant="today" badge={{ id: rows[0]?.id, label: '다음' }}
+          <TaskRows tasks={checklist ? TASKS : rows} model={model} variant="today" badge={{ id: rows[0]?.id, label: '다음' }}
             onOrderChange={ignore} />
         </SectionCard>
       </ScrollView>
+      {checklist ? <SubtaskMenu task={menu} onClose={() => setMenu(null)} /> : null}
     </View>
   );
 }

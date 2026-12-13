@@ -96,7 +96,7 @@ export function Header({ title, subtitle, left, right, menu, accessory, titleLab
   return (
     <View style={[styles.header, { paddingLeft: lead ? space.xs : space.lg }]}>
       {lead}
-      <View style={styles.headerTitle}>
+      <View style={[styles.headerTitle, onSubtitlePress && { gap: space.xs }]}>
         {onTitlePress ? (
           <Pressable
             accessibilityRole="button" accessibilityLabel={titleLabel ?? title} hitSlop={8} onPress={onTitlePress}
@@ -687,10 +687,15 @@ function SheetInner({ visible, onClose, onExited, title, children }: {
  * grows past the window (with the keyboard up, its scroll view shrinks instead) and, on a tablet, is at most
  * `SHEET_MAX` wide and centred. Closed sheets stay unmounted until opened so screens pay zero modal/gesture overhead.
  */
-export function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title?: string; children: ReactNode }) {
+export function Sheet({ visible, onClose, onExited, title, children }: {
+  visible: boolean; onClose: () => void; onExited?: () => void; title?: string; children: ReactNode;
+}) {
   const [mounted, setMounted] = useState(visible);
   if (visible && !mounted) setMounted(true);
-  const handleExited = useCallback(() => setMounted(false), []);
+  const handleExited = useCallback(() => {
+    setMounted(false);
+    onExited?.();
+  }, [onExited]);
   if (!mounted) return null;
   return (
     <SheetInner visible={visible} onClose={onClose} onExited={handleExited} title={title}>

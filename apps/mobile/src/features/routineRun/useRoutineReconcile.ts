@@ -210,9 +210,9 @@ export function useRoutineReconcile(): void {
                     const count = (log?.status === 'completed' ? log.count : 0) + 1;
                     // Queued with the app's other writes, which go out when the phone is back online.
                     tools.current.habitActions.setLog({ habitId: habit.id, date, status: 'completed', count }, false);
+                    names.push(habit.name);
                   }
                   entry = { ...entry, checked: true };
-                  names.push(habit.name);
                 }
               }
             }
@@ -236,7 +236,9 @@ export function useRoutineReconcile(): void {
         if (focusWritten) void queryClient.invalidateQueries({ queryKey: keys.focus });
         if (!cancelled && names.length) {
           const uniqueNames = [...new Set(names)];
-          showToast(uniqueNames.length === 1 ? `‘${uniqueNames[0]}’ 루틴을 기록했어요.` : `루틴 ${uniqueNames.length}개를 기록했어요.`);
+          // A timer finishing in the background must leave a recent manual check's Undo available.
+          showToast(uniqueNames.length === 1 ? `‘${uniqueNames[0]}’ 루틴을 기록했어요.` : `루틴 ${uniqueNames.length}개를 기록했어요.`,
+            { deferIfAction: true });
         }
       } finally {
         busy = false;

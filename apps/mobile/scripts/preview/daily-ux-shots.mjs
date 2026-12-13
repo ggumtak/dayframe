@@ -1,5 +1,8 @@
 // Daily navigation, narrow-screen Quick Add and focus controls. Run with and without --dark.
+import { ids } from './fixtures.mjs';
+
 const tap = (label) => ({ click: { label } });
+const timed = '우선순위 중간, 디자인 리뷰 피드백 정리, 지금 할 일';
 const quickAdd = [
   tap('할 일 빠른 추가'),
   { fill: { label: '할 일 입력', value: '내일 저녁 7시 운동 #건강 p1' } },
@@ -13,6 +16,29 @@ export default [
   { name: 'daily-view-picker-narrow', path: '/', viewport: narrow, steps: [...chooseView('타임라인'), tap('할 일 보기 변경')] },
   { name: 'daily-matrix', path: '/', steps: chooseView('매트릭스') },
   { name: 'daily-list', path: '/', steps: [...chooseView('타임라인'), ...chooseView('목록')] },
+  // The row centre opens the task. Only the time and progress targets open their own controls.
+  { name: 'daily-timed-row', path: '/', viewport: { width: 360, height: 760 }, atTask: ids.detailTask, steps: [
+    { drag: { label: timed, steps: 0, release: true } },
+    { expectText: '하위 작업' }, tap('뒤로'),
+    { drag: { within: timed, label: '일정 변경', steps: 0, release: true } },
+    { expectText: '일정 변경' }, { press: 'Escape' },
+    { drag: { within: timed, label: '하위 작업 1/3 펼치기', steps: 0, release: true } },
+    { expectText: '우선순위 붙이기' },
+  ] },
+  // A long press remounts the list and expands overdue tasks. Its click must not select a second row.
+  { name: 'daily-selection-release', path: '/', steps: [
+    { drag: { text: '디자인 리뷰 피드백 정리', hold: 800, steps: 0, release: true } },
+    { expectText: '1개 선택됨' },
+    { drag: { text: '우유랑 계란 사기', steps: 0, release: true } },
+    { expectText: '2개 선택됨' },
+  ] },
+  { name: 'daily-subtask', path: '/', steps: [
+    tap('하위 작업 1/3 펼치기'),
+    { drag: { text: '우선순위 붙이기', steps: 0, release: true } },
+    { snap: 'checked' }, tap('실행 취소'),
+    { drag: { text: '우선순위 붙이기', hold: 800, steps: 0, release: true } },
+    { expectText: '이름 수정' }, { expectText: '세부 설정 열기' },
+  ] },
   { name: 'daily-add', path: '/', steps: quickAdd },
   { name: 'daily-add-narrow', path: '/', viewport: narrow, steps: quickAdd },
   { name: 'daily-evening-add', path: '/', viewport: narrow, steps: [{ click: { text: '저녁' } }, tap('할 일 빠른 추가')] },
@@ -22,6 +48,12 @@ export default [
   { name: 'daily-add-touch-menu', path: '/', viewport: narrow, steps: [
     { drag: { label: '할 일 빠른 추가', hold: 900, steps: 0, release: true } },
     { snap: 'open' }, tap('체크리스트'),
+  ] },
+  // The next short tap after a hold must accept the first keystroke without tapping the field.
+  { name: 'daily-add-after-hold', path: '/', viewport: narrow, steps: [
+    { drag: { label: '할 일 빠른 추가', hold: 900, steps: 0, release: true } },
+    { press: 'Escape' }, { drag: { label: '할 일 빠른 추가', steps: 0, release: true } },
+    { press: 'k' }, { snap: 'typed' }, tap('입력 내용 지우기'),
   ] },
   { name: 'weekly', path: '/upcoming', viewport: narrow },
   { name: 'daily-goal', path: '/focus', steps: [tap('더 보기'), { click: { text: '하루 집중 목표' } }] },

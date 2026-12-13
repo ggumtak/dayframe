@@ -52,6 +52,13 @@ grep -q "DAYFRAME_SELF_CHECK ok" "$out/logcat.txt" || fail "The on-device self-c
 adb shell pidof "$package" > /dev/null || fail "The app is no longer running."
 grep -q 'text="Dayframe"' "$out/window.xml" || fail "The sign-in screen is not showing."
 
+# Separate first launch from the later interaction sample. Runner timing is diagnostic only.
+report_frames() {
+  adb shell dumpsys gfxinfo "$package" framestats > "$out/$1-frames.txt" || return 0
+  grep -E 'Total frames rendered:|Janky frames:|95th percentile:' "$out/$1-frames.txt" | head -3 | sed "s/^/$1 /" || true
+}
+report_frames launch
+
 # One interaction end to end: switching to sign-up must re-render the form.
 bounds="$(grep -o 'content-desc="계정 만들기로 전환"[^>]*bounds="[^"]*"' "$out/window.xml" | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)"
 [[ -n "$bounds" ]] || fail "The sign-up toggle is missing from the screen."
@@ -174,8 +181,9 @@ edge_drag() {
   cmd+="; sleep 2.5; input motionevent MOVE $tx $ty; input motionevent UP $tx $ty"
   adb shell "$cmd" || true
 }
-# The number after `$2=` in run $1's drop line.
-drop_field() { drag_lines | grep "drop run=$1 " | tail -1 | grep -o "$2=[0-9]*" | cut -d= -f2; }
+# A missing drop must reach the explicit edge assertion and the final failure report.
+# Under pipefail a missing field otherwise exits here, before the calendar and checklist run.
+drop_field() { drag_lines | grep "drop run=$1 " | tail -1 | grep -o "$2=[0-9]*" | cut -d= -f2 || true; }
 if open_drag 1; then
   adb shell uiautomator dump /sdcard/drag.xml > /dev/null
   adb shell cat /sdcard/drag.xml > "$out/drag.xml"
@@ -224,7 +232,7 @@ if open_drag 1; then
       open_drag 6 || drag_failures+=("run 6 did not open")
       adb shell input swipe "$lx" "$(( lt + 300 ))" "$lx" "$(( lt + 60 ))" 600 || true
       sleep 1.5
-      before="$(drag_lines | grep "scroll run=6 " | tail -1 | grep -o 'y=[0-9]*' | cut -d= -f2)"
+      before="$(drag_lines | grep "scroll run=6 " | tail -1 | grep -o 'y=[0-9]*' | cut -d= -f2 || true)"
       edge_drag "$lx" "$(( lt + 200 ))" "$lx" "$(( lt + 12 ))" &
       sleep 2.5
       adb exec-out screencap -p > "$out/drag-top-edge.png"
@@ -365,6 +373,42 @@ grep -E 'Total frames rendered|Janky frames|95th percentile' "$out/calendar-fram
 if [[ "$upgrade" == true ]]; then
   python3 -u .github/scripts/android-upgrade-check.py after "$out" | tee "$out/upgrade-after.txt"
 fi
+
+# Production inline child, context menu and undo. Only mutations in the private test client are logged.
+checklist_dump() {
+  adb shell uiautomator dump /sdcard/checklist.xml > /dev/null
+  adb shell cat /sdcard/checklist.xml > "$out/checklist-$1.xml"
+}
+open_drag checklist || fail "Checklist sample did not mount."
+checklist_dump open
+read -r x y h left right < <(row_of "Checklist step 완료" "$out/checklist-open.xml") || fail "Missing child checkbox."
+adb shell dumpsys gfxinfo "$package" reset > /dev/null
+adb shell input swipe "$x" "$y" "$(( right - 10 ))" "$y" 180
+if (( has_motionevent )) && adb shell input 2>&1 | grep -q 'CANCEL'; then
+  adb shell "input motionevent DOWN $x $y; input motionevent CANCEL $x $y"
+  echo "Checklist touch cancel sent."
+fi
+adb shell input swipe "$x" "$y" "$x" "$y" 800
+drag_expect checklist "open=true menu=true" "complete run=" "holding a child opens only its menu"
+checklist_dump menu
+adb exec-out screencap -p > "$out/checklist-menu.png"
+grep -q "이름 수정" "$out/checklist-menu.xml" && grep -q "세부 설정 열기" "$out/checklist-menu.xml" || fail "Missing child edit actions."
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+adb shell input tap "$x" "$y"
+drag_expect checklist "complete run=checklist key=child" "" "a tap checks the child"
+checklist_dump checked
+read -r ux uy _ _ _ < <(row_of "실행 취소" "$out/checklist-checked.xml") || fail "Missing child Undo."
+adb shell input tap "$ux" "$uy"
+drag_expect checklist "undo run=checklist key=child" "" "Undo restores the same child"
+checklist_dump restored
+read -r x y h _ _ < <(row_of "Checklist step 완료" "$out/checklist-restored.xml") || fail "Child did not return."
+adb shell input swipe "$x" "$y" "$x" "$(( y - 2 * h ))" 190
+drag_expect checklist "scroll run=checklist y=[1-9]" "" "swiping on a child scrolls the list"
+drag_lines | grep "run=checklist " > "$out/checklist.txt"
+[[ "$(grep -c 'complete run=' "$out/checklist.txt")" == 1 && "$(grep -c 'undo run=' "$out/checklist.txt")" == 1 ]] \
+  || fail "A gesture also completed another task."
+report_frames checklist
 
 if (( ${#drag_failures[@]} )); then
   for failure in "${drag_failures[@]}"; do echo "::error::Drag check: $failure"; done
