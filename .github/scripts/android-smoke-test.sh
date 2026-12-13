@@ -181,8 +181,9 @@ edge_drag() {
   cmd+="; sleep 2.5; input motionevent MOVE $tx $ty; input motionevent UP $tx $ty"
   adb shell "$cmd" || true
 }
-# The number after `$2=` in run $1's drop line.
-drop_field() { drag_lines | grep "drop run=$1 " | tail -1 | grep -o "$2=[0-9]*" | cut -d= -f2; }
+# A missing drop must reach the explicit edge assertion and the final failure report.
+# Under pipefail a missing field otherwise exits here, before the calendar and checklist run.
+drop_field() { drag_lines | grep "drop run=$1 " | tail -1 | grep -o "$2=[0-9]*" | cut -d= -f2 || true; }
 if open_drag 1; then
   adb shell uiautomator dump /sdcard/drag.xml > /dev/null
   adb shell cat /sdcard/drag.xml > "$out/drag.xml"
@@ -231,7 +232,7 @@ if open_drag 1; then
       open_drag 6 || drag_failures+=("run 6 did not open")
       adb shell input swipe "$lx" "$(( lt + 300 ))" "$lx" "$(( lt + 60 ))" 600 || true
       sleep 1.5
-      before="$(drag_lines | grep "scroll run=6 " | tail -1 | grep -o 'y=[0-9]*' | cut -d= -f2)"
+      before="$(drag_lines | grep "scroll run=6 " | tail -1 | grep -o 'y=[0-9]*' | cut -d= -f2 || true)"
       edge_drag "$lx" "$(( lt + 200 ))" "$lx" "$(( lt + 12 ))" &
       sleep 2.5
       adb exec-out screencap -p > "$out/drag-top-edge.png"
