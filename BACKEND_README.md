@@ -41,6 +41,8 @@ curl "$SUPABASE_URL/functions/v1/api/v1/tasks/parse" \
 
 PGlite executes the same migrations in PostgreSQL with simulated Supabase request roles and user IDs. The handler tests exercise the HTTP boundary with mocked Supabase responses. The hosted Auth callback, Edge gateway, and APK link require a configured deployment for end-to-end verification.
 
+The [MCP coverage matrix and scoped habit prototype](packages/mcp-habits/README.md) document the current connector and an isolated test candidate. The deployed handler does not load the candidate.
+
 ## Deploy to a Supabase project
 
 ~~~sh
