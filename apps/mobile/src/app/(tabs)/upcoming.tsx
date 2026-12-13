@@ -634,7 +634,7 @@ export default function Upcoming() {
                       }}
                       moveTodayLabel="기한 지난 할 일 모두 오늘로 옮기기" />
                   )}>
-                    {selecting || overdueOpen ? <TaskRows model={model} tasks={overdue} focusedTaskId={weekCursor.focusedId} /> : null}
+                    {selecting || overdueOpen ? <TaskRows staticLayout model={model} tasks={overdue} focusedTaskId={weekCursor.focusedId} /> : null}
                   </SectionCard>
                 ) : null}
 
@@ -696,7 +696,7 @@ export default function Upcoming() {
                           {canAdd ? <AddButton date={date} onPress={() => addOn(date)} /> : null}
                         </View>
                       )}>
-                      {day.real.length ? <TaskRows model={model} tasks={day.real} hideDate focusedTaskId={weekCursor.focusedId} /> : null}
+                      {day.real.length ? <TaskRows staticLayout model={model} tasks={day.real} hideDate focusedTaskId={weekCursor.focusedId} /> : null}
                       {day.real.length > 0 && day.previews.length > 0 ? <Divider inset={space.lg} /> : null}
                       {day.previews.map((task, index) => (
                         <RepeatPreview key={task.id + '-' + day.key} task={task} timeFormat={prefs.timeFormat} isLast={index === day.previews.length - 1} />
@@ -984,7 +984,7 @@ function MonthView({
                       {canAdd ? <AddButton date={date} onPress={() => onAdd(date)} /> : null}
                     </>
                   )}>
-                  {entry.real.length ? <TaskRows model={model} tasks={entry.real} hideDate focusedTaskId={cursor.focusedId} /> : null}
+                  {entry.real.length ? <TaskRows staticLayout model={model} tasks={entry.real} hideDate focusedTaskId={cursor.focusedId} /> : null}
                   {entry.real.length > 0 && entry.previews.length > 0 ? <Divider inset={space.lg} /> : null}
                   {entry.previews.map((task, index) => (
                     <RepeatPreview key={task.id + '-' + key} task={task} timeFormat={timeFormat} isLast={index === entry.previews.length - 1} />

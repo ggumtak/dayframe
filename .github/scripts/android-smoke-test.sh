@@ -128,7 +128,7 @@ open_drag() {
 # Centre and height (px) of the row whose accessibility label starts with $1, from the dump in $out/drag.xml.
 row_of() {
   local bounds
-  bounds="$(grep -o "content-desc=\"$1[^\"]*\"[^>]*bounds=\"[^\"]*\"" "$out/drag.xml" | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)"
+  bounds="$(grep -o "content-desc=\"$1[^\"]*\"[^>]*bounds=\"[^\"]*\"" "${2:-$out/drag.xml}" | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)"
   [[ -n "$bounds" ]] || return 1
   read -r l t r b <<< "$(echo "$bounds" | tr -c '0-9' ' ')"
   echo "$(( (l + r) / 2 )) $(( (t + b) / 2 )) $(( b - t )) $l $r"
@@ -324,6 +324,27 @@ if [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 36 ]]; then
 else
   grep -q "DAYFRAME_SELF_CHECK_CHIP skipped" "$out/logcat.txt" || fail "The focus timer check did not run."
 fi
+
+# Exercise the calendar's real TaskRows with the 157 synthetic entries. Return via the launcher
+# without re-opening the deep link. A surviving process alone does not prove that the UI responds.
+open_drag 8 || fail "Calendar rows did not mount."
+adb shell dumpsys gfxinfo "$package" reset > /dev/null
+for cycle in 1 2 3; do
+  adb shell input keyevent KEYCODE_HOME
+  sleep 1
+  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$package/.MainActivity"
+  sleep 1
+done
+adb shell uiautomator dump /sdcard/calendar.xml > /dev/null
+adb shell cat /sdcard/calendar.xml > "$out/calendar.xml"
+adb exec-out screencap -p > "$out/calendar-resumed.png"
+read -r x y h _ _ < <(row_of "Schedule 4" "$out/calendar.xml") || fail "Missing calendar rows after resume."
+adb shell input tap "$x" "$y"
+drag_expect 8 "open run=8 key=smoke-3$" "complete run=8" "calendar row responds after three resumes"
+adb shell input swipe "$x" "$(( y + h ))" "$x" "$(( y - 2 * h ))" 350
+drag_expect 8 "scroll run=8 y=[1-9]" "complete run=8" "resumed calendar scrolls without a check"
+adb shell dumpsys gfxinfo "$package" framestats > "$out/calendar-frames.txt"
+grep -E 'Total frames rendered|Janky frames|95th percentile' "$out/calendar-frames.txt" | head -3 || true
 
 if [[ "$upgrade" == true ]]; then
   python3 -u .github/scripts/android-upgrade-check.py after "$out" | tee "$out/upgrade-after.txt"

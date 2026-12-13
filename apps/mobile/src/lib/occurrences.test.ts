@@ -73,6 +73,18 @@ const realNextOccurrence: NextOccurrence = (rule, timezone, anchorAt, after, _al
 const base = { id: 'a', all_day: false, timezone: 'Asia/Seoul', recurrence_anchor_at: null, recurrence_local_time: null };
 const nov = [Temporal.PlainDate.from('2026-11-01'), Temporal.PlainDate.from('2026-11-30')] as const;
 
+test('a one-off uses its own calendar date, inclusive bounds and the caller’s step budget', () => {
+  const neverNext = () => { throw new Error('one-offs have no next occurrence'); };
+  const day = nov[0];
+  const task = { ...base, due_at: '2026-10-31T15:00:00Z', recurrence_rule: null };
+  assert.deepEqual(occurrenceDates(task, day, day, neverNext).map(String), ['2026-11-01']);
+  assert.deepEqual(occurrenceDates(task, ...nov, neverNext, 0), []);
+  assert.deepEqual(occurrenceDates({ ...task, timezone: 'UTC' }, ...nov, neverNext), []);
+  assert.deepEqual(occurrenceDates({ ...task, due_at: 'invalid' }, ...nov, neverNext), []);
+  assert.deepEqual(occurrenceDates({ ...task, due_at: '2026-11-30T14:59:59Z' }, ...nov, neverNext).map(String), ['2026-11-30']);
+  assert.deepEqual(occurrenceDates({ ...task, due_at: '2026-11-30T15:00:00Z' }, ...nov, neverNext), []);
+});
+
 test('a repeating task shows on every date it will fall on, a one-off only on its own', () => {
   const gym = { ...base, due_at: '2026-11-23T10:00:00Z', recurrence_rule: 'FREQ=WEEKLY;BYDAY=MO,WE,FR', recurrence_local_time: '19:00:00' };
   assert.deepEqual(occurrenceDates(gym, ...nov, nextOccurrence).map(String), ['2026-11-23', '2026-11-25', '2026-11-27', '2026-11-30']);

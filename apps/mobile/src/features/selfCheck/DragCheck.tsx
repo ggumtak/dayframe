@@ -77,7 +77,7 @@ function DragCheckSurface({ run }: { run: number }) {
   const entries = useMemo(() => arrangeTodayEntries(TASKS, HABITS, order), [order]);
 
   useEffect(() => {
-    log(`ready run=${run} order=${entries.map((entry) => short(entry.key)).join(',')}`);
+    log(`ready run=${run} ` + (run === 8 ? `calendar=${sample.length}` : `order=${entries.map((entry) => short(entry.key)).join(',')}`));
     // Logged once per run on purpose: the order lines below are what the smoke test compares.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -119,9 +119,13 @@ function DragCheckSurface({ run }: { run: number }) {
               {/* A card above the list, as 지난 일 sits above 할 일's list: the lifted row must draw over it. */}
               <SectionCard title="Earlier" />
               <SectionCard>
-                <TodayList
-                  entries={entries} model={model} habitDetails={NO_DETAILS} habitDates={DATES} onReorder={onReorder}
-                  onStartSelect={(item: Task) => log(`hold run=${run} key=${item.id}`)} />
+                {run === 8 ? (
+                  <TaskRows staticLayout hideDate tasks={sample} model={model} />
+                ) : (
+                  <TodayList
+                    entries={entries} model={model} habitDetails={NO_DETAILS} habitDates={DATES} onReorder={onReorder}
+                    onStartSelect={(item: Task) => log(`hold run=${run} key=${item.id}`)} />
+                )}
               </SectionCard>
               <SectionCard title="Done" />
               <View style={styles.filler} />
