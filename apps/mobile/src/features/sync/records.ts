@@ -1,10 +1,13 @@
+import { mergeRewriteEntries, parseRewriteEntry } from '../diary/rewrite.ts';
+
 // Data written by a person or produced by using Dayframe. The existing API owns tasks,
 // habits and sessions, and preferences use their existing account synchronization.
 export const diaryKey = 'dayframe-diary-entries-v1';
+export const rewriteKey = 'dayframe-diary-rewrites-v1';
 export const mistakeMemoKey = 'dayframe-mistake-memo-v1';
 export const askChatKey = 'dayframe-ask-chat-v1';
 export const recordKeys = [
-  diaryKey, mistakeMemoKey, askChatKey, 'dayframe-mistake-notes-v1', 'dayframe-habit-meta-v1',
+  diaryKey, rewriteKey, mistakeMemoKey, askChatKey, 'dayframe-mistake-notes-v1', 'dayframe-habit-meta-v1',
   'dayframe-project-meta-v1', 'dayframe-checklist-templates', 'dayframe-reminder-overrides',
   'dayframe-recent-searches-v1', 'dayframe-ai-review-v1', 'dayframe-saved-filters-v1',
   'dayframe-dismissed-completions-v1', 'dayframe-daily-focus-v1', 'dayframe-today-folded', 'dayframe-today-order-v1',
@@ -28,10 +31,15 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 type Obj = { [key: string]: Json };
 const obj = (x: Json | undefined): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x);
 const plain = new Set(['dayframe-last-tab-v1', 'dayframe-onboarding-dismissed-v1']);
-const dayPrefix = diaryKey + '/';
+export const isDailyRecord = (key: string) => key === diaryKey || key === rewriteKey;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const BUILTIN_DAY_KINDS = new Set(['work', 'rest']);
-export const domainOf = (key: string) => key.startsWith(dayPrefix) ? diaryKey : key;
+export function domainOf(key: string): string {
+  const slash = key.indexOf('/');
+  if (slash === -1) return key;
+  const domain = key.slice(0, slash);
+  return isDailyRecord(domain) && ISO_DATE_RE.test(key.slice(slash + 1)) ? domain : key;
+}
 
 export function unpack(key: string, raw: string | null): Record<string, Json> {
   if (raw === null) return {};
@@ -43,7 +51,7 @@ export function unpack(key: string, raw: string | null): Record<string, Json> {
     console.warn(`[records] Ignoring corrupt JSON for ${key}`);
     return {};
   }
-  if (key !== diaryKey) return { [key]: value };
+  if (!isDailyRecord(key)) return { [key]: value };
   if (!obj(value)) {
     console.warn(`[records] Ignoring non-object diary payload for ${key}`);
     return {};
@@ -51,12 +59,13 @@ export function unpack(key: string, raw: string | null): Record<string, Json> {
   return Object.fromEntries(
     Object.entries(value)
       .filter(([date]) => ISO_DATE_RE.test(date))
-      .map(([date, entry]) => [dayPrefix + date, entry]),
+      .map(([date, entry]) => [key + '/' + date, entry]),
   );
 }
 
 export function pack(key: string, records: Record<string, Json>): string | null {
-  if (key === diaryKey) {
+  if (isDailyRecord(key)) {
+    const dayPrefix = key + '/';
     return JSON.stringify(Object.fromEntries(Object.entries(records).filter(([k,v]) => k.startsWith(dayPrefix) && v !== null)
       .map(([k,v]) => [k.slice(dayPrefix.length),v])));
   }
@@ -189,7 +198,13 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
   if (key === 'dayframe-pomodoro-progress-v1' && obj(local) && obj(remote)) {
     return mergePomodoroProgress(base, local, remote);
   }
-  if (key.startsWith(dayPrefix) && obj(local) && obj(remote)) {
+  if (key.startsWith(rewriteKey + '/')) {
+    const date = key.slice(rewriteKey.length + 1);
+    const here = parseRewriteEntry(date, local);
+    const there = parseRewriteEntry(date, remote);
+    return here && there ? mergeRewriteEntries(here, there) : here ?? there;
+  }
+  if (key.startsWith(diaryKey + '/') && obj(local) && obj(remote)) {
     const merged = mergeValue(base ?? undefined,local,remote) as Obj;
     const versions = new Set([...(Array.isArray(remote.otherTexts) ? remote.otherTexts : []),
       ...(Array.isArray(local.otherTexts) ? local.otherTexts : [])]);
