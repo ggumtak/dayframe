@@ -173,3 +173,53 @@ test('weekly memo rows validate before unchanged shortcuts and preserve competin
   assert.equal(mergeRecord(row, null, null, []), null);
   assert.equal(mergeRecord(weeklyMemoKey + '/2026-12-13', null, phone, tablet), null);
 });
+
+test('one rewrite row keeps independent additions, even from an empty day, and conflicts only within one id', () => {
+  const key = rewriteKey + '/' + date;
+  const make = (id: string, time: number) => {
+    const stamp = new Date(time).toISOString();
+    return { date, id, original: id + ' 원문', rewrite: id + ' 글', createdAt: stamp, updatedAt: stamp };
+  };
+  const a = make('a', 1), b = make('b', 2), c = make('c', 3);
+  const both = { ...a, more: [b] };
+  assert.deepEqual(mergeRecord(key, null, a, b), both);
+  assert.deepEqual(mergeRecord(key, null, b, a), both);
+  const all = { ...a, more: [b, c] };
+  assert.deepEqual(mergeRecord(key, a, both, { ...a, more: [c] }), all);
+  const phone = { ...b, rewrite: '휴대폰 글' }, tablet = { ...b, rewrite: '태블릿 글', draft: '편집 중' };
+  const left = { ...a, more: [phone, c] }, right = { ...a, more: [tablet, c] };
+  const conflict = { ...a, more: [{ ...phone, otherVersions: [
+    { original: b.original, rewrite: tablet.rewrite, draft: tablet.draft },
+  ] }, c] };
+  assert.deepEqual(mergeRecord(key, all, left, right), conflict);
+  assert.deepEqual(mergeRecord(key, right, right, conflict), conflict);
+  const deleted = { ...a, more: [c], deletedIds: ['b'] };
+  for (const base of [null, all]) {
+    assert.deepEqual(mergeRecord(key, base, deleted, left), deleted);
+    assert.deepEqual(mergeRecord(key, base, right, deleted), deleted);
+  }
+  const withoutFirst = { ...b, more: [c], deletedIds: ['a'] };
+  assert.deepEqual(mergeRecord(key, all, withoutFirst, left), { ...phone, more: [c], deletedIds: ['a'] });
+  const none = { date, deletedIds: ['a', 'b', 'c'] };
+  assert.deepEqual(mergeRecord(key, all, none, conflict), none);
+  assert.deepEqual(mergeRecord(key, all, { ...all, more: [b, c, make('d', 4)] }, none),
+    { ...make('d', 4), deletedIds: none.deletedIds });
+});
+
+test('a legacy rewrite of the acknowledged day cannot discard siblings, conflict copies or tombstones', () => {
+  const key = rewriteKey + '/' + date;
+  const first = { date, original: '처음', rewrite: '첫 글', createdAt: date, updatedAt: date };
+  const extra = { ...first, id: 'second', original: '다음', draft: '작성 중', rewrite: '', otherVersions: [
+    { original: '솔직한 마음', rewrite: '다른 글' },
+  ] };
+  const legacy = { ...first, rewrite: '구버전 수정' };
+  for (const head of [first, { ...first, id: 'first' }]) {
+    const base = { ...head, more: [extra], deletedIds: ['removed'] };
+    const expected = { ...base, rewrite: legacy.rewrite };
+    assert.deepEqual(mergeRecord(key, base, base, legacy), expected);
+    assert.deepEqual(mergeRecord(key, base, legacy, base), expected);
+    assert.deepEqual(mergeRecord(key, base, legacy, legacy), expected);
+    assert.deepEqual(mergeRecord(key, legacy, expected, legacy), expected);
+    assert.deepEqual(unpack(rewriteKey, pack(rewriteKey, { [key]: expected })), { [key]: expected });
+  }
+});

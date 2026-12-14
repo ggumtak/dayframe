@@ -12,13 +12,42 @@ export type RewriteVersion = {
 };
 
 export type RewriteEntry = RewriteVersion & {
+  id?: string;
   date: string;
   createdAt: string;
   updatedAt: string;
   otherVersions?: RewriteVersion[];
 };
 
-export type RewriteMap = Record<string, RewriteEntry>;
+// The first entry remains readable by single-entry clients. An empty day retains
+// only deleted identities, never any of the deleted writing.
+export type RewriteDay = (RewriteEntry & { more?: RewriteEntry[]; deletedIds?: string[] })
+  | { date: string; deletedIds: string[] };
+export type RewriteMap = Record<string, RewriteDay>;
+export const rewriteId = (entry: RewriteEntry) => entry.id ?? 'legacy';
+
+export function rewriteEntries(day?: RewriteDay): RewriteEntry[] {
+  if (!day || !('original' in day)) return [];
+  const { more, deletedIds: _deleted, ...first } = day;
+  return [first, ...(more ?? [])];
+}
+
+function makeDay(date: string, entries: RewriteEntry[], deleted: string[] = []): RewriteDay {
+  const [first, ...more] = entries;
+  const deletedIds = [...new Set(deleted)].sort();
+  if (!first) return { date, deletedIds };
+  return { ...first, ...(more.length ? { more } : {}), ...(deletedIds.length ? { deletedIds } : {}) };
+}
+
+export function rewriteStatus(day?: RewriteDay) {
+  const entries = rewriteEntries(day);
+  return entries.some(item => item.rewrite) ? 'done' : entries.length ? 'draft' : 'empty';
+}
+
+export function countRewrites(map: RewriteMap) {
+  return Object.values(map).reduce((count, day) => count + rewriteEntries(day).length, 0);
+}
+
 export type RewriteAction = 'draft' | 'cover' | 'save';
 
 function sameVersion(a: RewriteVersion, b: RewriteVersion) {
@@ -69,16 +98,33 @@ function withVersions(entry: RewriteEntry, others: readonly unknown[]): RewriteE
   return otherVersions.length ? { ...main, otherVersions } : main;
 }
 
-export function parseRewriteEntry(date: string, item: unknown): RewriteEntry | null {
-  if (!parsePlainDate(date) || !record(item)) return null;
+const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id);
+
+function parseEntry(date: string, item: unknown): RewriteEntry | null {
+  if (!record(item)) return null;
   const main = version(item);
   if (!main) return null;
   const createdAt = typeof item.createdAt === 'string' && Number.isFinite(Date.parse(item.createdAt))
     ? item.createdAt : new Date(0).toISOString();
   const updatedAt = typeof item.updatedAt === 'string' && Number.isFinite(Date.parse(item.updatedAt))
     ? item.updatedAt : createdAt;
-  const entry = { date, ...main, createdAt, updatedAt };
+  const entry = { date, ...main, createdAt, updatedAt, ...(validId(item.id) ? { id: item.id } : {}) };
   return Array.isArray(item.otherVersions) ? withVersions(entry, item.otherVersions) : entry;
+}
+
+export function parseRewriteDay(date: string, item: unknown): RewriteDay | null {
+  if (!parsePlainDate(date) || !record(item)) return null;
+  const deleted = Array.isArray(item.deletedIds) ? item.deletedIds.filter(validId) : [];
+  const entries = new Map<string, RewriteEntry>();
+  for (const value of [item, ...(Array.isArray(item.more) ? item.more : [])]) {
+    const entry = parseEntry(date, value);
+    if (!entry || (value !== item && !entry.id)) continue;
+    const id = rewriteId(entry);
+    const prior = entries.get(id);
+    entries.set(id, prior ? appendRewriteVersions(prior, entry) : entry);
+  }
+  for (const id of deleted) entries.delete(id);
+  return entries.size || deleted.length ? makeDay(date, [...entries.values()], deleted) : null;
 }
 
 export function parseRewriteMap(raw: string): RewriteMap {
@@ -87,7 +133,7 @@ export function parseRewriteMap(raw: string): RewriteMap {
   const result: RewriteMap = {};
   if (!record(data)) return result;
   for (const [date, item] of Object.entries(data)) {
-    const entry = parseRewriteEntry(date, item);
+    const entry = parseRewriteDay(date, item);
     if (entry) result[date] = entry;
   }
   return result;
@@ -104,21 +150,82 @@ export function mergeRewriteEntries(local: RewriteEntry, incoming: RewriteEntry)
   return stage(local) >= stage(incoming) ? appendRewriteVersions(local, incoming) : appendRewriteVersions(incoming, local);
 }
 
+function byId(day?: RewriteDay) {
+  return new Map(rewriteEntries(day).map(entry => [rewriteId(entry), entry]));
+}
+
+// An old build can edit the first entry but strips id, more and deletedIds.
+// Recover its identity from the acknowledged row before comparing each entry.
+function identifyFirst(day: RewriteDay, previous: RewriteDay | undefined, peer: RewriteDay): RewriteDay {
+  if (!('original' in day) || day.id || day.more || day.deletedIds) return day;
+  const match = [...rewriteEntries(previous), ...rewriteEntries(peer)]
+    .find(entry => entry.createdAt === day.createdAt);
+  return match?.id ? { ...day, id: match.id } : day;
+}
+
+function writingOrder(a: RewriteEntry, b: RewriteEntry) {
+  if (!a.id || !b.id) return Number(!!a.id) - Number(!!b.id);
+  return Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/** Only explicit tombstones remove siblings. Even an unchanged local row may
+ * contain entries and deletions stripped by an older writer. */
+export function mergeRewriteDays(local: RewriteDay, remote: RewriteDay, base?: RewriteDay): RewriteDay {
+  const here = byId(identifyFirst(local, base, remote));
+  const there = byId(identifyFirst(remote, base, local));
+  const prior = byId(base && identifyFirst(base, local, remote));
+  const deleted = new Set([...(base?.deletedIds ?? []), ...(local.deletedIds ?? []), ...(remote.deletedIds ?? [])]);
+  const entries: RewriteEntry[] = [];
+  for (const id of new Set([...here.keys(), ...there.keys(), ...prior.keys()])) {
+    if (deleted.has(id)) continue;
+    const a = here.get(id), b = there.get(id), before = prior.get(id);
+    if (!a || !b) entries.push((a ?? b ?? before)!);
+    else if (before && sameVersion(a, before)) entries.push(withVersions(b, [...(b.otherVersions ?? []), ...(a.otherVersions ?? [])]));
+    else if (before && sameVersion(b, before)) entries.push(withVersions(a, [...(a.otherVersions ?? []), ...(b.otherVersions ?? [])]));
+    else entries.push(mergeRewriteEntries(a, b));
+  }
+  return makeDay(local.date, entries.sort(writingOrder), [...deleted]);
+}
+
+/** Explicit file restores are additive. Restore a deleted entry under a fresh,
+ * repeatable identity so its old tombstone still wins against stale devices. */
+export function importRewriteDay(local: RewriteDay, incoming: RewriteDay): RewriteDay {
+  const entries = byId(local);
+  const deleted = new Set(local.deletedIds);
+  for (const item of rewriteEntries(incoming)) {
+    let id = rewriteId(item);
+    while (deleted.has(id)) id = 'restore-' + id;
+    const existing = entries.get(id);
+    entries.set(id, existing ? appendRewriteVersions(existing, item) : id === rewriteId(item) ? item : { ...item, id });
+  }
+  for (const id of incoming.deletedIds ?? []) if (!entries.has(id)) deleted.add(id);
+  return makeDay(local.date, [...entries.values()].sort(writingOrder), [...deleted]);
+}
+
 export function mergeRewriteMaps(stored: RewriteMap, current: RewriteMap): RewriteMap {
   const result = { ...stored };
-  for (const [date, entry] of Object.entries(current)) {
-    result[date] = stored[date] ? mergeRewriteEntries(entry, stored[date]) : entry;
+  for (const [date, day] of Object.entries(current)) {
+    result[date] = stored[date] ? mergeRewriteDays(day, stored[date]) : day;
   }
   return result;
+}
+
+function putEntry(map: RewriteMap, entry: RewriteEntry): RewriteMap {
+  const day = map[entry.date];
+  const entries = byId(day);
+  entries.set(rewriteId(entry), entry);
+  return { ...map, [entry.date]: makeDay(entry.date, [...entries.values()], day?.deletedIds) };
 }
 
 export function writeRewrite(
   map: RewriteMap, date: string, action: RewriteAction, text: string, now: string,
   // The version on which typing began, before an incoming sync or restore.
-  base: RewriteEntry | null = map[date] ?? null,
+  base: RewriteEntry | null = rewriteEntries(map[date])[0] ?? null,
+  id = base ? rewriteId(base) : 'legacy',
 ): RewriteMap {
   if (!parsePlainDate(date) || text.length > MAX_DIARY_CHARS || (base && base.date !== date)) return map;
-  const prior = map[date];
+  if (map[date]?.deletedIds?.includes(id) || (base && id !== rewriteId(base))) return map;
+  const prior = byId(map[date]).get(id);
   const original = base?.original ?? '';
   const rewrite = base?.rewrite ?? '';
   if (action === 'cover' && original) return map;
@@ -129,9 +236,10 @@ export function writeRewrite(
       // Clearing a raw draft must leave any other versions (e.g. from restore) intact.
       if (!prior || !base || !sameVersion(prior, base)) return map;
       const [other, ...rest] = prior.otherVersions ?? [];
-      if (!other) return deleteRewrite(map, date);
-      const entry = { date, ...other, createdAt: prior.createdAt, updatedAt: now };
-      return { ...map, [date]: withVersions(entry, rest) };
+      if (!other) return deleteRewrite(map, date, id);
+      const { draft: _draft, ...main } = prior;
+      const entry = { ...main, ...other, updatedAt: now };
+      return putEntry(map, withVersions(entry, rest));
     }
   }
   const next = version({
@@ -141,37 +249,41 @@ export function writeRewrite(
   });
   if (!next) return map;
   if (base && sameVersion(base, next)) return map;
-  const entry: RewriteEntry = { date, ...next, createdAt: base?.createdAt ?? now, updatedAt: now };
+  const entry: RewriteEntry = { date, ...next, createdAt: base?.createdAt ?? now, updatedAt: now,
+    ...(id === 'legacy' ? {} : { id }) };
   const conflict = prior && (!base || !sameVersion(prior, base));
   const others = conflict ? base?.otherVersions : prior?.otherVersions;
   const result = others ? withVersions(entry, others) : entry;
-  return { ...map, [date]: conflict ? mergeRewriteEntries(result, prior) : result };
+  return putEntry(map, conflict ? mergeRewriteEntries(result, prior) : result);
 }
 
 /** Swap, don't discard, when resolving an offline conflict. */
-export function selectRewriteVersion(map: RewriteMap, date: string, index: number, now: string): RewriteMap {
-  const prior = map[date];
+export function selectRewriteVersion(map: RewriteMap, date: string, index: number, now: string,
+  id = rewriteEntries(map[date])[0]?.id ?? 'legacy'): RewriteMap {
+  const prior = byId(map[date]).get(id);
   const others = prior?.otherVersions;
   const other = others?.[index];
-  if (!others || !other) return map;
-  const entry = { date, ...other, createdAt: prior.createdAt, updatedAt: now };
-  return { ...map, [date]: withVersions(entry, [prior, ...others]) };
+  if (!prior || !others || !other) return map;
+  const { draft: _draft, ...main } = prior;
+  return putEntry(map, withVersions({ ...main, ...other, updatedAt: now }, [prior, ...others]));
 }
 
-export function deleteRewrite(map: RewriteMap, date: string): RewriteMap {
-  if (!Object.hasOwn(map, date)) return map;
-  const next = { ...map };
-  delete next[date];
-  return next;
+export function deleteRewrite(map: RewriteMap, date: string, id?: string): RewriteMap {
+  const day = map[date];
+  const entries = rewriteEntries(day);
+  const removed = entries.filter(item => !id || rewriteId(item) === id);
+  if (!removed.length) return map;
+  const kept = entries.filter(item => id && rewriteId(item) !== id);
+  return { ...map, [date]: makeDay(date, kept, [...(day.deletedIds ?? []), ...removed.map(rewriteId)]) };
 }
 
-/** Deliberately narrow output for calendar, history and search. Never fall back to the original or a draft. */
-export function savedRewrites(map: RewriteMap, query = ''): { date: string; content: string }[] {
+/** Deliberately narrow output for history and search. Never fall back to the original or a draft. */
+export function savedRewrites(map: RewriteMap, query = '') {
   const needle = query.trim().toLowerCase();
-  return Object.keys(map).sort().reverse().flatMap(date => {
-    const text = map[date].rewrite;
-    return text && (!needle || date.includes(needle) || text.toLowerCase().includes(needle)) ? [{ date, content: text }] : [];
-  });
+  return Object.keys(map).sort().reverse().flatMap(date =>
+    rewriteEntries(map[date]).reverse().flatMap(({ rewrite: text, id }) =>
+      text && (!needle || date.includes(needle) || text.toLowerCase().includes(needle))
+        ? [{ date, content: text, ...(id ? { id } : {}) }] : []));
 }
 
 /** A rolling week ending on the app's logical today, independent of which day is open. */
@@ -179,6 +291,7 @@ export function rewriteWeek(map: RewriteMap, today: Temporal.PlainDate) {
   return Array.from({ length: 7 }, (_, i) => {
     const date = today.subtract({ days: 6 - i });
     const key = date.toString();
-    return { date, key, done: !!map[key]?.rewrite, pending: !!map[key] && !map[key].rewrite };
+    const count = rewriteEntries(map[key]).filter(item => item.rewrite).length;
+    return { date, key, count, done: count > 0, pending: rewriteStatus(map[key]) === 'draft' };
   });
 }

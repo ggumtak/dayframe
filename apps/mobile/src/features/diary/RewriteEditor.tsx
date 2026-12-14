@@ -1,7 +1,7 @@
 import { type RefObject, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Keyboard, Platform, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 
-import { Button, Chip, Txt } from '@/components/ui';
+import { Button, Chip, IconButton, Txt } from '@/components/ui';
 import { claimedAccountId } from '@/data/client';
 import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
@@ -16,12 +16,13 @@ export type RewriteEditorActions = { flush: () => void; discard: () => void };
 const LIMIT_MESSAGE = '한 번에 50,000자까지 쓸 수 있어요.';
 
 /** Keyed by day and side of the cover. The original native input is removed before writing over it. */
-export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onFinish, onCloseEdit }: {
+export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onMenu, onFinish, onCloseEdit }: {
   date: string;
   entry?: RewriteEntry;
   autoFocus: boolean;
   actions: RefObject<RewriteEditorActions | null>;
   onReveal: () => void;
+  onMenu?: () => void;
   onFinish: (action: 'cover' | 'save') => void;
   onCloseEdit: () => void;
 }) {
@@ -117,7 +118,11 @@ export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onFin
     <>
       <View style={styles.heading}>
         <Txt variant="section">{covered ? '다르게 보면' : '있는 그대로'}</Txt>
-        {covered ? <Chip label="원문 보기" icon="eye" onPress={onReveal} /> : null}
+        <View style={styles.tools}>
+          {covered ? <Chip label="원문 보기" icon="eye" onPress={onReveal} /> : null}
+          {onMenu ? <IconButton name="more-horizontal" label="초안 더 보기" size={18} color={colors.textMuted}
+            onPress={onMenu} /> : null}
+        </View>
       </View>
       <TextInput ref={input} {...inputProps} autoFocus={autoFocus} onChangeText={change} onBlur={flush}
         placeholder={covered ? '좋은 쪽으로 한 줄' : '속상했던 일이나 마음 한 줄'}
@@ -147,6 +152,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onFin
 
 const styles = StyleSheet.create({
   heading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: space.sm, minHeight: 34 },
+  tools: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   editor: { ...type.body, lineHeight: DIARY_EDITOR_LINE_HEIGHT, borderRadius: radius.md, borderWidth: 1, padding: space.md },
   starters: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   starter: { minHeight: 38 },

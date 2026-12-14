@@ -2,7 +2,7 @@ import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askCh
 import { isModelId } from '../ai/models.ts';
 import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState } from '../dayType/model.ts';
 import { parseDiaryMap, parseMistakeStoreState } from '../diary/model.ts';
-import { appendRewriteVersions, parseRewriteEntry, parseRewriteMap } from '../diary/rewrite.ts';
+import { importRewriteDay, parseRewriteDay, parseRewriteMap } from '../diary/rewrite.ts';
 import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 import { normalizeFocusPrefs } from '../focus/model.ts';
 import { parseInsights } from '../insights/model.ts';
@@ -264,11 +264,17 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
       const there = parseWeeklyMemo(id, next);
       if (here && there) merged[id] = mergeWeeklyMemo(here, there);
     } else if (key === rewriteKey) {
-      const here = parseRewriteEntry(id, prior);
-      const there = parseRewriteEntry(id, next);
+      const here = parseRewriteDay(id, prior);
+      const there = parseRewriteDay(id, next);
       if (here && there && object(prior)) {
-        const combined = appendRewriteVersions(here, there);
-        if (combined.otherVersions && !same(here, combined)) merged[id] = { ...prior, otherVersions: combined.otherVersions };
+        const combined = importRewriteDay(here, there);
+        if (!same(here, combined)) {
+          // Preserve unknown local fields and absent legacy timestamps on an unchanged first entry.
+          if ('original' in here && 'original' in combined && here.id === combined.id) {
+            const { more, otherVersions, deletedIds } = combined;
+            merged[id] = { ...prior, ...(more && { more }), ...(otherVersions && { otherVersions }), ...(deletedIds && { deletedIds }) };
+          } else merged[id] = combined;
+        }
       }
     } else if (key === diaryKey && object(prior) && object(next)) {
       const otherTexts = new Set([...strings(prior.otherTexts), ...strings(next.otherTexts)]);

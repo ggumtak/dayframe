@@ -100,6 +100,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   버킷리스트 uses the 기록 app bar and keeps wishes in the chosen order. 우정잉 일기 replaces the original editor with a black
   cover (`redaction`) and light writing (`onRedaction`). Only saved rewrites appear in search and count in the last
   seven days. 원문 보기 reveals the original for one visit.
+  우정잉 일기는 하루에 여러 편을 쓴 순서대로 보여 준다.
   실수노트 links to the most recent unfinished review from the previous eight weeks.
   이번 주 메모 belongs to the selected Sun–Sat week, 지난 메모 folds earlier notes, and each one-line AI summary opens 원문.
 - **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · 에일리 · ⋯) → meta line (checkbox ·

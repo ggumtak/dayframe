@@ -311,6 +311,13 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     for (const key of collectCandidateKeys(r)) {
       const row = r.base.get(key);
       const value = r.records[key] ?? null;
+      // A downgrade may have applied the first entry but stripped its siblings
+      // on disk. Pull the acknowledged day before submitting that legacy edit.
+      if (domainOf(key) === rewriteKey && row?.payload && !same(value, row.payload)
+        && !same(value, mergeRecord(key, row.payload, value, row.payload))) {
+        delete r.known[key];
+        continue;
+      }
       // Clearing a weekly memo writes {content: ''}. Missing maps never imply a delete.
       if (value === null && memoDomains.has(domainOf(key))) {
         if (row?.payload != null) delete r.known[key];

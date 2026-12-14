@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { MAX_DIARY_CHARS, parsePlainDate, serializeDiaryMap } from './model.ts';
 import {
-  addRewriteStarter, deleteRewrite, mergeRewriteMaps, parseRewriteMap, REWRITE_STARTERS,
+  addRewriteStarter, countRewrites, deleteRewrite, mergeRewriteMaps, parseRewriteMap, REWRITE_STARTERS, rewriteEntries, rewriteId, rewriteStatus,
   rewriteWeek, savedRewrites, selectRewriteVersion, writeRewrite, type RewriteMap,
 } from './rewrite.ts';
 
@@ -143,4 +143,47 @@ test('history and date search give one finished line per day, newest first, with
   assert.deepEqual(savedRewrites(deleted), clean.slice(1));
   assert.equal(deleteRewrite(deleted, day), deleted);
   assert.equal(map[day].original, original);
+});
+
+test('a legacy first entry survives independent drafts, covers, edits, version swaps and scoped deletes', () => {
+  const legacy = { ...saved[day], draft: '수정하다 만 글', otherVersions: [{ original: '원문', rewrite: '예전 글' }] };
+  const initial = parseRewriteMap(JSON.stringify({ [day]: legacy }));
+  assert.deepEqual(initial[day], legacy);
+  const entries = (map: RewriteMap) => rewriteEntries(map[day]);
+  const raw = writeRewrite(initial, day, 'draft', '둘째 원문', later, null, 'second');
+  const covered = writeRewrite(raw, day, 'cover', '둘째 원문', later, entries(raw)[1]);
+  const pending = writeRewrite(covered, day, 'draft', '둘째 초안', later, entries(covered)[1]);
+  for (const map of [raw, covered, pending]) {
+    assert.deepEqual(parseRewriteMap(serializeDiaryMap(map)), map);
+    assert.equal(rewriteStatus(map[day]), 'done');
+    assert.equal(countRewrites(map), 2);
+    assert.deepEqual(savedRewrites(map), [{ date: day, content: positive }]);
+  }
+  const two = writeRewrite(pending, day, 'save', '둘째 글', later, entries(pending)[1]);
+  const third = writeRewrite(two, day, 'cover', '셋째 원문', later, null, 'third');
+  const three = writeRewrite(third, day, 'save', '셋째 글', later, entries(third)[2]);
+  const middle = entries(three)[1];
+  const edit = writeRewrite(three, day, 'save', '고친 글', later, middle);
+  const conflict = writeRewrite(edit, day, 'save', '또 고친 글', later, middle);
+  const swapped = selectRewriteVersion(conflict, day, 0, later, 'second');
+  assert.deepEqual(entries(swapped)[0], legacy);
+  assert.deepEqual(entries(swapped)[2], entries(three)[2]);
+  assert.deepEqual(entries(swapped)[1].otherVersions, [{ original: '둘째 원문', rewrite: '또 고친 글' }]);
+  assert.deepEqual(savedRewrites(swapped, day).map(row => row.content), ['셋째 글', '고친 글', positive]);
+  for (const query of ['원문', '초안', '예전 글', '또 고친 글']) assert.deepEqual(savedRewrites(swapped, query), []);
+  const week = rewriteWeek(swapped, parsePlainDate(day)!);
+  assert.equal(week[6].count, 3);
+  assert.equal(week.filter(d => d.done).length, 1);
+  const removed = deleteRewrite(swapped, day, 'second');
+  assert.deepEqual(entries(removed).map(rewriteId), ['legacy', 'third']);
+  assert.equal(writeRewrite(removed, day, 'draft', '늦은 수정', later, middle), removed);
+  assert.deepEqual(entries(deleteRewrite(removed, day, 'legacy')), [entries(three)[2]]);
+  const empty = deleteRewrite(removed, day);
+  assert.equal(rewriteStatus(empty[day]), 'empty');
+  assert.equal(countRewrites(empty), 0);
+  assert.deepEqual(parseRewriteMap(serializeDiaryMap(empty)), empty);
+  assert.doesNotMatch(serializeDiaryMap(empty), /[가-힣]/);
+  const fresh = writeRewrite(empty, day, 'draft', '새 초안', later, null, 'new');
+  assert.equal(rewriteStatus(fresh[day]), 'draft');
+  assert.deepEqual(entries(mergeRewriteMaps(swapped, fresh)), entries(fresh));
 });

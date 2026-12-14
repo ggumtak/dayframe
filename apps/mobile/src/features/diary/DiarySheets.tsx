@@ -37,7 +37,7 @@ type SearchProps = {
   today: PlainDate;
   kind: '일기' | '우정잉 일기';
   autoFocus?: boolean;
-  search: (query: string) => { date: string; content: string }[];
+  search: (query: string) => { date: string; content: string; id?: string }[];
   onSelect: (date: string) => void;
 };
 
@@ -68,7 +68,7 @@ function DiarySearch({ today, kind, autoFocus = true, search, onSelect }: Search
         {query ? <IconButton name="x" label="검색어 지우기" size={16} color={colors.textFaint}
           onPress={() => setQuery('')} style={{ width: 32, height: 32 }} /> : null}
       </View>
-      <FlatList data={results} keyExtractor={item => item.date} keyboardShouldPersistTaps="handled"
+      <FlatList data={results} keyExtractor={item => item.id ? item.date + '/' + item.id : item.date} keyboardShouldPersistTaps="handled"
         style={{ maxHeight: Math.min(480, Math.round(height * (autoFocus ? 0.45 : 0.6))), flexGrow: 0 }}
         ItemSeparatorComponent={() => <Divider />}
         ListEmptyComponent={<EmptyState icon="book-open" title={query.trim() ? noMatch : empty} />}

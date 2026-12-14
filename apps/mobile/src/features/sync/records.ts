@@ -1,4 +1,4 @@
-import { mergeRewriteEntries, parseRewriteEntry } from '../diary/rewrite.ts';
+import { mergeRewriteDays, parseRewriteDay } from '../diary/rewrite.ts';
 import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 
 // Data written by a person or produced by using Dayframe. The existing API owns tasks,
@@ -216,15 +216,17 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
       local = { ...local, rewriteTime: remote.rewriteTime };
     }
   }
-  if (key.startsWith(rewriteKey + '/') && local !== null && remote !== null && !same(local, remote)) {
-    // Validate before the unchanged-side shortcut. A corrupt row is not a deletion.
+  if (key.startsWith(rewriteKey + '/') && local !== null && remote !== null) {
     const date = key.slice(rewriteKey.length + 1);
-    const here = parseRewriteEntry(date, local);
-    const there = parseRewriteEntry(date, remote);
-    if (!here) return remote;
-    if (!there || same(remote, base)) return local;
-    if (same(local, base)) return remote;
-    return mergeRewriteEntries(here, there);
+    const here = parseRewriteDay(date, local);
+    const there = parseRewriteDay(date, remote);
+    const prior = parseRewriteDay(date, base);
+    if (!here || !there) return here ? local : there ? remote : base;
+    const merged = mergeRewriteDays(here, there, prior ?? undefined);
+    // Keep unmodified legacy rows byte-for-byte, including missing timestamps.
+    if (same(merged, there)) return remote;
+    if (same(merged, here)) return local;
+    return merged;
   }
   if (key === 'dayframe-day-type-v1' && obj(local) && obj(remote)) {
     // Check legacy overwrite protection BEFORE the `same(local, base)` shortcut, because a legacy device

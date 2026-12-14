@@ -2,13 +2,14 @@ import { useSyncExternalStore } from 'react';
 
 import { claimedAccountId } from '@/data/client';
 import { rewriteKey } from '@/features/sync/records';
+import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
 
 import { serializeDiaryMap } from './model';
 import {
-  appendRewriteVersions, deleteRewrite, mergeRewriteMaps, parseRewriteMap, type RewriteAction, type RewriteEntry, type RewriteMap,
-  selectRewriteVersion, writeRewrite,
+  deleteRewrite, importRewriteDay, mergeRewriteMaps, parseRewriteMap, type RewriteAction, type RewriteEntry,
+  rewriteEntries, rewriteId, type RewriteMap, rewriteStatus, selectRewriteVersion, writeRewrite,
 } from './rewrite';
 
 export const rewrites = createLocalStore<RewriteMap>({
@@ -25,39 +26,38 @@ export const rewrites = createLocalStore<RewriteMap>({
 /** Cues subscribe to the status only. No diary text goes into reminders or day reviews. */
 export function useRewriteStatus(date: string) {
   const hydrated = rewrites.useHydrated();
-  const snapshot = () => {
-    const entry = rewrites.get()[date];
-    return entry?.rewrite ? 'done' : entry ? 'draft' : 'empty';
-  };
+  const snapshot = () => rewriteStatus(rewrites.get()[date]);
   const status = useSyncExternalStore(rewrites.subscribe, snapshot, snapshot);
   return hydrated ? status : 'loading';
 }
 
 export function saveRewrite(date: string, action: RewriteAction, text: string, base: RewriteEntry | null) {
+  const id = base ? rewriteId(base) : uuid();
   const before = rewrites.get()[date];
-  rewrites.set(map => writeRewrite(map, date, action, text, new Date().toISOString(), base));
+  rewrites.set(map => writeRewrite(map, date, action, text, new Date().toISOString(), base, id));
   const after = rewrites.get()[date];
-  if (before && !before.original && action === 'draft' && !text.trim() && before !== after) {
+  if (base && !base.original && action === 'draft' && !text.trim() && before !== after) {
     const owner = claimedAccountId();
     showToast('초안을 지웠어요.', {
       actionLabel: '실행 취소',
       onAction: () => {
         if (owner !== claimedAccountId()) return;
         rewrites.set(map => {
-          const current = map[date];
-          const restored = current && current !== after ? appendRewriteVersions(current, before) : before;
-          return { ...map, [date]: restored };
+          const day = map[date];
+          if (!day) return map;
+          // Restore this draft only. Other entries may have changed since the toast appeared.
+          return { ...map, [date]: importRewriteDay(day, base) };
         });
       },
     });
   }
-  return after;
+  return rewriteEntries(after).find(entry => rewriteId(entry) === id);
 }
 
-export function chooseRewrite(date: string, index: number) {
-  rewrites.set(map => selectRewriteVersion(map, date, index, new Date().toISOString()));
+export function chooseRewrite(date: string, id: string, index: number) {
+  rewrites.set(map => selectRewriteVersion(map, date, index, new Date().toISOString(), id));
 }
 
-export function removeRewrite(date: string) {
-  rewrites.set(map => deleteRewrite(map, date));
+export function removeRewrite(date: string, id?: string) {
+  rewrites.set(map => deleteRewrite(map, date, id));
 }
