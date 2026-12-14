@@ -2,11 +2,10 @@ import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucke
 
 import { recordDisk } from './disk.ts';
 
-import { diaryKey, domainOf, type Json, mergeRecord, pack, recordKeys, same, unpack } from './records.ts';
+import { domainOf, isDailyRecord, type Json, mergeRecord, pack, recordKeys, rewriteKey, same, unpack } from './records.ts';
 
 const CHANGE_BATCH = 24;
 const PAGE_LIMIT = 48;
-const dayPrefix = diaryKey + '/';
 
 interface Row { record_key: string; revision: number; payload: Json }
 interface Change { key: string; revision: number; value: Json }
@@ -196,8 +195,11 @@ async function ensureBaseLoaded(r: Replica): Promise<void> {
     for (const [storageKey, value] of pairs) {
       if (value) {
         try {
-          const row = JSON.parse(value) as Partial<Row> | null;
+          const row = JSON.parse(value) as (Partial<Row> & { applied?: boolean }) | null;
           if (row && typeof row.record_key === 'string' && typeof row.revision === 'number') {
+            // Older builds cached unknown rows without applying them. Comparing an empty
+            // local diary to that revision on upgrade would submit a deletion.
+            if (domainOf(row.record_key) === rewriteKey && !row.applied) continue;
             r.base.set(row.record_key, row as Row);
             r.known[row.record_key] = row.revision;
           }
@@ -243,9 +245,10 @@ function collectCandidateKeys(r: Replica): Set<string> {
   const candidates = new Set<string>(r.dirtyRecords);
   for (const domain of r.dirtyDomains) {
     if (!allowed.has(domain)) continue;
-    if (domain !== diaryKey) {
+    if (!isDailyRecord(domain)) {
       candidates.add(domain);
     } else {
+      const dayPrefix = domain + '/';
       for (const k of Object.keys(r.records)) if (k.startsWith(dayPrefix)) candidates.add(k);
       for (const k of r.base.keys()) if (k.startsWith(dayPrefix)) candidates.add(k);
     }
@@ -349,7 +352,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     const key = row.record_key;
     returnedKeys.add(key);
     const domain = domainOf(key);
-    if (!allowed.has(domain) || (domain === diaryKey && key === domain)) continue;
+    if (!allowed.has(domain) || isDailyRecord(key)) continue;
     const current = nextRecords[key] ?? null;
     const submitted = sent.get(key);
     const base = submitted && same(submitted.value,row.payload) ? row.payload : (r.base.get(key)?.payload ?? null);
@@ -382,7 +385,10 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     }
     if (removes.length) await recordDisk.multiRemove(removes);
     if (pairs.length) await recordDisk.multiSet(pairs);
-    if (mirrorRows.length) await recordDisk.multiSet(mirrorRows.map(row => [basePrefix(id) + row.record_key, JSON.stringify(row)]));
+    if (mirrorRows.length) await recordDisk.multiSet(mirrorRows.map(row => [
+      basePrefix(id) + row.record_key,
+      JSON.stringify(domainOf(row.record_key) === rewriteKey ? { ...row, applied: true } : row),
+    ]));
     if (replica === r && r.bucket && incomingBucket) {
       try {
         const { revision, payload } = incomingBucket;

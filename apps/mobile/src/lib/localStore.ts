@@ -20,6 +20,8 @@ export interface LocalStoreOptions<T> {
    * the in-memory cache and the AsyncStorage key so another account never inherits it.
    */
   accountScoped?: boolean;
+  /** Report disk failures without passing the stored value or the underlying error to the UI. */
+  onError?: (operation: 'read' | 'write') => void;
 }
 
 export interface LocalStore<T> {
@@ -86,6 +88,13 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     listeners.forEach((listener) => listener());
   };
 
+  const persist = (raw: string) => {
+    const gen = resetGeneration;
+    recordStorage.setItem(key, raw).catch(() => {
+      if (gen === resetGeneration && lastRaw === raw) options.onError?.('write');
+    });
+  };
+
   const ensureLoaded = () => {
     if (loaded) return;
     loaded = true;
@@ -101,7 +110,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
           if (changedBeforeLoad && mergeOnHydrate) {
             const serialized = serialize(value);
             lastRaw = serialized;
-            recordStorage.setItem(key, serialized).catch(() => {});
+            persist(serialized);
           } else if (!changedBeforeLoad) {
             lastRaw = null;
           }
@@ -115,7 +124,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
           if (changedBeforeLoad && mergeOnHydrate) {
             const serialized = serialize(value);
             lastRaw = serialized;
-            recordStorage.setItem(key, serialized).catch(() => {});
+            persist(serialized);
           }
           return;
         }
@@ -126,7 +135,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
           value = merged;
           const serialized = serialize(merged);
           lastRaw = serialized;
-          recordStorage.setItem(key, serialized).catch(() => {});
+          persist(serialized);
           if (changed) notify();
           return;
         }
@@ -137,6 +146,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
       })
       .catch(() => {
         if (gen !== resetGeneration) return;
+        options.onError?.('read');
         hydrated = true;
         notify();
       });
@@ -169,9 +179,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     const serialized = hydrated || !mergeOnHydrate ? serialize(resolved) : undefined;
     lastRaw = serialized;
     notify();
-    if (serialized !== undefined) {
-      recordStorage.setItem(key, serialized).catch(() => {});
-    }
+    if (serialized !== undefined) persist(serialized);
   };
 
   const useValue = (): T => {
@@ -221,6 +229,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
       notify();
     } catch {
       // Keep existing state if storage itself cannot be read.
+      if (gen === reloadGeneration) options.onError?.('read');
     }
   };
 

@@ -11,7 +11,7 @@ import { readBackupFile, writeBackupFile } from '@/features/backup/streamIO';
 import { bucketFor, importWishes } from '@/features/bucket/bucket';
 import { BucketList } from '@/features/bucket/BucketList';
 import { recordDisk } from '@/features/sync/disk';
-import { diaryKey, same } from '@/features/sync/records';
+import { diaryKey, rewriteKey, same } from '@/features/sync/records';
 import type { Habit, Task } from '@/lib/shared';
 
 // PR smoke builds only. No URI, account or record is supplied by the deep link.
@@ -43,7 +43,8 @@ async function check(step: Step, task: Task, habit: Habit) {
   const date = '2026-12-12';
   const stamp = date + 'T00:00:00Z';
   const entry = { date, content: '여행🌊'.repeat(9_000), promptUsed: null, createdAt: stamp, updatedAt: stamp };
-  const device = { [diaryKey]: JSON.stringify({ [date]: entry }) };
+  const rewrite = { date, original: '비를 맞았다.', rewrite: '따뜻한 차를 마셨다.', createdAt: stamp, updatedAt: stamp };
+  const device = { [diaryKey]: JSON.stringify({ [date]: entry }), [rewriteKey]: JSON.stringify({ [date]: rewrite }) };
   if (step === 'transfer-export') {
     const project = { id: 'smoke-list', user_id: owner, name: '여행', position: 0, created_at: stamp };
     const open = { ...task, user_id: owner, title: '가방 챙기기', project_id: project.id };

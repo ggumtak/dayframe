@@ -1,6 +1,7 @@
 import { focusManager, onlineManager, useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { invalidateAppQueries, queryClient } from '@/data/client';
 import { useFocusSessions } from '@/data/focus';
@@ -8,6 +9,7 @@ import { keys } from '@/data/keys';
 import { periodProgress, useHabits } from '@/data/habits';
 import { type DayKind, dayKindOn, shiftDate } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
+import { useRewriteStatus } from '@/features/diary/rewriteStore';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitDisplayOrder } from '@/features/habits/layout';
 import { habitDayStatus, type HabitSchedule, scheduledOn, showsToday } from '@/features/habits/schedule';
@@ -22,6 +24,7 @@ import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, logicalDayStart, logicalToday, Temporal, weekStart } from '@/lib/dates';
 import { countByDate } from '@/lib/occurrences';
 import { type Habit, type HabitLog, nextOccurrence, type Task } from '@/lib/shared';
+import { showToast } from '@/lib/toast';
 
 import { type HabitReminderInfo, listenForReminders, requestReminderPermission, syncReminders } from './notify';
 import { useFinishPendingDeletes } from '@/features/tasks/pendingDeletes';
@@ -98,7 +101,7 @@ export function BackgroundSync() {
   const deviceZone = deviceTimeZone();
   const todayKey = useLogicalTodayKey(dayStartHour, deviceZone);
   const { tasks, children } = useTaskIndex();
-  // Nothing is synced until the task list has really loaded; an empty list would withdraw every alert.
+  // An empty list would withdraw every task alert. Keep that part of the plan untouched until loaded.
   const loaded = useTasks().data !== undefined;
   const { data: projects } = useProjects();
   const doneTodayItems = useDoneToday();
@@ -132,6 +135,18 @@ export function BackgroundSync() {
   // Alerts are planned only from the saved timing: from the empty default before it is read, a cold start would
   // schedule every task's alert at the default lead.
   const overridesReady = useReminderOverridesReady();
+  const rewrite = useRewriteStatus(todayKey);
+  const rewriteDoneOn = rewrite === 'loading' ? undefined : rewrite === 'done' ? todayKey : null;
+  const hasRewriteSetting = overrides.rewriteTime !== undefined && rewriteDoneOn !== undefined;
+  const [refreshAlerts, setRefreshAlerts] = useState(0);
+  useEffect(() => {
+    if (!overrides.rewriteTime) return;
+    // Recheck when returning from Android's permission settings.
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') setRefreshAlerts(n => n + 1);
+    });
+    return () => sub.remove();
+  }, [overrides.rewriteTime]);
   const { data: allHabits } = useHabits();
   const habitMeta = useHabitMetaMap();
   // The widget lists them as the 습관 tab does: by time group, each habit followed by the ones set to start after it.
@@ -255,20 +270,22 @@ export function BackgroundSync() {
   }, [loaded, widgetSignature]);
 
   useEffect(() => {
-    if (!loaded || !overridesReady) return;
+    if (!overridesReady || (!loaded && !hasRewriteSetting)) return;
     const timer = setTimeout(() => {
       const {
         tasks: list, children: kids, projects: groups, settings: options,
         overrides: own, habitAlerts: alerts, timeFormat: fmt,
       } = latestReminders.current;
       const names = new Map((groups ?? []).map((project) => [project.id, project.name]));
-      void syncReminders(list, options, {
+      void syncReminders(loaded ? list : undefined, options, {
         projectName: (task: Task) => (task.project_id ? names.get(task.project_id) : undefined),
         openSubtasks: (task: Task) => kids.get(task.id)?.length ?? 0,
-      }, { overrides: own, habits: alerts, timeFormat: fmt });
+      }, { overrides: own, habits: loaded ? alerts : undefined, timeFormat: fmt, rewriteDoneOn }).catch(() => {
+        showToast('알림 일정을 변경하지 못했어요. 알림 설정을 확인해 주세요.', { tone: 'error' });
+      });
     }, 800);
     return () => clearTimeout(timer);
-  }, [loaded, overridesReady, reminderSignature]);
+  }, [loaded, overridesReady, reminderSignature, hasRewriteSetting, rewriteDoneOn, refreshAlerts]);
 
   // Widget quick adds that could not reach the server are sent once the app has a signed-in task list.
   useEffect(() => {
@@ -294,6 +311,9 @@ export function BackgroundSync() {
   useEffect(() => listenForReminders(
     (target) => {
       if ('today' in target) router.navigate('/');
+      else if ('rewriteDate' in target) router.navigate({
+        pathname: '/diary', params: { section: 'rewrite', date: target.rewriteDate, at: String(Date.now()) },
+      });
       else if ('taskId' in target) router.push({ pathname: '/task/[id]', params: { id: target.taskId } });
       else router.push({ pathname: '/habit/[id]', params: { id: target.habitId } });
     },

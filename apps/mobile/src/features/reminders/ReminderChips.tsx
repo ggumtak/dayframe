@@ -314,7 +314,11 @@ export const timeLabel = (time: string, timeFormat: TimeFormat = '12h') => {
 };
 
 /** The chips for a habit's daily nudge: 끄기, presets, custom value badge, or inline direct input (`HH:MM`). Android only. */
-export function HabitReminderTimeChips({ value, onChange }: { value: string | null | undefined; onChange: (time: string | null) => void }) {
+export function HabitReminderTimeChips({ value, onChange, inputLabel = '습관 알림 시각 직접 입력' }: {
+  value: string | null | undefined;
+  onChange: (time: string | null) => void;
+  inputLabel?: string;
+}) {
   const { colors } = useTheme();
   const { timeFormat } = usePersonalPrefs();
   const [customOpen, setCustomOpen] = useState(false);
@@ -372,7 +376,7 @@ export function HabitReminderTimeChips({ value, onChange }: { value: string | nu
               autoCapitalize="none" autoCorrect={false} returnKeyType="done" onSubmitEditing={applyCustom}
               placeholder={timeFormat === '24h' ? '08:30, 18:30' : '오전 8시 반, 08:30'}
               placeholderTextColor={colors.textFaint}
-              accessibilityLabel="습관 알림 시각 직접 입력"
+              accessibilityLabel={inputLabel}
               style={[type.bodyStrong, styles.customInput, { backgroundColor: colors.surfaceMuted, borderColor: colors.border, color: colors.text }]} />
             <Button label="적용" kind="secondary" onPress={applyCustom} disabled={parsed === null} style={{ minHeight: 42, paddingHorizontal: space.md }} />
           </View>

@@ -6,7 +6,7 @@ import { appInfo } from '@/features/diagnostics/appInfo';
 import { restorePreference } from '@/features/settings/accountPreferences';
 import { preferenceKeys } from '@/features/settings/preferenceFields';
 import { recordDisk } from '@/features/sync/disk';
-import { recordKeys } from '@/features/sync/records';
+import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
 import { restoreRecord } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
 import { backupApi } from '@/lib/backupApi';
@@ -88,12 +88,14 @@ export async function pickBackup(owner: string) {
   const changes = Object.keys(mergeDevice(device, file.device)).length;
   const rows = countRows(additions(current, file.server));
   const { tasks, habits, habit_logs, projects, task_completions, focus_sessions } = file.server;
-  const diary = Object.keys(JSON.parse(file.device['dayframe-diary-entries-v1'] ?? '{}')).length;
+  const diary = Object.keys(JSON.parse(file.device[diaryKey] ?? '{}')).length;
+  const rewrites = Object.keys(JSON.parse(file.device[rewriteKey] ?? '{}')).length;
   const date = new Date(file.exported_at);
   const when = Number.isFinite(date.getTime()) ? date.toLocaleDateString('ko-KR') : '';
   const summary = [
     `DayFrame v${file.version} · ${when}${file.partial ? ' · 일부' : ''}`,
-    `할 일 ${tasks.length} · 목록 ${projects.length} · 습관 ${habits.length} · 일기 ${diary}`,
+    `할 일 ${tasks.length} · 목록 ${projects.length} · 습관 ${habits.length}`,
+    `생각일기 ${diary} · 우정잉 일기 ${rewrites}`,
     `완료 이력 ${task_completions.length} · 습관 기록 ${habit_logs.length} · 집중 ${focus_sessions.length}`,
     `버킷리스트 ${file.bucket.length}개 중 ${newWishes}개 추가 예정`,
     `그 외 새 자료 ${rows}개 · 설정과 기록 ${changes}묶음`,

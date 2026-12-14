@@ -11,6 +11,7 @@ import {
   parsePlainDate,
   weekSaturdayFor,
 } from '@/features/diary/model';
+import { type RewriteDiaryActions, RewriteDiaryView } from '@/features/diary/RewriteDiaryView';
 import { organizeWeekWithSonnet } from '@/features/diary/sonnetOrganizer';
 import { getDiaryMap, getMistakeStore, removeDiaryEntry, useDiaryMap, useMistakeStore } from '@/features/diary/store';
 import { type ThoughtDiaryActions, ThoughtDiaryView } from '@/features/diary/ThoughtDiaryView';
@@ -28,14 +29,15 @@ import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
 
-type DiarySection = 'thought' | 'mistake' | 'insight';
-const isDiarySection = (value: unknown): value is DiarySection => value === 'thought' || value === 'mistake' || value === 'insight';
+type DiarySection = 'thought' | 'mistake' | 'insight' | 'rewrite';
 
 const SECTION_OPTIONS: { value: DiarySection; label: string }[] = [
   { value: 'thought', label: '생각일기' },
   { value: 'mistake', label: '실수노트' },
   { value: 'insight', label: '깨달음' },
+  { value: 'rewrite', label: '우정잉 일기' },
 ];
+const isDiarySection = (value: unknown): value is DiarySection => SECTION_OPTIONS.some(option => option.value === value);
 
 export default function DiaryTab() {
   const { colors } = useTheme();
@@ -56,6 +58,7 @@ export default function DiaryTab() {
   const thoughtListRef = useRef<FlatList<string>>(null);
   const mistakeScrollRef = useRef<ScrollViewInstance>(null);
   const thoughtActionsRef = useRef<ThoughtDiaryActions | null>(null);
+  const rewriteActionsRef = useRef<RewriteDiaryActions | null>(null);
   const mistakeFlushRef = useRef<(() => void) | null>(null);
 
   // Day rollover hook ensures the quiet top-right date and current Saturday automatically roll over at midnight / dayStartHour.
@@ -83,6 +86,9 @@ export default function DiaryTab() {
   const [seenParamToken, setSeenParamToken] = useState(paramToken);
   if (paramToken !== seenParamToken) {
     setSeenParamToken(paramToken);
+    setMenuOpen(false);
+    setSearchOpen(false);
+    setCalendarOpen(false);
     setReviewDate(reviewTarget);
     const validParamDate = typeof params.date === 'string' && parsePlainDate(params.date) ? params.date : null;
     if (isDiarySection(params.section)) {
@@ -92,7 +98,10 @@ export default function DiaryTab() {
       setSectionOverride('thought');
       setInsightSelecting(false);
     }
-    if (validParamDate) {
+    if (params.section === 'rewrite' && !validParamDate) {
+      setPinnedDateIso(null);
+      setVisibleDateIso(null);
+    } else if (validParamDate) {
       setPinnedDateIso(validParamDate === todayIso ? null : validParamDate);
       setVisibleDateIso(null);
       setDeepLinkJump((prev) => ({ iso: validParamDate, nonce: (prev?.nonce ?? 0) + 1 }));
@@ -102,11 +111,16 @@ export default function DiaryTab() {
   const handleChangeSection = useCallback((next: DiarySection) => {
     thoughtActionsRef.current?.flush();
     mistakeFlushRef.current?.();
+    rewriteActionsRef.current?.flush();
+    if (next === 'rewrite' && activeSection === 'thought' && visibleDateIso) {
+      setPinnedDateIso(visibleDateIso < todayIso ? visibleDateIso : null);
+      setVisibleDateIso(null);
+    }
     setInsightSelecting(false);
     setReviewDate(null);
     setSectionOverride(null);
     setSection(next);
-  }, [setSection]);
+  }, [activeSection, setSection, todayIso, visibleDateIso]);
 
   const handleExitInsightSelecting = useCallback(() => {
     setInsightSelecting(false);
@@ -142,13 +156,17 @@ export default function DiaryTab() {
   }, [todayIso]);
 
   const insightScrollRef = useRef<ScrollViewInstance>(null);
-  const activeScrollRef = activeSection === 'thought' ? thoughtTabScrollRef : activeSection === 'insight' ? insightScrollRef : mistakeScrollRef;
+  const activeScrollRef = activeSection === 'thought' ? thoughtTabScrollRef
+    : activeSection === 'rewrite' ? rewriteActionsRef : activeSection === 'insight' ? insightScrollRef : mistakeScrollRef;
   useTabScrollTop('diary', activeScrollRef);
 
   const activeDateIso = pinnedDateIso ?? todayIso;
   const isViewingToday = activeDateIso === todayIso;
   const targetDiaryDateIso = visibleDateIso ?? activeDateIso;
-  useAssistantSource(isFocused, { screen: 'diary', view: SECTION_OPTIONS.find(item => item.value === activeSection)?.label,
+  const rewriteDate = activeDateIso <= todayIso ? activeDateIso : todayIso;
+  // No date, search terms, draft or other entry data from this private section.
+  useAssistantSource(isFocused, activeSection === 'rewrite' ? { screen: 'rewrite' } : {
+    screen: 'diary', view: SECTION_OPTIONS.find(item => item.value === activeSection)?.label,
     date: activeSection === 'thought' ? targetDiaryDateIso : activeSection === 'mistake' ? (pinnedWeekSatIso ?? currentWeekSatIso) : undefined });
   const activeWeekSatIso = pinnedWeekSatIso ?? currentWeekSatIso;
   const isViewingCurrentWeek = activeWeekSatIso === currentWeekSatIso;
@@ -198,12 +216,13 @@ export default function DiaryTab() {
     thoughtActionsRef.current?.flush();
     mistakeFlushRef.current?.();
     haptic.tap();
-    setMenuOpen(true);
-  }, []);
+    if (activeSection === 'rewrite') rewriteActionsRef.current?.openMenu();
+    else setMenuOpen(true);
+  }, [activeSection]);
 
   // Hide ⋯ when the active section has no menu actions (empty insight list or empty current mistake week).
   const insightCount = insightList.length;
-  const menuHasItems = activeSection === 'thought'
+  const menuHasItems = activeSection === 'thought' || activeSection === 'rewrite'
     || (activeSection === 'insight' ? (insightSelecting || insightCount > 0) : activeWeekEntries.length > 0 || !isViewingCurrentWeek);
 
   const handleDeleteCurrentDiary = useCallback(() => {
@@ -239,6 +258,8 @@ export default function DiaryTab() {
             setPinnedDateIso(null);
             setVisibleDateIso(null);
             thoughtActionsRef.current?.scrollToDate(todayIso);
+          } else if (activeSection === 'rewrite') {
+            rewriteActionsRef.current?.scrollTo();
           } else {
             mistakeFlushRef.current?.();
             setPinnedWeekSatIso(null);
@@ -246,8 +267,11 @@ export default function DiaryTab() {
         }
         return true;
       }
-      if (activeSection === 'thought' && matchesCombo(event, 'd')) {
-        if (!event.repeat) setCalendarOpen(true);
+      if ((activeSection === 'thought' || activeSection === 'rewrite') && matchesCombo(event, 'd')) {
+        if (!event.repeat) {
+          if (activeSection === 'rewrite') rewriteActionsRef.current?.openCalendar();
+          else setCalendarOpen(true);
+        }
         return true;
       }
       if (activeSection === 'insight' && matchesCombo(event, 'v')) {
@@ -268,7 +292,11 @@ export default function DiaryTab() {
         title="일기"
         right={(
           <View style={styles.headerActions}>
-            <AssistantButton onOpen={() => { thoughtActionsRef.current?.flush(); mistakeFlushRef.current?.(); }} />
+            <AssistantButton onOpen={() => {
+              thoughtActionsRef.current?.flush();
+              mistakeFlushRef.current?.();
+              rewriteActionsRef.current?.flush();
+            }} />
             {menuHasItems ? (
               <IconButton
                 name="more-horizontal"
@@ -283,7 +311,7 @@ export default function DiaryTab() {
       />
 
       <View style={styles.segWrap}>
-        <Segmented value={activeSection} options={SECTION_OPTIONS} onChange={handleChangeSection} />
+        <Segmented fitLabels value={activeSection} options={SECTION_OPTIONS} onChange={handleChangeSection} />
       </View>
 
       {activeSection === 'thought' ? (
@@ -295,6 +323,7 @@ export default function DiaryTab() {
           jumpRequest={deepLinkJump}
           reviewDate={reviewDate}
           onReviewDateChange={setReviewDate}
+          onRewrite={iso => { handleChangeSection('rewrite'); handleSelectDate(iso); }}
           onSelectDate={handleSelectDate}
           onDisplayDateChange={setVisibleDateIso}
           onReturnToday={handleReturnToday}
@@ -305,6 +334,9 @@ export default function DiaryTab() {
           listRef={thoughtListRef}
           actionsRef={thoughtActionsRef}
         />
+      ) : activeSection === 'rewrite' ? (
+        <RewriteDiaryView key={rewriteDate + paramToken} today={today} date={rewriteDate}
+          onSelectDate={handleSelectDate} actionsRef={rewriteActionsRef} />
       ) : activeSection === 'insight' ? (
         <InsightView
           scrollRef={insightScrollRef}

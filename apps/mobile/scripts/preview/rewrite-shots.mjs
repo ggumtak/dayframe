@@ -1,0 +1,58 @@
+// Run both with and without --dark. Each shot starts in its own signed-in fixture.
+import { Temporal } from '@js-temporal/polyfill';
+
+import { TIME_ZONE, USER_ID } from './fixtures.mjs';
+
+const path = '/diary?section=rewrite';
+const tap = label => ({ click: { label } });
+const fill = (label, value) => ({ fill: { label, value } });
+const today = Temporal.Now.plainDateISO(TIME_ZONE);
+const ago = days => today.subtract({ days }).toString();
+const original = '발표하다가 말이 꼬였다. 자꾸 생각나서 속상하다.';
+const rewrite = '잠깐 멈췄지만 끝까지 해냈다. 고개를 끄덕여 준 동료도 있었다.';
+const raw = fill('솔직한 마음', original);
+const cover = [raw, tap('검게 덮기'), { expectText: '다르게 보면' }];
+const save = [...cover, fill('다시 쓴 글', rewrite), tap('한 줄 남기기'), { expectText: rewrite }];
+const day = (n, original, rewrite) => ({
+  date: ago(n), original, rewrite, createdAt: ago(n) + 'T13:00:00Z', updatedAt: ago(n) + 'T13:01:00Z',
+});
+const past = [
+  day(1, '비를 맞고 집에 왔다.', '따뜻한 물로 씻으니 금세 몸이 풀렸다.'),
+  day(2, '아무것도 하기 싫었다.', '오늘은 산책 한 번이면 충분하다.'),
+  { ...day(3, '잠을 설쳤다.', ''), draft: '그래도 고마웠던 건 ' },
+  day(4, '하루 종일 일이 밀렸다.', '늦은 점심에도 따뜻한 밥을 먹었다.'),
+  day(6, '버스를 놓쳤다.', '한 정거장 걸으며 노을을 봤다.'),
+  day(11, '피곤하다.', '일찍 잠자리에 들 수 있어 좋다.'),
+];
+const storage = {
+  'account-sync/mirror-owner': USER_ID,
+  'dayframe-diary-rewrites-v1': JSON.stringify(Object.fromEntries(past.map(row => [row.date, row]))),
+};
+const narrow = { width: 320, height: 660 };
+
+export default [
+  { name: 'rewrite-empty', path, steps: [{ expectText: '있는 그대로' }] },
+  { name: 'rewrite-raw', path, steps: [raw] },
+  { name: 'rewrite-covered', path, steps: cover },
+  { name: 'rewrite-saved', path, steps: save },
+  { name: 'rewrite-past', path: path + '&date=' + ago(1), storage, steps: [{ expectText: past[0].rewrite }] },
+  { name: 'rewrite-resume', path: path + '&date=' + ago(3), storage, steps: [{ expectText: '다르게 보면' }] },
+  { name: 'rewrite-week', path, storage, steps: [{ expectText: '최근 7일 · 4일' }] },
+  { name: 'rewrite-archive', path, storage, steps: [tap('다시 쓴 글 모아보기'), { expectText: past[1].rewrite }] },
+  { name: 'rewrite-private-search', path, storage, steps: [
+    tap('우정잉 일기 검색'), fill('다시 쓴 글 검색', '비를 맞고'), { expectText: '일치하는 글이 없어요' },
+  ] },
+  { name: 'rewrite-pretend', path, viewport: narrow, steps: [
+    ...cover, tap('그냥 우기기'), tap('한 줄 남기기'), { expectText: '오늘은 정말 최고로 행복했다!' },
+  ] },
+  { name: 'rewrite-narrow', path, viewport: narrow, steps: [...cover, tap('고마웠던 건')] },
+  { name: 'rewrite-calendar', path, storage, steps: [tap('더 보기'), tap('날짜 선택')] },
+  { name: 'rewrite-day-review', path: '/diary?section=thought&review=1&date=' + ago(0),
+    steps: [{ expectText: '우정잉 일기 쓰기' }, { snap: 'cue' }, tap('우정잉 일기 쓰기'), { expectText: '있는 그대로' }] },
+  { name: 'rewrite-recover', path, steps: [
+    ...save, tap('원문 보기'), { expectText: original }, { snap: 'original' }, tap('다시 가리기'), { expectText: rewrite },
+  ] },
+  { name: 'rewrite-confirm', path: path + '&date=' + ago(1), storage, steps: [
+    tap('더 보기'), tap('이 날짜 기록 삭제'), { expectText: '원문과 다시 쓴 글이 모두 삭제돼요.' },
+  ] },
+];

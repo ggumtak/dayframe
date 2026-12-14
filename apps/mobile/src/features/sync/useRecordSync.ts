@@ -9,6 +9,8 @@ import { env } from '@/lib/env';
 import { syncFetchJson } from './http';
 import { exchangeRecords, onRecordChange, onRecordEdit, reloadWidgetRecord } from './storage';
 
+// Only widget redraws need an allow-list. All recordKeys, including both daily
+// diary stores, use onRecordEdit and exchangeRecords below.
 const WIDGET_SYNC_KEYS = [
   'dayframe-day-type-v1',
   'dayframe-habit-meta-v1',

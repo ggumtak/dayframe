@@ -3,6 +3,7 @@ import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { crc32 } from 'node:zlib';
 
+import { rewriteKey } from '../sync/records.ts';
 import { buildBackup } from './format.ts';
 import { BLOCK_SIZE, decodeBackup, encodeBackup } from './streamFormat.ts';
 
@@ -37,7 +38,9 @@ test('v2 uses standard CRC-32 and survives 1-byte reads through UTF-8, header, b
 });
 
 test('multi-megabyte diary and large individual row round-trip in bounded blocks', async () => {
+  const pair = { original: '솔직한 마음'.repeat(8000), rewrite: '새로운 시선'.repeat(8000) };
   const device = {
+    [rewriteKey]: JSON.stringify({ '2026-12-11': pair, '2026-12-12': { ...pair, rewrite: '', draft: '그래도' } }),
     'dayframe-diary-entries-v1': JSON.stringify(Object.fromEntries(Array.from({ length: 25 }, (_, n) => [
       `2026-12-${String(n + 1).padStart(2, '0')}`, { content: '일기🧑‍🚀\n"'.repeat(5200) },
     ]))),
@@ -58,6 +61,10 @@ test('multi-megabyte diary and large individual row round-trip in bounded blocks
   });
   assert.ok(size > 2_000_000);
   assert.deepEqual(result, backup);
+  const rewrites = JSON.parse(result.device[rewriteKey]);
+  assert.equal(rewrites['2026-12-11'].original, pair.original);
+  assert.equal(rewrites['2026-12-11'].rewrite, pair.rewrite);
+  assert.equal(rewrites['2026-12-12'].draft, '그래도');
 });
 
 test('a cut-off transfer, changed data, trailing bytes or a raw v2 JSON never reaches preview', async () => {

@@ -1,7 +1,9 @@
 import { onRecordChange, recordStorage } from '@/features/sync/storage';
+import { showToast } from '@/lib/toast';
 import { useSyncExternalStore } from 'react';
 
 import { cleanReminder, type TaskReminder } from './lead';
+import { isReminderTime } from './plan';
 
 export type { TaskReminder };
 
@@ -12,6 +14,8 @@ export interface ReminderOverrides {
   tasks: Record<string, TaskReminder>;
   /** "HH:MM" in the habit's own time zone. */
   habits: Record<string, string>;
+  /** Optional daily diary cue in device time. No writing is stored here. */
+  rewriteTime?: string | null;
 }
 
 const KEY = 'dayframe-reminder-overrides';
@@ -39,10 +43,11 @@ function normalizeOverrides(raw: string | null): ReminderOverrides {
     const habits: Record<string, string> = {};
     if (parsed.habits && typeof parsed.habits === 'object' && !Array.isArray(parsed.habits)) {
       for (const [id, value] of Object.entries(parsed.habits)) {
-        if (typeof value === 'string' && /^\d{1,2}:\d{2}$/.test(value)) habits[id] = value;
+        if (isReminderTime(value)) habits[id] = value;
       }
     }
-    return { tasks, habits };
+    const { rewriteTime } = parsed;
+    return { tasks, habits, ...(rewriteTime === null || isReminderTime(rewriteTime) ? { rewriteTime } : {}) };
   } catch {
     return { tasks: {}, habits: {} };
   }
@@ -81,7 +86,9 @@ function save(next: ReminderOverrides) {
   loaded = Promise.resolve(next);
   ready = true;
   notify();
-  recordStorage.setItem(KEY, serialized).catch(() => {});
+  recordStorage.setItem(KEY, serialized).catch(() => {
+    if (lastRaw === serialized) showToast('알림 설정을 저장하지 못했어요.', { tone: 'error' });
+  });
 }
 
 /**
@@ -118,6 +125,10 @@ export function setHabitReminder(habitId: string, time: string | null): void {
     else habits[habitId] = time;
     return { ...value0, habits };
   });
+}
+
+export function setRewriteReminder(time: string | null): void {
+  change(prev => prev.rewriteTime === time ? prev : { ...prev, rewriteTime: time });
 }
 
 const subscribe = (listener: () => void) => {

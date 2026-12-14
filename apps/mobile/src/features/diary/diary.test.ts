@@ -362,6 +362,7 @@ test('cold-start hydration mergers preserve prior entries alongside early writes
 
 test('diary and mistake storage keys are automatically included in Dayframe device backups', () => {
   assert.equal(isDeviceStoreKey('dayframe-diary-entries-v1'), true);
+  assert.equal(isDeviceStoreKey('dayframe-diary-rewrites-v1'), true);
   assert.equal(isDeviceStoreKey('dayframe-mistake-notes-v1'), true);
 });
 

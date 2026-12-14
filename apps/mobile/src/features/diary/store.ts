@@ -1,4 +1,4 @@
-import { mistakeMemoKey } from '@/features/sync/records';
+import { diaryKey, mistakeMemoKey } from '@/features/sync/records';
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 
@@ -26,8 +26,9 @@ import {
   updateMistakeRawText,
   upsertDiaryEntry,
 } from './model';
+import { rewrites } from './rewriteStore';
 
-export const DIARY_STORAGE_KEY = 'dayframe-diary-entries-v1';
+export const DIARY_STORAGE_KEY = diaryKey;
 export const MISTAKE_STORAGE_KEY = 'dayframe-mistake-notes-v1';
 
 const diaryStore = createLocalStore<DiaryMap>({
@@ -61,6 +62,7 @@ const mistakeStore = createLocalStore<MistakeStoreState>({
 export function preloadDiaryStores(): void {
   diaryStore.get();
   mistakeStore.get();
+  rewrites.get();
 }
 
 // ---------------------------------------------------------------------------------------------------------

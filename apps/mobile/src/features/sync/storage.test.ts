@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
-import { diaryKey } from './records.ts';
+import { diaryKey, rewriteKey } from './records.ts';
 
 test('two device stores converge after migration, offline edits, deletion, and switching accounts', async () => {
   // Each replica uses its own disk, as on two separate phones. Run the production exchange loop.
@@ -70,16 +70,58 @@ test('two device stores converge after migration, offline edits, deletion, and s
     await sync(a);
     await sync(b);
     assert.deepEqual(JSON.parse(await b.recordStorage.getItem(diaryKey) ?? '{}'),days);
+
+    // An older build saw the row, but did not understand the domain. Its cached
+    // revision must trigger a pull on upgrade, even if the first local map is empty.
+    const remote = { original: '속상했다', rewrite: '다음 기회가 있어' };
+    const rowKey = rewriteKey + '/' + day;
+    const row = { record_key: rowKey, revision: 1, payload: { date: day, ...remote } };
+    rows.set(rowKey, row);
+    const upgraded = await device('upgrade');
+    await upgraded.recordStorage.setItem('account-sync/base/owner/' + rowKey, JSON.stringify(row));
+    await upgraded.bindRecords('owner', 'owner');
+    const rewrites = async (d: typeof a) => JSON.parse(await d.recordStorage.getItem(rewriteKey) ?? '{}');
+    await sync(upgraded);
+    assert.deepEqual((await rewrites(upgraded))[day], row.payload);
+    assert.equal(rows.get(rowKey).revision, 1);
+    await sync(a);
+    await sync(b);
+    const phone = { original: '휴대폰 원문', rewrite: '휴대폰 한 줄' };
+    const tablet = { original: '태블릿 원문', rewrite: '태블릿 한 줄' };
+    const past = '2026-11-21';
+    await a.recordStorage.setItem(rewriteKey, JSON.stringify({ [day]: phone, [past]: remote }));
+    await b.recordStorage.setItem(rewriteKey, JSON.stringify({ [day]: tablet }));
+    await sync(a);
+    await sync(b);
+    await sync(a);
+    assert.deepEqual(await rewrites(a), await rewrites(b));
+    assert.deepEqual((await rewrites(b))[day].otherVersions, [phone]);
+    assert.equal((await rewrites(a))[day].rewrite, tablet.rewrite);
+    assert.deepEqual((await rewrites(b))[past], remote);
+    await b.recordStorage.setItem(rewriteKey, JSON.stringify({ [past]: remote }));
+    await sync(b);
+    await sync(a);
+    assert.deepEqual(await rewrites(a), { [past]: remote });
     await write(a,'오프라인 기록');
     await a.detachRecords('owner');
     await a.bindRecords('someone-else',null);
     assert.equal(await read(a),undefined);
+    assert.deepEqual(await rewrites(a), {});
     await a.detachRecords('someone-else');
     await a.bindRecords('owner',null);
     assert.equal((await read(a)).content,'오프라인 기록');
+    assert.deepEqual(await rewrites(a), { [past]: remote });
     await sync(a);
     await sync(b);
     assert.equal((await read(b)).content,'오프라인 기록');
+    // A new build has applied the base. An offline deletion still wins after restart.
+    await a.recordStorage.setItem(rewriteKey, '{}');
+    await a.detachRecords('owner');
+    await a.bindRecords('owner',null);
+    await sync(a);
+    await sync(b);
+    assert.equal(rows.get(rewriteKey + '/' + past).payload, null);
+    assert.deepEqual(await rewrites(b), {});
   } finally { hooks.deregister(); }
 });
 

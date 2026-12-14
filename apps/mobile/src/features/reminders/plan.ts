@@ -38,6 +38,11 @@ export const REMINDER_PREFIX = 'task-';
 export const SNOOZE_PREFIX = 'snooze-';
 export const HABIT_SNOOZE_PREFIX = 'habit-snooze-';
 export const BRIEFING_PREFIX = 'briefing-';
+export const REWRITE_PREFIX = 'rewrite-';
+export type ReminderTarget = { taskId: string } | { habitId: string } | { today: true } | { rewriteDate: string };
+
+export const isReminderTime = (time: unknown): time is string =>
+  typeof time === 'string' && /^([01]?\d|2[0-3]):[0-5]\d$/.test(time);
 
 export const reminderId = (taskId: string, occurrence: string) => REMINDER_PREFIX + taskId + '-' + Date.parse(occurrence);
 
@@ -149,6 +154,20 @@ export function planHabitReminders(habits: HabitReminderInput[], now: number, da
 export function parseHabitReminderId(id: string): { habitId: string; date: string } | null {
   const match = /^(?:habit|habit-snooze)-([0-9a-f-]{36})-(\d{4}-\d{2}-\d{2})$/.exec(id);
   return match ? { habitId: match[1], date: match[2] } : null;
+}
+
+/** Use the habit horizon and logical day, but no habit ID or notification check-in. */
+export function planRewriteReminders(
+  time: string | null | undefined, doneOn: string | null, timezone: string, dayStartHour: number, now: number,
+) {
+  if (!isReminderTime(time)) return [];
+  return planHabitReminders([{ id: 'rewrite', time, timezone, dayStartHour, doneThrough: doneOn }], now)
+    .map(({ date, at }) => ({ id: REWRITE_PREFIX + date, date, at }));
+}
+
+export function parseRewriteReminderId(id: string): string | null {
+  const date = /^rewrite-(\d{4}-\d{2}-\d{2})$/.exec(id)?.[1];
+  return date ? safely(() => Temporal.PlainDate.from(date).toString()) : null;
 }
 
 export interface PlannedBriefing {

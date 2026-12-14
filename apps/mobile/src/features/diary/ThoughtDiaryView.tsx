@@ -13,7 +13,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   type TextInputInstance,
   useWindowDimensions,
@@ -21,8 +20,7 @@ import {
 } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
-import { MonthCalendar } from '@/components/MonthCalendar';
-import { Button, Chip, Divider, EmptyState, Icon, IconButton, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, Divider, Icon, IconButton, Sheet, Txt } from '@/components/ui';
 import { runAi } from '@/features/ai/client';
 import { ErrorDetail } from '@/features/ai/components';
 import { AI_ERROR_TEXT, type AiErrorKind } from '@/features/ai/errors';
@@ -41,6 +39,7 @@ import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
 import { appendDayReview } from './dayReview';
 import { DayReview } from './DayReviewSheet';
+import { DiaryCalendarSheet, DiarySearchSheet } from './DiarySheets';
 import {
   applyDiaryQuickInsert,
   buildChronologicalDiaryDates,
@@ -53,11 +52,9 @@ import {
   diaryEditorMinHeight,
   diaryEndRoom,
   type DiaryQuickInsertKind,
-  extractDiarySearchSnippet,
   formatCurrentHHMM,
   formatDiaryDateStamp,
   formatDiaryDividerDate,
-  formatDiaryStreamDate,
   insertPromptIntoContent,
   keyboardFreeListHeight,
   MAX_DIARY_CHARS,
@@ -197,6 +194,7 @@ export interface ThoughtDiaryViewProps {
   jumpRequest?: { iso: string; nonce: number } | null;
   reviewDate: string | null;
   onReviewDateChange: (iso: string | null) => void;
+  onRewrite: (iso: string) => void;
   onSelectDate: (iso: string) => void;
   onDisplayDateChange?: (iso: string) => void;
   onReturnToday: () => void;
@@ -620,6 +618,7 @@ export function ThoughtDiaryView({
   jumpRequest,
   reviewDate,
   onReviewDateChange,
+  onRewrite,
   onSelectDate,
   onDisplayDateChange,
   onReturnToday,
@@ -631,7 +630,7 @@ export function ThoughtDiaryView({
   actionsRef,
 }: ThoughtDiaryViewProps) {
   const { colors } = useTheme();
-  const { height: windowHeight, width, fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const { dayStartHour } = usePersonalPrefs();
   const diaryMap = useDiaryMap();
   const aiKey = useAiKeyStatus();
@@ -665,7 +664,6 @@ export function ThoughtDiaryView({
   // The list's height with the keyboard down: what today's block is sized from (see `keyboardFreeListHeight`).
   const [listHeight, setListHeight] = useState(0);
   const [initialPositioned, setInitialPositioned] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
   const [draftLenStore] = useState(createDraftLenStore);
 
   // AI writing prompt state
@@ -720,10 +718,6 @@ export function ThoughtDiaryView({
   }, [streamDates]);
 
   const diaryDates = useMemo(() => calendarOpen ? diaryDatesSet(diaryMap) : undefined, [calendarOpen, diaryMap]);
-  const searchResults = useMemo(
-    () => (searchOpen ? searchDiaryEntries(diaryMap, searchQuery) : []),
-    [diaryMap, searchOpen, searchQuery],
-  );
 
   // Never rely on FlatList.scrollToEnd() without getItemLayout — React Native's VirtualizedList
   // estimates the last cell height and stops halfway down on Android. Use exact measured pixel offsets.
@@ -1285,11 +1279,6 @@ export function ThoughtDiaryView({
     jumpToDate(iso, isBlankDay);
   }, [diaryMap, jumpToDate, onCalendarOpenChange]);
 
-  const handleCloseSearch = useCallback(() => {
-    setSearchQuery('');
-    onSearchOpenChange(false);
-  }, [onSearchOpenChange]);
-
   const renderDayItem = useCallback(({ item: dateIso }: { item: string }) => {
     const dateObj = parsePlainDate(dateIso);
     const dividerLabel = dateObj ? formatDiaryDividerDate(dateObj, today) : dateIso;
@@ -1317,7 +1306,6 @@ export function ThoughtDiaryView({
   const compactTools = width / fontScale < (isAtToday ? 390 : 428);
   const shortDate = compactTools && headerDate.year === today.year ? dateStamp.slice(5) : dateStamp;
   const noKeyNeedsNotice = promptVisible && aiKey.ready && !aiKey.hasKey && promptBatch.length === 0 && promptState.status !== 'loading';
-  const calendarDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
 
   const listHeader = loadedDays < MAX_STREAM_DAYS ? (
     <Pressable
@@ -1586,106 +1574,16 @@ export function ThoughtDiaryView({
         title={reviewDate ? formatDiaryDividerDate(Temporal.PlainDate.from(reviewDate), today) + ' 돌아보기' : undefined}>
         {reviewDate ? (
           <DayReview key={reviewDate} date={reviewDate} today={today} timeZone={timeZone} dayStartHour={dayStartHour}
-            onAppend={handleAppendReview} onCancel={() => onReviewDateChange(null)} />
+            onRewrite={() => onRewrite(reviewDate)} onAppend={handleAppendReview} onCancel={() => onReviewDateChange(null)} />
         ) : null}
       </Sheet>
 
-      {/* Date Picker Sheet — mounted only while open so MonthCalendar always opens on activeDate's month */}
-      <Sheet visible={calendarOpen} onClose={() => onCalendarOpenChange(false)} title="날짜 선택">
-        {calendarOpen ? (
-          <>
-            <MonthCalendar
-              initial={calendarDate}
-              selected={calendarDate}
-              today={today}
-              max={today}
-              dots={diaryDates}
-              dotA11y={() => ', 일기 있음'}
-              onSelect={handlePickDate}
-            />
-            {!isAtToday ? (
-              <View style={{ marginTop: space.md }}>
-                <Button
-                  label="오늘로 이동"
-                  kind="secondary"
-                  icon="calendar"
-                  onPress={() => {
-                    onCalendarOpenChange(false);
-                    handleReturnTodayPress();
-                  }}
-                />
-              </View>
-            ) : null}
-          </>
-        ) : null}
-      </Sheet>
-
-      {/* Diary Search Sheet — mounted only while open so autoFocus works reliably and query resets cleanly */}
-      <Sheet visible={searchOpen} onClose={handleCloseSearch} title="일기 검색">
-        {searchOpen ? (
-          <>
-            <View style={[styles.searchBox, { backgroundColor: colors.surfaceMuted }]}>
-              <Icon name="search" size={16} color={colors.textFaint} />
-              <TextInput
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder="검색어를 입력하세요"
-                placeholderTextColor={colors.textFaint}
-                accessibilityLabel="일기 검색"
-                autoFocus
-                style={[styles.searchInput, { color: colors.text }]}
-              />
-              {searchQuery ? (
-                <IconButton
-                  name="x" label="검색어 지우기" size={16} color={colors.textFaint}
-                  onPress={() => setSearchQuery('')}
-                  style={styles.closeTiny} />
-              ) : null}
-            </View>
-            <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: Math.min(380, Math.round(windowHeight * 0.45)) }}>
-              {searchResults.length === 0 ? (
-                <EmptyState
-                  icon="book-open"
-                  title={searchQuery.trim() ? '일치하는 일기가 없습니다' : '저장된 일기가 아직 없습니다'}
-                />
-              ) : (
-                searchResults.map((entry, idx) => {
-                  const entryDate = parsePlainDate(entry.date);
-                  const label = entryDate ? formatDiaryStreamDate(entryDate, today) : entry.date;
-                  const snippet = extractDiarySearchSnippet(entry.content, searchQuery);
-                  return (
-                    <View key={entry.date}>
-                      {idx > 0 ? <Divider /> : null}
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`${label} 일기 열기`}
-                        onPress={() => {
-                          handleCloseSearch();
-                          jumpToDate(entry.date, false);
-                        }}
-                        style={({ pressed }) => [
-                          styles.searchResultRow,
-                          pressed && { backgroundColor: colors.surfaceMuted },
-                        ]}>
-                        <Txt variant="metaStrong" tone="accent" tabular>{label}</Txt>
-                        <Txt variant="small" numberOfLines={3} style={styles.searchSnippet}>
-                          {snippet.before}
-                          {snippet.match ? (
-                            <Text style={{ backgroundColor: colors.accentSoft, color: colors.accentText, fontWeight: '700' }}>
-                              {snippet.match}
-                            </Text>
-                          ) : null}
-                          {snippet.after}
-                        </Txt>
-                      </Pressable>
-                    </View>
-                  );
-                })
-              )}
-            </ScrollView>
-          </>
-        ) : null}
-      </Sheet>
+      <DiaryCalendarSheet visible={calendarOpen} onClose={() => onCalendarOpenChange(false)}
+        selected={headerDate} today={today} dots={diaryDates} dotLabel="일기 있음" onSelect={handlePickDate}
+        onToday={isAtToday ? undefined : () => { onCalendarOpenChange(false); handleReturnTodayPress(); }} />
+      <DiarySearchSheet visible={searchOpen} onClose={() => onSearchOpenChange(false)} kind="일기" today={today}
+        search={query => searchDiaryEntries(diaryMap, query)}
+        onSelect={iso => { onSearchOpenChange(false); jumpToDate(iso, false); }} />
     </KeyboardAvoidingView>
   );
 }
@@ -1870,30 +1768,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    borderRadius: radius.md,
-    paddingHorizontal: space.md,
-    minHeight: 44,
-    marginBottom: space.md,
-  },
-  searchInput: {
-    flex: 1,
-    fontFamily,
-    fontSize: 15,
-    paddingVertical: 8,
-    ...Platform.select({ web: { outlineStyle: 'none' } as object, default: {} }),
-  },
-  searchResultRow: {
-    paddingVertical: space.md,
-    gap: 4,
-    borderRadius: radius.sm,
-  },
-  searchSnippet: {
-    lineHeight: 20,
   },
   versionItem: {
     paddingVertical: space.md,

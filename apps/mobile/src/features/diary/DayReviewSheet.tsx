@@ -16,6 +16,7 @@ import { haptic } from '@/lib/haptics';
 import { radius, space, useTheme } from '@/theme';
 
 import { REVIEW_STARTERS, reviewLine } from './dayReview';
+import { useRewriteStatus } from './rewriteStore';
 
 interface ReviewGroup {
   title: string;
@@ -24,17 +25,19 @@ interface ReviewGroup {
 }
 
 /** Only mounted while the sheet is open. Uses the same completion, goal and logical-day rules as the tabs. */
-export function DayReview({ date, today, timeZone, dayStartHour, onCancel, onAppend }: {
+export function DayReview({ date, today, timeZone, dayStartHour, onCancel, onAppend, onRewrite }: {
   date: string;
   today: Temporal.PlainDate;
   timeZone: string;
   dayStartHour: number;
   onCancel: () => void;
+  onRewrite: () => void;
   onAppend: (lines: string[], starter: string | null) => void;
 }) {
   const { colors } = useTheme();
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [starter, setStarter] = useState<string | null>(null);
+  const rewrite = useRewriteStatus(date);
   const done = useDoneOn(date);
   const loadingDone = useIsFetching({ queryKey: keys.doneOn(date, dayStartHour) });
   const { data: habits, isLoading: loadingHabits } = useHabits();
@@ -67,6 +70,11 @@ export function DayReview({ date, today, timeZone, dayStartHour, onCancel, onApp
   return (
     <>
       <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+        {rewrite !== 'loading' ? (
+          <Chip icon={rewrite === 'done' ? 'check-circle' : 'feather'}
+            label={rewrite === 'done' ? '다시 쓴 글 보기' : rewrite === 'draft' ? '우정잉 일기 이어 쓰기' : '우정잉 일기 쓰기'}
+            onPress={onRewrite} style={{ alignSelf: 'flex-start', minHeight: 40 }} />
+        ) : null}
         {groups.length === 0 ? (
           <Txt variant="small" tone="muted">{loading ? '기록을 불러오는 중…' : '이날 가져올 수 있는 기록이 없습니다.'}</Txt>
         ) : null}

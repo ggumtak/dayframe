@@ -37,6 +37,9 @@ const lightBase = {
   surfaceElevated: '#FEFEFF',
   /** Inputs, the search bar, neutral chips and secondary buttons, pressed rows, empty progress cells. */
   surfaceMuted: '#EBEDF2',
+  /** The opaque cover in 우정잉 일기. Writing over it stays light in both modes. */
+  redaction: '#090A0D',
+  onRedaction: '#F2F4F8',
   /** Hairlines and dividers (decorative, exempt from 3:1). */
   border: '#E2E5EC',
   /** The no-priority checkbox outline, switches off, input outlines: 3:1 on every page tone. */
@@ -84,6 +87,8 @@ const darkBase: BaseColors = {
   surface: '#1C1D22',
   surfaceElevated: '#25272E',
   surfaceMuted: '#2C2F38',
+  redaction: '#030406',
+  onRedaction: '#F2F4F8',
   border: '#323540',
   control: '#858B99',
   // Off-white, not #FFFFFF: pure white on a dark page halates.
@@ -113,6 +118,7 @@ const darkBase: BaseColors = {
 };
 
 export interface Colors extends BaseColors, AccentColors {
+  redactionHint: string;
   /**
    * One sequential ramp for progress data (habit cells, the year view): light, medium and full accent over the
    * surface. "Nothing" is `surfaceMuted`. Opaque, so cells keep their order in a greyscale screenshot.
@@ -125,6 +131,7 @@ export function buildColors(isDark: boolean, accent: AccentColors): Colors {
   return {
     ...base,
     ...accent,
+    redactionHint: mixHex(base.redaction, base.onRedaction, 0.65),
     accentRamp: [mixHex(base.surface, accent.accent, 0.22), mixHex(base.surface, accent.accent, 0.5), accent.accent],
   };
 }

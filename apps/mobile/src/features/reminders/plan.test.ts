@@ -3,7 +3,8 @@ import { test } from 'node:test';
 
 import {
   defaultReminderSettings, parseBriefingReminderId, parseHabitReminderId, parseReminderId,
-  planBriefingReminders, planHabitReminders, planReminders, reminderId, type ReminderTask, stableUuid,
+  parseRewriteReminderId, planBriefingReminders, planHabitReminders, planReminders, planRewriteReminders,
+  reminderId, type ReminderTask, stableUuid,
 } from './plan.ts';
 
 const now = Date.parse('2026-11-21T09:00:00Z'); // Saturday 18:00 in Seoul
@@ -13,6 +14,21 @@ const task = (id: string, extra: Partial<ReminderTask>): ReminderTask => ({
 });
 const daily = (_task: ReminderTask, after: string) => new Date(Date.parse(after) + 86_400_000).toISOString();
 const kst = (at: number) => new Date(at).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16);
+
+test('opt-in rewrite cue uses the habit horizon, opens its logical day, skips saved days and cannot check in a habit', () => {
+  const plan = (time?: string | null, done: string | null = null) => planRewriteReminders(time, done, 'Asia/Seoul', 3, now);
+  for (const off of [undefined, null, '', '25:01', '03:61']) assert.deepEqual(plan(off), []);
+  const scheduled = plan('01:30');
+  assert.equal(scheduled.length, 7);
+  assert.equal(kst(scheduled[0].at), '2026-11-22 01:30');
+  assert.equal(parseRewriteReminderId(scheduled[0].id), '2026-11-21');
+  assert.equal(parseHabitReminderId(scheduled[0].id), null);
+  assert.equal(parseRewriteReminderId('rewrite-2026-02-30'), null);
+  assert.equal(parseRewriteReminderId('task-2026-11-21'), null);
+  assert.deepEqual(plan('01:30', '2026-11-21'), scheduled.slice(1));
+  assert.equal(plan('17:00')[0].date, '2026-11-22');
+  assert.equal(plan('22:00')[0].date, '2026-11-21');
+});
 
 test('timed tasks ring at their time, earlier by the lead, and never in the past', () => {
   const tasks = [

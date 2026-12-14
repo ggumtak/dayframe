@@ -48,6 +48,14 @@ for (const dark of [false, true]) {
   const c = colorsFor(dark, 'blue');
   const pages = [c.background, c.surface, c.surfaceElevated, c.surfaceMuted];
 
+  test(`${mode}: the diary cover stays black, with legible writing, placeholder and outline`, () => {
+    assert.ok(relativeLuminance(c.redaction) < 0.005);
+    assert.ok(ratio(c.onRedaction, c.redaction) >= 11);
+    assert.ok(ratio(c.redactionHint, c.redaction) >= 4.5);
+    assert.ok(ratio(c.control, c.redaction) >= 3);
+    assert.ok(ratio(c.control, c.surface) >= 3);
+  });
+
   test(`${mode}: text levels — text and textMuted reach 4.5:1, textFaint and controls 3:1, on every page tone`, () => {
     for (const page of pages) {
       assert.ok(ratio(c.text, page) >= 11, `text on ${page}`);
