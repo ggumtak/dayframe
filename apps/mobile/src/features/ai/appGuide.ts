@@ -1,4 +1,5 @@
 import type { IconName } from '@/components/ui';
+import { SECTION_LABELS } from '../diary/sections.ts';
 import { availableScreens, SETTINGS_DOMAINS, SETTINGS_ENTRIES } from '../settings/settingsIndex.ts';
 import { hiddenTabs, TAB_ICONS, TAB_LABELS, type TabBarConfig, type TabName, visibleTabs } from '../settings/tabBar.ts';
 import { AI_ROUTES } from './routes.ts';
@@ -32,7 +33,7 @@ const guides: Record<TabName, string> = {
   upcoming: '상단에서 주·월·년을 바꿔요. 달력의 날짜를 누르면 아래에 일정이 나와요. 빨간 점은 지난 일, 빈 점은 반복 예정이에요. 주 보기의 주간 비교에서 요일별 개수와 예상 시간을 봐요.',
   habits: '주간 달성률 옆에서 오늘 남은 습관만 보고 차례로 시작해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',
   focus: '위에서 하루 목표와 뽀모도로·타이머·스톱워치를 선택해요. 시계 아래에서 시간을 정하고 할 일·습관을 연결해요. 시작 버튼 아래에서 오늘의 추천으로 짧게 시작하거나 기록을 봐요.',
-  diary: '생각일기·실수노트·깨달음·우정잉 일기. 오른쪽 위 더 보기에서 날짜를 고르거나 글을 관리해요.',
+  diary: SECTION_LABELS,
 };
 
 const other: GuideEntry[] = [
@@ -46,14 +47,15 @@ const other: GuideEntry[] = [
   { id: 'overview', title: '하루 한눈에', icon: 'pie-chart', location: '할 일 → 진행률', description: '다음 할 일에 집중하고, 남은 습관이나 하루 돌아보기로 이동해요.', route: '/?view=list&overview=1' },
   { id: 'undated', title: '날짜 없는 일 정리', icon: 'list', location: '목록 → 전체 → 날짜 없음', description: '날짜 정리를 눌러 앞으로 7일의 일정과 예상 시간을 보고 날짜를 골라요.', route: '/inbox?scope=all&filter=undated' },
   { id: 'remaining', title: '오늘 남은 습관', icon: 'repeat', location: '습관 → 이번 주 달성률 옆', description: '미완료 습관만 모아 차례로 시작해요.', route: '/habits?remaining=1' },
-  { id: 'dayReview', title: '하루 돌아보기', icon: 'book-open', location: '일기 → 생각일기', description: '완료한 일, 달성한 습관과 집중 기록을 골라 일기 끝에 추가해요.', route: '/diary?section=thought&review=1' },
+  { id: 'dayReview', title: '하루 돌아보기', icon: 'book-open', location: '기록 → 생각일기', description: '완료한 일, 달성한 습관과 집중 기록을 골라 일기 끝에 추가해요.', route: '/diary?section=thought&review=1' },
   { id: 'list', title: '하루 목록', icon: 'list', location: '할 일 → 목록', description: '시간대별로 할 일과 습관을 확인해요.', route: '/?view=list' },
   { id: 'timeline', title: '타임라인', icon: 'clock', location: '할 일 → 타임라인', description: '시간별 일정을 봐요. 넓은 화면에서는 목록 오른쪽에 보여요.', route: '/?view=timeline' },
   { id: 'matrix', title: '매트릭스', icon: 'grid', location: '할 일 → 매트릭스', description: '먼저·계획·오늘·나중으로 일의 순서를 정해요.', route: '/?view=matrix' },
-  { id: 'thought', title: '생각일기', icon: 'book-open', location: '일기 → 생각일기', description: '날짜별로 일기를 쓰고 주제를 추천받아요.', route: '/diary?section=thought' },
-  { id: 'mistake', title: '실수노트', icon: 'edit-3', location: '일기 → 실수노트', description: '실수와 개선 계획을 기록해요.', route: '/diary?section=mistake' },
-  { id: 'insight', title: '깨달음', icon: 'sun', location: '일기 → 깨달음', description: '깨달음과 다짐을 적고 중요한 항목을 고정해요.', route: '/diary?section=insight' },
-  { id: 'rewrite', title: '우정잉 일기', icon: 'feather', location: '일기 → 우정잉 일기', description: '솔직한 마음을 덮고 좋게 다시 쓴 한 줄', route: '/diary?section=rewrite' },
+  { id: 'thought', title: '생각일기', icon: 'book-open', location: '기록 → 생각일기', description: '날짜별로 일기를 쓰고 주제를 추천받아요.', route: '/diary?section=thought' },
+  { id: 'mistake', title: '실수노트', icon: 'edit-3', location: '기록 → 실수노트', description: '실수와 개선 계획을 기록해요.', route: '/diary?section=mistake' },
+  { id: 'insight', title: '깨달음', icon: 'sun', location: '기록 → 깨달음', description: '깨달음과 다짐을 적고 중요한 항목을 고정해요.', route: '/diary?section=insight' },
+  { id: 'rewrite', title: '우정잉 일기', icon: 'feather', location: '기록 → 우정잉 일기', description: '솔직한 마음을 덮고 좋게 다시 쓴 한 줄', route: '/diary?section=rewrite' },
+  { id: 'bucket', title: '버킷리스트', icon: 'star', location: '기록 → 버킷리스트', description: '해보고 싶은 일과 이룬 소망', route: '/diary?section=bucket' },
   { id: 'organize', title: '메모 정리', icon: 'edit-3', location: 'AI 비서', description: '긴 메모를 할 일로 나눠요.', route: AI_ROUTES.organize },
   { id: 'plan', title: 'AI 하루 계획', icon: 'clock', location: 'AI 비서', description: '할 일을 빈 시간에 배치해요.', route: AI_ROUTES.plan },
   { id: 'breakdown', title: '큰 일 쪼개기', icon: 'layers', location: 'AI 비서', description: '큰 할 일을 작은 단계로 나눠요.', route: AI_ROUTES.breakdown },

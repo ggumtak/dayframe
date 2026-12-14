@@ -92,6 +92,28 @@ test('버킷리스트 계정 저장', async (t) => {
     assert.equal((await list.read())[0].title, '바다 수영');
   });
 
+  await t.test('드래그는 최신 항목의 순서만 바꾸고 삭제된 항목을 되살리지 않는다', async () => {
+    const { reorderWish }: typeof import('./reorder.ts') = await import('./reorder.ts' + '?device=drag');
+    const phone = await device('drag');
+    const { exchange } = account();
+    const first = { id: '1', title: '캠핑', done: true, alternatives: ['가을 캠핑'] };
+    const second = { id: '2', title: '등산', done: false };
+    await phone.importWishes('A', [first, second]);
+    await phone.sync(exchange);
+    await phone.list.rename('2', '겨울 등산');
+    await reorderWish('A', '2', '1');
+    const reordered = [{ ...second, title: '겨울 등산' }, first];
+    assert.deepEqual(await phone.list.snapshot(), reordered);
+    await phone.sync(exchange);
+    const tablet = await device('drag-tablet');
+    await tablet.sync(exchange);
+    assert.deepEqual(await tablet.list.snapshot(), reordered);
+    await phone.list.remove('1');
+    await assert.rejects(reorderWish('A', '2', '1'));
+    await assert.rejects(reorderWish('B', '2', '1'));
+    assert.deepEqual(await phone.list.snapshot(), [reordered[0]]);
+  });
+
   await t.test('기기별 3.4.1 이관, 순서·완료 유지, 구버전이 모르는 레코드도 다시 수신', async () => {
     const a = await device('phone'), b = await device('tablet');
     const phone = [{ id: '1', title: '여행', done: true }, { id: '2', title: '운동', done: false }];

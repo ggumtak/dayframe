@@ -2,6 +2,7 @@
 import type {
   Density, FocusQuiet, FocusSound, StartOfWeek, StartupTab, SwipeAction, SwipeRightSecondary, TimeFormat, TodayBadgeMode, TodayHabitsPosition,
 } from './prefs.ts';
+import { TAB_LABELS } from './tabBar.ts';
 
 type Options<T> = readonly { value: T; label: string }[];
 
@@ -34,12 +35,7 @@ export const TODAY_BADGE_OPTIONS: Options<TodayBadgeMode> = [
 export const DENSITY_LABELS: Record<Density, string> = { compact: '컴팩트', default: '기본', comfortable: '여유롭게' };
 
 export const STARTUP_LABELS: Record<StartupTab, string> = {
-  index: '할 일',
-  inbox: '목록',
-  upcoming: '예정',
-  habits: '습관',
-  focus: '집중',
-  diary: '일기',
+  ...TAB_LABELS,
   last: '마지막 탭',
 };
 

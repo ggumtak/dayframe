@@ -4,6 +4,9 @@ import { BackHandler, type FlatList, type ScrollViewInstance, StyleSheet, View }
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Divider, Header, IconButton, Row, Screen, Segmented, Sheet } from '@/components/ui';
+import { useSession } from '@/data/session';
+import { BucketListBody } from '@/features/bucket/BucketList';
+import { type DiarySection, isDiarySection, SECTION_OPTIONS } from '@/features/diary/sections';
 import { MistakeNoteView } from '@/features/diary/MistakeNoteView';
 import {
   buildSaturdayReviewCopyText,
@@ -20,6 +23,7 @@ import { INSIGHT_KIND_LABEL, sortInsights } from '@/features/insights/model';
 import { insights } from '@/features/insights/store';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { TAB_LABELS } from '@/features/settings/tabBar';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, Temporal } from '@/lib/dates';
@@ -29,22 +33,13 @@ import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
 import { space, useTheme } from '@/theme';
 
-type DiarySection = 'thought' | 'mistake' | 'insight' | 'rewrite';
-
-const SECTION_OPTIONS: { value: DiarySection; label: string }[] = [
-  { value: 'thought', label: '생각일기' },
-  { value: 'mistake', label: '실수노트' },
-  { value: 'insight', label: '깨달음' },
-  { value: 'rewrite', label: '우정잉 일기' },
-];
-const isDiarySection = (value: unknown): value is DiarySection => SECTION_OPTIONS.some(option => option.value === value);
-
 export default function DiaryTab() {
   const { colors } = useTheme();
   const isFocused = useScreenFocused();
   useScreenContext('diary', isFocused);
   const params = useLocalSearchParams<{ section?: string; date?: string; at?: string; review?: string }>();
   const prefs = usePersonalPrefs();
+  const { account } = useSession();
 
   const [section, setSection] = usePersistentState<DiarySection>('dayframe-diary-section', 'thought', isDiarySection);
   const [visibleDateIso, setVisibleDateIso] = useState<string | null>(null);
@@ -156,7 +151,9 @@ export default function DiaryTab() {
   }, [todayIso]);
 
   const insightScrollRef = useRef<ScrollViewInstance>(null);
-  const activeScrollRef = activeSection === 'thought' ? thoughtTabScrollRef
+  const bucketScrollRef = useRef<ScrollViewInstance>(null);
+  const activeScrollRef = activeSection === 'bucket' ? bucketScrollRef
+    : activeSection === 'thought' ? thoughtTabScrollRef
     : activeSection === 'rewrite' ? rewriteActionsRef : activeSection === 'insight' ? insightScrollRef : mistakeScrollRef;
   useTabScrollTop('diary', activeScrollRef);
 
@@ -164,8 +161,8 @@ export default function DiaryTab() {
   const isViewingToday = activeDateIso === todayIso;
   const targetDiaryDateIso = visibleDateIso ?? activeDateIso;
   const rewriteDate = activeDateIso <= todayIso ? activeDateIso : todayIso;
-  // No date, search terms, draft or other entry data from this private section.
-  useAssistantSource(isFocused, activeSection === 'rewrite' ? { screen: 'rewrite' } : {
+  // No date, search terms, draft or other entry data from private sections.
+  useAssistantSource(isFocused, activeSection === 'rewrite' || activeSection === 'bucket' ? { screen: activeSection } : {
     screen: 'diary', view: SECTION_OPTIONS.find(item => item.value === activeSection)?.label,
     date: activeSection === 'thought' ? targetDiaryDateIso : activeSection === 'mistake' ? (pinnedWeekSatIso ?? currentWeekSatIso) : undefined });
   const activeWeekSatIso = pinnedWeekSatIso ?? currentWeekSatIso;
@@ -223,7 +220,8 @@ export default function DiaryTab() {
   // Hide ⋯ when the active section has no menu actions (empty insight list or empty current mistake week).
   const insightCount = insightList.length;
   const menuHasItems = activeSection === 'thought' || activeSection === 'rewrite'
-    || (activeSection === 'insight' ? (insightSelecting || insightCount > 0) : activeWeekEntries.length > 0 || !isViewingCurrentWeek);
+    || (activeSection === 'insight' && (insightSelecting || insightCount > 0))
+    || (activeSection === 'mistake' && (activeWeekEntries.length > 0 || !isViewingCurrentWeek));
 
   const handleDeleteCurrentDiary = useCallback(() => {
     if (!deleteTargetDateIso) return;
@@ -251,7 +249,7 @@ export default function DiaryTab() {
         }
         return true;
       }
-      if (matchesCombo(event, 't')) {
+      if ((activeSection === 'thought' || activeSection === 'mistake' || activeSection === 'rewrite') && matchesCombo(event, 't')) {
         if (!event.repeat) {
           if (activeSection === 'thought') {
             thoughtActionsRef.current?.flush();
@@ -289,7 +287,7 @@ export default function DiaryTab() {
   return (
     <Screen>
       <Header
-        title="일기"
+        title={TAB_LABELS.diary}
         right={(
           <View style={styles.headerActions}>
             <AssistantButton onOpen={() => {
@@ -337,6 +335,8 @@ export default function DiaryTab() {
       ) : activeSection === 'rewrite' ? (
         <RewriteDiaryView key={rewriteDate + paramToken} today={today} date={rewriteDate}
           onSelectDate={handleSelectDate} actionsRef={rewriteActionsRef} />
+      ) : activeSection === 'bucket' ? (
+        account && <BucketListBody key={account.id} owner={account.id} scrollRef={bucketScrollRef} focused={isFocused} />
       ) : activeSection === 'insight' ? (
         <InsightView
           scrollRef={insightScrollRef}
@@ -354,7 +354,7 @@ export default function DiaryTab() {
       )}
 
       {/* Header "더 보기" Sheet */}
-      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title="일기">
+      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={TAB_LABELS.diary}>
         {menuOpen ? (
           activeSection === 'thought' ? (
             <>
@@ -439,7 +439,7 @@ export default function DiaryTab() {
                 />
               ) : null}
             </>
-          ) : (
+          ) : activeSection === 'mistake' ? (
             <>
               {activeWeekEntries.length > 0 ? (
                 <Row
@@ -478,7 +478,7 @@ export default function DiaryTab() {
                 />
               ) : null}
             </>
-          )
+          ) : null
         ) : null}
       </Sheet>
 

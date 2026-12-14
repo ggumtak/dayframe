@@ -1,3 +1,4 @@
+import { SECTION_LABELS } from '../diary/sections.ts';
 import type { ShortcutContextId, ShortcutSection } from './types.ts';
 
 export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
@@ -124,10 +125,10 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
   },
   {
     id: 'diary',
-    title: '일기 화면',
+    title: '기록 화면',
     context: 'diary',
     items: [
-      { keys: ['Tab', '[', ']'], label: '보기 전환', detail: '생각일기·실수노트·깨달음·우정잉 일기' },
+      { keys: ['Tab', '[', ']'], label: '보기 전환', detail: SECTION_LABELS },
       { keys: ['D'], label: '날짜 선택' },
       { keys: ['T'], label: '오늘·이번 주로 돌아가기' },
       { keys: ['Ctrl+1'], label: '생각일기에 화살표 넣기' },
