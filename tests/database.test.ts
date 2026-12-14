@@ -1,7 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
+import { migrateTestDatabase } from "./helpers/database.ts";
 
 const db = new PGlite();
 const alice = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -25,21 +25,7 @@ async function count(table: string): Promise<number> {
   return (await db.query<{ count: number }>("select count(*)::integer from public." + table)).rows[0].count;
 }
 before(async () => {
-  await db.exec(`
-    create role anon; create role authenticated; create role service_role bypassrls;
-    create schema auth;
-    create table auth.users(id uuid primary key);
-    create function auth.uid() returns uuid language sql stable
-      as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-    grant usage on schema auth to anon, authenticated, service_role;
-    create schema storage;
-    create table storage.buckets(id text primary key, name text not null, public boolean not null default false);
-  `);
-  // Every migration, in the order Supabase applies them.
-  const migrations = new URL("../supabase/migrations/", import.meta.url);
-  for (const file of (await readdir(migrations)).filter((name) => name.endsWith(".sql")).sort()) {
-    await db.exec(await readFile(new URL(file, migrations), "utf8"));
-  }
+  await migrateTestDatabase(db);
   await db.query("insert into auth.users values ($1), ($2)", [alice, bob]);
 });
 after(() => db.close());
