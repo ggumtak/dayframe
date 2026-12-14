@@ -71,7 +71,7 @@ export function RewriteWeek({ map, today, selected, onSelect, onArchive }: {
   map: RewriteMap;
   today: PlainDate;
   selected: string;
-  onSelect: (date: string) => void;
+  onSelect: (date: string, id?: string) => void;
   onArchive: () => void;
 }) {
   const { colors } = useTheme();
@@ -109,7 +109,7 @@ export function RewriteWeek({ map, today, selected, onSelect, onArchive }: {
       {previous && previousDay ? (
         <>
           <Divider />
-          <Pressable accessibilityRole="button" onPress={() => onSelect(previous.date)}
+          <Pressable accessibilityRole="button" onPress={() => onSelect(previous.date, previous.id)}
             style={({ pressed }) => [styles.previous, pressed && { opacity: 0.65 }]}>
             <Txt variant="metaStrong" tone="muted" tabular>{formatDiaryStreamDate(previousDay, today)}</Txt>
             <Txt numberOfLines={3}>{previous.content}</Txt>

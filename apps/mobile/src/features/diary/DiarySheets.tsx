@@ -38,7 +38,7 @@ type SearchProps = {
   kind: '일기' | '우정잉 일기';
   autoFocus?: boolean;
   search: (query: string) => { date: string; content: string; id?: string }[];
-  onSelect: (date: string) => void;
+  onSelect: (date: string, id?: string) => void;
 };
 
 export function DiarySearchSheet({ visible, onClose, ...props }: SearchProps & { visible: boolean; onClose: () => void }) {
@@ -79,7 +79,7 @@ function DiarySearch({ today, kind, autoFocus = true, search, onSelect }: Search
           return (
             <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${kind} 열기`}
               accessibilityHint={(snippet.before + snippet.match + snippet.after).slice(0, 140)}
-              onPress={() => onSelect(item.date)}
+              onPress={() => onSelect(item.date, item.id)}
               style={({ pressed }) => [styles.result, pressed && { backgroundColor: colors.surfaceMuted }]}>
               <Txt variant="metaStrong" tone="accent" tabular>{label}</Txt>
               <Txt variant="small" numberOfLines={3} style={{ lineHeight: 20 }}>

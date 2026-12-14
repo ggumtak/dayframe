@@ -26,6 +26,8 @@ const past = [
 ];
 const second = { ...day(1, '버스를 놓쳤다.', '걸어오면서 노을을 봤다.'), id: 'second', createdAt: ago(1) + 'T14:00:00Z' };
 const third = { ...day(1, '약속이 취소됐다.', '책 한 권을 다 읽었다.'), id: 'third', createdAt: ago(1) + 'T15:00:00Z' };
+const prior = today.subtract({ days: 1 });
+const priorLabel = `${prior.year === today.year ? '' : prior.year + '년 '}${prior.month}월 ${prior.day}일`;
 const yesterday = path + '&date=' + ago(1);
 const storage = {
   'account-sync/mirror-owner': USER_ID,
@@ -61,7 +63,7 @@ export default [
     tap('삭제'), { expectText: past[0].rewrite }, { expectText: third.rewrite }, { expectText: '다시 쓴 글 · 2' },
   ] },
   { name: 'rewrite-delete-day', path: yesterday, storage: multi, steps: [
-    tap('더 보기'), tap('이 날짜 기록 삭제'), { expectText: '원문과 초안, 다른 기록까지 모두 삭제돼요.' },
+    tap('더 보기'), tap('이 날짜 기록 삭제'), { expectText: `${priorLabel} 기록 3개를 모두 삭제할까요?` },
   ] },
   { name: 'rewrite-two-narrow', path: yesterday, storage: withMore(second), viewport: narrow,
     steps: [{ expectText: second.rewrite }] },

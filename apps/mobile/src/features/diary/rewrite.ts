@@ -158,9 +158,12 @@ function byId(day?: RewriteDay) {
 // Recover its identity from the acknowledged row before comparing each entry.
 function identifyFirst(day: RewriteDay, previous: RewriteDay | undefined, peer: RewriteDay): RewriteDay {
   if (!('original' in day) || day.id || day.more || day.deletedIds) return day;
-  const match = [...rewriteEntries(previous), ...rewriteEntries(peer)]
-    .find(entry => entry.createdAt === day.createdAt);
-  return match?.id ? { ...day, id: match.id } : day;
+  if (previous && 'original' in previous && previous.id && previous.createdAt === day.createdAt) {
+    return { ...day, id: previous.id };
+  }
+  if ('original' in peer && peer.id && peer.createdAt === day.createdAt && peer.original === day.original
+    && !peer.deletedIds?.includes('legacy')) return { ...day, id: peer.id };
+  return day;
 }
 
 function writingOrder(a: RewriteEntry, b: RewriteEntry) {
@@ -173,16 +176,21 @@ function writingOrder(a: RewriteEntry, b: RewriteEntry) {
 export function mergeRewriteDays(local: RewriteDay, remote: RewriteDay, base?: RewriteDay): RewriteDay {
   const here = byId(identifyFirst(local, base, remote));
   const there = byId(identifyFirst(remote, base, local));
-  const prior = byId(base && identifyFirst(base, local, remote));
+  const prior = byId(base && identifyFirst(base, undefined, 'original' in local && local.id ? local : remote));
   const deleted = new Set([...(base?.deletedIds ?? []), ...(local.deletedIds ?? []), ...(remote.deletedIds ?? [])]);
   const entries: RewriteEntry[] = [];
   for (const id of new Set([...here.keys(), ...there.keys(), ...prior.keys()])) {
     if (deleted.has(id)) continue;
     const a = here.get(id), b = there.get(id), before = prior.get(id);
-    if (!a || !b) entries.push((a ?? b ?? before)!);
-    else if (before && sameVersion(a, before)) entries.push(withVersions(b, [...(b.otherVersions ?? []), ...(a.otherVersions ?? [])]));
-    else if (before && sameVersion(b, before)) entries.push(withVersions(a, [...(a.otherVersions ?? []), ...(b.otherVersions ?? [])]));
-    else entries.push(mergeRewriteEntries(a, b));
+    if (!a || !b) {
+      entries.push((a ?? b ?? before)!);
+    } else if (before && sameVersion(a, before)) {
+      entries.push(withVersions(b, [...(b.otherVersions ?? []), ...(a.otherVersions ?? [])]));
+    } else if (before && sameVersion(b, before)) {
+      entries.push(withVersions(a, [...(a.otherVersions ?? []), ...(b.otherVersions ?? [])]));
+    } else {
+      entries.push(mergeRewriteEntries(a, b));
+    }
   }
   return makeDay(local.date, entries.sort(writingOrder), [...deleted]);
 }
@@ -271,7 +279,7 @@ export function selectRewriteVersion(map: RewriteMap, date: string, index: numbe
 export function deleteRewrite(map: RewriteMap, date: string, id?: string): RewriteMap {
   const day = map[date];
   const entries = rewriteEntries(day);
-  const removed = entries.filter(item => !id || rewriteId(item) === id);
+  const removed = entries.filter(item => id === undefined || rewriteId(item) === id);
   if (!removed.length) return map;
   const kept = entries.filter(item => id && rewriteId(item) !== id);
   return { ...map, [date]: makeDay(date, kept, [...(day.deletedIds ?? []), ...removed.map(rewriteId)]) };
@@ -291,7 +299,8 @@ export function rewriteWeek(map: RewriteMap, today: Temporal.PlainDate) {
   return Array.from({ length: 7 }, (_, i) => {
     const date = today.subtract({ days: 6 - i });
     const key = date.toString();
-    const count = rewriteEntries(map[key]).filter(item => item.rewrite).length;
-    return { date, key, count, done: count > 0, pending: rewriteStatus(map[key]) === 'draft' };
+    const entries = rewriteEntries(map[key]);
+    const count = entries.filter(item => item.rewrite).length;
+    return { date, key, count, done: count > 0, pending: !count && entries.length > 0 };
   });
 }

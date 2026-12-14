@@ -54,6 +54,7 @@ export default function DiaryTab() {
   const mistakeScrollRef = useRef<ScrollViewInstance>(null);
   const thoughtActionsRef = useRef<ThoughtDiaryActions | null>(null);
   const rewriteActionsRef = useRef<RewriteDiaryActions | null>(null);
+  const rewriteJump = useRef<{ date: string; id: string } | null>(null);
   const mistakeFlushRef = useRef<(() => void) | null>(null);
 
   // Day rollover hook ensures the quiet top-right date and current Saturday automatically roll over at midnight / dayStartHour.
@@ -334,7 +335,7 @@ export default function DiaryTab() {
         />
       ) : activeSection === 'rewrite' ? (
         <RewriteDiaryView key={rewriteDate + paramToken} today={today} date={rewriteDate}
-          onSelectDate={handleSelectDate} actionsRef={rewriteActionsRef} />
+          onSelectDate={handleSelectDate} actionsRef={rewriteActionsRef} jumpRef={rewriteJump} />
       ) : activeSection === 'bucket' ? (
         account && <BucketListBody key={account.id} owner={account.id} scrollRef={bucketScrollRef} focused={isFocused} />
       ) : activeSection === 'insight' ? (

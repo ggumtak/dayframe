@@ -28,11 +28,12 @@ export type RewriteDiaryActions = {
 type Panel = 'menu' | 'calendar' | 'search' | 'archive' | 'original' | 'versions' | 'entryMenu' | 'delete';
 
 /** Mounted for one date only. A reveal is local to this visit, never a property of the stored day. */
-export function RewriteDiaryView({ today, date, onSelectDate, actionsRef }: {
+export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRef }: {
   today: PlainDate;
   date: string;
   onSelectDate: (iso: string) => void;
   actionsRef: RefObject<RewriteDiaryActions | null>;
+  jumpRef: RefObject<{ date: string; id: string } | null>;
 }) {
   const { colors } = useTheme();
   const map = rewrites.useValue();
@@ -45,6 +46,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef }: {
   const isToday = date === today.toString();
   const scroll = useRef<ScrollViewInstance>(null);
   const editor = useRef<RewriteEditorActions>(null);
+  const positions = useRef(new Map<string, number>());
   const [sheet, setSheet] = useState<{ name: Panel; target?: RewriteDay; id?: string } | null>(null);
   // A reveal or destructive choice belongs to the exact entry the owner opened.
   // A replacement received from sync must not appear in that same open sheet.
@@ -79,16 +81,19 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef }: {
     } else setSheet({ name });
   }, [date, flush]);
 
-  const select = useCallback((iso: string) => {
+  const select = useCallback((iso: string, id?: string) => {
     flush();
     Keyboard.dismiss();
     setSheet(null);
     setEditing(null);
     setAdding(false);
     setAutoFocus(false);
-    scroll.current?.scrollTo({ y: 0, animated: false });
+    // The next date mounts a fresh scroll view. Carry only the selected id across that boundary.
+    jumpRef.current = id && iso !== date ? { date: iso, id } : null;
+    const y = id && iso === date ? positions.current.get(id) : 0;
+    scroll.current?.scrollTo({ y: y ?? 0, animated: false });
     onSelectDate(iso);
-  }, [flush, onSelectDate]);
+  }, [date, flush, jumpRef, onSelectDate]);
 
   useImperativeHandle(actionsRef, () => ({
     flush, openMenu: () => open('menu'), openCalendar: () => open('calendar'), scrollTo: () => select(today.toString()),
@@ -167,10 +172,12 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef }: {
 
   const dateLabel = `${day.year === today.year ? '' : day.year + '년 '}${day.month}월 ${day.day}일`;
   const only = entry ?? (entries.length === 1 ? entries[0] : undefined);
-  const deleteMessage = !only ? '원문과 초안, 다른 기록까지 모두 삭제돼요.'
-    : only.otherVersions?.length ? '이 글의 원문과 다른 기록까지 모두 삭제돼요.'
-    : only.rewrite ? '원문과 다시 쓴 글이 모두 삭제돼요.'
-    : only.original ? '원문과 작성 중인 글이 모두 삭제돼요.' : '삭제한 초안은 되돌릴 수 없어요.';
+  const scope = only ? [only] : entries;
+  const deleteMessage = scope.some(item => item.otherVersions?.length) ? '다른 기록까지 함께 삭제돼요.'
+    : only && !only.original ? '삭제한 초안은 되돌릴 수 없어요.'
+    : only && !only.rewrite ? '원문과 작성 중인 글이 모두 삭제돼요.'
+    : scope.some(item => !item.rewrite || item.draft) ? '원문과 다시 쓴 글, 초안까지 삭제돼요.'
+    : '원문과 다시 쓴 글이 모두 삭제돼요.';
 
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.grow}>
@@ -203,31 +210,39 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef }: {
               const number = `${index + 1}번째 글`;
               const modify = item.draft ? '이어서 수정' : '수정';
               return (
-                <Card key={id} style={styles.card}>
-                  {item === activeEdit ? edit(item) : (
-                    <>
-                      <View style={styles.row}>
-                        <View style={styles.title}>
-                          <Icon name="check-circle" size={17} color={colors.accentText} />
-                          <Txt variant="section">{saved.length > 1 ? `다시 쓴 글 · ${index + 1}` : '다시 쓴 하루'}</Txt>
+                <View key={id} onLayout={({ nativeEvent: { layout } }) => {
+                  positions.current.set(id, layout.y);
+                  if (jumpRef.current?.date === date && jumpRef.current.id === id) {
+                    jumpRef.current = null;
+                    scroll.current?.scrollTo({ y: layout.y, animated: false });
+                  }
+                }}>
+                  <Card style={styles.card}>
+                    {item === activeEdit ? edit(item) : (
+                      <>
+                        <View style={styles.row}>
+                          <View style={styles.title}>
+                            <Icon name="check-circle" size={17} color={colors.accentText} />
+                            <Txt variant="section">{saved.length > 1 ? `다시 쓴 글 · ${index + 1}` : '다시 쓴 하루'}</Txt>
+                          </View>
+                          <View style={styles.tools}>
+                            <Chip icon="edit-2" label={modify} onPress={() => begin(item)}
+                              accessibilityLabel={saved.length > 1 ? number + ' ' + modify : modify} />
+                            <IconButton name="more-horizontal" label={number + ' 더 보기'} size={18}
+                              color={colors.textMuted} onPress={() => open('entryMenu', id)} />
+                          </View>
                         </View>
-                        <View style={styles.tools}>
-                          <Chip icon="edit-2" label={modify} onPress={() => begin(item)}
-                            accessibilityLabel={saved.length > 1 ? number + ' ' + modify : modify} />
-                          <IconButton name="more-horizontal" label={number + ' 더 보기'} size={18}
-                            color={colors.textMuted} onPress={() => open('entryMenu', id)} />
+                        <Txt style={styles.line}>{item.rewrite}</Txt>
+                        <View style={styles.coverRow}>
+                          <View style={[styles.bar, { backgroundColor: colors.redaction, borderColor: colors.control }]} />
+                          <Chip label="원문 보기" icon="eye" onPress={() => open('original', id)}
+                            accessibilityLabel={entries.length > 1 ? number + ' 원문 보기' : '원문 보기'} />
                         </View>
-                      </View>
-                      <Txt style={styles.line}>{item.rewrite}</Txt>
-                      <View style={styles.coverRow}>
-                        <View style={[styles.bar, { backgroundColor: colors.redaction, borderColor: colors.control }]} />
-                        <Chip label="원문 보기" icon="eye" onPress={() => open('original', id)}
-                          accessibilityLabel={entries.length > 1 ? number + ' 원문 보기' : '원문 보기'} />
-                      </View>
-                    </>
-                  )}
-                  {versions(item)}
-                </Card>
+                      </>
+                    )}
+                    {versions(item)}
+                  </Card>
+                </View>
               );
             })}
             {!activeEdit && (draft || adding || !saved.length) ? (
@@ -236,7 +251,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef }: {
               }}>
                 <Card style={styles.card}>
                   {drafts.length > 1 ? (
-                    <View style={styles.tools}>
+                    <View style={styles.row}>
                       {drafts.map((item, index) => (
                         <Chip key={rewriteId(item)} selected={item === draft} label={`초안 ${index + 1}`}
                           onPress={() => begin(item)} />

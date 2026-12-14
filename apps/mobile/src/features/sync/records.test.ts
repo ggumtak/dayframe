@@ -216,6 +216,8 @@ test('a legacy rewrite of the acknowledged day cannot discard siblings, conflict
   for (const head of [first, { ...first, id: 'first' }]) {
     const base = { ...head, more: [extra], deletedIds: ['removed'] };
     const expected = { ...base, rewrite: legacy.rewrite };
+    assert.deepEqual(mergeRecord(key, base, null, base), base);
+    assert.deepEqual(mergeRecord(key, base, base, null), base);
     assert.deepEqual(mergeRecord(key, base, base, legacy), expected);
     assert.deepEqual(mergeRecord(key, base, legacy, base), expected);
     assert.deepEqual(mergeRecord(key, base, legacy, legacy), expected);

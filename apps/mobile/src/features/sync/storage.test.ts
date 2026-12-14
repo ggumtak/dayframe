@@ -175,6 +175,40 @@ test('two device stores converge after migration, offline edits, deletion, and s
     await sync(b);
     assert.equal(rows.get(rewriteKey + '/' + past).payload, null);
     assert.deepEqual(await rewrites(b), {});
+
+    // Two phones add independently to an empty day, then one deletes while
+    // the other edits a sibling. Drain the real revision/retry loop each time.
+    const writeDay = (d: typeof a, item: object) => d.recordStorage.setItem(rewriteKey, JSON.stringify({ [day]: item }));
+    const firstLine = { date: day, id: 'phone', ...phone, createdAt: day, updatedAt: day };
+    const secondLine = { date: day, id: 'tablet', ...tablet, createdAt: day + 'T12:00:00Z', updatedAt: day };
+    await writeDay(a, firstLine);
+    await writeDay(b, secondLine);
+    await sync(a);
+    await sync(b);
+    await sync(a);
+    const both = { ...firstLine, more: [secondLine] };
+    assert.deepEqual((await rewrites(a))[day], both);
+    assert.deepEqual(await rewrites(a), await rewrites(b));
+
+    // An older binary drops unknown fields from the mirror but retains the
+    // applied base revision. On restart, pull before an unconditional overwrite.
+    const oldEdit = { date: day, ...phone, rewrite: '구버전 수정', createdAt: day, updatedAt: day };
+    await writeDay(a, oldEdit);
+    await a.detachRecords('owner');
+    await a.bindRecords('owner', null);
+    await sync(a);
+    await sync(b);
+    assert.deepEqual((await rewrites(b))[day], { ...both, rewrite: oldEdit.rewrite });
+    assert.deepEqual(await rewrites(a), await rewrites(b));
+
+    const edited = { ...secondLine, rewrite: '새 글' };
+    await writeDay(a, { ...secondLine, deletedIds: [firstLine.id] });
+    await writeDay(b, { ...firstLine, rewrite: oldEdit.rewrite, more: [edited] });
+    await sync(a);
+    await sync(b);
+    await sync(a);
+    assert.deepEqual((await rewrites(a))[day], { ...edited, deletedIds: [firstLine.id] });
+    assert.deepEqual(await rewrites(a), await rewrites(b));
   } finally { hooks.deregister(); }
 });
 

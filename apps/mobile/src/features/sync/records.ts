@@ -216,7 +216,17 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
       local = { ...local, rewriteTime: remote.rewriteTime };
     }
   }
-  if (key.startsWith(rewriteKey + '/') && local !== null && remote !== null) {
+  if (key.startsWith(rewriteKey + '/')) {
+    // Only legacy clients erase a whole row. They cannot confirm deletion of
+    // entries they never saw, or retire tombstones from a newer build.
+    if (local === null || remote === null) {
+      if (obj(base) && (Array.isArray(base.more) || Array.isArray(base.deletedIds))) {
+        return local ?? remote ?? base;
+      }
+      if (same(local, base)) return remote;
+      if (same(remote, base)) return local;
+      return local ?? remote;
+    }
     const date = key.slice(rewriteKey.length + 1);
     const here = parseRewriteDay(date, local);
     const there = parseRewriteDay(date, remote);

@@ -175,3 +175,37 @@ test('weekly and legacy memos survive export and restore, including legacy-only 
   assert.deepEqual(mergeDevice({}, decoded.device), legacy);
   assert.deepEqual(mergeDevice(device, decoded.device), {});
 });
+
+test('legacy and multiple rewrites round-trip with drafts, conflicts and deletes, and restore additively', async () => {
+  const date = '2026-12-12';
+  const first = { date, original: '첫 원문', rewrite: '첫 글', draft: '고치는 중',
+    createdAt: date, updatedAt: date, otherVersions: [{ original: '다른 첫 원문', rewrite: '다른 글' }] };
+  const second = { ...first, id: 'second', original: '둘째 원문', rewrite: '둘째 글' };
+  const third = { date, id: 'third', original: '셋째 원문', rewrite: '', draft: '쓰는 중', createdAt: date, updatedAt: date };
+  const multi = { ...first, more: [second, third], deletedIds: ['deleted'] };
+  const device = (day: object) => ({ [rewriteKey]: JSON.stringify({ [date]: day }) });
+  for (const day of [first, multi]) {
+    const backup = buildBackup(fixture.server, device(day), { version: 'test', update: 'test' }, now);
+    const roundTrip = await decode(Buffer.concat([...encodeBackup(backup)]), 3);
+    const restored = mergeDevice({}, roundTrip.device);
+    assert.deepEqual(JSON.parse(restored[rewriteKey]), { [date]: day });
+    assert.deepEqual(mergeDevice(restored, roundTrip.device), {});
+  }
+  const oldFile = { format: fixture.format, version: 1, server: fixture.server, device: device(first) };
+  const old = await decode(Buffer.from(JSON.stringify(oldFile)));
+  assert.deepEqual(JSON.parse(mergeDevice({}, old.device)[rewriteKey]), { [date]: first });
+  const added = mergeDevice(device(first), device(multi));
+  assert.deepEqual(JSON.parse(added[rewriteKey])[date], multi);
+  assert.deepEqual(mergeDevice(added, device(first)), {});
+  const local = { ...first, more: [{ ...second, rewrite: '기기 수정' }] };
+  const combined = mergeDevice(device(local), device(multi));
+  const result = JSON.parse(combined[rewriteKey])[date];
+  assert.equal(result.more[0].rewrite, '기기 수정');
+  assert.deepEqual(result.more[0].otherVersions.at(-1), { original: second.original, rewrite: second.rewrite, draft: second.draft });
+  assert.deepEqual(result.more[1], third);
+  assert.deepEqual(mergeDevice(combined, device(multi)), {});
+  const deleted = device({ date, deletedIds: ['legacy'] });
+  const recovered = mergeDevice(deleted, device(first));
+  assert.equal(JSON.parse(recovered[rewriteKey])[date].draft, first.draft);
+  assert.deepEqual(mergeDevice(recovered, device(first)), {});
+});
