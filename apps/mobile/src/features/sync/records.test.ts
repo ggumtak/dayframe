@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { diaryKey, domainOf, isRetiredStorageKey, type Json, mergeRecord, pack, recordKeys, retiredRecordKeys, rewriteKey, same, unpack } from './records.ts';
+import { diaryKey, domainOf, isRetiredStorageKey, type Json, mergeRecord, pack, recordKeys, retiredRecordKeys, rewriteKey, same, unpack, weeklyMemoKey } from './records.ts';
 
 const date = '2026-11-30';
 const key = diaryKey + '/' + date;
@@ -151,4 +151,25 @@ test('dayframe-pomodoro-progress-v1 is synced and prefers the newer date', () =>
   const newer: Json = { date: '2026-12-05', groups: {}, habits: { h1: { completedSets: 1 } } };
   assert.deepEqual(mergeRecord(progressKey, null, older, newer), newer);
   assert.deepEqual(mergeRecord(progressKey, null, newer, older), newer);
+});
+
+test('weekly memo rows validate before unchanged shortcuts and preserve competing text and copies', () => {
+  const week = '2026-12-12';
+  const row = weeklyMemoKey + '/' + week;
+  const base = { content: '기존' };
+  const phone = { content: '휴대폰', otherTexts: ['사본'] };
+  const tablet = { content: '태블릿', otherTexts: ['사본', '백업'] };
+  assert.match(row, /^dayframe-[a-z0-9-]+(\/[0-9]{4}-[0-9]{2}-[0-9]{2})?$/);
+  assert.equal(domainOf(row), weeklyMemoKey);
+  assert.deepEqual(unpack(weeklyMemoKey, pack(weeklyMemoKey, { [row]: phone, [key]: base })), { [row]: phone });
+  const merged = { ...phone, otherTexts: ['사본', '백업', '태블릿'] };
+  assert.deepEqual(mergeRecord(row, base, phone, tablet), merged);
+  assert.deepEqual(mergeRecord(row, base, merged, tablet), merged);
+  assert.deepEqual(mergeRecord(row, base, base, tablet), tablet);
+  assert.deepEqual(mergeRecord(row, base, phone, base), phone);
+  assert.deepEqual(mergeRecord(row, base, base, { content: '' }), { content: '' });
+  assert.deepEqual(mergeRecord(row, base, base, { content: false }), base);
+  assert.deepEqual(mergeRecord(row, null, [], phone), phone);
+  assert.equal(mergeRecord(row, null, null, []), null);
+  assert.equal(mergeRecord(weeklyMemoKey + '/2026-12-13', null, phone, tablet), null);
 });

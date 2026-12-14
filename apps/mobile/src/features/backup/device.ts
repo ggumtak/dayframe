@@ -3,6 +3,7 @@ import { isModelId } from '../ai/models.ts';
 import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState } from '../dayType/model.ts';
 import { parseDiaryMap, parseMistakeStoreState } from '../diary/model.ts';
 import { appendRewriteVersions, parseRewriteEntry, parseRewriteMap } from '../diary/rewrite.ts';
+import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 import { normalizeFocusPrefs } from '../focus/model.ts';
 import { parseInsights } from '../insights/model.ts';
 import { cleanReminder } from '../reminders/lead.ts';
@@ -14,7 +15,7 @@ import { isAccentId, MODE_LABELS } from '../settings/palettes.ts';
 import { joinPreference, splitPreference } from '../settings/preferenceFields.ts';
 import { normalizePersonalPrefs } from '../settings/prefs.ts';
 import { isTabName, normalizeTabBar } from '../settings/tabBar.ts';
-import { askChatKey, diaryKey, type Json, mistakeMemoKey, rewriteKey, same } from '../sync/records.ts';
+import { askChatKey, diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, same, weeklyMemoKey } from '../sync/records.ts';
 import { parseDismissedCompletions } from '../tasks/dismissedCompletionsModel.ts';
 import { MAX_MIT_COUNT, normalizeDailyFocus } from '../tasks/mit.ts';
 import { parseSavedFilters } from '../tasks/savedFiltersLogic.ts';
@@ -117,6 +118,10 @@ const notes: Record<string, (raw: string) => object | undefined> = {
     const diary = parseDiaryMap(raw);
     return Object.keys(diary).length ? diary : undefined;
   },
+  [weeklyMemoKey]: raw => {
+    const map = parseWeeklyMemos(raw);
+    return Object.keys(map).length ? map : undefined;
+  },
   [rewriteKey]: raw => {
     const rewrites = parseRewriteMap(raw);
     return Object.keys(rewrites).length ? rewrites : undefined;
@@ -152,6 +157,7 @@ const maps: Record<string, (v: Row, raw: string) => object | undefined> = {
 };
 
 const lists: Record<string, (v: Json[], raw: string) => unknown[]> = {
+  [legacyMemoCopiesKey]: v => memoCopies(v),
   'dayframe-habit-order-v1': strings,
   'dayframe-today-order-v1': strings,
   'dayframe-recent-searches-v1': v => strings(v).slice(0, 10),
@@ -253,6 +259,10 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
       // Importing the same data back should not dirty those stores.
       if (Array.isArray(next) ? !next.length : object(next) && !Object.keys(next).length) continue;
       merged[id] = next;
+    } else if (key === weeklyMemoKey) {
+      const here = parseWeeklyMemo(id, prior);
+      const there = parseWeeklyMemo(id, next);
+      if (here && there) merged[id] = mergeWeeklyMemo(here, there);
     } else if (key === rewriteKey) {
       const here = parseRewriteEntry(id, prior);
       const there = parseRewriteEntry(id, next);
@@ -289,7 +299,17 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
  * survive. The result is a write set for this device only. Never export it as-is. */
 export function mergeDevice(current: Device, incoming: Device): Device {
   const writes: Device = {};
-  for (const [key, raw] of Object.entries(sanitizeDevice(incoming))) {
+  const clean = sanitizeDevice(incoming);
+  // Old files have just one global string. Import a different one alongside the local original.
+  if (Object.hasOwn(current, mistakeMemoKey) && clean[mistakeMemoKey]) {
+    const other: string = JSON.parse(clean[mistakeMemoKey]);
+    let local: unknown;
+    try { local = JSON.parse(current[mistakeMemoKey]); } catch { /* Preserve the unreadable row too. */ }
+    if (other && other !== local) {
+      clean[legacyMemoCopiesKey] = JSON.stringify(memoCopies(JSON.parse(clean[legacyMemoCopiesKey] ?? '[]'), [other]));
+    }
+  }
+  for (const [key, raw] of Object.entries(clean)) {
     if (!Object.hasOwn(current, key)) {
       writes[key] = raw;
       continue;

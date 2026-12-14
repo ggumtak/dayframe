@@ -1,8 +1,11 @@
 import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucket } from '../bucket/state.ts';
+import { memoCopies } from '../diary/weeklyMemo.ts';
 
 import { recordDisk } from './disk.ts';
-
-import { domainOf, isDailyRecord, type Json, mergeRecord, pack, recordKeys, rewriteKey, same, unpack } from './records.ts';
+import {
+  domainOf, isDailyRecord, type Json, legacyMemoCopiesKey, mergeRecord, mistakeMemoKey,
+  pack, recordKeys, rewriteKey, same, unpack, weeklyMemoKey,
+} from './records.ts';
 
 const CHANGE_BATCH = 24;
 const PAGE_LIMIT = 48;
@@ -25,6 +28,8 @@ interface Replica {
 }
 
 const allowed = new Set(recordKeys);
+const memoDomains = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey]);
+const needsAppliedMarker = (key: string) => [rewriteKey, weeklyMemoKey, legacyMemoCopiesKey].includes(domainOf(key));
 const ownerKey = 'account-sync/mirror-owner';
 const basePrefix = (id: string) => 'account-sync/base/' + id + '/';
 const shadow = (id: string, key: string) => 'account-sync/local/' + id + '/' + key;
@@ -199,7 +204,7 @@ async function ensureBaseLoaded(r: Replica): Promise<void> {
           if (row && typeof row.record_key === 'string' && typeof row.revision === 'number') {
             // Older builds cached unknown rows without applying them. Comparing an empty
             // local diary to that revision on upgrade would submit a deletion.
-            if (domainOf(row.record_key) === rewriteKey && !row.applied) continue;
+            if (needsAppliedMarker(row.record_key) && !row.applied) continue;
             r.base.set(row.record_key, row as Row);
             r.known[row.record_key] = row.revision;
           }
@@ -306,6 +311,11 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     for (const key of collectCandidateKeys(r)) {
       const row = r.base.get(key);
       const value = r.records[key] ?? null;
+      // Clearing a weekly memo writes {content: ''}. Missing maps never imply a delete.
+      if (value === null && memoDomains.has(domainOf(key))) {
+        if (row?.payload != null) delete r.known[key];
+        continue;
+      }
       if (allowed.has(domainOf(key)) && !same(value, row?.payload ?? null)) {
         if (changes.length < CHANGE_BATCH) {
           changes.push({ key, revision: row?.revision ?? 0, value });
@@ -357,11 +367,20 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     const submitted = sent.get(key);
     const base = submitted && same(submitted.value,row.payload) ? row.payload : (r.base.get(key)?.payload ?? null);
     const merged = mergeRecord(key, base, current, row.payload);
+    if (key === mistakeMemoKey && typeof current === 'string' && current && current !== merged) {
+      // Keep the old client's row a string; save the displaced text in the same disk batch.
+      const copies = memoCopies(nextRecords[legacyMemoCopiesKey], [current]);
+      if (!same(copies, nextRecords[legacyMemoCopiesKey])) {
+        nextRecords[legacyMemoCopiesKey] = copies;
+        touched.add(legacyMemoCopiesKey);
+        r.dirtyRecords.add(legacyMemoCopiesKey);
+      }
+    }
     if (!same(merged,current)) {
       nextRecords[key] = merged;
       touched.add(domain);
     }
-    if (!same(merged, row.payload)) {
+    if (!same(merged, row.payload) && !(merged === null && memoDomains.has(domain))) {
       r.dirtyRecords.add(key);
       hasUnpushedMerged = true;
     }
@@ -387,7 +406,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     if (pairs.length) await recordDisk.multiSet(pairs);
     if (mirrorRows.length) await recordDisk.multiSet(mirrorRows.map(row => [
       basePrefix(id) + row.record_key,
-      JSON.stringify(domainOf(row.record_key) === rewriteKey ? { ...row, applied: true } : row),
+      JSON.stringify(needsAppliedMarker(row.record_key) ? { ...row, applied: true } : row),
     ]));
     if (replica === r && r.bucket && incomingBucket) {
       try {

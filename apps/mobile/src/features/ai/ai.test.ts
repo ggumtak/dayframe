@@ -1276,14 +1276,14 @@ test('diary prompt schema deduplicates, trims and rejects empty replies', () => 
   assert.equal(parseDiaryPrompts({}), null);
 });
 
-test('mistake memo organize schema preserves numbered multiline text and rejects empty replies', () => {
+test('mistake memo organize schema condenses duplicate lines to plain bullets and rejects empty replies', () => {
   const schema = mistakeMemoOrganizeSchema();
   assert.equal(schema.rootKey, 'organized_memo');
   assert.deepEqual(
     parseOrganizedMistakeMemo({
-      organized_memo: '  1. 생활 습관 관리  \r\n* 충전 챙기기\n\n\n2. 감정 조절\n* 화내기 전 멈추기  ',
+      organized_memo: '  1. 충전 챙기기  \r\n* 충전 챙기기\n\n\n• 화내기 전 멈추기  ',
     }),
-    { memo: '1. 생활 습관 관리\n* 충전 챙기기\n\n2. 감정 조절\n* 화내기 전 멈추기' },
+    { memo: '• 충전 챙기기\n• 화내기 전 멈추기' },
   );
   assert.equal(parseOrganizedMistakeMemo({ organized_memo: '   \n  ' }), null);
   assert.equal(parseOrganizedMistakeMemo({}), null);
@@ -2133,3 +2133,11 @@ test('mistakeOrganizeSchema uses static string id while parser still filters unk
   assert.equal(parsed.items[0].id, 'm1');
 });
 
+
+test('mistake summaries keep a single unnumbered short line, including when the model rambles', () => {
+  const result = parseOrganizedMistakeWeek({ items: [
+    { id: 'a', summary: '• 자료를 늦게 보냈다. 다음엔 미리 보내자.\n- 덧붙임' },
+    { id: 'b', summary: '1. ' + '가'.repeat(38) + '🌙길다' },
+  ] }, ['a', 'b']);
+  assert.deepEqual(result?.items.map(item => item.summary), ['자료를 늦게 보냈다.', '가'.repeat(38) + '🌙…']);
+});

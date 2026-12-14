@@ -39,6 +39,7 @@ import {
   insertPromptIntoContent,
   isSaturday,
   keyboardFreeListHeight,
+  latestUnfinishedReview,
   markWeekOrganizeError,
   markWeekOrganizing,
   markWeekPending,
@@ -205,6 +206,44 @@ test('weekSaturdayFor maps every Sun–Sat day to the cycle Saturday review date
   assert.equal(shiftReviewWeek(range.end, -1).toString(), '2026-11-28');
 });
 
+test('unfinished reviews exclude empty weeks, commitments alone, completed weeks and current or future entries', () => {
+  const current = Temporal.PlainDate.from('2026-12-05');
+  const find = (state: typeof EMPTY_MISTAKE_STATE) => latestUnfinishedReview(buildReviewWeekOptions(state, current), current);
+  assert.equal(find(EMPTY_MISTAKE_STATE), null);
+  let state = setWeeklyCommitment(EMPTY_MISTAKE_STATE, '2026-11-28', '미리 준비하기', NOW_ISO);
+  assert.equal(find(state), null);
+  state = addMistakeEntry(state, { id: 'past', date: '2026-11-24', rawText: '지각', nowIso: NOW_ISO });
+  state = toggleMistakeReviewed(state, 'past', LATER_ISO);
+  assert.equal(find(state), null);
+  state = addMistakeEntry(state, { id: 'current', date: '2026-11-29', rawText: '지각', nowIso: NOW_ISO });
+  assert.equal(find(state), null);
+  state = addMistakeEntry(state, { id: 'future', date: '2026-12-06', rawText: '지각', nowIso: NOW_ISO });
+  assert.equal(find(state), null);
+});
+
+test('unfinished reviews count only unchecked entries and advance to the next week across New Year', () => {
+  const current = Temporal.PlainDate.from('2027-01-02');
+  let state = EMPTY_MISTAKE_STATE;
+  for (const date of ['2026-12-20', '2026-12-21', '2026-12-22', '2026-12-13']) {
+    state = addMistakeEntry(state, { id: date, date, rawText: '지각', nowIso: NOW_ISO });
+  }
+  const find = () => latestUnfinishedReview(buildReviewWeekOptions(state, current), current);
+  state = toggleMistakeReviewed(state, '2026-12-20', LATER_ISO);
+  assert.deepEqual(find(), { weekSaturday: '2026-12-26', remaining: 2 });
+  state = toggleMistakeReviewed(state, '2026-12-21', LATER_ISO);
+  state = toggleMistakeReviewed(state, '2026-12-22', LATER_ISO);
+  assert.deepEqual(find(), { weekSaturday: '2026-12-19', remaining: 1 });
+});
+
+test('unfinished review lookback includes eight weeks ago but ignores earlier picker history', () => {
+  const current = Temporal.PlainDate.from('2026-12-05');
+  let state = addMistakeEntry(EMPTY_MISTAKE_STATE, { id: 'old', date: '2026-10-03', rawText: '지각', nowIso: NOW_ISO });
+  assert.equal(latestUnfinishedReview(buildReviewWeekOptions(state, current), current), null);
+  state = addMistakeEntry(state, { id: 'edge', date: '2026-10-10', rawText: '지각', nowIso: NOW_ISO });
+  assert.deepEqual(latestUnfinishedReview(buildReviewWeekOptions(state, current), current),
+    { weekSaturday: '2026-10-10', remaining: 1 });
+});
+
 test('mistake lifecycle: Sun–Fri capture, Sonnet organization ordering, Saturday fix plans, and repeat context', () => {
   // Prior week mistake (2026-11-28 Saturday cycle)
   let state = addMistakeEntry(EMPTY_MISTAKE_STATE, {
@@ -331,13 +370,19 @@ test('applyOrganizedWeek splits one raw note holding two mistakes into two numbe
   };
   state = applyOrganizedWeek(state, '2026-12-05', organized, LATER_ISO, new Map(state.entries.map((e) => [e.id, e.rawText])));
   const week = mistakesForWeek(state, '2026-12-05');
-  assert.deepEqual(week.map((e) => [e.id, e.aiOrder, e.rawText, e.fixPlan]), [
+  assert.deepEqual(week.map((e) => [e.id, e.aiOrder, e.aiRawPart ?? e.rawText, e.fixPlan]), [
     ['m1', 1, '추운 데서 자서 잠 설침', '전기장판 켜기'],
     ['m1~2', 2, '인스타 연락 기다리느라 할 일 못함', ''],
     ['m2', 3, '약속에 늦음', ''],
   ]);
   assert.equal(week.every((e) => e.aiStatus === 'done'), true);
-  assert.equal(parseMistakeStoreState(JSON.stringify(state)).entries.length, 3);
+  const restored = parseMistakeStoreState(JSON.stringify(state));
+  assert.equal(restored.entries.length, 3);
+  for (const item of restored.entries.filter(e => e.id.startsWith('m1'))) {
+    assert.equal(item.rawText, '추운 데서 자서 잠 설침. 인스타 연락 기다리느라 할 일 못함');
+    assert.equal(item.aiRawPart, week.find(e => e.id === item.id)?.aiRawPart);
+  }
+  assert.equal(updateMistakeRawText(restored, 'm1', '수정', LATER_ISO).entries.find(e => e.id === 'm1')?.aiRawPart, undefined);
 });
 
 test('pickFallbackPrompts always returns distinct prompts even when remaining pool size is 5 or 10', () => {
@@ -583,7 +628,8 @@ test('applyOrganizedWeek preserves >400-char raw mistake text when splitting and
   const kept = mistakesForWeek(truncatedResult, '2026-12-05');
   assert.equal(kept.length, 2);
   assert.equal(kept[0]?.rawText, fullRaw);
-  assert.equal(kept[1]?.rawText, partB.slice(0, 120));
+  assert.equal(kept[1]?.rawText, fullRaw);
+  assert.equal(kept[1]?.aiRawPart, partB.slice(0, 120));
 
   // Case 2: AI returns full rawParts -> each split gets its full text (>400 chars intact).
   const fullSplit = applyOrganizedWeek(state, '2026-12-05', {
@@ -594,8 +640,8 @@ test('applyOrganizedWeek preserves >400-char raw mistake text when splitting and
     ],
   }, LATER_ISO, new Map([['long1', fullRaw]]));
   const splitWeek = mistakesForWeek(fullSplit, '2026-12-05');
-  assert.equal(splitWeek[0]?.rawText, partA);
-  assert.equal(splitWeek[1]?.rawText, partB);
+  assert.deepEqual(splitWeek.map(entry => entry.rawText), [fullRaw, fullRaw]);
+  assert.deepEqual(splitWeek.map(entry => entry.aiRawPart), [partA, partB]);
 
   // Week picker options include recent weeks plus any older week with entries.
   state = addMistakeEntry(state, { id: 'old1', date: '2026-08-10', rawText: '예전 실수', nowIso: NOW_ISO });

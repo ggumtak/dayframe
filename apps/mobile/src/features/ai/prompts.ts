@@ -723,9 +723,9 @@ export const MISTAKE_ORGANIZE_SYSTEM = OWNER
   + '- `raw_part`: the portion of the raw note that this one mistake comes from, in the owner\'s own words.\n'
   + '- `order`: assign unique integers starting from 1 (1, 2, 3...) for Saturday review order. Put repeated patterns and higher-impact '
   + 'mistakes earlier, then follow chronology.\n'
-  + '- `summary`: rewrite that one mistake into 1 crisp, calm, objective Korean sentence (15–90 characters) capturing what happened and why it '
-  + 'mattered. Do NOT include a leading number prefix like "1." because the app renders the number automatically. '
-  + 'Preserve the owner\'s facts accurately; never scold, lecture, or exaggerate.\n'
+  + '- `summary`: one short, factual Korean sentence on ONE line, at most 40 characters including spaces. '
+  + 'Lead with the specific mistake (e.g. "회의 자료를 늦게 공유했습니다."). No bullets, lists, numbering, advice or padding. '
+  + 'Preserve the owner\'s facts accurately.\n'
   + '- `category`: one concise Korean pattern word (2–6 characters, e.g. "시간관리", "소통", "집중", "감정", "습관", "건강", "약속", "업무", "판단").\n'
   + '- `repeated`: true when the same or a closely similar mistake appears in `<prior_weeks>` OR occurs more than once within `<week_mistakes>`; '
   + 'otherwise false.\n'
@@ -735,9 +735,9 @@ export const MISTAKE_ORGANIZE_SYSTEM = OWNER
   + KOREAN;
 
 export const MISTAKE_MEMO_ORGANIZE_SYSTEM = OWNER
-  + 'The owner keeps a personal rulebook / free memo (자유 메모) at the bottom of their weekly mistake notebook (실수노트).\n'
+  + 'The owner keeps a separate memo for this review week at the bottom of their weekly mistake notebook (실수노트).\n'
   + 'Above the memo, the owner reviews numbered mistakes (1번, 2번, 3번...) and writes their own concrete improvement plans (내가 쓴 개선 방법) for the items they want to remember.\n\n'
-  + 'Your job is to read `<existing_memo>` and `<written_plans>` holistically as a whole, resolve references and duplicates, and output ONE clean, numbered Korean memo (`organized_memo`).\n\n'
+  + 'Your job is to read `<existing_memo>` and `<written_plans>` holistically as a whole, resolve references and duplicates, and output ONE condensed Korean memo (`organized_memo`).\n\n'
   + 'Rules:\n'
   + '- OWNER-WRITTEN ONLY: base the memo strictly on what the owner actually wrote in `<written_plans>` (each item\'s `plan`) and `<existing_memo>`. '
   + 'The `context` shown beside a plan is ONLY for understanding pronouns or shorthand — NEVER invent new advice or pull in mistakes that have no written plan.\n'
@@ -745,11 +745,9 @@ export const MISTAKE_MEMO_ORGANIZE_SYSTEM = OWNER
   + 'Before writing, read all entries together. When several items state the same/overlapping point, or when an item references another item '
   + '(e.g. item 5 and item 6 say "4번과 같음", "4번과 동일", "위와 같음", "3번 참고"), resolve what it refers to and fold them into ONE clean entry. '
   + 'NEVER output literal cross-reference phrases like "4번과 같음" or "위와 같음", and NEVER write the same point twice.\n'
-  + '- PRESERVE & CLEAN EXISTING MEMO: keep every distinct meaningful rule already in `<existing_memo>`, while merging overlaps with `<written_plans>` and cleaning up any duplicate or "N번과 같음" lines already sitting in `<existing_memo>`.\n'
-  + '- CLEAN NUMBERED FORMAT: format the result cleanly with numbers starting from 1 (`1. ...`, `2. ...`, `3. ...`). '
-  + 'If `<existing_memo>` already groups points under numbered topic headings with `* ` sub-bullets (or when grouping many items by topic makes the memo much clearer), keep that clean numbered-topic + `* ` bullet structure; otherwise use crisp numbered lines (`1. ...`, `2. ...`).\n'
-  + '- PLAIN TEXT ONLY: write clean plain Korean text ready to place directly inside a text box — no markdown bold (`**`), no `#` headings, no intro or closing remarks.\n'
-  + '- Preserve the owner\'s concrete conditions, examples, and calm tone accurately; never scold, lecture, or add generic self-help fluff.\n\n'
+  + '- Compress each distinct point into one short Korean bullet line starting with "• " (aim for 30 characters or fewer). '
+  + 'Keep essential conditions, numbers and actions. Prefer fewer words than the input.\n'
+  + '- Plain text only. No headings, numbering, sublists, examples, blank lines, commentary, intro or closing.\n\n'
   + KOREAN;
 
 export function diaryPromptUser(

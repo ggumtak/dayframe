@@ -446,6 +446,8 @@ export interface MistakeEntry {
   weekSaturday: string;
   /** Original raw text written by the owner */
   rawText: string;
+  /** A split item's input for reorganization. The full original remains in rawText. */
+  aiRawPart?: string;
   /** Claude Sonnet organized fields */
   aiStatus: MistakeAiStatus;
   aiSummary: string | null;
@@ -577,6 +579,15 @@ export function buildReviewWeekOptions(
     });
 }
 
+/** The picker is newest first and includes older history beyond the eight prior cycles. */
+export function latestUnfinishedReview(weeks: readonly ReviewWeekOption[], currentSaturday: Temporal.PlainDate) {
+  const current = currentSaturday.toString();
+  const oldest = shiftReviewWeek(currentSaturday, -8).toString();
+  const week = weeks.find(({ weekSaturday, entryCount, reviewedCount }) =>
+    weekSaturday < current && weekSaturday >= oldest && reviewedCount < entryCount);
+  return week ? { weekSaturday: week.weekSaturday, remaining: week.entryCount - week.reviewedCount } : null;
+}
+
 const VALID_AI_STATUSES = new Set<MistakeAiStatus>(['pending', 'organizing', 'done', 'error']);
 
 export function parseMistakeStoreState(raw: string): MistakeStoreState {
@@ -615,6 +626,8 @@ export function parseMistakeStoreState(raw: string): MistakeStoreState {
         date: dateObj.toString(),
         weekSaturday,
         rawText: item.rawText.slice(0, MAX_MISTAKE_RAW_CHARS),
+        ...(typeof item.aiRawPart === 'string' && item.aiRawPart.trim()
+          ? { aiRawPart: item.aiRawPart.slice(0, MAX_MISTAKE_RAW_CHARS) } : {}),
         aiStatus,
         aiSummary: typeof item.aiSummary === 'string' && item.aiSummary.trim() ? item.aiSummary.trim().slice(0, 400) : null,
         aiCategory: typeof item.aiCategory === 'string' && item.aiCategory.trim() ? item.aiCategory.trim().slice(0, 40) : null,
@@ -734,6 +747,7 @@ export function updateMistakeRawText(
     return {
       ...entry,
       rawText: trimmed,
+      aiRawPart: undefined,
       aiStatus: 'pending' as const,
       updatedAt: nowIso,
     };
@@ -908,13 +922,14 @@ export function applyOrganizedWeek(
       continue;
     }
     const split = items.length > 1;
-    // Never silently drop long user text if the model omitted or truncated `rawPart` during split.
+    // Keep the same reorganization inputs as before without replacing the owner's text.
+    const source = entry.aiRawPart ?? entry.rawText;
     const combinedRawPartsLen = split
       ? items.reduce((sum, ai) => sum + (ai.rawPart?.trim().length ?? 0), 0)
-      : entry.rawText.length;
+      : source.length;
     const rawPartsTruncated = split
-      && entry.rawText.length > 400
-      && combinedRawPartsLen < entry.rawText.length * 0.5;
+      && source.length > 400
+      && combinedRawPartsLen < source.length * 0.5;
     items.forEach((ai, idx) => {
       const organizedFields = {
         aiStatus: 'done' as const,
@@ -924,13 +939,13 @@ export function applyOrganizedWeek(
         aiRepeatNote: ai.repeated ? ai.repeatNote : null,
         aiOrganizedAt: nowIso,
       };
-      const rawText = split
+      const aiRawPart = split
         ? (idx === 0 && (rawPartsTruncated || !ai.rawPart?.trim())
-          ? entry.rawText
+          ? source
           : (ai.rawPart?.trim() || ai.summary).slice(0, MAX_MISTAKE_RAW_CHARS))
-        : entry.rawText;
+        : entry.aiRawPart;
       if (idx === 0) {
-        pieces.push({ entry: { ...entry, ...organizedFields, rawText }, order: ai.order, sourceId: entry.id });
+        pieces.push({ entry: { ...entry, ...organizedFields, aiRawPart }, order: ai.order, sourceId: entry.id });
         return;
       }
       // Each further mistake becomes its own entry with its own fix plan and review check.
@@ -939,7 +954,7 @@ export function applyOrganizedWeek(
       while (existingIds.has(id)) id = `${entry.id}~${++suffix}`;
       existingIds.add(id);
       pieces.push({
-        entry: { ...entry, ...organizedFields, id, rawText, fixPlan: '', reviewed: false, updatedAt: nowIso },
+        entry: { ...entry, ...organizedFields, id, aiRawPart, fixPlan: '', reviewed: false, updatedAt: nowIso },
         order: ai.order,
         sourceId: entry.id,
       });

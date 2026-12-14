@@ -99,6 +99,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **일기** uses `생각일기 · 실수노트 · 깨달음 · 우정잉 일기`. 우정잉 일기 replaces the original editor with a black
   cover (`redaction`) and light writing (`onRedaction`). Only saved rewrites appear in search and count in the last
   seven days. 원문 보기 reveals the original for one visit.
+  실수노트 links to the most recent unfinished review from the previous eight weeks.
+  이번 주 메모 belongs to the selected Sun–Sat week, 지난 메모 folds earlier notes, and each one-line AI summary opens 원문.
 - **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · 에일리 · ⋯) → meta line (checkbox ·
   one `날짜 · 시간 · 반복` button that opens the date sheet, which also holds duration, alert and repeat · the priority
   flag on the right, opening the four-colour picker) → title (20 px bold) and note, link chips, then chips only for what
