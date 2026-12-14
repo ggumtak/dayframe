@@ -67,6 +67,18 @@ import {
   weekReviewProgress,
   weekSaturdayFor,
 } from './model.ts';
+import { isDiarySection, SECTION_OPTIONS } from './sections.ts';
+
+test('기록 links and remembered choices accept exactly the five section IDs in display order', () => {
+  assert.deepEqual(SECTION_OPTIONS.map(item => item.value), ['thought', 'mistake', 'insight', 'rewrite', 'bucket']);
+  for (const { value, label } of SECTION_OPTIONS) {
+    assert.ok(isDiarySection(value));
+    assert.equal(isDiarySection(label), false);
+  }
+  for (const invalid of [undefined, null, ['bucket'], 'bucket-list', 'diary', 'Bucket', '']) {
+    assert.equal(isDiarySection(invalid), false);
+  }
+});
 
 const NOW_ISO = '2026-11-29T13:00:00.000Z';
 const LATER_ISO = '2026-11-29T14:30:00.000Z';

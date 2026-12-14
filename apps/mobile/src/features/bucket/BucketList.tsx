@@ -1,21 +1,39 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, TextInput, View,
+  BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, type ScrollViewInstance, StyleSheet, TextInput, View,
 } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { SortableList, SortScrollContext, useSortableRow, useSortScroll } from '@/components/SortableList';
 import { Button, Header, Icon, IconButton, Loading, Screen, Txt } from '@/components/ui';
+import { useKeyHandler } from '@/features/keyboard/manager';
+import { matchesCombo } from '@/features/keyboard/normalize';
 import { useRecordSyncStatus } from '@/features/sync/useRecordSync';
 import { uuid } from '@/lib/ids';
 import { radius, space, type, useTheme } from '@/theme';
 
 import { bucketFor, type BucketWish, StaleWishError } from './bucket';
+import { reorderWish } from './reorder';
 
-export function BucketList({ owner, onBack }: { owner: string; onBack?: () => void }) {
-  const { colors } = useTheme();
+/** Standalone frame for the drag and transfer self-checks. */
+export function BucketList({ owner }: { owner: string }) {
   const insets = useSafeAreaInsets();
+  return (
+    <Screen style={{ paddingBottom: insets.bottom }}>
+      <Header title="버킷리스트" />
+      <BucketListBody owner={owner} />
+    </Screen>
+  );
+}
+
+export function BucketListBody({ owner, scrollRef, focused = true }: {
+  owner: string; scrollRef?: RefObject<ScrollViewInstance | null>; focused?: boolean;
+}) {
+  const { colors } = useTheme();
+  const { ref, context, scrollEnabled, onScroll, onScrollBeginDrag, onLayout, onContentSizeChange, resetScroll } = useSortScroll(scrollRef);
   const store = useMemo(() => bucketFor(owner), [owner]);
   const syncStatus = useRecordSyncStatus();
   const [rows, setRows] = useState<BucketWish[]>();
@@ -26,7 +44,6 @@ export function BucketList({ owner, onBack }: { owner: string; onBack?: () => vo
   const [retry, setRetry] = useState(0);
   const saving = useRef(false);
   const draftVersion = useRef(0);
-  const list = useRef<FlatList<BucketWish>>(null);
 
   useEffect(() => {
     let active = true;
@@ -46,11 +63,26 @@ export function BucketList({ owner, onBack }: { owner: string; onBack?: () => vo
     setError('');
   }
 
-  function cancelEdit() {
+  const cancelEdit = useCallback(() => {
     setEditing(undefined);
     setDraft('');
     Keyboard.dismiss();
-  }
+  }, []);
+
+  const canCancel = focused && !!editing && !deleting;
+  useKeyHandler(event => {
+    if (event.modal || !matchesCombo(event, 'escape')) return false;
+    if (!event.repeat) cancelEdit();
+    return true;
+  }, { enabled: canCancel });
+  useEffect(() => {
+    if (!canCancel) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      cancelEdit();
+      return true;
+    });
+    return () => back.remove();
+  }, [canCancel, cancelEdit]);
 
   function failed(reason: unknown) {
     setError(reason instanceof StaleWishError ? '다른 기기에서 변경됐어요. 최신 내용을 확인해 주세요.'
@@ -72,7 +104,7 @@ export function BucketList({ owner, onBack }: { owner: string; onBack?: () => vo
     setError('');
     try {
       await (editing ? store.rename(editing.id, draft, editing) : store.add(uuid(), draft));
-      if (!editing) list.current?.scrollToOffset({ offset: 0, animated: false });
+      if (!editing) resetScroll();
       // A slow disk write must not clear newer input.
       if (submitted === draftVersion.current) cancelEdit();
     } catch (error) {
@@ -84,9 +116,8 @@ export function BucketList({ owner, onBack }: { owner: string; onBack?: () => vo
 
   const completed = rows?.filter(row => row.done).length ?? 0;
   return (
-    <Screen>
-      <Header title="버킷리스트" left={onBack && <IconButton name="arrow-left" label="목록으로 돌아가기" onPress={onBack} />} />
-      <KeyboardAvoidingView behavior="padding" style={[styles.page, { paddingBottom: insets.bottom }]}>
+    <>
+      <KeyboardAvoidingView behavior="padding" style={styles.page}>
         {error ? <Txt tone="danger" accessibilityRole="alert">{error}</Txt> : null}
         {!rows ? error ? (
           <Button label="다시 시도" onPress={() => { setError(''); setRetry(n => n + 1); }} />
@@ -117,51 +148,72 @@ export function BucketList({ owner, onBack }: { owner: string; onBack?: () => vo
                 <Txt variant="smallStrong" tone="accent" tabular>{completed}개 완료</Txt>
               </View>
             )}
-            <FlatList
-              ref={list} data={rows} keyboardShouldPersistTaps="handled" style={styles.flex}
-              contentContainerStyle={styles.list}
-              ListEmptyComponent={(
-                <View style={styles.empty}>
-                  <View style={[styles.star, { backgroundColor: colors.accentSoft }]}>
-                    <Icon name="star" size={26} color={colors.accentText} />
-                  </View>
-                  <Txt variant="bodyStrong" style={styles.center}>첫 번째 소망을 적어보세요</Txt>
-                </View>
-              )}
-              renderItem={({ item }) => (
-                <View style={[styles.row, { backgroundColor: editing?.id === item.id ? colors.accentSoft : colors.surface }]}>
-                  <Checkbox checked={item.done} size={22} label={item.title + (item.done ? ' 완료 해제' : ' 완료')}
-                    onPress={() => {
+            <SortScrollContext.Provider value={context}>
+              <ScrollView ref={ref} style={styles.flex} keyboardShouldPersistTaps="handled"
+                scrollEnabled={scrollEnabled} onScroll={onScroll} onScrollBeginDrag={onScrollBeginDrag}
+                onLayout={onLayout} onContentSizeChange={onContentSizeChange} scrollEventThrottle={16}
+                contentContainerStyle={styles.list}>
+                {rows.length ? (
+                  <SortableList items={rows} keyOf={item => item.id}
+                    onReorder={(next, moved) => {
+                      const target = rows[next.indexOf(moved)];
                       setError('');
-                      void store.toggle(item.id).catch(failed);
-                    }} />
-                  <View style={styles.flex}>
-                    <Pressable accessibilityRole="button" accessibilityLabel={item.title + ' 수정'}
-                      onPress={() => beginEdit(item, item.title)}
-                      style={({ pressed }) => [styles.title, pressed && styles.pressed]}>
-                      <Txt textBreakStrategy="balanced" lineBreakStrategyIOS="hangul-word"
-                        style={[styles.wish, item.done && styles.done]} tone={item.done ? 'muted' : 'default'}>{item.title}</Txt>
-                      <Icon name="edit-2" color={colors.textMuted} size={16} />
-                    </Pressable>
-                    {item.alternatives?.map(title => (
-                      <Pressable key={title} accessibilityRole="button" onPress={() => beginEdit(item, title)}
-                        style={styles.alternative}>
-                        <Txt variant="small" tone="accent">다른 수정본으로 편집</Txt>
-                        <Txt variant="small">{title}</Txt>
-                      </Pressable>
-                    ))}
+                      void reorderWish(owner, moved.id, target.id).catch(failed);
+                    }}
+                    renderItem={item => (
+                      <WishRow item={item} editing={editing?.id === item.id}
+                        onEdit={title => beginEdit(item, title)}
+                        onToggle={() => { setError(''); void store.toggle(item.id).catch(failed); }}
+                        onDelete={() => { Keyboard.dismiss(); setDeleting(item); }} />
+                    )} />
+                ) : (
+                  <View style={styles.empty}>
+                    <View style={[styles.star, { backgroundColor: colors.accentSoft }]}>
+                      <Icon name="star" size={26} color={colors.accentText} />
+                    </View>
+                    <Txt variant="bodyStrong" style={styles.center}>첫 번째 소망을 적어보세요</Txt>
                   </View>
-                  <IconButton name="trash-2" size={18} color={colors.textMuted} label={item.title + ' 삭제'}
-                    onPress={() => { Keyboard.dismiss(); setDeleting(item); }} />
-                </View>
-              )} />
+                )}
+              </ScrollView>
+            </SortScrollContext.Provider>
           </>
         )}
       </KeyboardAvoidingView>
       <ConfirmSheet visible={!!deleting} title="소망을 삭제할까요?"
         message={`‘${deleting?.title}’을 같은 계정의 모든 기기에서 삭제해요. 되돌릴 수 없어요.`}
         onClose={() => setDeleting(undefined)} onConfirm={confirmDelete} />
-    </Screen>
+    </>
+  );
+}
+
+function WishRow({ item, editing, onToggle, onEdit, onDelete }: {
+  item: BucketWish; editing: boolean; onToggle: () => void; onEdit: (title: string) => void; onDelete: () => void;
+}) {
+  const { colors } = useTheme();
+  const { pressBlocked } = useSortableRow();
+  return (
+    <View style={[styles.row, { backgroundColor: editing ? colors.accentSoft : colors.surface }]}>
+      <Checkbox checked={item.done} size={22} label={item.title + (item.done ? ' 완료 해제' : ' 완료')}
+        canPress={() => !pressBlocked()} onPress={onToggle} />
+      <View style={styles.flex}>
+        <Pressable accessibilityRole="button" accessibilityLabel={item.title + ' 수정'}
+          onPress={() => { if (!pressBlocked()) onEdit(item.title); }}
+          style={({ pressed }) => [styles.title, pressed && styles.pressed]}>
+          <Txt textBreakStrategy="balanced" lineBreakStrategyIOS="hangul-word"
+            style={[styles.wish, item.done && styles.done]} tone={item.done ? 'muted' : 'default'}>{item.title}</Txt>
+          <Icon name="edit-2" color={colors.textMuted} size={16} />
+        </Pressable>
+        {item.alternatives?.map(title => (
+          <Pressable key={title} accessibilityRole="button" onPress={() => { if (!pressBlocked()) onEdit(title); }}
+            style={styles.alternative}>
+            <Txt variant="small" tone="accent">다른 수정본으로 편집</Txt>
+            <Txt variant="small">{title}</Txt>
+          </Pressable>
+        ))}
+      </View>
+      <IconButton name="trash-2" size={18} color={colors.textMuted} label={item.title + ' 삭제'}
+        onPress={() => { if (!pressBlocked()) onDelete(); }} />
+    </View>
   );
 }
 
@@ -173,8 +225,8 @@ const styles = StyleSheet.create({
   add: { paddingHorizontal: space.lg },
   note: { flexDirection: 'row', gap: space.xs, alignItems: 'center' },
   summary: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', paddingTop: space.sm },
-  list: { gap: space.sm, paddingBottom: space.xl },
-  row: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.md, paddingRight: space.xs, gap: space.sm, borderRadius: radius.card },
+  list: { paddingBottom: space.xl },
+  row: { marginBottom: space.sm, flexDirection: 'row', alignItems: 'center', paddingLeft: space.md, paddingRight: space.xs, gap: space.sm, borderRadius: radius.card },
   alternative: { paddingBottom: space.md, minHeight: 44 },
   title: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.lg, minHeight: 56 },
   wish: {

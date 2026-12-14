@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { STARTUP_LABELS } from './labels.ts';
 import {
-  DEFAULT_TAB_BAR, hiddenTabs, isDefaultTabBar, isTabName, moveTab, normalizeTabBar, parseTabBar, setTabHidden, visibleTabs,
+  DEFAULT_TAB_BAR, hiddenTabs, isDefaultTabBar, isTabName, moveTab, normalizeTabBar, parseTabBar, setTabHidden, TAB_LABELS, visibleTabs,
 } from './tabBar.ts';
+
+test('기록 retains the diary ID in the tab bar, ordering and startup settings', () => {
+  assert.equal(TAB_LABELS.diary, '기록');
+  assert.equal(STARTUP_LABELS.diary, '기록');
+  assert.equal(isTabName('기록'), false);
+  assert.equal(isTabName('bucket'), false);
+});
 
 test('nothing stored, or something unreadable, gives the default bar', () => {
   for (const raw of [null, undefined, '', 'not json', '42', 'null', '"inbox"', '[]']) {

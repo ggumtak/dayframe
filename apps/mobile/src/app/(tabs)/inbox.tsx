@@ -829,7 +829,6 @@ export default function Inbox() {
     [orderedProjects, pinnedViews],
   );
 
-  // The local bucket list is a screen, not a task scope or keyboard shortcut.
   const scopeIndex = scopeOrder.indexOf(effectiveScope);
   const anySheetOpen = pickingSort || projectMenu || savedViewMenu || listMenu || pickingSavedFilter || showTemplates || pickingDoneWindow
     || !!editor || !!sectionEditor || !!managingSection || confirmDelete

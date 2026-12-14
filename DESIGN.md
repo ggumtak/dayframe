@@ -97,7 +97,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
 - **기록** uses `생각일기 · 실수노트 · 깨달음 · 우정잉 일기 · 버킷리스트`. The strip scrolls horizontally when needed.
-  버킷리스트 shares the tab bar title and lists wishes in the owner’s chosen order. 우정잉 일기 replaces the original editor with a black
+  버킷리스트 uses the 기록 app bar and keeps wishes in the chosen order. 우정잉 일기 replaces the original editor with a black
   cover (`redaction`) and light writing (`onRedaction`). Only saved rewrites appear in search and count in the last
   seven days. 원문 보기 reveals the original for one visit.
   실수노트 links to the most recent unfinished review from the previous eight weeks.

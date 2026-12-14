@@ -5,8 +5,9 @@ import { test } from 'node:test';
 import { Temporal } from '@js-temporal/polyfill';
 
 import { addMistakeEntry, EMPTY_MISTAKE_STATE, upsertDiaryEntry } from '../diary/model.ts';
+import { SECTION_OPTIONS } from '../diary/sections.ts';
 import { DEFAULT_TAB_BAR, setTabHidden } from '../settings/tabBar.ts';
-import { appGuide, guideMatches, guideRoute } from './appGuide.ts';
+import { appGuide, guideMatches, guideRoute, screenTitle } from './appGuide.ts';
 import { buildDeleteConfirmCopy, isDeleteAction } from './commandMeta.ts';
 import { parseCommandReply } from './schemas.ts';
 import { type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
@@ -61,6 +62,33 @@ test('screen snapshot represents the selected IDs and guides, excludes free text
   const shared = workspacePrompt({ ...workspace, shareWriting: true, diaries: Array(10).fill(diary) });
   assert.equal(shared.split('개인 일기 원문').length - 1, 7);
   assert.match(shared, /개인 실수 원문/);
+});
+
+test('기록 guide destinations and source labels stay available with a hidden tab', () => {
+  const { guide } = workspace;
+  assert.equal(screenTitle('diary', guide), '기록');
+  assert.equal(guideMatches(guide, '기록')[0].id, 'diary');
+  assert.equal(guide.find(entry => entry.id === 'dayReview')?.location, '기록 → 생각일기');
+  for (const { value, label } of SECTION_OPTIONS) {
+    const entry = guideMatches(guide, label)[0];
+    assert.equal(entry.id, value);
+    assert.equal(entry.location, '기록 → ' + label);
+    assert.equal(entry.route, '/diary?section=' + value);
+    assert.ok(guide.find(item => item.id === 'diary')?.description.includes(label));
+  }
+});
+
+test('bucket allows opening without a date and shares only the screen ID', () => {
+  const op = parse([make('open_screen', 'bucket')]).actions[0]?.operation;
+  assert.ok(op?.kind === 'open_screen');
+  assert.match(guideRoute(op.screen), /^\/diary\?section=bucket&at=\d+$/);
+  assert.deepEqual(parse([make('open_screen', 'bucket', { date })]).actions, []);
+  const origin = { screen: 'bucket', date: '2026-01-02', view: '소망 원문', wishes: [{ title: '비공개 제목' }] };
+  for (const shareWriting of [false, true]) {
+    const prompt = workspacePrompt({ ...workspace, origin, shareWriting });
+    assert.match(prompt, /"origin":\{"screen":"bucket"\}/);
+    assert.doesNotMatch(prompt, /소망 원문|비공개 제목|2026-01-02/);
+  }
 });
 
 test('the assistant can open 우정잉 일기, but the source is only a screen ID even with writing attached', () => {

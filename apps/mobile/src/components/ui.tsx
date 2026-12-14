@@ -868,7 +868,7 @@ const styles = StyleSheet.create({
   },
   equalSegment: { flex: 1, paddingHorizontal: 4 },
   fittedStrip: { flexGrow: 1, flexShrink: 0 },
-  fittedSegment: { flexGrow: 1, flexShrink: 0, paddingHorizontal: space.sm },
+  fittedSegment: { flexGrow: 1, flexShrink: 0, paddingHorizontal: space.md / 2 },
   segmentFill: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
   sheet: {
     borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, paddingHorizontal: space.lg, paddingTop: space.sm, flexShrink: 1,
