@@ -1,13 +1,16 @@
 import { mergeRewriteEntries, parseRewriteEntry } from '../diary/rewrite.ts';
+import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 
 // Data written by a person or produced by using Dayframe. The existing API owns tasks,
 // habits and sessions, and preferences use their existing account synchronization.
 export const diaryKey = 'dayframe-diary-entries-v1';
 export const rewriteKey = 'dayframe-diary-rewrites-v1';
 export const mistakeMemoKey = 'dayframe-mistake-memo-v1';
+export const weeklyMemoKey = 'dayframe-mistake-weekly-memos-v1';
+export const legacyMemoCopiesKey = 'dayframe-mistake-memo-copies-v1';
 export const askChatKey = 'dayframe-ask-chat-v1';
 export const recordKeys = [
-  diaryKey, rewriteKey, mistakeMemoKey, askChatKey, 'dayframe-mistake-notes-v1', 'dayframe-habit-meta-v1',
+  diaryKey, rewriteKey, mistakeMemoKey, weeklyMemoKey, legacyMemoCopiesKey, askChatKey, 'dayframe-mistake-notes-v1', 'dayframe-habit-meta-v1',
   'dayframe-project-meta-v1', 'dayframe-checklist-templates', 'dayframe-reminder-overrides',
   'dayframe-recent-searches-v1', 'dayframe-ai-review-v1', 'dayframe-saved-filters-v1',
   'dayframe-dismissed-completions-v1', 'dayframe-daily-focus-v1', 'dayframe-today-folded', 'dayframe-today-order-v1',
@@ -31,7 +34,7 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 type Obj = { [key: string]: Json };
 const obj = (x: Json | undefined): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x);
 const plain = new Set(['dayframe-last-tab-v1', 'dayframe-onboarding-dismissed-v1']);
-export const isDailyRecord = (key: string) => key === diaryKey || key === rewriteKey;
+export const isDailyRecord = (key: string) => key === diaryKey || key === rewriteKey || key === weeklyMemoKey;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const BUILTIN_DAY_KINDS = new Set(['work', 'rest']);
 export function domainOf(key: string): string {
@@ -44,6 +47,9 @@ export function domainOf(key: string): string {
 export function unpack(key: string, raw: string | null): Record<string, Json> {
   if (raw === null) return {};
   if (plain.has(key)) return { [key]: raw };
+  if (key === weeklyMemoKey) {
+    return Object.fromEntries(Object.entries(parseWeeklyMemos(raw)).map(([week, entry]) => [key + '/' + week, entry]));
+  }
   let value: Json;
   try {
     value = JSON.parse(raw) as Json;
@@ -51,6 +57,8 @@ export function unpack(key: string, raw: string | null): Record<string, Json> {
     console.warn(`[records] Ignoring corrupt JSON for ${key}`);
     return {};
   }
+  if (key === mistakeMemoKey && typeof value !== 'string') return {};
+  if (key === legacyMemoCopiesKey) return Array.isArray(value) ? { [key]: memoCopies(value) } : {};
   if (!isDailyRecord(key)) return { [key]: value };
   if (!obj(value)) {
     console.warn(`[records] Ignoring non-object diary payload for ${key}`);
@@ -182,6 +190,24 @@ function mergePomodoroProgress(base: Json, local: Obj, remote: Obj): Obj {
 }
 
 export function mergeRecord(key: string, base: Json, local: Json, remote: Json): Json {
+  if (key.startsWith(weeklyMemoKey + '/')) {
+    const week = key.slice(weeklyMemoKey.length + 1);
+    const here = parseWeeklyMemo(week, local);
+    const there = parseWeeklyMemo(week, remote);
+    const prior = parseWeeklyMemo(week, base);
+    if (!here || !there) return here ?? there ?? prior;
+    // Adopt the server's copy order after a merge, so replicas cannot trade reorders forever.
+    if (same(here, prior)) return mergeWeeklyMemo(there, here, prior);
+    return mergeWeeklyMemo(here, there, prior);
+  }
+  if (key === legacyMemoCopiesKey) {
+    const copies = memoCopies(remote, local, base);
+    return copies.length ? copies : null;
+  }
+  if (key === mistakeMemoKey) {
+    // Only old clients edit this string. The exchange archives any displaced value separately.
+    return typeof remote === 'string' ? remote : typeof local === 'string' ? local : null;
+  }
   if (key === 'dayframe-reminder-overrides' && obj(local) && obj(remote)) {
     // Old clients only write tasks and habits. Only an explicit null turns off the diary cue.
     if (Object.hasOwn(local, 'rewriteTime') && !Object.hasOwn(remote, 'rewriteTime')) {

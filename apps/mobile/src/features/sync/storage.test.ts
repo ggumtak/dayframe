@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
-import { diaryKey, rewriteKey } from './records.ts';
+import { diaryKey, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, weeklyMemoKey } from './records.ts';
 
 test('two device stores converge after migration, offline edits, deletion, and switching accounts', async () => {
   // Each replica uses its own disk, as on two separate phones. Run the production exchange loop.
@@ -60,6 +60,59 @@ test('two device stores converge after migration, offline edits, deletion, and s
     await sync(a);
     await sync(b);
     assert.equal(await read(b),undefined);
+    const old = '  이전 메모\r\n'.repeat(3000);
+    const sat = '2026-12-05', later = '2026-12-12';
+    const memoRow = weeklyMemoKey + '/' + sat;
+    const memos = async (d: typeof a) => JSON.parse(await d.recordStorage.getItem(weeklyMemoKey) ?? '{}');
+    const writeMemos = (d: typeof a, map: object) => d.recordStorage.setItem(weeklyMemoKey, JSON.stringify(map));
+    await a.recordStorage.setItem(mistakeMemoKey, JSON.stringify(old));
+    await sync(a);
+    await sync(b);
+    assert.deepEqual(await memos(b), {});
+    const first = { content: '첫 주' }, second = { content: '둘째 주' };
+    await writeMemos(a, { [sat]: first });
+    await writeMemos(b, { [later]: second });
+    await sync(a);
+    await sync(b);
+    await sync(a);
+    assert.deepEqual(await memos(a), { [sat]: first, [later]: second });
+    assert.deepEqual(await memos(a), await memos(b));
+    assert.equal(rows.get(mistakeMemoKey).revision, 1);
+    // An upgrade must pull an unknown cached row even with an empty local store.
+    const fresh = await device('memo-upgrade');
+    await fresh.recordStorage.setItem('account-sync/base/owner/' + memoRow, JSON.stringify(rows.get(memoRow)));
+    await fresh.bindRecords('owner', 'owner');
+    await sync(fresh);
+    assert.deepEqual(await memos(fresh), await memos(a));
+    assert.equal(rows.get(memoRow).revision, 1);
+    await writeMemos(a, { [sat]: { content: '폰' }, [later]: second });
+    await writeMemos(b, { [sat]: { content: '태블릿' }, [later]: second });
+    // A legacy client continues to write the global string while both new clients edit one week.
+    rows.set(mistakeMemoKey, { record_key: mistakeMemoKey, revision: 2, payload: '구버전 새 내용' });
+    await sync(a);
+    await sync(b);
+    await sync(a);
+    assert.deepEqual(await memos(a), await memos(b));
+    assert.deepEqual(await memos(a), { [sat]: { content: '태블릿', otherTexts: ['폰'] }, [later]: second });
+    assert.equal(rows.get(mistakeMemoKey).payload, '구버전 새 내용');
+    assert.deepEqual(rows.get(legacyMemoCopiesKey).payload, [old]);
+    assert.equal(await b.recordStorage.getItem(legacyMemoCopiesKey), JSON.stringify([old]));
+    // An acknowledged but missing map is fetched again. Clearing one field is explicit.
+    await fresh.recordStorage.removeItem(weeklyMemoKey);
+    await sync(fresh);
+    assert.deepEqual(await memos(fresh), await memos(a));
+    assert.equal(await fresh.recordStorage.getItem(legacyMemoCopiesKey), JSON.stringify([old]));
+    await writeMemos(a, { ...await memos(a), [later]: { content: '' } });
+    await sync(a);
+    await sync(b);
+    assert.deepEqual((await memos(b))[later], { content: '' });
+    assert.deepEqual((await memos(b))[sat].otherTexts, ['폰']);
+    await fresh.detachRecords('owner');
+    await fresh.bindRecords('other', null);
+    assert.deepEqual(await memos(fresh), {});
+    assert.equal(await fresh.recordStorage.getItem(mistakeMemoKey), null);
+    assert.equal(await fresh.recordStorage.getItem(legacyMemoCopiesKey), null);
+
     // Several long diary days exceed the size of a single Android SQLite cursor row.
     const days = Object.fromEntries(Array.from({length:25},(_,i) => {
       const date = '2026-11-' + String(i+1).padStart(2,'0');

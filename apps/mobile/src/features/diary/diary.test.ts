@@ -370,13 +370,19 @@ test('applyOrganizedWeek splits one raw note holding two mistakes into two numbe
   };
   state = applyOrganizedWeek(state, '2026-12-05', organized, LATER_ISO, new Map(state.entries.map((e) => [e.id, e.rawText])));
   const week = mistakesForWeek(state, '2026-12-05');
-  assert.deepEqual(week.map((e) => [e.id, e.aiOrder, e.rawText, e.fixPlan]), [
+  assert.deepEqual(week.map((e) => [e.id, e.aiOrder, e.aiRawPart ?? e.rawText, e.fixPlan]), [
     ['m1', 1, '추운 데서 자서 잠 설침', '전기장판 켜기'],
     ['m1~2', 2, '인스타 연락 기다리느라 할 일 못함', ''],
     ['m2', 3, '약속에 늦음', ''],
   ]);
   assert.equal(week.every((e) => e.aiStatus === 'done'), true);
-  assert.equal(parseMistakeStoreState(JSON.stringify(state)).entries.length, 3);
+  const restored = parseMistakeStoreState(JSON.stringify(state));
+  assert.equal(restored.entries.length, 3);
+  for (const item of restored.entries.filter(e => e.id.startsWith('m1'))) {
+    assert.equal(item.rawText, '추운 데서 자서 잠 설침. 인스타 연락 기다리느라 할 일 못함');
+    assert.equal(item.aiRawPart, week.find(e => e.id === item.id)?.aiRawPart);
+  }
+  assert.equal(updateMistakeRawText(restored, 'm1', '수정', LATER_ISO).entries.find(e => e.id === 'm1')?.aiRawPart, undefined);
 });
 
 test('pickFallbackPrompts always returns distinct prompts even when remaining pool size is 5 or 10', () => {
@@ -622,7 +628,8 @@ test('applyOrganizedWeek preserves >400-char raw mistake text when splitting and
   const kept = mistakesForWeek(truncatedResult, '2026-12-05');
   assert.equal(kept.length, 2);
   assert.equal(kept[0]?.rawText, fullRaw);
-  assert.equal(kept[1]?.rawText, partB.slice(0, 120));
+  assert.equal(kept[1]?.rawText, fullRaw);
+  assert.equal(kept[1]?.aiRawPart, partB.slice(0, 120));
 
   // Case 2: AI returns full rawParts -> each split gets its full text (>400 chars intact).
   const fullSplit = applyOrganizedWeek(state, '2026-12-05', {
@@ -633,8 +640,8 @@ test('applyOrganizedWeek preserves >400-char raw mistake text when splitting and
     ],
   }, LATER_ISO, new Map([['long1', fullRaw]]));
   const splitWeek = mistakesForWeek(fullSplit, '2026-12-05');
-  assert.equal(splitWeek[0]?.rawText, partA);
-  assert.equal(splitWeek[1]?.rawText, partB);
+  assert.deepEqual(splitWeek.map(entry => entry.rawText), [fullRaw, fullRaw]);
+  assert.deepEqual(splitWeek.map(entry => entry.aiRawPart), [partA, partB]);
 
   // Week picker options include recent weeks plus any older week with entries.
   state = addMistakeEntry(state, { id: 'old1', date: '2026-08-10', rawText: '예전 실수', nowIso: NOW_ISO });

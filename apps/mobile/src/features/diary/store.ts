@@ -1,4 +1,4 @@
-import { diaryKey, mistakeMemoKey } from '@/features/sync/records';
+import { diaryKey, legacyMemoCopiesKey, mistakeMemoKey, weeklyMemoKey } from '@/features/sync/records';
 import { uuid } from '@/lib/ids';
 import { createLocalStore } from '@/lib/localStore';
 
@@ -27,6 +27,7 @@ import {
   upsertDiaryEntry,
 } from './model';
 import { rewrites } from './rewriteStore';
+import { hydrateWeeklyMemos, memoCopies, parseWeeklyMemos, type WeeklyMemos, writeWeeklyMemo } from './weeklyMemo';
 
 export const DIARY_STORAGE_KEY = diaryKey;
 export const MISTAKE_STORAGE_KEY = 'dayframe-mistake-notes-v1';
@@ -40,7 +41,8 @@ const diaryStore = createLocalStore<DiaryMap>({
   accountScoped: true,
 });
 
-export const mistakeMemo = createLocalStore<string>({
+// Old builds still own this string. Expose only readers to the weekly editor.
+export const { useValue: useLegacyMemo } = createLocalStore<string>({
   key: mistakeMemoKey,
   initial: '',
   parse: raw => {
@@ -49,6 +51,29 @@ export const mistakeMemo = createLocalStore<string>({
   },
   accountScoped: true,
 });
+
+export const { useValue: useLegacyMemoCopies } = createLocalStore<string[]>({
+  key: legacyMemoCopiesKey,
+  initial: [],
+  parse: raw => memoCopies(JSON.parse(raw)),
+  accountScoped: true,
+});
+
+export const weeklyMemos = createLocalStore<WeeklyMemos>({
+  key: weeklyMemoKey,
+  initial: {},
+  parse: parseWeeklyMemos,
+  mergeOnHydrate: hydrateWeeklyMemos,
+  accountScoped: true,
+});
+
+export function getWeeklyMemo(week: string): string {
+  return weeklyMemos.get()[week]?.content ?? '';
+}
+
+export function saveWeeklyMemo(week: string, content: string, expected: string): void {
+  weeklyMemos.set(map => writeWeeklyMemo(map, week, content, expected));
+}
 
 const mistakeStore = createLocalStore<MistakeStoreState>({
   key: MISTAKE_STORAGE_KEY,
@@ -62,6 +87,7 @@ const mistakeStore = createLocalStore<MistakeStoreState>({
 export function preloadDiaryStores(): void {
   diaryStore.get();
   mistakeStore.get();
+  weeklyMemos.get();
   rewrites.get();
 }
 

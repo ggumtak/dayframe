@@ -22,7 +22,7 @@ import { AiIcon } from '@/components/AiIcon';
 import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Divider, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
-import { queryClient } from '@/data/client';
+import { claimedAccountId, queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { nextPosition, useTaskActions } from '@/data/tasks';
 import { ErrorDetail, UsageLine } from '@/features/ai/components';
@@ -71,13 +71,18 @@ import {
   createMistake,
   editMistake,
   getMistakeStore,
-  mistakeMemo,
+  getWeeklyMemo,
   removeMistake,
   saveMistakeFixPlan,
   saveWeeklyCommitment,
+  saveWeeklyMemo,
   toggleMistakeDone,
+  useLegacyMemo,
+  useLegacyMemoCopies,
   useMistakeStore,
+  weeklyMemos,
 } from './store';
+import { earlierMemos, type WeeklyMemos } from './weeklyMemo';
 
 const AUTOSAVE_MS = 300;
 const AUTO_ORGANIZE_DEBOUNCE_MS = 2500;
@@ -123,13 +128,14 @@ function AutoSaveField({
   disabled?: boolean;
   editing?: boolean;
   onEditingChange?: (editing: boolean) => void;
-  onSave: (next: string) => void;
+  onSave: (next: string, expected: string) => void;
   registerFlusher: (fn: () => void) => () => void;
 }) {
   const { colors } = useTheme();
   const { inputProps, typedText, replaceText } = useWritingInput(value);
   const inputRef = useRef<TextInputInstance>(null);
   const draftRef = useRef(value);
+  const baseRef = useRef(value);
   const dirtyRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onSaveRef = useRef(onSave);
@@ -157,7 +163,8 @@ function AutoSaveField({
     if (!dirtyRef.current) return;
     dirtyRef.current = false;
     setShownText(draftRef.current);
-    onSaveRef.current(draftRef.current);
+    onSaveRef.current(draftRef.current, baseRef.current);
+    baseRef.current = draftRef.current;
   }, []);
 
   const finishEditing = useCallback(() => {
@@ -170,6 +177,7 @@ function AutoSaveField({
   useEffect(() => {
     if (dirtyRef.current) return;
     if (value !== draftRef.current) {
+      baseRef.current = value;
       draftRef.current = value;
       replaceText(value);
       setShownText(value);
@@ -218,12 +226,7 @@ function AutoSaveField({
     dirtyRef.current = true;
     typedText(bounded);
     if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      dirtyRef.current = false;
-      setShownText(draftRef.current);
-      onSaveRef.current(draftRef.current);
-    }, AUTOSAVE_MS);
+    timerRef.current = setTimeout(flush, AUTOSAVE_MS);
   };
 
   if (!isEditing) {
@@ -291,6 +294,80 @@ function AutoSaveField({
   );
 }
 
+function MemoHistory({ map, week, today, onJump }: {
+  map: WeeklyMemos;
+  week: string;
+  today: Temporal.PlainDate;
+  onJump: (week: string) => void;
+}) {
+  const { colors } = useTheme();
+  const legacy = useLegacyMemo();
+  const copies = useLegacyMemoCopies();
+  const { weeks, previous, count } = useMemo(
+    () => earlierMemos(map, week, legacy, copies), [map, week, legacy, copies],
+  );
+  const [open, setOpen] = useState(false);
+  if (!count) return null;
+
+  return (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`지난 메모 ${count}개`}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(value => !value)}
+        style={({ pressed }) => [styles.historyRow, pressed && { opacity: 0.65 }]}>
+        <Txt variant="smallStrong" tone="muted">지난 메모</Txt>
+        <Txt variant="meta" tone="faint" tabular>{count}</Txt>
+        <View style={{ flex: 1 }} />
+        <Icon name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
+      </Pressable>
+      {open ? (
+        <View style={{ gap: space.md }}>
+          {weeks.map(date => {
+            const title = formatSaturdayTitle(Temporal.PlainDate.from(date), today);
+            const entry = map[date];
+            return (
+              <View key={date}>
+                <Divider />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${title} 메모`}
+                  onPress={() => onJump(date)}
+                  style={({ pressed }) => [styles.historyRow, pressed && { opacity: 0.65 }]}>
+                  <Txt variant="smallStrong" tone="accent" tabular>{title}</Txt>
+                  <Icon name="chevron-right" size={14} color={colors.accentText} />
+                </Pressable>
+                {entry.content.trim() ? <Txt selectable variant="small">{entry.content}</Txt> : null}
+                <MemoCopies texts={entry.otherTexts} />
+              </View>
+            );
+          })}
+          {previous.length ? (
+            <View>
+              <Divider />
+              <View style={styles.historyRow}>
+                <Txt variant="smallStrong" tone="muted">이전 메모</Txt>
+              </View>
+              <Txt selectable variant="small">{previous[0]}</Txt>
+              <MemoCopies texts={previous.slice(1)} />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function MemoCopies({ texts }: { texts?: string[] }) {
+  return texts?.map((text, i) => text.trim() ? (
+    <View key={i} style={{ gap: space.xs, marginTop: space.sm }}>
+      <Txt variant="caption" tone="muted">다른 기록</Txt>
+      <Txt selectable variant="small">{text}</Txt>
+    </View>
+  ) : null);
+}
+
 function errorMessageFor(kind: AiErrorKind): string {
   if (kind === 'model_unavailable') {
     return '지금 키로는 정리에 쓰는 AI 모델을 사용할 수 없습니다.';
@@ -313,7 +390,7 @@ export function MistakeNoteView({
   const { colors } = useTheme();
   const { height: windowHeight } = useWindowDimensions();
   const store = useMistakeStore();
-  const memo = mistakeMemo.useValue();
+  const memos = weeklyMemos.useValue();
   const aiKey = useAiKeyStatus();
   const taskActions = useTaskActions();
 
@@ -325,6 +402,8 @@ export function MistakeNoteView({
   );
   const selectedSaturdayIso = selectedSaturday.toString();
   const isCurrentWeek = selectedSaturdayIso === currentSaturdayIso;
+  const memo = memos[selectedSaturdayIso]?.content ?? '';
+  const memoTitle = isCurrentWeek ? '이번 주 메모' : '이 주 메모';
   const isPastWeek = Temporal.PlainDate.compare(selectedSaturday, currentSaturday) < 0;
   const isReviewDay = isSaturday(today) && isCurrentWeek;
   const reviewFocusMode = isReviewDay || isPastWeek;
@@ -337,7 +416,7 @@ export function MistakeNoteView({
   const progress = useMemo(() => weekReviewProgress(weekEntries), [weekEntries]);
   const repeatedCount = useMemo(() => weekEntries.filter((entry) => entry.aiRepeated).length, [weekEntries]);
   const organizer = useWeekOrganizerStatus(selectedSaturdayIso);
-  const memoOrganizer = useMemoOrganizerStatus();
+  const memoOrganizer = useMemoOrganizerStatus(selectedSaturdayIso);
   const needsOrganize = useMemo(() => needsSonnetOrganization(weekEntries), [weekEntries]);
   const transferablePlanCount = useMemo(
     () => appendWrittenPlans(memo, weekEntries).added,
@@ -362,7 +441,9 @@ export function MistakeNoteView({
   const composer = useWritingInput('');
   const resetComposer = composer.replaceText;
   const [composerOpenOnReview, setComposerOpenOnReview] = useState(false);
-  const [memoEditing, setMemoEditing] = useState(false);
+  const [editingWeek, setEditingWeek] = useState<string | null>(null);
+  const memoEditing = editingWeek === selectedSaturdayIso;
+  const jumpToMemo = useRef<string | null>(null);
   const [expandedRawIds, setExpandedRawIds] = useState<Set<string>>(() => new Set());
   const [expandedFixIds, setExpandedFixIds] = useState<Set<string>>(() => new Set());
   const [autoFocusFixId, setAutoFocusFixId] = useState<string | null>(null);
@@ -388,16 +469,17 @@ export function MistakeNoteView({
 
   const finishMemoEditing = useCallback(() => {
     flushAll();
-    setMemoEditing(false);
+    setEditingWeek(null);
     Keyboard.dismiss();
   }, [flushAll]);
 
   const copyPlansToMemo = () => {
     flushAll();
     const entries = mistakesForWeek(getMistakeStore(), selectedSaturdayIso);
-    const result = appendWrittenPlans(mistakeMemo.get(), entries);
+    const previous = getWeeklyMemo(selectedSaturdayIso);
+    const result = appendWrittenPlans(previous, entries);
     if (result.added) {
-      mistakeMemo.set(result.memo);
+      saveWeeklyMemo(selectedSaturdayIso, result.memo, previous);
       showToast(`개선 방법 ${result.added}개를 메모에 옮겼어요.`);
     } else {
       showToast(result.hasPlans ? '이미 메모에 있는 개선 방법이에요.' : '이 주에 직접 적은 개선 방법이 아직 없어요.');
@@ -405,21 +487,22 @@ export function MistakeNoteView({
   };
 
   const handleOrganizeMemo = useCallback(async () => {
-    flushAll();
-    setMemoEditing(false);
-    Keyboard.dismiss();
+    finishMemoEditing();
     haptic.tap();
+    const owner = claimedAccountId();
     const result = await organizeMistakeMemoWithSonnet(selectedSaturdayIso);
     if (result.ok) {
       haptic.success();
-      showToast('자유 메모를 AI로 정리했어요.', {
+      showToast('메모를 AI로 정리했어요.', {
         actionLabel: '되돌리기',
-        onAction: () => mistakeMemo.set(result.previousMemo),
+        onAction: () => {
+          if (claimedAccountId() === owner) saveWeeklyMemo(selectedSaturdayIso, result.previousMemo, result.organizedMemo);
+        },
       });
     } else if (result.reason === 'empty') {
       showToast('정리할 개선 방법이나 메모가 아직 없어요.');
     }
-  }, [flushAll, selectedSaturdayIso]);
+  }, [finishMemoEditing, selectedSaturdayIso]);
 
   const promoteFixPlanToTask = useCallback((entry: MistakeEntry) => {
     flushAll();
@@ -486,7 +569,7 @@ export function MistakeNoteView({
       clearWeekOrganizerError(selectedSaturdayIso);
     }
     if (aiKey.ready && aiKey.hasKey && memoOrganizer.errorKind === 'no_key') {
-      clearMemoOrganizerError();
+      clearMemoOrganizerError(selectedSaturdayIso);
     }
   }, [aiKey.hasKey, aiKey.ready, memoOrganizer.errorKind, organizer.errorKind, selectedSaturdayIso]);
 
@@ -580,7 +663,7 @@ export function MistakeNoteView({
             size={20}
             color={colors.textMuted}
             onPress={() => {
-              flushAll();
+              finishMemoEditing();
               haptic.tap();
               onChangeWeekSaturday(shiftReviewWeek(selectedSaturday, -1).toString());
             }}
@@ -610,7 +693,7 @@ export function MistakeNoteView({
             disabled={!isPastWeek}
             hitSlop={8}
             onPress={() => {
-              flushAll();
+              finishMemoEditing();
               haptic.tap();
               onChangeWeekSaturday(shiftReviewWeek(selectedSaturday, 1).toString());
             }}
@@ -627,7 +710,7 @@ export function MistakeNoteView({
             label={`지난 복습 남음 · ${formatSaturdayTitle(Temporal.PlainDate.from(unfinished.weekSaturday), today)} · ${unfinished.remaining}개`}
             style={{ alignSelf: 'center', marginBottom: space.xs }}
             onPress={() => {
-              flushAll();
+              finishMemoEditing();
               onChangeWeekSaturday(unfinished.weekSaturday);
             }}
           />
@@ -774,7 +857,7 @@ export function MistakeNoteView({
               const dayObj = parsePlainDate(entry.date);
               const dayMeta = dayObj ? `${dayObj.month}.${dayObj.day} ${diaryWeekday(dayObj)}` : entry.date;
               const displaySummary = entry.aiSummary ?? entry.rawText;
-              const hasDifferentRaw = !!entry.aiSummary && entry.aiSummary.trim() !== entry.rawText.trim();
+              const hasSummary = Boolean(entry.aiSummary);
               const rawExpanded = expandedRawIds.has(entry.id);
               const metaParts = [dayMeta, entry.aiCategory].filter(Boolean).join(' · ');
               const hasFixPlan = entry.fixPlan.trim().length > 0;
@@ -796,6 +879,10 @@ export function MistakeNoteView({
                       <Txt
                         variant="body"
                         tone={entry.reviewed ? 'muted' : 'default'}
+                        numberOfLines={hasSummary ? 1 : undefined}
+                        accessibilityRole={hasSummary ? 'button' : undefined}
+                        accessibilityState={hasSummary ? { expanded: rawExpanded } : undefined}
+                        onPress={hasSummary ? () => toggleRawPreview(entry.id) : undefined}
                         style={[styles.entrySummary, { flex: 1 }, entry.reviewed && styles.reviewedText]}>
                         <Text
                           style={[
@@ -836,7 +923,7 @@ export function MistakeNoteView({
                           {metaParts}
                           {entry.aiStatus === 'pending' && !entry.aiSummary ? ' · 정리 대기' : ''}
                         </Txt>
-                        {hasDifferentRaw ? (
+                        {hasSummary ? (
                           <Pressable
                             accessibilityRole="button"
                             accessibilityLabel={rawExpanded ? '원문 접기' : '원문 보기'}
@@ -859,7 +946,7 @@ export function MistakeNoteView({
                         </View>
                       ) : null}
 
-                      {hasDifferentRaw && rawExpanded ? (
+                      {hasSummary && rawExpanded ? (
                         <Txt variant="small" tone="faint" style={styles.rawText}>{entry.rawText}</Txt>
                       ) : null}
 
@@ -923,17 +1010,24 @@ export function MistakeNoteView({
           </View>
         )}
 
-        <View style={styles.commitmentSection}>
+        <View
+          key={selectedSaturdayIso}
+          style={styles.commitmentSection}
+          onLayout={({ nativeEvent }) => {
+            if (jumpToMemo.current !== selectedSaturdayIso) return;
+            jumpToMemo.current = null;
+            scrollRef.current?.scrollTo({ y: nativeEvent.layout.y, animated: false });
+          }}>
           <Divider />
           <View style={styles.memoHeaderRow}>
             <Txt variant="eyebrow" tone="muted" accessibilityRole="header">
-              자유 메모
+              {memoTitle}
             </Txt>
             <View style={{ flex: 1 }} />
             {memoEditing ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="자유 메모 편집 완료"
+                accessibilityLabel={`${memoTitle} 편집 완료`}
                 hitSlop={8}
                 onPress={finishMemoEditing}
                 style={({ pressed }) => [styles.transferLink, pressed && { opacity: 0.65 }]}>
@@ -948,9 +1042,9 @@ export function MistakeNoteView({
                 <Txt variant="caption" tone="accent">AI 정리 중</Txt>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="자유 메모 AI 정리 취소"
+                  accessibilityLabel={`${memoTitle} AI 정리 취소`}
                   hitSlop={6}
-                  onPress={cancelMemoOrganization}>
+                  onPress={() => cancelMemoOrganization(selectedSaturdayIso)}>
                   <Icon name="x" size={13} color={colors.textFaint} />
                 </Pressable>
               </View>
@@ -972,7 +1066,7 @@ export function MistakeNoteView({
                 {canOrganizeMemo ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="자유 메모 AI로 정리"
+                    accessibilityLabel={`${memoTitle} AI로 정리`}
                     hitSlop={8}
                     onPress={() => void handleOrganizeMemo()}
                     style={({ pressed }) => [styles.sonnetBtn, pressed && { opacity: 0.65 }]}>
@@ -1000,15 +1094,37 @@ export function MistakeNoteView({
           ) : null}
           <AutoSaveField
             value={memo}
-            placeholder="반복되는 실수나 기억해 둘 점을 자유롭게 적어 보세요."
-            accessibilityLabel="실수노트 자유 메모"
+            placeholder="기억해 둘 점"
+            accessibilityLabel={memoTitle}
             maxEditHeight={Math.max(180, Math.round(windowHeight * 0.42))}
             disabled={memoOrganizer.running}
             editing={memoEditing}
-            onEditingChange={setMemoEditing}
-            onSave={mistakeMemo.set}
+            onEditingChange={editing => setEditingWeek(editing ? selectedSaturdayIso : null)}
+            onSave={(next, expected) => {
+              saveWeeklyMemo(selectedSaturdayIso, next, expected);
+              if (expected.trim() && !next.trim()) {
+                const owner = claimedAccountId();
+                showToast('메모를 비웠어요.', {
+                  actionLabel: '실행 취소',
+                  onAction: () => {
+                    if (claimedAccountId() === owner) saveWeeklyMemo(selectedSaturdayIso, expected, next);
+                  },
+                });
+              }
+            }}
             registerFlusher={registerFlusher}
           />
+          <MemoHistory
+            map={memos}
+            week={selectedSaturdayIso}
+            today={today}
+            onJump={week => {
+              finishMemoEditing();
+              jumpToMemo.current = week;
+              onChangeWeekSaturday(week);
+            }}
+          />
+          <MemoCopies texts={memos[selectedSaturdayIso]?.otherTexts} />
           {memoOrganizer.lastResult ? <UsageLine result={memoOrganizer.lastResult} /> : null}
         </View>
 
@@ -1053,7 +1169,7 @@ export function MistakeNoteView({
                   accessibilityState={{ selected }}
                   accessibilityLabel={`${title}, ${formatReviewWeekRange(sat)}, ${countLabel}`}
                   onPress={() => {
-                    flushAll();
+                    finishMemoEditing();
                     haptic.tap();
                     onChangeWeekSaturday(opt.weekSaturday);
                     setWeekPickerOpen(false);
@@ -1422,6 +1538,12 @@ const styles = StyleSheet.create({
     marginTop: space.lg,
     gap: space.sm,
   },
+  historyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 44,
+    gap: space.sm,
+  },
   memoHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1431,6 +1553,7 @@ const styles = StyleSheet.create({
   },
   memoHeaderActions: {
     flexDirection: 'row',
+    flexShrink: 1,
     alignItems: 'center',
     flexWrap: 'wrap',
     justifyContent: 'flex-end',

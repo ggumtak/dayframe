@@ -7,7 +7,7 @@ import { defaultFocusPrefs } from '../focus/model.ts';
 import { preferenceKeys } from '../settings/preferenceFields.ts';
 import { DEFAULT_PERSONAL_PREFS } from '../settings/prefs.ts';
 import { DEFAULT_TAB_BAR } from '../settings/tabBar.ts';
-import { askChatKey, diaryKey, mistakeMemoKey, recordKeys, rewriteKey } from '../sync/records.ts';
+import { askChatKey, diaryKey, legacyMemoCopiesKey, mistakeMemoKey, recordKeys, rewriteKey, weeklyMemoKey } from '../sync/records.ts';
 import { mergeDevice, sanitizeDevice, transferableDeviceKey } from './device.ts';
 
 const personal = 'dayframe-personal-prefs-v1';
@@ -46,6 +46,7 @@ test('every transferable store round-trips, including sparse legacy rows with no
     'ai-prefs-v1': { dayStart: 60, dayEnd: 1200 }, 'reminder-settings': { enabled: true, briefingHour: null },
     'diary-entries-v1': { [day]: { content: '기록' } }, 'mistake-notes-v1': { entries: [{ id: 'e', rawText: '회고', date: day }] },
     'diary-rewrites-v1': { [day]: { original: '원문', rewrite: '한 줄' } },
+    'mistake-weekly-memos-v1': { [day]: { content: '이번 주' } }, 'mistake-memo-copies-v1': ['다른 메모'],
     'mistake-memo-v1': json('계획'), 'ask-chat-v1': [{ id: 'm', text: '안녕', at: 1, role: 'user' }],
     'habit-meta-v1': { h: { timeOfDay: 'morning' } }, 'project-meta-v1': { p: { color: 'red', icon: 'hash' } },
     'task-links-v1': { a: { kind: 'task', id: 'b' } }, 'reminder-overrides': { tasks: { t: 10 }, habits: { h: '18:30' } },
@@ -202,6 +203,7 @@ test('diary collisions become alternate texts, with no duplicate mistakes, weekl
   assert.equal(state.reviews[day].weeklyCommitment, '내 다짐');
   assert.equal(state.reviews['2026-12-05'].weeklyCommitment, '지난주');
   assert.equal(writes[mistakeMemoKey], undefined);
+  assert.deepEqual(JSON.parse(writes[legacyMemoCopiesKey]), ['가져온 메모']);
   assert.deepEqual(mergeDevice({ ...current, ...writes }, incoming), {});
 });
 
@@ -227,4 +229,18 @@ test('a malformed file row or damaged destination does not overwrite or pollute 
   assert.deepEqual(sanitizeDevice(untrusted), { [habits]: json({ h: { emoji: '🙂' } }) });
   assert.deepEqual(mergeDevice({ [habits]: 'unreadable' }, untrusted), {});
   assert.equal(Object.hasOwn(Object.prototype, 'emoji'), false);
+});
+
+test('weekly memo imports validate dates, preserve differing text as copies and never duplicate on retry', () => {
+  const current = { [weeklyMemoKey]: json({ [day]: { content: '내 글', otherTexts: ['사본'] } }) };
+  const file = { [weeklyMemoKey]: json({
+    [day]: { content: '백업', otherTexts: ['사본', '추가', false], private: '비밀' },
+    '2026-12-05': { content: '전 주' }, '2026-12-06': { content: '일요일' }, invalid: {},
+  }) };
+  const restored = mergeDevice(current, file);
+  assert.deepEqual(JSON.parse(restored[weeklyMemoKey]), {
+    [day]: { content: '내 글', otherTexts: ['사본', '추가', '백업'] }, '2026-12-05': { content: '전 주' },
+  });
+  assert.deepEqual(mergeDevice(restored, file), {});
+  assert.deepEqual(sanitizeDevice({ [weeklyMemoKey]: '{' }), {});
 });

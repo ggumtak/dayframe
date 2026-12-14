@@ -2333,7 +2333,7 @@ const MISTAKE_ORGANIZE_JSON = obj({
   items: arr(obj({
     id: str('Entry id from <week_mistakes>.'),
     order: int('Unique 1-based review order (1, 2, 3...).'),
-    summary: str('One concise, objective Korean sentence summarizing exactly ONE mistake (no leading number prefix).'),
+    summary: str('One factual Korean sentence about ONE mistake, one line, at most 40 characters. No list or numbering.'),
     raw_part: str('The part of the raw note this single mistake comes from, quoted in the owner\'s own words.'),
     category: str('Short Korean pattern word, 2–6 characters (e.g. 시간관리, 소통, 집중).'),
     repeated: {
@@ -2366,15 +2366,19 @@ export function parseOrganizedMistakeWeek(raw: unknown, validEntryIds: string[])
     if (!allowed.has(item.id)) continue;
     const perId = perIdCount.get(item.id) ?? 0;
     if (perId >= MAX_MISTAKES_PER_NOTE) continue;
-    const rawSummary = cleanText(item.summary, 280);
-    const summary = rawSummary ? rawSummary.replace(/^\d+\s*[.)]\s*/, '').trim() : null;
-    if (!summary || seenSummaries.has(`${item.id}\n${summary}`)) continue;
+    if (typeof item.summary !== 'string') continue;
+    const sentence = item.summary.trim().split(/[\r\n]/, 1)[0]
+      .replace(/^(?:[-*•]|\d+\s*[.)])\s*/, '').replace(/\s+/g, ' ').trim().replace(/([.!?。])\s+.*$/, '$1');
+    const identity = item.id + '\n' + sentence;
+    if (!sentence || seenSummaries.has(identity)) continue;
+    const chars = Array.from(sentence);
+    const summary = chars.length <= 40 ? sentence : chars.slice(0, 39).join('').trimEnd() + '…';
     const order = wholeIn(item.order, 1, Math.max(validEntryIds.length * MAX_MISTAKES_PER_NOTE, 100)) ?? (items.length + 1);
     const category = cleanText(item.category, 24) ?? '기록';
     const repeated = item.repeated === true;
     const repeatNote = repeated ? cleanText(item.repeat_note, 160) : null;
     perIdCount.set(item.id, perId + 1);
-    seenSummaries.add(`${item.id}\n${summary}`);
+    seenSummaries.add(identity);
     items.push({ id: item.id, order, summary, category, repeated, repeatNote, rawPart: cleanText(item.raw_part, 2000) });
   }
 
@@ -2396,8 +2400,7 @@ export function mistakeMemoOrganizeSchema(): AiSchema<OrganizedMistakeMemo> {
   return {
     json: obj({
       organized_memo: str(
-        'Clean, deduplicated, numbered Korean plain-text memo combining the owner\'s existing memo and written improvement plans. '
-        + 'Plain text only (no markdown bold ** or # headings).',
+        'Condensed Korean memo. One short • bullet per distinct point, merging duplicate plans and rules. No headings or padding.',
       ),
     }),
     rootKey: 'organized_memo',
@@ -2407,11 +2410,10 @@ export function mistakeMemoOrganizeSchema(): AiSchema<OrganizedMistakeMemo> {
 
 export function parseOrganizedMistakeMemo(raw: unknown): OrganizedMistakeMemo | null {
   if (!isRecord(raw) || typeof raw.organized_memo !== 'string') return null;
-  const memo = raw.organized_memo
-    .replace(/\r\n?/g, '\n')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  const lines = raw.organized_memo.split(/[\r\n]+/)
+    .map(line => line.trim().replace(/^(?:[-*•]|\d+[.)])\s+/, '').trim())
+    .filter(Boolean);
+  const memo = [...new Set(lines)].map(line => '• ' + line).join('\n');
   if (!memo) return null;
   return { memo: memo.slice(0, MAX_ORGANIZED_MEMO_CHARS) };
 }

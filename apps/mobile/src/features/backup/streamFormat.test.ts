@@ -3,7 +3,8 @@ import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { crc32 } from 'node:zlib';
 
-import { rewriteKey } from '../sync/records.ts';
+import { legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, weeklyMemoKey } from '../sync/records.ts';
+import { mergeDevice } from './device.ts';
 import { buildBackup } from './format.ts';
 import { BLOCK_SIZE, decodeBackup, encodeBackup } from './streamFormat.ts';
 
@@ -152,4 +153,25 @@ test('Android integration with a simulated SAF provider: cancellation, account s
   assert.equal((await saveFile(fixture)).saved, true);
   assert.deepEqual(await pickFile(), fixture);
   assert.deepEqual(events, ['create', 'w', 'close', 'r', 'close']);
+});
+
+test('weekly and legacy memos survive export and restore, including legacy-only v1 and v2 files', async () => {
+  const legacy = { [mistakeMemoKey]: JSON.stringify('   예전 원문🌙\r\n'.repeat(8000)) };
+  const device = {
+    ...legacy, [legacyMemoCopiesKey]: JSON.stringify(['원문 사본']),
+    [weeklyMemoKey]: JSON.stringify({
+      '2026-12-05': { content: '지난주' },
+      '2026-12-12': { content: '  이번 주\n', otherTexts: ['태블릿의 메모'] },
+    }),
+  };
+  for (const source of [legacy, device]) {
+    const backup = buildBackup(fixture.server, source, fixture.app, now);
+    const decoded = await decode(Buffer.concat([...encodeBackup(backup)]));
+    assert.deepEqual(mergeDevice({}, decoded.device), source);
+    assert.deepEqual(mergeDevice(device, decoded.device), {});
+  }
+  const old = { format: fixture.format, version: 1, server: fixture.server, device: legacy };
+  const decoded = await decode(Buffer.from(JSON.stringify(old)));
+  assert.deepEqual(mergeDevice({}, decoded.device), legacy);
+  assert.deepEqual(mergeDevice(device, decoded.device), {});
 });
