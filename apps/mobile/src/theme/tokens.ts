@@ -37,7 +37,7 @@ const lightBase = {
   surfaceElevated: '#FEFEFF',
   /** Inputs, the search bar, neutral chips and secondary buttons, pressed rows, empty progress cells. */
   surfaceMuted: '#EBEDF2',
-  /** The opaque cover in 덮어쓰기. Writing over it stays light in both modes. */
+  /** The opaque cover in 우정잉 일기. Writing over it stays light in both modes. */
   redaction: '#090A0D',
   onRedaction: '#F2F4F8',
   /** Hairlines and dividers (decorative, exempt from 3:1). */

@@ -95,7 +95,7 @@ export async function pickBackup(owner: string) {
   const summary = [
     `DayFrame v${file.version} · ${when}${file.partial ? ' · 일부' : ''}`,
     `할 일 ${tasks.length} · 목록 ${projects.length} · 습관 ${habits.length}`,
-    `생각일기 ${diary} · 덮어쓰기 ${rewrites}`,
+    `생각일기 ${diary} · 우정잉 일기 ${rewrites}`,
     `완료 이력 ${task_completions.length} · 습관 기록 ${habit_logs.length} · 집중 ${focus_sessions.length}`,
     `버킷리스트 ${file.bucket.length}개 중 ${newWishes}개 추가 예정`,
     `그 외 새 자료 ${rows}개 · 설정과 기록 ${changes}묶음`,

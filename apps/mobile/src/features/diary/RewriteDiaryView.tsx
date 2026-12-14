@@ -126,7 +126,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef }: {
     setAutoFocus(false);
     removeRewrite(date);
     haptic.medium();
-    showToast('덮어쓰기를 삭제했어요.');
+    showToast('우정잉 일기를 삭제했어요.');
   }
 
   return (
@@ -149,7 +149,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef }: {
           </View>
           <View style={styles.tools}>
             {!isToday ? <Chip label="오늘" onPress={() => select(today.toString())} /> : null}
-            <IconButton name="search" label="덮어쓰기 검색" size={18} color={colors.textMuted} onPress={() => open('search')} />
+            <IconButton name="search" label="우정잉 일기 검색" size={18} color={colors.textMuted} onPress={() => open('search')} />
           </View>
         </View>
 
@@ -185,10 +185,10 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef }: {
         )}
       </ScrollView>
 
-      <Sheet visible={panel === 'menu'} onClose={close} title="덮어쓰기">
+      <Sheet visible={panel === 'menu'} onClose={close} title="우정잉 일기">
         <ScrollView style={styles.shrink}>
           <Row icon="calendar" label="날짜 선택" onPress={() => open('calendar')} />
-          <Row icon="search" label="덮어쓰기 검색" onPress={() => open('search')} />
+          <Row icon="search" label="우정잉 일기 검색" onPress={() => open('search')} />
           {!isToday ? <Row icon="sun" label="오늘로 이동" onPress={() => select(today.toString())} /> : null}
           {entry ? (
             <>
@@ -199,10 +199,10 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef }: {
         </ScrollView>
       </Sheet>
       <DiaryCalendarSheet visible={panel === 'calendar'} onClose={close}
-        today={today} selected={day} dots={calendar?.dots} marks={calendar?.marks} dotLabel="덮어쓰기 완료"
+        today={today} selected={day} dots={calendar?.dots} marks={calendar?.marks} dotLabel="우정잉 일기 완료"
         onSelect={d => select(d.toString())} onToday={isToday ? undefined : () => select(today.toString())} />
       <DiarySearchSheet visible={panel === 'archive' || panel === 'search'} autoFocus={panel === 'search'}
-        kind="덮어쓰기" today={today} search={search} onSelect={select} onClose={close} />
+        kind="우정잉 일기" today={today} search={search} onSelect={select} onClose={close} />
 
       {/* Sheet keeps its last children while exiting. Unmount the whole reveal immediately instead. */}
       {panel === 'original' && entry?.original ? (
@@ -226,7 +226,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef }: {
         </ScrollView>
       </Sheet>
       <ConfirmSheet visible={panel === 'delete'} onClose={close} onConfirm={remove}
-        title={`${day.year === today.year ? '' : day.year + '년 '}${day.month}월 ${day.day}일 덮어쓰기를 삭제할까요?`}
+        title={`${day.year === today.year ? '' : day.year + '년 '}${day.month}월 ${day.day}일 우정잉 일기를 삭제할까요?`}
         message={entry?.otherVersions?.length ? '이날의 원문과 다른 기록까지 모두 삭제돼요.'
           : entry?.original ? '원문과 다시 쓴 글이 모두 삭제돼요.' : '삭제한 초안은 되돌릴 수 없어요.'} />
     </KeyboardAvoidingView>

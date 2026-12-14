@@ -35,7 +35,7 @@ const SECTION_OPTIONS: { value: DiarySection; label: string }[] = [
   { value: 'thought', label: '생각일기' },
   { value: 'mistake', label: '실수노트' },
   { value: 'insight', label: '깨달음' },
-  { value: 'rewrite', label: '덮어쓰기' },
+  { value: 'rewrite', label: '우정잉 일기' },
 ];
 const isDiarySection = (value: unknown): value is DiarySection => SECTION_OPTIONS.some(option => option.value === value);
 
@@ -311,7 +311,7 @@ export default function DiaryTab() {
       />
 
       <View style={styles.segWrap}>
-        <Segmented value={activeSection} options={SECTION_OPTIONS} onChange={handleChangeSection} />
+        <Segmented fitLabels value={activeSection} options={SECTION_OPTIONS} onChange={handleChangeSection} />
       </View>
 
       {activeSection === 'thought' ? (

@@ -35,7 +35,7 @@ export function DiaryCalendarSheet({ visible, onClose, selected, today, dots, do
 
 type SearchProps = {
   today: PlainDate;
-  kind: '일기' | '덮어쓰기';
+  kind: '일기' | '우정잉 일기';
   autoFocus?: boolean;
   search: (query: string) => { date: string; content: string }[];
   onSelect: (date: string) => void;

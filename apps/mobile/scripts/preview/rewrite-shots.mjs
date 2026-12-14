@@ -40,7 +40,7 @@ export default [
   { name: 'rewrite-week', path, storage, steps: [{ expectText: '최근 7일 · 4일' }] },
   { name: 'rewrite-archive', path, storage, steps: [tap('다시 쓴 글 모아보기'), { expectText: past[1].rewrite }] },
   { name: 'rewrite-private-search', path, storage, steps: [
-    tap('덮어쓰기 검색'), fill('다시 쓴 글 검색', '비를 맞고'), { expectText: '일치하는 글이 없어요' },
+    tap('우정잉 일기 검색'), fill('다시 쓴 글 검색', '비를 맞고'), { expectText: '일치하는 글이 없어요' },
   ] },
   { name: 'rewrite-pretend', path, viewport: narrow, steps: [
     ...cover, tap('그냥 우기기'), tap('한 줄 남기기'), { expectText: '오늘은 정말 최고로 행복했다!' },
@@ -48,7 +48,7 @@ export default [
   { name: 'rewrite-narrow', path, viewport: narrow, steps: [...cover, tap('고마웠던 건')] },
   { name: 'rewrite-calendar', path, storage, steps: [tap('더 보기'), tap('날짜 선택')] },
   { name: 'rewrite-day-review', path: '/diary?section=thought&review=1&date=' + ago(0),
-    steps: [{ expectText: '한 줄 덮어쓰기' }, { snap: 'cue' }, tap('한 줄 덮어쓰기'), { expectText: '있는 그대로' }] },
+    steps: [{ expectText: '우정잉 일기 쓰기' }, { snap: 'cue' }, tap('우정잉 일기 쓰기'), { expectText: '있는 그대로' }] },
   { name: 'rewrite-recover', path, steps: [
     ...save, tap('원문 보기'), { expectText: original }, { snap: 'original' }, tap('다시 가리기'), { expectText: rewrite },
   ] },

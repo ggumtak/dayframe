@@ -96,7 +96,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **AI 비서** opens from all six tabs, task and habit detail, and settings. Its first card shows the source,
   local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
-- **일기** uses `생각일기 · 실수노트 · 깨달음 · 덮어쓰기`. 덮어쓰기 replaces the original editor with a black
+- **일기** uses `생각일기 · 실수노트 · 깨달음 · 우정잉 일기`. 우정잉 일기 replaces the original editor with a black
   cover (`redaction`) and light writing (`onRedaction`). Only saved rewrites appear in search and count in the last
   seven days. 원문 보기 reveals the original for one visit.
 - **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · 에일리 · ⋯) → meta line (checkbox ·
@@ -151,7 +151,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 ## Vocabulary (용어)
 
 `할 일` (the first tab; 오늘 is a day, not the tab) · `출근하는 날` / `쉬는 날` · `완료한 일` · `직접 정렬` · `우선순위순` · `오늘 정리` (local plan) · `AI 하루 계획` · `AI 비서` (hub) · `AI 비서 설정`
-(key, model) · `외부 AI 연동 (MCP)` · `연속 추가` · `AI로 다시 정리` · `#목록` · `@태그` · brand `Dayframe`.
+(key, model) · `외부 AI 연동 (MCP)` · `연속 추가` · `AI로 다시 정리` · `우정잉 일기` · `#목록` · `@태그` · brand `Dayframe`.
 
 ## 완료 효과와 하루 동선
 

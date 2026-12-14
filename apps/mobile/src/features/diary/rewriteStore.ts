@@ -19,7 +19,7 @@ export const rewrites = createLocalStore<RewriteMap>({
   serialize: serializeDiaryMap,
   mergeOnHydrate: mergeRewriteMaps,
   onError: operation => showToast(operation === 'read'
-    ? '덮어쓰기를 불러오지 못했어요.' : '덮어쓰기를 저장하지 못했어요. 저장 공간을 확인해 주세요.', { tone: 'error' }),
+    ? '우정잉 일기를 불러오지 못했어요.' : '우정잉 일기를 저장하지 못했어요. 저장 공간을 확인해 주세요.', { tone: 'error' }),
 });
 
 /** Cues subscribe to the status only. No diary text goes into reminders or day reviews. */

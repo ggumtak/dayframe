@@ -461,8 +461,10 @@ export function Loading() {
 }
 
 /** A single-choice strip. The selected label sits on a raised surface, so it stays distinct in monochrome. */
-export function Segmented<T extends string>({ value, options, onChange }: {
+export function Segmented<T extends string>({ value, options, onChange, fitLabels }: {
   value: T; options: { value: T; label: string; icon?: IconName }[]; onChange: (value: T) => void;
+  /** Start at each label's natural width and share the remaining space. */
+  fitLabels?: boolean;
 }) {
   const { colors } = useTheme();
   return (
@@ -470,13 +472,15 @@ export function Segmented<T extends string>({ value, options, onChange }: {
       {options.map((option) => (
         <SegmentOption
           key={option.value} label={option.label} icon={option.icon} active={option.value === value}
-          onPress={() => onChange(option.value)} />
+          fitLabels={fitLabels} onPress={() => onChange(option.value)} />
       ))}
     </View>
   );
 }
 
-function SegmentOption({ label, icon, active, onPress }: { label: string; icon?: IconName; active: boolean; onPress: () => void }) {
+function SegmentOption({ label, icon, active, fitLabels, onPress }: {
+  label: string; icon?: IconName; active: boolean; fitLabels?: boolean; onPress: () => void;
+}) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
   const shown = useDerivedValue(() => (reduced ? (active ? 1 : 0) : withTiming(active ? 1 : 0, TIMING_FAST)));
@@ -488,7 +492,8 @@ function SegmentOption({ label, icon, active, onPress }: { label: string; icon?:
         if (!active) haptic.tap();
         onPress();
       }}
-      style={({ pressed }) => [styles.segment, pressed && !active && { opacity: 0.6 }]}>
+      style={({ pressed }) => [styles.segment, fitLabels ? styles.fittedSegment : styles.equalSegment,
+        pressed && !active && { opacity: 0.6 }]}>
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.segmentFill,
         { backgroundColor: colors.surface, borderColor: colors.border }, highlight]} />
       {icon ? <Icon name={icon} size={15} color={active ? colors.accentText : colors.textMuted} /> : null}
@@ -839,9 +844,10 @@ const styles = StyleSheet.create({
   emptyAction: { marginTop: space.sm },
   segmented: { flexDirection: 'row', borderRadius: radius.lg, padding: 3, gap: 2 },
   segment: {
-    flex: 1, minWidth: 0, minHeight: 38, flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'center', gap: 5, paddingHorizontal: 4,
+    minWidth: 0, minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5,
   },
+  equalSegment: { flex: 1, paddingHorizontal: 4 },
+  fittedSegment: { flexGrow: 1, flexShrink: 1, paddingHorizontal: 2 },
   segmentFill: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
   sheet: {
     borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, paddingHorizontal: space.lg, paddingTop: space.sm, flexShrink: 1,

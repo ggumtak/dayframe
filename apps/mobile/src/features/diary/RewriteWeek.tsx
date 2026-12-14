@@ -48,17 +48,17 @@ function RewriteReminder() {
   return (
     <>
       <Divider />
-      <Pressable accessibilityRole="button" accessibilityLabel={`덮어쓰기 알림, ${description}`}
+      <Pressable accessibilityRole="button" accessibilityLabel={`우정잉 일기 알림, ${description}`}
         style={({ pressed }) => [styles.row, pressed && { opacity: 0.65 }]} onPress={() => setOpen(true)}>
         <Icon name="bell" size={16} color={colors.textMuted} />
         <Txt variant="smallStrong" tone="muted">매일 알림</Txt>
         <Txt variant="small" tone={rewriteTime ? 'accent' : 'muted'} style={{ marginLeft: 'auto' }}>{description}</Txt>
         <Icon name="chevron-right" size={16} color={colors.textFaint} />
       </Pressable>
-      <Sheet visible={open} onClose={() => setOpen(false)} title="덮어쓰기 알림">
+      <Sheet visible={open} onClose={() => setOpen(false)} title="우정잉 일기 알림">
         <ScrollView keyboardShouldPersistTaps="handled" style={styles.shrink}>
           <Txt variant="small" tone="muted" style={{ marginBottom: space.md }}>다시 쓴 날은 알리지 않아요.</Txt>
-          <HabitReminderTimeChips value={rewriteTime} inputLabel="덮어쓰기 알림 시각 직접 입력"
+          <HabitReminderTimeChips value={rewriteTime} inputLabel="우정잉 일기 알림 시각 직접 입력"
             onChange={time => void change(time)} />
         </ScrollView>
       </Sheet>
@@ -88,7 +88,7 @@ export function RewriteWeek({ map, today, selected, onSelect, onArchive }: {
       <View style={styles.week}>
         {week.map(({ date, key, done, pending }) => {
           const active = key === selected;
-          const status = done ? '덮어쓰기 완료' : pending ? '작성 중' : '기록 없음';
+          const status = done ? '우정잉 일기 완료' : pending ? '작성 중' : '기록 없음';
           return (
             <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: active }}
               accessibilityLabel={`${date.month}월 ${date.day}일, ${status}`} onPress={() => onSelect(key)}

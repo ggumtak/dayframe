@@ -72,7 +72,7 @@ export function DayReview({ date, today, timeZone, dayStartHour, onCancel, onApp
       <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         {rewrite !== 'loading' ? (
           <Chip icon={rewrite === 'done' ? 'check-circle' : 'feather'}
-            label={rewrite === 'done' ? '다시 쓴 글 보기' : rewrite === 'draft' ? '덮어쓰기 계속하기' : '한 줄 덮어쓰기'}
+            label={rewrite === 'done' ? '다시 쓴 글 보기' : rewrite === 'draft' ? '우정잉 일기 이어 쓰기' : '우정잉 일기 쓰기'}
             onPress={onRewrite} style={{ alignSelf: 'flex-start', minHeight: 40 }} />
         ) : null}
         {groups.length === 0 ? (

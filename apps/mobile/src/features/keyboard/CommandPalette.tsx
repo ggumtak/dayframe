@@ -367,7 +367,7 @@ function CommandPaletteOverlay() {
         id: 'nav:rewrite',
         group: 'navigate',
         icon: 'feather',
-        label: '덮어쓰기',
+        label: '우정잉 일기',
         detail: '일기',
         searchOnly: true,
         keywords: ['긍정', '다시 쓰기', 'rewrite'],

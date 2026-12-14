@@ -213,7 +213,7 @@ async function syncRemindersNow(
   if (granted && extra.rewriteDoneOn !== undefined) {
     for (const item of planRewriteReminders(extra.overrides?.rewriteTime, extra.rewriteDoneOn, deviceTimeZone(), dayStartHour, now)) {
       const content: Notifications.NotificationContentInput = {
-        title: '하루 돌아보기', body: '오늘의 한 줄 덮어쓰기', sound: true, color: NOTIFICATION_COLOR,
+        title: '하루 돌아보기', body: '오늘의 우정잉 일기 한 줄', sound: true, color: NOTIFICATION_COLOR,
         data: { url: 'dayframe:///diary?section=rewrite&date=' + item.date },
       };
       wanted.set(item.id, { item, content, signature: signature(item, content), channel: CHANNEL });

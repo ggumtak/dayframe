@@ -63,8 +63,8 @@ test('screen snapshot represents the selected IDs and guides, excludes free text
   assert.match(shared, /개인 실수 원문/);
 });
 
-test('the assistant can open 덮어쓰기, but the source is only a screen ID even with writing attached', () => {
-  const entry = guideMatches(workspace.guide, '덮어쓰기')[0];
+test('the assistant can open 우정잉 일기, but the source is only a screen ID even with writing attached', () => {
+  const entry = guideMatches(workspace.guide, '우정잉 일기')[0];
   assert.equal(entry.id, 'rewrite');
   assert.ok(guideRoute(entry, date).startsWith('/diary?section=rewrite&date=' + date + '&at='));
   assert.equal(parse([make('open_screen', 'rewrite', { date })]).actions.length, 1);
