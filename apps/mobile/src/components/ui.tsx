@@ -2,7 +2,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
 import { Children, type ComponentProps, createContext, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, type PressableProps, type StyleProp, StyleSheet, Switch, Text, type TextProps,
+  ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, type PressableProps, ScrollView, type StyleProp, StyleSheet, Switch, Text, type TextProps,
   type TextStyle, useWindowDimensions, View, type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -11,6 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useChoiceRail } from '@/components/useChoiceRail';
 import { SortLiftContext } from '@/components/SortableList';
 import { ToastHost } from '@/components/ToastHost';
 import { openDrawer } from '@/features/drawer/store';
@@ -461,25 +462,44 @@ export function Loading() {
 }
 
 /** A single-choice strip. The selected label sits on a raised surface, so it stays distinct in monochrome. */
-export function Segmented<T extends string>({ value, options, onChange, fitLabels }: {
-  value: T; options: { value: T; label: string; icon?: IconName }[]; onChange: (value: T) => void;
-  /** Start at each label's natural width and share the remaining space. */
+type SegmentProps<T extends string> = {
+  value: T; options: readonly { value: T; label: string; icon?: IconName }[]; onChange: (value: T) => void;
+};
+
+export function Segmented<T extends string>({ fitLabels, ...props }: SegmentProps<T> & {
+  /** Use natural label widths and scroll when they exceed the viewport. */
   fitLabels?: boolean;
+}) {
+  return fitLabels ? <FittedSegments {...props} /> : <SegmentStrip {...props} />;
+}
+
+function FittedSegments<T extends string>(props: SegmentProps<T>) {
+  const { scrollProps, onItemLayout } = useChoiceRail(props.options.findIndex(option => option.value === props.value));
+  return (
+    <ScrollView {...scrollProps} horizontal showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled" contentContainerStyle={styles.fittedStrip}>
+      <SegmentStrip {...props} onItemLayout={onItemLayout} />
+    </ScrollView>
+  );
+}
+
+function SegmentStrip<T extends string>({ value, options, onChange, onItemLayout }: SegmentProps<T> & {
+  onItemLayout?: ReturnType<typeof useChoiceRail>['onItemLayout'];
 }) {
   const { colors } = useTheme();
   return (
-    <View style={[styles.segmented, { backgroundColor: colors.surfaceMuted }]} accessibilityRole="tablist">
-      {options.map((option) => (
+    <View style={[styles.segmented, onItemLayout && styles.fittedStrip, { backgroundColor: colors.surfaceMuted }]} accessibilityRole="tablist">
+      {options.map((option, index) => (
         <SegmentOption
           key={option.value} label={option.label} icon={option.icon} active={option.value === value}
-          fitLabels={fitLabels} onPress={() => onChange(option.value)} />
+          onLayout={onItemLayout && (event => onItemLayout(index, event))} onPress={() => onChange(option.value)} />
       ))}
     </View>
   );
 }
 
-function SegmentOption({ label, icon, active, fitLabels, onPress }: {
-  label: string; icon?: IconName; active: boolean; fitLabels?: boolean; onPress: () => void;
+function SegmentOption({ label, icon, active, onLayout, onPress }: {
+  label: string; icon?: IconName; active: boolean; onLayout?: PressableProps['onLayout']; onPress: () => void;
 }) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
@@ -487,18 +507,18 @@ function SegmentOption({ label, icon, active, fitLabels, onPress }: {
   const highlight = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ scale: 0.94 + shown.value * 0.06 }] }));
   return (
     <Pressable
-      accessibilityRole="tab" accessibilityLabel={label} aria-selected={active}
+      accessibilityRole="tab" accessibilityLabel={label} aria-selected={active} onLayout={onLayout}
       onPress={() => {
         if (!active) haptic.tap();
         onPress();
       }}
-      style={({ pressed }) => [styles.segment, fitLabels ? styles.fittedSegment : styles.equalSegment,
+      style={({ pressed }) => [styles.segment, onLayout ? styles.fittedSegment : styles.equalSegment,
         pressed && !active && { opacity: 0.6 }]}>
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.segmentFill,
         { backgroundColor: colors.surface, borderColor: colors.border }, highlight]} />
       {icon ? <Icon name={icon} size={15} color={active ? colors.accentText : colors.textMuted} /> : null}
       <Txt variant="smallStrong" tone={active ? 'accent' : 'muted'} numberOfLines={1}
-        adjustsFontSizeToFit style={{ flexShrink: 1, fontWeight: active ? '700' : '500' }}>{label}</Txt>
+        adjustsFontSizeToFit={!onLayout} style={{ flexShrink: onLayout ? 0 : 1, fontWeight: active ? '700' : '500' }}>{label}</Txt>
     </Pressable>
   );
 }
@@ -847,7 +867,8 @@ const styles = StyleSheet.create({
     minWidth: 0, minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5,
   },
   equalSegment: { flex: 1, paddingHorizontal: 4 },
-  fittedSegment: { flexGrow: 1, flexShrink: 1, paddingHorizontal: 2 },
+  fittedStrip: { flexGrow: 1, flexShrink: 0 },
+  fittedSegment: { flexGrow: 1, flexShrink: 0, paddingHorizontal: space.sm },
   segmentFill: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
   sheet: {
     borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, paddingHorizontal: space.lg, paddingTop: space.sm, flexShrink: 1,
