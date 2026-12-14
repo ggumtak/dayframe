@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { MAX_DIARY_CHARS, parsePlainDate, serializeDiaryMap } from './model.ts';
 import {
   addRewriteStarter, countRewrites, deleteRewrite, mergeRewriteMaps, parseRewriteMap, REWRITE_STARTERS, rewriteEntries, rewriteId, rewriteStatus,
-  rewriteWeek, savedRewrites, selectRewriteVersion, writeRewrite, type RewriteMap,
+  rewriteWeek, savedRewrites, selectRewriteVersion, writeHappiness, writeRewrite, type RewriteMap,
 } from './rewrite.ts';
 
 const day = '2026-12-12';
@@ -14,6 +14,32 @@ const original = '  오늘 발표를 망쳤다.\n정말 속상하다.  ';
 const positive = '그래도 끝까지 내 얘기를 했다.';
 const covered = writeRewrite({}, day, 'cover', original, now);
 const saved = writeRewrite(covered, day, 'save', positive, later);
+
+test('a happiness line is day metadata, never an entry, reminder signal, week mark or search result', () => {
+  const legacy = parseRewriteMap(serializeDiaryMap(saved));
+  assert.equal(legacy[day].happiness, undefined);
+  const line = '따뜻한 물';
+  const only = writeHappiness({}, day, line, now);
+  assert.deepEqual(parseRewriteMap(serializeDiaryMap(only)), only);
+  assert.equal(rewriteStatus(only[day]), 'empty');
+  assert.equal(countRewrites(only), 0);
+  assert.deepEqual(rewriteWeek(only, parsePlainDate(day)!), rewriteWeek({}, parsePlainDate(day)!));
+  assert.deepEqual(savedRewrites(only), []);
+  const both = writeRewrite(writeRewrite(only, day, 'cover', original, now), day, 'save', positive, later);
+  assert.deepEqual(rewriteEntries(both[day]), rewriteEntries(legacy[day]));
+  assert.deepEqual(savedRewrites(both, line), []);
+  assert.deepEqual(mergeRewriteMaps(only, legacy), both);
+  const removed = deleteRewrite(both, day, 'legacy');
+  assert.deepEqual(removed[day].happiness, { text: line, updatedAt: now });
+  for (const map of [only, both, removed]) {
+    const cleared = deleteRewrite(map, day, undefined, later);
+    assert.deepEqual(cleared[day].happiness, { text: '', updatedAt: later });
+    assert.doesNotMatch(serializeDiaryMap(cleared), /[가-힣]/);
+    assert.deepEqual(parseRewriteMap(serializeDiaryMap(cleared)), cleared);
+    assert.deepEqual(mergeRewriteMaps(map, cleared), cleared);
+  }
+  assert.equal(writeHappiness(only, day, '가'.repeat(61), later)[day].happiness?.text.length, 60);
+});
 
 test('rolling continuity crosses calendar boundaries and counts only saved lines, once', () => {
   const yesterday = '2026-12-31';

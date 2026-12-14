@@ -19,24 +19,49 @@ export type RewriteEntry = RewriteVersion & {
   otherVersions?: RewriteVersion[];
 };
 
-// The first entry remains readable by single-entry clients. An empty day retains
-// only deleted identities, never any of the deleted writing.
-export type RewriteDay = (RewriteEntry & { more?: RewriteEntry[]; deletedIds?: string[] })
-  | { date: string; deletedIds: string[] };
+export const MAX_HAPPINESS_CHARS = 60;
+// Missing means "unknown to this client". Empty text explicitly clears the line.
+type Happiness = { text: string; updatedAt: string };
+// The first entry remains readable by single-entry clients. Day metadata
+// survives removing or replacing that entry and never follows it into more.
+export type RewriteDay = { happiness?: Happiness } & (
+  (RewriteEntry & { more?: RewriteEntry[]; deletedIds?: string[] })
+  | { date: string; deletedIds: string[] });
 export type RewriteMap = Record<string, RewriteDay>;
 export const rewriteId = (entry: RewriteEntry) => entry.id ?? 'legacy';
 
 export function rewriteEntries(day?: RewriteDay): RewriteEntry[] {
   if (!day || !('original' in day)) return [];
-  const { more, deletedIds: _deleted, ...first } = day;
+  const { more, deletedIds: _deleted, happiness: _line, ...first } = day;
   return [first, ...(more ?? [])];
 }
 
-function makeDay(date: string, entries: RewriteEntry[], deleted: string[] = []): RewriteDay {
+function makeDay(date: string, entries: RewriteEntry[], deleted: string[] = [], happiness?: Happiness): RewriteDay {
   const [first, ...more] = entries;
   const deletedIds = [...new Set(deleted)].sort();
-  if (!first) return { date, deletedIds };
-  return { ...first, ...(more.length ? { more } : {}), ...(deletedIds.length ? { deletedIds } : {}) };
+  const line = happiness ? { happiness } : {};
+  if (!first) return { date, deletedIds, ...line };
+  return { ...first, ...(more.length ? { more } : {}), ...(deletedIds.length ? { deletedIds } : {}), ...line };
+}
+
+function singleLine(text: string) {
+  const line = text.replace(/[\r\n]+/g, ' ').slice(0, MAX_HAPPINESS_CHARS);
+  return line.trim() ? line : '';
+}
+
+function updatedLine(prior: Happiness | undefined, text: string, now: string): Happiness {
+  // Keep successive local edits ordered even with a coarse or corrected clock.
+  const updatedAt = prior && Date.parse(prior.updatedAt) >= Date.parse(now)
+    ? new Date(Date.parse(prior.updatedAt) + 1).toISOString() : now;
+  return { text, updatedAt };
+}
+
+export function writeHappiness(map: RewriteMap, date: string, value: string, now: string): RewriteMap {
+  const day = map[date];
+  const text = singleLine(value);
+  if (!parsePlainDate(date) || text === (day?.happiness?.text ?? '')) return map;
+  const happiness = updatedLine(day?.happiness, text, now);
+  return { ...map, [date]: { ...(day ?? { date, deletedIds: [] }), happiness } };
 }
 
 export function rewriteStatus(day?: RewriteDay) {
@@ -60,6 +85,15 @@ export const REWRITE_STARTERS = [
   { label: '생각일 뿐', text: '그건 잠깐 든 생각일 뿐이야. ' },
   { label: '이만하면', text: '오늘은 이만하면 충분해. ' },
   { label: '그냥 우기기', text: '오늘은 정말 최고로 행복했다!' },
+] as const;
+
+export const GRATITUDE_QUESTIONS = [
+  '수도꼭지 틀면 따뜻한 물 나오지?',
+  '시키면 따끈한 밥이 문 앞까지 오지?',
+  '오늘 누울 자리 있지?',
+  '아픈 데 없이 걸어 다녔지?',
+  '연락할 사람 한 명은 있지?',
+  '오늘 웃은 순간 한 번은 있었지?',
 ] as const;
 
 /** Trying another opening replaces only an untouched suggestion, never the owner's writing. */
@@ -124,7 +158,11 @@ export function parseRewriteDay(date: string, item: unknown): RewriteDay | null 
     entries.set(id, prior ? appendRewriteVersions(prior, entry) : entry);
   }
   for (const id of deleted) entries.delete(id);
-  return entries.size || deleted.length ? makeDay(date, [...entries.values()], deleted) : null;
+  const line = item.happiness;
+  const happiness = record(line) && typeof line.text === 'string'
+    && typeof line.updatedAt === 'string' && Number.isFinite(Date.parse(line.updatedAt))
+    ? { text: singleLine(line.text), updatedAt: line.updatedAt } : undefined;
+  return entries.size || deleted.length || happiness ? makeDay(date, [...entries.values()], deleted, happiness) : null;
 }
 
 export function parseRewriteMap(raw: string): RewriteMap {
@@ -171,6 +209,17 @@ function writingOrder(a: RewriteEntry, b: RewriteEntry) {
   return Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+function mergeHappiness(a?: Happiness, b?: Happiness, base?: Happiness) {
+  // A legacy writer can omit the field on either or both replicas.
+  a ??= base;
+  b ??= base;
+  if (!a || !b) return a ?? b;
+  const delta = Date.parse(a.updatedAt) - Date.parse(b.updatedAt);
+  if (delta) return delta > 0 ? a : b;
+  // Deterministic tie, including a concurrent clear.
+  return a.text <= b.text ? a : b;
+}
+
 /** Only explicit tombstones remove siblings. Even an unchanged local row may
  * contain entries and deletions stripped by an older writer. */
 export function mergeRewriteDays(local: RewriteDay, remote: RewriteDay, base?: RewriteDay): RewriteDay {
@@ -192,7 +241,8 @@ export function mergeRewriteDays(local: RewriteDay, remote: RewriteDay, base?: R
       entries.push(mergeRewriteEntries(a, b));
     }
   }
-  return makeDay(local.date, entries.sort(writingOrder), [...deleted]);
+  return makeDay(local.date, entries.sort(writingOrder), [...deleted],
+    mergeHappiness(local.happiness, remote.happiness, base?.happiness));
 }
 
 /** Explicit file restores are additive. Restore a deleted entry under a fresh,
@@ -207,7 +257,11 @@ export function importRewriteDay(local: RewriteDay, incoming: RewriteDay): Rewri
     entries.set(id, existing ? appendRewriteVersions(existing, item) : id === rewriteId(item) ? item : { ...item, id });
   }
   for (const id of incoming.deletedIds ?? []) if (!entries.has(id)) deleted.add(id);
-  return makeDay(local.date, [...entries.values()].sort(writingOrder), [...deleted]);
+  let happiness = local.happiness ?? incoming.happiness;
+  if (local.happiness?.text === '' && incoming.happiness?.text) {
+    happiness = updatedLine(local.happiness, incoming.happiness.text, new Date().toISOString());
+  }
+  return makeDay(local.date, [...entries.values()].sort(writingOrder), [...deleted], happiness);
 }
 
 export function mergeRewriteMaps(stored: RewriteMap, current: RewriteMap): RewriteMap {
@@ -222,7 +276,7 @@ function putEntry(map: RewriteMap, entry: RewriteEntry): RewriteMap {
   const day = map[entry.date];
   const entries = byId(day);
   entries.set(rewriteId(entry), entry);
-  return { ...map, [entry.date]: makeDay(entry.date, [...entries.values()], day?.deletedIds) };
+  return { ...map, [entry.date]: makeDay(entry.date, [...entries.values()], day?.deletedIds, day?.happiness) };
 }
 
 export function writeRewrite(
@@ -276,13 +330,15 @@ export function selectRewriteVersion(map: RewriteMap, date: string, index: numbe
   return putEntry(map, withVersions({ ...main, ...other, updatedAt: now }, [prior, ...others]));
 }
 
-export function deleteRewrite(map: RewriteMap, date: string, id?: string): RewriteMap {
+export function deleteRewrite(map: RewriteMap, date: string, id?: string, now = new Date().toISOString()): RewriteMap {
   const day = map[date];
   const entries = rewriteEntries(day);
   const removed = entries.filter(item => id === undefined || rewriteId(item) === id);
-  if (!removed.length) return map;
+  const clearLine = id === undefined && day?.happiness?.text;
+  if (!removed.length && !clearLine) return map;
   const kept = entries.filter(item => id && rewriteId(item) !== id);
-  return { ...map, [date]: makeDay(date, kept, [...(day.deletedIds ?? []), ...removed.map(rewriteId)]) };
+  const happiness = clearLine ? updatedLine(day.happiness, '', now) : day.happiness;
+  return { ...map, [date]: makeDay(date, kept, [...(day.deletedIds ?? []), ...removed.map(rewriteId)], happiness) };
 }
 
 /** Deliberately narrow output for history and search. Never fall back to the original or a draft. */
