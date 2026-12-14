@@ -124,6 +124,10 @@ test('a debounce racing a sync or initial read retains both versions without lea
   assert.equal(raw[day].original, original);
   assert.equal(raw[day].otherVersions?.[0].draft, '로컬 초안');
   assert.deepEqual(savedRewrites(raw, '초안'), []);
+  const selected = selectRewriteVersion(raw, day, 0, now);
+  const cleared = writeRewrite(selected, day, 'draft', '', later);
+  assert.deepEqual(cleared, saved);
+  assert.equal(writeRewrite(saved, day, 'draft', '', later, selected[day]), saved);
 });
 
 test('history and date search give one finished line per day, newest first, with no drafts, alternates or originals', () => {

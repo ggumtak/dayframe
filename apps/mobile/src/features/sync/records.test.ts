@@ -6,6 +6,19 @@ import { diaryKey, domainOf, isRetiredStorageKey, type Json, mergeRecord, pack, 
 const date = '2026-11-30';
 const key = diaryKey + '/' + date;
 const entry = (content: string) => ({ date, content, promptUsed: null });
+
+test('a task or habit timing change on an older device preserves the diary cue and an explicit off still syncs', () => {
+  const key = 'dayframe-reminder-overrides';
+  const enabled = { tasks: {}, habits: {}, rewriteTime: '22:00' };
+  const legacy = { tasks: { t: 10 }, habits: { h: '08:30' } };
+  const merged = { ...legacy, rewriteTime: '22:00' };
+  assert.deepEqual(mergeRecord(key, enabled, enabled, legacy), merged);
+  assert.deepEqual(mergeRecord(key, enabled, legacy, enabled), merged);
+  const off = { ...merged, rewriteTime: null };
+  assert.deepEqual(mergeRecord(key, merged, merged, off), off);
+  assert.deepEqual(mergeRecord(key, merged, off, merged), off);
+});
+
 test('rewrites travel per day separately from thoughts, preserve pairs on conflict, and accept deletions', () => {
   const row = rewriteKey + '/' + date;
   const a = { original: '내 원문', rewrite: '내 새 글' };

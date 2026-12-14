@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { AppState, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Card, Chip, Divider, Icon, Sheet, Txt } from '@/components/ui';
 import { claimedAccountId } from '@/data/client';
-import { openNotificationSettings, requestReminderPermission } from '@/features/reminders/notify';
+import { openNotificationSettings, reminderPermission, requestReminderPermission } from '@/features/reminders/notify';
 import { setRewriteReminder, useReminderOverrides } from '@/features/reminders/overrides';
 import { HabitReminderTimeChips, REMINDERS_SUPPORTED, timeLabel } from '@/features/reminders/ReminderChips';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -19,7 +19,17 @@ function RewriteReminder() {
   const { timeFormat } = usePersonalPrefs();
   const { rewriteTime } = useReminderOverrides();
   const [open, setOpen] = useState(false);
-  const description = rewriteTime ? timeLabel(rewriteTime, timeFormat) : '끔';
+  const [blocked, setBlocked] = useState(false);
+  const description = !rewriteTime ? '꺼짐' : blocked ? '권한 필요' : timeLabel(rewriteTime, timeFormat);
+
+  useEffect(() => {
+    if (!rewriteTime) return;
+    // A synced preference doesn't grant notification permission on this device.
+    const check = () => void reminderPermission().then(value => setBlocked(value !== 'granted'));
+    check();
+    const sub = AppState.addEventListener('change', state => { if (state === 'active') check(); });
+    return () => sub.remove();
+  }, [rewriteTime]);
 
   async function change(time: string | null) {
     const owner = claimedAccountId();
@@ -30,6 +40,7 @@ function RewriteReminder() {
       return;
     }
     if (owner !== claimedAccountId()) return;
+    setBlocked(false);
     setRewriteReminder(time);
     setOpen(false);
   }
@@ -40,8 +51,8 @@ function RewriteReminder() {
       <Pressable accessibilityRole="button" accessibilityLabel={`덮어쓰기 알림, ${description}`}
         style={({ pressed }) => [styles.row, pressed && { opacity: 0.65 }]} onPress={() => setOpen(true)}>
         <Icon name="bell" size={16} color={colors.textMuted} />
-        <Txt variant="smallStrong" tone="muted" style={styles.grow}>매일 알림</Txt>
-        <Txt variant="small" tone={rewriteTime ? 'accent' : 'muted'}>{description}</Txt>
+        <Txt variant="smallStrong" tone="muted">매일 알림</Txt>
+        <Txt variant="small" tone={rewriteTime ? 'accent' : 'muted'} style={{ marginLeft: 'auto' }}>{description}</Txt>
         <Icon name="chevron-right" size={16} color={colors.textFaint} />
       </Pressable>
       <Sheet visible={open} onClose={() => setOpen(false)} title="덮어쓰기 알림">
@@ -110,7 +121,6 @@ export function RewriteWeek({ map, today, selected, onSelect, onArchive }: {
 }
 
 const styles = StyleSheet.create({
-  grow: { flex: 1 },
   shrink: { flexShrink: 1 },
   card: { gap: space.sm, paddingVertical: space.sm },
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.sm, minHeight: 44 },

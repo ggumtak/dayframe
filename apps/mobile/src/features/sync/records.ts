@@ -182,6 +182,14 @@ function mergePomodoroProgress(base: Json, local: Obj, remote: Obj): Obj {
 }
 
 export function mergeRecord(key: string, base: Json, local: Json, remote: Json): Json {
+  if (key === 'dayframe-reminder-overrides' && obj(local) && obj(remote)) {
+    // Old clients only write tasks and habits. Only an explicit null turns off the diary cue.
+    if (Object.hasOwn(local, 'rewriteTime') && !Object.hasOwn(remote, 'rewriteTime')) {
+      remote = { ...remote, rewriteTime: local.rewriteTime };
+    } else if (Object.hasOwn(remote, 'rewriteTime') && !Object.hasOwn(local, 'rewriteTime')) {
+      local = { ...local, rewriteTime: remote.rewriteTime };
+    }
+  }
   if (key.startsWith(rewriteKey + '/') && local !== null && remote !== null && !same(local, remote)) {
     // Validate before the unchanged-side shortcut. A corrupt row is not a deletion.
     const date = key.slice(rewriteKey.length + 1);

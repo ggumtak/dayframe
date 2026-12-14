@@ -62,7 +62,7 @@ function DiarySearch({ today, kind, autoFocus = true, search, onSelect }: Search
         <Icon name="search" size={16} color={colors.textFaint} />
         <TextInput value={query} onChangeText={setQuery} autoFocus={autoFocus}
           placeholder={kind === '일기' ? '검색어를 입력하세요' : '다시 쓴 글 검색'}
-          placeholderTextColor={colors.textFaint} accessibilityLabel={kind === '일기' ? '일기 검색' : '다시 쓴 글 검색'}
+          placeholderTextColor={colors.textMuted} accessibilityLabel={kind === '일기' ? '일기 검색' : '다시 쓴 글 검색'}
           autoCorrect={false} autoComplete="off" importantForAutofill="no"
           style={[styles.searchInput, { color: colors.text }]} />
         {query ? <IconButton name="x" label="검색어 지우기" size={16} color={colors.textFaint}

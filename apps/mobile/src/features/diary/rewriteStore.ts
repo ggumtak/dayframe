@@ -1,12 +1,13 @@
 import { useSyncExternalStore } from 'react';
 
+import { claimedAccountId } from '@/data/client';
 import { rewriteKey } from '@/features/sync/records';
 import { createLocalStore } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
 
 import { serializeDiaryMap } from './model';
 import {
-  deleteRewrite, mergeRewriteMaps, parseRewriteMap, type RewriteAction, type RewriteEntry, type RewriteMap,
+  appendRewriteVersions, deleteRewrite, mergeRewriteMaps, parseRewriteMap, type RewriteAction, type RewriteEntry, type RewriteMap,
   selectRewriteVersion, writeRewrite,
 } from './rewrite';
 
@@ -35,14 +36,22 @@ export function useRewriteStatus(date: string) {
 export function saveRewrite(date: string, action: RewriteAction, text: string, base: RewriteEntry | null) {
   const before = rewrites.get()[date];
   rewrites.set(map => writeRewrite(map, date, action, text, new Date().toISOString(), base));
-  const after = rewrites.get();
-  if (before && !after[date]) {
+  const after = rewrites.get()[date];
+  if (before && !before.original && action === 'draft' && !text.trim() && before !== after) {
+    const owner = claimedAccountId();
     showToast('초안을 지웠어요.', {
       actionLabel: '실행 취소',
-      onAction: () => rewrites.set(map => map === after ? { ...map, [date]: before } : map),
+      onAction: () => {
+        if (owner !== claimedAccountId()) return;
+        rewrites.set(map => {
+          const current = map[date];
+          const restored = current && current !== after ? appendRewriteVersions(current, before) : before;
+          return { ...map, [date]: restored };
+        });
+      },
     });
   }
-  return after[date];
+  return after;
 }
 
 export function chooseRewrite(date: string, index: number) {

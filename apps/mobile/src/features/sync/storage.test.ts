@@ -114,6 +114,14 @@ test('two device stores converge after migration, offline edits, deletion, and s
     await sync(a);
     await sync(b);
     assert.equal((await read(b)).content,'오프라인 기록');
+    // A new build has applied the base. An offline deletion still wins after restart.
+    await a.recordStorage.setItem(rewriteKey, '{}');
+    await a.detachRecords('owner');
+    await a.bindRecords('owner',null);
+    await sync(a);
+    await sync(b);
+    assert.equal(rows.get(rewriteKey + '/' + past).payload, null);
+    assert.deepEqual(await rewrites(b), {});
   } finally { hooks.deregister(); }
 });
 

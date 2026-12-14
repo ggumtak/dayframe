@@ -126,8 +126,12 @@ export function writeRewrite(
   if (!text.trim()) {
     if (action !== 'draft') return map;
     if (!original) {
-      // Only the uncommitted draft can be cleared by editing. The store offers undo.
-      return prior && base && sameVersion(prior, base) && !prior.otherVersions ? deleteRewrite(map, date) : map;
+      // Clearing a raw draft must leave any other versions (e.g. from restore) intact.
+      if (!prior || !base || !sameVersion(prior, base)) return map;
+      const [other, ...rest] = prior.otherVersions ?? [];
+      if (!other) return deleteRewrite(map, date);
+      const entry = { date, ...other, createdAt: prior.createdAt, updatedAt: now };
+      return { ...map, [date]: withVersions(entry, rest) };
     }
   }
   const next = version({

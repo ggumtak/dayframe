@@ -47,7 +47,10 @@ export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onFin
     if (action === 'draft' && timer.current === null) return;
     discard();
     if (claimedAccountId() !== owner) return;
-    base.current = saveRewrite(date, action, draft.current, base.current) ?? null;
+    const clearing = action === 'draft' && !base.current?.original && !draft.current.trim();
+    const saved = saveRewrite(date, action, draft.current, base.current);
+    // Clearing may have brought a different draft forward. Let the idle effect load it.
+    base.current = clearing ? null : saved ?? null;
   }, [date, discard, owner]);
 
   const flush = useCallback(() => commit('draft'), [commit]);
@@ -95,6 +98,14 @@ export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onFin
 
   function finish() {
     if (!draft.current.trim()) return;
+    if (claimedAccountId() !== owner) {
+      showToast('계정이 바뀌어 저장하지 못했어요.', { tone: 'error' });
+      return;
+    }
+    if (draft.current.length > MAX_DIARY_CHARS) {
+      showToast(LIMIT_MESSAGE, { tone: 'error' });
+      return;
+    }
     const action = covered ? 'save' : 'cover';
     commit(action);
     if (covered) Keyboard.dismiss();
@@ -113,7 +124,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onFin
         accessibilityLabel={label} multiline textAlignVertical="top" maxLength={MAX_DIARY_CHARS}
         autoCorrect={false} spellCheck={false} autoComplete="off" importantForAutofill="no"
         cursorColor={covered ? colors.onRedaction : colors.accent}
-        placeholderTextColor={covered ? colors.redactionHint : colors.textFaint}
+        placeholderTextColor={covered ? colors.redactionHint : colors.textMuted}
         style={[styles.editor, {
           height: Math.max(120, Math.min(180, height * 0.18), fontScale * DIARY_EDITOR_LINE_HEIGHT * 3 + space.lg),
           backgroundColor: covered ? colors.redaction : colors.surfaceMuted,
