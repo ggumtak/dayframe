@@ -577,6 +577,15 @@ export function buildReviewWeekOptions(
     });
 }
 
+/** The picker is newest first and includes older history beyond the eight prior cycles. */
+export function latestUnfinishedReview(weeks: readonly ReviewWeekOption[], currentSaturday: Temporal.PlainDate) {
+  const current = currentSaturday.toString();
+  const oldest = shiftReviewWeek(currentSaturday, -8).toString();
+  const week = weeks.find(({ weekSaturday, entryCount, reviewedCount }) =>
+    weekSaturday < current && weekSaturday >= oldest && reviewedCount < entryCount);
+  return week ? { weekSaturday: week.weekSaturday, remaining: week.entryCount - week.reviewedCount } : null;
+}
+
 const VALID_AI_STATUSES = new Set<MistakeAiStatus>(['pending', 'organizing', 'done', 'error']);
 
 export function parseMistakeStoreState(raw: string): MistakeStoreState {

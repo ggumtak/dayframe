@@ -39,6 +39,7 @@ import {
   insertPromptIntoContent,
   isSaturday,
   keyboardFreeListHeight,
+  latestUnfinishedReview,
   markWeekOrganizeError,
   markWeekOrganizing,
   markWeekPending,
@@ -203,6 +204,44 @@ test('weekSaturdayFor maps every Sun–Sat day to the cycle Saturday review date
   assert.equal(formatReviewWeekRange(range.end), '11.29 일 ~ 12.05 토');
   assert.equal(formatSaturdayTitle(range.end, Temporal.PlainDate.from('2026-11-29')), '12월 5일 (토)');
   assert.equal(shiftReviewWeek(range.end, -1).toString(), '2026-11-28');
+});
+
+test('unfinished reviews exclude empty weeks, commitments alone, completed weeks and current or future entries', () => {
+  const current = Temporal.PlainDate.from('2026-12-05');
+  const find = (state: typeof EMPTY_MISTAKE_STATE) => latestUnfinishedReview(buildReviewWeekOptions(state, current), current);
+  assert.equal(find(EMPTY_MISTAKE_STATE), null);
+  let state = setWeeklyCommitment(EMPTY_MISTAKE_STATE, '2026-11-28', '미리 준비하기', NOW_ISO);
+  assert.equal(find(state), null);
+  state = addMistakeEntry(state, { id: 'past', date: '2026-11-24', rawText: '지각', nowIso: NOW_ISO });
+  state = toggleMistakeReviewed(state, 'past', LATER_ISO);
+  assert.equal(find(state), null);
+  state = addMistakeEntry(state, { id: 'current', date: '2026-11-29', rawText: '지각', nowIso: NOW_ISO });
+  assert.equal(find(state), null);
+  state = addMistakeEntry(state, { id: 'future', date: '2026-12-06', rawText: '지각', nowIso: NOW_ISO });
+  assert.equal(find(state), null);
+});
+
+test('unfinished reviews count only unchecked entries and advance to the next week across New Year', () => {
+  const current = Temporal.PlainDate.from('2027-01-02');
+  let state = EMPTY_MISTAKE_STATE;
+  for (const date of ['2026-12-20', '2026-12-21', '2026-12-22', '2026-12-13']) {
+    state = addMistakeEntry(state, { id: date, date, rawText: '지각', nowIso: NOW_ISO });
+  }
+  const find = () => latestUnfinishedReview(buildReviewWeekOptions(state, current), current);
+  state = toggleMistakeReviewed(state, '2026-12-20', LATER_ISO);
+  assert.deepEqual(find(), { weekSaturday: '2026-12-26', remaining: 2 });
+  state = toggleMistakeReviewed(state, '2026-12-21', LATER_ISO);
+  state = toggleMistakeReviewed(state, '2026-12-22', LATER_ISO);
+  assert.deepEqual(find(), { weekSaturday: '2026-12-19', remaining: 1 });
+});
+
+test('unfinished review lookback includes eight weeks ago but ignores earlier picker history', () => {
+  const current = Temporal.PlainDate.from('2026-12-05');
+  let state = addMistakeEntry(EMPTY_MISTAKE_STATE, { id: 'old', date: '2026-10-03', rawText: '지각', nowIso: NOW_ISO });
+  assert.equal(latestUnfinishedReview(buildReviewWeekOptions(state, current), current), null);
+  state = addMistakeEntry(state, { id: 'edge', date: '2026-10-10', rawText: '지각', nowIso: NOW_ISO });
+  assert.deepEqual(latestUnfinishedReview(buildReviewWeekOptions(state, current), current),
+    { weekSaturday: '2026-10-10', remaining: 1 });
 });
 
 test('mistake lifecycle: Sun–Fri capture, Sonnet organization ordering, Saturday fix plans, and repeat context', () => {

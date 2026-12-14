@@ -44,6 +44,7 @@ import {
   formatReviewWeekRange,
   formatSaturdayTitle,
   isSaturday,
+  latestUnfinishedReview,
   MAX_COMMITMENT_CHARS,
   MAX_FIX_PLAN_CHARS,
   MAX_MISTAKE_RAW_CHARS,
@@ -324,8 +325,9 @@ export function MistakeNoteView({
   );
   const selectedSaturdayIso = selectedSaturday.toString();
   const isCurrentWeek = selectedSaturdayIso === currentSaturdayIso;
+  const isPastWeek = Temporal.PlainDate.compare(selectedSaturday, currentSaturday) < 0;
   const isReviewDay = isSaturday(today) && isCurrentWeek;
-  const reviewFocusMode = isReviewDay || !isCurrentWeek;
+  const reviewFocusMode = isReviewDay || isPastWeek;
 
   const weekEntries = useMemo(
     () => mistakesForWeek(store, selectedSaturdayIso),
@@ -349,6 +351,10 @@ export function MistakeNoteView({
   const weekOptions = useMemo(
     () => buildReviewWeekOptions(store, currentSaturday),
     [store, currentSaturday],
+  );
+  const unfinished = useMemo(
+    () => isCurrentWeek ? latestUnfinishedReview(weekOptions, currentSaturday) : null,
+    [isCurrentWeek, weekOptions, currentSaturday],
   );
 
   const newRawText = useRef('');
@@ -484,15 +490,17 @@ export function MistakeNoteView({
     }
   }, [aiKey.hasKey, aiKey.ready, memoOrganizer.errorKind, organizer.errorKind, selectedSaturdayIso]);
 
-  // On Saturday (review day), automatically trigger Claude Sonnet once if any Sun–Fri notes are still pending.
-  const autoTriggeredWeekRef = useRef<string | null>(null);
+  // One automatic attempt per visit, including a Saturday review opened later.
+  const autoTriggered = useRef(false);
   useEffect(() => {
-    if (!isReviewDay || !aiKey.ready || !aiKey.hasKey) return;
-    if (!needsOrganize || organizer.running) return;
-    if (autoTriggeredWeekRef.current === selectedSaturdayIso) return;
-    autoTriggeredWeekRef.current = selectedSaturdayIso;
+    autoTriggered.current = false;
+  }, [selectedSaturdayIso]);
+  useEffect(() => {
+    if (!reviewFocusMode || !aiKey.ready || !aiKey.hasKey || !needsOrganize || autoTriggered.current) return;
+    autoTriggered.current = true;
+    if (organizer.running) return;
     scheduleWeekOrganization(selectedSaturdayIso, { silent: true, delayMs: 250 });
-  }, [aiKey.hasKey, aiKey.ready, isReviewDay, needsOrganize, organizer.running, selectedSaturdayIso]);
+  }, [aiKey.hasKey, aiKey.ready, reviewFocusMode, needsOrganize, organizer.running, selectedSaturdayIso]);
 
   const handleAddMistake = useCallback(() => {
     const trimmed = newRawText.current.trim();
@@ -504,9 +512,10 @@ export function MistakeNoteView({
     resetComposer('');
     setCanAdd(false);
     setComposerOpenOnReview(false);
-    // Automatically ask Claude Sonnet to organize & number the week's mistakes into Saturday's review.
+    // Keep the normal add debounce even if this is the first pending note in a past week.
+    if (isPastWeek) autoTriggered.current = true;
     scheduleWeekOrganization(selectedSaturdayIso, { silent: true, delayMs: AUTO_ORGANIZE_DEBOUNCE_MS });
-  }, [isCurrentWeek, resetComposer, selectedSaturdayIso, today]);
+  }, [isCurrentWeek, isPastWeek, resetComposer, selectedSaturdayIso, today]);
 
   const handleManualOrganize = useCallback(() => {
     haptic.tap();
@@ -521,8 +530,9 @@ export function MistakeNoteView({
     editMistake(editingEntry.id, trimmed);
     const weekKey = editingEntry.weekSaturday;
     setEditingEntry(null);
+    if (isPastWeek) autoTriggered.current = true;
     scheduleWeekOrganization(weekKey, { silent: true, delayMs: AUTO_ORGANIZE_DEBOUNCE_MS });
-  }, [editingEntry]);
+  }, [editingEntry, isPastWeek]);
 
   const handleConfirmDelete = useCallback(() => {
     if (!confirmDelete) return;
@@ -548,7 +558,6 @@ export function MistakeNoteView({
     });
   }, []);
 
-  const canGoNext = Temporal.PlainDate.compare(selectedSaturday, currentSaturday) < 0;
   const showComposer = !reviewFocusMode || composerOpenOnReview;
   const progressRatio = progress.total > 0 ? progress.reviewed / progress.total : 0;
 
@@ -597,8 +606,8 @@ export function MistakeNoteView({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="다음 주 복습"
-            accessibilityState={{ disabled: !canGoNext }}
-            disabled={!canGoNext}
+            accessibilityState={{ disabled: !isPastWeek }}
+            disabled={!isPastWeek}
             hitSlop={8}
             onPress={() => {
               flushAll();
@@ -607,11 +616,22 @@ export function MistakeNoteView({
             }}
             style={({ pressed }) => [
               styles.navButton,
-              canGoNext && pressed && { backgroundColor: colors.surfaceMuted },
+              isPastWeek && pressed && { backgroundColor: colors.surfaceMuted },
             ]}>
-            <Icon name="chevron-right" size={20} color={canGoNext ? colors.textMuted : colors.border} />
+            <Icon name="chevron-right" size={20} color={isPastWeek ? colors.textMuted : colors.border} />
           </Pressable>
         </View>
+
+        {unfinished ? (
+          <Chip
+            label={`지난 복습 남음 · ${formatSaturdayTitle(Temporal.PlainDate.from(unfinished.weekSaturday), today)} · ${unfinished.remaining}개`}
+            style={{ alignSelf: 'center', marginBottom: space.xs }}
+            onPress={() => {
+              flushAll();
+              onChangeWeekSaturday(unfinished.weekSaturday);
+            }}
+          />
+        ) : null}
 
         {/* Saturday Review Progress Hairline (DESIGN.md rule 17: progress line alone, matching TodayHeader) */}
         {reviewFocusMode && progress.total > 0 ? (
