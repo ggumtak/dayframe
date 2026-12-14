@@ -2,7 +2,7 @@ import { useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Pressable, type ScrollViewInstance, Share, StyleSheet, View,
+  KeyboardAvoidingView, type ScrollViewInstance, Share, StyleSheet, View,
 } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import Animated, { SlideInLeft, SlideInRight } from 'react-native-reanimated';
@@ -413,38 +413,27 @@ export default function Today() {
     () => (timeTab === 'all' ? repeatPreviews : filterTasksByTimeSlot(repeatPreviews, timeTab)),
     [repeatPreviews, timeTab],
   );
-  // On a specific time tab, grouping by time would wrap everything in one redundant group; use the flat sortable list instead.
-  const effectiveGrouped = grouped && !(timeTab !== 'all' && grouping === 'time');
 
-  // Grouped views keep their sections: pinned MITs above the groups, 저녁 below them (on 전체 tab).
-  const { mitTasks, eveningTasks, restDue } = useMemo(
-    () => partitionDailyFocus([], slotDue, effectiveMitIds, timeTab === 'all' ? effectiveEveningIds : EMPTY_IDS),
-    [slotDue, effectiveMitIds, timeTab, effectiveEveningIds],
+  // Pick the lead from the whole day's order so changing the filter never changes which row is badged.
+  const { mitTasks, eveningTasks: dayEvening, restDue } = useMemo(
+    () => partitionDailyFocus([], due, effectiveMitIds, effectiveEveningIds),
+    [due, effectiveMitIds, effectiveEveningIds],
   );
-  const displayGroups = useMemo(() => effectiveGrouped ? buildTodayGroups([], restDue, projectIds, grouping) : [],
-    [effectiveGrouped, restDue, projectIds, grouping]);
-  const mitList = useMemo(() => manual ? [...mitTasks].sort(compareManual) : mitTasks, [mitTasks, manual, compareManual]);
+  const dayGroups = useMemo(() => grouped ? buildTodayGroups([], restDue, projectIds, grouping) : [],
+    [grouped, restDue, projectIds, grouping]);
+  const dayMit = useMemo(() => manual ? [...mitTasks].sort(compareManual) : mitTasks, [mitTasks, manual, compareManual]);
 
   const arrangement = useMemo(() => ({
     mitIds: effectiveMitIds, eveningIds: effectiveEveningIds, links, manualIds: manual ? savedOrder : null,
   }), [effectiveMitIds, effectiveEveningIds, links, manual, savedOrder]);
-  const scheduledList = useMemo(() => effectiveGrouped ? [] : arrangeToday(slotDue, arrangement),
-    [effectiveGrouped, slotDue, arrangement]);
-
-  // 지금: the one task to do now, marked where it sits in the list.
-  const dayMitTasks = useMemo(
-    () => effectiveMitIds.map((id) => due.find((task) => task.id === id)).filter((task): task is Task => !!task),
-    [effectiveMitIds, due],
-  );
-  const nowOrdered = useMemo(() => {
-    if (timeTab !== 'all') return due;
-    return effectiveGrouped
-      ? [...mitList, ...displayGroups.flatMap((group) => [...group.overdue, ...group.due]), ...eveningTasks]
-      : scheduledList;
-  }, [timeTab, due, effectiveGrouped, mitList, displayGroups, eveningTasks, scheduledList]);
+  const scheduledList = useMemo(() => grouped ? [] : arrangeToday(due, arrangement),
+    [grouped, due, arrangement]);
+  const nowOrdered = useMemo(() => grouped
+    ? [...dayMit, ...dayGroups.flatMap((group) => [...group.overdue, ...group.due]), ...dayEvening]
+    : scheduledList, [grouped, dayMit, dayGroups, dayEvening, scheduledList]);
   const nowTask = useMemo(
-    () => pickNowTask(due, timeTab === 'all' ? mitTasks : dayMitTasks, nowMinutes, nowOrdered, chain),
-    [due, timeTab, mitTasks, dayMitTasks, nowMinutes, nowOrdered, chain],
+    () => pickNowTask(due, mitTasks, nowMinutes, nowOrdered, chain),
+    [due, mitTasks, nowMinutes, nowOrdered, chain],
   );
   // 지금 belongs to today only.
   const availableTask = condensed && (run.active || (nowTask && !canCueTask(nowTask, { now, chain, evening: eveningSet })))
@@ -454,11 +443,11 @@ export default function Today() {
     [isToday, availableTask, nowMinutes, effectiveMitIds, chain]);
 
   // Change presentation only. Cursor, AI screen context, drag and multi-select all use the same visible order.
-  const defaultSchedule = !phone && isToday && !effectiveGrouped && sort === 'schedule' && timeTab === 'all';
-  const todayList = useMemo(() => defaultSchedule ? leadSchedule(scheduledList, nowTask, arrangement) : scheduledList,
+  const defaultSchedule = !phone && isToday && !grouped && sort === 'schedule';
+  const dayList = useMemo(() => defaultSchedule ? leadSchedule(scheduledList, nowTask, arrangement) : scheduledList,
     [defaultSchedule, scheduledList, nowTask, arrangement]);
-  const preferred = useMemo(() => badge ?? (isToday && availableTask && timeTab === 'all'
-    ? { id: availableTask.id, label: '다음' as const } : null), [badge, isToday, availableTask, timeTab]);
+  const preferred = useMemo(() => badge ?? (isToday && availableTask
+    ? { id: availableTask.id, label: '다음' as const } : null), [badge, isToday, availableTask]);
 
   // On phones the folded count stays beside today's progress. Planning actions belong with the expanded rows.
   const foldedPast = foldedGroups.has('overdue-rows');
@@ -474,24 +463,39 @@ export default function Today() {
     if (foldedPast || overdueOpen) toggleTodayGroupFold('overdue-rows', todayIso);
   };
 
-  // The flat list: today's tasks and (오늘 화면 습관 표시 = 할 일 목록) its habits, one sortable order. Selection shows the
-  // tasks alone.
-  const todayEntries = useMemo(
-    () => effectiveGrouped ? [] : arrangeTodayEntries(todayList, selecting ? NO_HABITS : slotListHabits, manual ? savedOrder : null, links),
-    [effectiveGrouped, todayList, selecting, slotListHabits, manual, savedOrder, links],
+  const dayEntries = useMemo(
+    () => grouped ? [] : arrangeTodayEntries(dayList, selecting ? NO_HABITS : listHabits, manual ? savedOrder : null, links),
+    [grouped, dayList, selecting, listHabits, manual, savedOrder, links],
   );
-  const cue = useMemo(() => condensed && isToday && !selecting && !effectiveGrouped ? listCue(todayEntries, {
+  const cue = useMemo(() => condensed && isToday && !selecting && !grouped ? listCue(dayEntries, {
     preferred, manual, run, now, chain, evening: eveningSet, statuses: habitStatus,
     groups: habitGroupMap, meta: habitMeta, dates: habitDates, details: habitDetails, startOfWeek: prefs.startOfWeek,
-  }) : null, [condensed, isToday, selecting, effectiveGrouped, todayEntries, preferred, manual, run, now, chain,
+  }) : null, [condensed, isToday, selecting, grouped, dayEntries, preferred, manual, run, now, chain,
     eveningSet, habitStatus, habitGroupMap, habitMeta, habitDates, habitDetails, prefs.startOfWeek]);
   const leadBadge = !condensed ? preferred : cue?.kind === 'task' ? cue : null;
 
+  // Filter after arranging and choosing the cue so a hidden row keeps its place and its badge.
+  const { mitList, displayGroups, eveningTasks, todayList, todayEntries } = useMemo(() => {
+    if (timeTab === 'all') {
+      return { mitList: dayMit, displayGroups: dayGroups, eveningTasks: dayEvening, todayList: dayList, todayEntries: dayEntries };
+    }
+    const tasks = new Set(slotDue);
+    const habits = new Set(slotListHabits);
+    const inSlot = (task: Task) => tasks.has(task);
+    return {
+      mitList: dayMit.filter(inSlot),
+      displayGroups: dayGroups.map(group => ({ ...group, due: group.due.filter(inSlot) })).filter(group => group.due.length),
+      eveningTasks: dayEvening.filter(inSlot),
+      todayList: dayList.filter(inSlot),
+      todayEntries: dayEntries.filter(entry => entry.kind === 'task' ? inSlot(entry.task) : habits.has(entry.habit)),
+    };
+  }, [timeTab, slotDue, slotListHabits, dayMit, dayGroups, dayEvening, dayList, dayEntries]);
+
   // Every row of the list view in the order it is shown, folded groups included (a drop saves the whole order).
-  const shownOrder = useMemo(() => effectiveGrouped
+  const shownOrder = useMemo(() => grouped
     ? [...slotOverdue, ...mitList, ...displayGroups.flatMap((group) => [...group.overdue, ...group.due]), ...eveningTasks].map(taskId)
     : [...slotOverdue.map(taskId), ...todayEntries.map((entry) => entry.key)],
-  [effectiveGrouped, slotOverdue, mitList, displayGroups, eveningTasks, todayEntries]);
+  [grouped, slotOverdue, mitList, displayGroups, eveningTasks, todayEntries]);
 
   // A drop saves the order of every row on screen and switches to 직접 정렬, which then shows exactly that order. Open
   // tasks of other days keep their saved places (one order serves every day).
@@ -533,12 +537,12 @@ export default function Today() {
   const visibleListTasks = useMemo(() => {
     if (mainView !== 'list') return [];
     const past = selecting || overdueOpen ? slotOverdue : [];
-    if (!effectiveGrouped) return [...past, ...todayList];
+    if (!grouped) return [...past, ...todayList];
     const daytime = displayGroups.flatMap((group) => (
       !selecting && foldedGroups.has(group.key) ? [] : [...group.overdue, ...group.due]
     ));
     return [...past, ...mitList, ...daytime, ...eveningTasks];
-  }, [mainView, slotOverdue, overdueOpen, effectiveGrouped, todayList, eveningTasks, displayGroups, selecting, foldedGroups, mitList]);
+  }, [mainView, slotOverdue, overdueOpen, grouped, todayList, eveningTasks, displayGroups, selecting, foldedGroups, mitList]);
 
   const cursor = useListCursor(visibleListTasks, taskId, {
     enabled: isFocused && mainView === 'list',
@@ -777,25 +781,9 @@ export default function Today() {
   ) : null;
 
   const slotTitle = timeTab === 'morning' ? '오전' : timeTab === 'afternoon' ? '오후' : timeTab === 'evening' ? '저녁' : undefined;
-  const slotCardCount = todayList.length;
-  const hideSlotHeading = phone && !!slotTitle;
-  const filteredHabitTime = phone && timeTab !== 'all' ? timeTab : undefined;
-  const hideDayHeading = hideSlotHeading || (!slotTitle && !selecting && (condensed || todayEntries[0]?.key === leadBadge?.id));
-  const slotQuickAddAction = !phone && slotTitle && !selecting ? (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${slotTitle}에 할 일 추가`}
-      hitSlop={8}
-      onPress={() => {
-        haptic.tap();
-        quickAdd.open(slotDefaults);
-      }}
-      style={({ pressed }) => [styles.slotAddBtn, { opacity: pressed ? 0.6 : 1 }]}>
-      <Icon name="plus" size={16} color={colors.textFaint} />
-    </Pressable>
-  ) : undefined;
-
-  const listCount = effectiveGrouped
+  const hideDayHeading = !selecting && (condensed || dayEntries[0]?.key === leadBadge?.id);
+  const showTaskHeading = !hideDayHeading && !listHabits.length && dayList.length > 0;
+  const listCount = grouped
     ? mitList.length + displayGroups.length + eveningTasks.length
     : todayList.length;
   const showListHabits = !selecting && slotListHabits.length > 0;
@@ -847,7 +835,7 @@ export default function Today() {
             entering={reduced || (isToday && !picked) ? undefined : (direction > 0 ? DAY_SLIDE_RIGHT : DAY_SLIDE_LEFT)}>
             {top}
             {habitsPosition === 'top' ? <TodayHabits habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
-            {effectiveGrouped && !emptyLine ? (
+            {grouped && !emptyLine ? (
               <>
                 {mitList.length ? (
                   <SectionCard style={taskSectionStyle}>
@@ -863,18 +851,15 @@ export default function Today() {
                     onOrderChange={reorderToday} badge={badge} condensed={condensed} />
                 ) : null}
                 {eveningTasks.length ? (
-                  <SectionCard style={taskSectionStyle} title={phone && timeTab === 'evening' ? undefined : '저녁'} titleTone="faint">
+                  <SectionCard style={taskSectionStyle} title="저녁" titleTone="faint">
                     <TaskRows
                       model={dayModel} onOrderChange={reorderToday} tasks={eveningTasks} variant="today" hideDate={!isToday} badge={badge}
                       selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                   </SectionCard>
                 ) : null}
                 {showListHabits ? (
-                  <SectionCard style={listCardStyle}
-                    title={!hideSlotHeading && slotTitle && !mitList.length && !displayGroups.length ? slotTitle : undefined}
-                    count={!hideSlotHeading && slotTitle && !mitList.length && !displayGroups.length ? slotListHabits.length : undefined}
-                    action={slotTitle && !mitList.length && !displayGroups.length ? slotQuickAddAction : undefined}>
-                    <TodayHabits habits={slotListHabits} details={habitDetails} dates={habitDates} asList filteredTime={filteredHabitTime} readOnly={habitsReadOnly} />
+                  <SectionCard style={listCardStyle}>
+                    <TodayHabits habits={slotListHabits} dayHabits={listHabits} details={habitDetails} dates={habitDates} asList readOnly={habitsReadOnly} />
                   </SectionCard>
                 ) : null}
               </>
@@ -886,10 +871,9 @@ export default function Today() {
               }} />
             ) : !todayEntries.length ? null : (
               // Show a local count separately from overdue tasks and habit progress.
-              // On phones the selected time tab and its + already identify the slot.
-              <SectionCard style={taskSectionStyle} title={hideDayHeading ? undefined : slotTitle ?? (slotCardCount && !slotListHabits.length ? dayLabel + ' 할 일' : undefined)}
-                count={!hideDayHeading && (slotTitle || !slotListHabits.length) ? slotCardCount || undefined : undefined} action={slotQuickAddAction}>
-                {selecting || !slotListHabits.length ? (
+              <SectionCard style={taskSectionStyle} title={showTaskHeading ? dayLabel + ' 할 일' : undefined}
+                count={showTaskHeading ? todayList.length : undefined}>
+                {selecting || !listHabits.length ? (
                   <TaskRows
                     model={dayModel} tasks={todayList} variant="today" hideDate={!isToday} badge={leadBadge}
                     selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId}
@@ -897,7 +881,7 @@ export default function Today() {
                 ) : (
                   // Tasks and habit rows in one order: hold and drag moves any of them among the others.
                   <TodayList
-                    habitsReadOnly={habitsReadOnly} filteredHabitTime={filteredHabitTime} hideDate={!isToday} entries={todayEntries} model={dayModel}
+                    habitsReadOnly={habitsReadOnly} dayHabits={listHabits} hideDate={!isToday} entries={todayEntries} model={dayModel}
                     habitDetails={habitDetails} habitDates={habitDates}
                     compact={condensed} habitCue={cue?.kind === 'habit' ? cue : undefined}
                     activeStepId={condensed && isToday && run.active ? run.id : undefined}
@@ -999,7 +983,7 @@ export default function Today() {
               return habitRemaining(habit, habitMeta[habit.id], habitDetails.get(habit.id)?.logs ?? [], on,
                 kindOf(on), activeDayKindIds, prefs.startOfWeek);
             }).length : 0}
-            next={condensed && !effectiveGrouped ? (leadBadge && byId.get(leadBadge.id)) ?? null : availableTask}
+            next={condensed && !grouped ? (leadBadge && byId.get(leadBadge.id)) ?? null : availableTask}
             close={() => setOverview(false)} plan={() => openPlanning(overdue.length ? 'overdue' : 'suggest')} />
         ) : null}
       </Sheet>
@@ -1063,5 +1047,4 @@ const styles = StyleSheet.create({
   phoneCards: { gap: 6 },
   phoneListCard: { marginHorizontal: space.sm, paddingBottom: 6 },
   overdueAbove: { marginBottom: CARD_GAP },
-  slotAddBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginRight: -space.sm },
 });
