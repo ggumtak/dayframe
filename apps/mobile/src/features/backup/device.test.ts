@@ -68,6 +68,33 @@ test('every transferable store round-trips, including sparse legacy rows with no
   assert.deepEqual(mergeDevice(device, clean), {});
 });
 
+test('rewrite backups round-trip a standalone line and restore missing lines once without replacing local writing', () => {
+  const happiness = { text: '따뜻한 물', updatedAt: day };
+  const entry = { original: '원문', rewrite: '한 줄' };
+  const file = (item: object) => ({ [rewriteKey]: json({ [day]: item }) });
+  const only = file({ date: day, deletedIds: [], happiness });
+  assert.deepEqual(sanitizeDevice(only), only);
+  assert.deepEqual(mergeDevice({}, only), only);
+  for (const [current, incoming] of [
+    [file(entry), only], [only, file(entry)], [file(entry), file({ ...entry, happiness })],
+    [file({ ...entry, happiness }), file({ ...entry, rewrite: '다른 글' })],
+  ]) {
+    const restored = mergeDevice(current, incoming);
+    const row = JSON.parse(restored[rewriteKey])[day];
+    assert.deepEqual(row.happiness, happiness);
+    assert.equal(row.rewrite, entry.rewrite);
+    assert.equal(row.more, undefined);
+    assert.deepEqual(mergeDevice(restored, incoming), {});
+  }
+  assert.deepEqual(mergeDevice(file({ ...entry, happiness }), file(entry)), {});
+  const cleared = file({ ...entry, happiness: { text: '', updatedAt: day } });
+  const restored = mergeDevice(cleared, only);
+  const line = JSON.parse(restored[rewriteKey])[day].happiness;
+  assert.equal(line.text, happiness.text);
+  assert.ok(Date.parse(line.updatedAt) > Date.parse(day));
+  assert.deepEqual(mergeDevice(restored, only), {});
+});
+
 test('rewrite transfer filters bad days and private extras, retains whole pairs, and is additive on retry', () => {
   const other = { original: '파일 원문', rewrite: '파일 한 줄' };
   const early = '2026-12-10';

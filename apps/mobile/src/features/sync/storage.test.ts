@@ -209,6 +209,42 @@ test('two device stores converge after migration, offline edits, deletion, and s
     await sync(a);
     assert.deepEqual((await rewrites(a))[day], { ...edited, deletedIds: [firstLine.id] });
     assert.deepEqual(await rewrites(a), await rewrites(b));
+
+    const before = (await rewrites(a))[day];
+    const earlier = { text: '산책', updatedAt: day + 'T13:00:00Z' };
+    const newer = { text: '따뜻한 물', updatedAt: day + 'T14:00:00Z' };
+    await writeDay(a, { ...before, happiness: newer });
+    await writeDay(b, { ...before, happiness: earlier });
+    await sync(a);
+    await sync(b);
+    await sync(a);
+    assert.deepEqual((await rewrites(b))[day], { ...before, happiness: newer });
+    assert.deepEqual(await rewrites(a), await rewrites(b));
+
+    const oldClient = { ...before, rewrite: '기준을 모르는 버전의 수정' };
+    await writeDay(a, oldClient);
+    await a.detachRecords('owner');
+    await a.bindRecords('owner', null);
+    await sync(a);
+    await sync(b);
+    assert.deepEqual((await rewrites(b))[day], { ...oldClient, happiness: newer });
+    const cleared = { text: '', updatedAt: day + 'T15:00:00Z' };
+    await writeDay(a, { ...oldClient, happiness: cleared });
+    await writeDay(b, { ...oldClient, happiness: newer, rewrite: '고친 글' });
+    await sync(b);
+    await sync(a);
+    await sync(b);
+    assert.deepEqual((await rewrites(a))[day], { ...oldClient, happiness: cleared, rewrite: '고친 글' });
+    assert.deepEqual(await rewrites(a), await rewrites(b));
+
+    const only = { date: past, deletedIds: [], happiness: newer };
+    await a.recordStorage.setItem(rewriteKey, JSON.stringify({ ...await rewrites(a), [past]: only }));
+    await sync(a);
+    await sync(b);
+    assert.deepEqual((await rewrites(b))[past], only);
+    await writeDay(b, (await rewrites(b))[day]); // Old build omits the line-only date.
+    await sync(b);
+    assert.deepEqual((await rewrites(b))[past], only);
   } finally { hooks.deregister(); }
 });
 

@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Keyboard, Platform, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 
 import { Button, Chip, IconButton, Txt } from '@/components/ui';
@@ -7,7 +7,8 @@ import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
 import { DIARY_EDITOR_LINE_HEIGHT, MAX_DIARY_CHARS } from './model';
-import { addRewriteStarter, REWRITE_STARTERS, type RewriteAction, type RewriteEntry } from './rewrite';
+import { addRewriteStarter, GRATITUDE_QUESTIONS, REWRITE_STARTERS, type RewriteAction, type RewriteEntry } from './rewrite';
+import { RedactionSweep } from './RewriteCover';
 import { saveRewrite } from './rewriteStore';
 import { useWritingInput } from './useWritingInput';
 
@@ -16,14 +17,16 @@ export type RewriteEditorActions = { flush: () => void; discard: () => void };
 const LIMIT_MESSAGE = '한 번에 50,000자까지 쓸 수 있어요.';
 
 /** Keyed by day and side of the cover. The original native input is removed before writing over it. */
-export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onMenu, onFinish, onCloseEdit }: {
+export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, outgoingDraft, endSweep, onMenu, onFinish, onCloseEdit }: {
   date: string;
   entry?: RewriteEntry;
   autoFocus: boolean;
   actions: RefObject<RewriteEditorActions | null>;
-  onReveal: () => void;
+  originalRow: ReactNode;
+  outgoingDraft?: string;
+  endSweep: () => void;
   onMenu?: () => void;
-  onFinish: (action: 'cover' | 'save') => void;
+  onFinish: (action: 'cover' | 'save', coveredEntry?: RewriteEntry) => void;
   onCloseEdit: () => void;
 }) {
   const { colors } = useTheme();
@@ -33,6 +36,8 @@ export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onMen
   const stored = entry?.draft ?? entry?.rewrite ?? '';
   const { inputProps, typedText, replaceText } = useWritingInput(stored);
   const [canSubmit, setCanSubmit] = useState(!!stored.trim());
+  const questionIndex = useRef(0);
+  const [hint, setHint] = useState('');
   const [owner] = useState(claimedAccountId);
   const input = useRef<TextInputInstance>(null);
   const base = useRef(entry ?? null);
@@ -70,6 +75,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onMen
   }, [entry, replaceText, stored]);
 
   function change(text: string) {
+    endSweep();
     if (text.length >= MAX_DIARY_CHARS && draft.current.length < MAX_DIARY_CHARS) {
       showToast(LIMIT_MESSAGE, { tone: 'error' });
     }
@@ -81,6 +87,10 @@ export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onMen
   }
 
   function insert(text: string) {
+    if (text === REWRITE_STARTERS[0].text) {
+      setHint(GRATITUDE_QUESTIONS[questionIndex.current]);
+      questionIndex.current = (questionIndex.current + 1) % GRATITUDE_QUESTIONS.length;
+    } else setHint('');
     const next = addRewriteStarter(draft.current, text);
     if (next === null) {
       showToast(LIMIT_MESSAGE, { tone: 'error' });
@@ -110,7 +120,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onMen
     const action = covered ? 'save' : 'cover';
     commit(action);
     if (covered) Keyboard.dismiss();
-    onFinish(action);
+    onFinish(action, !covered && base.current?.original === draft.current ? base.current : undefined);
   }
 
   const label = covered ? '다시 쓴 글' : '솔직한 마음';
@@ -118,24 +128,33 @@ export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onMen
     <>
       <View style={styles.heading}>
         <Txt variant="section">{covered ? '다르게 보면' : '있는 그대로'}</Txt>
-        <View style={styles.tools}>
-          {covered ? <Chip label="원문 보기" icon="eye" onPress={onReveal} /> : null}
-          {onMenu ? <IconButton name="more-horizontal" label="초안 더 보기" size={18} color={colors.textMuted}
-            onPress={onMenu} /> : null}
-        </View>
+        {onMenu ? <IconButton name="more-horizontal" label="초안 더 보기" size={18} color={colors.textMuted}
+          onPress={onMenu} /> : null}
       </View>
-      <TextInput ref={input} {...inputProps} autoFocus={autoFocus} onChangeText={change} onBlur={flush}
-        placeholder={covered ? '좋은 쪽으로 한 줄' : '속상했던 일이나 마음 한 줄'}
-        accessibilityLabel={label} multiline textAlignVertical="top" maxLength={MAX_DIARY_CHARS}
-        autoCorrect={false} spellCheck={false} autoComplete="off" importantForAutofill="no"
-        cursorColor={covered ? colors.onRedaction : colors.accent}
-        placeholderTextColor={covered ? colors.redactionHint : colors.textMuted}
-        style={[styles.editor, {
-          height: Math.max(120, Math.min(180, height * 0.18), fontScale * DIARY_EDITOR_LINE_HEIGHT * 3 + space.lg),
-          backgroundColor: covered ? colors.redaction : colors.surfaceMuted,
-          color: covered ? colors.onRedaction : colors.text,
-          borderColor: covered ? colors.control : colors.surfaceMuted,
-        }]} />
+      <View>
+        <TextInput ref={input} {...inputProps} autoFocus={autoFocus} onChangeText={change} onBlur={flush}
+          placeholder={covered ? '좋은 쪽으로 한 줄' : '속상했던 일이나 마음 한 줄'}
+          accessibilityLabel={label} multiline textAlignVertical="top" maxLength={MAX_DIARY_CHARS}
+          autoCorrect={false} spellCheck={false} autoComplete="off" importantForAutofill="no"
+          cursorColor={covered ? colors.onRedaction : colors.accent}
+          placeholderTextColor={covered ? colors.redactionHint : colors.textMuted}
+          style={[styles.editor, {
+            height: Math.max(120, Math.min(180, height * 0.18), fontScale * DIARY_EDITOR_LINE_HEIGHT * 3 + space.lg),
+            backgroundColor: covered ? colors.redaction : colors.surfaceMuted,
+            color: covered ? colors.onRedaction : colors.text,
+            borderColor: covered ? colors.control : colors.surfaceMuted,
+          }]} />
+        {/* Only the just-submitted draft participates in the sweep. No hidden text stays mounted. */}
+        {outgoingDraft ? (
+          <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+            aria-hidden style={[StyleSheet.absoluteFill, styles.transition, { backgroundColor: colors.surfaceMuted }]}>
+            <Txt style={[styles.editor, { borderColor: colors.surfaceMuted }]}>{outgoingDraft}</Txt>
+            <RedactionSweep covering onEnd={endSweep} />
+          </View>
+        ) : null}
+      </View>
+      {hint ? <Txt variant="small" tone="muted">{hint}</Txt> : null}
+      {originalRow}
       {covered ? (
         <View style={styles.starters}>
           {REWRITE_STARTERS.map(({ label, text }) => (
@@ -152,7 +171,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onMen
 
 const styles = StyleSheet.create({
   heading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: space.sm, minHeight: 34 },
-  tools: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  transition: { borderRadius: radius.md, overflow: 'hidden' },
   editor: { ...type.body, lineHeight: DIARY_EDITOR_LINE_HEIGHT, borderRadius: radius.md, borderWidth: 1, padding: space.md },
   starters: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   starter: { minHeight: 38 },

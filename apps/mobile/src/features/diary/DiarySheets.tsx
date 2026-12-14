@@ -37,6 +37,7 @@ type SearchProps = {
   today: PlainDate;
   kind: '일기' | '우정잉 일기';
   autoFocus?: boolean;
+  archiveLine?: (date: string) => string | undefined;
   search: (query: string) => { date: string; content: string; id?: string }[];
   onSelect: (date: string, id?: string) => void;
 };
@@ -49,7 +50,7 @@ export function DiarySearchSheet({ visible, onClose, ...props }: SearchProps & {
   );
 }
 
-function DiarySearch({ today, kind, autoFocus = true, search, onSelect }: SearchProps) {
+function DiarySearch({ today, kind, autoFocus = true, archiveLine, search, onSelect }: SearchProps) {
   const { colors } = useTheme();
   const { height } = useWindowDimensions();
   const [query, setQuery] = useState('');
@@ -72,9 +73,10 @@ function DiarySearch({ today, kind, autoFocus = true, search, onSelect }: Search
         style={{ maxHeight: Math.min(480, Math.round(height * (autoFocus ? 0.45 : 0.6))), flexGrow: 0 }}
         ItemSeparatorComponent={() => <Divider />}
         ListEmptyComponent={<EmptyState icon="book-open" title={query.trim() ? noMatch : empty} />}
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           const date = parsePlainDate(item.date);
           const label = date ? formatDiaryStreamDate(date, today) : item.date;
+          const line = !query.trim() && item.date !== results[index - 1]?.date ? archiveLine?.(item.date) : undefined;
           const snippet = extractDiarySearchSnippet(item.content, query);
           return (
             <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${kind} 열기`}
@@ -82,6 +84,7 @@ function DiarySearch({ today, kind, autoFocus = true, search, onSelect }: Search
               onPress={() => onSelect(item.date, item.id)}
               style={({ pressed }) => [styles.result, pressed && { backgroundColor: colors.surfaceMuted }]}>
               <Txt variant="metaStrong" tone="accent" tabular>{label}</Txt>
+              {line ? <Txt variant="small" tone="muted">{line}</Txt> : null}
               <Txt variant="small" numberOfLines={3} style={{ lineHeight: 20 }}>
                 {snippet.before}
                 {snippet.match ? (

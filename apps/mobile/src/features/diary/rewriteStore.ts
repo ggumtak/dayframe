@@ -9,7 +9,7 @@ import { showToast } from '@/lib/toast';
 import { serializeDiaryMap } from './model';
 import {
   deleteRewrite, importRewriteDay, mergeRewriteMaps, parseRewriteMap, type RewriteAction, type RewriteEntry,
-  rewriteEntries, rewriteId, type RewriteMap, rewriteStatus, selectRewriteVersion, writeRewrite,
+  rewriteEntries, rewriteId, type RewriteMap, rewriteStatus, selectRewriteVersion, writeHappiness, writeRewrite,
 } from './rewrite';
 
 export const rewrites = createLocalStore<RewriteMap>({
@@ -60,4 +60,20 @@ export function chooseRewrite(date: string, id: string, index: number) {
 
 export function removeRewrite(date: string, id?: string) {
   rewrites.set(map => deleteRewrite(map, date, id));
+}
+
+export function saveHappiness(date: string, text: string) {
+  const before = rewrites.get()[date]?.happiness;
+  rewrites.set(map => writeHappiness(map, date, text, new Date().toISOString()));
+  const after = rewrites.get()[date]?.happiness;
+  if (!before?.text || after?.text !== '') return;
+  const owner = claimedAccountId();
+  showToast('행복 기준을 지웠어요.', {
+    actionLabel: '실행 취소',
+    onAction: () => {
+      if (owner !== claimedAccountId()) return;
+      rewrites.set(map => map[date]?.happiness === after
+        ? writeHappiness(map, date, before.text, new Date().toISOString()) : map);
+    },
+  });
 }

@@ -99,8 +99,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **기록** uses `생각일기 · 실수노트 · 깨달음 · 우정잉 일기 · 버킷리스트`. The strip scrolls horizontally when needed.
   버킷리스트 uses the 기록 app bar and keeps wishes in the chosen order. 우정잉 일기 replaces the original editor with a black
   cover (`redaction`) and light writing (`onRedaction`). Only saved rewrites appear in search and count in the last
-  seven days. 원문 보기 reveals the original for one visit.
-  우정잉 일기는 하루에 여러 편을 쓴 순서대로 보여 준다.
+  seven days. 우정잉 일기는 하루에 여러 편을 쓴 순서대로 보여 주며, 원문은 글마다 그 자리에서 열고 날짜나 화면을 벗어나면 다시 가린다.
+  고마웠던 건은 짧은 질문을 곁들이고, 오늘의 행복 기준은 글 수와 별개로 날짜마다 한 줄을 자동 저장한다.
   실수노트 links to the most recent unfinished review from the previous eight weeks.
   이번 주 메모 belongs to the selected Sun–Sat week, 지난 메모 folds earlier notes, and each one-line AI summary opens 원문.
 - **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · 에일리 · ⋯) → meta line (checkbox ·

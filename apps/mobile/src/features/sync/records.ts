@@ -217,9 +217,11 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
     }
   }
   if (key.startsWith(rewriteKey + '/')) {
+    const date = key.slice(rewriteKey.length + 1);
+    const prior = parseRewriteDay(date, base);
     // Only legacy clients erase a whole row. They cannot confirm deletion of
-    // entries they never saw, or retire tombstones from a newer build.
-    if (local === null || remote === null) {
+    // entries or a happiness line they never saw, or retire tombstones.
+    if (!prior?.happiness && (local === null || remote === null)) {
       if (obj(base) && (Array.isArray(base.more) || Array.isArray(base.deletedIds))) {
         return local ?? remote ?? base;
       }
@@ -227,15 +229,15 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
       if (same(remote, base)) return local;
       return local ?? remote;
     }
-    const date = key.slice(rewriteKey.length + 1);
-    const here = parseRewriteDay(date, local);
-    const there = parseRewriteDay(date, remote);
-    const prior = parseRewriteDay(date, base);
+    // Older parsers can also drop a line-only day from the map entirely.
+    const fallback = prior?.happiness ? prior : null;
+    const here = parseRewriteDay(date, local) ?? fallback;
+    const there = parseRewriteDay(date, remote) ?? fallback;
     if (!here || !there) return here ? local : there ? remote : base;
     const merged = mergeRewriteDays(here, there, prior ?? undefined);
     // Keep unmodified legacy rows byte-for-byte, including missing timestamps.
-    if (same(merged, there)) return remote;
-    if (same(merged, here)) return local;
+    if (there !== fallback && same(merged, there)) return remote;
+    if (here !== fallback && same(merged, here)) return local;
     return merged;
   }
   if (key === 'dayframe-day-type-v1' && obj(local) && obj(remote)) {

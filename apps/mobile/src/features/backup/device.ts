@@ -271,8 +271,9 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
         if (!same(here, combined)) {
           // Preserve unknown local fields and absent legacy timestamps on an unchanged first entry.
           if ('original' in here && 'original' in combined && here.id === combined.id) {
-            const { more, otherVersions, deletedIds } = combined;
-            merged[id] = { ...prior, ...(more && { more }), ...(otherVersions && { otherVersions }), ...(deletedIds && { deletedIds }) };
+            const { more, otherVersions, deletedIds, happiness } = combined;
+            merged[id] = { ...prior, ...(more && { more }), ...(otherVersions && { otherVersions }),
+              ...(deletedIds && { deletedIds }), ...(happiness && { happiness }) };
           } else merged[id] = combined;
         }
       }

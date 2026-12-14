@@ -40,6 +40,33 @@ test('rewrites travel per day separately from thoughts, preserve pairs on confli
   assert.deepEqual(unpack(rewriteKey, pack(rewriteKey, { [row]: null })), {});
 });
 
+test('a rewrite line merges by its own clock across entry edits, clears and legacy overwrites', () => {
+  const row = rewriteKey + '/' + date;
+  const first = { date, id: 'one', original: '원문', rewrite: '한 줄', createdAt: date, updatedAt: date };
+  const second = { ...first, id: 'two', createdAt: date + 'T02:00:00Z' };
+  const line = (text: string, time: number) => ({ text, updatedAt: new Date(time).toISOString() });
+  const base = { ...first, happiness: line('기준', 1) };
+  const phone = { ...first, happiness: line('산책', 3) };
+  const tablet = { ...first, happiness: line('낮잠', 2) };
+  const clear = { ...first, happiness: line('', 4) };
+  const edited = { ...base, rewrite: '수정', more: [second] };
+  const legacy = { ...first, rewrite: '구버전' };
+  const tied = { ...first, happiness: line('잠', 1) };
+  for (const [left, right, expected] of [
+    [phone, tablet, phone], [phone, clear, clear], [base, clear, clear], [base, tied, tied],
+    [edited, phone, { ...edited, happiness: phone.happiness }],
+    [base, legacy, { ...legacy, happiness: base.happiness }],
+    [legacy, legacy, { ...legacy, happiness: base.happiness }],
+    [null, base, base], [null, legacy, { ...legacy, happiness: base.happiness }],
+  ]) {
+    assert.deepEqual(mergeRecord(row, base, left, right), expected);
+    assert.deepEqual(mergeRecord(row, base, right, left), expected);
+  }
+  const only = { date, deletedIds: [], happiness: phone.happiness };
+  assert.deepEqual(mergeRecord(row, only, null, null), only);
+  assert.deepEqual(unpack(rewriteKey, pack(rewriteKey, { [row]: only })), { [row]: only });
+});
+
 test('legacy diaries migrate individually and a concurrent edit preserves both full texts', () => {
   const a = '가'.repeat(50_000), b = '나'.repeat(50_000);
   const records = unpack(diaryKey, JSON.stringify({ [date]: entry(a) }));
