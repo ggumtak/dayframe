@@ -1,3 +1,5 @@
+import type { Temporal } from '@js-temporal/polyfill';
+
 import { MAX_DIARY_CHARS, parsePlainDate } from './model.ts';
 
 // Until cover, only the draft exists. Covering moves it into original, which
@@ -18,6 +20,10 @@ export type RewriteEntry = RewriteVersion & {
 
 export type RewriteMap = Record<string, RewriteEntry>;
 export type RewriteAction = 'draft' | 'cover' | 'save';
+
+function sameVersion(a: RewriteVersion, b: RewriteVersion) {
+  return a.original === b.original && a.rewrite === b.rewrite && a.draft === b.draft;
+}
 
 export const REWRITE_STARTERS = [
   { label: '고마웠던 건', text: '그래도 고마웠던 건 ' },
@@ -87,11 +93,15 @@ export function parseRewriteMap(raw: string): RewriteMap {
   return result;
 }
 
+/** File imports are additive. Keep the local selection, even if it is still a draft. */
+export function appendRewriteVersions(main: RewriteEntry, other: RewriteEntry): RewriteEntry {
+  return withVersions(main, [...(main.otherVersions ?? []), other, ...(other.otherVersions ?? [])]);
+}
+
 /** Keep whole pairs. A late draft can't uncover a covered day or displace a finished line. */
 export function mergeRewriteEntries(local: RewriteEntry, incoming: RewriteEntry): RewriteEntry {
   const stage = (item: RewriteEntry) => item.rewrite ? 2 : item.original ? 1 : 0;
-  const [main, other] = stage(local) >= stage(incoming) ? [local, incoming] : [incoming, local];
-  return withVersions(main, [...(main.otherVersions ?? []), other, ...(other.otherVersions ?? [])]);
+  return stage(local) >= stage(incoming) ? appendRewriteVersions(local, incoming) : appendRewriteVersions(incoming, local);
 }
 
 export function mergeRewriteMaps(stored: RewriteMap, current: RewriteMap): RewriteMap {
@@ -113,17 +123,25 @@ export function writeRewrite(
   const rewrite = base?.rewrite ?? '';
   if (action === 'cover' && original) return map;
   if (action === 'save' && !original) return map;
-  if (!text.trim() && (action !== 'draft' || !original)) return map;
+  if (!text.trim()) {
+    if (action !== 'draft') return map;
+    if (!original) {
+      // Only the uncommitted draft can be cleared by editing. The store offers undo.
+      return prior && base && sameVersion(prior, base) && !prior.otherVersions ? deleteRewrite(map, date) : map;
+    }
+  }
   const next = version({
     original: action === 'cover' ? text : original,
     rewrite: action === 'save' ? text : rewrite,
     draft: action === 'draft' ? text : undefined,
   });
   if (!next) return map;
-  if (base && base.original === next.original && base.rewrite === next.rewrite && base.draft === next.draft) return map;
+  if (base && sameVersion(base, next)) return map;
   const entry: RewriteEntry = { date, ...next, createdAt: base?.createdAt ?? now, updatedAt: now };
-  const result = base?.otherVersions ? withVersions(entry, base.otherVersions) : entry;
-  return { ...map, [date]: prior && prior !== base ? mergeRewriteEntries(result, prior) : result };
+  const conflict = prior && (!base || !sameVersion(prior, base));
+  const others = conflict ? base?.otherVersions : prior?.otherVersions;
+  const result = others ? withVersions(entry, others) : entry;
+  return { ...map, [date]: conflict ? mergeRewriteEntries(result, prior) : result };
 }
 
 /** Swap, don't discard, when resolving an offline conflict. */
@@ -144,10 +162,19 @@ export function deleteRewrite(map: RewriteMap, date: string): RewriteMap {
 }
 
 /** Deliberately narrow output for calendar, history and search. Never fall back to the original or a draft. */
-export function savedRewrites(map: RewriteMap, query = ''): { date: string; text: string }[] {
+export function savedRewrites(map: RewriteMap, query = ''): { date: string; content: string }[] {
   const needle = query.trim().toLowerCase();
   return Object.keys(map).sort().reverse().flatMap(date => {
     const text = map[date].rewrite;
-    return text && (!needle || date.includes(needle) || text.toLowerCase().includes(needle)) ? [{ date, text }] : [];
+    return text && (!needle || date.includes(needle) || text.toLowerCase().includes(needle)) ? [{ date, content: text }] : [];
+  });
+}
+
+/** A rolling week ending on the app's logical today, independent of which day is open. */
+export function rewriteWeek(map: RewriteMap, today: Temporal.PlainDate) {
+  return Array.from({ length: 7 }, (_, i) => {
+    const date = today.subtract({ days: 6 - i });
+    const key = date.toString();
+    return { date, key, done: !!map[key]?.rewrite, pending: !!map[key] && !map[key].rewrite };
   });
 }

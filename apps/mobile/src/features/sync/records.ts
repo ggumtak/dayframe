@@ -182,6 +182,16 @@ function mergePomodoroProgress(base: Json, local: Obj, remote: Obj): Obj {
 }
 
 export function mergeRecord(key: string, base: Json, local: Json, remote: Json): Json {
+  if (key.startsWith(rewriteKey + '/') && local !== null && remote !== null && !same(local, remote)) {
+    // Validate before the unchanged-side shortcut. A corrupt row is not a deletion.
+    const date = key.slice(rewriteKey.length + 1);
+    const here = parseRewriteEntry(date, local);
+    const there = parseRewriteEntry(date, remote);
+    if (!here) return remote;
+    if (!there || same(remote, base)) return local;
+    if (same(local, base)) return remote;
+    return mergeRewriteEntries(here, there);
+  }
   if (key === 'dayframe-day-type-v1' && obj(local) && obj(remote)) {
     // Check legacy overwrite protection BEFORE the `same(local, base)` shortcut, because a legacy device
     // may have stripped `custom`/`hiddenBuiltins` from a record that this device hasn't touched since last sync.
@@ -197,12 +207,6 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
   }
   if (key === 'dayframe-pomodoro-progress-v1' && obj(local) && obj(remote)) {
     return mergePomodoroProgress(base, local, remote);
-  }
-  if (key.startsWith(rewriteKey + '/')) {
-    const date = key.slice(rewriteKey.length + 1);
-    const here = parseRewriteEntry(date, local);
-    const there = parseRewriteEntry(date, remote);
-    return here && there ? mergeRewriteEntries(here, there) : here ?? there;
   }
   if (key.startsWith(diaryKey + '/') && obj(local) && obj(remote)) {
     const merged = mergeValue(base ?? undefined,local,remote) as Obj;

@@ -4109,7 +4109,7 @@ export default function AskAssistant() {
           <Txt variant="smallStrong" tone={attachWriting ? 'accent' : 'muted'}>일기 본문</Txt>
         </Pressable>
       </View>
-      {attachWriting ? <Txt variant="small" tone="muted">이번 요청에만 일기와 실수노트 본문을 최대 7건씩 발췌해 Anthropic으로 보냅니다. 선택한 날짜의 기록을 먼저 포함합니다.</Txt> : null}
+      {attachWriting ? <Txt variant="small" tone="muted">이번 요청에만 생각일기와 실수노트 본문을 최대 7건씩 발췌해 Anthropic으로 보냅니다. 선택한 날짜의 기록을 먼저 포함합니다.</Txt> : null}
       <AskComposer
         ref={composerRef}
         initialText={initialCarried}

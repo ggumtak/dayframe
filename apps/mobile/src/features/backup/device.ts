@@ -2,9 +2,11 @@ import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askCh
 import { isModelId } from '../ai/models.ts';
 import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState } from '../dayType/model.ts';
 import { parseDiaryMap, parseMistakeStoreState } from '../diary/model.ts';
+import { appendRewriteVersions, parseRewriteEntry, parseRewriteMap } from '../diary/rewrite.ts';
 import { normalizeFocusPrefs } from '../focus/model.ts';
 import { parseInsights } from '../insights/model.ts';
 import { cleanReminder } from '../reminders/lead.ts';
+import { isReminderTime } from '../reminders/plan.ts';
 import { normalizeDurations, normalizePomodoro } from '../routineRun/durations.ts';
 import { normalizePomodoroProgress } from '../routineRun/pomodoroProgressModel.ts';
 import { normalizeRotationGroups } from '../routineRun/rotationsModel.ts';
@@ -12,7 +14,7 @@ import { isAccentId, MODE_LABELS } from '../settings/palettes.ts';
 import { joinPreference, splitPreference } from '../settings/preferenceFields.ts';
 import { normalizePersonalPrefs } from '../settings/prefs.ts';
 import { isTabName, normalizeTabBar } from '../settings/tabBar.ts';
-import { askChatKey, diaryKey, type Json, mistakeMemoKey, same } from '../sync/records.ts';
+import { askChatKey, diaryKey, type Json, mistakeMemoKey, rewriteKey, same } from '../sync/records.ts';
 import { parseDismissedCompletions } from '../tasks/dismissedCompletionsModel.ts';
 import { MAX_MIT_COUNT, normalizeDailyFocus } from '../tasks/mit.ts';
 import { parseSavedFilters } from '../tasks/savedFiltersLogic.ts';
@@ -41,7 +43,7 @@ const plain: Record<string, (raw: string) => boolean> = {
   'dayframe-list-done-window': raw => ['today', '3', '7', '30', 'all'].includes(raw),
   'dayframe-matrix-scope': raw => raw === 'near' || raw === 'all',
   'dayframe-matrix-collapsed': raw => raw === '' || /^q[1-4](,q[1-4]){0,3}$/.test(raw),
-  'dayframe-diary-section': raw => ['thought', 'mistake', 'insight'].includes(raw),
+  'dayframe-diary-section': raw => ['thought', 'mistake', 'insight', 'rewrite'].includes(raw),
   'dayframe-last-tab-v1': isTabName,
   'dayframe-onboarding-dismissed-v1': raw => raw === '1',
 };
@@ -115,6 +117,10 @@ const notes: Record<string, (raw: string) => object | undefined> = {
     const diary = parseDiaryMap(raw);
     return Object.keys(diary).length ? diary : undefined;
   },
+  [rewriteKey]: raw => {
+    const rewrites = parseRewriteMap(raw);
+    return Object.keys(rewrites).length ? rewrites : undefined;
+  },
   'dayframe-mistake-notes-v1': raw => {
     const state = parseMistakeStoreState(raw);
     return state.entries.length || Object.keys(state.reviews).length ? state : undefined;
@@ -130,7 +136,8 @@ const maps: Record<string, (v: Row, raw: string) => object | undefined> = {
   'dayframe-task-links-v1': v => keyed(v, link => object(link) && (link.kind === 'task' || link.kind === 'habit') && text(link.id)
     ? { kind: link.kind, id: link.id } : undefined),
   'dayframe-reminder-overrides': v => ({
-    tasks: keyed(v.tasks, cleanReminder), habits: keyed(v.habits, t => text(t) && /^([01]?\d|2[0-3]):[0-5]\d$/.test(t) ? t : undefined),
+    tasks: keyed(v.tasks, cleanReminder), habits: keyed(v.habits, t => isReminderTime(t) ? t : undefined),
+    rewriteTime: v.rewriteTime === null || isReminderTime(v.rewriteTime) ? v.rewriteTime : undefined,
   }),
   'dayframe-focus-meta-v1': v => {
     const modes = keyed(v.modes, m => text(m) && ['pomodoro', 'timer', 'stopwatch'].includes(m) ? m : undefined);
@@ -179,7 +186,7 @@ function sanitize(key: string, raw: string): string | null | undefined {
   if (!object(value)) return null;
   if (maps[key]) {
     const clean = maps[key](value, raw);
-    return clean && Object.keys(clean).length ? JSON.stringify(clean) : undefined;
+    return clean && Object.values(clean).some(v => v !== undefined) ? JSON.stringify(clean) : undefined;
   }
   if (preferences[key]) {
     // Keep only fields the account preferences store can actually write. In particular
@@ -246,6 +253,13 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
       // Importing the same data back should not dirty those stores.
       if (Array.isArray(next) ? !next.length : object(next) && !Object.keys(next).length) continue;
       merged[id] = next;
+    } else if (key === rewriteKey) {
+      const here = parseRewriteEntry(id, prior);
+      const there = parseRewriteEntry(id, next);
+      if (here && there && object(prior)) {
+        const combined = appendRewriteVersions(here, there);
+        if (combined.otherVersions && !same(here, combined)) merged[id] = { ...prior, otherVersions: combined.otherVersions };
+      }
     } else if (key === diaryKey && object(prior) && object(next)) {
       const otherTexts = new Set([...strings(prior.otherTexts), ...strings(next.otherTexts)]);
       if (text(next.content) && next.content.trim()) otherTexts.add(next.content);

@@ -102,8 +102,8 @@ export function parseWorkspaceOperation(
     const screen = w.guide.find(entry => entry.id === id);
     if (!screen || !only('date')) return null;
     const date = get('date') ?? (id === 'dayReview' ? today : undefined);
-    if (date && (parseIsoDate(date)?.toString() !== date || !['thought', 'upcoming', 'dayReview'].includes(id))) return null;
-    if (id === 'dayReview' && date && date > today) return null;
+    if (date && (parseIsoDate(date)?.toString() !== date || !['thought', 'upcoming', 'dayReview', 'rewrite'].includes(id))) return null;
+    if ((id === 'dayReview' || id === 'rewrite') && date && date > today) return null;
     return { kind, screen, date, title: screen.title, detail: [screen.location, date].filter(Boolean).join(' · ') };
   }
   if (kind === 'open_task' || kind === 'open_habit' || kind === 'open_list') {
@@ -186,7 +186,7 @@ export function workspacePrompt(w: Workspace): string {
   const { id, ...focus } = w.focus;
   // The snapshot used to validate drafts is never serialized wholesale. Body sharing is per request.
   const data = {
-    origin: w.origin,
+    origin: w.origin.screen === 'rewrite' ? { screen: 'rewrite' } : w.origin,
     filters: w.filters.map(({ id, name, quickFilters, query, pinned }) => ({ id, name, quickFilters, query, pinned })),
     tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
     focus: { ...focus, running: !!id },

@@ -21,7 +21,8 @@ import { loadReminderOverrides, type ReminderOverrides } from './overrides';
 import {
   alertTime, BRIEFING_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, type HabitReminderInput, parseBriefingReminderId, parseHabitReminderId,
   parseReminderId, planBriefingReminders, planHabitReminders, planReminders, type PlannedReminder,
-  REMINDER_PREFIX, reminderId, type ReminderSettings, SNOOZE_PREFIX,
+  parseRewriteReminderId, planRewriteReminders, REMINDER_PREFIX, reminderId, type ReminderSettings,
+  type ReminderTarget, REWRITE_PREFIX, SNOOZE_PREFIX,
 } from './plan';
 import { loadReminderSettings } from './settings';
 
@@ -128,11 +129,21 @@ function signature(item: { at: number }, content: Notifications.NotificationCont
 /** A habit with an alert time, as the app knows it right now. */
 export interface HabitReminderInfo extends HabitReminderInput { name: string; progress: string }
 
+export interface ReminderExtras {
+  overrides?: ReminderOverrides;
+  habits?: HabitReminderInfo[];
+  timeFormat?: TimeFormat;
+  dayStartHour?: number;
+  /** Undefined until the diary is hydrated. */
+  rewriteDoneOn?: string | null;
+}
+
 async function syncRemindersNow(
-  tasks: Task[], settings: ReminderSettings, context: ReminderContext,
-  extra: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[]; timeFormat?: TimeFormat; dayStartHour?: number } = {},
+  taskList: Task[] | undefined, settings: ReminderSettings, context: ReminderContext,
+  extra: ReminderExtras = {},
 ): Promise<void> {
   await prepareReminders();
+  const tasks = taskList ?? [];
   const byId = new Map(tasks.map((task) => [task.id, task]));
   const own = extra.overrides?.tasks ?? {};
   const personalPrefs = getPersonalPrefs();
@@ -199,10 +210,28 @@ async function syncRemindersNow(
     wanted.set(item.id, { item, content, signature: signature(item, content), channel: CHANNEL });
   }
 
-  const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+  if (granted && extra.rewriteDoneOn !== undefined) {
+    for (const item of planRewriteReminders(extra.overrides?.rewriteTime, extra.rewriteDoneOn, deviceTimeZone(), dayStartHour, now)) {
+      const content: Notifications.NotificationContentInput = {
+        title: '하루 돌아보기', body: '오늘의 한 줄 덮어쓰기', sound: true, color: NOTIFICATION_COLOR,
+        data: { url: 'dayframe:///diary?section=rewrite&date=' + item.date },
+      };
+      wanted.set(item.id, { item, content, signature: signature(item, content), channel: CHANNEL });
+    }
+  }
+
+  // A failed read still permits scheduling by stable ID. Report that withdrawals may have failed.
+  let failed = false;
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => {
+    failed = true;
+    return [];
+  });
   const kept = new Set<string>();
   for (const request of scheduled) {
     const id = request.identifier;
+    // The local diary can be ready before the task list, especially offline.
+    if (!taskList && !id.startsWith(REWRITE_PREFIX)) continue;
+    if (id.startsWith(REWRITE_PREFIX) && extra.rewriteDoneOn === undefined) continue;
     // Habit data not loaded yet says nothing about habit alerts, so those already scheduled stay.
     if ((id.startsWith(HABIT_PREFIX) || id.startsWith(HABIT_SNOOZE_PREFIX)) && extra.habits === undefined) continue;
     // 'habit-snooze-…' also starts with 'habit-', so the snooze rule comes first.
@@ -212,10 +241,12 @@ async function syncRemindersNow(
       if (!habit || (habit.doneThrough && Temporal.PlainDate.compare(Temporal.PlainDate.from(parsed!.date), Temporal.PlainDate.from(habit.doneThrough)) <= 0)) {
         await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
       }
-    } else if (id.startsWith(REMINDER_PREFIX) || id.startsWith(HABIT_PREFIX) || id.startsWith(BRIEFING_PREFIX)) {
+    } else if (id.startsWith(REMINDER_PREFIX) || id.startsWith(HABIT_PREFIX) || id.startsWith(BRIEFING_PREFIX) || id.startsWith(REWRITE_PREFIX)) {
       const want = wanted.get(id);
       if (want && request.content.data?.signature === want.signature) kept.add(id);
-      else await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+      else await Notifications.cancelScheduledNotificationAsync(id).catch(() => {
+        if (id.startsWith(REWRITE_PREFIX)) failed = true;
+      });
     } else if (id.startsWith(SNOOZE_PREFIX)) {
       // A snoozed alert stays only while its occurrence is still open.
       const parsed = parseReminderId(id);
@@ -231,8 +262,11 @@ async function syncRemindersNow(
       identifier: id,
       content: { ...content, data: { ...content.data, signature: sig } },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: item.at, channelId: channel },
-    }).catch(() => {});
+    }).catch(() => {
+      if (id.startsWith(REWRITE_PREFIX)) failed = true;
+    });
   }
+  if (failed) throw new Error('Could not update all scheduled alerts');
 }
 
 /**
@@ -240,8 +274,8 @@ async function syncRemindersNow(
  * the rest withdrawn. Serialized so overlapping sync calls never race or double-schedule.
  */
 export function syncReminders(
-  tasks: Task[], settings: ReminderSettings, context: ReminderContext,
-  extra: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[]; timeFormat?: TimeFormat; dayStartHour?: number } = {},
+  tasks: Task[] | undefined, settings: ReminderSettings, context: ReminderContext,
+  extra: ReminderExtras = {},
 ): Promise<void> {
   return enqueueSync(async (epoch) => {
     if (epoch !== syncEpoch) return;
@@ -249,12 +283,12 @@ export function syncReminders(
   });
 }
 
-/** Withdraws every task, habit, and briefing alert, for signing out or turning alerts off. */
+/** Withdraws every task, habit, diary and briefing alert on sign-out. */
 export function clearReminders(): Promise<void> {
   return enqueueSync(async () => {
     const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
     await Promise.all(scheduled
-      .filter((request) => [REMINDER_PREFIX, SNOOZE_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, BRIEFING_PREFIX].some((prefix) => request.identifier.startsWith(prefix)))
+      .filter((request) => [REMINDER_PREFIX, SNOOZE_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, BRIEFING_PREFIX, REWRITE_PREFIX].some((prefix) => request.identifier.startsWith(prefix)))
       .map((request) => Notifications.cancelScheduledNotificationAsync(request.identifier).catch(() => {})));
   });
 }
@@ -377,7 +411,7 @@ export async function handleReminderAction(response: Response): Promise<void> {
  * is in front is handled here (in the background the task registered in `src/background.ts` handles it instead).
  */
 export function listenForReminders(
-  open: (target: { taskId: string } | { habitId: string } | { today: true }) => void,
+  open: (target: ReminderTarget) => void,
   changed: () => void,
 ): () => void {
   const respond = (response: Notifications.NotificationResponse) => {
@@ -385,9 +419,11 @@ export function listenForReminders(
     const task = parseReminderId(id);
     const habit = parseHabitReminderId(id);
     const briefing = parseBriefingReminderId(id);
-    if (!task && !habit && !briefing) return;
+    const rewriteDate = parseRewriteReminderId(id);
+    if (!task && !habit && !briefing && !rewriteDate) return;
     if (response.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) {
-      if (briefing) open({ today: true });
+      if (rewriteDate) open({ rewriteDate });
+      else if (briefing) open({ today: true });
       else if (task) open({ taskId: task.taskId });
       else open({ habitId: habit!.habitId });
     } else if (AppState.currentState === 'active') {

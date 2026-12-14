@@ -69,7 +69,7 @@ const TAB_KEYWORDS: Record<TabName, readonly string[]> = {
   upcoming: ['upcoming', '달력', '일정', '캘린더'],
   habits: ['habits', '루틴'],
   focus: ['focus', '타이머', '뽀모도로', '스톱워치'],
-  diary: ['diary', 'journal', '일기', '생각일기', '실수노트', '복습', '메모'],
+  diary: ['diary', 'journal', '일기', '생각일기', '실수노트', '깨달음', '덮어쓰기', '복습', '메모'],
 };
 
 type PaletteGroupId = 'quick' | 'navigate' | 'project' | 'tasks';

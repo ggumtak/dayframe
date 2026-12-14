@@ -7,7 +7,7 @@ import { defaultFocusPrefs } from '../focus/model.ts';
 import { preferenceKeys } from '../settings/preferenceFields.ts';
 import { DEFAULT_PERSONAL_PREFS } from '../settings/prefs.ts';
 import { DEFAULT_TAB_BAR } from '../settings/tabBar.ts';
-import { askChatKey, diaryKey, mistakeMemoKey, recordKeys } from '../sync/records.ts';
+import { askChatKey, diaryKey, mistakeMemoKey, recordKeys, rewriteKey } from '../sync/records.ts';
 import { mergeDevice, sanitizeDevice, transferableDeviceKey } from './device.ts';
 
 const personal = 'dayframe-personal-prefs-v1';
@@ -45,6 +45,7 @@ test('every transferable store round-trips, including sparse legacy rows with no
     'personal-prefs-v1': DEFAULT_PERSONAL_PREFS, 'tab-bar-v1': DEFAULT_TAB_BAR, 'focus-prefs': defaultFocusPrefs,
     'ai-prefs-v1': { dayStart: 60, dayEnd: 1200 }, 'reminder-settings': { enabled: true, briefingHour: null },
     'diary-entries-v1': { [day]: { content: '기록' } }, 'mistake-notes-v1': { entries: [{ id: 'e', rawText: '회고', date: day }] },
+    'diary-rewrites-v1': { [day]: { original: '원문', rewrite: '한 줄' } },
     'mistake-memo-v1': json('계획'), 'ask-chat-v1': [{ id: 'm', text: '안녕', at: 1, role: 'user' }],
     'habit-meta-v1': { h: { timeOfDay: 'morning' } }, 'project-meta-v1': { p: { color: 'red', icon: 'hash' } },
     'task-links-v1': { a: { kind: 'task', id: 'b' } }, 'reminder-overrides': { tasks: { t: 10 }, habits: { h: '18:30' } },
@@ -64,6 +65,36 @@ test('every transferable store round-trips, including sparse legacy rows with no
   assert.deepEqual(mergeDevice({}, clean), clean);
   assert.deepEqual(mergeDevice(clean, device), {});
   assert.deepEqual(mergeDevice(device, clean), {});
+});
+
+test('rewrite transfer filters bad days and private extras, retains whole pairs, and is additive on retry', () => {
+  const other = { original: '파일 원문', rewrite: '파일 한 줄' };
+  const early = '2026-12-10';
+  const raw = {
+    'dayframe-diary-section': 'rewrite',
+    [rewriteKey]: json({
+      [day]: { ...other, unknown: 'private', otherVersions: [null, other] },
+      [early]: { original: '앞날의 원문', rewrite: '', draft: '작성 중' },
+      '2026-02-30': other, '2026-11-01': { original: 3, rewrite: '잘못된 글' },
+    }),
+  };
+  const clean = sanitizeDevice(raw);
+  assert.equal(clean['dayframe-diary-section'], 'rewrite');
+  assert.equal(clean[rewriteKey].includes('private'), false);
+  assert.deepEqual(Object.keys(JSON.parse(clean[rewriteKey])).sort(), [early, day]);
+  const current = { [rewriteKey]: json({ [day]: { original: '내 원문', rewrite: '내 한 줄' } }) };
+  const restored = mergeDevice(current, raw);
+  const map = JSON.parse(restored[rewriteKey]);
+  assert.equal(map[day].original, '내 원문');
+  assert.equal(map[day].rewrite, '내 한 줄');
+  assert.deepEqual(map[day].otherVersions, [other]);
+  assert.equal(map[early].draft, '작성 중');
+  assert.deepEqual(mergeDevice(restored, raw), {});
+  const local = { original: '오늘 원문', rewrite: '', draft: '아직 쓰는 중', futureField: true };
+  const withDraft = mergeDevice({ [rewriteKey]: json({ [day]: local }) }, raw);
+  assert.deepEqual(JSON.parse(withDraft[rewriteKey])[day], { ...local, otherVersions: [other] });
+  assert.deepEqual(mergeDevice(withDraft, raw), {});
+  assert.deepEqual(sanitizeDevice({ [rewriteKey]: '{' }), {});
 });
 
 test('keep portable preferences only, preserving existing choices and ignoring nested secrets and file references', () => {
@@ -139,6 +170,14 @@ test('conflicting timing and placement modes cannot override an existing habit i
   const current = { [habits]: json({ h: { minutes: 8, timeOfDay: 'morning', weekdays: [1] } }) };
   const incoming = { [habits]: json({ h: { pomodoro: { focus: 20, rest: 5 }, after: 'another', days: 'work' } }) };
   assert.deepEqual(mergeDevice(current, incoming), {});
+});
+
+test('the daily rewrite reminder travels with habit timing and respects an explicit local off choice', () => {
+  const enabled = { [reminders]: json({ tasks: {}, habits: {}, rewriteTime: '21:30' }) };
+  assert.deepEqual(sanitizeDevice(enabled), enabled);
+  const off = { [reminders]: json({ tasks: {}, habits: {}, rewriteTime: null }) };
+  assert.deepEqual(mergeDevice(off, enabled), {});
+  assert.deepEqual(sanitizeDevice({ [reminders]: json({ rewriteTime: '25:00' }) }), {});
 });
 
 test('diary collisions become alternate texts, with no duplicate mistakes, weekly reviews or conflict copies on retry', () => {

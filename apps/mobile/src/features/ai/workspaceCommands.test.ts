@@ -63,6 +63,20 @@ test('screen snapshot represents the selected IDs and guides, excludes free text
   assert.match(shared, /개인 실수 원문/);
 });
 
+test('the assistant can open 덮어쓰기, but the source is only a screen ID even with writing attached', () => {
+  const entry = guideMatches(workspace.guide, '덮어쓰기')[0];
+  assert.equal(entry.id, 'rewrite');
+  assert.ok(guideRoute(entry, date).startsWith('/diary?section=rewrite&date=' + date + '&at='));
+  assert.equal(parse([make('open_screen', 'rewrite', { date })]).actions.length, 1);
+  assert.equal(parse([make('open_screen', 'rewrite', { date: '2026-12-13' })]).actions.length, 0);
+  const origin = { screen: 'rewrite', view: '검색 중인 문구', date: '2026-01-01', original: '가린 원문', rewrite: '새로 쓴 한 줄' };
+  for (const shareWriting of [false, true]) {
+    const prompt = workspacePrompt({ ...workspace, origin, shareWriting });
+    assert.match(prompt, /"origin":\{"screen":"rewrite"\}/);
+    assert.doesNotMatch(prompt, /가린 원문|새로 쓴 한 줄|검색 중인 문구|2026-01-01/);
+  }
+});
+
 test('every workspace action produces an identified preview and none can auto-apply', () => {
   const cases: Record<WorkspaceKind, [string, Record<string, string>?, Workspace?]> = {
     open_screen: ['settings.tabBar'], open_task: ['t'], open_habit: ['h'], open_list: ['p'],

@@ -1,0 +1,142 @@
+import { type RefObject, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { Keyboard, Platform, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
+
+import { Button, Chip, Txt } from '@/components/ui';
+import { claimedAccountId } from '@/data/client';
+import { showToast } from '@/lib/toast';
+import { radius, space, type, useTheme } from '@/theme';
+
+import { DIARY_EDITOR_LINE_HEIGHT, MAX_DIARY_CHARS } from './model';
+import { addRewriteStarter, REWRITE_STARTERS, type RewriteAction, type RewriteEntry } from './rewrite';
+import { saveRewrite } from './rewriteStore';
+import { useWritingInput } from './useWritingInput';
+
+export type RewriteEditorActions = { flush: () => void; discard: () => void };
+
+const LIMIT_MESSAGE = '한 번에 50,000자까지 쓸 수 있어요.';
+
+/** Keyed by day and side of the cover. The original native input is removed before writing over it. */
+export function RewriteEditor({ date, entry, autoFocus, actions, onReveal, onFinish, onCloseEdit }: {
+  date: string;
+  entry?: RewriteEntry;
+  autoFocus: boolean;
+  actions: RefObject<RewriteEditorActions | null>;
+  onReveal: () => void;
+  onFinish: (action: 'cover' | 'save') => void;
+  onCloseEdit: () => void;
+}) {
+  const { colors } = useTheme();
+  const { height, fontScale } = useWindowDimensions();
+  const covered = !!entry?.original;
+  const editing = !!entry?.rewrite;
+  const stored = entry?.draft ?? entry?.rewrite ?? '';
+  const { inputProps, typedText, replaceText } = useWritingInput(stored);
+  const [canSubmit, setCanSubmit] = useState(!!stored.trim());
+  const [owner] = useState(claimedAccountId);
+  const input = useRef<TextInputInstance>(null);
+  const base = useRef(entry ?? null);
+  const draft = useRef(stored);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const discard = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  }, []);
+
+  const commit = useCallback((action: RewriteAction) => {
+    if (action === 'draft' && timer.current === null) return;
+    discard();
+    if (claimedAccountId() !== owner) return;
+    base.current = saveRewrite(date, action, draft.current, base.current) ?? null;
+  }, [date, discard, owner]);
+
+  const flush = useCallback(() => commit('draft'), [commit]);
+  useImperativeHandle(actions, () => ({ flush, discard }), [discard, flush]);
+  useEffect(() => flush, [flush]);
+
+  // Accept sync / restore while idle. A pending edit keeps its own base until commit.
+  useEffect(() => {
+    if (timer.current !== null || base.current === (entry ?? null)) return;
+    base.current = entry ?? null;
+    if (draft.current !== stored) {
+      draft.current = stored;
+      replaceText(stored);
+      setCanSubmit(!!stored.trim());
+    }
+  }, [entry, replaceText, stored]);
+
+  function change(text: string) {
+    if (text.length >= MAX_DIARY_CHARS && draft.current.length < MAX_DIARY_CHARS) {
+      showToast(LIMIT_MESSAGE, { tone: 'error' });
+    }
+    draft.current = text;
+    typedText(text);
+    setCanSubmit(!!text.trim());
+    discard();
+    timer.current = setTimeout(flush, 300);
+  }
+
+  function insert(text: string) {
+    const next = addRewriteStarter(draft.current, text);
+    if (next === null) {
+      showToast(LIMIT_MESSAGE, { tone: 'error' });
+      return;
+    }
+    change(next);
+    replaceText(next);
+    requestAnimationFrame(() => {
+      const node = input.current;
+      if (!node || draft.current !== next) return;
+      node.focus();
+      if (Platform.OS === 'web') (node as unknown as HTMLTextAreaElement).setSelectionRange(next.length, next.length);
+      else node.setSelection(next.length, next.length);
+    });
+  }
+
+  function finish() {
+    if (!draft.current.trim()) return;
+    const action = covered ? 'save' : 'cover';
+    commit(action);
+    if (covered) Keyboard.dismiss();
+    onFinish(action);
+  }
+
+  const label = covered ? '다시 쓴 글' : '솔직한 마음';
+  return (
+    <>
+      <View style={styles.heading}>
+        <Txt variant="section">{covered ? '다르게 보면' : '있는 그대로'}</Txt>
+        {covered ? <Chip label="원문 보기" icon="eye" onPress={onReveal} /> : null}
+      </View>
+      <TextInput ref={input} {...inputProps} autoFocus={autoFocus} onChangeText={change} onBlur={flush}
+        placeholder={covered ? '좋은 쪽으로 한 줄' : '속상했던 일이나 마음 한 줄'}
+        accessibilityLabel={label} multiline textAlignVertical="top" maxLength={MAX_DIARY_CHARS}
+        autoCorrect={false} spellCheck={false} autoComplete="off" importantForAutofill="no"
+        cursorColor={covered ? colors.onRedaction : colors.accent}
+        placeholderTextColor={covered ? colors.redactionHint : colors.textFaint}
+        style={[styles.editor, {
+          height: Math.max(120, Math.min(180, height * 0.18), fontScale * DIARY_EDITOR_LINE_HEIGHT * 3 + space.lg),
+          backgroundColor: covered ? colors.redaction : colors.surfaceMuted,
+          color: covered ? colors.onRedaction : colors.text,
+          borderColor: covered ? colors.control : colors.surfaceMuted,
+        }]} />
+      {covered ? (
+        <View style={styles.starters}>
+          {REWRITE_STARTERS.map(({ label, text }) => (
+            <Chip key={label} label={label} onPress={() => insert(text)} style={styles.starter} />
+          ))}
+        </View>
+      ) : null}
+      <Button label={covered ? editing ? '수정 저장' : '한 줄 남기기' : '검게 덮기'}
+        disabled={!canSubmit} onPress={finish} />
+      {editing ? <Button kind="ghost" label="닫기" onPress={() => { flush(); onCloseEdit(); }} /> : null}
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  heading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: space.sm, minHeight: 34 },
+  editor: { ...type.body, lineHeight: DIARY_EDITOR_LINE_HEIGHT, borderRadius: radius.md, borderWidth: 1, padding: space.md },
+  starters: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  starter: { minHeight: 38 },
+});

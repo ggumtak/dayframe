@@ -32,7 +32,7 @@ const guides: Record<TabName, string> = {
   upcoming: '상단에서 주·월·년을 바꿔요. 달력의 날짜를 누르면 아래에 일정이 나와요. 빨간 점은 지난 일, 빈 점은 반복 예정이에요. 주 보기의 주간 비교에서 요일별 개수와 예상 시간을 봐요.',
   habits: '주간 달성률 옆에서 오늘 남은 습관만 보고 차례로 시작해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',
   focus: '위에서 하루 목표와 뽀모도로·타이머·스톱워치를 선택해요. 시계 아래에서 시간을 정하고 할 일·습관을 연결해요. 시작 버튼 아래에서 오늘의 추천으로 짧게 시작하거나 기록을 봐요.',
-  diary: '상단에서 생각일기·실수노트·깨달음을 바꿔요. 오른쪽 위 더 보기에서 날짜별 일기와 기록 관리 메뉴를 열어요.',
+  diary: '생각일기·실수노트·깨달음·덮어쓰기. 오른쪽 위 더 보기에서 날짜를 고르거나 글을 관리해요.',
 };
 
 const other: GuideEntry[] = [
@@ -53,6 +53,7 @@ const other: GuideEntry[] = [
   { id: 'thought', title: '생각일기', icon: 'book-open', location: '일기 → 생각일기', description: '날짜별로 일기를 쓰고 주제를 추천받아요.', route: '/diary?section=thought' },
   { id: 'mistake', title: '실수노트', icon: 'edit-3', location: '일기 → 실수노트', description: '실수와 개선 계획을 기록해요.', route: '/diary?section=mistake' },
   { id: 'insight', title: '깨달음', icon: 'sun', location: '일기 → 깨달음', description: '깨달음과 다짐을 적고 중요한 항목을 고정해요.', route: '/diary?section=insight' },
+  { id: 'rewrite', title: '덮어쓰기', icon: 'feather', location: '일기 → 덮어쓰기', description: '솔직한 마음을 덮고 좋게 다시 쓴 한 줄', route: '/diary?section=rewrite' },
   { id: 'organize', title: '메모 정리', icon: 'edit-3', location: 'AI 비서', description: '긴 메모를 할 일로 나눠요.', route: AI_ROUTES.organize },
   { id: 'plan', title: 'AI 하루 계획', icon: 'clock', location: 'AI 비서', description: '할 일을 빈 시간에 배치해요.', route: AI_ROUTES.plan },
   { id: 'breakdown', title: '큰 일 쪼개기', icon: 'layers', location: 'AI 비서', description: '큰 할 일을 작은 단계로 나눠요.', route: AI_ROUTES.breakdown },
@@ -101,6 +102,6 @@ export function guidePrompt(guide: readonly GuideEntry[]): string {
 export function guideRoute(entry: GuideEntry, date?: string): string {
   let route = entry.route;
   if (date && entry.id === 'upcoming') route += '?view=month&date=' + date;
-  if (date && (entry.id === 'thought' || entry.id === 'dayReview')) route += '&date=' + date;
+  if (date && (entry.id === 'thought' || entry.id === 'dayReview' || entry.id === 'rewrite')) route += '&date=' + date;
   return route.includes('?') ? route + '&at=' + Date.now() : route;
 }

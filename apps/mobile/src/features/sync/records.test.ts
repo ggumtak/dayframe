@@ -1,11 +1,32 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { diaryKey, isRetiredStorageKey, type Json, mergeRecord, pack, recordKeys, retiredRecordKeys, same, unpack } from './records.ts';
+import { diaryKey, domainOf, isRetiredStorageKey, type Json, mergeRecord, pack, recordKeys, retiredRecordKeys, rewriteKey, same, unpack } from './records.ts';
 
 const date = '2026-11-30';
 const key = diaryKey + '/' + date;
 const entry = (content: string) => ({ date, content, promptUsed: null });
+test('rewrites travel per day separately from thoughts, preserve pairs on conflict, and accept deletions', () => {
+  const row = rewriteKey + '/' + date;
+  const a = { original: '내 원문', rewrite: '내 새 글' };
+  const b = { original: '다른 원문', rewrite: '다른 새 글' };
+  assert.ok(recordKeys.includes(rewriteKey));
+  assert.equal(domainOf(row), rewriteKey);
+  assert.deepEqual(unpack(rewriteKey, JSON.stringify({ [date]: a, invalid: a })), { [row]: a });
+  assert.deepEqual(unpack(rewriteKey, pack(rewriteKey, { [row]: b, [key]: entry('생각') })), { [row]: b });
+  const merged = mergeRecord(row, null, a, b) as Record<string, Json>;
+  assert.equal(merged.original, a.original);
+  assert.equal(merged.rewrite, a.rewrite);
+  assert.deepEqual(merged.otherVersions, [b]);
+  assert.deepEqual(mergeRecord(row, null, merged, b), merged);
+  assert.deepEqual(mergeRecord(row, a, a, b), b);
+  assert.deepEqual(mergeRecord(row, a, a, { original: 3, rewrite: '깨진 글' }), a);
+  assert.deepEqual(mergeRecord(row, a, [], a), a);
+  assert.equal(mergeRecord(row, a, a, null), null);
+  assert.deepEqual(mergeRecord(row, a, b, null), b);
+  assert.deepEqual(unpack(rewriteKey, pack(rewriteKey, { [row]: null })), {});
+});
+
 test('legacy diaries migrate individually and a concurrent edit preserves both full texts', () => {
   const a = '가'.repeat(50_000), b = '나'.repeat(50_000);
   const records = unpack(diaryKey, JSON.stringify({ [date]: entry(a) }));

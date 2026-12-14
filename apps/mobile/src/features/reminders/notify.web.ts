@@ -2,7 +2,7 @@ import type { TimeFormat } from '@/features/settings/prefs';
 import type { Task } from '@/lib/shared';
 
 import type { ReminderOverrides } from './overrides';
-import type { ReminderSettings } from './plan';
+import type { ReminderSettings, ReminderTarget } from './plan';
 
 // Scheduled alerts need the device's notification service, which the web build does not have.
 export type PermissionState = 'granted' | 'denied' | 'undetermined';
@@ -22,13 +22,13 @@ export interface HabitReminderInfo {
   id: string; name: string; time: string; timezone: string; doneThrough: string | null; progress: string; dayStartHour?: number;
 }
 export async function syncReminders(
-  _tasks: Task[], _settings: ReminderSettings, _context: ReminderContext,
-  _extra?: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[]; timeFormat?: TimeFormat; dayStartHour?: number },
+  _tasks: Task[] | undefined, _settings: ReminderSettings, _context: ReminderContext,
+  _extra?: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[]; timeFormat?: TimeFormat; dayStartHour?: number; rewriteDoneOn?: string | null },
 ): Promise<void> {}
 export async function clearReminders(): Promise<void> {}
 export async function handleReminderAction(_response: unknown): Promise<void> {}
 export function listenForReminders(
-  _open: (target: { taskId: string } | { habitId: string } | { today: true }) => void,
+  _open: (target: ReminderTarget) => void,
   _changed: () => void,
 ): () => void { return () => {}; }
 export async function openNotificationSettings(): Promise<void> {}

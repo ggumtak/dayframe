@@ -127,7 +127,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     title: '일기 화면',
     context: 'diary',
     items: [
-      { keys: ['Tab', '[', ']'], label: '보기 전환', detail: '생각일기·실수노트·깨달음' },
+      { keys: ['Tab', '[', ']'], label: '보기 전환', detail: '생각일기·실수노트·깨달음·덮어쓰기' },
       { keys: ['D'], label: '날짜 선택' },
       { keys: ['T'], label: '오늘·이번 주로 돌아가기' },
       { keys: ['Ctrl+1'], label: '생각일기에 화살표 넣기' },
