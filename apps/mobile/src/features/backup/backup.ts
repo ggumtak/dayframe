@@ -2,6 +2,7 @@ import { onlineManager } from '@tanstack/react-query';
 
 import { claimedAccountId, invalidateAppQueries } from '@/data/client';
 import { exportWishes, importWishes } from '@/features/bucket/bucket';
+import { countRewrites, parseRewriteMap } from '@/features/diary/rewrite';
 import { appInfo } from '@/features/diagnostics/appInfo';
 import { restorePreference } from '@/features/settings/accountPreferences';
 import { preferenceKeys } from '@/features/settings/preferenceFields';
@@ -89,7 +90,7 @@ export async function pickBackup(owner: string) {
   const rows = countRows(additions(current, file.server));
   const { tasks, habits, habit_logs, projects, task_completions, focus_sessions } = file.server;
   const diary = Object.keys(JSON.parse(file.device[diaryKey] ?? '{}')).length;
-  const rewrites = Object.keys(JSON.parse(file.device[rewriteKey] ?? '{}')).length;
+  const rewrites = countRewrites(parseRewriteMap(file.device[rewriteKey] ?? '{}'));
   const date = new Date(file.exported_at);
   const when = Number.isFinite(date.getTime()) ? date.toLocaleDateString('ko-KR') : '';
   const summary = [

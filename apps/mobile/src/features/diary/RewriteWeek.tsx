@@ -71,7 +71,7 @@ export function RewriteWeek({ map, today, selected, onSelect, onArchive }: {
   map: RewriteMap;
   today: PlainDate;
   selected: string;
-  onSelect: (date: string) => void;
+  onSelect: (date: string, id?: string) => void;
   onArchive: () => void;
 }) {
   const { colors } = useTheme();
@@ -86,9 +86,9 @@ export function RewriteWeek({ map, today, selected, onSelect, onArchive }: {
         <Chip label="모아보기" icon="book-open" accessibilityLabel="다시 쓴 글 모아보기" onPress={onArchive} />
       </View>
       <View style={styles.week}>
-        {week.map(({ date, key, done, pending }) => {
+        {week.map(({ date, key, done, pending, count }) => {
           const active = key === selected;
-          const status = done ? '우정잉 일기 완료' : pending ? '작성 중' : '기록 없음';
+          const status = count > 1 ? `우정잉 일기 ${count}개 완료` : done ? '우정잉 일기 완료' : pending ? '작성 중' : '기록 없음';
           return (
             <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: active }}
               accessibilityLabel={`${date.month}월 ${date.day}일, ${status}`} onPress={() => onSelect(key)}
@@ -98,7 +98,8 @@ export function RewriteWeek({ map, today, selected, onSelect, onArchive }: {
               <Txt variant="smallStrong" tone={active ? 'accent' : 'default'} tabular numberOfLines={1}
                 adjustsFontSizeToFit>{date.day}</Txt>
               <View style={styles.mark}>
-                {done ? <Icon name="check" size={15} color={colors.accentText} />
+                {count > 1 ? <Txt variant="caption" tone="accent" numberOfLines={1} adjustsFontSizeToFit>{count}개</Txt>
+                  : done ? <Icon name="check" size={15} color={colors.accentText} />
                   : pending ? <Icon name="edit-3" size={12} color={colors.textMuted} /> : null}
               </View>
             </Pressable>
@@ -108,7 +109,7 @@ export function RewriteWeek({ map, today, selected, onSelect, onArchive }: {
       {previous && previousDay ? (
         <>
           <Divider />
-          <Pressable accessibilityRole="button" onPress={() => onSelect(previous.date)}
+          <Pressable accessibilityRole="button" onPress={() => onSelect(previous.date, previous.id)}
             style={({ pressed }) => [styles.previous, pressed && { opacity: 0.65 }]}>
             <Txt variant="metaStrong" tone="muted" tabular>{formatDiaryStreamDate(previousDay, today)}</Txt>
             <Txt numberOfLines={3}>{previous.content}</Txt>

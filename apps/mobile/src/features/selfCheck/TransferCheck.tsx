@@ -43,7 +43,8 @@ async function check(step: Step, task: Task, habit: Habit) {
   const date = '2026-12-12';
   const stamp = date + 'T00:00:00Z';
   const entry = { date, content: '여행🌊'.repeat(9_000), promptUsed: null, createdAt: stamp, updatedAt: stamp };
-  const rewrite = { date, original: '비를 맞았다.', rewrite: '따뜻한 차를 마셨다.', createdAt: stamp, updatedAt: stamp };
+  const rewrite = { date, original: '비를 맞았다.', rewrite: '따뜻한 차를 마셨다.', createdAt: stamp, updatedAt: stamp,
+    more: [{ date, original: '버스를 놓쳤다.', rewrite: '노을을 봤다.', createdAt: stamp, updatedAt: stamp, id: 'second' }] };
   const device = { [diaryKey]: JSON.stringify({ [date]: entry }), [rewriteKey]: JSON.stringify({ [date]: rewrite }) };
   if (step === 'transfer-export') {
     const project = { id: 'smoke-list', user_id: owner, name: '여행', position: 0, created_at: stamp };
