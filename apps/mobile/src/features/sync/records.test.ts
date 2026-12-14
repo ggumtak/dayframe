@@ -51,8 +51,9 @@ test('a rewrite line merges by its own clock across entry edits, clears and lega
   const clear = { ...first, happiness: line('', 4) };
   const edited = { ...base, rewrite: '수정', more: [second] };
   const legacy = { ...first, rewrite: '구버전' };
+  const tied = { ...first, happiness: line('잠', 1) };
   for (const [left, right, expected] of [
-    [phone, tablet, phone], [phone, clear, clear], [base, clear, clear],
+    [phone, tablet, phone], [phone, clear, clear], [base, clear, clear], [base, tied, tied],
     [edited, phone, { ...edited, happiness: phone.happiness }],
     [base, legacy, { ...legacy, happiness: base.happiness }],
     [legacy, legacy, { ...legacy, happiness: base.happiness }],

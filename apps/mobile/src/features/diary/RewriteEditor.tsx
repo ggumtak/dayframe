@@ -17,13 +17,13 @@ export type RewriteEditorActions = { flush: () => void; discard: () => void };
 const LIMIT_MESSAGE = '한 번에 50,000자까지 쓸 수 있어요.';
 
 /** Keyed by day and side of the cover. The original native input is removed before writing over it. */
-export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, covering, endSweep, onMenu, onFinish, onCloseEdit }: {
+export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, outgoingDraft, endSweep, onMenu, onFinish, onCloseEdit }: {
   date: string;
   entry?: RewriteEntry;
   autoFocus: boolean;
   actions: RefObject<RewriteEditorActions | null>;
   originalRow: ReactNode;
-  covering: boolean;
+  outgoingDraft?: string;
   endSweep: () => void;
   onMenu?: () => void;
   onFinish: (action: 'cover' | 'save', coveredEntry?: RewriteEntry) => void;
@@ -133,21 +133,22 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, co
       </View>
       <View>
         <TextInput ref={input} {...inputProps} autoFocus={autoFocus} onChangeText={change} onBlur={flush}
-        placeholder={covered ? '좋은 쪽으로 한 줄' : '속상했던 일이나 마음 한 줄'}
-        accessibilityLabel={label} multiline textAlignVertical="top" maxLength={MAX_DIARY_CHARS}
-        autoCorrect={false} spellCheck={false} autoComplete="off" importantForAutofill="no"
-        cursorColor={covered ? colors.onRedaction : colors.accent}
-        placeholderTextColor={covered ? colors.redactionHint : colors.textMuted}
-        style={[styles.editor, {
-          height: Math.max(120, Math.min(180, height * 0.18), fontScale * DIARY_EDITOR_LINE_HEIGHT * 3 + space.lg),
-          backgroundColor: covered ? colors.redaction : colors.surfaceMuted,
-          color: covered ? colors.onRedaction : colors.text,
-          borderColor: covered ? colors.control : colors.surfaceMuted,
-        }]} />
-        {covering && entry ? (
+          placeholder={covered ? '좋은 쪽으로 한 줄' : '속상했던 일이나 마음 한 줄'}
+          accessibilityLabel={label} multiline textAlignVertical="top" maxLength={MAX_DIARY_CHARS}
+          autoCorrect={false} spellCheck={false} autoComplete="off" importantForAutofill="no"
+          cursorColor={covered ? colors.onRedaction : colors.accent}
+          placeholderTextColor={covered ? colors.redactionHint : colors.textMuted}
+          style={[styles.editor, {
+            height: Math.max(120, Math.min(180, height * 0.18), fontScale * DIARY_EDITOR_LINE_HEIGHT * 3 + space.lg),
+            backgroundColor: covered ? colors.redaction : colors.surfaceMuted,
+            color: covered ? colors.onRedaction : colors.text,
+            borderColor: covered ? colors.control : colors.surfaceMuted,
+          }]} />
+        {/* Only the just-submitted draft participates in the sweep. No hidden text stays mounted. */}
+        {outgoingDraft ? (
           <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
             aria-hidden style={[StyleSheet.absoluteFill, styles.transition, { backgroundColor: colors.surfaceMuted }]}>
-            <Txt style={[styles.editor, { borderColor: colors.surfaceMuted }]}>{entry.original}</Txt>
+            <Txt style={[styles.editor, { borderColor: colors.surfaceMuted }]}>{outgoingDraft}</Txt>
             <RedactionSweep covering onEnd={endSweep} />
           </View>
         ) : null}

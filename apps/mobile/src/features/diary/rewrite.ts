@@ -216,7 +216,11 @@ function mergeHappiness(a?: Happiness, b?: Happiness, base?: Happiness) {
   if (!a || !b) return a ?? b;
   const delta = Date.parse(a.updatedAt) - Date.parse(b.updatedAt);
   if (delta) return delta > 0 ? a : b;
-  // Deterministic tie, including a concurrent clear.
+  // At the same instant prefer an edit over an unchanged replica, then
+  // break concurrent ties consistently (including a clear).
+  if (a.updatedAt === base?.updatedAt && a.text === base.text) return b;
+  if (b.updatedAt === base?.updatedAt && b.text === base.text) return a;
+  if (a.text === b.text) return a.updatedAt <= b.updatedAt ? a : b;
   return a.text <= b.text ? a : b;
 }
 

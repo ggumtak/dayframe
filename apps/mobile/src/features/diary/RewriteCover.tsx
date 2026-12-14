@@ -48,7 +48,7 @@ export function useRewriteCover(entries: RewriteEntry[]) {
     setRevealed(current => current.size ? new Map() : current);
   }, []);
   const endSweep = useCallback(() => {
-    setSweep(current => current === sweep ? null : current);
+    if (sweep) setSweep(current => current === sweep ? null : current);
   }, [sweep]);
   function cover(entry: RewriteEntry) {
     if (animate) setSweep({ id: rewriteId(entry), original: entry.original, covering: true });
@@ -66,7 +66,7 @@ export function useRewriteCover(entries: RewriteEntry[]) {
     return <OriginalRow number={number} original={shown ? entry.original : undefined} onToggle={toggle}
       onEnd={sweep?.id === id && !sweep.covering ? endSweep : undefined} />;
   }
-  return { hide, cover, row, endSweep, open: revealed.size > 0, covering: sweep?.covering ? sweep.id : undefined };
+  return { hide, cover, row, endSweep, open: revealed.size > 0, covering: sweep?.covering ? sweep : null };
 }
 
 function OriginalRow({ number, original, onToggle, onEnd }: {

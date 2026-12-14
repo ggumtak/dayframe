@@ -87,6 +87,12 @@ test('rewrite backups round-trip a standalone line and restore missing lines onc
     assert.deepEqual(mergeDevice(restored, incoming), {});
   }
   assert.deepEqual(mergeDevice(file({ ...entry, happiness }), file(entry)), {});
+  const cleared = file({ ...entry, happiness: { text: '', updatedAt: day } });
+  const restored = mergeDevice(cleared, only);
+  const line = JSON.parse(restored[rewriteKey])[day].happiness;
+  assert.equal(line.text, happiness.text);
+  assert.ok(Date.parse(line.updatedAt) > Date.parse(day));
+  assert.deepEqual(mergeDevice(restored, only), {});
 });
 
 test('rewrite transfer filters bad days and private extras, retains whole pairs, and is additive on retry', () => {

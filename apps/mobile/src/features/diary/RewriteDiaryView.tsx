@@ -181,9 +181,9 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
 
   function edit(item?: RewriteEntry) {
     return (
-      <RewriteEditor key={item?.original ? rewriteId(item) : 'raw'} date={date} entry={item}
+      <RewriteEditor key={item?.original ? 'covered-' + rewriteId(item) : 'raw'} date={date} entry={item}
         actions={editor} autoFocus={autoFocus} originalRow={item?.original ? row(item) : null}
-        covering={!!item && covering === rewriteId(item)} endSweep={endSweep}
+        outgoingDraft={item && covering?.id === rewriteId(item) ? covering.original : undefined} endSweep={endSweep}
         onMenu={item && !item.rewrite ? () => open('entryMenu', rewriteId(item)) : undefined}
         onCloseEdit={closeEdit} onFinish={finish} />
     );
@@ -201,7 +201,8 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
 
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.grow}>
-      <ScrollView ref={scroll} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" onTouchStart={endSweep}
+      <ScrollView ref={scroll} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
+        onTouchStart={endSweep} onPointerDown={endSweep}
         contentContainerStyle={styles.page}>
         <View style={styles.row}>
           <View style={styles.date}>
