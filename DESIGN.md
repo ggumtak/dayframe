@@ -96,7 +96,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **AI 비서** opens from all six tabs, task and habit detail, and settings. Its first card shows the source,
   local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
-- **일기** uses `생각일기 · 실수노트 · 깨달음 · 우정잉 일기`. 우정잉 일기 replaces the original editor with a black
+- **기록** uses `생각일기 · 실수노트 · 깨달음 · 우정잉 일기 · 버킷리스트`. The strip scrolls horizontally when needed.
+  버킷리스트 shares the tab bar title and lists wishes in the owner’s chosen order. 우정잉 일기 replaces the original editor with a black
   cover (`redaction`) and light writing (`onRedaction`). Only saved rewrites appear in search and count in the last
   seven days. 원문 보기 reveals the original for one visit.
   실수노트 links to the most recent unfinished review from the previous eight weeks.
@@ -120,7 +121,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 ## Five UX laws (5대 불변 법칙)
 
 1. **Long press never deletes.** Long press = select, drag to reorder, or a context sheet. Nothing else.
-2. **Sortable lists** (할 일, 목록 in 직접 정렬, 습관): hold and drag to reorder; on task rows, release in place enters
+2. **Sortable lists** (할 일, 목록 in 직접 정렬, 습관, 버킷리스트): hold and drag to reorder; on task rows, release in place enters
    multi-select with that row selected and the BatchBar shown. On 할 일 the habit rows (습관 표시 = 할 일 목록) share the
    same rounded-square checkbox and swipe gestures as tasks, open `/habit/[id]` on body tap, and drag-reorder only on
    long press (no adjust sheet or multi-select on release). On 습관, long-pressing a habit card header drags across
@@ -153,7 +154,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 ## Vocabulary (용어)
 
 `할 일` (the first tab; 오늘 is a day, not the tab) · `출근하는 날` / `쉬는 날` · `완료한 일` · `직접 정렬` · `우선순위순` · `오늘 정리` (local plan) · `AI 하루 계획` · `AI 비서` (hub) · `AI 비서 설정`
-(key, model) · `외부 AI 연동 (MCP)` · `연속 추가` · `AI로 다시 정리` · `우정잉 일기` · `#목록` · `@태그` · brand `Dayframe`.
+(key, model) · `외부 AI 연동 (MCP)` · `연속 추가` · `AI로 다시 정리` · `기록` (tab) · `생각일기` · `우정잉 일기` · `버킷리스트` · `#목록` · `@태그` · brand `Dayframe`.
 
 ## 완료 효과와 하루 동선
 

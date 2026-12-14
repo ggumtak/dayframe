@@ -1,12 +1,13 @@
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Children, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Children, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView, Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View,
 } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import Svg, { Circle } from 'react-native-svg';
 
+import { useChoiceRail } from '@/components/useChoiceRail';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import {
   AppSwitch, Button, Chip, Divider, Header, Icon, IconButton, type IconName, Loading, ProgressBar, Row, Screen,
@@ -979,11 +980,10 @@ export default function Inbox() {
         <Txt variant="bodyStrong" accessibilityRole="header" textBreakStrategy="balanced" lineBreakStrategyIOS="hangul-word" numberOfLines={2} style={styles.scopeTitle}>{title}</Txt>
       ) : null}
       <View style={styles.chipStripRow}>
-        <ChoiceRail activeIndex={scopeIndex > 0 ? scopeIndex + 1 : scopeIndex}>
+        <ChoiceRail activeIndex={scopeIndex}>
           <Chip
             icon="layers" label={'전체' + (roots.length ? ' ' + roots.length : '')} selected={effectiveScope === 'all'}
             onPress={() => selectScope('all')} />
-          <Chip icon="star" label="버킷리스트" onPress={() => router.push('/bucket-list')} />
           <Chip
             icon="inbox" label={'미분류' + (counts.get(null) ? ' ' + counts.get(null) : '')} selected={effectiveScope === 'inbox'}
             onPress={() => selectScope('inbox')} />
@@ -1911,37 +1911,13 @@ function ProjectPie({ value, size = 16 }: { value: number; size?: number }) {
 
 /** Restore the selected chip into view after a drawer jump, keyboard navigation or a resize. */
 function ChoiceRail({ activeIndex, filters, children }: { activeIndex: number; filters?: boolean; children: ReactNode }) {
-  const scroll = useRef<ScrollViewInstance>(null);
-  const width = useRef(0);
-  const positions = useRef(new Map<number, { x: number; width: number }>());
-  // Initial measurements may arrive after a deep link has already switched the active list.
-  const selectedIndex = useRef(activeIndex);
-  const reveal = useCallback(() => {
-    const item = positions.current.get(selectedIndex.current);
-    if (!width.current || !item) return;
-    const inset = Math.max(space.sm, (width.current - item.width) / 2);
-    // Keep the first choices visible when the selected one already fits with them.
-    const overflow = item.x + item.width + space.sm - width.current;
-    // On narrow screens reveal Inbox with the adjacent bucket shortcut still in view.
-    const offset = !filters && selectedIndex.current === 2 ? overflow : item.x - inset;
-    scroll.current?.scrollTo({ x: overflow <= 0 ? 0 : Math.max(0, offset), animated: false });
-  }, [filters]);
-  useLayoutEffect(() => {
-    selectedIndex.current = activeIndex;
-    reveal();
-  }, [activeIndex, reveal]);
-
+  const { scrollProps, onItemLayout } = useChoiceRail(activeIndex);
   return (
-    <PlainScroll ref={scroll} horizontal showsHorizontalScrollIndicator={false}
+    <PlainScroll {...scrollProps} horizontal showsHorizontalScrollIndicator={false}
       style={filters ? styles.filterScroll : styles.listScroll}
-      onContentSizeChange={reveal}
-      onLayout={({ nativeEvent }) => { width.current = nativeEvent.layout.width; reveal(); }}
       contentContainerStyle={filters ? styles.filterRail : styles.listRail}>
       {Children.map(children, (child, index) => (
-        <View style={styles.railItem} onLayout={({ nativeEvent }) => {
-          positions.current.set(index, nativeEvent.layout);
-          if (index === selectedIndex.current) reveal();
-        }}>
+        <View style={styles.railItem} onLayout={event => onItemLayout(index, event)}>
           {child}
         </View>
       ))}

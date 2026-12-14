@@ -25,7 +25,7 @@ npm test            # 단위 테스트(색 · 대비 · 문구 규칙 검사 포
 
 | 경로 | 내용 |
 | --- | --- |
-| `src/app` | 화면(expo-router). `(tabs)`에 할 일(index)·목록·예정·습관·집중·일기, 그 밖에 할 일 상세·습관 상세·설정·AI 비서·로그인 |
+| `src/app` | 화면(expo-router). `(tabs)`에 할 일(index)·목록·예정·습관·집중·기록, 그 밖에 할 일 상세·습관 상세·설정·AI 비서·로그인 |
 | `src/features/quick-add` | 떠 있는 + 버튼과 입력 바, 입력 중 토큰 강조 |
 | `src/features/tasks` | 목록, 일정 변경 시트, 타임라인 |
 | `src/features/habits` | 습관 카드, 최근 17주 기록 |

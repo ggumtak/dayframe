@@ -69,7 +69,7 @@ const TAB_KEYWORDS: Record<TabName, readonly string[]> = {
   upcoming: ['upcoming', '달력', '일정', '캘린더'],
   habits: ['habits', '루틴'],
   focus: ['focus', '타이머', '뽀모도로', '스톱워치'],
-  diary: ['diary', 'journal', '일기', '생각일기', '실수노트', '깨달음', '복습', '메모'],
+  diary: ['diary', 'journal', '기록', '일기', '생각일기', '실수노트', '깨달음', '복습', '메모'],
 };
 
 type PaletteGroupId = 'quick' | 'navigate' | 'project' | 'tasks';
@@ -368,10 +368,20 @@ function CommandPaletteOverlay() {
         group: 'navigate',
         icon: 'feather',
         label: '우정잉 일기',
-        detail: '일기',
+        detail: TAB_LABELS.diary,
         searchOnly: true,
         keywords: ['긍정', '다시 쓰기', 'rewrite'],
         run: () => navigateTab({ pathname: '/diary', params: { section: 'rewrite', at: String(Date.now()) } }),
+      },
+      {
+        id: 'nav:bucket',
+        group: 'navigate',
+        icon: 'star',
+        label: '버킷리스트',
+        detail: TAB_LABELS.diary,
+        searchOnly: true,
+        keywords: ['bucket', '소망'],
+        run: () => navigateTab({ pathname: '/diary', params: { section: 'bucket', at: String(Date.now()) } }),
       },
       {
         id: 'nav:drawer',

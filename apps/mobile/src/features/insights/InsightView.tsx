@@ -80,7 +80,7 @@ function InsightRow({
 }
 
 /**
- * 일기 > 깨달음: a quick box for a realisation or a resolution worth keeping for years, and the list of them,
+ * 기록 > 깨달음: a quick box for a realisation or a resolution worth keeping for years, and the list of them,
  * pinned ones grouped at the top. Tap an entry to view full text, edit, pin, copy or delete it.
  */
 export function InsightView({
