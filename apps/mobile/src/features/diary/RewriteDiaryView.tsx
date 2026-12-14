@@ -9,12 +9,14 @@ import { Button, Card, Chip, Divider, Icon, IconButton, Loading, Row, Sheet, Txt
 import type { PlainDate } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
-import { CARD_GAP, CARD_INSET, radius, space, useTheme } from '@/theme';
+import { CARD_GAP, CARD_INSET, space, useTheme } from '@/theme';
 
 import { DiaryCalendarSheet, DiarySearchSheet } from './DiarySheets';
 import { formatDiaryDateStamp, formatDiaryStreamDate, parsePlainDate } from './model';
 import { type RewriteDay, rewriteEntries, type RewriteEntry, rewriteId, rewriteStatus, savedRewrites } from './rewrite';
+import { useRewriteCover } from './RewriteCover';
 import { RewriteEditor, type RewriteEditorActions } from './RewriteEditor';
+import { RewriteHappiness } from './RewriteHappiness';
 import { chooseRewrite, removeRewrite, rewrites } from './rewriteStore';
 import { RewriteWeek } from './RewriteWeek';
 
@@ -25,7 +27,7 @@ export type RewriteDiaryActions = {
   scrollTo: () => void;
 };
 
-type Panel = 'menu' | 'calendar' | 'search' | 'archive' | 'original' | 'versions' | 'entryMenu' | 'delete';
+type Panel = 'menu' | 'calendar' | 'search' | 'archive' | 'versions' | 'entryMenu' | 'delete';
 
 /** Mounted for one date only. A reveal is local to this visit, never a property of the stored day. */
 export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRef }: {
@@ -40,6 +42,9 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
   const loaded = rewrites.useHydrated();
   const record = map[date];
   const entries = useMemo(() => rewriteEntries(record), [record]);
+  const { hide, cover, row, endSweep, open: revealed, covering } = useRewriteCover(entries);
+  const happiness = useRef<{ flush: () => void }>(null);
+  const line = record?.happiness?.text ?? '';
   const saved = entries.filter(item => item.rewrite);
   const drafts = entries.filter(item => !item.rewrite);
   const day = parsePlainDate(date) ?? today;
@@ -48,7 +53,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
   const editor = useRef<RewriteEditorActions>(null);
   const positions = useRef(new Map<string, number>());
   const [sheet, setSheet] = useState<{ name: Panel; target?: RewriteDay; id?: string } | null>(null);
-  // A reveal or destructive choice belongs to the exact entry the owner opened.
+  // A destructive choice belongs to the exact entry the owner opened.
   // A replacement received from sync must not appear in that same open sheet.
   if (sheet?.target && sheet.target !== record) setSheet(null);
   const panel = sheet?.name;
@@ -71,18 +76,23 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
   }, [map, panel]);
 
   const close = () => setSheet(null);
-  const flush = useCallback(() => editor.current?.flush(), []);
+  const flush = useCallback(() => {
+    editor.current?.flush();
+    happiness.current?.flush();
+  }, []);
   const open = useCallback((name: Panel, id?: string) => {
     flush();
+    hide();
     Keyboard.dismiss();
     if (id || name === 'delete') {
       const target = rewrites.get()[date];
       setSheet(target ? { name, target, id } : null);
     } else setSheet({ name });
-  }, [date, flush]);
+  }, [date, flush, hide]);
 
   const select = useCallback((iso: string, id?: string) => {
     flush();
+    hide();
     Keyboard.dismiss();
     setSheet(null);
     setEditing(null);
@@ -93,48 +103,56 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     const y = id && iso === date ? positions.current.get(id) : 0;
     scroll.current?.scrollTo({ y: y ?? 0, animated: false });
     onSelectDate(iso);
-  }, [date, flush, jumpRef, onSelectDate]);
+  }, [date, flush, hide, jumpRef, onSelectDate]);
 
   useImperativeHandle(actionsRef, () => ({
     flush, openMenu: () => open('menu'), openCalendar: () => open('calendar'), scrollTo: () => select(today.toString()),
   }), [flush, open, select, today]);
 
   useFocusEffect(useCallback(() => {
-    const hide = () => {
-      flush();
-      setSheet(current => current?.name === 'original' ? null : current);
-    };
-    const state = AppState.addEventListener('change', next => { if (next !== 'active') hide(); });
-    return () => {
+    const leave = () => {
       hide();
+      flush();
+    };
+    const state = AppState.addEventListener('change', next => { if (next !== 'active') leave(); });
+    return () => {
+      leave();
       state.remove();
     };
-  }, [flush]));
+  }, [flush, hide]));
 
   const closeEdit = useCallback(() => {
     flush();
+    hide();
     Keyboard.dismiss();
     setEditing(null);
     setAdding(false);
     setAutoFocus(false);
-  }, [flush]);
+  }, [flush, hide]);
   useFocusEffect(useCallback(() => {
-    if (!editing && !adding) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { closeEdit(); return true; });
+    if (!revealed && !editing && !adding) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (revealed) hide();
+      else closeEdit();
+      return true;
+    });
     return () => back.remove();
-  }, [editing, adding, closeEdit]));
+  }, [revealed, editing, adding, hide, closeEdit]));
 
   const search = useCallback((query: string) => savedRewrites(map, query), [map]);
   function begin(item?: RewriteEntry) {
     flush();
+    hide();
     setEditing(item ? rewriteId(item) : null);
     setAdding(!item);
     setAutoFocus(true);
   }
 
-  function finish(action: 'cover' | 'save') {
+  function finish(action: 'cover' | 'save', coveredEntry?: RewriteEntry) {
     setAutoFocus(action === 'cover');
+    if (coveredEntry) cover(coveredEntry);
     if (action === 'save') {
+      hide();
       setEditing(null);
       setAdding(false);
       showToast(activeEdit ? '수정했어요.' : '한 줄 남겼어요.');
@@ -163,8 +181,9 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
 
   function edit(item?: RewriteEntry) {
     return (
-      <RewriteEditor key={item?.original ? 'covered' : 'raw'} date={date} entry={item}
-        actions={editor} autoFocus={autoFocus} onReveal={() => item && open('original', rewriteId(item))}
+      <RewriteEditor key={item?.original ? rewriteId(item) : 'raw'} date={date} entry={item}
+        actions={editor} autoFocus={autoFocus} originalRow={item?.original ? row(item) : null}
+        covering={!!item && covering === rewriteId(item)} endSweep={endSweep}
         onMenu={item && !item.rewrite ? () => open('entryMenu', rewriteId(item)) : undefined}
         onCloseEdit={closeEdit} onFinish={finish} />
     );
@@ -173,7 +192,8 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
   const dateLabel = `${day.year === today.year ? '' : day.year + '년 '}${day.month}월 ${day.day}일`;
   const only = entry ?? (entries.length === 1 ? entries[0] : undefined);
   const scope = only ? [only] : entries;
-  const deleteMessage = scope.some(item => item.otherVersions?.length) ? '다른 기록까지 함께 삭제돼요.'
+  const deleteMessage = !entry && line ? entries.length ? '이 날짜의 모든 글과 행복 기준이 삭제돼요.' : '삭제한 행복 기준은 되돌릴 수 없어요.'
+    : scope.some(item => item.otherVersions?.length) ? '다른 기록까지 함께 삭제돼요.'
     : only && !only.original ? '삭제한 초안은 되돌릴 수 없어요.'
     : only && !only.rewrite ? '원문과 작성 중인 글이 모두 삭제돼요.'
     : scope.some(item => !item.rewrite || item.draft) ? '원문과 다시 쓴 글, 초안까지 삭제돼요.'
@@ -181,7 +201,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
 
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.grow}>
-      <ScrollView ref={scroll} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
+      <ScrollView ref={scroll} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" onTouchStart={endSweep}
         contentContainerStyle={styles.page}>
         <View style={styles.row}>
           <View style={styles.date}>
@@ -233,11 +253,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
                           </View>
                         </View>
                         <Txt style={styles.line}>{item.rewrite}</Txt>
-                        <View style={styles.coverRow}>
-                          <View style={[styles.bar, { backgroundColor: colors.redaction, borderColor: colors.control }]} />
-                          <Chip label="원문 보기" icon="eye" onPress={() => open('original', id)}
-                            accessibilityLabel={entries.length > 1 ? number + ' 원문 보기' : '원문 보기'} />
-                        </View>
+                        {row(item, entries.length > 1 ? number : undefined)}
                       </>
                     )}
                     {versions(item)}
@@ -265,6 +281,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
             ) : !activeEdit ? (
               <Button kind="secondary" icon="plus" label="하나 더 쓰기" onPress={() => begin()} />
             ) : null}
+            <RewriteHappiness date={date} stored={line} actions={happiness} endSweep={endSweep} />
             <RewriteWeek map={map} today={today} selected={date} onSelect={select} onArchive={() => open('archive')} />
           </>
         )}
@@ -275,7 +292,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
           <Row icon="calendar" label="날짜 선택" onPress={() => open('calendar')} />
           <Row icon="search" label="우정잉 일기 검색" onPress={() => open('search')} />
           {!isToday ? <Row icon="sun" label="오늘로 이동" onPress={() => select(today.toString())} /> : null}
-          {entries.length ? (
+          {entries.length || line ? (
             <>
               <Divider />
               <Row icon="trash-2" label="이 날짜 기록 삭제" tone="danger" onPress={() => open('delete')} />
@@ -290,17 +307,9 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
         today={today} selected={day} dots={calendar?.dots} marks={calendar?.marks} dotLabel="우정잉 일기 완료"
         onSelect={d => select(d.toString())} onToday={isToday ? undefined : () => select(today.toString())} />
       <DiarySearchSheet visible={panel === 'archive' || panel === 'search'} autoFocus={panel === 'search'}
+        archiveLine={panel === 'archive' ? iso => map[iso]?.happiness?.text : undefined}
         kind="우정잉 일기" today={today} search={search} onSelect={select} onClose={close} />
 
-      {/* Sheet keeps its last children while exiting. Unmount the whole reveal immediately instead. */}
-      {panel === 'original' && entry?.original ? (
-        <Sheet visible onClose={close} title="원문">
-          <ScrollView style={styles.shrink}>
-            <Txt style={styles.line}>{entry.original}</Txt>
-          </ScrollView>
-          <Button kind="secondary" label="다시 가리기" onPress={close} style={{ marginTop: space.md }} />
-        </Sheet>
-      ) : null}
       <Sheet visible={panel === 'versions'} onClose={close} title="이 글의 다른 기록">
         <ScrollView style={styles.shrink}>
           {entry?.otherVersions?.map((version, index) => (
@@ -314,7 +323,8 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
         </ScrollView>
       </Sheet>
       <ConfirmSheet visible={panel === 'delete'} onClose={close} onConfirm={remove}
-        title={entry ? '이 글을 삭제할까요?' : `${dateLabel} 기록 ${entries.length}개를 모두 삭제할까요?`}
+        title={entry ? '이 글을 삭제할까요?' : !entries.length ? `${dateLabel} 행복 기준을 삭제할까요?`
+          : `${dateLabel} 기록 ${entries.length}개를 모두 삭제할까요?`}
         message={deleteMessage} />
     </KeyboardAvoidingView>
   );
@@ -331,6 +341,4 @@ const styles = StyleSheet.create({
   card: { gap: space.md },
   title: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   line: { lineHeight: 28, paddingVertical: space.sm },
-  coverRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  bar: { flex: 1, height: 18, borderRadius: radius.sm / 2, borderWidth: 1 },
 });

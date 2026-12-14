@@ -40,11 +40,45 @@ const withMore = (...more) => ({
 });
 const multi = withMore(second, third);
 const narrow = { width: 320, height: 660 };
+const happiness = '따뜻한 밥 한 끼와 저녁 산책';
+const happinessLabel = '오늘의 행복 기준';
+const line = { text: happiness, updatedAt: ago(1) + 'T17:00:00Z' };
+const withLine = {
+  ...multi,
+  'dayframe-diary-rewrites-v1': JSON.stringify({ ...JSON.parse(multi['dayframe-diary-rewrites-v1']),
+    [ago(1)]: { ...past[0], more: [second, third], happiness: line } }),
+};
+const reveal = [tap('2번째 글 원문 보기'), { expectText: second.original }, { expectText: '다시 가리기' }];
+const lineOnly = [fill(happinessLabel, happiness), { press: 'Enter' }, { expectText: '최근 7일' }];
 
 export default [
   { name: 'rewrite-empty', path, steps: [{ expectText: '있는 그대로' }] },
   { name: 'rewrite-raw', path, steps: [raw] },
   { name: 'rewrite-covered', path, steps: cover },
+  { name: 'rewrite-cover-sweep', path, steps: [
+    raw, { ...tap('검게 덮기'), noSettle: true }, { wait: 110, noSettle: true }, { snap: 'mid' },
+    { wait: 450 }, { expectText: '다르게 보면' },
+  ] },
+  { name: 'rewrite-editor-reveal', path, steps: [
+    ...cover, tap('원문 보기'), { expectText: original }, { snap: 'shown' }, tap('다시 가리기'), { expectText: '원문 보기' },
+  ] },
+  { name: 'rewrite-gratitude', path, steps: [
+    ...cover, tap('고마웠던 건'), { expectText: '수도꼭지 틀면 따뜻한 물 나오지?' }, { snap: 'first' },
+    tap('고마웠던 건'), { expectText: '시키면 따끈한 밥이 문 앞까지 오지?' },
+  ] },
+  { name: 'rewrite-revealed-in-place', path: yesterday, storage: multi, steps: reveal },
+  { name: 'rewrite-revealed-narrow', path: yesterday, storage: multi, viewport: narrow, steps: reveal },
+  { name: 'rewrite-recovered', path: yesterday, storage: multi, steps: [
+    ...reveal, tap('다시 가리기'), { expectText: second.rewrite }, { expectText: '원문 보기' },
+  ] },
+  { name: 'rewrite-happiness-empty', path, steps: [...save, { expectText: happinessLabel }] },
+  { name: 'rewrite-happiness-filled', path, steps: [...save, fill(happinessLabel, happiness), { press: 'Enter' }] },
+  { name: 'rewrite-happiness-only', path, steps: lineOnly },
+  { name: 'rewrite-happiness-narrow', path, viewport: narrow, steps: lineOnly },
+  { name: 'rewrite-happiness-past', path: yesterday, storage: withLine,
+    steps: [{ expectText: happinessLabel }, { scroll: 900 }] },
+  { name: 'rewrite-happiness-archive', path, storage: withLine,
+    steps: [tap('다시 쓴 글 모아보기'), { expectText: happiness }] },
   { name: 'rewrite-saved', path, steps: save },
   { name: 'rewrite-past', path: path + '&date=' + ago(1), storage, steps: [{ expectText: past[0].rewrite }] },
   { name: 'rewrite-add-second', path: yesterday, storage, steps: [

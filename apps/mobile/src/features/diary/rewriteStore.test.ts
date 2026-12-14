@@ -25,7 +25,7 @@ test('account store hydrates a legacy day, resumes independent drafts, and undoe
     return next(specifier, context);
   } });
   t.after(() => hooks.deregister());
-  const { rewrites, saveRewrite, removeRewrite, chooseRewrite } = await import('./rewriteStore.ts');
+  const { rewrites, saveRewrite, removeRewrite, chooseRewrite, saveHappiness } = await import('./rewriteStore.ts');
   const toast = await import('@/lib/toast');
   const client = await import('@/data/client');
   const entries = () => rewriteEntries(rewrites.get()[date]);
@@ -49,10 +49,19 @@ test('account store hydrates a legacy day, resumes independent drafts, and undoe
   assert.equal(rewriteStatus(rewrites.get()[date]), 'done');
   removeRewrite(date, second.id);
   assert.equal(rewriteStatus(rewrites.get()[date]), 'draft');
+  saveHappiness(date, '잘 자기');
+  saveHappiness(date, '');
+  toast.undo();
+  assert.equal(rewrites.get()[date].happiness?.text, '잘 자기');
+  saveHappiness(date, '');
+  saveHappiness(date, '차 한 잔');
+  toast.undo();
+  assert.equal(rewrites.get()[date].happiness?.text, '차 한 잔');
   saveRewrite(date, 'draft', '', entries()[0]);
   client.switchAccount();
   toast.undo();
   assert.equal(rewriteStatus(rewrites.get()[date]), 'empty');
   await rewrites.reload();
   assert.deepEqual(entries(), []);
+  assert.equal(rewrites.get()[date].happiness?.text, '차 한 잔');
 });
