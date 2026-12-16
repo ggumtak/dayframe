@@ -1,7 +1,8 @@
 import * as Clipboard from 'expo-clipboard';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Chip, Icon, IconButton, type IconName, Row, SectionCard, SelectBox, Sheet, Txt } from '@/components/ui';
 import { useWritingInput } from '@/features/diary/useWritingInput';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
@@ -266,7 +267,7 @@ export function InsightView({
 
   return (
     // Same keyboard handling as 생각일기 and 실수노트: the page shrinks above the keyboard so a long draft stays in view.
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+    <ScreenKeyboardAvoid>
       <ScrollView
         ref={scrollRef}
         keyboardShouldPersistTaps="handled"
@@ -439,7 +440,7 @@ export function InsightView({
           />
         ))}
       </Sheet>
-    </KeyboardAvoidingView>
+    </ScreenKeyboardAvoid>
   );
 }
 
