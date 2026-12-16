@@ -1,12 +1,13 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, type ScrollViewInstance, StyleSheet, TextInput, View,
+  BackHandler, Keyboard, Platform, Pressable, type ScrollViewInstance, StyleSheet, TextInput, View,
 } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { SortableList, SortScrollContext, useSortableRow, useSortScroll } from '@/components/SortableList';
 import { Button, Header, Icon, IconButton, Loading, Screen, Txt } from '@/components/ui';
 import { useKeyHandler } from '@/features/keyboard/manager';
@@ -117,7 +118,7 @@ export function BucketListBody({ owner, scrollRef, focused = true }: {
   const completed = rows?.filter(row => row.done).length ?? 0;
   return (
     <>
-      <KeyboardAvoidingView behavior="padding" style={styles.page}>
+      <ScreenKeyboardAvoid style={styles.page}>
         {error ? <Txt tone="danger" accessibilityRole="alert">{error}</Txt> : null}
         {!rows ? error ? (
           <Button label="다시 시도" onPress={() => { setError(''); setRetry(n => n + 1); }} />
@@ -178,7 +179,7 @@ export function BucketListBody({ owner, scrollRef, focused = true }: {
             </SortScrollContext.Provider>
           </>
         )}
-      </KeyboardAvoidingView>
+      </ScreenKeyboardAvoid>
       <ConfirmSheet visible={!!deleting} title="소망을 삭제할까요?"
         message={`‘${deleting?.title}’을 같은 계정의 모든 기기에서 삭제해요. 되돌릴 수 없어요.`}
         onClose={() => setDeleting(undefined)} onConfirm={confirmDelete} />

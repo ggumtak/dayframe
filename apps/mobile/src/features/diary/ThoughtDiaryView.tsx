@@ -6,7 +6,6 @@ import {
   AppState,
   FlatList,
   Keyboard,
-  KeyboardAvoidingView,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Platform,
@@ -20,6 +19,7 @@ import {
 } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Chip, Divider, Icon, IconButton, Sheet, Txt } from '@/components/ui';
 import { runAi } from '@/features/ai/client';
 import { ErrorDetail } from '@/features/ai/components';
@@ -1323,7 +1323,7 @@ export function ThoughtDiaryView({
   ) : undefined;
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+    <ScreenKeyboardAvoid>
       {/* Local reflection and AI prompts share the toolbar, separate from the scrollable editor. */}
       <View style={styles.paperTopRow}>
         <View style={styles.paperTopLeft}>
@@ -1584,7 +1584,7 @@ export function ThoughtDiaryView({
       <DiarySearchSheet visible={searchOpen} onClose={() => onSearchOpenChange(false)} kind="일기" today={today}
         search={query => searchDiaryEntries(diaryMap, query)}
         onSelect={iso => { onSearchOpenChange(false); jumpToDate(iso, false); }} />
-    </KeyboardAvoidingView>
+    </ScreenKeyboardAvoid>
   );
 }
 

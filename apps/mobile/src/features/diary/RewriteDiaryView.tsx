@@ -1,10 +1,11 @@
 import { useFocusEffect } from 'expo-router';
 import { type RefObject, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
-  AppState, BackHandler, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View,
+  AppState, BackHandler, Keyboard, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View,
 } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Card, Chip, Divider, Icon, IconButton, Loading, Row, Sheet, Txt } from '@/components/ui';
 import type { PlainDate } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -200,7 +201,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     : '원문과 다시 쓴 글이 모두 삭제돼요.';
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={styles.grow}>
+    <ScreenKeyboardAvoid style={styles.grow}>
       <ScrollView ref={scroll} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
         onTouchStart={endSweep} onPointerDown={endSweep}
         contentContainerStyle={styles.page}>
@@ -327,7 +328,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
         title={entry ? '이 글을 삭제할까요?' : !entries.length ? `${dateLabel} 행복 기준을 삭제할까요?`
           : `${dateLabel} 기록 ${entries.length}개를 모두 삭제할까요?`}
         message={deleteMessage} />
-    </KeyboardAvoidingView>
+    </ScreenKeyboardAvoid>
   );
 }
 

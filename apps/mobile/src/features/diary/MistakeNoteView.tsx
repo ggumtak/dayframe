@@ -4,7 +4,6 @@ import {
   ActivityIndicator,
   AppState,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -21,6 +20,7 @@ import { useWritingInput } from './useWritingInput';
 import { AiIcon } from '@/components/AiIcon';
 import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Chip, Divider, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
 import { claimedAccountId, queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
@@ -648,7 +648,7 @@ export function MistakeNoteView({
     // Padding on Android too: the window does not resize for the keyboard edge-to-edge, so without it the memo and
     // commitment fields at the bottom are typed behind the keyboard. Nothing here is sized from the list's height,
     // so when the keyboard goes the page stays put (or stays on its end when it was scrolled to the end).
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+    <ScreenKeyboardAvoid>
       <ScrollView
         ref={scrollRef}
         nestedScrollEnabled
@@ -1297,7 +1297,7 @@ export function MistakeNoteView({
         onConfirm={handleConfirmDelete}
         onClose={() => setConfirmDelete(null)}
       />
-    </KeyboardAvoidingView>
+    </ScreenKeyboardAvoid>
   );
 }
 
