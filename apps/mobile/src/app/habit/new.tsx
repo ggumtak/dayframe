@@ -9,13 +9,14 @@ import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
 import { type HabitMeta, type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
 import { isHabitColor } from '@/features/habits/palette';
+import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { HabitDaysPicker, HabitWeekdaysPicker, StartCondition } from '@/features/habits/StartCondition';
 import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { HabitReminderTimeChips, saveHabitReminder } from '@/features/reminders/ReminderChips';
 import { RoutineRunSetup } from '@/features/routineRun/RoutineRunSetup';
 import { deviceTimeZone } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import type { HabitCadence } from '@/lib/shared';
+import type { HabitCadence, Priority } from '@/lib/shared';
 import { CARD_INSET, radius, space, type, useTheme } from '@/theme';
 
 const ideas = ['물 2L 마시기', '30분 걷기', '독서 20쪽', '스트레칭', '일기 쓰기'];
@@ -46,6 +47,7 @@ export default function NewHabit() {
   });
   const [after, setAfter] = useState<string>();
   const [days, setDays] = useState<HabitMeta['days']>();
+  const [priority, setPriority] = useState<Priority>(4);
   const [weekdays, setWeekdays] = useState<number[]>();
   const [run, setRun] = useState<Pick<HabitMeta, 'app' | 'appLabel' | 'minutes' | 'pomodoro'>>({});
   const [look, setLook] = useState<HabitLook>(() => {
@@ -75,6 +77,7 @@ export default function NewHabit() {
     saved.current = true;
     const id = actions.create({ name: name.trim(), cadence, target_count: Math.min(target, max), timezone: deviceTimeZone() });
     const meta = {
+      priority: priority === 4 ? undefined : priority,
       after, days, weekdays, app: run.app, appLabel: run.appLabel, minutes: run.minutes, pomodoro: run.pomodoro, timeOfDay: timeOfDay !== 'anytime' ? timeOfDay : undefined, emoji: look.emoji, color: look.color, quote: quote.trim() || undefined,
     };
     if (Object.values(meta).some(Boolean)) setHabitMeta(id, meta);
@@ -160,6 +163,7 @@ export default function NewHabit() {
               </View>
             )}
             <Divider />
+            <PriorityPicker value={priority} onChange={setPriority} />
             <View style={{ gap: space.sm }}>
               <Txt variant="eyebrow" tone="muted" accessibilityRole="header">주기</Txt>
               <Segmented

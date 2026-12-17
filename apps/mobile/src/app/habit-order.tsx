@@ -13,6 +13,9 @@ import { canFollow, WAKE } from '@/features/habits/chain';
 import { habitLook } from '@/features/habits/display';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { buildSortableHabitRows, type HabitDragRow, isDraggableHabitRow, resolveHabitDrop } from '@/features/habits/habitDrag';
+import { habitPriority } from '@/features/habits/priority';
+import { taskA11yLabel } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { HABIT_TIME_GROUPS, type HabitTimeOfDay, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitOrder } from '@/features/habits/habitOrder';
 import { habitTimeGroup, type PlacedHabit, placeHabits } from '@/features/habits/layout';
@@ -104,6 +107,7 @@ function OrderRow({
   const { pressBlocked } = useSortableRow();
   const { custom: customDayKinds, hiddenBuiltins } = dayTypes.useValue();
   const { habit, parent } = entry;
+  const priority = habitPriority(useHabitMetaMap()[habit.id]);
   const chainMeta = isWake ? '기상 후' : parentName ? `↳ ${parentName} 완료 후` : '';
   const dayMeta = habitDaysList(days).length > 0 ? habitDaysLabel(days, customDayKinds, hiddenBuiltins) : '';
   const subMeta = [chainMeta, dayMeta].filter(Boolean).join(' · ');
@@ -111,7 +115,7 @@ function OrderRow({
   return (
     <View
       accessible
-      accessibilityLabel={`${habit.name}, ${groupLabel}, ${index + 1}번째`}
+      accessibilityLabel={taskA11yLabel(`${habit.name}, ${groupLabel}, ${index + 1}번째`, priority)}
       style={[
         styles.row,
         {
@@ -123,7 +127,7 @@ function OrderRow({
       ]}>
       <HabitAvatar name={habit.name} emoji={emoji} size={32} />
       <View style={styles.rowBody}>
-        <Txt variant="bodyStrong" numberOfLines={1}>{habit.name}</Txt>
+        <Txt variant="bodyStrong" numberOfLines={1}><PriorityMark priority={priority} />{habit.name}</Txt>
         {subMeta ? <Txt variant="meta" tone="muted" numberOfLines={1}>{subMeta}</Txt> : null}
       </View>
       <Pressable

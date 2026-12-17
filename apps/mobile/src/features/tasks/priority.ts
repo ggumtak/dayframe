@@ -1,3 +1,4 @@
+import type { HardwareKeyEvent } from '../keyboard/types.ts';
 import type { Priority } from '../../lib/shared';
 
 // Priority words, the same everywhere the app names a priority (sheets, menus, badges). Pure, so node:test runs it.
@@ -9,6 +10,11 @@ export const PRIORITY_ORDER: readonly Priority[] = [1, 2, 3, 4];
 
 /** "높음", "중간", "낮음", "없음". */
 export const priorityLabel = (priority: Priority): string => PRIORITY_LABELS[priority];
+
+export function priorityShortcut(event: HardwareKeyEvent): Priority | null {
+  return event.shift && !event.ctrl && !event.alt && !event.meta
+    ? PRIORITY_ORDER.find(level => String(level) === event.key) ?? null : null;
+}
 
 /** The screen-reader label for a priority badge or button: "우선순위 높음". */
 export const priorityA11y = (priority: Priority): string => '우선순위 ' + PRIORITY_LABELS[priority];

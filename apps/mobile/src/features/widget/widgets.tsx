@@ -4,7 +4,8 @@ import { type AccentId, accentPalette, DEFAULT_ACCENT } from '../settings/palett
 import type { StartOfWeek } from '../settings/prefs';
 import type { TodayWidgetItem, UpcomingRow, WidgetRow } from './items';
 import { ACTIONS } from './names';
-import { priorityMark } from '../tasks/priority';
+import type { Priority } from '@/lib/shared';
+import { priorityMark, taskA11yLabel } from '../tasks/priority';
 import { BASES, type BaseColors } from '../../theme/tokens';
 
 
@@ -78,14 +79,15 @@ function overlayQuickAddUri(kind: 'task' | 'habit', widget: string, defaultDate?
 }
 
 /** A progress ring with a check when the goal is met. */
-function progressRing(ratio: number, palette: Palette): string {
+function progressRing(ratio: number, palette: Palette, priority: Priority): string {
+  const tone = palette.priority[priority - 1];
   const r = 9;
   const length = 2 * Math.PI * r;
   if (ratio >= 1) {
-    return svg(`<circle cx="12" cy="12" r="10" fill="${palette.accent}"/><path d="M7.5 12.3l3 3 6-6.3" fill="none" stroke="${palette.onAccent}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`);
+    return svg(`<circle cx="12" cy="12" r="10" fill="${tone?.mark ?? palette.accent}"/><path d="M7.5 12.3l3 3 6-6.3" fill="none" stroke="${palette.onAccent}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`);
   }
-  return svg(`<circle cx="12" cy="12" r="${r}" fill="none" stroke="${palette.control}" stroke-width="1.5"/>`
-    + (ratio > 0 ? `<circle cx="12" cy="12" r="${r}" fill="none" stroke="${palette.accent}" stroke-width="2.6" stroke-linecap="round" `
+  return svg(`<circle cx="12" cy="12" r="${r}" fill="${tone?.soft ?? 'none'}" stroke="${ratio > 0 ? palette.control : tone?.mark ?? palette.control}" stroke-width="1.5"/>`
+    + (ratio > 0 ? `<circle cx="12" cy="12" r="${r}" fill="none" stroke="${tone?.mark ?? palette.accent}" stroke-width="2.6" stroke-linecap="round" `
       + `stroke-dasharray="${(length * ratio).toFixed(2)} ${length.toFixed(2)}" transform="rotate(-90 12 12)"/>` : ''));
 }
 
@@ -309,7 +311,7 @@ export const upcomingWidget = (props: UpcomingWidgetProps) => both(Upcoming, pro
 
 // ---- 습관
 
-export interface HabitWidgetRow { id: string; name: string; label: string; ratio: number; date: string }
+export interface HabitWidgetRow { priority: Priority; id: string; name: string; label: string; ratio: number; date: string }
 export interface HabitsWidgetProps {
   rows: HabitWidgetRow[];
   signedIn: boolean;
@@ -337,14 +339,14 @@ function Habits({ rows, signedIn, notice, palette }: HabitsWidgetProps & { palet
                 const met = row.ratio >= 1;
                 return (
                   <FlexWidget
-                    key={row.id} clickAction="OPEN_URI" clickActionData={{ uri: 'dayframe:///habit/' + row.id }} accessibilityLabel={row.name}
+                    key={row.id} clickAction="OPEN_URI" clickActionData={{ uri: 'dayframe:///habit/' + row.id }} accessibilityLabel={taskA11yLabel(row.name, row.priority)}
                     style={{ width: 'match_parent', flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: 16, height: 46 }}>
                     <SvgWidget
-                      svg={progressRing(row.ratio, palette)} clickAction={ACTIONS.habit} clickActionData={{ id: row.id }}
-                      accessibilityLabel={row.name + (row.ratio >= 1 ? ' 오늘 기록 취소' : ' 오늘 기록')} style={{ height: 46, width: 40, paddingHorizontal: 8, paddingVertical: 11 }} />
+                      svg={progressRing(row.ratio, palette, row.priority)} clickAction={ACTIONS.habit} clickActionData={{ id: row.id }}
+                      accessibilityLabel={taskA11yLabel(row.name, row.priority) + (row.ratio >= 1 ? ' 오늘 기록 취소' : ' 오늘 기록')} style={{ height: 46, width: 40, paddingHorizontal: 8, paddingVertical: 11 }} />
                     <FlexWidget style={{ flex: 1, height: 46, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: palette.border }}>
                       <FlexWidget style={{ flex: 1 }}>
-                        <TextWidget text={row.name} maxLines={1} truncate="END" style={{ fontSize: 14, color: met ? palette.muted : palette.text }} />
+                        <TextWidget text={(row.priority < 4 ? priorityMark(row.priority) + ' ' : '') + row.name} maxLines={1} truncate="END" style={{ fontSize: 14, color: met ? palette.muted : palette.text }} />
                       </FlexWidget>
                       <TextWidget text={met ? '달성 · ' + row.label : row.label} style={{ fontSize: 12, color: met ? palette.faint : palette.muted, marginLeft: 8 }} />
                     </FlexWidget>

@@ -90,7 +90,7 @@ export function PriorityPicker({ value, onChange, layout = 'row' }: {
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 6 },
   option: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, minHeight: 38, paddingHorizontal: 4,
+    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, minHeight: 38, paddingHorizontal: 1,
     borderRadius: radius.md, borderWidth: 1,
   },
   activeLabel: { fontWeight: '700' },

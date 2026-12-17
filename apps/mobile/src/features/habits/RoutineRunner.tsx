@@ -31,6 +31,9 @@ import { checkInMessage, routineCompletion } from './checkIn';
 import { habitLook } from './display';
 import { dayMet, periodProgress } from './goal';
 import { HabitAvatar } from './HabitAvatar';
+import { habitPriority } from '@/features/habits/priority';
+import { taskA11yLabel } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { type HabitMeta, type HabitTimeOfDay, useHabitMetaMap } from './habitMeta';
 import {
   activePomodoroSubject, advanceTimerPhase, defaultTimerFor, nextPomodoroSubject, phaseDurationSeconds,
@@ -919,6 +922,7 @@ function RoutineRunnerBody({
   );
 
   const look = current ? habitLook(current.item.habit.name, current.item.meta) : null;
+  const subjectPriority = (id?: string) => habitPriority(id ? habitMeta[id] : undefined);
   const activeSubjectLook = activeSubject?.habitId
     ? habitLook(activeSubject.name, habitMeta[activeSubject.habitId])
     : null;
@@ -1034,7 +1038,10 @@ function RoutineRunnerBody({
                           {idx > 0 ? <Divider /> : null}
                           <View style={styles.summaryRow}>
                             <HabitAvatar name={subject.name} emoji={subLook?.emoji} size={28} />
-                            <Txt variant="body" style={{ flex: 1 }} numberOfLines={1}>{subject.name}</Txt>
+                            <Txt variant="body" style={{ flex: 1 }} numberOfLines={1}
+                              accessibilityLabel={taskA11yLabel(subject.name, subjectPriority(subject.habitId))}>
+                              <PriorityMark priority={subjectPriority(subject.habitId)} />{subject.name}
+                            </Txt>
                             {met ? (
                               <View accessible accessibilityLabel="완료">
                                 <Icon name="check" size={16} color={colors.accentText} />
@@ -1057,11 +1064,11 @@ function RoutineRunnerBody({
                           {idx > 0 ? <Divider /> : null}
                           <Pressable
                             accessibilityRole="button"
-                            accessibilityLabel={`${entry.item.habit.name} 단계로 이동`}
+                            accessibilityLabel={taskA11yLabel(`${entry.item.habit.name} 단계로 이동`, habitPriority(entry.item.meta))}
                             onPress={() => jumpTo(idx)}
                             style={styles.summaryRow}>
                             <HabitAvatar name={entry.item.habit.name} emoji={entryLook.emoji} size={28} />
-                            <Txt variant="body" style={{ flex: 1 }} numberOfLines={1}>{entry.item.habit.name}</Txt>
+                            <Txt variant="body" style={{ flex: 1 }} numberOfLines={1}><PriorityMark priority={habitPriority(entry.item.meta)} />{entry.item.habit.name}</Txt>
                             {entry.settled ? (
                               <View accessible accessibilityLabel="완료">
                                 <Icon name="check" size={16} color={colors.accentText} />
@@ -1094,7 +1101,7 @@ function RoutineRunnerBody({
                           key={`${subject.habitId ?? subject.name}-${idx}`}
                           accessibilityRole="tab"
                           accessibilityState={{ selected: active }}
-                          accessibilityLabel={`${idx + 1}번 ${subject.name}${met ? ', 오늘 완료됨' : ''}`}
+                          accessibilityLabel={taskA11yLabel(`${idx + 1}번 ${subject.name}${met ? ', 오늘 완료됨' : ''}`, subjectPriority(subject.habitId))}
                           onPress={() => jumpToSubject(idx)}
                           style={({ pressed }) => [
                             styles.trackPill,
@@ -1109,7 +1116,7 @@ function RoutineRunnerBody({
                           ]}>
                           <Txt variant="metaStrong" tone={active ? 'accent' : 'faint'} tabular>{`${idx + 1}.`}</Txt>
                           <Txt variant="smallStrong" tone={active ? 'accent' : 'muted'} numberOfLines={1} style={styles.trackPillLabel}>
-                            {subject.name}
+                            <PriorityMark priority={subjectPriority(subject.habitId)} />{subject.name}
                           </Txt>
                           {met ? <Icon name="check" size={12} color={colors.accentText} /> : null}
                         </Pressable>
@@ -1126,7 +1133,7 @@ function RoutineRunnerBody({
                           key={entry.item.habit.id}
                           accessibilityRole="tab"
                           accessibilityState={{ selected: active }}
-                          accessibilityLabel={`${idx + 1}단계 ${entry.item.habit.name}${entry.settled ? ', 완료됨' : ''}`}
+                          accessibilityLabel={taskA11yLabel(`${idx + 1}단계 ${entry.item.habit.name}${entry.settled ? ', 완료됨' : ''}`, habitPriority(entry.item.meta))}
                           hitSlop={8}
                           onPress={() => jumpTo(idx)}
                           style={[
@@ -1187,15 +1194,16 @@ function RoutineRunnerBody({
                         </View>
                         {nextSubject ? (
                           <Txt variant="bodyStrong" tone="muted" style={{ textAlign: 'center' }}>
-                            {`다음: ${nextSubject.name}`}
+                            다음: <PriorityMark priority={subjectPriority(nextSubject.habitId)} />{nextSubject.name}
                           </Txt>
                         ) : null}
                       </>
                     ) : (
                       <>
                         <HabitAvatar name={activeSubject.name} emoji={activeSubjectLook?.emoji} size={76} />
-                        <Txt variant="title" style={{ textAlign: 'center', marginTop: space.md }}>
-                          {activeSubject.name}
+                        <Txt variant="title" style={{ textAlign: 'center', marginTop: space.md }}
+                          accessibilityLabel={taskA11yLabel(activeSubject.name, subjectPriority(activeSubject.habitId))}>
+                          <PriorityMark priority={subjectPriority(activeSubject.habitId)} />{activeSubject.name}
                         </Txt>
                         <View style={[styles.progressPill, { backgroundColor: colors.accentSoft }]}>
                           <Icon name="repeat" size={13} color={colors.accentText} />
@@ -1203,7 +1211,7 @@ function RoutineRunnerBody({
                         </View>
                         {nextSubject ? (
                           <Txt variant="small" tone="muted" style={{ textAlign: 'center' }}>
-                            {`다음: ${nextSubject.name}`}
+                            다음: <PriorityMark priority={subjectPriority(nextSubject.habitId)} />{nextSubject.name}
                           </Txt>
                         ) : null}
                       </>
@@ -1212,8 +1220,9 @@ function RoutineRunnerBody({
                 ) : current ? (
                   <View style={styles.focusArea}>
                     <HabitAvatar name={current.item.habit.name} emoji={look?.emoji} size={76} />
-                    <Txt variant="title" style={{ textAlign: 'center', marginTop: space.md }}>
-                      {current.item.habit.name}
+                    <Txt variant="title" accessibilityLabel={taskA11yLabel(current.item.habit.name, habitPriority(current.item.meta))}
+                      style={{ textAlign: 'center', marginTop: space.md }}>
+                      <PriorityMark priority={habitPriority(current.item.meta)} />{current.item.habit.name}
                     </Txt>
                     {current.item.meta?.quote ? (
                       <Txt variant="body" tone="muted" style={{ textAlign: 'center' }}>
@@ -1253,7 +1262,7 @@ function RoutineRunnerBody({
                         </View>
                         {nextRepeatHabit ? (
                           <Txt variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-                            {`다음: ${nextRepeatHabit.name}`}
+                            다음: <PriorityMark priority={subjectPriority(nextRepeatHabit.id)} />{nextRepeatHabit.name}
                           </Txt>
                         ) : null}
                       </View>

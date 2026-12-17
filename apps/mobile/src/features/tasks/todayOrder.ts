@@ -1,3 +1,4 @@
+import { type HabitPriorityMap, habitRanks } from '../habits/priority.ts';
 import { afterParents, type TaskLinks } from './taskChain.ts';
 
 // The order of 오늘's single task list, kept free of React Native so node:test can check it.
@@ -252,4 +253,37 @@ export function arrangeTodayEntries<T extends { id: string }, H extends { id: st
   const ranks = new Map(manualKeys.map((key, index) => [key, index]));
   const known = entries.filter((entry) => ranks.has(entry.key)).sort((a, b) => ranks.get(a.key)! - ranks.get(b.key)!);
   return known.length === entries.length ? known : [...known, ...entries.filter((entry) => !ranks.has(entry.key))];
+}
+
+/** Merge priority-sorted habit chains into the existing task order. Attached tasks
+ * travel with their habit. Never disturb a manual order, MITs or evening placement. */
+export function priorityEntries<T extends { id: string; priority: number }, H extends { id: string }>(
+  entries: TodayEntry<T, H>[], meta: HabitPriorityMap, arrangement: TodayArrangement,
+) {
+  if (arrangement.manualIds) return entries;
+  const first = entries.findIndex(entry => entry.kind === 'habit');
+  if (first < 0) return entries;
+  const ranks = habitRanks(entries.flatMap(entry => entry.kind === 'habit' ? [entry.habit] : []), meta);
+  if (![...ranks.values()].some(rank => rank < 4)) return entries;
+  const result: TodayEntry<T, H>[] = [];
+  const placed = new Set<string>();
+  let task = 0;
+  for (let i = first; i < entries.length; i++) {
+    const entry = entries[i];
+    if (entry.kind === 'habit') {
+      const rank = ranks.get(entry.habit.id)!;
+      while (task < first) {
+        const row = entries[task];
+        const link = arrangement.links[row.key];
+        if (row.kind === 'task' && !arrangement.mitIds.includes(row.key)
+          && (arrangement.eveningIds.includes(row.key) || row.task.priority > rank)
+          && !(link?.kind === 'task' && placed.has(link.id))) break;
+        result.push(row);
+        placed.add(row.key);
+        task++;
+      }
+    }
+    result.push(entry);
+  }
+  return result.concat(entries.slice(task, first));
 }

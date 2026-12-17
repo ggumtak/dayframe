@@ -3,11 +3,11 @@ import { useCallback } from 'react';
 
 import { useDrawerOpen } from '@/features/drawer';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { priorityLabel } from '@/features/tasks/priority';
+import { priorityLabel, priorityShortcut } from '@/features/tasks/priority';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import type { Priority, Task } from '@/lib/shared';
+import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import { useKeyHandler } from './manager';
@@ -118,8 +118,8 @@ export function useTaskShortcuts(cursor: ListCursor<Task>, options: TaskShortcut
         flow.reschedule(task, logicalToday(task.timezone, dayStartHour).add({ days: 1 }));
         return true;
       }
-      if (singleKeyShortcuts && event.shift && !event.ctrl && !event.alt && !event.meta && ['1', '2', '3', '4'].includes(event.key)) {
-        const nextPriority = Number(event.key) as Priority;
+      const nextPriority = singleKeyShortcuts && priorityShortcut(event);
+      if (nextPriority) {
         const previousPriority = task.priority;
         haptic.tap();
         flow.update(task.id, { priority: nextPriority });
