@@ -11,10 +11,11 @@ const taskId = "33333333-3333-4333-8333-333333333333";
 const projectId = "11111111-1111-4111-8111-111111111111";
 
 /** A stand-in for Supabase Auth and PostgREST that records every data request the tools make. */
-async function backend(options: { tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none" } = {}) {
+async function backend(options: { tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; race?: boolean; paged?: boolean } = {}) {
   const owner = options.owner ?? defaultOwner;
   const hash = await hashToken(token);
   const calls: Array<{ method: string; path: string; query: URLSearchParams; body?: Record<string, unknown>; bearer: string }> = [];
+  const records = new Map<string, { revision: number; payload: unknown }>();
   let links = 0;
   const fetcher: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -39,6 +40,18 @@ async function backend(options: { tasks?: object[]; habits?: object[]; logs?: ob
     if (path === "/auth/v1/user") return bearer === "owner-session" ? Response.json({ id: owner }) : Response.json({}, { status: 401 });
     assert.equal(bearer, "owner-session", "data requests must run as the connection's owner, never as the service role");
     calls.push({ method, path, query: url.searchParams, body, bearer });
+    if (path === "/rest/v1/dayframe_account_records") {
+      const row = records.get(url.searchParams.get("record_key")!.slice(3));
+      return Response.json(row ? [row] : []);
+    }
+    if (path === "/rest/v1/rpc/dayframe_exchange_records") {
+      const [{ key, revision, value }] = body.changes;
+      assert.equal(url.searchParams.get("record_key"), "eq." + key);
+      if ((records.get(key)?.revision ?? 0) === revision) {
+        records.set(key, { revision: revision + 1, payload: options.race ? { ...value, writeId: "other" } : value });
+      }
+      return Response.json(options.paged ? [] : [records.get(key)]);
+    }
     if (path === "/rest/v1/users") return Response.json([{ id: owner, timezone: "Asia/Seoul", new_task_date: options.newTaskDate ?? "today" }]);
     if (path === "/rest/v1/projects") return Response.json(method === "POST" ? [{ id: projectId, ...body }] : []);
     if (path === "/rest/v1/tasks" && method === "POST") {
@@ -64,7 +77,7 @@ async function backend(options: { tasks?: object[]; habits?: object[]; logs?: ob
     const { body } = await rpc("tools/call", { name, arguments: args });
     return { isError: body.result.isError === true, text: body.result.content[0].text as string };
   };
-  return { handler, calls, rpc, call, links: () => links };
+  return { handler, calls, rpc, call, records, links: () => links };
 }
 
 test("a connection URL is the only credential and unknown ones are refused without a sign-in challenge", async () => {
@@ -91,7 +104,7 @@ test("protocol handshake, tool listing, notifications and batches", async () => 
   assert.deepEqual(listed.map((tool) => tool.name), tools.map((tool) => tool.name));
   assert.ok(listed.every((tool) => tool.inputSchema.type === "object" && !("run" in tool)));
   assert.deepEqual(listed.filter((tool) => tool.annotations.destructiveHint).map((tool) => tool.name), ["delete_task", "remove_habit"]);
-  assert.deepEqual(listed.filter((tool) => tool.annotations.readOnlyHint).map((tool) => tool.name), ["list_tasks", "list_projects", "list_habits"]);
+  assert.deepEqual(listed.filter((tool) => tool.annotations.readOnlyHint).map((tool) => tool.name), ["get_skincare_routine", "list_tasks", "list_projects", "list_habits"]);
 
   const post = (body: unknown) => handler(new Request("https://edge.invalid/functions/v1/api/mcp/" + token, { method: "POST", body: JSON.stringify(body) }));
   assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
@@ -317,4 +330,92 @@ test("log_habit without a count adds one to the day's total instead of resetting
   const skipped = await backend({ habits: [habit], logs: [{ habit_id: habitId, log_date: today, status: "skipped", count: 0 }] });
   await skipped.call("log_habit", { habit_id: habitId });
   assert.deepEqual([...sent(fresh.calls), ...sent(full.calls), ...sent(skipped.calls)], [1, 100, 1]);
+});
+
+function sampleRoutine() {
+  const grid = (width: number) => ({ table: Array.from({ length: width === 5 ? 10 : 13 }, (_, i) =>
+    Array.from({ length: width }, (_, j) => "  구름콩 🪐 " + i + " · " + j + "\r\n두 번째 줄  ".repeat(8))) });
+  const routines = Array.from({ length: 7 }, (_, i) => ({
+    title: "🌤 솜별 " + i, subtitle: "  A / B  ", blocks: [
+      { paragraph: "시작\n\n" }, { steps: ["솜별 젤", "별비 폼"] }, { bullets: ["메모 1", "메모 2"] },
+      { steps: ["별비 폼", "달토끼 크림"] }, { paragraph: "끝 🍀 " },
+    ],
+  }));
+  return {
+    title: "🏝 구름섬", subtitle: "  ☁  ", intro: [{ bullets: ["하나", "둘"] }], routines,
+    week: routines.map((_, i) => [routines[i % 4].title, routines[4 + i % 3].title]),
+    exercise: { title: "🏃 달리기", before: [{ steps: ["바람꽃"] }], after: [{ steps: ["노을꽃"] }, { paragraph: "메모" }] },
+    alternative: { title: "다른 순서", blocks: [grid(3), { bullets: ["🫧"] }, { paragraph: "기록" }] },
+    references: [2, 3, 4, 5, 6].map(n => ({ title: "표 " + n, blocks: [grid(n), { paragraph: "🌙\n끝" }] })),
+    closing: "  별빛 ⭐️\r\n",
+  };
+}
+
+test("skincare MCP · full owner-session round trip, ID reuse, scoped change, stale CAS and recoverable previous version", async () => {
+  const { call, records, rpc } = await backend({ paged: true });
+  assert.match((await rpc("initialize")).body.result.instructions, /피부 루틴/);
+  const get = async () => JSON.parse((await call("get_skincare_routine")).text);
+  const first = await get();
+  assert.equal(first.document, null);
+  assert.equal(first.revision, 0);
+  const input = sampleRoutine();
+  const put = (args: object) => call("set_skincare_routine", args);
+  assert.equal((await put({ revision: 0, document: input })).text, '{"revision":1}');
+  const saved = await get();
+  const canonical = saved.document;
+  const key = "dayframe-skin-v1";
+  // Remove generated metadata only. All authored bytes and the order must match.
+  const plain = JSON.parse(JSON.stringify(canonical, (k, v) => k === "id" ? undefined : v?.text ?? v));
+  plain.week = canonical.week.map((pair: string[]) => pair.map(id => canonical.routines.find((s: { id: string }) => s.id === id).title));
+  assert.deepEqual(Buffer.from(JSON.stringify(plain)), Buffer.from(JSON.stringify(input)));
+  const step = saved.today.morning.steps[0];
+  assert.equal(step.checked, false);
+  records.set("dayframe-skin-days-v1/" + saved.today.date, { revision: 1, payload: {
+    version: 1, exercise: true, checked: ["0:" + step.id],
+  } });
+  const today = (await get()).today;
+  assert.deepEqual(today.morning.steps.map((s: { text: string }) => s.text),
+    ["바람꽃", "노을꽃", "솜별 젤", "별비 폼", "별비 폼", "달토끼 크림"]);
+  assert.deepEqual(today.morning.steps.map((s: { checked: boolean }) => s.checked), [false, false, true, false, false, false]);
+  assert.equal(today.evening.steps[0].checked, false);
+  const stale = await put({ revision: 0, document: input });
+  assert.ok(stale.isError);
+  assert.match(stale.text, /get_skincare_routine/);
+  input.closing += "⭐";
+  assert.equal((await put({ revision: 1, document: input })).isError, false);
+  assert.deepEqual((records.get(key)!.payload as { previous: object }).previous, canonical);
+  const updated = await get();
+  assert.deepEqual(updated.document, { ...canonical, closing: input.closing });
+  assert.ok(updated.today.morning.steps[2].checked);
+  const section = { ...canonical.references[1], title: "별표" };
+  assert.equal((await put({ revision: 2, section })).isError, false);
+  updated.document.references[1] = section;
+  assert.deepEqual((await get()).document, updated.document);
+  assert.equal((await put({ revision: 3, document: updated.document })).isError, false);
+  assert.deepEqual((await get()).document, updated.document);
+});
+
+test("skincare MCP · malformed inputs, race after read and unknown stored versions never succeed", async () => {
+  const { call, records } = await backend();
+  const doc = sampleRoutine();
+  const put = (args: object) => call("set_skincare_routine", args);
+  for (const args of [{ document: doc }, { revision: "0", document: doc }, { revision: 0, document: doc, extra: null },
+    ...[{ week: [] }, { week: Array(7).fill(["missing", "missing"]) }, { extra: 1 }, { title: "\0" },
+      { intro: [{ table: [["A", "B"], ["C"]] }] }, { intro: [{ steps: [""] }] }, { intro: [{ steps: ["a"], bullets: ["b"] }] },
+      { intro: [{ steps: [{ id: "x", text: "x" }, { id: "x", text: "y" }] }] },
+    ].map(p => ({ revision: 0, document: { ...doc, ...p } }))]) {
+    const result = await put(args);
+    assert.ok(result.isError);
+    assert.doesNotMatch(result.text, /could not complete/);
+  }
+  assert.equal(records.size, 0);
+  const key = "dayframe-skin-v1";
+  records.set(key, { revision: 1, payload: { version: 2 } });
+  assert.ok((await put({ revision: 1, document: doc })).isError);
+  assert.ok((await call("get_skincare_routine")).isError);
+  assert.deepEqual(records.get(key), { revision: 1, payload: { version: 2 } });
+  const race = await backend({ race: true });
+  const result = await race.call("set_skincare_routine", { revision: 0, document: doc });
+  assert.ok(result.isError);
+  assert.match(result.text, /get_skincare_routine/);
 });

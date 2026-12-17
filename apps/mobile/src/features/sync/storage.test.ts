@@ -2,11 +2,19 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
+import { checksKey, checksOf, exportSkin, fileOf, parseRoutine, replace, save, skinKey, skinPrefix, toggle } from '../skin/state.ts';
+
 import { diaryKey, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, weeklyMemoKey } from './records.ts';
 
-test('two device stores converge after migration, offline edits, deletion, and switching accounts', async () => {
-  // Each replica uses its own disk, as on two separate phones. Run the production exchange loop.
-  const hooks = registerHooks({ resolve(specifier, context, next) {
+function memoryDevices() {
+  return registerHooks({ resolve(specifier, context, next) {
+    if (specifier === '../skin/state.ts' && new URL(context.parentURL!).searchParams.has('legacy')) {
+      // Exercise the real unknown-key mirror and write paths without a registered skin domain.
+      const module = next(specifier, context).url;
+      const code = `import { skinPages as pages } from "${module}";
+        export const skinPages = { ...pages, matches: () => false };`;
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
+    }
     if (specifier === './disk.ts') {
       const target = next(specifier, context);
       return { ...target, url: target.url + new URL(context.parentURL!).search };
@@ -27,6 +35,98 @@ test('two device stores converge after migration, offline edits, deletion, and s
     `;
     return { shortCircuit:true, url:'data:text/javascript,' + encodeURIComponent(source) + '#' + device };
   } });
+}
+
+test('skin · offline replicas, unknown legacy rows, a concurrent MCP write and protected revisions', async () => {
+  const hooks = memoryDevices();
+  try {
+    const device = async (name: string) => {
+      const api: typeof import('./storage.ts') = await import('./storage.ts?device=' + name);
+      await api.bindRecords('owner', 'owner');
+      return api;
+    };
+    const a = await device('phone'), b = await device('tablet');
+    const day = '2026-12-14';
+    const rows = new Map();
+    type Exchange = Parameters<typeof a.exchangeRecords>[1];
+    const exchange: Exchange = async (known, changes) => {
+      for (const c of changes) {
+        const revision = rows.get(c.key)?.revision ?? 0;
+        if (c.revision === revision) rows.set(c.key, { record_key: c.key, revision: revision + 1, payload: c.value });
+      }
+      return [...rows.values()].filter(r => known[r.record_key] !== r.revision);
+    };
+    const sync = async (d: typeof a) => { while (await d.exchangeRecords('owner', exchange)) { /* drain */ } };
+    const doc = parseRoutine({ title: '원본', week: Array(7).fill(['r', 'r']),
+      routines: [{ id: 'r', title: '솜별', blocks: [{ steps: [{ id: 's', text: '구름콩' }] }] }] });
+    await a.accessSkin('owner', book => toggle(save(book, undefined, doc), day, '0:s'));
+    await sync(a);
+    await sync(b);
+    const first = { ...doc, title: '폰' }, second = { ...doc, title: '태블릿' };
+    await a.accessSkin('owner', book => toggle(save(book, doc, first), day, '0:s'));
+    await b.accessSkin('owner', book => toggle(save(book, doc, second), day, '1:s'));
+    await sync(a);
+    await sync(b);
+    await sync(a);
+    const merged = await a.accessSkin('owner');
+    assert.deepEqual(exportSkin(merged), exportSkin(await b.accessSkin('owner')));
+    assert.deepEqual(fileOf(merged), { version: 1, document: first, previous: doc, copies: [second] });
+    assert.deepEqual(checksOf(merged, day).checked, ['1:s']);
+    const third = { ...doc, title: '다른 기기' };
+    await a.accessSkin('owner', book => save(book, first, third));
+    const row = rows.get(skinKey);
+    rows.set(skinKey, { ...row, revision: row.revision + 1, payload: {
+      ...replace(row.payload, { ...doc, title: '연결' }), writeId: 'other',
+    } });
+    await sync(a);
+    const file = fileOf(await a.accessSkin('owner'))!;
+    assert.equal(file.document.title, '연결');
+    assert.deepEqual(file.copies, [second, third]);
+
+    // Older clients mirror unrecognized rows, then edit a known domain. On
+    // upgrade neither the cache nor a missing local document is a deletion.
+    const legacy = await device('legacy-skin&legacy=1');
+    const previous = structuredClone(rows);
+    await sync(legacy);
+    assert.equal((await legacy.accessSkin('owner')).size, 0);
+    for (const [key, value] of rows) {
+      assert.deepEqual(JSON.parse(await legacy.recordStorage.getItem('account-sync/base/owner/' + key) ?? 'null'), value);
+    }
+    await legacy.recordStorage.setItem(diaryKey, JSON.stringify({ [day]: { content: '메모' } }));
+    await sync(legacy);
+    await legacy.detachRecords('owner');
+    const old = await device('legacy-skin');
+    await sync(old);
+    for (const key of [skinKey, checksKey(day)]) assert.deepEqual(rows.get(key), previous.get(key));
+    assert.deepEqual(exportSkin(await old.accessSkin('owner')), exportSkin(await a.accessSkin('owner')));
+    await old.detachRecords('owner');
+    await old.bindRecords('B', null);
+    assert.equal((await old.accessSkin('B')).size, 0);
+    await assert.rejects(old.accessSkin('owner'));
+    await old.eraseSkin('owner');
+    assert.equal(await old.recordStorage.getItem('account-sync/base/owner/' + skinKey), null);
+    assert.equal(await old.recordStorage.getItem(skinPrefix('owner') + skinKey), null);
+
+    const future = { record_key: skinKey, revision: 99, payload: { version: 2 } };
+    rows.set(skinKey, future);
+    await sync(a);
+    await assert.rejects(a.accessSkin('owner', book => save(book, first, doc)));
+    await a.detachRecords('owner');
+    await a.bindRecords('owner', null);
+    await assert.rejects(a.accessSkin('owner'));
+    assert.deepEqual(rows.get(skinKey), future);
+    const broken = await device('unreadable');
+    const key = skinPrefix('owner') + skinKey;
+    await broken.recordStorage.setItem(key, '{broken');
+    await assert.rejects(broken.accessSkin('owner', book => save(book, undefined, doc)));
+    await sync(broken);
+    assert.equal(await broken.recordStorage.getItem(key), '{broken');
+  } finally { hooks.deregister(); }
+});
+
+test('two device stores converge after migration, offline edits, deletion, and switching accounts', async () => {
+  // Each replica uses its own disk, as on two separate phones. Run the production exchange loop.
+  const hooks = memoryDevices();
   try {
     const device = (name: string) => import('./storage.ts?device=' + name) as Promise<typeof import('./storage.ts')>;
     const a = await device('a'), b = await device('b');

@@ -3,6 +3,8 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { ids, TIME_ZONE, USER_ID } from './fixtures.mjs';
 
+import { rpc, largeText, offline } from './record-preview.mjs';
+
 const now = Temporal.Now.zonedDateTimeISO(TIME_ZONE);
 const today = now.toPlainDate();
 const week = today.subtract({ days: today.dayOfWeek - 1 });
@@ -45,34 +47,6 @@ function data(n, options = {}) {
   return store;
 }
 
-// Local fake of just the compare-and-set record RPC. The harness blocks external requests.
-const rpc = `(() => {
-  const fetch = window.fetch.bind(window), rows = new Map();
-  window.fetch = async (url, args) => {
-    if (!String(url).endsWith('/rpc/dayframe_exchange_records')) return fetch(url, args);
-    const {known, changes} = JSON.parse(args.body);
-    if (changes.length > 24) throw Error('batch');
-    for (const {key, revision, value} of changes) {
-      if ((rows.get(key)?.revision ?? known[key] ?? 0) !== revision) continue;
-      rows.set(key, {record_key:key, revision:revision+1, payload:value});
-    }
-    return Response.json([...rows.values()].filter(row => known[row.record_key] !== row.revision).slice(0,48));
-  };
-})();`;
-const offline = `Object.defineProperty(navigator, 'onLine', { get: () => false });`;
-const largeText = `document.addEventListener('DOMContentLoaded', () => {
-  const scale = () => document.querySelectorAll('[dir], input, textarea').forEach(el => {
-    if (el.dataset.scaled || (!el.matches('input, textarea') && (!el.childNodes.length || el.childElementCount))) return;
-    const s = getComputedStyle(el);
-    if (/Feather/i.test(s.fontFamily)) return;
-    const px = parseFloat(s.fontSize), h = parseFloat(s.lineHeight);
-    el.dataset.scaled = '1';
-    el.style.fontSize = 2 * px + 'px';
-    if (h) el.style.lineHeight = 2 * h + 'px';
-  });
-  new MutationObserver(scale).observe(document.body, { childList:true, subtree:true });
-  scale();
-});`;
 function shot(name, storage, steps, extras = {}) {
   return { name, path: '/growth', viewport: phone, deviceScaleFactor: 1, storage, steps, initScript: rpc, ...extras };
 }

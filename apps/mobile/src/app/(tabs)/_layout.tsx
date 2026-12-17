@@ -292,6 +292,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="habits" options={{ title: TAB_LABELS.habits }} />
       <Tabs.Screen name="focus" options={{ title: TAB_LABELS.focus }} />
       <Tabs.Screen name="growth" options={{ title: TAB_LABELS.growth }} />
+      <Tabs.Screen name="skin" options={{ title: TAB_LABELS.skin }} />
       <Tabs.Screen name="diary" options={{ title: TAB_LABELS.diary }} />
     </Tabs>
   );
@@ -303,7 +304,7 @@ const styles = StyleSheet.create({
   tab: { flex: 1, maxWidth: 112, alignItems: 'center', justifyContent: 'center', height: '100%' },
   measure: { position: 'absolute', opacity: 0, alignSelf: 'flex-start' },
   tabInner: { alignItems: 'center', justifyContent: 'center', gap: 2 },
-  tabMark: { minWidth: 46, height: 29, alignItems: 'center', justifyContent: 'center', borderRadius: 15 },
+  tabMark: { minWidth: 40, height: 29, alignItems: 'center', justifyContent: 'center', borderRadius: 15 },
   tabLabel: { fontSize: 11.5, lineHeight: 15 },
   tabLabelFocused: { fontWeight: '700' },
   tabPressed: { transform: [{ scale: 0.92 }] },

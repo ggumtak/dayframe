@@ -17,6 +17,7 @@ import { isAccentId, MODE_LABELS } from '../settings/palettes.ts';
 import { joinPreference, splitPreference } from '../settings/preferenceFields.ts';
 import { normalizePersonalPrefs } from '../settings/prefs.ts';
 import { isTabName, normalizeTabBar } from '../settings/tabBar.ts';
+import { exportSkin, importSkin, isSkinKey, readSkin, type SkinBook } from '../skin/state.ts';
 import { askChatKey, diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, same, weeklyMemoKey } from '../sync/records.ts';
 import { parseDismissedCompletions } from '../tasks/dismissedCompletionsModel.ts';
 import { MAX_MIT_COUNT, normalizeDailyFocus } from '../tasks/mit.ts';
@@ -55,6 +56,7 @@ const preferences: Record<string, (row: Row) => object> = {
   'dayframe-personal-prefs-v1': normalizePersonalPrefs,
   'dayframe-tab-bar-v1': v => ({
     ...normalizeTabBar({ order: v.order, hidden: v.hidden }),
+    skinHidden: typeof v.skinHidden === 'boolean' ? v.skinHidden : undefined,
     growthHidden: typeof v.growthHidden === 'boolean' ? v.growthHidden : undefined,
   }),
   'dayframe-focus-prefs': normalizeFocusPrefs,
@@ -212,6 +214,10 @@ function sanitize(key: string, raw: string): string | null | undefined {
 export function sanitizeDevice(device: Device): Device {
   const kept: Device = {};
   for (const [key, raw] of Object.entries(device)) {
+    if (isSkinKey(key)) {
+      kept[key] = JSON.stringify(readSkin(key, JSON.parse(raw)));
+      continue;
+    }
     if (isGrowthKey(key)) {
       kept[key] = JSON.stringify(readPage(key, JSON.parse(raw)));
       continue;
@@ -327,6 +333,12 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     }
   }
   for (const [key, raw] of Object.entries(clean)) {
+    if (isSkinKey(key)) {
+      const book: SkinBook = current[key] ? importSkin(new Map(), key, current[key]) : new Map();
+      const updated = importSkin(book, key, raw);
+      if (updated !== book) writes[key] = exportSkin(updated)[key];
+      continue;
+    }
     if (isGrowthKey(key)) {
       const book: Book = current[key]
         ? new Map([[key, { revision: 0, pending: readPage(key, JSON.parse(current[key])) }]]) : new Map();
