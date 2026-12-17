@@ -23,6 +23,7 @@ import { MIN_RECORD_SECONDS } from '@/features/focus/model';
 import {
   clampInt, FOCUS_LIMITS, type FocusMode, setFocusPrefs, useFocusPrefs, weeklyFocusStats,
 } from '@/features/focus/prefs';
+import { PracticeRow } from '@/features/growth/GrowthBridge';
 import { computeFocusClock, useFocusClock, useFocusStatus } from '@/features/focus/runtime';
 import { checkInLabel, checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { dayMet, logsByDate } from '@/features/habits/goal';
@@ -1235,6 +1236,9 @@ export default function Focus() {
             </View>
           </Card>
         ) : null}
+
+        <PracticeRow day={status.day.toString()} target={activeTarget} focusId={running?.id
+          ?? (!activeTarget && sessions?.[0]?.status === 'completed' ? sessions[0].id : undefined)} />
 
         {isFocused && sessions && habits && !running && !onBreak && !activeTarget && !showDone && !selectingRecords ? (
           <FocusStarter tasks={tasks} habits={habits} />

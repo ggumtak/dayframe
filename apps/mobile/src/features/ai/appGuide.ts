@@ -1,7 +1,7 @@
 import type { IconName } from '@/components/ui';
 import { SECTION_LABELS } from '../diary/sections.ts';
 import { availableScreens, SETTINGS_DOMAINS, SETTINGS_ENTRIES } from '../settings/settingsIndex.ts';
-import { hiddenTabs, TAB_ICONS, TAB_LABELS, type TabBarConfig, type TabName, visibleTabs } from '../settings/tabBar.ts';
+import { fitTabs, hiddenTabs, TAB_ICONS, TAB_LABELS, type TabBarConfig, type TabName, visibleTabs } from '../settings/tabBar.ts';
 import { AI_ROUTES } from './routes.ts';
 
 export interface ScreenOrigin {
@@ -33,6 +33,7 @@ const guides: Record<TabName, string> = {
   upcoming: '상단에서 주·월·년을 바꿔요. 달력의 날짜를 누르면 아래에 일정이 나와요. 빨간 점은 지난 일, 빈 점은 반복 예정이에요. 주 보기의 주간 비교에서 요일별 개수와 예상 시간을 봐요.',
   habits: '주간 달성률 옆에서 오늘 남은 습관만 보고 차례로 시작해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',
   focus: '위에서 하루 목표와 뽀모도로·타이머·스톱워치를 선택해요. 시계 아래에서 시간을 정하고 할 일·습관을 연결해요. 시작 버튼 아래에서 오늘의 추천으로 짧게 시작하거나 기록을 봐요.',
+  growth: '연습 기록 · 이번 주 한 가지 · 처음과 지금 · 자기계발 · 목표',
   diary: SECTION_LABELS,
 };
 
@@ -63,11 +64,12 @@ const other: GuideEntry[] = [
 ];
 
 /** Shared by the offline screen finder, model context and the route allowlist. */
-export function appGuide(config: TabBarConfig, android: boolean): GuideEntry[] {
+export function appGuide(config: TabBarConfig, android: boolean, width = Infinity, fontScale = 1): GuideEntry[] {
   const shown = visibleTabs(config);
-  const tabs: GuideEntry[] = [...shown, ...hiddenTabs(config)].map((id, index) => ({
+  const { bar, more } = fitTabs(shown, width, fontScale);
+  const tabs: GuideEntry[] = [...bar, ...more, ...hiddenTabs(config)].map((id, index) => ({
     id, title: TAB_LABELS[id], icon: TAB_ICONS[id], description: guides[id],
-    location: index < shown.length ? '하단 ' + (index + 1) + '번째' : '숨긴 탭 · 설정에서 열기',
+    location: index < bar.length ? '하단 ' + (index + 1) + '번째' : index < shown.length ? '하단 더' : '숨긴 탭 · 설정에서 열기',
     route: id === 'index' ? '/' : '/' + id,
   }));
   return [...tabs, ...other, ...availableScreens(android).map(screen => {

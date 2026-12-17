@@ -15,8 +15,16 @@ function count(raw: string | null): number {
 async function multiGet(keys: readonly string[], strict = false): Promise<[string, string | null][]> {
   const rows = await AsyncStorage.multiGet(keys);
   const parts: string[] = [];
+  let available: number | undefined;
   for (const [key, raw] of rows) {
     const size = count(raw);
+    // A corrupt part counter must not allocate an unbounded list before
+    // a strict reader gets a chance to reject the page. Only enumerate
+    // keys for unusually large chunks and never impose a new file limit.
+    if (strict && size > 32) {
+      available ??= (await AsyncStorage.getAllKeys()).length;
+      if (size > available) throw new Error('Incomplete local record');
+    }
     counts.set(key, size);
     for (let i = 0; i < size; i++) parts.push(partKey(key,i));
   }

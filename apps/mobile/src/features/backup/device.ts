@@ -5,6 +5,8 @@ import { parseDiaryMap, parseMistakeStoreState } from '../diary/model.ts';
 import { importRewriteDay, parseRewriteDay, parseRewriteMap } from '../diary/rewrite.ts';
 import { memoCopies, mergeWeeklyMemo, parseWeeklyMemo, parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 import { normalizeFocusPrefs } from '../focus/model.ts';
+import { isGrowthKey, readPage } from '../growth/model.ts';
+import { exportPages, importPage, type Book } from '../growth/state.ts';
 import { parseInsights } from '../insights/model.ts';
 import { cleanReminder } from '../reminders/lead.ts';
 import { isReminderTime } from '../reminders/plan.ts';
@@ -51,7 +53,10 @@ const plain: Record<string, (raw: string) => boolean> = {
 
 const preferences: Record<string, (row: Row) => object> = {
   'dayframe-personal-prefs-v1': normalizePersonalPrefs,
-  'dayframe-tab-bar-v1': normalizeTabBar,
+  'dayframe-tab-bar-v1': v => ({
+    ...normalizeTabBar({ order: v.order, hidden: v.hidden }),
+    growthHidden: typeof v.growthHidden === 'boolean' ? v.growthHidden : undefined,
+  }),
   'dayframe-focus-prefs': normalizeFocusPrefs,
   'dayframe-ai-prefs-v1': v => ({
     model: isModelId(v.model) ? v.model : undefined,
@@ -206,6 +211,10 @@ function sanitize(key: string, raw: string): string | null | undefined {
 export function sanitizeDevice(device: Device): Device {
   const kept: Device = {};
   for (const [key, raw] of Object.entries(device)) {
+    if (isGrowthKey(key)) {
+      kept[key] = JSON.stringify(readPage(key, JSON.parse(raw)));
+      continue;
+    }
     if (!transferableDeviceKey(key) || typeof raw !== 'string') continue;
     try {
       const value = sanitize(key, raw);
@@ -317,6 +326,13 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     }
   }
   for (const [key, raw] of Object.entries(clean)) {
+    if (isGrowthKey(key)) {
+      const book: Book = current[key]
+        ? new Map([[key, { revision: 0, pending: readPage(key, JSON.parse(current[key])) }]]) : new Map();
+      const updated = importPage(book, key, readPage(key, JSON.parse(raw)));
+      if (updated !== book) writes[key] = exportPages(updated)[key];
+      continue;
+    }
     if (!Object.hasOwn(current, key)) {
       writes[key] = raw;
       continue;

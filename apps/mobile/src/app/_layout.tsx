@@ -27,6 +27,7 @@ import { FocusLiveNotificationBridge, FocusLiveTopBar, FocusPillDismissZone, use
 import { PomodoroBreakPopup } from '@/features/focus/PomodoroBreakPopup';
 import { useRoutineReconcile } from '@/features/routineRun/useRoutineReconcile';
 import { FocusRuntimeProvider } from '@/features/focus/runtime';
+import { GrowthBridge } from '@/features/growth/GrowthBridge';
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
 import { FAB_SIZE, hasQuickAddFab, QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
@@ -213,6 +214,7 @@ function App() {
         {signedIn ? (
           <KeyboardProvider>
             <FocusRuntimeProvider>
+              <GrowthBridge key={account.id} owner={account.id} />
               <QuickAddProvider>
                 <SignedInShell />
               </QuickAddProvider>

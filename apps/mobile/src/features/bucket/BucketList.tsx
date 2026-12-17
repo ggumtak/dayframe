@@ -1,6 +1,7 @@
+import { router } from 'expo-router';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, Keyboard, Platform, Pressable, type ScrollViewInstance, StyleSheet, TextInput, View,
+  BackHandler, Keyboard, Platform, Pressable, type ScrollViewInstance, type ViewInstance, StyleSheet, TextInput, View,
 } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -30,11 +31,11 @@ export function BucketList({ owner }: { owner: string }) {
   );
 }
 
-export function BucketListBody({ owner, scrollRef, focused = true }: {
-  owner: string; scrollRef?: RefObject<ScrollViewInstance | null>; focused?: boolean;
+export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }: {
+  owner: string; scrollRef?: RefObject<ScrollViewInstance | null>; focused?: boolean; wishId?: string; at?: string;
 }) {
   const { colors } = useTheme();
-  const { ref, context, scrollEnabled, onScroll, onScrollBeginDrag, onLayout, onContentSizeChange, resetScroll } = useSortScroll(scrollRef);
+  const { ref, metrics, context, scrollEnabled, onScroll, onScrollBeginDrag, onLayout, onContentSizeChange, resetScroll } = useSortScroll(scrollRef);
   const store = useMemo(() => bucketFor(owner), [owner]);
   const syncStatus = useRecordSyncStatus();
   const [rows, setRows] = useState<BucketWish[]>();
@@ -56,6 +57,23 @@ export function BucketListBody({ owner, scrollRef, focused = true }: {
     void refresh();
     return () => { active = false; stop(); };
   }, [store, retry]);
+
+  const linked = useRef<ViewInstance>(null);
+  const jumped = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!focused || !wishId || !at || jumped.current === at || !rows?.some(row => row.id === wishId)) return;
+    const frame = requestAnimationFrame(() => {
+      const list = ref.current;
+      const item = linked.current;
+      if (!list || !item) return;
+      list.measureInWindow((_x, top) => item.measureInWindow((_left, y) => {
+        if (item !== linked.current || list !== ref.current) return;
+        jumped.current = at;
+        list.scrollTo({ y: Math.max(0, metrics.current.y + y - top - space.md), animated: false });
+      }));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ref, metrics, focused, rows, wishId, at]);
 
   function beginEdit(row: BucketWish, title: string) {
     if (saving.current) return;
@@ -162,7 +180,7 @@ export function BucketListBody({ owner, scrollRef, focused = true }: {
                       void reorderWish(owner, moved.id, target.id).catch(failed);
                     }}
                     renderItem={item => (
-                      <WishRow item={item} editing={editing?.id === item.id}
+                      <WishRow item={item} linked={item.id === wishId ? linked : undefined} editing={editing?.id === item.id}
                         onEdit={title => beginEdit(item, title)}
                         onToggle={() => { setError(''); void store.toggle(item.id).catch(failed); }}
                         onDelete={() => { Keyboard.dismiss(); setDeleting(item); }} />
@@ -187,13 +205,14 @@ export function BucketListBody({ owner, scrollRef, focused = true }: {
   );
 }
 
-function WishRow({ item, editing, onToggle, onEdit, onDelete }: {
+function WishRow({ item, editing, onToggle, onEdit, onDelete, linked }: {
+  linked?: RefObject<ViewInstance | null>;
   item: BucketWish; editing: boolean; onToggle: () => void; onEdit: (title: string) => void; onDelete: () => void;
 }) {
   const { colors } = useTheme();
   const { pressBlocked } = useSortableRow();
   return (
-    <View style={[styles.row, { backgroundColor: editing ? colors.accentSoft : colors.surface }]}>
+    <View ref={linked} collapsable={!linked} style={[styles.row, { backgroundColor: editing ? colors.accentSoft : colors.surface }]}>
       <Checkbox checked={item.done} size={22} label={item.title + (item.done ? ' 완료 해제' : ' 완료')}
         canPress={() => !pressBlocked()} onPress={onToggle} />
       <View style={styles.flex}>
@@ -212,6 +231,10 @@ function WishRow({ item, editing, onToggle, onEdit, onDelete }: {
           </Pressable>
         ))}
       </View>
+      <IconButton name="trending-up" size={18} color={linked ? colors.accentText : colors.textMuted} label={item.title + ' 성장으로 이어가기'}
+        onPress={() => {
+          if (!pressBlocked()) router.navigate({ pathname: '/growth', params: { wish: item.id, at: String(Date.now()) } });
+        }} />
       <IconButton name="trash-2" size={18} color={colors.textMuted} label={item.title + ' 삭제'}
         onPress={() => { if (!pressBlocked()) onDelete(); }} />
     </View>

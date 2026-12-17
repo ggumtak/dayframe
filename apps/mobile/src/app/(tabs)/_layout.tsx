@@ -2,14 +2,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { recordStorage } from '@/features/sync/storage';
 import { onlineManager } from '@tanstack/react-query';
 import { Tabs, type BottomTabBarProps } from 'expo-router/js-tabs';
-import { memo, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
   cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Icon, Txt } from '@/components/ui';
+import { Icon, Row, Sheet, Txt } from '@/components/ui';
 import { usePendingWriteCount, useWritesStalled } from '@/data/client';
 import { useProfile } from '@/data/session';
 import { useTasks } from '@/data/tasks';
@@ -18,7 +18,7 @@ import { TAB_BAR_HEIGHT } from '@/features/quick-add/QuickAdd';
 import { getPreference } from '@/features/settings/accountPreferences';
 import { parsePersonalPrefs } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { isTabName, parseTabBar, TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
+import { fitTabs, isTabName, parseTabBar, TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { todayBadgeVisible } from '@/features/settings/todayBadge';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -106,11 +106,17 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
   const stalled = useWritesStalled();
   const config = useTabBarConfig();
   const visibleNames = useMemo(() => visibleTabs(config), [config]);
+  const { width, fontScale } = useWindowDimensions();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [labelSize, setLabelSize] = useState({ width: 0, height: 0 });
+  const { bar, more } = useMemo(() => fitTabs(visibleNames, width - insets.left - insets.right, fontScale, labelSize.width),
+    [visibleNames, width, fontScale, insets.left, insets.right, labelSize.width]);
+  const barHeight = Math.max(TAB_BAR_HEIGHT, labelSize.height + 39);
   // The bar follows the order and visibility chosen in 설정 → 탭 바; hidden tabs stay registered as screens.
   const routes = useMemo(() => {
     const byName = new Map(state.routes.map((route) => [route.name, route]));
-    return visibleNames.flatMap((name) => byName.get(name) ?? []);
-  }, [visibleNames, state.routes]);
+    return bar.flatMap((name) => byName.get(name) ?? []);
+  }, [bar, state.routes]);
 
   const focusedRoute = state.routes[state.index];
   const focusedKey = focusedRoute?.key;
@@ -175,6 +181,16 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
     }
   }, [focusedName, visibleNames]);
 
+  function openTab(key: string, name: string) {
+    userNavigatedRef.current = true;
+    startupSettledRef.current = true;
+    const event = emitter.emit({ type: 'tabPress', target: key, canPreventDefault: true });
+    if (event.defaultPrevented) return;
+    haptic.tap();
+    if (key === focusedKey) emitTabReselect(name);
+    else navigateToTab(key);
+  }
+  const moreFocused = more.some(n => n === focusedName);
   return (
     <View>
       <View style={{ backgroundColor: colors.surface, borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }}>
@@ -192,7 +208,14 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
             <Txt variant="caption" tone="muted">동기화 지연</Txt>
           </View>
         ) : null}
-        <View style={[styles.bar, { height: TAB_BAR_HEIGHT + insets.bottom, paddingBottom: insets.bottom }]} accessibilityRole="tablist">
+        <Txt accessible={false} aria-hidden style={[styles.tabLabel, styles.tabLabelFocused, styles.measure]}
+          maxFontSizeMultiplier={2} onLayout={({ nativeEvent: { layout } }) => {
+            if (layout.width !== labelSize.width || layout.height !== labelSize.height) {
+              setLabelSize({ width: layout.width, height: layout.height });
+            }
+          }}>{TAB_LABELS.index}</Txt>
+        <View style={[styles.bar, { height: barHeight + insets.bottom, paddingBottom: insets.bottom,
+          paddingLeft: insets.left, paddingRight: insets.right }]} accessibilityRole="tablist">
           {routes.map((route) => {
             const focused = route.key === focusedKey;
             const label = descriptors[route.key]?.options.title ?? route.name;
@@ -206,18 +229,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
                   styles.tab,
                   pressed && !reduced && styles.tabPressed,
                 ]}
-                onPress={() => {
-                  userNavigatedRef.current = true;
-                  startupSettledRef.current = true;
-                  const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-                  if (event.defaultPrevented) return;
-                  haptic.tap();
-                  if (focused) {
-                    emitTabReselect(route.name);
-                  } else {
-                    navigateToTab(route.key);
-                  }
-                }}>
+                onPress={() => openTab(route.key, route.name)}>
                 <View style={styles.tabInner}>
                   <View style={[styles.tabMark, focused && { backgroundColor: colors.accentSoft }]}>
                     <View>
@@ -229,7 +241,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
                   <Txt
                     variant="caption"
                     tone={focused ? 'accent' : 'muted'}
-                    maxFontSizeMultiplier={1.35}
+                    maxFontSizeMultiplier={2}
                     numberOfLines={1}
                     style={[styles.tabLabel, focused && styles.tabLabelFocused]}>
                     {label}
@@ -238,8 +250,31 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
               </Pressable>
             );
           })}
+          {more.length ? (
+            <Pressable style={styles.tab} accessibilityRole="tab" accessibilityLabel="더" aria-selected={moreFocused}
+              onPress={() => setMoreOpen(true)}>
+              <View style={styles.tabInner}>
+                <View style={[styles.tabMark, moreFocused && { backgroundColor: colors.accentSoft }]}>
+                  <Icon name="more-horizontal" size={21} color={moreFocused ? colors.accentText : colors.textMuted} />
+                </View>
+                <Txt variant="caption" tone={moreFocused ? 'accent' : 'muted'} maxFontSizeMultiplier={2}
+                  style={[styles.tabLabel, moreFocused && styles.tabLabelFocused]}>더</Txt>
+              </View>
+            </Pressable>
+          ) : null}
         </View>
       </View>
+      <Sheet visible={moreOpen && more.length > 0} onClose={() => setMoreOpen(false)} title="더">
+        <ScrollView style={{ flexShrink: 1 }}>
+          {more.map(name => (
+            <Row key={name} label={TAB_LABELS[name]} icon={TAB_ICONS[name]} onPress={() => {
+              setMoreOpen(false);
+              const route = state.routes.find(r => r.name === name);
+              if (route) openTab(route.key, name);
+            }} />
+          ))}
+        </ScrollView>
+      </Sheet>
     </View>
   );
 }
@@ -256,6 +291,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="upcoming" options={{ title: TAB_LABELS.upcoming }} />
       <Tabs.Screen name="habits" options={{ title: TAB_LABELS.habits }} />
       <Tabs.Screen name="focus" options={{ title: TAB_LABELS.focus }} />
+      <Tabs.Screen name="growth" options={{ title: TAB_LABELS.growth }} />
       <Tabs.Screen name="diary" options={{ title: TAB_LABELS.diary }} />
     </Tabs>
   );
@@ -264,7 +300,8 @@ export default function TabsLayout() {
 const styles = StyleSheet.create({
   // With fewer tabs each one stops growing at a comfortable width and the row stays centred.
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  tab: { flex: 1, maxWidth: 112, alignItems: 'center', justifyContent: 'center', height: TAB_BAR_HEIGHT },
+  tab: { flex: 1, maxWidth: 112, alignItems: 'center', justifyContent: 'center', height: '100%' },
+  measure: { position: 'absolute', opacity: 0, alignSelf: 'flex-start' },
   tabInner: { alignItems: 'center', justifyContent: 'center', gap: 2 },
   tabMark: { minWidth: 46, height: 29, alignItems: 'center', justifyContent: 'center', borderRadius: 15 },
   tabLabel: { fontSize: 11.5, lineHeight: 15 },

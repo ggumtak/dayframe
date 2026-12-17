@@ -16,6 +16,7 @@ node scripts/preview/run.mjs --skip-build --only today,task-detail
 node scripts/preview/run.mjs --out /tmp/shots
 node scripts/preview/run.mjs --shots scripts/preview/daily-ux-shots.mjs   # daily navigation, narrow screens, focus goals
 node scripts/preview/run.mjs --shots scripts/preview/progress-shots.mjs   # check-ins, planning, goals and reflection
+node scripts/preview/run.mjs --shots scripts/preview/growth-shots.mjs     # 성장, linked records, weekly slots and the responsive bar
 node scripts/preview/run.mjs --shots my-shots.mjs   # a different shot list (same format as shots.mjs)
 ```
 

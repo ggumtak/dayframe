@@ -17,6 +17,7 @@ import {
 import { auth } from '@/lib/auth';
 import { isConfigured } from '@/lib/env';
 import { uuid } from '@/lib/ids';
+import { eraseGrowth } from '@/features/sync/storage';
 import { resetAccountLocalStores } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
 
@@ -261,8 +262,8 @@ export function usePendingWriteCount(): number {
   return useIsMutating({ mutationKey: ['write'] });
 }
 
-/** Forgets one account's data before another signs in on the same device. */
-export async function clearLocalData(): Promise<void> {
+/** Explicit clears include owner-scoped growth data. Sign-out passes null after detaching the replica. */
+export async function clearLocalData(eraseAccount: string | null = claimedAccountId()): Promise<void> {
   setClaimedAccount(null);
   const abortedError = new MutationAbortedError();
   const mutations = queryClient.getMutationCache().getAll();
@@ -290,5 +291,6 @@ export async function clearLocalData(): Promise<void> {
   }
   await queryClient.cancelQueries();
   queryClient.clear();
-  await Promise.all([persister.removeClient(), clearPendingQuickAdds(), resetAccountLocalStores()]);
+  await Promise.all([persister.removeClient(), clearPendingQuickAdds(), resetAccountLocalStores(),
+    eraseAccount ? eraseGrowth(eraseAccount) : undefined]);
 }

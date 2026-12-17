@@ -33,6 +33,7 @@ import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSour
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { useReminderOverrides } from '@/features/reminders/overrides';
 import { HabitReminderChips } from '@/features/reminders/ReminderChips';
+import { PracticeRow } from '@/features/growth/GrowthBridge';
 import { useFocusPrefs } from '@/features/focus/prefs';
 import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
 import type { LongBreakRule } from '@/features/routineRun/plan';
@@ -555,6 +556,7 @@ export default function HabitDetail() {
           }}
           keyboardShouldPersistTaps="handled">
           <HabitHistoryRetry details={singleDetails} />
+          {!habit.archived_at ? <PracticeRow day={todayIso} target={{ kind: 'habit', id: habit.id }} /> : null}
           <Card style={{ gap: space.md }}>
             {!habit.archived_at ? (
               <>

@@ -37,7 +37,7 @@ export default function DiaryTab() {
   const { colors } = useTheme();
   const isFocused = useScreenFocused();
   useScreenContext('diary', isFocused);
-  const params = useLocalSearchParams<{ section?: string; date?: string; at?: string; review?: string }>();
+  const params = useLocalSearchParams<{ section?: string; date?: string; at?: string; review?: string; wish?: string }>();
   const prefs = usePersonalPrefs();
   const { account } = useSession();
 
@@ -337,7 +337,8 @@ export default function DiaryTab() {
         <RewriteDiaryView key={rewriteDate + paramToken} today={today} date={rewriteDate}
           onSelectDate={handleSelectDate} actionsRef={rewriteActionsRef} jumpRef={rewriteJump} />
       ) : activeSection === 'bucket' ? (
-        account && <BucketListBody key={account.id} owner={account.id} scrollRef={bucketScrollRef} focused={isFocused} />
+        account && <BucketListBody key={account.id} owner={account.id} scrollRef={bucketScrollRef} focused={isFocused}
+          wishId={params.wish} at={params.at} />
       ) : activeSection === 'insight' ? (
         <InsightView
           scrollRef={insightScrollRef}

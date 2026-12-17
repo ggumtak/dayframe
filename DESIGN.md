@@ -73,7 +73,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **Navigation and capture**: the selected bottom tab has a tinted icon background and bold label. Segmented controls
   give the current option a distinct surface. Quick add pairs each toolbar icon with a short label and shows the number
   of tasks on the add button for multi-line entry. The 연속 switch applies only to the current sheet. 집중 and 예정
-  use a header + button to keep controls clear on short screens.
+  use a header + button to keep controls clear on short screens. The default bar shows 할 일 · 목록 · 예정 · 습관 · 집중 · 성장 · 기록.
+  If labels or 48 dp targets no longer fit, 더 lists the overflow in the saved order. Hidden tabs stay hidden.
 - **Canvas and cards**: content sits on `background` in cards (`SectionCard`: `surface`, 16 dp radius (`radius.card`),
   hairline border, 12 dp from the screen edges (`CARD_INSET`), 10 dp apart (`CARD_GAP`)). A card's optional header line
   is inside it (section title, count, an action on the right); rows run edge to edge inside and keep their own inset
@@ -93,7 +94,11 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   the same canvas and cards. The habit circles wrap into more rows with a count of hidden habits and an explicit
   expand or collapse button. 습관 shows achieved counts above the daily bars. 집중 shows a tappable daily goal above
   the dial and uses the same goal picker as settings.
-- **AI 비서** opens from all six tabs, task and habit detail, and settings. Its first card shows the source,
+- **성장** starts with a seed and one name. The branch uses the chosen accent and a fixed leaf layout. Rest days
+  leave it intact. Resume from the last written cue, see one weekly commitment and compare dated records under
+  처음과 지금. Keep measurements neutral. Linked practice details stay local to the app's views. The calendar
+  uses the title 이번 주 연습. Wishes stay in 기록 with a link in each direction.
+- **AI 비서** opens from all seven tabs, task and habit detail, and settings. Its first card shows the source,
   local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
 - **기록** uses `생각일기 · 실수노트 · 깨달음 · 우정잉 일기 · 버킷리스트`. The strip scrolls horizontally when needed.
@@ -155,7 +160,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 ## Vocabulary (용어)
 
 `할 일` (the first tab; 오늘 is a day, not the tab) · `출근하는 날` / `쉬는 날` · `완료한 일` · `직접 정렬` · `우선순위순` · `오늘 정리` (local plan) · `AI 하루 계획` · `AI 비서` (hub) · `AI 비서 설정`
-(key, model) · `외부 AI 연동 (MCP)` · `연속 추가` · `AI로 다시 정리` · `기록` (tab) · `생각일기` · `우정잉 일기` · `버킷리스트` · `#목록` · `@태그` · brand `Dayframe`.
+(key, model) · `외부 AI 연동 (MCP)` · `연속 추가` · `AI로 다시 정리` · `성장` (tab) · `기록` (tab) · `생각일기` · `우정잉 일기` · `버킷리스트` · `#목록` · `@태그` · brand `Dayframe`.
 
 ## 완료 효과와 하루 동선
 

@@ -43,7 +43,7 @@ function claimLocalData(account: Account, metadata?: unknown): Promise<void> {
     const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
     if (previous !== account.id) {
       await detachRecords(previous);
-      await clearLocalData();
+      await clearLocalData(null);
     }
     await bindRecords(account.id, previous);
     await bindPreferences(account.id, previous, metadata);
@@ -137,7 +137,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
         await detachRecords(previous);
         await unbindPreferences();
-        await clearLocalData();
+        await clearLocalData(null);
         await AsyncStorage.removeItem(ACCOUNT_KEY);
       });
       trackSessionClaim(cleanup);
