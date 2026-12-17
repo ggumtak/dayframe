@@ -2,12 +2,20 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
+import { mark, openDraft, type Entry } from '../workout/model.ts';
+import { finish, history, liveKey, liveOf, routines, routinesKey, saveEntry, saveLive, workoutPrefix } from '../workout/state.ts';
 import { checksKey, checksOf, exportSkin, fileOf, parseRoutine, replace, save, skinKey, skinPrefix, toggle } from '../skin/state.ts';
 
 import { diaryKey, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, weeklyMemoKey } from './records.ts';
 
 function memoryDevices() {
   return registerHooks({ resolve(specifier, context, next) {
+    if (specifier === '../workout/state.ts' && new URL(context.parentURL!).searchParams.has('legacy')) {
+      const url = next(specifier, context).url;
+      const code = 'import { workoutPages as p } from "' + url + '"; export * from "' + url
+        + '"; export const workoutPages = {...p, matches: () => false};';
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
+    }
     if (specifier === '../skin/state.ts' && new URL(context.parentURL!).searchParams.has('legacy')) {
       // Exercise the real unknown-key mirror and write paths without a registered skin domain.
       const module = next(specifier, context).url;
@@ -399,4 +407,75 @@ test('corrupt shadow/base JSON and missing record chunks never block bindRecords
     delete (globalThis as Record<string, unknown>).__dayframeCorruptTestStore;
     hooks.deregister();
   }
+});
+
+test('workout · private drafts survive restart, independent devices, legacy round trip, erase and quarantine', async () => {
+  const hooks = memoryDevices();
+  try {
+    const device = async (name: string) => {
+      const api: typeof import('./storage.ts') = await import('./storage.ts?device=' + name);
+      await api.bindRecords('owner', 'owner');
+      return api;
+    };
+    const a = await device('gym'), b = await device('gym-tablet');
+    const rows = new Map();
+    async function drain(d: typeof a) {
+      while (await d.exchangeRecords('owner', async (known, changes) => {
+        assert.ok(!(liveKey in known));
+        for (const c of changes) {
+          assert.notEqual(c.key, liveKey);
+          const revision = rows.get(c.key)?.revision ?? 0;
+          if (revision === c.revision) rows.set(c.key, { record_key: c.key, revision: revision + 1, payload: c.value });
+        }
+        return [...rows.values()].filter(v => v.revision !== known[v.record_key]).slice(0, 48);
+      })) { /* drain */ }
+    }
+    const plan: Entry = { id: 'plan', name: '바다', start: 0, end: 0, blocks: [[['스쿼트', [['5', '4', 30, false]]]]] };
+    const live = openDraft(plan, true, []);
+    const draft = mark(live, live.blocks[0][0].sets[0].id, Date.now());
+    await a.accessWorkouts('owner', book => saveLive(saveEntry(book, plan), draft, undefined));
+    await drain(a);
+    await drain(b);
+    assert.equal(liveOf(await b.accessWorkouts('owner')), null);
+    const other = openDraft(plan, true, []);
+    await b.accessWorkouts('owner', book => saveLive(saveEntry(book, { ...plan, name: '산' }, plan), other, undefined));
+    await a.detachRecords('owner');
+    const restart = await device('gym&restart=1');
+    assert.deepEqual(liveOf(await restart.accessWorkouts('owner')), draft);
+    await restart.accessWorkouts('owner', book => finish(book, draft, true, Date.now()));
+    await drain(b);
+    await drain(restart);
+    await drain(b);
+    const synced = await b.accessWorkouts('owner');
+    assert.deepEqual(liveOf(synced), other);
+    assert.equal(history(synced).length, 1);
+    assert.deepEqual(routines(synced).map(x => x.name), ['산']);
+    const old = await device('old-gym&legacy=1');
+    const before = structuredClone(rows);
+    await drain(old);
+    await old.recordStorage.setItem(diaryKey, JSON.stringify({ '2026-12-13': { content: '소풍' } }));
+    await drain(old);
+    for (const [key, value] of before) assert.deepEqual(rows.get(key), value);
+    await old.detachRecords('owner');
+    const upgrade = await device('old-gym');
+    await drain(upgrade);
+    assert.deepEqual(history(await upgrade.accessWorkouts('owner')), history(synced));
+    await b.detachRecords('owner');
+    await b.bindRecords('second', null);
+    assert.equal(liveOf(await b.accessWorkouts('second')), null);
+    await assert.rejects(b.accessWorkouts('owner'));
+    await b.eraseWorkouts('owner');
+    assert.equal(await b.recordStorage.getItem(workoutPrefix('owner') + liveKey), null);
+    rows.set(routinesKey, { record_key: routinesKey, revision: 99, payload: { version: 2 } });
+    await drain(upgrade);
+    await assert.rejects(upgrade.accessWorkouts('owner'));
+    await upgrade.detachRecords('owner');
+    await upgrade.bindRecords('owner', null);
+    await assert.rejects(upgrade.accessWorkouts('owner'));
+    const broken = await device('broken-gym');
+    const key = workoutPrefix('owner') + liveKey;
+    await broken.recordStorage.setItem(key, '{');
+    await assert.rejects(broken.accessWorkouts('owner', book => saveLive(book, live, undefined)));
+    assert.equal(await broken.recordStorage.getItem(key), '{');
+  } finally { hooks.deregister(); }
 });

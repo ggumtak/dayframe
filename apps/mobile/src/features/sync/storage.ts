@@ -2,6 +2,7 @@ import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucke
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
 import { growthPages } from '../growth/state.ts';
+import { liveKey, workoutPages } from '../workout/state.ts';
 import { skinPages } from '../skin/state.ts';
 
 import type { Book, Change as PageChange, pageStore } from './pages.ts';
@@ -130,7 +131,7 @@ export function accessBucket(owner: string, change?: (before: BucketState) => Bu
 
 // Separate account-local books share the disk queue, exchange and retry machinery.
 // Quarantine a newer book independently so other features continue to sync.
-function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>) {
+function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, deviceOnly?: string) {
   const { prefixFor, matches, loadBook, writeBook, duringExchange, receivePages, readPage } = pages;
   type State = {
     book?: Book<P>;
@@ -201,7 +202,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>) {
       if (before !== next) {
         await persist(r, before, next);
         if (replica !== r || state.erased) throw new Error('Record account changed');
-        edits.forEach(fn => fn());
+        if (!deviceOnly || [...next].some(([k, v]) => k !== deviceOnly && before.get(k) !== v)) edits.forEach(fn => fn());
       }
       if (state.book !== next) {
         state.book = next;
@@ -245,6 +246,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>) {
     const state = get(r);
     state.sent.clear();
     for (const [key, { revision, pending }] of state.book ?? []) {
+      if (key === deviceOnly) continue;
       if (revision && !state.blocked?.has(key)) known[key] = revision;
       if (!pending || state.needsRead || state.blocked?.size || changes.length >= CHANGE_BATCH) continue;
       const change = { key, revision, value: pending };
@@ -255,12 +257,12 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>) {
 
   function pending(r: Replica) {
     const state = get(r);
-    return state.book && !state.needsRead && !state.blocked?.size && [...state.book.values()].some(row => row.pending);
+    return state.book && !state.needsRead && !state.blocked?.size && [...state.book].some(([key, row]) => key !== deviceOnly && row.pending);
   }
 
   async function receive(r: Replica, rows: Row[]) {
     const state = get(r);
-    const incoming = rows.filter(row => matches(row.record_key));
+    const incoming = rows.filter(row => row.record_key !== deviceOnly && matches(row.record_key));
     if (replica === r && !state.erased && !state.needsRead && incoming.length) {
       const valid: Row[] = [];
       // Quarantine incompatible revisions for this exchange session. Still advance past
@@ -303,7 +305,10 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>) {
 
 const growth = scopedStore(growthPages);
 const skin = scopedStore(skinPages);
-const books = [growth, skin];
+// Commit the device draft and archive together. Never send or acknowledge the draft.
+const workouts = scopedStore(workoutPages, liveKey);
+const books = [growth, skin, workouts];
+export const { snapshot: workoutSnapshot, access: accessWorkouts, retry: retryWorkouts, erase: eraseWorkouts } = workouts;
 const privateKey = (key: string) => books.some(b => b.matches(key));
 export const { snapshot: growthSnapshot, access: accessGrowth, retry: retryGrowth, erase: eraseGrowth } = growth;
 export const { snapshot: skinSnapshot, access: accessSkin, retry: retrySkin, erase: eraseSkin } = skin;

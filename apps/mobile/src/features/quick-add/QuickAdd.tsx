@@ -2128,7 +2128,7 @@ function QuickAddPlanDayHost({ onClose }: { onClose: () => void }) {
 
 /** The host and toast must reserve the same space for the floating button. */
 export function hasQuickAddFab(segments: readonly string[]) {
-  return segments[0] === '(tabs)' && !['diary', 'habits', 'upcoming', 'focus', 'growth', 'skin'].includes(segments[1]);
+  return segments[0] === '(tabs)' && !['diary', 'habits', 'upcoming', 'focus', 'growth', 'skin', 'workout'].includes(segments[1]);
 }
 
 /** Hosts the floating add button and the entry bar. */

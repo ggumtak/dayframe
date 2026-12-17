@@ -30,6 +30,7 @@ export type ShortcutContextId =
   | 'habits'
   | 'focus'
   | 'skin'
+  | 'workout'
   | 'growth'
   | 'diary'
   | 'task-detail'

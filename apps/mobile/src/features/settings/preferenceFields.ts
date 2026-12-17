@@ -4,7 +4,7 @@ import { DEFAULT_PERSONAL_PREFS } from './prefs.ts';
 
 const groups: Record<string, readonly string[]> = {
   'dayframe-personal-prefs-v1': Object.keys(DEFAULT_PERSONAL_PREFS),
-  'dayframe-tab-bar-v1': ['order', 'hidden', 'growthHidden', 'skinHidden'],
+  'dayframe-tab-bar-v1': ['order', 'hidden', 'growthHidden', 'skinHidden', 'workoutHidden'],
   'dayframe-focus-prefs': ['mode', 'focusMinutes', 'timerMinutes', 'shortBreakMinutes', 'longBreakMinutes', 'roundsBeforeLongBreak', 'autoNextFocus'],
   'dayframe-reminder-settings': ['enabled', 'leadMinutes', 'allDayHour', 'briefingHour'],
   'dayframe-ai-prefs-v1': ['dayStart', 'dayEnd', 'model'],

@@ -5,10 +5,12 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { clearReminders } from '@/features/reminders/notify';
 import { bindPreferences, unbindPreferences } from '@/features/settings/accountPreferences';
 import { usePreferenceSync } from '@/features/settings/usePreferenceSync';
-import { bindRecords, detachRecords } from '@/features/sync/storage';
+import { bindRecords, detachRecords, onRecordChange, workoutSnapshot } from '@/features/sync/storage';
 import { useRecordSync } from '@/features/sync/useRecordSync';
 import { saveWidget } from '@/features/widget/render';
 import { api, errorMessage } from '@/lib/api';
+import { liveOf, workoutPrefix } from '@/features/workout/state';
+import { cancelAlert, scheduleAlert } from '@/lib/alerts';
 import { auth, AUTH_STORAGE_KEY } from '@/lib/auth';
 import { deviceTimeZone } from '@/lib/dates';
 import { isConfigured } from '@/lib/env';
@@ -42,6 +44,7 @@ function claimLocalData(account: Account, metadata?: unknown): Promise<void> {
   const claim = ownership.then(async () => {
     const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
     if (previous !== account.id) {
+      await cancelAlert('workout');
       await detachRecords(previous);
       await clearLocalData(null);
     }
@@ -60,6 +63,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   usePreferenceSync(account?.id);
   useRecordSync(account?.id);
+
+  // Observe durable rest changes even when the tab isn't mounted. A cold start
+  // must not cancel an OS alarm while its local page is still loading.
+  const owner = account?.id;
+  useEffect(() => {
+    if (!owner) return;
+    let last: number | undefined;
+    function refresh(id: string) {
+      const book = workoutSnapshot(id);
+      if (book === undefined) return;
+      const end = (book && liveOf(book)?.rest?.end) || 0;
+      if (end === last) return;
+      last = end;
+      if (end > Date.now()) void scheduleAlert('workout', end, '운동 휴식 끝', '다음 세트 시간이에요.');
+      else void cancelAlert('workout');
+    }
+    refresh(owner);
+    return onRecordChange(workoutPrefix(owner), () => refresh(owner));
+  }, [owner]);
 
   useEffect(() => {
     if (!isConfigured) {
@@ -112,7 +134,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         });
         trackSessionClaim(cleanup);
         ownership = cleanup.catch(() => {});
-        void Promise.all([clearReminders(), saveWidget(null)]).catch(() => {});
+        void Promise.all([cancelAlert('workout'), clearReminders(), saveWidget(null)]).catch(() => {});
         void cleanup.finally(() => {
           if (!active || version !== request) return;
           settled = true;
@@ -144,7 +166,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       ownership = cleanup.catch(() => {});
       await cleanup;
       // Alerts and the widget must not keep showing this account's tasks.
-      await Promise.all([clearReminders(), saveWidget(null)]).catch(() => {});
+      await Promise.all([cancelAlert('workout'), clearReminders(), saveWidget(null)]).catch(() => {});
       await auth.signOut({ scope: 'local' });
     },
   }), [account, isLoading]);

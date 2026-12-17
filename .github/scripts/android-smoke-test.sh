@@ -6,6 +6,18 @@ set -euo pipefail
 apk="$1"
 out="${2:-smoke}"
 package="com.ggumtak.dayframe"
+
+# sys.boot_completed can precede delivery of BOOT_COMPLETED. Let receivers
+# (including notification setup) finish before either APK is installed.
+timeout -k 5s 90s bash -e -o pipefail -c '
+  while true; do
+    booted=$(adb shell getprop sys.boot_completed | tr -d "\r")
+    [[ "$booted" == 1 ]] && break
+    sleep 1
+  done
+  adb shell am wait-for-broadcast-idle
+' || echo "::warning::Android boot or broadcast wait failed or timed out (status $?). Continuing with installation."
+
 # The release comparison is opt-in and runs only on these PRs' disposable AVDs.
 upgrade=false
 if [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == pull_request &&

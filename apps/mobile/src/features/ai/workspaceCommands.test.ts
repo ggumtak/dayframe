@@ -38,10 +38,11 @@ const parse = (actions: ReturnType<typeof make>[], w: Workspace = workspace, int
   })!;
 
 test('screen finder and AI use the actual tab order, visibility and registered screens', () => {
-  const guide = appGuide({ ...tabs, order: ['focus', 'habits', 'diary', 'inbox', 'upcoming', 'growth', 'skin'] }, true);
+  const guide = appGuide({ ...tabs, order: ['focus', 'habits', 'diary', 'inbox', 'upcoming', 'growth', 'skin', 'workout'] }, true);
   assert.deepEqual(guide.slice(0, 5).map(s => s.id), ['index', 'focus', 'habits', 'inbox', 'upcoming']);
   assert.equal(guide[5].id, 'growth');
-  assert.match(guide[7].location, /숨긴/);
+  assert.equal(guide[7].id, 'workout');
+  assert.match(guide[8].location, /숨긴/);
   assert.ok(guideMatches(guide, '앱 업 데 이 트').some(s => s.id === 'settings.appUpdate'));
   assert.ok(!appGuide(tabs, false).some(s => s.id === 'settings.focusBlock'));
   assert.equal(guide.length, new Set(guide.map(s => s.id)).size);
@@ -123,7 +124,7 @@ test('every workspace action produces an identified preview and none can auto-ap
     open_screen: ['settings.tabBar'], open_task: ['t'], open_habit: ['h'], open_list: ['p'],
     open_filter: ['f'], add_filter: ['', { title: '기한 지난 일', quick_filters: 'overdue' }],
     update_filter: ['f', { title: '매일', pinned: 'false' }], delete_filter: ['f'], search_tasks: ['', { query: '업무' }],
-    hide_tab: ['focus'], show_tab: ['diary'], reorder_tabs: ['', { ordered_ids: 'index,focus,diary,habits,upcoming,inbox,growth,skin' }],
+    hide_tab: ['focus'], show_tab: ['diary'], reorder_tabs: ['', { ordered_ids: 'index,focus,diary,habits,upcoming,inbox,growth,skin,workout' }],
     start_focus: ['t', { duration_minutes: '25', focus_mode: 'pomodoro' }],
     pause_focus: ['', {}, running], resume_focus: ['', {}, paused], finish_focus: ['', {}, running],
     delete_diary: [date], update_insight: ['i', { insight_text: '잠 잘 자기', pinned: 'true' }], delete_insight: ['i'],
