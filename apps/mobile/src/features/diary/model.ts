@@ -458,6 +458,8 @@ export interface MistakeEntry {
   aiOrganizedAt: string | null;
   /** Owner's Saturday reflection: how to fix / prevent repeating it */
   fixPlan: string;
+  /** Link from this entry only. No diary text goes in task notes. */
+  taskId?: string;
   reviewed: boolean;
   createdAt: string;
   updatedAt: string;
@@ -636,6 +638,7 @@ export function parseMistakeStoreState(raw: string): MistakeStoreState {
         aiRepeatNote: typeof item.aiRepeatNote === 'string' && item.aiRepeatNote.trim() ? item.aiRepeatNote.trim().slice(0, 200) : null,
         aiOrganizedAt: typeof item.aiOrganizedAt === 'string' && item.aiOrganizedAt ? item.aiOrganizedAt : null,
         fixPlan: typeof item.fixPlan === 'string' ? item.fixPlan.slice(0, MAX_FIX_PLAN_CHARS) : '',
+        ...(typeof item.taskId === 'string' && /^[a-f0-9-]{36}$/i.test(item.taskId) ? { taskId: item.taskId } : {}),
         reviewed: item.reviewed === true,
         createdAt,
         updatedAt,
@@ -769,6 +772,24 @@ export function updateMistakeFixPlan(
     return { ...entry, fixPlan: bounded, updatedAt: nowIso };
   });
   return changed ? { ...state, entries } : state;
+}
+
+/** Re-read the stored entry on every press, even before the row has re-rendered. */
+export function mistakeTask(entry: MistakeEntry | undefined) {
+  if (entry?.taskId) return { kind: 'open' as const, id: entry.taskId };
+  const plan = entry?.fixPlan.trim();
+  if (!plan) return null;
+  // Fix plans may be 2,000 characters. Keep the full plan at its source and respect the task title limit.
+  const title = plan.length <= 500 ? plan : plan.slice(0, 499).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…';
+  return { kind: 'create' as const, title };
+}
+
+export function linkMistakeTask(
+  state: MistakeStoreState, id: string, taskId: string | undefined, expected: string | undefined, nowIso: string,
+): MistakeStoreState {
+  const target = state.entries.find(entry => entry.id === id);
+  if (!target || target.taskId !== expected) return state;
+  return { ...state, entries: state.entries.map(entry => entry !== target ? entry : { ...entry, taskId, updatedAt: nowIso }) };
 }
 
 export function toggleMistakeReviewed(state: MistakeStoreState, id: string, nowIso: string): MistakeStoreState {
@@ -954,7 +975,7 @@ export function applyOrganizedWeek(
       while (existingIds.has(id)) id = `${entry.id}~${++suffix}`;
       existingIds.add(id);
       pieces.push({
-        entry: { ...entry, ...organizedFields, id, aiRawPart, fixPlan: '', reviewed: false, updatedAt: nowIso },
+        entry: { ...entry, ...organizedFields, id, aiRawPart, fixPlan: '', taskId: undefined, reviewed: false, updatedAt: nowIso },
         order: ai.order,
         sourceId: entry.id,
       });

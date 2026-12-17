@@ -15,7 +15,9 @@ import { planSchema, type RawPlan } from '@/features/ai/schemas';
 import { formatKoreanDate, formatTimeRange, nowContext, roundUp } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { placementClock, placementFits } from '@/features/tasks/placement';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
+import { usePlacementGuard } from '@/features/tasks/usePlacementGuard';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { deviceTimeZone, formatDurationMinutes, formatTime, instantFor, logicalToday, sameInstant, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -29,6 +31,8 @@ const EMPTY_ID_SET: ReadonlySet<string> = new Set();
 
 interface CachedPlanContext {
   targetDay: PlanTargetDay;
+  date: string;
+  zone: string;
   result: AiResult<RawPlan> | null;
   checked: CheckedPlan | null;
 }
@@ -46,6 +50,7 @@ export default function Plan() {
   const { timeFormat, dayStartHour } = usePersonalPrefs();
   const { data: tasks, isPending } = useTasks();
   const flow = useTaskFlow();
+  const mayPlace = usePlacementGuard();
   const prefs = useAiPrefs();
   const request = useAiRequest<RawPlan>(PLAN_CHANNEL);
   const { state } = request;
@@ -98,13 +103,16 @@ export default function Plan() {
     () => (targetDay === 'tomorrow' ? logicalTodayDate.add({ days: 1 }) : logicalTodayDate),
     [logicalTodayDate, targetDay],
   );
+  const earliest = Math.max(prefs.dayStart, dayStartHour * 60);
   const candidates = useMemo(
-    () => collectCandidates(tasks ?? [], nowInstant, 40, dayStartHour, targetDay),
-    [tasks, nowInstant, dayStartHour, targetDay],
+    () => collectCandidates(tasks ?? [], nowInstant, 40, dayStartHour, targetDay)
+      .filter(candidate => candidate.fixedMinutes !== null || mayPlace(candidate.task, planDate)),
+    [tasks, nowInstant, dayStartHour, targetDay, mayPlace, planDate],
   );
   const span = useMemo(
-    () => planWindowForDay(prefs.dayStart, prefs.dayEnd, now.minutes, targetDay),
-    [prefs.dayStart, prefs.dayEnd, now.minutes, targetDay],
+    () => targetDay === 'today' && placementClock(planDate, zone, dayStartHour, nowInstant) === null
+      ? null : planWindowForDay(earliest, prefs.dayEnd, now.minutes + 1, targetDay),
+    [earliest, prefs.dayEnd, now.minutes, targetDay, planDate, zone, dayStartHour, nowInstant],
   );
   const liveOpenById = useMemo(
     () => new Map((tasks ?? []).filter((task) => !task.completed_at).map((task) => [task.id, task])),
@@ -135,8 +143,11 @@ export default function Plan() {
     const instant = Temporal.Now.instant();
     setNowInstant(instant);
     const currentNow = nowContext(instant, zone, dayStartHour);
-    const asked = collectCandidates(tasks ?? [], instant, 40, dayStartHour, day);
-    const askedWindow = planWindowForDay(prefs.dayStart, end, currentNow.minutes, day);
+    const dateForPlan = logicalToday(zone, dayStartHour, instant).add({ days: day === 'tomorrow' ? 1 : 0 });
+    const asked = collectCandidates(tasks ?? [], instant, 40, dayStartHour, day)
+      .filter(candidate => candidate.fixedMinutes !== null || mayPlace(candidate.task, dateForPlan));
+    const askedWindow = day === 'today' && placementClock(dateForPlan, zone, dayStartHour, instant) === null
+      ? null : planWindowForDay(earliest, end, currentNow.minutes + 1, day);
     if (!asked.length) {
       showToast(day === 'tomorrow' ? '내일 배치할 할 일이 없습니다.' : '오늘 배치할 할 일이 없습니다.');
       return;
@@ -149,17 +160,14 @@ export default function Plan() {
     setSelectedDay(day);
     setSkippedState({ result: null, ids: new Set() });
     setPostponedState({ result: null, ids: new Set() });
-    const dateForPlan = day === 'tomorrow'
-      ? logicalToday(zone, dayStartHour, instant).add({ days: 1 })
-      : logicalToday(zone, dayStartHour, instant);
     const targetDateLabel = day === 'tomorrow' ? `${dateForPlan.toString()} (내일)` : undefined;
-    cachedPlanContext = { targetDay: day, result: null, checked: null };
+    cachedPlanContext = { targetDay: day, date: dateForPlan.toString(), zone, result: null, checked: null };
     await request.run(async (signal) => {
       const res = await runAi({
         feature: 'plan', system: PLAN_SYSTEM, user: planUser(currentNow, askedWindow, asked, targetDateLabel),
         schema: planSchema(asked.map((candidate) => candidate.id)), effort: 'medium', signal,
       });
-      cachedPlanContext = { targetDay: day, result: res, checked: checkPlan(res.data, asked, askedWindow) };
+      cachedPlanContext = { targetDay: day, date: dateForPlan.toString(), zone, result: res, checked: checkPlan(res.data, asked, askedWindow) };
       return res;
     });
   };
@@ -177,9 +185,26 @@ export default function Plan() {
     [plan, liveOpenById, postponedIds],
   );
 
+  const matchesPlanDay = (instant: Temporal.Instant) => {
+    const date = logicalToday(zone, dayStartHour, instant).add({ days: targetDay === 'tomorrow' ? 1 : 0 });
+    if (date.equals(planDate) && cachedPlanContext?.date === date.toString() && cachedPlanContext.zone === zone) return true;
+    showToast('날짜가 바뀌었어요. 계획을 다시 세워 주세요.');
+    return false;
+  };
+
   const apply = () => {
     if (!changing.length) return;
     const date = planDate;
+    const instant = Temporal.Now.instant();
+    if (!matchesPlanDay(instant)) return;
+    if (changing.some(block => {
+      const task = block.candidate.task;
+      return !mayPlace(task, date)
+        || !placementFits(date, block.start, task.duration_minutes ?? block.minutes, zone, dayStartHour, instant);
+    })) {
+      showToast('시간이나 시작 조건이 바뀌었어요. 계획을 다시 세워 주세요.');
+      return;
+    }
     const undo: (() => void)[] = [];
     let appliedCount = 0;
     for (const block of changing) {
@@ -229,7 +254,7 @@ export default function Plan() {
   };
 
   const postponeLeftOut = () => {
-    if (!movableLeftOut.length) return;
+    if (!movableLeftOut.length || !matchesPlanDay(Temporal.Now.instant())) return;
     const nextDay = planDate.add({ days: 1 });
     const undos: (() => void)[] = [];
     const movedIds: string[] = [];

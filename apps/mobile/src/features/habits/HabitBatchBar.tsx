@@ -4,9 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Divider, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
-import { queryClient } from '@/data/client';
-import { useHabitActions } from '@/data/habits';
-import { keys } from '@/data/keys';
+import { requireHabitHistory, useHabitActions } from '@/data/habits';
 import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
 import { DayKindManageSheet } from '@/features/dayType/DayKindSettings';
 import { normalizeWeekdays } from '@/features/dayType/model';
@@ -19,7 +17,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { withJosa } from '@/lib/josa';
-import type { Habit, HabitLog, HabitLogStatus, HabitStats } from '@/lib/shared';
+import type { Habit, HabitLogStatus } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { elevation, radius, space, useTheme } from '@/theme';
 
@@ -117,7 +115,6 @@ function ancestorHitsAny(
 export function HabitBatchBar({
   selected,
   allHabits,
-  details,
   totalCount,
   allSelected,
   onSelectAll,
@@ -127,7 +124,6 @@ export function HabitBatchBar({
 }: {
   selected: Habit[];
   allHabits: Habit[];
-  details: ReadonlyMap<string, { logs: HabitLog[]; logsPending?: boolean; stats?: HabitStats }>;
   totalCount: number;
   allSelected?: boolean;
   onSelectAll: () => void;
@@ -172,17 +168,19 @@ export function HabitBatchBar({
   const allKnownIds = useMemo(() => new Set(allHabits.map((habit) => habit.id)), [allHabits]);
   const subject = single ? `‘${single.name}’` : `습관 ${count}개`;
 
-  const logsFor = (habitId: string): HabitLog[] =>
-    details.get(habitId)?.logs ?? queryClient.getQueryData<HabitLog[]>(keys.habitLogs(habitId)) ?? [];
-
   const batchMarkToday = (status: 'completed' | 'skipped' | 'frozen') => {
     if (!activeSelected.length) return;
+    // Preflight the entire selection so a failed history cannot leave a half-applied batch.
+    const selectedDays = activeSelected.map(habit => {
+      const date = logicalToday(habit.timezone, prefs.dayStartHour).toString();
+      return { habit, date, logs: requireHabitHistory(habit.id, date) };
+    });
+    if (selectedDays.some(item => !item.logs)) return;
     if (status === 'completed') haptic.success();
     else haptic.tap();
 
-    const snapshot = activeSelected.map((habit) => {
-      const date = logicalToday(habit.timezone, prefs.dayStartHour).toString();
-      const prevLog = logsFor(habit.id).find((log) => log.log_date === date);
+    const snapshot = selectedDays.map(({ habit, date, logs }) => {
+      const prevLog = logs?.find((log) => log.log_date === date);
       const prevStatus: HabitLogStatus | null = prevLog?.status ?? null;
       const prevCount = prevLog?.count ?? 0;
       const nextCount = status === 'completed' ? (habit.cadence === 'daily' ? habit.target_count : 1) : 0;

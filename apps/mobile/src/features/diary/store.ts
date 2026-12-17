@@ -15,6 +15,7 @@ import {
   markWeekPending,
   mergeDiaryMaps,
   mergeMistakeStates,
+  linkMistakeTask,
   type MistakeStoreState,
   type OrganizedMistakeWeekInput,
   parseDiaryMap,
@@ -154,6 +155,11 @@ export function createMistake(date: string, rawText: string): string {
 export function editMistake(id: string, rawText: string): void {
   const nowIso = new Date().toISOString();
   mistakeStore.set((prev) => updateMistakeRawText(prev, id, rawText, nowIso));
+}
+
+export function saveMistakeTask(id: string, taskId: string | undefined, expected?: string): void {
+  const nowIso = new Date().toISOString();
+  mistakeStore.set(prev => linkMistakeTask(prev, id, taskId, expected, nowIso));
 }
 
 export function saveMistakeFixPlan(id: string, fixPlan: string): void {

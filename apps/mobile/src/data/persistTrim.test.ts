@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { defaultShouldDehydrateQuery, dehydrate, hydrate, QueryClient } from '@tanstack/react-query';
 import type { PersistedClient } from '@tanstack/react-query-persist-client';
 
-import { serializePersistedClient, utf8Bytes } from './persistTrim.ts';
+import type { HabitLog } from '../lib/shared.ts';
+
+import { availableHistory, markHistory, provenHistoryQuery, trackHabitHistory } from './habitHistory.ts';
+import { restoreHistory, serializePersistedClient, utf8Bytes } from './persistTrim.ts';
 
 const query = (queryKey: unknown[], data: unknown, dataUpdatedAt = 0) => ({
   queryKey, queryHash: JSON.stringify(queryKey), state: { data, dataUpdatedAt, status: 'success' },
@@ -14,6 +18,93 @@ const client = (queries: PersistedClient['clientState']['queries'], mutations: u
 });
 
 const read = (text: string) => JSON.parse(text) as PersistedClient;
+
+test('restored history can only support manual checks within a proven range, never auto-freeze', () => {
+  const data: never[] = [];
+  markHistory(data);
+  const cached = client([query(['habit-logs', 'h'], data), query(['habit-logs','unknown'], [])]);
+  const restored = restoreHistory(read(serializePersistedClient(cached, '2026-12-17')));
+  const [verified, unknown] = restored.clientState.queries;
+  const state = { data: verified.state.data as never[], status: 'success', fetchStatus: 'idle', fetchFailureCount: 0, isInvalidated: false };
+  assert.equal(verified.state.isInvalidated, true);
+  assert.equal(availableHistory(state, '2026-12-17', true), undefined);
+  assert.deepEqual(availableHistory(state, '2026-12-17'), []);
+  assert.equal(availableHistory(state, '2026-01-01'), undefined);
+  assert.equal(availableHistory({ ...state, data: unknown.state.data as never[] }, '2026-12-17'), undefined);
+});
+
+test('a failed refresh preserves proven manual totals through dehydrate, disk and hydrate, never automatic authority', async () => {
+  const day = '2026-12-17';
+  const key = ['habit-logs', 'water'];
+  const data: HabitLog[] = [{ habit_id: 'water', user_id: 'preview', log_date: day, status: 'completed', count: 5, created_at: day }];
+  const create = () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    cache.getQueryCache().subscribe(trackHabitHistory);
+    return cache;
+  };
+  const first = create();
+  const read = (cache: QueryClient, auto = false, date = day) =>
+    availableHistory(cache.getQueryState<HabitLog[]>(key), date, auto);
+  const fail = (cache: QueryClient) => assert.rejects(cache.fetchQuery({
+    queryKey: key, queryFn: async () => { throw new Error('network unavailable'); },
+  }));
+  const recover = (cache: QueryClient) => cache.fetchQuery({ queryKey: key, queryFn: async () => data });
+  const restart = (cache: QueryClient) => {
+    const clientState = dehydrate(cache, {
+      shouldDehydrateQuery: q => defaultShouldDehydrateQuery(q) || provenHistoryQuery(q.queryKey, q.state.data),
+    });
+    const snapshot = serializePersistedClient({ timestamp: 1, buster: 'v1', clientState }, day);
+    assert.ok(!snapshot.includes('network unavailable'));
+    const next = create();
+    hydrate(next, restoreHistory(JSON.parse(snapshot)).clientState);
+    return next;
+  };
+  await fail(first);
+  assert.equal(first.getQueryState(key)?.status, 'error'); // no prior read: retry line
+  assert.equal(read(first), undefined);
+  assert.equal(read(first, true), undefined);
+  assert.equal(read(restart(first)), undefined);
+  await recover(first);
+  assert.equal(read(first, true)?.[0].count, 5);
+  await fail(first);
+  assert.equal(first.getQueryState(key)?.status, 'error');
+  assert.ok(first.getQueryState(key)?.fetchFailureCount);
+  assert.equal(read(first)?.[0].count, 5);
+  assert.equal(read(first, true), undefined);
+  const second = restart(first);
+  assert.equal(read(second)?.[0].count, 5);
+  assert.equal(read(second, false, '2026-01-01'), undefined);
+  assert.equal(read(second, true), undefined);
+  await fail(second);
+  assert.equal(read(restart(second))?.[0].count, 5);
+  await recover(second); // even structural sharing of identical data restores live authority
+  assert.equal(read(second, true)?.[0].count, 5);
+});
+
+test('a failed refresh of a bounded history cannot widen or erase its known starting date', async () => {
+  const key = ['habit-logs', 'water'];
+  const first = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+  first.getQueryCache().subscribe(trackHabitHistory);
+  const logs = first.setQueryData<HabitLog[]>(key, [])!;
+  markHistory(logs, '2026-12-10');
+  const failing = first.fetchQuery({
+    queryKey: key, retry: false, queryFn: async () => { throw new Error('offline'); },
+  });
+  const check = (cache: QueryClient) => {
+    const state = cache.getQueryState<HabitLog[]>(key);
+    assert.deepEqual(availableHistory(state, '2026-12-10'), []);
+    assert.equal(availableHistory(state, '2026-12-09'), undefined);
+    assert.equal(availableHistory(state, '2026-12-17', true), undefined);
+  };
+  check(first);
+  await assert.rejects(failing, /offline/);
+  check(first);
+  const clientState = dehydrate(first, { shouldDehydrateQuery: q => provenHistoryQuery(q.queryKey, q.state.data) });
+  const disk = serializePersistedClient({ clientState, buster: 'v1', timestamp: 1 }, '2026-12-17');
+  const second = new QueryClient();
+  hydrate(second, restoreHistory(read(disk)).clientState);
+  check(second);
+});
 
 test('utf8 length counts Korean as three bytes', () => {
   assert.equal(utf8Bytes('abc'), 3);

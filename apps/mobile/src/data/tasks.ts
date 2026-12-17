@@ -14,12 +14,13 @@ import {
 } from '@/lib/shared';
 import type { SubtaskProgress } from '@/lib/smart';
 
-import { hold, queryClient, settle } from './client';
+import { claimedAccountId, flushPersistedClient, hold, queryClient, settle } from './client';
 import { keys, writes } from './keys';
 import {
   applyOptimisticTaskPatch, applyOptimisticTaskTags, hasOtherPendingTaskMutation, logicalDayWindow, nextDueAfterCompleteWith,
 } from './optimistic';
 import { isOverdue, planOverdueMove, rescheduledOccurrence, rescheduledOverdueFields } from './overdue';
+import { type BatchLine, rejectedLine, type RejectedLine } from './quickBatch';
 
 const scheduleEngine = { occurrenceFloor, nextOccurrence };
 
@@ -81,20 +82,60 @@ export interface CreateTaskVars {
   /** Names from quick entry; missing projects and tags are created on save. */
   projectName?: string | null;
   tagNames?: string[];
+  batchLine?: BatchLine;
+}
+
+queryClient.setQueryDefaults(keys.rejectedQuickAdds, { gcTime: Infinity, queryFn: skipToken });
+
+export function useRejectedQuickAdds() {
+  return useQuery<RejectedLine[]>({ queryKey: keys.rejectedQuickAdds, queryFn: skipToken }).data;
+}
+
+export function dismissRejectedLine(id: string) {
+  queryClient.setQueryData<RejectedLine[]>(keys.rejectedQuickAdds, rows => rows?.filter(row => row.id !== id));
+}
+
+/** Discard is reversible. Successfully resubmitting a draft just removes the old entry. */
+export function discardRejectedLine(row: RejectedLine) {
+  const owner = claimedAccountId();
+  dismissRejectedLine(row.id);
+  void flushPersistedClient();
+  showToast('추가하지 못한 항목을 지웠어요.', {
+    actionLabel: '실행 취소',
+    onAction: () => {
+      if (!owner || owner !== claimedAccountId()) return;
+      queryClient.setQueryData<RejectedLine[]>(keys.rejectedQuickAdds, rows =>
+        rows?.some(item => item.id === row.id) ? rows : [row, ...(rows ?? [])]);
+      void flushPersistedClient();
+    },
+  });
+}
+
+async function postTask(vars: CreateTaskVars) {
+  const project = vars.projectName && !vars.input.parent_task_id ? await ensureProject(vars.projectName) : null;
+  try {
+    return await api.createTask({ ...vars.input, id: vars.id, ...(project ? { project_id: project.id } : {}) });
+  } catch (error) {
+    // An earlier attempt may have reached the server before its reply was lost.
+    if (!(error instanceof ApiFailure && error.status === 409)) throw error;
+    return api.task(vars.id);
+  }
 }
 
 queryClient.setMutationDefaults(writes.createTask, {
   scope,
   mutationFn: async (vars: CreateTaskVars) => {
-    const project = vars.projectName && !vars.input.parent_task_id ? await ensureProject(vars.projectName) : null;
-    let task: Task;
-    try {
-      task = await api.createTask({ ...vars.input, id: vars.id, ...(project ? { project_id: project.id } : {}) });
-    } catch (error) {
-      // The ID already exists when an earlier attempt reached the server but its reply was lost.
-      if (!(error instanceof ApiFailure && error.status === 409)) throw error;
-      task = await api.task(vars.id);
-    }
+    const owner = claimedAccountId();
+    const task = await postTask(vars).catch(error => {
+      const row = rejectedLine(error, vars);
+      if (row && owner && owner === claimedAccountId()) {
+        queryClient.setQueryData<RejectedLine[]>(keys.rejectedQuickAdds, rows => [
+          ...(rows ?? []).filter(item => item.id !== row.id), row,
+        ]);
+      }
+      throw error;
+    });
+    // A rejected tag does not mean the task itself failed. Never offer a second copy of it.
     for (const name of vars.tagNames ?? []) await api.attachTag(task.id, (await ensureTag(name)).id);
     return task;
   },

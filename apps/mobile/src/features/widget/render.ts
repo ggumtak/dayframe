@@ -29,7 +29,7 @@ import { analyzeTask, type Habit, movedOccurrenceSlot, nextOccurrence, type Prio
 import {
   adjustCalendar, CALENDAR_RANGE, calendarDateLabel, calendarDateRows, calendarGrid,
   focusState, habitToday, snapshotTasks, staleFocusFinish, stopFocusFinish, todayOverview, todayWidgetItems,
-  upcomingRows, type WidgetDoneToday, type WidgetFocus, type WidgetHabit, type WidgetSnapshot, type WidgetTask, widgetRows,
+  upcomingRows, widgetCheckAllowed, type WidgetDoneToday, type WidgetFocus, type WidgetHabit, type WidgetSnapshot, type WidgetTask, widgetRows,
 } from './items';
 import { externalChange } from './events';
 import { changePendingAdds, type PendingQuickAdd, readPendingAdds, readSnapshot, withTask, writeSnapshot } from './store';
@@ -209,9 +209,9 @@ export async function redrawWidgets(snapshot?: WidgetSnapshot): Promise<void> {
 // the widget's own taps never overwrite each other.
 let queue: Promise<unknown> = Promise.resolve();
 
-function update(change: (snapshot: WidgetSnapshot) => WidgetSnapshot): Promise<WidgetSnapshot> {
+function update(change: (snapshot: WidgetSnapshot) => WidgetSnapshot | Promise<WidgetSnapshot>): Promise<WidgetSnapshot> {
   const run = queue.then(async () => {
-    const next = change(await readSnapshot());
+    const next = await change(await readSnapshot());
     await writeSnapshot(next);
     await redrawWidgets(next);
     return next;
@@ -271,7 +271,7 @@ export async function widgetTaskChanged(taskId: string, task: Task | null, compl
 export async function widgetHabitChanged(habitId: string, date: string, todayCount: number, progress: number): Promise<void> {
   await update((snapshot) => ({
     ...snapshot,
-    habits: snapshot.habits?.map((habit) => (habit.id === habitId ? { ...habit, date, todayCount, progress } : habit)),
+    habits: snapshot.habits?.map((habit) => (habit.id === habitId ? { ...habit, date, todayCount, progress, verified: true } : habit)),
   }));
   externalChange();
 }
@@ -331,16 +331,17 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
         allHabits.map((h) => h.id),
       );
       const activeHabits = ordered.filter((h) => habitApplies(habitMeta[h.id]?.days, kindOn(h), activeDayKindIds));
-      const logsList = await timeout(Promise.all(activeHabits.map((h) => api.recentHabitLogs(h.id, 35).catch(() => []))));
+      const logsList = await timeout(Promise.all(activeHabits.map((h) => api.recentHabitLogs(h.id, 35).catch(() => null))));
       // A habit skipped or rested today, or not set for today's weekday, is off 오늘's list and the widget (schedule.ts).
       freshHabits = activeHabits.flatMap((habit, idx) => {
         const d = logicalToday(habit.timezone, prefs.dayStartHour).toString();
         const logs = logsList[idx];
+        if (!logs) return []; // A failed read cannot supply a zero for the widget's next check-in.
         const log = logs.find((l) => l.log_date === d);
         if (!showsToday(habitDayStatus(habit, habitMeta[habit.id], log, d, kindOn(habit), activeDayKindIds))) return [];
         return [{
           id: habit.id, name: habit.name, cadence: habit.cadence, target_count: habit.target_count,
-          timezone: habit.timezone, date: d,
+          timezone: habit.timezone, date: d, verified: logs.length < 35 || logs[logs.length - 1].log_date <= d,
           todayCount: log?.count ?? 0,
           progress: periodProgress(habit, logs, d),
         }];
@@ -398,15 +399,18 @@ async function checkInHabit(id: string): Promise<void> {
     next?: ReturnType<typeof nextCheckIn>;
     seq?: number;
   } = {};
-  await update((current) => {
+  await update(async (current) => {
     const habit = current.habits?.find((item) => item.id === id);
     if (!habit) return current;
     const today = habitToday(habit, Date.now(), prefs.dayStartHour);
+    if (!await widgetCheckAllowed(habit, today, () => api.habitLogs(id))) {
+      return { ...current, notice: '기록을 새로고침한 뒤 다시 시도해 주세요.' };
+    }
     const next = nextCheckIn(habit, today.todayCount, today.progress);
     const delta = next.count - today.todayCount;
     const after: WidgetHabit = {
       ...habit,
-      date: today.date,
+      date: today.date, verified: true,
       todayCount: next.count,
       progress: Math.max(0, today.progress + delta),
     };
@@ -830,7 +834,7 @@ async function quickAddHabit(data: Record<string, unknown>, prefs: WidgetRenderP
     cadence: 'daily',
     target_count: 1,
     timezone: zone,
-    date: todayIso,
+    date: todayIso, verified: true,
     todayCount: 0,
     progress: 0,
   };

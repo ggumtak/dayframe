@@ -149,10 +149,11 @@ export function checkPlan(raw: RawPlan, candidates: PlanCandidate[], window: Pla
     if (!candidate || used.has(candidate.id)) continue;
     used.add(candidate.id);
     let start = block.start ?? window.start;
-    let minutes = block.minutes ?? candidate.durationMinutes ?? DEFAULT_MINUTES;
+    // Applying a block keeps the owner's estimate. A shorter model suggestion cannot create space.
+    let minutes = candidate.durationMinutes ?? block.minutes ?? DEFAULT_MINUTES;
     if (start < window.start) start = window.start;
-    if (start + minutes > window.end) minutes = window.end - start;
-    if (minutes < MIN_BLOCK) {
+    if (start + minutes > window.end && candidate.durationMinutes === null) minutes = window.end - start;
+    if (start + minutes > window.end || (candidate.durationMinutes === null && minutes < MIN_BLOCK)) {
       leftOut.set(candidate.id, '오늘 남은 시간이 부족합니다');
       continue;
     }

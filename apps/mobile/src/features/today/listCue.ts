@@ -5,6 +5,7 @@ import { periodProgress } from '../habits/goal.ts';
 import type { HabitDayStatus } from '../habits/schedule.ts';
 import type { RunState } from '../routineRun/plan.ts';
 import type { StartOfWeek } from '../settings/prefs.ts';
+import { canStartTask } from '../tasks/nextTask.ts';
 import type { ChainStatus } from '../tasks/taskChain.ts';
 import type { TodayBadge } from '../tasks/todayList.ts';
 import type { TodayEntry } from '../tasks/todayOrder.ts';
@@ -16,6 +17,7 @@ type ListState = {
   manual: boolean;
   preferred: TodayBadge | null;
   now: number;
+  dayStartHour?: number;
   run: Pick<RunState, 'active' | 'id' | 'pausedAt' | 'phase'>;
   chain: ReadonlyMap<string, ChainStatus>;
   evening: ReadonlySet<string>;
@@ -23,7 +25,7 @@ type ListState = {
   groups: ReadonlyMap<string, string>;
   meta: Readonly<Record<string, { after?: string } | undefined>>;
   dates: ReadonlyMap<string, string>;
-  details: ReadonlyMap<string, { logs: HabitLog[]; logsPending?: boolean }>;
+  details: ReadonlyMap<string, { logs: HabitLog[]; logsPending?: boolean; logsFailed?: boolean }>;
   startOfWeek: StartOfWeek;
 };
 
@@ -47,18 +49,14 @@ function available(habit: Step, state: ListState, hour: number) {
   const { id } = habit;
   const detail = state.details.get(id);
   const date = state.dates.get(habit.timezone);
-  if (!date || !detail || detail.logsPending || state.statuses.get(id) !== 'open') return false;
+  if (!date || !detail || detail.logsPending || detail.logsFailed || state.statuses.get(id) !== 'open') return false;
   const group = state.groups.get(id);
   if ((group === 'evening' && hour < 18) || (group === 'afternoon' && hour < 12)) return false;
   if (habit.cadence === 'weekly' && periodProgress(habit, detail.logs, date, state.startOfWeek) >= habit.target_count) return false;
   return canFollow(id, state);
 }
 
-/** Keep a future start on the calendar without presenting it as ready to check. */
-export function canCueTask({ id, all_day, due_at }: Item, { now, chain, evening }: Pick<ListState, 'now' | 'chain' | 'evening'>) {
-  if (chain.get(id) === 'waiting' || (evening.has(id) && new Date(now).getHours() < 18)) return false;
-  return all_day || !due_at || Date.parse(due_at) <= now;
-}
+export const canCueTask = canStartTask;
 
 /**
  * One cue in the already displayed order. This never starts, advances or rearranges a run.
@@ -67,7 +65,8 @@ export function canCueTask({ id, all_day, due_at }: Item, { now, chain, evening 
 export function listCue(rows: readonly Row[], state: ListState): ListCue | null {
   const { run, preferred, now } = state;
   if (run.active && (run.pausedAt || run.phase === 'rest')) return null;
-  const hour = new Date(now).getHours();
+  const clockHour = new Date(now).getHours();
+  const hour = clockHour < (state.dayStartHour ?? 0) ? clockHour + 24 : clockHour;
   let first: ListCue | null = null;
   for (const row of rows) {
     // After the first available row only the existing pinned or timed choice can supersede it.
@@ -79,7 +78,7 @@ export function listCue(rows: readonly Row[], state: ListState): ListCue | null 
       if (run.active) return { kind: 'habit', id, label: '진행 중' };
       first ??= { kind: 'habit', id, label: '다음' };
     } else {
-      if (run.active || !canCueTask(row.task, state)) continue;
+      if (run.active || !canCueTask(row.task, state) || (preferred && preferred.id !== row.task.id)) continue;
       const { id } = row.task;
       if (preferred?.id === id) return { kind: 'task', id, label: preferred.label === '지금' ? '지금' : '다음' };
       first ??= { kind: 'task', id, label: '다음' };

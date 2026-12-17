@@ -20,7 +20,7 @@ function routeFile(route: string): string | null {
 /** The name `<Stack.Screen name=…>` uses for a route: `settings/focus`, `settings/index`, `ai`. */
 function stackName(route: string): string {
   const file = routeFile(route)!;
-  return file.slice(appDir.length + 1).replace(/\.tsx$/, '');
+  return file.slice(appDir.length + 1).replace(/\\/g, '/').replace(/\.tsx$/, '');
 }
 
 test('every indexed route is a real screen under src/app', () => {

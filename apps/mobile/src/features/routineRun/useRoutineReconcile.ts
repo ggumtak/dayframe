@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
 import { queryClient } from '@/data/client';
-import { useHabitActions } from '@/data/habits';
+import { loadHabitHistory, useHabitActions } from '@/data/habits';
 import { keys } from '@/data/keys';
 import { dayMet } from '@/features/habits/goal';
 import { getHabitMetaMap } from '@/features/habits/habitMeta';
@@ -13,7 +13,7 @@ import { ApiFailure } from '@/lib/apiErrors';
 import { deviceTimeZone, logicalToday, Temporal } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
 import { registerAccountStoreReset } from '@/lib/localStore';
-import type { Habit, HabitLog } from '@/lib/shared';
+import type { Habit } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import guard from '../../../modules/focus-app-guard';
@@ -202,8 +202,7 @@ export function useRoutineReconcile(): void {
                 // Keep the habit open with its partial set count (e.g. 1/3세트) until the remaining sets finish.
                 entry = { ...entry, checked: true };
               } else {
-                const logs = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(habit.id))
-                  ?? await queryClient.fetchQuery({ queryKey: keys.habitLogs(habit.id), queryFn: () => api.habitLogs(habit.id) }).catch(() => null);
+                const logs = await loadHabitHistory(habit.id, date);
                 if (logs) {
                   const log = logs.find((item) => item.log_date === date);
                   if (!dayMet(habit, log)) {

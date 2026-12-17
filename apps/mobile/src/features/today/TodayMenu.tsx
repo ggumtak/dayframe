@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { Chip, Icon, type IconName, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import { TODAY_HABITS_POSITIONS, type TodayHabitsPosition } from '@/features/settings/prefs';
 import type { TodayGrouping } from '@/features/tasks/todayList';
+import type { Task } from '@/lib/shared';
 import { formatDurationMinutes } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { radius, space, useTheme } from '@/theme';
@@ -70,7 +71,7 @@ function ChipGroup<T extends string>({ title, options, value, labels, icons, onC
  */
 export function TodayMenu({
   visible, onClose, view, views, onView, grouping, onGrouping, sort, onSort, onResetManualOrder, habitsPosition, onHabitsPosition, hasHabits,
-  onSearch, onPlan, onDefer, onSelect, selecting, onShare, dayLabel = '오늘', estimatedMinutes = 0,
+  onSearch, onPlan, deferChoices, onDefer, onSelect, selecting, onShare, dayLabel = '오늘', estimatedMinutes = 0,
   pasteLabel, pasteDetail, onPaste,
 }: {
   /** The day 할 일 shows, as a word (오늘, 내일, 12월 5일), for 공유 and duration summary. */
@@ -94,7 +95,8 @@ export function TodayMenu({
   onSearch: () => void;
   onPlan: () => void;
   /** 남은 일 내일로: given on today whenever remaining open tasks exist. */
-  onDefer?: () => void;
+  deferChoices: { label: string; tasks: readonly Task[] }[];
+  onDefer: (tasks: readonly Task[]) => void;
   /** 여러 개 선택 / 선택 취소: given in list or matrix view when there is something to select (or while selecting). */
   onSelect?: () => void;
   selecting: boolean;
@@ -106,10 +108,14 @@ export function TodayMenu({
 }) {
   const { colors } = useTheme();
   const [arrangeOpen, setArrangeOpen] = useState(false);
+  const [choosingScope, setChoosingScope] = useState(false);
   const [wasVisible, setWasVisible] = useState(visible);
   if (visible !== wasVisible) {
     setWasVisible(visible);
-    if (visible) setArrangeOpen(false);
+    if (visible) {
+      setArrangeOpen(false);
+      setChoosingScope(false);
+    }
   }
   const run = (action: () => void) => () => {
     onClose();
@@ -144,7 +150,13 @@ export function TodayMenu({
           <Row icon="clipboard" label={pasteLabel} detail={pasteDetail} onPress={run(onPaste)} />
         ) : null}
         <Row icon="compass" label="오늘 정리" onPress={run(onPlan)} />
-        {onDefer ? <Row icon="moon" label="남은 일 내일로" onPress={run(onDefer)} /> : null}
+        {deferChoices.length > 1 && !choosingScope ? (
+          <Row icon="moon" label="남은 일 내일로" onPress={() => setChoosingScope(true)}
+            trailing={<Icon name="chevron-down" size={18} color={colors.textFaint} />} />
+        ) : deferChoices.map(choice => (
+          <Row key={choice.label} icon="moon" label={choice.label}
+            onPress={choice.tasks.length ? run(() => onDefer(choice.tasks)) : undefined} />
+        ))}
         {view === 'list' ? (
           <>
             <Row

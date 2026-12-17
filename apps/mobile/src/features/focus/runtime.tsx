@@ -4,10 +4,8 @@ import { createContext, memo, type ReactNode, useCallback, useContext, useEffect
 import { AppState, Platform, View } from 'react-native';
 
 import { Button, Sheet, Txt } from '@/components/ui';
-import { queryClient } from '@/data/client';
 import { useFocusActions, useFocusSessions } from '@/data/focus';
-import { periodProgress, useHabitActions, useHabits } from '@/data/habits';
-import { keys } from '@/data/keys';
+import { loadHabitHistory, periodProgress, requireHabitHistory, useHabitActions, useHabits } from '@/data/habits';
 import { useTaskIndex, useTasks } from '@/data/tasks';
 import {
   clampInt, EMPTY_SESSION_MOD, FOCUS_LIMITS, focusDoneTitle, type FocusMode, type FocusPrefs, type FocusSessionMod,
@@ -18,7 +16,6 @@ import { logsByDate } from '@/features/habits/goal';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
 import { cancelAlert, scheduleAlert, setQuietAlerts } from '@/lib/alerts';
-import { api } from '@/lib/api';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, formatMinutes, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -727,15 +724,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
 
   const logHabitFromFocus = useCallback(async (habit: Habit) => {
     const date = logicalToday(habit.timezone, personalPrefs.dayStartHour).toString();
-    let cachedLogs = queryClient.getQueryData<Awaited<ReturnType<typeof api.habitLogs>>>(keys.habitLogs(habit.id));
-    if (!cachedLogs) {
-      try {
-        cachedLogs = await queryClient.fetchQuery({ queryKey: keys.habitLogs(habit.id), queryFn: () => api.habitLogs(habit.id) });
-      } catch {
-        cachedLogs = [];
-      }
-    }
-    const resolvedLogs = cachedLogs ?? [];
+    const resolvedLogs = await loadHabitHistory(habit.id, date) ?? requireHabitHistory(habit.id, date);
+    if (!resolvedLogs) return;
     const todayCount = logsByDate(resolvedLogs).get(date)?.count ?? 0;
     const progress = periodProgress(habit, resolvedLogs, date);
     const next = nextCheckIn(habit, todayCount, progress);

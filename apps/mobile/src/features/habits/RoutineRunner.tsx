@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ToastHost } from '@/components/ToastHost';
 import { Button, Card, Chip, Divider, Icon, IconButton, ProgressBar, Txt } from '@/components/ui';
-import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
+import { requireHabitDay, requireHabitHistory, useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { PomodoroBreakPopup, showBreakPopup } from '@/features/focus/PomodoroBreakPopup';
 import { useFocusPrefs } from '@/features/focus/prefs';
 import { setRoutineRunnerLongBreak } from '@/features/focusGuard/longBreakStore';
@@ -27,7 +27,7 @@ import type { Habit, HabitLog } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
-import { checkInMessage } from './checkIn';
+import { checkInMessage, routineCompletion } from './checkIn';
 import { habitLook } from './display';
 import { dayMet, periodProgress } from './goal';
 import { HabitAvatar } from './HabitAvatar';
@@ -279,7 +279,8 @@ function RoutineRunnerBody({
     const habit = inStates?.item.habit ?? linkedHabits.find((item) => item.id === habitId);
     if (!habit || habit.archived_at) return;
     const date = inStates?.item.date ?? logicalToday(habit.timezone, dayStartHour).toString();
-    const logs = inStates?.item.logs ?? linkedDetails.get(habit.id)?.logs ?? [];
+    const logs = requireHabitHistory(habit.id, date);
+    if (!logs) return;
     const todayLog = logs.find((item) => item.log_date === date);
     if (dayMet(habit, todayLog)) return;
     if (todayLog?.status === 'skipped' || todayLog?.status === 'frozen') return;
@@ -360,6 +361,8 @@ function RoutineRunnerBody({
   const nextRepeatHabit = canToggleRepeatAll && repeatAll
     ? states[(safeIndex + 1) % states.length]?.item.habit
     : undefined;
+
+  const completion = current && routineCompletion(current.item.habit, current.todayCount, !nextRepeatHabit && remainingCount <= 1);
 
   const clearSkippedId = (habitId: string) => {
     setSkippedIds((prev) => {
@@ -473,16 +476,19 @@ function RoutineRunnerBody({
 
   const checkInCurrentIfNeeded = () => {
     if (!current) return;
-    const { item, todayLog, todayCount, settled } = current;
-    const { habit, date } = item;
+    const { habit, date } = current.item;
+    const latest = requireHabitDay(habit, date);
+    if (!latest) return false;
+    const { todayLog, progress } = latest;
+    const settled = dayMet(habit, todayLog);
     clearSkippedId(habit.id);
     if (!settled) {
       const prevStatus = todayLog?.status ?? null;
       const prevCount = todayLog?.count ?? 0;
-      const targetCount = habit.cadence === 'weekly' ? 1 : Math.max(todayCount + 1, habit.target_count);
+      const targetCount = completion.count;
       haptic.success();
       actions.setLog({ habitId: habit.id, date, status: 'completed', count: targetCount }, false);
-      showToast(checkInMessage(habit, current.progress, targetCount), {
+      showToast(checkInMessage(habit, progress, targetCount), {
         actionLabel: '실행 취소',
         onAction: () => {
           haptic.light();
@@ -503,7 +509,7 @@ function RoutineRunnerBody({
     if (!current) return;
     const wasRunning = timerRunning;
     const prevMode = timerMode;
-    checkInCurrentIfNeeded();
+    if (checkInCurrentIfNeeded() === false) return;
     if (repeatAll && states.length >= 2) {
       const nextEntry = states[(safeIndex + 1) % states.length];
       const nextDefault = defaultTimerFor(nextEntry?.item.meta, { longBreak: longBreakRule });
@@ -611,7 +617,7 @@ function RoutineRunnerBody({
     }
 
     if (repeatAll && states.length >= 2) {
-      checkInCurrentIfNeeded();
+      if (checkInCurrentIfNeeded() === false) return;
       const nextIndex = (safeIndex + 1) % states.length;
       const wrapped = nextIndex === 0;
       const nextName = states[nextIndex]?.item.habit.name ?? '';
@@ -692,9 +698,11 @@ function RoutineRunnerBody({
 
   const incrementCurrent = () => {
     if (!current) return;
-    const { item, todayLog, todayCount } = current;
-    const { habit, date } = item;
+    const { habit, date } = current.item;
     if (habit.cadence !== 'daily' || habit.target_count <= 1) return;
+    const latest = requireHabitDay(habit, date);
+    if (!latest || latest.todayCount >= habit.target_count) return;
+    const { todayLog, todayCount } = latest;
     const prevStatus = todayLog?.status ?? null;
     const prevCount = todayLog?.count ?? 0;
     const nextCount = todayCount + 1;
@@ -946,11 +954,9 @@ function RoutineRunnerBody({
 
   const primaryLabel = betweenHabitRest
     ? `‘${betweenHabitRest.nextName}’ 바로 시작`
-    : repeatAll && states.length >= 2
-      ? (current?.settled ? '완료됨 · 다음 습관' : '완료하고 다음')
-      : current?.settled
-        ? (remainingCount > 0 ? '완료됨 · 다음 습관' : '완료 화면 보기')
-        : (remainingCount <= 1 ? '완료하기' : '완료하고 다음');
+    : current?.settled
+      ? (nextRepeatHabit || remainingCount > 0 ? '완료됨 · 다음 습관' : '완료 화면 보기')
+      : completion?.label ?? '완료하기';
 
   const skipRestButtonLabel = betweenHabitRest
     ? `‘${betweenHabitRest.nextName}’ 바로 시작`
@@ -1412,7 +1418,7 @@ function RoutineRunnerBody({
               ) : (
                 <>
                   <Button label={primaryLabel} icon={betweenHabitRest ? 'skip-forward' : 'check'} onPress={completeCurrent} />
-                  <Button label="건너뛰기" kind="secondary" icon="skip-forward" onPress={skipCurrent} />
+                  {!betweenHabitRest ? <Button label="이번만 넘기기" kind="secondary" icon="skip-forward" onPress={skipCurrent} /> : null}
                 </>
               )}
             </View>

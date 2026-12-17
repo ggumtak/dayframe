@@ -2,10 +2,10 @@ import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
-import { Button, Chip, EmptyState, Icon, IconButton, type IconName, Loading, Txt } from '@/components/ui';
+import { Button, Chip, EmptyState, Icon, IconButton, type IconName, Loading, Row, Sheet, Txt } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
 import { useHabits, useRecentHabitLogs } from '@/data/habits';
 import { nextPosition, useProjects, useTaskActions, useTasks } from '@/data/tasks';
@@ -22,6 +22,7 @@ import { useAiRequest } from '@/features/ai/useAiRequest';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
+import { weekDays } from '@/features/tasks/weekNav';
 import { api } from '@/lib/api';
 import { useLogicalTodayKey } from '@/lib/clock';
 import {
@@ -93,7 +94,7 @@ registerAccountStoreReset(() => {
 export default function Review() {
   const { colors } = useTheme();
   const zone = deviceTimeZone();
-  const { timeFormat, dayStartHour } = usePersonalPrefs();
+  const { timeFormat, dayStartHour, startOfWeek } = usePersonalPrefs();
   const todayIso = useLogicalTodayKey(dayStartHour);
   const logicalNow = useMemo(() => Temporal.PlainDate.from(todayIso), [todayIso]);
   const range = useMemo(() => reviewRange(logicalNow), [logicalNow]);
@@ -105,6 +106,7 @@ export default function Review() {
     ? latestGeneratedReview.entry
     : null;
   const [cached, setCached] = useState<CachedReview | null | undefined>(undefined);
+  const [suggestion, setSuggestion] = useState<{ key: string; title: string } | null>(null);
   const [addedState, setAddedState] = useState<{ key: string | null; ids: Set<string> }>({ key: null, ids: new Set() });
 
   const from = useMemo(
@@ -196,7 +198,10 @@ export default function Review() {
     });
   };
 
-  const addTask = (key: string, title: string) => {
+  const addTask = (date: Temporal.PlainDate) => {
+    if (!suggestion) return;
+    const { key, title } = suggestion;
+    setSuggestion(null);
     const inbox = (openTasks ?? []).filter((task) => !task.parent_task_id && !task.project_id);
     const createdId = flow.create({
       input: {
@@ -204,13 +209,13 @@ export default function Review() {
         priority: 4,
         timezone: zone,
         position: nextPosition(inbox),
-        due_at: instantFor(logicalToday(zone, dayStartHour), null, zone),
+        due_at: instantFor(date, null, zone),
         all_day: true,
       },
     });
     setAdded((current) => new Set(current).add(key));
     haptic.success();
-    showToast('오늘 할 일로 추가했습니다.', {
+    showToast(`${formatKoreanDate(date)} 할 일로 추가했습니다.`, {
       actionLabel: '실행 취소',
       onAction: () => {
         taskActions.remove(createdId);
@@ -223,7 +228,6 @@ export default function Review() {
     });
   };
 
-  const focusTotal = facts.focus.reduce((sum, day) => sum + day.minutes, 0);
   const stale = shown && (shown.range.to !== range.to);
   const completionsUnavailable = !completions.isSuccess && !completions.isLoading;
 
@@ -239,10 +243,10 @@ export default function Review() {
 
   const statsGrid = (
     <View style={styles.stats}>
-      <Stat label="완료" value={`${facts.completed.length}개`} />
-      <Stat label="집중" value={formatMinutes(focusTotal * 60)} />
-      <Stat label="지연" value={`${facts.overdue.length}개`} />
-      <Stat label="습관" value={`${facts.habits.length}개`} />
+      <Stat label="완료" value={completions.data ? `${facts.completed.length}개` : '–'} />
+      <Stat label="집중" value={focusSessions ? formatMinutes(facts.focusSeconds) : '–'} />
+      <Stat label="지연" value={openTasks ? `${facts.overdue.length}개` : '–'} />
+      <Stat label="습관" value={habits ? `${facts.habits.length}개` : '–'} />
     </View>
   );
 
@@ -298,8 +302,8 @@ export default function Review() {
                   <Txt variant="body">{item.title}</Txt>
                   {item.asTask ? (
                     <Button
-                      label={isAdded ? '추가됨' : '할 일로 추가'} icon={isAdded ? 'check' : 'plus'}
-                      kind="secondary" disabled={isAdded} onPress={() => addTask(suggestionKey, item.title)}
+                      label={isAdded ? '추가됨' : '날짜 골라 추가'} icon={isAdded ? 'check' : 'plus'}
+                      kind="secondary" disabled={isAdded} onPress={() => setSuggestion({ key: suggestionKey, title: item.title })}
                       style={{ alignSelf: 'flex-start', minHeight: 36 }} />
                   ) : null}
                 </View>
@@ -348,6 +352,14 @@ export default function Review() {
   return (
     <AiScreen title="주간 돌아보기" right={headerRight} footer={footer}>
       <KeyGate>{body}</KeyGate>
+      <Sheet visible={!!suggestion} onClose={() => setSuggestion(null)} title="다음 주에 할 일">
+        <ScrollView>
+          <Txt variant="small" tone="muted" numberOfLines={2}>{suggestion?.title}</Txt>
+          {weekDays(logicalNow, startOfWeek, 1).map(date => (
+            <Row key={date.toString()} icon="calendar" label={formatKoreanDate(date)} onPress={() => addTask(date)} />
+          ))}
+        </ScrollView>
+      </Sheet>
     </AiScreen>
   );
 }

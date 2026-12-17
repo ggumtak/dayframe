@@ -6,7 +6,7 @@ import { AppState } from 'react-native';
 import { invalidateAppQueries, queryClient } from '@/data/client';
 import { useFocusSessions } from '@/data/focus';
 import { keys } from '@/data/keys';
-import { periodProgress, useHabits } from '@/data/habits';
+import { habitHistory, periodProgress, useHabits } from '@/data/habits';
 import { type DayKind, dayKindOn, shiftDate } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import { useRewriteStatus } from '@/features/diary/rewriteStore';
@@ -33,7 +33,7 @@ import { useReminderOverrides, useReminderOverridesReady } from './overrides';
 import { useReminderSettings } from './settings';
 
 const combineHabitLogData = (results: UseQueryResult<HabitLog[], Error>[]) =>
-  results.map((result) => result.data);
+  results.map(result => result.isSuccess && !result.failureCount ? result.data : undefined);
 
 /** The coming logical days (today and the week after, as far as alerts are planned) a habit is not for. */
 function offDates(habit: Habit, schedule: HabitSchedule | undefined, today: string, kindOf: (date: string) => DayKind): string[] {
@@ -49,7 +49,7 @@ function offDates(habit: Habit, schedule: HabitSchedule | undefined, today: stri
 function habitFigures(habit: Habit, logs: HabitLog[], date: string, todayLog: HabitLog | undefined): WidgetHabit {
   return {
     id: habit.id, name: habit.name, cadence: habit.cadence, target_count: habit.target_count, timezone: habit.timezone, date,
-    todayCount: todayLog?.count ?? 0, progress: periodProgress(habit, logs, date),
+    verified: !!habitHistory(habit.id, date), todayCount: todayLog?.count ?? 0, progress: periodProgress(habit, logs, date),
   };
 }
 

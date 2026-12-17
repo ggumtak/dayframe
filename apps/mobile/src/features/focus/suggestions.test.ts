@@ -41,6 +41,19 @@ test('focus starters respect task order, time, project hierarchy and only shorte
   assert.equal(result[2].label, '오늘의 핵심');
 });
 
+test('focus skips elapsed, future and failed-history items and honors the same manual order', () => {
+  const tasks = [
+    task('old', { due_at: '2026-12-12T00:30:00Z', all_day: false }), task('other'),
+    task('later', { due_at: '2026-12-12T06:00:00Z', all_day: false }), task('mine'),
+  ];
+  const input = { ...defaults, tasks, manualOrder: ['old', 'later', 'mine', 'other'], mitIds: ['old'], habits: [] };
+  assert.deepEqual(focusSuggestions(input).map(item => item.id), ['mine', 'other']);
+  assert.deepEqual(focusSuggestions({ ...defaults, tasks: [task('after')], habits: [habit('stretch')],
+    details: new Map([['stretch', { logs: [], logsFailed: true }]]),
+    links: { after: { kind: 'habit', id: 'stretch' } },
+  }), []);
+});
+
 test('focus starters wait for habit records and prerequisites then offer the next step', () => {
   const input = { ...defaults, tasks: [task('practice'), task('after')],
     links: { practice: { kind: 'habit' as const, id: 'stretch' }, after: { kind: 'task' as const, id: 'practice' } } };
@@ -52,6 +65,8 @@ test('focus starters wait for habit records and prerequisites then offer the nex
     user_id: 'u', habit_id: 'stretch', log_date: today, status: 'completed', count: 1, created_at: creation.created_at,
   }] });
   assert.deepEqual(focusSuggestions({ ...input, details }).map(item => item.id), ['practice', 'math']);
+  details.set('stretch', { ...details.get('stretch')!, logsFailed: true });
+  assert.equal(focusSuggestions({ ...input, details })[0]?.id, 'practice');
 });
 
 test('focus starters skip untimed counters and off-schedule habits, and respect evening groups', () => {

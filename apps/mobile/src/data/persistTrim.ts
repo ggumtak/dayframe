@@ -1,5 +1,7 @@
 import type { PersistedClient } from '@tanstack/react-query-persist-client';
 
+import { cachedHistoryStart, markHistory } from './habitHistory.ts';
+
 // Keeps the on-disk cache inside one AsyncStorage row. Android reads a row through a ~2 MB window; a bigger row
 // cannot be read back, the restore throws, and the persister then deletes the whole row, queued writes included.
 // Pure (no React Native) so it can be tested with node:test.
@@ -39,7 +41,32 @@ function capHabitLogs(query: Query, cutoff: string): Query {
   const data = query.state.data;
   if (!isHabitLogs(query) || !Array.isArray(data)) return query;
   const recent = data.filter((log: { log_date?: unknown }) => typeof log?.log_date !== 'string' || log.log_date >= cutoff);
-  return recent.length === data.length ? query : { ...query, state: { ...query.state, data: recent } };
+  const historyFrom = query.queryKey.length === 2 ? cachedHistoryStart(data, cutoff) : undefined;
+  const state = recent.length === data.length ? query.state : { ...query.state, data: recent };
+  // Never persist a transient error or inherit a marker from a different array via query.meta.
+  const meta = historyFrom || query.meta?.historyFrom ? { ...query.meta, historyFrom } : query.meta;
+  if (historyFrom && (state.status === 'error' || state.fetchFailureCount)) {
+    return { ...query, meta, state: {
+      ...state, status: 'success', error: null, fetchFailureReason: null, fetchFailureCount: 0, isInvalidated: true,
+    } };
+  }
+  return { ...query, state, meta };
+}
+
+// Restore proven coverage for manual taps on recent days. Automatic changes require a new full read.
+// Old caches had no coverage marker. In either case force revalidation on mount once writes have replayed.
+export function restoreHistory(client: PersistedClient): PersistedClient {
+  for (const query of client.clientState.queries) {
+    if (!isHabitLogs(query) || query.queryKey.length !== 2) continue;
+    const { data } = query.state;
+    const from = query.meta?.historyFrom;
+    if (Array.isArray(data) && typeof from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(from)) {
+      markHistory(data, from);
+    }
+    if (query.meta?.historyFrom) delete query.meta.historyFrom;
+    query.state.isInvalidated = true;
+  }
+  return client;
 }
 
 /** Drops completed/cancelled focus sessions older than `FOCUS_SESSION_DAYS`, always keeping running sessions. */
@@ -93,7 +120,8 @@ export function serializePersistedClient(client: PersistedClient, today: string,
   if (text.length * 3 <= maxBytes) return text;
   let total = utf8Bytes(text);
   if (total <= maxBytes) return text;
-  const order = [...queries].sort((a, b) => Number(isHabitLogs(b)) - Number(isHabitLogs(a)) || a.state.dataUpdatedAt - b.state.dataUpdatedAt);
+  // Unsent input is not a refetchable query.
+  const order = queries.filter(query => query.queryKey[0] !== 'rejected-quick-adds').sort((a, b) => Number(isHabitLogs(b)) - Number(isHabitLogs(a)) || a.state.dataUpdatedAt - b.state.dataUpdatedAt);
   const dropped = new Set<Query>();
   for (const victim of order) {
     if (total <= maxBytes) break;

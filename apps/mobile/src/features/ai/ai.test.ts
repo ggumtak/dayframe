@@ -48,6 +48,25 @@ function task(extra: Partial<Task>): Task {
 
 // ---------------------------------------------------------------------------------------------- models
 
+test('legacy mistake writing stays out of general task prompts, including children, unless this ask opts in', () => {
+  const now = nowContext(NOW, TZ);
+  const notes = '준비물\n실수노트: 하늘연필\n여러 줄의 원문';
+  const child = { id: 'child', title: '연습', dueDate: null, dueMinutes: null, durationMinutes: null,
+    priority: 4 as const, list: null, reminder: null, notes };
+  const context = { listNames: [], tasks: [{ ...child, id: 'parent', notes: '실수노트: 부모 원문', subtasks: [child] }], habits: [] };
+  const plain = commandUserParts('지금', now, context);
+  assert.match(plain.prefix, /notes=준비물/);
+  assert.doesNotMatch(JSON.stringify(plain), /실수노트|하늘연필|원문/);
+  const shared = commandUserParts('지금', now, { ...context, shareWriting: true });
+  assert.match(shared.prefix, /부모 원문/);
+  assert.match(shared.prefix, /하늘연필/);
+  assert.doesNotMatch(commandUser('이어서', now, context), /하늘연필/);
+  assert.doesNotMatch(planUser(now, { start: 850, end: 1320 }, [candidate('x', { notes })]), /하늘연필/);
+  assert.doesNotMatch(breakdownUser('연습', notes, []), /하늘연필|원문/);
+  assert.match(breakdownUser('연습', '실수노트 읽기', []), /실수노트 읽기/);
+  assert.equal(child.notes, notes);
+});
+
 test('cost estimate uses the per-million price of each model', () => {
   assert.equal(estimateCostUsd('claude-opus-5-5', { input: 1_000_000, output: 1_000_000 }), 24);
   assert.equal(estimateCostUsd('claude-sonnet-5-5', { input: 1_000_000, output: 0 }), 2);
@@ -220,6 +239,20 @@ function candidate(id: string, extra: Partial<PlanCandidate> = {}): PlanCandidat
   return { id, title: id, priority: 3, durationMinutes: null, fixedMinutes: null, overdue: false, dueDate: '2026-11-24', notes: null, task: task({ id }), ...extra };
 }
 
+test('a shorter AI block cannot hide a midnight crossing or an overlap with the owner’s estimate', () => {
+  const raw = parseRawPlan({
+    blocks: [
+      { task_id: 'a', start: '21:30', minutes: 15 },
+      { task_id: 'b', start: '22:00', minutes: 30 },
+      { task_id: 'late', start: '23:30', minutes: 10 },
+    ], left_out: [], note: null,
+  })!;
+  const plan = checkPlan(raw, [candidate('a', { durationMinutes: 60 }), candidate('b'),
+    candidate('late', { durationMinutes: 45 })], { start: 1200, end: 1440 });
+  assert.deepEqual(plan.blocks.map(block => [block.candidate.id, block.minutes]), [['a', 60]]);
+  assert.deepEqual(plan.leftOut.map(block => block.candidate.id).sort(), ['b', 'late']);
+});
+
 test('the checked plan keeps fixed times, clamps into the window and refuses overlaps', () => {
   const candidates = [
     candidate('fixed', { fixedMinutes: 960, durationMinutes: 60 }),
@@ -297,6 +330,27 @@ test('review replies are checked field by field', () => {
     suggestions: [{ title: '보고서 30분만 쓰기', asTask: true }, { title: '저녁엔 쉬기', asTask: false }],
   });
   assert.equal(parseReview({ wins: [] }), null);
+});
+
+test('review counts are not prompt limits and focus totals exclude cancellations and daily rounding', () => {
+  const completion = { task: task({ title: '완료한 일' }), completed_at: at('2026-11-24', 9 * 60), occurrence_due_at: null };
+  const focus = (date: string, status: FocusSession['status']): FocusSession => ({
+    id: date, user_id: 'u', created_at: '', task_id: null, habit_id: null, started_at: at(date, 0),
+    ended_at: Temporal.Instant.from(at(date, 0)).add({ seconds: 80 }).toString(), planned_seconds: 90, status,
+  });
+  const facts = gatherWeek({
+    range: reviewRange(TODAY), timeZone: TZ, completions: Array(85).fill(completion),
+    openTasks: Array(32).fill(task({ title: '기한 지난 일', due_at: at('2026-11-22', null) })),
+    habits: [], habitLogs: new Map(), listNames: new Map(),
+    focusSessions: [focus('2026-11-21', 'completed'), focus('2026-11-22', 'completed'), focus('2026-11-23', 'cancelled')],
+  });
+  assert.equal(facts.completed.length, 85);
+  assert.equal(facts.overdue.length, 32);
+  assert.equal(facts.focusSeconds, 160);
+  const prompt = reviewUser(nowContext(NOW, TZ), facts);
+  assert.match(prompt, /completed="85" overdue="32" focus_minutes="3"/);
+  assert.equal(prompt.match(/완료한 일/g)?.length, 80);
+  assert.equal(prompt.match(/기한 지난 일/g)?.length, 30);
 });
 
 test('the week is gathered per local day', () => {
@@ -1327,7 +1381,7 @@ test('user messages carry now, the data and the owner\'s text inside tags', () =
   assert.match(breakdownUser('발표 준비', null, ['자료 모으기']), /<existing_subtasks>\n- 자료 모으기\n<\/existing_subtasks>/);
   const review = reviewUser(now, {
     range: { from: '2026-11-18', to: '2026-11-24' }, completed: [], overdue: [],
-    habits: [{ name: '독서', cadence: 'daily', target: 1, doneDays: 3, days: '●●●····' }], focus: [{ date: '2026-11-24', minutes: 75 }],
+    focusSeconds: 4500, habits: [{ name: '독서', cadence: 'daily', target: 1, doneDays: 3, days: '●●●····' }], focus: [{ date: '2026-11-24', minutes: 75 }],
   });
   assert.match(review, /독서: 매일 1회 목표, ●●●···· \(완료 3\/7일\)/);
   assert.match(review, /<focus>2026-11-24 75분<\/focus>/);

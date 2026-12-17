@@ -46,10 +46,13 @@ function parseArgs(argv) {
 function build() {
   console.log('Building the web export into ' + relative(appRoot, buildDir) + ' ...');
   const started = Date.now();
-  const result = spawnSync('npx', ['expo', 'export', '--platform', 'web', '--output-dir', buildDir], {
+  // Run the installed CLI directly. On Windows npx is a .cmd shim, and never needs a shell here.
+  const cli = createRequire(import.meta.url).resolve('expo/bin/cli');
+  const result = spawnSync(process.execPath, [cli, 'export', '--platform', 'web', '--max-workers', '2', '--output-dir', buildDir], {
     cwd: appRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, EXPO_PUBLIC_SUPABASE_URL: FAKE_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_KEY: 'preview-anon-key', CI: '1' },
   });
+  if (result.error) throw result.error;
   if (result.status !== 0) {
     console.error((result.stdout ?? '') + (result.stderr ?? ''));
     throw new Error('expo export failed (exit ' + result.status + ')');

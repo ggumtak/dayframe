@@ -4,7 +4,7 @@ import { MIN_RECORD_SECONDS, STOPWATCH_MAX_SECONDS } from '../focus/model.ts';
 import { logicalToday } from '../../lib/dayMath.ts';
 import type { NextOccurrence } from '../../lib/occurrences.ts';
 import { occurrenceDates } from '../../lib/occurrences.ts';
-import type { Priority, Task } from '../../lib/shared.ts';
+import type { HabitLog, Priority, Task } from '../../lib/shared.ts';
 
 export type WidgetTask = Pick<Task, 'id' | 'title' | 'due_at' | 'all_day' | 'timezone' | 'priority' | 'updated_at' | 'recurrence_rule'>
   & Partial<Pick<Task, 'recurrence_mode' | 'recurrence_anchor_at' | 'recurrence_local_time' | 'occurrence_at'>>
@@ -19,6 +19,8 @@ export interface WidgetHabit {
   cadence: 'daily' | 'weekly';
   target_count: number;
   timezone: string;
+  /** Older snapshots could be based on a failed request. */
+  verified?: boolean;
   /** The local day the two counts below belong to. */
   date: string;
   todayCount: number;
@@ -265,6 +267,17 @@ export function upcomingRows(
     rows.push(...items.map((item) => ({ kind: 'task' as const, ...item })));
   }
   return rows;
+}
+
+/** A displayed zero after midnight (or from an old app) is not evidence of an empty date. */
+export async function widgetCheckAllowed(
+  habit: WidgetHabit, today: { date: string; todayCount: number }, read: () => Promise<HabitLog[]>,
+) {
+  if (habit.verified && habit.date === today.date) return true;
+  const logs = await read().catch(() => undefined);
+  if (!logs) return false;
+  const log = logs.find(item => item.log_date === today.date);
+  return log ? log.status === 'completed' && log.count === today.todayCount : today.todayCount === 0;
 }
 
 /** Today's figures for a habit, carried over correctly when the snapshot is from an earlier logical day. */

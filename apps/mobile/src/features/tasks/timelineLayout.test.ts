@@ -5,6 +5,7 @@ import {
   assignRowTracks,
   BASE_HOUR_HEIGHT,
   computeHourOffsets,
+  estimatedTimelineMinutes,
   findNextFreeSlot,
   FOCUS_STRIP_HEIGHT,
   hourRowHeight,
@@ -14,6 +15,12 @@ import {
   snapMinutesFromDrag,
   snapMinutesFromOffsets,
 } from './timelineLayout.ts';
+
+test('unestimated blocks and projected repeats contribute no phantom time', () => {
+  assert.equal(estimatedTimelineMinutes([
+    { task: { duration_minutes: null } }, { task: { duration_minutes: 45 } }, { task: { duration_minutes: 30 }, preview: true },
+  ]), 45);
+});
 
 test('12:10 to 12:40 occupies strictly 10..40 minutes of hour 12 (16.67% left, 50% width)', () => {
   const slices = sliceIntervalByHour(12 * 60 + 10, 30);

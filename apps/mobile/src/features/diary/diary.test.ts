@@ -40,6 +40,8 @@ import {
   isSaturday,
   keyboardFreeListHeight,
   latestUnfinishedReview,
+  linkMistakeTask,
+  mistakeTask,
   markWeekOrganizeError,
   markWeekOrganizing,
   markWeekPending,
@@ -331,6 +333,25 @@ test('mistake lifecycle: Sun–Fri capture, Sonnet organization ordering, Saturd
   assert.equal(mistakesForWeek(state, '2026-12-05').length, 0);
   assert.equal(state.reviews['2026-12-05']?.weeklyInsight, null);
   assert.equal(state.reviews['2026-12-05']?.weeklyCommitment, '잠들기 전 침대에 폰을 들고 가지 않기');
+});
+
+test('promoting a plan twice creates one task, with no diary text, and a reversible link survives restore', () => {
+  const id = '747a26fc-73e0-4393-a912-9a1c1cdba90e';
+  let state = addMistakeEntry(EMPTY_MISTAKE_STATE, { id: 'a', date: '2026-12-01', rawText: '비밀 원문', nowIso: NOW_ISO });
+  assert.equal(mistakeTask(state.entries[0]), null);
+  state = updateMistakeFixPlan(state, 'a', '  한 번 더 듣기 ', NOW_ISO);
+  assert.deepEqual(mistakeTask(state.entries[0]), { kind: 'create', title: '한 번 더 듣기' });
+  state = linkMistakeTask(state, 'a', id, undefined, LATER_ISO);
+  assert.deepEqual(mistakeTask(state.entries[0]), { kind: 'open', id });
+  assert.equal(linkMistakeTask(state, 'a', 'other', undefined, LATER_ISO), state);
+  state = parseMistakeStoreState(JSON.stringify(state));
+  assert.deepEqual(mistakeTask(state.entries[0]), { kind: 'open', id });
+  assert.equal(linkMistakeTask(state, 'a', undefined, 'stale-undo', LATER_ISO), state);
+  state = linkMistakeTask(state, 'a', undefined, id, LATER_ISO);
+  state = updateMistakeFixPlan(state, 'a', '길'.repeat(498) + '🌱계속', LATER_ISO);
+  assert.deepEqual(mistakeTask(state.entries[0]), { kind: 'create', title: '길'.repeat(498) + '…' });
+  assert.equal(state.entries[0].rawText, '비밀 원문');
+  assert.ok(state.entries[0].fixPlan.endsWith('🌱계속'));
 });
 
 test('parseMistakeStoreState recovers interrupted organizing status and markWeekPending/Error handle states cleanly', () => {

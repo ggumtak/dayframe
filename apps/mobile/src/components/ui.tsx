@@ -792,9 +792,10 @@ export function AppSwitch({ value, onValueChange, label, disabled }: {
 }
 
 /** A full-width row for sheets and settings lists. */
-export function Row({ icon, leading, label, detail, onPress, tone = 'default', trailing, radioChecked }: {
+export function Row({ icon, leading, label, detail, detailBelow, onPress, tone = 'default', trailing, radioChecked }: {
   icon?: IconName; leading?: ReactNode; label: string; detail?: string; onPress?: () => void; tone?: 'default' | 'danger'; trailing?: ReactNode;
   radioChecked?: boolean;
+  detailBelow?: boolean;
 }) {
   const { colors } = useTheme();
   const color = tone === 'danger' ? colors.danger : colors.text;
@@ -807,8 +808,17 @@ export function Row({ icon, leading, label, detail, onPress, tone = 'default', t
       onPress={onPress}
       style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surfaceMuted }]}>
       {leading ?? (icon ? <Icon name={icon} size={20} color={tone === 'danger' ? colors.danger : colors.textMuted} /> : null)}
-      <Text style={[type.body as TextStyle, styles.rowLabel, { color }]} numberOfLines={1}>{label}</Text>
-      {detail ? <Txt variant="small" tone="muted" numberOfLines={1} style={styles.rowDetail}>{detail}</Txt> : null}
+      {detailBelow && detail ? (
+        <View style={[styles.rowLabel, { paddingVertical: space.sm }]}>
+          <Text style={[type.body as TextStyle, { color }]}>{label}</Text>
+          <Txt variant="small" tone="muted">{detail}</Txt>
+        </View>
+      ) : (
+        <>
+          <Text style={[type.body as TextStyle, styles.rowLabel, { color }]} numberOfLines={1}>{label}</Text>
+          {detail ? <Txt variant="small" tone="muted" numberOfLines={1} style={styles.rowDetail}>{detail}</Txt> : null}
+        </>
+      )}
       {trailing}
     </Pressable>
   );

@@ -157,7 +157,8 @@ export function ToastHost({
   rightInset = 0,
   leftInset = 0,
 }: {
-  inSheet?: boolean;
+  /** Quick Add already avoids the keyboard. Keep actions immediately above its controls. */
+  inSheet?: boolean | 'above';
   clearChecks?: 'left' | 'right';
   bottomOffset?: number;
   bottomInset?: number;
@@ -177,7 +178,7 @@ export function ToastHost({
   const compact = !!(clearChecks && toast?.onAction && toast.actionLabel && toast.tone !== 'error');
   const left = leftInset + (compact && clearChecks === 'left' ? 64 : space.lg);
   const right = rightInset + (compact && clearChecks === 'right' ? 86 : space.lg);
-  const inline = inSheet && snapshot.carried && toast?.cheer;
+  const inline = inSheet === 'above' || (inSheet && snapshot.carried && toast?.cheer);
   const bottom = Math.max(insets.bottom + bottomOffset + bottomInset, keyboardHeight) + (compact ? 5 : space.lg);
 
   return (
@@ -188,7 +189,7 @@ export function ToastHost({
         : [styles.wrap, inSheet && { zIndex: 1 }, { bottom, left, right }]}>
       {toast ? (
         <>
-          <ToastKeyboardTracker onHeight={setKeyboardHeight} />
+          {!inline ? <ToastKeyboardTracker onHeight={setKeyboardHeight} /> : null}
           <ToastCard key={toast.cheer ? 'completion' : toast.id} toast={toast} carried={snapshot.carried}
             compact={compact} width={width - left - right} />
         </>

@@ -3,6 +3,7 @@ import { Temporal } from '@js-temporal/polyfill';
 
 import { logicalDateForInstant } from '../../lib/dayMath.ts';
 import type { FocusSession, Habit, HabitLog, Priority, Task, TaskCompletion } from '../../lib/shared';
+import { weeklyFocusStats } from '../focus/model.ts';
 import type { WeeklyReview } from './schemas.ts';
 import { formatKoreanDate } from './time.ts';
 
@@ -19,6 +20,7 @@ export interface WeekFacts {
   overdue: { title: string; dueDate: string; priority: Priority; list: string | null }[];
   habits: { name: string; cadence: 'daily' | 'weekly'; target: number; doneDays: number; days: string }[];
   focus: { date: string; minutes: number }[];
+  focusSeconds: number;
 }
 
 export function reviewRange(today: Temporal.PlainDate): ReviewRange {
@@ -64,8 +66,7 @@ export function gatherWeek(input: {
       const date = localDate(item.completed_at, timeZone, dayStartHour);
       return date && inRange(date, range) ? [{ title: item.task.title, date, list: listOf(item.task) }] : [];
     })
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(-80);
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   const overdue = input.openTasks
     .flatMap((task) => {
@@ -73,8 +74,7 @@ export function gatherWeek(input: {
       const dueDate = calendarDate(task.due_at, task.timezone);
       return dueDate && dueDate < range.to ? [{ title: task.title, dueDate, priority: task.priority, list: listOf(task) }] : [];
     })
-    .sort((a, b) => a.priority - b.priority || a.dueDate.localeCompare(b.dueDate))
-    .slice(0, 30);
+    .sort((a, b) => a.priority - b.priority || a.dueDate.localeCompare(b.dueDate));
 
   const week = days(range);
   const habits = input.habits.filter((habit) => !habit.archived_at).map((habit) => {
@@ -91,22 +91,10 @@ export function gatherWeek(input: {
     return { name: habit.name, cadence: habit.cadence, target: habit.target_count, doneDays, days: marks.join('') };
   });
 
-  const minutes = new Map(week.map((date) => [date, 0]));
-  // Conservative ±36h UTC buffer covers every IANA offset (-12..+14) + dayStartHour (0..5) so far-out sessions skip TZ math.
-  const windowStartMs = Date.parse(`${range.from}T00:00:00Z`) - 36 * 3_600_000;
-  const windowEndMs = Date.parse(`${range.to}T23:59:59Z`) + 36 * 3_600_000;
-  for (const session of input.focusSessions) {
-    if (!session.ended_at || session.status === 'running') continue;
-    const startMs = Date.parse(session.started_at);
-    if (!Number.isFinite(startMs) || startMs < windowStartMs || startMs > windowEndMs) continue;
-    const date = localDate(session.started_at, timeZone, dayStartHour);
-    if (!date || !minutes.has(date)) continue;
-    const spent = (Date.parse(session.ended_at) - startMs) / 60_000;
-    if (spent > 0) minutes.set(date, minutes.get(date)! + spent);
-  }
-  const focus = week.map((date) => ({ date, minutes: Math.round(minutes.get(date)!) }));
-
-  return { range, completed, overdue, habits, focus };
+  // Reuse the focus tab's completed-only aggregation and round the total just once.
+  const { days: bars, totalSeconds } = weeklyFocusStats(input.focusSessions, Temporal.PlainDate.from(range.to), timeZone, dayStartHour);
+  const focus = bars.map(({ date, minutes }) => ({ date, minutes }));
+  return { range, completed, overdue, habits, focus, focusSeconds: totalSeconds };
 }
 
 /** Formats a weekly review into crisp plain Korean text for clipboard copy. */

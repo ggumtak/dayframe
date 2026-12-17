@@ -10,7 +10,8 @@ import { type DayMark, MonthCalendar } from '@/components/MonthCalendar';
 import {
   Button, Card, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, safeBack, Screen, SectionCard, Segmented, Sheet, Txt,
 } from '@/components/ui';
-import { useHabitActions, useHabitDetails, useHabitLogs, useHabits, useHabitStats } from '@/data/habits';
+import { requireHabitDay, useHabitActions, useHabitDetails, useHabitLogs, useHabits, useHabitStats } from '@/data/habits';
+import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
 import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
 import { habitDaysLabel, habitDaysList } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
@@ -211,7 +212,9 @@ export default function HabitDetail() {
   const setDayStatus = (date: PlainDate, nextStatus: HabitLogStatus | null, nextCount: number, message: string) => {
     if (!habit) return;
     const key = date.toString();
-    const prev = byDate.get(key);
+    const latest = requireHabitDay(habit, key);
+    if (!latest) return;
+    const prev = latest.todayLog;
     const prevStatus = prev?.status ?? null;
     const prevCount = prev?.count ?? 0;
     actions.setLog({ habitId: habit.id, date: key, status: nextStatus, count: nextCount });
@@ -428,7 +431,10 @@ export default function HabitDetail() {
   const weeklyGoalMet = weekly && todayProgress >= habit.target_count;
 
   const checkInToday = () => {
-    if (isMultiDaily && todayDone) {
+    const latest = requireHabitDay(habit, todayIso);
+    if (!latest) return;
+    const { todayLog, todayCount, progress: todayProgress } = latest;
+    if (isMultiDaily && dayMet(habit, todayLog)) {
       haptic.tap();
       setDaySheetDate(day);
       return;
@@ -444,7 +450,7 @@ export default function HabitDetail() {
     });
   };
 
-  const todayStatusHeadline = todayDone
+  const todayStatusHeadline = !logs ? '–' : todayDone
     ? '오늘 완료'
     : todayLog?.status === 'skipped'
       ? '오늘 건너뜀'
@@ -469,6 +475,9 @@ export default function HabitDetail() {
 
   const bumpDaySheet = (delta: -1 | 1) => {
     if (!daySheetDate) return;
+    const latest = requireHabitDay(habit, daySheetDate.toString());
+    if (!latest) return;
+    const daySheetCount = latest.todayCount;
     // Protect 'skipped'/'frozen' from being accidentally cleared by tapping `-` at 0.
     if (delta < 0 && daySheetCount <= 0) return;
     const maxCount = Math.max(habit.target_count * 2, 99);
@@ -545,6 +554,7 @@ export default function HabitDetail() {
             paddingBottom: insets.bottom + space.xxl,
           }}
           keyboardShouldPersistTaps="handled">
+          <HabitHistoryRetry details={singleDetails} />
           <Card style={{ gap: space.md }}>
             {!habit.archived_at ? (
               <>

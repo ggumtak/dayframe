@@ -1,3 +1,4 @@
+import { onlineManager } from '@tanstack/react-query';
 import { router, useSegments } from 'expo-router';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -9,9 +10,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AiIcon } from '@/components/AiIcon';
 import { MonthCalendar } from '@/components/MonthCalendar';
+import { ToastHost } from '@/components/ToastHost';
 import { Button, Chip, Icon, IconButton, type IconName, Row, Sheet, Txt } from '@/components/ui';
+import { flushPersistedClient } from '@/data/client';
+import { type RejectedLine, splitQuickBatch, validQuickTitle } from '@/data/quickBatch';
 import { useNewTaskDate } from '@/data/session';
-import { nextPosition, useProjects, useSections, useSubtaskProgress, useTags, useTaskActions, useTaskIndex } from '@/data/tasks';
+import {
+  discardRejectedLine, dismissRejectedLine, nextPosition, useProjects, useRejectedQuickAdds,
+  useSections, useSubtaskProgress, useTags, useTaskActions, useTaskIndex,
+} from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { orderProjects } from '@/features/drawer/model';
 import { useDrawerOpen } from '@/features/drawer/store';
@@ -117,6 +124,7 @@ export interface QuickAddDefaults {
   initialMode?: 'default' | 'checklist';
   /** Overrides sticky rapid multi-add state for this session. */
   initialKeepOpen?: boolean;
+  rejected?: RejectedLine;
 }
 
 interface QuickAddValue {
@@ -359,7 +367,12 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const [timezone] = useState(deviceTimeZone);
   const todayDate = useMemo(() => logicalToday(timezone, personalPrefs.dayStartHour), [timezone, personalPrefs.dayStartHour]);
   const [openedDay] = useState(() => todayDate.toString());
-  const key = draftKey(defaults, openedDay);
+  const rejected = useRejectedQuickAdds()?.[0];
+  const recovery = defaults.rejected;
+  const key = recovery ? 'rejected:' + recovery.id : draftKey(defaults, openedDay);
+  const pendingSave = useRef<(() => void) | null>(null);
+  const [lengthError, setLengthError] = useState(false);
+  const [saving, setSaving] = useState<'writing' | 'failed' | null>(null);
   const [restored] = useState(() => readDraft(key));
   const [otherDraft] = useState(() => [...drafts.keys()].reverse()
     .map(readDraft).find((d) => d && !d.defaults.parentTaskId && !d.defaults.initialText));
@@ -367,9 +380,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const clearSavedQuickAddDraft = useCallback(() => { drafts.delete(key); }, [key]);
   const [text, setText] = useState(restored?.text ?? defaults.initialText ?? '');
   const [cursor, setCursor] = useState<number | null>(null);
-  const [notes, setNotes] = useState(restored?.notes ?? '');
-  const [showNotes, setShowNotes] = useState(restored?.showNotes ?? false);
-  const [plainText, setPlainText] = useState(restored?.plainText ?? false);
+  const [notes, setNotes] = useState(restored?.notes ?? recovery?.notes ?? '');
+  const [showNotes, setShowNotes] = useState(restored?.showNotes ?? !!recovery?.notes);
+  const [plainText, setPlainText] = useState(restored?.plainText ?? recovery?.plainText ?? false);
   const [checklistMode, setChecklistMode] = useState(
     !defaults.parentTaskId && (defaults.initialMode === 'checklist' || (!defaults.initialMode && (restored?.checklistMode ?? false))),
   );
@@ -484,6 +497,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   }, [defaults.initialText, restored?.text]);
 
   useEffect(() => () => {
+    // A slow save must never close a different draft opened in the meantime.
+    pendingSave.current = null;
     if (notesFocusTimer.current) {
       clearTimeout(notesFocusTimer.current);
       notesFocusTimer.current = null;
@@ -513,7 +528,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     const snap = draftSnapshotRef.current;
     const hasUnsentText = !!snap.text.trim() && snap.text !== stickyPrefixRef.current && snap.text !== defaults.initialText;
     const hasUnsentNotes = !!snap.notes.trim();
-    if (preserveDraft && (hasUnsentText || hasUnsentNotes)) {
+    if (preserveDraft && !pendingSave.current && (hasUnsentText || hasUnsentNotes)) {
       const now = Date.now();
       for (const [k, d] of drafts) if (now - d.savedAt >= DRAFT_TTL_MS) drafts.delete(k);
       drafts.delete(key);
@@ -624,19 +639,25 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     return preserved.length > 0 ? preserved.join(' ') + ' ' : '';
   };
 
-  const createSingleLine = (rawLine: string, positionOffset: number, extraNotes?: string | null, overrideParentId?: string) => {
-    const targetParentId = overrideParentId ?? parent?.id;
+  const parseLine = (rawLine: string, index: number) => {
     let parsedLine: ReturnType<typeof analyzeTask>['task'] | null = null;
     if (!plainText) {
       try {
         const res = analyzeTask({ text: rawLine, timezone }, {
-          shownDate: defaults.dueDate, literalTokens: checklistMode && !overrideParentId ? literalTokens : [],
+          shownDate: defaults.dueDate, literalTokens: checklistMode && index === 0 ? literalTokens : [],
         });
         if (res.task.title) parsedLine = res.task;
       } catch {
         // Fall back to plain title when line contains non-schedule text.
       }
     }
+    return { rawLine, parsedLine, title: parsedLine?.title ?? rawLine };
+  };
+
+  const createSingleLine = (
+    { rawLine, parsedLine, title }: ReturnType<typeof parseLine>, positionOffset: number, extraNotes?: string | null, overrideParentId?: string,
+  ) => {
+    const targetParentId = overrideParentId ?? parent?.id;
     const fallbackToday = !parsedLine?.due_at && !targetParentId && defaultsToToday && !undated;
     const due_at = fallbackToday ? instantFor(defaultDate, null, timezone) : parsedLine?.due_at ?? null;
     const lineAllDay = fallbackToday ? true : (parsedLine?.all_day ?? true);
@@ -648,8 +669,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       ? task.parent_task_id === targetParentId
       : !task.parent_task_id && task.project_id === projectId));
     const id = actions.create({
+      batchLine: { text: rawLine, plainText },
       input: {
-        title: parsedLine?.title ?? rawLine,
+        title,
         notes: extraNotes ?? null,
         priority: parsedLine?.priority ?? 4,
         timezone,
@@ -674,8 +696,31 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     return id;
   };
 
+  // Acknowledge an offline submission only after the queue is on disk. A storage retry must
+  // flush the very same IDs, never enqueue a second create.
+  const finishSave = async () => {
+    if (!pendingSave.current || saving === 'writing') return;
+    setSaving('writing');
+    if (!await flushPersistedClient()) {
+      setSaving('failed');
+      return;
+    }
+    const finish = pendingSave.current;
+    pendingSave.current = null;
+    setSaving(null);
+    finish?.();
+  };
+
+  const acknowledge = (finish: () => void) => {
+    if (recovery) dismissRejectedLine(recovery.id);
+    if (onlineManager.isOnline()) return finish();
+    pendingSave.current = finish;
+    void finishSave();
+  };
+
   const afterSubmit = (createdIds: string[], summaryTitle: string, countAdded: number, toastMessage?: string) => {
     haptic.success();
+    setLengthError(false);
     clearSavedQuickAddDraft();
     const stickyPrefix = isKeepOpenOn ? buildStickyPrefix() : '';
     stickyPrefixRef.current = stickyPrefix;
@@ -717,32 +762,45 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     input.current?.focus();
   };
 
-  const submitMultiSeparate = () => {
-    const ids = multiLines.map((line, index) => createSingleLine(line, index, notes.trim() ? notes : null));
-    afterSubmit(ids, `할 일 ${multiLines.length}개`, multiLines.length, isKeepOpenOn ? undefined : `할 일 ${multiLines.length}개를 추가했습니다.`);
-  };
-
-  const submitMultiAsChecklist = () => {
-    if (multiLines.length < 2) return;
-    const [head, ...rest] = multiLines;
-    const parentId = createSingleLine(head, 0, notes.trim() ? notes : null);
-    rest.forEach((line, index) => {
-      createSingleLine(line, index, null, parentId);
+  const submitBatch = (asChecklist = checklistMode) => {
+    if (pendingSave.current) return void finishSave();
+    const checklist = asChecklist && !parent;
+    const { accepted, rejected: invalid } = splitQuickBatch(multiLines.map(parseLine), checklist);
+    if (!accepted.length) {
+      setLengthError(true);
+      return;
+    }
+    const common = notes.trim() ? notes : null;
+    if (checklist) {
+      const [head, ...rest] = accepted;
+      const parentId = createSingleLine(head, 0, common);
+      rest.forEach((line, index) => createSingleLine(line, index, null, parentId));
+      acknowledge(() => afterSubmit(
+        [parentId], head.rawLine, 1,
+        isKeepOpenOn ? undefined : `‘${head.rawLine}’${josa(head.rawLine, '와/과')} 하위 작업 ${rest.length}개를 추가했습니다.`,
+      ));
+      return;
+    }
+    const ids = accepted.map((line, index) => createSingleLine(line, index, common));
+    acknowledge(() => {
+      if (invalid.length) {
+        clearSavedQuickAddDraft();
+        setText(invalid.map(line => line.rawLine).join('\n'));
+        setLiteralTokens([]);
+        setCursor(null);
+        setLastAdded(null);
+        setAdded(count => count + ids.length);
+        setLengthError(true);
+        input.current?.focus();
+        return;
+      }
+      afterSubmit(ids, `할 일 ${ids.length}개`, ids.length, isKeepOpenOn ? undefined : `할 일 ${ids.length}개를 추가했습니다.`);
     });
-    afterSubmit(
-      [parentId],
-      head,
-      1,
-      isKeepOpenOn ? undefined : `‘${head}’${josa(head, '와/과')} 하위 작업 ${rest.length}개를 추가했습니다.`,
-    );
   };
 
   const submit = () => {
-    if (isMultiLine) {
-      if (checklistMode && !parent) submitMultiAsChecklist();
-      else submitMultiSeparate();
-      return;
-    }
+    if (pendingSave.current) return void finishSave();
+    if (isMultiLine) return submitBatch();
     const singleSource = checklistMode ? firstLine : text;
     const plainTitle = plainText ? singleSource.trim() : '';
     if (!parsed && !plainTitle) {
@@ -750,6 +808,10 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       return;
     }
     const title = plainTitle || parsed!.title;
+    if (!validQuickTitle(title)) {
+      setLengthError(true);
+      return;
+    }
     const fallbackToday = !(parsed?.due_at) && defaultsToToday && !undated;
     const parsedDue = parsed?.due_at ?? null;
     const due_at = fallbackToday ? instantFor(defaultDate, null, timezone) : parsedDue;
@@ -762,6 +824,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       ? task.parent_task_id === parent.id
       : !task.parent_task_id && task.project_id === projectId));
     const createdId = actions.create({
+      ...(recovery ? { batchLine: { text: singleSource, plainText } } : {}),
       input: {
         title,
         notes: notes.trim() ? notes : null,
@@ -786,7 +849,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
     if (validAfterChoice && !parent) setTaskLink(createdId, validAfterChoice);
     const when = due_at ? formatDue({ due_at, timezone, all_day: allDay }, personalPrefs.timeFormat, personalPrefs.dayStartHour) : null;
-    afterSubmit([createdId], title, 1, isKeepOpenOn ? undefined : (when ? when + ' · ' + title : title + ' 추가됨'));
+    acknowledge(() => afterSubmit([createdId], title, 1, isKeepOpenOn ? undefined : (when ? when + ' · ' + title : title + ' 추가됨')));
   };
 
   const effectiveCursor = cursor === null ? text.length : Math.min(cursor, text.length);
@@ -1082,7 +1145,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       return true;
     }
     if (matchesCombo(event, 'mod+shift+enter')) {
-      if (isMultiLine && !parent) submitMultiAsChecklist();
+      if (isMultiLine && !parent) submitBatch(true);
       else submit();
       return true;
     }
@@ -1090,6 +1153,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       submit();
       return true;
     }
+    if (pendingSave.current) return true;
     if (openPane === 'calendar' && !event.editing) {
       if (matchesCombo(event, 'arrowleft')) { moveCalendarCursor(-1); return true; }
       if (matchesCombo(event, 'arrowright')) { moveCalendarCursor(1); return true; }
@@ -1166,7 +1230,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const reminderChipLabel = formatReminderChip(reminderChoice, isTimedDraft);
   const hasChips = !!draft && (due || durationLabel || repeat || draft.project || draft.tags.length > 0 || draft.priority < 4 || reminderChipLabel);
   const showParsedPills = (checklistMode || !isMultiLine) && (hasChips || defaultProjectName || reminderChipLabel || afterName || (defaultsToToday && !due));
-  const canSend = (plainText ? !!text.trim() : !!parsed) || isMultiLine;
+  const retryOnly = saving === 'failed';
+  const canSend = retryOnly || (!saving && ((plainText ? !!text.trim() : !!parsed) || isMultiLine));
   const nextMonday = todayDate.add({ days: 8 - todayDate.dayOfWeek });
   const hasRawTokens = tokens.length > 0 || plainText || !!result.error || isMultiLine;
   const hasAnyInput = text.trim().length > 0 || notes.trim().length > 0;
@@ -1222,7 +1287,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           accessibilityLabel="빠른 추가 닫기" style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay }]}
           onPress={() => closeSheet(true)} />
       </Animated.View>
-      <View style={{ flex: 1 }} pointerEvents="none" />
+      <View style={{ flex: 1, justifyContent: 'flex-end' }} pointerEvents="box-none">
+        <ToastHost inSheet="above" />
+      </View>
       <Animated.View
         // Web entry effects hide the field at mount, so autoFocus would leave the cursor on +.
         entering={reduced || Platform.OS === 'web' ? undefined : FadeInDown.duration(180)}
@@ -1244,17 +1311,17 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               : checklistMode ? '체크리스트' : '새 할 일'}
           </Txt>
           {added > 0 && !lastAdded ? <Txt variant="meta" tone="muted" tabular>{added}개 추가됨</Txt> : null}
-          {hasAnyInput ? (
+          {hasAnyInput && !retryOnly ? (
             <Pressable
-              accessibilityRole="button" accessibilityLabel="입력 내용 지우기" hitSlop={6}
+              disabled={!!saving} accessibilityRole="button" accessibilityLabel="입력 내용 지우기" hitSlop={6}
               onPress={clearDraft}
               style={({ pressed }) => [styles.clearDraftBtn, { opacity: pressed ? 0.6 : 1 }]}>
               <Txt variant="caption" tone="faint" style={{ fontWeight: '600' }}>지우기</Txt>
             </Pressable>
           ) : null}
-          {parent ? null : (
+          {parent || retryOnly ? null : (
             <Pressable
-              accessibilityRole="button" accessibilityLabel="AI로 정리"
+              disabled={!!saving} accessibilityRole="button" accessibilityLabel="AI로 정리"
               onPress={openAiOrganize}
               style={({ pressed }) => [styles.topPill, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 }]}>
               <AiIcon size={14} color={colors.textMuted} />
@@ -1264,6 +1331,18 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           <IconButton name="x" label="닫기" size={18} color={colors.textMuted} onPress={() => closeSheet(true)} style={{ width: 36, height: 36 }} />
         </View>
 
+        {!hasAnyInput && rejected && !parent && !defaults.initialText ? (
+          <View style={[styles.plainHint, { backgroundColor: colors.surfaceMuted, marginBottom: space.sm }]}>
+            <Pressable accessibilityRole="button" style={{ flex: 1 }} onPress={() => reopenDraft({
+              rejected, initialText: rejected.text, initialKeepOpen: false,
+              parentTaskId: rejected.parentTaskId ?? undefined,
+              projectId: rejected.projectId, sectionId: rejected.sectionId,
+            })}>
+              <Txt variant="small" tone="accent" numberOfLines={1}>추가하지 못한 항목 편집 · {rejected.text}</Txt>
+            </Pressable>
+            <IconButton name="x" label="추가하지 못한 항목 지우기" size={16} onPress={() => discardRejectedLine(rejected)} />
+          </View>
+        ) : null}
         {!hasAnyInput && !restored && otherDraft && !parent && !defaults.initialText ? (
           <Pressable accessibilityRole="button" onPress={() => reopenDraft(otherDraft.defaults)}
             style={[styles.plainHint, { backgroundColor: colors.surfaceMuted, marginBottom: space.sm }]}>
@@ -1273,11 +1352,15 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             </Txt>
           </Pressable>
         ) : null}
-        <ScrollView style={{ maxHeight: windowHeight * 0.62 }} keyboardShouldPersistTaps="always" nestedScrollEnabled>
+        {retryOnly ? <Txt numberOfLines={4} selectable>{text}</Txt> : null}
+        <ScrollView style={{ maxHeight: windowHeight * 0.62, display: retryOnly ? 'none' : 'flex' }}
+          keyboardShouldPersistTaps="always" nestedScrollEnabled pointerEvents={saving ? 'none' : 'auto'}>
         <HighlightInput
           ref={input}
+          editable={!saving}
           value={text}
           onChangeText={(next) => {
+            setLengthError(false);
             setLiteralTokens((prev) => shiftLiterals(text, next, prev));
             setText(next);
             if (lastAdded && next.trim()) setLastAdded(null);
@@ -1304,7 +1387,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         {showNotes ? (
           <TextInput
             ref={notesInput}
-            value={notes} onChangeText={setNotes} multiline maxLength={10000}
+            value={notes} editable={!saving} onChangeText={setNotes} multiline maxLength={10000}
             onFocus={() => { if (openPane === 'calendar') closePane(); }}
             placeholder={isMultiLine ? (checklistMode ? '상위 할 일 메모' : '공통 메모') : '메모'} placeholderTextColor={colors.textFaint} accessibilityLabel="메모"
             style={[type.small, styles.notesInput, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
@@ -1364,7 +1447,11 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           </View>
         ) : null}
 
-        {result.error ? (
+        {lengthError && text.trim() ? (
+          <Txt variant="small" tone="danger" accessibilityLiveRegion="polite">
+            {isMultiLine ? '각 제목을 500자 이내로 줄여 주세요.' : '제목을 500자 이내로 줄여 주세요.'}
+          </Txt>
+        ) : result.error ? (
           <View style={styles.errorRow}>
             <Txt variant="small" tone="danger" style={{ flex: 1 }} accessibilityLiveRegion="polite">{result.error}</Txt>
             <Pressable
@@ -1913,43 +2000,51 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
         </ScrollView>
         <View style={[styles.actionBar, { borderTopColor: colors.border }]}>
-          <AddTool name="일정 선택" label="일정" icon="calendar" active={openPane === 'calendar' || !!due}
-            onPress={() => { haptic.tap(); toggleCalendarPane(); }} />
-          {!parent ? (
-            <AddTool name="목록 선택" label="목록" icon="hash" active={openPane === 'project' || !!activeProject || !!draft?.project}
-              onPress={() => togglePane('project')} />
-          ) : null}
-          <AddTool name="우선순위 선택" label="우선순위" icon="flag" active={openPane === 'priority' || !!draftPriorityTone}
-            priority={draftPriorityTone} onPress={() => togglePane('priority')} />
-          <AddTool name="메모 입력" label="메모" icon="align-left" active={showNotes || !!notes.trim()}
-            onPress={() => { haptic.tap(); toggleNotes(); }} />
-          <AddTool name="더 많은 옵션" label="더 보기" icon="more-horizontal"
-            active={openPane === 'more' || openPane === 'tag' || checklistMode || plainText || !!draft?.tags.length}
-            onPress={() => togglePane('more')} />
+          {retryOnly ? (
+            <Txt variant="small" style={{ flex: 1 }} accessibilityLiveRegion="polite">
+              기기 저장 대기 중
+            </Txt>
+          ) : (
+            <>
+              <AddTool name="일정 선택" label="일정" icon="calendar" active={openPane === 'calendar' || !!due}
+                onPress={() => { haptic.tap(); toggleCalendarPane(); }} />
+              {!parent ? (
+                <AddTool name="목록 선택" label="목록" icon="hash" active={openPane === 'project' || !!activeProject || !!draft?.project}
+                  onPress={() => togglePane('project')} />
+              ) : null}
+              <AddTool name="우선순위 선택" label="우선순위" icon="flag" active={openPane === 'priority' || !!draftPriorityTone}
+                priority={draftPriorityTone} onPress={() => togglePane('priority')} />
+              <AddTool name="메모 입력" label="메모" icon="align-left" active={showNotes || !!notes.trim()}
+                onPress={() => { haptic.tap(); toggleNotes(); }} />
+              <AddTool name="더 많은 옵션" label="더 보기" icon="more-horizontal"
+                active={openPane === 'more' || openPane === 'tag' || checklistMode || plainText || !!draft?.tags.length}
+                onPress={() => togglePane('more')} />
+              <Pressable
+                accessibilityRole="switch" aria-checked={isKeepOpenOn} accessibilityLabel="연속 추가"
+                onPress={toggleKeepOpen}
+                style={({ pressed }) => [
+                  styles.barIcon, isKeepOpenOn && { backgroundColor: colors.accentSoft }, pressed && { opacity: 0.6 },
+                ]}>
+                <Icon name={isKeepOpenOn ? 'toggle-right' : 'toggle-left'} size={19} color={isKeepOpenOn ? colors.accentText : colors.textMuted} />
+                <Txt variant="caption" tone={isKeepOpenOn ? 'accent' : 'muted'} maxFontSizeMultiplier={1.2} style={styles.toolText}>연속</Txt>
+              </Pressable>
+            </>
+          )}
           <Pressable
-            accessibilityRole="switch" aria-checked={isKeepOpenOn} accessibilityLabel="연속 추가"
-            onPress={toggleKeepOpen}
-            style={({ pressed }) => [
-              styles.barIcon, isKeepOpenOn && { backgroundColor: colors.accentSoft }, pressed && { opacity: 0.6 },
-            ]}>
-            <Icon name={isKeepOpenOn ? 'toggle-right' : 'toggle-left'} size={19} color={isKeepOpenOn ? colors.accentText : colors.textMuted} />
-            <Txt variant="caption" tone={isKeepOpenOn ? 'accent' : 'muted'} maxFontSizeMultiplier={1.2} style={styles.toolText}>연속</Txt>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button" accessibilityLabel="할 일 추가"
-            accessibilityHint={isMultiLine ? (checklistMode ? '체크리스트 한 개 추가' : multiLines.length + '개 각각 추가') : undefined}
+            accessibilityRole="button" accessibilityLabel={retryOnly ? '저장 다시 시도' : '할 일 추가'}
+            accessibilityHint={isMultiLine && !retryOnly ? (checklistMode ? '체크리스트 한 개 추가' : multiLines.length + '개 각각 추가') : undefined}
             disabled={!canSend} accessibilityState={{ disabled: !canSend }} onPress={submit}
             style={({ pressed }) => [
               styles.send,
               { backgroundColor: canSend ? colors.accent : colors.surfaceMuted, opacity: pressed ? 0.8 : 1 },
             ]}>
             <Txt variant="section" tone={canSend ? 'onAccent' : 'faint'} numberOfLines={1} adjustsFontSizeToFit>
-              {isMultiLine && !checklistMode ? `${multiLines.length}개 추가` : '추가'}
+              {saving ? (retryOnly ? '다시 시도' : '저장 중') : isMultiLine && !checklistMode ? `${multiLines.length}개 추가` : '추가'}
             </Txt>
           </Pressable>
         </View>
 
-        {keyboardMode ? (
+        {keyboardMode && !retryOnly ? (
           <Txt variant="caption" tone="muted" numberOfLines={1} ellipsizeMode="tail" style={styles.keyboardHint}>
             {keyboardHint}
           </Txt>

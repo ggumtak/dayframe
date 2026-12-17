@@ -11,7 +11,7 @@ import { useStartTaskFocus } from '@/features/focus/runtime';
 import type { Density, SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { priorityMark, taskA11yLabel } from '@/features/tasks/priority';
-import { TaskWaitContext } from '@/features/tasks/taskLinks';
+import { TaskElapsedContext, TaskWaitContext } from '@/features/tasks/taskLinks';
 import { dueBucket, dueDate, dueMinutes, formatDue, formatDurationMinutes, formatTime, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
@@ -257,6 +257,7 @@ export const TaskRow = memo(function TaskRow({
   const matrix = variant === 'matrix';
   // 오늘: a task that starts after another one says so where its time would be.
   const waitLabel = useContext(TaskWaitContext).get(task.id);
+  const elapsed = useContext(TaskElapsedContext).has(task.id);
   const bucket = dueBucket(task, prefs.dayStartHour);
   const overdue = bucket === 'overdue';
   const due = matrix || (today && (hideDate || bucket === 'today'))
@@ -396,7 +397,7 @@ export const TaskRow = memo(function TaskRow({
   // Keep a whole title line on small screens when the trailing controls would take most of it.
   const cue = phoneToday && !!badge;
   const lead = today && !phoneToday && !!badge;
-  const stackDetails = today && (!!badge || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
+  const stackDetails = today && (elapsed || !!badge || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
   const matrixDue = matrix ? shortMatrixDate(task, prefs.timeFormat, prefs.dayStartHour, hideDate) : null;
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
   // When `hideDate` is true (non-today day on 할 일), show only time (if timed) or `waitLabel` without repeating "내일"/"어제".
@@ -412,7 +413,8 @@ export const TaskRow = memo(function TaskRow({
 
   const hasTodayEnd = badge || isMit || isEvening || !!task.recurrence_rule || subtaskCount > 0 || !!todayTrail;
   const duration = (lead || cue) && task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;
-  const trail = todayTrail && (duration ? todayTrail.text + ' · ' + duration : todayTrail.text);
+  const trail = todayTrail && (elapsed ? '시간 지남 · ' + todayTrail.text
+    : duration ? todayTrail.text + ' · ' + duration : todayTrail.text);
   // Move 2 dp from each outer inset between the title and its controls. This keeps the row
   // height while preventing a tap on the title's lower edge from hitting progress or time.
   const stackedControls = phoneToday && stackDetails && !inlineSubtask && (subtaskCount > 0 || !!todayTrail?.canSchedule);
@@ -679,7 +681,7 @@ export const TaskRow = memo(function TaskRow({
           accessibilityState={selectable ? { checked: !!selected } : undefined}
           aria-checked={selectable ? !!selected : undefined}
           accessibilityLabel={taskA11yLabel(task.title, task.priority)
-            + (badge ? ', ' + badge + ' 할 일' : '') + (isMit ? ', 오늘의 핵심' : '') + (isEvening ? ', 오늘 저녁' : '')}
+            + (elapsed ? ', 시간 지남' : '') + (badge ? ', ' + badge + ' 할 일' : '') + (isMit ? ', 오늘의 핵심' : '') + (isEvening ? ', 오늘 저녁' : '')}
           accessibilityHint={selectable ? '눌러서 선택 또는 해제' : '눌러서 자세히 보기'}
           onPointerDown={trackSelection ? () => { selectionPointer.current = true; } : undefined}
           onPointerCancel={trackSelection ? () => { selectionPointer.current = false; } : undefined}

@@ -2,7 +2,7 @@ import { Temporal } from '@js-temporal/polyfill';
 
 import { logicalToday, parsedDue } from '../../lib/dayMath.ts';
 import type { Priority, Task } from '../../lib/shared.ts';
-import type { ChainStatus } from './taskChain.ts';
+import { taskWindow } from './nextTask.ts';
 
 // Pure derivations for the Today tab (no React Native), so they can be tested with node:test.
 
@@ -310,55 +310,31 @@ export function partitionDailyFocus(
   return { mitTasks, eveningTasks, restOverdue, restDue };
 }
 
-/**
- * The one task 오늘 marks 지금 (a badge on its row): the timed task happening now, else a task whose start condition was just met
- * ("명상하기 완료 후"), else the first pinned MIT, else the next timed task today, else the first task of `ordered`
- * (the list as displayed). A task still waiting for what it follows is never offered. Null when there is nothing
- * open today, or everything open is waiting.
- */
-export function pickNowTask(
-  due: readonly Task[],
-  mitTasks: readonly Task[],
-  nowMinutes: number,
-  ordered: readonly Task[] = [],
-  chain: ReadonlyMap<string, ChainStatus> = NO_CHAIN,
-): Task | null {
-  const free = (task: Task) => chain.get(task.id) !== 'waiting';
-  const timed: { task: Task; start: number }[] = [];
-  for (const task of due) {
-    const { minutes } = dueParts(task);
-    if (minutes !== null && free(task)) timed.push({ task, start: minutes });
-  }
-  timed.sort((a, b) => a.start - b.start);
-  const active = timed.find(({ task, start }) => start <= nowMinutes && nowMinutes < start + (task.duration_minutes ?? 30));
-  if (active) return active.task;
-  const ready = ordered.find((task) => chain.get(task.id) === 'ready') ?? due.find((task) => chain.get(task.id) === 'ready');
-  if (ready) return ready;
-  const mit = mitTasks.find(free);
-  if (mit) return mit;
-  const upcoming = timed.find(({ start }) => start >= nowMinutes);
-  return upcoming?.task ?? ordered.find(free) ?? null;
-}
-
 export interface TodayBadge { id: string; label: '지금' | '다음' | '추천' }
 
 /** A recommendation is not a meeting in progress. Keep generic list fallbacks unbadged. */
-export function todayBadge(task: Task | null, nowMinutes: number, recommended: boolean): TodayBadge | null {
+export function todayBadge(task: Task | null, now: number, recommended: boolean): TodayBadge | null {
   if (!task) return null;
-  const { minutes } = dueParts(task);
-  const id = task.id;
-  if (minutes === null) return recommended ? { id, label: '추천' } : null;
-  if (minutes > nowMinutes) return { id, label: '다음' };
-  return nowMinutes < minutes + (task.duration_minutes ?? 30) ? { id, label: '지금' } : null;
+  const window = taskWindow(task, now);
+  if (window === 'active') return { id: task.id, label: '지금' };
+  return window === 'untimed' && recommended ? { id: task.id, label: '추천' } : null;
 }
-
-const NO_CHAIN: ReadonlyMap<string, ChainStatus> = new Map();
 
 /** Share of today's tasks already done, for the day overview; null when there is nothing today. */
 export function dayProgress(open: number, done: number): number | null {
   const total = open + done;
   if (total <= 0) return null;
   return Math.max(0, Math.min(1, done / total));
+}
+
+/** Only tasks in the visible time bucket may be moved by the scoped action.
+ * Counts deliberately exclude habit rows, completions and projected repeats. */
+export function tomorrowChoices(all: readonly Task[], visible: readonly Task[], label?: string) {
+  if (!label) return [{ label: '남은 일 내일로', tasks: all }];
+  return [
+    { label: visible.length ? `${label} ${visible.length}개만 내일로` : `${label}에 남은 할 일 없음`, tasks: visible },
+    { label: `하루 전체 ${all.length}개 내일로`, tasks: all },
+  ];
 }
 
 export interface AutoSlotAssignment {

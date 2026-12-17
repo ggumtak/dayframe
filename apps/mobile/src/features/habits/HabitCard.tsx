@@ -7,7 +7,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { useSortableRow } from '@/components/SortableList';
 import { Button, Divider, Icon, IconButton, Row, SelectBox, Sheet, Txt, useOnCard } from '@/components/ui';
-import { useHabitActions } from '@/data/habits';
+import { requireHabitDay, useHabitActions } from '@/data/habits';
 import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
 import { onWeekday } from '@/features/dayType/model';
 import { useFocusPrefs } from '@/features/focus/prefs';
@@ -108,6 +108,9 @@ function HabitAdjustSheetBody({
     message: string,
     closeAfter = true,
   ) => {
+    const latest = requireHabitDay(habit, date);
+    if (!latest) return;
+    const { todayLog, todayCount } = latest;
     const prevStatus = todayLog?.status ?? null;
     const prevCount = todayLog?.count ?? 0;
     if (closeAfter) onClose();
@@ -118,6 +121,9 @@ function HabitAdjustSheetBody({
   };
 
   const bump = (delta: -1 | 1) => {
+    const latest = requireHabitDay(habit, date);
+    if (!latest) return;
+    const { todayCount } = latest;
     // Never let `-` at 0 accidentally clear a 'skipped' or 'frozen' status; those are changed explicitly.
     if (delta < 0 && todayCount <= 0) return;
     const maxCount = Math.max(habit.target_count * 2, 99);
@@ -290,14 +296,14 @@ function HabitAdjustSheetBody({
       <Row
         icon="pause-circle"
         label="쉬어가기"
-        detail="연속 기록·달성률 모두 유지"
+        detail="연속 기록·달성률 모두 유지" detailBelow
         trailing={todayLog?.status === 'frozen' ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
         onPress={() => mark('frozen')}
       />
       <Row
         icon="skip-forward"
         label="건너뛰기"
-        detail="달성률 제외 · 연속 기록은 초기화"
+        detail="달성률 제외 · 연속 기록은 초기화" detailBelow
         trailing={todayLog?.status === 'skipped' ? <Icon name="check" size={16} color={colors.accentText} /> : undefined}
         onPress={() => mark('skipped')}
       />
@@ -416,8 +422,8 @@ export function HabitAdjustSheet({
 }
 
 /** The check-in button: a ring that fills toward the goal and pops when it is reached. */
-const CheckIn = memo(function CheckIn({ progress, target, done, onPress, onLongPress, label }: {
-  progress: number; target: number; done: boolean; onPress: () => void; onLongPress: () => void; label: string;
+const CheckIn = memo(function CheckIn({ progress, target, missing, done, onPress, onLongPress, label }: {
+  progress: number; target: number; missing?: boolean; done: boolean; onPress: () => void; onLongPress: () => void; label: string;
 }) {
   const { colors } = useTheme();
   const scale = useSharedValue(1);
@@ -450,7 +456,7 @@ const CheckIn = memo(function CheckIn({ progress, target, done, onPress, onLongP
             </>
           )}
         </Svg>
-        {done ? <Icon name="check" size={24} color={colors.accent} />
+        {missing ? <Txt variant="smallStrong" tone="muted">–</Txt> : done ? <Icon name="check" size={24} color={colors.accent} />
           : target > 1 ? <Txt variant="smallStrong" tone="muted" tabular>{progress}/{target}</Txt>
             : <Icon name="plus" size={20} color={colors.textMuted} />}
       </Animated.View>
@@ -518,6 +524,10 @@ const HabitWeekStrip = memo(function HabitWeekStrip({
             onPress={onPressCell}
             onLongPress={outside ? undefined : () => {
               if (pressBlocked()) return;
+              const latest = requireHabitDay(habit, key);
+              if (!latest) return;
+              const log = latest.todayLog;
+              const met = dayMet(habit, log);
               haptic.medium();
               const prevStatus = log?.status ?? null;
               const prevCount = log?.count ?? 0;
@@ -545,7 +555,7 @@ const HabitWeekStrip = memo(function HabitWeekStrip({
 });
 
 export interface HabitCardProps {
-  habit: Habit; logs: HabitLog[]; stats?: HabitStats; meta?: HabitMeta; date?: string; focused?: boolean;
+  habit: Habit; logs: HabitLog[]; missing?: boolean; stats?: HabitStats; meta?: HabitMeta; date?: string; focused?: boolean;
   /** The last of its card: no hairline under it. */
   isLast?: boolean;
   /** Another habit has the same name: show when this one began, so the two can be told apart. */
@@ -626,7 +636,7 @@ const HabitWeekStripCard = memo(function HabitWeekStripCard({
 });
 
 const HabitCardMain = memo(function HabitCardMain({
-  habit, logs, stats, meta, date, focused, isLast, sharedName, parentName, indented,
+  habit, logs, missing, stats, meta, date, focused, isLast, sharedName, parentName, indented,
   selectable, selected, onToggleSelect, part = 'all',
 }: HabitCardProps) {
   const { colors } = useTheme();
@@ -673,7 +683,7 @@ const HabitCardMain = memo(function HabitCardMain({
   const totalSets = habitPlannedTotalSets(meta?.pomodoro);
   const setProgress = !done ? getHabitSetProgress(pomodoroProgress, activeDate, habit.id, totalSets) : null;
   const partialSetBadge = formatHabitSetBadge(setProgress);
-  const hasStatusRow = weekly || isExcused || !!streakText || !!partialSetBadge;
+  const hasStatusRow = (weekly && !missing) || isExcused || !!streakText || !!partialSetBadge;
   const durationText = pomodoro
     ? (pomodoro.subjects && pomodoro.subjects.length >= 2
       ? `${pomodoro.focus}/${pomodoro.rest} 교차 (${pomodoro.subjects.length}과목)`
@@ -701,8 +711,11 @@ const HabitCardMain = memo(function HabitCardMain({
 
   const checkIn = useCallback(() => {
     if (pressBlocked()) return;
+    const latest = requireHabitDay(habit, activeDate);
+    if (!latest) return;
+    const { todayLog, todayCount, progress } = latest;
     // Protect completed multi-count habits from accidental wipe to 0: open the adjust sheet instead.
-    if (isMultiDaily && done) {
+    if (isMultiDaily && dayMet(habit, todayLog)) {
       haptic.tap();
       setMenu(true);
       return;
@@ -716,7 +729,7 @@ const HabitCardMain = memo(function HabitCardMain({
     showHabitUndoToast(checkInMessage(habit, progress, next.count), () => {
       actions.setLog({ habitId: habit.id, date: activeDate, status: prevStatus, count: prevCount });
     }, next.reaches);
-  }, [actions, activeDate, done, habit, isMultiDaily, pressBlocked, progress, todayCount, todayLog]);
+  }, [actions, activeDate, habit, isMultiDaily, pressBlocked]);
 
   const openMenuLongPress = useCallback(() => {
     if (pressBlocked()) return;
@@ -774,7 +787,7 @@ const HabitCardMain = memo(function HabitCardMain({
                         <Txt variant="metaStrong" tone="accent" tabular>{partialSetBadge}</Txt>
                       </View>
                     ) : null}
-                    {weekly ? (
+                    {weekly && !missing ? (
                       weeklyGoalMet ? (
                         <View style={[styles.statusBadge, { backgroundColor: colors.accentSoft }]}>
                           <Icon name="check" size={11} color={colors.accentText} />
@@ -826,13 +839,13 @@ const HabitCardMain = memo(function HabitCardMain({
                   <Icon name="play" size={12} color={done ? colors.textFaint : colors.accentText} />
                 </Pressable>
                 <CheckIn
-                  progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
+                  missing={missing} progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
                   onLongPress={openMenuLongPress}
                   label={checkInLabel(habit, done, weeklyGoalMet)} />
               </View>
             )}
           </View>
-          {part === 'all' ? (
+          {part === 'all' && !missing ? (
             <View style={selectable ? styles.weekStripSelectIndent : undefined}>
               <HabitWeekStrip
                 habit={habit}
@@ -866,7 +879,7 @@ const HabitCardMain = memo(function HabitCardMain({
  * the current day.
  */
 export const HabitCard = memo(function HabitCard(props: HabitCardProps) {
-  if (props.part === 'weekStrip') return <HabitWeekStripCard {...props} />;
+  if (props.part === 'weekStrip') return props.missing ? null : <HabitWeekStripCard {...props} />;
   return <HabitCardMain {...props} />;
 });
 
