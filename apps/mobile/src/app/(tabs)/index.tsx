@@ -25,6 +25,8 @@ import { allDayKinds } from '@/features/dayType/model';
 import { dayTypes, kindOfDate } from '@/features/dayType/store';
 import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { habitOrder } from '@/features/habits/habitOrder';
+import { habitPriority, priorityHabits } from '@/features/habits/priority';
 import { habitDisplayOrder, habitTimeGroup } from '@/features/habits/layout';
 import { habitDayStatus, habitsCheckableOn, showsToday } from '@/features/habits/schedule';
 import { TodayHabits } from '@/features/habits/TodayHabits';
@@ -48,10 +50,10 @@ import { nextTasks, taskWindow, todayChain } from '@/features/tasks/nextTask';
 import { TaskElapsedContext, taskLinks, TaskWaitContext } from '@/features/tasks/taskLinks';
 import { toggleTodayGroupFold, useTodayFoldedGroups } from '@/features/tasks/todayFold';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
-import { arrangeToday, arrangeTodayEntries, leadSchedule, manualRank, orderAfterDrop } from '@/features/tasks/todayOrder';
+import { arrangeToday, arrangeTodayEntries, habitKey, leadSchedule, manualRank, orderAfterDrop, priorityEntries } from '@/features/tasks/todayOrder';
 import { TodayGroups } from '@/features/tasks/TodayGroups';
 import {
-  buildShareText, buildTodayGroups, createTodayReuser, dayQuickAddDefaults, dayWord, filterTasksByTimeSlot,
+  buildShareText, buildTodayGroups, createTodayReuser, dayQuickAddDefaults, dayWord, filterTasksByTimeSlot, groupByPriority,
   partitionDailyFocus, splitToday, todayBadge, timeSlotCounts, tomorrowChoices, type TodayGrouping,
   type TodayTimeSlot,
 } from '@/features/tasks/todayList';
@@ -252,8 +254,11 @@ export default function Today() {
   const scheduledHabits = useMemo(() => startedHabits.filter(habit => habitStatus.get(habit.id) !== 'off'),
     [startedHabits, habitStatus]);
   // A habit skipped (or rested) today leaves 오늘 at once; 실행 취소 on its toast brings it back.
-  const activeHabits = useMemo(() => scheduledHabits.filter(habit => showsToday(habitStatus.get(habit.id) ?? 'off')),
-    [scheduledHabits, habitStatus]);
+  const savedHabits = habitOrder.useValue();
+  const activeHabits = useMemo(() => priorityHabits(
+    scheduledHabits.filter(habit => showsToday(habitStatus.get(habit.id) ?? 'off')), habitMeta,
+    savedHabits.length > 0 && (prefs.todayHabitsPosition !== 'list' || sort !== 'priority'),
+  ), [scheduledHabits, habitStatus, habitMeta, savedHabits, sort, prefs.todayHabitsPosition]);
   const knownHabitIds = useMemo(() => new Set((habitData ?? []).map((habit) => habit.id)), [habitData]);
   const habitGroupMap = useMemo(
     () => new Map(activeHabits.map((habit) => [habit.id, habitTimeGroup(habit.id, (id) => habitMeta[id], knownHabitIds)])),
@@ -267,6 +272,7 @@ export default function Today() {
     return habitRemaining(habit, habitMeta[habit.id], habitDetails.get(habit.id)?.logs ?? [], on,
       kindOf(on), activeDayKindIds, prefs.startOfWeek);
   }), [activeHabits, habitDates, dayIso, habitMeta, habitDetails, kindOf, activeDayKindIds, prefs.startOfWeek]);
+  const highlightedHabit = pendingHabits.find(habit => habitPriority(habitMeta[habit.id]) < 4);
   const listHabitsDone = listHabits.filter(habit => habitStatus.get(habit.id) === 'done').length;
   // A day ahead shows its habits, but they are checked in on their day.
   const habitsReadOnly = !habitsCheckableOn(dayOffset);
@@ -396,8 +402,10 @@ export default function Today() {
     () => partitionDailyFocus([], due, effectiveMitIds, effectiveEveningIds),
     [due, effectiveMitIds, effectiveEveningIds],
   );
-  const dayGroups = useMemo(() => grouped ? buildTodayGroups([], restDue, projectIds, grouping) : [],
-    [grouped, restDue, projectIds, grouping]);
+  const groupHabits = grouping === 'priority' && !selecting && listHabits.some(habit => habitPriority(habitMeta[habit.id]) < 4);
+  const dayGroups = useMemo(() => groupHabits ? groupByPriority([], restDue, listHabits, habitMeta)
+    : grouped ? buildTodayGroups([], restDue, projectIds, grouping) : [],
+  [groupHabits, grouped, restDue, projectIds, grouping, listHabits, habitMeta]);
   const dayMit = useMemo(() => manual ? [...mitTasks].sort(compareManual) : mitTasks, [mitTasks, manual, compareManual]);
 
   const arrangement = useMemo(() => ({
@@ -435,10 +443,11 @@ export default function Today() {
     if (foldedPast || overdueOpen) toggleTodayGroupFold('overdue-rows', todayIso);
   };
 
-  const dayEntries = useMemo(
-    () => grouped ? [] : arrangeTodayEntries(dayList, selecting ? NO_HABITS : listHabits, manual ? savedOrder : null, links),
-    [grouped, dayList, selecting, listHabits, manual, savedOrder, links],
-  );
+  const dayEntries = useMemo(() => {
+    if (grouped) return [];
+    const entries = arrangeTodayEntries(dayList, selecting ? NO_HABITS : listHabits, arrangement.manualIds, arrangement.links);
+    return sort === 'priority' ? priorityEntries(entries, habitMeta, arrangement) : entries;
+  }, [grouped, dayList, selecting, listHabits, arrangement, sort, habitMeta]);
   const cue = useMemo(() => isToday && !selecting && !grouped ? listCue(dayEntries, {
     preferred, manual, run, now, dayStartHour, chain, evening: eveningSet, statuses: habitStatus,
     groups: habitGroupMap, meta: habitMeta, dates: habitDates, details: habitDetails, startOfWeek: prefs.startOfWeek,
@@ -456,7 +465,9 @@ export default function Today() {
     const inSlot = (task: Task) => tasks.has(task);
     return {
       mitList: dayMit.filter(inSlot),
-      displayGroups: dayGroups.map(group => ({ ...group, due: group.due.filter(inSlot) })).filter(group => group.due.length),
+      displayGroups: dayGroups.map(group => ({
+        ...group, due: group.due.filter(inSlot), habits: group.habits?.filter(habit => habits.has(habit)),
+      })).filter(group => group.due.length || group.habits?.length),
       eveningTasks: dayEvening.filter(inSlot),
       todayList: dayList.filter(inSlot),
       todayEntries: dayEntries.filter(entry => entry.kind === 'task' ? inSlot(entry.task) : habits.has(entry.habit)),
@@ -465,7 +476,9 @@ export default function Today() {
 
   // Every row of the list view in the order it is shown, folded groups included (a drop saves the whole order).
   const shownOrder = useMemo(() => grouped
-    ? [...slotOverdue, ...mitList, ...displayGroups.flatMap((group) => [...group.overdue, ...group.due]), ...eveningTasks].map(taskId)
+    ? [...slotOverdue.map(taskId), ...mitList.map(taskId), ...displayGroups.flatMap(group => [
+      ...group.overdue.map(taskId), ...group.due.map(taskId), ...(group.habits ?? []).map(habit => habitKey(habit.id)),
+    ]), ...eveningTasks.map(taskId)]
     : [...slotOverdue.map(taskId), ...todayEntries.map((entry) => entry.key)],
   [grouped, slotOverdue, mitList, displayGroups, eveningTasks, todayEntries]);
 
@@ -819,6 +832,10 @@ export default function Today() {
                 ) : null}
                 {displayGroups.length ? (
                   <TodayGroups
+                    renderHabits={(habits, afterTasks) => (
+                      <TodayHabits habits={habits} dayHabits={listHabits} details={habitDetails} dates={habitDates}
+                        asList afterTasks={afterTasks} readOnly={habitsReadOnly} />
+                    )}
                     groups={displayGroups} model={dayModel} selectedIds={selectedIds} onToggleSelect={toggleSelect} onStartSelect={startSelect}
                     focusedTaskId={cursor.focusedId} todayIso={todayIso} dayIso={dayIso} isToday={isToday} hideDate={!isToday}
                     onOrderChange={reorderToday} badge={preferred} condensed={condensed} />
@@ -830,7 +847,7 @@ export default function Today() {
                       selectedIds={selectedIds} onToggleSelect={toggleSelect} focusedTaskId={cursor.focusedId} />
                   </SectionCard>
                 ) : null}
-                {showListHabits ? (
+                {showListHabits && !groupHabits ? (
                   <SectionCard style={listCardStyle}>
                     <TodayHabits habits={slotListHabits} dayHabits={listHabits} details={habitDetails} dates={habitDates} asList readOnly={habitsReadOnly} />
                   </SectionCard>
@@ -954,6 +971,7 @@ export default function Today() {
             estimate={estimatedMinutes} previews={repeatPreviews.length} overdue={overdue.length}
             undated={roots.filter(task => !task.due_at).length}
             pendingHabits={isToday ? pendingHabits.length : 0}
+            highlight={highlightedHabit && { name: highlightedHabit.name, priority: habitPriority(habitMeta[highlightedHabit.id]) }}
             next={cue?.kind === 'habit' ? null : nowTask}
             close={() => setOverview(false)} plan={() => openPlanning(overdue.length ? 'overdue' : 'suggest')} />
         ) : null}

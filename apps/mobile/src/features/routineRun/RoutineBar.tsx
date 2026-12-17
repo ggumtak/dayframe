@@ -10,6 +10,9 @@ import { useFocusPrefs } from '@/features/focus/prefs';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { useRoutineRunnerLongBreak } from '@/features/focusGuard/longBreakStore';
 import { countPendingRoutines, routineLockDeadlines } from '@/features/focusGuard/routineLock';
+import { habitPriority } from '@/features/habits/priority';
+import { taskA11yLabel } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitDisplayOrder } from '@/features/habits/layout';
 import { RoutineRunner } from '@/features/habits/RoutineRunner';
@@ -268,6 +271,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
     const breakLabel = isLongBreak ? '긴 휴식' : '휴식';
     const hasNextStep = run.index + 1 < run.total;
     const headline = isBreak ? breakLabel : run.name;
+    const priority = isBreak ? 4 : habitPriority(meta[run.id]);
     const leadIcon: IconName = paused ? 'pause-circle' : isBreak ? 'coffee' : 'play-circle';
     const statusText = isBreak
       ? (paused ? '일시정지 · ' : '') + `${breakLabel} · ` + (run.next ? `다음 ${run.next}` : `루틴 ${run.index + 1}/${run.total}`)
@@ -305,7 +309,9 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
           {compact ? (
             <View style={styles.compactLine}>
               <View style={styles.headline}>
-                <Txt variant="smallStrong" numberOfLines={2}>{headline}</Txt>
+                <Txt variant="smallStrong" numberOfLines={2} accessibilityLabel={taskA11yLabel(headline, priority)}>
+                  <PriorityMark priority={priority} />{headline}
+                </Txt>
                 <View style={styles.clockLine}>
                   <RoutineClockText run={run} paused={paused} timed={timed} />
                   <Txt variant="meta" tone="muted" tabular style={styles.phase}
@@ -331,7 +337,9 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
           ) : (
             <View style={styles.line}>
               <Icon name={leadIcon} size={16} color={paused ? colors.textMuted : colors.accentText} />
-              <Txt variant="smallStrong" numberOfLines={1} style={styles.text}>{headline}</Txt>
+              <Txt variant="smallStrong" numberOfLines={1} style={styles.text} accessibilityLabel={taskA11yLabel(headline, priority)}>
+                <PriorityMark priority={priority} />{headline}
+              </Txt>
               <RoutineClockText run={run} paused={paused} timed={timed} />
             </View>
           )}
@@ -367,7 +375,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
               <View key={habit.id} style={styles.continueRow}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`${habit.name} 뒤에 이어붙이기`}
+                  accessibilityLabel={taskA11yLabel(`${habit.name} 뒤에 이어붙이기`, habitPriority(meta[habit.id]))}
                   onPress={() => {
                     setContinuing(false);
                     if (appendRoutineRun(habit.id, longBreakRule)) haptic.success();
@@ -375,7 +383,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
                   style={({ pressed }) => [styles.continueMain, pressed && { backgroundColor: colors.surfaceMuted }]}>
                   <Icon name={isQueued ? 'check' : 'plus'} size={18} color={isQueued ? colors.textFaint : colors.textMuted} />
                   <View style={styles.continueText}>
-                    <Txt variant="body" numberOfLines={1}>{habit.name}</Txt>
+                    <Txt variant="body" numberOfLines={1}><PriorityMark priority={habitPriority(meta[habit.id])} />{habit.name}</Txt>
                     <Txt variant="small" tone="muted" numberOfLines={1}>
                       {isQueued ? detail : (detail ? `뒤에 이어붙이기 · ${detail}` : '뒤에 이어붙이기')}
                     </Txt>
@@ -624,7 +632,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
             <View key={habit.id} style={styles.continueRow}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={following > 0 ? `${habit.name}부터 이어서 시작` : `${habit.name} 시작`}
+                accessibilityLabel={taskA11yLabel(following > 0 ? `${habit.name}부터 이어서 시작` : `${habit.name} 시작`, habitPriority(meta[habit.id]))}
                 onPress={() => {
                   setChoosing(false);
                   if (startRoutineRun(habit.id, longBreakRule)) haptic.success();
@@ -632,7 +640,7 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
                 style={({ pressed }) => [styles.continueMain, pressed && { backgroundColor: colors.surfaceMuted }]}>
                 <Icon name="play" size={18} color={colors.textMuted} />
                 <View style={styles.continueText}>
-                  <Txt variant="body" numberOfLines={1}>{habit.name}</Txt>
+                  <Txt variant="body" numberOfLines={1}><PriorityMark priority={habitPriority(meta[habit.id])} />{habit.name}</Txt>
                   {detail ? <Txt variant="small" tone="muted" numberOfLines={1}>{detail}</Txt> : null}
                 </View>
               </Pressable>

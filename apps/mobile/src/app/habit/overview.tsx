@@ -7,6 +7,9 @@ import { requireHabitHistory, useHabitActions, useHabitDetails, useHabits } from
 import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
 import { type DayState, dayState, earliestStart, logsByDate, outsideHabit, weekDates } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
+import { habitPriority } from '@/features/habits/priority';
+import { taskA11yLabel } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitDisplayOrder } from '@/features/habits/layout';
 import type { StartOfWeek } from '@/features/settings/prefs';
@@ -78,15 +81,16 @@ const WeekRow = memo(function WeekRow({ habit, logs, days, todayKey, onToggle }:
 }) {
   const { colors } = useTheme();
   const byDate = useMemo(() => logsByDate(logs), [logs]);
+  const priority = habitPriority(useHabitMetaMap()[habit.id]);
   const fills = cellColors(colors);
   const now = useMemo(() => Temporal.PlainDate.from(todayKey), [todayKey]);
   return (
     <View style={styles.weekRow}>
       <Pressable
-        accessibilityRole="button" accessibilityLabel={habit.name + ' 자세히 보기'}
+        accessibilityRole="button" accessibilityLabel={taskA11yLabel(habit.name + ' 자세히 보기', priority)}
         onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })}
         style={({ pressed }) => [styles.weekName, pressed && { opacity: 0.65 }]}>
-        <Txt variant="smallStrong" numberOfLines={1} style={{ flex: 1 }}>{habit.name}</Txt>
+        <Txt variant="smallStrong" numberOfLines={1} style={{ flex: 1 }}><PriorityMark priority={priority} />{habit.name}</Txt>
       </Pressable>
       <View style={styles.weekCells}>
         {days.map((date) => {
@@ -129,6 +133,7 @@ const MiniMonth = memo(function MiniMonth({ habit, logs, cells, weekdays, todayK
 }) {
   const { colors } = useTheme();
   const byDate = useMemo(() => logsByDate(logs), [logs]);
+  const priority = habitPriority(useHabitMetaMap()[habit.id]);
   const fills = cellColors(colors);
   const now = useMemo(() => Temporal.PlainDate.from(todayKey), [todayKey]);
   const { days, met } = useMemo(() => {
@@ -154,12 +159,12 @@ const MiniMonth = memo(function MiniMonth({ habit, logs, cells, weekdays, todayK
   });
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel={`${habit.name}, ${met}일 달성, 자세히 보기`}
+      accessibilityRole="button" accessibilityLabel={taskA11yLabel(`${habit.name}, ${met}일 달성, 자세히 보기`, priority)}
       onPress={() => router.push({ pathname: '/habit/[id]', params: { id: habit.id } })}
       style={({ pressed }) => [width, pressed && { opacity: 0.7 }]}>
       <Card style={styles.miniCard}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Txt variant="smallStrong" numberOfLines={1} style={{ flex: 1 }}>{habit.name}</Txt>
+          <Txt variant="smallStrong" numberOfLines={1} style={{ flex: 1 }}><PriorityMark priority={priority} />{habit.name}</Txt>
           <Txt variant="caption" tone="faint" tabular>{met}일</Txt>
         </View>
         <View importantForAccessibility="no-hide-descendants">

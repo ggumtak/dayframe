@@ -7,20 +7,25 @@ import { useFocusStatus, useStartTaskFocus } from '@/features/focus/runtime';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { formatDurationMinutes, formatMinutes, type PlainDate, weekdayName } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import type { Task } from '@/lib/shared';
+import { taskA11yLabel } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
+import type { Priority, Task } from '@/lib/shared';
 import { radius, space, useTheme } from '@/theme';
 
-function Shortcut({ label, icon, detail, onPress }: {
-  label: string; icon: IconName; detail: string; onPress: () => void;
+type Highlight = { name: string; priority: Priority };
+
+function Shortcut({ label, icon, detail, onPress, highlight }: {
+  highlight?: Highlight; label: string; icon: IconName; detail: string; onPress: () => void;
 }) {
   const { colors } = useTheme();
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={detail}
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={highlight ? detail + ', ' + taskA11yLabel(highlight.name, highlight.priority) : detail}
       style={({ pressed }) => [styles.shortcut, { borderColor: colors.border, opacity: pressed ? 0.62 : 1 }]}>
       <Icon name={icon} size={19} color={colors.textMuted} />
       <View style={styles.copy}>
         <Txt variant="bodyStrong">{label}</Txt>
         <Txt variant="small" tone="muted">{detail}</Txt>
+        {highlight ? <Txt variant="smallStrong" numberOfLines={2}><PriorityMark priority={highlight.priority} />{highlight.name}</Txt> : null}
       </View>
       <Icon name="chevron-right" size={17} color={colors.textFaint} />
     </Pressable>
@@ -29,9 +34,9 @@ function Shortcut({ label, icon, detail, onPress }: {
 
 /** Opened on demand. Task totals are separate from habits even in the combined list. */
 export function DayPanel({
-  day, offset, done, remaining, pendingHabits, next, undated, previews, overdue, estimate, close, plan,
+  day, offset, done, remaining, pendingHabits, highlight, next, undated, previews, overdue, estimate, close, plan,
 }: {
-  day: PlainDate; offset: number; done: number; remaining: number; pendingHabits: number; next: Task | null;
+  day: PlainDate; offset: number; done: number; remaining: number; pendingHabits: number; highlight?: Highlight; next: Task | null;
   undated: number; previews: number; overdue: number; estimate: number; close: () => void; plan: () => void;
 }) {
   const { colors } = useTheme();
@@ -91,7 +96,7 @@ export function DayPanel({
           onPress={run(() => router.navigate('/focus'))} />
       ) : null}
       {today && pendingHabits > 0 ? (
-        <Shortcut icon="repeat" label="남은 습관 보기" detail={'오늘 남은 ' + pendingHabits + '개 · 차례로 시작하기'}
+        <Shortcut icon="repeat" label="남은 습관 보기" highlight={highlight} detail={'오늘 남은 ' + pendingHabits + '개 · 차례로 시작하기'}
           onPress={run(at => router.navigate({ pathname: '/habits', params: { remaining: '1', at } }))} />
       ) : null}
       {offset <= 0 ? (

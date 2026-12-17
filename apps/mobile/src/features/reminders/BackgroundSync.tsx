@@ -11,6 +11,7 @@ import { type DayKind, dayKindOn, shiftDate } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import { useRewriteStatus } from '@/features/diary/rewriteStore';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { habitPriority } from '@/features/habits/priority';
 import { habitDisplayOrder } from '@/features/habits/layout';
 import { habitDayStatus, type HabitSchedule, scheduledOn, showsToday } from '@/features/habits/schedule';
 import { useDoneToday, useProjects, useTaskIndex, useTasks } from '@/data/tasks';
@@ -181,7 +182,7 @@ export function BackgroundSync() {
       const log = logs.find((item) => item.log_date === date);
       const figures = habitFigures(habit, logs, date, log);
       const status = habitDayStatus(habit, habitMeta[habit.id], log, date, kindOf(date));
-      if (showsToday(status)) nextWidgetHabits.push(figures);
+      if (showsToday(status)) nextWidgetHabits.push({ ...figures, priority: habitPriority(habitMeta[habit.id]) });
 
       const time = overrides.habits[habit.id];
       if (time) {

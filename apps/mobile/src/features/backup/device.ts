@@ -92,6 +92,7 @@ function habit(v: Json) {
   const fields = {
     ...pick(v, ['after', 'emoji', 'color', 'quote']),
     timeOfDay: text(v.timeOfDay) && ['morning', 'afternoon', 'evening', 'anytime'].includes(v.timeOfDay) ? v.timeOfDay : undefined,
+    priority: v.priority === 1 || v.priority === 2 || v.priority === 3 || v.priority === 4 ? v.priority : undefined,
     days: normalizeHabitDays(v.days), weekdays: normalizeWeekdays(v.weekdays),
     minutes: typeof v.minutes === 'number' && v.minutes > 0 && v.minutes <= 480 ? v.minutes : undefined,
     pomodoro: step ? { ...step, subjects: step.subjects?.map(subject) } : undefined,

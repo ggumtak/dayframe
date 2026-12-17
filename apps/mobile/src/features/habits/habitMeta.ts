@@ -1,6 +1,7 @@
 import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
+import type { Priority } from '@/lib/shared';
 import type { IconName } from '@/components/ui';
 import { type HabitDays, withoutHabitDay } from '@/features/dayType/model';
 import { setHabitReminder } from '@/features/reminders/overrides';
@@ -23,6 +24,7 @@ export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
  * `{ timeOfDay }` objects saved by earlier versions still read as they are.
  */
 export interface HabitMeta {
+  priority?: Priority;
   timeOfDay?: HabitTimeOfDay;
   after?: string;
   /** The day kind(s) it belongs to: absent = every day, single DayKind, or array of DayKinds. */

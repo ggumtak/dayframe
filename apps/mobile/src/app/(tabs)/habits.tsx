@@ -54,6 +54,9 @@ import { RotationSheet } from '@/features/routineRun/RotationSheet';
 import { routineRunsAvailable, startRotationRun } from '@/features/routineRun/run';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { toggleSelectAll, toggleSelected } from '@/features/tasks/batchUndo';
+import { habitPriority } from '@/features/habits/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
+import { priorityLabel, priorityShortcut, taskA11yLabel } from '@/features/tasks/priority';
 import { syncHabitsInTodayOrder } from '@/features/tasks/todayOrder';
 import { todayOrder } from '@/features/tasks/todayOrderStore';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -658,6 +661,17 @@ export default function Habits() {
 
       const habit = cursor.focusedItem;
       if (habit) {
+        const priority = prefs.singleKeyShortcuts && priorityShortcut(event);
+        if (priority) {
+          if (event.repeat) return true;
+          const previous = habitMeta[habit.id]?.priority;
+          haptic.tap();
+          setHabitMeta(habit.id, { priority });
+          showToast(`우선순위를 ‘${priorityLabel(priority)}’으로 바꿨습니다.`, {
+            actionLabel: '실행 취소', onAction: () => setHabitMeta(habit.id, { priority: previous }),
+          });
+          return true;
+        }
         if (matchesCombo(event, 'space') || matchesCombo(event, 'x')) {
           if (!event.repeat) {
             const date = habitDateFor(habit);
@@ -784,7 +798,7 @@ export default function Habits() {
             onScrollBeginDrag={onScrollBeginDrag}
             onLayout={onLayout}
             onContentSizeChange={onContentSizeChange}
-            contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, paddingBottom: selecting ? 180 : FAB_CLEARANCE, gap: space.md, flexGrow: 1 }}
+            contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, paddingBottom: selecting ? 230 : FAB_CLEARANCE, gap: space.md, flexGrow: 1 }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} enabled={scrollEnabled} tintColor={colors.accent} colors={[colors.accent]} />}>
             <HabitHistoryRetry details={details} />
             {dayKinds.length > 0 ? (
@@ -1219,7 +1233,7 @@ export default function Habits() {
                         key={habit.id}
                         accessibilityRole="checkbox"
                         accessibilityState={{ checked: isSelected }}
-                        accessibilityLabel={detail ? `${habit.name}, ${detail}` : habit.name}
+                        accessibilityLabel={taskA11yLabel(detail ? `${habit.name}, ${detail}` : habit.name, habitPriority(habitMeta[habit.id]))}
                         onPress={() => {
                           haptic.tap();
                           toggleHabitSelect(habit);
@@ -1235,7 +1249,7 @@ export default function Habits() {
                           },
                         ]}>
                         <SelectBox selected={isSelected} size={22} />
-                        <Txt variant="body" numberOfLines={1} style={styles.selectableLabel}>{habit.name}</Txt>
+                        <Txt variant="body" numberOfLines={1} style={styles.selectableLabel}><PriorityMark priority={habitPriority(habitMeta[habit.id])} />{habit.name}</Txt>
                         {detail ? (
                           <Txt variant="small" tone="muted" numberOfLines={1} style={styles.selectableDetail}>{detail}</Txt>
                         ) : null}
@@ -1261,6 +1275,8 @@ export default function Habits() {
                         key={habit.id}
                         icon={rowIcon}
                         label={habit.name}
+                        labelPrefix={<PriorityMark priority={habitPriority(habitMeta[habit.id])} />}
+                        labelA11y={taskA11yLabel(habit.name, habitPriority(habitMeta[habit.id]))}
                         detail={[
                           dayTag,
                           sharedNames.has(habit.id) ? startDateLabel(habit.start_date, Number(todayKey.slice(0, 4))) : '',
@@ -1300,7 +1316,7 @@ export default function Habits() {
                           key={habit.id}
                           accessibilityRole="checkbox"
                           accessibilityState={{ checked: isSelected }}
-                          accessibilityLabel={`${habit.name}, ${detail}`}
+                          accessibilityLabel={taskA11yLabel(`${habit.name}, ${detail}`, habitPriority(habitMeta[habit.id]))}
                           onPress={() => {
                             haptic.tap();
                             toggleHabitSelect(habit);
@@ -1316,7 +1332,7 @@ export default function Habits() {
                             },
                           ]}>
                           <SelectBox selected={isSelected} size={22} />
-                          <Txt variant="body" numberOfLines={1} style={styles.selectableLabel}>{habit.name}</Txt>
+                          <Txt variant="body" numberOfLines={1} style={styles.selectableLabel}><PriorityMark priority={habitPriority(habitMeta[habit.id])} />{habit.name}</Txt>
                           <Txt variant="small" tone="muted" numberOfLines={1} style={styles.selectableDetail}>{detail}</Txt>
                         </Pressable>
                       );
@@ -1327,6 +1343,8 @@ export default function Habits() {
                     {archived.map((habit) => (
                       <Row
                         key={habit.id} icon="archive" label={habit.name}
+                        labelPrefix={<PriorityMark priority={habitPriority(habitMeta[habit.id])} />}
+                        labelA11y={taskA11yLabel(habit.name, habitPriority(habitMeta[habit.id]))}
                         detail={(habit.cadence === 'daily' ? '매일 ' : '매주 ') + habit.target_count + '회'}
                         trailing={(
                           <Pressable

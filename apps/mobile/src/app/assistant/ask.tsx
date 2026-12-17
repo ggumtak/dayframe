@@ -136,6 +136,7 @@ import {
   useHabitMetaMap,
 } from '@/features/habits/habitMeta';
 import { habitOrder } from '@/features/habits/habitOrder';
+import { habitPriority } from '@/features/habits/priority';
 import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdayOrder, weekdayShortName, weekdaysLabel } from '@/features/habits/schedule';
 import { sortInsights } from '@/features/insights/model';
@@ -887,7 +888,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
         cadence, afterLabel, timeLabel, daysLabel, weekdaysText, pomodoroText, minutesText, appText, quoteText, reminder,
         taken ? '같은 이름의 습관 있음' : null,
       ].filter(Boolean).join(' · '),
-      priority: null,
+      priority: action.priority,
       subtasks: [],
       danger: false,
     };
@@ -935,7 +936,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     return {
       title: existing?.name ?? action.title ?? '습관',
       detail: parts.length ? parts.join(' · ') : null,
-      priority: null,
+      priority: action.priority,
       subtasks: [],
       danger: false,
     };
@@ -2756,6 +2757,7 @@ export default function AskAssistant() {
             const normalizedDays = normalizeHabitDays(action.habitDays, activeIds);
             if (normalizedDays) metaPatch.days = normalizedDays;
           }
+          if (action.priority !== null) metaPatch.priority = action.priority;
           if (Array.isArray(action.habitWeekdays)) {
             const normalized = normalizeWeekdays(action.habitWeekdays);
             if (normalized) metaPatch.weekdays = normalized;
@@ -2880,6 +2882,10 @@ export default function AskAssistant() {
             }
           }
 
+          if (action.priority !== null) {
+            metaPatch.priority = action.priority;
+            hasMetaChange = true;
+          }
           if (action.habitWeekdays === 'clear') {
             metaPatch.weekdays = undefined;
             hasMetaChange = true;
@@ -3634,6 +3640,7 @@ export default function AskAssistant() {
         timeOfDay: timeGroup,
         afterName,
         days: meta?.days ?? null,
+        priority: habitPriority(meta),
         weekdays: formatHabitWeekdaysForPrompt(meta?.weekdays, livePrefs.startOfWeek),
         minutes: meta?.minutes ?? null,
         archived: !!habit.archived_at,

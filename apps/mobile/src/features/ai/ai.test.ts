@@ -1405,10 +1405,10 @@ test('user messages carry now, the data and the owner\'s text inside tags', () =
   assert.match(command, /^지금: 2026-11-24/);
   assert.match(command, /<lists>업무, 개인<\/lists>/);
   assert.match(command, /id=t1 \| title=보고서 \| due=2026-11-24 10:00 \| duration=60 \| priority=1 \| list=업무 \| reminder=15m/);
-  assert.match(command, /id=h1 \| name=물 마시기 \| cadence=daily \| target=8 \| reminder=08:00/);
+  assert.match(command, /id=h1 \| name=물 마시기 \| cadence=daily \| target=8 \| priority=4 \| reminder=08:00/);
   assert.match(
     command,
-    /id=h2 \| name=이불 빨래 \| cadence=weekly \| target=1 \| time=morning \| after=기상 후 \| days=rest \| weekdays=월·화 \| minutes=30 \| started=2026-11-01 \| archived=true/,
+    /id=h2 \| name=이불 빨래 \| cadence=weekly \| target=1 \| priority=4 \| time=morning \| after=기상 후 \| days=rest \| weekdays=월·화 \| minutes=30 \| started=2026-11-01 \| archived=true/,
   );
   assert.equal(command.match(/<\/request>/g)!.length, 1);
 
@@ -1933,7 +1933,7 @@ test('commandUser renders rich habit metadata (app package, reminder, interleave
     habits: [
       {
         id: 'h1',
-        name: '일본어 단어',
+        name: '일본어 단어', priority: 2,
         cadence: 'daily',
         target: 1,
         reminderTime: '08:15',
@@ -1963,7 +1963,7 @@ test('commandUser renders rich habit metadata (app package, reminder, interleave
     recentInsights: insights,
   });
 
-  assert.match(prompt, /id=h1 \| name=일본어 단어 \| cadence=daily \| target=1 \| time=morning \| days=work \| minutes=30 \| pomodoro=25\/5\(단어 15m · 듣기 15m\) \| app=AnkiDroid \(com\.ichi2\.anki\) \| emoji=🇯🇵 \| quote=매일 조금씩 \| today=open\(0\/1\) \| reminder=08:15/);
+  assert.match(prompt, /id=h1 \| name=일본어 단어 \| cadence=daily \| target=1 \| priority=2 \| time=morning \| days=work \| minutes=30 \| pomodoro=25\/5\(단어 15m · 듣기 15m\) \| app=AnkiDroid \(com\.ichi2\.anki\) \| emoji=🇯🇵 \| quote=매일 조금씩 \| today=open\(0\/1\) \| reminder=08:15/);
   assert.match(prompt, /<settings>theme_mode=dark \| focus_minutes=25 \| reminders_briefing_hour=none<\/settings>/);
   assert.match(prompt, /<rotations>\nid=rot-1 \| name=저녁 교차 학습 \| 일본어 25m · 독서 25m · 휴식 5m · 2사이클\n<\/rotations>/);
   assert.match(prompt, /<insights>\n\[insight,pinned\] 깨달음 1/);
@@ -2194,4 +2194,17 @@ test('mistake summaries keep a single unnumbered short line, including when the 
     { id: 'b', summary: '1. ' + '가'.repeat(38) + '🌙길다' },
   ] }, ['a', 'b']);
   assert.deepEqual(result?.items.map(item => item.summary), ['자료를 늦게 보냈다.', '가'.repeat(38) + '🌙…']);
+});
+
+test('habit priorities use task command values and edits require a preview', () => {
+  const ctx = { listNames: [], taskIds: [], habitIds: ['h1'], today: TODAY };
+  const result = parseCommandReply({
+    intent: 'apply', reply: '습관 우선순위 변경', actions: [
+      { kind: 'add_habit', title: '달리기', priority: '1' },
+      { kind: 'update_habit', target_id: 'h1', params: [{ key: 'priority', value: '4' }] },
+      { kind: 'update_habit', habit_id: 'h1', priority: '5' },
+    ],
+  }, ctx);
+  assert.deepEqual(result?.actions.map(action => action.priority), [1, 4]);
+  assert.equal(result?.autoAdd, undefined);
 });

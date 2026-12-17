@@ -20,18 +20,22 @@ import {
   formatHabitSetBadge, getHabitSetProgress, habitPlannedTotalSets, useTodayPomodoroProgress,
 } from '@/features/routineRun/pomodoroProgress';
 import { routineRunsAvailable, startSingleRoutineRun } from '@/features/routineRun/run';
+import { priorityShortcut, taskA11yLabel } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
+import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { logicalToday, type PlainDate, Temporal, weekdayName, weekStart } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import type { Habit, HabitLog, HabitLogStatus, HabitStats } from '@/lib/shared';
+import type { Habit, HabitLog, HabitLogStatus, HabitStats, Priority } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { radius, space, useMotion, useTheme } from '@/theme';
+import { priorityTone, radius, space, useMotion, useTheme } from '@/theme';
 
 import { WAKE } from './chain';
 import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn } from './checkIn';
 import { habitLook, startDateLabel } from './display';
 import { dayMet, dayState, dayTarget, logsByDate, outsideHabit, periodProgress, weekDates } from './goal';
-import { getHabitMetaMap, type HabitMeta } from './habitMeta';
+import { getHabitMetaMap, type HabitMeta, setHabitMeta, useHabitMetaMap } from './habitMeta';
+import { habitPriority } from './priority';
 import { weekdaysLabel } from './schedule';
 
 const SIZE = 52;
@@ -74,7 +78,7 @@ function HabitAdjustSheetBody({
 }) {
   const { colors } = useTheme();
   const { sheetDuration } = useMotion();
-  const { dayStartHour } = usePersonalPrefs();
+  const { dayStartHour, singleKeyShortcuts } = usePersonalPrefs();
   const focusPrefs = useFocusPrefs();
   const longBreakRule = useMemo<LongBreakRule>(() => ({
     focusMinutes: focusPrefs.focusMinutes,
@@ -88,6 +92,11 @@ function HabitAdjustSheetBody({
     focusPrefs.roundsBeforeLongBreak,
   ]);
   const reminderOverrides = useReminderOverrides();
+  const priority = habitPriority(useHabitMetaMap()[habit.id]);
+  const changePriority = (priority: Priority) => {
+    setHabitMeta(habit.id, { priority });
+    onClose();
+  };
   const actions = useHabitActions();
 
   const requestDelete = () => {
@@ -164,6 +173,11 @@ function HabitAdjustSheetBody({
       if (event.editing) return false;
       if (matchesCombo(event, 'escape')) {
         if (!event.repeat) onClose();
+        return true;
+      }
+      const nextPriority = singleKeyShortcuts && priorityShortcut(event);
+      if (nextPriority) {
+        if (!event.repeat) changePriority(nextPriority);
         return true;
       }
       if (matchesCombo(event, '1') || matchesCombo(event, 's')) {
@@ -253,6 +267,7 @@ function HabitAdjustSheetBody({
         </View>
       ) : null}
 
+      <PriorityPicker value={priority} onChange={changePriority} />
       {showNavigation ? (
         <>
           <Row
@@ -422,10 +437,11 @@ export function HabitAdjustSheet({
 }
 
 /** The check-in button: a ring that fills toward the goal and pops when it is reached. */
-const CheckIn = memo(function CheckIn({ progress, target, missing, done, onPress, onLongPress, label }: {
-  progress: number; target: number; missing?: boolean; done: boolean; onPress: () => void; onLongPress: () => void; label: string;
+const CheckIn = memo(function CheckIn({ priority, progress, target, missing, done, onPress, onLongPress, label }: {
+  priority: Priority; progress: number; target: number; missing?: boolean; done: boolean; onPress: () => void; onLongPress: () => void; label: string;
 }) {
   const { colors } = useTheme();
+  const tone = priorityTone(colors, priority);
   const scale = useSharedValue(1);
   const style = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
   const r = (SIZE - STROKE) / 2;
@@ -446,17 +462,17 @@ const CheckIn = memo(function CheckIn({ progress, target, missing, done, onPress
         <Svg width={SIZE} height={SIZE} style={StyleSheet.absoluteFill}>
           {done || ratio === 0 ? (
             // Done and empty are thin outlines (DESIGN rule 3: the FAB is the only filled accent control).
-            <Circle cx={SIZE / 2} cy={SIZE / 2} r={thinR} stroke={done ? colors.accent : colors.control} strokeWidth={THIN} fill="none" />
+            <Circle cx={SIZE / 2} cy={SIZE / 2} r={thinR} stroke={done ? tone.fill : tone.mark} strokeWidth={THIN} fill={priority === 4 ? 'none' : done ? tone.fill : tone.soft} />
           ) : (
             <>
-              <Circle cx={SIZE / 2} cy={SIZE / 2} r={r} stroke={colors.border} strokeWidth={STROKE} fill="none" />
+              <Circle cx={SIZE / 2} cy={SIZE / 2} r={r} stroke={colors.border} strokeWidth={STROKE} fill={priority === 4 ? 'none' : tone.soft} />
               <Circle
-                cx={SIZE / 2} cy={SIZE / 2} r={r} stroke={colors.accent} strokeWidth={STROKE} fill="none" strokeLinecap="round"
+                cx={SIZE / 2} cy={SIZE / 2} r={r} stroke={tone.fill} strokeWidth={STROKE} fill="none" strokeLinecap="round"
                 strokeDasharray={`${circumference * ratio} ${circumference}`} transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`} />
             </>
           )}
         </Svg>
-        {missing ? <Txt variant="smallStrong" tone="muted">–</Txt> : done ? <Icon name="check" size={24} color={colors.accent} />
+        {missing ? <Txt variant="smallStrong" tone="muted">–</Txt> : done ? <Icon name="check" size={24} color={priority === 4 ? colors.accent : colors.onAccent} />
           : target > 1 ? <Txt variant="smallStrong" tone="muted" tabular>{progress}/{target}</Txt>
             : <Icon name="plus" size={20} color={colors.textMuted} />}
       </Animated.View>
@@ -608,7 +624,7 @@ const HabitWeekStripCard = memo(function HabitWeekStripCard({
     <Pressable
       accessibilityRole={selectable ? 'checkbox' : 'button'}
       accessibilityState={selectable ? { checked: !!selected } : undefined}
-      accessibilityLabel={selectable ? habit.name : habit.name + ' 자세히 보기'}
+      accessibilityLabel={taskA11yLabel(selectable ? habit.name : habit.name + ' 자세히 보기', habitPriority(meta))}
       onPress={openOrToggleSelect}>
       <View
         style={[
@@ -674,6 +690,7 @@ const HabitCardMain = memo(function HabitCardMain({
   const weeklyGoalMet = weekly && progress >= habit.target_count;
   const isMultiDaily = !weekly && habit.target_count > 1;
   const streak = stats?.current_streak ?? 0;
+  const priority = habitPriority(meta);
   const look = habitLook(habit.name, meta);
   const streakText = streak > 1 ? `${streak}${weekly ? '주' : '일'} 연속` : '';
   const isExcused = todayLog?.status === 'skipped' || todayLog?.status === 'frozen';
@@ -758,7 +775,7 @@ const HabitCardMain = memo(function HabitCardMain({
       <Pressable
         accessibilityRole={selectable ? 'checkbox' : 'button'}
         accessibilityState={selectable ? { checked: !!selected } : undefined}
-        accessibilityLabel={selectable ? habit.name : habit.name + ' 자세히 보기'}
+        accessibilityLabel={taskA11yLabel(selectable ? habit.name : habit.name + ' 자세히 보기', habitPriority(meta))}
         onPress={openOrToggleSelect}>
         <View
           style={[
@@ -777,7 +794,7 @@ const HabitCardMain = memo(function HabitCardMain({
                   {look.emoji ? (
                     <Txt accessible={false} importantForAccessibility="no" allowFontScaling={false} style={styles.emoji}>{look.emoji}</Txt>
                   ) : null}
-                  <Txt variant="bodyStrong" numberOfLines={1} style={styles.titleText}>{habit.name}</Txt>
+                  <Txt variant="bodyStrong" numberOfLines={1} style={styles.titleText}><PriorityMark priority={priority} />{habit.name}</Txt>
                 </View>
                 {hasStatusRow ? (
                   <View style={[styles.statusRow, indented && styles.indented]}>
@@ -839,9 +856,9 @@ const HabitCardMain = memo(function HabitCardMain({
                   <Icon name="play" size={12} color={done ? colors.textFaint : colors.accentText} />
                 </Pressable>
                 <CheckIn
-                  missing={missing} progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
+                  priority={priority} missing={missing} progress={todayCount} target={dayTarget(habit)} done={done} onPress={checkIn}
                   onLongPress={openMenuLongPress}
-                  label={checkInLabel(habit, done, weeklyGoalMet)} />
+                  label={taskA11yLabel(checkInLabel(habit, done, weeklyGoalMet), priority)} />
               </View>
             )}
           </View>

@@ -1,11 +1,11 @@
-import { memo, useMemo } from 'react';
+import { memo, type ReactNode, useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Icon, SectionCard, Txt } from '@/components/ui';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { compactTaskSection } from '@/features/today/compactTaskSection';
 import { haptic } from '@/lib/haptics';
-import type { Task } from '@/lib/shared';
+import type { Habit, Task } from '@/lib/shared';
 import { CARD_GAP, space, useTheme } from '@/theme';
 
 import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel } from './TaskList';
@@ -19,9 +19,10 @@ import { dayQuickAddDefaults, INBOX_GROUP, type TodayGroup } from './todayList';
  */
 const GroupSection = memo(function GroupSection({
   group, model, folded, selectedIds, onToggleSelect, focusedTaskId, todayIso, dayIso, isToday = true, hideDate,
-  onOrderChange, badge, condensed = false,
+  onOrderChange, badge, condensed = false, renderHabits,
 }: {
   group: TodayGroup;
+  renderHabits?: TodayGroupsProps['renderHabits'];
   condensed?: boolean;
   badge?: import('@/features/tasks/todayList').TodayBadge | null;
   model: TaskListModel;
@@ -38,7 +39,7 @@ const GroupSection = memo(function GroupSection({
   const { colors } = useTheme();
   const quickAdd = useQuickAdd();
   const name = group.title ?? (group.projectId ? model.projectNames.get(group.projectId) ?? '목록' : '미분류');
-  const count = group.overdue.length + group.due.length;
+  const count = group.overdue.length + group.due.length + (group.habits?.length ?? 0);
   const hiddenOverdue = folded && !group.danger ? group.overdue.length : 0;
   // One run of rows (overdue first) so the hairlines between them stay continuous; the 오늘 row shows the date itself.
   const rows = useMemo(() => [...group.overdue, ...group.due], [group.overdue, group.due]);
@@ -91,17 +92,19 @@ const GroupSection = memo(function GroupSection({
 
   return (
     <SectionCard header={header} folded={folded} style={condensed && compactTaskSection}>
-      {folded ? null : (
+      {folded || !rows.length ? null : (
         <TaskRows
           model={model} tasks={rows} hideDate={hideDate} hideProject={!!group.hideProject} onOrderChange={onOrderChange} variant="today"
           selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId} badge={badge} />
       )}
+      {!folded && group.habits ? renderHabits?.(group.habits, !!rows.length) : null}
     </SectionCard>
   );
 });
 
 interface TodayGroupsProps {
   groups: TodayGroup[];
+  renderHabits?: (habits: Habit[], afterTasks: boolean) => ReactNode;
   condensed?: boolean;
   selectedIds: Set<string> | null;
   onToggleSelect: (task: Task) => void;
@@ -119,14 +122,14 @@ interface TodayGroupsProps {
 }
 
 function TodayGroupsContent({
-  groups, model, selectedIds, onToggleSelect, focusedTaskId, todayIso, dayIso, isToday, hideDate, onOrderChange, badge, condensed,
+  groups, model, selectedIds, onToggleSelect, focusedTaskId, todayIso, dayIso, isToday, hideDate, onOrderChange, badge, condensed, renderHabits,
 }: Omit<TodayGroupsProps, 'onStartSelect' | 'model'> & { model: TaskListModel }) {
   const folded = useTodayFoldedGroups(todayIso);
   return (
     <View style={[styles.list, condensed && styles.condensedList]}>
       {groups.map((group) => (
         <GroupSection
-          key={group.key} group={group} model={model} folded={!selectedIds && folded.has(group.key)}
+          key={group.key} group={group} renderHabits={renderHabits} model={model} folded={!selectedIds && folded.has(group.key)}
           selectedIds={selectedIds} onToggleSelect={onToggleSelect} focusedTaskId={focusedTaskId}
           todayIso={todayIso} dayIso={dayIso} isToday={isToday} hideDate={hideDate}
           onOrderChange={onOrderChange} badge={badge} condensed={condensed} />
@@ -149,7 +152,7 @@ export const TodayGroups = memo(function TodayGroups(props: TodayGroupsProps) {
   if (props.model) {
     return (
       <TodayGroupsContent
-        groups={props.groups} model={props.model} selectedIds={props.selectedIds}
+        groups={props.groups} renderHabits={props.renderHabits} model={props.model} selectedIds={props.selectedIds}
         onToggleSelect={props.onToggleSelect} focusedTaskId={props.focusedTaskId} todayIso={props.todayIso}
         dayIso={props.dayIso} isToday={props.isToday} hideDate={props.hideDate}
         onOrderChange={props.onOrderChange} badge={props.badge} condensed={props.condensed} />

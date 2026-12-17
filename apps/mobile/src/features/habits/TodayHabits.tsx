@@ -21,13 +21,15 @@ import {
 import { routineRunsAvailable, startRoutineRun, startSingleRoutineRun } from '@/features/routineRun/run';
 import type { SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { taskA11yLabel } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { logicalToday } from '@/lib/dates';
 import { gridColumns } from '@/lib/layout';
 import { useLayout } from '@/lib/layoutContext';
 import { haptic } from '@/lib/haptics';
-import type { Habit, HabitLog } from '@/lib/shared';
-import { CARD_INSET, fontFamily, space, type, useTheme } from '@/theme';
+import type { Habit, HabitLog, Priority } from '@/lib/shared';
+import { CARD_INSET, fontFamily, priorityTone, space, type, useTheme } from '@/theme';
 
 import { WAKE } from './chain';
 import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn } from './checkIn';
@@ -36,6 +38,7 @@ import { dayMet, dayTarget } from './goal';
 import { HabitAdjustSheet, showHabitUndoToast } from './HabitCard';
 import { HABIT_TIME_GROUPS, useHabitMetaMap } from './habitMeta';
 import { habitTimeGroup } from './layout';
+import { habitFoldSize, habitPriority } from './priority';
 import { weekdaysLabel } from './schedule';
 
 const SIZE = 40;
@@ -124,30 +127,31 @@ function SwipeActionButton({ icon, label, color, foreground, translation, thresh
  * One habit as a 40 px circle: its emoji (or first letter) inside a ring. A thin `control` ring while nothing is
  * logged, an arc for a partial day, and a check mark once today is complete.
  */
-const HabitCircle = memo(function HabitCircle({ habit, emoji, ratio, settled, weeklyGoalMet, readOnly, onPress, onLongPress }: {
-  habit: Habit; emoji?: string; ratio: number; settled: boolean; weeklyGoalMet: boolean; readOnly: boolean; onPress: () => void;
+const HabitCircle = memo(function HabitCircle({ priority, habit, emoji, ratio, settled, weeklyGoalMet, readOnly, onPress, onLongPress }: {
+  priority: Priority; habit: Habit; emoji?: string; ratio: number; settled: boolean; weeklyGoalMet: boolean; readOnly: boolean; onPress: () => void;
   onLongPress: () => void;
 }) {
   const { colors } = useTheme();
+  const tone = priorityTone(colors, priority);
   const ring = useRowBackground();
   const c = SIZE / 2;
   return (
     <Pressable
       accessibilityRole="checkbox" aria-checked={settled || (ratio > 0 ? 'mixed' : false)}
-      accessibilityLabel={readOnly ? habit.name : checkInLabel(habit, settled, weeklyGoalMet)}
+      accessibilityLabel={taskA11yLabel(readOnly ? habit.name : checkInLabel(habit, settled, weeklyGoalMet), priority)}
       accessibilityState={{ disabled: readOnly }} disabled={readOnly}
       hitSlop={4} onPress={onPress} onLongPress={onLongPress} delayLongPress={350}
       style={({ pressed }) => [styles.habit, { opacity: readOnly ? 0.55 : pressed ? 0.7 : 1 }]}>
       <View style={styles.circle}>
         <Svg width={SIZE} height={SIZE} style={StyleSheet.absoluteFill}>
           {settled ? (
-            <Circle cx={c} cy={c} r={R} fill={colors.accentRamp[0]} stroke={colors.accent} strokeWidth={STROKE} />
+            <Circle cx={c} cy={c} r={R} fill={priority < 4 ? tone.soft : colors.accentRamp[0]} stroke={tone.fill} strokeWidth={STROKE} />
           ) : (
             <>
-              <Circle cx={c} cy={c} r={R} fill="none" stroke={colors.control} strokeWidth={1} />
+              <Circle cx={c} cy={c} r={R} fill={priority < 4 ? tone.soft : 'none'} stroke={priority < 4 && ratio > 0 ? colors.border : tone.mark} strokeWidth={priority < 4 ? STROKE : 1} />
               {ratio > 0 ? (
                 <Circle
-                  cx={c} cy={c} r={R} fill="none" stroke={colors.accent} strokeWidth={STROKE * 1.4} strokeLinecap="round"
+                  cx={c} cy={c} r={R} fill="none" stroke={tone.fill} strokeWidth={STROKE * 1.4} strokeLinecap="round"
                   strokeDasharray={`${LENGTH * Math.min(1, ratio)} ${LENGTH}`} transform={`rotate(-90 ${c} ${c})`} />
               ) : null}
             </>
@@ -162,12 +166,12 @@ const HabitCircle = memo(function HabitCircle({ habit, emoji, ratio, settled, we
         )}
         {settled ? (
           <View pointerEvents="none" accessible={false}
-            style={[styles.check, { backgroundColor: colors.accent, borderColor: ring }]}>
+            style={[styles.check, { backgroundColor: tone.fill, borderColor: ring }]}>
             <Icon name="check" size={10} color={colors.onAccent} />
           </View>
         ) : null}
       </View>
-      <Txt variant="smallStrong" numberOfLines={2} style={styles.habitName}>{habit.name}</Txt>
+      <Txt variant="smallStrong" numberOfLines={2} style={styles.habitName}><PriorityMark priority={priority} />{habit.name}</Txt>
       {weeklyGoalMet ? <Txt variant="caption" tone="muted">주간 달성</Txt> : null}
     </Pressable>
   );
@@ -175,6 +179,7 @@ const HabitCircle = memo(function HabitCircle({ habit, emoji, ratio, settled, we
 
 /** How one habit stands on its day, and what a tap and a hold do to it (TodayHabits, 오늘's mixed list). */
 export interface HabitDay {
+  priority: Priority;
   habit: Habit;
   date: string;
   settled: boolean;
@@ -316,7 +321,7 @@ export function useHabitDays(
       const setRatio = setProgress && setProgress.isPartial ? setProgress.completedSets / setProgress.totalSets : 0;
 
       map.set(habit.id, {
-        habit, date, settled, emoji, todayCount, ratio: Math.max(countRatio, setRatio),
+        priority: habitPriority(meta), habit, date, settled, emoji, todayCount, ratio: Math.max(countRatio, setRatio),
         goalLabel,
         metaLabel, essentialMeta: [extraSetMeta, twinPart].filter(Boolean).join(' · '),
         countLabel: [metaLabel, goalLabel].filter(Boolean).join(' · '),
@@ -370,6 +375,7 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
   ]);
   const { dragging, pressBlocked } = useSortableRow();
   const { habit, settled, todayCount, ratio, readOnly, goalLabel } = day;
+  const tone = priorityTone(colors, day.priority);
   const metaLabel = compact && (settled || cue === '진행 중') ? day.essentialMeta : day.metaLabel;
   const showPartial = !settled && !readOnly && ratio > 0;
   const checked = settled ? true : todayCount > 0 ? 'mixed' : false;
@@ -458,7 +464,7 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
       {cue ? <View pointerEvents="none" style={[styles.cueRail, { backgroundColor: colors.accent }]} /> : null}
       <Pressable
         accessibilityRole="checkbox"
-        accessibilityLabel={readOnly ? habit.name : checkInLabel(habit, settled, day.weeklyGoalMet)}
+        accessibilityLabel={taskA11yLabel(readOnly ? habit.name : checkInLabel(habit, settled, day.weeklyGoalMet), day.priority)}
         aria-checked={checked} accessibilityState={{ checked, disabled: readOnly }}
         accessibilityHint={[cue, goalLabel].filter(Boolean).join(' · ') || undefined}
         disabled={readOnly}
@@ -473,17 +479,17 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
             style={[
               styles.listCheckbox,
               settled
-                ? { borderColor: colors.accent, backgroundColor: colors.accent }
+                ? { borderColor: tone.fill, backgroundColor: tone.fill }
                 : showPartial
-                  ? { borderColor: colors.accent, backgroundColor: colors.accentSoft }
-                  : { borderColor: colors.control, backgroundColor: 'transparent' },
+                  ? { borderColor: tone.fill, backgroundColor: day.priority < 4 ? tone.soft : colors.accentSoft }
+                  : { borderColor: tone.mark, backgroundColor: tone.soft },
             ]}>
             {settled ? (
               <Icon name="check" size={14} color={colors.onAccent} />
             ) : showPartial ? (
               <View
                 pointerEvents="none"
-                style={[styles.listCheckFill, { height: partialFillHeight, backgroundColor: colors.accent }]}
+                style={[styles.listCheckFill, { height: partialFillHeight, backgroundColor: tone.fill }]}
               />
             ) : null}
           </View>
@@ -498,7 +504,7 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
         ]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${habit.name} 자세히 보기`}
+          accessibilityLabel={taskA11yLabel(`${habit.name} 자세히 보기`, day.priority)}
           onPressIn={() => closeOtherOpenSwipe(swipeToken)}
           onPress={() => {
             if (pressBlocked()) return;
@@ -527,7 +533,7 @@ export const HabitListRow = memo(function HabitListRow({ day, isLast, hairlineAb
                     cue && styles.cueTitle,
                     settled && { textDecorationLine: 'line-through' },
                   ]}>
-                  {habit.name}
+                  <PriorityMark priority={day.priority} muted={settled} />{habit.name}
                 </Text>
               </View>
               {goalLabel ? (
@@ -676,14 +682,15 @@ export const TodayHabits = memo(function TodayHabits({ habits, details, dates, a
   const shown = habits.map((habit) => days.get(habit.id)).filter((day): day is HabitDay => !!day);
   const doneCount = shown.filter((day) => day.settled).length;
   const goalCount = shown.filter((day) => day.settled || !day.weeklyGoalMet).length;
-  const hidden = shown.length - columns;
-  const visible = asList || expanded ? shown : shown.slice(0, columns);
+  const foldSize = habitFoldSize(shown, columns);
+  const hidden = shown.length - foldSize;
+  const visible = asList || expanded ? shown : shown.slice(0, foldSize);
   const rows = visible.map((day, index) => asList ? (
     <HabitListRow
       key={day.habit.id} day={day} isLast={index === shown.length - 1} hairlineAbove={index === 0 && afterTasks} />
   ) : (
     <View key={day.habit.id} style={{ width: `${100 / columns}%` }}>
-      <HabitCircle habit={day.habit} emoji={habitLook(day.habit.name, habitMeta[day.habit.id]).emoji}
+      <HabitCircle priority={day.priority} habit={day.habit} emoji={habitLook(day.habit.name, habitMeta[day.habit.id]).emoji}
         ratio={day.ratio} settled={day.settled} weeklyGoalMet={day.weeklyGoalMet} readOnly={day.readOnly}
         onPress={day.press} onLongPress={day.adjust} />
     </View>
