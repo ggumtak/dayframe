@@ -17,6 +17,7 @@ import { isAccentId, MODE_LABELS } from '../settings/palettes.ts';
 import { joinPreference, splitPreference } from '../settings/preferenceFields.ts';
 import { normalizePersonalPrefs } from '../settings/prefs.ts';
 import { isTabName, normalizeTabBar } from '../settings/tabBar.ts';
+import { exportWorkouts, importWorkout, isWorkoutKey, readWorkout, type WorkoutBook } from '../workout/state.ts';
 import { exportSkin, importSkin, isSkinKey, readSkin, type SkinBook } from '../skin/state.ts';
 import { askChatKey, diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, same, weeklyMemoKey } from '../sync/records.ts';
 import { parseDismissedCompletions } from '../tasks/dismissedCompletionsModel.ts';
@@ -56,6 +57,7 @@ const preferences: Record<string, (row: Row) => object> = {
   'dayframe-personal-prefs-v1': normalizePersonalPrefs,
   'dayframe-tab-bar-v1': v => ({
     ...normalizeTabBar({ order: v.order, hidden: v.hidden }),
+    workoutHidden: typeof v.workoutHidden === 'boolean' ? v.workoutHidden : undefined,
     skinHidden: typeof v.skinHidden === 'boolean' ? v.skinHidden : undefined,
     growthHidden: typeof v.growthHidden === 'boolean' ? v.growthHidden : undefined,
   }),
@@ -214,6 +216,10 @@ function sanitize(key: string, raw: string): string | null | undefined {
 export function sanitizeDevice(device: Device): Device {
   const kept: Device = {};
   for (const [key, raw] of Object.entries(device)) {
+    if (isWorkoutKey(key)) {
+      kept[key] = JSON.stringify(readWorkout(key, JSON.parse(raw)));
+      continue;
+    }
     if (isSkinKey(key)) {
       kept[key] = JSON.stringify(readSkin(key, JSON.parse(raw)));
       continue;
@@ -333,6 +339,12 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     }
   }
   for (const [key, raw] of Object.entries(clean)) {
+    if (isWorkoutKey(key)) {
+      const book: WorkoutBook = current[key] ? importWorkout(new Map(), key, current[key]) : new Map();
+      const updated = importWorkout(book, key, raw);
+      if (updated !== book) writes[key] = exportWorkouts(updated)[key];
+      continue;
+    }
     if (isSkinKey(key)) {
       const book: SkinBook = current[key] ? importSkin(new Map(), key, current[key]) : new Map();
       const updated = importSkin(book, key, raw);

@@ -1,0 +1,115 @@
+import { type ReactNode, useRef } from 'react';
+import { Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from 'react-native';
+
+import { SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
+import { Button, Card, Icon, IconButton, type IconName, Txt } from '@/components/ui';
+import { CARD_GAP, CARD_INSET, radius, type, useTheme } from '@/theme';
+
+import { type Lift, validKg, validReps, weight } from './model';
+
+export const styles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  wrap: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+  fill: { flex: 1, minWidth: 0 },
+  stack: { gap: 8 },
+  pad: { padding: CARD_INSET, gap: CARD_GAP, paddingBottom: 36 },
+  action: { minWidth: 44, minHeight: 44, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
+  input: { ...type.heading, minHeight: 50, paddingHorizontal: 8, paddingVertical: 6, borderRadius: radius.md },
+  line: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 6 },
+});
+
+export function Action({ icon, label, run, danger }: { icon: IconName; label: string; run: () => void; danger?: boolean }) {
+  const { colors } = useTheme();
+  return <IconButton name={icon} label={label} color={danger ? colors.danger : colors.textMuted} style={styles.action} onPress={run} />;
+}
+
+export function Link({ text, label, run, danger }: { text: string; label?: string; run: () => void; danger?: boolean }) {
+  return <Pressable style={styles.action} accessibilityRole="button" accessibilityLabel={label ?? text} onPress={run}>
+    <Txt variant="bodyStrong" tone={danger ? 'danger' : 'accent'}>{text}</Txt>
+  </Pressable>;
+}
+
+export function Input({ label, value, change, numeric, focus, auto }: {
+  label: string; value: string; change: (v: string) => void; numeric?: 'kg' | 'int'; focus?: () => void; auto?: boolean;
+}) {
+  const { colors } = useTheme();
+  return <TextInput accessibilityLabel={label} autoFocus={auto} value={value} selectTextOnFocus={!!numeric}
+    keyboardType={numeric === 'kg' ? 'decimal-pad' : numeric ? 'number-pad' : 'default'}
+    onFocus={focus} onChangeText={raw => {
+      const v = numeric === 'kg' ? raw.replace(',', '.') : raw;
+      if (!numeric || (numeric === 'kg' ? validKg(v) : validReps(v))) change(v);
+    }} placeholder={!numeric ? label : numeric === 'kg' ? '맨몸' : '–'} placeholderTextColor={colors.textFaint}
+    style={[styles.input, { textAlign: numeric ? 'center' : 'left', color: colors.text, backgroundColor: colors.surfaceMuted }]} />;
+}
+
+export function LiftFields({ set, edit, focus }: { set: Lift; edit: (s: Lift) => void; focus?: () => void }) {
+  return <View style={styles.stack}>
+    <View style={styles.row}>
+      <View style={styles.fill}>
+        <Txt variant="smallStrong" tone="muted" style={{ textAlign: 'center' }}>kg</Txt>
+        <Input label="무게 kg" numeric="kg" value={set.kg} focus={focus} change={kg => edit({ ...set, kg })} />
+      </View>
+      <View style={styles.fill}>
+        <Txt variant="smallStrong" tone="muted" style={{ textAlign: 'center' }}>횟수</Txt>
+        <Input label="횟수" numeric="int" value={set.reps} focus={focus} change={reps => edit({ ...set, reps })} />
+      </View>
+    </View>
+    {set.last && <Txt variant="small" tone="muted">지난번　{weight(set.last.kg)} · {set.last.reps || '–'}회</Txt>}
+  </View>;
+}
+
+export function SortPanel<T>({ title, items, keyOf, describe, change, close }: {
+  title: string; items: T[]; keyOf: (item: T) => string; describe: (item: T, index: number) => string;
+  change: (next: T[]) => void; close: () => void;
+}) {
+  const { context, ref, onLayout, onScroll, onScrollBeginDrag, scrollEnabled, onContentSizeChange } = useSortScroll();
+  const { colors } = useTheme();
+  return <SortScrollContext.Provider value={context}>
+    <View style={[styles.line, { paddingHorizontal: CARD_INSET }]}>
+      <Txt variant="heading" style={styles.fill}>{title}</Txt>
+      <Link text="완료" label="순서 변경 완료" run={close} />
+    </View>
+    <ScrollView {...{ ref, onLayout, onScroll, onScrollBeginDrag, scrollEnabled, onContentSizeChange }} scrollEventThrottle={16}
+      contentContainerStyle={styles.pad}>
+      <Card style={{ paddingHorizontal: 8 }}>
+        <SortableList items={items} keyOf={keyOf} onReorder={change} renderItem={(item, i) => {
+          const label = describe(item, i);
+          function move(delta: number) {
+            const next = [...items];
+            next.splice(i, 1);
+            next.splice(i + delta, 0, item);
+            change(next);
+          }
+          return <View style={[styles.line, { backgroundColor: colors.surface, paddingVertical: 6 }]}>
+            <Icon name="menu" size={18} color={colors.textFaint} />
+            <Txt variant="bodyStrong" style={styles.fill}>{label}</Txt>
+            {i > 0 ? <Action icon="arrow-up" label={label + ' 위로'} run={() => move(-1)} /> : <View style={styles.action} />}
+            {i + 1 < items.length ? <Action icon="arrow-down" label={label + ' 아래로'} run={() => move(1)} /> : <View style={styles.action} />}
+          </View>;
+        }} />
+      </Card>
+    </ScrollView>
+  </SortScrollContext.Provider>;
+}
+
+export function Panel({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  const scroll = useRef<ScrollViewInstance>(null);
+  function revealField() {
+    if (Platform.OS === 'web') return;
+    const input = TextInput.State.currentlyFocusedInput();
+    if (input) scroll.current?.scrollResponderScrollNativeHandleToKeyboard(input, 80, true);
+  }
+  return <ScrollView ref={scroll} onLayout={revealField} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}>
+    <Card style={styles.stack}>
+      <View style={styles.line}>
+        <Txt variant="heading" style={styles.fill}>{title}</Txt>
+        <Action label="닫기" icon="x" run={close} />
+      </View>
+      {children}
+    </Card>
+  </ScrollView>;
+}
+
+export function Option({ label, run, icon }: { label: string; run: () => void; icon?: IconName }) {
+  return <Button label={label} kind="secondary" icon={icon} onPress={run} />;
+}

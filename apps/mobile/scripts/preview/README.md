@@ -16,6 +16,7 @@ node scripts/preview/run.mjs --skip-build --only today,task-detail
 node scripts/preview/run.mjs --out /tmp/shots
 node scripts/preview/run.mjs --shots scripts/preview/daily-ux-shots.mjs   # daily navigation, narrow screens, focus goals
 node scripts/preview/run.mjs --shots scripts/preview/progress-shots.mjs   # check-ins, planning, goals and reflection
+node scripts/preview/run.mjs --shots scripts/preview/workout-shots.mjs  # 운동, nine tabs, timers, focused fields with simulated keyboard space
 node scripts/preview/run.mjs --shots scripts/preview/skin-shots.mjs       # 피부, 320/360 dp, large text and the eight-tab bar
 node scripts/preview/run.mjs --shots scripts/preview/growth-shots.mjs     # 성장, linked records, weekly slots and the responsive bar
 node scripts/preview/run.mjs --shots my-shots.mjs   # a different shot list (same format as shots.mjs)
@@ -25,7 +26,7 @@ node scripts/preview/run.mjs --shots my-shots.mjs   # a different shot list (sam
 - The web build goes to `node_modules/.cache/dayframe-preview-web` (ignored by git and ESLint). `--skip-build`
   reuses it, so pass it only when the app source has not changed since the last build.
 - Needs `node_modules` installed and Playwright with Chromium available to Node (`import('playwright')`).
-  Playwright is not an app dependency.
+  Playwright is not an app dependency. Set PREVIEW_CHROMIUM to use an installed Chromium executable.
 - The run prints a table per shot: result, console errors, page errors, API routes the mock does not know
   (answered 404), mock failures (answered 500), and requests that were blocked. Details follow the table.
   A shot fails when a step fails, the page is blank or it ended on the sign-in screen; the others still run,

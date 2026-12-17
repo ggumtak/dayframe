@@ -94,6 +94,7 @@ async function settle(page, inflight) {
 
 async function runStep(page, step) {
   const visible = (locator) => locator.filter({ visible: true }).first();
+  if (step.viewport) return page.setViewportSize(step.viewport);
   if (step.expectText !== undefined) return visible(page.getByText(step.expectText, { exact: true })).waitFor({ timeout: 3000 });
   if (step.click?.text !== undefined) return visible(page.getByText(step.click.text)).click({ timeout: 5000 });
   if (step.click?.label !== undefined) {
@@ -312,7 +313,7 @@ async function main() {
 
   const { chromium } = await loadPlaywright();
   const server = await serve(buildDir);
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ executablePath: process.env.PREVIEW_CHROMIUM });
   const api = createMockApi();
   const results = [];
   try {

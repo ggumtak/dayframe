@@ -16,7 +16,7 @@ export type SwipeAction = (typeof SWIPE_ACTIONS)[number];
 export const SWIPE_RIGHT_SECONDARIES = ['delete', 'schedule', 'tomorrow', 'focus', 'none'] as const;
 export type SwipeRightSecondary = (typeof SWIPE_RIGHT_SECONDARIES)[number];
 
-export const STARTUP_TABS = ['index', 'inbox', 'upcoming', 'habits', 'focus', 'growth', 'skin', 'diary', 'last'] as const;
+export const STARTUP_TABS = ['index', 'inbox', 'upcoming', 'habits', 'focus', 'growth', 'skin', 'workout', 'diary', 'last'] as const;
 export type StartupTab = (typeof STARTUP_TABS)[number];
 
 /** The red dot on the 오늘 tab: while anything is overdue, or never. */

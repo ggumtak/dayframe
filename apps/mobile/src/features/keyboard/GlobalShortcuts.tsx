@@ -27,6 +27,8 @@ function tabRoute(name: TabName): Href {
       return '/habits';
     case 'focus':
       return '/focus';
+    case 'workout':
+      return '/workout';
     case 'skin':
       return '/skin';
     case 'growth':

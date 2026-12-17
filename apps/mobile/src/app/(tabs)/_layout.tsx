@@ -293,6 +293,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="focus" options={{ title: TAB_LABELS.focus }} />
       <Tabs.Screen name="growth" options={{ title: TAB_LABELS.growth }} />
       <Tabs.Screen name="skin" options={{ title: TAB_LABELS.skin }} />
+      <Tabs.Screen name="workout" options={{ title: TAB_LABELS.workout }} />
       <Tabs.Screen name="diary" options={{ title: TAB_LABELS.diary }} />
     </Tabs>
   );

@@ -2,8 +2,9 @@ import * as Notifications from 'expo-notifications';
 import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notifications';
 import { Platform } from 'react-native';
 
-/** The moments worth interrupting for: a focus round ending and a break ending. */
-export type AlertKey = 'focus' | 'rest';
+/** The moments worth interrupting for: focus, break and workout rest deadlines. */
+export type AlertKey = 'focus' | 'rest' | 'workout';
+const WORKOUT_CHANNEL = 'workout-rest';
 
 const CHANNEL = 'focus-timer';
 // Android fixes a channel's sound once it exists, so the silent variant is a channel of its own.
@@ -50,8 +51,8 @@ export function prepareAlerts(): Promise<boolean> {
 }
 
 // A fast stop (or a newer timer) wins even while Android is asking for notification permission.
-const revision = { focus: 0, rest: 0 };
-const pending = { focus: Promise.resolve(), rest: Promise.resolve() };
+const revision = { focus: 0, rest: 0, workout: 0 };
+const pending = { focus: Promise.resolve(), rest: Promise.resolve(), workout: Promise.resolve() };
 
 function enqueue(key: AlertKey, operation: () => Promise<void>) {
   pending[key] = pending[key].then(operation).catch(() => {});
@@ -61,16 +62,26 @@ function enqueue(key: AlertKey, operation: () => Promise<void>) {
 /** Schedules the alert for `key`, replacing one already waiting. The system delivers it even if the app is closed. */
 export async function scheduleAlert(key: AlertKey, at: number, title: string, body: string): Promise<void> {
   const request = ++revision[key];
+  if (supported && key === 'workout') {
+    await enqueue(key, () => Notifications.cancelScheduledNotificationAsync('dayframe-workout'));
+  }
   if (!supported || at <= Date.now() || !(await prepareAlerts())) return;
   await enqueue(key, async () => {
+    const silent = key !== 'workout' && quiet;
+    const channelId = key === 'workout' ? WORKOUT_CHANNEL : silent ? QUIET_CHANNEL : CHANNEL;
+    if (key === 'workout' && Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync(WORKOUT_CHANNEL, {
+        name: '운동 휴식', importance: AndroidImportance.HIGH, vibrationPattern: [0, 200, 100, 200],
+      });
+    }
     if (request !== revision[key] || at <= Date.now()) return;
     await Notifications.scheduleNotificationAsync({
       identifier: 'dayframe-' + key,
-      content: { title, body, sound: !quiet },
+      content: { title, body, sound: !silent },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
         date: at,
-        ...(Platform.OS === 'android' ? { channelId: quiet ? QUIET_CHANNEL : CHANNEL } : {}),
+        ...(Platform.OS === 'android' ? { channelId } : {}),
       },
     });
   });
