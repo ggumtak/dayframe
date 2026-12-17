@@ -4,11 +4,14 @@ import { claimedAccountId, invalidateAppQueries } from '@/data/client';
 import { exportWishes, importWishes } from '@/features/bucket/bucket';
 import { countRewrites, parseRewriteMap } from '@/features/diary/rewrite';
 import { appInfo } from '@/features/diagnostics/appInfo';
+import { fileSessionCount } from '@/features/growth/journal';
+import { isGrowthKey, readPage } from '@/features/growth/model';
+import { exportPages, importPage } from '@/features/growth/state';
 import { restorePreference } from '@/features/settings/accountPreferences';
 import { preferenceKeys } from '@/features/settings/preferenceFields';
 import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
-import { restoreRecord } from '@/features/sync/storage';
+import { accessGrowth, restoreRecord } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
 import { backupApi } from '@/lib/backupApi';
 import { reloadAccountLocalStores } from '@/lib/localStore';
@@ -51,8 +54,9 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
   checkAccount(owner);
   const keys = (await recordDisk.getAllKeys()).filter(isDeviceStoreKey);
   const pairs = await recordDisk.multiGet(keys, true);
+  const growth = exportPages(await accessGrowth(owner));
   checkAccount(owner);
-  return Object.fromEntries(pairs.filter((pair): pair is [string, string] => pair[1] !== null));
+  return { ...Object.fromEntries(pairs.filter((pair): pair is [string, string] => pair[1] !== null)), ...growth };
 }
 
 export async function exportBackup(owner: string) {
@@ -93,11 +97,13 @@ export async function pickBackup(owner: string) {
   const rewrites = countRewrites(parseRewriteMap(file.device[rewriteKey] ?? '{}'));
   const date = new Date(file.exported_at);
   const when = Number.isFinite(date.getTime()) ? date.toLocaleDateString('ko-KR') : '';
+  const practices = fileSessionCount(file.device);
   const summary = [
     `DayFrame v${file.version} · ${when}${file.partial ? ' · 일부' : ''}`,
     `할 일 ${tasks.length} · 목록 ${projects.length} · 습관 ${habits.length}`,
     `생각일기 ${diary} · 우정잉 일기 ${rewrites}`,
     `완료 이력 ${task_completions.length} · 습관 기록 ${habit_logs.length} · 집중 ${focus_sessions.length}`,
+    ...(practices ? [`연습 기록 ${practices}개`] : []),
     `버킷리스트 ${file.bucket.length}개 중 ${newWishes}개 추가 예정`,
     `그 외 새 자료 ${rows}개 · 설정과 기록 ${changes}묶음`,
   ].join('\n');
@@ -107,7 +113,14 @@ export async function pickBackup(owner: string) {
 async function restoreDevice(owner: string, incoming: BackupFile['device']) {
   const before = await deviceData(owner);
   const writes = Object.entries(mergeDevice(before, incoming));
+  const growth = writes.filter(([key]) => isGrowthKey(key));
+  if (growth.length) {
+    checkAccount(owner);
+    await accessGrowth(owner, book => growth.reduce((result, [key]) =>
+      importPage(result, key, readPage(key, JSON.parse(incoming[key]))), book));
+  }
   for (const [key, raw] of writes) {
+    if (isGrowthKey(key)) continue;
     checkAccount(owner);
     const expected = before[key] ?? null;
     if (recordKeys.includes(key)) {

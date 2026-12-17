@@ -38,9 +38,10 @@ const parse = (actions: ReturnType<typeof make>[], w: Workspace = workspace, int
   })!;
 
 test('screen finder and AI use the actual tab order, visibility and registered screens', () => {
-  const guide = appGuide({ ...tabs, order: ['focus', 'habits', 'diary', 'inbox', 'upcoming'] }, true);
+  const guide = appGuide({ ...tabs, order: ['focus', 'habits', 'diary', 'inbox', 'upcoming', 'growth'] }, true);
   assert.deepEqual(guide.slice(0, 5).map(s => s.id), ['index', 'focus', 'habits', 'inbox', 'upcoming']);
-  assert.match(guide[5].location, /숨긴/);
+  assert.equal(guide[5].id, 'growth');
+  assert.match(guide[6].location, /숨긴/);
   assert.ok(guideMatches(guide, '앱 업 데 이 트').some(s => s.id === 'settings.appUpdate'));
   assert.ok(!appGuide(tabs, false).some(s => s.id === 'settings.focusBlock'));
   assert.equal(guide.length, new Set(guide.map(s => s.id)).size);
@@ -78,6 +79,18 @@ test('기록 guide destinations and source labels stay available with a hidden t
   }
 });
 
+test('growth route cannot expose names, commitment or writing through the assistant snapshot', () => {
+  const origin = { screen: 'growth', view: '실제 이름', note: '숨긴 다짐', date, title: '개인 연습' };
+  for (const shareWriting of [true, false]) {
+    const prompt = workspacePrompt({ ...workspace, origin, shareWriting });
+    assert.match(prompt, /"origin":\{"screen":"growth"\}/);
+    assert.doesNotMatch(prompt, /실제 이름|숨긴 다짐|개인 연습/);
+  }
+  const guide = appGuide(DEFAULT_TAB_BAR, true, 320);
+  assert.equal(guide.find(v => v.id === 'inbox')?.location, '하단 더');
+  assert.equal(guide.find(v => v.id === 'growth')?.location, '하단 5번째');
+});
+
 test('bucket allows opening without a date and shares only the screen ID', () => {
   const op = parse([make('open_screen', 'bucket')]).actions[0]?.operation;
   assert.ok(op?.kind === 'open_screen');
@@ -110,7 +123,7 @@ test('every workspace action produces an identified preview and none can auto-ap
     open_screen: ['settings.tabBar'], open_task: ['t'], open_habit: ['h'], open_list: ['p'],
     open_filter: ['f'], add_filter: ['', { title: '기한 지난 일', quick_filters: 'overdue' }],
     update_filter: ['f', { title: '매일', pinned: 'false' }], delete_filter: ['f'], search_tasks: ['', { query: '업무' }],
-    hide_tab: ['focus'], show_tab: ['diary'], reorder_tabs: ['', { ordered_ids: 'index,focus,diary,habits,upcoming,inbox' }],
+    hide_tab: ['focus'], show_tab: ['diary'], reorder_tabs: ['', { ordered_ids: 'index,focus,diary,habits,upcoming,inbox,growth' }],
     start_focus: ['t', { duration_minutes: '25', focus_mode: 'pomodoro' }],
     pause_focus: ['', {}, running], resume_focus: ['', {}, paused], finish_focus: ['', {}, running],
     delete_diary: [date], update_insight: ['i', { insight_text: '잠 잘 자기', pinned: 'true' }], delete_insight: ['i'],

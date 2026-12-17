@@ -23,6 +23,7 @@ import { AiBreakdownSheet } from '@/features/ai';
 import { copyTasksToClipboard } from '@/features/clipboard/itemClipboard';
 import { orderProjects } from '@/features/drawer/model';
 import { useDrawerOpen } from '@/features/drawer/store';
+import { PracticeRow } from '@/features/growth/GrowthBridge';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { parseChecklistLines } from '@/features/quick-add/suggest';
@@ -1080,6 +1081,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
                 ))}
               </View>
             ) : null}
+            <PracticeRow day={todayIso} target={{ kind: 'task', id: task.id }} />
             {/* What is set beyond the meta line and the toolbar: a subtask's way out, 핵심, 저녁, an own alert, tags. */}
             {parent || isMit || isEvening || showReminderChip || attachedTags.length ? (
               <View style={styles.chipLine}>

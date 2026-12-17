@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Chip, Icon, type IconName, Txt } from '@/components/ui';
 import { useScreenContext } from '@/features/keyboard';
@@ -6,7 +6,7 @@ import { groupDefaults, groupIsDefault, type StartupTab } from '@/features/setti
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { ResetDefaults, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
 import {
-  DEFAULT_TAB_BAR, isDefaultTabBar, moveTab, setTabHidden, TAB_ICONS, TAB_LABELS, type MovableTab, visibleTabs,
+  DEFAULT_TAB_BAR, fitTabs, isDefaultTabBar, moveTab, setTabHidden, TAB_ICONS, TAB_LABELS, type MovableTab, visibleTabs,
 } from '@/features/settings/tabBar';
 import { setTabBarConfig, useTabBarConfig } from '@/features/settings/tabBarStore';
 import { haptic } from '@/lib/haptics';
@@ -19,6 +19,7 @@ const STARTUP_TAB_OPTIONS: readonly { value: StartupTab; label: string; icon: Ic
   { value: 'upcoming', label: TAB_LABELS.upcoming, icon: TAB_ICONS.upcoming },
   { value: 'habits', label: TAB_LABELS.habits, icon: TAB_ICONS.habits },
   { value: 'focus', label: TAB_LABELS.focus, icon: TAB_ICONS.focus },
+  { value: 'growth', label: TAB_LABELS.growth, icon: TAB_ICONS.growth },
   { value: 'diary', label: TAB_LABELS.diary, icon: TAB_ICONS.diary },
   { value: 'last', label: '마지막 탭', icon: 'rotate-ccw' },
 ];
@@ -132,18 +133,20 @@ function MoveButton({ tab, label, direction, disabled }: { tab: MovableTab; labe
 /** The bar as it will look (icon and label, the first one selected, as in the real bar), so a change shows before going back. */
 function BarPreview() {
   const { colors } = useTheme();
-  const tabs = visibleTabs(useTabBarConfig());
+  const { width, fontScale } = useWindowDimensions();
+  const { bar, more } = fitTabs(visibleTabs(useTabBarConfig()), width, fontScale);
+  const tabs = [...bar, ...(more.length ? ['more' as const] : [])];
   return (
     <View
-      accessible accessibilityLabel={`탭 바 미리보기: ${tabs.map((tab) => TAB_LABELS[tab]).join(', ')}`}
+      accessible accessibilityLabel={`탭 바 미리보기: ${tabs.map((tab) => tab === 'more' ? '더' : TAB_LABELS[tab]).join(', ')}`}
       style={[styles.preview, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       {tabs.map((tab, index) => (
         <View key={tab} style={styles.previewTab}>
-          <Icon name={TAB_ICONS[tab]} size={20} color={index === 0 ? colors.accentText : colors.textFaint} />
+          <Icon name={tab === 'more' ? 'more-horizontal' : TAB_ICONS[tab]} size={20} color={index === 0 ? colors.accentText : colors.textFaint} />
           <Txt
             variant="caption" tone={index === 0 ? 'accent' : 'faint'} numberOfLines={1}
             style={[styles.previewLabel, index === 0 && { fontWeight: '700' }]}>
-            {TAB_LABELS[tab]}
+            {tab === 'more' ? '더' : TAB_LABELS[tab]}
           </Txt>
         </View>
       ))}

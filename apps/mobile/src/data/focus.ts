@@ -74,7 +74,8 @@ const FOCUS_WINDOW_MS = 90 * 86_400_000;
 const fetchRecentFocusSessions = () =>
   api.recentFocusSessions(new Date(Date.now() - FOCUS_WINDOW_MS).toISOString(), 400);
 
-export const useFocusSessions = () => useQuery({ queryKey: keys.focus, queryFn: fetchRecentFocusSessions });
+export const useFocusSessions = (select?: (sessions: FocusSession[]) => FocusSession[]) =>
+  useQuery({ queryKey: keys.focus, queryFn: fetchRecentFocusSessions, select, notifyOnChangeProps: select ? ['data'] : undefined });
 
 export function useFocusActions() {
   const { mutate: start } = useMutation<FocusSession, Error, StartFocusVars>({ mutationKey: writes.startFocus });

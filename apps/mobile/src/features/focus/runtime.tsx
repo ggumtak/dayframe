@@ -225,6 +225,7 @@ export interface FocusStatusValue {
   setTarget: (next: FocusTarget) => void;
   setDurationOverride: (minutes: number | null) => void;
   start: (override?: {
+    sessionId?: string;
     target?: FocusTarget;
     minutes?: number | null;
     mode?: FocusMode;

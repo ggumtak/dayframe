@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { memo, useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
 import { Card, Chip, Icon, IconButton, type IconName, safeBack, SectionCard, Txt } from '@/components/ui';
@@ -254,7 +254,8 @@ export default function AssistantHub() {
   const { ready, hasKey } = useAiKeyStatus();
 
   const tabBar = useTabBarConfig();
-  const guide = useMemo(() => appGuide(tabBar, Platform.OS === 'android'), [tabBar]);
+  const { width: tabWidth, fontScale } = useWindowDimensions();
+  const guide = useMemo(() => appGuide(tabBar, Platform.OS === 'android', tabWidth, fontScale), [tabBar, tabWidth, fontScale]);
   const [source] = useState(assistantSource);
   useAssistantSource(isFocused, source);
   const selectionCount = (source.taskIds?.length ?? 0) + (source.habitIds?.length ?? 0);

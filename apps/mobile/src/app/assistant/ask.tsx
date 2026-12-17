@@ -3,6 +3,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
   FlatList,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -3741,7 +3742,7 @@ export default function AskAssistant() {
     const recent = <T extends { date: string }>(a: T, b: T) =>
       Number(b.date === selectedDate) - Number(a.date === selectedDate) || b.date.localeCompare(a.date);
     const workspace: Workspace = {
-      origin, tabs: tabConfig, guide: appGuide(tabConfig, Platform.OS === 'android'),
+      origin, tabs: tabConfig, guide: appGuide(tabConfig, Platform.OS === 'android', Dimensions.get('window').width, Dimensions.get('window').fontScale),
       tasks: liveOpen.map(({ id, title }) => ({ id, name: title })),
       habits: contextHabits, lists: contextLists, filters,
       focus: {

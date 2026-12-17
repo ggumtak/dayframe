@@ -1,6 +1,11 @@
 import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucket } from '../bucket/state.ts';
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
+import { isGrowthKey, readPage } from '../growth/model.ts';
+import {
+  type Book, type Change as GrowthChange, duringExchange, growthPrefix, loadBook, receivePages, writeBook,
+} from '../growth/state.ts';
+
 import { recordDisk } from './disk.ts';
 import {
   domainOf, isDailyRecord, type Json, legacyMemoCopiesKey, mergeRecord, mistakeMemoKey,
@@ -15,6 +20,11 @@ interface Change { key: string; revision: number; value: Json }
 interface Replica {
   id: string;
   bucket?: BucketState;
+  growth?: Book;
+  growthNeedsRead?: boolean;
+  blockedGrowth?: Set<string>;
+  growthSubmitted?: Map<string, GrowthChange>;
+  growthErased?: boolean;
   base: Map<string, Row>;
   baseLoaded: boolean;
   baseLoadPromise?: Promise<void>;
@@ -124,9 +134,89 @@ export function accessBucket(owner: string, change?: (before: BucketState) => Bu
   });
 }
 
+// As with the bucket, never put a private page in the shared dayframe-* mirror.
+// Publish only a durable version, and never let a late editor write into another account.
+export function growthSnapshot(owner: string) {
+  const r = replica;
+  return !owner || r?.id !== owner ? undefined : r.growthErased || r.blockedGrowth?.size ? null : r.growth;
+}
+
+// A re-read of a bad remote row must never make it writable in the interim.
+export function retryGrowth(owner: string) {
+  const r = replica;
+  if (!owner || r?.id !== owner || r.growthErased) return;
+  for (const key of r.blockedGrowth ?? []) delete r.known[key];
+  edits.forEach(fn => fn());
+}
+
+async function persistGrowth(r: Replica, before: Book, after: Book, blocked?: Set<string>) {
+  try {
+    await writeBook(r.id, recordDisk, before, after, blocked);
+  } catch (error) {
+    // A failed reply doesn't prove the SQLite batch failed. Leave the editor
+    // open but re-read the durable pages before any later edit or exchange.
+    r.growthNeedsRead = true;
+    throw error;
+  }
+}
+
+export function accessGrowth(owner: string, change?: (current: Book) => Book): Promise<Book> {
+  const r = replica;
+  return ordered(async () => {
+    if (!owner || !r || replica !== r || r.id !== owner || r.growthErased) throw new Error('Growth unavailable');
+    if (!r.growth || r.growthNeedsRead) {
+      const blocked = new Set<string>();
+      const loaded = await loadBook(owner, recordDisk, blocked);
+      if (replica !== r || r.growthErased) throw new Error('Growth account changed');
+      for (const key of Object.keys(r.known)) if (isGrowthKey(key)) delete r.known[key];
+      r.growth = loaded;
+      r.growthNeedsRead = false;
+      r.blockedGrowth = blocked;
+      publish(growthPrefix(owner), null);
+    }
+    if (r.blockedGrowth?.size) throw new Error('Growth unavailable');
+    const before = r.growth;
+    const next = change ? duringExchange(before, change(before), r.growthSubmitted) : before;
+    if (before !== next) {
+      await persistGrowth(r, before, next);
+      if (replica !== r || r.growthErased) throw new Error('Growth account changed');
+      edits.forEach(fn => fn());
+    }
+    if (r.growth !== next) {
+      r.growth = next;
+      publish(growthPrefix(owner), null);
+    }
+    return next;
+  });
+}
+
+// An explicit local erase is different from switching accounts, which must retain unsynced edits.
+// Also remove any opaque copies cached by older versions, including chunked parts.
+export function eraseGrowth(owner: string) {
+  if (!owner) throw new Error('Missing owner');
+  const r = replica;
+  if (r?.id === owner) {
+    r.growth = undefined;
+    r.growthErased = true;
+    r.growthSubmitted = undefined;
+    publish(growthPrefix(owner), null);
+  }
+  return ordered(async () => {
+    const prefix = growthPrefix(owner);
+    const mirror = basePrefix(owner);
+    const keys = (await recordDisk.getAllKeys()).filter(k => {
+      const name = k.startsWith('record-parts/') ? k.slice('record-parts/'.length, k.lastIndexOf('/')) : k;
+      return name.startsWith(prefix) || (name.startsWith(mirror) && isGrowthKey(name.slice(mirror.length)));
+    });
+    if (keys.length) await recordDisk.multiRemove(keys);
+  });
+}
+
 // Back up an outgoing account's local-only changes before clearing the shared legacy keys.
 export async function detachRecords(previous: string | null) {
+  const outgoingGrowth = replica?.id;
   replica = undefined;
+  if (outgoingGrowth) publish(growthPrefix(outgoingGrowth), null);
   await ordered(async () => {
     const marker = await recordDisk.getItem(ownerKey);
     const outgoing = marker ?? previous;
@@ -194,7 +284,7 @@ async function ensureBaseLoaded(r: Replica): Promise<void> {
     if (replica !== r) return;
     // 3.4.1 cached unknown records without applying them. Its revision does
     // not acknowledge a bucket until this version actually merges the row.
-    const keys = allKeys.filter(k => k.startsWith(prefix) && k !== prefix + bucketRecord);
+    const keys = allKeys.filter(k => k.startsWith(prefix) && k !== prefix + bucketRecord && !isGrowthKey(k.slice(prefix.length)));
     const pairs = keys.length ? await ordered(() => recordDisk.multiGet(keys)) : [];
     if (replica !== r) return;
     for (const [storageKey, value] of pairs) {
@@ -297,6 +387,9 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   if (!r.bucket) {
     try { await accessBucket(id); } catch (error) { bucketError = error; }
   }
+  if (!r.growth || r.growthNeedsRead) {
+    try { await accessGrowth(id); } catch { /* Leave unreadable pages intact. Other domains still sync. */ }
+  }
   if (replica !== r) return false;
   refreshRecords(r);
 
@@ -306,6 +399,17 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     bucket.unconfirmed ??= bucket.pending;
     changes.push({ key: bucketRecord, revision: bucket.revision, value: bucket.pending });
   }
+  const growthSent = new Map<string, GrowthChange>();
+  if (r.growth && !r.growthNeedsRead && !r.blockedGrowth?.size) {
+    for (const [key, { revision, pending }] of r.growth) {
+      if (!pending) continue;
+      const change = { key, revision, value: pending };
+      changes.push(change);
+      growthSent.set(key, change);
+      if (changes.length === CHANGE_BATCH) break;
+    }
+  }
+  r.growthSubmitted = growthSent;
   const remainingDirty: string[] = [];
   if (r.dirtyDomains.size > 0 || r.dirtyRecords.size > 0) {
     for (const key of collectCandidateKeys(r)) {
@@ -336,7 +440,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   }
   const hasMoreLocalChanges = remainingDirty.length > 0;
   const restoreDirty = () => {
-    for (const c of changes) if (c.key !== bucketRecord) r.dirtyRecords.add(c.key);
+    for (const c of changes) if (c.key !== bucketRecord && !growthSent.has(c.key)) r.dirtyRecords.add(c.key);
     for (const key of remainingDirty) r.dirtyRecords.add(key);
   };
 
@@ -344,6 +448,9 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   try {
     const known = { ...r.known };
     if (bucket?.revision) known[bucketRecord] = bucket.revision;
+    for (const [key, row] of r.growth ?? []) {
+      if (row.revision && !r.blockedGrowth?.has(key)) known[key] = row.revision;
+    }
     rows = await exchange(known, changes);
   } catch (error) {
     restoreDirty();
@@ -394,14 +501,15 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   }
   if (rows.length >= PAGE_LIMIT) {
     for (const c of changes) {
-      if (c.key !== bucketRecord && !returnedKeys.has(c.key)) r.dirtyRecords.add(c.key);
+      if (c.key !== bucketRecord && !growthSent.has(c.key) && !returnedKeys.has(c.key)) r.dirtyRecords.add(c.key);
     }
   }
 
   // Queue all disk writes before publishing, so an edit triggered by a subscriber is always later.
   const updates = [...touched].map(k => [k, pack(k,nextRecords)] as const);
   const incomingBucket = rows.find(row => row.record_key === bucketRecord);
-  const mirrorRows = incomingBucket ? rows.filter(row => row !== incomingBucket) : rows;
+  const incomingGrowth = rows.filter(row => isGrowthKey(row.record_key));
+  const mirrorRows = rows.filter(row => row !== incomingBucket && !isGrowthKey(row.record_key));
   const persisted = ordered(async () => {
     const pairs: [string,string][] = [];
     const removes: string[] = [];
@@ -415,6 +523,41 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
       basePrefix(id) + row.record_key,
       JSON.stringify(needsAppliedMarker(row.record_key) ? { ...row, applied: true } : row),
     ]));
+    if (replica === r && !r.growthErased && !r.growthNeedsRead && incomingGrowth.length) {
+      const valid: Row[] = [];
+      // Quarantine incompatible revisions for this exchange session. Still advance past
+      // a full page of them, and try a replacement as soon as its revision changes.
+      const blocked = new Set(r.blockedGrowth);
+      for (const row of incomingGrowth) {
+        try {
+          if (!r.growth) {
+            // Local data is unreadable. Page past it for this session only.
+            r.known[row.record_key] = row.revision;
+            continue;
+          }
+          readPage(row.record_key, row.payload);
+          valid.push(row);
+          blocked.delete(row.record_key);
+        } catch {
+          blocked.add(row.record_key);
+        }
+      }
+      if (r.growth) {
+        const changed = blocked.size !== r.blockedGrowth?.size || [...blocked].some(key => !r.blockedGrowth?.has(key));
+        const next = receivePages(r.growth, valid, growthSent);
+        await persistGrowth(r, r.growth, next, changed ? blocked : undefined);
+        if (replica === r && !r.growthErased) {
+          r.growth = next;
+          r.blockedGrowth = blocked;
+          for (const row of incomingGrowth) {
+            if (blocked.has(row.record_key)) r.known[row.record_key] = row.revision;
+            else delete r.known[row.record_key];
+            r.growthSubmitted?.delete(row.record_key);
+          }
+        }
+      }
+      publish(growthPrefix(id), null);
+    }
     if (replica === r && r.bucket && incomingBucket) {
       try {
         const { revision, payload } = incomingBucket;
@@ -445,6 +588,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   if (bucketError) throw bucketError;
   return hasMoreLocalChanges
     || !!r.bucket?.pending
+    || (!!r.growth && !r.growthNeedsRead && !r.blockedGrowth?.size && [...r.growth.values()].some(row => row.pending))
     || rows.length >= PAGE_LIMIT
     || hasUnpushedMerged
     || hadConcurrentEdit

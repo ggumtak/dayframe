@@ -60,6 +60,7 @@ const TAB_ROUTES: Record<TabName, Href> = {
   upcoming: '/upcoming',
   habits: '/habits',
   focus: '/focus',
+  growth: '/growth',
   diary: '/diary',
 };
 
@@ -69,6 +70,7 @@ const TAB_KEYWORDS: Record<TabName, readonly string[]> = {
   upcoming: ['upcoming', '달력', '일정', '캘린더'],
   habits: ['habits', '루틴'],
   focus: ['focus', '타이머', '뽀모도로', '스톱워치'],
+  growth: ['growth', '성장', '자기계발', '연습 기록', '이번 주 한 가지', '목표'],
   diary: ['diary', 'journal', '기록', '일기', '생각일기', '실수노트', '깨달음', '복습', '메모'],
 };
 
