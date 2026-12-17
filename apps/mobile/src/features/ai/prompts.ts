@@ -206,6 +206,19 @@ export function organizeUser(memo: string, now: NowContext, listNames: string[])
   ].join('\n');
 }
 
+/** Old versions appended unbounded, possibly multi-line mistake writing after this marker.
+ * Redact the suffix only in the outgoing request. Owner-edited notes on disk are never rewritten. */
+function taskNotes(notes?: string | null, shareWriting = false): string {
+  if (!notes) return '';
+  const start = shareWriting ? -1 : notes.search(/실수노트[ \t]*[:：]/);
+  return (start < 0 ? notes : notes.slice(0, start)).trim();
+}
+
+function noteField(notes: string | null | undefined, limit: number, shareWriting = false) {
+  const value = taskNotes(notes, shareWriting);
+  return value ? 'notes=' + line(value).slice(0, limit) : null;
+}
+
 export function planUser(now: NowContext, window: PlanWindow, candidates: PlanCandidate[], targetDateLabel?: string): string {
   const rows = candidates.map((candidate) => [
     `id=${candidate.id}`,
@@ -214,7 +227,7 @@ export function planUser(now: NowContext, window: PlanWindow, candidates: PlanCa
     candidate.fixedMinutes !== null ? `fixed=${formatHHMM(candidate.fixedMinutes)}` : null,
     candidate.durationMinutes ? `duration=${candidate.durationMinutes}` : null,
     candidate.overdue ? `overdue_since=${candidate.dueDate}` : null,
-    candidate.notes ? `notes=${line(candidate.notes).slice(0, 160)}` : null,
+    noteField(candidate.notes, 160),
   ].filter(Boolean).join(' | '));
   return [
     describeNow(now),
@@ -224,7 +237,8 @@ export function planUser(now: NowContext, window: PlanWindow, candidates: PlanCa
   ].join('\n');
 }
 
-export function breakdownUser(title: string, notes: string | null, existingSubtasks: string[]): string {
+export function breakdownUser(title: string, rawNotes: string | null, existingSubtasks: string[]): string {
+  const notes = taskNotes(rawNotes);
   return [
     `<task>${line(title)}</task>`,
     `<notes>${notes?.trim() ? notes.trim().replace(/<\/notes>/gi, '').slice(0, 2000) : '(없음)'}</notes>`,
@@ -235,8 +249,8 @@ export function breakdownUser(title: string, notes: string | null, existingSubta
 
 export function reviewUser(now: NowContext, facts: WeekFacts): string {
   const listSuffix = (list: string | null) => (list ? ` [${line(list)}]` : '');
-  const completed = facts.completed.map((item) => `- ${item.date} ${line(item.title)}${listSuffix(item.list)}`);
-  const overdue = facts.overdue.map((item) => `- ${line(item.title)} (마감 ${item.dueDate}, 우선순위 ${item.priority})${listSuffix(item.list)}`);
+  const completed = facts.completed.slice(-80).map((item) => `- ${item.date} ${line(item.title)}${listSuffix(item.list)}`);
+  const overdue = facts.overdue.slice(0, 30).map((item) => `- ${line(item.title)} (마감 ${item.dueDate}, 우선순위 ${item.priority})${listSuffix(item.list)}`);
   const habits = facts.habits.map((habit) => (habit.cadence === 'daily'
     ? `- ${line(habit.name)}: 매일 ${habit.target}회 목표, ${habit.days} (완료 ${habit.doneDays}/7일)`
     : `- ${line(habit.name)}: 주 ${habit.target}회 목표, ${habit.days} (기록 ${habit.doneDays}회)`));
@@ -244,6 +258,9 @@ export function reviewUser(now: NowContext, facts: WeekFacts): string {
   return [
     describeNow(now),
     `<range>${facts.range.from} ~ ${facts.range.to}</range>`,
+    `<totals completed="${facts.completed.length}" overdue="${facts.overdue.length}" focus_minutes="${Math.round(facts.focusSeconds / 60)}" />`,
+    ...(completed.length < facts.completed.length || overdue.length < facts.overdue.length
+      ? ['Task lists below are samples. Use totals for counts.'] : []),
     '<completed>\n' + (completed.join('\n') || '(없음)') + '\n</completed>',
     '<still_overdue>\n' + (overdue.join('\n') || '(없음)') + '\n</still_overdue>',
     '<habits days="' + facts.range.from + '부터 7일">\n' + (habits.join('\n') || '(없음)') + '\n</habits>',
@@ -437,6 +454,7 @@ export interface CommandInsightInput {
 
 export interface CommandUserContext {
   workspace?: string;
+  shareWriting?: boolean;
   listNames: string[];
   tasks: CommandTaskInput[];
   habits: CommandHabitInput[];
@@ -498,7 +516,7 @@ function capArchivedHabits(habits: readonly CommandHabitInput[]): CommandHabitIn
   return habits.filter((habit) => !habit.archived || keptArchived.has(habit));
 }
 
-function formatCommandTaskRows(tasks: readonly CommandTaskInput[], depth = 0, parentId?: string): string[] {
+function formatCommandTaskRows(tasks: readonly CommandTaskInput[], shareWriting: boolean, depth = 0, parentId?: string): string[] {
   const rows: string[] = [];
   const prefix = depth > 0 ? `${'  '.repeat(depth)}sub: ` : '';
   for (const task of tasks) {
@@ -517,17 +535,17 @@ function formatCommandTaskRows(tasks: readonly CommandTaskInput[], depth = 0, pa
       task.isEvening ? 'evening=true' : null,
       task.afterLabel ? `after=${line(task.afterLabel)}` : null,
       task.reminder === 'off' ? 'reminder=off' : typeof task.reminder === 'number' ? `reminder=${task.reminder}m` : null,
-      task.notes ? `notes=${line(task.notes).slice(0, 120)}` : null,
+      noteField(task.notes, 120, shareWriting),
     ].filter(Boolean).join(' | '));
     if (task.subtasks?.length) {
-      rows.push(...formatCommandTaskRows(task.subtasks, depth + 1, task.id));
+      rows.push(...formatCommandTaskRows(task.subtasks, shareWriting, depth + 1, task.id));
     }
   }
   return rows;
 }
 
 function buildCommandWorkspacePrefix(context: CommandUserContext): string {
-  const taskRows = formatCommandTaskRows(context.tasks);
+  const taskRows = formatCommandTaskRows(context.tasks, context.shareWriting === true);
   const promptHabits = capArchivedHabits(context.habits);
 
   const habitRows = promptHabits.map((habit) => {

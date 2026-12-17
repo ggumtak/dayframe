@@ -3,7 +3,8 @@ import { memo, useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { Card, EmptyState, Header, Icon, IconButton, Loading, safeBack, Screen, Segmented, Txt } from '@/components/ui';
-import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
+import { requireHabitHistory, useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
+import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
 import { type DayState, dayState, earliestStart, logsByDate, outsideHabit, weekDates } from '@/features/habits/goal';
 import { showHabitUndoToast } from '@/features/habits/HabitCard';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
@@ -232,6 +233,7 @@ export default function HabitOverview() {
 
   const toggleWeekCell = useCallback((habit: Habit, date: PlainDate, log: HabitLog | undefined, state: DayState) => {
     const key = date.toString();
+    if (!requireHabitHistory(habit.id, key)) return;
     const prevStatus = log?.status ?? null;
     const prevCount = log?.count ?? 0;
     const met = state === 'met';
@@ -256,6 +258,7 @@ export default function HabitOverview() {
       <View style={{ paddingHorizontal: space.lg, paddingBottom: space.sm }}>
         <Segmented<Mode> value={mode} onChange={setMode} options={[{ value: 'week', label: '주간' }, { value: 'month', label: '월간' }]} />
       </View>
+      <HabitHistoryRetry details={details} />
       {isLoading ? <Loading /> : !habits.length ? (
         <EmptyState title="습관 없음" />
       ) : mode === 'week' ? (

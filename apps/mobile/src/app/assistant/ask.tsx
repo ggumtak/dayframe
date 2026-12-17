@@ -17,7 +17,7 @@ import {
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Divider, Icon, IconButton, Row, safeBack, Sheet, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
-import { useHabitActions, useHabits } from '@/data/habits';
+import { requireHabitHistory, useHabitActions, useHabits } from '@/data/habits';
 import { keys, writes } from '@/data/keys';
 import {
   hideTasks,
@@ -2969,8 +2969,9 @@ export default function AskAssistant() {
           const existing = liveHabitById.get(resolveActiveHabitId(action.habitId));
           if (!existing) continue;
           const logDate = action.date && action.date !== 'clear' ? action.date : liveTodayIso;
-          const prevLog = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(existing.id))
-            ?.find((log) => log.log_date === logDate);
+          const history = requireHabitHistory(existing.id, logDate);
+          if (!history) continue;
+          const prevLog = history.find(log => log.log_date === logDate);
           let nextStatus: HabitLogStatus | null = null;
           let nextCount = 0;
           if (action.habitLogStatus === 'completed') {
@@ -3759,6 +3760,7 @@ export default function AskAssistant() {
       settings: contextSettings,
       recentInsights: contextRecentInsights,
       ...(wantsApps && schemaApps.length > 0 ? { installedApps: schemaApps } : {}),
+      shareWriting,
       workspace: workspacePrompt(workspace),
       history: targetRoom.messages.filter(message => !message.localOnly),
     });

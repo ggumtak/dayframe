@@ -27,6 +27,15 @@ export function checkInLabel(habit: CheckInHabit, doneToday: boolean, weeklyGoal
   return weeklyGoalMet ? `${label}, 주간 목표 달성` : label;
 }
 
+/** Finishing a routine step fills a daily goal, unlike a single +1 check-in. */
+export function routineCompletion(habit: Pick<CheckInHabit, 'cadence' | 'target_count'>, todayCount: number, last: boolean) {
+  const count = habit.cadence === 'weekly' ? 1 : Math.max(todayCount + 1, habit.target_count);
+  const label = count > 1
+    ? (last ? `${count}회까지 채우기` : `${count}회까지 채우고 다음`)
+    : (last ? '완료하기' : '완료하고 다음');
+  return { count, label };
+}
+
 /** The message for a tap, including the first time a weekly goal is reached and each extra day after it. */
 export function checkInMessage(
   habit: CheckInHabit, progressBefore: number, nextCount: number, dateLabel = '오늘',

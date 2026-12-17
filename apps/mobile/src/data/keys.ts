@@ -1,5 +1,6 @@
 export const keys = {
   me: ['me'] as const,
+  rejectedQuickAdds: ['rejected-quick-adds'] as const,
   projects: ['projects'] as const,
   sections: ['sections'] as const,
   tags: ['tags'] as const,

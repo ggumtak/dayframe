@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 
+import { inheritHistory, staleHistory } from '../../data/habitHistory.ts';
 import { keys } from '../../data/keys.ts';
 import type { HabitLog, Task, TaskCompletion } from '../../lib/shared.ts';
 import type { BackupServerData } from './format.ts';
@@ -148,7 +149,12 @@ export function showTransfer(
       const missing = rows.filter(row => !seen.has(identity(row)));
       if (!missing.length) return;
       const next = [...previous, ...missing];
-      client.setQueryData(key, order ? next.sort(order) : next, { updatedAt: client.getQueryState(key)?.dataUpdatedAt || 1 });
+      const stored = client.setQueryData<T[]>(key, order ? next.sort(order) : next, { updatedAt: client.getQueryState(key)?.dataUpdatedAt || 1 });
+      if (key[0] === 'habit-logs' && stored) {
+        // An import can fill holes, but cannot prove that other dates were empty on the server.
+        inheritHistory(previous, stored);
+        staleHistory(stored);
+      }
     };
     apply();
     handlers.set(JSON.stringify(key), apply);

@@ -33,12 +33,14 @@ import { showToast } from '@/lib/toast';
 import { elevation, priorityMarkStyle, priorityTone, radius, space, type, useTheme } from '@/theme';
 
 import { OverdueBar } from './OverdueBar';
+import { placementFits } from './placement';
 import { priorityMark } from './priority';
 import { PriorityPicker } from './PriorityPicker';
 import {
   assignRowTracks,
   BASE_HOUR_HEIGHT,
   computeHourOffsets,
+  estimatedTimelineMinutes,
   EXTRA_TRACK_HEIGHT,
   findNextFreeSlot,
   FOCUS_STRIP_HEIGHT,
@@ -50,6 +52,7 @@ import {
   snapMinutesFromOffsets,
   type TrackedItem,
 } from './timelineLayout';
+import { usePlacementGuard } from './usePlacementGuard';
 import { useTaskFlow } from './useTaskFlow';
 
 const GUTTER = 66;
@@ -665,6 +668,7 @@ export function Timeline({
   const taskActions = useTaskActions();
   const startTaskFocus = useStartTaskFocus();
   const { byId: openById } = useTaskIndex();
+  const mayPlace = usePlacementGuard();
   const { data: completedAll } = useCompletedTasks();
   const { data: habits } = useHabits();
   const deleteFocus = useDeleteFocus();
@@ -758,6 +762,9 @@ export function Timeline({
 
   const occupiedForAutoPlace = useMemo(() => placed.filter((item) => !item.completed), [placed]);
   // Look ahead only on demand. Project scheduled repeats even before the current occurrence is complete.
+  const canUseSlot = (task: Task, date: Temporal.PlainDate, slot: number) =>
+    mayPlace(task, date) && placementFits(date, slot, task.duration_minutes ?? DEFAULT_BLOCK_MINUTES,
+      task.timezone, dayStartHour, Temporal.Now.instant());
   const offerAnotherDay = (task: Task) => {
     const target = logicalDay.add({ days: 1 });
     if (dayOrder >= 0 && !task.recurrence_rule) {
@@ -768,11 +775,14 @@ export function Timeline({
         if (start !== null) entries.push({ task: item, startOverride: start });
       }
       const slot = findNextFreeSlot(place(entries), FUTURE_AUTO_PLACE_START, task.duration_minutes ?? DEFAULT_BLOCK_MINUTES, 0);
-      if (slot !== null) {
+      if (slot !== null && canUseSlot(task, target, slot)) {
         const label = (dayOrder === 0 ? '내일' : target.month + '/' + target.day) + ' ' + formatTime(slot, timeFormat);
-        showToast('이날은 빈 시간이 부족해요.', {
+        showToast('빈 시간이 부족해요.', {
           actionLabel: label + ' 이동',
-          onAction: () => flow.reschedule(task, target, slot),
+          onAction: () => {
+            if (canUseSlot(task, target, slot)) flow.reschedule(task, target, slot);
+            else showToast('시간이나 시작 조건이 바뀌었어요. 다시 확인해 주세요.');
+          },
         });
         return;
       }
@@ -808,7 +818,7 @@ export function Timeline({
   }), [sessions, timeZone, logicalDay, titleByTaskId, nameByHabitId]);
 
   const dailySummary = useMemo(() => {
-    const scheduledMinutes = placed.reduce((sum, item) => sum + (item.preview ? 0 : item.actualDuration), 0);
+    const scheduledMinutes = estimatedTimelineMinutes(placed);
     const focusMinutes = focusBlocks.reduce((sum, block) => sum + Math.max(0, block.spent), 0);
     const parts: string[] = [];
     if (scheduledMinutes > 0) parts.push(`예정 ${formatDurationMinutes(scheduledMinutes)}`);
@@ -1126,6 +1136,10 @@ export function Timeline({
                   <IconButton
                     name="clock" label={task.title + ' 빈 시간에 자동 배치'} size={14} color={colors.textMuted}
                     onPress={() => {
+                      if (!mayPlace(task, logicalDay)) {
+                        showToast('먼저 할 일을 마친 뒤 배치해 주세요.');
+                        return;
+                      }
                       const searchFrom = dayOrder === 0 ? nowMinutes : FUTURE_AUTO_PLACE_START;
                       const buffer = dayOrder === 0 ? 5 : 0;
                       const slot = dayOrder < 0 || isPostMidnightLogicalToday ? null : findNextFreeSlot(
@@ -1134,7 +1148,7 @@ export function Timeline({
                         task.duration_minutes ?? DEFAULT_BLOCK_MINUTES,
                         buffer,
                       );
-                      if (slot === null) {
+                      if (slot === null || !canUseSlot(task, logicalDay, slot)) {
                         offerAnotherDay(task);
                         return;
                       }

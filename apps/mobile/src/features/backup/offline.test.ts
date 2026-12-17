@@ -2,8 +2,9 @@ import { QueryClient } from '@tanstack/react-query';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { availableHistory, trackHabitHistory } from '../../data/habitHistory.ts';
 import { keys } from '../../data/keys.ts';
-import type { Task, TaskCompletion } from '../../lib/shared.ts';
+import type { HabitLog, Task, TaskCompletion } from '../../lib/shared.ts';
 import { buildBackup, parseBackup, type BackupServerData } from './format.ts';
 import { additions, countRows, emptyData, mergeSnapshots } from './offlineData.ts';
 import { type CompletionArchive, historyKey, transferKey, withArchivedDay } from './offlineHistory.ts';
@@ -156,6 +157,22 @@ test('interrupted page writes never replace a prior import, and damaged pages ca
   const slot = JSON.parse((await target.disk.getItem(transferKey(owner)))!).slot;
   target.disk.storage.delete(transferKey(owner) + '/' + slot + '/1');
   await assert.rejects(restarted.stageOffline(owner, rows));
+});
+
+test('an offline import never authorizes totals by itself or automatic writes over an overlaid history', async () => {
+  const target = device();
+  const c = target.client;
+  c.getQueryCache().subscribe(trackHabitHistory);
+  const queryKey = keys.habitLogs('h');
+  const history = (auto = false) => availableHistory(c.getQueryState<HabitLog[]>(queryKey), '2025-01-03', auto);
+  await target.stageOffline(owner, rows);
+  assert.equal(history(), undefined);
+  assert.equal(history(true), undefined);
+  await c.fetchQuery({ queryKey, queryFn: async () => [] });
+  assert.deepEqual(history(), rows.habit_logs);
+  assert.equal(history(true), undefined);
+  await c.fetchQuery({ queryKey, queryFn: async () => rows.habit_logs });
+  assert.deepEqual(history(true), rows.habit_logs);
 });
 
 test('network refresh retains missing offline rows, prefers server edits, and history survives manual acknowledgement', async () => {

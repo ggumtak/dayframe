@@ -12,7 +12,8 @@ import {
   Button, Card, Chip, Divider, Header, Icon, IconButton, ProgressBar, Row, Screen, SectionCard, Segmented, SelectBox, Sheet, Txt,
 } from '@/components/ui';
 import { useDeleteFocus, useFocusSessions } from '@/data/focus';
-import { periodProgress, useHabitActions, useHabitLogs, useHabits } from '@/data/habits';
+import { periodProgress, requireHabitDay, useHabitActions, useHabitLogs, useHabits } from '@/data/habits';
+import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
 import { bySchedule, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { BreakIdeasCard, BreakIdeasSheet } from '@/features/breakIdeas/BreakIdeas';
 import { resolveHabitFocusLaunch, resolveTaskFocusLaunch } from '@/features/focus/focusLaunch';
@@ -255,7 +256,7 @@ function ConfirmCancelFocusSheet({ onSaveComplete, onDiscard, onClose }: {
 /** Linked Habit card mirroring the linked Task card: round habit ring for quick check-in and progress bar. */
 const LinkedHabitCard = memo(function LinkedHabitCard({ habit, dayStartHour }: { habit: Habit; dayStartHour: number }) {
   const { colors } = useTheme();
-  const { data: logs } = useHabitLogs(habit.id);
+  const { data: logs, isError, isPaused } = useHabitLogs(habit.id);
   const habitActions = useHabitActions();
   const date = logicalToday(habit.timezone, dayStartHour).toString();
   const resolvedLogs = logs ?? [];
@@ -280,6 +281,9 @@ const LinkedHabitCard = memo(function LinkedHabitCard({ habit, dayStartHour }: {
       : (done ? '오늘 완료' : '오늘 기록 전');
 
   const handleCheckIn = () => {
+    const latest = requireHabitDay(habit, date);
+    if (!latest) return;
+    const { todayLog, todayCount, progress } = latest;
     const prevStatus = todayLog?.status ?? null;
     const prevCount = todayLog?.count ?? 0;
     const next = nextCheckIn(habit, todayCount, progress);
@@ -348,12 +352,13 @@ const LinkedHabitCard = memo(function LinkedHabitCard({ habit, dayStartHour }: {
           style={({ pressed }) => [{ flex: 1, gap: 2 }, pressed && { opacity: 0.7 }]}>
           <Txt variant="bodyStrong" numberOfLines={1}>{habit.name}</Txt>
           <Txt variant="caption" tone={done || weeklyGoalMet ? 'accent' : 'muted'} tabular>
-            {progressText}
+            {logs ? progressText : '–'}
           </Txt>
         </Pressable>
         <Icon name="chevron-right" size={16} color={colors.textFaint} />
       </View>
-      {habit.target_count > 1 ? <ProgressBar value={ratio} height={3} /> : null}
+      {logs && habit.target_count > 1 ? <ProgressBar value={ratio} height={3} /> : null}
+      {isError || (isPaused && !logs) ? <HabitHistoryRetry details={new Map([[habit.id, { logsFailed: true }]])} /> : null}
     </Card>
   );
 });

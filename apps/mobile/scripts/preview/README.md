@@ -31,7 +31,7 @@ node scripts/preview/run.mjs --shots my-shots.mjs   # a different shot list (sam
 
 ## What it does
 
-1. `npx expo export --platform web` with `EXPO_PUBLIC_SUPABASE_URL=https://preview-backend.invalid`, so the
+1. Node runs the installed Expo CLI (`expo export --platform web`, two workers) with `EXPO_PUBLIC_SUPABASE_URL=https://preview-backend.invalid`, so the
    build cannot point at the real project even if something slipped past the request filter.
 2. Serves the export from `127.0.0.1` (`server.mjs`, `node:http`, SPA fallback to `index.html`).
 3. Each shot gets a fresh browser context (412×915, DPR 2, `ko-KR`, `Asia/Seoul`, touch) and a fresh fixture

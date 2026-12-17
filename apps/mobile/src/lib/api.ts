@@ -1,3 +1,5 @@
+import { readHabitHistory } from '../data/habitHistory';
+
 import { ApiFailure } from './apiErrors';
 import { accessToken, refreshedToken } from './auth';
 import { type BackupRows, type BackupTable, prepareInsert } from './backupAccess';
@@ -209,7 +211,8 @@ export const api = {
   createHabit: (input: HabitInput) => json<Habit>('/habits', 'POST', input),
   updateHabit: (id: string, patch: HabitPatch) => json<Habit>('/habits/' + id, 'PATCH', patch),
   deleteHabit: (id: string) => request<void>('/habits/' + id, { method: 'DELETE' }),
-  habitLogs: (id: string) => all<HabitLog>('/habits/' + id + '/logs'),
+  habitLogs: (id: string) => readHabitHistory(id, (offset, limit) =>
+    request<Page<HabitLog>>('/habits/' + id + '/logs', { query: { offset, limit } })),
   recentHabitLogs: (id: string, limit = 90) => firstPages<HabitLog>('/habits/' + id + '/logs', {}, limit),
   setHabitLog: (id: string, date: string, input: HabitLogInput) => json<HabitLog>('/habits/' + id + '/logs/' + date, 'PUT', input),
   deleteHabitLog: (id: string, date: string) => request<void>('/habits/' + id + '/logs/' + date, { method: 'DELETE' }),

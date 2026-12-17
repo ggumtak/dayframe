@@ -50,6 +50,7 @@ import {
   MAX_MISTAKE_RAW_CHARS,
   type MistakeEntry,
   mistakesForWeek,
+  mistakeTask,
   needsSonnetOrganization,
   parsePlainDate,
   shiftReviewWeek,
@@ -74,6 +75,7 @@ import {
   getWeeklyMemo,
   removeMistake,
   saveMistakeFixPlan,
+  saveMistakeTask,
   saveWeeklyCommitment,
   saveWeeklyMemo,
   toggleMistakeDone,
@@ -506,27 +508,35 @@ export function MistakeNoteView({
 
   const promoteFixPlanToTask = useCallback((entry: MistakeEntry) => {
     flushAll();
-    const fresh = getMistakeStore().entries.find((item) => item.id === entry.id) ?? entry;
-    const plan = fresh.fixPlan.trim();
-    if (!plan) return;
+    const action = mistakeTask(getMistakeStore().entries.find(item => item.id === entry.id));
+    if (!action) return;
+    if (action.kind === 'open') {
+      if (entry.taskId === action.id) router.push({ pathname: '/task/[id]', params: { id: action.id } });
+      return;
+    }
+    const owner = claimedAccountId();
     const zone = deviceTimeZone();
     const openTasks = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const inbox = openTasks.filter((task) => !task.parent_task_id && !task.project_id);
     const createdId = taskActions.create({
       input: {
-        title: plan,
+        title: action.title,
         priority: 4,
         timezone: zone,
         position: nextPosition(inbox),
         due_at: instantFor(today, null, zone),
         all_day: true,
-        notes: `실수노트: ${fresh.aiSummary ?? fresh.rawText}`,
       },
     });
+    saveMistakeTask(entry.id, createdId);
     haptic.success();
     showToast('오늘 할 일로 추가했습니다.', {
       actionLabel: '실행 취소',
-      onAction: () => taskActions.remove(createdId),
+      onAction: () => {
+        if (claimedAccountId() !== owner) return;
+        saveMistakeTask(entry.id, undefined, createdId);
+        taskActions.remove(createdId);
+      },
     });
   }, [flushAll, taskActions, today]);
 
@@ -968,12 +978,12 @@ export function MistakeNoteView({
                             <View style={styles.promoteRow}>
                               <Pressable
                                 accessibilityRole="button"
-                                accessibilityLabel={`${num}번 개선 방법을 오늘 할 일로 추가`}
+                                accessibilityLabel={entry.taskId ? `${num}번 연결된 할 일 보기` : `${num}번 개선 방법을 오늘 할 일로 추가`}
                                 hitSlop={6}
                                 onPress={() => promoteFixPlanToTask(entry)}
                                 style={({ pressed }) => [styles.promoteBtn, pressed && { opacity: 0.65 }]}>
                                 <Icon name="check-square" size={12} color={colors.textMuted} />
-                                <Txt variant="caption" tone="muted">할 일로 추가</Txt>
+                                <Txt variant="caption" tone="muted">{entry.taskId ? '할 일 보기' : '할 일로 추가'}</Txt>
                               </Pressable>
                               <Pressable
                                 accessibilityRole="button"
@@ -1220,13 +1230,20 @@ export function MistakeNoteView({
               <>
                 <Row
                   icon="check-square"
-                  label="개선 방법을 할 일로 추가"
+                  label={menuEntry.taskId ? '연결된 할 일 보기' : '개선 방법을 할 일로 추가'}
                   onPress={() => {
                     const target = menuEntry;
                     setMenuEntry(null);
                     promoteFixPlanToTask(target);
                   }}
                 />
+                {menuEntry.taskId ? (
+                  <Row icon="link" label="할 일 연결 해제" onPress={() => {
+                    saveMistakeTask(menuEntry.id, undefined, menuEntry.taskId);
+                    setMenuEntry(null);
+                    showToast('연결을 해제했어요. 할 일은 그대로 남아요.');
+                  }} />
+                ) : null}
                 <Row
                   icon="bookmark"
                   label="개선 방법을 깨달음으로 저장"

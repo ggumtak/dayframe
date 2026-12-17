@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-import { useHabitActions } from '@/data/habits';
+import { habitHistory, useHabitActions } from '@/data/habits';
 import { useHabitMetaHydrated, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -11,7 +11,7 @@ import { dayTypes, recordAutoFreezes } from './store';
 
 const LOOK_BACK_DAYS = 7;
 
-type HabitLogEntry = { logs: readonly HabitLog[]; logsPending?: boolean };
+type HabitLogEntry = { logs: readonly HabitLog[]; logsReady?: boolean };
 
 /**
  * Keeps streaks whole across the days a habit sits out: a work-day habit on a day off (and the other way
@@ -34,8 +34,16 @@ export function useDayTypeFreezes(
   const actions = useHabitActions();
   useEffect(() => {
     if (!dayTypesHydrated || !metaHydrated || !habits.length) return;
-    const dailyHabits = habits.filter((habit) => habit.cadence === 'daily');
-    if (!dailyHabits.length || dailyHabits.some((habit) => details.get(habit.id)?.logsPending)) return;
+    // Recheck the live cache here: another screen may have refreshed or edited it after render.
+    const history = new Map<string, readonly HabitLog[]>();
+    const dailyHabits = habits.filter(habit => {
+      if (habit.cadence !== 'daily' || !details.get(habit.id)?.logsReady) return false;
+      const logs = habitHistory(habit.id, effectiveTodayIso, true);
+      if (!logs) return false;
+      history.set(habit.id, logs);
+      return true;
+    });
+    if (!dailyHabits.length) return;
 
     const activeIds = allDayKinds(state.custom, state.hiddenBuiltins).map((opt) => opt.id);
     const recentDates = Array.from({ length: LOOK_BACK_DAYS }, (_, back) => shiftDate(effectiveTodayIso, -back));
@@ -46,7 +54,7 @@ export function useDayTypeFreezes(
     const logsByHabit = new Map<string, Map<string, HabitLog>>();
     for (const habit of dailyHabits) {
       const byDate = new Map<string, HabitLog>();
-      for (const log of details.get(habit.id)?.logs ?? []) {
+      for (const log of history.get(habit.id)!) {
         if (relevantDates.has(log.log_date)) byDate.set(log.log_date, log);
       }
       logsByHabit.set(habit.id, byDate);
@@ -94,8 +102,8 @@ export function useDayTypeFreezes(
     }
 
     if (!freeze.length && !release.length) return;
-    for (const mark of freeze) actions.setLog({ habitId: mark.habitId, date: mark.date, status: 'frozen', count: 0 }, false);
-    for (const mark of release) actions.setLog({ habitId: mark.habitId, date: mark.date, status: null, count: 0 }, false);
-    recordAutoFreezes(freeze.map((mark) => autoKey(mark.habitId, mark.date)), release.map((mark) => autoKey(mark.habitId, mark.date)));
+    const frozen = freeze.filter(mark => actions.setLog({ habitId: mark.habitId, date: mark.date, status: 'frozen', count: 0 }, false));
+    const released = release.filter(mark => actions.setLog({ habitId: mark.habitId, date: mark.date, status: null, count: 0 }, false));
+    recordAutoFreezes(frozen.map(mark => autoKey(mark.habitId, mark.date)), released.map(mark => autoKey(mark.habitId, mark.date)));
   }, [dayTypesHydrated, metaHydrated, habits, details, meta, state, actions, effectiveTodayIso]);
 }

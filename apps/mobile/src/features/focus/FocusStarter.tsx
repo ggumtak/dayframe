@@ -3,11 +3,15 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Card, Chip, Icon, Txt } from '@/components/ui';
 import { useHabitLogsMap } from '@/data/habits';
+import { useDoneOn } from '@/data/tasks';
 import { dayTypes, kindOfDate, useDayKinds } from '@/features/dayType/store';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { useRoutineRun } from '@/features/routineRun/run';
+import { usePreference } from '@/features/settings/accountPreferences';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useDailyFocus } from '@/features/tasks/mitStore';
 import { taskLinks } from '@/features/tasks/taskLinks';
+import { todayOrder } from '@/features/tasks/todayOrderStore';
 import { useMinute } from '@/lib/clock';
 import type { Habit, Task } from '@/lib/shared';
 import { radius, space, useTheme } from '@/theme';
@@ -21,6 +25,10 @@ export function FocusStarter({ tasks, habits }: { tasks: Task[]; habits: Habit[]
   const { dayStartHour, startOfWeek } = usePersonalPrefs();
   const { mitIds, eveningIds } = useDailyFocus(day.toString());
   const links = taskLinks.useValue();
+  const done = useDoneOn(day.toString());
+  const manual = usePreference('dayframe-today-sort') === 'manual';
+  const order = todayOrder.useValue();
+  const run = useRoutineRun();
   const meta = useHabitMetaMap();
   const dayState = dayTypes.useValue();
   const kinds = useDayKinds();
@@ -29,13 +37,14 @@ export function FocusStarter({ tasks, habits }: { tasks: Task[]; habits: Habit[]
   const nowMs = useMinute() * 60_000;
   const suggestions = useMemo(() => focusSuggestions({
     tasks, habits: live, meta, details, kindOf: kindOfDate(dayState), dayKinds: kinds.map(item => item.id),
+    doneIds: new Set(done.map(item => item.completion.task.id)), manualOrder: manual ? order : null,
     links, mitIds, eveningIds, dayStartHour, startOfWeek, nowMs, hour: new Date(nowMs).getHours(),
-  }), [tasks, live, meta, details, dayState, kinds, links, mitIds, eveningIds, dayStartHour, startOfWeek, nowMs]);
+  }), [tasks, live, meta, details, dayState, kinds, done, manual, order, links, mitIds, eveningIds, dayStartHour, startOfWeek, nowMs]);
 
   const [chosen, setChosen] = useState<string>();
   const index = Math.max(0, suggestions.findIndex(item => item.id === chosen));
   const item = suggestions[index];
-  if (!item) return null;
+  if (!item || run.active) return null;
   return (
     <Card style={styles.card}>
       <View style={styles.head}>

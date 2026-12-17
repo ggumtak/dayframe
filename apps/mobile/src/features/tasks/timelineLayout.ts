@@ -234,6 +234,11 @@ export function snapMinutesFromOffsets({
   return Math.max(minMinutes, Math.min(24 * 60 - snapMinutes, snapped));
 }
 
+/** The fallback block length is for layout and collision avoidance, never a user estimate. */
+export function estimatedTimelineMinutes(items: readonly { task: { duration_minutes: number | null }; preview?: boolean }[]) {
+  return items.reduce((sum, item) => sum + (item.preview ? 0 : item.task.duration_minutes ?? 0), 0);
+}
+
 /** Keep the whole task within the selected day. A full calendar must not move an item. */
 export function findNextFreeSlot(
   placed: readonly { start: number; duration: number }[], startMinutes: number, duration = 30, bufferMinutes = 5,

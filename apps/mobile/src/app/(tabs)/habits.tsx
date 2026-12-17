@@ -8,7 +8,8 @@ import {
   Button, Card, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, SelectBox,
   Sheet, Txt, useRowBackground,
 } from '@/components/ui';
-import { useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
+import { requireHabitDay, useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
+import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
 import {
   clipboardSummaryLabel, pasteHabitsFromClipboard, pasteLocationLabel, useItemClipboard,
 } from '@/features/clipboard/itemClipboard';
@@ -21,7 +22,7 @@ import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
 import { routineSteps, shownLinks, WAKE } from '@/features/habits/chain';
 import { checkInMessage, nextCheckIn } from '@/features/habits/checkIn';
 import { sharedNameIds, startDateLabel } from '@/features/habits/display';
-import { logsByDate, periodProgress } from '@/features/habits/goal';
+import { dayMet, logsByDate } from '@/features/habits/goal';
 import { HabitBatchBar } from '@/features/habits/HabitBatchBar';
 import { HabitAdjustSheet, HabitCard, showHabitUndoToast } from '@/features/habits/HabitCard';
 import {
@@ -267,6 +268,7 @@ export default function Habits() {
   ), [localTimeZone, prefs.dayStartHour, todayKey]);
 
   const remainingOnly = remainingDay === todayKey && kept.length > 0 && !previewFilterKind && !selecting;
+  const missingHistory = kept.some(habit => details.get(habit.id)?.logsMissing);
   const logsPending = habits.some(habit => details.get(habit.id)?.logsPending);
   const remaining = useMemo(() => habits.filter(habit => {
     const date = habitDateFor(habit);
@@ -659,10 +661,9 @@ export default function Habits() {
         if (matchesCombo(event, 'space') || matchesCombo(event, 'x')) {
           if (!event.repeat) {
             const date = habitDateFor(habit);
-            const logs = details.get(habit.id)?.logs ?? NO_LOGS;
-            const todayLog = logsByDate(logs).get(date);
-            const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
-            const progress = periodProgress(habit, logs, date, prefs.startOfWeek);
+            const latest = requireHabitDay(habit, date);
+            if (!latest) return true;
+            const { todayLog, todayCount, progress } = latest;
             const isMultiDaily = habit.cadence === 'daily' && habit.target_count > 1;
             if (isMultiDaily && progress >= habit.target_count) {
               haptic.tap();
@@ -785,6 +786,7 @@ export default function Habits() {
             onContentSizeChange={onContentSizeChange}
             contentContainerStyle={{ padding: CARD_INSET, paddingTop: space.xs, paddingBottom: selecting ? 180 : FAB_CLEARANCE, gap: space.md, flexGrow: 1 }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} enabled={scrollEnabled} tintColor={colors.accent} colors={[colors.accent]} />}>
+            <HabitHistoryRetry details={details} />
             {dayKinds.length > 0 ? (
               <View style={styles.kindFilter} accessibilityRole="tablist">
                 <Chip
@@ -846,9 +848,9 @@ export default function Habits() {
                 <View style={styles.weekHead}>
                   <View style={styles.weekTitle}>
                     <Txt variant="section" accessibilityRole="header">이번 주 달성률</Txt>
-                    <Txt variant="bodyStrong" tone="accent" tabular>{weeklyPct}%</Txt>
+                    <Txt variant="bodyStrong" tone={missingHistory ? 'muted' : 'accent'} tabular>{missingHistory ? '–' : `${weeklyPct}%`}</Txt>
                   </View>
-                  {!selecting && !previewFilterKind && (remainingOnly || (!logsPending && remaining.length > 0)) ? (
+                  {!selecting && !previewFilterKind && (remainingOnly || (!logsPending && !missingHistory && remaining.length > 0)) ? (
                     <Chip
                       icon={remainingOnly ? 'x' : 'filter'}
                       selected={remainingOnly}
@@ -860,7 +862,7 @@ export default function Habits() {
                       }} />
                   ) : null}
                 </View>
-                <View style={styles.weekBars}>
+                {!missingHistory ? <View style={styles.weekBars}>
                   {weeklySummary.map((bar) => {
                     const isToday = bar.date.equals(nowDay);
                     const isSelected = selectedBar?.key === bar.key;
@@ -906,9 +908,9 @@ export default function Habits() {
                       </Pressable>
                     );
                   })}
-                </View>
+                </View> : null}
 
-                {selectedBar ? (
+                {selectedBar && !missingHistory ? (
                   <View style={{ gap: space.sm, paddingTop: space.xs }}>
                     <Divider />
                     <View style={styles.selectedDayHead}>
@@ -925,13 +927,17 @@ export default function Habits() {
                     </View>
                     {selectedBar.eligibleHabits.length ? (
                       <View style={styles.dayChips}>
-                        {selectedBar.eligibleHabits.map(({ habit, met, log }) => (
+                        {selectedBar.eligibleHabits.map(({ habit, met }) => (
                           <Chip
                             key={habit.id}
                             icon={met ? 'check' : undefined}
                             label={habit.name}
                             selected={met}
                             onPress={() => {
+                              const latest = requireHabitDay(habit, selectedBar.key);
+                              if (!latest) return;
+                              const log = latest.todayLog;
+                              const met = dayMet(habit, log);
                               const prevStatus = log?.status ?? null;
                               const prevCount = log?.count ?? 0;
                               const weekly = habit.cadence === 'weekly';
@@ -958,7 +964,7 @@ export default function Habits() {
                 ) : null}
               </Card>
 
-              {remainingOnly ? (
+              {remainingOnly && !missingHistory ? (
                 logsPending ? <Loading /> : remaining.length ? (
                   <SectionCard flush title="오늘 남은 습관" count={remaining.length}
                     action={<Chip icon="play" label="차례로 시작" onPress={runRemaining} disabled={logsPending}
@@ -966,7 +972,7 @@ export default function Habits() {
                     {remaining.map((habit, index) => (
                       <Fragment key={habit.id}>
                         {index ? <Divider inset={space.lg} /> : null}
-                        <HabitCard part="header" habit={habit} logs={details.get(habit.id)?.logs ?? NO_LOGS}
+                        <HabitCard part="header" habit={habit} missing={details.get(habit.id)?.logsMissing} logs={details.get(habit.id)?.logs ?? NO_LOGS}
                           stats={details.get(habit.id)?.stats} meta={habitMeta[habit.id]} date={habitDateFor(habit)}
                           focused={cursor.focusedId === habit.id} sharedName={sharedNames.has(habit.id)}
                           parentName={habitNameById.get(habitMeta[habit.id]?.after ?? '')} />
@@ -995,7 +1001,7 @@ export default function Habits() {
                         const indented = !!entry.parent && groupIds.has(entry.parent);
                         return (
                           <HabitCard
-                            key={habit.id} habit={habit} logs={details.get(habit.id)?.logs ?? NO_LOGS} stats={details.get(habit.id)?.stats}
+                            key={habit.id} habit={habit} missing={details.get(habit.id)?.logsMissing} logs={details.get(habit.id)?.logs ?? NO_LOGS} stats={details.get(habit.id)?.stats}
                             meta={info} date={habitDateFor(habit)} focused={cursor.focusedId === habit.id}
                             isLast={index === group.entries.length - 1} sharedName={sharedNames.has(habit.id)}
                             parentName={directParentId ? habitNameById.get(directParentId) : undefined}
@@ -1038,7 +1044,7 @@ export default function Habits() {
                           <HabitCard
                             part="header"
                             habit={habit}
-                            logs={details.get(habit.id)?.logs ?? NO_LOGS}
+                            missing={details.get(habit.id)?.logsMissing} logs={details.get(habit.id)?.logs ?? NO_LOGS}
                             stats={details.get(habit.id)?.stats}
                             meta={info}
                             date={habitDateFor(habit)}
@@ -1059,7 +1065,7 @@ export default function Habits() {
                           <HabitCard
                             part="weekStrip"
                             habit={habit}
-                            logs={details.get(habit.id)?.logs ?? NO_LOGS}
+                            missing={details.get(habit.id)?.logsMissing} logs={details.get(habit.id)?.logs ?? NO_LOGS}
                             stats={details.get(habit.id)?.stats}
                             meta={habitMeta[habit.id]}
                             date={habitDateFor(habit)}
@@ -1354,7 +1360,6 @@ export default function Habits() {
         <HabitBatchBar
           selected={selectedHabits}
           allHabits={data ?? []}
-          details={details}
           totalCount={visibleSelectableHabits.length}
           allSelected={allVisibleSelected}
           onSelectAll={toggleSelectAllHabits}

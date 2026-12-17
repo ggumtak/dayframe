@@ -4,11 +4,22 @@ import { test } from 'node:test';
 import { Temporal } from '@js-temporal/polyfill';
 
 import type { Task } from '../../lib/shared';
+import { nextTasks, taskWindow, todayChain } from './nextTask.ts';
 import {
   buildShareText, createTodayReuser, dayProgress, dayQuickAddDefaults, deriveToday, filterTasksByTimeSlot, groupByPriority, groupByProject,
-  groupByTimeOfDay, INBOX_GROUP, partitionDailyFocus, pickNowTask, planAutoTimeSlots, splitToday, taskTimeBucket,
-  timeSlotCounts, timeSlotQuickAddPrefill, todayBadge,
+  groupByTimeOfDay, INBOX_GROUP, partitionDailyFocus, planAutoTimeSlots, splitToday, taskTimeBucket,
+  timeSlotCounts, timeSlotQuickAddPrefill, todayBadge, tomorrowChoices,
 } from './todayList.ts';
+
+test('defer offers exactly the displayed task IDs or the whole day including past and repeating tasks', () => {
+  const all = [makeTask('past'), makeTask('morning'), makeTask('evening', { recurrence_rule: 'FREQ=DAILY' })];
+  const visible = all.slice(2);
+  assert.deepEqual(tomorrowChoices(all, visible, '저녁'), [
+    { label: '저녁 1개만 내일로', tasks: visible }, { label: '하루 전체 3개 내일로', tasks: all },
+  ]);
+  assert.equal(tomorrowChoices(all, [], '오후')[0].tasks.length, 0);
+  assert.deepEqual(tomorrowChoices(all, []), [{ label: '남은 일 내일로', tasks: all }]);
+});
 
 const nowMs = Date.parse('2026-11-23T03:00:00Z'); // Monday 2026-11-23 12:00 KST
 
@@ -230,35 +241,43 @@ test('buildShareText supports 24h timeFormat', () => {
   assert.equal(text, '11월 23일 (월) 할 일\n☐ 운동 · 15:00');
 });
 
-test('pickNowTask prefers the task happening now, then a pinned MIT, then the next timed task, then the first row', () => {
-  // Times are KST; nowMinutes 12:00 = 720.
-  const morning = makeTask('morning', { due_at: '2026-11-23T00:00:00Z', duration_minutes: 60 }); // 09:00–10:00
-  const lunch = makeTask('lunch', { due_at: '2026-11-23T02:30:00Z', duration_minutes: 60 }); // 11:30–12:30
-  const later = makeTask('later', { due_at: '2026-11-23T05:00:00Z' }); // 14:00
+test('the same lead task is startable on phone, tablet, overview and focus, including post-midnight', () => {
+  const morning = makeTask('morning', { due_at: '2026-11-23T00:00:00Z', duration_minutes: 60 });
+  const lunch = makeTask('lunch', { due_at: '2026-11-23T02:30:00Z', duration_minutes: 60 });
+  const later = makeTask('later', { due_at: '2026-11-23T05:00:00Z' });
   const allDay = makeTask('allDay', { due_at: '2026-11-22T15:00:00Z', all_day: true });
-  const mit = makeTask('mit', { due_at: '2026-11-22T15:00:00Z', all_day: true });
-
-  assert.equal(pickNowTask([morning, lunch, later, allDay], [mit], 720)?.id, 'lunch');
-  assert.equal(pickNowTask([morning, later, allDay], [mit], 720)?.id, 'mit');
-  assert.equal(pickNowTask([morning, later, allDay], [], 720)?.id, 'later');
-  // A timed task without a duration counts as 30 minutes long.
-  assert.equal(pickNowTask([later], [], 14 * 60 + 29)?.id, 'later');
-  assert.equal(pickNowTask([morning, allDay], [], 720, [allDay, morning])?.id, 'allDay');
-  assert.equal(pickNowTask([], [], 720), null);
+  const mit = makeTask('mit', { ...allDay, id: 'mit' });
+  const due = [morning, lunch, later, allDay, mit];
+  const prefs = { now: nowMs, chain: new Map(), mitIds: ['morning', 'mit'], evening: new Set<string>() };
+  assert.deepEqual(nextTasks(due, prefs).map(task => task.id), ['lunch', 'mit', 'allDay']);
+  assert.equal(nextTasks(due, { ...prefs, manualOrder: ['allDay', 'mit', 'lunch'] })[0].id, 'allDay');
+  assert.equal(nextTasks([morning, later, allDay, mit], prefs)[0].id, 'mit');
+  assert.equal(nextTasks([morning, later, allDay], prefs)[0].id, 'allDay');
+  assert.equal(taskWindow(morning, nowMs), 'elapsed');
+  assert.equal(taskWindow(later, nowMs), 'future');
+  assert.deepEqual(nextTasks([morning, later], prefs), []);
+  assert.equal(nextTasks([later], { ...prefs, now: nowMs + 149 * 60000 })[0].id, 'later');
+  assert.deepEqual(nextTasks([later], { ...prefs, now: nowMs + 150 * 60000 }), []);
+  const night = Date.parse('2026-11-23T16:10:00Z');
+  assert.equal(taskWindow(later, night), 'elapsed');
+  assert.equal(nextTasks([later, mit], { ...prefs, now: night, hour: 1, dayStartHour: 4, evening: new Set(['mit']) })[0].id, 'mit');
+  assert.deepEqual(nextTasks([], prefs), []);
 });
 
-test('pickNowTask skips a task still waiting for what it follows and offers one whose turn has come', () => {
-  const later = makeTask('later', { due_at: '2026-11-23T05:00:00Z' }); // 14:00
-  const japanese = makeTask('japanese', { due_at: '2026-11-22T15:00:00Z', all_day: true });
-  const mit = makeTask('mit', { due_at: '2026-11-22T15:00:00Z', all_day: true });
-  const waiting = new Map([['japanese', 'waiting' as const]]);
-  const ready = new Map([['japanese', 'ready' as const]]);
-
-  assert.equal(pickNowTask([japanese, later], [], 720, [japanese, later], waiting)?.id, 'later');
-  assert.equal(pickNowTask([japanese], [japanese], 720, [japanese], waiting), null);
-  // Its turn beats a pinned MIT, but not a timed task that is happening right now.
-  assert.equal(pickNowTask([japanese, later], [mit], 720, [mit, japanese, later], ready)?.id, 'japanese');
-  assert.equal(pickNowTask([japanese, later], [mit], 14 * 60 + 10, [mit, japanese, later], ready)?.id, 'later');
+test('an unlocked step beats a pin, but neither a link nor a pin revives an elapsed appointment', () => {
+  const later = makeTask('later', { due_at: '2026-11-23T05:00:00Z' });
+  const practice = makeTask('practice', { all_day: true });
+  const mit = makeTask('mit', { all_day: true });
+  const due = [practice, mit, later];
+  const links = { practice: { kind: 'habit' as const, id: 'h' }, later: { kind: 'task' as const, id: 'done' } };
+  const state = (status: 'open' | 'done') => todayChain(due, links, new Map(), new Set(['done']), new Map([['h', status]]), 0, nowMs);
+  const prefs = { now: nowMs, mitIds: ['mit'], evening: new Set<string>(), chain: state('open') };
+  assert.deepEqual(nextTasks(due, prefs).map(task => task.id), ['mit']);
+  assert.deepEqual(nextTasks([practice], { ...prefs, mitIds: ['practice'] }), []);
+  const ready = { ...prefs, chain: state('done') };
+  assert.equal(nextTasks(due, ready)[0].id, 'practice');
+  assert.equal(nextTasks(due, { ...ready, now: nowMs + 130 * 60000 })[0].id, 'later');
+  assert.equal(nextTasks(due, { ...ready, now: nowMs + 150 * 60000 })[0].id, 'practice');
 });
 
 test('dayProgress hides an empty day', () => {
@@ -359,9 +378,10 @@ test('quick add pins a slot to the displayed day even when its prefilled time is
 
 test('badge changes at the actual start and end, with no recommendation for a generic fallback', () => {
   const task = makeTask('a', { due_at: '2026-11-23T00:30:00Z', duration_minutes: 45 });
-  assert.equal(todayBadge(task, 569, false)?.label, '다음');
-  assert.equal(todayBadge(task, 570, false)?.label, '지금');
-  assert.equal(todayBadge(task, 615, false), null);
+  const start = Date.parse(task.due_at!);
+  assert.equal(todayBadge(task, start - 1, false), null);
+  assert.equal(todayBadge(task, start, false)?.label, '지금');
+  assert.equal(todayBadge(task, start + 45 * 60000, false), null);
   assert.equal(todayBadge(makeTask('b'), 570, true)?.label, '추천');
   assert.equal(todayBadge(makeTask('b'), 570, false), null);
 });

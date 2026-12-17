@@ -1,4 +1,5 @@
 import { queryClient } from '@/data/client';
+import { markHistory } from '@/data/habitHistory';
 import { keys } from '@/data/keys';
 import { loadReminderOverrides, setHabitReminder } from '@/features/reminders/overrides';
 import { pomodoroRotations } from '@/features/routineRun/rotations';
@@ -57,15 +58,8 @@ async function runHabitGoalMigration(
 ): Promise<HabitGoalChangeResult> {
   const oldId = habit.id;
 
-  // Step 1: Fetch all existing logs (prefer authoritative server history; fall back to React Query cache).
-  let existingLogs: HabitLog[];
-  try {
-    existingLogs = await api.habitLogs(oldId);
-  } catch (error) {
-    const cached = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(oldId));
-    if (!cached) throw error;
-    existingLogs = cached;
-  }
+  // A cached window may be partial. Never replace the old habit after a failed history read.
+  const existingLogs = await api.habitLogs(oldId);
 
   const logsByDate = new Map<string, HabitLog>();
   for (const log of existingLogs) {
@@ -212,7 +206,9 @@ async function runHabitGoalMigration(
     }
     return [finalHabit, ...list];
   });
-  queryClient.setQueryData<HabitLog[]>(keys.habitLogs(newId), replayedLogs);
+  const stored = queryClient.setQueryData<HabitLog[]>(keys.habitLogs(newId), replayedLogs);
+  if (stored) markHistory(stored, finalHabit.start_date);
+  void queryClient.invalidateQueries({ queryKey: keys.habitLogs(newId) });
   queryClient.removeQueries({ queryKey: keys.habitLogs(oldId) });
   queryClient.removeQueries({ queryKey: keys.habitStats(oldId) });
   void queryClient.invalidateQueries({ queryKey: keys.habits });

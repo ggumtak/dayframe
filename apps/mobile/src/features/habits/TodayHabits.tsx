@@ -10,7 +10,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { closeOtherOpenSwipe, registerOpenSwipe, unregisterOpenSwipe, useSortableRow } from '@/components/SortableList';
 import { Icon, type IconName, SectionCard, Txt, useRowBackground } from '@/components/ui';
-import { periodProgress, useHabitActions, type useHabitDetails, useHabits } from '@/data/habits';
+import { periodProgress, requireHabitDay, useHabitActions, type useHabitDetails, useHabits } from '@/data/habits';
 import { useFocusPrefs } from '@/features/focus/prefs';
 import { useStartHabitFocus } from '@/features/focus/runtime';
 import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
@@ -243,12 +243,15 @@ export function useHabitDays(
       const dateLabel = habitDateLabel(date, todayIso);
       // A long press opens the same sheet as on the habit card: set today's count, skip, or undo a check-in.
       const adjust = () => {
-        if (readOnly) return;
+        const latest = !readOnly && requireHabitDay(habit, date);
+        if (!latest) return;
         haptic.medium();
-        setAdjusting({ habit, date, todayLog });
+        setAdjusting({ habit, date, todayLog: latest.todayLog });
       };
       const skip = () => {
-        if (readOnly) return;
+        const latest = !readOnly && requireHabitDay(habit, date);
+        if (!latest) return;
+        const { todayLog } = latest;
         const prevStatus = todayLog?.status ?? null;
         const prevCount = todayLog?.count ?? 0;
         haptic.tap();
@@ -258,8 +261,10 @@ export function useHabitDays(
         });
       };
       const press = () => {
-        if (readOnly) return;
-        if (isMultiDaily && settled) {
+        const latest = !readOnly && requireHabitDay(habit, date);
+        if (!latest) return;
+        const { todayLog, todayCount, progress } = latest;
+        if (isMultiDaily && dayMet(habit, todayLog)) {
           haptic.tap();
           setAdjusting({ habit, date, todayLog });
           return;
@@ -298,9 +303,9 @@ export function useHabitDays(
       const weekdays = weekdaysLabel(meta?.weekdays, startOfWeek);
       // A day ahead has no progress to show: only how often, never a misleading 0/1.
       const baseGoalLabel = readOnly ? (weekly ? `주 ${habit.target_count}회` : isMultiDaily ? `${habit.target_count}회` : '')
-        : weekly ? `주 ${Math.min(progress, habit.target_count)}/${habit.target_count}회`
+        : weekly ? (!settled && progress >= habit.target_count ? '주간 달성' : `주 ${Math.min(progress, habit.target_count)}/${habit.target_count}회`)
           : isMultiDaily ? `${todayCount}/${habit.target_count}회` : '';
-      const goalLabel = baseGoalLabel || partialSetBadge;
+      const goalLabel = details.get(habit.id)?.logsMissing ? '–' : baseGoalLabel || partialSetBadge;
       const extraSetMeta = baseGoalLabel && partialSetBadge ? partialSetBadge : '';
       const group = habitTimeGroup(habit.id, (id) => habitMeta[id], knownIds);
       const groupLabel = group !== 'anytime' ? HABIT_TIME_GROUPS.find((item) => item.key === group)?.label ?? '' : '';
@@ -670,6 +675,7 @@ export const TodayHabits = memo(function TodayHabits({ habits, details, dates, a
 
   const shown = habits.map((habit) => days.get(habit.id)).filter((day): day is HabitDay => !!day);
   const doneCount = shown.filter((day) => day.settled).length;
+  const goalCount = shown.filter((day) => day.settled || !day.weeklyGoalMet).length;
   const hidden = shown.length - columns;
   const visible = asList || expanded ? shown : shown.slice(0, columns);
   const rows = visible.map((day, index) => asList ? (
@@ -686,7 +692,7 @@ export const TodayHabits = memo(function TodayHabits({ habits, details, dates, a
   // As list rows they belong to the card around them (오늘 할 일); as circles they are a card of their own.
   if (asList) return <View>{rows}{sheet}</View>;
   return (
-    <SectionCard title="습관" count={shown.length > 0 ? (readOnly ? shown.length : `${doneCount}/${shown.length}`) : undefined}
+    <SectionCard title="습관" count={readOnly ? shown.length : shown.some(day => details.get(day.habit.id)?.logsMissing) ? undefined : goalCount ? `${doneCount}/${goalCount}` : undefined}
       action={hidden > 0 ? (
         <Pressable accessibilityRole="button" aria-expanded={expanded}
           accessibilityLabel={expanded ? '습관 접기' : `습관 ${hidden}개 더 보기`}

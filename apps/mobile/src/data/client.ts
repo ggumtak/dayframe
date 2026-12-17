@@ -1,10 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
-import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister';
 import {
   defaultShouldDehydrateQuery, focusManager, MutationCache, onlineManager, QueryCache, QueryClient, useIsMutating,
 } from '@tanstack/react-query';
-import type { PersistedClient, PersistQueryClientOptions } from '@tanstack/react-query-persist-client';
+import type { PersistQueryClientOptions } from '@tanstack/react-query-persist-client';
 import { useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
 
@@ -17,11 +16,15 @@ import {
 } from '@/lib/api';
 import { auth } from '@/lib/auth';
 import { isConfigured } from '@/lib/env';
+import { uuid } from '@/lib/ids';
 import { resetAccountLocalStores } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
 
+import { observeConnectivity } from './connectivity';
+import { provenHistoryQuery, trackHabitHistory } from './habitHistory';
 import { keys } from './keys';
-import { serializePersistedClient } from './persistTrim';
+import { createCacheStorage } from './persistCache';
+import { createPersistQueue } from './persistQueue';
 import { SessionClaimGate, SettleQueue } from './settleQueue';
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -32,7 +35,7 @@ function handleFailure(error: unknown) {
 }
 
 /** Reads that reach the Dayframe server (the app-update check may answer from GitHub instead). */
-const fromServer = (queryKey: readonly unknown[]) => queryKey[0] !== keys.update[0];
+const fromServer = (queryKey: readonly unknown[]) => queryKey[0] !== keys.update[0] && queryKey[0] !== keys.rejectedQuickAdds[0];
 
 /** Mutations explicitly cancelled by `clearLocalData()` so their in-flight or retrying promises never leak across accounts. */
 const cancelledMutations = new WeakSet<object>();
@@ -79,6 +82,9 @@ export const queryClient = new QueryClient({
   },
 });
 
+// Only a completed network fetch grants full coverage. Mark before backup overlays can append local rows.
+queryClient.getQueryCache().subscribe(trackHabitHistory);
+
 /** Invalidates every server-backed app query without re-triggering the external GitHub update check. */
 export const invalidateAppQueries = () =>
   queryClient.invalidateQueries({ predicate: (query) => fromServer(query.queryKey) });
@@ -121,60 +127,35 @@ export function useWritesStalled(): boolean {
 
 export const CACHE_KEY = 'dayframe-query-cache';
 
-let pendingPersistedClient: PersistedClient | null = null;
-let flushingCache = false;
-let persistGeneration = 0;
+const cacheStorage = createCacheStorage(AsyncStorage, CACHE_KEY, uuid);
+const cacheWrites = createPersistQueue(
+  snapshot => cacheStorage.write(snapshot, new Date().toISOString().slice(0, 10)),
+  cacheStorage.removeClient,
+  () => showToast('기기에 저장하지 못했어요. 저장 공간을 확인해 주세요.', { tone: 'error' }),
+);
 
-const serializeClient = (client: PersistedClient) =>
-  serializePersistedClient(client, new Date().toISOString().slice(0, 10));
-
-const basePersister = createAsyncStoragePersister({
-  storage: AsyncStorage,
-  key: CACHE_KEY,
-  throttleTime: 4000,
-  // One row holds it all; keep it readable (see persistTrim.ts).
-  serialize: (client) => {
-    if (pendingPersistedClient === client) pendingPersistedClient = null;
-    return serializeClient(client);
-  },
-});
-
+export const flushPersistedClient = cacheWrites.flush;
 const persister = {
-  ...basePersister,
-  persistClient: (client: PersistedClient) => {
-    pendingPersistedClient = client;
-    return basePersister.persistClient(client);
-  },
-  removeClient: () => {
-    pendingPersistedClient = null;
-    persistGeneration += 1;
-    return basePersister.removeClient();
+  persistClient: cacheWrites.persistClient,
+  removeClient: cacheWrites.removeClient,
+  async restoreClient() {
+    const snapshot = await cacheStorage.restoreClient();
+    cacheWrites.restored(snapshot);
+    return snapshot;
   },
 };
 
-function flushPersistedClient(): void {
-  const client = pendingPersistedClient;
-  if (!client || flushingCache) return;
-  pendingPersistedClient = null;
-  flushingCache = true;
-  const gen = persistGeneration;
-  void Promise.resolve()
-    .then(() => {
-      if (gen !== persistGeneration) return;
-      return AsyncStorage.setItem(CACHE_KEY, serializeClient(client));
-    })
-    .catch(() => {})
-    .finally(() => { flushingCache = false; });
-}
-
 // Writes pause while the device is offline and resume, in order, when it reconnects.
-// The browser already reports connectivity to TanStack Query; native needs NetInfo to do it.
-if (Platform.OS !== 'web') {
-  onlineManager.setEventListener((setOnline) =>
-    NetInfo.addEventListener((state) => setOnline(state.isConnected !== false)));
+// TanStack starts online. A cold, offline launch must not turn a proven local history into a
+// failed refresh before the first connectivity event arrives.
+if (Platform.OS === 'web') {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) onlineManager.setOnline(false);
+} else {
+  onlineManager.setOnline(false);
+  onlineManager.setEventListener(setOnline => observeConnectivity(NetInfo.addEventListener, setOnline));
   AppState.addEventListener('change', (state) => {
     focusManager.setFocused(state === 'active');
-    if (state !== 'active') flushPersistedClient();
+    if (state !== 'active') void flushPersistedClient();
   });
 }
 
@@ -185,7 +166,8 @@ export const persistOptions: Omit<PersistQueryClientOptions, 'queryClient'> = {
   buster: 'v1',
   // Queries can opt out of the on-disk cache with `meta: { persist: false }`.
   dehydrateOptions: {
-    shouldDehydrateQuery: (query) => defaultShouldDehydrateQuery(query) && query.meta?.persist !== false,
+    shouldDehydrateQuery: query => query.meta?.persist !== false
+      && (defaultShouldDehydrateQuery(query) || provenHistoryQuery(query.queryKey, query.state.data)),
     // Keep every unfinished write, including one that is between retries, so closing the app loses nothing.
     shouldDehydrateMutation: (mutation) => mutation.state.status === 'pending',
   },
@@ -282,8 +264,6 @@ export function usePendingWriteCount(): number {
 /** Forgets one account's data before another signs in on the same device. */
 export async function clearLocalData(): Promise<void> {
   setClaimedAccount(null);
-  pendingPersistedClient = null;
-  persistGeneration += 1;
   const abortedError = new MutationAbortedError();
   const mutations = queryClient.getMutationCache().getAll();
   for (const mutation of mutations) {
@@ -310,5 +290,5 @@ export async function clearLocalData(): Promise<void> {
   }
   await queryClient.cancelQueries();
   queryClient.clear();
-  await Promise.all([AsyncStorage.removeItem(CACHE_KEY), clearPendingQuickAdds(), resetAccountLocalStores()]);
+  await Promise.all([persister.removeClient(), clearPendingQuickAdds(), resetAccountLocalStores()]);
 }

@@ -1,4 +1,4 @@
-import { useMutation, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { onlineManager, useMutation, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
 import { getPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -9,9 +9,11 @@ import { api, ApiFailure } from '@/lib/api';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
+import { showToast } from '@/lib/toast';
 import type { Habit, HabitInput, HabitLog, HabitLogStatus, HabitStats } from '@/lib/shared';
 
 import { hold, queryClient, settle } from './client';
+import { availableHistory, historyFrom, inheritHistory, markHistory } from './habitHistory';
 import { keys, writes } from './keys';
 import { applyOptimisticHabitLog, applyOptimisticHabitStats } from './optimistic';
 
@@ -20,7 +22,14 @@ const EMPTY_LOGS: HabitLog[] = [];
 const EMPTY_HABITS: Habit[] = [];
 
 const combineHabitLogs = (results: UseQueryResult<HabitLog[], Error>[]) =>
-  results.map((result) => ({ data: result.data, isPending: result.isPending }));
+  results.map((result) => ({
+    data: result.data, isPending: result.isPending,
+    failed: result.isError || (result.isPaused && (!historyFrom(result.data) || result.failureCount > 0)),
+    missing: result.data === undefined && (result.isError || result.isPaused),
+    // An identical refetch still has to wake up the freeze effect when coverage becomes authoritative.
+    ready: result.isSuccess && result.fetchStatus === 'idle' && !result.failureCount,
+    updatedAt: result.dataUpdatedAt,
+  }));
 const combineHabitStats = (results: UseQueryResult<HabitStats, Error>[]) =>
   results.map((result) => result.data);
 
@@ -51,7 +60,8 @@ queryClient.setMutationDefaults(writes.createHabit, {
       start_date: startDate, archived_at: null,
     };
     queryClient.setQueryData<Habit[]>(keys.habits, (habits) => [draft, ...(habits ?? []).filter((item) => item.id !== vars.id)]);
-    queryClient.setQueryData<HabitLog[]>(keys.habitLogs(vars.id), []);
+    const logs = queryClient.setQueryData<HabitLog[]>(keys.habitLogs(vars.id), []);
+    if (logs) markHistory(logs, startDate); // A locally created habit may be checked before going online.
   },
   onSuccess: (habit: Habit) => {
     queryClient.setQueryData<Habit[]>(keys.habits, (habits) => habits?.map((item) => (item.id === habit.id ? habit : item)));
@@ -97,20 +107,60 @@ queryClient.setMutationDefaults(writes.setHabitLog, {
     // Update optimistic logs and stats synchronously BEFORE yielding to `hold(...)`, so rapid taps on multi-count
     // habits always read the already-incremented cache instead of dropping increments.
     const habit = queryClient.getQueryData<Habit[]>(keys.habits)?.find((item) => item.id === vars.habitId);
-    const before = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(vars.habitId)) ?? [];
+    // Cancellation reverts a fetching query synchronously. Cancel before writing, so that
+    // the revert cannot erase the tap or its coverage while an offline refetch is paused.
+    const held = hold(keys.habitLogs(vars.habitId), keys.habitStats(vars.habitId));
+    const before = queryClient.getQueryData<HabitLog[]>(keys.habitLogs(vars.habitId));
+    if (!before) return held;
     const after = applyOptimisticHabitLog(before, vars);
-    queryClient.setQueryData<HabitLog[]>(keys.habitLogs(vars.habitId), after);
+    const stored = queryClient.setQueryData<HabitLog[]>(keys.habitLogs(vars.habitId), after);
+    if (stored) inheritHistory(before, stored);
     if (habit) {
       const logicalDate = logicalToday(habit.timezone, getPersonalPrefs().dayStartHour).toString();
       // Nudge the streak right away across any dated stats query; the server's figures replace this once the write lands.
       queryClient.setQueriesData<HabitStats>({ queryKey: keys.habitStats(vars.habitId) }, (stats) =>
         applyOptimisticHabitStats(stats, habit, before, after, vars.date, logicalDate));
     }
-    await hold(keys.habitLogs(vars.habitId), keys.habitStats(vars.habitId));
+    await held;
   },
   onSettled: (_data: unknown, _error: unknown, vars: SetHabitLogVars) =>
     settle(keys.habitLogs(vars.habitId), keys.habitStats(vars.habitId)),
 });
+
+export function habitHistory(id: string, date: string, automatic = false) {
+  if (automatic && !onlineManager.isOnline()) return;
+  return availableHistory(queryClient.getQueryState<HabitLog[]>(keys.habitLogs(id)), date, automatic);
+}
+
+export const retryHabitHistory = (id: string) => queryClient.fetchQuery({
+  queryKey: keys.habitLogs(id), queryFn: () => api.habitLogs(id), staleTime: 0,
+}).catch(() => undefined);
+
+export function requireHabitHistory(id: string, date: string) {
+  const logs = habitHistory(id, date);
+  if (!logs) showToast('습관 기록을 확인할 수 없어요.', {
+    actionLabel: '다시 시도', onAction: () => { void retryHabitHistory(id); },
+  });
+  return logs;
+}
+
+/** Read the proven cache at press time. The rendered count can be a frame behind a tap or retry. */
+export function requireHabitDay(habit: Habit, date: string) {
+  const logs = requireHabitHistory(habit.id, date);
+  if (!logs) return;
+  const todayLog = logs.find(log => log.log_date === date);
+  const todayCount = todayLog?.status === 'completed' ? todayLog.count : 0;
+  const progress = habit.cadence === 'daily' ? todayCount : periodProgress(habit, logs, date, getPersonalPrefs().startOfWeek);
+  return { todayLog, todayCount, progress };
+}
+
+// Detached actions (timer, assistant, routine) may have no mounted query.
+export async function loadHabitHistory(id: string, date: string) {
+  if (!habitHistory(id, date) && onlineManager.isOnline()) {
+    await retryHabitHistory(id);
+  }
+  return habitHistory(id, date);
+}
 
 /** Every habit, in the owner's own order where they set one (습관 순서). */
 export function useHabits() {
@@ -144,6 +194,9 @@ export function useHabitLogsMap(habits: Habit[], enabled = true) {
   return useMemo(() => new Map(habitIds.map((id, index) => [id, {
     logs: logs[index]?.data ?? EMPTY_LOGS,
     logsPending: logs[index]?.isPending,
+    logsFailed: logs[index]?.failed,
+    logsMissing: logs[index]?.missing,
+    logsReady: logs[index]?.ready,
   }])), [habitIds, logs]);
 }
 
@@ -167,6 +220,9 @@ export function useRecentHabitLogs(habits: Habit[], limit = 30, enabled = true) 
   return useMemo(() => new Map(habitIds.map((id, index) => [id, {
     logs: logs[index]?.data ?? EMPTY_LOGS,
     logsPending: logs[index]?.isPending,
+    logsFailed: logs[index]?.failed,
+    logsMissing: logs[index]?.missing,
+    logsReady: logs[index]?.ready,
   }])), [habitIds, logs]);
 }
 
@@ -199,6 +255,9 @@ export function useHabitDetails(habits: Habit[]) {
   return useMemo(() => new Map(habitSpecs.map(({ id }, index) => [id, {
     logs: logs[index]?.data ?? EMPTY_LOGS,
     logsPending: logs[index]?.isPending,
+    logsFailed: logs[index]?.failed,
+    logsMissing: logs[index]?.missing,
+    logsReady: logs[index]?.ready,
     stats: stats[index],
   }])), [habitSpecs, logs, stats]);
 }
@@ -232,7 +291,9 @@ export function useHabitActions() {
     },
     setLog: (vars: SetHabitLogVars, _continueChain = false) => {
       void _continueChain;
+      if (!requireHabitHistory(vars.habitId, vars.date)) return false;
       setLog(vars);
+      return true;
     },
   }), [create, update, remove, setLog]);
 }

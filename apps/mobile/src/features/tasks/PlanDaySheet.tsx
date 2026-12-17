@@ -16,8 +16,10 @@ import { type BalancedProposal, planBalancedReschedule, type SubtaskProgress, su
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
+import { placementClock, placementFits, redistributionDate } from './placement';
 import { PriorityMark } from './PriorityMark';
 import { planAutoTimeSlots } from './todayList';
+import { usePlacementGuard } from './usePlacementGuard';
 import { useTaskFlow } from './useTaskFlow';
 
 const itemTaskId = (item: { task: Task }) => item.task.id;
@@ -61,8 +63,8 @@ function PlanDaySheetInner({
   const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(nowMs), [nowMs]);
   const now = useMemo(() => logicalToday(zone, dayStartHour, nowInstant), [zone, dayStartHour, nowInstant]);
   const nowIso = now.toString();
-  const zonedNow = useMemo(() => nowInstant.toZonedDateTimeISO(zone), [nowInstant, zone]);
-  const nowMinutes = zonedNow.hour * 60 + zonedNow.minute;
+  const nowMinutes = placementClock(now, zone, dayStartHour, nowInstant);
+  const mayPlace = usePlacementGuard();
 
   const [tab, setTab] = useState<'overdue' | 'suggest'>(() => {
     const target = initialTab ?? (overdue.length > 0 ? 'overdue' : 'suggest');
@@ -117,6 +119,17 @@ function PlanDaySheetInner({
     return items.sort((a, b) => a.order - b.order).map((item) => item.proposal);
   }, [cachedPlan, nowIso, freshProposals, overdue]);
 
+  const balanced = useMemo(() => {
+    const dates = new Map<string, PlainDate>();
+    if (visible && tab === 'overdue') {
+      for (const { task, targetDate } of proposals) {
+        const date = redistributionDate(task, targetDate, dayStartHour, nowInstant);
+        if (date && mayPlace(task, date)) dates.set(task.id, date);
+      }
+    }
+    return dates;
+  }, [visible, tab, proposals, dayStartHour, nowInstant, mayPlace]);
+
   const suggestions = useMemo(
     () => suggestForToday(openRoots, subtaskProgress, nowMs, 8, dayStartHour),
     [openRoots, subtaskProgress, nowMs, dayStartHour],
@@ -132,17 +145,18 @@ function PlanDaySheetInner({
       if (task.duration_minutes) totalMinutes += task.duration_minutes;
       // An all-day repeat cannot be timed for one day only (useTaskFlow.timeChangeScope): it stays all-day.
       if (task.all_day) {
-        if (!task.recurrence_rule) allDayToday.push(task);
+        if (!task.recurrence_rule && mayPlace(task, now)) allDayToday.push(task);
       } else {
         const start = dueMinutes(task);
         if (start !== null) timedBlocks.push({ start, duration: task.duration_minutes ?? 30 });
       }
     }
     return {
-      autoSlotPlan: planAutoTimeSlots(allDayToday, timedBlocks, nowMinutes),
+      autoSlotPlan: nowMinutes === null ? [] : planAutoTimeSlots(allDayToday, timedBlocks, nowMinutes)
+        .filter(item => placementFits(now, item.minutes, item.duration, item.task.timezone, dayStartHour, nowInstant)),
       plannedMinutes: totalMinutes,
     };
-  }, [openRoots, now, nowMinutes]);
+  }, [openRoots, now, nowMinutes, dayStartHour, nowInstant, mayPlace]);
 
   const openTask = (task: Task) => {
     haptic.tap();
@@ -160,10 +174,20 @@ function PlanDaySheetInner({
   };
 
   const applyBalanced = () => {
-    if (!proposals.length) return;
+    const eligible = proposals.flatMap(({ task }) => {
+      const targetDate = balanced.get(task.id);
+      return targetDate ? [{ task, targetDate }] : [];
+    });
+    if (!eligible.length) return;
+    const instant = Temporal.Now.instant();
+    if (eligible.some(({ task, targetDate }) => !mayPlace(task, targetDate)
+      || !redistributionDate(task, targetDate, dayStartHour, instant)?.equals(targetDate))) {
+      showToast('시간이나 시작 조건이 바뀌었어요. 다시 확인해 주세요.');
+      return;
+    }
     haptic.success();
-    const undos = proposals.map((item) => flow.reschedule(item.task, item.targetDate, undefined, { silent: true }));
-    showToast(`기한이 지난 할 일 ${proposals.length}개를 여러 날에 나누어 옮겼습니다.`, {
+    const undos = eligible.map((item) => flow.reschedule(item.task, item.targetDate, undefined, { silent: true }));
+    showToast(`지난 할 일 ${eligible.length}개를 옮겼어요.`, {
       actionLabel: '실행 취소',
       onAction: runAll(undos),
     });
@@ -183,6 +207,12 @@ function PlanDaySheetInner({
 
   const applyAutoSlots = () => {
     if (!autoSlotPlan.length) return;
+    const instant = Temporal.Now.instant();
+    if (placementClock(now, zone, dayStartHour, instant) === null || autoSlotPlan.some(item =>
+      !mayPlace(item.task, now) || !placementFits(now, item.minutes, item.duration, item.task.timezone, dayStartHour, instant))) {
+      showToast('시간이나 시작 조건이 바뀌었어요. 다시 확인해 주세요.');
+      return;
+    }
     haptic.success();
     const undos = autoSlotPlan.map((item) => flow.reschedule(item.task, now, item.minutes, { silent: true, occurrenceOnly: true }));
     showToast(`오늘 할 일 ${autoSlotPlan.length}개를 빈 시간에 배치했습니다.`, {
@@ -300,19 +330,20 @@ function PlanDaySheetInner({
               <View style={styles.bannerHeader}>
                 <Icon name="zap" size={14} color={colors.textMuted} />
                 <Txt variant="smallStrong" style={{ flex: 1 }}>자동 분산</Txt>
-                <Txt variant="caption" tone="faint" tabular>{proposals.length}개</Txt>
+                <Txt variant="caption" tone="faint" tabular>{balanced.size}개</Txt>
               </View>
               <View style={styles.bannerActions}>
-                <Button label="적용" icon="zap" onPress={applyBalanced} style={{ flex: 1, minHeight: 38 }} />
+                <Button label="적용" icon="zap" disabled={!balanced.size} onPress={applyBalanced} style={{ flex: 1, minHeight: 38 }} />
                 <Button label="모두 오늘로" kind="secondary" onPress={applyAllToday} style={{ minHeight: 38 }} />
               </View>
             </View>
 
-            {proposals.map(({ task, targetDate }) => {
-              const targetLabel = formatDate(targetDate, now);
-              const showProposedChip = Temporal.PlainDate.compare(targetDate, now) !== 0
+            {proposals.map(({ task }) => {
+              const targetDate = balanced.get(task.id);
+              const targetLabel = targetDate ? formatDate(targetDate, now) : '직접 선택';
+              const showProposedChip = targetDate && Temporal.PlainDate.compare(targetDate, now) !== 0
                 && Temporal.PlainDate.compare(targetDate, tomorrow) !== 0;
-              const showNextMondayChip = !showProposedChip || Temporal.PlainDate.compare(targetDate, nextMonday) !== 0;
+              const showNextMondayChip = !targetDate || !showProposedChip || Temporal.PlainDate.compare(targetDate, nextMonday) !== 0;
               return (
                 <View
                   key={task.id}

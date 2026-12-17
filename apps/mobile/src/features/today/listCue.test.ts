@@ -23,6 +23,14 @@ const options = (override: Partial<Options> = {}): Options => ({
 });
 const rows = [habit('a'), habit('b'), habit('c'), task('task')];
 
+test('a past meeting is never chosen even as a fallback, pin or manual first row', () => {
+  const past = task('task', new Date(now - 30 * 60_000).toISOString());
+  for (const manual of [true, false]) {
+    assert.equal(listCue([past], options({ manual })), null);
+    assert.equal(listCue([past, habit('a')], options({ manual }))?.id, 'a');
+  }
+});
+
 test('a future pin stays in its place without eclipsing an available step', () => {
   const pinned = task('task', new Date(now + 60_000).toISOString());
   const state = options({ manual: false });

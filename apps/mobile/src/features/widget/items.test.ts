@@ -6,9 +6,26 @@ import { Temporal } from '@js-temporal/polyfill';
 import { completedFocusEnd, STOPWATCH_MAX_SECONDS } from '../focus/model.ts';
 import {
   adjustCalendar, buildWidgetMeta, calendarDateLabel, calendarDateRows, calendarGrid, focusState, habitToday,
-  snapshotTasks, staleFocusFinish, stopFocusFinish, todayOverview, todayWidgetItems, upcomingRows, widgetDate,
+  snapshotTasks, staleFocusFinish, stopFocusFinish, todayOverview, todayWidgetItems, upcomingRows, widgetCheckAllowed, widgetDate,
   widgetRows, type WidgetTask,
 } from './items.ts';
+
+test('widget totals require a verified date, checking old and rollover snapshots before a write', async () => {
+  const date = '2026-12-17';
+  const habit = { id: 'h', name: '물', cadence: 'daily' as const, target_count: 8, timezone: 'Asia/Seoul',
+    date, todayCount: 5, progress: 5 };
+  const day = { date, todayCount: 5 };
+  const failure = async () => { throw new Error('offline'); };
+  const real = async () => [{ habit_id: 'h', user_id: 'u', status: 'completed' as const, count: 5, log_date: date, created_at: date }];
+  assert.equal(await widgetCheckAllowed(habit, day, failure), false);
+  assert.equal(await widgetCheckAllowed(habit, day, real), true);
+  assert.equal(await widgetCheckAllowed(habit, { date, todayCount: 0 }, real), false);
+  assert.equal(await widgetCheckAllowed({ ...habit, verified: true }, day, failure), true);
+  const yesterday = { ...habit, date: '2026-12-16', verified: true };
+  assert.equal(await widgetCheckAllowed(yesterday, { date, todayCount: 0 }, failure), false);
+  assert.equal(await widgetCheckAllowed(yesterday, { date, todayCount: 0 }, real), false);
+  assert.equal(await widgetCheckAllowed(yesterday, { date, todayCount: 0 }, async () => []), true);
+});
 
 // Local stand-in for the backend recurrence engine so this mobile unit test only depends on apps/mobile packages.
 const nextOccurrence = (rule: string, timezone: string, _anchor: string, after: Temporal.Instant) => {

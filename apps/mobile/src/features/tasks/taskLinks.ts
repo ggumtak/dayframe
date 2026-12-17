@@ -48,5 +48,7 @@ export function setTaskLink(taskId: string, link: TaskLink | undefined): void {
   }
 }
 
+/** Appointments on today's list whose scheduled time has already passed. */
+export const TaskElapsedContext = createContext<ReadonlySet<string>>(new Set());
 /** For 오늘 rows: the label of each task that still waits ("명상하기 완료 후"), by task id. */
 export const TaskWaitContext = createContext<ReadonlyMap<string, string>>(new Map());

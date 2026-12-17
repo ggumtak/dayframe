@@ -14,6 +14,7 @@ import { getToastSnapshot, showToast } from '@/lib/toast';
 import { completionPlan } from './completionPlan';
 import { deferDelete } from './pendingDeletes';
 import { postponeTarget, scheduleUndo, timeChangeScope } from './scheduleUndo';
+import { taskWindow } from './nextTask';
 import { followersOf, type TaskLink } from './taskChain';
 import { taskLinks } from './taskLinks';
 
@@ -114,7 +115,7 @@ export function useTaskFlow() {
     // A task set to start after this one is named, so finishing one hands over to the next.
     const gone = new Set([task.id, ...openDescendants.map((child) => child.id)]);
     const followerId = followersOf(task.id, openTasks.filter((item) => !gone.has(item.id)).map((item) => item.id), taskLinks.get())[0];
-    const follower = followerId ? openTasks.find((item) => item.id === followerId) : undefined;
+    const follower = followerId ? openTasks.find(item => item.id === followerId && taskWindow(item, Date.now()) !== 'elapsed') : undefined;
     const undo = () => {
       uncomplete(task, task.due_at, next);
       for (const child of openDescendants) uncomplete(child, child.due_at, childNextById.get(child.id));
