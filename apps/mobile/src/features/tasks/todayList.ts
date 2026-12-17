@@ -1,7 +1,8 @@
 import { Temporal } from '@js-temporal/polyfill';
 
 import { logicalToday, parsedDue } from '../../lib/dayMath.ts';
-import type { Priority, Task } from '../../lib/shared.ts';
+import { type HabitPriorityMap, habitRanks } from '../habits/priority.ts';
+import type { Habit, Priority, Task } from '../../lib/shared.ts';
 import { taskWindow } from './nextTask.ts';
 
 // Pure derivations for the Today tab (no React Native), so they can be tested with node:test.
@@ -27,6 +28,7 @@ export interface TodayGroup {
   hideProject?: boolean;
   overdue: Task[];
   due: Task[];
+  habits?: Habit[];
 }
 
 export interface TodayData {
@@ -222,16 +224,21 @@ const prioritySpecs: { priority: Priority; key: string; title: string; quickAddT
 ];
 
 /** Splits Today's tasks into P1 → P4 priority tiers, overdue before today inside each tier. */
-export function groupByPriority(overdue: readonly Task[], due: readonly Task[]): TodayGroup[] {
+export function groupByPriority(overdue: readonly Task[], due: readonly Task[],
+  habits: readonly Habit[] = [], meta: HabitPriorityMap = {},
+): TodayGroup[] {
   const buckets = new Map<Priority, { overdue: Task[]; due: Task[] }>();
   for (const spec of prioritySpecs) buckets.set(spec.priority, { overdue: [], due: [] });
   for (const task of overdue) buckets.get(task.priority)!.overdue.push(task);
   for (const task of due) buckets.get(task.priority)!.due.push(task);
   const groups: TodayGroup[] = [];
+  const ranks = habitRanks(habits, meta);
   for (const spec of prioritySpecs) {
     const bucket = buckets.get(spec.priority)!;
-    if (bucket.overdue.length + bucket.due.length === 0) continue;
+    const members = habits.filter(habit => ranks.get(habit.id) === spec.priority);
+    if (bucket.overdue.length + bucket.due.length + members.length === 0) continue;
     groups.push({
+      ...(members.length ? { habits: members } : {}),
       key: spec.key,
       projectId: null,
       title: spec.title,

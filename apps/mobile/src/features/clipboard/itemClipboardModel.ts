@@ -3,7 +3,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { dueMinutes, instantFor } from '../../lib/dayMath.ts';
 import { withJosa } from '../../lib/josa.ts';
 import type { Habit, HabitCadence, Priority, RecurrenceMode, Task, TaskInput } from '../../lib/shared.ts';
-import type { HabitTimeOfDay } from '../habits/habitMeta.ts';
+import type { HabitMeta, HabitTimeOfDay } from '../habits/habitMeta.ts';
 import type { PomodoroStep } from '../routineRun/durations.ts';
 
 // Pure model and context-aware paste resolution for the in-app task & habit clipboard.
@@ -35,6 +35,7 @@ export interface CopiedTaskItem {
 }
 
 export interface CopiedHabitMeta {
+  priority?: HabitMeta['priority'];
   timeOfDay?: HabitTimeOfDay;
   days?: string | readonly string[];
   weekdays?: number[];
@@ -147,6 +148,7 @@ function cloneHabitMeta(meta?: CopiedHabitMeta): CopiedHabitMeta {
     if (cleaned.length === 1) copy.days = cleaned[0];
     else if (cleaned.length > 1) copy.days = cleaned;
   }
+  if (meta.priority) copy.priority = meta.priority;
   if (meta.weekdays && meta.weekdays.length > 0) copy.weekdays = [...meta.weekdays];
   if (meta.app) copy.app = meta.app;
   if (meta.appLabel) copy.appLabel = meta.appLabel;

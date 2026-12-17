@@ -26,6 +26,10 @@ import { changeHabitGoal } from '@/features/habits/habitGoalChange';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
 import { getHabitMetaMap, HABIT_TIME_GROUPS, relinkUnarchivedHabit, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { Heatmap } from '@/features/habits/Heatmap';
+import { habitPriority } from '@/features/habits/priority';
+import { priorityShortcut, taskA11yLabel } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
+import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdaysLabel } from '@/features/habits/schedule';
 import { HabitDaysPicker, HabitWeekdaysPicker, StartCondition } from '@/features/habits/StartCondition';
@@ -42,9 +46,9 @@ import { routineRunsAvailable, startSingleRoutineRun } from '@/features/routineR
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import type { HabitCadence, HabitLogStatus } from '@/lib/shared';
+import type { HabitCadence, HabitLogStatus, Priority } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
-import { CARD_INSET, radius, space, type, useTheme } from '@/theme';
+import { CARD_INSET, priorityTone, radius, space, type, useTheme } from '@/theme';
 
 const RING_SIZE = 48;
 const RING_STROKE = 3.5;
@@ -62,6 +66,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 /** Compact today check-in ring right inside the detail summary card. */
 function DetailCheckInRing({
+  priority,
   progress,
   target,
   done,
@@ -69,6 +74,7 @@ function DetailCheckInRing({
   onPress,
   onLongPress,
 }: {
+  priority: Priority;
   progress: number;
   target: number;
   done: boolean;
@@ -77,6 +83,7 @@ function DetailCheckInRing({
   onLongPress: () => void;
 }) {
   const { colors } = useTheme();
+  const tone = priorityTone(colors, priority);
   const r = (RING_SIZE - RING_STROKE) / 2;
   const thinR = (RING_SIZE - RING_THIN) / 2;
   const circ = 2 * Math.PI * r;
@@ -95,18 +102,18 @@ function DetailCheckInRing({
       style={({ pressed }) => [styles.ringBtn, pressed && { opacity: 0.72 }]}>
       <Svg width={RING_SIZE} height={RING_SIZE} style={StyleSheet.absoluteFill}>
         {done || ratio === 0 ? (
-          <Circle cx={half} cy={half} r={thinR} stroke={done ? colors.accent : colors.control} strokeWidth={RING_THIN} fill="none" />
+          <Circle cx={half} cy={half} r={thinR} stroke={done ? tone.fill : tone.mark} strokeWidth={RING_THIN} fill={priority === 4 ? 'none' : done ? tone.fill : tone.soft} />
         ) : (
           <>
-            <Circle cx={half} cy={half} r={r} stroke={colors.border} strokeWidth={RING_STROKE} fill="none" />
+            <Circle cx={half} cy={half} r={r} stroke={colors.border} strokeWidth={RING_STROKE} fill={priority === 4 ? 'none' : tone.soft} />
             <Circle
-              cx={half} cy={half} r={r} stroke={colors.accent} strokeWidth={RING_STROKE} fill="none" strokeLinecap="round"
+              cx={half} cy={half} r={r} stroke={tone.fill} strokeWidth={RING_STROKE} fill="none" strokeLinecap="round"
               strokeDasharray={`${circ * ratio} ${circ}`} transform={`rotate(-90 ${half} ${half})`} />
           </>
         )}
       </Svg>
       {done ? (
-        <Icon name="check" size={22} color={colors.accent} />
+        <Icon name="check" size={22} color={priority === 4 ? colors.accent : colors.onAccent} />
       ) : target > 1 ? (
         <Txt variant="smallStrong" tone="muted" tabular>{progress}/{target}</Txt>
       ) : (
@@ -338,6 +345,11 @@ export default function HabitDetail() {
   useKeyHandler(
     (event) => {
       if (event.editing || event.modal || !habit || !day) return false;
+      const nextPriority = prefs.singleKeyShortcuts && priorityShortcut(event);
+      if (nextPriority && !habit.archived_at) {
+        if (!event.repeat) setHabitMeta(habit.id, { priority: nextPriority });
+        return true;
+      }
       if (matchesCombo(event, 'space') || matchesCombo(event, 'x')) {
         if (!event.repeat) toggle(day);
         return true;
@@ -467,6 +479,7 @@ export default function HabitDetail() {
     + (rate !== null && rate !== undefined ? ` · 달성률 ${Math.round(rate * 100)}%` : '');
 
   const meta = habitMeta[habit.id];
+  const priority = habitPriority(meta);
   const look = habitLook(habit.name, meta);
   const openLook = () => setEditing({ emoji: meta?.emoji, color: meta?.color, quote: meta?.quote ?? '' });
   const daySheetLog = daySheetDate ? byDate.get(daySheetDate.toString()) : undefined;
@@ -533,7 +546,8 @@ export default function HabitDetail() {
       <Header
         right={<AssistantButton />}
         title={habit.name}
-        titleLabel={`${habit.name}, 이름 바꾸기`}
+        titlePrefix={<PriorityMark priority={priority} />}
+        titleLabel={taskA11yLabel(`${habit.name}, 이름 바꾸기`, priority)}
         onTitlePress={() => {
           haptic.tap();
           setName(habit.name);
@@ -570,11 +584,11 @@ export default function HabitDetail() {
                     ) : null}
                     <Txt variant="meta" tone="faint" tabular numberOfLines={1}>{cadenceSummary}</Txt>
                   </View>
-                  <DetailCheckInRing
+                  <DetailCheckInRing priority={priority}
                     progress={todayCount}
                     target={dayTarget(habit)}
                     done={todayDone}
-                    label={checkInLabel(habit, todayDone, weeklyGoalMet)}
+                    label={taskA11yLabel(checkInLabel(habit, todayDone, weeklyGoalMet), priority)}
                     onPress={checkInToday}
                     onLongPress={() => {
                       haptic.medium();
@@ -694,6 +708,7 @@ export default function HabitDetail() {
               {!habit.archived_at ? (
                 <>
                   <Card style={{ gap: space.md }}>
+                    <PriorityPicker value={priority} onChange={priority => setHabitMeta(habit.id, { priority })} />
                     <View style={{ gap: space.sm }}>
                       <Txt variant="eyebrow" tone="muted" accessibilityRole="header">주기</Txt>
                       <Segmented<HabitCadence>

@@ -532,7 +532,7 @@ const ADD_TASK_ALLOWED_PARAMS = new Set<CommandParamKey>([
 ]);
 
 const ADD_HABIT_ALLOWED_PARAMS = new Set<CommandParamKey>([
-  'title', 'habit_cadence', 'habit_target', 'habit_reminder', 'habit_reminder_time', 'habit_time_of_day',
+  'title', 'priority', 'habit_cadence', 'habit_target', 'habit_reminder', 'habit_reminder_time', 'habit_time_of_day',
   'habit_after', 'habit_days', 'habit_weekdays', 'habit_minutes', 'habit_pomodoro',
   'habit_pomodoro_subjects', 'habit_app', 'habit_emoji', 'habit_quote',
 ]);
@@ -1944,6 +1944,10 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const { result: habitDays, hadInvalid: badHabitDays } = parseHabitDays(rawDays, false, activeDayKinds);
       if (badHabitDays) paramsValid = false;
 
+      const rawPriority = getRaw('priority');
+      const priority = parseCommandInt(rawPriority, 1, 4, true) as CommandAction['priority'];
+      if (hasNonEmptyValue(rawPriority) && priority === null) paramsValid = false;
+
       const rawWeekdays = getRaw('habit_weekdays');
       const { result: habitWeekdays, hadInvalid: badWeekdays } = parseHabitWeekdays(rawWeekdays, false);
       if (badWeekdays) paramsValid = false;
@@ -1997,6 +2001,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
         habitAfter,
         habitDays,
         habitWeekdays,
+        priority,
         habitMinutes,
         habitPomodoro,
         habitPomodoroSubjects,
@@ -2021,6 +2026,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
         }
       }
       const { result: habitDays } = parseHabitDays(getRaw('habit_days'), true, activeDayKinds);
+      const priority = parseCommandInt(getRaw('priority'), 1, 4, true) as CommandAction['priority'];
       const { result: habitWeekdays } = parseHabitWeekdays(getRaw('habit_weekdays'), true);
       const habitMinutes = parseHabitMinutes(getRaw('habit_minutes'), true);
       let habitPomodoro = parseHabitPomodoro(getRaw('habit_pomodoro'), true);
@@ -2046,7 +2052,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const rawReminder = hasNonEmptyValue(getRaw('habit_reminder')) ? getRaw('habit_reminder') : getRaw('habit_reminder_time');
       const habitReminderTime = parseHabitReminder(rawReminder, true);
 
-      const hasChange = title !== null || habitCadence !== null || habitTarget !== null || habitTimeOfDay !== null
+      const hasChange = title !== null || priority !== null || habitCadence !== null || habitTarget !== null || habitTimeOfDay !== null
         || habitAfter !== null || habitDays !== null || habitWeekdays !== null || habitMinutes !== null
         || habitPomodoro !== null || habitPomodoroSubjects !== null || habitApp !== null || habitEmoji !== null
         || habitQuote !== null || habitReminderTime !== null;
@@ -2065,6 +2071,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
         habitAfter,
         habitDays,
         habitWeekdays,
+        priority,
         habitMinutes,
         habitPomodoro,
         habitPomodoroSubjects,

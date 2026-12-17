@@ -105,6 +105,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { keys: ['Space', 'X'], label: '오늘 체크인' },
       { keys: ['Enter'], label: '상세 보기' },
       { keys: ['M'], label: '건너뛰기·쉬어가기' },
+      { keys: ['Shift+1~4'], label: '우선순위' },
       { keys: ['N'], label: '새 습관 만들기' },
       { keys: ['O'], label: '기록 한눈에 보기' },
       { keys: ['G'], label: '습관 갤러리' },

@@ -121,7 +121,7 @@ export const COMMAND_SYSTEM = OWNER
   + '- `update_tag` (`target_id` = tag ID from `<tags>`): required `title` (new tag name without `@`).\n'
   + '- `delete_tag` (`target_id` = tag ID from `<tags>`, `params: []`): permanently removes the tag from all tasks.\n\n'
   + 'Habits:\n'
-  + '- `add_habit` (`target_id: ""`): create a habit. Required: `title`. Optional: `habit_cadence` (`"daily"`|`"weekly"`, default `"daily"`), '
+  + '- `add_habit` (`target_id: ""`): create a habit. Required: `title`. Optional: `priority` (`"1"` highest..`"4"` none, same as tasks), `habit_cadence` (`"daily"`|`"weekly"`, default `"daily"`), '
   + '`habit_target` (`"1"`..`"20"` daily, `"1"`..`"7"` weekly), `habit_reminder` or `habit_reminder_time` (`"HH:MM"`), `habit_time_of_day` (`"morning"`|`"afternoon"`|`"evening"`|`"anytime"`), '
   + '`habit_after` (`"wake"`, existing habit ID from `<habits>`, or `"new:<앞서 추가한 습관 이름>"` to chain right after an earlier `add_habit` in the same reply), '
   + '`habit_days` (`"work"`|`"rest"`|custom day-kind ID from `<day_schedule>`, or multiple IDs as comma-separated `"c_jjang,c_day"` / JSON array `["c_jjang","c_day"]`), `habit_weekdays` (`"1,3,5"`), `habit_minutes` (`"1"`..`"480"`), '
@@ -129,7 +129,7 @@ export const COMMAND_SYSTEM = OWNER
   + '`habit_pomodoro_subjects` (interleaved subjects `"과목1|25, 과목2|25"` or `"과목1, 과목2"`, ≥2 subjects; pairs with `habit_pomodoro` or defaults to 25/5), '
   + '`habit_app` (package or exact label from `<installed_apps>` or already linked on an existing habit in `<habits>`), `habit_emoji` (single emoji), `habit_quote` (short encouraging line). '
   + 'Always put schedule, duration, pomodoro, chaining, app, emoji, and quote into structured params instead of cramming them into `title`.\n'
-  + '- `update_habit` (`target_id` = habit ID from `<habits>`): emit ONLY changing params. Supports `title`, `habit_cadence` (`"daily"`|`"weekly"`), `habit_target` (`"1"`..`"20"` daily / `"1"`..`"7"` weekly — live goal migration preserving all past logs!), `habit_time_of_day`, '
+  + '- `update_habit` (`target_id` = habit ID from `<habits>`): emit ONLY changing params. Supports `title`, `priority` (`"1"`..`"4"`), `habit_cadence` (`"daily"`|`"weekly"`), `habit_target` (`"1"`..`"20"` daily / `"1"`..`"7"` weekly — live goal migration preserving all past logs!), `habit_time_of_day`, '
   + '`habit_after` (`"wake"`, another habit ID, `"new:<앞서 추가한 습관 이름>"`, or `"none"` to clear), `habit_days` (single active day-kind ID, comma-separated / JSON array of multiple active IDs like `"c_jjang,c_day"` or `["c_jjang","c_day"]`, or `"all"` to clear), '
   + '`habit_weekdays` (`"1,3,5"`, or `"[]"`/`"clear"` to clear to every day), `habit_minutes` (`"1"`..`"480"`, or `"0"`/`"clear"`), '
   + '`habit_pomodoro` (`"focus/rest[/rounds]"` or `"clear"`), `habit_pomodoro_subjects` (`"과목1|25, 과목2|25"` or `"clear"`), `habit_app` (package/label from `<installed_apps>` or `<habits>`, or `"clear"`), '
@@ -381,6 +381,7 @@ export interface CommandHabitInput {
   timeOfDay?: string | null;
   afterName?: string | null;
   days?: string | readonly string[] | null;
+  priority?: 1 | 2 | 3 | 4;
   weekdays?: string | null;
   minutes?: number | null;
   archived?: boolean;
@@ -561,6 +562,7 @@ function buildCommandWorkspacePrefix(context: CommandUserContext): string {
       `name=${line(habit.name)}`,
       `cadence=${habit.cadence}`,
       `target=${habit.target}`,
+      `priority=${habit.priority ?? 4}`,
       habit.timeOfDay ? `time=${line(habit.timeOfDay)}` : null,
       habit.afterName ? `after=${line(habit.afterName)}` : null,
       habit.days ? `days=${Array.isArray(habit.days) ? habit.days.join(',') : habit.days}` : null,

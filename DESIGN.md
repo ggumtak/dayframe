@@ -46,6 +46,9 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **Task checkbox** (`Checkbox`): a rounded square (20 dp, radius 5, 1.8 outline) in the task's priority colour with its
   wash inside; 없음 is the neutral `control` outline, empty. Checking fills it with that colour (없음: the accent) and a
   check; a settled completed item is a quiet grey (`textFaint`) square. Tasks and subtasks only — habit rings stay round.
+- **Habit priority** uses the same picker, marks and colours. The round check-in ring keeps its progress arc and the
+  habit keeps its own emoji and colour. Missing or unknown priority means 없음. The 할 일 habit card shows every 높음
+  habit before the fold, extending the visible rows when manual order or a chain puts one further down.
 - **Multi-select mark** (`SelectBox`): a circle — a thin `control` ring, or a filled accent disc with a check — so it is
   never confused with the square checkbox beside it.
 - **Mark**: `!!!` / `!!` / `!` before the title in `priorityXText` (`PriorityMark`); its length is still the signal, so it

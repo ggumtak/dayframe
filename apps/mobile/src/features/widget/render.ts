@@ -12,6 +12,7 @@ import { endLinkedRest } from '@/features/focus/rest';
 import { allDayKinds, dayKindOn, EMPTY_DAY_TYPE_STATE, habitApplies, type HabitDays, parseDayTypeState } from '@/features/dayType/model';
 import { nextCheckIn } from '@/features/habits/checkIn';
 import { dayTarget, periodProgress } from '@/features/habits/goal';
+import { habitPriority } from '@/features/habits/priority';
 import { habitDisplayOrder, type HabitPlacementInfo } from '@/features/habits/layout';
 import { orderByIds } from '@/features/habits/order';
 import { habitDayStatus, showsToday } from '@/features/habits/schedule';
@@ -142,7 +143,7 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
           const today = habitToday(habit, now, dayStartHour);
           const weekly = habit.cadence === 'weekly';
           const label = (weekly ? '이번 주 ' : '') + today.progress + '/' + habit.target_count;
-          return { id: habit.id, name: habit.name, label, ratio: today.todayCount / dayTarget(habit), date: today.date };
+          return { id: habit.id, name: habit.name, priority: habitPriority(habit), label, ratio: today.todayCount / dayTarget(habit), date: today.date };
         }),
       });
     case WIDGETS.focus: {
@@ -314,7 +315,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
         }
       };
       const [habitMeta, rawDayType, habitIds] = await Promise.all([
-        stored<Record<string, (HabitPlacementInfo & { days?: HabitDays; weekdays?: number[] }) | undefined>>('dayframe-habit-meta-v1', {}),
+        stored<Record<string, (HabitPlacementInfo & { priority?: Priority; days?: HabitDays; weekdays?: number[] }) | undefined>>('dayframe-habit-meta-v1', {}),
         recordStorage.getItem('dayframe-day-type-v1').catch(() => null),
         stored<string[]>('dayframe-habit-order-v1', []),
       ]);
@@ -340,7 +341,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false): Promise
         const log = logs.find((l) => l.log_date === d);
         if (!showsToday(habitDayStatus(habit, habitMeta[habit.id], log, d, kindOn(habit), activeDayKindIds))) return [];
         return [{
-          id: habit.id, name: habit.name, cadence: habit.cadence, target_count: habit.target_count,
+          id: habit.id, name: habit.name, priority: habitPriority(habitMeta[habit.id]), cadence: habit.cadence, target_count: habit.target_count,
           timezone: habit.timezone, date: d, verified: logs.length < 35 || logs[logs.length - 1].log_date <= d,
           todayCount: log?.count ?? 0,
           progress: periodProgress(habit, logs, d),

@@ -79,8 +79,8 @@ export function Screen({ children, style, maxWidth }: { children: ReactNode; sty
  * 40 dp icons on the right with 설정 last. `menu` puts the ☰ button that opens the left drawer first; `left` is a back
  * arrow or close button instead. `subtitle` is drawn as the same faint sub-label.
  */
-export function Header({ title, subtitle, left, right, menu, accessory, titleLabel, onTitlePress, onSubtitlePress, subtitleLabel }: {
-  title: string; subtitle?: string; left?: ReactNode; right?: ReactNode;
+export function Header({ title, titlePrefix, subtitle, left, right, menu, accessory, titleLabel, onTitlePress, onSubtitlePress, subtitleLabel }: {
+  title: string; titlePrefix?: ReactNode; subtitle?: string; left?: ReactNode; right?: ReactNode;
   /** Makes the title a button (e.g. habit detail renames on press); `titleLabel` is what a screen reader says. */
   onTitlePress?: () => void;
   /** Makes the sub-label a button (할 일's date opens the date picker); `subtitleLabel` is what a screen reader says. */
@@ -102,7 +102,7 @@ export function Header({ title, subtitle, left, right, menu, accessory, titleLab
           <Pressable
             accessibilityRole="button" accessibilityLabel={titleLabel ?? title} hitSlop={8} onPress={onTitlePress}
             style={({ pressed }) => [styles.headerTitleButton, pressed && { backgroundColor: colors.surfaceMuted }]}>
-            <Txt variant="appBar" numberOfLines={1} style={styles.headerTitleText}>{title}</Txt>
+            <Txt variant="appBar" numberOfLines={1} style={styles.headerTitleText}>{titlePrefix}{title}</Txt>
             <View style={styles.headerTitleFixed}>
               <Icon name="edit-2" size={14} color={colors.textFaint} />
             </View>
@@ -112,7 +112,7 @@ export function Header({ title, subtitle, left, right, menu, accessory, titleLab
             variant="appBar" numberOfLines={1} accessibilityRole="header" accessibilityLabel={titleLabel}
             // A tab's short title (오늘, 습관) never gives way on a narrow phone; the sub-label and accessory do first.
             style={[styles.headerTitleText, Array.from(title).length <= 6 && styles.headerTitleFixed]}>
-            {title}
+            {titlePrefix}{title}
           </Txt>
         )}
         {subtitle && onSubtitlePress ? (
@@ -792,9 +792,11 @@ export function AppSwitch({ value, onValueChange, label, disabled }: {
 }
 
 /** A full-width row for sheets and settings lists. */
-export function Row({ icon, leading, label, detail, detailBelow, onPress, tone = 'default', trailing, radioChecked }: {
+export function Row({ icon, leading, label, labelPrefix, labelA11y = label, detail, detailBelow, onPress, tone = 'default', trailing, radioChecked }: {
   icon?: IconName; leading?: ReactNode; label: string; detail?: string; onPress?: () => void; tone?: 'default' | 'danger'; trailing?: ReactNode;
   radioChecked?: boolean;
+  labelPrefix?: ReactNode;
+  labelA11y?: string;
   detailBelow?: boolean;
 }) {
   const { colors } = useTheme();
@@ -803,19 +805,19 @@ export function Row({ icon, leading, label, detail, detailBelow, onPress, tone =
     <Pressable
       accessibilityRole={radioChecked !== undefined ? 'radio' : onPress ? 'button' : undefined}
       aria-checked={radioChecked}
-      accessibilityLabel={detail ? `${label}, ${detail}` : label}
+      accessibilityLabel={detail ? `${labelA11y}, ${detail}` : labelA11y}
       disabled={!onPress}
       onPress={onPress}
       style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surfaceMuted }]}>
       {leading ?? (icon ? <Icon name={icon} size={20} color={tone === 'danger' ? colors.danger : colors.textMuted} /> : null)}
       {detailBelow && detail ? (
         <View style={[styles.rowLabel, { paddingVertical: space.sm }]}>
-          <Text style={[type.body as TextStyle, { color }]}>{label}</Text>
+          <Text style={[type.body as TextStyle, { color }]}>{labelPrefix}{label}</Text>
           <Txt variant="small" tone="muted">{detail}</Txt>
         </View>
       ) : (
         <>
-          <Text style={[type.body as TextStyle, styles.rowLabel, { color }]} numberOfLines={1}>{label}</Text>
+          <Text style={[type.body as TextStyle, styles.rowLabel, { color }]} numberOfLines={1}>{labelPrefix}{label}</Text>
           {detail ? <Txt variant="small" tone="muted" numberOfLines={1} style={styles.rowDetail}>{detail}</Txt> : null}
         </>
       )}

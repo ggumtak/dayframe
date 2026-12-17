@@ -14,10 +14,12 @@ import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { useReminderOverrides } from '@/features/reminders/overrides';
 import type { PomodoroStep } from '@/features/routineRun/durations';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { priorityLabel, priorityShortcut } from '@/features/tasks/priority';
+import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { withJosa } from '@/lib/josa';
-import type { Habit, HabitLogStatus } from '@/lib/shared';
+import type { Habit, HabitLogStatus, Priority } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { elevation, radius, space, useTheme } from '@/theme';
 
@@ -27,6 +29,7 @@ import {
   useHabitMetaMap,
 } from './habitMeta';
 import { habitTimeGroup } from './layout';
+import { habitPriority } from './priority';
 import { weekdayOrder, weekdayShortName } from './schedule';
 
 type SheetKind = null | 'group' | 'schedule' | 'more';
@@ -363,6 +366,19 @@ export function HabitBatchBar({
     onCancel();
   };
 
+  const firstPriority = count ? habitPriority(habitMeta[selected[0].id]) : null;
+  const batchPriority = (priority: Priority) => {
+    const before = getHabitMetaMap();
+    for (const { id } of selected) setHabitMeta(id, { priority });
+    showToast(`습관 ${count}개 · 우선순위 ${priorityLabel(priority)}`, {
+      actionLabel: '실행 취소',
+      onAction: () => {
+        for (const { id } of selected) setHabitMeta(id, { priority: before[id]?.priority });
+      },
+    });
+    onCancel();
+  };
+
   const batchDurationPreset = (preset: (typeof ROUTINE_DURATION_PRESETS)[number]) => {
     if (!count) return;
     haptic.success();
@@ -491,6 +507,11 @@ export function HabitBatchBar({
         return true;
       }
       if (event.editing) return false;
+      const nextPriority = prefs.singleKeyShortcuts && count && priorityShortcut(event);
+      if (nextPriority) {
+        if (!event.repeat) batchPriority(nextPriority);
+        return true;
+      }
       if (matchesCombo(event, 'mod+a')) {
         onSelectAll();
         return true;
@@ -551,6 +572,12 @@ export function HabitBatchBar({
             <Txt variant="smallStrong">닫기</Txt>
           </Pressable>
         </View>
+        {count ? (
+          <View style={{ paddingHorizontal: space.sm, paddingBottom: space.sm }}>
+            <PriorityPicker value={selected.every(habit => habitPriority(habitMeta[habit.id]) === firstPriority) ? firstPriority : null}
+              onChange={batchPriority} />
+          </View>
+        ) : null}
         <View
           style={[styles.actions, { borderTopColor: colors.border, opacity: count ? 1 : 0.45 }]}
           pointerEvents={count ? 'auto' : 'none'}>

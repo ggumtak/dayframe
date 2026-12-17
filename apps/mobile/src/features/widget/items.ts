@@ -14,6 +14,7 @@ export type WidgetTask = Pick<Task, 'id' | 'title' | 'due_at' | 'all_day' | 'tim
   };
 
 export interface WidgetHabit {
+  priority?: Priority;
   id: string;
   name: string;
   cadence: 'daily' | 'weekly';
