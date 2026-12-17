@@ -1,6 +1,7 @@
 import { Temporal } from "@js-temporal/polyfill";
 import type { Habit, HabitLog, HabitStats, Page, Project, Tag, Task, TaskCompletion, TaskTag, User } from "../../../packages/shared/types.ts";
-import type { SupabaseConfig } from "./http.ts";
+import { checksKey, emptyChecks, InvalidRoutine, mark, maxTableColumns, parseRoutine, plan, readChecks, readFile, replace, type Section, skinDay, skinKey } from "../../../packages/shared/skincare.ts";
+import { ApiProblem, Supabase, type SupabaseConfig } from "./http.ts";
 import { parseTask } from "./parser.ts";
 import { instantOn, InvalidSchedule } from "./schedule.ts";
 
@@ -15,6 +16,7 @@ const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const INSTRUCTIONS = "Dayframe is the user's one and only to-do list, schedule and habit tracker. Use it whenever the user talks about "
   + "things to do, plans, reminders or habits, even when they do not name Dayframe: Korean requests such as \"할 일 추가해 줘\", "
   + "\"내일 3시에 치과 넣어 줘\", \"오늘 뭐 해야 돼?\", \"이거 끝냈어\", \"다음 주로 미뤄 줘\", \"운동했어\" or \"물 마셨어\" all mean this app. "
+  + "For 피부 루틴 use get_skincare_routine first and set_skincare_routine only when asked to save the user's wording. "
   + "In Dayframe a user's list of tasks is called 목록 (a project in the API). Dates and times are in the user's own time zone. "
   + "Call list_tasks or list_habits to get IDs before changing anything. add_task takes the user's words as they are, "
   + "in Korean or English, for example \"내일 저녁 7시 운동 매주 월수금 #건강 @외출 p1\". Deleting cannot be undone.";
@@ -109,6 +111,7 @@ async function openSession(config: SupabaseConfig, userId: string): Promise<stri
 }
 
 interface Context {
+  records<T>(run: (db: Supabase) => Promise<T>): Promise<T>;
   call<T>(method: string, path: string, body?: Json): Promise<T>;
   all<T>(path: string): Promise<T[]>;
   timezone(): Promise<string>;
@@ -125,6 +128,13 @@ function context(config: SupabaseConfig, userId: string, api: Api): Context {
       body: body && JSON.stringify(body),
     }));
   const self: Context = {
+    async records(run) {
+      const db = async (fresh = false) => new Supabase(config, await ownerToken(config, userId, fresh));
+      try { return await run(await db()); } catch (error) {
+        if (!(error instanceof ApiProblem) || error.status !== 401) throw error;
+        return run(await db(true));
+      }
+    },
     async call<T>(method: string, path: string, body?: Json) {
       // Every path is built from validated IDs; this keeps a missed check from reaching another route.
       if (!/^[a-z-]+(?:\/[A-Za-z0-9-]+)*(?:\?[a-z_]+=[A-Za-z0-9-]+(?:&[a-z_]+=[A-Za-z0-9-]+)*)?$/.test(path)) throw new ToolFailure("Invalid reference");
@@ -274,7 +284,108 @@ const read = { readOnlyHint: true, openWorldHint: false } as const;
 const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
 const destroy = { readOnlyHint: false, destructiveHint: true, openWorldHint: false } as const;
 
+const line = { type: "string" };
+const key = { type: "string", pattern: "^[A-Za-z0-9_-]{1,80}$", description: "Unique key, generated if omitted. Reuse IDs from get when editing." };
+const array = (items: Json, minItems = 1, maxItems = 100) => ({ type: "array", items, minItems, maxItems });
+const blocks = array({ oneOf: [
+  object({ paragraph: line }, ["paragraph"]),
+  object({ bullets: array(line) }, ["bullets"]),
+  object({ steps: array({ oneOf: [line, object({ id: key, text: line }, ["text"])] }) }, ["steps"]),
+  object({ table: { ...array(array(line, 2, maxTableColumns), 2), description: "Header row first. All rows the same width." } }, ["table"]),
+] });
+const heading = { title: line, subtitle: line };
+const section = object({ id: key, ...heading, blocks }, ["title", "blocks"]);
+const documentSchema = object({
+  ...heading, intro: blocks, routines: array(section),
+  week: { ...array(array(line, 2, 2), 7, 7), description: "Monday through Sunday. Each [morning, evening] uses routine IDs or exact unique titles." },
+  exercise: object({ ...heading, before: blocks, after: blocks }, ["title", "before", "after"]),
+  alternative: section, references: array(section, 0), closing: line,
+}, ["title", "routines", "week"]);
+
+type RecordRow = { revision: number; payload: unknown };
+async function record(db: Supabase, name: string) {
+  const rows = await db.rest<RecordRow[]>("dayframe_account_records", { select: "revision,payload", record_key: "eq." + name });
+  if (rows.length > 1 || (rows.length && (!Number.isSafeInteger(rows[0].revision) || rows[0].revision < 1))) {
+    throw new ToolFailure("Could not verify the record revision. Do not overwrite.");
+  }
+  return rows[0] as RecordRow | undefined;
+}
+
+async function getRoutine(db: Supabase, zone: string) {
+  const pref = (await db.user()).user_metadata?.df1_personal_prefs_v1_dayStartHour;
+  const start = typeof pref === "string" && /^[0-9a-f]{8}:[0-9a-f]{8}\|[0-5]$/.test(pref) ? Number(pref.slice(-1)) : 0;
+  const day = skinDay(Temporal.Now.zonedDateTimeISO(zone), start);
+  const [row, daily] = await Promise.all([record(db, skinKey), record(db, checksKey(day.date))]);
+  const document = row ? readFile(row.payload).document : null;
+  const checks = daily ? readChecks(daily.payload) : emptyChecks;
+  function half(index: number) {
+    if (!document) return null;
+    const { routine, extra, steps } = plan(document, day.index, index, checks.exercise);
+    return { routine, exercise: extra, steps: steps.map(step => ({ ...step, checked: checks.checked.includes(mark(index, step)) })) };
+  }
+  return { revision: row?.revision ?? 0, document, today: {
+    date: day.date, current: day.half ? "evening" : "morning", morning: half(0), evening: half(1),
+  } };
+}
+
+const stale = "Revision changed. Call get_skincare_routine again, reconcile edits and use its revision.";
+async function setRoutine(db: Supabase, args: Json) {
+  const revision = args.revision;
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
+    throw new ToolFailure("Supply the integer revision from get_skincare_routine (0 for a new document).");
+  }
+  if (Object.keys(args).length !== 2 || !("document" in args || "section" in args)) {
+    throw new ToolFailure("Supply revision and exactly one of document or section.");
+  }
+  const row = await record(db, skinKey);
+  if ((row?.revision ?? 0) !== revision) throw new ToolFailure(stale);
+  const file = row && readFile(row.payload);
+  let input = args.document;
+  if ("section" in args) {
+    const current = file?.document;
+    const part = args.section as Json;
+    const id = part?.id;
+    if (!current || typeof id !== "string" || ![...current.routines, ...current.references ?? [], current.alternative].some(s => s?.id === id)) {
+      throw new ToolFailure("section.id must match a routine, reference or alternative from get_skincare_routine.");
+    }
+    const swap = (s: Section) => s.id === id ? part : s;
+    input = { ...current, routines: current.routines.map(swap), references: current.references?.map(swap),
+      alternative: current.alternative && swap(current.alternative) };
+  }
+  const document = parseRoutine(input, () => crypto.randomUUID(), file?.document);
+  // A stale CAS also returns a row. Identify this exact write, including when
+  // two assistants submitted identical content. The RPC page may end before our key.
+  const writeId = crypto.randomUUID();
+  const value = { ...replace(file, document), writeId };
+  const rows = await db.rest<RecordRow[]>("rpc/dayframe_exchange_records", { record_key: "eq." + skinKey }, "POST",
+    { known: {}, changes: [{ key: skinKey, revision, value }] });
+  const saved = rows[0] ?? await record(db, skinKey);
+  if (saved?.revision !== revision + 1 || (saved.payload as Json)?.writeId !== writeId) throw new ToolFailure(stale);
+  return { revision: saved.revision };
+}
+
 export const tools: Tool[] = [
+  {
+    name: "get_skincare_routine", title: "Read 피부 루틴", annotations: read,
+    description: "Read the user's own document, revision and today's morning and evening with check states. No advice.",
+    inputSchema: object(),
+    async run(api, args) {
+      if (Object.keys(args).length) throw new ToolFailure("get_skincare_routine takes no arguments.");
+      const zone = await api.timezone();
+      return api.records(db => getRoutine(db, zone));
+    },
+  },
+  {
+    name: "set_skincare_routine", title: "Save 피부 루틴", annotations: write,
+    description: "Read first. Replace the whole document OR supply a single complete section with its existing id. Preserve wording, emoji and order. "
+      + "Each routine and each exercise group needs steps. Use plain strings for new steps, reuse IDs for edits. Previous version recoverable in 피부.",
+    inputSchema: { ...object({ revision: { type: "integer", minimum: 0 }, document: documentSchema,
+      section: { ...section, required: ["id", "title", "blocks"] } }, ["revision"]),
+      oneOf: [{ required: ["document"] }, { required: ["section"] }] },
+    async run(api, args) {
+      return api.records(db => setRoutine(db, args));
+    },
+  },
   {
     name: "list_tasks", title: "List tasks", annotations: read,
     description: "Lists the user's open tasks (할 일, 투두, 일정): \"오늘 뭐 해야 돼?\", \"이번 주 일정\", \"밀린 거\". view: today (due today plus overdue, the default), overdue, upcoming (after today), inbox (no project), or all.",
@@ -536,12 +647,15 @@ async function dispatch(message: Message, api: () => Context): Promise<Json> {
       if (!tool) return fail(-32602, "Unknown tool");
       try {
         // Some assistants send null for the optional arguments they leave out.
-        const given = Object.entries((message.params?.arguments ?? {}) as Json).filter(([, value]) => value !== null);
+        const args = message.params?.arguments ?? {};
+        const strict = tool.name.endsWith("_skincare_routine");
+        if (strict && (typeof args !== "object" || Array.isArray(args))) throw new ToolFailure("Expected an object");
+        const given = Object.entries(args).filter(([, value]) => strict || value !== null);
         const result = await tool.run(api(), Object.fromEntries(given));
         return done({ content: [{ type: "text", text: JSON.stringify(result) }] });
       } catch (error) {
         // Bad input is reported to the assistant so it can correct itself; anything else stays generic.
-        const reason = error instanceof ToolFailure || error instanceof InvalidSchedule ? error.message
+        const reason = error instanceof ToolFailure || error instanceof InvalidRoutine || error instanceof InvalidSchedule ? error.message
           : error instanceof RangeError ? "That date or time does not exist" : "Dayframe could not complete this right now";
         return done({ content: [{ type: "text", text: reason }], isError: true });
       }

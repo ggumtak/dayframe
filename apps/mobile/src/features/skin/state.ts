@@ -1,0 +1,100 @@
+import {
+  checksKey, type Checks, emptyChecks, type File, isSkinKey, parseRoutine, readChecks, readFile, replace,
+  type Routine, skinKey,
+} from '../../../../../packages/shared/skincare.ts';
+import { type Book, type Change, type Incoming, pageStore } from '../sync/pages.ts';
+import { same } from '../sync/records.ts';
+
+export * from '../../../../../packages/shared/skincare.ts';
+
+type Page = File | Checks;
+export type SkinBook = Book<Page>;
+export const skinPrefix = (owner: string) => 'local/skin-v1/' + encodeURIComponent(owner) + '/';
+export function readSkin(key: string, value: unknown): Page {
+  if (!isSkinKey(key)) throw new Error('Invalid record key');
+  return key === skinKey ? readFile(value) : readChecks(value);
+}
+function current(book: SkinBook, key: string) {
+  const row = book.get(key);
+  return row?.pending ?? row?.base;
+}
+export const fileOf = (book: SkinBook) => current(book, skinKey) as File | undefined;
+export const checksOf = (book: SkinBook, date: string) => (current(book, checksKey(date)) as Checks | undefined) ?? emptyChecks;
+
+function put(book: SkinBook, key: string, value: Page): SkinBook {
+  if (same(current(book, key), value)) return book;
+  return new Map(book).set(key, { revision: 0, ...book.get(key), pending: value });
+}
+
+function preserve(winner: File, versions: (Routine | undefined)[]): File {
+  const copies = [...winner.copies];
+  for (const v of versions) {
+    if (v && !same(v, winner.document) && !copies.some(c => same(c, v))) copies.push(v);
+  }
+  return { ...winner, copies };
+}
+
+// The editor may have been open across a sync. Save its entire draft as a recoverable
+// alternative in that case, without replacing the incoming document.
+export function save(book: SkinBook, expected: Routine | undefined, draft: Routine) {
+  const file = fileOf(book);
+  const doc = parseRoutine(draft);
+  if (same(file?.document, doc)) return book;
+  const next = file && !same(file.document, expected) ? preserve(file, [doc]) : replace(file, doc);
+  return put(book, skinKey, next);
+}
+
+export function toggle(book: SkinBook, date: string, step?: string) {
+  const day = checksOf(book, date);
+  if (!step) return put(book, checksKey(date), { ...day, exercise: !day.exercise });
+  const checked = day.checked.includes(step) ? day.checked.filter(k => k !== step) : day.checked.concat(step);
+  return put(book, checksKey(date), readChecks({ ...day, checked }));
+}
+
+function merge(local: Page, remote: Page, base?: Page): Page {
+  if ('document' in local && 'document' in remote) {
+    // A copy-only change should not defeat a real edit. Keep concurrent edits
+    // independently of the one previous version retained for ordinary saves.
+    const advance = base && 'document' in base && same(base.document, remote.document) && !same(base.document, local.document);
+    return advance ? preserve(local, remote.copies) : preserve(remote, [local.document, ...local.copies]);
+  }
+  if ('checked' in local && 'checked' in remote) {
+    const before = base && 'checked' in base ? base : emptyChecks;
+    const checked = new Set(remote.checked);
+    for (const id of before.checked) if (!local.checked.includes(id)) checked.delete(id);
+    for (const id of local.checked) if (!before.checked.includes(id)) checked.add(id);
+    return { version: 1, checked: [...checked], exercise: local.exercise === before.exercise ? remote.exercise : local.exercise };
+  }
+  throw new Error('Record mismatch');
+}
+
+function receive(book: SkinBook, rows: Incoming[], sent: Map<string, Change<Page>>): SkinBook {
+  const next = new Map(book);
+  for (const { record_key: key, revision, payload } of rows) {
+    const prior = next.get(key);
+    if (!Number.isSafeInteger(revision) || revision <= (prior?.revision ?? 0)) throw new Error('Invalid revision');
+    const base = readSkin(key, payload);
+    const local = prior?.pending;
+    const accepted = same(sent.get(key)?.value, base) || same(prior?.unconfirmed, base);
+    const value = local && !accepted ? merge(local, base, prior?.base) : local;
+    next.set(key, { revision, base, pending: same(value, base) ? undefined : value });
+  }
+  return next;
+}
+export const skinPages = pageStore(skinPrefix, isSkinKey, readSkin, receive);
+
+export function exportSkin(book: SkinBook): Record<string, string> {
+  return Object.fromEntries([...book.keys()].map(key => [key, JSON.stringify(current(book, key))]));
+}
+
+export function importSkin(book: SkinBook, key: string, raw: string): SkinBook {
+  const value = readSkin(key, JSON.parse(raw));
+  const here = current(book, key);
+  if (!here) return put(book, key, value);
+  if ('document' in here && 'document' in value) {
+    const versions = [value.document, value.previous, ...value.copies].filter(v => !same(v, here.previous));
+    return put(book, key, preserve(here, versions));
+  }
+  // A day already present can include deliberate unchecks.
+  return book;
+}

@@ -355,3 +355,24 @@ test("an offline completion keeps its own time, kept between 30 days ago and now
   await db.query("select complete_task($1,gen_random_uuid(),$2,$3,$4)",
     [id, rev, new Date(twoDaysAgo.getTime() + 86_400_000).toISOString(), twoDaysAgo.toISOString()]);
 });
+
+test("피부 document and daily checks use the existing owner-only revision exchange", async () => {
+  const doc = "dayframe-skin-v1", day = "dayframe-skin-days-v1/2026-12-14";
+  const exchange = async (changes: object[]) =>
+    (await db.query<{ record_key: string; revision: number; payload: object }>(
+      "select record_key, revision::integer, payload from dayframe_exchange_records('{}', $1::jsonb) order by record_key",
+      [JSON.stringify(changes)])).rows;
+  const value = { title: "  솜별 ☁️\r\n구름콩 " };
+  const checks = { version: 1, exercise: false, checked: ["0:a"] };
+  await as("authenticated", alice);
+  const saved = await exchange([{ key: doc, revision: 0, value }, { key: day, revision: 0, value: checks }]);
+  assert.deepEqual(saved, [{ record_key: day, revision: 1, payload: checks }, { record_key: doc, revision: 1, payload: value }]);
+  assert.deepEqual(await exchange([{ key: doc, revision: 0, value: null }]), saved);
+  await as("authenticated", bob);
+  assert.deepEqual(await exchange([]), []);
+  assert.equal(await count("dayframe_account_records"), 0);
+  await as("authenticated", alice);
+  const changed = await exchange([{ key: doc, revision: 1, value: { title: "달콩" } }]);
+  assert.deepEqual(changed[0], saved[0]);
+  assert.equal(changed[1].revision, 2);
+});

@@ -76,8 +76,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **Navigation and capture**: the selected bottom tab has a tinted icon background and bold label. Segmented controls
   give the current option a distinct surface. Quick add pairs each toolbar icon with a short label and shows the number
   of tasks on the add button for multi-line entry. The 연속 switch applies only to the current sheet. 집중 and 예정
-  use a header + button to keep controls clear on short screens. The default bar shows 할 일 · 목록 · 예정 · 습관 · 집중 · 성장 · 기록.
-  If labels or 48 dp targets no longer fit, 더 lists the overflow in the saved order. Hidden tabs stay hidden.
+  use a header + button to keep controls clear on short screens. The default bar shows 할 일 · 목록 · 예정 · 습관 · 집중 · 성장 · 피부 · 기록.
+  If labels or 44 dp wide targets no longer fit, 더 lists the overflow in the saved order. Hidden tabs stay hidden.
 - **Canvas and cards**: content sits on `background` in cards (`SectionCard`: `surface`, 16 dp radius (`radius.card`),
   hairline border, 12 dp from the screen edges (`CARD_INSET`), 10 dp apart (`CARD_GAP`)). A card's optional header line
   is inside it (section title, count, an action on the right); rows run edge to edge inside and keep their own inset
@@ -101,7 +101,9 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   leave it intact. Resume from the last written cue, see one weekly commitment and compare dated records under
   처음과 지금. Keep measurements neutral. Linked practice details stay local to the app's views. The calendar
   uses the title 이번 주 연습. Wishes stay in 기록 with a link in each direction.
-- **AI 비서** opens from all seven tabs, task and habit detail, and settings. Its first card shows the source,
+- **피부** opens the current morning or evening. A whole numbered row toggles its check. Notes stay in order,
+  and narrow tables repeat the column headings for each row. Other weekdays are read-only.
+- **AI 비서** opens from all eight tabs, task and habit detail, and settings. Its first card shows the source,
   local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
 - **기록** uses `생각일기 · 실수노트 · 깨달음 · 우정잉 일기 · 버킷리스트`. The strip scrolls horizontally when needed.

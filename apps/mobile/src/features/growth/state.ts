@@ -1,83 +1,16 @@
-import { object, validIds } from '../bucket/list.ts';
-import type { recordDisk } from '../sync/disk.ts';
+import { type Book as Pages, type Change as Sent, type Incoming, pageStore, type ReplicaPage as Replica } from '../sync/pages.ts';
 import { same } from '../sync/records.ts';
 
 import { emptyPage, isGrowthKey, type Item, keyOf, type Page, readPage } from './model.ts';
 
-// Account-local pages carry their own acknowledgement. An old client's account-sync/base
-// cache is never proof that it read the page. A single SQLite batch commits each edit.
-type ReplicaPage = {
-  revision: number;
-  base?: Page;
-  pending?: Page;
-  // A submitted edit may have been accepted even if its response never arrived.
-  // Only needed if a second edit is saved before that acknowledgement.
-  unconfirmed?: Page;
-  imported?: string[];
-  blocked?: string[];
-};
-export type Book = ReadonlyMap<string, ReplicaPage>;
-export type Change = { key: string; revision: number; value: Page };
-export type Incoming = { record_key: string; revision: number; payload: unknown };
+type ReplicaPage = Replica<Page>;
+export type Book = Pages<Page>;
+type Change = Sent<Page>;
 export const growthPrefix = (owner: string) => 'local/growth-v1/' + encodeURIComponent(owner) + '/';
 export const current = (row?: ReplicaPage) => row?.pending ?? row?.base ?? emptyPage();
 const clean = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
-const protection = '.protected';
-export async function loadBook(owner: string, disk: typeof recordDisk, blocked = new Set<string>()): Promise<Book> {
-  const prefix = growthPrefix(owner);
-  const keys = (await disk.getAllKeys()).filter(key => key.startsWith(prefix));
-  const book = new Map<string, ReplicaPage>();
-  if (!keys.length) return book;
-  for (const [name, raw] of await disk.multiGet(keys, true)) {
-    const key = name.slice(prefix.length);
-    const row = raw && JSON.parse(raw);
-    if (key === protection) {
-      if (!validIds(row) || !row.every(isGrowthKey)) throw new Error('Unreadable protection');
-      for (const name of row) blocked.add(name);
-      continue;
-    }
-    if (!isGrowthKey(key) || !object(row) || row.version !== 1 || typeof row.revision !== 'number'
-      || Object.keys(row).some(k => !['version', 'revision', 'base', 'pending', 'unconfirmed', 'imported', 'blocked'].includes(k))
-      || !Number.isSafeInteger(row.revision) || row.revision < 0
-      || (!row.base && !row.pending && !(validIds(row.blocked) && row.blocked.length))
-      || (row.revision === 0) !== (row.base === undefined) || (row.imported !== undefined && !validIds(row.imported))
-      || (row.blocked !== undefined && !validIds(row.blocked))) throw new Error('Unreadable growth data');
-    if (row.base !== undefined) readPage(key, row.base);
-    if (row.pending !== undefined) readPage(key, row.pending);
-    if (row.unconfirmed !== undefined) readPage(key, row.unconfirmed);
-    const page = row as ReplicaPage;
-    // A process stop can lose the reply to a successful compare-and-set. The
-    // first edit after restart is based on this exact pending value. Remember
-    // it until the next reply, writing it only alongside an actual edit.
-    if (page.pending) page.unconfirmed ??= page.pending;
-    book.set(key, page);
-  }
-  return book;
-}
-
-export async function writeBook(owner: string, disk: typeof recordDisk, before: Book, after: Book, blocked?: Set<string>) {
-  const pairs: [string, string][] = [];
-  if (blocked) pairs.push([growthPrefix(owner) + protection, JSON.stringify([...blocked])]);
-  for (const [key, row] of after) {
-    if (row !== before.get(key)) pairs.push([growthPrefix(owner) + key, JSON.stringify({ ...row, version: 1 })]);
-  }
-  if (pairs.length) await disk.multiSet(pairs);
-}
-
-// Persist the uncertain parent in the same batch as the user's edit. No extra
-// writes for normal sends, unchanged pages, or a restart with no intervening edit.
-export function duringExchange(before: Book, edited: Book, sent?: Map<string, Change>): Book {
-  if (!sent?.size || before === edited) return edited;
-  let result: Map<string, ReplicaPage> | undefined;
-  for (const [key, change] of sent) {
-    const row = edited.get(key);
-    if (!row || row === before.get(key) || row.revision !== change.revision || row.unconfirmed) continue;
-    result ??= new Map(edited);
-    result.set(key, { ...row, unconfirmed: change.value, pending: current(row) });
-  }
-  return result ?? edited;
-}
+export const growthPages = pageStore(growthPrefix, isGrowthKey, readPage, receivePages);
 
 export class Changed extends Error {}
 

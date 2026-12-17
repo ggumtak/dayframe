@@ -92,7 +92,7 @@ export class Supabase {
     this.headers = { apikey: config.key, ...(token ? { Authorization: "Bearer " + token } : {}) };
   }
 
-  async user(): Promise<{ id: string }> {
+  async user(): Promise<{ id: string; user_metadata?: Record<string, unknown> }> {
     const response = await this.fetcher(new URL("/auth/v1/user", this.config.url), {
       headers: this.headers, signal: AbortSignal.timeout(10_000),
     });
@@ -100,9 +100,9 @@ export class Supabase {
       throw new ApiProblem(401, "UNAUTHORIZED", "Sign in with a valid Supabase session");
     }
     if (!response.ok) throw new ApiProblem(503, "AUTH_UNAVAILABLE", "Authentication is temporarily unavailable");
-    const value = await response.json() as { id?: string };
+    const value = await response.json() as { id?: string; user_metadata?: Record<string, unknown> };
     if (!value.id) throw new ApiProblem(401, "UNAUTHORIZED", "Sign in with a valid Supabase session");
-    return { id: value.id };
+    return { id: value.id, user_metadata: value.user_metadata };
   }
 
   async rest<T>(
