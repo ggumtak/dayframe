@@ -22,6 +22,10 @@ type Targets = { tasks: ReadonlyMap<string, unknown>; lists: ReadonlyMap<string,
 /** Called only after preview (and, for deletions, the separate confirmation). A null result is a stale draft. */
 export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Applied | null {
   switch (op.kind) {
+    case 'set_reading_goal':
+    case 'add_reading_book':
+    case 'log_reading':
+    case 'update_reading_book':
     case 'set_workout_memo':
     case 'set_workout_tip':
     case 'set_weekly_memo':

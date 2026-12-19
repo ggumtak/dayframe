@@ -4,18 +4,22 @@ import { weeklyMemos } from '../diary/store';
 import { weekOf } from '../growth/journal';
 import { current } from '../growth/state';
 import { practicesKey } from '../growth/model';
+import { logicalToday } from '../../lib/dayMath';
+import { readingAttachment } from '../reading/assistant';
+import { reading } from '../reading/copy';
 import type { StartOfWeek } from '../settings/prefs';
 import { checksOf, fileOf } from '../skin/state';
-import { accessBucket, accessGrowth, accessSkin, accessWorkouts, recoveryRow } from '../sync/storage';
+import { accessBucket, accessGrowth, accessReading, accessSkin, accessWorkouts, recoveryRow } from '../sync/storage';
 import { workoutAttachment } from './workoutWriting';
 import { personalKey, personalValue } from '../../../../../packages/shared/personalRecords';
 import type { Workspace } from './workspaceCommands';
 
-export const attachments = ['주간 메모', '버킷리스트', '성장', '피부', '운동'] as const;
+export const attachments = ['주간 메모', '버킷리스트', '성장', '피부', '운동', reading] as const;
 export type Attachment = typeof attachments[number];
 
-export async function loadAttachment(owner: string, area: Attachment, date: string, start: StartOfWeek, zone: string, dayStart: number): Promise<Workspace['attachment']> {
+export async function loadAttachment(owner: string, area: Attachment, date: string, start: StartOfWeek, zone: string, dayStart: number, request = ''): Promise<Workspace['attachment']> {
   let record: unknown;
+  if (area === reading) return readingAttachment(await accessReading(owner), owner, logicalToday(zone, dayStart).toString(), request);
   if (area === '주간 메모') {
     const week = weekSaturdayFor(parsePlainDate(date)!).toString();
     const prior = weeklyMemos.get()[week];

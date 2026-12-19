@@ -530,7 +530,9 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
     };
   }).properties;
   assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
-  assert.equal(COMMAND_KINDS.length, 61);
+  assert.equal(COMMAND_KINDS.length, 65);
+  assert.deepEqual(COMMAND_KINDS.filter(kind => kind.includes('reading')).sort(),
+    ['add_reading_book', 'log_reading', 'set_reading_goal', 'update_reading_book']);
   assert.ok(COMMAND_KINDS.includes('set_workout_memo') && COMMAND_KINDS.includes('set_workout_tip'));
   assert.equal(AI_SETTING_KEYS.length, 35);
   assert.deepEqual(rootProps.actions.items.properties.kind.enum, [...COMMAND_KINDS]);

@@ -5,6 +5,7 @@ import { type Book, type Change, type Incoming, pageStore, type ReplicaPage } fr
 import { same, type Json } from '../sync/records.ts';
 
 import { mergeReading } from './merge.ts';
+import { offlineStripCache } from './today.ts';
 
 export { isReadingKey, readReading, readingKey };
 export type ReadingReplica = Book<ReadingPage>;
@@ -96,7 +97,36 @@ export function receiveReading(book: ReadingReplica, rows: Incoming[], sent: Map
   return result;
 }
 
-export const readingPages = pageStore(readingPrefix, isReadingKey, readReading, receiveReading);
+const pages = pageStore(readingPrefix, isReadingKey, readReading, receiveReading);
+export const offlineStripKey = (owner: string) => readingPrefix(owner) + '.today';
+// scopedStore sends the blocked set only when it changes. Keep the hint
+// hidden across later downloads of independent, healthy records too.
+const protectedBooks = new WeakSet<ReadingReplica>();
+export const readingPages: typeof pages = {
+  ...pages,
+  async loadBook(owner, disk, blocked = new Set(), inventory) {
+    const key = offlineStripKey(owner);
+    const prefix = readingPrefix(owner);
+    const keys = (inventory ?? await disk.getAllKeys()).filter(k => k.startsWith(prefix) && k !== key);
+    const book = await pages.loadBook(owner, disk, blocked, keys);
+    if (blocked.size) protectedBooks.add(book);
+    return book;
+  },
+  async writeBook(owner, disk, before, after, blocked) {
+    const hidden = blocked ? !!blocked.size : protectedBooks.has(before);
+    await pages.writeBook(owner, { ...disk, multiSet: async pairs => {
+      // Same atomic batch, account prefix and erase boundary as the replica.
+      // A faulty display hint can never prevent saving the source records.
+      let hint = '[]';
+      if (!hidden) {
+        try { hint = offlineStripCache(after); } catch { /* recompute on the next edit */ }
+      }
+      await disk.multiSet([...pairs, [offlineStripKey(owner), hint]]);
+    } }, before, after, blocked);
+    if (hidden) protectedBooks.add(after);
+    else protectedBooks.delete(after);
+  },
+};
 
 export function exportReading(book: ReadingReplica): Record<string, string> {
   return Object.fromEntries(readingValues(book).map(page => [readingKey(page), JSON.stringify(page)]));

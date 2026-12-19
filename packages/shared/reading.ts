@@ -118,11 +118,12 @@ function validPlan(v: Record<string, unknown>) {
 }
 
 function validBook(v: Record<string, unknown>) {
+  if (object(v.marks) && Object.keys(v.marks).length > READING_LIMITS.marks) throw new RangeError('Too many reading entries');
   return only(v, ['version', 'kind', 'id', 'addedOn', 'createdAt', 'replanOn', 'edition', 'start', 'shelf', 'finishedOn', 'marks'])
     && id(v.id) && day(v.addedOn) && day(v.replanOn) && within(v.createdAt, 0, 8_640_000_000_000_000)
     && cell(v.edition, validReadingEdition) && cell(v.start, start) && cell(v.finishedOn, optionalDay)
     && cell(v.shelf, s => s === 'active' || s === 'paused' || s === 'removed')
-    && object(v.marks) && Object.keys(v.marks).length <= READING_LIMITS.marks
+    && object(v.marks)
     && Object.entries(v.marks).every(([date, mark]) => day(date)
       && cell(mark, (n, on) => n === null || (date <= on && pageNumber(n))));
 }
@@ -151,7 +152,7 @@ export function readReading(key: string, raw: unknown): ReadingPage {
     throw new Error('Invalid reading record');
   }
   const page = raw as ReadingPage;
-  if (key !== readingKey(page) || (page.kind === 'book' && !validReadingTimeline(page))
-    || JSON.stringify(page).length > READING_LIMITS.pageChars) throw new Error('Invalid reading page');
+  if (key !== readingKey(page) || (page.kind === 'book' && !validReadingTimeline(page))) throw new Error('Invalid reading page');
+  if (JSON.stringify(page).length > READING_LIMITS.pageChars) throw new RangeError('Reading page too large');
   return page;
 }

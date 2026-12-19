@@ -1,0 +1,195 @@
+import { parseRecordDate } from '../../../../../packages/shared/recordDate.ts';
+import * as c from './copy.ts';
+import {
+  bookProgress, changesForPlans, DEFAULT_READING_MINIMUM, editReadingBook, firstReadingMonth, newReadingBook,
+  type ReadingBookEdit, type ReadingBookPage, type ReadingEdition, type ReadingPlanEdit, type ReadingStamp,
+  type ReadingView, type ReadingWrite, READING_LIMITS, readingBook, readingGoalEdits, readingView, toReadingPage,
+  validReadingEdition,
+} from './model.ts';
+import { ReadingChanged, type ReadingReplica } from './state.ts';
+
+export const READING_PARAMS = [
+  'reading_target', 'reading_minimum', 'reading_first', 'reading_author', 'reading_total',
+  'reading_mode', 'reading_value', 'reading_finish', 'reading_shelf',
+] as const;
+type Kind = keyof typeof c.readingLabels;
+export const isReadingKind = (kind: string): kind is Kind => Object.hasOwn(c.readingLabels, kind);
+const planId = 'reading-plan';
+
+// These stay with the in-memory preview. Only "record" goes in the prompt.
+export type ReadingTargets = {
+  owner: string;
+  view: ReadingView;
+  books: Map<string, ReadingBookPage>;
+  explicitTotal?: number;
+};
+export type ReadingEdit = {
+  reading: ReadingTargets; title: string; detail: string;
+} & (
+  | { kind: 'set_reading_goal'; edit: ReadingPlanEdit; prorate: boolean }
+  | { kind: 'add_reading_book'; edition: ReadingEdition }
+  | { kind: 'log_reading' | 'update_reading_book'; book: ReadingBookPage; edit: ReadingBookEdit }
+);
+
+export function readingAttachment(book: ReadingReplica, owner: string, date: string, request: string) {
+  const view = readingView(book, date);
+  const { summary, active, paused, conflicts } = view;
+  const books = new Map<string, ReadingBookPage>();
+  const items = [...active, ...paused].slice(0, 20).map((page, i) => {
+    const target_id = 'reading-' + i;
+    books.set(target_id, page);
+    const { title, author, status, totalPages, currentPage, startedOn } = readingBook(page);
+    return { target_id, title, author, status, totalPages, currentPage, startedOn,
+      inPlan: summary?.queue.includes(page.id), recent: page === view.recent };
+  });
+  const totals = [...request.matchAll(c.explicitTotal)];
+  const reading: ReadingTargets = { owner, view, books, explicitTotal: totals.length === 1 ? Number(totals[0][1]) : undefined };
+  const month = date.slice(0, 7) + '-01';
+  const scheduled = view.plans.filter(p => p.month > month && p.target).at(-1);
+  const record = {
+    target_id: planId, date, needsReview: conflicts.length > 0,
+    plan: summary && {
+      targetBooks: summary.goal.targetBooks, minimumPages: summary.goal.minimumPages,
+      finished: summary.finishedBookIds.length, missing: summary.missingBooks, daysLeft: summary.daysLeft,
+      target: summary.target, read: summary.creditedPages, left: summary.left, required: summary.pace?.required,
+      cap: summary.pace?.cap, status: summary.anchor === date && summary.status === 'behind' ? 'starting' : summary.status,
+    },
+    scheduled: scheduled && { month: scheduled.month, target: scheduled.target?.head.value },
+    activeListComplete: active.length <= items.length, moreBooks: items.length < active.length + paused.length, items,
+  };
+  return { area: c.reading, date, record, reading };
+}
+
+const integer = (s: string, max: number) => /^[1-9]\d{0,5}$/.test(s) && Number(s) <= max ? Number(s) : undefined;
+
+export function parseReadingEdit(kind: Kind, id: string, fields: ReadonlyMap<string, unknown>,
+  reading: ReadingTargets, today: string): ReadingEdit | null {
+  const { view, books } = reading;
+  if (view.day !== today || view.conflicts.length || !fields.size) return null;
+  const get = (key: string) => {
+    const text = fields.get(key);
+    return typeof text === 'string' && !/[\r\n\0]/.test(text) ? text.trim() : '';
+  };
+  const only = (...keys: string[]) => [...fields.keys()].every(k => keys.includes(k) && !!get(k));
+  if (kind === 'set_reading_goal') {
+    if (id !== planId || !only('reading_target', 'reading_minimum', 'reading_first', 'ordered_ids')) return null;
+    const target = integer(get('reading_target'), READING_LIMITS.books);
+    const minimum = integer(get('reading_minimum'), READING_LIMITS.minimum);
+    const first = get('reading_first');
+    if ((!target && (!view.summary || fields.has('reading_target'))) || (!minimum && fields.has('reading_minimum'))
+      || (first && (view.summary || !target || !['prorated', 'full'].includes(first)))) return null;
+    const edit: ReadingPlanEdit = {};
+    const lines: string[] = [];
+    let prorate = false;
+    if (target) {
+      const { nextMonth, suggested } = firstReadingMonth(target, today);
+      const scheduled = view.plans.find(p => p.month === nextMonth)?.target;
+      prorate = first === 'prorated' && suggested < target;
+      if (prorate && scheduled) return null;
+      edit.target = target;
+      lines.push(prorate ? c.goalChoice(suggested, target) : c.goalHint(target));
+      if (scheduled?.head.value) lines.push(c.scheduled(scheduled.head.value));
+    }
+    if (minimum || !view.summary) {
+      edit.minimum = minimum ?? DEFAULT_READING_MINIMUM;
+      lines.push(c.aiMinimum(edit.minimum));
+    }
+    if (fields.has('ordered_ids')) {
+      const ids = get('ordered_ids').split(',').map(x => x.trim());
+      const ordered = ids.map(key => books.get(key));
+      if (ids.length !== view.active.length || new Set(ids).size !== ids.length
+        || ordered.some(b => !b || !view.active.includes(b))) return null;
+      edit.order = ordered.map(b => b!.id);
+      lines.push(c.aiOrder(ordered.map(b => b!.edition.head.value.title)));
+    }
+    return { kind, reading, edit, prorate, title: c.goalName, detail: lines.join(' · ') };
+  }
+
+  const total = integer(get('reading_total'), READING_LIMITS.pages);
+  if (fields.has('reading_total') && (!total || total !== reading.explicitTotal)) return null;
+  if (kind === 'add_reading_book') {
+    if (id !== planId || !only('title', 'reading_author', 'reading_total')) return null;
+    const edition: ReadingEdition = {
+      title: get('title'), author: get('reading_author') || null, totalPages: total ?? null,
+      pageSource: total ? 'manual' : null, sourceId: null, publisher: null, isbn13: null,
+    };
+    if (!validReadingEdition(edition)) return null;
+    return { kind, reading, edition, title: edition.title,
+      detail: [edition.author, total ? c.aiCount(total) : c.unknownPages].filter(Boolean).join(' · ') };
+  }
+
+  const book = books.get(id);
+  if (!book) return null;
+  const info = readingBook(book);
+  const edit: ReadingBookEdit = {};
+  const lines: string[] = [];
+  if (kind === 'update_reading_book') {
+    if (!only('reading_total', 'reading_shelf')) return null;
+    if (total) {
+      if (total < info.currentPage || total === info.totalPages) return null;
+      edit.edition = { ...book.edition.head.value, totalPages: total, pageSource: 'manual', sourceId: null };
+      lines.push((info.totalPages ? c.marks(info.totalPages) : c.unknownPages) + ' → ' + c.aiCount(total));
+    }
+    const shelf = get('reading_shelf');
+    if (shelf) {
+      if ((shelf !== 'paused' && shelf !== 'active') || shelf === book.shelf.head.value) return null;
+      edit.shelf = shelf;
+      lines.push(shelf === 'paused' ? c.pause : c.resume);
+    }
+  } else {
+    if (!only('date', 'reading_mode', 'reading_value', 'reading_finish') || info.status === 'paused') return null;
+    const day = get('date');
+    if (!parseRecordDate(day) || day > today || day < (book.start.head.value.startedOn ?? day)) return null;
+    const { atDate, lower, upper, next } = bookProgress(book, day);
+    const mode = get('reading_mode');
+    lines.push(day);
+    if (mode || fields.has('reading_value')) {
+      if (mode !== 'through' && mode !== 'more' && mode !== 'percent') return null;
+      const through = toReadingPage(mode, get('reading_value'), atDate, info.totalPages);
+      if (through === null || through < lower || through > (upper ?? READING_LIMITS.pages)) return null;
+      if (through !== atDate) {
+        if (!book.marks[day] && Object.keys(book.marks).length >= READING_LIMITS.marks) return null;
+        edit.mark = { day, through };
+        lines.push(c.span(atDate, through));
+        if (through < atDate) lines.push(c.correction);
+        if (next) lines.push(c.laterLog);
+      }
+    }
+    if (fields.has('reading_finish')) {
+      if (next || get('reading_finish') !== 'true') return null;
+      edit.finishedOn = day;
+      lines.push(c.finished);
+    }
+    if (!edit.mark && !edit.finishedOn) return null;
+  }
+  return { kind, reading, book, edit, title: info.title, detail: lines.join(' · ') };
+}
+
+// All selected changes must come from the same request. Duplicate targets
+// are ambiguous. Never apply a prefix of a rejected batch.
+export function readingBatch(owner: string, edits: ReadingEdit[], stamp: ReadingStamp, uuid: () => string, now: number) {
+  const targets = edits[0]?.reading;
+  if (!targets || targets.owner !== owner || targets.view.day !== stamp.on
+    || edits.some(op => op.reading !== targets)) throw new ReadingChanged();
+  const { view } = targets;
+  const writes: ReadingWrite[] = [];
+  const seen = new Set<string>();
+  let suppliedTotal = false;
+  for (const op of edits) {
+    const key = op.kind === 'set_reading_goal' ? planId
+      : op.kind === 'add_reading_book' ? 'new:' + op.edition.title : op.book.id;
+    const total = op.kind === 'add_reading_book' ? op.edition.totalPages
+      : op.kind === 'update_reading_book' ? op.edit.edition?.totalPages : null;
+    if (seen.has(key) || (total && suppliedTotal)) throw new ReadingChanged();
+    seen.add(key);
+    if (total) suppliedTotal = true;
+    if (op.kind === 'set_reading_goal') {
+      writes.push(...changesForPlans(view, readingGoalEdits(view.plans, stamp, op.edit, op.prorate)));
+    } else if (op.kind === 'add_reading_book') {
+      writes.push({ after: newReadingBook(uuid(), stamp, now + writes.length, op.edition) });
+    } else {
+      writes.push({ before: op.book, after: editReadingBook(op.book, stamp, op.edit) });
+    }
+  }
+  return { writes, guard: view.pages };
+}

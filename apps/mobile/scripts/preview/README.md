@@ -23,10 +23,13 @@ node scripts/preview/run.mjs --skip-build --dark --shots scripts/preview/workout
 node scripts/preview/run.mjs --skip-build --shots scripts/preview/workout-render-shots.mjs  # assert commit counts, interval cleanup and timestamp recovery
 node scripts/preview/run.mjs --shots scripts/preview/skin-shots.mjs       # 피부, 320/360 dp, large text and the eight-tab bar
 node scripts/preview/run.mjs --shots scripts/preview/growth-shots.mjs     # 성장, linked records, weekly slots and the responsive bar
+node scripts/preview/run.mjs --shots scripts/preview/reading-shots.mjs --out scripts/preview/out/reading/light
+node scripts/preview/run.mjs --skip-build --dark --shots scripts/preview/reading-shots.mjs --out scripts/preview/out/reading/dark
 node scripts/preview/run.mjs --shots my-shots.mjs   # a different shot list (same format as shots.mjs)
 ```
 
 - PNGs land in `scripts/preview/out/<name>.png` (`scripts/preview/out/dark/` with `--dark`). The folder is git-ignored.
+- Reading shots use a synthetic account, local catalogue responses and a 360×760 dp viewport. They exercise the growth entry, reading states, editors, conflicts, recovery and the Today strip, including a height and first-task visibility check.
 - The web build goes to `node_modules/.cache/dayframe-preview-web` (ignored by git and ESLint). `--skip-build`
   reuses it, so pass it only when the app source has not changed since the last build.
 - Needs `node_modules` installed and Playwright with Chromium available to Node (`import('playwright')`).

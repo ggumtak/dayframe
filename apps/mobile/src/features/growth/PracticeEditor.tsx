@@ -33,7 +33,7 @@ export function NewPractice({ owner, wish, onDone }: Props & { wish?: BucketWish
         editable={!saving} maxLength={NAME_LIMIT} onSubmitEditing={save} returnKeyType="done" />
       {wish ? <Txt variant="small" tone="muted">버킷리스트 · {wish.title}</Txt> : (
         <View style={styles.wrap}>
-          {['독서', '영어', '운동', '직접 입력'].map(title => (
+          {['영어', '운동', '직접 입력'].map(title => (
             <Chip key={title} label={title} selected={name === title} onPress={() => {
               if (title === '직접 입력') { input.current?.focus(); return; }
               setName(title);

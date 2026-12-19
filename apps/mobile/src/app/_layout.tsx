@@ -69,6 +69,7 @@ function Routes({ signedIn }: { signedIn: boolean }) {
       <Stack.Protected guard={signedIn}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="bucket-list" />
+        <Stack.Screen name="reading" />
         <Stack.Screen name="task/[id]" />
         <Stack.Screen name="habit/[id]" />
         <Stack.Screen name="habit/new" options={{ presentation: 'modal' }} />
