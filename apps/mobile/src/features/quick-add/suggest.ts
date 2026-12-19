@@ -1,4 +1,4 @@
-import type { Priority, TaskToken } from '@/lib/shared';
+import type { Priority, TaskToken } from '../../lib/shared.ts';
 
 export interface ActiveMention {
   kind: 'project' | 'tag';
