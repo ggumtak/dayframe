@@ -8,7 +8,8 @@ import {
   readPlanningSettings,
 } from '../packages/shared/planning.ts';
 import {
-  bindingConflicts, isPlanningExtraKey, mergeBindings, planningBindingsKey, readPlanningBindings, readPlanningExtra,
+  bindingConflicts, isPlanningDraftKey, isPlanningExtraKey, laterDraft, mergeBindings, mergePlanningDrafts, planningBindingsKey,
+  planningDraftKey, type PlanningDraft, readPlanningBindings, readPlanningDraft, readPlanningExtra, sameDraftContent,
   setPlanningBinding, unboundPlanning,
 } from '../packages/shared/planningExtras.ts';
 
@@ -119,4 +120,35 @@ test('invalid and duplicate role ids are rejected', () => {
   assert.throws(() => setPlanningBinding(ok, 'evening', morningId));
   assert.throws(() => setPlanningBinding(ok, 'evening', 'not-a-uuid'));
   assert.deepEqual(readPlanningBindings({ version: 1, morningHabitId: null, eveningHabitId: null }), unboundPlanning);
+});
+
+test('the evening draft is a strict, whole record that the bindings reader never accepts', () => {
+  const day = '2026-12-21';
+  const draftKey = planningDraftKey(day);
+  const task = '00000000-0000-4000-8000-0000000000c3';
+  const draft: PlanningDraft = { version: 1, date: day, dayKind: 'c_1a2b3c4d', mitIds: [task],
+    occurrences: [{ id: task, due: '2026-12-21T09:00:00+09:00' }], updatedAt: '2026-12-20T13:00:00.000Z',
+    writeId: '00000000-0000-4000-8000-0000000000d4' };
+  assert.equal(draftKey, 'dayframe-planning-drafts-v1/2026-12-21');
+  assert.ok(isPlanningDraftKey(draftKey) && isPlanningExtraKey(draftKey) && !isPlanningKey(draftKey));
+  assert.throws(() => planningDraftKey('2026-02-30'));
+  assert.deepEqual(readPlanningDraft(draftKey, draft), draft);
+  // Old readers: 3.6.0 has no reader at all; the bindings reader refuses it, so it quarantines instead of guessing.
+  assert.throws(() => readPlanningExtra(draftKey, draft));
+  assert.throws(() => readPlanningSettings(draft));
+  assert.throws(() => readPlanningDraft(planningDraftKey('2026-12-22'), draft));
+  assert.deepEqual(readPlanningDraft(draftKey, { ...draft, dayKind: null, mitIds: [], occurrences: [] }).mitIds, []);
+  // Whole-draft merge: an unchanged side yields; concurrent saves keep the later (updatedAt, writeId), never a union.
+  const local = { ...draft, mitIds: [], occurrences: [], updatedAt: '2026-12-20T13:05:00.000Z', writeId: '00000000-0000-4000-8000-0000000000e5' };
+  assert.deepEqual(mergePlanningDrafts(draft, undefined, local), { value: local });
+  assert.deepEqual(mergePlanningDrafts(draft, draft, local), { value: local });
+  assert.deepEqual(mergePlanningDrafts(draft, local, draft), { value: local });
+  const remote = { ...draft, dayKind: 'work', writeId: '00000000-0000-4000-8000-0000000000f6' };
+  assert.deepEqual(mergePlanningDrafts(undefined, local, remote), { value: local, loser: remote });
+  assert.deepEqual(mergePlanningDrafts(undefined, remote, local), { value: local, loser: remote });
+  const tie = { ...remote, updatedAt: local.updatedAt };
+  assert.equal(laterDraft(tie, local), laterDraft(local, tie));
+  // Same choices saved twice: no loser to keep.
+  assert.ok(sameDraftContent(draft, { ...draft, updatedAt: local.updatedAt, writeId: local.writeId }));
+  assert.equal(mergePlanningDrafts(undefined, draft, { ...draft, writeId: local.writeId }).loser, undefined);
 });

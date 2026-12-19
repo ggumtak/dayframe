@@ -27,6 +27,12 @@ export interface LocalStoreOptions<T> {
 export interface LocalStore<T> {
   get: () => T;
   set: (next: T | ((prev: T) => T)) => void;
+  /**
+   * Like `set`, but waits for the stored value first and resolves only once the new value is on disk (through the
+   * same record queue). Rejects when the stored value can't be read, the write fails, or the store is reset meanwhile.
+   * For multi-step flows that must not report success just because React updated.
+   */
+  commit: (next: T | ((prev: T) => T)) => Promise<void>;
   subscribe: (listener: () => void) => () => void;
   useValue: () => T;
   /** Whether the stored value has been read (or replaced): before that `useValue` gives `initial`. */
@@ -80,6 +86,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   let loaded = false;
   let hydrated = false;
   let changedBeforeLoad = false;
+  let readFailed = false;
   let resetGeneration = 0;
   let reloadGeneration = 0;
   const listeners = new Set<() => void>();
@@ -147,6 +154,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
       .catch(() => {
         if (gen !== resetGeneration) return;
         options.onError?.('read');
+        readFailed = true;
         hydrated = true;
         notify();
       });
@@ -180,6 +188,52 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     lastRaw = serialized;
     notify();
     if (serialized !== undefined) persist(serialized);
+  };
+
+  const whenHydrated = () => new Promise<void>((resolve) => {
+    if (hydrated) return resolve();
+    const off = subscribe(() => {
+      if (!hydrated) return;
+      off();
+      resolve();
+    });
+    if (hydrated) {
+      off();
+      resolve();
+    }
+  });
+
+  const commit = async (next: T | ((prev: T) => T)): Promise<void> => {
+    await whenHydrated();
+    if (readFailed) throw new Error('Stored value unreadable');
+    const gen = resetGeneration;
+    const before = value;
+    const beforeRaw = lastRaw;
+    const resolved = typeof next === 'function' ? (next as (prev: T) => T)(value) : next;
+    const changed = !Object.is(resolved, before);
+    if (changed) {
+      reloadGeneration += 1;
+      value = resolved;
+      notify();
+    }
+    const serialized = serialize(resolved);
+    lastRaw = serialized;
+    try {
+      await recordStorage.setItem(key, serialized);
+    } catch (error) {
+      // The value never reached the disk: unless something replaced it meanwhile, show what is stored again, so a
+      // retry never mistakes an unsaved value in memory for a saved one.
+      if (gen === resetGeneration && Object.is(value, resolved) && lastRaw === serialized) {
+        lastRaw = beforeRaw;
+        if (changed) {
+          reloadGeneration += 1;
+          value = before;
+          notify();
+        }
+      }
+      throw error;
+    }
+    if (gen !== resetGeneration) throw new Error('Store reset');
   };
 
   const useValue = (): T => {
@@ -221,6 +275,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     try {
       const raw = await recordStorage.getItem(key);
       if (gen !== reloadGeneration) return;
+      readFailed = false;
       if (lastRaw !== undefined && raw === lastRaw) return;
       lastRaw = raw;
       const next = safeParse(raw);
@@ -239,13 +294,14 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     return useSyncExternalStore(subscribe, getHydrated, getHydrated);
   };
 
-  const store: LocalStore<T> = { get, set, subscribe, useValue, useHydrated, reset, reload };
+  const store: LocalStore<T> = { get, set, commit, subscribe, useValue, useHydrated, reset, reload };
   if (accountScoped) {
     onRecordChange(key, (raw) => {
       resetGeneration += 1;
       reloadGeneration += 1;
       const wasHydrated = hydrated;
       loaded = hydrated = true;
+      readFailed = false;
       changedBeforeLoad = false;
       if (lastRaw !== undefined && raw === lastRaw) {
         if (!wasHydrated) notify();

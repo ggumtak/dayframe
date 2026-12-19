@@ -72,7 +72,22 @@ function receive(book: PlanningExtrasBook, rows: Incoming[], sent: Map<string, C
   return next;
 }
 
-export const planningExtrasPages = pageStore(planningExtrasPrefix, isPlanningExtraKey, readPlanningExtra, receive);
+const extrasStore = pageStore(planningExtrasPrefix, isPlanningExtraKey, readPlanningExtra, receive);
+/**
+ * Only the bindings route here: evening drafts have their own book (draft.ts). A protection list saved by the
+ * version that quarantined drafts here still loads; its draft names are dropped, so nothing in this book stays
+ * blocked for them.
+ */
+export const planningExtrasPages: typeof extrasStore = {
+  ...extrasStore,
+  matches: key => key === planningBindingsKey,
+  async loadBook(owner, disk, blocked = new Set(), inventory) {
+    const found = new Set<string>();
+    const book = await extrasStore.loadBook(owner, disk, found, inventory);
+    if (found.has(planningBindingsKey)) blocked.add(planningBindingsKey);
+    return book;
+  },
+};
 
 /** Independent page protection: an unreadable draft never holds back the bindings. */
 export function canSendPlanningExtra(key: string, book: PlanningExtrasBook) {

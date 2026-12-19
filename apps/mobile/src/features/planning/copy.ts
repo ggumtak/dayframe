@@ -116,3 +116,62 @@ export const planningLogFailed = '습관을 기록하지 못했어요. 다시 �
 export const planningSettleFailed = '습관은 기록했지만 방해 금지를 끄지 못했어요. 다시 시도해 주세요.';
 export const planningBannerReturn = '계획으로';
 export const planningBannerUntil = (time: string) => `${time}에 자동 해제`;
+
+// B: evening draft. Placeholders until the copy pass.
+export const eveningTitle = '내일 계획';
+export const eveningGuide = '내일을 미리 정리해 두면 아침에 확인만 하고 시작할 수 있어요.';
+export const eveningDayType = '내일 하루 유형';
+export const eveningCalendarKind = (label: string) => `달력 그대로 (${label})`;
+export const eveningKindMissing = '고른 하루 유형이 삭제됐어요. 다시 골라 주세요.';
+export const eveningLeftovers = '오늘 남은 일';
+export const eveningLeftoversNone = '남은 일 없이 깔끔해요.';
+export const eveningMoveTomorrow = '내일로';
+export const eveningMoveLabel = (title: string) => `${title} 내일로 옮기기`;
+export const eveningMoveHint = '내일로 옮기면 바로 반영돼요. 나머지 계획은 아침에 확인하면 적용돼요.';
+export const eveningSchedule = '내일 일정';
+export const eveningNoSchedule = '내일은 시간이 정해진 일정이 없어요.';
+export const eveningRepeats = '반복 예정';
+export const eveningRepeatsHint = '내일 생길 반복 할 일이에요. 핵심으로는 내일 고를 수 있어요.';
+export const eveningPriorities = '내일의 핵심';
+export const eveningNoChoices = '내일 할 일이 아직 없어요. 핵심 없이 저장해도 돼요.';
+export const eveningSave = '내일 계획 저장';
+export const eveningSaved = '내일 계획을 저장했어요. 편안한 밤 보내세요.';
+export const eveningSaveFailed = '내일 계획을 저장하지 못했어요. 다시 시도해 주세요.';
+export const eveningLogRetry = '저녁 계획 습관 다시 기록';
+export const eveningSkip = '오늘 저녁은 건너뛰기';
+export const eveningSkipped = '오늘 저녁은 건너뛰었어요.';
+export const eveningChanged = '다른 기기에서 내일 계획이 바뀌었어요.';
+export const eveningReload = '최신 계획 불러오기';
+export const eveningBlocked = '새 버전에서 저장한 내일 계획이에요. 앱을 업데이트하면 바꿀 수 있어요.';
+export const draftConflictTitle = '다른 기기에서 저장한 계획이 하나 더 있어요.';
+export const draftConflictDetail = (time: string, count: number) => `${time} 저장 · 핵심 ${count}개`;
+export const draftConflictRestore = '이 계획으로 바꾸기';
+export const draftConflictDismiss = '지우기';
+export const draftRestored = '고른 계획으로 바꿨어요.';
+export const confirmGuide = '어젯밤에 정리해 둔 계획이에요. 확인하고 시작해 봐요.';
+export const confirmAccept = '이대로 시작';
+export const confirmEdit = '고쳐서 시작';
+export const confirmKindConflict = (label: string) => `시작하면 달력에 정해 둔 ‘${label}’ 대신 위 유형으로 바꿔요.`;
+export const confirmNoPriorities = '어젯밤에 고른 핵심이 없어요.';
+export const confirmDropped = { gone: '이미 끝냈거나 지웠어요', moved: '다른 날로 옮겼어요', advanced: '다음 반복으로 넘어갔어요' } as const;
+export const confirmMissingTask = '지금은 없는 할 일';
+export const confirmRetimed = '시간이 바뀌었어요';
+export const confirmEdited = '밤사이 내용이 바뀌었어요';
+export const confirmNewTimed = '밤사이 생긴 일정';
+export const confirmChanged = '그사이 바뀐 내용이 있어요. 다시 확인해 주세요.';
+export const confirmFailed = '계획을 적용하지 못했어요. 다시 시도해 주세요.';
+export const confirmNeedsKind = '하루 유형을 먼저 골라 주세요.';
+export const confirmSettled = '오늘 계획은 이미 마쳤어요.';
+
+// B: morning confirm choices
+
+/** Today's priorities were already chosen and differ from last night's: she picks one. */
+export const confirmFocusChoose = '오늘의 핵심이 이미 있어요. 어느 쪽으로 할지 골라 주세요.';
+export const confirmFocusToday = '지금 핵심';
+export const confirmFocusKeepToday = '지금 핵심 그대로';
+export const confirmFocusUseDraft = '어젯밤 핵심으로';
+export const confirmNeedsFocus = '어느 핵심으로 할지 먼저 골라 주세요.';
+/** Nothing from last night survived, and today already has priorities: they stay. */
+export const confirmFocusKept = '오늘 정해 둔 핵심은 그대로 둬요.';
+/** While the morning's state is still loading: open the full review without last night's draft. */
+export const confirmOpenFull = '어젯밤 계획 없이 바로 열기';

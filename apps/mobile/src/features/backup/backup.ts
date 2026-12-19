@@ -7,19 +7,25 @@ import { appInfo } from '@/features/diagnostics/appInfo';
 import { fileSessionCount } from '@/features/growth/journal';
 import { isGrowthKey, readPage } from '@/features/growth/model';
 import { exportPages, importPage } from '@/features/growth/state';
-import { exportPlanningExtras, importPlanningExtras, isPlanningExtraKey } from '@/features/planning/extras';
+import { exportPlanningDrafts, importPlanningDrafts } from '@/features/planning/draft';
+import { exportPlanningExtras, importPlanningExtras, isPlanningDraftKey, isPlanningExtraKey } from '@/features/planning/extras';
 import { exportPlanning, importPlanning, isPlanningKey } from '@/features/planning/state';
 import { exportReading, importReading, isReadingKey } from '@/features/reading/state';
 import { restorePreference } from '@/features/settings/accountPreferences';
 import { preferenceKeys } from '@/features/settings/preferenceFields';
+import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { exportWorkouts, importWorkout, isWorkoutKey } from '@/features/workout/state';
 import { exportPrograms, isProgramBackupKey, restoreProgramBackup } from '@/features/workout/program/backup';
 import { exportSkin, importSkin, isSkinKey, skinKey } from '@/features/skin/state';
 import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
-import { accessGrowth, accessPlanning, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts, restoreRecord } from '@/features/sync/storage';
+import {
+  accessGrowth, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
+  restoreRecord,
+} from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
 import { backupApi } from '@/lib/backupApi';
+import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { reloadAccountLocalStores } from '@/lib/localStore';
 import type { HabitLog } from '@/lib/shared';
 
@@ -67,10 +73,11 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
   const growth = exportPages(await accessGrowth(owner));
   const planning = exportPlanning(await accessPlanning(owner));
   const planningExtras = exportPlanningExtras(await accessPlanningExtras(owner));
+  const planningDrafts = exportPlanningDrafts(await accessPlanningDrafts(owner));
   const reading = exportReading(await accessReading(owner));
   checkAccount(owner);
   return { ...Object.fromEntries(pairs.filter((pair): pair is [string, string] => pair[1] !== null)),
-    ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...reading };
+    ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading };
 }
 
 export async function exportBackup(owner: string) {
@@ -134,10 +141,17 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
     checkAccount(owner);
     await accessPlanning(owner, book => planning.reduce((next, [key, raw]) => importPlanning(next, key, raw), book));
   }
-  const extras = writes.filter(([key]) => isPlanningExtraKey(key));
+  const extras = writes.filter(([key]) => isPlanningExtraKey(key) && !isPlanningDraftKey(key));
   if (extras.length) {
     checkAccount(owner);
     await accessPlanningExtras(owner, book => extras.reduce((next, [key, raw]) => importPlanningExtras(next, key, raw), book));
+  }
+  const drafts = writes.filter(([key]) => isPlanningDraftKey(key));
+  if (drafts.length) {
+    checkAccount(owner);
+    // Only today's and later plans come back; past drafts are history and would only be uploaded again.
+    const today = logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString();
+    await accessPlanningDrafts(owner, book => drafts.reduce((next, [key, raw]) => importPlanningDrafts(next, key, raw, today), book));
   }
   const workouts = writes.filter(([key]) => isWorkoutKey(key));
   if (workouts.length) {

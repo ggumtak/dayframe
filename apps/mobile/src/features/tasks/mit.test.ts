@@ -7,6 +7,7 @@ import {
   MAX_MIT_COUNT,
   parseDailyFocus,
   pruneMitState,
+  replaceMitIds,
   toggleEvening,
   toggleMit,
 } from './mit.ts';
@@ -111,4 +112,18 @@ test('pruneMitState drops removed or completed IDs and preserves reference when 
     mitIds: [],
     eveningIds: [],
   });
+});
+
+test('replaceMitIds applies a reviewed list once, keeps the evening list and caps at three', () => {
+  const date = '2026-12-21';
+  const state = { date, mitIds: ['x'], eveningIds: ['e1', 'e2'] };
+  const next = replaceMitIds(state, date, ['a', 'b', 'a', 'c', 'd']);
+  assert.deepEqual(next, { date, mitIds: ['a', 'b', 'c'], eveningIds: ['e1', 'e2'] });
+  // Applying the same list again is a no-op with the same reference (a retry never writes twice).
+  assert.equal(replaceMitIds(next, date, ['a', 'b', 'c']), next);
+  // An empty selection is a real choice and clears only the priorities.
+  assert.deepEqual(replaceMitIds(next, date, []), { date, mitIds: [], eveningIds: ['e1', 'e2'] });
+  // Yesterday's state never leaks into the new day.
+  assert.deepEqual(replaceMitIds(state, '2026-12-22', ['a']), { date: '2026-12-22', mitIds: ['a'], eveningIds: [] });
+  assert.equal(replaceMitIds(state, date, ['a', 'b', 'c', 'd']).mitIds.length, MAX_MIT_COUNT);
 });
