@@ -6,7 +6,7 @@ import {
 import type { TaskToken } from '@/lib/shared';
 import { fontFamily, useTheme } from '@/theme';
 
-import { type PillKind, pills, segments } from './pills';
+import { highlightOverlay, type PillKind, pills, segments } from './pills';
 
 const LINE_HEIGHT = 28;
 
@@ -18,6 +18,10 @@ export type PillPalette = Record<PillKind, { background: string; foreground: str
  * Uses a single `<Text>` render pass with nested `<Text>` spans underneath a transparent `<TextInput>`
  * when tokens exist on single-paragraph text; automatically falls back to a standard visible `<TextInput>`
  * for plain text or multi-line pastes so long checklists scroll cleanly without overlay drift.
+ *
+ * On Android the field is always the plain visible `<TextInput>`: its color, position and typography never
+ * depend on recognized tokens, so IME composition (the Samsung keyboard's underlined syllable), the cursor
+ * and the selection stay with the native view. The chips below the field show what was recognized.
  */
 export function HighlightInput({
   value, tokens, palette, disableHighlight, multilineEnter, onFocus, onSelectionChange, onSubmitEditing, ref, ...props
@@ -32,8 +36,7 @@ export function HighlightInput({
   ref?: Ref<TextInputInstance>;
 }) {
   const { colors } = useTheme();
-  // Use the native scrolling field for long entries. The highlight never paints past the input bounds.
-  const useOverlay = !disableHighlight && tokens.length > 0 && !value.includes('\n') && value.length <= 48;
+  const useOverlay = highlightOverlay(Platform.OS, value, tokens.length, disableHighlight);
   const parts = useOverlay ? segments(value, pills(value, tokens)) : [];
 
   return (
@@ -67,7 +70,7 @@ export function HighlightInput({
         placeholderTextColor={colors.textFaint}
         selectionColor={colors.accentSoft}
         cursorColor={colors.text}
-        // The drawn highlight layer only works in place: never hand the text to Android's full-screen landscape editor.
+        // Keep editing in place, with the chips in view: never hand the text to Android's full-screen landscape editor.
         underlineColorAndroid="transparent"
         disableFullscreenUI
         {...props}
