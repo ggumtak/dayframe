@@ -12,8 +12,8 @@ import type { FocusSession, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import { runCopy as copy, type runLabels } from './copy';
-import { advance, reconcile, type RunPreview, runSteps, type TaskRun } from './model';
-import { habitModalOpen, taskRun } from './store';
+import { advance, planningBlock, reconcile, type RunPreview, runSteps, type TaskRun, waitingStep } from './model';
+import { habitModalOpen, lendRunTap, taskRun } from './store';
 
 type Action = keyof typeof runLabels;
 type Controls = {
@@ -41,7 +41,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const [rows, setRows] = useState<readonly Task[]>(empty);
   const saved = taskRun.useValue();
   const hydrated = taskRun.useHydrated();
-  const { owner, date, day, settings } = usePlanning();
+  const { owner, date, day, settings, error } = usePlanning();
   const routine = useRoutineRun();
   const starting = useIsMutating({ mutationKey: writes.startFocus, predicate: m =>
     (m.state.variables as { id: string } | undefined)?.id === saved?.session }) > 0;
@@ -59,8 +59,8 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const current = tasks?.get(queue.steps[queue.index]?.id);
   const following = tasks && active && run.session ? advance(run, tasks) : queue;
   const next = tasks?.get(following.steps[following.index]?.id);
-  const blocked = !settings || pending ? 'loading' : settings.enabled && !day ? 'planning'
-    : routine.active ? 'routine' : focus.onBreak || (focus.running && !queue.session) ? 'busy' : undefined;
+  const blocked = pending ? 'loading' : planningBlock(settings, day, error)
+    ?? (routine.active ? 'routine' : focus.onBreak || (focus.running && !queue.session) ? 'busy' : undefined);
   // Bind AI approval to this exact list, cursor, focus session and task settings.
   const preview: RunPreview = {
     key: JSON.stringify([queue, current?.updated_at, next?.updated_at, next?.duration_minutes]),
@@ -106,6 +106,16 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
     taskRun.set({ ...following, session });
     return true;
   }
+
+  // A row or suggestion would otherwise start a lone session and end the waiting run without a word.
+  function claim(taskId: string, advanceRun: boolean) {
+    const step = ready && !stale ? waitingStep(run) : undefined;
+    if (!step || (step === taskId && !advanceRun)) return false;
+    if (step === taskId) execute('advance_run_focus', preview.key);
+    else showToast(copy.inRun);
+    return true;
+  }
+  useEffect(() => lendRunTap(claim));
 
   return <Context.Provider value={{ setRows, preview, execute, run, pending, blocked }}>{children}</Context.Provider>;
 }

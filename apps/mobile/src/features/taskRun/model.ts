@@ -55,6 +55,17 @@ export function reconcile(run: TaskRun, tasks: ReadonlyMap<string, Row>,
   return advance(run, tasks);
 }
 
+/** Between steps only the run's own next step may start, and only through the run. */
+export function waitingStep(run: TaskRun | null) {
+  return run && !run.session && run.index < run.steps.length ? run.steps[run.index].id : undefined;
+}
+
+/** Only a planning book that is still loading holds the run. A failed or quarantined one is not pending. */
+export function planningBlock(settings: { enabled: boolean } | undefined, day: unknown, error: boolean) {
+  if (!settings) return error ? undefined : 'loading';
+  return settings.enabled && !day ? 'planning' : undefined;
+}
+
 export type RunPreview = {
   key: string; current?: string; next?: string; count: number; active: boolean; canStart: boolean;
 };

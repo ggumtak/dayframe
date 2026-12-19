@@ -1,3 +1,4 @@
+import { useIsRestoring } from '@tanstack/react-query';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
 import { createContext, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -8,7 +9,7 @@ import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { TaskRunProvider } from '@/features/taskRun/controller';
 import { runCopy } from '@/features/taskRun/copy';
-import { habitModalOpen, ownsSession, taskRun } from '@/features/taskRun/store';
+import { claimRunTap, habitModalOpen, ownsSession, taskRun } from '@/features/taskRun/store';
 import { hasUnpublishedStart, useFocusActions, useFocusSessions } from '@/data/focus';
 import { loadHabitHistory, periodProgress, requireHabitHistory, useHabitActions, useHabits } from '@/data/habits';
 import { useTaskIndex, useTasks } from '@/data/tasks';
@@ -32,7 +33,7 @@ import { showToast } from '@/lib/toast';
 import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { space } from '@/theme';
 
-import { completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS } from './model';
+import { completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS, startableSessions } from './model';
 import { chimeTimes } from '@/features/focus/chimes';
 import { dnd } from '@/features/focusDnd/native';
 import { useRoutineRunnerLongBreak } from '@/features/focusGuard/longBreakStore';
@@ -495,6 +496,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const rest = restStore.useValue();
   const meta = metaStore.useValue();
   const metaReady = metaStore.useHydrated();
+  const restoring = useIsRestoring();
   const runReady = taskRun.useHydrated();
 
   const [target, setTargetState] = useState<FocusTarget>(null);
@@ -825,9 +827,18 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     sessionId?: string;
     roundsBefore?: number;
   }) => {
+    const useTarget = override && 'target' in override ? (override.target ?? null) : target;
+    // Direct starts (Focus tab, suggestions) follow the same task rules as startFor. Habit starts are unchanged.
+    if (useTarget?.kind === 'task') {
+      if (isRoutineRunActive() || habitModalOpen()) {
+        showToast(runCopy.routine);
+        return false;
+      }
+      if (claimRunTap(useTarget.id, false)) return false;
+    }
     // A second tap can arrive before React Query publishes the optimistic session.
     // An explicit switch/advance already finished its old session synchronously.
-    const cached = queryClient.getQueryData<FocusSession[]>(keys.focus);
+    const cached = startableSessions(queryClient.getQueryState<FocusSession[]>(keys.focus), restoring);
     if (!cached || cached.some(s => s.status === 'running' && !finishedRef.current.has(s.id))
       || hasUnpublishedStart(cached)) {
       showToast(cached ? runCopy.busy : runCopy.loading);
@@ -837,7 +848,6 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     endRest();
     setFocusSessionMod(EMPTY_SESSION_MOD);
     const useMode = override?.mode ?? prefs.mode;
-    const useTarget = override && 'target' in override ? (override.target ?? null) : target;
     const isStopwatch = useMode === 'stopwatch';
     if (isStopwatch) setDurationOverrideState(null);
     const useMinutes = isStopwatch
@@ -904,7 +914,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       });
     }
     return true;
-  }, [actions, durationOverride, endRest, personalPrefs.focusQuiet, pomodoroRoundsToday, prefs, scheduleRunningAlert, target]);
+  }, [actions, durationOverride, endRest, personalPrefs.focusQuiet, pomodoroRoundsToday, prefs, restoring, scheduleRunningAlert, target]);
 
   /** Starts the break earned by a round that ended at `from` (the round's own end, not when the app noticed it). */
   const beginRest = useCallback((
@@ -1239,6 +1249,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       showToast(runCopy.routine);
       return;
     }
+    if (options.taskId && claimRunTap(options.taskId, true)) return;
     const nextTarget: FocusTarget = options.taskId
       ? { kind: 'task', id: options.taskId }
       : options.habitId

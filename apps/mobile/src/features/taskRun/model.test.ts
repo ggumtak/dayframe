@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { arrangeToday } from '../tasks/todayOrder.ts';
-import { advance, nextOpen, parseRun, reconcile, runSteps, type TaskRun } from './model.ts';
+import { advance, nextOpen, parseRun, planningBlock, reconcile, runSteps, type TaskRun, waitingStep } from './model.ts';
 
 const row = (id: string) => ({ id, due_at: '2026-12-20T00:00:00Z', parent_task_id: null, completed_at: null });
 const rows = ['a', 'b', 'c', 'd'].map(row);
@@ -58,4 +58,22 @@ test('invalid persisted cursors and duplicate steps cannot claim a focus session
     { ...run, steps: [run.steps[0], run.steps[0]] }, { ...run, steps: [null] }, { ...run, session: 2 }]) {
     assert.equal(parseRun(JSON.stringify(bad)), null);
   }
+});
+
+test('only a waiting run claims a tap, and only its own next step can continue it', () => {
+  assert.equal(waitingStep(null), undefined);
+  assert.equal(waitingStep(run), undefined);
+  const waiting = advance(run, tasks);
+  assert.equal(waitingStep(waiting), 'b');
+  assert.equal(waitingStep({ ...waiting, index: waiting.steps.length }), undefined);
+  // Starting anything while a run waits would end it here, so the tap must be claimed before that.
+  assert.equal(reconcile(waiting, tasks, [{ ...session, id: 'x', task_id: 'c' }], 'c', false), null);
+});
+
+test('a failed or quarantined planning book does not hold the run in loading', () => {
+  assert.equal(planningBlock(undefined, undefined, false), 'loading');
+  assert.equal(planningBlock(undefined, undefined, true), undefined);
+  assert.equal(planningBlock({ enabled: true }, undefined, false), 'planning');
+  assert.equal(planningBlock({ enabled: true }, { status: 'done' }, false), undefined);
+  assert.equal(planningBlock({ enabled: false }, undefined, false), undefined);
 });
