@@ -10,6 +10,20 @@ export interface Run { text: string; kind?: PillKind; joinsBefore?: boolean; joi
 
 export const firstLine: Line[] = [{ start: 0, top: 0, left: 0 }];
 
+/** Longer entries use the native scrolling field: the drawn layer never paints past the input bounds. */
+export const OVERLAY_MAX_LENGTH = 48;
+
+/**
+ * Whether recognized tokens are painted behind a transparent field. Never on Android: an IME such as the
+ * Samsung keyboard draws its composing span on the native text, and a second layer (or a style that
+ * changes when a word becomes a token, like 오느 → 오늘) fights it. There the one native field stays
+ * visible and unchanged throughout composition.
+ */
+export function highlightOverlay(platform: string, value: string, tokenCount: number, disabled = false): boolean {
+  if (platform === 'android' || disabled || tokenCount === 0) return false;
+  return !value.includes('\n') && value.length <= OVERLAY_MAX_LENGTH;
+}
+
 const kindOf = (token: TaskToken): PillKind =>
   (token.kind === 'date' || token.kind === 'time' || token.kind === 'recurrence' || token.kind === 'duration' ? 'schedule' : token.kind);
 

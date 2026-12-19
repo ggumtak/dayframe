@@ -1,4 +1,3 @@
-import { clearHabitDayKind } from '@/features/habits/habitMeta';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { uuid } from '@/lib/ids';
@@ -21,7 +20,6 @@ import {
   type WeekPattern,
   withAddedCustomDayKind,
   withDayKind,
-  withRemovedDayKind,
   withRestoredBuiltinDayKind,
   withWeekdayKind,
 } from './model';
@@ -84,14 +82,8 @@ export function addCustomDayKind(
   return outcome;
 }
 
-/** Deletes any day category (built-in work/rest or custom) and resets dates, weekdays, and habits referencing it. */
-export function removeDayKind(id: string): void {
-  dayTypes.set((previous) => withRemovedDayKind(previous, id));
-  clearHabitDayKind(id);
-}
-
-/** Backward-compatible alias for `removeDayKind`. */
-export const removeCustomDayKind = removeDayKind;
+// Deleting or merging a day type is never a local edit: it goes through the atomic server transaction in
+// `cleanup.ts` / `saveDays()`, which moves habit, date and weekday links together and keeps an undo frame.
 
 /** Restores a previously deleted built-in day category (`work` or `rest`). */
 export function restoreBuiltinDayKind(id: BuiltinDayKind): void {
