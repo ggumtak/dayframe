@@ -1,0 +1,300 @@
+import { Temporal } from "@js-temporal/polyfill";
+import { z } from "zod";
+import { equalData } from "../../../packages/shared/dayChanges.ts";
+import { monthKey, readWorkout } from "../../../packages/shared/workout.ts";
+import { editLog, matchRegular, moveProgram, programPosition, regularLog, type SetPatch, startProgramLog } from "../../../packages/shared/workoutActions.ts";
+import {
+  bytesOf, dayKey, type DayRef, encodeProgramPage, indexKey, type Item, logKey, maxKey, type OneRM, type ProgramIndex,
+  programKeyKind, programLimits, programPrefix, type ProgramRows, type ProgramTemplate, type Readiness,
+  readinessKey, readProgramPage, type SessionExtra, type SessionLog, templateKey,
+} from "../../../packages/shared/workoutProgram.ts";
+import { emptyIndex } from "../../../packages/shared/workoutProgress.ts";
+import type { Supabase } from "./http.ts";
+
+// All requests, including reads, go through requirePersonal in mcp.ts. Never
+// interpolate user input, validator issues or a storage exception into errors.
+export class ProgramFailure extends Error {
+  constructor() { super("Invalid, conflicting or changed workout data. Read the program and record revisions again."); }
+}
+function check(ok: unknown): asserts ok {
+  if (!ok) throw new ProgramFailure();
+}
+const id = z.string().min(1).max(512);
+const program_id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
+const block = z.int().min(1).max(3);
+const day = z.strictObject({ block, week: z.int().min(1).max(4), day: z.int().min(1).max(6) });
+const name = z.string().min(1).max(160);
+const date = z.iso.date();
+const revision = z.int().nonnegative().lt(Number.MAX_SAFE_INTEGER);
+const score = z.int().min(1).max(10).optional();
+const kg = z.number().positive().max(2000).optional();
+const slot = { block: z.int().nonnegative(), exercise: z.int().nonnegative(), name };
+const kind = z.enum(["work", "top", "backoff", "warmup"]).optional();
+const rpe = z.number().min(1).max(10).multipleOf(0.5).nullable().optional();
+const set = { set: z.int().positive().max(100), rpe, kind };
+const result = { ...set, kg: z.string().max(16).optional(), reps: z.string().max(9).optional(),
+  seconds: z.int().positive().max(86400).optional() };
+const cursor = { program_id, cursor_id: id };
+export const programInput = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("activate"), program_id }),
+  z.strictObject({ action: z.literal("jump"), ...cursor, day }),
+  z.strictObject({ action: z.literal("advance"), ...cursor, session_id: id, log_revision: revision }),
+  z.strictObject({ action: z.literal("readiness"), date, bodyweightKg: kg, overall: score, sleep: score,
+    nutrition: score, motivation: score, confidence: score, stress: score, fatigue: score }),
+  z.strictObject({ action: z.literal("max"), date, benchKg: kg, squatKg: kg, deadliftKg: kg }),
+  z.strictObject({ action: z.literal("record"), ...cursor, index_revision: revision, date, ...slot, ...result }),
+  z.strictObject({ action: z.literal("set"), program_id, session_id: id, ...slot, ...result }),
+  z.strictObject({ action: z.literal("memo"), program_id, session_id: id, ...slot, memo: z.string().min(1).max(200) }),
+  z.strictObject({ action: z.literal("routine_set"), date, session_id: id, month_revision: revision, ...slot, ...set }),
+]);
+
+const view = z.discriminatedUnion("view", [
+  z.strictObject({ view: z.literal("programs") }),
+  z.strictObject({ view: z.literal("day"), program_id: program_id.optional(), day: day.optional() }),
+]);
+const personal = z.discriminatedUnion("area", [
+  z.strictObject({ area: z.literal("workout_program"), program_id: program_id.optional(), block: block.optional(),
+    name: name.optional(), offset: z.int().nonnegative().optional() }),
+  z.strictObject({ area: z.literal("workout_readiness"), date }),
+  z.strictObject({ area: z.literal("workout_1rm") }),
+  z.strictObject({ area: z.literal("workout_sets"), date }),
+]);
+export const programAreas = personal.options.map(o => o.shape.area.value);
+export const programViewSchema = z.toJSONSchema(z.strictObject({
+  view: z.enum(["programs", "day"]).optional(), program_id: program_id.optional(), day: day.optional(),
+}), { io: "input" }).properties;
+type Row = { revision: number; payload: unknown };
+type Book = Map<string, Row>;
+function rev(book: Book, key: string) { return book.get(key)?.revision ?? 0; }
+
+async function one(db: Supabase, key: string) {
+  const rows = await db.rest<Row[]>("dayframe_account_records", { select: "revision,payload", record_key: "eq." + key });
+  check(rows.length <= 1 && (!rows.length || (Number.isSafeInteger(rows[0].revision) && rows[0].revision > 0)));
+  return rows[0] as Row | undefined;
+}
+
+// Only explicit program requests enumerate shards. Page the opaque values in
+// key order so PostgREST's row cap cannot silently omit the last log page.
+// A write counts the complete namespace for the same byte cap as the phone.
+async function pages(db: Supabase, prefix = programPrefix): Promise<Book> {
+  const book: Book = new Map();
+  let total = 0;
+  for (;;) {
+    const rows = await db.rest<(Row & { record_key: string })[]>("dayframe_account_records", {
+      select: "record_key,revision,payload", record_key: "like." + prefix + "*",
+      order: "record_key.asc", offset: String(book.size), limit: "32",
+    });
+    for (const row of rows) {
+      const key = row.record_key;
+      check(key.startsWith(prefix) && programKeyKind(key) && !book.has(key) &&
+        Number.isSafeInteger(row.revision) && row.revision > 0 && typeof row.payload === "string");
+      total += bytesOf(row.payload);
+      check(total <= programLimits.accountBytes && book.size < programLimits.pages);
+      book.set(key, row);
+    }
+    if (rows.length < 32) return book;
+  }
+}
+
+function page<T>(book: Book, key: string): T | undefined {
+  const row = book.get(key);
+  if (!row) return;
+  check(typeof row.payload === "string");
+  return readProgramPage(key, row.payload) as T;
+}
+function records<T extends Item>(book: Book, key: string) {
+  const value = page<ProgramRows<T>>(book, key) ?? { version: 1, rows: [] };
+  check(!value.conflicts?.length);
+  return value.rows.filter((r): r is T => !("deleted" in r));
+}
+function logs<T extends SessionLog>(book: Book, regular = false) {
+  return [...book.keys()].filter(k => programKeyKind(k) === (regular ? "extra" : "log"))
+    .flatMap(key => records<T>(book, key).map(log => ({ key, log, revision: rev(book, key) })));
+}
+function findLog(book: Book, program: string, session: string) {
+  const matches = logs<SessionLog>(book).filter(r => r.log.program?.id === program && r.log.id === session);
+  check(matches.length === 1);
+  return matches[0];
+}
+function destination(book: Book, time: number, regular = false) {
+  for (let part = 0; part < programLimits.pages; part++) {
+    const key = logKey(time, part, regular);
+    const row = book.get(key);
+    if (!row) return key;
+    if (bytesOf(row.payload as string) < programLimits.pageBytes / 2 &&
+        records(book, key).length < programLimits.rows) return key;
+  }
+  throw new ProgramFailure();
+}
+async function load(db: Supabase, ...keys: string[]) {
+  const book: Book = new Map();
+  for (const key of keys) {
+    const row = await one(db, key);
+    if (row) book.set(key, row);
+  }
+  return book;
+}
+function selection(book: Book, id?: string) {
+  const index = page<ProgramIndex>(book, indexKey) ?? emptyIndex();
+  const selected = id ?? index.activeId;
+  check(selected);
+  const template = page<ProgramTemplate>(book, templateKey(selected));
+  check(template);
+  return { index, template, ...programPosition(index, template) };
+}
+export async function readProgram(db: Supabase, args: unknown) {
+  const parsed = view.safeParse(args);
+  check(parsed.success);
+  const book = await load(db, indexKey);
+  const index = page<ProgramIndex>(book, indexKey) ?? emptyIndex();
+  const revision = rev(book, indexKey);
+  if (parsed.data.view === "programs") return { revision, ...index };
+  const id = parsed.data.program_id ?? index.activeId;
+  check(id);
+  const key = templateKey(id);
+  const row = await one(db, key);
+  check(row);
+  book.set(key, row);
+  const { template, cursor } = selection(book, id);
+  const ref = parsed.data.day ?? cursor.next;
+  const plan = ref && template.days.find(d => dayKey(d) === dayKey(ref as DayRef));
+  check(!ref || plan);
+  return { revision, program_id: id, cursor_id: cursor.cursorId, next: cursor.next, day: plan };
+}
+
+async function routineMonth(db: Supabase, day: string, book: Book) {
+  const key = monthKey(Date.parse(day));
+  const current = await one(db, key);
+  const rows = current ? readWorkout(key, current.payload).rows : [];
+  const extras = logs<SessionExtra>(book, true);
+  return { revision: current?.revision ?? 0, rows: rows.flatMap(entry => {
+    if ("deleted" in entry) return [];
+    const saved = extras.filter(r => r.log.id === entry.id);
+    check(saved.length <= 1);
+    const extra = saved[0] && matchRegular(saved[0].log, entry);
+    check(!saved.length || extra);
+    const target = saved[0]?.key ?? destination(book, entry.start, true);
+    return [{ entry, extra, target, revision: rev(book, target) }];
+  }) };
+}
+
+export async function readProgramRecord(db: Supabase, args: unknown) {
+  const parsed = personal.safeParse(args);
+  check(parsed.success);
+  const a = parsed.data;
+  if (a.area === "workout_sets") {
+    const book = await pages(db, logKey(Date.parse(a.date), 0, true).slice(0, -1));
+    const month = await routineMonth(db, a.date, book);
+    return { area: a.area, month_revision: month.revision, value: month.rows.map(({ entry, extra, revision }) => ({
+      session_id: entry.id, started_at: new Date(entry.start).toISOString(), revision, name: entry.name,
+      blocks: (extra ?? regularLog(entry, a.date)).blocks,
+    })) };
+  }
+  if (a.area !== "workout_program") {
+    const key = a.area === "workout_1rm" ? maxKey : readinessKey(a.date);
+    const book = await load(db, key);
+    const rows = records<Readiness | OneRM>(book, key);
+    return { area: a.area, revision: rev(book, key), value: a.area === "workout_1rm" ? rows : rows.filter(r => r.date === a.date) };
+  }
+  const book = await pages(db, programPrefix + "log-");
+  const index = await load(db, indexKey);
+  const selected = a.program_id ?? page<ProgramIndex>(index, indexKey)?.activeId;
+  check(selected);
+  const { template, cursor } = selection(new Map([...index, ...await load(db, templateKey(selected))]), selected);
+  const block = a.block ?? cursor.next?.block ?? 3;
+  const rows = logs<SessionLog>(book).filter(({ log }) => log.program?.id === selected && log.program.day.block === block)
+    .sort((a, b) => b.log.start - a.log.start);
+  const offset = a.offset ?? 0;
+  const value = rows.map(({ log, revision }) => ({
+    session_id: log.id, revision, date: log.date, day: log.program!.day, cursor_id: log.program!.expectedCursorId,
+    exercises: log.blocks.flatMap((group, block) => group.flatMap((ex, exercise) =>
+      !a.name || a.name === ex.name ? [{ block, exercise, ...ex }] : [])),
+  })).filter(row => row.exercises.length);
+  const plans = template.days.filter(d => d.block === block).map(d => ({
+    week: d.week, day: d.day, exercises: d.items.flatMap(i => i.type === "exercise" && (!a.name || i.name === a.name)
+      ? [{ name: i.name, groups: i.groups }] : []),
+  }));
+  return { area: a.area, program_id: selected, block, plans, index_revision: rev(index, indexKey),
+    cursor_id: cursor.cursorId, record_revision: rev(book, destination(book, Date.now())),
+    value: value.slice(offset, offset + 12), next_offset: value.length > offset + 12 ? offset + 12 : null };
+}
+
+async function write(db: Supabase, book: Book, key: string, expected: number, value: ProgramIndex | ProgramRows) {
+  check(expected === rev(book, key));
+  const raw = encodeProgramPage(key, value);
+  let total = bytesOf(raw);
+  for (const [k, row] of book) if (k !== key) total += bytesOf(row.payload as string);
+  check(total <= programLimits.accountBytes && (book.has(key) || book.size < programLimits.pages));
+  const rows = await db.rest<Row[]>("rpc/dayframe_exchange_records", { record_key: "eq." + key }, "POST",
+    { known: {}, changes: [{ key, revision: expected, value: raw }] });
+  const saved = rows[0] ?? await one(db, key);
+  check(saved?.revision === expected + 1 && saved.payload === raw);
+  return { revision: saved.revision };
+}
+
+async function put(db: Supabase, book: Book, key: string, expected: number, item: Item, create: boolean) {
+  const pageData = page<ProgramRows>(book, key) ?? { version: 1, rows: [] };
+  check(!pageData.conflicts?.length && pageData.rows.some(r => r.id === item.id) !== create);
+  const rows = create ? [...pageData.rows, item] : pageData.rows.map(r => r.id === item.id ? item : r);
+  return { ...await write(db, book, key, expected, { ...pageData, rows }), id: item.id };
+}
+
+async function localDate(db: Supabase, zone: string) {
+  const pref = (await db.user()).user_metadata?.df1_personal_prefs_v1_dayStartHour;
+  const hour = typeof pref === "string" && /^[0-9a-f]{8}:[0-9a-f]{8}\|[0-5]$/.test(pref) ? Number(pref.slice(-1)) : 0;
+  return (ms: number) => {
+    const time = Temporal.Instant.fromEpochMilliseconds(ms).toZonedDateTimeISO(zone);
+    return time.toPlainDate().subtract({ days: time.hour < hour ? 1 : 0 }).toString();
+  };
+}
+
+export async function writeProgram(db: Supabase, expected: number, input: z.infer<typeof programInput>, zone: string) {
+  const book = await pages(db);
+  if (input.action === "readiness" || input.action === "max") {
+    const { action, ...values } = input;
+    const key = action === "max" ? maxKey : readinessKey(values.date);
+    check(Object.keys(values).length > 1);
+    return put(db, book, key, expected, { ...values, id: crypto.randomUUID() } as Readiness | OneRM, true);
+  }
+  if (input.action === "routine_set") {
+    const month = await routineMonth(db, input.date, book);
+    const row = month.rows.find(r => r.entry.id === input.session_id);
+    check(row && month.revision === input.month_revision && (input.kind || input.rpe !== undefined));
+    const log = row.extra ?? regularLog(row.entry, (await localDate(db, zone))(row.entry.start));
+    const next = editLog(log, input.block, input.exercise, input.name, input as SetPatch);
+    check("basis" in next && equalData(next.basis, row.entry));
+    return put(db, book, row.target, expected, next, !row.extra);
+  }
+  if (input.action === "memo" || input.action === "set") {
+    const { log, key } = findLog(book, input.program_id, input.session_id);
+    const next = editLog(log, input.block, input.exercise, input.name, input as SetPatch);
+    return put(db, book, key, expected, next, false);
+  }
+  const { template, index, cursor } = selection(book, input.program_id);
+  if (input.action !== "activate") check(input.cursor_id === cursor.cursorId);
+  if (input.action === "record") {
+    const dateOf = await localDate(db, zone);
+    const now = Date.now();
+    check(input.index_revision === rev(book, indexKey) && input.date === dateOf(now) && (input.reps || input.seconds));
+    if (cursor.lastSessionId) {
+      const last = findLog(book, template.id, cursor.lastSessionId).log;
+      check(last.date !== input.date && dateOf(last.end) !== input.date);
+    }
+    check(!logs<SessionLog>(book).some(({ log }) => log.program?.id === template.id &&
+      log.program.expectedCursorId === cursor.cursorId));
+    check(cursor.next);
+    const log = startProgramLog(index, template, input.date, now, "B" + cursor.next.block + " W" + cursor.next.week + "D" + cursor.next.day);
+    const next = editLog(log, input.block, input.exercise, input.name, input as SetPatch);
+    return put(db, book, destination(book, now), expected, next, true);
+  }
+  let next: ProgramIndex;
+  if (input.action === "advance") {
+    const row = findLog(book, template.id, input.session_id);
+    check(row.revision === input.log_revision);
+    next = moveProgram(index, template, { action: "advance", log: row.log });
+  } else {
+    next = moveProgram(index, template, input.action === "jump"
+      ? { action: "jump", day: input.day as DayRef } : { action: "activate" });
+  }
+  return write(db, book, indexKey, expected, next);
+}
