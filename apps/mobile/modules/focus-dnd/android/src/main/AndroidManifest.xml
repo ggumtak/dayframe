@@ -4,6 +4,15 @@
   <!-- A restart drops the alarm that ends the silence; the receiver below puts things right after one. -->
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <application>
+    <!-- Only routes the system's rule configuration request. An incoming intent never changes a rule. -->
+    <activity android:name=".ZenSettingsActivity" android:exported="true"
+        android:theme="@android:style/Theme.NoDisplay" android:excludeFromRecents="true">
+      <intent-filter>
+        <action android:name="android.app.action.AUTOMATIC_ZEN_RULE" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+      <meta-data android:name="android.service.zen.automatic.ruleType" android:value="Dayframe" />
+    </activity>
     <receiver android:name=".FocusDndReceiver" android:exported="false">
       <intent-filter>
         <action android:name="android.intent.action.BOOT_COMPLETED" />

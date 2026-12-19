@@ -2,6 +2,7 @@ import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucke
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
 import { growthPages } from '../growth/state.ts';
+import { planningPages } from '../planning/state.ts';
 import { liveKey, workoutPages } from '../workout/state.ts';
 import { createWritingJournal, writingPrefix } from '../workout/memoDraft.ts';
 import { skinPages } from '../skin/state.ts';
@@ -305,10 +306,12 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
 }
 
 const growth = scopedStore(growthPages);
+const planning = scopedStore(planningPages);
 const skin = scopedStore(skinPages);
 // Commit the device draft and archive together. Never send or acknowledge the draft.
 const workouts = scopedStore(workoutPages, liveKey);
-const books = [growth, skin, workouts];
+const books = [growth, skin, workouts, planning];
+export const { snapshot: planningSnapshot, access: accessPlanning, retry: retryPlanning, erase: erasePlanning } = planning;
 export const { snapshot: workoutSnapshot, access: accessWorkouts, retry: retryWorkouts } = workouts;
 
 // Share the account guard and write ordering with finish, discard and
