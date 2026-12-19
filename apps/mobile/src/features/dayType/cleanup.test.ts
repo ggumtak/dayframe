@@ -45,8 +45,8 @@ test('usage directory counts active, archived and missing links, dates and expli
   assert.deepEqual(a.implicitWeekdays, []);
   const work = view.types.find((t) => t.id === 'work')!;
   assert.deepEqual(work.implicitWeekdays, [1, 2, 3, 4, 5]);
-  assert.equal(usageSummary(work), '보관 1개 · 월·화·수·목·금 기본');
-  assert.equal(usageSummary(a), '습관 1개 · 보관 1개 · 연결 없음 1개 · 날짜 2일 · 토');
+  assert.equal(usageSummary(work), '보관 습관 1개 · 월·화·수·목·금 기본');
+  assert.equal(usageSummary(a), '습관 1개 · 보관 습관 1개 · 삭제된 습관 연결 1개 · 날짜 2일 · 토');
   const b = view.types.find((t) => t.id === 'b')!;
   assert.equal(b.inUse, false);
   assert.equal(usageSummary(b), '쓰는 곳 없음');
@@ -114,7 +114,7 @@ test('preview runs the shared transaction without saving and lists exact effects
   assert.equal(lines[0], '‘주말’ → ‘평일’');
   assert.ok(lines.includes('습관 1개: 물 마시기'));
   assert.ok(lines.includes('보관한 습관 1개: 스트레칭'));
-  assert.ok(lines.includes('습관이 없는 연결 1개도 함께 옮겨요'));
+  assert.ok(lines.includes('삭제된 습관 연결 1개도 함께 옮겨요'));
   assert.ok(lines.includes('날짜 2일: 12월 2일, 12월 9일'));
   assert.ok(lines.includes('기본 요일: 토'));
   // Same rows → same preview: reproducible from the same revisions.
