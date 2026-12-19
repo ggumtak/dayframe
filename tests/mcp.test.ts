@@ -10,6 +10,7 @@ import { readingKey, readReading } from "../packages/shared/reading.ts";
 import { editReadingBook, editReadingPlan } from "../packages/shared/readingEdits.ts";
 import { readingMonth } from "../packages/shared/readingMonth.ts";
 import { planningKey, planningDayKey, planningWindow, readPlanningDay, readPlanningSettings } from "../packages/shared/planning.ts";
+import { readPlanningDraft } from "../packages/shared/planningExtras.ts";
 import { type DayRef, encodeProgramPage, indexKey, logKey, maxKey, type ProgramTemplate, readinessKey,
   readProgramPage, templateKey } from "../packages/shared/workoutProgram.ts";
 import { emptyIndex, registerProgram } from "../packages/shared/workoutProgress.ts";
@@ -125,12 +126,25 @@ async function backend(options: { dayStart?: number; oversized?: boolean; legacy
       return Response.json(options.paged ? [] : [{ record_key: key, ...records.get(key) }]);
     }
     if (path === "/rest/v1/users") return Response.json([{ id: owner, timezone: "Asia/Seoul", new_task_date: options.newTaskDate ?? "today" }]);
+    if (path === "/rest/v1/tags" && method === "POST") return Response.json([{ id: "12121212-1212-4121-8121-121212121212", ...body }]);
     if (path === "/rest/v1/projects") return Response.json(method === "POST" ? [{ id: projectId, ...body }] : []);
     if (path === "/rest/v1/tasks" && method === "POST") {
       return Response.json([{ id: taskId, project_id: null, parent_task_id: null, notes: null, recurrence_rule: null, timezone: "Asia/Seoul", ...body }]);
     }
-    if (path === "/rest/v1/tasks" && method === "DELETE") return new Response(null, { status: 204 });
-    if (path === "/rest/v1/tasks") return Response.json(options.tasks ?? []);
+    if (path === "/rest/v1/tasks" && method === "DELETE") {
+      if (!headers.get("Prefer")?.includes("representation")) return new Response(null, { status: 204 });
+      const [id, title] = [url.searchParams.get("id")?.slice(3), url.searchParams.get("title")?.slice(3)];
+      return Response.json((options.tasks ?? []).filter(row => (row as { id: string }).id === id && (row as { title: string }).title === title));
+    }
+    if (path === "/rest/v1/tasks") {
+      const parent = url.searchParams.get("parent_task_id")?.replace(/^eq\./, "");
+      const rows = (options.tasks ?? []) as Array<{ parent_task_id?: string | null }>;
+      return Response.json(parent && parent !== "is.null" ? rows.filter(row => row.parent_task_id === parent) : rows);
+    }
+    if (path === "/rest/v1/habits" && method === "DELETE") {
+      const [id, name] = [url.searchParams.get("id")?.slice(3), url.searchParams.get("name")?.slice(3)];
+      return Response.json((options.habits ?? []).filter(row => (row as { id: string }).id === id && (row as { name: string }).name === name));
+    }
     if (path === "/rest/v1/habits") {
       const offset = Number(url.searchParams.get("offset"));
       const limit = Number(url.searchParams.get("limit")) || Infinity;
@@ -185,8 +199,16 @@ test("connector cache contract: tools/list has exactly the shipped names, in ord
   assert.deepEqual(positions.slice(1).map((option: { required: string[] }) => option.required), [["before"], ["after"]]);
   assert.ok(listed[0].inputSchema.properties.area.enum.includes("reading"));
   for (const tool of [listed[0], listed[22]]) {
-    assert.deepEqual(tool.inputSchema.properties.area.enum.slice(-2), ["planning_settings", "planning_day"]);
+    assert.deepEqual(tool.inputSchema.properties.area.enum.slice(-6),
+      ["planning_settings", "planning_day", "planning_bindings", "planning_draft", "daily_focus", "today_order"]);
   }
+  // Confirmation and dry runs are optional additions to the shipped schemas, never new required fields.
+  for (const index of [4, 5, 15, 21]) {
+    assert.equal(listed[index].inputSchema.properties.preview_only.type, "boolean");
+    assert.ok(!listed[index].inputSchema.required.includes("preview_only"));
+  }
+  assert.deepEqual(listed[15].inputSchema.required, ["task_id"]);
+  assert.deepEqual(listed[21].inputSchema.required, ["habit_id", "mode"]);
 });
 
 test("planning requires personal access before reading even the account clock", async () => {
@@ -345,8 +367,18 @@ test("list_tasks filters by view and keeps permanent deletion and overdue moves"
   assert.deepEqual([listed.total, listed.tasks[0].status, listed.tasks[0].due.slice(11)], [1, "overdue", "09:00"]);
 
   assert.deepEqual(JSON.parse((await call("move_overdue_to_today")).text), { moved: 2 });
-  assert.deepEqual(JSON.parse((await call("delete_task", { task_id: taskId })).text), { deleted: "어제 일" });
-  assert.ok(calls.some(item => item.method === "DELETE" && item.path.endsWith("/tasks")));
+  // An ID alone only previews. A wrong name or a missing confirmation never deletes.
+  const preview = JSON.parse((await call("delete_task", { task_id: taskId })).text);
+  assert.deepEqual([preview.preview, preview.deleted, preview.task.title, preview.task.subtasks], [true, false, "어제 일", 0]);
+  assert.equal((await call("delete_task", { task_id: taskId, expected: "어제 일", preview_only: true, confirm_delete: true })).text.includes("\"preview\":true"), true);
+  assert.match((await call("delete_task", { task_id: taskId, expected: "다른 일", confirm_delete: true })).text, /does not match/);
+  assert.equal((await call("delete_task", { task_id: taskId, confirm_delete: "yes" })).isError, true);
+  assert.equal(calls.some(item => item.method === "DELETE"), false);
+  assert.deepEqual(JSON.parse((await call("delete_task", { task_id: taskId, expected: "어제 일", confirm_delete: true })).text),
+    { deleted: "어제 일", subtasks: 0 });
+  const removal = calls.filter(item => item.method === "DELETE");
+  assert.equal(removal.length, 1);
+  assert.equal(removal[0].query.get("title"), "eq.어제 일");
 });
 
 test("connections are created with a one-time URL, listed without secrets and capped", async () => {
@@ -1384,8 +1416,13 @@ test("existing archive calls retain the habit and never erase history", async ()
   const result = await call("remove_habit", { habit_id: taskId, mode: "archive" });
   assert.deepEqual(JSON.parse(result.text), { archived: "A" });
   assert.deepEqual(calls.map(c => c.method), ["GET", "PATCH"]);
-  assert.deepEqual(JSON.parse((await call("remove_habit", { habit_id: taskId, mode: "delete" })).text), { deleted: "A" });
+  const preview = JSON.parse((await call("remove_habit", { habit_id: taskId, mode: "delete" })).text);
+  assert.deepEqual([preview.preview, preview.deleted, preview.habit.name], [true, false, "A"]);
+  assert.match((await call("remove_habit", { habit_id: taskId, mode: "delete", expected: "B", confirm_delete: true })).text, /does not match/);
+  assert.equal(calls.some(c => c.method === "DELETE"), false);
+  assert.deepEqual(JSON.parse((await call("remove_habit", { habit_id: taskId, mode: "delete", expected: "A", confirm_delete: true })).text), { deleted: "A" });
   assert.equal(calls.at(-1)?.method, "DELETE");
+  assert.equal(calls.at(-1)?.query.get("name"), "eq.A");
   for (const name of ["delete_task", "remove_habit"]) {
     assert.match(tools.find(tool => tool.name === name)!.description, /cannot be undone/);
   }
@@ -1395,7 +1432,14 @@ test("clear and move use owner RPC without personal access, fallback only on mis
   for (const mode of ["current", "legacy", "race"]) {
     const { call, calls } = await backend({ legacy: mode === "legacy", race: mode === "race",
       habits: [{ id: taskId, name: "A", timezone: "UTC" }] });
-    const clear = await call("log_habit", { habit_id: taskId, status: "clear", date: "2026-01-01" });
+    if (mode === "legacy") {
+      // Without the recovery migration a clear is permanent, so it needs the owner's explicit yes.
+      const unconfirmed = JSON.parse((await call("log_habit", { habit_id: taskId, status: "clear", date: "2026-01-01" })).text);
+      assert.equal(unconfirmed.status, "not cleared");
+      assert.equal(calls.some(c => c.method === "DELETE"), false);
+      calls.length = 0;
+    }
+    const clear = await call("log_habit", { habit_id: taskId, status: "clear", date: "2026-01-01", ...mode === "legacy" && { confirm_delete: true } });
     const move = await call("move_overdue_to_today");
     assert.deepEqual(calls.filter(c => c.path.endsWith("/dayframe_mcp_change")).map(c => c.body), [
       { operation: "clear", habit: taskId, day: "2026-01-01" }, { operation: "overdue" },
@@ -1417,4 +1461,174 @@ test("oversized moves preserve the shipped count and warn about missing undo", a
   const reply = JSON.parse((await call("move_overdue_to_today")).text);
   assert.equal(reply.moved, 4001);
   assert.match(reply.warning, /cannot be undone/);
+});
+
+// ---- E3: planning, Today queue preparation, day-type dry runs and hard confirmation ----------------------------
+
+const morningId = "55555555-5555-4555-8555-555555555555";
+const eveningId = "66666666-6666-4666-8666-666666666666";
+const weeklyId = "77777777-7777-4777-8777-777777777777";
+const planningHabits = [
+  { id: morningId, name: "아침 습관", cadence: "daily", target_count: 1, timezone: "Asia/Seoul", start_date: "2020-01-01", archived_at: null },
+  { id: eveningId, name: "저녁 습관", cadence: "daily", target_count: 1, timezone: "Asia/Seoul", start_date: "2020-01-01", archived_at: null },
+  { id: weeklyId, name: "주간 습관", cadence: "weekly", target_count: 3, timezone: "Asia/Seoul", start_date: "2020-01-01", archived_at: null },
+];
+const logWrites = (calls: Array<{ method: string; path: string; body?: Record<string, unknown> }>) =>
+  calls.filter(c => c.path === "/rest/v1/habit_logs" && c.method === "POST").map(c => c.body);
+const logicalToday = (hour = 0) => planningWindow(Temporal.Now.zonedDateTimeISO("Asia/Seoul"), hour, 720).date;
+
+test("personal areas refuse before reading", async () => {
+  const { call, calls, records } = await backend({ habits: planningHabits });
+  for (const area of ["planning_bindings", "planning_draft", "daily_focus", "today_order"]) {
+    for (const tool of ["get_personal_record", "edit_item"]) assert.match((await call(tool, { area, revision: 0 })).text, /Private records disabled/);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(records.size, 0);
+});
+
+test("planning bindings accept only explicit daily target-one habits and never one habit in both roles", async () => {
+  const { call, records } = await backend({ personal: true, habits: planningHabits });
+  const area = "planning_bindings";
+  const read = async () => JSON.parse((await call("get_personal_record", { area })).text);
+  assert.deepEqual([(await read()).configured, (await read()).roles.morning.availability], [false, "unbound"]);
+  assert.match((await call("edit_item", { area, revision: 0, morning_habit_id: weeklyId })).text, /daily with a target of 1/);
+  assert.match((await call("edit_item", { area, revision: 0 })).text, /Supply the current revision/);
+  assert.match((await call("edit_item", { area, revision: 0, morning_habit_id: "nope" })).text, /habit ID or null/);
+  records.set("dayframe-habit-meta-v1", { revision: 1, payload: { [eveningId]: { weekdays: [1, 2] } } });
+  assert.match((await call("edit_item", { area, revision: 0, evening_habit_id: eveningId })).text, /every day/);
+  records.delete("dayframe-habit-meta-v1");
+  const bound = JSON.parse((await call("edit_item", { area, revision: 0, morning_habit_id: morningId, evening_habit_id: eveningId })).text);
+  assert.deepEqual([bound.changed, bound.revision, bound.roles.morning.name, bound.roles.evening.availability], [true, 1, "아침 습관", "live"]);
+  assert.match((await call("edit_item", { area, revision: 1, evening_habit_id: morningId })).text, /both planning roles/);
+  assert.match((await call("edit_item", { area, revision: 0, evening_habit_id: null })).text, /changed/);
+  assert.equal(JSON.parse((await call("edit_item", { area, revision: 1, morning_habit_id: morningId })).text).changed, false);
+  assert.equal(JSON.parse((await call("edit_item", { area, revision: 1, evening_habit_id: null })).text).changed, true);
+  const stored = records.get("dayframe-planning-bindings-v1")!;
+  assert.deepEqual([stored.revision, (stored.payload as { eveningHabitId: null }).eveningHabitId], [2, null]);
+});
+
+test("planning uses logical date and absolute count", async () => {
+  const today = logicalToday(4);
+  const morningDone = [{ habit_id: morningId, log_date: today, status: "completed", count: 1 }];
+  for (const logs of [[], morningDone]) {
+    const { call, calls, records } = await backend({ personal: true, dayStart: 4, habits: planningHabits, logs });
+    await call("edit_item", { area: "planning_settings", revision: 0, enabled: true });
+    await call("edit_item", { area: "planning_bindings", revision: 0, morning_habit_id: morningId, evening_habit_id: eveningId });
+    calls.length = 0;
+    const done = JSON.parse((await call("edit_item", { area: "planning_day", date: today, revision: 0, status: "done" })).text);
+    assert.equal(done.date, today);
+    assert.equal(done.habit.logged, logs.length === 0);
+    // Exactly one absolute write for the morning habit, never an increment, and nothing for the evening habit.
+    assert.deepEqual(logWrites(calls).map(b => [b?.habit_id ?? morningId, b?.status, b?.count]),
+      logs.length ? [] : [[morningId, "completed", 1]]);
+    assert.equal(readPlanningDay(planningDayKey(today), records.get(planningDayKey(today))!.payload).status, "done");
+    // Settled already: a repeat neither logs nor writes the day again.
+    const before = records.get(planningDayKey(today))!.revision;
+    await call("edit_item", { area: "planning_day", date: today, revision: before, status: "done" });
+    assert.equal(records.get(planningDayKey(today))!.revision, before);
+  }
+  const { call, calls, records } = await backend({ personal: true, dayStart: 4, habits: planningHabits });
+  await call("edit_item", { area: "planning_bindings", revision: 0, evening_habit_id: eveningId });
+  calls.length = 0;
+  assert.match((await call("edit_item", { area: "planning_day", role: "evening", date: "2000-01-01", status: "done" })).text, /current logical date/);
+  assert.match((await call("edit_item", { area: "planning_day", role: "evening", date: today, status: "done", revision: 0 })).text, /only/);
+  const evening = JSON.parse((await call("edit_item", { area: "planning_day", role: "evening", date: today, status: "skipped" })).text);
+  assert.deepEqual([evening.role, evening.habit.status], ["evening", "skipped"]);
+  assert.deepEqual(logWrites(calls).map(b => b?.status), ["skipped"]);
+  assert.equal(records.has(planningDayKey(today)), false, "evening never settles the morning planning day");
+});
+
+test("a planning draft is a proposal for tomorrow only, with server-derived occurrences", async () => {
+  const today = logicalToday();
+  const tomorrow = Temporal.PlainDate.from(today).add({ days: 1 });
+  const due = tomorrow.toZonedDateTime({ timeZone: "Asia/Seoul", plainTime: "10:00" }).toInstant().toString();
+  const base = { project_id: null, parent_task_id: null, notes: null, recurrence_rule: null, timezone: "Asia/Seoul", all_day: false, priority: 4, completed_at: null };
+  const later = "88888888-8888-4888-8888-888888888888";
+  const { call, records } = await backend({ personal: true, tasks: [
+    { ...base, id: taskId, title: "내일 일", due_at: due },
+    { ...base, id: later, title: "나중 일", due_at: tomorrow.add({ days: 3 }).toZonedDateTime({ timeZone: "Asia/Seoul", plainTime: "10:00" }).toInstant().toString() },
+  ] });
+  const area = "planning_draft";
+  const view = JSON.parse((await call("get_personal_record", { area })).text);
+  assert.deepEqual([view.date, view.value, view.candidates.map((t: { id: string }) => t.id)], [tomorrow.toString(), null, [taskId]]);
+  assert.ok(view.day_kinds.some((k: { id: string }) => k.id === "work"));
+  const edit = (patch: object) => call("edit_item", { area, revision: 0, date: tomorrow.toString(), day_kind: null, mit_ids: [], ...patch });
+  assert.match((await edit({ date: today })).text, /Only tomorrow/);
+  assert.match((await edit({ mit_ids: [later] })).text, /open task due/);
+  assert.match((await edit({ mit_ids: [taskId, taskId] })).text, /distinct/);
+  assert.match((await edit({ day_kind: "c_gone" })).text, /active day type/);
+  const saved = JSON.parse((await edit({ day_kind: "rest", mit_ids: [taskId] })).text);
+  assert.equal(saved.changed, true);
+  const key = "dayframe-planning-drafts-v1/" + tomorrow.toString();
+  const draft = readPlanningDraft(key, records.get(key)!.payload);
+  assert.deepEqual([draft.dayKind, draft.mitIds, draft.occurrences], ["rest", [taskId], [{ id: taskId, due }]]);
+  assert.equal(JSON.parse((await call("edit_item", { area, revision: 1, date: tomorrow.toString(), day_kind: "rest", mit_ids: [taskId] })).text).changed, false);
+  // Saving never touches today's priorities, the calendar or the planning day.
+  assert.deepEqual([...records.keys()], [key]);
+});
+
+test("stale revision cannot overwrite daily focus, and the Today order keeps every unlisted key", async () => {
+  const base = { project_id: null, parent_task_id: null, notes: null, recurrence_rule: null, timezone: "Asia/Seoul", all_day: true, priority: 4, completed_at: null, due_at: null };
+  const other = "99999999-9999-4999-8999-999999999999";
+  const { call, records } = await backend({ personal: true, habits: planningHabits, tasks: [
+    { ...base, id: taskId, title: "하나" }, { ...base, id: other, title: "둘" },
+  ] });
+  const today = logicalToday();
+  records.set("dayframe-daily-focus-v1", { revision: 3, payload: { date: today, mitIds: [other], eveningIds: [taskId] } });
+  const focus = JSON.parse((await call("get_personal_record", { area: "daily_focus" })).text);
+  assert.deepEqual([focus.revision, focus.value], [3, { mit_ids: [other], evening_ids: [taskId] }]);
+  assert.match((await call("edit_item", { area: "daily_focus", revision: 2, date: today, mit_ids: [taskId] })).text, /Changed/);
+  assert.match((await call("edit_item", { area: "daily_focus", revision: 3, date: today, mit_ids: [projectId] })).text, /open tasks/);
+  assert.match((await call("edit_item", { area: "daily_focus", revision: 3, date: "2000-01-01", mit_ids: [] })).text, /current logical day/);
+  assert.equal(records.get("dayframe-daily-focus-v1")!.revision, 3);
+  assert.equal(JSON.parse((await call("edit_item", { area: "daily_focus", revision: 3, date: today, mit_ids: [taskId, other] })).text).changed, true);
+  assert.deepEqual(records.get("dayframe-daily-focus-v1")!.payload, { date: today, mitIds: [taskId, other], eveningIds: [taskId] });
+
+  records.set("dayframe-today-order-v1", { revision: 1, payload: ["habit:" + eveningId, "gone", other, taskId] });
+  const order = JSON.parse((await call("get_personal_record", { area: "today_order" })).text);
+  assert.deepEqual(order.order.map((row: { key: string }) => row.key), ["habit:" + eveningId, other, taskId]);
+  assert.match((await call("edit_item", { area: "today_order", revision: 1, ordered_ids: ["habit:" + projectId] })).text, /may only contain/);
+  assert.equal(JSON.parse((await call("edit_item", { area: "today_order", revision: 1, ordered_ids: [taskId, "habit:" + morningId] })).text).changed, true);
+  assert.deepEqual(records.get("dayframe-today-order-v1")!.payload, [taskId, "habit:" + morningId, "habit:" + eveningId, "gone", other]);
+});
+
+test("day type dry runs save nothing and the read reports whether the phone can undo", async () => {
+  const { call, records } = await backend({ habits: [{ id: taskId, name: "A", archived_at: null }] });
+  records.set("dayframe-day-type-v1", { revision: 2, payload: { kinds: {}, week: {}, auto: [], custom: [{ id: "a", label: "A" }] } });
+  records.set("dayframe-habit-meta-v1", { revision: 3, payload: { [taskId]: { days: ["work"] } } });
+  const view = JSON.parse((await call("get_day_types")).text);
+  assert.deepEqual([view.recovery.undo_available, view.recovery.frames], [false, 0]);
+  const args = { revisions: view.revisions, source: "work", target: "a" };
+  assert.equal((await call("merge_day_type", { ...args, preview_only: "yes" })).isError, true);
+  const preview = JSON.parse((await call("merge_day_type", { ...args, preview_only: true })).text);
+  assert.deepEqual([preview.preview, preview.counts.habits, preview.revisions], [true, 1, [2, 3, 0]]);
+  assert.deepEqual([records.get("dayframe-day-type-v1")!.revision, records.has("dayframe-day-previous-v1")], [2, false]);
+  await call("merge_day_type", args);
+  const after = JSON.parse((await call("get_day_types")).text);
+  assert.deepEqual([after.recovery.undo_available, after.recovery.frames, after.recovery.latest[0].target], [true, 1, "a"]);
+});
+
+test("tag only update works, with removals checked before any write", async () => {
+  const tagId = "12121212-1212-4121-8121-121212121212";
+  const { call, calls } = await backend({ tasks: [{ id: taskId, title: "보고서", timezone: "Asia/Seoul", project_id: null }] });
+  assert.match((await call("update_task", { task_id: taskId, add_tags: ["새"], remove_tags: ["없는"] })).text, /Unknown tag/);
+  assert.equal(calls.some(c => c.method !== "GET"), false);
+  assert.equal((await call("update_task", { task_id: taskId, add_tags: ["같음"], remove_tags: ["같음"] })).isError, true);
+  const added = await call("update_task", { task_id: taskId, add_tags: ["새"] });
+  assert.equal(added.isError, false);
+  assert.ok(calls.some(c => c.method === "POST" && c.path === "/rest/v1/tags"));
+  assert.ok(calls.some(c => c.path === "/rest/v1/task_tags" && c.body?.tag_id === tagId));
+  assert.equal(calls.some(c => c.path === "/rest/v1/tasks" && c.method === "PATCH"), false);
+});
+
+test("a delete preview counts subtasks and names the permanent loss", async () => {
+  const child = "44444444-4444-4444-8444-444444444444";
+  const base = { project_id: null, notes: null, recurrence_rule: null, timezone: "Asia/Seoul", completed_at: null };
+  const { call, calls } = await backend({ tasks: [
+    { ...base, id: taskId, title: "부모", parent_task_id: null, recurrence_rule: "FREQ=DAILY" },
+    { ...base, id: child, title: "자식", parent_task_id: taskId },
+  ] });
+  const preview = JSON.parse((await call("delete_task", { task_id: taskId, preview_only: true })).text);
+  assert.deepEqual([preview.task.subtasks, preview.task.open_subtasks, preview.task.repeats, preview.permanent], [1, 1, "FREQ=DAILY", true]);
+  assert.equal(calls.some(c => c.method === "DELETE"), false);
 });

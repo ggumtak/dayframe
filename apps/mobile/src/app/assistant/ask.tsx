@@ -130,7 +130,8 @@ import { dayKeys } from '../../../../../packages/shared/dayChanges';
 import { applyPlanningSetting, canFinishPlanning, describePlanning } from '@/features/planning/assistant';
 import { planningEvidence } from '@/features/planning/coordination';
 import * as planningCopy from '@/features/planning/copy';
-import { finishPlanning } from '@/features/planning/native';
+import { buildDayUndo, buildPlanningAssist, useAssistantPlanning } from '@/features/planning/assistantApply';
+import { isPlanningOperation } from '@/features/ai/planningCommands';
 import { accessPlanning, accessWorkoutPair, accessWorkouts, programProtection, recoveryRow } from '@/features/sync/storage';
 import { programAi } from '@/features/workout/program/copy';
 import { saveDays, saveMemo } from '@/features/sync/assistantSave';
@@ -1679,6 +1680,7 @@ export default function AskAssistant() {
   const taskActions = useTaskActions();
   const taskFlow = useTaskFlow();
   const habitActions = useHabitActions();
+  const applyPlanning = useAssistantPlanning();
   const projectActions = useProjectActions();
   const sectionActions = useSectionActions();
   const tagActions = useTagActions();
@@ -2146,18 +2148,28 @@ export default function AskAssistant() {
         describeCtx.rotationById = new Map(pomodoroRotations.get().map((group) => [group.id, group]));
         const summary = describeAction(action, describeCtx);
 
-        if (action.operation?.kind === 'complete_planning') {
-          const { date } = action.operation;
+        if (action.operation && isPlanningOperation(action.operation)) {
+          const op = action.operation;
           const hour = getPersonalPrefs().dayStartHour;
           try {
             const book = account && claimedAccountId() === account.id ? await accessPlanning(account.id) : null;
             const now = logicalToday(zone, hour).toString();
-            if (!account || !book || !canFinishPlanning(describePlanning(book, now, hour, planningEvidence(account.id, now)).planning, date)) {
+            // The morning planning day without a live habit keeps the 3.6.0 check: enabled and still pending.
+            if (!account || !book || ((op.kind === 'complete_planning' || op.kind === 'skip_planning') && op.role === 'morning'
+              && !op.habitId && !canFinishPlanning(describePlanning(book, now, hour, planningEvidence(account.id, now)).planning, op.date))) {
               staleCount += 1;
               continue;
             }
-            const result = await finishPlanning(account.id, date, 'done');
-            releasePending = result?.status === 'RELEASE_PENDING';
+            // E: habit logs go through the persisted habit queue; drafts, bindings and day types through their books.
+            const result = await applyPlanning(op, {
+              habits: liveHabits, schedules: getHabitMetaMap(), tasks: liveOpen,
+              kinds: allDayKinds(dayTypes.get().custom, dayTypes.get().hiddenBuiltins),
+            });
+            if (result === 'stale' || result === 'failed') {
+              staleCount += 1;
+              continue;
+            }
+            if (result === 'pending') releasePending = true;
             allUndoable = false;
             appliedCount += 1;
           } catch {
@@ -3950,8 +3962,15 @@ export default function AskAssistant() {
     const selectedDate = origin.date;
     const recent = <T extends { date: string }>(a: T, b: T) =>
       Number(b.date === selectedDate) - Number(a.date === selectedDate) || b.date.localeCompare(a.date);
+    // E: built only here, at submit; reads books already on disk and the cached habit history.
+    const planningAssist = account && claimedAccountId() === account.id
+      ? await buildPlanningAssist(account.id, { habits: liveHabits, tasks: liveOpen, kinds: activeDayKinds, schedules: liveHabitMeta })
+        .catch(() => undefined)
+      : undefined;
     const workspace: Workspace = {
       planning: planningInfo?.planning,
+      planningAssist,
+      dayUndo: account ? buildDayUndo(account.id, liveHabits.map(h => ({ id: h.id, name: h.name, archived: !!h.archived_at }))) : undefined,
       origin, tabs: tabConfig, guide: appGuide(tabConfig, Platform.OS === 'android', Dimensions.get('window').width, Dimensions.get('window').fontScale),
       taskRun: runRef.current.preview,
       tasks: liveOpen.map(({ id, title, duration_minutes }) => ({ id, name: title, duration_minutes })),

@@ -368,6 +368,8 @@ export const COMMAND_PARAM_KEYS = [
   'insight_kind',
   'insight_text',
   'focus_mode', 'pinned', 'mistake_text', 'fix_plan', 'reviewed', 'query', 'quick_filters',
+  // E: planning roles
+  'planning_role', 'clear_binding',
 ] as const;
 
 export type CommandParamKey = typeof COMMAND_PARAM_KEYS[number];
@@ -1633,6 +1635,14 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       const operation = parseWorkspaceOperation(kind, input.targetId, input.scalars, context.workspace, todayIso);
       if (!operation) continue;
       if (kind === 'complete_planning' && actions.some(a => a.kind === kind)) continue;
+      // E: one planning transition per request, and a day-type undo is submitted alone like a merge.
+      const planningStep = (key: string) => ['complete_planning', 'skip_planning', 'accept_planning_draft'].includes(key);
+      if (planningStep(kind) && actions.some(a => planningStep(a.kind))) continue;
+      if ((kind === 'undo_day_type_change' || kind === 'accept_planning_draft') && raw.actions.length !== 1) continue;
+      if (kind === 'save_planning_draft' && actions.some(a => a.kind === kind)) continue;
+      // Each binding is previewed against the roles as they are now: one change per role, never a swap in one step.
+      if (operation.kind === 'bind_planning_habit' && actions.some(a => a.operation?.kind === 'bind_planning_habit'
+        && (a.operation.role === operation.role || (!!operation.habitId && a.operation.habitId === operation.habitId)))) continue;
       // Only one foreground destination and one live timer transition make sense per request.
       const destination = (key: string) => key.startsWith('open_') || key === 'search_tasks';
       if (actions.some(a => a.operation && ((destination(kind) && destination(a.kind))
