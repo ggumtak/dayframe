@@ -18,6 +18,10 @@ import {
 } from '../workout/program/state.ts';
 import { parseDayTypeState } from '../dayType/model.ts';
 import { parseWeeklyMemos } from '../diary/weeklyMemo.ts';
+import {
+  changePlanning, defaultPlanning, exportPlanning, planningDay, planningDayKey, planningKey, planningPrefix,
+  planningSettings, recordPlanningDay, type PlanningDay,
+} from '../planning/state.ts';
 import { writingPrefix } from '../workout/memoDraft.ts';
 import { archive, exerciseInfo, mark, openDraft, type Entry } from '../workout/model.ts';
 import {
@@ -34,6 +38,11 @@ const loadStorage = (query: string): Promise<typeof import('./storage.ts')> => i
 
 function memoryDevices() {
   return registerHooks({ resolve(specifier, context, next) {
+    if (specifier === '../planning/state.ts' && new URL(context.parentURL!).searchParams.has('legacy')) {
+      const code = 'import { planningPages as p } from "' + next(specifier, context).url
+        + '"; export const planningPages = {...p, matches: () => false};';
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
+    }
     if (specifier === '../workout/program/replica.ts' && new URL(context.parentURL!).searchParams.has('noPrograms')) {
       const url = next(specifier, context).url;
       const code = 'import { programPages as p } from "' + url + '"; export * from "' + url
@@ -74,6 +83,79 @@ function memoryDevices() {
     return { shortCircuit:true, url:'data:text/javascript,' + encodeURIComponent(source) + '#' + device };
   } });
 }
+
+test('planning · offline completion wins, settings merge and a legacy phone pulls both records again on upgrade', async () => {
+  const hooks = memoryDevices();
+  try {
+    const device = async (name: string) => {
+      const api: typeof import('./storage.ts') = await import('./storage.ts?device=' + name);
+      await api.bindRecords('owner', 'owner');
+      return api;
+    };
+    const a = await device('plan-a'), b = await device('plan-b');
+    const date = '2026-12-19';
+    const dayKey = planningDayKey(date);
+    const day: PlanningDay = { version: 1, date, at: '2026-12-19T00:00:00.000Z', status: 'done' };
+    const rows = new Map();
+    type Exchange = Parameters<typeof a.exchangeRecords>[1];
+    const exchange: Exchange = async (known, changes) => {
+      for (const c of changes) {
+        const revision = rows.get(c.key)?.revision ?? 0;
+        if (c.revision === revision) rows.set(c.key, { record_key: c.key, revision: revision + 1, payload: c.value });
+      }
+      return [...rows.values()].filter(r => known[r.record_key] !== r.revision).slice(0, 48);
+    };
+    const sync = async (d: typeof a) => { while (await d.exchangeRecords('owner', exchange)) { /* drain */ } };
+    await a.accessPlanning('owner', book => changePlanning(book, { enabled: true, quietUntilDone: true }));
+    await sync(a);
+    await sync(b);
+    await a.accessPlanning('owner', book => recordPlanningDay(changePlanning(book, { quietUntilDone: false }), day));
+    await b.accessPlanning('owner', book => recordPlanningDay(changePlanning(book, { cutoffMinutes: 600 }), { ...day, status: 'skipped' }));
+    await a.detachRecords('owner');
+    await a.bindRecords('owner', null);
+    assert.equal(planningDay(await a.accessPlanning('owner'), date)?.status, 'done');
+    await sync(b);
+    await sync(a);
+    await sync(b);
+    const merged = await a.accessPlanning('owner');
+    assert.deepEqual(planningSettings(merged), { ...defaultPlanning, enabled: true, cutoffMinutes: 600 });
+    assert.deepEqual(planningDay(merged, date), day);
+    assert.deepEqual(exportPlanning(await b.accessPlanning('owner')), exportPlanning(merged));
+    const before = structuredClone(rows);
+    const legacy = await device('plan-old&legacy=1');
+    await sync(legacy);
+    assert.equal((await legacy.accessPlanning('owner')).size, 0);
+    for (const [k, v] of before) {
+      assert.deepEqual(JSON.parse(await legacy.recordStorage.getItem('account-sync/base/owner/' + k) ?? 'null'), v);
+      assert.equal(await legacy.recordStorage.getItem(k), null);
+    }
+    await legacy.recordStorage.setItem(diaryKey, JSON.stringify({ [date]: { content: 'old client' } }));
+    await sync(legacy);
+    await legacy.detachRecords('owner');
+    const upgraded = await device('plan-old');
+    await sync(upgraded);
+    assert.deepEqual(exportPlanning(await upgraded.accessPlanning('owner')), exportPlanning(merged));
+    for (const k of [planningKey, dayKey]) assert.deepEqual(rows.get(k), before.get(k));
+    await upgraded.detachRecords('owner');
+    await upgraded.bindRecords('other', null);
+    assert.equal((await upgraded.accessPlanning('other')).size, 0);
+    await assert.rejects(upgraded.accessPlanning('owner', book => changePlanning(book, { enabled: false })));
+    await upgraded.erasePlanning('owner');
+    for (const k of [planningKey, dayKey]) {
+      assert.equal(await upgraded.recordStorage.getItem('account-sync/base/owner/' + k), null);
+      assert.equal(await upgraded.recordStorage.getItem(planningPrefix('owner') + k), null);
+    }
+    const future = { record_key: dayKey, revision: 20, payload: { version: 2 } };
+    rows.set(dayKey, future);
+    await sync(a);
+    assert.equal(a.planningSnapshot('owner'), null);
+    await a.detachRecords('owner');
+    await a.bindRecords('owner', null);
+    await assert.rejects(a.accessPlanning('owner', book => recordPlanningDay(book, day)));
+    await sync(a);
+    assert.deepEqual(rows.get(dayKey), future);
+  } finally { hooks.deregister(); }
+});
 
 test('skin · offline replicas, unknown legacy rows, a concurrent MCP write and protected revisions', async () => {
   const hooks = memoryDevices();

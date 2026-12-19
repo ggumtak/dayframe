@@ -33,6 +33,7 @@ const workspace: Workspace = {
   shareWriting: false,
 };
 const running = { ...workspace, focus: { ...workspace.focus, id: 'session' } };
+const planning: Workspace = { ...workspace, planning: { date, hour: 4, enabled: true, status: 'pending' } };
 const paperTime = Date.parse(date + 'T01:00:00Z');
 const book = saveEntry(new Map(), {
   id: 'paper', name: '종이하늘', start: paperTime, end: paperTime + 60000,
@@ -153,6 +154,7 @@ test('the assistant can open 우정잉 일기, but the source is only a screen I
 
 test('every workspace action produces an identified preview and none can auto-apply', () => {
   const cases: Record<WorkspaceKind, [string, Record<string, string>?, Workspace?]> = {
+    complete_planning: [date, {}, planning],
     set_workout_program: [date, { workout_action: 'readiness', overall: '7' }, { ...workspace,
       attachment: programAttachment({ workouts: book, programs: new Map() }, 'paper-owner', date, 'UTC', 0, 'monday') }],
     set_weekly_memo: [date, { diary_content: 'A' }, { ...workspace, attachment: { area: '주간 메모', date, record: null, revision: 0 } }],
@@ -182,6 +184,31 @@ test('every workspace action produces an identified preview and none can auto-ap
     assert.deepEqual(parse([raw], state, 'answer').actions, []);
     assert.equal(parse([make('add_task', '', { title: '운동' }), raw], state).autoAdd, undefined);
   }
+});
+
+test('planning completion needs the current pending day and never infers a date or accepts extra fields', () => {
+  const complete = make('complete_planning', date);
+  assert.deepEqual(parse([complete]).actions, []);
+  for (const patch of [{ enabled: false }, { status: 'done' }, { status: 'skipped' }, { date: '2026-12-11' }] as const) {
+    assert.deepEqual(parse([complete], { ...workspace, planning: { ...planning.planning!, ...patch } }).actions, []);
+  }
+  assert.deepEqual(parse([make('complete_planning'), make('complete_planning', '2026-12-11'),
+    make('complete_planning', date, { title: 'x' })], planning).actions, []);
+  const [action] = parse([complete, complete], planning).actions;
+  assert.equal(parse([complete, complete], planning).actions.length, 1);
+  assert.ok(action.operation?.detail.includes(date));
+});
+
+test('planning settings preview four typed keys and enforce the current logical window', () => {
+  const setting = (setting_key: string, setting_value: string) => make('update_setting', '', { setting_key, setting_value });
+  const cutoff = (n: number) => setting('planning_cutoff_minutes', String(n));
+  const valid = [setting('planning_enabled', 'true'), setting('planning_quiet_until_done', 'false'),
+    setting('planning_open_on_boot', 'true'), cutoff(960)];
+  const result = parse([...valid, cutoff(720)], planning);
+  assert.equal(result.autoAdd, undefined);
+  assert.equal(result.actions.length, 4);
+  assert.deepEqual(parse(valid).actions, []);
+  assert.deepEqual(parse([setting('planning_enabled', 'maybe'), cutoff(240), cutoff(961), cutoff(720.5)], planning).actions, []);
 });
 
 test('workout edits require one visible attached slot, its local date, the owner and unchanged saved text', () => {
