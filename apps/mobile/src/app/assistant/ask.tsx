@@ -119,6 +119,8 @@ import { dayTypes, setDayKind, setWeekdayKind } from '@/features/dayType/store';
 import { appGuide, screenTitle } from '@/features/ai/appGuide';
 import { assistantSource } from '@/features/ai/assistantSource';
 import { type Workspace, workspacePrompt } from '@/features/ai/workspaceCommands';
+import { applyReadingSelection } from '@/features/reading/assistantApply';
+import { readingSaved } from '@/features/reading/copy';
 import { useSession } from '@/data/session';
 import { attachments, type Attachment, loadAttachment } from '@/features/ai/attachments';
 import { applyWorkoutEdit } from '@/features/ai/workoutWriting';
@@ -1960,6 +1962,15 @@ export default function AskAssistant() {
         ...eligible.filter((action) => action.kind !== 'add_list' && action.kind !== 'add_tag'),
       ];
 
+      if (ordered.some(a => a.operation && 'reading' in a.operation)) {
+        if (autoChat || !await applyReadingSelection(ordered, account?.id, liveTodayIso)) {
+          return { appliedCount: 0, showedToast: true };
+        }
+        for (const action of ordered) appliedActions.current.add(action);
+        setAskRoomDrafts(targetRoomId, null);
+        appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', localOnly: true, text: readingSaved });
+        return { appliedCount: ordered.length, showedToast: true };
+      }
       const program = ordered.find(a => a.kind === 'set_workout_program')?.operation;
       if (program?.kind === 'set_workout_program') {
         try {
@@ -3644,7 +3655,7 @@ export default function AskAssistant() {
     }
     if (included) {
       if (!account || claimedAccountId() !== account.id) return;
-      try { extra = await loadAttachment(account.id, included, included === programAi.area ? todayIso : origin.date ?? todayIso, startOfWeek, zone, dayStartHour); }
+      try { extra = await loadAttachment(account.id, included, included === programAi.area ? todayIso : origin.date ?? todayIso, startOfWeek, zone, dayStartHour, text); }
       catch { showToast('자료를 불러오지 못했어요.', { tone: 'error' }); return; }
     }
     if (scope.signal.aborted) return;
@@ -4040,7 +4051,7 @@ export default function AskAssistant() {
           });
           appendChatToRoom(
             finishedRoomId,
-            { role: 'user', text, ...(extra?.area === '운동' ? { localOnly: true } : {}) },
+            { role: 'user', text, ...(extra?.reading || extra?.area === '운동' ? { localOnly: true } : {}) },
             {
               role: 'assistant',
               ...(shareWriting || extra ? { localOnly: true } : {}),
@@ -4055,7 +4066,7 @@ export default function AskAssistant() {
 
         appendChatToRoom(
           finishedRoomId,
-          { role: 'user', text, ...(extra?.area === '운동' ? { localOnly: true } : {}) },
+          { role: 'user', text, ...(extra?.reading || extra?.area === '운동' ? { localOnly: true } : {}) },
           { role: 'assistant', text: result.data.reply, ...(shareWriting || extra ? { localOnly: true } : {}) },
         );
         return undefined;

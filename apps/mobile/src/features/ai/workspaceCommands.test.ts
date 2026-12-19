@@ -5,6 +5,9 @@ import { test } from 'node:test';
 import { Temporal } from '@js-temporal/polyfill';
 
 import { exerciseInfo, openDraft } from '../../../../../packages/shared/workout.ts';
+import { book as readingBook } from '../../../../../tests/readingFixtures.ts';
+import { readingAttachment } from '../reading/assistant.ts';
+import { saveReading } from '../reading/state.ts';
 import { addMistakeEntry, EMPTY_MISTAKE_STATE, upsertDiaryEntry } from '../diary/model.ts';
 import { SECTION_OPTIONS } from '../diary/sections.ts';
 import { DEFAULT_TAB_BAR, setTabHidden } from '../settings/tabBar.ts';
@@ -67,6 +70,7 @@ test('screen finder and AI use the actual tab order, visibility and registered s
   assert.equal(guide[6].id, 'workout');
   assert.match(guide[7].location, /숨긴/);
   assert.ok(guideMatches(guide, '앱 업 데 이 트').some(s => s.id === 'settings.appUpdate'));
+  assert.ok(guideMatches(guide, '독서 목표').some(s => s.id === 'reading' && s.route === '/reading'));
   assert.ok(!appGuide(tabs, false).some(s => s.id === 'settings.focusBlock'));
   const skin = guideMatches(guide, 'skincare').find(s => s.id === 'skin')!;
   assert.equal(skin.location, '습관 → 피부');
@@ -153,7 +157,13 @@ test('the assistant can open 우정잉 일기, but the source is only a screen I
 });
 
 test('every workspace action produces an identified preview and none can auto-apply', () => {
+  const reading = { ...workspace, attachment: readingAttachment(
+    saveReading(new Map(), undefined, readingBook(1, 300, date)), 'paper-owner', date, '') };
   const cases: Record<WorkspaceKind, [string, Record<string, string>?, Workspace?]> = {
+    set_reading_goal: ['reading-plan', { reading_target: '3' }, reading],
+    add_reading_book: ['reading-plan', { title: 'Paper Moon' }, reading],
+    log_reading: ['reading-0', { date, reading_mode: 'through', reading_value: '13' }, reading],
+    update_reading_book: ['reading-0', { reading_shelf: 'paused' }, reading],
     complete_planning: [date, {}, planning],
     set_workout_program: [date, { workout_action: 'readiness', overall: '7' }, { ...workspace,
       attachment: programAttachment({ workouts: book, programs: new Map() }, 'paper-owner', date, 'UTC', 0, 'monday') }],

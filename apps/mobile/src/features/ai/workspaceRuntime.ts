@@ -25,6 +25,10 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'complete_planning':
       // The asynchronous native release and durable account write run in ask.tsx.
       return null;
+    case 'set_reading_goal':
+    case 'add_reading_book':
+    case 'log_reading':
+    case 'update_reading_book':
     case 'set_workout_memo':
     case 'set_workout_program':
     case 'set_workout_tip':

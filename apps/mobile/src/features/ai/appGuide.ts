@@ -1,6 +1,7 @@
 import type { IconName } from '@/components/ui';
 import { SKIN_DESCRIPTION, SKIN_KEYWORDS, SKIN_LABEL, SKIN_LOCATION } from '../skin/copy.ts';
 import { SECTION_LABELS } from '../diary/sections.ts';
+import * as reading from '../reading/copy.ts';
 import { availableScreens, SETTINGS_DOMAINS, SETTINGS_ENTRIES } from '../settings/settingsIndex.ts';
 import { fitTabs, hiddenTabs, TAB_ICONS, TAB_LABELS, type TabBarConfig, type TabName, visibleTabs } from '../settings/tabBar.ts';
 import { AI_ROUTES } from './routes.ts';
@@ -43,6 +44,7 @@ const guides: Record<TabName, string> = {
 
 const other: GuideEntry[] = [
   { id: 'planning', title: planningTitle, icon: 'sunrise', route: '/morning-plan', location: planningLocation, description: planningGuide },
+  { id: 'reading', title: reading.title, icon: 'book-open', location: reading.guideLocation, description: reading.guideDescription, search: reading.guideSearch, route: '/reading' },
   { id: 'settings', title: '설정', icon: 'settings', location: '서랍 · 오른쪽 위 톱니바퀴', description: '위쪽 검색창에서 설정 이름을 찾을 수 있어요.', route: '/settings' },
   { id: 'search', title: '검색', icon: 'search', location: '왼쪽 위 서랍 · 목록 · 예정', description: '할 일을 검색하고 결과를 눌러 상세 화면을 열어요.', route: '/search' },
   { id: 'completed', title: '완료한 일', icon: 'check-circle', location: '왼쪽 위 서랍', description: '완료 기록을 확인하고 할 일을 다시 열어요.', route: '/completed' },
