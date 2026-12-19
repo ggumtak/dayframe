@@ -128,6 +128,9 @@ export class Supabase {
     }
     const detail = await response.json().catch(() => ({})) as { code?: string };
     const code = detail.code ?? "";
+    if (path === "rpc/dayframe_mcp_change" && code === "PGRST202" && response.status === 404) {
+      throw new ApiProblem(503, "RECOVERY_RPC_MISSING", "Recovery migration missing");
+    }
     if (code === "PT404") throw new ApiProblem(404, "NOT_FOUND", "Resource not found");
     if (code === "PT409") throw new ApiProblem(409, "STALE_RESOURCE", "Refresh this resource before retrying");
     if (code === "23505") throw new ApiProblem(409, "CONFLICT", "A unique value or running session already exists");

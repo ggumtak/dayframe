@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { BackHandler, Keyboard, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, useWindowDimensions, View, type ViewInstance } from 'react-native';
+import { memo, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { BackHandler, Keyboard, Pressable, FlatList, StyleSheet, useWindowDimensions, View, type ViewInstance } from 'react-native';
 
 import { CheckMark } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
@@ -43,14 +43,20 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
   const [keyboard, showKeyboard] = useState(false);
   const compact = keyboard || height < 560;
   const serial = useRef(0);
-  const scroll = useRef<ScrollViewInstance>(null);
+  const appendFrame = useRef<number | undefined>(undefined);
+  useEffect(() => () => {
+    serial.current++;
+    if (appendFrame.current !== undefined) cancelAnimationFrame(appendFrame.current);
+  }, []);
+  const scroll = useRef<FlatList<Exercise[]>>(null);
   const activeRow = useRef<ViewInstance>(null);
   const offset = useRef(0);
-  const reveal = () => revealInput(scroll.current);
+  const reveal = () => revealInput(scroll.current?.getNativeScrollRef() ?? null);
   const { colors } = useTheme();
   const past = !live && !!initial.start;
-  const order = sequence(d.blocks);
-  const spot = current(d);
+  const order = useMemo(() => mode === 'finish' ? sequence(d.blocks) : [], [d.blocks, mode]);
+  const spot = useMemo(() => live ? current(d) : undefined, [live, d]);
+  const activeIndex = spot ? d.blocks.indexOf(spot.group) : -1;
   const exercise = d.blocks.flat().find(e => e.id === target);
   const group = exercise && d.blocks.find(g => g.includes(exercise));
 
@@ -58,22 +64,23 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
   // left alone between checks, including while the user edits a later card.
   const activeId = live ? spot?.set.id : undefined;
   useEffect(() => {
-    if (mode === 'main' && offset.current) scroll.current?.scrollTo({ y: offset.current, animated: false });
+    if (mode === 'main' && offset.current) scroll.current?.scrollToOffset({ offset: offset.current, animated: false });
   }, [mode]);
   useEffect(() => {
     if (!activeId || mode !== 'main') return;
     const frame = requestAnimationFrame(() => {
-      const list = scroll.current, row = activeRow.current;
+      const list = scroll.current?.getNativeScrollRef(), row = activeRow.current;
+      if (!row && activeIndex >= 0) scroll.current?.scrollToIndex({ index: activeIndex, animated: false });
       if (!list || !row) return;
       list.measureInWindow((_x, top, _w, height) => row.measureInWindow((_left, y, _width, h) => {
-        if (row !== activeRow.current || list !== scroll.current) return;
+        if (row !== activeRow.current || list !== scroll.current?.getNativeScrollRef()) return;
         if (y < top || y + h > top + height) {
           list.scrollTo({ y: Math.max(0, offset.current + y - top - (height - h) / 2), animated: false });
         }
       }));
     });
     return () => cancelAnimationFrame(frame);
-  }, [activeId, mode, compact, large]);
+  }, [activeId, activeIndex, mode, compact, large]);
 
   function toggle(id: string) {
     const next = new Set(expanded);
@@ -100,7 +107,9 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
   function blocks(next: Exercise[][]) { edit(changeBlocks(d, next)); }
   function replace(ex: Exercise) { blocks(replaceExercise(d.blocks, ex)); }
   function changeSet(ex: Exercise, set: Lift) {
-    replace({ ...ex, sets: ex.sets.map(s => s.id === set.id ? set : s) });
+    // A value edit preserves every ID, rest timer and selection.
+    const next = { ...ex, sets: ex.sets.map(s => s.id === set.id ? set : s) };
+    edit({ ...d, blocks: replaceExercise(d.blocks, next) });
   }
   function check(id: string) {
     edit(mark(d, id));
@@ -152,10 +161,34 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
       expand(ids => new Set(ids).add(ex.id));
     }
     go();
-    if (d.blocks.length && mode === 'add') requestAnimationFrame(() => scroll.current?.scrollToEnd());
+    if (d.blocks.length && mode === 'add') {
+      if (appendFrame.current !== undefined) cancelAnimationFrame(appendFrame.current);
+      appendFrame.current = requestAnimationFrame(() => scroll.current?.scrollToEnd());
+    }
   }
 
-  const valid = !!d.name.trim() && !!order.length;
+  // Stable dispatch to the last committed render. A memoized sibling must
+  // never write an old copy of the draft over a more recent set edit.
+  const actions = useRef<EditorActions>(null!);
+  useLayoutEffect(() => {
+    const find = (id: string) => d.blocks.find(g => g.some(e => e.id === id))?.find(e => e.id === id);
+    actions.current = {
+      toggle, reveal, check, addSet,
+      menu: id => go('exercise', id),
+      choose: selected => edit({ ...d, selected }),
+      note: (id, note) => {
+        const ex = find(id);
+        if (ex) replace({ ...ex, note });
+      },
+      value: (id, setId, patch) => {
+        const ex = find(id);
+        const set = ex?.sets.find(s => s.id === setId);
+        if (ex && set) changeSet(ex, { ...set, ...patch });
+      },
+    };
+  });
+
+  const valid = !!d.name.trim() && !!d.blocks.length;
   function panel() {
     if (mode === 'sort') return <SortPanel title="운동 순서" items={d.blocks} keyOf={g => g[0].id} change={blocks}
       describe={g => (g.length > 1 ? '슈퍼세트 · ' : '') + g.map(e => e.name).join(' + ')} close={() => go()} />;
@@ -194,7 +227,7 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
     </Panel>;
     if (mode === 'exercise' && group && exercise) {
       const times = exercise.sets.map(s => s.seconds);
-      const min = Math.min(...times), max = Math.max(...times);
+      const min = times.reduce((a, b) => Math.min(a, b)), max = times.reduce((a, b) => Math.max(a, b));
       const rest = min === max ? duration(min) : duration(min) + ' ~ ' + duration(max);
       return <Panel title={exercise.name} close={() => go()}>
         <View>
@@ -246,74 +279,17 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
           {d.blocks.length > 1 && <Action icon="move" label="운동 순서" run={() => go('sort')} />}
           <Button style={{ paddingHorizontal: 12 }} label="저장" disabled={!valid || busy} onPress={() => save(false, d.source?.end)} />
         </View>} />}
-      <ScrollView ref={scroll} onLayout={reveal} onScroll={e => { offset.current = e.nativeEvent.contentOffset.y; }}
-        scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}>
-        {live ? tools : <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })} />}
-        {d.blocks.map(g => <Card key={g[0].id} style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
+      <FlatList ref={scroll} data={d.blocks} keyExtractor={group => group[0].id}
+        onScrollToIndexFailed={({ index, averageItemLength }) =>
+          scroll.current?.scrollToOffset({ offset: index * averageItemLength, animated: false })} onLayout={reveal} onScroll={e => { offset.current = e.nativeEvent.contentOffset.y; }}
+        scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}
+        ListHeaderComponent={live ? tools : <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })} />}
+        renderItem={({ item: g }) => <Card style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
           {g.length > 1 && <View accessibilityLabel="슈퍼세트" style={{ position: 'absolute', left: 2, top: 14,
             bottom: 14, width: 3, borderRadius: radius.pill, backgroundColor: colors.accent }} />}
-          {g.map((ex, j) => {
-            const open = expanded.has(ex.id);
-            return <View key={ex.id}>
-              {j > 0 && <Divider />}
-              <View style={styles.row}>
-                <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
-                  accessibilityLabel={ex.name + (open ? ' 접기' : ' 펼치기')} onPress={() => toggle(ex.id)}
-                  style={[styles.line, styles.fill, { paddingVertical: 9, gap: 10 }]}>
-                  <Icon name={open ? 'chevron-down' : 'chevron-right'} color={colors.textMuted} />
-                  <View style={styles.fill}>
-                    <Txt variant="bodyStrong">{ex.name}</Txt>
-                    {!open && <View style={styles.row}>
-                      <Txt variant="small" tone="muted">{ex.sets.length} 세트</Txt>
-                      {!!ex.note && <Txt variant="small" tone="muted" numberOfLines={1} style={styles.fill}>· {ex.note}</Txt>}
-                    </View>}
-                  </View>
-                </Pressable>
-                <Action icon="more-vertical" label={ex.name + ' 메뉴'} run={() => go('exercise', ex.id)} />
-              </View>
-              {open && <View style={{ paddingBottom: 8 }}>
-                {live ? !!ex.note && <Txt tone="muted" style={{ marginLeft: 30, marginBottom: 10 }}>{ex.note}</Txt> :
-                  <Note name={ex.name} value={ex.note ?? ''} change={note => replace({ ...ex, note })} focus={reveal} />}
-                {ex.sets.map((s, k) => {
-                  const here = activeId === s.id;
-                  const label = ex.name + ' ' + (k + 1) + '세트';
-                  const choose = () => { if (live && !s.done && !here) edit({ ...d, selected: s.id }); };
-                  const focus = () => { choose(); reveal(); };
-                  return <View key={s.id} ref={here ? activeRow : undefined} collapsable={false}
-                    style={[styles.row, { paddingVertical: large ? 10 : 4 },
-                      large && k > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }]}>
-                    <Pressable disabled={!live || s.done} accessibilityRole={live ? 'button' : undefined}
-                      accessibilityLabel={label + (live && !s.done ? ' 선택' : '')} onPress={choose}
-                      style={[styles.action, { minWidth: live ? 44 : 30 }]}>
-                      {here && <View style={{ position: 'absolute', left: 1, width: 7, height: 7, borderRadius: radius.pill, backgroundColor: colors.accent }} />}
-                      <Txt variant="bodyStrong" tone={here ? 'accent' : 'muted'}>{k + 1}</Txt>
-                    </Pressable>
-                    <View style={[styles.fill, large ? styles.stack : styles.row]}>
-                      <View style={[styles.row, !large && styles.fill]}>
-                        <View style={styles.fill}><Input label={label + ' 무게 kg'} numeric="kg" value={s.kg} focus={focus}
-                          change={kg => changeSet(ex, { ...s, kg })} /></View>
-                        <Txt variant="smallStrong" tone="muted" style={large && { width: 34 }}>KG</Txt>
-                      </View>
-                      <View style={[styles.row, !large && styles.fill]}>
-                        <View style={styles.fill}><Input label={label + ' 횟수'} numeric="int" value={s.reps} focus={focus}
-                          change={reps => changeSet(ex, { ...s, reps })} /></View>
-                        <Txt variant="smallStrong" tone="muted" style={large && { width: 34 }}>회</Txt>
-                      </View>
-                    </View>
-                    {(live || past) && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: s.done }}
-                      accessibilityLabel={label + ' 완료'} style={styles.action}
-                      onPress={() => live ? check(s.id) : changeSet(ex, { ...s, done: !s.done })}>
-                      <CheckMark checked={s.done} size={26} />
-                    </Pressable>}
-                  </View>;
-                })}
-                <Button kind="secondary" icon="plus" label="세트 추가" accessibilityLabel={ex.name + ' 세트 추가'}
-                  style={{ marginTop: 6, borderRadius: radius.lg }} onPress={() => addSet(ex)} />
-              </View>}
-            </View>;
-          })}
-        </Card>)}
-      </ScrollView>
+          {g.map((ex, j) => <ExerciseRow key={ex.id} ex={ex} j={j} open={expanded.has(ex.id)}
+            activeId={spot?.exercise.id === ex.id ? activeId : undefined} {...{ live, past, large, actions, activeRow }} />)}
+        </Card>} />
       <View style={{ paddingHorizontal: CARD_INSET, paddingVertical: 6, gap: 6, backgroundColor: colors.surface }}>
         {!live ? tools : <>
           {spot?.set.last && !compact && <Txt variant="small" tone="muted" tabular>
@@ -336,6 +312,82 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
     <ConfirmSheet visible={!!remove} title={remove?.title ?? ''} onConfirm={() => remove?.run()} onClose={() => ask(undefined)} />
   </ScreenKeyboardAvoid>;
 }
+
+type EditorActions = {
+  toggle(id: string): void; menu(id: string): void; choose(id: string): void;
+  note(id: string, text: string): void; reveal(): void; check(id: string): void; addSet(ex: Exercise): void;
+  value(id: string, setId: string, patch: Partial<Pick<Lift, 'kg' | 'reps' | 'done'>>): void;
+};
+type RowProps = {
+  live: boolean; past: boolean; large: boolean;
+  actions: RefObject<EditorActions>; activeRow: RefObject<ViewInstance | null>;
+};
+
+const ExerciseRow = memo(function ExerciseRow({ ex, j, open, activeId, live, past, large, actions, activeRow }:
+  RowProps & { ex: Exercise; j: number; open: boolean; activeId?: string }) {
+  const { colors } = useTheme();
+  return <View key={ex.id}>
+    {j > 0 && <Divider />}
+    <View style={styles.row}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
+        accessibilityLabel={ex.name + (open ? ' 접기' : ' 펼치기')} onPress={() => actions.current.toggle(ex.id)}
+        style={[styles.line, styles.fill, { paddingVertical: 9, gap: 10 }]}>
+        <Icon name={open ? 'chevron-down' : 'chevron-right'} color={colors.textMuted} />
+        <View style={styles.fill}>
+          <Txt variant="bodyStrong">{ex.name}</Txt>
+          {!open && <View style={styles.row}>
+            <Txt variant="small" tone="muted">{ex.sets.length} 세트</Txt>
+            {!!ex.note && <Txt variant="small" tone="muted" numberOfLines={1} style={styles.fill}>· {ex.note}</Txt>}
+          </View>}
+        </View>
+      </Pressable>
+      <Action icon="more-vertical" label={ex.name + ' 메뉴'} run={() => actions.current.menu(ex.id)} />
+    </View>
+    {open && <View style={{ paddingBottom: 8 }}>
+      {live ? !!ex.note && <Txt tone="muted" style={{ marginLeft: 30, marginBottom: 10 }}>{ex.note}</Txt> :
+        <Note name={ex.name} value={ex.note ?? ''} change={note => actions.current.note(ex.id, note)} focus={() => actions.current.reveal()} />}
+      {ex.sets.map((s, k) => <SetRow key={s.id} s={s} k={k} name={ex.name} id={ex.id}
+        here={s.id === activeId} {...{ live, past, large, actions, activeRow }} />)}
+      <Button kind="secondary" icon="plus" label="세트 추가" accessibilityLabel={ex.name + ' 세트 추가'}
+        style={{ marginTop: 6, borderRadius: radius.lg }} onPress={() => actions.current.addSet(ex)} />
+    </View>}
+  </View>;
+});
+
+const SetRow = memo(function SetRow({ id, name, k, s, here, live, past, large, actions, activeRow }:
+  RowProps & { id: string; name: string; k: number; s: Lift; here: boolean }) {
+  const { colors } = useTheme();
+  const label = name + ' ' + (k + 1) + '세트';
+  const choose = () => { if (live && !s.done && !here) actions.current.choose(s.id); };
+  const focus = () => { choose(); actions.current.reveal(); };
+  return <View key={s.id} ref={here ? activeRow : undefined} collapsable={false}
+    style={[styles.row, { paddingVertical: large ? 10 : 4 },
+      large && k > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }]}>
+    <Pressable disabled={!live || s.done} accessibilityRole={live ? 'button' : undefined}
+      accessibilityLabel={label + (live && !s.done ? ' 선택' : '')} onPress={choose}
+      style={[styles.action, { minWidth: live ? 44 : 30 }]}>
+      {here && <View style={{ position: 'absolute', left: 1, width: 7, height: 7, borderRadius: radius.pill, backgroundColor: colors.accent }} />}
+      <Txt variant="bodyStrong" tone={here ? 'accent' : 'muted'}>{k + 1}</Txt>
+    </Pressable>
+    <View style={[styles.fill, large ? styles.stack : styles.row]}>
+      <View style={[styles.row, !large && styles.fill]}>
+        <View style={styles.fill}><Input label={label + ' 무게 kg'} numeric="kg" value={s.kg} focus={focus}
+          change={kg => actions.current.value(id, s.id, { kg })} /></View>
+        <Txt variant="smallStrong" tone="muted" style={large && { width: 34 }}>KG</Txt>
+      </View>
+      <View style={[styles.row, !large && styles.fill]}>
+        <View style={styles.fill}><Input label={label + ' 횟수'} numeric="int" value={s.reps} focus={focus}
+          change={reps => actions.current.value(id, s.id, { reps })} /></View>
+        <Txt variant="smallStrong" tone="muted" style={large && { width: 34 }}>회</Txt>
+      </View>
+    </View>
+    {(live || past) && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: s.done }}
+      accessibilityLabel={label + ' 완료'} style={styles.action}
+      onPress={() => live ? actions.current.check(s.id) : actions.current.value(id, s.id, { done: !s.done })}>
+      <CheckMark checked={s.done} size={26} />
+    </Pressable>}
+  </View>;
+});
 
 function duration(seconds: number) {
   const minutes = Math.floor(seconds / 60);

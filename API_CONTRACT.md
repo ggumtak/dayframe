@@ -93,20 +93,54 @@ POST `/focus-sessions` to start a session. Omit `started_at` for server time. Th
 
 `POST /mcp-connections` with an optional `{"label":"Claude"}` creates a connection and returns it with a `url`. `GET /mcp-connections` lists connections with `label`, `created_at` and `last_used_at`. `DELETE /mcp-connections/{id}` removes one. An account can hold five.
 
-The `url` has the form `https://<ref>.functions.supabase.co/api/mcp/<token>` on a hosted project (`/functions/v1/api/mcp/<token>`, which also works, elsewhere) and is shown only in the creation response. The server keeps a hash. It is a [Model Context Protocol](https://modelcontextprotocol.io) endpoint over Streamable HTTP with JSON replies. Add it to an assistant as a custom connector with no sign-in. Anyone holding the URL can read and change the account's tasks, habits, skincare and workout routines, including removing routines, until the connection is revoked.
+The `url` has the form `https://<ref>.functions.supabase.co/api/mcp/<token>` on a hosted project (`/functions/v1/api/mcp/<token>`, which also works, elsewhere) and is shown only in the creation response. The server keeps a hash. It is a [Model Context Protocol](https://modelcontextprotocol.io) endpoint over Streamable HTTP with JSON replies. Add it to an assistant as a custom connector with no sign-in. Anyone holding the URL can read and change tasks, habits, day types, skincare and workout routines, and read focus history until revocation. Personal writing and additional account records require a separate opt-in for each connection.
 
 | Tool | Behavior |
 | --- | --- |
-| `list_tasks`, `list_projects`, `list_habits` | Read tasks by view (`today`, `overdue`, `upcoming`, `inbox`, `all`), names of projects and tags, and habits with today's progress and streak |
-| `add_task` | Quick-entry text, as in `/tasks/parse`, with optional notes and parent task. Missing projects and tags are created |
+| `list_tasks`, `list_projects`, `list_habits` | Task views (today, overdue, upcoming, inbox, all), project, section and tag IDs and names, and habits with today's progress and streak |
+| `add_task` | Quick-entry text, optional notes and parent. Missing projects and tags are created |
 | `update_task` | Title, notes, priority, project, and a natural-language `schedule` or `clear_schedule` |
-| `complete_task`, `reopen_task`, `move_overdue_to_today` | Same behavior as the REST routes |
-| `delete_task`, `remove_habit` | Permanent deletion (or archiving a habit); marked destructive |
-| `add_habit`, `log_habit` | Create a habit, or set, skip, freeze or clear one day's entry |
+| `complete_task`, `reopen_task` | Same behavior as the REST routes |
+| `delete_task` | `{task_id}` permanently removes a task, its subtasks and completion history. No undo |
+| `move_overdue_to_today` | `{}` moves all overdue open tasks to today in each task's timezone, preserving local times. Returns `{moved}` |
+| `add_habit`, `log_habit` | Create a habit or set, skip, freeze or clear a day's entry. `{habit_id,status:"clear",date?}` defaults to today in the habit timezone and returns `{habit,date,status:"cleared"}` |
+| `remove_habit` | `{habit_id,mode:"archive"}` retains history. Mode `"delete"` permanently removes the habit and its logs. No undo |
+| `edit_item` | Give `area` (projects, sections, tags) and `name` to create, adding `project_id` for a new section. Rename with `id`, `name` and `expected` (exact old name). For habits, supply `area:"habits"` and the same rename inputs, or `id`, `archive` and `expected` (exact `archived_at` from the get_day_types habit directory, null to archive an active habit) |
+| `list_history` | `area` is focus, completed (tasks), completions (occurrences) or habit (requires `habit_id`). Optional nonnegative `offset`, 50 per page |
+| `get_day_types`, `merge_day_type`, `delete_day_type` | Inspect assignments or remove one source with recovery |
+| `get_personal_record`, `set_weekly_memo` | Permission required. Read one supported page or save one Saturday memo |
 | `get_skincare_routine`, `set_skincare_routine` | Read the document and today's checks, or save the document or one section against its revision |
 | `get_workout_routines`, `set_workout_routines` | Read, replace or restore the split rotation. Excludes workout history and the live workout |
 
-Each tool uses the connection owner's session. Task and habit tools call the REST routes. Routine tools use the app's owner-scoped account records.
+Tools run as the connection owner. Task and habit tools use REST. For rows with no revision column, `edit_item` compares the field being edited in the same owner-scoped PostgREST update. A changed field requires another read. Account records use revision checks. REST routes are unchanged.
+
+### Recovering an MCP move or cleared log
+
+The authenticated owner RPC `dayframe_mcp_change` saves the last nonempty move (`operation:"overdue"`) and last removed log (`operation:"clear",habit,day`) independently in `dayframe-overdue-previous-v1` and `dayframe-cleared-previous-v1`. Each action and its snapshot commit together. The signed-in app mirrors these keys without publishing them as local edits. Neither operation requires personal record access.
+
+After sync, use 설정 → 외부 AI 연동 (MCP) → 외부 AI 변경 되돌리기. The app sends `operation:"undo_overdue"` or `"undo_clear"` with `expected` equal to the displayed snapshot revision. Restore consumes the snapshot and increments its revision. A stale revision, changed or missing task, replaced habit or occupied log date prevents restoration (409). Task restoration checks every saved post-move stamp and rolls back the whole batch on conflict. A log restore preserves status, count and creation time.
+
+The RPC returns an integer count. Zero preserves the existing snapshot. A move whose backup exceeds 400,000 PostgreSQL JSON text characters still runs, clears the old move snapshot and returns a negative count. MCP reports the positive count with a no-undo `warning`. Only a missing RPC (404 PGRST202) selects the original REST write with a no-undo `warning`. Never replay a failed write on an ambiguous response.
+
+### Day types
+
+Read `get_day_types({})` for `{revisions,types,hidden,habits}`. Active types contain `id,label,builtin,weekdays,dates,habits`. Weekdays include implicit defaults and use Monday = 1. The habit directory lists `id,name,status,priority,days,orphaned`. Status is active, archived or missing (metadata only, null name). Empty days means unrestricted. Hidden defaults and unknown links are never active targets.
+
+- `merge_day_type({revisions,source,target})` redirects all explicit habit links, date overrides and effective weekdays. Supply distinct active IDs. Each habit retains one link to the target even when it already had both. Unrelated orphan IDs stay unchanged.
+- `delete_day_type({revisions,source})` requires zero uses, including archived habits and effective defaults. Use merge for reassignment and removal together. Either operation hides a built-in or removes a custom type.
+- Both return `{revisions,source,name,builtin,target,targetName,counts:{habits,dates,weekdays},habits,dates,weekdays}` describing the old links. Both target fields are null on delete. Read again before each write and after conflicts.
+
+Copy the three revisions in order for `dayframe-day-type-v1`, `dayframe-habit-meta-v1`, `dayframe-day-previous-v1` (0 for absent). The authenticated RPC `dayframe_save_day_types({updates})` takes three ordered `{key,revision,value}` entries. It saves all three or rolls back on conflict (409). Each revision advances by one. The new opaque v1 history holds the last 14 batches. Saves exceeding 400,000 serialized UTF-16 units of history are refused before writing. The in-app directory uses totals and bounded samples. Writes always validate the complete assignment set. In 습관 → ⋯(습관 메뉴) → 하루 유형 관리, undo replays the last batch to check for newer links before restoring it. Freeze markers and other habit settings survive.
+
+The in-app proposal uses `target_id` for the source, `params:[{key:"day_kind",value:target}]` for merge and `params:[]` for delete. Selected removals form one confirmed batch with distinct sources and surviving targets. They cannot be combined with unrelated actions.
+
+### Personal records
+
+Only the signed-in owner can use the app's `dayframe_personal_access({connection_id,enabled?})` RPC. Omit enabled to read the boolean. New and pre-existing connections start disabled. Enable under 설정 → 외부 AI 연동 → 개인 기록 공유 설정. Permission is checked on each MCP request and includes weekly memo writing. Existing routine access is independent.
+
+`get_personal_record({area,date?})` returns `{area,date?,revision,value}` from the synchronized account. Missing rows have revision zero and null value. Omit the date for mistakes, insights, bucket and practices. Supply YYYY-MM-DD for thought, weekly_memo (Saturday), practice_day, practice_week (week start), skin_checks or workout_month (any date in the UTC month). No arbitrary record keys, live workout, recovery pages or 우정잉 일기.
+
+`set_weekly_memo({date,revision,content})` returns `{date,revision}`. Supply the Saturday, current revision and complete nonblank replacement up to 4,000 UTF-16 units. The shared reader rejects lossy writes. The owner RPC `dayframe_save_weekly_memo({record_name,expected,memo})` returns the incremented revision only to the winning writer. A stale revision returns 409 even if the content matches. The previous text stays in v1 `otherTexts` under 다른 기록. A stale write requires a new read. The app requires an untruncated 주간 메모 attachment for that request, the same Saturday as `target_id`, and one `diary_content` parameter. Review it separately before saving.
 
 ### Workout routines
 
@@ -127,7 +161,7 @@ Each block holds one exercise or several in superset order. Names must contain n
 
 Call `set_workout_routines` with the current revision and the **entire** list in rotation order. Keep existing IDs once each, omit IDs for new routines and read again for generated IDs. Omitted routines are deleted and `[]` clears the rotation. A stale revision returns an MCP tool error. Read again and reconcile edits before retrying.
 
-To undo, read again and review `previous` and the current rotation. Phone edits can have occurred since that save. Send `{"revision":N,"restore_previous":true}` with the **current** revision N. This replaces the rotation, restores the original IDs and makes the displaced list the next recovery copy. The restored list appears under 운동 → 루틴 after account sync. The tab has no standalone MCP undo button. 보관한 순서 applies only to saved order conflicts.
+To undo, read again and review `previous` and the current rotation. Restoration is refused if another save has advanced the rotation since the backup (`previous.revision + 1` must equal the current revision). Review and reconcile the phone edits first. Send `{"revision":N,"restore_previous":true}` with the **current** revision N. This replaces the rotation, restores the original IDs and makes the displaced list the next recovery copy. The restored list appears under 운동 → 루틴 after account sync. The same restore is available under 운동 → 루틴 → 비서가 바꾸기 전 루틴 복원. 보관한 순서 applies only to saved order conflicts.
 
 ## App updates
 

@@ -23,20 +23,42 @@ export const common = ['벤치프레스', '스쿼트', '데드리프트', '랫 �
 export const weight = (kg: string) => kg ? kg + ' kg' : '맨몸';
 
 export function sequence(blocks: Block[]) {
-  return blocks.flatMap(group => Array.from({ length: Math.max(...group.map(e => e.sets.length)) }, (_, round) =>
+  return blocks.flatMap(group => Array.from({ length: group.reduce((max, e) => Math.max(max, e.sets.length), 0) }, (_, round) =>
     group.flatMap((exercise, member) => {
       const set = exercise.sets[round];
       return set ? [{ group, member, exercise, set, round }] : [];
     })).flat());
 }
 
+// Find the earliest unfinished round without allocating every set in the
+// workout. A manually selected set always wins, even in a later group.
 export function current(d: Draft) {
-  const order = sequence(d.blocks);
-  return order.find(s => !s.set.done && s.set.id === d.selected) ?? order.find(s => !s.set.done);
+  let first: ReturnType<typeof sequence>[number] | undefined;
+  for (const group of d.blocks) {
+    for (let member = 0; member < group.length; member++) {
+      const exercise = group[member];
+      const round = exercise.sets.findIndex(s => !s.done);
+      if (round >= 0 && (!first || (first.group === group && round < first.round))) {
+        first = { group, member, exercise, set: exercise.sets[round], round };
+      }
+      if (d.selected) {
+        const index = exercise.sets.findIndex(s => s.id === d.selected && !s.done);
+        if (index >= 0) return { group, member, exercise, set: exercise.sets[index], round: index };
+      }
+    }
+    if (first && !d.selected) return first;
+  }
+  return first;
 }
 
 export function replaceExercise(blocks: Block[], exercise: Exercise) {
-  return blocks.map(group => group.map(e => e.id === exercise.id ? exercise : e));
+  return blocks.map(group => {
+    const index = group.findIndex(e => e.id === exercise.id);
+    if (index < 0 || group[index] === exercise) return group;
+    const copy = group.slice();
+    copy[index] = exercise;
+    return copy;
+  });
 }
 
 export function regroup(blocks: Block[], id: string, target?: string) {

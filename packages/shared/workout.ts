@@ -132,3 +132,12 @@ export function readWorkoutPage(key: string, raw: unknown): Page {
   }
   return raw as Page;
 }
+
+export const workoutBackupKey = 'dayframe-workout-previous-v1';
+
+export function restoreRotation(current: File, previous: File): File {
+  // Preserve alternate orders and retire IDs added since the snapshot.
+  const prior = new Set(previous.rows.map(r => r.id));
+  const removed = current.rows.filter(r => !prior.has(r.id)).map(({ id }) => ({ id, deleted: true as const }));
+  return readWorkout(routinesKey, { ...current, rows: [...previous.rows, ...removed] });
+}

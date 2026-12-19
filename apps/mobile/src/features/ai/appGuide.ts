@@ -31,7 +31,7 @@ const guides: Record<TabName, string> = {
   index: '상단 주간 달력에서 날짜를 고르고, 진행률 옆에서 목록·타임라인·매트릭스를 바꿔요. 시간대 옆 +로 할 일을 추가해요. 진행률을 누르면 하루 한눈에가 열려요.',
   inbox: '위쪽은 목록과 고정 필터, 그 아래는 오늘까지·날짜 없음·중요·하위 작업 필터예요. 미분류는 정리, 날짜 없는 일은 날짜 정리로 하나씩 처리해요. 길게 누르면 여러 개를 선택해요.',
   upcoming: '상단에서 주·월·년을 바꿔요. 달력의 날짜를 누르면 아래에 일정이 나와요. 빨간 점은 지난 일, 빈 점은 반복 예정이에요. 주 보기의 주간 비교에서 요일별 개수와 예상 시간을 봐요.',
-  habits: '주간 달성률 옆에서 오늘 남은 습관만 보고 차례로 시작해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',
+  habits: '하루 유형 관리에서 기본·추가 유형을 보고 비서가 합치거나 삭제한 유형과 연결을 되돌려요. 주간 달성률 옆에서 오늘 남은 습관만 보고 차례로 시작해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',
   focus: '위에서 하루 목표와 뽀모도로·타이머·스톱워치를 선택해요. 시계 아래에서 시간을 정하고 할 일·습관을 연결해요. 시작 버튼 아래에서 오늘의 추천으로 짧게 시작하거나 기록을 봐요.',
   workout: '운동 루틴 · 세트 · 휴식 · 슈퍼세트',
   skin: '피부 루틴 · 아침 · 저녁 · 일주일',
@@ -80,7 +80,9 @@ export function appGuide(config: TabBarConfig, android: boolean, width = Infinit
     return {
       id: 'settings.' + screen.id, title: screen.title, icon: screen.icon, route: screen.route,
       location: '설정 → ' + (domain?.title ?? '프로필'),
-      description: entries.map(entry => entry.label).join(' · ') || screen.title,
+      description: screen.id === 'mcp'
+        ? '개인 기록 공유 설정 · 외부 AI 변경 되돌리기(지난 일 이동과 습관 기록 삭제 각각 최근 1회)'
+        : entries.map(entry => entry.label).join(' · ') || screen.title,
       search: [...screen.keywords, ...entries.flatMap(entry => entry.keywords ?? [])].join(' '),
     };
   })];

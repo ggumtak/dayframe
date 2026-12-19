@@ -38,7 +38,9 @@ before(async () => {
   // Every migration, in the order Supabase applies them.
   const migrations = new URL("../supabase/migrations/", import.meta.url);
   for (const file of (await readdir(migrations)).filter((name) => name.endsWith(".sql")).sort()) {
-    await db.exec(await readFile(new URL(file, migrations), "utf8"));
+    const sql = await readFile(new URL(file, migrations), "utf8");
+    await db.exec(sql);
+    if (file >= "20261219010000" && file < "20261219040000") await db.exec(sql);
   }
   await db.query("insert into auth.users values ($1), ($2)", [alice, bob]);
 });
@@ -244,12 +246,18 @@ test("AI connection tokens are write-only for their owner and readable only by t
   await db.query("insert into mcp_connections(user_id, label, token_hash) values ($1, 'Claude', $2)", [alice, hash]);
   const visible = await db.query<{ label: string }>("select id, label, created_at, last_used_at from mcp_connections");
   assert.deepEqual(visible.rows.map((row) => row.label), ["Claude"]);
+  const id = (visible.rows[0] as { id?: string }).id;
+  const grant = (enabled?: boolean) => db.query("select dayframe_personal_access($1,$2) as enabled", [id, enabled ?? null]);
+  assert.deepEqual((await grant()).rows, [{ enabled: false }]);
+  assert.deepEqual((await grant(true)).rows, [{ enabled: true }]);
+  assert.deepEqual((await grant(false)).rows, [{ enabled: false }]);
   await assert.rejects(db.query("select token_hash from mcp_connections"), { code: "42501" });
   await assert.rejects(db.query("update mcp_connections set label = 'x'"), { code: "42501" });
   await assert.rejects(db.query("insert into mcp_connections(user_id, token_hash) values ($1, $2)", [bob, "cd".repeat(32)]), { code: "42501" });
   await assert.rejects(db.query("insert into mcp_connections(user_id, token_hash) values ($1, 'short')", [alice]), { code: "23514" });
 
   await as("authenticated", bob);
+  await assert.rejects(grant(true), { code: "P0002" });
   assert.equal((await db.query("select id from mcp_connections")).rows.length, 0);
   assert.equal((await db.query("delete from mcp_connections returning id")).rows.length, 0);
   await as("anon");
@@ -407,4 +415,98 @@ test("workout saves share phone revisions and rotate the owner-only backup only 
   await as("authenticated", alice);
   assert.ok((await phone()).every(row => row.record_key !== key && row.record_key !== backup));
   await assert.rejects(save(3, empty), { code: "PT409" });
+});
+
+test("day changes roll back both assignments on a stale history and are owner scoped", async () => {
+  const keys = ["dayframe-day-type-v1", "dayframe-habit-meta-v1", "dayframe-day-previous-v1"];
+  const save = (last = 0) => db.query("select dayframe_save_day_types($1)", [JSON.stringify(
+    keys.map((key, i) => ({ key, revision: i === 2 ? last : 0, value: {} })))]);
+  await as("anon");
+  await assert.rejects(save(), { code: "42501" });
+  await as("authenticated", alice);
+  await assert.rejects(save(1), { code: "PT409" });
+  await save();
+  await assert.rejects(save(), { code: "PT409" });
+  await as("authenticated", bob);
+  await save();
+});
+
+test("memo CAS rejects even an identical stale write and is isolated by owner", async () => {
+  const save = () => db.query("select dayframe_save_weekly_memo($1,0,$2)", [
+    "dayframe-mistake-weekly-memos-v1/2026-12-12", JSON.stringify({ content: "A" }),
+  ]);
+  for (const role of ["anon", "service_role"] as const) {
+    await as(role, alice);
+    await assert.rejects(save(), { code: "42501" });
+  }
+  await as("authenticated", alice);
+  await save();
+  await assert.rejects(save(), { code: "PT409" });
+  await as("authenticated", bob);
+  await save();
+});
+
+test("MCP recovery restores dates atomically and never replaces a subsequent log", async () => {
+  const change = async (op: string, rev?: number, id?: string) => (await db.query<{ n: number }>(
+    "select dayframe_mcp_change($1,$2,$3,'2026-01-01') n", [op, rev ?? null, id ?? null])).rows[0].n;
+  for (const role of ["anon", "service_role"] as const) {
+    await as(role, alice);
+    await assert.rejects(change("overdue"), { code: "42501" });
+  }
+  await as("authenticated", alice);
+  const { rows: [{ id }] } = await db.query<{ id: string }>(
+    "insert into habits(name,cadence,timezone,start_date) values ('A','daily','UTC','2020-01-01') returning id");
+  const log = (n: number) => db.query("insert into habit_logs(habit_id,log_date,status,count) values ($1,'2026-01-01','completed',$2)", [id, n]);
+  const saved = async () => (await db.query<{count: number; created_at: Date}>("select count,created_at from habit_logs where habit_id=$1", [id])).rows;
+  await log(3);
+  const prior = await saved();
+  assert.equal(await change("clear", undefined, id), 1);
+  assert.equal(await change("clear", undefined, id), 0);
+  assert.deepEqual(await saved(), []);
+  await as("authenticated", bob);
+  await assert.rejects(change("undo_clear", 1), { code: "PT409" });
+  await as("authenticated", alice);
+  assert.equal(await change("undo_clear", 1), 1);
+  assert.deepEqual(await saved(), prior);
+  await change("clear", undefined, id);
+  await assert.rejects(change("undo_clear", 1), { code: "PT409" });
+  await log(5);
+  await assert.rejects(change("undo_clear", 3), { code: "PT409" });
+  assert.equal((await saved())[0].count, 5);
+
+  await db.exec("insert into tasks(title,due_at,all_day,timezone) values ('A','2020-01-01 09:30Z',false,'UTC'),('B','2020-01-02 00:00Z',true,'UTC')");
+  const dates = async () => (await db.query("select id,due_at from tasks order by id")).rows;
+  const before = await dates();
+  const n = await change("overdue");
+  assert.ok(n >= 2);
+  assert.equal(await change("overdue"), 0);
+  assert.notDeepEqual(await dates(), before);
+  await assert.rejects(change("undo_overdue", 2), { code: "PT409" });
+  assert.equal(await change("undo_overdue", 1), n);
+  assert.deepEqual(await dates(), before);
+  await change("overdue");
+  await db.exec("update tasks set title='C' where title='A'");
+  const moved = await dates();
+  await assert.rejects(change("undo_overdue", 3), { code: "PT409" });
+  assert.deepEqual(await dates(), moved);
+});
+
+test("an exceptionally large move stays available without publishing an oversized snapshot", async () => {
+  await as("authenticated", bob);
+  // Seed identical UTC fixtures without enumerating pg_timezone_names 4,001 times in WASM.
+  // Restore the trigger before exercising the real owner RPC.
+  await db.exec(`
+    reset role;
+    alter table tasks disable trigger tasks_timezone;
+    set role authenticated;
+    insert into tasks(title,due_at) select 'A','2020-01-01 09:30Z' from generate_series(1,4001);
+    reset role;
+    alter table tasks enable trigger tasks_timezone;
+    set role authenticated;
+  `);
+  const { rows: [result] } = await db.query<{ moved: number }>("select dayframe_mcp_change('overdue') as moved");
+  assert.ok(result.moved <= -4001);
+  assert.equal(await count("tasks where title='A' and due_at = (current_timestamp at time zone 'UTC')::date + time '09:30'"), 4001);
+  assert.equal(await count("dayframe_account_records where record_key='dayframe-overdue-previous-v1' and payload is null"), 1);
+  await assert.rejects(db.query("select dayframe_mcp_change('undo_overdue',1)"), { code: "PT409" });
 });

@@ -3,10 +3,10 @@ import { test } from 'node:test';
 
 import { mergeDevice, sanitizeDevice } from '../backup/device.ts';
 import {
-  adjust, archive, changeBlocks, clocks, current, type Draft, type Entry, mark, nextRoutine, openDraft, regroup, sequence,
+  adjust, archive, replaceExercise, changeBlocks, clocks, current, type Draft, type Entry, mark, nextRoutine, openDraft, regroup, sequence,
 } from './model.ts';
 import {
-  exportWorkouts, finish, history, importWorkout, liveKey, liveOf, monthKey, orderRoutines, otherOrders, readWorkout, restoreEntry,
+  createWorkoutSelector, exportWorkouts, finish, history, importWorkout, liveKey, liveOf, monthKey, orderRoutines, otherOrders, readWorkout, restoreEntry,
   routines, routinesKey, saveEntry, saveLive, type WorkoutBook, workoutPages,
 } from './state.ts';
 
@@ -253,4 +253,33 @@ test('simultaneous routine moves preserve a selectable alternate order, includin
   const restored = importWorkout(new Map(), routinesKey, exportWorkouts(merged)[routinesKey]);
   assert.deepEqual(otherOrders(restored), [[c, a, b]]);
   assert.deepEqual(routines(orderRoutines(restored, otherOrders(restored)[0], true)), [c, a, b]);
+});
+
+test('typing preserves sibling identities and does not invalidate the archive selector', () => {
+  const draft = begin();
+  const ex = draft.blocks[0][0];
+  const changed = replaceExercise(draft.blocks, { ...ex, sets: [{ ...ex.sets[0], kg: '1' }, ...ex.sets.slice(1)] });
+  assert.equal(changed[1], draft.blocks[1]);
+  assert.equal(changed[0][1], draft.blocks[0][1]);
+  assert.equal(changed[0][0].sets[1], ex.sets[1]);
+  const select = createWorkoutSelector();
+  const start = saveLive(new Map(), draft, undefined);
+  const next = saveLive(start, { ...draft, blocks: changed }, draft.id);
+  assert.equal(select(start), start);
+  assert.equal(select(next), start);
+  const end = saveLive(next, null, draft.id);
+  assert.equal(select(end), end);
+  assert.equal(select(undefined), undefined);
+});
+
+test('active set matches the complete interleaved order for uneven rounds and manual selections', () => {
+  let d = begin();
+  for (let i = 0; i < 6; i++) {
+    const todo = sequence(d.blocks).filter(row => !row.set.done);
+    assert.equal(current({ ...d, selected: null })?.set, todo[0].set);
+    const pick = todo[todo.length - 1];
+    assert.equal(current({ ...d, selected: pick.set.id })?.set, pick.set);
+    d = done(d);
+  }
+  assert.equal(current(d), undefined);
 });

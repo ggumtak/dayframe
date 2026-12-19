@@ -530,7 +530,7 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
     };
   }).properties;
   assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
-  assert.equal(COMMAND_KINDS.length, 56);
+  assert.equal(COMMAND_KINDS.length, 59);
   assert.equal(AI_SETTING_KEYS.length, 35);
   assert.deepEqual(rootProps.actions.items.properties.kind.enum, [...COMMAND_KINDS]);
   assert.equal(rootProps.actions.items.properties.target_id.type, 'string');
@@ -1242,8 +1242,8 @@ test('autoAdd is NEVER true for any delete action, non-add action, or add action
 });
 
 test('commandMeta classifies delete actions, covers every label, and formats detailed Korean delete confirmation copy', () => {
-  assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_rotation', 'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter']);
-  assert.deepEqual(IRREVERSIBLE_DELETE_KINDS, ['delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_rotation']);
+  assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_rotation', 'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'merge_day_type', 'delete_day_type']);
+  assert.deepEqual(IRREVERSIBLE_DELETE_KINDS, ['delete_list', 'delete_section', 'delete_tag', 'delete_habit']);
 
   for (const kind of COMMAND_KINDS) {
     assert.ok(COMMAND_KIND_LABEL[kind].trim().length > 0, `missing label for ${kind}`);
@@ -1293,7 +1293,7 @@ test('commandMeta classifies delete actions, covers every label, and formats det
 
   const rotationCopy = buildDeleteConfirmCopy([makeAction('delete_rotation', { rotationId: 'rot1' })], lookup);
   assert.match(rotationCopy.title, /일본어·독서 교차/);
-  assert.match(rotationCopy.message, /‘일본어·독서 교차’ 교차 뽀모도로 그룹이 영구 삭제됩니다/);
+  assert.match(rotationCopy.message, /‘일본어·독서 교차’ 교차 뽀모도로 그룹이 삭제됩니다/);
   assert.equal(rotationCopy.confirmLabel, '삭제');
 
   const taskWithSubs = buildDeleteConfirmCopy([makeAction('delete_task', { taskId: 't1' })], lookup);

@@ -10,7 +10,7 @@ import { DEFAULT_TAB_BAR, setTabHidden } from '../settings/tabBar.ts';
 import { appGuide, guideMatches, guideRoute, screenTitle } from './appGuide.ts';
 import { buildDeleteConfirmCopy, isDeleteAction } from './commandMeta.ts';
 import { parseCommandReply } from './schemas.ts';
-import { type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
+import { createDirectoryReader, attachmentExcerpt, type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
 
 const today = Temporal.PlainDate.from('2026-12-12');
 const date = today.toString();
@@ -25,6 +25,7 @@ const workspace: Workspace = {
   diaries: [diary],
   mistakes: addMistakeEntry(EMPTY_MISTAKE_STATE, { id: 'm', date, rawText: '개인 실수 원문', nowIso }).entries,
   insights: [{ id: 'i', text: '몸을 잘 돌보기', kind: 'resolve', createdAt: nowIso }],
+  dayData: { calendar: { kinds: {}, week: {}, auto: [], custom: [{ id: 'x', label: 'X' }] }, meta: {} },
   shareWriting: false,
 };
 const running = { ...workspace, focus: { ...workspace.focus, id: 'session' } };
@@ -132,6 +133,8 @@ test('the assistant can open 우정잉 일기, but the source is only a screen I
 
 test('every workspace action produces an identified preview and none can auto-apply', () => {
   const cases: Record<WorkspaceKind, [string, Record<string, string>?, Workspace?]> = {
+    set_weekly_memo: [date, { diary_content: 'A' }, { ...workspace, attachment: { area: '주간 메모', date, record: null, revision: 0 } }],
+    merge_day_type: ['work', { day_kind: 'rest' }], delete_day_type: ['x'],
     open_screen: ['settings.tabBar'], open_task: ['t'], open_habit: ['h'], open_list: ['p'],
     open_filter: ['f'], add_filter: ['', { title: '기한 지난 일', quick_filters: 'overdue' }],
     update_filter: ['f', { title: '매일', pinned: 'false' }], delete_filter: ['f'], search_tasks: ['', { query: '업무' }],
@@ -150,7 +153,7 @@ test('every workspace action produces an identified preview and none can auto-ap
     const action = result.actions[0];
     assert.equal(action.operation?.kind, kind);
     assert.ok(action.operation?.title);
-    assert.equal(isDeleteAction(action), kind.startsWith('delete_'));
+    assert.equal(isDeleteAction(action), kind.startsWith('delete_') || kind === 'merge_day_type');
     if (isDeleteAction(action)) assert.ok(buildDeleteConfirmCopy([action], {}).message.includes(action.operation.title));
     assert.deepEqual(parse([raw], state, 'answer').actions, []);
     assert.equal(parse([make('add_task', '', { title: '운동' }), raw], state).autoAdd, undefined);
@@ -194,4 +197,77 @@ test('completion style allows only options from appearance settings and requires
     assert.equal(result.autoAdd, undefined);
     assert.equal(result.actions[0]?.settingValue, value === 'unknown' ? undefined : value);
   }
+});
+
+test('management directory includes unassigned defaults, hidden types and archived orphan IDs', () => {
+  const w = { ...workspace, habits: [{ id: 'h', name: 'H', archived: true }],
+    dayData: { calendar: { kinds: {}, week: {}, auto: [], custom: [] }, meta: { h: { days: 'old' } } } };
+  const prompt = workspacePrompt(w);
+  assert.match(prompt, /"id":"work","label":"출근하는 날"/);
+  assert.match(prompt, /"id":"rest","label":"쉬는 날"/);
+  assert.match(prompt, /"status":"archived","orphaned":\["old"\]/);
+  assert.equal(parse([make('delete_day_type', 'work')], w).actions.length, 0);
+  assert.equal(parse([make('merge_day_type', 'old', { day_kind: 'rest' })], w).actions.length, 0);
+  const hidden = workspacePrompt({ ...w, dayData: { ...w.dayData, calendar: { ...w.dayData.calendar, hiddenBuiltins: ['rest'] } } });
+  assert.match(hidden, /"hidden":\[\{"id":"rest"/);
+});
+
+test('memo changes need the exact attached week, complete text and a preview', () => {
+  const attachment = { area: '주간 메모', date, record: { content: 'A' }, prior: { content: 'A' }, revision: 1 };
+  const actions = [make('set_weekly_memo', date, { diary_content: 'B' })];
+  assert.equal(parse(actions).actions.length, 0);
+  assert.equal(parse(actions, { ...workspace, attachment: { ...attachment, date: '2026-12-05' } }).actions.length, 0);
+  assert.equal(parse(actions, { ...workspace, attachment: { ...attachment, record: 'x'.repeat(16001) } }).actions.length, 0);
+  const result = parse(actions, { ...workspace, attachment });
+  assert.equal(result.autoAdd, undefined);
+  const op = result.actions[0]?.operation;
+  assert.ok(op?.kind === 'set_weekly_memo');
+  assert.deepEqual(op.value, { content: 'B', otherTexts: ['A'] });
+});
+
+test('shipped deletes still reach confirmation in a workspace with completed tasks', () => {
+  const actions = [make('delete_list', 'p'), make('delete_section', 's'), make('delete_tag', 'g'),
+    make('delete_habit', 'h'), make('delete_task', 'done'), make('delete_task', 't')];
+  const result = parseCommandReply({ intent: 'apply', reply: 'A', actions }, {
+    listNames: ['A'], projectIds: ['p'], sectionIds: ['s'], tagIds: ['g'], taskIds: ['t'],
+    completedTaskIds: ['done'], habitIds: ['h'], today, workspace,
+  })!;
+  assert.deepEqual(result.actions.map(action => action.kind), actions.map(action => action.kind));
+  assert.ok(result.actions.every(isDeleteAction));
+  assert.equal(result.autoAdd, undefined);
+  const copy = buildDeleteConfirmCopy(result.actions, { completedTask: id => id === 'done' });
+  assert.match(copy.message, /완료 기록 삭제는 되돌릴 수 없습니다/);
+  assert.match(copy.message, /모든 기록/);
+  assert.equal(copy.confirmLabel, '6개 삭제');
+});
+
+test('focus and goal changes still participate in mixed proposals with manual approval', () => {
+  for (const [kind, state] of [['start_focus', workspace], ['pause_focus', running], ['resume_focus', paused],
+    ['finish_focus', running]] as const) {
+    const timer = kind === 'start_focus' ? make(kind, 't', { duration_minutes: '25', focus_mode: 'pomodoro' }) : make(kind);
+    const result = parse([timer, make('update_habit', 'h', { habit_target: '3' }), make('delete_task', 't')], state);
+    assert.deepEqual(result.actions.map(a => a.kind), [kind, 'update_habit', 'delete_task']);
+    assert.equal(result.autoAdd, undefined);
+    const copy = buildDeleteConfirmCopy(result.actions, {});
+    assert.equal(copy.confirmLabel, '삭제하고 적용');
+    assert.match(copy.message, /다른 변경도 실행 취소/);
+  }
+});
+
+test('large directories retain every active type and exact totals with bounded samples', () => {
+  const habits = Array.from({ length: 3000 }, (_, i) => ({ id: String(i), name: 'H', archived: true }));
+  const data = { ...workspace.dayData!, meta: Object.fromEntries(habits.map(h => [h.id, { days: ['work', 'old'] }])) };
+  const read = createDirectoryReader();
+  const first = read(data, habits);
+  assert.equal(read({ ...data }, habits), first);
+  assert.notEqual(read({ ...data, meta: {} }, habits), first);
+  assert.deepEqual(first.active.map(t => t.id), ['work', 'rest', 'x']);
+  assert.equal(first.active[0].assignedCount, 3000);
+  assert.equal(first.totals.orphaned, 3000);
+  assert.equal(first.truncated, true);
+  assert.ok(JSON.stringify(first).length <= 16000);
+  const excerpt = attachmentExcerpt({ area: 'A', date, record: { text: 'A'.repeat(20000),
+    get later() { throw new Error('Past the budget'); } } });
+  assert.equal(excerpt.excerpt.length, 16000);
+  assert.equal(excerpt.truncated, true);
 });

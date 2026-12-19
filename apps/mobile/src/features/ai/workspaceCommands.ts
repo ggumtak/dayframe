@@ -8,7 +8,12 @@ import { isMovableTab, MOVABLE_TABS, type MovableTab, TAB_LABELS, type TabBarCon
 import { type GuideEntry, guidePrompt, type ScreenOrigin } from './appGuide.ts';
 import { parseIsoDate } from './time.ts';
 
+import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
+import { changeDays, dayView, describeMove, type DayData, type Removal } from '../../../../../packages/shared/dayChanges.ts';
+
 export const WORKSPACE_LABELS = {
+  set_weekly_memo: '주간 메모 저장',
+  merge_day_type: '하루 유형 합치기', delete_day_type: '하루 유형 삭제',
   open_screen: '화면 열기', open_task: '할 일 열기', open_list: '목록 열기', open_habit: '습관 열기',
   search_tasks: '할 일 검색', open_filter: '필터 열기', add_filter: '필터 추가', update_filter: '필터 수정', delete_filter: '필터 삭제',
   hide_tab: '탭 숨기기', show_tab: '탭 표시', reorder_tabs: '탭 순서',
@@ -25,7 +30,11 @@ export interface Workspace {
   origin: ScreenOrigin;
   tabs: TabBarConfig;
   tasks: Named[];
-  habits: Named[];
+  habits: (Named & { archived?: boolean })[];
+  dayData?: DayData;
+  directory?: ReturnType<typeof dayDirectory>;
+  dayRevisions?: number[];
+  attachment?: { area: string; date: string; record: unknown; revision?: number; prior?: unknown };
   lists: Named[];
   filters: SavedFilter[];
   focus: { id?: string; paused: boolean; rest: boolean; mode: FocusMode; minutes: number; name?: string; count: number; totalMinutes: number };
@@ -35,7 +44,13 @@ export interface Workspace {
   shareWriting: boolean;
 }
 
+export type DayOperation = {
+  kind: 'merge_day_type' | 'delete_day_type'; change: Removal; preview: DayData; revisions?: number[];
+  result: ReturnType<typeof changeDays>['results'][number];
+};
 type Operation =
+  | { kind: 'set_weekly_memo'; key: string; value: ReturnType<typeof memoChange>['value']; prior: unknown; revision: number }
+  | DayOperation
   | { kind: 'search_tasks'; query: string }
   | { kind: 'open_filter'; filter: SavedFilter }
   | { kind: 'delete_filter'; filter: SavedFilter }
@@ -71,6 +86,24 @@ export function parseWorkspaceOperation(
     return trimmed && trimmed.length <= max ? trimmed : undefined;
   };
   const only = (...allowed: string[]) => [...fields.keys()].every(key => allowed.includes(key) && get(key) !== undefined);
+  if (kind === 'set_weekly_memo') {
+    const link = w.attachment;
+    if (link?.area !== '주간 메모' || attachmentExcerpt(link).truncated || link.revision === undefined || id !== link.date || !only('diary_content')) return null;
+    try {
+      const { key, value } = memoChange(id, link.prior, fields.get('diary_content'));
+      return { kind, key, value, prior: link.prior, revision: link.revision, title: id + ' 주간 메모', detail: value.content };
+    } catch { return null; }
+  }
+  if (kind === 'merge_day_type' || kind === 'delete_day_type') {
+    if (!w.dayData || !id || (kind === 'merge_day_type' ? !only('day_kind') || !get('day_kind') : !only())) return null;
+    const change = kind === 'merge_day_type' ? { source: id, target: get('day_kind') } : { source: id };
+    try {
+      const [result] = changeDays(w.dayData, w.habits, [change]).results;
+      return { kind, change, preview: w.dayData, revisions: w.dayRevisions, result,
+        title: result.targetName ? result.name + ' → ' + result.targetName : result.name,
+        detail: describeMove(result) + (result.builtin ? ' · 기본 유형 숨김' : ' · 원래 유형 삭제') };
+    } catch { return null; }
+  }
   if (kind === 'search_tasks') {
     const query = get('query', 200);
     return !id && only('query') && query ? { kind, query, title: query, detail: '검색 결과 열기' } : null;
@@ -182,6 +215,78 @@ export function parseWorkspaceOperation(
   return null;
 }
 
+// Cache only for immutable source objects. The screen owns the cache lifetime.
+export function createDirectoryReader() {
+  let prior: { calendar: DayData['calendar']; meta: DayData['meta']; source: object; value: ReturnType<typeof dayDirectory> } | undefined;
+  return (data: DayData, source: Workspace['habits']) => {
+    if (prior && prior.calendar === data.calendar && prior.meta === data.meta && prior.source === source) return prior.value;
+    const value = dayDirectory(data, source);
+    prior = { ...data, source, value };
+    return value;
+  };
+}
+
+export function dayDirectory(data: DayData, habits: Workspace['habits']) {
+  const view = dayView(data, habits);
+  const orphans = view.habits.filter(h => h.orphaned.length);
+  const archived = view.habits.filter(h => h.status === 'archived');
+  const missing = view.habits.filter(h => h.status === 'missing');
+  const active = view.types.map(({ id, label, builtin, weekdays, dates, habits }) => ({
+    id, label, builtin, weekdays, dateCount: dates.length, dates: dates.slice(0, 12),
+    assignedCount: habits.length, assigned: habits.slice(0, 12).map(h => h.id),
+    archivedCount: habits.filter(h => h.status === 'archived').length,
+  }));
+  const summary = {
+    active, hidden: view.hidden.map(({ id, label }) => ({ id, label })),
+    orphaned: orphans.slice(0, 12).map(({ id, status, orphaned }) => ({ id, status, orphaned: orphaned.slice(0, 14) })),
+    archived: archived.slice(0, 15).map(({ id, name, days }) => ({ id, name, days: days.slice(0, 14) })),
+    missing: missing.slice(0, 12).map(h => h.id),
+    totals: { archived: archived.length, orphaned: orphans.length, missing: missing.length, habits: habits.length },
+    truncated: active.some(t => t.dateCount > 12 || t.assignedCount > 12) || archived.length > 15 ||
+      orphans.length > 12 || missing.length > 12 || view.habits.some(h => h.days.length > 14),
+  };
+  if (JSON.stringify(summary).length <= 16000) return summary;
+  return { ...summary, active: active.map(t => ({ ...t, dates: [], assigned: [] })),
+    orphaned: [], archived: [], missing: [], truncated: true };
+}
+
+// Stop walking large nested attachments as soon as the excerpt is full.
+// Account values are JSON. Never serialize the entire book just to slice it.
+export function attachmentExcerpt(link: NonNullable<Workspace['attachment']>) {
+  const limit = 16000;
+  let excerpt = '';
+  let truncated = false;
+  const add = (part: string) => {
+    const remaining = limit - excerpt.length;
+    if (part.length > remaining) truncated = true;
+    excerpt += part.slice(0, remaining);
+  };
+  const visit = (x: unknown, depth: number) => {
+    if (depth > 20) { truncated = true; return; }
+    if (typeof x === 'string') {
+      add(JSON.stringify(x.slice(0, limit)));
+      if (x.length > limit) truncated = true;
+    } else if (x && typeof x === 'object') {
+      const array = Array.isArray(x);
+      add(array ? '[' : '{');
+      let first = true;
+      for (const key in x) {
+        if (truncated) break;
+        if (!Object.hasOwn(x, key)) continue;
+        const child = (x as Record<string, unknown>)[key];
+        if (!array && child === undefined) continue;
+        if (!first) add(',');
+        first = false;
+        if (!array) add(JSON.stringify(key.slice(0, limit)) + ':');
+        visit(child, depth + 1);
+      }
+      add(array ? ']' : '}');
+    } else add(JSON.stringify(x) ?? 'null');
+  };
+  visit(link.record, 0);
+  return { area: link.area, date: link.date, excerpt, truncated };
+}
+
 export function workspacePrompt(w: Workspace): string {
   const { id, ...focus } = w.focus;
   // The snapshot used to validate drafts is never serialized wholesale. Body sharing is per request.
@@ -191,6 +296,8 @@ export function workspacePrompt(w: Workspace): string {
     tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
     focus: { ...focus, running: !!id },
     writingAttached: w.shareWriting,
+    attachment: w.attachment && attachmentExcerpt(w.attachment),
+    dayTypes: w.directory ?? (w.dayData && dayDirectory(w.dayData, w.habits)),
     diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && index < 7 ? { text: content.slice(0, 1600) } : {}) })),
     mistakes: w.mistakes.map(({ date, id, rawText, reviewed, fixPlan }, index) => ({ date, id, reviewed,
       ...(w.shareWriting && index < 7 ? { text: rawText.slice(0, 500), plan: fixPlan.slice(0, 300) } : {}) })),

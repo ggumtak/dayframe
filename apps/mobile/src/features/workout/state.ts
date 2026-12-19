@@ -157,3 +157,23 @@ export function importWorkout(book: WorkoutBook, key: string, raw: string): Work
   return write(book, key, file([...list, ...value.rows.filter(r => !existing.has(r.id))],
     key === routinesKey ? [...savedOrders(book), ...value.orders ?? []] : []));
 }
+
+// While the editor owns a live draft, its disk acknowledgements do not
+// invalidate the routine list or sort the complete history on each input.
+export function createWorkoutSelector() {
+  let prior: WorkoutBook | undefined;
+  return (book: WorkoutBook | null | undefined) => {
+    if (!book) { prior = undefined; return book; }
+    if (prior === book) return prior;
+    const id = storedLive(book)?.id;
+    if (prior && id && id === storedLive(prior)?.id && prior.size === book.size) {
+      let samePages = true;
+      for (const [key, row] of book) {
+        if (key !== liveKey && prior.get(key) !== row) { samePages = false; break; }
+      }
+      if (samePages) return prior;
+    }
+    prior = book;
+    return book;
+  };
+}

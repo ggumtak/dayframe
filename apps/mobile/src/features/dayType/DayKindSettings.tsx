@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
+import { useSession } from '@/data/session';
+import { saveDays, useRecovery } from '@/features/sync/assistantSave';
+import { dayKeys } from '../../../../../packages/shared/dayChanges';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Divider, Icon, IconButton, Sheet, Txt } from '@/components/ui';
 import { weekdayOrder, weekdayShortName } from '@/features/habits/schedule';
@@ -118,6 +121,11 @@ function DayKindManageSheetInner({
   const hiddenOptions = hiddenBuiltinOptions(hiddenBuiltins);
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<DayKindIcon>('shield');
+  const { account } = useSession();
+  const previous = useRecovery(account?.id ?? '', dayKeys[2]);
+  const [restoreRevision, setRestoreRevision] = useState<number>();
+  const [saving, setSaving] = useState(false);
+  const frames = (previous?.payload as { frames?: unknown[] } | undefined)?.frames;
   const [deleteTarget, setDeleteTarget] = useState<DayKindOption | null>(null);
 
   const trimmed = name.trim();
@@ -178,6 +186,11 @@ function DayKindManageSheetInner({
             ))
           )}
         </ScrollView>
+
+        {previous && Array.isArray(frames) && frames.length > 0 ? (
+          <Button kind="secondary" icon="rotate-ccw" label="비서의 마지막 변경 되돌리기"
+            disabled={saving} onPress={() => setRestoreRevision(previous.revision)} />
+        ) : null}
 
         {hiddenOptions.length > 0 ? (
           <View style={styles.restoreBlock}>
@@ -253,6 +266,18 @@ function DayKindManageSheetInner({
         </View>
       </Sheet>
 
+      <ConfirmSheet visible={restoreRevision !== undefined} title="하루 유형을 되돌릴까요?" confirmLabel="되돌리기" confirmKind="primary" icon="rotate-ccw"
+        message="마지막 합치기 또는 삭제 전의 유형과 습관, 날짜, 요일 연결을 복원해요."
+        onClose={() => setRestoreRevision(undefined)}
+        onConfirm={() => {
+          if (!account || !restoreRevision || saving) return;
+          setSaving(true);
+          setRestoreRevision(undefined);
+          void saveDays(account.id, [], { undoRevision: restoreRevision })
+            .then(ok => showToast(ok ? '하루 유형을 되돌렸어요.' : '복원했어요. 동기화를 기다리고 있어요.'))
+            .catch(() => showToast('연결이 달라졌거나 동기화가 필요해요.', { tone: 'error' }))
+            .finally(() => setSaving(false));
+        }} />
       <ConfirmSheet
         visible={!!deleteTarget}
         title={deleteTarget ? `‘${deleteTarget.label}’ 유형을 삭제할까요?` : ''}

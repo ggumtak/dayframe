@@ -48,7 +48,7 @@ export const SETTINGS_SCREENS: readonly SettingsScreen[] = [
   },
   { id: 'reminders', title: '할 일 · 습관 알림', route: '/settings/reminders', icon: 'bell', domain: 'alerts', keywords: ['알림', '리마인더', 'reminder', 'notification'] },
   { id: 'aiKey', title: 'AI 비서 설정', route: '/ai-key', icon: 'key', domain: 'ai', keywords: ['AI 비서', 'API 키', 'Anthropic', 'Claude'] },
-  { id: 'mcp', title: '외부 AI 연동 (MCP)', route: '/ai', icon: 'link', domain: 'ai', keywords: ['MCP', 'AI 연결', '커넥터', 'ChatGPT', 'Claude'] },
+  { id: 'mcp', title: '외부 AI 연동 (MCP)', route: '/ai', icon: 'link', domain: 'ai', keywords: ['MCP', 'AI 연결', '커넥터', 'ChatGPT', 'Claude', '외부 AI 변경 되돌리기', '지난 일 이동', '습관 기록 복원'] },
   { id: 'data', title: '데이터 · 백업 · 동기화', route: '/settings/data', icon: 'database', domain: 'data', keywords: ['데이터', '백업', '동기화', 'backup', 'sync'] },
   { id: 'keyboard', title: '키보드 단축키', route: '/settings/keyboard', icon: 'command', domain: 'data', keywords: ['키보드', '단축키', 'shortcut', 'keyboard'] },
   { id: 'appUpdate', title: '앱 업데이트 및 정보', route: '/app-update', icon: 'download', domain: 'data', keywords: ['업데이트', '버전', '앱 정보', 'update', 'version'] },

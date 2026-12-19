@@ -11,7 +11,7 @@ export const DELETE_ACTION_KINDS: readonly CommandActionKind[] = [
   'delete_tag',
   'delete_habit',
   'delete_rotation',
-  'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter',
+  'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'merge_day_type', 'delete_day_type',
 ];
 
 /** Delete kinds that permanently destroy data on the server and cannot be undone via toast undo. */
@@ -20,7 +20,6 @@ export const IRREVERSIBLE_DELETE_KINDS: readonly CommandActionKind[] = [
   'delete_section',
   'delete_tag',
   'delete_habit',
-  'delete_rotation',
 ];
 
 const DELETE_KIND_SET = new Set<CommandActionKind>(DELETE_ACTION_KINDS);
@@ -82,6 +81,7 @@ export const COMMAND_KIND_LABEL: Record<CommandActionKind, string> = {
 };
 
 export interface DeleteConfirmLookup {
+  completedTask?: (id: string) => boolean;
   taskTitle?: (id: string) => string | undefined;
   taskSubtaskCount?: (id: string) => number;
   listName?: (id: string) => string | undefined;
@@ -140,14 +140,15 @@ function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup): s
 
   if (action.kind === 'delete_rotation') {
     const name = (action.rotationId ? lookup.rotationName?.(action.rotationId) : undefined) ?? '교차 뽀모도로';
-    return `• ‘${name}’ 교차 뽀모도로 그룹이 영구 삭제됩니다 (되돌릴 수 없습니다)`;
+    return `• ‘${name}’ 교차 뽀모도로 그룹이 삭제됩니다 (단독 적용 직후 실행 취소 가능)`;
   }
 
   const title = (action.taskId ? lookup.taskTitle?.(action.taskId) : undefined) ?? '할 일';
   const subtasks = action.taskId ? nonNegativeInt(lookup.taskSubtaskCount?.(action.taskId)) : 0;
-  return subtasks > 0
+  const warning = action.taskId && lookup.completedTask?.(action.taskId) ? ' · 완료 기록 삭제는 되돌릴 수 없습니다' : '';
+  return (subtasks > 0
     ? `• 할 일 ‘${title}’ — 하위 작업 ${subtasks}개도 함께 삭제됩니다`
-    : `• 할 일 ‘${title}’`;
+    : `• 할 일 ‘${title}’`) + warning;
 }
 
 function singleDeleteTitle(action: CommandAction, lookup: DeleteConfirmLookup): string {
@@ -192,9 +193,18 @@ export function buildDeleteConfirmCopy(
   }
 
   const lines = deletes.map((action) => formatDeleteLine(action, lookup));
-  const message = otherCount > 0
+  const mayLoseUndo = actions.length > 1 && actions.some(action =>
+    isIrreversibleDeleteAction(action) || action.kind.endsWith('_focus') ||
+    (action.kind === 'update_habit' && (action.habitCadence !== null || action.habitTarget !== null)) ||
+    (action.kind === 'delete_task' && action.taskId && lookup.completedTask?.(action.taskId)));
+  const summary = otherCount > 0
     ? `${lines.join('\n')}\n\n그 외 변경 ${otherCount}건도 함께 적용됩니다.`
     : lines.join('\n');
+
+  const message = mayLoseUndo ? summary + '\n\n함께 적용하면 다른 변경도 실행 취소할 수 없을 수 있어요.' : summary;
+  if (!otherCount && deletes.some(a => a.kind === 'merge_day_type')) {
+    return { title: '하루 유형을 변경할까요?', message, confirmLabel: '합치고 적용' };
+  }
 
   if (deletes.length === 1 && otherCount === 0) {
     return {
