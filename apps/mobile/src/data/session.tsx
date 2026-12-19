@@ -1,11 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { clearReminders } from '@/features/reminders/notify';
+import { planningPrefix } from '@/features/planning/state';
 import { bindPreferences, unbindPreferences } from '@/features/settings/accountPreferences';
 import { usePreferenceSync } from '@/features/settings/usePreferenceSync';
-import { bindRecords, detachRecords, onRecordChange, programSnapshot, workoutSnapshot } from '@/features/sync/storage';
+import { bindRecords, detachRecords, onRecordChange, planningSnapshot, programSnapshot, workoutSnapshot } from '@/features/sync/storage';
 import { programRestEnd } from '@/features/workout/program/state';
 import { programDiskPrefix } from '@/features/workout/program/replica';
 import { useRecordSync } from '@/features/sync/useRecordSync';
@@ -42,12 +44,17 @@ async function storedAccount(): Promise<Account | null> {
 // Cached lists and queued writes belong to one account. They are wiped only when a different
 // account signs in or on an explicit sign-out, never because a token refresh failed while offline.
 let ownership: Promise<void> = Promise.resolve();
+async function detachAccount(previous: string | null) {
+  await detachRecords(previous);
+  if (previous) await import('../features/planning/native').then(m => m.detachPlanning(previous));
+}
+
 function claimLocalData(account: Account, metadata?: unknown): Promise<void> {
   const claim = ownership.then(async () => {
     const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
     if (previous !== account.id) {
       await cancelAlert('workout');
-      await detachRecords(previous);
+      await detachAccount(previous);
       await clearLocalData(null);
     }
     await bindRecords(account.id, previous);
@@ -66,9 +73,36 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   usePreferenceSync(account?.id);
   useRecordSync(account?.id);
 
+  const owner = account?.id;
+  // The account exchange loads pages lazily. Never send default settings during hydration
+  // or tear down a native schedule simply because React unmounted.
+  useEffect(() => {
+    if (!owner) return;
+    let stopped = false;
+    let stopClock: (() => void) | undefined;
+    const refresh = (opened = false) => {
+      const book = planningSnapshot(owner);
+      if ((!opened && book === undefined) || book?.size === 0) return;
+      void import('../features/planning/native').then(m => {
+        if (stopped) return;
+        stopClock ??= m.watchPlanningClock(owner);
+        return m.syncPlanning(owner, undefined, opened);
+      }).catch(() => {});
+    };
+    // Read the local day on cold and warm opens, even offline and on a non-Today startup tab.
+    refresh(true);
+    const app = AppState.addEventListener('change', state => { if (state === 'active') refresh(true); });
+    const stopRecords = onRecordChange(planningPrefix(owner), () => refresh());
+    return () => {
+      stopped = true;
+      app.remove();
+      stopRecords();
+      stopClock?.();
+    };
+  }, [owner]);
+
   // Observe durable rest changes even when the tab isn't mounted. A cold start
   // must not cancel an OS alarm while its local page is still loading.
-  const owner = account?.id;
   useEffect(() => {
     if (!owner) return;
     let last: number | undefined;
@@ -136,7 +170,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setClaimedAccount(null);
         const cleanup = ownership.then(async () => {
           const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
-          if (previous) await detachRecords(previous);
+          if (previous) await detachAccount(previous);
           await unbindPreferences();
         });
         trackSessionClaim(cleanup);
@@ -164,7 +198,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setClaimedAccount(null);
       const cleanup = ownership.then(async () => {
         const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
-        await detachRecords(previous);
+        await detachAccount(previous);
         await unbindPreferences();
         await clearLocalData(null);
         await AsyncStorage.removeItem(ACCOUNT_KEY);

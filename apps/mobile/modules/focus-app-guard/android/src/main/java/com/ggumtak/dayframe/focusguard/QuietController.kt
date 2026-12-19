@@ -10,6 +10,7 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.ggumtak.dayframe.focusdnd.DayframeZenRule
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -217,8 +218,25 @@ internal object QuietController {
     val engaged = prefs.getBoolean(KEY_DND, false)
     val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
     val granted = runCatching { manager.isNotificationPolicyAccessGranted }.getOrDefault(false)
+    val allowStart = wanted && !engaged && granted && runCatching {
+      when (manager.currentInterruptionFilter) {
+        NotificationManager.INTERRUPTION_FILTER_ALL -> true
+        NotificationManager.INTERRUPTION_FILTER_PRIORITY -> PlanningController.planningActive(app)
+        else -> false
+      }
+    }.getOrDefault(false)
+    if (Build.VERSION.SDK_INT >= 29 && DayframeZenRule.requiresOwnedFocus(prefs, engaged)) {
+      if (granted && (engaged || allowStart)) {
+        val rule = DayframeZenRule(app, manager, DayframeZenRule.Kind.FOCUS)
+        rule.syncFocus(prefs, KEY_DND, app.getString(R.string.dayframe_routine_listener_name), wanted, allowStart)
+        if (engaged != prefs.getBoolean(KEY_DND, false)) {
+          log(app, System.currentTimeMillis(), if (engaged) "DND_OFF owned" else "DND_ON owned")
+        }
+      }
+      return
+    }
     if (wanted) {
-      if (!engaged && granted && manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL) {
+      if (allowStart) {
         applyQuietPolicy(app, manager, prefs)
         runCatching { manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY) }
           .onSuccess {
@@ -243,8 +261,7 @@ internal object QuietController {
       return
     }
     prefs.edit().putBoolean(KEY_DND, false).remove(KEY_RELEASE_BLOCKED).apply()
-    // From Android 15 (API 35) this only ends the mode this app started. Before that it is global, so it is
-    // skipped unless the phone is still in the state this app put it in.
+    // Target 36 gets its own implicit mode on Android 15+. Only API 24–28 still reach the global path.
     if (Build.VERSION.SDK_INT >= 35 || manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_PRIORITY) {
       runCatching { manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL) }
     }
@@ -258,8 +275,8 @@ internal object QuietController {
    * lights for what it holds back, which stays in the notification list. Channels that may pass Do Not Disturb (the
    * owner's own app exceptions, Dayframe's alerts) still do.
    *
-   * Before Android 15 this is the phone's own Do Not Disturb policy, so the owner's is saved first and put back when
-   * the stretch ends; from Android 15 it is the policy of Dayframe's own mode, and saving it does no harm.
+   * Only Android 9 still needs the global policy snapshot. API 29–34 use an explicit Focus rule,
+   * and Android 15+ exposes the app's own implicit mode here.
    */
   private fun applyQuietPolicy(app: Context, manager: NotificationManager, prefs: SharedPreferences) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return

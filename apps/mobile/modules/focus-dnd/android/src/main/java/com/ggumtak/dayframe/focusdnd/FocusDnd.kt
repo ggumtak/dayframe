@@ -45,7 +45,19 @@ internal object FocusDnd {
     val until = prefs.getLong(KEY_UNTIL, 0L)
     val engaged = prefs.getBoolean(KEY_ENGAGED, false)
     val manager = manager(app) ?: return
-    val granted = manager.isNotificationPolicyAccessGranted
+    val granted = runCatching { manager.isNotificationPolicyAccessGranted }.getOrDefault(false)
+    if (Build.VERSION.SDK_INT >= 29 && DayframeZenRule.requiresOwnedFocus(prefs, engaged)) {
+      val wanted = until > System.currentTimeMillis()
+      if (wanted) scheduleEnd(app, until) else cancelEnd(app)
+      if (granted) {
+        val rule = DayframeZenRule(app, manager, DayframeZenRule.Kind.TIMER)
+        val allowStart = wanted && !engaged && runCatching {
+          manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
+        }.getOrDefault(false)
+        rule.syncFocus(prefs, KEY_ENGAGED, app.applicationInfo.loadLabel(app.packageManager).toString(), wanted, allowStart)
+      }
+      return
+    }
 
     if (until > System.currentTimeMillis()) {
       // A Do Not Disturb the owner already had on is theirs: it is neither changed nor ended by a session.

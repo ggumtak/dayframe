@@ -2,6 +2,8 @@ import { type Href, router } from 'expo-router';
 import { type ReactNode, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
+import { confirmCopy } from '@/components/confirmCopy';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import {
   AppSwitch, Button, Card, Divider, Header, Icon, type IconName, IconButton, Row, safeBack, Screen, Segmented, Sheet, Txt,
 } from '@/components/ui';
@@ -288,21 +290,12 @@ export function ResetDefaults({ screen, items, isDefault, onReset }: {
       <Button
         label="기본값으로 되돌리기" kind="ghost" icon="rotate-ccw" disabled={isDefault}
         onPress={() => setConfirming(true)} />
-      <Sheet visible={confirming} onClose={() => setConfirming(false)} title={`${screen} 설정을 되돌릴까요?`}>
-        <Txt tone="muted" style={{ marginBottom: space.lg }}>
-          {items.join(', ')}만 기본값으로 돌아가요. 다른 화면의 설정은 그대로예요.
-        </Txt>
-        <View style={{ gap: space.sm }}>
-          <Button
-            label="되돌리기" kind="danger"
-            onPress={() => {
-              setConfirming(false);
-              haptic.success();
-              onReset();
-            }} />
-          <Button label="취소" kind="secondary" onPress={() => setConfirming(false)} />
-        </View>
-      </Sheet>
+      <ConfirmSheet visible={confirming} onClose={() => setConfirming(false)} title={`${screen} 설정을 되돌릴까요?`}
+        message={confirmCopy.reset} items={items} icon={null} confirmLabel="되돌리기"
+        onConfirm={() => {
+          haptic.success();
+          onReset();
+        }} />
     </>
   );
 }

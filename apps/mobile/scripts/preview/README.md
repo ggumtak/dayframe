@@ -16,6 +16,8 @@ node scripts/preview/run.mjs --skip-build --only today,task-detail
 node scripts/preview/run.mjs --out /tmp/shots
 node scripts/preview/run.mjs --shots scripts/preview/daily-ux-shots.mjs   # daily navigation, narrow screens, focus goals
 node scripts/preview/run.mjs --shots scripts/preview/progress-shots.mjs   # check-ins, planning, goals and reflection
+node scripts/preview/run.mjs --shots scripts/preview/planning-shots.mjs --out scripts/preview/out/planning/light  # 360dp, synthetic account and device grants
+node scripts/preview/run.mjs --skip-build --dark --shots scripts/preview/planning-shots.mjs --out scripts/preview/out/planning/dark
 node scripts/preview/run.mjs --shots scripts/preview/review-shots.mjs --only review-summary,review-summary-large  # 실수노트, long summary, 원문 and fix plan at normal and 320 dp large type
 node scripts/preview/run.mjs --shots scripts/preview/workout-shots.mjs  # 운동, eight tabs, timers, focused fields with simulated keyboard space
 node scripts/preview/run.mjs --shots scripts/preview/workout-batch1-shots.mjs --out scripts/preview/out/batch1/light  # swap, records, finish and rest at 320/360 dp, normal and double text

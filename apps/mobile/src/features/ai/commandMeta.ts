@@ -1,5 +1,6 @@
 // Safety classification, Korean display labels, and deletion permission copy for AI 자유 부탁 actions.
 // Pure: zero React Native imports so Node can test it directly.
+import { confirmCopy } from '../../components/confirmCopy.ts';
 import { WORKSPACE_LABELS } from './workspaceCommands.ts';
 import type { CommandAction, CommandActionKind } from './schemas.ts';
 
@@ -96,6 +97,7 @@ export interface DeleteConfirmLookup {
 export interface DeleteConfirmCopy {
   title: string;
   message: string;
+  items?: string[];
   confirmLabel: string;
 }
 
@@ -104,51 +106,58 @@ function nonNegativeInt(value: number | undefined): number {
   return Math.floor(value);
 }
 
-function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup): string {
-  if (action.operation) return '• ' + action.operation.title + ' — ' + action.operation.detail;
+interface DeleteLine {
+  label: string;
+  detail?: string;
+  warning?: string;
+}
+
+function formatDeleteLine(action: CommandAction, lookup: DeleteConfirmLookup, sameKind: boolean): DeleteLine {
+  if (action.operation) return { label: action.operation.title, detail: action.operation.detail };
   if (action.kind === 'delete_list') {
     const name = (action.projectId ? lookup.listName?.(action.projectId) : undefined) ?? '목록';
     const tasks = action.projectId ? nonNegativeInt(lookup.listTaskCount?.(action.projectId)) : 0;
     const sections = action.projectId ? nonNegativeInt(lookup.listSectionCount?.(action.projectId)) : 0;
-    let impact: string;
-    if (tasks > 0 && sections > 0) {
-      impact = `할 일 ${tasks}개와 섹션 ${sections}개가 함께 삭제되며 되돌릴 수 없습니다`;
-    } else if (tasks > 0) {
-      impact = `할 일 ${tasks}개가 함께 삭제되며 되돌릴 수 없습니다`;
-    } else if (sections > 0) {
-      impact = `섹션 ${sections}개가 함께 삭제되며 되돌릴 수 없습니다`;
-    } else {
-      impact = '되돌릴 수 없습니다';
-    }
-    return `• 목록 #${name} — ${impact}`;
+    return {
+      label: `목록 #${name}`,
+      detail: confirmCopy.listImpact(tasks, sections),
+      warning: confirmCopy.permanent,
+    };
   }
 
   if (action.kind === 'delete_habit') {
     const name = (action.habitId ? lookup.habitName?.(action.habitId) : undefined) ?? '습관';
-    return `• 습관 ‘${name}’ — 모든 기록이 사라지며 되돌릴 수 없습니다`;
+    const label = `습관 ‘${name}’`;
+    return sameKind ? { label, warning: confirmCopy.habitWarning }
+      : { label, detail: confirmCopy.habitImpact, warning: confirmCopy.permanent };
   }
 
   if (action.kind === 'delete_section') {
     const name = (action.sectionId ? lookup.sectionName?.(action.sectionId) : undefined) ?? '섹션';
-    return `• 섹션 ‘${name}’ — 할 일은 목록에 남고 섹션만 삭제되며 되돌릴 수 없습니다`;
+    const label = `섹션 ‘${name}’`;
+    return sameKind ? { label, warning: confirmCopy.sectionWarning }
+      : { label, detail: confirmCopy.sectionImpact, warning: confirmCopy.permanent };
   }
 
   if (action.kind === 'delete_tag') {
     const name = (action.tagId ? lookup.tagName?.(action.tagId) : undefined) ?? '태그';
-    return `• 태그 @${name} — 모든 할 일에서 빠지며 되돌릴 수 없습니다`;
+    const label = `태그 @${name}`;
+    return sameKind ? { label, warning: confirmCopy.tagWarning }
+      : { label, detail: confirmCopy.tagImpact, warning: confirmCopy.permanent };
   }
 
   if (action.kind === 'delete_rotation') {
     const name = (action.rotationId ? lookup.rotationName?.(action.rotationId) : undefined) ?? '교차 뽀모도로';
-    return `• ‘${name}’ 교차 뽀모도로 그룹이 삭제됩니다 (단독 적용 직후 실행 취소 가능)`;
+    return { label: `‘${name}’ 교차 뽀모도로`, detail: confirmCopy.rotationImpact };
   }
 
   const title = (action.taskId ? lookup.taskTitle?.(action.taskId) : undefined) ?? '할 일';
   const subtasks = action.taskId ? nonNegativeInt(lookup.taskSubtaskCount?.(action.taskId)) : 0;
-  const warning = action.taskId && lookup.completedTask?.(action.taskId) ? ' · 완료 기록 삭제는 되돌릴 수 없습니다' : '';
-  return (subtasks > 0
-    ? `• 할 일 ‘${title}’ — 하위 작업 ${subtasks}개도 함께 삭제됩니다`
-    : `• 할 일 ‘${title}’`) + warning;
+  return {
+    label: `할 일 ‘${title}’`,
+    detail: subtasks ? `하위 작업 ${subtasks}개도 함께 삭제됩니다` : undefined,
+    warning: action.taskId && lookup.completedTask?.(action.taskId) ? confirmCopy.completedWarning : undefined,
+  };
 }
 
 function singleDeleteTitle(action: CommandAction, lookup: DeleteConfirmLookup): string {
@@ -192,24 +201,35 @@ export function buildDeleteConfirmCopy(
     return { title: '변경을 적용할까요?', message: '', confirmLabel: '적용' };
   }
 
-  const lines = deletes.map((action) => formatDeleteLine(action, lookup));
+  const sameKind = deletes.every(action => action.kind === deletes[0].kind);
+  const lines = deletes.map(action => formatDeleteLine(action, lookup, sameKind));
   const mayLoseUndo = actions.length > 1 && actions.some(action =>
     isIrreversibleDeleteAction(action) || action.kind.endsWith('_focus') ||
     (action.kind === 'update_habit' && (action.habitCadence !== null || action.habitTarget !== null)) ||
     (action.kind === 'delete_task' && action.taskId && lookup.completedTask?.(action.taskId)));
-  const summary = otherCount > 0
-    ? `${lines.join('\n')}\n\n그 외 변경 ${otherCount}건도 함께 적용됩니다.`
-    : lines.join('\n');
-
-  const message = mayLoseUndo ? summary + '\n\n함께 적용하면 다른 변경도 실행 취소할 수 없을 수 있어요.' : summary;
+  // Compare fields, never delimiters inside user-entered names. Keep distinct impacts on their rows.
+  const commonWarning = lines.length > 1 && lines.every(row => row.warning === lines[0].warning) ? lines[0].warning : undefined;
+  const commonDetail = lines.length > 1 && lines.every(row => row.detail === lines[0].detail) ? lines[0].detail : undefined;
+  const items = lines.map(({ label, detail, warning }, index) => {
+    const impact = [!commonDetail && detail, !commonWarning && warning].filter(Boolean).join(' · ');
+    if (!impact) return label;
+    return label + (deletes[index].kind === 'delete_rotation' ? ' ' : ' — ') + impact;
+  });
+  const message = [
+    lines.length === 1 && '• ' + items[0],
+    [commonDetail, commonWarning].filter(Boolean).join(' · '),
+    otherCount > 0 && `그 외 변경 ${otherCount}건도 함께 적용됩니다.`,
+    mayLoseUndo && (otherCount > 0 || !commonWarning) && '함께 적용하면 다른 변경도 실행 취소할 수 없을 수 있어요.',
+  ].filter(Boolean).join('\n\n');
+  const body = lines.length === 1 ? { message } : { message, items };
   if (!otherCount && deletes.some(a => a.kind === 'merge_day_type')) {
-    return { title: '하루 유형을 변경할까요?', message, confirmLabel: '합치고 적용' };
+    return { title: '하루 유형을 변경할까요?', ...body, confirmLabel: '합치고 적용' };
   }
 
   if (deletes.length === 1 && otherCount === 0) {
     return {
       title: singleDeleteTitle(deletes[0], lookup),
-      message,
+      ...body,
       confirmLabel: '삭제',
     };
   }
@@ -217,7 +237,7 @@ export function buildDeleteConfirmCopy(
   if (deletes.length === 1) {
     return {
       title: '삭제를 포함한 변경을 적용할까요?',
-      message,
+      ...body,
       confirmLabel: '삭제하고 적용',
     };
   }
@@ -225,14 +245,14 @@ export function buildDeleteConfirmCopy(
   if (otherCount > 0) {
     return {
       title: `항목 ${deletes.length}개 삭제를 포함해 적용할까요?`,
-      message,
+      ...body,
       confirmLabel: '삭제하고 적용',
     };
   }
 
   return {
     title: `항목 ${deletes.length}개를 삭제할까요?`,
-    message,
+    ...body,
     confirmLabel: `${deletes.length}개 삭제`,
   };
 }

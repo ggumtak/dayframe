@@ -1,6 +1,9 @@
 {
   "platforms": ["android"],
   "android": {
-    "modules": ["com.ggumtak.dayframe.focusguard.FocusGuardModule"]
+    "modules": [
+      "com.ggumtak.dayframe.focusguard.FocusGuardModule",
+      "com.ggumtak.dayframe.focusguard.PlanningModule"
+    ]
   }
 }

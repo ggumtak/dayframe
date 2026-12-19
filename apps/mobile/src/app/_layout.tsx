@@ -68,6 +68,8 @@ function Routes({ signedIn }: { signedIn: boolean }) {
     <Stack screenOptions={screenOptions}>
       <Stack.Protected guard={signedIn}>
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="morning-plan" />
+        <Stack.Screen name="settings/planning" />
         <Stack.Screen name="bucket-list" />
         <Stack.Screen name="skin" />
         <Stack.Screen name="task/[id]" />

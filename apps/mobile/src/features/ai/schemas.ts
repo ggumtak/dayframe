@@ -10,6 +10,7 @@ import { MAX_MISTAKE_SUMMARY_CHARS } from '../diary/model.ts';
 import { MAX_POMODORO_SUBJECTS, normalizePomodoro, type PomodoroStep, type PomodoroSubject } from '../routineRun/durations.ts';
 import type { RotationRepeatMode } from '../routineRun/rotationsModel.ts';
 import { COMPLETION_EFFECTS } from '../settings/prefs.ts';
+import { planningKeys, validCutoff } from '../planning/assistant.ts';
 import { LIST_COLORS, type ListColorId } from '../tasks/listColors.ts';
 import { canFollowTask, type TaskLink } from '../tasks/taskChain.ts';
 import { parseWorkspaceOperation, type Workspace, WORKSPACE_KINDS, type WorkspaceOperation } from './workspaceCommands.ts';
@@ -267,6 +268,7 @@ export const AI_SETTING_KEYS = [
   'density',
   'completion_effect',
   // Time & Today
+  ...planningKeys,
   'day_start_hour',
   'start_of_week',
   'time_format',
@@ -1195,6 +1197,12 @@ function parseSettingValue(key: AiSettingKey, value: unknown, allowedListNames: 
       return parseSettingEnum(value, SETTING_DENSITIES);
     case 'day_start_hour':
       return parseSettingIntString(value, 0, 5);
+    case 'planning_enabled':
+    case 'planning_open_on_boot':
+    case 'planning_quiet_until_done':
+      return parseSettingBoolString(value);
+    case 'planning_cutoff_minutes':
+      return parseSettingIntString(value, 1, 1439);
     case 'start_of_week':
       return parseSettingEnum(value, SETTING_START_OF_WEEK);
     case 'time_format':
@@ -1620,6 +1628,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       && (WORKSPACE_KINDS as readonly string[]).includes(kind)) {
       const operation = parseWorkspaceOperation(kind, input.targetId, input.scalars, context.workspace, todayIso);
       if (!operation) continue;
+      if (kind === 'complete_planning' && actions.some(a => a.kind === kind)) continue;
       // Only one foreground destination and one live timer transition make sense per request.
       const destination = (key: string) => key.startsWith('open_') || key === 'search_tasks';
       if (actions.some(a => a.operation && ((destination(kind) && destination(a.kind))
@@ -2152,6 +2161,12 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       if (!settingKey) continue;
       const settingValue = parseSettingValue(settingKey, getRaw('setting_value'), allowedListNames);
       if (settingValue === null) continue;
+      if (settingKey.startsWith('planning_')) {
+        const planning = context.workspace?.planning;
+        if (!planning || input.targetId || input.hasUnknownParam || input.nonEmptyKeys.size !== 2 ||
+          actions.some(a => a.settingKey === settingKey)) continue;
+        if (settingKey === 'planning_cutoff_minutes' && !validCutoff(Number(settingValue), planning.hour)) continue;
+      }
       actions.push({ ...base, settingKey, settingValue });
     } else if (kind === 'add_rotation') {
       const rotationName = cleanText(getRaw('rotation_name') ?? getRaw('title'), 60);
