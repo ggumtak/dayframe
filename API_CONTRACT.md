@@ -106,7 +106,7 @@ The `url` has the form `https://<ref>.functions.supabase.co/api/mcp/<token>` on 
 | `add_habit`, `log_habit` | Create a habit or set, skip, freeze or clear a day's entry. `{habit_id,status:"clear",date?}` defaults to today in the habit timezone and returns `{habit,date,status:"cleared"}` |
 | `remove_habit` | `{habit_id,mode:"archive"}` retains history. Mode `"delete"` permanently removes the habit and its logs. No undo |
 | `edit_item` | Give `area` (projects, sections, tags) and `name` to create, adding `project_id` for a new section. Rename with `id`, `name` and `expected` (exact old name). For habits, supply `area:"habits"` and the same rename inputs, or `id`, `archive` and `expected` (exact `archived_at` from the get_day_types habit directory, null to archive an active habit). With personal permission, move an active habit using only `area:"habits"`, `id` and `position` (`"top"`, `"bottom"`, `{"before":"<active habit id>"}` or `{"after":"<active habit id>"}`). |
-| `list_history` | `area` is focus, completed (tasks), completions (occurrences) or habit (requires `habit_id`). Optional nonnegative `offset`, 50 per page |
+| `list_history` | `area` is focus, completed (tasks), completions (occurrences), habit (requires `habit_id`) or reading (personal permission). Optional nonnegative `offset`, 50 per page |
 | `get_day_types`, `merge_day_type`, `delete_day_type` | Inspect assignments or remove one source with recovery |
 | `get_personal_record`, `set_weekly_memo` | Permission required. Read one supported page or save one Saturday memo |
 | `get_skincare_routine`, `set_skincare_routine` | Read the document and today's checks, or save the document or one section against its revision |
@@ -143,6 +143,25 @@ Only the signed-in owner can use the app's `dayframe_personal_access({connection
 `get_personal_record({area,date?})` returns `{area,date?,revision,value}` from the synchronized account. Missing rows have revision zero and null value. Omit the date for mistakes, insights, bucket and practices. Supply YYYY-MM-DD for thought, weekly_memo (Saturday), practice_day, practice_week (week start), skin_checks or workout_month (any date in the UTC month). No arbitrary record keys, live workout, recovery pages or 우정잉 일기.
 
 `set_weekly_memo({date,revision,content})` returns `{date,revision}`. Supply the Saturday, current revision and complete nonblank replacement up to 4,000 UTF-16 units. The shared reader rejects lossy writes. The owner RPC `dayframe_save_weekly_memo({record_name,expected,memo})` returns the incremented revision only to the winning writer. A stale revision returns 409 even if the content matches. The previous text stays in v1 `otherTexts` under 다른 기록. A stale write requires a new read. The app requires an untruncated 주간 메모 attachment for that request, the same Saturday as `target_id`, and one `diary_content` parameter. Review it separately before saving.
+
+### Reading over MCP
+
+All three calls use `area:"reading"` and require personal permission. Only synchronized reading records are visible. Removed books, deleted marks, competing copies and practice notes are excluded. A page with conflicting copies is read-only until reviewed on the phone.
+
+- `get_personal_record` without a date returns the owner's logical `date`, this month's plan row `revision` (zero if inherited or absent), `nextOffset` and `value`. The value includes the shared daily summary, `month`, `nextMonth`, `nextRevision`, an optional `scheduledTarget`, a fresh `newBookId` and up to 50 books with their own revisions. Use `offset` to continue. Pass `book_id` alone to read one book, including an older finish.
+- `list_history` returns `{items,nextOffset}` newest first. Optional `date` selects one logical day, `book_id` selects one reading, and `offset` continues the list. A finish without a bookmark adds zero pages.
+- `edit_item` takes one explicitly requested `action` and the target row's exact `revision`. After any conflict or uncertain response, read again and reconcile. Each successful save advances one row by one revision. The server verifies the operation stamp and entire saved payload, including when the exchange page omits the key.
+
+| Reading action | Arguments in addition to area, action and revision |
+| --- | --- |
+| `set_goal` | `date` equal to `month` or `nextMonth` (YYYY-MM-01), and `target_books` (1–50, null stops) and/or `minimum_pages` (1–50) |
+| `reorder` | `date` equal to `month`, and `ordered_ids` containing every queued or reading book once |
+| `add_book` | `id` equal to the supplied `newBookId`, revision 0 and `title`. A reread gets a new ID. Optional fields match `update_book` |
+| `update_book` | Book `id` and changed fields among `title`, `author`, `publisher`, `isbn`, `initial_page`, `started_on`, `total_pages`. A positive total requires `pages_confirmed:true` and an owner-provided or verified edition count. Leave unknown totals blank on creation or clear with null |
+| `log`, `finish` | Book `id`, logical `date` and one of `through_page` (absolute bookmark or correction), `pages` (additional), `percent` (known total only). Only an explicit finish can omit the bookmark |
+| `pause`, `resume`, `reopen` | Book `id` |
+
+For a partial first month, pass `target_books` on the overview to request `suggestedFirstMonth`. If accepted and no next target is scheduled, save the regular target with `nextMonth` and `nextRevision`, reread, then set this month's suggested target. These are independent saves. Report either successful change if the other fails.
 
 ### Workout routines
 

@@ -3,7 +3,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { ids, TIME_ZONE, USER_ID } from './fixtures.mjs';
 
-import { rpc, largeText, offline } from './record-preview.mjs';
+import { rpc, largeText, offline, releases } from './record-preview.mjs';
 
 const now = Temporal.Now.zonedDateTimeISO(TIME_ZONE);
 const today = now.toPlainDate();
@@ -48,14 +48,15 @@ function data(n, options = {}) {
 }
 
 function shot(name, storage, steps, extras = {}) {
-  return { name, path: '/growth', viewport: phone, deviceScaleFactor: 1, storage, steps, initScript: rpc, ...extras };
+  return { name, path: '/growth', viewport: phone, deviceScaleFactor: 1, storage, steps, ...extras,
+    initScript: (extras.initScript ?? rpc) + '\n' + releases };
 }
 const create = [fill('연습 이름', '수필 읽기'), tap('연습 만들기'), { expectText: '첫 기록 남기기' }];
 const first = [tap('첫 기록 남기기'), fill('오늘 한 일', '한 챕터 읽기'), tap('저장'), { expectText: '연습 1회' }];
 export default [
   shot('empty', keys),
   shot('first', keys, [...create, { snap: 'saved' }, ...first, { wait: 3800 }]),
-  shot('chips', keys, [tap('독서'), tap('연습 만들기'), { expectText: '첫 기록 남기기' }]),
+  shot('chips', keys, [tap('영어'), tap('연습 만들기'), { expectText: '첫 기록 남기기' }]),
   ...[1, 5, 20, 100, 300, 1000].map(n => shot('branch-' + n, data(n))),
   shot('return', data(20, { gap: 21, weekly: 'old' }), [{ snap: 'home' }, tap('이어서 연습하기'), { snap: 'resume' }, tap('시간 없이 기록하기')]),
   shot('year', data(100, { year: true, weekly: true }), [{ snap: 'home' }, { scroll: 800 }]),

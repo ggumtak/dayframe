@@ -2,6 +2,8 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
+import { readingKey, readReading } from "../packages/shared/reading.ts";
+import { book, mark, plan } from "./readingFixtures.ts";
 
 const db = new PGlite();
 const alice = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -362,6 +364,29 @@ test("an offline completion keeps its own time, kept between 30 days ago and now
     [id, rev, new Date(twoDaysAgo.getTime() - 60_000).toISOString(), twoDaysAgo.toISOString()]), { code: "23514" });
   await db.query("select complete_task($1,gen_random_uuid(),$2,$3,$4)",
     [id, rev, new Date(twoDaysAgo.getTime() + 86_400_000).toISOString(), twoDaysAgo.toISOString()]);
+});
+
+test("reading books and goals round-trip through the unmodified owner-only account exchange", async () => {
+  const first = book(), goal = plan(3), logged = mark(first, "2028-04-02", 19);
+  const key = readingKey(first);
+  const exchange = async (changes: object[], known = {}) => (await db.query<{
+    record_key: string; revision: number; payload: unknown;
+  }>("select record_key, revision::integer, payload from dayframe_exchange_records($1, $2) order by record_key",
+    [JSON.stringify(known), JSON.stringify(changes)])).rows;
+  await db.exec("begin");
+  try {
+    await as("authenticated", alice);
+    const saved = await exchange([first, goal].map(value => ({ key: readingKey(value), revision: 0, value })));
+    assert.deepEqual(saved.map(r => readReading(r.record_key, r.payload)), [first, goal]);
+    const known = Object.fromEntries(saved.map(r => [r.record_key, r.revision]));
+    const changed = await exchange([{ key, revision: 1, value: logged }], known);
+    assert.deepEqual(changed, [{ record_key: key, revision: 2, payload: logged }]);
+    assert.deepEqual(await exchange([{ key, revision: 1, value: first }], known), changed);
+    await as("authenticated", bob);
+    assert.deepEqual(await exchange([]), []);
+  } finally {
+    await db.exec("rollback");
+  }
 });
 
 test("피부 document and daily checks use the existing owner-only revision exchange", async () => {

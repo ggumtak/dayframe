@@ -35,6 +35,7 @@ import {
   useScreenContext, useScreenFocused, useTaskShortcuts,
 } from '@/features/keyboard';
 import { useQuickAdd } from '@/features/quick-add/QuickAdd';
+import { TodayPlans } from '@/features/reading/TodayPlans';
 import { RoutineBar } from '@/features/routineRun/RoutineBar';
 import { useRoutineRun } from '@/features/routineRun/run';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -810,6 +811,7 @@ export default function Today() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: selecting ? 180 : space.xl, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} enabled={scrollEnabled} tintColor={colors.accent} colors={[colors.accent]} />}>
+        {isToday && !selecting ? <TodayPlans day={todayIso} /> : null}
         {isError && tasks.length === 0 ? (
           <EmptyState
             icon="cloud-off" title="불러오지 못했습니다" message="인터넷 연결을 확인한 뒤 다시 시도해 주세요."

@@ -9,6 +9,7 @@ import { isGrowthKey, readPage } from '../growth/model.ts';
 import { exportPages, importPage, type Book } from '../growth/state.ts';
 import { parseInsights } from '../insights/model.ts';
 import { isPlanningKey, readPlanning } from '../planning/state.ts';
+import { isReadingKey, readReading } from '../reading/state.ts';
 import { cleanReminder } from '../reminders/lead.ts';
 import { isReminderTime } from '../reminders/plan.ts';
 import { normalizeDurations, normalizePomodoro } from '../routineRun/durations.ts';
@@ -222,6 +223,10 @@ export function sanitizeDevice(device: Device): Device {
       kept[key] = JSON.stringify(readPlanning(key, JSON.parse(raw)));
       continue;
     }
+    if (isReadingKey(key)) {
+      kept[key] = JSON.stringify(readReading(key, JSON.parse(raw)));
+      continue;
+    }
     if (isProgramBackupKey(key)) continue;
     if (isWorkoutKey(key)) {
       kept[key] = JSON.stringify(readWorkout(key, JSON.parse(raw)));
@@ -346,7 +351,7 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     }
   }
   for (const [key, raw] of Object.entries(clean)) {
-    if (isPlanningKey(key)) {
+    if (isPlanningKey(key) || isReadingKey(key)) {
       if (!Object.hasOwn(current, key)) writes[key] = raw;
       continue;
     }

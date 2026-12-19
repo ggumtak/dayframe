@@ -8,6 +8,8 @@ import { parseTask } from "./parser.ts";
 import { isPlanningArea, planningAreas, planningRecord } from "./planning.ts";
 import { instantOn, InvalidSchedule } from "./schedule.ts";
 import { getWorkoutRoutines, InvalidWorkout, setWorkoutRoutines, workoutSchema } from "./workout.ts";
+import { readingDay } from "../../../packages/shared/readingMonth.ts";
+import { editReading, getReading, readingEditProperties, readingHistory } from "./reading.ts";
 import { programAreas, ProgramFailure, programViewSchema, readProgram, readProgramRecord } from "./workoutProgram.ts";
 
 /**
@@ -31,7 +33,9 @@ const INSTRUCTIONS = "Dayframe is the user's one and only to-do list, schedule a
   + "In Dayframe a user's list of tasks is called 목록 (a project in the API). Dates and times are in the user's own time zone. "
   + "Call list_tasks or list_habits to get IDs before changing anything. add_task takes the user's words as they are, "
   + "in Korean or English, for example \"내일 저녁 7시 운동 매주 월수금 #건강 @외출 p1\". Delete tasks or habits permanently only on explicit request. These deletions cannot be undone. Report any recovery warning. "
-  + "Use list_history for focus, completions or logs. Use list_projects before edit_item, get_day_types for archived habit IDs. "
+  + "Use list_history for focus, completions or logs. Use list_projects for project, tag or section edits, get_day_types for archived habit IDs. "
+  + "For 독서 계획, read get_personal_record area reading first. Use list_history area reading for logs. Only on explicit request use edit_item area reading. "
+  + "Keep reading separate from tasks, habits and practice notes. Never guess page counts, book IDs or finishes. Ask if an edition or bookmark is ambiguous. "
   + "For 하루 유형 read get_day_types first. Use active IDs, never infer links from names. Separate archived and orphaned links. "
   + "On explicit request only, merge_day_type moves all links and removes the source. delete_day_type requires zero uses. "
   + "Report names and counts and mention 습관 → 하루 유형 관리 for recovery. Refresh revisions before every change.";
@@ -516,6 +520,14 @@ async function moveHabit(api: Context, id: string, position: unknown) {
   });
 }
 
+async function readingToday(api: Context, args: Json, run: typeof getReading | typeof editReading) {
+  const zone = await api.timezone();
+  return api.records(async db => {
+    const start = await dayStart(db);
+    return run(db, args, readingDay(Temporal.Now.zonedDateTimeISO(zone), start));
+  });
+}
+
 export const tools: Tool[] = [
   {
     name: "get_personal_record", title: "개인 기록 읽기", annotations: read,
@@ -524,14 +536,17 @@ export const tools: Tool[] = [
       + "Supply YYYY-MM-DD for thought, weekly_memo (Saturday), practice_day, practice_week (week key), skin_checks, workout_month or workout_memos (any date in the UTC month). "
       + "workout_memos lists each performed slot with started_at, name and 한 줄 메모. Check the adjacent UTC month at a local month boundary. No hidden diary or drafts. "
       + "workout_program gives four weeks of plans and saved sets for program_id (default active), block 1–3 (default current), optional exact exercise name and offset. Follow next_offset. "
-      + "workout_sets takes a UTC month date for regular sets. workout_readiness requires a local date. workout_1rm takes no date.",
-    inputSchema: object({ area: { type: "string", enum: [...areas, ...programAreas, ...planningAreas] }, date: line,
+      + "workout_sets takes a UTC month date for regular sets. workout_readiness requires a local date. workout_1rm takes no date. "
+      + "For reading (독서), omit date. Returns today's combined pace, monthly goal, active and paused books, this month's finishes and per-record revisions. "
+      + "Follow nextOffset with offset. Optional target_books previews a first-month suggestion. Or pass book_id alone for one book.",
+    inputSchema: object({ area: { type: "string", enum: [...areas, ...programAreas, "reading", ...planningAreas] }, date: line,
       program_id: line, block: { type: "integer", minimum: 1, maximum: 3 }, name: line,
-      offset: { type: "integer", minimum: 0 } }, ["area"]),
+      book_id: line, offset: { type: "integer", minimum: 0 }, target_books: { type: "integer", minimum: 1, maximum: 50 } }, ["area"]),
     async run(api, args) {
       if (isPlanningArea(args.area)) return planning(api, args, false);
       requirePersonal(api);
       if (programAreas.some(area => area === args.area)) return api.records(db => readProgramRecord(db, args));
+      if (args.area === "reading") return readingToday(api, args, getReading);
       if (Object.keys(args).some(k => !["area", "date"].includes(k)) || !areas.includes(args.area as Area)
         || ("date" in args && typeof args.date !== "string")) throw new ToolFailure("Invalid area or date");
       const area = args.area as Area, date = args.date as string | undefined;
@@ -569,10 +584,16 @@ export const tools: Tool[] = [
   },
   {
     name: "list_history", title: "기록 조회", annotations: read,
-    description: "Page through focus sessions, task completions (including repeat occurrences), completed tasks, or logs for one habit. Follow nextOffset with offset.",
-    inputSchema: object({ area: { type: "string", enum: ["focus", "completions", "completed", "habit"] }, habit_id: habitId,
+    description: "Page through focus sessions, task completions (including repeat occurrences), completed tasks, or logs for one habit. Follow nextOffset with offset. "
+      + "Reading logs and finishes require personal permission. For reading only, filter by optional book_id and/or exact logical date YYYY-MM-DD.",
+    inputSchema: object({ area: { type: "string", enum: ["focus", "completions", "completed", "habit", "reading"] },
+      habit_id: habitId, book_id: line, date: line,
       offset: { type: "integer", minimum: 0 } }, ["area"]),
     async run(api, args) {
+      if (args.area === "reading") {
+        requirePersonal(api);
+        return api.records(db => readingHistory(db, args));
+      }
       const offset = args.offset ?? 0;
       if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0
         || Object.keys(args).some(k => !["area", "offset", "habit_id"].includes(k))
@@ -906,8 +927,13 @@ export const tools: Tool[] = [
   {
     name: "edit_item", title: "목록·섹션·태그·습관 관리", annotations: write,
     description: "Create or rename one project, tag or section (project_id on section creation only). Supply id for rename. For habits, supply id and name, archive true/false, or position (top, bottom, {before: habit_id} or {after: habit_id}, active habits only, personal permission required). Use add_habit for new habits. Supply expected for rename (exact current name) or archive/restore (archived_at from get_day_types, null if active). "
-      + "Planning requires personal permission and revision from get_personal_record. For planning_settings patch enabled, open_on_boot, quiet_until_done or cutoff_minutes (local minutes after midnight, after day start within 12h). For planning_day supply current logical date and status. No device permissions or direct DND control.",
-    inputSchema: object({ area: { type: "string", enum: ["projects", "sections", "tags", "habits", ...planningAreas] },
+      + "Planning requires personal permission and revision from get_personal_record. For planning_settings patch enabled, open_on_boot, quiet_until_done or cutoff_minutes (local minutes after midnight, after day start within 12h). For planning_day supply current logical date and status. No device permissions or direct DND control. "
+      + "For reading only, personal permission and explicit request required. Use action and revision from a fresh get_personal_record. "
+      + "set_goal: date=month, target_books (null stops) and/or minimum_pages. For an approved prorated start, save the regular target first with date=nextMonth and revision=nextRevision if unscheduled, then reread and save the original suggestedFirstMonth for month. Report partial saves. "
+      + "reorder: date=month and ordered_ids of all active books. add_book: id=newBookId, revision=0, title, optional author, publisher, isbn, initial_page, started_on. "
+      + "Other book actions require id and that book's revision. update_book changes supplied fields. Only add/update may set verified total_pages with pages_confirmed=true. "
+      + "log: logical date and one of through_page (absolute, also for corrections), pages (additional), percent (known total). finish: date and optional bookmark. Also pause, resume or reopen. Never retry a conflict blindly.",
+    inputSchema: object({ ...readingEditProperties, area: { type: "string", enum: ["projects", "sections", "tags", "habits", "reading", ...planningAreas] },
       revision: { type: "integer", minimum: 0 }, date: line, status: { type: "string", enum: ["done", "skipped"] },
       enabled: { type: "boolean" }, open_on_boot: { type: "boolean" }, quiet_until_done: { type: "boolean" },
       cutoff_minutes: { type: "integer", minimum: 1, maximum: 1439 },
@@ -917,6 +943,10 @@ export const tools: Tool[] = [
     async run(api, args) {
       const { area, archive } = args;
       if (isPlanningArea(area)) return planning(api, args, true);
+      if (area === "reading") {
+        requirePersonal(api);
+        return readingToday(api, args, editReading);
+      }
       if (typeof area !== "string" || !["projects", "sections", "tags", "habits"].includes(area)) throw new ToolFailure("Invalid area");
       const id = "id" in args ? identifier(args.id, "id") : undefined;
       if ("position" in args) {

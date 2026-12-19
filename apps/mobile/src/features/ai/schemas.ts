@@ -14,6 +14,7 @@ import { planningKeys, validCutoff } from '../planning/assistant.ts';
 import { LIST_COLORS, type ListColorId } from '../tasks/listColors.ts';
 import { canFollowTask, type TaskLink } from '../tasks/taskChain.ts';
 import { parseWorkspaceOperation, type Workspace, WORKSPACE_KINDS, type WorkspaceOperation } from './workspaceCommands.ts';
+import { isReadingKind, READING_PARAMS } from '../reading/assistant.ts';
 import { programParams } from './programWriting.ts';
 import { formatHHMM, parseHHMM, parseIsoDate } from './time.ts';
 
@@ -308,6 +309,7 @@ export const AI_SETTING_KEYS = [
 export type AiSettingKey = typeof AI_SETTING_KEYS[number];
 
 export const COMMAND_PARAM_KEYS = [
+  ...READING_PARAMS,
   ...programParams,
   'title',
   'parent_task_id',
@@ -1613,6 +1615,8 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
   for (const item of raw.actions) {
     if (!isRecord(item) || !isCommandKind(item.kind)) continue;
     const { kind } = item;
+    // A reading attachment cannot turn a quota into tasks, habits or unrelated writes.
+    if (context.workspace?.attachment?.reading && !isReadingKind(kind) && kind !== 'open_screen') continue;
     // Never copy an attached program into an unrelated action or its history.
     if (context.workspace?.attachment?.program && (kind !== 'set_workout_program' || raw.actions.length !== 1)) continue;
     if (kind === 'set_workout_program' && (!Array.isArray(item.params) ||

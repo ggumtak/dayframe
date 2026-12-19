@@ -11,6 +11,7 @@ import { finishPlanning, type PlanningOutcome } from '@/features/planning/native
 import { reviewTasks } from '@/features/planning/review';
 import { usePlanning } from '@/features/planning/usePlanning';
 import { usePlanningDevice } from '@/features/planning/usePlanningDevice';
+import { TodayPlans } from '@/features/reading/TodayPlans';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { MAX_MIT_COUNT } from '@/features/tasks/mit';
 import { useDailyFocus } from '@/features/tasks/mitStore';
@@ -118,7 +119,8 @@ function Review({ date }: { date: string }) {
         {overdue.length ? <Chip label={copy.planningTriage} icon="arrow-right" onPress={() => setTriage(true)} /> : null}
       </View>
     </Card>
-    {/* 2b — Today's plans. Insert reading pages and workout program day rows here when those features land. */}
+    {/* 2b — Today's plans. */}
+    <TodayPlans day={date} />
     <Card style={styles.card}>
       <View style={styles.row}>
         <Txt variant="bodyStrong">{copy.planningSchedule}</Txt>

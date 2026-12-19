@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useRef, useState } from 'react';
+import { type Ref, useImperativeHandle, useRef, useState } from 'react';
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View, useWindowDimensions } from 'react-native';
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
@@ -19,6 +19,7 @@ import { PracticeTimer, SessionEditor } from '@/features/growth/SessionEditor';
 import { useGrowth } from '@/features/growth/useGrowth';
 import { CalendarPicker, WeekCard, type WeekDraft, WeekEditor, WeekHistory } from '@/features/growth/Week';
 import { useScreenContext, useScreenFocused } from '@/features/keyboard';
+import { PlansSection } from '@/features/reading/PlansSection';
 import { TAB_LABELS } from '@/features/settings/tabBar';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -51,23 +52,38 @@ function Growth({ owner }: { owner: string }) {
   const { wishes, error } = useWishes(owner);
   const params = useLocalSearchParams<{ practice?: string; wish?: string; entry?: string; at?: string }>();
   const ready = !params.wish || !!wishes || error;
+  const { colors } = useTheme();
+  const scroll = useRef<ScrollViewInstance>(null);
+  const practice = useRef<{ create(): void }>(null);
+  useTabScrollTop('growth', scroll);
   return (
     <Screen maxWidth={1024}>
-      {log && ready ? <Home key={params.at} owner={owner} log={log} wishes={wishes}
-        practiceId={params.practice} wishId={params.wish} entryId={params.entry} /> : <>
-        <Header title={TAB_LABELS.growth} />
-        {failed ? <Card style={{ margin: CARD_INSET, gap: space.md }}>
-          <Txt accessibilityRole="alert">연습 기록을 열 수 없어요.</Txt>
-          <Button label="다시 시도" onPress={retry} kind="secondary" />
-        </Card> : <Loading />}
-      </>}
+      <Header title={TAB_LABELS.growth} right={<View style={styles.row}>
+        {ready && log?.practices.length ? <IconButton label="새 연습" name="plus" color={colors.textMuted}
+          onPress={() => practice.current?.create()} /> : null}
+        <AssistantButton />
+        <IconButton label="설정" name="settings" color={colors.textMuted} onPress={() => router.push('/settings')} />
+      </View>} />
+      <ScreenKeyboardAvoid style={styles.flex}>
+        <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={local.scroll}>
+          <PlansSection owner={owner} />
+          {log && ready ? <PracticeSection key={params.at} owner={owner} log={log} wishes={wishes}
+            actions={practice} onPick={() => scroll.current?.scrollTo({ y: 0, animated: false })}
+            practiceId={params.practice} wishId={params.wish} entryId={params.entry} /> :
+            failed ? <Card style={{ gap: space.md }}>
+              <Txt accessibilityRole="alert">연습 기록을 열 수 없어요.</Txt>
+              <Button label="다시 시도" onPress={retry} kind="secondary" />
+            </Card> : <Loading />}
+        </ScrollView>
+      </ScreenKeyboardAvoid>
     </Screen>
   );
 }
 
 // Treat a new link as a fresh visit. Later syncs and edits must never reopen a sheet.
-function Home({ owner, log, wishes, practiceId, wishId, entryId }: {
+function PracticeSection({ owner, log, wishes, practiceId, wishId, entryId, actions, onPick }: {
   owner: string; log: Journal; wishes?: BucketWish[]; practiceId?: string; wishId?: string; entryId?: string;
+  actions: Ref<{ create(): void }>; onPick: () => void;
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -78,8 +94,6 @@ function Home({ owner, log, wishes, practiceId, wishId, entryId }: {
   const week = currentWeek(log.weeks, today, anchor);
   const linked = wishId ? log.practices.find(v => v.wishId === wishId) : practiceId ? log.byId.get(practiceId) : undefined;
   const wish = wishId ? wishes?.find(v => v.id === wishId) : undefined;
-  const scroll = useRef<ScrollViewInstance>(null);
-  useTabScrollTop('growth', scroll);
   const [selected, select] = useState(linked?.id ?? log.practices[0]?.id);
   const [panel, show] = useState<Panel | undefined>(() => {
     if (!linked && wish && log.practices.length) return { kind: 'new', wish };
@@ -87,6 +101,7 @@ function Home({ owner, log, wishes, practiceId, wishId, entryId }: {
     return initial ? { kind: 'entry', initial } : undefined;
   });
   const [choice, compare] = useState<[string, string]>();
+  useImperativeHandle(actions, () => ({ create: () => show({ kind: 'new' }) }), []);
   const [missing, setMissing] = useState(!!(practiceId || wishId) && !linked && !wish);
   const close = () => show(undefined);
   function pick(id: string) {
@@ -94,7 +109,7 @@ function Home({ owner, log, wishes, practiceId, wishId, entryId }: {
     compare(undefined);
     close();
     setMissing(false);
-    scroll.current?.scrollTo({ y: 0, animated: false });
+    onPick();
   }
 
   const p = (selected && log.byId.get(selected)) || log.practices[0];
@@ -114,13 +129,6 @@ function Home({ owner, log, wishes, practiceId, wishId, entryId }: {
   const placement = panel?.kind === 'schedule' ? log.weeks.find(v => v.id === panel.item.id) : undefined;
   const schedule = (item: Commitment) => show({ kind: 'schedule', item });
   const props = { owner, today, close, practice: p };
-  const header = (
-    <Header title={TAB_LABELS.growth} right={<View style={styles.row}>
-      {p ? <IconButton label="새 연습" name="plus" color={colors.textMuted} onPress={() => show({ kind: 'new' })} /> : null}
-      <AssistantButton />
-      <IconButton label="설정" name="settings" color={colors.textMuted} onPress={() => router.push('/settings')} />
-    </View>} />
-  );
   const hero = p && (
     <Card style={local.hero}>
       <View style={styles.row}>
@@ -164,30 +172,25 @@ function Home({ owner, log, wishes, practiceId, wishId, entryId }: {
   );
   return (
     <>
-      {header}
-      <ScreenKeyboardAvoid style={styles.flex}>
-        <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={local.scroll}>
-          {missing ? <Txt tone="muted">연결을 확인할 수 없어요.</Txt> : null}
-          {!p ? (
-            <Card style={local.welcome}>
-              <Branch count={0} />
-              <Txt variant="heading" style={styles.center}>뭘 키워 볼까요?</Txt>
-              <NewPractice owner={owner} wish={wish} onDone={pick} />
-            </Card>
-          ) : (
-            <View style={wide ? local.columns : local.stack}>
-              {wide ? <View style={styles.flex}>{hero}</View> : hero}
-              <View style={[local.stack, wide && styles.flex]}>
-                {(!p.state || week) ? <WeekCard key={week?.id ?? anchor} owner={owner} practice={p} log={log} anchor={anchor} item={week}
-                  edit={weekly} schedule={schedule} history={() => show({ kind: 'weeks' })} select={pick} /> : null}
-                {pair.length === 2 ? <Evidence custom={!!choice} reset={() => compare(undefined)} rows={pair} open={open} history={() => show({ kind: 'history' })}
-                  choose={side => show({ kind: 'compare', side })} /> : null}
-                {p.wishId || p.link ? <Connections practice={p} wishes={wishes} edit={() => show({ kind: 'edit', initial: p })} /> : null}
-              </View>
-            </View>
-          )}
-        </ScrollView>
-      </ScreenKeyboardAvoid>
+      {missing ? <Txt tone="muted">연결을 확인할 수 없어요.</Txt> : null}
+      {!p ? (
+        <Card style={local.welcome}>
+          <Branch count={0} />
+          <Txt variant="heading" style={styles.center}>뭘 키워 볼까요?</Txt>
+          <NewPractice owner={owner} wish={wish} onDone={pick} />
+        </Card>
+      ) : (
+        <View style={wide ? local.columns : local.stack}>
+          {wide ? <View style={styles.flex}>{hero}</View> : hero}
+          <View style={[local.stack, wide && styles.flex]}>
+            {(!p.state || week) ? <WeekCard key={week?.id ?? anchor} owner={owner} practice={p} log={log} anchor={anchor} item={week}
+              edit={weekly} schedule={schedule} history={() => show({ kind: 'weeks' })} select={pick} /> : null}
+            {pair.length === 2 ? <Evidence custom={!!choice} reset={() => compare(undefined)} rows={pair} open={open} history={() => show({ kind: 'history' })}
+              choose={side => show({ kind: 'compare', side })} /> : null}
+            {p.wishId || p.link ? <Connections practice={p} wishes={wishes} edit={() => show({ kind: 'edit', initial: p })} /> : null}
+          </View>
+        </View>
+      )}
       <Sheet visible={!!panel} title={panel?.kind === 'entry' && panel.initial ? '연습 기록' : panel ? titles[panel.kind] : ''} onClose={close}>
         <ScrollView key={panel?.kind} keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}
           contentContainerStyle={{ paddingBottom: space.sm }}>

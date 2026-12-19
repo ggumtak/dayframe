@@ -1,0 +1,58 @@
+import { onlineManager } from '@tanstack/react-query';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Pressable, View } from 'react-native';
+
+import { Icon, ProgressBar, Txt } from '@/components/ui';
+import { useSession } from '@/data/session';
+import { onRecordChange, readingSnapshot, recordStorage } from '@/features/sync/storage';
+import { CARD_INSET, radius, space, useTheme } from '@/theme';
+
+import * as c from './copy';
+import { offlineStripKey, readingPrefix } from './state';
+import { type DailyStrip, offlineStrip, todaySelector } from './today';
+
+const Entry = lazy(() => import('./ReadingSheet').then(m => ({ default: m.TodayReadingSheet })));
+
+export const TodayPlans = memo(function TodayPlans({ day }: { day: string }) {
+  const { account } = useSession();
+  return account ? <ReadingStrip key={account.id + day} owner={account.id} day={day} /> : null;
+});
+
+function ReadingStrip({ owner, day }: { owner: string; day: string }) {
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+  const [hint, setHint] = useState<DailyStrip | null>(null);
+  const read = useMemo(() => todaySelector(() => readingSnapshot(owner), day), [owner, day]);
+  const subscribe = useCallback((fn: () => void) => onRecordChange(readingPrefix(owner), fn), [owner]);
+  const live = useSyncExternalStore(subscribe, read, read);
+  useEffect(() => {
+    if (live !== undefined || onlineManager.isOnline()) return;
+    let mounted = true;
+    void recordStorage.getItem(offlineStripKey(owner)).then(raw => {
+      if (mounted) setHint(offlineStrip(raw, day));
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, [live, day, owner]);
+  const row = live === undefined ? hint : live;
+  if (!row && !open) return null;
+  const next = !row?.title ? c.firstBook : row.finish ? c.status.confirmFinish
+    : row.read >= row.target ? c.todayDone : row.through !== null ? c.pageTo(row.through) : c.todayReview;
+  return <>
+    {row ? <Pressable accessibilityLabel={c.todayOpen} accessibilityRole="button"
+      accessibilityHint={[row.title, next, row.target ? c.amount(row.read, row.target) : ''].filter(Boolean).join(' · ')}
+      onPress={() => setOpen(true)} style={({ pressed }) => ({
+        marginHorizontal: CARD_INSET, paddingHorizontal: space.md, height: 46, borderRadius: radius.md,
+        justifyContent: 'center', gap: space.xs, backgroundColor: pressed ? colors.surfaceMuted : colors.surface,
+      })}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+        <Icon name="book-open" size={16} color={colors.accentText} />
+        {row.title ? <Txt variant="smallStrong" numberOfLines={1} style={{ flex: 1 }}>{row.title}</Txt> : null}
+        <Txt variant="smallStrong" numberOfLines={1} tabular style={{ flexShrink: 1 }}>{next}</Txt>
+        {row.target ? <Txt variant="small" tone="muted" numberOfLines={1} tabular>{c.amount(row.read, row.target)}</Txt> : null}
+        <Icon name="chevron-right" size={15} color={colors.textFaint} />
+      </View>
+      {row.target ? <ProgressBar value={row.read / row.target} height={2} /> : null}
+    </Pressable> : null}
+    {open ? <Suspense fallback={null}><Entry owner={owner} day={day} close={() => setOpen(false)} /></Suspense> : null}
+  </>;
+}

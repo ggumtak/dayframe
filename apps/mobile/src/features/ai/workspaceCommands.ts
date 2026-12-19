@@ -5,6 +5,8 @@ import type { NewSavedFilterInput, SavedFilter } from '../tasks/savedFiltersLogi
 import { type DiaryEntry, MAX_FIX_PLAN_CHARS, MAX_MISTAKE_RAW_CHARS, type MistakeEntry } from '../diary/model.ts';
 import { FOCUS_LIMITS, type FocusMode } from '../focus/model.ts';
 import type { Insight } from '../insights/model.ts';
+import { isReadingKind, parseReadingEdit, type ReadingEdit, type ReadingTargets } from '../reading/assistant.ts';
+import { reading, readingLabels } from '../reading/copy.ts';
 import { isMovableTab, MOVABLE_TABS, type MovableTab, TAB_LABELS, type TabBarConfig } from '../settings/tabBar.ts';
 
 import { type GuideEntry, guidePrompt, type ScreenOrigin } from './appGuide.ts';
@@ -18,6 +20,7 @@ import { validWriting } from '../../../../../packages/shared/workout.ts';
 import { changeDays, dayView, describeMove, type DayData, type Removal } from '../../../../../packages/shared/dayChanges.ts';
 
 export const WORKSPACE_LABELS = {
+  ...readingLabels,
   complete_planning: planningAiFinish,
   set_workout_program: programAi.label,
   set_weekly_memo: '주간 메모 저장',
@@ -44,7 +47,8 @@ export interface Workspace {
   dayData?: DayData;
   directory?: ReturnType<typeof dayDirectory>;
   dayRevisions?: number[];
-  attachment?: { area: string; date: string; record: unknown; revision?: number; prior?: unknown; workout?: WorkoutTargets; program?: ProgramTargets };
+  attachment?: { area: string; date: string; record: unknown; revision?: number; prior?: unknown; workout?: WorkoutTargets;
+    program?: ProgramTargets; reading?: ReadingTargets };
   lists: Named[];
   filters: SavedFilter[];
   focus: { id?: string; paused: boolean; rest: boolean; mode: FocusMode; minutes: number; name?: string; count: number; totalMinutes: number };
@@ -59,6 +63,7 @@ export type DayOperation = {
   result: ReturnType<typeof changeDays>['results'][number];
 };
 type Operation =
+  | ReadingEdit
   | { kind: 'complete_planning'; date: string }
   | ProgramEdit
   | WorkoutEdit
@@ -92,6 +97,13 @@ export function parseWorkspaceOperation(
 ): WorkspaceOperation | null {
   if (target !== undefined && typeof target !== 'string') return null;
   const id = target?.trim() ?? '';
+  if (isReadingKind(kind)) {
+    const link = w.attachment;
+    if (link?.area !== reading || !link.reading || link.date !== today) return null;
+    const { excerpt, truncated } = attachmentExcerpt(link);
+    if (truncated || !excerpt.includes('"target_id":' + JSON.stringify(id))) return null;
+    return parseReadingEdit(kind, id, fields, link.reading, today);
+  }
   if (kind === 'set_workout_program') {
     const link = w.attachment;
     return link?.area === programAi.area && link.program
@@ -332,7 +344,7 @@ export function workspacePrompt(w: Workspace): string {
   const { id, ...focus } = w.focus;
   // The snapshot used to validate drafts is never serialized wholesale. Body sharing is per request.
   const data = {
-    origin: w.origin.screen === 'rewrite' || w.origin.screen === 'bucket' || w.origin.screen === 'growth' || w.origin.screen === 'skin' || w.origin.screen === 'workout' ? { screen: w.origin.screen } : w.origin,
+    origin: ['rewrite', 'bucket', 'growth', 'skin', 'workout', 'reading'].includes(w.origin.screen) ? { screen: w.origin.screen } : w.origin,
     filters: w.filters.map(({ id, name, quickFilters, query, pinned }) => ({ id, name, quickFilters, query, pinned })),
     tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
     focus: { ...focus, running: !!id },
