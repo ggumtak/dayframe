@@ -4598,9 +4598,7 @@ export default function AskAssistant() {
       {/* 2단계 삭제 최종 확인 시트 */}
       <ConfirmSheet
         visible={!!pendingDeleteActions}
-        title={deleteConfirmCopy.title}
-        message={deleteConfirmCopy.message}
-        confirmLabel={deleteConfirmCopy.confirmLabel}
+        {...deleteConfirmCopy}
         confirmKind="danger"
         icon="trash-2"
         onConfirm={() => {

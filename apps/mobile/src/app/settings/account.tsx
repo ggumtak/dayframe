@@ -1,8 +1,8 @@
 import { onlineManager } from '@tanstack/react-query';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { View } from 'react-native';
 
-import { Button, Divider, Sheet, Txt } from '@/components/ui';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { Divider } from '@/components/ui';
 import { queryClient, resumeWrites, usePendingWriteCount, useWritesStalled } from '@/data/client';
 import { keys } from '@/data/keys';
 import { useProfile, useSession } from '@/data/session';
@@ -21,7 +21,6 @@ import { deviceTimeZone } from '@/lib/dates';
 import { env } from '@/lib/env';
 import { withJosa } from '@/lib/josa';
 import { showToast } from '@/lib/toast';
-import { space } from '@/theme';
 
 const WRITE_RESUME_TIMEOUT_MS = 8_000;
 const STALLED_RESUME_TIMEOUT_MS = 4_000;
@@ -247,20 +246,9 @@ export default function Account() {
         <LinkRow icon="log-out" label="로그아웃" tone="danger" onPress={() => setConfirm(true)} />
       </SettingsGroup>
 
-      <Sheet visible={confirm} onClose={() => setConfirm(false)} title="로그아웃할까요?">
-        <Txt tone="muted" style={{ marginBottom: space.lg }}>
-          로그아웃하면 이 기기의 미동기화 데이터와 캐시가 지워집니다. 버킷리스트와 가져오기 보관분은 이 기기에 남고 같은 계정으로 다시 로그인하면 볼 수 있습니다.
-        </Txt>
-        <View style={{ gap: space.sm }}>
-          <Button
-            label="로그아웃" kind="danger" icon="log-out"
-            onPress={() => {
-              setConfirm(false);
-              void signOut();
-            }} />
-          <Button label="취소" kind="secondary" onPress={() => setConfirm(false)} />
-        </View>
-      </Sheet>
+      <ConfirmSheet visible={confirm} onClose={() => setConfirm(false)} title="로그아웃할까요?"
+        message="로그아웃하면 이 기기의 미동기화 데이터와 캐시가 지워집니다. 버킷리스트와 가져오기 보관분은 이 기기에 남고 같은 계정으로 다시 로그인하면 볼 수 있습니다."
+        confirmLabel="로그아웃" icon="log-out" onConfirm={() => void signOut()} />
     </SettingsPage>
   );
 }

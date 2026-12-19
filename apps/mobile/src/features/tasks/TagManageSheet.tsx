@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
+import { ConfirmBody } from '@/components/ConfirmSheet';
 import { Button, Icon, Row, Sheet, Txt } from '@/components/ui';
 import { useTagActions, useTags } from '@/data/tasks';
 import { haptic } from '@/lib/haptics';
@@ -78,7 +79,7 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
       : stage.kind === 'confirm' ? `@${stage.tag.name} 삭제` : '@' + stage.tag.name;
 
   return (
-    <Sheet visible={visible} onClose={stepBack} title={title}>
+    <Sheet visible={visible} onClose={stepBack} title={stage.kind === 'confirm' ? undefined : title}>
       {stage.kind === 'list' ? (
         sorted.length ? (
           <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
@@ -118,7 +119,7 @@ export function TagManageSheet({ visible, onClose, tag }: { visible: boolean; on
         </View>
       ) : (
         <>
-          <Txt tone="muted" style={{ marginBottom: space.lg }}>할 일에서 이 태그가 빠집니다. 되돌릴 수 없습니다.</Txt>
+          <ConfirmBody title={title} message="할 일에서 이 태그가 빠집니다. 되돌릴 수 없습니다." />
           <View style={{ gap: space.sm }}>
             <Button label="삭제" kind="danger" onPress={() => remove(stage.tag)} />
             <Button label="취소" kind="secondary" onPress={stepBack} />

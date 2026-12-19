@@ -1,16 +1,51 @@
-import { View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { FlatList, Keyboard, Pressable, View } from 'react-native';
 
+import { confirmCopy } from '@/components/confirmCopy';
 import { Button, type IconName, Sheet, Txt } from '@/components/ui';
 import { space } from '@/theme';
 
-/**
- * The confirmation for a delete or irreversible action (목록, 섹션, 저장 필터, 집중 기록, 로그아웃, ...): a title
- * that asks, one line saying what goes, a confirm button and 취소. A thing that can be restored gets an undo toast.
- */
+const PREVIEW_COUNT = 4;
+
+/** Mounted inside Sheet so expansion and scroll position reset with the modal. */
+export function ConfirmBody({ title, message, items = [] }: {
+  title: string; message?: string; items?: readonly string[];
+}) {
+  const [expanded, setExpanded] = useState(false);
+  // A keyboard already open behind the modal can predate its keyboard-avoidance listener.
+  useEffect(() => { Keyboard.dismiss(); }, []);
+  const more = items.length - PREVIEW_COUNT;
+  return (
+    <FlatList
+      style={{ flexGrow: 0, flexShrink: 1, minHeight: 0, marginBottom: space.md }}
+      keyboardShouldPersistTaps="handled"
+      data={expanded ? items : items.slice(0, PREVIEW_COUNT)}
+      initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5}
+      keyExtractor={(_, index) => String(index)}
+      ListHeaderComponent={<View style={{ gap: space.sm }}>
+        <Txt variant="heading" accessibilityRole="header">{title}</Txt>
+        {message ? <Txt tone="muted">{message}</Txt> : null}
+      </View>}
+      renderItem={({ item, index }) => (
+        <View>
+          <Txt style={{ marginTop: space.sm }}>• {item}</Txt>
+          {more > 0 && index === PREVIEW_COUNT - 1 ? (
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+              onPress={() => setExpanded(value => !value)}
+              style={{ minHeight: 48, justifyContent: 'center' }}>
+              <Txt variant="bodyStrong" tone="accent">{expanded ? confirmCopy.collapse : confirmCopy.more(more)}</Txt>
+            </Pressable>
+          ) : null}
+        </View>
+      )} />
+  );
+}
+
 export function ConfirmSheet({
   visible,
   title,
   message,
+  items,
   confirmLabel = '삭제',
   cancelLabel = '취소',
   confirmKind = 'danger',
@@ -21,6 +56,7 @@ export function ConfirmSheet({
   visible: boolean;
   title: string;
   message?: string;
+  items?: readonly string[];
   confirmLabel?: string;
   cancelLabel?: string;
   confirmKind?: 'danger' | 'primary';
@@ -30,10 +66,11 @@ export function ConfirmSheet({
   onClose: () => void;
 }) {
   return (
-    <Sheet visible={visible} onClose={onClose} title={title}>
-      {message ? <Txt tone="muted" style={{ marginBottom: space.lg }}>{message}</Txt> : null}
-      <View style={{ gap: space.sm }}>
+    <Sheet visible={visible} onClose={onClose}>
+      <ConfirmBody title={title} message={message} items={items} />
+      <View style={{ flexShrink: 0, gap: space.sm }}>
         <Button
+          style={{ paddingHorizontal: space.sm }}
           label={confirmLabel}
           kind={confirmKind}
           icon={icon ?? undefined}
@@ -41,7 +78,7 @@ export function ConfirmSheet({
             onClose();
             onConfirm();
           }} />
-        <Button label={cancelLabel} kind="secondary" onPress={onClose} />
+        <Button label={cancelLabel} kind="secondary" style={{ paddingHorizontal: space.sm }} onPress={onClose} />
       </View>
     </Sheet>
   );

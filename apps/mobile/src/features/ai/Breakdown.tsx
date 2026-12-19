@@ -237,9 +237,9 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
           secondaryAction={drafts ? { label: '이전 결과 보기', onPress: () => { setPriorError(null); request.reset(); } } : undefined}
         />
       ) : showDrafts ? (
-        <View style={{ gap: space.md }}>
+        <View style={{ gap: space.md, flexShrink: inSheet ? 1 : 0 }}>
           {inSheet || maxHeight ? (
-            <ScrollView style={maxHeight ? { maxHeight } : undefined} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: space.sm }}>
+            <ScrollView style={{ maxHeight, flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: space.sm }}>
               {stepsContent}
             </ScrollView>
           ) : (
@@ -247,11 +247,12 @@ export function BreakdownPanel({ task, onDone, maxHeight, inSheet, channelKey }:
               {stepsContent}
             </View>
           )}
-          <View style={{ flexDirection: 'row', gap: space.sm }}>
-            <Button label="다시 나누기" kind="secondary" icon="refresh-cw" onPress={() => void ask(true)} style={{ flex: 1 }} />
+          <View style={{ flexDirection: inSheet ? 'column' : 'row', gap: space.sm }}>
+            <Button label="다시 나누기" kind="secondary" icon="refresh-cw" onPress={() => void ask(true)}
+              style={inSheet ? { paddingHorizontal: space.sm } : { flex: 1 }} />
             <Button
               label={chosen.length ? `하위 작업 ${chosen.length}개 추가` : '선택한 항목 없음'} disabled={!chosen.length} onPress={add}
-              style={{ flex: 1.6 }} />
+              style={inSheet ? { paddingHorizontal: space.sm } : { flex: 1.6 }} />
           </View>
         </View>
       ) : null}
