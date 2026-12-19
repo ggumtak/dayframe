@@ -105,7 +105,7 @@ The `url` has the form `https://<ref>.functions.supabase.co/api/mcp/<token>` on 
 | `move_overdue_to_today` | `{}` moves all overdue open tasks to today in each task's timezone, preserving local times. Returns `{moved}` |
 | `add_habit`, `log_habit` | Create a habit or set, skip, freeze or clear a day's entry. `{habit_id,status:"clear",date?}` defaults to today in the habit timezone and returns `{habit,date,status:"cleared"}` |
 | `remove_habit` | `{habit_id,mode:"archive"}` retains history. Mode `"delete"` permanently removes the habit and its logs. No undo |
-| `edit_item` | Give `area` (projects, sections, tags) and `name` to create, adding `project_id` for a new section. Rename with `id`, `name` and `expected` (exact old name). For habits, supply `area:"habits"` and the same rename inputs, or `id`, `archive` and `expected` (exact `archived_at` from the get_day_types habit directory, null to archive an active habit) |
+| `edit_item` | Give `area` (projects, sections, tags) and `name` to create, adding `project_id` for a new section. Rename with `id`, `name` and `expected` (exact old name). For habits, supply `area:"habits"` and the same rename inputs, or `id`, `archive` and `expected` (exact `archived_at` from the get_day_types habit directory, null to archive an active habit). With personal permission, move an active habit using only `area:"habits"`, `id` and `position` (`"top"`, `"bottom"`, `{"before":"<active habit id>"}` or `{"after":"<active habit id>"}`). |
 | `list_history` | `area` is focus, completed (tasks), completions (occurrences), habit (requires `habit_id`) or reading (personal permission). Optional nonnegative `offset`, 50 per page |
 | `get_day_types`, `merge_day_type`, `delete_day_type` | Inspect assignments or remove one source with recovery |
 | `get_personal_record`, `set_weekly_memo` | Permission required. Read one supported page or save one Saturday memo |
@@ -113,6 +113,8 @@ The `url` has the form `https://<ref>.functions.supabase.co/api/mcp/<token>` on 
 | `get_workout_routines`, `set_workout_routines` | Read, replace or restore the split rotation. Personal permission unlocks explicit program requests. Live workouts stay on the device |
 
 Tools run as the connection owner. Task and habit tools use REST. For rows with no revision column, `edit_item` compares the field being edited in the same owner-scoped PostgREST update. A changed field requires another read. Account records use revision checks. REST routes are unchanged.
+
+Habit moves return `{id, changed, revision}`. They update the ID array in `dayframe-habit-order-v1` only when the active order changes. Unlisted habits follow saved IDs in REST order. The app still applies time groups and start-after links.
 
 ### Recovering an MCP move or cleared log
 

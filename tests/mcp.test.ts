@@ -22,7 +22,7 @@ const projectId = "11111111-1111-4111-8111-111111111111";
 const backupKey = "dayframe-workout-previous-v1";
 
 /** A stand-in for Supabase Auth and PostgREST that records every data request the tools make. */
-async function backend(options: { dayStart?: number; oversized?: boolean; legacy?: boolean; personal?: boolean; tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; race?: boolean; paged?: boolean } = {}) {
+async function backend(options: { dayStart?: number; oversized?: boolean; legacy?: boolean; personal?: boolean; tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; race?: boolean; paged?: boolean; competingOrders?: string[][] } = {}) {
   const owner = options.owner ?? defaultOwner;
   const hash = await hashToken(token);
   const calls: Array<{ method: string; path: string; query: URLSearchParams; body?: Record<string, unknown>; bearer: string }> = [];
@@ -110,6 +110,8 @@ async function backend(options: { dayStart?: number; oversized?: boolean; legacy
     if (path === "/rest/v1/rpc/dayframe_exchange_records") {
       const [{ key, revision, value }] = body.changes;
       assert.equal(url.searchParams.get("record_key"), "eq." + key);
+      const competing = options.competingOrders?.shift();
+      if (competing) records.set(key, { revision: (records.get(key)?.revision ?? 0) + 1, payload: competing });
       if ((records.get(key)?.revision ?? 0) === revision) {
         const payload = structuredClone(value);
         if (options.race) {
@@ -129,7 +131,11 @@ async function backend(options: { dayStart?: number; oversized?: boolean; legacy
     }
     if (path === "/rest/v1/tasks" && method === "DELETE") return new Response(null, { status: 204 });
     if (path === "/rest/v1/tasks") return Response.json(options.tasks ?? []);
-    if (path === "/rest/v1/habits") return Response.json(options.habits ?? []);
+    if (path === "/rest/v1/habits") {
+      const offset = Number(url.searchParams.get("offset"));
+      const limit = Number(url.searchParams.get("limit")) || Infinity;
+      return Response.json((options.habits ?? []).slice(offset, offset + limit));
+    }
     if (path === "/rest/v1/habit_logs" && method === "POST") return Response.json([body]);
     if (path === "/rest/v1/habit_logs") return Response.json(options.logs ?? []);
     return Response.json([]);
@@ -174,6 +180,9 @@ test("connector cache contract: tools/list has exactly the shipped names, in ord
   assert.deepEqual(listed[8].inputSchema.properties.view.enum, ["programs", "day"]);
   assert.ok(listed[9].inputSchema.properties.program);
   assert.ok(listed[0].inputSchema.properties.area.enum.includes("workout_program"));
+  const positions = listed[22].inputSchema.properties.position.oneOf;
+  assert.deepEqual(positions[0].enum, ["top", "bottom"]);
+  assert.deepEqual(positions.slice(1).map((option: { required: string[] }) => option.required), [["before"], ["after"]]);
   assert.ok(listed[0].inputSchema.properties.area.enum.includes("reading"));
   for (const tool of [listed[0], listed[22]]) {
     assert.deepEqual(tool.inputSchema.properties.area.enum.slice(-2), ["planning_settings", "planning_day"]);
@@ -1279,6 +1288,95 @@ test("conditional item edits and rotation restores reject intervening phone chan
   records.set(routinesKey, phone);
   assert.match((await call("set_workout_routines", { revision: 2, restore_previous: true })).text, /phone edits/);
   assert.deepEqual(records.get(routinesKey), phone);
+});
+
+const orderKey = "dayframe-habit-order-v1";
+const [a, b, c, d, archived, missing] = [1, 2, 3, 4, 5, 6].map(n => `00000000-0000-4000-8000-00000000000${n}`);
+const orderHabits = [...[a, b, c, d].map(id => ({ id, archived_at: null })), { id: archived, archived_at: "2026-01-01" }];
+const move = (id: string, position: unknown) => ({ area: "habits", id, position });
+
+test("edit_item puts an unranked habit on top or a ranked habit below all unranked habits, preserving hidden slots", async () => {
+  const { call, records, calls } = await backend({ personal: true, habits: orderHabits });
+  records.set(orderKey, { revision: 7, payload: [missing, c, archived, a] });
+  assert.deepEqual(JSON.parse((await call("edit_item", move(d, "top"))).text), { id: d, changed: true, revision: 8 });
+  assert.deepEqual(records.get(orderKey), { revision: 8, payload: [missing, d, archived, c, a, b] });
+  assert.deepEqual(calls.at(-1)?.body, { known: {}, changes: [
+    { key: orderKey, revision: 7, value: [missing, d, archived, c, a, b] },
+  ] });
+  records.set(orderKey, { revision: 9, payload: [c, missing, a, archived] });
+  assert.equal((await call("edit_item", move(c, "bottom"))).isError, false);
+  assert.deepEqual(records.get(orderKey), { revision: 10, payload: [a, missing, b, archived, d, c] });
+  assert.ok(calls.every(req => req.method === "GET" || req.path === "/rest/v1/rpc/dayframe_exchange_records"));
+});
+
+test("edit_item moves before and after active IDs, including missing ranks and duplicate saved IDs", async () => {
+  const { call, records } = await backend({ personal: true, habits: orderHabits });
+  records.set(orderKey, { revision: 2, payload: [a, b, a] });
+  assert.equal((await call("edit_item", move(d, { before: c }))).isError, false);
+  assert.deepEqual(records.get(orderKey), { revision: 3, payload: [b, a, d, c] });
+  assert.equal((await call("edit_item", move(b, { after: d }))).isError, false);
+  assert.deepEqual(records.get(orderKey), { revision: 4, payload: [a, d, b, c] });
+});
+
+test("edit_item creates a missing order from every REST page and verifies a paged-out exchange", async () => {
+  const ids = Array.from({ length: 101 }, () => crypto.randomUUID());
+  const { call, calls, records } = await backend({ personal: true, habits: ids.map(id => ({ id })), paged: true });
+  assert.equal((await call("edit_item", move(ids[0], "bottom"))).isError, false);
+  assert.deepEqual(records.get(orderKey), { revision: 1, payload: [...ids.slice(1), ids[0]] });
+  assert.equal(calls.at(-1)?.path, "/rest/v1/dayframe_account_records");
+  assert.equal(calls.find(req => req.path.endsWith("/habits"))?.query.get("order"), "created_at.desc,id.asc");
+});
+
+test("edit_item skips writes for an unchanged effective position even with missing ranks", async () => {
+  const { call, calls, records } = await backend({ personal: true, habits: orderHabits });
+  assert.deepEqual(JSON.parse((await call("edit_item", move(a, "top"))).text), { id: a, changed: false, revision: 0 });
+  assert.equal(records.has(orderKey), false);
+  records.set(orderKey, { revision: 5, payload: [c, archived, missing, a] });
+  for (const args of [move(c, "top"), move(d, "bottom"), move(a, { after: c }), move(a, { before: b })]) {
+    assert.deepEqual(JSON.parse((await call("edit_item", args)).text), { id: args.id, changed: false, revision: 5 });
+  }
+  assert.ok(calls.every(req => req.method === "GET"));
+});
+
+test("edit_item rejects unknown, archived, self and invalid moves and protects unreadable orders", async () => {
+  const { call, calls, records } = await backend({ personal: true, habits: orderHabits });
+  records.set(orderKey, { revision: 1, payload: [missing, archived, a] });
+  for (const args of [
+    move(missing, "top"), move(archived, "bottom"), move(b, { before: missing }), move(a, { after: archived }),
+    move(a, { before: a }), move(a, { before: b, after: c }), move(a, { before: "bad" }), move(a, "middle"),
+    move(a, null), { ...move(a, "bottom"), name: "B" }, { ...move(a, "bottom"), area: "projects" },
+    { area: "habits", position: "top" },
+  ]) assert.equal((await call("edit_item", args)).isError, true);
+  records.set(orderKey, { revision: 2, payload: { ids: [a] } });
+  assert.match((await call("edit_item", move(d, "top"))).text, /Do not overwrite/);
+  assert.ok(calls.every(req => req.method === "GET"));
+});
+
+test("edit_item requires personal permission before reading habit order or habits", async () => {
+  for (const legacy of [true, false]) {
+    const { call, calls } = await backend({ legacy, habits: orderHabits });
+    const result = await call("edit_item", move(c, "top"));
+    assert.equal(result.isError, true);
+    assert.match(result.text, /Private records disabled/);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("edit_item retries a competing revision against the new order and preserves its unknown IDs", async () => {
+  const { call, records, calls } = await backend({ personal: true, habits: orderHabits, competingOrders: [[b, missing, a, d]] });
+  records.set(orderKey, { revision: 4, payload: null });
+  assert.deepEqual(JSON.parse((await call("edit_item", move(c, "top"))).text), { id: c, changed: true, revision: 6 });
+  assert.deepEqual(records.get(orderKey), { revision: 6, payload: [c, missing, b, a, d] });
+  assert.equal(calls.filter(req => req.method === "POST").length, 2);
+});
+
+test("edit_item stops after three competing writes and leaves the latest order intact", async () => {
+  const { call, records, calls } = await backend({ personal: true, habits: orderHabits, competingOrders: [[a], [b], [c]] });
+  const result = await call("edit_item", move(d, "top"));
+  assert.equal(result.isError, true);
+  assert.match(result.text, /kept changing/);
+  assert.deepEqual(records.get(orderKey), { revision: 3, payload: [c] });
+  assert.equal(calls.filter(req => req.method === "POST").length, 3);
 });
 
 test("existing archive calls retain the habit and never erase history", async () => {
