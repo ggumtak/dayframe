@@ -13,6 +13,12 @@ export const rpc = `(() => {
   };
 })();`;
 export const offline = `Object.defineProperty(navigator, 'onLine', { get: () => false });`;
+// Keep even the unrelated app update check local.
+export const releases = `(() => {
+  const original = window.fetch.bind(window);
+  window.fetch = (url, options) => String(url).startsWith('https://api.github.com/')
+    ? Promise.resolve(Response.json({ tag_name: 'v1.0.0', assets: [] })) : original(url, options);
+})();`;
 export const largeText = `document.addEventListener('DOMContentLoaded', () => {
   const scale = () => document.querySelectorAll('[dir], input, textarea').forEach(el => {
     if (el.dataset.scaled || (!el.matches('input, textarea') && (!el.childNodes.length || el.childElementCount))) return;

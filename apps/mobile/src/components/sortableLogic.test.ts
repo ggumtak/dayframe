@@ -46,6 +46,21 @@ test('API 37 releases Echo at y=229 even when the last update overshot to y=217'
   assert.deepEqual(moveItem(['a', 'b', 'c', 'd', 'e', 'f'], 4, slot(release.translationY)), ['a', 'e', 'b', 'c', 'd', 'f']);
 });
 
+test('smoke run 5 lands Echo between Alpha and Bravo across observed API 37 release offsets', () => {
+  const sizes = [45, 45, 45, 45, 53, 47];
+  const lift = { startX: 38, startY: 377, startScroll: 0, maxTravel: 164 };
+  const order = (absoluteY: number) => {
+    const { translationY } = releaseMotion(lift, { absoluteX: 38, absoluteY }, 0);
+    const slot = slotFor(sizes, 4, sizes.length, clampDragOffset(sizes, 4, sizes.length, translationY));
+    return moveItem(['a', 'b', 'c', 'd', 'e', 'f'], 4, slot).join(',');
+  };
+  assert.equal(order(225), 'a,e,b,c,d,f');
+  for (const y of [213, 214]) assert.equal(order(y), 'e,a,b,c,d,f');
+  const target = lift.startY - sizes[1] - sizes[2] - sizes[3];
+  assert.equal(target, lift.startY + settleDistance(sizes, 4, 1));
+  for (let offset = -12; offset <= 12; offset++) assert.equal(order(target + offset), 'a,e,b,c,d,f');
+});
+
 test('release counts final finger motion and edge scroll once, preserving hold and cancel', () => {
   const lift = { startX: 20, startY: 120, startScroll: 50, maxTravel: 0 };
   const end = { absoluteX: 23, absoluteY: 124 };

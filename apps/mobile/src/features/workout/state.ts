@@ -1,10 +1,12 @@
 import {
-  archive, type Draft, type Entry, exerciseInfo, exerciseLabel, type File, isWorkoutKey, liveKey, monthKey, type Page,
+  archive, clean, type Draft, type Entry, exerciseInfo, exerciseLabel, type File, isWorkoutKey, liveKey, monthKey, type Page,
   readWorkout, readWorkoutPage as readPage, type Row, routinesKey, uid,
 } from '../../../../../packages/shared/workout.ts';
+import { mergeOrders, setTip, splitOrders, type Tip } from '../../../../../packages/shared/workoutWriting.ts';
 import { type Book, type Change, type Incoming, pageStore } from '../sync/pages.ts';
 import { same } from '../sync/records.ts';
 import { parseAlternatives, sourceSlot } from './alternatives.ts';
+import { resumeMemos, writingPrefix } from './memoDraft.ts';
 
 export { isWorkoutKey, liveKey, monthKey, readWorkout, routinesKey } from '../../../../../packages/shared/workout.ts';
 
@@ -60,8 +62,8 @@ function write(book: WorkoutBook, key: string, pending: Page): WorkoutBook {
 
 export function saveLive(book: WorkoutBook, live: Draft | null, expected: string | undefined) {
   if (storedLive(book)?.id !== expected) throw new Error('Workout changed');
-  const stored = live && { ...live, blocks: live.blocks.map(g => g.map(({ note, ...e }) => ({
-    ...e, name: exerciseLabel(e.name, note),
+  const stored = live && { ...live, blocks: live.blocks.map(g => g.map(({ note, memo, ...e }) => ({
+    ...e, name: exerciseLabel(e.name, note, memo),
   }))) };
   // Never carry a restarted draft's unconfirmed snapshot into a discard.
   const pending = readPage(liveKey, { version: 1, live: stored });
@@ -69,16 +71,27 @@ export function saveLive(book: WorkoutBook, live: Draft | null, expected: string
 }
 
 function file(rows: Row[], orders: string[][] = []): File {
-  const saved = orders.filter((ids, i) => orders.findIndex(o => same(o, ids)) === i);
+  const saved = [...new Map(orders.map(ids => [JSON.stringify(ids), ids])).values()];
   return saved.length ? { version: 1, rows, orders: saved } : { version: 1, rows };
 }
 function savedOrders(book: WorkoutBook) {
   return (page(book, routinesKey) as File | undefined)?.orders ?? [];
 }
+export function tipsOf(book: WorkoutBook) {
+  return splitOrders(savedOrders(book)).tips;
+}
+
+export function saveTip(book: WorkoutBook, name: string, text: string, before: Tip[] = []) {
+  const current = page(book, routinesKey) as File | undefined;
+  if (!same(tipsOf(book).get(clean(name)) ?? [], before)) throw new Error('Tip changed');
+  if (!before.length && !text.trim()) return book;
+  const next = setTip(current ?? { version: 1, rows: [] }, name, text);
+  return write(book, routinesKey, readWorkout(routinesKey, next));
+}
 export function otherOrders(book: WorkoutBook) {
   const list = routines(book);
   const existing = new Map(list.map(v => [v.id, v]));
-  return savedOrders(book).map(ids => [
+  return splitOrders(savedOrders(book)).rotations.map(ids => [
     ...ids.flatMap(id => existing.get(id) ?? []), ...list.filter(e => !ids.includes(e.id)),
   ]).filter(order => !same(order, list));
 }
@@ -188,7 +201,7 @@ function merge(key: string, local: File, remote: File, base?: File): File {
     }
   }
   const common = (list: Row[]) => list.filter(e => prior.has(e.id)).map(e => e.id);
-  const orders = [...remote.orders ?? [], ...local.orders ?? []];
+  const orders = key === routinesKey ? mergeOrders(local, remote, base) : [];
   const reordered = key === routinesKey && base && !same(common(local.rows), common(base.rows));
   if (reordered && same(common(remote.rows), common(base.rows))) {
     const moved = local.rows.flatMap(v => {
@@ -217,15 +230,53 @@ function receive(book: WorkoutBook, incoming: Incoming[], sent: Map<string, Chan
   return next;
 }
 
-export const workoutPages = pageStore(workoutPrefix, k => k === liveKey || isWorkoutKey(k), readPage, receive);
+const pages = pageStore(workoutPrefix, k => k === liveKey || isWorkoutKey(k), readPage, receive);
+export const workoutPages: typeof pages = {
+  ...pages,
+  async loadBook(owner, disk, blocked) {
+    const book = await pages.loadBook(owner, disk, blocked);
+    if (!storedLive(book) || blocked?.size) return book;
+    const raw = await disk.getStrict(writingPrefix(owner) + 'live');
+    if (!raw) return book;
+    const draft = liveOf(book)!;
+    const resumed = resumeMemos(draft, raw);
+    const restored = resumed === draft ? book : saveProgress(book, resumed);
+    // Make recovery durable before another keystroke can replace the journal.
+    await pages.writeBook(owner, disk, book, restored);
+    await disk.removeItem(writingPrefix(owner) + 'live').catch(() => {});
+    return restored;
+  },
+  async writeBook(owner, disk, before, after, blocked) {
+    await pages.writeBook(owner, disk, before, after, blocked);
+    if (before.get(liveKey) !== after.get(liveKey) && !storedLive(after)) {
+      // The atomic finish/discard already succeeded. An obsolete recovery
+      // copy can never apply to the next session, even if cleanup fails.
+      await disk.removeItem(writingPrefix(owner) + 'live').catch(() => {});
+    }
+  },
+};
 export const exportWorkouts = (book: WorkoutBook): Record<string, string> =>
   Object.fromEntries([...book.keys()].filter(isWorkoutKey).map(key => [key, JSON.stringify(page(book, key))]));
 
 export function importWorkout(book: WorkoutBook, key: string, raw: string): WorkoutBook {
   const value = readWorkout(key, JSON.parse(raw));
   const list = rows(book, key);
-  const existing = new Set(list.map(r => r.id));
-  return write(book, key, file([...list, ...value.rows.filter(r => !existing.has(r.id))],
+  const existing = new Map(list.map(r => [r.id, r]));
+  const additions: Row[] = [];
+  for (const row of value.rows) {
+    const here = existing.get(row.id);
+    if (!here) { additions.push(row); continue; }
+    if (key === routinesKey || !active(here) || !active(row) || same(row, here)) continue;
+    // Restore never overwrites the device or resurrects a deleted session.
+    // Keep a missing backed-up line once, even on repeated imports.
+    const missing = row.blocks.some((g, i) => g.some(([label], j) => {
+      const { name, memo } = exerciseInfo(label);
+      const local = exerciseInfo(here.blocks[i]?.[j]?.[0] ?? '');
+      return memo && (local.name !== name || local.memo !== memo);
+    }));
+    if (missing && !list.some(r => active(r) && r.start === row.start && same(r.blocks, row.blocks))) additions.push(copy(row));
+  }
+  return write(book, key, file([...list, ...additions],
     key === routinesKey ? [...savedOrders(book), ...value.orders ?? []] : []));
 }
 

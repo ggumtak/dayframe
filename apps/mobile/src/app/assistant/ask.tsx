@@ -120,10 +120,11 @@ import { assistantSource } from '@/features/ai/assistantSource';
 import { type Workspace, workspacePrompt } from '@/features/ai/workspaceCommands';
 import { useSession } from '@/data/session';
 import { attachments, type Attachment, loadAttachment } from '@/features/ai/attachments';
+import { applyWorkoutEdit } from '@/features/ai/workoutWriting';
 import { restoreRotationGroup } from '@/features/routineRun/rotationsModel';
 import { createDirectoryReader } from '@/features/ai/workspaceCommands';
 import { dayKeys } from '../../../../../packages/shared/dayChanges';
-import { recoveryRow } from '@/features/sync/storage';
+import { accessWorkouts, recoveryRow } from '@/features/sync/storage';
 import { saveDays, saveMemo } from '@/features/sync/assistantSave';
 import { applyWorkspaceOperation } from '@/features/ai/workspaceRuntime';
 import { useFocusStatus } from '@/features/focus/runtime';
@@ -612,7 +613,7 @@ function describeTaskAfter(
 
 function actionHistory(action: CommandAction, summary: ActionSummary): string {
   // Local previews can show record text. Never copy those excerpts to a future request.
-  if (action.kind === 'set_weekly_memo') return summary.title;
+  if (action.kind === 'set_weekly_memo' || action.kind === 'set_workout_memo' || action.kind === 'set_workout_tip') return summary.title;
   if (action.kind.includes('mistake') || action.kind.includes('diary') || action.kind.includes('insight')) {
     return [COMMAND_KIND_LABEL[action.kind], action.diaryDate].filter(Boolean).join(' · ');
   }
@@ -1936,6 +1937,24 @@ export default function AskAssistant() {
         ...eligible.filter((action) => action.kind !== 'add_list' && action.kind !== 'add_tag'),
       ];
 
+      const writing = ordered.find(a => a.kind === 'set_workout_memo' || a.kind === 'set_workout_tip')?.operation;
+      if (writing?.kind === 'set_workout_memo' || writing?.kind === 'set_workout_tip') {
+        if (!account || ordered.length !== 1 || claimedAccountId() !== account.id) {
+          showToast('운동 메모나 팁 하나만 선택해 주세요.');
+          return { appliedCount: 0, showedToast: true };
+        }
+        try {
+          await accessWorkouts(account.id, book => applyWorkoutEdit(book, account.id, writing));
+          appliedActions.current.add(ordered[0]);
+          setAskRoomDrafts(targetRoomId, null);
+          appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', localOnly: true, text: writing.title + ' 저장 완료' });
+          showToast(writing.kind === 'set_workout_tip' ? '운동 팁을 저장했어요.' : '운동 기록에 저장했어요.');
+          return { appliedCount: 1, showedToast: true };
+        } catch {
+          showToast('최신 운동 자료를 다시 확인해 주세요.', { tone: 'error' });
+          return { appliedCount: 0, showedToast: true };
+        }
+      }
       const memo = ordered.find(a => a.kind === 'set_weekly_memo')?.operation;
       if (memo?.kind === 'set_weekly_memo') {
         if (!account || ordered.length !== 1 || weeklyMemos.get()[memo.key.split('/')[1]] !== memo.prior) {
@@ -3548,7 +3567,7 @@ export default function AskAssistant() {
     }
     if (included) {
       if (!account || claimedAccountId() !== account.id) return;
-      try { extra = await loadAttachment(account.id, included, origin.date ?? todayIso, startOfWeek); }
+      try { extra = await loadAttachment(account.id, included, origin.date ?? todayIso, startOfWeek, zone, dayStartHour); }
       catch { showToast('자료를 불러오지 못했어요.', { tone: 'error' }); return; }
     }
     if (scope.signal.aborted) return;
@@ -3938,7 +3957,7 @@ export default function AskAssistant() {
           });
           appendChatToRoom(
             finishedRoomId,
-            { role: 'user', text },
+            { role: 'user', text, ...(extra?.area === '운동' ? { localOnly: true } : {}) },
             {
               role: 'assistant',
               ...(shareWriting || extra ? { localOnly: true } : {}),
@@ -3953,7 +3972,7 @@ export default function AskAssistant() {
 
         appendChatToRoom(
           finishedRoomId,
-          { role: 'user', text },
+          { role: 'user', text, ...(extra?.area === '운동' ? { localOnly: true } : {}) },
           { role: 'assistant', text: result.data.reply, ...(shareWriting || extra ? { localOnly: true } : {}) },
         );
         return undefined;

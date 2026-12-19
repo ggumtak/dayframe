@@ -9,14 +9,14 @@ import { Button, Card, Header, Icon, Loading, Screen, Segmented, Txt } from '@/c
 import { useSession } from '@/data/session';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { useScreenContext, useScreenFocused } from '@/features/keyboard';
-import { accessWorkouts, onRecordChange, retryWorkouts, workoutSnapshot } from '@/features/sync/storage';
+import { accessWorkouts, onRecordChange, retryWorkouts, workoutJournal, workoutSnapshot } from '@/features/sync/storage';
 import { Action, Link, Option, SortPanel, styles } from '@/features/workout/Controls';
 import { Editor } from '@/features/workout/Editor';
 import { archive, type Draft, type Entry, exerciseInfo, nextRoutine, openDraft, uid } from '@/features/workout/model';
 import { recentSessions } from '@/features/workout/previous';
 import {
   createHistorySelector, createWorkoutSelector, type DefaultUndo, finish, liveOf, orderRoutines, otherOrders, restoreEntry, routines,
-  saveDefault, saveEntry, saveLive, saveProgress, undoDefault, type WorkoutBook, workoutPrefix,
+  saveDefault, saveEntry, saveLive, saveProgress, saveTip, tipsOf, undoDefault, type WorkoutBook, workoutPrefix,
 } from '@/features/workout/state';
 import { prepareAlerts } from '@/lib/alerts';
 import { useTabScrollTop } from '@/lib/tabScroll';
@@ -74,6 +74,14 @@ function Workout({ owner }: { owner: string }) {
   const [failed, fail] = useState(false);
   const [attempt, retry] = useState(0);
   const [edit, open] = useState<Draft>();
+  const journal = useMemo(() => workoutJournal(owner), [owner]);
+  const editEntry = useCallback((entry: Entry) => {
+    if (!entry.start) return open(openDraft(entry, false, []));
+    void journal.readHistory(entry).then(resumed => {
+      if (resumed) showToast('작성 중이던 기록을 불러왔어요.');
+      open(resumed ?? openDraft(entry, false, []));
+    }).catch(error);
+  }, [journal]);
   const [past, showPast] = useState(false);
   const [sort, sorting] = useState(false);
   const [menu, expand] = useState('');
@@ -87,6 +95,7 @@ function Workout({ owner }: { owner: string }) {
     return () => { mounted = false; };
   }, [owner, book, attempt]);
   const plans = useMemo(() => book ? routines(book) : [], [book]);
+  const tips = useMemo(() => book ? tipsOf(book) : new Map(), [book]);
   const selectHistory = useMemo(() => createHistorySelector(), []);
   const logs = useMemo(() => book ? selectHistory(book) : [], [book, selectHistory]);
 
@@ -117,6 +126,8 @@ function Workout({ owner }: { owner: string }) {
   </Card> : <Loading />}</Screen>;
   const draft = active ?? edit;
   if (draft) return <Screen><Editor key={draft.id} initial={draft} focused={focused} live={!!active} logs={logs} plans={plans}
+    tips={tips} persistTip={(name, text, before) => change(b => saveTip(b, name, text, before))}
+    journal={journal}
     persist={async (d, preferred) => {
       if (!preferred) return change(b => saveProgress(b, d));
       let undo: DefaultUndo | undefined;
@@ -134,11 +145,13 @@ function Workout({ owner }: { owner: string }) {
     }}
     commit={async (d, update, end = Date.now()) => {
       await change(b => active ? finish(b, d, update, end) : saveEntry(b, archive(d, !past, end), d.source ?? undefined));
+      if (!active && past) await journal.clearHistory(d.id).catch(error);
       open(undefined);
       if (active) showPast(false);
     }}
     close={async () => {
       if (active) await change(b => saveLive(b, null, active.id));
+      else if (past) await journal.clearHistory(draft.id);
       open(undefined);
     }} /></Screen>;
 
@@ -180,7 +193,7 @@ function Workout({ owner }: { owner: string }) {
       </View>}
       </View>}
       renderItem={({ item, index }) => <RoutineRow entry={item} i={index} here={!past && item === next}
-        expanded={menu === item.id} {...{ past, start, remove, change, expand, open }} />}
+        expanded={menu === item.id} open={editEntry} {...{ past, start, remove, change, expand }} />}
       ListFooterComponent={<View style={styles.stack}>
       {!past && <RestoreRotation owner={owner} book={book} />}
       {!past && otherOrders(book).map((order, i) =>
@@ -199,7 +212,7 @@ const RoutineRow = memo(function RoutineRow({ entry, i, past, here, expanded, st
   entry: Entry; i: number; past: boolean; here: boolean; expanded: boolean;
   start: (entry: Entry) => void; remove: (entry: Entry) => void;
   change: (fn: (book: WorkoutBook) => WorkoutBook) => Promise<void>;
-  expand: (id: string) => void; open: (d: Draft) => void;
+  expand: (id: string) => void; open: (entry: Entry) => void;
 }) {
   const { colors } = useTheme();
   const summary = useMemo(() => {
@@ -207,7 +220,7 @@ const RoutineRow = memo(function RoutineRow({ entry, i, past, here, expanded, st
     const sets = entry.blocks.flat().flatMap(e => e[1]);
     return sets.filter(s => s[3]).length + '/' + sets.length + '세트 · ' + names(entry);
   }, [entry, past]);
-  const editEntry = () => { expand(''); open(openDraft(entry, false, [])); };
+  const editEntry = () => { expand(''); open(entry); };
   return <Card style={{ padding: 0, overflow: 'hidden' }}>
     <View style={[styles.row, { paddingHorizontal: 10, paddingVertical: 6 }, here && { backgroundColor: colors.accentSoft }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={entry.name + (past ? ' 기록 열기' : ' 편집')}

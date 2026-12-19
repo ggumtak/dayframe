@@ -185,6 +185,18 @@ function command(user) {
   })).filter((habit) => habit.id);
   const requestText = /<request>\n([\s\S]*?)\n<\/request>/.exec(user)?.[1]?.trim() ?? '';
 
+  const writing = /^(?:오늘 )?종이별 돌리기 (메모|팁): (.+)$/.exec(requestText);
+  if (writing) {
+    const state = JSON.parse(/<screen_state>\n([^\n]+)\n<\/screen_state>/.exec(user)[1]);
+    const targets = JSON.parse(state.attachment.excerpt).writing;
+    const memo = writing[1] === '메모';
+    const target = targets.find(t => t.name === '종이별 돌리기' && (memo ? 'memo' in t : 'tip' in t));
+    const fields = [['diary_content', writing[2]]];
+    if (memo) fields.push(['date', target.date]);
+    return { intent: 'apply', reply: '운동 기록을 확인해 주세요.',
+      actions: [commandAction(memo ? 'set_workout_memo' : 'set_workout_tip', target.target_id, fields)] };
+  }
+
   if (requestText === '아침 루틴을 지키는 다짐을 제안해 줘') {
     return { intent: 'suggest', reply: '다짐과 첫 할 일을 준비했습니다.', actions: [
       commandAction('add_insight', '', [['insight_kind', 'commitment'],

@@ -7,14 +7,14 @@ import { practicesKey } from '../growth/model';
 import type { StartOfWeek } from '../settings/prefs';
 import { checksOf, fileOf } from '../skin/state';
 import { accessBucket, accessGrowth, accessSkin, accessWorkouts, recoveryRow } from '../sync/storage';
-import { history, routines } from '../workout/state';
+import { workoutAttachment } from './workoutWriting';
 import { personalKey, personalValue } from '../../../../../packages/shared/personalRecords';
 import type { Workspace } from './workspaceCommands';
 
 export const attachments = ['주간 메모', '버킷리스트', '성장', '피부', '운동'] as const;
 export type Attachment = typeof attachments[number];
 
-export async function loadAttachment(owner: string, area: Attachment, date: string, start: StartOfWeek): Promise<Workspace['attachment']> {
+export async function loadAttachment(owner: string, area: Attachment, date: string, start: StartOfWeek, zone: string, dayStart: number): Promise<Workspace['attachment']> {
   let record: unknown;
   if (area === '주간 메모') {
     const week = weekSaturdayFor(parsePlainDate(date)!).toString();
@@ -37,8 +37,7 @@ export async function loadAttachment(owner: string, area: Attachment, date: stri
     record = { document: fileOf(book)?.document, checks: checksOf(book, date) };
   }
   if (area === '운동') {
-    const book = await accessWorkouts(owner);
-    record = { routines: routines(book), recent: history(book).slice(0, 3) };
+    return workoutAttachment(await accessWorkouts(owner), owner, date, zone, dayStart);
   }
   return { area, date, record };
 }
