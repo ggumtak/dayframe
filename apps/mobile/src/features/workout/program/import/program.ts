@@ -20,6 +20,33 @@ export function repTarget(input: string): RepTarget | null {
   return range && +range[1] > 0 && +range[2] >= +range[1] ? { min: +range[1], max: +range[2] } : null;
 }
 
+export type UnreadRow = Pick<DayRef, 'block'|'week'> & { day?: number; row: number; text: string };
+
+// RIR and RPE have different scales. Never infer an RPE from a reserve
+// value, or multiply a sets column by an embedded set count a second time.
+export function prescription(sets: string, reps: string, rpe: string) {
+  const value = compact(reps);
+  const side = /^(?:(\d{1,3})[x×])?(\d{1,4})\/side$/.exec(value);
+  const embedded = side?.[1] && number(side[1], programLimits.sets);
+  const count = number(compact(sets), programLimits.sets) ?? (!sets && embedded);
+  if (!count) return;
+  const each = side && number(side[2], 9999);
+  const target = each || repTarget(reps);
+  const effort = compact(rpe);
+  const reserve = /^rir(\d{1,2}(?:\.[05])?)$/.exec(effort);
+  const rating = /^@?(?:rpe)?(\d{1,2}(?:\.[05])?)$/.exec(effort);
+  const n = rating ? Number(rating[1]) : null;
+  const result: Omit<SetGroup, 'id'|'kind'> = {
+    sets: count, reps: target, targetRpe: validRpe(n) ? n : null,
+  };
+  if (each) result.perSide = true;
+  if (value === 'amrap') result.amrap = true;
+  else if (reps && (!target || (side?.[1] && count !== embedded))) result.rawReps = reps;
+  if (reserve && +reserve[1] <= 10) result.targetRir = +reserve[1];
+  else if (rpe && result.targetRpe === null) result.rawRpe = rpe;
+  return result;
+}
+
 function bands(sheet: Sheet) {
   for (const [row, cells] of sheet.rows.slice(0, 32)) {
     const columns: number[] = [];
@@ -52,7 +79,7 @@ function values(cells: Cells, c: number) {
 export async function programDays(sheet: Sheet, block: DayRef['block'], pause: Yield) {
   const header = bands(sheet);
   const days: ProgramDay[] = [];
-  let unknown = 0;
+  const unread: UnreadRow[] = [];
   for (const [i, column] of header.columns.entries()) {
     const week = (i + 1) as DayRef['week'];
     const seen = new Set<number>();
@@ -77,7 +104,7 @@ export async function programDays(sheet: Sheet, block: DayRef['block'], pause: Y
         const text = cellsToKeep.join('\n');
         ensure(text.length <= programLimits.text && leading.length < programLimits.items, 'limit');
         leading.push({ type: 'note', id: [block, week, 'intro', n].join('-'), text });
-        unknown++;
+        unread.push({ block, week, row: n, text });
         continue;
       }
       const id = dayKey(current) + '-' + n;
@@ -97,28 +124,25 @@ export async function programDays(sheet: Sheet, block: DayRef['block'], pause: Y
         exercise = undefined;
         continue;
       }
-      const count = number(compact(sets), programLimits.sets);
-      if (current.optional && title && (!count || title.includes('\n'))) {
+      const target = prescription(sets, reps, rpe);
+      if (current.optional && title && (!target || title.includes('\n'))) {
         addText('choice', cellsToKeep.join('\n'));
         exercise = undefined;
         continue;
       }
       const continuation = !title && exercise && lastExerciseRow + 1 === n;
-      if (!count || (!continuation && !title) || /[\n\r\u2028\u2029]/.test(title) || title.length > programLimits.name) {
+      if (!target || (!continuation && !title) || /[\n\r\u2028\u2029]/.test(title) || title.length > programLimits.name) {
         addText('note', cellsToKeep.join('\n'));
-        unknown++;
+        unread.push({ block, week, day: current.day, row: n, text: cellsToKeep.join('\n') });
         exercise = undefined;
         continue;
       }
-      const target = repTarget(reps);
-      const effort = Number(compact(rpe).replace(/^@/, ''));
-      const targetRpe = validRpe(effort) ? effort : null;
       const type = compact(heading);
       const kind = /^(?:warm-?up|워밍업|웜업|준비)(?:세트|set)?$/.test(type) ? 'warmup' :
         /^(?:top|탑|톱)(?:세트|set)?$/.test(type) ? 'top' :
         /^(?:back-?off|백오프)(?:세트|set)?$/.test(type) ? 'backoff' : 'work';
-      const other = [kind === 'work' ? heading : '', !target && reps, !targetRpe && rpe].filter(Boolean).join(' · ');
-      const group: SetGroup = { id: 'g' + n, kind, sets: count, reps: target, targetRpe };
+      const group: SetGroup = { id: 'g' + n, kind, ...target };
+      if (kind === 'work' && heading) group.rawLabel = heading;
       if (title) {
         exercise = { type: 'exercise', id, name: title, groups: [] };
         current.items.push(exercise);
@@ -133,10 +157,8 @@ export async function programDays(sheet: Sheet, block: DayRef['block'], pause: Y
       ensure(exercise.groups.length < programLimits.sets, 'limit');
       exercise.groups.push(group);
       lastExerciseRow = n;
-      if (other) {
-        unknown++;
-        exercise.note = [exercise.note, other].filter(Boolean).join('\n');
-        ensure(exercise.note.length <= programLimits.text, 'limit');
+      if (group.rawLabel || group.rawReps || group.rawRpe) {
+        unread.push({ block, week, day: current.day, row: n, text: cellsToKeep.join('\n') });
       }
     }
     for (let d = 1; d <= 4; d++) ensure(seen.has(d), 'days');
@@ -144,5 +166,5 @@ export async function programDays(sheet: Sheet, block: DayRef['block'], pause: Y
   for (const day of days) {
     ensure(day.items.length && (day.optional || day.items.some(item => item.type === 'exercise')), 'days');
   }
-  return { days, unknown };
+  return { days, unread };
 }

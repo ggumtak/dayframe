@@ -12,6 +12,8 @@ export type RepTarget = number | { min: number; max: number } | { seconds: numbe
 export type SetKind = 'work' | 'top' | 'backoff' | 'warmup';
 export type SetGroup = {
   id: string; kind: SetKind; sets: number; reps: RepTarget | null; targetRpe: Rpe | null; restSeconds?: number;
+  amrap?: true; perSide?: true; targetRir?: number;
+  rawReps?: string; rawRpe?: string; rawLabel?: string;
 };
 export type DayRef = { block: 1|2|3; week: 1|2|3|4; day: 1|2|3|4|5|6 };
 export type PlanExercise = { type: 'exercise'; id: string; name: string; groups: SetGroup[]; note?: string };
@@ -30,7 +32,7 @@ export type ProgramIndex = {
   otherActiveIds?: (string | null)[]; otherProgress?: ProgramProgress[];
 };
 export type ProgramOrigin = { id: string; day: DayRef; expectedCursorId: string };
-export type SetResult = { id: string; groupId: string; actualRpe: Rpe | null; actualSeconds?: number };
+export type SetResult = { id: string; groupId: string; actualRpe: Rpe | null; actualSeconds?: number; skipped?: true };
 export type LoggedSet = SetResult & { kg: string; reps: string; restSeconds: number; done: boolean };
 export type ExerciseGroups = { id: string; plannedExerciseId?: string; groups: SetGroup[]; sets: SetResult[] };
 export type LoggedExercise = Omit<ExerciseGroups, 'sets'> & { name: string; sets: LoggedSet[]; memo?: string };
@@ -46,7 +48,7 @@ export type RoutineGroups = {
 };
 export type Readiness = {
   id: string; date: string; bodyweightKg?: number; sleep?: Score; nutrition?: Score;
-  motivation?: Score; confidence?: Score; stress?: Score; fatigue?: Score;
+  motivation?: Score; confidence?: Score; stress?: Score; fatigue?: Score; overall?: Score;
 };
 export type OneRM = { id: string; date: string; squatKg?: number; benchKg?: number; deadliftKg?: number };
 export type ProgramDraft = {
@@ -134,7 +136,14 @@ function groups(value: unknown) {
   const ids = new Map<string, RepTarget | null>();
   let count = 0;
   for (const group of value) {
-    fields(group, 'id kind sets reps targetRpe', 'restSeconds');
+    fields(group, 'id kind sets reps targetRpe', 'restSeconds amrap perSide targetRir rawReps rawRpe rawLabel');
+    for (const raw of [group.rawReps, group.rawRpe, group.rawLabel]) {
+      if (raw !== undefined) check(text(raw, programLimits.text));
+    }
+    if (group.amrap !== undefined) check(group.amrap === true && group.reps === null);
+    if (group.perSide !== undefined) check(group.perSide === true && typeof group.reps === 'number');
+    if (group.targetRir !== undefined) check(group.targetRpe === null && typeof group.targetRir === 'number'
+      && integer(group.targetRir * 2, 20, 0));
     check(id(group.id) && !ids.has(group.id) && ['work','top','backoff','warmup'].includes(group.kind as string)
       && integer(group.sets, programLimits.sets) && (group.targetRpe === null || validRpe(group.targetRpe))
       && (group.restSeconds === undefined || integer(group.restSeconds, 86400, 0)));
@@ -233,9 +242,11 @@ function checkExercise(ex: unknown, fresh: ReturnType<typeof unique>, log: boole
   const { ids } = groups(ex.groups);
   list(ex.sets, programLimits.sets, 1);
   for (const s of ex.sets) {
-    fields(s, log ? 'id groupId actualRpe kg reps restSeconds done' : 'id groupId actualRpe', 'actualSeconds');
+    fields(s, log ? 'id groupId actualRpe kg reps restSeconds done' : 'id groupId actualRpe', 'actualSeconds skipped');
     fresh(s.id);
     check(id(s.groupId) && ids.has(s.groupId) && (s.actualRpe === null || validRpe(s.actualRpe)));
+    if (s.skipped !== undefined) check(s.skipped === true && !s.done &&
+      (ex.groups as SetGroup[]).some(g => g.id === s.groupId && g.kind === 'warmup'));
     const target = ids.get(s.groupId);
     const timed = target && typeof target === 'object' && 'seconds' in target;
     if (s.actualSeconds !== undefined) check(timed && integer(s.actualSeconds, 86400, 0));
@@ -296,7 +307,7 @@ function routine(v: unknown) {
     check(basis.blocks[slot.block]?.[slot.exercise]?.[1].length === groups(slot.groups).count);
   }
 }
-export const readinessFields = ['sleep', 'nutrition', 'motivation', 'confidence', 'stress', 'fatigue'] as const;
+export const readinessFields = ['overall', 'sleep', 'nutrition', 'motivation', 'confidence', 'stress', 'fatigue'] as const;
 export const maxFields = ['squatKg', 'benchKg', 'deadliftKg'] as const;
 function measurements(v: unknown, key: string) {
   fields(v, 'id date', key === maxKey ? maxFields.join(' ') : 'bodyweightKg ' + readinessFields.join(' '));

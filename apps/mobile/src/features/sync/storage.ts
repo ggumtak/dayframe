@@ -3,7 +3,8 @@ import { memoCopies } from '../diary/weeklyMemo.ts';
 
 import { growthPages } from '../growth/state.ts';
 import { clearFinishedJournal, liveKey, workoutPages } from '../workout/state.ts';
-import { canSendProgramPage, programLiveKey, programPages } from '../workout/program/replica.ts';
+import { canSendProgramPage, programJournalKey, programLiveKey, programPages } from '../workout/program/replica.ts';
+import { programDraft } from '../workout/program/state.ts';
 import type { WorkoutPair } from '../workout/program/regular.ts';
 import { createWritingJournal, writingPrefix } from '../workout/memoDraft.ts';
 import { skinPages } from '../skin/state.ts';
@@ -320,6 +321,9 @@ const workouts = scopedStore(workoutPages, liveKey);
 const programs = scopedStore(programPages, programLiveKey, canSendProgramPage);
 const books = [growth, skin, workouts, programs];
 export const { snapshot: programSnapshot, access: accessPrograms, retry: retryPrograms } = programs;
+export function programProtection(owner: string) {
+  return replica?.id === owner ? programs.get(replica).blocked : undefined;
+}
 export const { snapshot: workoutSnapshot, access: accessWorkouts, retry: retryWorkouts } = workouts;
 
 // Only ordinary workouts with annotations span two namespaces. Commit their
@@ -360,14 +364,20 @@ export async function accessWorkoutPair(owner: string, change?: (current: Workou
 
 // Share the account guard and write ordering with finish, discard and
 // explicit device erasure. Never publish a keystroke or enqueue it for sync.
-export function workoutJournal(owner: string) {
+export function workoutJournal(owner: string, program = false) {
   return createWritingJournal(owner, fn => ordered(async () => {
+    if (program) {
+      const programs = programSnapshot(owner);
+      if (!programs) throw new Error('Record unavailable');
+      const current = programDraft(programs);
+      return fn(recordDisk, current?.program ? current.draft.id : undefined);
+    }
     const book = workoutSnapshot(owner);
     if (!book) throw new Error('Record unavailable');
     const row = book.get(liveKey);
     const page = row?.pending ?? row?.base;
     return fn(recordDisk, page && 'live' in page ? page.live?.id : undefined);
-  }));
+  }), program ? programJournalKey : 'live');
 }
 
 export async function eraseWorkouts(owner: string) {

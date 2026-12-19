@@ -1,9 +1,10 @@
 import {
-  byteLimit, bytesOf, encodeProgramPage, indexKey, isProgramKey, ProgramError, type ProgramPage, programKeyKind,
-  programLimits, readProgramPage,
+  byteLimit, bytesOf, encodeProgramDraft, encodeProgramPage, indexKey, isProgramKey, ProgramError, type ProgramPage, programKeyKind,
+  programLimits, readProgramDraft, readProgramPage,
 } from '../../../../../../packages/shared/workoutProgram.ts';
 import { mergeProgramPages } from '../../../../../../packages/shared/workoutProgramMerge.ts';
 import { type Book, type Change, type Incoming, pageStore, type ReplicaPage } from '../../sync/pages.ts';
+import { resumeMemos, writingPrefix } from '../memoDraft.ts';
 
 export type ProgramBook = Book<string>;
 export const programLiveKey = '.active';
@@ -11,6 +12,7 @@ export const programDiskPrefix = (owner: string) => 'local/workout-program-v1/' 
 const matches = (key: string) => key === programLiveKey || isProgramKey(key);
 const latest = (row: ReplicaPage<string>) => row.pending ?? row.base;
 const decoded = new WeakMap<ReplicaPage<string>, ProgramPage>();
+const unreadable = new WeakSet<ReplicaPage<string>>();
 const sizes = new WeakMap<ReplicaPage<string>, number>();
 
 // The disk envelope and exchange only see an opaque string. No decoding the
@@ -25,7 +27,12 @@ export function pageOf(book: ProgramBook, key: string): ProgramPage | undefined 
   if (!row) return;
   let value = decoded.get(row);
   if (!value) {
-    value = readProgramPage(key, opaque(key, latest(row)));
+    try {
+      value = readProgramPage(key, opaque(key, latest(row)));
+    } catch (error) {
+      unreadable.add(row);
+      throw error;
+    }
     decoded.set(row, value);
   }
   return value;
@@ -71,7 +78,13 @@ export function canSendProgramPage(key: string, book: ProgramBook, blocked?: Rea
   if (key === programLiveKey) return false;
   if (key === indexKey && (blocked?.size || [...book].some(([k, row]) =>
     k !== indexKey && k !== programLiveKey && row.pending))) return false;
-  // Recheck an unsent local edit recovered from disk. Remote-only pages stay lazy.
+  // Templates were validated at import. Retry only create-if-absent writes,
+  // never an update, without decoding a workbook on the startup path.
+  if (programKeyKind(key) === 'template') {
+    const row = book.get(key);
+    return !!row?.pending && !row.revision && !row.base && !unreadable.has(row) && size(row) <= byteLimit(key);
+  }
+  // Recheck mutable unsent edits recovered from disk.
   try { return !!pageOf(book, key); } catch { return false; }
 }
 
@@ -84,14 +97,11 @@ function receive(book: ProgramBook, incoming: Incoming[], sent: Map<string, Chan
       const base = opaque(key, payload);
       let pending = prior?.pending;
       const accepted = sent.get(key)?.value === base || prior?.unconfirmed === base;
-      if (!pending && prior?.base && prior.base !== base && programKeyKind(key) === 'template') {
-        // A published template is immutable. Don't rebind every historical
-        // reference to unrelated plan data if a writer reuses an ID.
-        let previous: ProgramPage | undefined;
-        try { previous = pageOf(next, key); } catch { /* A corrected unreadable template can be pulled. */ }
-        if (previous) mergeProgramPages(undefined, previous, readProgramPage(key, base));
-      }
-      if (pending && pending !== base && !accepted) {
+      if (programKeyKind(key) === 'template') {
+        // Never merge an immutable template. Only allow a replacement for
+        // a remote value already found unreadable during explicit access.
+        if (prior && latest(prior) !== base && (pending || !unreadable.has(prior))) throw new ProgramError('conflict');
+      } else if (pending && pending !== base && !accepted) {
         const ancestor = prior?.base ? readProgramPage(key, prior.base) : undefined;
         const remote = readProgramPage(key, base);
         const merged = mergeProgramPages(ancestor, pageOf(next, key)!, remote);
@@ -111,4 +121,34 @@ function receive(book: ProgramBook, incoming: Incoming[], sent: Map<string, Chan
   return next;
 }
 
-export const programPages = pageStore(programDiskPrefix, matches, opaque, receive);
+export const programJournalKey = 'program-live';
+const pages = pageStore(programDiskPrefix, matches, opaque, receive);
+export const programPages: typeof pages = {
+  ...pages,
+  async loadBook(owner, disk, blocked) {
+    const book = await pages.loadBook(owner, disk, blocked);
+    const active = book.get(programLiveKey);
+    if (!active?.pending || active.pending === 'null' || active.revision || blocked?.has(programLiveKey)) return book;
+    const key = writingPrefix(owner) + programJournalKey;
+    const raw = await disk.getStrict(key);
+    if (!raw) return book;
+    // Only an interrupted memo needs replay. Never touch a program template.
+    let pending: string;
+    try {
+      const live = readProgramDraft(active.pending);
+      if (!live.program) return book;
+      const draft = resumeMemos(live.draft, raw);
+      pending = encodeProgramDraft({ ...live, draft });
+    } catch { return book; }
+    const next = new Map(book).set(programLiveKey, { revision: 0, pending });
+    await pages.writeBook(owner, disk, book, next);
+    await disk.removeItem(key).catch(() => {});
+    return next;
+  },
+  async writeBook(owner, disk, before, after, blocked) {
+    await pages.writeBook(owner, disk, before, after, blocked);
+    if (before.get(programLiveKey) !== after.get(programLiveKey) && after.get(programLiveKey)?.pending === 'null') {
+      await disk.removeItem(writingPrefix(owner) + programJournalKey).catch(() => {});
+    }
+  },
+};

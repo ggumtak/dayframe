@@ -1,7 +1,7 @@
 import {
   type Block, type Draft, type Entry, type Exercise, type Rest, routineOrigin as origin,
 } from '../../../../../packages/shared/workout.ts';
-import { type Member, members, performed } from './rounds.ts';
+import { type Member, members, performed, workingTurns } from './rounds.ts';
 
 export {
   archive, type Block, clean, type Draft, type Entry, type Exercise, exerciseInfo, exerciseLabel, type Lift, lift,
@@ -23,11 +23,14 @@ export const common = ['벤치프레스', '스쿼트', '데드리프트', '랫 �
   '레그 프레스', '레그 컬', '레그 익스텐션', '덤벨 컬', '푸시업', '런지', '사이드 레터럴 레이즈'];
 export const weight = (kg: string) => kg ? kg + ' kg' : '맨몸';
 
-export function setCounts(blocks: Block[]) {
+export function setCounts(blocks: Block[], warmups?: ReadonlySet<string>) {
   let done = 0, count = 0;
   for (const group of blocks) for (const ex of group) {
-    count += ex.sets.length;
-    for (const set of ex.sets) if (set.done) done++;
+    for (const set of ex.sets) {
+      if (warmups?.has(set.id)) continue;
+      count++;
+      if (set.done) done++;
+    }
   }
   return { done, count };
 }
@@ -49,13 +52,14 @@ export function sequence(blocks: Block[]) {
 
 // Find the earliest unfinished round without allocating every set in the
 // workout. A manually selected set always wins, even in a later group.
-export function current(d: Draft) {
+export function current(d: Draft, warmups?: ReadonlySet<string>) {
   let first: ReturnType<typeof sequence>[number] | undefined;
+  const manualWarmup = d.selected && warmups?.has(d.selected);
   for (const group of d.blocks) {
-    const turns = members(group);
+    const turns = manualWarmup ? members(group) : workingTurns(group, warmups);
     for (let member = 0; member < turns.length; member++) {
       const exercise = turns[member];
-      const round = exercise.sets.findIndex(s => !s.done);
+      const round = exercise.sets.findIndex(s => !s.done && !warmups?.has(s.id));
       if (round >= 0 && (!first || (first.group === group && round < first.round))) {
         first = position(group, turns, member, round);
       }
@@ -98,29 +102,31 @@ export function changeBlocks(d: Draft, blocks: Block[]): Draft {
     undo: d.undo && ids.has(d.undo.id) ? { ...d.undo, rest: keep(d.undo.rest) } : null };
 }
 
-export function mark(d: Draft, id: string, now = Date.now()): Draft {
+export function mark(d: Draft, id: string, now = Date.now(), warmups?: ReadonlySet<string>): Draft {
   for (const group of d.blocks) for (const exercise of group) {
     const round = exercise.sets.findIndex(s => s.id === id);
-    if (round >= 0) return markRound(d, group, exercise, round, now);
+    if (round >= 0) return markRound(d, group, exercise, round, now, warmups);
   }
   return d;
 }
 
-function markRound(d: Draft, group: Block, exercise: Exercise, index: number, now: number): Draft {
+function markRound(d: Draft, group: Block, exercise: Exercise, index: number, now: number, warmups?: ReadonlySet<string>): Draft {
   const set = exercise.sets[index], id = set.id;
   const sets = exercise.sets.map(s => s === set ? { ...s, done: !s.done } : s);
   const blocks = replaceExercise(d.blocks, { ...exercise, sets });
+  if (warmups?.has(id)) return { ...d, blocks, selected: null, lastAction: now };
   if (set.done) {
     if (d.undo?.id === id) return { ...d, blocks, rest: d.undo.rest, selected: d.undo.selected, lastAction: d.undo.lastAction, undo: null };
     return { ...d, blocks, selected: id, rest: d.rest?.from === id ? null : d.rest };
   }
   // The member that actually completes the round supplies its timer, even out of order.
-  const turns = members(group);
-  const member = turns.findIndex(e => e === exercise || e.parts?.includes(exercise));
+  const turns = workingTurns(group, warmups);
+  const member = turns.findIndex(e => e.sets.includes(set));
   const round = turns[member].sets.indexOf(set);
-  const partner = turns.find((e, i) => i !== member && e.sets[round] && !e.sets[round].done);
+  const available = (e: Member) => e.sets[round] && !e.sets[round].done;
+  const partner = turns.find((e, i) => i !== member && available(e));
   const rest = partner ? null : { from: id, start: now, end: set.seconds ? now + set.seconds * 1000 : null };
-  const next = turns.slice(member + 1).find(e => e.sets[round] && !e.sets[round].done) ?? partner;
+  const next = turns.slice(member + 1).find(available) ?? partner;
   return { ...d, blocks, selected: next?.sets[round].id ?? null, rest, lastAction: now,
     undo: { id, rest: d.rest, selected: d.selected, lastAction: d.lastAction } };
 }
@@ -129,22 +135,23 @@ export type BulkUndo = Pick<Draft, 'rest' | 'selected' | 'lastAction' | 'undo'> 
   exerciseId: string; ids: Set<string>;
 };
 
-export function completeRemaining(d: Draft, now = Date.now()) {
-  const spot = current(d);
+export function completeRemaining(d: Draft, now = Date.now(), warmups?: ReadonlySet<string>) {
+  const spot = current(d, warmups);
   if (!spot) return;
   const { exercise, group } = spot;
   const ids = new Set<string>();
   let last = 0;
   const sets = exercise.sets.map((s, i) => {
-    if (s.done) return s;
+    if (s.done || warmups?.has(s.id)) return s;
     ids.add(s.id);
     last = i;
     return { ...s, done: true };
   });
+  if (!ids.size) return;
   const { rest, selected, lastAction, undo } = d;
   const before: BulkUndo = { exerciseId: exercise.id, ids, rest, selected, lastAction, undo };
   const timer = sets[last];
-  const turns = members(group);
+  const turns = workingTurns(group, warmups);
   const round = turns[spot.member].sets.indexOf(exercise.sets[last]);
   const partner = turns.some((e, i) => i !== spot.member && e.sets[round] && !e.sets[round].done);
   const next: Draft = { ...d, blocks: replaceExercise(d.blocks, { ...exercise, sets }), selected: null,

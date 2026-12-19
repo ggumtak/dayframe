@@ -21,6 +21,8 @@ node scripts/preview/run.mjs --shots scripts/preview/workout-shots.mjs  # 운동
 node scripts/preview/run.mjs --shots scripts/preview/workout-batch1-shots.mjs --out scripts/preview/out/batch1/light  # swap, records, finish and rest at 320/360 dp, normal and double text
 node scripts/preview/run.mjs --skip-build --dark --shots scripts/preview/workout-batch1-shots.mjs --out scripts/preview/out/batch1/dark
 node scripts/preview/run.mjs --skip-build --shots scripts/preview/workout-render-shots.mjs  # assert commit counts, interval cleanup and timestamp recovery
+node scripts/preview/run.mjs --shots scripts/preview/workout-program-shots.mjs --out scripts/preview/out/program/light
+node scripts/preview/run.mjs --skip-build --dark --shots scripts/preview/workout-program-shots.mjs --out scripts/preview/out/program/dark
 node scripts/preview/run.mjs --shots scripts/preview/skin-shots.mjs       # 피부, 320/360 dp, large text and the eight-tab bar
 node scripts/preview/run.mjs --shots scripts/preview/growth-shots.mjs     # 성장, linked records, weekly slots and the responsive bar
 node scripts/preview/run.mjs --shots my-shots.mjs   # a different shot list (same format as shots.mjs)
@@ -31,6 +33,9 @@ node scripts/preview/run.mjs --shots my-shots.mjs   # a different shot list (sam
   reuses it, so pass it only when the app source has not changed since the last build.
 - Needs `node_modules` installed and Playwright with Chromium available to Node (`import('playwright')`).
   Playwright is not an app dependency. Set PREVIEW_CHROMIUM to use an installed Chromium executable.
+- The program suite uses Node 24 and a 360 × 780 viewport. It generates an invented workbook in memory,
+  opens it in the isolated preview file input and checks local records after a reload. Keep personal files
+  and personal data out of the harness. Android picker behavior needs a separate on-device smoke test.
 - The run prints a table per shot: result, console errors, page errors, API routes the mock does not know
   (answered 404), mock failures (answered 500), and requests that were blocked. Details follow the table.
   A shot fails when a step fails, the page is blank or it ended on the sign-in screen; the others still run,

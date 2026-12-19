@@ -5,13 +5,13 @@ import {
 import type { ProgramImport } from '../state.ts';
 import { homeData } from './home.ts';
 import { ensure, type ImportGuard, WorkbookError, workSlices, xlsxLimits } from './limits.ts';
-import { programDays } from './program.ts';
+import { programDays, type UnreadRow } from './program.ts';
 import { sharedStrings, worksheet } from './sheet.ts';
 import { workbookParts } from './xml.ts';
 import { openZip } from './zip.ts';
 
 export type ImportOptions = ProgramCard & ImportGuard & { date: string };
-export type ProgramPreview = ProgramImport & { unknownRows: number; skippedMeasurements: number };
+export type ProgramPreview = ProgramImport & { unknownRows: number; unread: UnreadRow[]; skippedMeasurements: number };
 
 // In-memory preview only. No account write until a separate confirmation.
 // The caller supplies an opaque ID and display name, never a path or file name.
@@ -27,12 +27,12 @@ export async function parseWorkbook(bytes: Uint8Array, options: ImportOptions): 
     const parts = await workbookParts(zip, budget, pause);
     const strings = parts.shared ? await sharedStrings(await zip.read(parts.shared), budget, pause) : [];
     const days: ProgramDay[] = [];
-    let unknownRows = 0;
+    const unread: UnreadRow[] = [];
     for (const [i, path] of parts.programs.entries()) {
       const sheet = await worksheet(await zip.read(path), strings, budget, pause);
       const block = await programDays(sheet, (i + 1) as ProgramDay['block'], pause);
       days.push(...block.days);
-      unknownRows += block.unknown;
+      unread.push(...block.unread);
       await pause();
     }
     const template: ProgramTemplate = { version: 1, id, name, importedAt, days };
@@ -43,7 +43,7 @@ export async function parseWorkbook(bytes: Uint8Array, options: ImportOptions): 
     encodeProgramPage(templateKey(id), template);
     await pause();
     return { template, readiness: home?.readiness ?? [], maxima: home?.maxima ?? [],
-      unknownRows, skippedMeasurements: home?.ignored ?? 0 };
+      unknownRows: unread.length, unread, skippedMeasurements: home?.ignored ?? 0 };
   } catch (error) {
     throw error instanceof WorkbookError ? error : new WorkbookError('limit');
   }

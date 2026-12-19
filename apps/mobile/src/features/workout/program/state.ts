@@ -7,6 +7,7 @@ import {
 } from '../../../../../../packages/shared/workoutProgram.ts';
 import { afterFinish, emptyIndex, registerProgram } from '../../../../../../packages/shared/workoutProgress.ts';
 import { archiveBlocks } from '../rounds.ts';
+import { timed } from './live.ts';
 import { pageOf, type ProgramBook, programLiveKey, writePage } from './replica.ts';
 
 export type { ProgramBook } from './replica.ts';
@@ -129,11 +130,25 @@ export function addProgram(book: ProgramBook, data: ProgramImport, cursorId: str
   return writePage(next, indexKey, index);
 }
 
+const liveCache = new WeakMap<object, ProgramDraft>();
+const timers = new WeakMap<object, number>();
+// A cold read of the envelope alone should leave the OS alarm as it is.
+export function programRestEnd(book: ProgramBook) {
+  const row = book.get(programLiveKey);
+  return !row || row.pending === 'null' ? 0 : timers.get(row);
+}
 export function programDraft(book: ProgramBook): ProgramDraft | null {
   const row = book.get(programLiveKey);
   if (!row) return null;
   if (row.revision || row.base || !row.pending) throw new ProgramError();
-  return row.pending === 'null' ? null : readProgramDraft(row.pending);
+  if (row.pending === 'null') return null;
+  let value = liveCache.get(row);
+  if (!value) {
+    value = readProgramDraft(row.pending);
+    liveCache.set(row, value);
+    timers.set(row, value.program ? value.draft.rest?.end ?? 0 : 0);
+  }
+  return value;
 }
 
 export function saveProgramDraft(book: ProgramBook, value: ProgramDraft | null, expectedId?: string): ProgramBook {
@@ -142,7 +157,9 @@ export function saveProgramDraft(book: ProgramBook, value: ProgramDraft | null, 
     throw new ProgramError('changed');
   const pending = value ? encodeProgramDraft(value) : 'null';
   if (book.get(programLiveKey)?.pending === pending) return book;
-  return new Map(book).set(programLiveKey, { revision: 0, pending });
+  const row = { revision: 0, pending };
+  timers.set(row, value?.program ? value.draft.rest?.end ?? 0 : 0);
+  return new Map(book).set(programLiveKey, row);
 }
 
 export function logFromDraft(live: ProgramDraft, end: number): SessionLog | SessionExtra {
@@ -162,7 +179,13 @@ export function logFromDraft(live: ProgramDraft, end: number): SessionLog | Sess
         ...meta, name, ...(memo ? { memo } : {}),
         sets: sets.map(([kg, reps, restSeconds, done], k) => {
           if (meta.sets[k]?.id !== ex.sets[k].id) throw new ProgramError();
-          return { ...meta.sets[k], kg, reps, restSeconds, done };
+          const result = { ...meta.sets[k], kg, reps, restSeconds, done };
+          if (timed(meta.groups.find(g => g.id === result.groupId))) {
+            if (reps && done) result.actualSeconds = Number(reps);
+            else if (!done) delete result.actualSeconds;
+            result.reps = '';
+          }
+          return result;
         }),
       };
     })),
@@ -171,10 +194,12 @@ export function logFromDraft(live: ProgramDraft, end: number): SessionLog | Sess
   return { ...result, basis, ...(draft.source ? { routineId: draft.source.id } : {}) };
 }
 
-export function finishProgram(book: ProgramBook, expectedId: string, end: number, optional?: 5|6): ProgramBook {
+export function finishProgram(book: ProgramBook, expectedId: string, end: number, optional?: 5|6,
+  archiveOnly = false): ProgramBook {
   const live = programDraft(book);
   if (!live?.program || live.draft.id !== expectedId) throw new ProgramError('changed');
   const log = logFromDraft(live, end);
+  if (archiveOnly) return saveProgramDraft(saveSession(book, log), null, expectedId);
   const index = programIndex(book);
   const cursor = afterFinish(index, programTemplate(book, live.program.id), log, optional);
   const next = saveSession(book, log);

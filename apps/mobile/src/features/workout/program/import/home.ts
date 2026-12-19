@@ -11,6 +11,7 @@ const normalized = (s = '') => s.normalize('NFKC').toLowerCase().replace(/\s+/g,
 const fields = {
   date: ['date', '날짜', '일자', '운동일'],
   bodyweightKg: ['bodyweight', 'weight', '체중', '몸무게'],
+  overall: ['overall', '컨디션', '전체컨디션'],
   sleep: ['sleep', '수면', '수면상태', '수면의질'],
   nutrition: ['nutrition', '영양', '영양상태', '식사', '식단'],
   motivation: ['motivation', '동기', '동기부여', '의욕', '운동의욕'],

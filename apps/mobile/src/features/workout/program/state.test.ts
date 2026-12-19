@@ -159,6 +159,55 @@ test('opaque remote values stay lazy, protected conflicts keep their exact paren
   assert.equal(canSendProgramPage(programLiveKey, added), false);
 });
 
+test('a cold exchange reads only envelopes, even on an import retry or an immutable ID collision', async () => {
+  const prefix = programPages.prefixFor('local');
+  const disk = new Map<string, string>();
+  const payloads = new Set<string>();
+  const put = (key: string, payload: unknown, pending = false) => {
+    const raw = JSON.stringify(payload);
+    payloads.add(raw);
+    disk.set(prefix + key, JSON.stringify({ version: 1, ...(pending ? { revision: 0, pending: raw } : { revision: 1, base: raw }) }));
+  };
+  let book: ProgramBook = new Map();
+  for (const id of ['one', 'two', 'three', 'four']) {
+    book = addProgram(book, data(id), id);
+    put(templateKey(id), data(id).template, id === 'four');
+  }
+  put(indexKey, programIndex(book));
+  const months = new Map<string, unknown[]>();
+  for (let week = 0; week < 12; week++) {
+    const draft = live();
+    draft.draft.start = start + week * 7 * 86400000;
+    const key = logKey(draft.draft.start);
+    months.set(key, [...months.get(key) ?? [], logFromDraft(draft, draft.draft.start + 1000)]);
+  }
+  for (const [key, rows] of months) put(key, { version: 1, rows });
+  let reads = 0, parses = 0;
+  const parse = JSON.parse;
+  JSON.parse = (value, reviver) => {
+    if (payloads.has(value)) parses++;
+    return parse(value, reviver);
+  };
+  try {
+    const loaded = await programPages.loadBook('local', {
+      getAllKeys: async () => [...disk.keys()],
+      multiGet: async () => { reads++; return [...disk]; },
+    } as unknown as Parameters<typeof programPages.loadBook>[1]);
+    assert.equal(loaded.size, 8);
+    assert.equal(reads, 1);
+    assert.ok(canSendProgramPage(templateKey('four'), loaded));
+    const blocked = new Set<string>();
+    const after = programPages.receivePages(loaded, ['one', 'four'].map(id => ({
+      record_key: templateKey(id), revision: 2, payload: JSON.stringify({ ...data(id).template, name: '달빛' }),
+    })), new Map(), blocked);
+    assert.equal(blocked.size, 2);
+    assert.equal(parses, 0);
+    programTemplate(after, 'four');
+    programTemplate(after, 'four');
+    assert.equal(parses, 1);
+  } finally { JSON.parse = parse; }
+});
+
 test('account and page caps count UTF-8 bytes and a reused template key cannot replace history', () => {
   const page = { revision: 1, base: '가'.repeat(Math.floor(programLimits.pageBytes / 3)) };
   const big = new Map(Array.from({ length: 64 }, (_, n) => [logKey(start, n), page]));
