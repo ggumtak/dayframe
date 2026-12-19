@@ -15,7 +15,8 @@ import { Editor } from '@/features/workout/Editor';
 import { archive, type Draft, type Entry, exerciseInfo, nextRoutine, openDraft, uid } from '@/features/workout/model';
 import { recentSessions } from '@/features/workout/previous';
 import {
-  createHistorySelector, createWorkoutSelector, finish, liveOf, orderRoutines, otherOrders, restoreEntry, routines, saveEntry, saveLive, type WorkoutBook, workoutPrefix,
+  createHistorySelector, createWorkoutSelector, type DefaultUndo, finish, liveOf, orderRoutines, otherOrders, restoreEntry, routines,
+  saveDefault, saveEntry, saveLive, saveProgress, undoDefault, type WorkoutBook, workoutPrefix,
 } from '@/features/workout/state';
 import { prepareAlerts } from '@/lib/alerts';
 import { useTabScrollTop } from '@/lib/tabScroll';
@@ -116,7 +117,21 @@ function Workout({ owner }: { owner: string }) {
   </Card> : <Loading />}</Screen>;
   const draft = active ?? edit;
   if (draft) return <Screen><Editor key={draft.id} initial={draft} focused={focused} live={!!active} logs={logs} plans={plans}
-    persist={d => change(b => saveLive(b, d, d.id))}
+    persist={async (d, preferred) => {
+      if (!preferred) return change(b => saveProgress(b, d));
+      let undo: DefaultUndo | undefined;
+      await change(b => {
+        const result = saveDefault(b, d, preferred);
+        undo = result.undo;
+        return result.book;
+      });
+      const saved = undo;
+      if (saved) showToast(saved.before ? '기본 운동을 저장했어요.' : '루틴이 바뀌어 보관본에 저장했어요.', {
+        actionLabel: '실행 취소',
+        onAction: () => { void change(b => undoDefault(b, saved)).catch(() =>
+          showToast('되돌리지 못했어요. 최신 루틴을 확인해 주세요.', { tone: 'error' })); },
+      });
+    }}
     commit={async (d, update, end = Date.now()) => {
       await change(b => active ? finish(b, d, update, end) : saveEntry(b, archive(d, !past, end), d.source ?? undefined));
       open(undefined);

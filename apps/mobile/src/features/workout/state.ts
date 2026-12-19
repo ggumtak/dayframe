@@ -4,6 +4,7 @@ import {
 } from '../../../../../packages/shared/workout.ts';
 import { type Book, type Change, type Incoming, pageStore } from '../sync/pages.ts';
 import { same } from '../sync/records.ts';
+import { parseAlternatives, sourceSlot } from './alternatives.ts';
 
 export { isWorkoutKey, liveKey, monthKey, readWorkout, routinesKey } from '../../../../../packages/shared/workout.ts';
 
@@ -39,7 +40,17 @@ function storedLive(book: WorkoutBook) {
 }
 export function liveOf(book: WorkoutBook) {
   const d = storedLive(book);
-  return d && { ...d, blocks: d.blocks.map(g => g.map(e => ({ ...e, ...exerciseInfo(e.name) }))) };
+  if (!d) return null;
+  // A draft started before slot ids can be linked by an unambiguous label.
+  const legacy = new Map<string, string>();
+  if (d.source && !d.blocks.some(g => g.some(e => e.id.includes('/slot/')))) {
+    d.source.blocks.forEach((g, i) => g.forEach(([label], j) => {
+      if (label.includes('대체')) legacy.set(label, legacy.has(label) ? '' : '/slot/' + i + '/' + j);
+    }));
+  }
+  return { ...d, blocks: d.blocks.map(g => g.map(e => ({
+    ...e, id: e.id + (legacy.get(e.name) ?? ''), ...exerciseInfo(e.name),
+  }))) };
 }
 
 function write(book: WorkoutBook, key: string, pending: Page): WorkoutBook {
@@ -109,9 +120,52 @@ export function orderRoutines(book: WorkoutBook, order: Entry[], recover = false
     recover ? [...orders, routines(book).map(v => v.id)] : orders));
 }
 
+// A queued input can follow an undo before the screen receives the new
+// snapshot. Only a routine save or undo may replace the stored source.
+export function saveProgress(book: WorkoutBook, d: Draft) {
+  return saveLive(book, { ...d, source: storedLive(book)?.source ?? null }, d.id);
+}
+
+export type DefaultUndo = { session: string; before: Entry | null; saved: Entry };
+
+export function saveDefault(book: WorkoutBook, d: Draft, value: Entry) {
+  const prior = d.source;
+  if (!prior || prior.id !== value.id || !same(storedLive(book)?.source, prior)) throw new Error('Workout changed');
+  const next = saveEntry(book, value, prior);
+  const plans = routines(next);
+  const conflict = !same(plans.find(p => p.id === prior.id), value);
+  // saveEntry appends a protected copy on a stale edit. Never rebind the
+  // session to that copy or offer undo for another device's identical edit.
+  const undo: DefaultUndo | undefined = next === book ? undefined : {
+    session: d.id, before: conflict ? null : prior, saved: conflict ? plans[plans.length - 1] : value,
+  };
+  return { book: saveLive(next, { ...d, source: conflict ? prior : value }, d.id), undo };
+}
+
+export function undoDefault(book: WorkoutBook, { session, before, saved }: DefaultUndo) {
+  if (!same(routines(book).find(p => p.id === saved.id), saved)) throw new Error('Workout changed');
+  const next = saveEntry(book, before, saved);
+  const live = storedLive(book);
+  if (!before || live?.id !== session || !same(live.source, saved)) return next;
+  // This is the encoded live page. Keep all intervening set edits and the performed name.
+  return write(next, liveKey, readPage(liveKey, { version: 1, live: { ...live, source: before } }));
+}
+
 export function finish(book: WorkoutBook, d: Draft, update: boolean, end: number) {
   const recorded = saveEntry(book, archive(d, false, end));
-  const next = update && d.source ? saveEntry(recorded, archive(d, true, 0), d.source) : recorded;
+  const source = storedLive(book)?.source;
+  let next = recorded;
+  if (update && source) {
+    const plan = archive({ ...d, source }, true, 0);
+    // “루틴에도 반영” keeps edits to sets and order without promoting a temporary choice.
+    d.blocks.forEach((g, i) => g.forEach((ex, j) => {
+      const slot = sourceSlot(source, ex.id);
+      if (!slot) return;
+      const { name, note } = exerciseInfo(slot[0]);
+      if (name === ex.name || parseAlternatives(name, note).names.includes(ex.name)) plan.blocks[i][j][0] = slot[0];
+    }));
+    next = saveEntry(recorded, plan, source);
+  }
   return saveLive(next, null, d.id);
 }
 
@@ -179,8 +233,9 @@ export function createWorkoutSelector() {
   return (book: WorkoutBook | null | undefined) => {
     if (!book) { prior = undefined; return book; }
     if (prior === book) return prior;
-    const id = storedLive(book)?.id;
-    if (prior && id && id === storedLive(prior)?.id && prior.size === book.size) {
+    const live = storedLive(book);
+    const earlier = prior && storedLive(prior);
+    if (prior && live && live.id === earlier?.id && live.source === earlier.source && prior.size === book.size) {
       let samePages = true;
       for (const [key, row] of book) {
         if (key !== liveKey && prior.get(key) !== row) { samePages = false; break; }

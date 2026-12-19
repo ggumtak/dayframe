@@ -60,6 +60,31 @@ for (const width of [320, 360, 412]) for (const large of [false, true]) {
 }
 
 const fill = (label, value) => ({ fill: { label, value } });
+const moon = { id: 'moon', name: '별빛 코스', start: 0, end: 0, blocks: [[
+  ['달빛 모으기\n비고\u2063 · 세 번씩 천천히\n대체: 구름 펴기, 별빛 감기, 은하수 건너기',
+    [['12', '9', 60, false], ['14', '7', 60, false]]],
+  ['초승달 접기', [['', '6', 60, false]]],
+]] };
+const sample = { ...moon, id: 'sample/routine/moon', start: prior.start, end: prior.end, blocks: [[
+  ['구름 펴기', [['21', '8', 60, true], ['22', '6', 60, true]]],
+]] };
+for (const width of [320, 360]) {
+  shots.push({
+    name: 'workout-choices-' + width, path: '/workout', viewport: { width, height: 780 }, deviceScaleFactor: 1,
+    initScript: rpc + releases, storage: { ...storage, [prefix + key]: page([moon]), [prefix + key + '-2026-05']: page([sample]) },
+    steps: [
+      tap('별빛 코스 편집'), fill('달빛 모으기 대체 운동 이름', '반달 그리기'), tap('달빛 모으기 대체 운동 추가'),
+      tap('은하수 건너기 대체 운동 삭제'), snap('chips'),
+      tap('달빛 모으기 대체 운동 선택'), tap('별빛 감기'), tap('기본 운동 변경'), snap('editor-default'),
+      tap('별빛 감기 대체 운동 선택'), tap('달빛 모으기'), tap('기본 운동 변경'), tap('저장'), tap('별빛 코스 시작'),
+      tap('달빛 모으기 대체 운동 선택'), snap('sheet'), tap('구름 펴기'), tap('이번 운동에만 적용'),
+      { expectText: '21 kg × 8회' }, { expectText: '지난번 22 kg × 6회' }, snap('performed'),
+      tap('구름 펴기 대체 운동 선택'), snap('current'), tap('기본으로 저장'), tap('실행 취소'),
+      tap('구름 펴기 대체 운동 선택'), tap('달빛 모으기, 기본'), tap('이번 운동에만 적용'),
+      { expectText: '세 번씩 천천히' },
+    ],
+  });
+}
 const blankPlan = { ...first, blocks: [[['푸시업', Array.from({ length: 4 }, () => ['', '', 60, false])]]] };
 for (const width of [320, 360]) {
   const name = '덤벨 인클라인 벤치프레스 (천천히 내리기)';

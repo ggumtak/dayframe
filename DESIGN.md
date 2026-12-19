@@ -108,6 +108,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   The current row has an accent edge, a light accent wash and a chip for the previous result when available.
   Following values use muted ink. Large text stacks the fields. The number pad takes the action bar's place
   while editing. 다음 changes fields and 다음 세트 기록 records a set. Rest keeps counting after the alert.
+  A repeat button beside the name opens approved alternatives. The sheet marks the current exercise and
+  routine default separately. Routine edits show removable chips below the note, hiding the 대체: line.
   Reorder views have drag and labelled arrows. At 360 dp 목록 and 기록 move to 더, at 412 dp all nine fit at normal scale.
 - **AI 비서** opens from all nine tabs, task and habit detail, and settings. Its first card shows the source,
   local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
