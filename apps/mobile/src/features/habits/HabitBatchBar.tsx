@@ -7,6 +7,7 @@ import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Divider, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { requireHabitHistory, useHabitActions } from '@/data/habits';
 import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
+import { replaceHabitDaysSource } from '@/features/dayType/cleanup';
 import { DayKindManageSheet } from '@/features/dayType/DayKindSettings';
 import { normalizeWeekdays } from '@/features/dayType/model';
 import { useDayKinds } from '@/features/dayType/store';
@@ -879,12 +880,10 @@ export function HabitBatchBar({
           setDaysMixed(false);
           setDaysTouched(true);
         }}
-        onDeleted={(id) => {
-          if (draftDays === id) {
-            setDraftDays(undefined);
-            setDaysMixed(false);
-            setDaysTouched(true);
-          }
+        onRemoved={(source, target) => {
+          // Swap a merged source for its target; untouched choices and the mixed/touched state stay as they were.
+          const next = replaceHabitDaysSource(draftDays, source, target);
+          if (next !== draftDays) setDraftDays(next);
         }}
       />
     </>
