@@ -20,6 +20,18 @@ export interface StartFocusVars {
   habit_id?: string | null;
 }
 
+/** A tap can land after mutate() but before onMutate publishes its optimistic session.
+ * Once published, the local status wins even when the start is still queued offline. */
+export function hasUnpublishedStart(sessions: readonly FocusSession[], taskOnly = false) {
+  return queryClient.isMutating({
+    mutationKey: writes.startFocus,
+    predicate: mutation => {
+      const vars = mutation.state.variables as StartFocusVars;
+      return (!taskOnly || !!vars.task_id) && !sessions.some(s => s.id === vars.id);
+    },
+  }) > 0;
+}
+
 queryClient.setMutationDefaults(writes.startFocus, {
   scope,
   mutationFn: async (vars: StartFocusVars) => {

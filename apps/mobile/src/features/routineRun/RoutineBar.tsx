@@ -106,7 +106,7 @@ const openFocusBlock = () => {
 };
 
 /** A compact icon-and-label action of the running routine; `accent` is outlined in the accent, never filled. */
-function RunAction({ icon, label, a11y, accent = false, onPress }: {
+export function RunAction({ icon, label, a11y, accent = false, onPress }: {
   icon: IconName; label: string; a11y: string; accent?: boolean; onPress: () => void;
 }) {
   const { colors } = useTheme();

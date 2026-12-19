@@ -1,5 +1,5 @@
 import Feather from '@expo/vector-icons/Feather';
-import { type ComponentProps, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PixelRatio, Platform, Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
 import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, {
@@ -7,11 +7,11 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { runCopy } from '@/features/taskRun/copy';
 import { useStartTaskFocus } from '@/features/focus/runtime';
 import type { Density, SwipeAction as SwipeActionKind, SwipeRightSecondary } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { priorityMark, taskA11yLabel } from '@/features/tasks/priority';
-import { TaskElapsedContext, TaskWaitContext } from '@/features/tasks/taskLinks';
 import { dueBucket, dueDate, dueMinutes, formatDue, formatDurationMinutes, formatTime, logicalToday } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { useLayout } from '@/lib/layoutContext';
@@ -47,6 +47,8 @@ const DENSITY_METRICS: Record<Density, { paddingVertical: number; minHeight: num
 
 export interface TaskRowProps {
   task: Task;
+  elapsed?: boolean;
+  waitLabel?: string;
   projectName?: string;
   /** Open and completed direct subtasks, shown as a compact counter (`3` or `2/5`). */
   subtaskProgress?: SubtaskProgress;
@@ -170,7 +172,7 @@ function SwipeSide({ translation, side, threshold, style, children }: {
 }
 
 export const TaskRow = memo(function TaskRow({
-  task, projectName, subtaskProgress, subtasksExpanded, onToggleSubtasks, hideDate,
+  task, elapsed, waitLabel, projectName, subtaskProgress, subtasksExpanded, onToggleSubtasks, hideDate,
   isLast, isMit, isEvening, badge, selectable, selected, onToggleSelect,
   onPress, onComplete, onSchedule, onPostpone, onFocus, onDelete, onLongPress, swipeEnabled = true, onSurface, focused,
   variant = 'default', isSubtask = !!task.parent_task_id, inlineSubtask,
@@ -255,9 +257,6 @@ export const TaskRow = memo(function TaskRow({
   const { reduced } = useMotion();
   const today = variant === 'today';
   const matrix = variant === 'matrix';
-  // 오늘: a task that starts after another one says so where its time would be.
-  const waitLabel = useContext(TaskWaitContext).get(task.id);
-  const elapsed = useContext(TaskElapsedContext).has(task.id);
   const bucket = dueBucket(task, prefs.dayStartHour);
   const overdue = bucket === 'overdue';
   const due = matrix || (today && (hideDate || bucket === 'today'))
@@ -397,7 +396,8 @@ export const TaskRow = memo(function TaskRow({
   // Keep a whole title line on small screens when the trailing controls would take most of it.
   const cue = phoneToday && !!badge;
   const lead = today && !phoneToday && !!badge;
-  const stackDetails = today && (elapsed || !!badge || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
+  const showStart = today && !selectable && !isSubtask && !task.completed_at;
+  const stackDetails = today && ((showStart && phoneToday) || elapsed || !!badge || task.title.length > 11 || column.width / Math.max(1, PixelRatio.getFontScale()) < 360);
   const matrixDue = matrix ? shortMatrixDate(task, prefs.timeFormat, prefs.dayStartHour, hideDate) : null;
   // 오늘: one item on the right. Red only for a past day (DESIGN.md rule 1); a time earlier today stays muted.
   // When `hideDate` is true (non-today day on 할 일), show only time (if timed) or `waitLabel` without repeating "내일"/"어제".
@@ -495,6 +495,7 @@ export const TaskRow = memo(function TaskRow({
         stackedControls && styles.phoneControlStack,
         lead && styles.lead,
         phoneToday && styles.phoneTodayBody,
+        showStart && { paddingRight: 8 },
         {
           paddingVertical: metrics.paddingVertical + (lead ? 4 : 1) - trimRow,
           minHeight: metrics.minHeight + 2 - trimRow,
@@ -667,7 +668,7 @@ export const TaskRow = memo(function TaskRow({
     </>
   );
   const row = (
-    <Animated.View style={settleStyle}>
+    <Animated.View style={[settleStyle, showStart && styles.withStart]}>
       {inlineSubtask && onLongPress ? (
         <SubtaskCheck
           label={taskA11yLabel(task.title, task.priority) + ' 완료'} checked={checked}
@@ -711,10 +712,23 @@ export const TaskRow = memo(function TaskRow({
             onLongPress(task);
           } : undefined}
           delayLongPress={350}
-          style={rowStyle}>
+          style={state => [rowStyle(state), showStart && { flex: 1, minWidth: 0 }]}>
           {content}
         </Pressable>
       )}
+      {showStart ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={runCopy.focus(task.title)}
+          onPressIn={() => closeOtherOpenSwipe(swipeToken)}
+          onPress={() => {
+            if (!pressBlocked() && !finishing.current && !checked && !swipeActionLock.current) runFocus();
+          }}
+          style={({ pressed }) => [styles.start, {
+            backgroundColor: pressed ? colors.surfaceMuted : focused || cue ? colors.accentSoft : onCard ? colors.surface : colors.background,
+            borderBottomColor: colors.border, borderBottomWidth: isLast || lead ? 0 : StyleSheet.hairlineWidth,
+          }]}>
+          <Feather name="play" size={17} color={colors.accentText} />
+        </Pressable>
+      ) : null}
     </Animated.View>
   );
 
@@ -770,9 +784,25 @@ export const TaskRow = memo(function TaskRow({
       {row}
     </Swipeable>
   );
-});
+}, sameRow);
+
+// Removing a task shifts the whole query array. Structural sharing by array index then
+// produces new, value-identical task objects for the rows below it. Compare all fields,
+// including callbacks and non-visual fields that will be passed back to the task actions.
+function shallowEqual<T extends object>(a: T | undefined, b: T | undefined) {
+  return a === b || (!!a && !!b && Object.keys(a).length === Object.keys(b).length
+    && (Object.keys(a) as (keyof T)[]).every(key => Object.is(a[key], b[key])));
+}
+
+function sameRow(a: TaskRowProps, b: TaskRowProps) {
+  return Object.keys(a).length === Object.keys(b).length && (Object.keys(a) as (keyof TaskRowProps)[]).every(key =>
+    key === 'task' ? shallowEqual(a.task, b.task) : key === 'subtaskProgress'
+      ? shallowEqual(a.subtaskProgress, b.subtaskProgress) : Object.is(a[key], b[key]));
+}
 
 const styles = StyleSheet.create({
+  withStart: { flexDirection: 'row', minHeight: 44 },
+  start: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   row: { flexDirection: 'row', alignItems: 'flex-start', paddingLeft: space.lg },
   focusBar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3 },
   check: { paddingTop: 11, paddingRight: space.md },

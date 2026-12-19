@@ -134,6 +134,7 @@ import { accessPlanning, accessWorkoutPair, accessWorkouts, programProtection, r
 import { programAi } from '@/features/workout/program/copy';
 import { saveDays, saveMemo } from '@/features/sync/assistantSave';
 import { applyWorkspaceOperation } from '@/features/ai/workspaceRuntime';
+import { useTaskRun } from '@/features/taskRun/controller';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { getSavedFilters } from '@/features/tasks/savedFilters';
 import { getTabBarConfig } from '@/features/settings/tabBarStore';
@@ -1681,6 +1682,9 @@ export default function AskAssistant() {
   const sectionActions = useSectionActions();
   const tagActions = useTagActions();
   const { ready: keyReady, hasKey } = useAiKeyStatus();
+  const taskRun = useTaskRun();
+  const runRef = useRef(taskRun);
+  useEffect(() => { runRef.current = taskRun; }, [taskRun]);
   const focus = useFocusStatus();
   const focusRef = useRef(focus);
   useEffect(() => { focusRef.current = focus; }, [focus]);
@@ -2160,7 +2164,7 @@ export default function AskAssistant() {
           }
         } else if (action.operation) {
           const outcome = applyWorkspaceOperation(action.operation, focusRef.current, {
-            tasks: liveTaskById, lists: liveProjectById, habits: liveHabitById,
+            run: runRef.current, tasks: liveTaskById, lists: liveProjectById, habits: liveHabitById,
           });
           if (!outcome) {
             staleCount += 1;
@@ -3946,7 +3950,8 @@ export default function AskAssistant() {
     const workspace: Workspace = {
       planning: planningInfo?.planning,
       origin, tabs: tabConfig, guide: appGuide(tabConfig, Platform.OS === 'android', Dimensions.get('window').width, Dimensions.get('window').fontScale),
-      tasks: liveOpen.map(({ id, title }) => ({ id, name: title })),
+      taskRun: runRef.current.preview,
+      tasks: liveOpen.map(({ id, title, duration_minutes }) => ({ id, name: title, duration_minutes })),
       habits: directoryHabits.all, lists: contextLists, filters,
       directory: readDirectory({ calendar: liveDayTypes, meta: liveHabitMeta }, directoryHabits.all),
       attachment: extra,

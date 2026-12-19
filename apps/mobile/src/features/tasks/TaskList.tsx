@@ -24,6 +24,7 @@ import { radius, space, type, useMotion, useTheme } from '@/theme';
 import { useDailyFocus } from './mitStore';
 import { ScheduleSheet } from './ScheduleSheet';
 import { SubtaskMenu } from './SubtaskMenu';
+import { TaskElapsedContext, TaskWaitContext } from './taskLinks';
 import { TaskMenu } from './TaskMenu';
 import { positionsFor } from './taskOrdering';
 import { useTaskFlow } from './useTaskFlow';
@@ -307,6 +308,9 @@ export function useTaskRowRenderers({
   const { widthClass } = useLayout();
   const phoneToday = variant === 'today' && widthClass === 'compact';
   const selection = useContext(TaskSelectionContext);
+  // Read the maps once per list so an updated chain or clock only invalidates the affected rows.
+  const elapsed = useContext(TaskElapsedContext);
+  const waitLabels = useContext(TaskWaitContext);
   const selectedIds = selectedProp !== undefined ? selectedProp : selection?.selectedIds ?? null;
   const onToggleSelect = toggleProp ?? selection?.toggle;
   const onStartSelect = startProp ?? selection?.start;
@@ -347,7 +351,7 @@ export function useTaskRowRenderers({
     const projectId = hideProject ? null : task.project_id;
     return (
       <TaskRow
-        task={task} hideDate={hideDate} isLast={isLastRow && !isExpanded}
+        task={task} elapsed={elapsed.has(task.id)} waitLabel={waitLabels.get(task.id)} hideDate={hideDate} isLast={isLastRow && !isExpanded}
         isMit={!nested && isMit ? isMit(task.id) : false}
         isEvening={!nested && isEvening ? isEvening(task.id) : false}
         badge={!nested && !selecting && badge?.id === task.id ? badge.label : undefined}

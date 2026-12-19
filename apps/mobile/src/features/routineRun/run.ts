@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
+import { blockHabitRun } from '@/features/taskRun/store';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { getDayKind } from '@/features/dayType/store';
@@ -351,6 +352,7 @@ export function queuedRoutineIds(run: RunState): Set<string> {
 }
 
 function launchRunSteps(steps: RunStep[], meta: ActiveRunMeta | null = null): boolean {
+  if (blockHabitRun()) return false;
   if (!guard?.routineStart) {
     showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
     return false;
@@ -547,6 +549,7 @@ export function startRotationRun(group: PomodoroRotationGroup, longBreak?: LongB
  * timer, or Do Not Disturb state.
  */
 export function appendRoutineRun(habitId: string, longBreak: LongBreakRule = DEFAULT_LONG_BREAK): boolean {
+  if (blockHabitRun()) return false;
   if (!guard?.routineAppend) {
     showToast('이 기능은 새 버전을 설치한 뒤에 쓸 수 있어요.');
     return false;

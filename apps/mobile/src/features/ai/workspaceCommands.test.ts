@@ -36,6 +36,8 @@ const workspace: Workspace = {
   shareWriting: false,
 };
 const running = { ...workspace, focus: { ...workspace.focus, id: 'session' } };
+const startable = { ...workspace, taskRun: { key: 'snapshot', current: 'A', next: 'A', count: 2, active: false, canStart: true } };
+const inRun = { ...running, taskRun: { ...startable.taskRun, active: true, next: 'B' } };
 const planning: Workspace = { ...workspace, planning: { date, hour: 4, enabled: true, status: 'pending' } };
 const paperTime = Date.parse(date + 'T01:00:00Z');
 const book = saveEntry(new Map(), {
@@ -175,6 +177,7 @@ test('every workspace action produces an identified preview and none can auto-ap
     open_filter: ['f'], add_filter: ['', { title: '기한 지난 일', quick_filters: 'overdue' }],
     update_filter: ['f', { title: '매일', pinned: 'false' }], delete_filter: ['f'], search_tasks: ['', { query: '업무' }],
     hide_tab: ['focus'], show_tab: ['diary'], reorder_tabs: ['', { ordered_ids: 'index,focus,diary,habits,upcoming,inbox,growth,workout' }],
+    start_run_focus: ['', {}, startable], advance_run_focus: ['', {}, inRun], stop_run_focus: ['', {}, inRun],
     start_focus: ['t', { duration_minutes: '25', focus_mode: 'pomodoro' }],
     pause_focus: ['', {}, running], resume_focus: ['', {}, paused], finish_focus: ['', {}, running],
     delete_diary: [date], update_insight: ['i', { insight_text: '잠 잘 자기', pinned: 'true' }], delete_insight: ['i'],
@@ -339,6 +342,32 @@ test('shipped deletes still reach confirmation in a workspace with completed tas
   assert.doesNotMatch(copy.items![5], /되돌릴 수 없어요./);
   assert.match(copy.items![3], /모든 기록/);
   assert.equal(copy.confirmLabel, '6개 삭제');
+});
+
+test('a task without explicit timer params uses its launch settings after preview', () => {
+  const w = { ...workspace, tasks: [{ ...workspace.tasks[0], duration_minutes: 17 }] };
+  const result = parse([make('start_focus', 't')], w);
+  assert.equal(result.autoAdd, undefined);
+  const op = result.actions[0].operation;
+  assert.ok(op?.kind === 'start_focus');
+  assert.deepEqual(op.target, { kind: 'task', id: 't' });
+  assert.equal(op.mode, 'timer');
+  assert.equal(op.minutes, 17);
+  assert.equal(parse([make('start_focus', 'h')]).actions.length, 0);
+});
+
+test('run drafts require the correct state, a single timer command and resolved planning', () => {
+  const start = make('start_run_focus');
+  const next = make('advance_run_focus');
+  const stop = make('stop_run_focus');
+  assert.equal(parse([start], { ...startable, planning: planning.planning }).actions.length, 0);
+  assert.equal(parse([next, stop], startable).actions.length, 0);
+  assert.equal(parse([start, make('advance_run_focus', 't'), make('stop_run_focus', '', { title: 'x' })], inRun).actions.length, 0);
+  const draft = parse([next, make('finish_focus'), stop], inRun);
+  assert.equal(draft.actions.length, 1);
+  assert.equal(draft.actions[0].operation?.title, 'B');
+  assert.equal(draft.autoAdd, undefined);
+  assert.doesNotMatch(workspacePrompt(inRun), /snapshot/);
 });
 
 test('focus and goal changes still participate in mixed proposals with manual approval', () => {

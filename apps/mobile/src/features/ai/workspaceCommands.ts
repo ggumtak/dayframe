@@ -1,3 +1,6 @@
+import { runCopy, runLabels } from '../taskRun/copy.ts';
+import type { RunPreview } from '../taskRun/model.ts';
+import { resolveTaskFocusLaunch } from '../focus/focusLaunch.ts';
 import { isQuickFilterKey, QUICK_FILTER_LABELS } from '../../lib/search.ts';
 import { canFinishPlanning, type PlanningContext } from '../planning/assistant.ts';
 import { planningAiDetail, planningAiFinish } from '../planning/copy.ts';
@@ -20,7 +23,7 @@ import { validWriting } from '../../../../../packages/shared/workout.ts';
 import { changeDays, dayView, describeMove, type DayData, type Removal } from '../../../../../packages/shared/dayChanges.ts';
 
 export const WORKSPACE_LABELS = {
-  ...readingLabels,
+  ...readingLabels, ...runLabels,
   complete_planning: planningAiFinish,
   set_workout_program: programAi.label,
   set_weekly_memo: '주간 메모 저장',
@@ -42,7 +45,8 @@ export interface Workspace {
   guide: readonly GuideEntry[];
   origin: ScreenOrigin;
   tabs: TabBarConfig;
-  tasks: Named[];
+  tasks: (Named & { duration_minutes?: number | null })[];
+  taskRun?: RunPreview;
   habits: (Named & { archived?: boolean })[];
   dayData?: DayData;
   directory?: ReturnType<typeof dayDirectory>;
@@ -77,7 +81,8 @@ type Operation =
   | { kind: 'open_task' | 'open_habit' | 'open_list'; target: Named }
   | { kind: 'hide_tab' | 'show_tab'; tab: MovableTab }
   | { kind: 'reorder_tabs'; order: MovableTab[]; previous: MovableTab[] }
-  | { kind: 'start_focus'; mode: FocusMode; minutes: number | null; target: { kind: 'task' | 'habit'; id: string } | null }
+  | { kind: keyof typeof runLabels; key: string }
+  | { kind: 'start_focus'; mode: FocusMode | undefined; minutes: number | null; target: { kind: 'task' | 'habit'; id: string } | null }
   | { kind: 'pause_focus' | 'resume_focus' | 'finish_focus'; session: string }
   | { kind: 'delete_diary'; entry: DiaryEntry }
   | { kind: 'delete_insight'; entry: Insight }
@@ -209,15 +214,30 @@ export function parseWorkspaceOperation(
     if (order.join() === w.tabs.order.join()) return null;
     return { kind, order, previous: w.tabs.order, title: '하단 탭 순서', detail: labels(order) + (w.tabs.hidden.length ? ' (숨김 유지)' : '') };
   }
+  if (kind === 'start_run_focus' || kind === 'advance_run_focus' || kind === 'stop_run_focus') {
+    const run = w.taskRun;
+    if (!run || id || !only() || (kind === 'start_run_focus') === run.active) return null;
+    const stop = kind === 'stop_run_focus';
+    if (!stop && (!run.canStart || w.focus.rest || (!run.active && w.focus.id) || canFinishPlanning(w.planning, today))) return null;
+    const title = stop ? run.current : run.next;
+    const detail = stop ? (w.focus.id ? runCopy.stopDetail : runCopy.end)
+      : !run.active ? runCopy.count(run.count) : w.focus.id ? runCopy.skipDetail : runCopy.next;
+    return { kind, key: run.key, title: title || runLabels[kind], detail };
+  }
   if (kind === 'start_focus') {
     if (w.focus.id || w.focus.rest || !only('focus_mode', 'duration_minutes')) return null;
+    const task = w.tasks.find(item => item.id === id);
+    const habit = w.habits.find(item => item.id === id);
+    if (id && (!!task === !!habit)) return null;
+    if (task && !fields.size) {
+      const launch = resolveTaskFocusLaunch(task);
+      return { kind, target: { kind: 'task', id }, mode: launch.mode, minutes: launch.minutes, title: task.name,
+        detail: launch.minutes ? runCopy.minutes(launch.minutes) : runCopy.focusDefault };
+    }
     const mode = get('focus_mode') ?? 'timer';
     if (mode !== 'stopwatch' && mode !== 'pomodoro' && mode !== 'timer') return null;
     const duration = get('duration_minutes');
     if (mode === 'stopwatch' ? !!duration : (!duration || !/^\d+$/.test(duration) || +duration < 1 || +duration > FOCUS_LIMITS.focus.max)) return null;
-    const task = w.tasks.find(item => item.id === id);
-    const habit = w.habits.find(item => item.id === id);
-    if (id && (!!task === !!habit)) return null;
     return { kind, mode, minutes: duration ? Number(duration) : null,
       target: id ? { kind: task ? 'task' : 'habit', id } : null,
       title: modeNames[mode] + (duration ? ' ' + Number(duration) + '분' : ''), detail: task?.name ?? habit?.name ?? '연결 없이 시작' };
@@ -348,6 +368,7 @@ export function workspacePrompt(w: Workspace): string {
     filters: w.filters.map(({ id, name, quickFilters, query, pinned }) => ({ id, name, quickFilters, query, pinned })),
     tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
     focus: { ...focus, running: !!id },
+    taskRun: w.taskRun && { active: w.taskRun.active, canStart: w.taskRun.canStart, count: w.taskRun.count },
     planning: w.planning,
     writingAttached: w.shareWriting,
     attachment: w.attachment && attachmentExcerpt(w.attachment),

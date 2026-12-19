@@ -11,7 +11,7 @@ const KEY = 'sk-ant-api03-preview' + 'x'.repeat(60) + 'abcd';
 const WRONG_KEY = 'sk-ant-api03-wrong' + 'x'.repeat(60) + 'zzzz';
 const NO_FALLBACK_KEY = 'sk-ant-api03-nofallback' + 'x'.repeat(60) + 'abcd';
 
-const saveKey = (key = KEY) => [
+export const saveKey = (key = KEY) => [
   { click: { label: '먼저 키를 저장해 주세요' } },
   { fill: { label: 'Anthropic 키', value: key } },
   { click: { label: '저장' } },
