@@ -47,7 +47,7 @@ const checkField = (label, focused = true) => ({ measure: async page => {
 const input = choice + ' 1세트 무게 kg', memo = choice + ' 한 줄 메모';
 const adjust = [tap('휴식 15초 늘리기'), tap('휴식 15초 줄이기')];
 const steps = (width, height) => [
-  tap(plan.name + ' 시작'), wait(), shot('card'),
+  tap(plan.name + ' 시작'), tap('건너뛰기'), wait(), shot('card'),
   { measure: async page => {
     assert.equal(await page.getByLabel('지난번 메모 펼치기', { exact: true }).count(), 1);
     const row = page.getByLabel(first + ' 1세트 무게 kg', { exact: true }).first();
@@ -67,7 +67,7 @@ const steps = (width, height) => [
   tap(choice + ' 1세트 횟수'), tap('한 자리 지우기'), tap('숫자판 닫기'),
   tap('다음 세트 기록'), tap('종료'), wait(550), shot('finish'),
   tap('돌아가서 채우기'), wait(600), checkField(choice + ' 1세트 횟수'), shot('jump'),
-  tap('7'), tap('숫자판 닫기'), tap('종료'), tap('이대로 저장'), tap('운동 기록'), tap(plan.name + ' 기록 열기'),
+  tap('7'), tap('숫자판 닫기'), tap('종료'), tap('이대로 저장'), tap('기록'), tap(plan.name + ' 기록 열기'),
   { expectText: first, noSettle: true }, { expectText: choice, noSettle: true },
   { measure: async page => {
     const pageData = await page.evaluate(key => Object.entries(localStorage)
@@ -112,11 +112,11 @@ shots.push({ ...shots[3], name: 'batch1-long', viewport: { width: 320, height: 5
     } },
     // A second sheet must focus the next omission after restoring its opener.
     tap('종료'), tap('돌아가서 채우기'), wait(1000), checkField('별잎 모으기 60 1세트 횟수'),
-    tap('숫자판 닫기'), tap('종료'), tap('이대로 저장'), tap('운동 기록'), { expectText: long.name },
+    tap('숫자판 닫기'), tap('종료'), tap('이대로 저장'), tap('기록'), { expectText: long.name },
   ] });
 
 shots.push({ ...shots[0], name: 'batch1-resume', steps: [
-  tap(plan.name + ' 시작'), tap(first + ' 한 줄 메모'), fill(first + ' 한 줄 메모', '이슬 한 방울'),
+  tap(plan.name + ' 시작'), tap('건너뛰기'), tap(first + ' 한 줄 메모'), fill(first + ' 한 줄 메모', '이슬 한 방울'),
   tap('메모 입력 완료'), tap('다음 세트 기록'), tap(first + ' 운동 교체'), tap(choice),
   tap('기본으로 저장'), wait(), { expectText: '이슬 한 방울', noSettle: true }, tap('실행 취소'), wait(),
   { measure: async page => {
@@ -130,7 +130,7 @@ shots.push({ ...shots[0], name: 'batch1-resume', steps: [
   { expectText: '이슬 한 방울', noSettle: true }, tap('다음 세트 기록'), { expectText: '12.5 kg × 9회', noSettle: true },
   tap(choice + ' 운동 교체'), tap('다른 운동 찾기'), fill('운동 이름', '꽃빛 세기'), tap('교체'), wait(),
   tap('꽃빛 세기 메뉴'), tap('교체'), wait(), tap('다른 운동 찾기'), fill('운동 이름', choice), tap('지난 값 사용'), tap('교체'), wait(),
-  tap('모두'), tap('모두 완료'), tap('모두 완료 취소'), tap('종료'), tap('이대로 저장'), tap('운동 기록'),
+  tap('모두'), tap('모두 완료'), tap('모두 완료 취소'), tap('종료'), tap('이대로 저장'), tap('기록'),
   tap(plan.name + ' 기록 열기'), tap(first + ' 펼치기'), { expectText: '이슬 한 방울' },
 ] });
 
@@ -145,14 +145,14 @@ const checkSelected = (label, group) => [wait(650), checkField(label + ' 1세트
     assert.equal(set.reps, '8');
   }, noSettle: true }];
 shots.push({ ...shots[3], name: 'batch1-unfinished', steps: [
-  tap(plan.name + ' 시작'), tap('구름 엮기 펼치기'), tap('구름 엮기 2세트 선택'), wait(),
+  tap(plan.name + ' 시작'), tap('건너뛰기'), tap('구름 엮기 펼치기'), tap('구름 엮기 2세트 선택'), wait(),
   tap('종료'), tap('돌아가서 채우기'), ...checkSelected(first, 0),
   tap('종료'), tap('구름 엮기, 미완료 2개'), ...checkSelected('구름 엮기', 1),
-  tap('종료'), tap('이대로 저장'), tap('운동 기록'), { expectText: plan.name },
+  tap('종료'), tap('이대로 저장'), tap('기록'), { expectText: plan.name },
 ] });
 
 shots.push({ ...shots[0], name: 'batch1-complete', steps: [
-  tap(plan.name + ' 시작'), ...Array.from({ length: 7 }, () => tap('다음 세트 기록')),
+  tap(plan.name + ' 시작'), tap('건너뛰기'), ...Array.from({ length: 7 }, () => tap('다음 세트 기록')),
   tap(first + ' 운동 교체'), tap(choice), { rejectText: '이번 운동만', noSettle: true },
   tap('기본으로 저장'), wait(550), { measure: async page => {
     const draft = await active(page);
@@ -162,6 +162,6 @@ shots.push({ ...shots[0], name: 'batch1-complete', steps: [
   }, noSettle: true },
   tap('마치기'), tap('기본 운동을 저장했어요., 닫기'),
   { rejectText: '돌아가서 채우기', noSettle: true }, tap('기록만 저장'),
-  tap('운동 기록'), tap(plan.name + ' 기록 열기'), { expectText: first },
+  tap('기록'), tap(plan.name + ' 기록 열기'), { expectText: first },
 ] });
 export default shots;

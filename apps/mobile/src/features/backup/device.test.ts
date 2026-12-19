@@ -271,3 +271,14 @@ test('weekly memo imports validate dates, preserve differing text as copies and 
   assert.deepEqual(mergeDevice(restored, file), {});
   assert.deepEqual(sanitizeDevice({ [weeklyMemoKey]: '{' }), {});
 });
+
+test('backup preserves legacy skin startup, slot and sparse visibility without inserting defaults', () => {
+  for (const order of [['focus', 'skin', 'diary'], ['habits', 'workout']]) {
+    const raw = {
+      'dayframe-last-tab-v1': 'skin',
+      [personal]: json({ startupTab: 'skin' }),
+      'dayframe-tab-bar-v1': json({ order, hidden: ['skin'], skinHidden: true }),
+    };
+    assert.deepEqual(sanitizeDevice(raw), raw);
+  }
+});

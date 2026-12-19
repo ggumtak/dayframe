@@ -55,6 +55,7 @@ import {
 import {
   type AskDraftAction,
   cancelAskRoom,
+  clearAskRoomRuntime,
   getAskRoomRuntime,
   isAskRoomBusy,
   registerAskScreenMount,
@@ -126,7 +127,8 @@ import { applyWorkoutEdit } from '@/features/ai/workoutWriting';
 import { restoreRotationGroup } from '@/features/routineRun/rotationsModel';
 import { createDirectoryReader } from '@/features/ai/workspaceCommands';
 import { dayKeys } from '../../../../../packages/shared/dayChanges';
-import { accessWorkouts, recoveryRow } from '@/features/sync/storage';
+import { accessWorkoutPair, accessWorkouts, programProtection, recoveryRow } from '@/features/sync/storage';
+import { programAi } from '@/features/workout/program/copy';
 import { saveDays, saveMemo } from '@/features/sync/assistantSave';
 import { applyWorkspaceOperation } from '@/features/ai/workspaceRuntime';
 import { useFocusStatus } from '@/features/focus/runtime';
@@ -1678,8 +1680,15 @@ export default function AskAssistant() {
   const chatState = askChat.useValue();
   const activeRoom = getActiveRoom(chatState);
   const roomId = activeRoom.id;
-  const messages = activeRoom.messages;
   const runtime = useAskRoomRuntime(roomId);
+  const messages = useMemo(() => {
+    const turn = runtime.privateTurn;
+    if (!turn) return activeRoom.messages;
+    return [...activeRoom.messages,
+      { role: 'user' as const, id: 'private-request', localOnly: true as const, at: turn.at, text: turn.request },
+      { role: 'assistant' as const, id: 'private-reply', localOnly: true as const, at: turn.at, text: turn.reply },
+    ];
+  }, [activeRoom.messages, runtime.privateTurn]);
   const globalAsk = useAskGlobalSummary();
 
   const params = useLocalSearchParams<{
@@ -1947,6 +1956,23 @@ export default function AskAssistant() {
         setAskRoomDrafts(targetRoomId, null);
         appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', localOnly: true, text: readingSaved });
         return { appliedCount: ordered.length, showedToast: true };
+      }
+      const program = ordered.find(a => a.kind === 'set_workout_program')?.operation;
+      if (program?.kind === 'set_workout_program') {
+        try {
+          if (!account || ordered.length !== 1 || claimedAccountId() !== account.id) throw new Error();
+          await accessWorkoutPair(account.id, pair => {
+            if (programProtection(account.id)?.size || claimedAccountId() !== account.id) throw new Error();
+            return program.apply(pair, account.id, logicalToday(zone, getPersonalPrefs().dayStartHour).toString());
+          });
+          appliedActions.current.add(ordered[0]);
+          setAskRoomDrafts(targetRoomId, null);
+          showToast(programAi.saved);
+          return { appliedCount: 1, showedToast: true };
+        } catch {
+          showToast(programAi.stale, { tone: 'error' });
+          return { appliedCount: 0, showedToast: true };
+        }
       }
       const writing = ordered.find(a => a.kind === 'set_workout_memo' || a.kind === 'set_workout_tip')?.operation;
       if (writing?.kind === 'set_workout_memo' || writing?.kind === 'set_workout_tip') {
@@ -3578,7 +3604,7 @@ export default function AskAssistant() {
     }
     if (included) {
       if (!account || claimedAccountId() !== account.id) return;
-      try { extra = await loadAttachment(account.id, included, origin.date ?? todayIso, startOfWeek, zone, dayStartHour, text); }
+      try { extra = await loadAttachment(account.id, included, included === programAi.area ? todayIso : origin.date ?? todayIso, startOfWeek, zone, dayStartHour, text); }
       catch { showToast('자료를 불러오지 못했어요.', { tone: 'error' }); return; }
     }
     if (scope.signal.aborted) return;
@@ -3904,6 +3930,7 @@ export default function AskAssistant() {
       return;
     }
     await runAskInBackground({
+      privateTurn: !!extra?.program,
       signal: scope.signal,
       roomId: targetRoomId,
       text,
@@ -3990,6 +4017,7 @@ export default function AskAssistant() {
       },
       onError: (_error, { roomId: failedRoomId, isMounted }) => {
         if (isMounted && activeRoomIdRef.current === failedRoomId) {
+          if (extra?.program) setAttachment(programAi.area);
           composerRef.current?.restoreIfEmpty(text);
         }
       },
@@ -4077,6 +4105,7 @@ export default function AskAssistant() {
     }
     setAttachWriting(false);
     setAttachment(undefined);
+    if (runtime.privateTurn && !activeRoom.messages.length) clearAskRoomRuntime(roomId);
     createChatRoom();
     composerRef.current?.clear();
     setVisibleCount(40);
@@ -4255,7 +4284,8 @@ export default function AskAssistant() {
           <Txt variant="smallStrong" tone={attachWriting ? 'accent' : 'muted'}>일기 본문</Txt>
         </Pressable>
       </View>
-      {attachment && <Txt variant="small" tone="muted">이번 요청에만 {attachment} 자료를 최대 16,000자까지 Anthropic으로 보냅니다.</Txt>}
+      {attachment && <Txt variant="small" tone="muted">{attachment === programAi.area ? programAi.privateHint :
+        <>이번 요청에만 {attachment} 자료를 최대 16,000자까지 Anthropic으로 보냅니다.</>}</Txt>}
       {attachWriting ? <Txt variant="small" tone="muted">이번 요청에만 생각일기와 실수노트 본문을 최대 7건씩 발췌해 Anthropic으로 보냅니다. 선택한 날짜의 기록을 먼저 포함합니다.</Txt> : null}
       <AskComposer
         ref={composerRef}

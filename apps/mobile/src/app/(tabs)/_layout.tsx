@@ -18,7 +18,7 @@ import { TAB_BAR_HEIGHT } from '@/features/quick-add/QuickAdd';
 import { getPreference } from '@/features/settings/accountPreferences';
 import { parsePersonalPrefs } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
-import { fitTabs, isTabName, parseTabBar, TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
+import { fitTabs, isTabName, parseTabBar, resumeTab, TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { todayBadgeVisible } from '@/features/settings/todayBadge';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -157,7 +157,7 @@ function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProp
           : visibleNamesRef.current;
         const fallbackTab: TabName = allowedTabs[0] ?? 'index';
         const candidate: TabName = startupTab === 'last'
-          ? (isTabName(storedLastTab) ? storedLastTab : fallbackTab)
+          ? (resumeTab(storedLastTab) ?? fallbackTab)
           : startupTab;
         const targetTab: TabName = allowedTabs.includes(candidate) ? candidate : fallbackTab;
         if (targetTab === currentRoute.name) return;
@@ -292,7 +292,6 @@ export default function TabsLayout() {
       <Tabs.Screen name="habits" options={{ title: TAB_LABELS.habits }} />
       <Tabs.Screen name="focus" options={{ title: TAB_LABELS.focus }} />
       <Tabs.Screen name="growth" options={{ title: TAB_LABELS.growth }} />
-      <Tabs.Screen name="skin" options={{ title: TAB_LABELS.skin }} />
       <Tabs.Screen name="workout" options={{ title: TAB_LABELS.workout }} />
       <Tabs.Screen name="diary" options={{ title: TAB_LABELS.diary }} />
     </Tabs>

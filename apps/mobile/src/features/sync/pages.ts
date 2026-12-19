@@ -55,12 +55,17 @@ export function pageStore<Page extends Json>(prefixFor: (owner: string) => strin
     return book;
   }
 
-  async function writeBook(owner: string, disk: typeof recordDisk, before: Book<Page>, after: Book<Page>, blocked?: Set<string>) {
+  function writes(owner: string, before: Book<Page>, after: Book<Page>, blocked?: Set<string>) {
     const pairs: [string, string][] = [];
     if (blocked) pairs.push([prefixFor(owner) + protection, JSON.stringify([...blocked])]);
     for (const [key, row] of after) {
       if (row !== before.get(key)) pairs.push([prefixFor(owner) + key, JSON.stringify({ ...row, version: 1 })]);
     }
+    return pairs;
+  }
+
+  async function writeBook(owner: string, disk: typeof recordDisk, before: Book<Page>, after: Book<Page>, blocked?: Set<string>) {
+    const pairs = writes(owner, before, after, blocked);
     if (pairs.length) await disk.multiSet(pairs);
   }
 
@@ -78,5 +83,5 @@ export function pageStore<Page extends Json>(prefixFor: (owner: string) => strin
     return result ?? edited;
   }
 
-  return { prefixFor, matches, readPage, receivePages, loadBook, writeBook, duringExchange };
+  return { prefixFor, matches, readPage, receivePages, loadBook, writeBook, writes, duringExchange };
 }

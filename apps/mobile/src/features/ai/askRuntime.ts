@@ -30,6 +30,7 @@ export interface AskLastSubmit {
 export type AskUsageInfo = Pick<AiResult<unknown>, 'model' | 'usage'>;
 
 export interface AskRoomRuntimeState {
+  privateTurn?: { request: string; reply: string; at: number };
   status: AskRoomStatus;
   pendingPrompt: string;
   drafts: AskDraftAction[] | null;
@@ -46,6 +47,7 @@ export interface AskGlobalSummary {
 }
 
 export interface RunAskInBackgroundOptions {
+  privateTurn?: boolean;
   signal?: AbortSignal;
   roomId: string;
   text: string;
@@ -266,7 +268,7 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
     drafts: null,
     lastUsage: null,
     error: null,
-    lastSubmit: { text, previewOnly },
+    lastSubmit: options.privateTurn ? null : { text, previewOnly },
   };
   emitRoom(roomId, entry);
 
@@ -279,7 +281,7 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
     if (entry.controller !== controller) return null;
     entry.controller = null;
     const kind: AiErrorKind = error instanceof AiError ? error.kind : 'server';
-    const detail = error instanceof AiError ? error.detail : null;
+    const detail = !options.privateTurn && error instanceof AiError ? error.detail : null;
     if (kind === 'cancelled') {
       updateRoom(roomId, (prev) => ({ ...prev, status: 'idle', pendingPrompt: '', error: null }));
       return null;
@@ -304,12 +306,18 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
   updateRoom(roomId, (prev) => ({
     ...prev,
     status: 'done',
+    ...(options.privateTurn ? { privateTurn: { request: text, reply: result.data.reply, at: Date.now() } } : {}),
     pendingPrompt: '',
     lastUsage: { model: result.model, usage: result.usage },
     error: null,
   }));
 
   let toastHint: void | string | false = undefined;
+  if (options.privateTurn) {
+    // Keep both messages and any proposal out of the persistence callback.
+    setAskRoomDrafts(roomId, result.data.actions.map((action, key) => ({ action, key, include: true })));
+    return result;
+  }
   try {
     toastHint = await onFinish(result, { roomId, isMounted: isAskScreenMounted() });
   } catch (error) {

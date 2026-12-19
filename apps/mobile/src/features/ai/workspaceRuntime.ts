@@ -27,6 +27,7 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'log_reading':
     case 'update_reading_book':
     case 'set_workout_memo':
+    case 'set_workout_program':
     case 'set_workout_tip':
     case 'set_weekly_memo':
     case 'merge_day_type':

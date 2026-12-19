@@ -1,6 +1,6 @@
 // Fictional products in a synthetic account only.
 import { USER_ID } from './fixtures.mjs';
-import { largeText, rpc } from './record-preview.mjs';
+import { largeText, releases, rpc } from './record-preview.mjs';
 
 let id = 0;
 const steps = (...lines) => ({ steps: lines.map(text => ({ id: 'step-' + ++id, text })) });
@@ -12,7 +12,7 @@ const document = {
       steps('달토끼 무스'), { bullets: ['다 쓴 통은 바구니로'] },
     ] },
     { id: 'b', title: '🌙 달의 정원', blocks: [
-      { bullets: ['보라색 병부터'] }, steps('별사탕 폼', '달그늘 로션', '밤하늘 크림'), { paragraph: '뚜껑 확인' },
+      { bullets: ['보라색 병부터'] }, steps('별사탕 폼\n둥근 거품으로', '달그늘 로션', '밤하늘 크림'), { paragraph: '뚜껑 확인' },
     ] },
     { id: 'c', title: '🌷 꽃구름', blocks: [steps('솜별 워터', '꽃구름 밤')] },
   ],
@@ -42,19 +42,99 @@ const document = {
 const storage = { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID,
   ['local/skin-v1/' + USER_ID + '/dayframe-skin-v1']: JSON.stringify({ version: 1, revision: 1, base: { version: 1, document, copies: [] } }) };
 const tap = label => ({ click: { label } });
-const am = tap('아침');
-const pm = tap('저녁');
+const section = name => ({ measure: page => page.getByRole('tab', { name, exact: true }).first().click({ timeout: 4000 }) });
+const text = text => ({ click: { text } });
 const snap = snap => ({ snap });
-const screens = [
-  ['empty', []],
-  ['exercise', [am, snap('morning'), tap('오늘 운동'), tap('운동 전 1. 바람꽃 미스트'), snap('top'),
-    tap('운동 후 1. 숲별 에센스'), tap('아침 루틴 1. 솜별 워터')]],
-  ['week', [pm, tap('1. 별사탕 폼'), snap('evening'), tap('일주일')]],
-  ['grid', [am, tap('구름섬 목록'), { scroll: 10000 }]],
-  ['table', [am, tap('바구니 목록'), { scroll: 10000 }]],
-  ['edit', [tap('루틴 편집'), snap('top'), { scroll: 540 }]],
+const simple = [{ expectText: '솜별 워터', noSettle: true }, { expectText: '별사탕 폼', noSettle: true },
+  { rejectText: '둥근 거품으로', noSettle: true }, { rejectText: '보라색 병부터', noSettle: true }];
+const bottomTab = name => ({ measure: page => page.getByRole('tab', { name, exact: true }).last().click({ timeout: 4000 }) });
+const verifyReturn = { measure: async page => {
+  const filter = page.getByLabel('출근하는 날 습관 보기', { exact: true });
+  // React Native Web omits aria-selected on the chip's button role.
+  if (await filter.evaluate(el => el.style.backgroundColor === 'transparent')) throw Error('Day filter reset');
+  if (!await page.evaluate(() => window.habitList?.isConnected && window.habitList.scrollTop === window.habitOffset)) {
+    throw Error('Habit scroll position changed');
+  }
+} };
+const roundTrip = [
+  tap('출근하는 날 습관 보기'), { scroll: 160 }, { measure: async page => {
+    await page.evaluate(() => {
+      window.habitList = [...document.querySelectorAll('*')].find(el => el.scrollTop > 0);
+      if (!window.habitList) throw Error('Expected a scrolled list');
+      window.habitOffset = window.habitList.scrollTop;
+    });
+  } },
+  section('피부'), ...simple, { press: 'n' }, { press: 'g' }, { press: 'Shift+n' },
+  { measure: page => page.getByRole('tab', { name: '피부', selected: true }).waitFor({ timeout: 3000 }) },
+  section('습관'), verifyReturn, { rejectText: '별사탕 폼' },
+  section('피부'), bottomTab('집중'), bottomTab('습관'), { rejectText: '별사탕 폼' }, verifyReturn,
 ];
-export default [360, 320].flatMap(width => [false, true].flatMap(large => screens.map(([name, steps]) => ({
-  name: 'skin-' + width + (large ? '-large-' : '-') + name, path: '/skin', viewport: { width, height: 780 },
-  storage: name === 'empty' ? {} : storage, steps, deviceScaleFactor: 1, initScript: rpc + (large ? largeText : ''),
+const scrollReader = { measure: page => page.getByText('자세히', { exact: true }).or(page.getByText('간단히', { exact: true })).first().evaluate(el => {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    if (node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY)) {
+      node.scrollTop = node.scrollHeight;
+      return;
+    }
+  }
+}) };
+const screens = [
+  ['draft', '/skin', [
+    tap('루틴 편집'), { fill: { label: '전체 제목', value: '달빛 정원' } },
+    bottomTab('습관'), { rejectText: '달빛 정원' }, section('피부'),
+    { measure: async page => {
+      if (await page.getByLabel('전체 제목').inputValue({ timeout: 3000 }) !== '달빛 정원') throw Error('Draft lost');
+    } },
+  ]],
+  ['selection', '/habits', [
+    { press: 'v' }, text('물 8잔 마시기'), { expectText: '1개 선택됨' },
+    { press: ']' }, ...simple, { press: 'Control+a' }, { measure: page => page.evaluate(() => window.getSelection()?.removeAllRanges()) }, { press: '[' }, { expectText: '1개 선택됨' },
+    { press: 'Tab' }, ...simple, { press: 'Tab' }, { expectText: '1개 선택됨' },
+  ]],
+  ['return', '/habits', roundTrip],
+  ['legacy', '/skin', [...simple, bottomTab('집중'), bottomTab('습관'), { rejectText: '별사탕 폼' }]],
+  ['readonly', '/habits?section=skin', [{ measure: page => page.getByRole('tab', { name: /^[월화수목금토일]요일$/ }).first().click({ timeout: 4000 }) },
+    { expectText: '읽기 전용' }, { measure: async page => {
+      if (await page.getByRole('checkbox').count()) throw Error('Another weekday was checkable');
+    } }]],
+  ['habits', '/habits', [{ expectText: '피부' }, { rejectText: '별사탕 폼' }]],
+  ['products', '/habits', [section('피부'), ...simple]],
+  ['empty', '/habits?section=skin', [{ expectText: '직접 작성' }]],
+  ['protected', '/habits?section=skin', [{ expectText: '다시 시도' }, text('다시 시도'), { rejectText: '직접 작성' }]],
+  ['details', '/skin', [...simple, text('자세히'), { expectText: '보라색 병부터' }]],
+  ['exercise', '/habits?section=skin', [tap('오늘 운동'), tap('운동 전 1. 바람꽃 미스트'), snap('top'),
+    tap('운동 후 1. 숲별 에센스'), tap('아침 루틴 1. 솜별 워터')]],
+  ['week', '/habits?section=skin', [tap('저녁 1. 별사탕 폼'), snap('evening'), text('일주일')]],
+  ['grid', '/skin', [text('자세히'), tap('구름섬 목록'), scrollReader]],
+  ['table', '/skin', [text('자세히'), tap('바구니 목록'), scrollReader]],
+  ['edit', '/skin', [tap('루틴 편집'), snap('top'), { scroll: 540 }]],
+];
+const broken = { ...storage, ['local/skin-v1/' + USER_ID + '/dayframe-skin-v1']: '{' };
+const views = [360, 320].flatMap(width => [false, true].flatMap(large => screens.filter(([name]) =>
+  (width === 360 && !large) || !['draft', 'selection', 'return', 'legacy'].includes(name)
+).map(([name, path, steps]) => ({
+  name: 'skin-' + width + (large ? '-large-' : '-') + name, path, viewport: { width, height: 780 },
+  storage: name === 'empty' ? {} : name === 'protected' ? broken : storage, steps, deviceScaleFactor: 1,
+  initScript: rpc + releases + (large ? largeText : ''),
 }))));
+
+// A stock bar would mask accidental normalization. Keep the old slot in a custom position.
+const order = ['focus', 'skin', 'diary', 'growth', 'habits', 'upcoming', 'inbox', 'workout'];
+function startup(name, startupTab, hidden) {
+  return {
+    name: 'skin-360-' + name, path: '/', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
+    initScript: rpc + releases,
+    storage: { ...storage,
+      'dayframe-personal-prefs-v1': JSON.stringify({ startupTab }),
+      'dayframe-last-tab-v1': 'skin',
+      'dayframe-tab-bar-v1': JSON.stringify({ order, hidden, skinHidden: hidden.includes('skin') }),
+    },
+    steps: [{ measure: async page => {
+      const expected = hidden.includes('habits') ? '/' : '/habits';
+      await page.waitForURL(url => url.pathname === expected, { timeout: 5000 });
+      const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('dayframe-tab-bar-v1')));
+      if (stored?.order.join() !== order.join() || stored.hidden.join() !== hidden.join()
+        || stored.skinHidden !== hidden.includes('skin')) throw Error('Reading changed legacy preferences');
+    } }, { rejectText: '별사탕 폼' }],
+  };
+}
+export default [...views, startup('startup', 'skin', ['skin']), startup('last', 'last', []), startup('fallback', 'last', ['habits'])];

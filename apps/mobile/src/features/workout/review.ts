@@ -8,14 +8,14 @@ export type Issue = {
 
 // Only at finish. Group by card identity (names may repeat) and return to
 // the first problem in the same interleaved order as the live next button.
-export function finishIssues(blocks: Block[]) {
+export function finishIssues(blocks: Block[], warmups?: ReadonlySet<string>) {
   const issues: Issue[] = [];
   for (const group of blocks) {
     const turns = members(group);
     const found = new Map<string, Issue>();
     const order = new Map<string, number>();
     turns.forEach((turn, member) => turn.sets.forEach((set, round) => {
-      if (set.done && set.reps !== '') return;
+      if (set.done ? set.reps !== '' : warmups?.has(set.id)) return;
       const exercise = performed(turn, round);
       let issue = found.get(exercise.id);
       if (!issue) {

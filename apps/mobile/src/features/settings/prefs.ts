@@ -16,7 +16,7 @@ export type SwipeAction = (typeof SWIPE_ACTIONS)[number];
 export const SWIPE_RIGHT_SECONDARIES = ['delete', 'schedule', 'tomorrow', 'focus', 'none'] as const;
 export type SwipeRightSecondary = (typeof SWIPE_RIGHT_SECONDARIES)[number];
 
-export const STARTUP_TABS = ['index', 'inbox', 'upcoming', 'habits', 'focus', 'growth', 'skin', 'workout', 'diary', 'last'] as const;
+export const STARTUP_TABS = ['index', 'inbox', 'upcoming', 'habits', 'focus', 'growth', 'workout', 'diary', 'last'] as const;
 export type StartupTab = (typeof STARTUP_TABS)[number];
 
 /** The red dot on the 오늘 tab: while anything is overdue, or never. */
@@ -202,7 +202,7 @@ export function normalizePersonalPrefs(value: unknown): PersonalPrefs {
       oneOf(source.swipeRightPrimary, SWIPE_ACTIONS, DEFAULT_PERSONAL_PREFS.swipeRightPrimary),
       oneOf(source.swipeRightSecondary, SWIPE_RIGHT_SECONDARIES, DEFAULT_PERSONAL_PREFS.swipeRightSecondary),
     ),
-    startupTab: oneOf(source.startupTab, STARTUP_TABS, DEFAULT_PERSONAL_PREFS.startupTab),
+    startupTab: source.startupTab === 'skin' ? 'habits' : oneOf(source.startupTab, STARTUP_TABS, DEFAULT_PERSONAL_PREFS.startupTab),
     todayBadgeMode: oneOf(
       typeof source.todayBadgeMode === 'string' ? LEGACY_BADGE_MODES[source.todayBadgeMode] ?? source.todayBadgeMode : undefined,
       TODAY_BADGE_MODES,

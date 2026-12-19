@@ -1,14 +1,18 @@
 /**
  * Which tabs sit in the bottom bar and in what order. 오늘 (`index`) is always first and always shown;
- * the other eight can be reordered or hidden. Hidden tabs keep their screens and are opened from 설정.
+ * the other seven can be reordered or hidden. Hidden tabs keep their screens and are opened from 설정.
  * Kept free of React Native so it can be tested.
  */
 
 import type { IconName } from '@/components/ui';
 
 export const FIXED_TAB = 'index';
-export const MOVABLE_TABS = ['inbox', 'upcoming', 'habits', 'focus', 'growth', 'skin', 'workout', 'diary'] as const;
+// The synced order still belongs to clients that have a dedicated skincare tab.
+const STORED_TABS = ['inbox', 'upcoming', 'habits', 'focus', 'growth', 'skin', 'workout', 'diary'] as const;
 
+type StoredTab = (typeof STORED_TABS)[number];
+type StoredBar = { order: StoredTab[]; hidden: StoredTab[] };
+export const MOVABLE_TABS = STORED_TABS.filter(tab => tab !== 'skin');
 export type MovableTab = (typeof MOVABLE_TABS)[number];
 export type TabName = typeof FIXED_TAB | MovableTab;
 
@@ -20,11 +24,11 @@ export interface TabBarConfig {
 }
 
 export const TAB_LABELS: Record<TabName, string> = {
-  index: '할 일', inbox: '목록', upcoming: '예정', habits: '습관', focus: '집중', growth: '성장', skin: '피부', workout: '운동', diary: '기록',
+  index: '할 일', inbox: '목록', upcoming: '예정', habits: '습관', focus: '집중', growth: '성장', workout: '운동', diary: '기록',
 };
 
 export const TAB_ICONS: Record<TabName, IconName> = {
-  index: 'sun', inbox: 'list', upcoming: 'calendar', habits: 'repeat', focus: 'clock', growth: 'trending-up', skin: 'droplet', workout: 'activity', diary: 'book-open',
+  index: 'sun', inbox: 'list', upcoming: 'calendar', habits: 'repeat', focus: 'clock', growth: 'trending-up', workout: 'activity', diary: 'book-open',
 };
 
 export const DEFAULT_TAB_BAR: TabBarConfig = { order: [...MOVABLE_TABS], hidden: [] };
@@ -38,30 +42,32 @@ export function isTabName(value: unknown): value is TabName {
   return value === FIXED_TAB || isMovableTab(value);
 }
 
-/** Known tab names from an untrusted list, each once, in the order given. */
-function knownTabs(value: unknown): MovableTab[] {
+export function resumeTab(value: unknown): TabName | undefined {
+  return value === 'skin' ? 'habits' : isTabName(value) ? value : undefined;
+}
+
+/** Validate individual fields without expanding partial orders during backup. */
+export function storedTabs(value: unknown): StoredTab[] {
   if (!Array.isArray(value)) return [];
-  const seen = new Set<MovableTab>();
-  for (const item of value) if (isMovableTab(item)) seen.add(item);
-  return [...seen];
+  return [...new Set(value.filter((item): item is StoredTab => STORED_TABS.includes(item)))];
 }
 
 /**
  * Makes any stored or half-built value a complete config: unknown names and duplicates are dropped,
  * and tabs missing from the order (say, a tab added in a later version) are appended in default order.
  */
-export function normalizeTabBar(value: unknown): TabBarConfig {
+function storedBar(value: unknown): StoredBar {
   const source = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
-  const order = knownTabs(source.order);
+  const order = storedTabs(source.order);
   // Respect any custom relative order. Only insert before 기록 on a stock bar.
-  const eight = MOVABLE_TABS.filter(name => name !== 'workout');
+  const eight = STORED_TABS.filter(name => name !== 'workout');
   const original = eight.filter(name => name !== 'growth' && name !== 'skin');
   const seven = eight.filter(name => name !== 'skin');
   if (!order.length || order.join() === eight.join() || order.join() === original.join() || order.join() === seven.join()) {
-    order.splice(0, order.length, ...MOVABLE_TABS);
+    order.splice(0, order.length, ...STORED_TABS);
   }
   for (const tab of [...original, 'growth', 'skin', 'workout'] as const) if (!order.includes(tab)) order.push(tab);
-  const hiddenSet = new Set(knownTabs(source.hidden));
+  const hiddenSet = new Set(storedTabs(source.hidden));
   // Each new tab has its own field. Older clients rewriting hidden cannot reset it.
   for (const tab of ['growth', 'skin', 'workout'] as const) {
     if (source[tab + 'Hidden'] === true) hiddenSet.add(tab);
@@ -70,26 +76,40 @@ export function normalizeTabBar(value: unknown): TabBarConfig {
   return { order, hidden: order.filter((tab) => hiddenSet.has(tab)) };
 }
 
-export function tabBarPatch(old: TabBarConfig, next: TabBarConfig) {
-  const patch = Object.fromEntries((['order', 'hidden'] as const)
-    .filter(field => JSON.stringify(old[field]) !== JSON.stringify(next[field]))
-    .map(field => [field, next[field]]));
-  return {
-    ...patch,
-    ...Object.fromEntries((['growth', 'skin', 'workout'] as const)
-      .filter(tab => old.hidden.includes(tab) !== next.hidden.includes(tab))
-      .map(tab => [tab + 'Hidden', next.hidden.includes(tab)])),
-  };
+function activeBar({ order, hidden }: StoredBar): TabBarConfig {
+  return { order: order.filter(isMovableTab), hidden: hidden.filter(isMovableTab) };
 }
 
-/** Reads the stored JSON; anything unreadable gives the default bar. */
-export function parseTabBar(raw: string | null | undefined): TabBarConfig {
-  if (!raw) return DEFAULT_TAB_BAR;
+export function normalizeTabBar(value: unknown): TabBarConfig {
+  return activeBar(storedBar(value));
+}
+
+export function parseStoredBar(raw: string | null | undefined): StoredBar {
   try {
-    return normalizeTabBar(JSON.parse(raw));
+    return storedBar(raw && JSON.parse(raw));
   } catch {
-    return DEFAULT_TAB_BAR;
+    return storedBar(null);
   }
+}
+
+export function parseTabBar(raw: string | null | undefined): TabBarConfig {
+  return activeBar(parseStoredBar(raw));
+}
+
+/** Only explicit edits write. Refill active slots around the old client's skincare slot. */
+export function tabBarPatch(old: StoredBar, next: TabBarConfig) {
+  const previous = storedBar(old);
+  const active = activeBar(previous);
+  let index = 0;
+  const order = previous.order.map(tab => tab === 'skin' ? tab : next.order[index++]);
+  const hidden = order.filter(tab => tab === 'skin' ? previous.hidden.includes(tab) : next.hidden.includes(tab));
+  return {
+    ...(active.order.join() !== next.order.join() && { order }),
+    ...(active.hidden.join() !== next.hidden.join() && { hidden }),
+    ...Object.fromEntries((['growth', 'workout'] as const)
+      .filter(tab => active.hidden.includes(tab) !== next.hidden.includes(tab))
+      .map(tab => [tab + 'Hidden', next.hidden.includes(tab)])),
+  };
 }
 
 /** The tabs shown in the bar, left to right: 오늘 first, then the visible movable tabs. */
@@ -105,7 +125,7 @@ export function fitTabs(names: TabName[], width: number, fontScale = 1, measured
   if (names.length <= capacity) return { bar: names, more: [] as TabName[] };
   const stock = names.every((name, i) => !i || MOVABLE_TABS.indexOf(name as MovableTab)
     > MOVABLE_TABS.indexOf(names[i - 1] as MovableTab));
-  const priorities: TabName[] = stock ? ['index', 'growth', 'habits', 'focus', 'upcoming', 'workout', 'skin', 'diary', 'inbox']
+  const priorities: TabName[] = stock ? ['index', 'growth', 'habits', 'focus', 'upcoming', 'workout', 'diary', 'inbox']
     : names;
   const keep = new Set([...new Set(priorities)].filter(n => names.includes(n)).slice(0, capacity - 1));
   return { bar: names.filter(n => keep.has(n)), more: names.filter(n => !keep.has(n)) };

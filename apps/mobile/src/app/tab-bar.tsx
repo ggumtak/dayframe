@@ -20,7 +20,6 @@ const STARTUP_TAB_OPTIONS: readonly { value: StartupTab; label: string; icon: Ic
   { value: 'habits', label: TAB_LABELS.habits, icon: TAB_ICONS.habits },
   { value: 'focus', label: TAB_LABELS.focus, icon: TAB_ICONS.focus },
   { value: 'growth', label: TAB_LABELS.growth, icon: TAB_ICONS.growth },
-  { value: 'skin', label: TAB_LABELS.skin, icon: TAB_ICONS.skin },
   { value: 'workout', label: TAB_LABELS.workout, icon: TAB_ICONS.workout },
   { value: 'diary', label: TAB_LABELS.diary, icon: TAB_ICONS.diary },
   { value: 'last', label: '마지막 탭', icon: 'rotate-ccw' },

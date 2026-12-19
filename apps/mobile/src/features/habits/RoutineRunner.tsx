@@ -50,6 +50,8 @@ export interface RoutineRunnerItem {
 
 export interface RoutineRunnerProps {
   visible: boolean;
+  /** Temporarily hide the modal and its shortcuts while keeping the live session mounted. */
+  covered?: boolean;
   group?: HabitTimeOfDay | null;
   title?: string;
   items?: RoutineRunnerItem[];
@@ -112,6 +114,7 @@ function isRotationTimerMode(
  */
 export function RoutineRunner({
   visible,
+  covered = false,
   group = null,
   title,
   items = [],
@@ -122,6 +125,7 @@ export function RoutineRunner({
   if (!visible || (!group && !rotation)) return null;
   return (
     <RoutineRunnerBody
+      covered={covered}
       group={group ?? 'anytime'}
       title={title ?? rotation?.name ?? '번갈아 뽀모도로'}
       items={items}
@@ -133,6 +137,7 @@ export function RoutineRunner({
 }
 
 function RoutineRunnerBody({
+  covered,
   group,
   title,
   items,
@@ -140,6 +145,7 @@ function RoutineRunnerBody({
   initialRepeatAll,
   onClose,
 }: {
+  covered: boolean;
   group: HabitTimeOfDay;
   title: string;
   items: RoutineRunnerItem[];
@@ -918,7 +924,7 @@ function RoutineRunnerBody({
       }
       return false;
     },
-    { priority: KEY_PRIORITY.sheet, enabled: true },
+    { priority: KEY_PRIORITY.sheet, enabled: !covered },
   );
 
   const look = current ? habitLook(current.item.habit.name, current.item.meta) : null;
@@ -973,7 +979,7 @@ function RoutineRunnerBody({
   const showFinishedView = finished || (!isStandaloneRotation && !current);
 
   return (
-    <Modal visible animationType="slide" onRequestClose={handleClose} statusBarTranslucent>
+    <Modal visible={!covered} animationType="slide" onRequestClose={handleClose} statusBarTranslucent>
       <GestureHandlerRootView style={styles.root}>
         <View style={[styles.root, { backgroundColor: colors.background, paddingTop: insets.top, paddingBottom: insets.bottom }]}>
           <View style={[styles.column, column.maxWidth ? { maxWidth: column.maxWidth } : null]}>

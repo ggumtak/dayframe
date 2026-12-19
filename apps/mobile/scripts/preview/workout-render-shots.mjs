@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import shots from './workout-batch1-shots.mjs';
 
-function instrument() {
+export function instrument() {
   const counts = window.workoutCounts = { editor: 0, lists: 0, sets: 0, memo: 0, live: 0, hooks: 0 };
   let previous = new Map();
   window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
@@ -83,7 +83,7 @@ export default [{ ...base, name: 'workout-render-probe',
   initScript: base.initScript + '\n;(' + instrument.toString() + ')();',
   steps: [
     check(async page => { baseline = await intervals(page); }),
-    tap('새벽빛 시작'), tap('다음 세트 기록'), tap('다음 세트 기록'), delay(600),
+    tap('새벽빛 시작'), tap('건너뛰기'), tap('다음 세트 기록'), tap('다음 세트 기록'), delay(600),
     measure('recent', async page => {
       await toggle(page, open);
       await page.getByText('왼쪽부터 반짝였다.', { exact: true }).waitFor();
