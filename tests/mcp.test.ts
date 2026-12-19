@@ -5,6 +5,10 @@ import { createHandler } from "../supabase/functions/api/handler.ts";
 import { connectionUrl, hashToken, tools } from "../supabase/functions/api/mcp.ts";
 import { archive, exerciseInfo, exerciseLabel, monthKey, openDraft, readWorkout, routinesKey } from "../packages/shared/workout.ts";
 import { setTip } from "../packages/shared/workoutWriting.ts";
+import { book, id, mark as bookmark, plan, stamp } from "./readingFixtures.ts";
+import { readingKey, readReading } from "../packages/shared/reading.ts";
+import { editReadingBook, editReadingPlan } from "../packages/shared/readingEdits.ts";
+import { readingMonth } from "../packages/shared/readingMonth.ts";
 
 const upstream = "https://project.supabase.invalid";
 const defaultOwner = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -14,7 +18,7 @@ const projectId = "11111111-1111-4111-8111-111111111111";
 const backupKey = "dayframe-workout-previous-v1";
 
 /** A stand-in for Supabase Auth and PostgREST that records every data request the tools make. */
-async function backend(options: { oversized?: boolean; legacy?: boolean; personal?: boolean; tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; race?: boolean; paged?: boolean } = {}) {
+async function backend(options: { oversized?: boolean; legacy?: boolean; personal?: boolean; tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; race?: boolean; paged?: boolean; dayStart?: string } = {}) {
   const owner = options.owner ?? defaultOwner;
   const hash = await hashToken(token);
   const calls: Array<{ method: string; path: string; query: URLSearchParams; body?: Record<string, unknown>; bearer: string }> = [];
@@ -43,18 +47,30 @@ async function backend(options: { oversized?: boolean; legacy?: boolean; persona
     if (path === "/auth/v1/verify") {
       return body.token_hash === "hashed-" + links ? Response.json({ access_token: "owner-session", expires_in: 3600 }) : Response.json({}, { status: 403 });
     }
-    if (path === "/auth/v1/user") return bearer === "owner-session" ? Response.json({ id: owner }) : Response.json({}, { status: 401 });
+    if (path === "/auth/v1/user") return bearer === "owner-session" ? Response.json({
+      id: owner, user_metadata: { df1_personal_prefs_v1_dayStartHour: options.dayStart },
+    }) : Response.json({}, { status: 401 });
     assert.equal(bearer, "owner-session", "data requests must run as the connection's owner, never as the service role");
     calls.push({ method, path, query: url.searchParams, body, bearer });
     if (path === "/rest/v1/dayframe_account_records") {
       const filter = url.searchParams.get("record_key");
+      if (filter?.startsWith("like.")) {
+        assert.ok(["like.dayframe-reading-v1-*", "like.dayframe-reading-v1-book-*"].includes(filter));
+        assert.equal(url.searchParams.get("order"), "record_key.asc");
+        const after = url.searchParams.get("and")?.slice("(record_key.gt.".length, -1) ?? "";
+        const keys = [...records.keys()].filter(k => k.startsWith(filter.slice(5, -1)) && k > after).sort();
+        return Response.json(keys.slice(0, Number(url.searchParams.get("limit"))).map(record_key => ({
+          record_key, ...records.get(record_key),
+        })));
+      }
       if (filter?.startsWith("in.(")) {
         return Response.json(filter.slice(4, -1).split(",").reverse().filter(k => records.has(k)).map(record_key => ({
           record_key, ...records.get(record_key),
         })));
       }
-      const row = records.get(url.searchParams.get("record_key")!.slice(3));
-      return Response.json(row ? [row] : []);
+      const key = url.searchParams.get("record_key")!.slice(3);
+      const row = records.get(key);
+      return Response.json(row ? [{ record_key: key, ...row }] : []);
     }
     if (path === "/rest/v1/rpc/dayframe_mcp_change") {
       if (options.legacy) return Response.json({ code: "PGRST202" }, { status: 404 });
@@ -90,9 +106,16 @@ async function backend(options: { oversized?: boolean; legacy?: boolean; persona
       const [{ key, revision, value }] = body.changes;
       assert.equal(url.searchParams.get("record_key"), "eq." + key);
       if ((records.get(key)?.revision ?? 0) === revision) {
-        records.set(key, { revision: revision + 1, payload: options.race ? { ...value, writeId: "other" } : value });
+        const payload = structuredClone(value);
+        if (options.race) {
+          if (key.startsWith("dayframe-reading-v1-book-")) {
+            const day = Object.keys(payload.marks)[0];
+            payload.marks[day].head.op = id(9000);
+          } else payload.writeId = "other";
+        }
+        records.set(key, { revision: revision + 1, payload });
       }
-      return Response.json(options.paged ? [] : [records.get(key)]);
+      return Response.json(options.paged ? [] : [{ record_key: key, ...records.get(key) }]);
     }
     if (path === "/rest/v1/users") return Response.json([{ id: owner, timezone: "Asia/Seoul", new_task_date: options.newTaskDate ?? "today" }]);
     if (path === "/rest/v1/projects") return Response.json(method === "POST" ? [{ id: projectId, ...body }] : []);
@@ -144,6 +167,15 @@ test("protocol handshake, tool listing, notifications and batches", async () => 
 
   const listed = (await rpc("tools/list")).body.result.tools as Array<{ name: string; inputSchema: { type: string }; annotations: Record<string, boolean> }>;
   assert.deepEqual(listed.map((tool) => tool.name), tools.map((tool) => tool.name));
+  // The connector caches this list. Comparing to the live registry alone
+  // would silently bless a new, renamed or removed tool.
+  assert.deepEqual(listed.map(tool => tool.name), [
+    "get_personal_record", "set_weekly_memo", "list_history", "get_day_types", "merge_day_type",
+    "delete_day_type", "get_skincare_routine", "set_skincare_routine", "get_workout_routines",
+    "set_workout_routines", "list_tasks", "add_task", "update_task", "complete_task", "reopen_task",
+    "delete_task", "move_overdue_to_today", "list_projects", "list_habits", "add_habit", "log_habit",
+    "remove_habit", "edit_item",
+  ]);
   assert.ok(listed.every((tool) => tool.inputSchema.type === "object" && !("run" in tool)));
   assert.deepEqual(listed.filter((tool) => tool.annotations.destructiveHint).map((tool) => tool.name), ["merge_day_type", "delete_day_type", "delete_task", "remove_habit"]);
   assert.deepEqual(listed.filter((tool) => tool.annotations.readOnlyHint).map((tool) => tool.name), ["get_personal_record", "list_history", "get_day_types", "get_skincare_routine", "get_workout_routines", "list_tasks", "list_projects", "list_habits"]);
@@ -693,6 +725,291 @@ test("history uses fixed routes and item edits reject unrelated fields", async (
   assert.equal((await call("edit_item", { area: "projects", name: "A", extra: 1 })).isError, true);
   assert.equal((await call("edit_item", { area: "projects", name: "A" })).isError, false);
   assert.ok(!calls.some(c => c.method === "DELETE"));
+});
+
+const reading = { area: "reading" };
+const today = "2028-04-25";
+const month = "2028-04-01";
+const april = () => Date.parse(today + "T03:00:00Z");
+
+async function readingBackend(options: Parameters<typeof backend>[0] = {}) {
+  const api = await backend({ personal: true, ...options });
+  const invoke = async (name: string, args: object) => {
+    const result = await api.call(name, { ...reading, ...args });
+    assert.equal(result.isError, false, result.text);
+    return JSON.parse(result.text);
+  };
+  return {
+    ...api,
+    put: (p: Parameters<typeof readingKey>[0], revision = 1) => api.records.set(readingKey(p), { revision, payload: p }),
+    get: (args: object = {}) => invoke("get_personal_record", args),
+    history: (args: object = {}) => invoke("list_history", args),
+    edit: (args: object) => invoke("edit_item", args),
+    reject: async (args: object, reason?: RegExp) => {
+      const result = await api.call("edit_item", { ...reading, ...args });
+      assert.ok(result.isError, result.text);
+      if (reason) assert.match(result.text, reason);
+    },
+  };
+}
+
+test("reading is advertised only on the three existing tools and always checks personal access before data requests", async () => {
+  const { rpc } = await backend();
+  const listing = (await rpc("tools/list")).body.result.tools;
+  const names = listing.filter((tool: typeof tools[number]) => {
+    const properties = tool.inputSchema.properties as Record<string, { enum?: string[] }>;
+    return properties.area?.enum?.includes("reading");
+  }).map((tool: typeof tools[number]) => tool.name);
+  assert.deepEqual(names, ["get_personal_record", "list_history", "edit_item"]);
+  for (const legacy of [false, true]) {
+    const { call, calls } = await backend({ personal: legacy, legacy });
+    for (const name of names) {
+      const result = await call(name, name === "edit_item" ? { ...reading, action: "set_goal", date: month, revision: 0, target_books: 2 } : reading);
+      assert.ok(result.isError);
+      assert.match(result.text, /disabled/);
+    }
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("reading respects the account day start, local month and independently versioned starter and recurring targets", async t => {
+  let now = april();
+  t.mock.method(Date, "now", () => now);
+  const { get, edit, reject, records } = await readingBackend({ dayStart: "12345678:00000001|4", paged: true });
+  const first = await get({ target_books: 4 });
+  assert.equal(first.date, today);
+  assert.equal(first.value.summary, null);
+  assert.equal(first.value.suggestedFirstMonth, 1);
+  assert.equal(first.revision, 0);
+  assert.equal(first.value.nextRevision, 0);
+  const action = "set_goal";
+  const may = { action, date: first.value.nextMonth, revision: 0, target_books: 4 };
+  await edit(may);
+  await reject(may, /changed/);
+  const refreshed = await get();
+  assert.equal(refreshed.value.scheduledTarget, 4);
+  await edit({ action, date: refreshed.value.month, revision: 0, target_books: 1, minimum_pages: 7 });
+  assert.equal(records.size, 2);
+  now = Date.parse("2028-04-30T18:59:59Z"); // May 1, 03:59:59 in Seoul.
+  const prior = await get();
+  assert.equal(prior.date, "2028-04-30");
+  assert.equal(prior.value.summary.goal.targetBooks, 1);
+  now += 1000;
+  const next = await get();
+  assert.equal(next.date, "2028-05-01");
+  assert.equal(next.value.summary.goal.targetBooks, 4);
+  assert.equal(next.value.summary.goal.minimumPages, 7);
+  await reject({ action, date: month, target_books: 2, revision: 1 });
+  await edit({ action, date: next.date, target_books: null, revision: next.revision });
+  assert.equal((await get()).value.summary, null);
+});
+
+test("reading minimum edits keep the original pacing window and repeated goals or queue orders are no-ops", async t => {
+  t.mock.method(Date, "now", april);
+  const { get, put, reject, edit, calls } = await readingBackend();
+  const ordered_ids = [id(1)];
+  put(editReadingPlan(plan(), month, stamp(month, 2), { order: ordered_ids }));
+  put(book());
+  const goal = { action: "set_goal", date: month, target_books: 1, revision: 1 };
+  await reject(goal, /changed reading/);
+  await reject({ action: "reorder", date: month, ordered_ids, revision: 1 }, /changed reading/);
+  await edit({ ...goal, minimum_pages: 10 });
+  const { summary } = (await get()).value;
+  assert.equal(summary.anchor, month);
+  assert.equal(summary.goal.minimumPages, 10);
+  assert.equal(summary.status, "behind");
+  assert.equal(calls.filter(c => c.method === "POST").length, 1);
+});
+
+test("reading edits round-trip through the phone validators and the shared combined pace, including corrections and rereads", async t => {
+  t.mock.method(Date, "now", april);
+  const { get, edit, history, reject, calls, records } = await readingBackend({ paged: true });
+  await edit({ action: "set_goal", date: month, revision: 0, target_books: 2 });
+  const a = (await get()).value.newBookId;
+  const create = { action: "add_book", id: a, revision: 0, title: "A", total_pages: 200, pages_confirmed: true, initial_page: 20 };
+  assert.equal((await edit(create)).book.currentPage, 20);
+  await reject(create, /changed/);
+  const b = (await get()).value.newBookId;
+  assert.equal((await edit({ action: "add_book", id: b, revision: 0, title: "B" })).book.totalPages, null);
+  await reject({ action: "log", id: b, revision: 1, date: today, percent: 10 });
+  await edit({ action: "update_book", id: b, revision: 1, total_pages: 120, pages_confirmed: true, author: "Example" });
+  const order = { action: "reorder", date: month, revision: 1 };
+  for (const ordered_ids of [[a], [a, a], [a, id(6)]]) await reject({ ...order, ordered_ids });
+  await edit({ ...order, ordered_ids: [b, a] });
+  const log = { action: "log", date: today };
+  await edit({ ...log, id: a, revision: 1, percent: 15 });
+  await edit({ ...log, id: b, revision: 2, pages: 5 });
+  const overview = await get();
+  const pages = [...records].map(([k, row]) => readReading(k, row.payload));
+  const expected = readingMonth(pages, today)!;
+  const { summary } = overview.value;
+  assert.deepEqual(summary.queue, [b, a]);
+  assert.equal(summary.creditedPages, 15);
+  assert.equal(summary.target, expected.target);
+  assert.equal(summary.left, expected.left);
+  assert.deepEqual(summary.pace, expected.pace);
+  assert.equal((await get({ book_id: b })).revision, 3);
+  await edit({ ...log, id: b, revision: 3, through_page: 3 });
+  assert.equal((await get()).value.summary.creditedPages, 13);
+  await edit({ action: "pause", id: b, revision: 4 });
+  await reject({ ...log, id: b, revision: 5, pages: 1 });
+  await edit({ action: "resume", id: b, revision: 5 });
+  await edit({ action: "finish", id: a, revision: 2, date: today });
+  await edit({ action: "finish", id: b, revision: 6, date: today, through_page: 100 });
+  assert.equal((await get()).value.summary.status, "complete");
+  const { items } = await history({ book_id: a, date: today });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].finished, true);
+  assert.equal(items[0].pages, 10);
+  await edit({ action: "reopen", id: b, revision: 7 });
+  assert.equal((await get()).value.summary.finishedBookIds.length, 1);
+  const reread = await edit({ ...create, id: (await get()).value.newBookId });
+  assert.notEqual(reread.book.id, a);
+  for (const call of calls.filter(c => c.method === "POST")) {
+    assert.equal(call.path, "/rest/v1/rpc/dayframe_exchange_records");
+    assert.equal((call.body!.changes as unknown[]).length, 1);
+    assert.match(call.query.get("record_key")!, /^eq\.dayframe-reading-v1-/);
+  }
+});
+
+test("reading projections exclude other records, hidden editions, removed IDs, deleted bookmarks and conflict copies", async t => {
+  t.mock.method(Date, "now", april);
+  const { put, get, history, reject, calls, records, call } = await readingBackend();
+  const b = bookmark(book(), today, 42);
+  b.edition.copies.push({ ...stamp(today, 12), value: { ...b.edition.head.value, title: "hidden edition" } });
+  b.marks[today].copies.push({ ...stamp(today, 11), value: 12345 });
+  const removed = editReadingBook(book(2), stamp(today, 13), { shelf: "removed" });
+  removed.edition.head.value.title = "removed book";
+  const p = editReadingPlan(plan(), month, stamp(today, 15), { order: [removed.id, b.id] });
+  p.target!.copies.push({ ...stamp(today, 18), value: 47 });
+  put(p);
+  put(removed);
+  put(bookmark(b, "2028-04-03", null, 101));
+  records.set("dayframe-practices-v1", { revision: 4, payload: { notes: "private practice" } });
+  records.set("dayframe-diary-entries-v1/" + today, { revision: 5, payload: { content: "private diary" } });
+  const view = await get();
+  assert.equal(view.value.needsReview, true);
+  assert.equal(view.value.books.length, 1);
+  assert.equal(view.value.books[0].currentPage, 42);
+  assert.equal((await history()).items.length, 1);
+  for (const result of [view, await get({ book_id: b.id }), await history()]) {
+    const text = JSON.stringify(result);
+    assert.doesNotMatch(text, /private practice|private diary|hidden edition|removed book|copies|marks|record_key|payload|:12345/);
+    assert.ok(!text.includes(removed.id));
+    assert.ok(!text.includes(b.marks[today].head.op));
+  }
+  assert.ok((await call("get_personal_record", { ...reading, book_id: removed.id })).isError);
+  await reject({ action: "log", date: today, id: b.id, revision: 1, pages: 4 }, /Resolve/);
+  await reject({ action: "set_goal", date: month, revision: 1, target_books: 2 }, /Resolve/);
+  await reject({ action: "update_book", id: removed.id, title: "new", revision: 1 });
+  assert.ok(calls.every(c => c.method === "GET"));
+  for (const c of calls.filter(c => c.path.endsWith("dayframe_account_records"))) {
+    assert.match(c.query.get("record_key")!, /^(like|eq)\.dayframe-reading-v1-/);
+  }
+});
+
+test("reading verifies the winning stamp, including pages omitted from the exchange, without replaying writes", async t => {
+  t.mock.method(Date, "now", april);
+  const b = book();
+  const log = { action: "log", id: b.id, date: today, pages: 8, revision: 3 };
+  for (const paged of [true, false]) {
+    const { put, calls, reject, records } = await readingBackend({ race: true, paged });
+    put(b, 3);
+    await reject({ ...log, revision: 2 }, /changed/);
+    assert.equal(calls.filter(c => c.method === "POST").length, 0);
+    await reject(log, /changed/);
+    assert.equal(calls.filter(c => c.method === "POST").length, 1);
+    const key = readingKey(b);
+    const row = records.get(key)!;
+    assert.equal(row.revision, 4);
+    const winner = readReading(key, row.payload);
+    assert.ok(winner.kind === "book");
+    assert.deepEqual(winner.marks[today].head, { ...stamp(today, 9000), value: 8 });
+    await reject(log, /changed/);
+    assert.equal(calls.filter(c => c.method === "POST").length, 1);
+  }
+});
+
+test("reading pages a complete queue and orders history by date then ID, with no phantom pages for finishes", async t => {
+  t.mock.method(Date, "now", april);
+  const { put, history, get, calls } = await readingBackend();
+  const order = [id(53), id(40)];
+  put(editReadingPlan(plan(2), month, stamp(month, 700), { order }), 7);
+  for (let i = 1; i <= 53; i++) put(bookmark(book(i), today, i));
+  put(editReadingBook(book(54, null), stamp(today, 701), { finishedOn: "2028-03-30" }));
+  const start = await get();
+  assert.equal(start.revision, 7);
+  assert.deepEqual(start.value.summary.queue, order);
+  assert.equal(start.value.summary.creditedPages, 93);
+  assert.equal(start.value.books.length, 50);
+  const end = await get({ offset: start.nextOffset });
+  assert.equal(end.value.books.length, 3);
+  assert.equal(end.nextOffset, null);
+  assert.equal(new Set([...start.value.books, ...end.value.books].map(b => b.id)).size, 53);
+  const logs = await history();
+  assert.equal(logs.nextOffset, 50);
+  assert.equal(logs.items[0].bookId, id(1));
+  const last = await history({ offset: logs.nextOffset });
+  assert.equal(last.nextOffset, null);
+  assert.deepEqual(last.items.map((x: { pages: number }) => x.pages), [51, 52, 53, 0]);
+  assert.equal(last.items.at(-1).finished, true);
+  assert.equal((await history({ date: today, book_id: id(54) })).items.length, 0);
+  assert.equal((await get({ book_id: id(54) })).value.status, "finished");
+  assert.ok(calls.some(c => c.query.has("and")));
+});
+
+test("reading backfills split deltas and never move a later bookmark or accept incompatible totals", async t => {
+  t.mock.method(Date, "now", april);
+  const { put, edit, history, reject, get } = await readingBackend();
+  const b = bookmark(book(), today, 70);
+  put(b);
+  const args = { action: "log", id: b.id, date: "2028-04-20", revision: 1 };
+  await reject({ ...args, through_page: 71 });
+  await reject({ ...args, action: "finish" });
+  await edit({ ...args, through_page: 40 });
+  assert.deepEqual((await history()).items.map((e: { pages: number }) => e.pages), [30, 40]);
+  assert.equal((await get({ book_id: b.id })).value.currentPage, 70);
+  await reject({ action: "update_book", id: b.id, revision: 2, total_pages: 60, pages_confirmed: true });
+  await edit({ action: "update_book", id: b.id, revision: 2, total_pages: null });
+  assert.equal((await get({ book_id: b.id })).value.totalPages, null);
+});
+
+test("reading rejects mixed actions, unsupported pages, forged keys and malformed numbers without writing", async t => {
+  t.mock.method(Date, "now", april);
+  const { put, calls, records, call, reject } = await readingBackend();
+  const b = book();
+  put(b);
+  const log = { action: "log", id: b.id, date: today, revision: 1 };
+  const goal = { action: "set_goal", revision: 0, date: month, target_books: 2 };
+  for (const args of [
+    { ...log, pages: 1, name: "extra" }, { ...log, pages: 1, through_page: 10 }, { ...log, pages: 1.2 },
+    { ...log, through_page: -1 }, { ...log, percent: 101 }, { ...log, pages: 5, revision: "1" },
+    { ...log, pages: 5, date: "2028-04-26" }, { ...log, pages: 5, date: "2028-02-30" },
+    { ...log, pages: 5, id: "dayframe-practices-v1" }, { ...log, pages: 5, record_key: readingKey(b) },
+    { ...log, pages: 5, action: "delete" }, { ...log, through_page: 301 }, { ...log, revision: undefined, pages: 3 },
+    { ...goal, minimum_pages: 0 }, { ...goal, target_books: 51 }, { ...goal, id: b.id }, { ...goal, ordered_ids: [b.id] },
+    { action: "update_book", id: b.id, revision: 1, total_pages: 400 },
+    { action: "add_book", title: "test", id: id(3), revision: 0, total_pages: 400 },
+    { action: "add_book", id: id(3), revision: 0, title: "  " },
+    { action: "update_book", id: b.id, revision: 1, isbn: "invalid" },
+  ]) await reject(args);
+  for (const [name, args] of [
+    ["get_personal_record", { ...reading, book_id: "../private" }], ["get_personal_record", { ...reading, date: today }],
+    ["list_history", { ...reading, habit_id: taskId }], ["list_history", { ...reading, offset: -1 }],
+    ["list_history", { ...reading, book_id: "invalid" }], ["list_history", { area: "habit", habit_id: taskId, book_id: b.id }],
+    ["edit_item", { area: "projects", name: "Example", action: "log" }],
+  ] as const) assert.ok((await call(name, args)).isError);
+  for (const payload of [null, { ...b, version: 2 }, { ...b, extra: "hidden" }, book(2)]) {
+    records.set(readingKey(b), { revision: 1, payload });
+    for (const name of ["get_personal_record", "list_history"]) {
+      const result = await call(name, reading);
+      assert.ok(result.isError);
+      assert.doesNotMatch(result.text, /hidden/);
+    }
+    await reject({ ...log, pages: 5 }, /unsupported/);
+    assert.deepEqual(records.get(readingKey(b)), { revision: 1, payload });
+  }
+  assert.ok(calls.every(c => c.method === "GET"));
 });
 
 test("personal tools use exact v1 keys and exclude deleted items, alternatives and draft pages", async () => {
