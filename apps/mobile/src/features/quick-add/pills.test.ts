@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { lineStarts, pills, runs, segments } from './pills.ts';
+import { highlightOverlay, lineStarts, OVERLAY_MAX_LENGTH, pills, runs, segments } from './pills.ts';
 
 const token = (kind: 'date' | 'time' | 'recurrence' | 'project' | 'tag' | 'priority', text: string, start: number) =>
   ({ kind, text, start, end: start + text.length });
@@ -59,4 +59,28 @@ test('segments partitions the entire string once without duplicating characters'
     { text: ' ' },
     { text: 'p1', kind: 'priority' },
   ]);
+});
+
+test('android never paints a highlight layer, so composition keeps one native field', () => {
+  // 오느 → 오늘 turns a word into a token. On Android that must not swap the field's style or layer.
+  for (const value of ['오느', '오늘', '오늘 저녁 7시 회의']) {
+    assert.equal(highlightOverlay('android', value, 0), false);
+    assert.equal(highlightOverlay('android', value, 3), false);
+  }
+  assert.equal(highlightOverlay('ios', '오늘', 1), true);
+  assert.equal(highlightOverlay('web', '오늘', 1), true);
+  assert.equal(highlightOverlay('web', '오느', 0), false);
+  assert.equal(highlightOverlay('web', '오늘', 1, true), false);
+});
+
+test('the highlight layer stops at the first line break and at 48 characters', () => {
+  const edge = '오늘 ' + '가'.repeat(OVERLAY_MAX_LENGTH - 3);
+  assert.equal(edge.length, 48);
+  assert.equal(highlightOverlay('web', edge, 1), true);
+  assert.equal(highlightOverlay('web', edge + '나', 1), false);
+  // A checklist's first line with a token still uses the plain field once a second line exists.
+  assert.equal(highlightOverlay('web', '오늘 장보기\n- 우유', 1), false);
+  // Pills built from offsets past a shorter text are skipped rather than drawn in the wrong place.
+  assert.deepEqual(segments('오늘', pills('오늘', [token('date', '오늘', 0), token('time', '7시', 3)])),
+    [{ text: '오늘', kind: 'schedule' }]);
 });
