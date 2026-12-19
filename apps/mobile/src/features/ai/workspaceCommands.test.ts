@@ -37,6 +37,17 @@ const parse = (actions: ReturnType<typeof make>[], w: Workspace = workspace, int
     listNames: ['업무'], projectIds: ['p'], taskIds: ['t'], habitIds: ['h'], today, workspace: w,
   })!;
 
+test('record proposals show all proposed writing before applying it', () => {
+  const text = '아침 루틴을 확인하지 않고 미뤘습니다. '.repeat(4) + '끝';
+  const plan = '일어나자마자 먼저 확인하기. '.repeat(5) + '마지막';
+  const { actions } = parse([
+    make('update_insight', 'i', { insight_text: text }),
+    make('add_mistake', '', { mistake_text: text }),
+    make('update_mistake', 'm', { mistake_text: text, fix_plan: plan }),
+  ]);
+  assert.deepEqual(actions.map(a => a.operation?.detail), [text, text, text + ' · 개선 계획 ' + plan]);
+});
+
 test('screen finder and AI use the actual tab order, visibility and registered screens', () => {
   const guide = appGuide({ ...tabs, order: ['focus', 'habits', 'diary', 'inbox', 'upcoming', 'growth', 'skin', 'workout'] }, true);
   assert.deepEqual(guide.slice(0, 5).map(s => s.id), ['index', 'focus', 'habits', 'inbox', 'upcoming']);

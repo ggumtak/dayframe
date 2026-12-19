@@ -7,6 +7,7 @@ const WEEKDAY_NAMES = ['월', '화', '수', '목', '금', '토', '일'] as const
 
 export const MAX_DIARY_CHARS = 50_000;
 export const MAX_MISTAKE_RAW_CHARS = 2_000;
+export const MAX_MISTAKE_SUMMARY_CHARS = 400;
 export const MAX_FIX_PLAN_CHARS = 2_000;
 export const MAX_COMMITMENT_CHARS = 2_000;
 
@@ -631,7 +632,7 @@ export function parseMistakeStoreState(raw: string): MistakeStoreState {
         ...(typeof item.aiRawPart === 'string' && item.aiRawPart.trim()
           ? { aiRawPart: item.aiRawPart.slice(0, MAX_MISTAKE_RAW_CHARS) } : {}),
         aiStatus,
-        aiSummary: typeof item.aiSummary === 'string' && item.aiSummary.trim() ? item.aiSummary.trim().slice(0, 400) : null,
+        aiSummary: typeof item.aiSummary === 'string' && item.aiSummary.trim() ? item.aiSummary.trim().slice(0, MAX_MISTAKE_SUMMARY_CHARS) : null,
         aiCategory: typeof item.aiCategory === 'string' && item.aiCategory.trim() ? item.aiCategory.trim().slice(0, 40) : null,
         aiOrder,
         aiRepeated: item.aiRepeated === true,
