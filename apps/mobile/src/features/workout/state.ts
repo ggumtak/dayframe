@@ -7,6 +7,7 @@ import { type Book, type Change, type Incoming, pageStore } from '../sync/pages.
 import { same } from '../sync/records.ts';
 import { parseAlternatives, sourceSlot } from './alternatives.ts';
 import { resumeMemos, writingPrefix } from './memoDraft.ts';
+import { archiveBlocks, performed } from './rounds.ts';
 
 export { isWorkoutKey, liveKey, monthKey, readWorkout, routinesKey } from '../../../../../packages/shared/workout.ts';
 
@@ -165,20 +166,30 @@ export function undoDefault(book: WorkoutBook, { session, before, saved }: Defau
 }
 
 export function finish(book: WorkoutBook, d: Draft, update: boolean, end: number) {
-  const recorded = saveEntry(book, archive(d, false, end));
+  const recorded = saveEntry(book, archive({ ...d, blocks: archiveBlocks(d.blocks) }, false, end));
   const source = storedLive(book)?.source;
   let next = recorded;
   if (update && source) {
-    const plan = archive({ ...d, source }, true, 0);
+    const blocks = archiveBlocks(d.blocks, member => !!sourceSlot(source, member.id));
+    const plan = archive({ ...d, blocks, source }, true, 0);
     // “루틴에도 반영” keeps edits to sets and order without promoting a temporary choice.
-    d.blocks.forEach((g, i) => g.forEach((ex, j) => {
+    blocks.forEach((g, i) => g.forEach((ex, j) => {
       const slot = sourceSlot(source, ex.id);
       if (!slot) return;
       const { name, note } = exerciseInfo(slot[0]);
       const choices = parseAlternatives(name, note).names;
       // A first alternative entered during this session lives only in its local note.
       const options = choices.length ? choices : parseAlternatives(name, ex.note).names;
-      if (name === ex.name || options.includes(ex.name)) plan.blocks[i][j][0] = slot[0];
+      if (!ex.parts && name !== ex.name && !options.includes(ex.name)) return;
+      const target = plan.blocks[i][j];
+      target[0] = slot[0];
+      // A temporary substitute's load isn't a target for the default (and
+      // vice versa after promotion). Keep the slot's own targets by round.
+      ex.sets.forEach((set, k) => {
+        if (clean(performed(ex, k).name) === clean(name)) return;
+        const prior = slot[1][k];
+        target[1][k] = [prior?.[0] ?? '', prior?.[1] ?? '', set.seconds, false];
+      });
     }));
     next = saveEntry(recorded, plan, source);
   }

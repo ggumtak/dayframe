@@ -90,15 +90,19 @@ export function NumberInput({ id, field, label, value, change, focus, active, mu
 }
 
 const rows = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['.', '0', '00']];
+const wideRows = [['1', '2', '3', '4', '5', '.', 'backspace', 'hide'], ['6', '7', '8', '9', '0', '00', 'next']];
+const shortRows = [['1', '2', '3', '.', 'backspace'], ['4', '5', '6', '00', 'hide'], ['7', '8', '9', '0', 'next']];
 const labels: Record<string, string> = { '.': '소수점', backspace: '한 자리 지우기', hide: '숫자판 닫기', next: '다음 입력칸' };
 
 export const NumberPad = memo(function NumberPad({ field, scale, next, hide }: {
   field: Field; scale: number; next: () => void; hide: () => void;
 }) {
   const { colors } = useTheme();
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const pad = useContext(PadContext);
+  const condensed = height < 500;
+  const wide = width - insets.left - insets.right >= 480;
   const keyHeight = height < 700 ? 48 : 50;
   function key(k: string) {
     const disabled = k === '.' && field !== 'kg';
@@ -108,7 +112,8 @@ export const NumberPad = memo(function NumberPad({ field, scale, next, hide }: {
       disabled={disabled} accessibilityState={{ disabled }}
       onPointerDown={e => { if (Platform.OS === 'web') e.preventDefault(); }}
       onPress={primary ? next : k === 'hide' ? hide : () => pad.send(k)}
-      style={({ pressed }) => [sheet.key, !primary && k !== 'backspace' && k !== 'hide' && { flex: 1 }, { height: primary ? keyHeight * 2 + 6 : keyHeight,
+      style={({ pressed }) => [sheet.key, condensed ? { flex: primary && wide ? 2 : 1 } :
+        !primary && k !== 'backspace' && k !== 'hide' && { flex: 1 }, { height: primary && !condensed ? keyHeight * 2 + 6 : keyHeight,
         backgroundColor: primary ? colors.accent : pressed ? colors.border : colors.surface,
         opacity: disabled ? 0.35 : pressed && primary ? 0.8 : 1 }]}>
       {k === 'backspace' || k === 'hide' ? <Icon name={k === 'hide' ? 'chevrons-down' : 'delete'} color={color} size={22} /> :
@@ -119,12 +124,13 @@ export const NumberPad = memo(function NumberPad({ field, scale, next, hide }: {
     </Pressable>;
   }
   // The tab bar owns the bottom inset. The pad sits inside the screen column.
+  const grid = condensed ? wide ? wideRows : shortRows : rows;
   return <View style={[sheet.pad, { backgroundColor: colors.surfaceMuted, paddingLeft: CARD_INSET + insets.left,
-    paddingRight: CARD_INSET + insets.right, borderTopColor: colors.border }]}>
-    <View style={{ flex: 3, gap: 6 }}>
-      {rows.map(row => <View key={row[0]} style={{ flexDirection: 'row', gap: 6 }}>{row.map(key)}</View>)}
+    paddingRight: CARD_INSET + insets.right, borderTopColor: colors.border }, condensed && { paddingVertical: 2 }]}>
+    <View style={{ flex: 3, gap: condensed ? 4 : 6 }}>
+      {grid.map(row => <View key={row[0]} style={{ flexDirection: 'row', gap: 6 }}>{row.map(key)}</View>)}
     </View>
-    <View style={{ flex: 1, gap: 6 }}>{key('backspace')}{key('hide')}{key('next')}</View>
+    {!condensed && <View style={{ flex: 1, gap: 6 }}>{key('backspace')}{key('hide')}{key('next')}</View>}
   </View>;
 });
 

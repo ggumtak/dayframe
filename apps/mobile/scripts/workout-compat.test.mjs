@@ -5,7 +5,9 @@ import { execFileSync } from 'node:child_process';
 import { registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { archive, exerciseInfo, exerciseLabel, openDraft } from '../src/features/workout/model.ts';
+import { archive, exerciseInfo, exerciseLabel, mark, openDraft } from '../src/features/workout/model.ts';
+import { perform } from '../src/features/workout/alternatives.ts';
+import { previousByExercise } from '../src/features/workout/previous.ts';
 import {
   exportWorkouts, finish, history, importWorkout, liveKey, liveOf, monthKey, routinesKey, saveEntry,
   saveLive, saveTip, tipsOf,
@@ -36,6 +38,38 @@ async function fromGit(revision, path) {
   });
   try { return await import(base + path); } finally { hooks.deregister(); }
 }
+
+test('split names and checked sets are ordinary v1 exercises even to a rolled-back client', async () => {
+  const validator = await fromGit(server, 'packages/shared/workout.ts');
+  const legacy = await fromGit(release, old + 'state.ts');
+  const start = Date.UTC(2026, 2, 9);
+  const plan = { id: 'sky', name: '새벽빛', start: 0, end: 0, blocks: [
+    [[exerciseLabel('별 접기', '대체: 빛 모으기'), [['3', '4', 45, false], ['5', '8', 60, false]]]],
+  ] };
+  const d = openDraft(plan, true, [], start);
+  const [a, b] = d.blocks[0][0].sets;
+  d.blocks[0][0].memo = '두 번째 별은 붉었다.';
+  const checked = mark(d, b.id, start + 1);
+  const split = perform(checked, checked.blocks[0][0], '빛 모으기', previousByExercise([]));
+  const book = saveLive(saveEntry(new Map(), plan), split);
+  const active = JSON.parse(JSON.stringify(book.get(liveKey).pending));
+  assert.deepEqual(validator.readWorkoutPage(liveKey, active), active);
+  assert.deepEqual(legacy.workoutPages.readPage(liveKey, active), active);
+  const rolledBack = legacy.saveLive(book, legacy.liveOf(book), d.id);
+  const resumed = liveOf(rolledBack);
+  assert.deepEqual(resumed, split);
+  assert.equal(resumed.blocks[0][1].sets[0].id, a.id);
+  const saved = finish(rolledBack, resumed, true, start + 1000);
+  const exported = exportWorkouts(saved);
+  const key = monthKey(start);
+  const row = validator.readWorkout(key, JSON.parse(exported[key])).rows[0];
+  assert.equal(exerciseInfo(row.blocks[0][0][0]).name, '별 접기');
+  assert.deepEqual(row.blocks[0][0][1], [['5', '8', 60, true]]);
+  assert.equal(exerciseInfo(row.blocks[1][0][0]).name, '빛 모으기');
+  assert.deepEqual(row.blocks[1][0][1], [['', '', 45, false]]);
+  assert.deepEqual(legacy.history(legacy.importWorkout(new Map(), key, exported[key])), [row]);
+  assert.deepEqual(legacy.routines(saved), [plan]);
+});
 
 test('current server and v3.5.0 read, edit, re-save and transfer all workout writing', async () => {
   const validator = await fromGit(server, 'packages/shared/workout.ts');

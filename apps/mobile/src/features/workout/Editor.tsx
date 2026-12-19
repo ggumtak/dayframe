@@ -4,17 +4,22 @@ import { AppState, BackHandler, Keyboard, Pressable, FlatList, StyleSheet, type 
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
+import { ToastHost } from '@/components/ToastHost';
 import { Button, Card, Divider, Header, Icon, Row, Txt } from '@/components/ui';
+import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
 import type { Tips } from '../../../../../packages/shared/workoutWriting';
 
 import { Action, Input, Link, Note, Option, Panel, revealInput, SortPanel, styles } from './Controls';
-import { AlternativeChips, type Picker } from './AlternativesPicker';
+import { AlternativeChips, type Picker, SwapNotice } from './AlternativesPicker';
 import { changeDefault, parseAlternatives, perform, promoteChoice, sourceSlot, validAlternative, writeAlternatives } from './alternatives';
 import { ExerciseOverlay, type MenuItem, type OverlayHandle } from './ExerciseOverlay';
 import { ExerciseInfo, MemoField, MemoHistory, type SaveTip, TipEditor, type Writing } from './ExerciseWriting';
 import { memoBuffer, type WritingJournal } from './memoDraft';
+import { FinishSheet } from './FinishSheet';
+import type { Issue } from './review';
+import { isPart, members as roundMembers } from './rounds';
 import { Live } from './Live';
 import { NumberInput, NumberPad, PadContext, useNumberPad } from './NumberPad';
 import { type Field, nextField, type Target } from './keypad';
@@ -29,6 +34,13 @@ type Mode = 'main' | 'sort' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'r
 export type Commit = (d: Draft, update: boolean, end?: number) => Promise<void>;
 const byId = (v: { id: string }) => v.id;
 const summary = (s: Lift) => weight(s.kg) + ' · ' + (s.reps || '–') + '회';
+function exerciseNames(entries: Entry[]) {
+  const names = new Set<string>();
+  for (const entry of entries) for (const group of entry.blocks) {
+    for (const [label] of group) names.add(exerciseInfo(label).name);
+  }
+  return names;
+}
 
 export function Editor({ initial, live, focused, logs, plans, tips, persistTip, journal, persist, commit, close }: {
   initial: Draft; live: boolean; focused: boolean; logs: Entry[]; plans: Entry[];
@@ -43,6 +55,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   const overlay = useRef<OverlayHandle>(null);
   const [target, select] = useState('');
   const [query, typeName] = useState('');
+  const [reuseSwap, setReuseSwap] = useState(false);
   const [expanded, expand] = useState(() => {
     const exercises = initial.blocks.flat();
     if (!live) return new Set(exercises.length <= 3 ? exercises.map(byId) : []);
@@ -63,7 +76,12 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   useEffect(() => { if (!focused && pad) showPad(undefined); }, [focused, pad, showPad]);
   const [stale, setStale] = useState(false);
   const [keyboard, showKeyboard] = useState(false);
-  const compact = !!pad || keyboard || height < 560;
+  const [memoActive, setMemoActive] = useState(false);
+  const typing = !!pad || memoActive || keyboard;
+  const compact = typing || height < 560;
+  const jump = useRef<Issue | null>(null);
+  const [correction, queueCorrection] = useState<Issue | null>(null);
+  const [jumpCount, requestJump] = useState(0);
   const serial = useRef(0);
   const memoInput = useRef<TextInputInstance>(null);
   const [buffer] = useState(() => memoBuffer(initial.id, value => {
@@ -71,9 +89,10 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     void write.catch(() => report(true));
   }));
   const writing = useMemo<Writing>(() => ({
-    attach: node => { memoInput.current = node; },
+    attach: node => { memoInput.current = node; setMemoActive(!!node); },
     begin: () => { memoInput.current?.blur(); showPad(undefined); },
     reveal: () => actions.current.reveal(),
+    records: node => actions.current.records(node),
     flush: () => actions.current.flush(),
     buffer,
   }), [buffer, showPad]);
@@ -96,18 +115,31 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   const scroll = useRef<FlatList<Exercise[]>>(null);
   const activeRow = useRef<ViewInstance>(null);
   const offset = useRef(0);
-  const reveal = () => { if (!pad) revealInput(scroll.current?.getNativeScrollRef() ?? null); };
+  const reveal = () => {
+    if (pad) return;
+    const list = scroll.current?.getNativeScrollRef();
+    const input = memoInput.current;
+    if (!list || !input?.isFocused()) return revealInput(list ?? null);
+    list.measureInWindow((_x, top, _w, h) => input.measureInWindow((_l, y, _width, fieldHeight) => {
+      if (input !== memoInput.current || list !== scroll.current?.getNativeScrollRef() || !fieldHeight) return;
+      if (y < top + 4 || y + fieldHeight > top + h - 4) {
+        list.scrollTo({ y: Math.max(0, offset.current + y - top - (h - fieldHeight) / 2), animated: false });
+      }
+    }));
+  };
   const { colors } = useTheme();
   const past = !live && !!initial.start;
   const [before] = useState(() => initial.start || Date.now());
   const [memoBefore] = useState(() => live ? initial.start : Date.now());
   const memos = useMemo(() => memoIndex(logs, memoBefore), [logs, memoBefore]);
   const routineId = initial.source?.id;
-  const previous = useMemo(() => previousByExercise(past ? [] : recentSessions(logs, before, routineId)),
-    [past, logs, before, routineId]);
+  const sessions = useMemo(() => recentSessions(logs, before, routineId), [logs, before, routineId]);
+  const previous = useMemo(() => previousByExercise(past ? [] : sessions, routineId), [past, sessions, routineId]);
   const spot = useMemo(() => live ? current(d) : undefined, [live, d]);
   const exercise = mode !== 'main' && target ? d.blocks.flat().find(e => e.id === target) : undefined;
   const group = exercise && d.blocks.find(g => g.includes(exercise));
+  const historyNames = useRef<{ logs: Entry[]; names: Set<string> }>(null);
+  const [suggestions, suggest] = useState<string[]>([]);
 
   // Follow the active set when it changes. Manual scrolling and folding are
   // left alone between checks, including while the user edits a later card.
@@ -118,45 +150,56 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     : spot?.exercise;
   const activeIndex = padId ? d.blocks.findIndex(g => !!padExercise && g.includes(padExercise)) :
     spot ? d.blocks.indexOf(spot.group) : -1;
-  const followId = padId ?? activeId;
+  const followId = padId ?? (spot && expanded.has(spot.exercise.id) ? activeId : undefined);
+  const inList = mode === 'main' || mode === 'finish';
   useEffect(() => {
-    if (mode === 'main' && offset.current) scroll.current?.scrollToOffset({ offset: offset.current, animated: false });
-  }, [mode]);
+    if (inList && offset.current) scroll.current?.scrollToOffset({ offset: offset.current, animated: false });
+  }, [inList]);
   useEffect(() => {
-    if (!followId || mode !== 'main') return;
-    const frame = requestAnimationFrame(() => {
+    if (!followId || !inList || !focused) return;
+    let attempts = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false;
+    const revealRow = () => {
       if (memoInput.current?.isFocused()) return;
       const list = scroll.current?.getNativeScrollRef(), row = activeRow.current;
-      if (!row && activeIndex >= 0) scroll.current?.scrollToIndex({ index: activeIndex, animated: false });
+      if (!row && activeIndex >= 0 && activeIndex < actions.current.draft().blocks.length) {
+        // A folded, off-window issue may need an estimated scroll before
+        // FlatList mounts the real row. Stop on navigation or a new target.
+        scroll.current?.scrollToIndex({ index: activeIndex, animated: false });
+        if (++attempts < 8) retry = setTimeout(revealRow, 80);
+      }
       if (!list || !row) return;
       list.measureInWindow((_x, top, _w, height) => row.measureInWindow((_left, y, _width, h) => {
-        if (row !== activeRow.current || list !== scroll.current?.getNativeScrollRef()) return;
+        if (cancelled || row !== activeRow.current || list !== scroll.current?.getNativeScrollRef()) return;
         if (y < top || y + h > top + height) {
           list.scrollTo({ y: Math.max(0, offset.current + y - top - (height - h) / 2), animated: false });
         }
       }));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [followId, activeIndex, mode, compact, large, pad?.field, height, width]);
+    };
+    const frame = requestAnimationFrame(revealRow);
+    return () => { cancelled = true; cancelAnimationFrame(frame); clearTimeout(retry); };
+  }, [followId, activeIndex, inList, focused, compact, large, pad?.field, height, width, jumpCount]);
 
   // A card opened at the bottom edge can otherwise show only its up arrow.
   // Reveal the start of the body once, without following subsequent scrolls.
   const opening = useRef<ViewInstance | null>(null);
+  const revealBelow = useCallback((node: ViewInstance, desired: number, keepAbove = 0) => {
+    const list = scroll.current?.getNativeScrollRef();
+    list?.measureInWindow((_x, top, _w, height) => node.measureInWindow((_left, y, _width, h) => {
+      if (list !== scroll.current?.getNativeScrollRef() || !h) return;
+      const room = top + height - y - h;
+      const reveal = Math.min(y - top - keepAbove, desired - room);
+      if (reveal > 0) list.scrollTo({ y: offset.current + reveal, animated: false });
+    }));
+  }, []);
   useEffect(() => {
     const header = opening.current;
     opening.current = null;
     if (!header) return;
-    const frame = requestAnimationFrame(() => {
-      const list = scroll.current?.getNativeScrollRef();
-      list?.measureInWindow((_x, top, _w, height) => header.measureInWindow((_left, y, _width, h) => {
-        if (list !== scroll.current?.getNativeScrollRef() || !h) return;
-        const room = top + height - y - h;
-        const reveal = Math.min(y - top, (large ? 340 : 220) - room);
-        if (reveal > 0) list.scrollTo({ y: offset.current + reveal, animated: false });
-      }));
-    });
+    const frame = requestAnimationFrame(() => revealBelow(header, large ? 340 : 220));
     return () => cancelAnimationFrame(frame);
-  }, [expanded, large]);
+  }, [expanded, large, revealBelow]);
   function toggle(id: string, header: ViewInstance | null) {
     if (pad || memoInput.current) hidePad();
     const next = new Set(expanded);
@@ -167,6 +210,12 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   }
   function go(next: Mode = 'main', id?: string) {
     hidePad();
+    // Free search can find old names beyond the hint window. Build that
+    // separate list only on demand, never during a render or on each key.
+    if (next === 'add' || next === 'swap') {
+      if (historyNames.current?.logs !== logs) historyNames.current = { logs, names: exerciseNames(logs) };
+      suggest([...new Set([...d.blocks.flat().map(e => e.name), ...historyNames.current.names, ...exerciseNames(plans), ...common])]);
+    }
     if (mode === 'tip' && exercise) void journal.tip(exercise.name, null).catch(() => report(true));
     if (id) select(id);
     if (next === 'finish') setStale(clocks(d).stale);
@@ -193,7 +242,29 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         if (n === serial.current) report(true);
       });
   }
-  function applyChoice(picker: Picker, name: string, save: boolean) {
+  function switchExercise(ex: Exercise, name: string, reuse: boolean, preferred?: Entry) {
+    const next = perform(writing.buffer.apply(d), ex, name, previous, reuse);
+    const first = ex.sets.find(s => !s.done);
+    if (ex.name === name || !first) {
+      if (preferred) edit(d, following, true, preferred);
+      return;
+    }
+    const moved = next.blocks.flat().find(e => e.sets.some(s => s.id === first.id));
+    if (!moved) return;
+    const auto = new Map(following);
+    auto.delete(ex.id);
+    const suggested = initialFollowing({ ...next, blocks: [[moved]] }, true).get(moved.id);
+    if (suggested) auto.set(moved.id, suggested);
+    if (moved.id !== ex.id) {
+      const open = new Set(expanded);
+      open.delete(ex.id);
+      open.add(moved.id);
+      expand(open);
+      if (activeId === first.id) requestJump(n => n + 1);
+    }
+    edit(next, auto, true, preferred);
+  }
+  function applyChoice(picker: Picker, name: string, save: boolean, reuse: boolean) {
     if (busy) return;
     const ex = d.blocks.find(g => g.some(e => e.id === picker.id))?.find(e => e.id === picker.id);
     if (!ex || ex.name !== picker.current) return;
@@ -213,8 +284,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     else if (picker.sourceLabel && !picker.names.length && name !== picker.original) {
       local = { ...ex, note: writeAlternatives(picker.original, ex.note, [name]) };
     }
-    const next = perform(d, local, name, previous);
-    edit(next, following, true, save && source ? changeDefault(source, ex.id, name) : undefined);
+    switchExercise(local, name, reuse, save && source ? changeDefault(source, ex.id, name) : undefined);
   }
   function blocks(next: Exercise[][]) {
     if (bulk) setBulk(undefined);
@@ -229,7 +299,9 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   }
   function check(id: string) {
     setBulk(undefined);
-    edit(mark(d, id));
+    const next = mark(d, id);
+    if (next !== d && next.undo?.id === id) haptic.tap();
+    edit(next);
     hidePad();
   }
   function completeAll() {
@@ -248,9 +320,9 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     if (!next) return hidePad();
     if (next.id !== pad?.id) {
       if (live) edit({ ...d, selected: next.id });
-      else {
+      if (!live || next.id === activeId) {
         const ex = d.blocks.flat().find(e => e.sets.some(s => s.id === next.id));
-        if (ex) expand(ids => new Set(ids).add(ex.id));
+        if (ex && !expanded.has(ex.id)) expand(ids => new Set(ids).add(ex.id));
       }
     }
     showPad(next);
@@ -259,7 +331,27 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     if (busy) return;
     lock(true);
     writing.buffer.cancel();
-    void commit(writing.buffer.apply(d), update, end).catch(() => { lock(false); report(true); });
+    void commit(writing.buffer.apply(d), update, end).catch(() => { lock(false); report(true); if (live) modeTo('main'); });
+  }
+  // Sheet calls onExited while scheduling its unmount. Wait for that commit
+  // (including the modal's focus restoration) before focusing a number field.
+  useEffect(() => {
+    if (!correction) return;
+    const frame = requestAnimationFrame(() => {
+      queueCorrection(null);
+      actions.current.correct(correction);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [correction]);
+  function correct(issue: Issue) {
+    if (busy || !focused || mode !== 'main') return;
+    const ex = d.blocks.flat().find(e => e.id === issue.exerciseId);
+    const set = ex?.sets.find(s => s.id === issue.first.id);
+    if (!ex || !set) return;
+    expand(ids => new Set(ids).add(ex.id));
+    if (!set.done) edit({ ...d, selected: set.id }, following, true);
+    if (!set.reps) showPad({ id: set.id, field: 'reps' });
+    requestJump(n => n + 1);
   }
   function cancel() {
     if (busy) return;
@@ -296,12 +388,13 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
   }
   function freeSwap(picker: Picker) {
     typeName(picker.current);
+    setReuseSwap(false);
     go('swap', picker.id);
   }
   function add(name: string) {
     if (!name.trim()) return;
     if (mode === 'swap' && exercise) {
-      if (live) edit(perform(d, exercise, name.trim(), previous), following, true);
+      if (live) switchExercise(exercise, name.trim(), reuseSwap);
       else replace({ ...exercise, name: name.trim() });
     } else {
       const last = live ? previousSet(previous(name), 0) : undefined;
@@ -324,7 +417,8 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     const find = (id: string) => d.blocks.find(g => g.some(e => e.id === id))?.find(e => e.id === id);
     actions.current = {
       draft: () => d, back: () => go(),
-      toggle, reveal, check, addSet, nextInput,
+      toggle, reveal, check, addSet, nextInput, correct,
+      records: node => revealBelow(node, large ? 164 : 128, 48),
       flush: () => { if (live && !busy) persistDraft(d); },
       tip: id => go('tip', id),
       pick: picker => { hidePad(); overlay.current?.pick(picker); },
@@ -351,7 +445,8 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
             blocks(d.blocks.map(g => g.filter(e => e !== ex)).filter(g => g.length));
           } });
         } });
-        const grouped = members.length > 1;
+        const turns = roundMembers(members);
+        const grouped = turns.length > 1;
         const other = d.blocks.length > 1;
         if (other) items.push({ icon: 'link', divider: true, label: grouped ? '슈퍼세트에 추가' : '슈퍼세트로 묶기',
           run: () => go('group', ex.id) });
@@ -359,9 +454,9 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
           { icon: 'move', divider: !other, label: '슈퍼세트 순서', run: () => go('members', ex.id) },
           { icon: 'minus', label: '이 운동만 분리', run: () => { hidePad(); blocks(regroup(d.blocks, ex.id)); } },
         );
-        if (members.length > 2) items.push({ icon: 'layers', label: '슈퍼세트 해제', run: () => {
+        if (turns.length > 2) items.push({ icon: 'layers', label: '슈퍼세트 해제', run: () => {
           hidePad();
-          blocks(d.blocks.flatMap(g => g === members ? g.map(e => [e]) : [g]));
+          blocks(d.blocks.flatMap(g => g === members ? turns.map(e => e.parts ?? [e]) : [g]));
         } });
         overlay.current?.menu(anchor, items);
       },
@@ -380,6 +475,11 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         if (past) {
           const patch = 'done' in change ? change : { [change.field]: change.value };
           updateSets(ex, { sets: ex.sets.map(s => s.id === setId ? { ...s, ...patch } : s) });
+        } else if (!('done' in change) && live && change.field === 'reps' && pad?.id === setId &&
+          pad.field === 'reps' && ex.sets.some(s => s.id === setId && s.done)) {
+          // Correct a checked omission in place. Do not toggle the check,
+          // restart rest, or carry this correction into later sets.
+          updateSets(ex, { sets: ex.sets.map(s => s.id === setId ? { ...s, reps: change.value } : s) });
         } else if (!('done' in change)) {
           updateSets(ex, carry(ex.sets, following.get(id), setId, change));
         }
@@ -393,38 +493,36 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
     if (mode === 'tip' && exercise) return <TipEditor name={exercise.name} tips={tips.get(clean(exercise.name))}
       journal={journal} save={persistTip} close={() => go()} />;
     if (mode === 'sort') return <SortPanel title="운동 순서" items={d.blocks} keyOf={g => g[0].id} change={blocks}
-      describe={g => (g.length > 1 ? '슈퍼세트 · ' : '') + g.map(e => e.name).join(' + ')} close={() => go()} />;
-    if (mode === 'members' && group) return <SortPanel title="슈퍼세트 순서" items={group} keyOf={byId}
-      describe={e => e.name} change={next => blocks(d.blocks.map(g => g === group ? next : g))} close={() => go()} />;
+      describe={g => {
+        const members = roundMembers(g);
+        return (members.length > 1 ? '슈퍼세트 · ' : '') +
+          members.map(e => e.parts?.map(p => p.name).join(' → ') ?? e.name).join(' + ');
+      }} close={() => go()} />;
+    if (mode === 'members' && group) return <SortPanel title="슈퍼세트 순서" items={roundMembers(group)} keyOf={byId}
+      describe={e => e.parts?.map(p => p.name).join(' → ') ?? e.name}
+      change={next => blocks(d.blocks.map(g => g === group ? next.flatMap(e => e.parts ?? [e]) : g))} close={() => go()} />;
     if (mode === 'sets' && exercise) return <SortPanel title="세트 순서" items={exercise.sets} keyOf={byId}
       describe={(s, i) => (i + 1) + '세트 · ' + summary(s) + ' · ' + s.seconds + '초' + (s.done ? ' · 완료' : '')}
       change={sets => replace({ ...exercise, sets })} close={() => go()} />;
     if (mode === 'add' || mode === 'swap') {
-      const used = new Set(d.blocks.flat().map(e => e.name));
-      for (const list of [logs, plans]) for (const entry of list) {
-        for (const g of entry.blocks) for (const [name] of g) used.add(exerciseInfo(name).name);
-      }
-      for (const name of common) used.add(name);
+      const swapping = live && mode === 'swap' && exercise;
+      const remaining = swapping ? exercise.sets.filter(s => !s.done).length : 0;
+      const pickName = (value: string) => { typeName(value); setReuseSwap(false); };
       return <Panel title={mode === 'add' ? '운동 추가' : '운동 교체'} close={() => go()}>
-        <Input auto label="운동 이름" value={query} change={typeName} />
-        <Button disabled={!query.trim()} label={mode === 'add' ? '추가' : '교체'} onPress={() => add(query)} />
-        {[...used].filter(n => query === exercise?.name || clean(n).includes(clean(query))).slice(0, 18).map(n =>
-          <Pressable key={n} accessibilityLabel={n} accessibilityRole="button" style={styles.line} onPress={() => add(n)}><Txt>{n}</Txt></Pressable>)}
-      </Panel>;
-    }
-    if (mode === 'finish') {
-      return <Panel title="운동 마치기" close={() => go()}>
-        <Txt tone="muted">{counts.done}/{counts.count}세트 완료</Txt>
-        {stale && counts.done > 0 && <Option label="마지막 세트로 마침" run={() => save(false, d.lastAction)} />}
-        <Button label="기록만 저장" disabled={!valid || busy} onPress={() => save()} />
-        {d.source && valid && <Option label="루틴에도 반영" run={() => save(true)} />}
-        <Link text="운동 버리기" danger run={() => ask({ title: '진행 중인 운동을 버릴까요?', run: cancel })} />
+        <Input auto label="운동 이름" value={query} change={pickName} />
+        {swapping && !!query.trim() && query.trim() !== swapping.name && <SwapNotice done={swapping.sets.length - remaining}
+          scale={scale} remaining={remaining} prior={previous(query)} reuse={reuseSwap} toggle={() => setReuseSwap(!reuseSwap)} />}
+        <Button disabled={!query.trim() || (!!swapping && (!remaining || swapping.name === query.trim()))}
+          label={mode === 'add' ? '추가' : '교체'} onPress={() => add(query)} />
+        {suggestions.filter(n => query === exercise?.name || clean(n).includes(clean(query))).slice(0, 18).map(n =>
+          <Pressable key={n} accessibilityLabel={n} accessibilityRole="button" style={styles.line}
+            onPress={() => swapping ? pickName(n) : add(n)}><Txt>{n}</Txt></Pressable>)}
       </Panel>;
     }
     if (mode === 'group' && group && exercise) return <Panel title="슈퍼세트로 묶기" close={() => go()}>
-      {d.blocks.filter(g => g !== group).flatMap(g => group.length === 1 ? [g] : g.map(e => [e])).map(g =>
+      {d.blocks.filter(g => g !== group).flatMap(g => roundMembers(group).length === 1 ? [g] : roundMembers(g).map(e => [e])).map(g =>
         <Option key={g[0].id} label={g.map(e => e.name).join(' + ')} run={() => {
-          blocks(group.length === 1 ? regroup(d.blocks, exercise.id, g[0].id)
+          blocks(roundMembers(group).length === 1 ? regroup(d.blocks, exercise.id, g[0].id)
             : regroup(d.blocks, g[0].id, exercise.id));
           go();
         }} />)}
@@ -467,9 +565,9 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
         ListHeaderComponent={live ? undefined : <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })} />}
         ListFooterComponent={live && d.blocks.length ? tools : undefined}
         renderItem={({ item }) => <ExerciseCard group={item} source={live ? initial.source : null}
-          activeExercise={spot?.exercise.id} padExercise={pad && padExercise?.id}
-          {...{ activeId, expanded, following, previous, memos, tips, writing, scale, pad, live, past, large, actions, activeRow }} />} />
-      {!pad && <View key={scale} style={{ paddingHorizontal: CARD_INSET, paddingVertical: space.sm, backgroundColor: colors.surface,
+          activeExercise={live ? padExercise?.id : undefined} activeId={live ? followId : undefined} padExercise={pad && padExercise?.id}
+          {...{ expanded, following, previous, memos, tips, writing, scale, pad, live, past, large, actions, activeRow }} />} />
+      {!pad && !memoActive && <View key={scale} style={{ paddingHorizontal: CARD_INSET, paddingVertical: space.sm, backgroundColor: colors.surface,
         borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
         {!live ? tools : !d.blocks.length ? <Button label="운동 추가" icon="plus" onPress={addExercise} /> :
           <View style={[styles.row, { gap: space.sm }]}>
@@ -497,7 +595,7 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
 
   return <PadContext.Provider value={controls}><ScreenKeyboardAvoid>
     <ExerciseOverlay ref={overlay} {...{ scale, focused, live }} apply={applyChoice} swap={freeSwap}>
-      {live && <Live draft={d} focused={focused} compact={compact || mode !== 'main'} change={rest => edit({ ...d, rest })}
+      {live && <Live draft={d} focused={focused} padOpen={!!pad} compact={compact || (mode !== 'main' && mode !== 'finish')} change={rest => edit({ ...d, rest }, following, true)}
         spot={spot} counts={counts}
         finish={() => go('finish')} back={() => {
           if (pad || memoInput.current?.isFocused() || keyboard) hidePad();
@@ -506,19 +604,35 @@ export function Editor({ initial, live, focused, logs, plans, tips, persistTip, 
           else router.navigate('/');
         }} />}
       {error && <Link danger text="저장 실패 · 다시 시도" run={() => live ? edit(d) : save(false, d.source?.end)} />}
-      <View style={styles.fill} pointerEvents={busy ? 'none' : 'auto'}>{panel()}</View>
+      <View style={styles.fill} pointerEvents={busy ? 'none' : 'auto'}>
+        {panel()}
+        {/* Keep the default-change undo clear of the live action bar. */}
+        {live && focused && inList && !typing && <ToastHost bottomOffset={54 + 2 * space.sm} />}
+      </View>
       {pad && <NumberPad field={pad.field} scale={scale} next={advance} hide={hidePad} />}
     </ExerciseOverlay>
+    {live && <FinishSheet visible={mode === 'finish'} draft={d} {...{ counts, busy, stale, save, large, width, height }}
+      close={() => { if (!busy) go(); }} exited={() => { queueCorrection(jump.current); jump.current = null; }}
+      jump={issue => { jump.current = issue; go(); }}
+      discard={() => { if (!busy) { go(); ask({ title: '진행 중인 운동을 버릴까요?', run: cancel }); } }} />}
     <ConfirmSheet visible={confirmAll} title={(spot?.exercise.name ?? '') + ' 남은 세트를 모두 완료할까요?'}
+      message={confirmAll && spot ? bulkMessage(spot.exercise) : undefined}
       confirmLabel="모두 완료" confirmKind="primary" icon="check-circle" onConfirm={completeAll} onClose={() => askAll(false)} />
     <ConfirmSheet visible={!!remove} title={remove?.title ?? ''} onConfirm={() => remove?.run()} onClose={() => ask(undefined)} />
   </ScreenKeyboardAvoid></PadContext.Provider>;
+}
+
+function bulkMessage(ex: Exercise) {
+  const count = ex.sets.filter(s => !s.done && !s.reps).length;
+  return count ? '횟수가 비어 있는 ' + count + '세트도 완료로 표시해요.' : undefined;
 }
 
 type EditorActions = {
   draft(): Draft;
   back(): void;
   flush(): void;
+  correct(issue: Issue): void;
+  records(node: ViewInstance): void;
   tip(id: string): void;
   nextInput(): void;
   toggle(id: string, header: ViewInstance | null): void;
@@ -542,7 +656,7 @@ const ExerciseCard = memo(function ExerciseCard({ group, source, expanded, follo
 }) {
   const { colors } = useTheme();
   return <Card style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
-    {group.length > 1 && <View style={[styles.row, { marginTop: space.sm, paddingHorizontal: space.xs }]}>
+    {roundMembers(group).length > 1 && <View style={[styles.row, { marginTop: space.sm, paddingHorizontal: space.xs }]}>
       <Icon name="link" size={15} color={colors.accentText} />
       <Txt tone="accent" variant="smallStrong">슈퍼세트</Txt>
     </View>}
@@ -566,10 +680,11 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
     if (sourceLabel && !parsed.names.length) parsed.names = parseAlternatives(info.name, ex.note).names;
     return { original: info.name, ...parsed };
   }, [sourceLabel, ex.name, ex.note]);
-  const picker = { id: ex.id, current: ex.name, original, names, sourceLabel };
+  const done = live ? ex.sets.reduce((n, s) => n + Number(s.done), 0) : 0;
+  const picker = { id: ex.id, current: ex.name, original, names, sourceLabel, previous, done, scale, remaining: ex.sets.length - done };
   const select = () => actions.current.pick(picker);
   const toggle = () => actions.current.toggle(ex.id, anchor.current);
-  const count = live ? ex.sets.reduce((n, s) => n + Number(s.done), 0) + '/' + ex.sets.length + ' 완료' : ex.sets.length + ' 세트';
+  const count = live ? done + '/' + ex.sets.length + ' 완료' : ex.sets.length + ' 세트';
   const title = <Txt key={String(large)} variant={large ? 'bodyStrong' : 'heading'} numberOfLines={open ? 3 : large ? 2 : 1}>{ex.name}</Txt>;
   return <View>
     {j > 0 && <Divider />}
@@ -594,10 +709,12 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
         <Icon name="more-vertical" size={20} color={colors.textMuted} />
       </Pressable>
     </View>
-    {live && <ExerciseInfo key={ex.name} note={text.trim()} tip={tip} last={lastMemo} scale={scale} />}
+    {live && (open || done < ex.sets.length || !isPart(ex)) &&
+      <ExerciseInfo key={ex.name} note={text.trim()} tip={tip} last={lastMemo} scale={scale} />}
     {!live && !open && !!text.trim() && <Txt variant="small" tone="muted" numberOfLines={1}
       style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{text.trim().replace(/\s+/g, ' ')}</Txt>}
-    {(live || (past && open)) && <MemoField id={ex.id} name={ex.name} initial={ex.memo} writing={writing} />}
+    {(live || (past && open)) && <MemoField key={'memo/' + ex.name} id={ex.id} name={ex.name} initial={ex.memo} writing={writing}
+      scale={scale} recent={live && open ? previous.recent(ex.name) : undefined} />}
     {open && <View style={{ paddingBottom: 4 }}>
       {!live && <Note name={ex.name} value={text} change={value => actions.current.note(ex.id, value, names)} focus={() => actions.current.reveal()} />}
       {!live && !past && <>
@@ -629,17 +746,18 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last, field, here, l
   const label = name + ' ' + (k + 1) + '세트';
   const choose = () => { if (live && !s.done && !here) actions.current.choose(s.id); };
   const value = last && weight(last[0]) + ' × ' + (last[1] || '–') + '회';
-  const chip = live && here;
+  const chip = live && here && !s.done;
   const hint = last && (chip ? '최근 사용 ' : '지난번 ') + value;
   const input = (kind: 'kg' | 'reps') => <View style={[styles.row, !large && styles.fill, { paddingHorizontal: 2 }]}>
-    <View style={styles.fill}>
+    <View ref={field === kind ? activeRow : undefined} collapsable={false} style={styles.fill}>
       <NumberInput id={s.id} field={kind} live={live} label={label + (kind === 'kg' ? ' 무게 kg' : ' 횟수')}
-        value={s[kind]} focus={choose} active={field === kind} muted={!!auto?.[kind]} readOnly={!past && s.done}
+        value={s[kind]} focus={choose} active={field === kind} muted={!!auto?.[kind]}
+        readOnly={!past && s.done && !(kind === 'reps' && (!s.reps || field === 'reps'))}
         change={text => actions.current.value(id, s.id, { field: kind, value: text })} />
     </View>
     {(!live || large) && <Txt variant="metaStrong" tone="muted" style={large && { width: 38 }}>{kind === 'kg' ? 'kg' : '회'}</Txt>}
   </View>;
-  return <View ref={(live ? here : !!field) ? activeRow : undefined} collapsable={false}
+  return <View ref={here && !field ? activeRow : undefined} collapsable={false}
     style={{ paddingVertical: 2, borderTopWidth: here ? 0 : StyleSheet.hairlineWidth, borderColor: colors.border,
       backgroundColor: here ? colors.accentSoft : colors.surface, borderRadius: here ? radius.md : 0 }}>
     {here && <View style={{ position: 'absolute', left: 0, top: 7, bottom: 7, width: 3,
