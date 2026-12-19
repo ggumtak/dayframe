@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  deleteRotationGroup,
+  deleteRotationGroup, restoreRotationGroup,
   normalizeRotationGroup,
   normalizeRotationGroups,
   type PomodoroRotationGroup,
@@ -133,4 +133,12 @@ test('upsertRotationGroup, deleteRotationGroup, summary label, and cycle minutes
 
   list = deleteRotationGroup(list, 'g1');
   assert.deepEqual(list.map((g) => g.id), ['g2']);
+});
+
+test('undo reinserts the removed rotation and respects a concurrent restore', () => {
+  const group: PomodoroRotationGroup = { id: 'a', name: 'A', items: [], focus: 1, rest: 1, repeatMode: 'loop' };
+  const newer = { ...group, name: 'B' };
+  assert.deepEqual(restoreRotationGroup([newer], group, 0), [newer]);
+  const other = { ...group, id: 'b' };
+  assert.deepEqual(restoreRotationGroup([other], group, 1), [other, group]);
 });

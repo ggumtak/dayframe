@@ -214,6 +214,10 @@ async function takeShot(browser, baseUrl, shot, options) {
         const result = handleAnthropic(request.method(), await request.allHeaders(), body, log.anthropic);
         return route.fulfill({ status: result.status, headers: cors, contentType: 'application/json', body: JSON.stringify(result.json) });
       }
+      if (pathname === '/rest/v1/rpc/dayframe_personal_access') {
+        if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+        return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: 'false' });
+      }
       if (isApiPath(pathname) || isAuthPath(pathname)) {
         const method = request.method();
         if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });

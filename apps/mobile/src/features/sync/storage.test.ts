@@ -2,10 +2,15 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
+import { dayKeys, dayTransaction } from '../../../../../packages/shared/dayChanges.ts';
+import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
+import { parseDayTypeState } from '../dayType/model.ts';
+import { parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 import { mark, openDraft, type Entry } from '../workout/model.ts';
 import { finish, history, liveKey, liveOf, routines, routinesKey, saveEntry, saveLive, workoutPrefix } from '../workout/state.ts';
 import { checksKey, checksOf, exportSkin, fileOf, parseRoutine, replace, save, skinKey, skinPrefix, toggle } from '../skin/state.ts';
 
+import { recoveryAction } from './mcpRecovery.ts';
 import { diaryKey, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, weeklyMemoKey } from './records.ts';
 
 function memoryDevices() {
@@ -532,5 +537,112 @@ test('workout · private drafts survive restart, independent devices, legacy rou
     await broken.recordStorage.setItem(key, '{');
     await assert.rejects(broken.accessWorkouts('owner', book => saveLive(book, live, undefined)));
     assert.equal(await broken.recordStorage.getItem(key), '{');
+  } finally { hooks.deregister(); }
+});
+
+test('day recovery remains an opaque mirror with v1 calendar, habit and weekly memo data', async () => {
+  const hooks = memoryDevices();
+  try {
+    const phone: typeof import('./storage.ts') = await import('./storage.ts?device=dayRecovery');
+    await phone.bindRecords('owner', 'owner');
+    const initial = [undefined, { revision: 1, payload: { h: { days: 'work' } } }, undefined];
+    const { updates } = dayTransaction(initial, [], [{ source: 'work', target: 'rest' }]);
+    const date = '2026-12-12';
+    const memo = memoChange(date, { content: 'A' }, 'B');
+    const rows = updates.map(u => ({ record_key: u.key, revision: u.revision + 1, payload: u.value }));
+    await phone.exchangeRecords('owner', async () => [
+      ...rows, { record_key: memo.key, revision: 2, payload: memo.value },
+    ]);
+    const [calendar, meta, history] = dayKeys;
+    const get = async (key: string) => await phone.recordStorage.getItem(key) ?? 'null';
+    assert.deepEqual(parseDayTypeState(await get(calendar)), rows[0].payload);
+    assert.deepEqual(JSON.parse(await get(meta)), { h: { days: 'rest' } });
+    assert.deepEqual(parseWeeklyMemos(await get(weeklyMemoKey))[date], { content: 'B', otherTexts: ['A'] });
+    assert.equal(await phone.recordStorage.getItem(history), null);
+    assert.equal(phone.recoveryRow('other', history), undefined);
+    const undo = dayTransaction(phone.syncedRows('owner', dayKeys), [], 'undo');
+    assert.deepEqual(undo.updates[1].value, initial[1]?.payload);
+    await phone.exchangeRecords('owner', async (known, changes) => {
+      assert.equal(known[history], 1);
+      assert.deepEqual(changes, []);
+      return [];
+    });
+    await phone.recordStorage.setItem(meta, '{}');
+    assert.throws(() => phone.syncedRows('owner', dayKeys), /Unsynced/);
+  } finally { hooks.deregister(); }
+});
+
+test('offline phone edits survive an assistant save, merge and restart without stale restoration', async () => {
+  const hooks = memoryDevices();
+  try {
+    const device = async (suffix: string) => {
+      const api: typeof import('./storage.ts') = await import('./storage.ts?device=offlineDays' + suffix);
+      await api.bindRecords('owner', 'owner');
+      return api;
+    };
+    const phone = await device('');
+    const [calendar, meta] = dayKeys;
+    const date = '2026-12-12';
+    const memo = memoChange(date, { content: 'A' }, 'B');
+    const row = { revision: 1, payload: { h: { days: 'work', priority: 1 } } };
+    await phone.exchangeRecords('owner', async () => [
+      { record_key: meta, ...row }, { record_key: memo.key, revision: 1, payload: { content: 'A' } },
+    ]);
+    const tx = dayTransaction([undefined, row, undefined], [], [{ source: 'work', target: 'rest' }]);
+    await phone.recordStorage.setItem(weeklyMemoKey, JSON.stringify({ [date]: { content: 'C' } }));
+    await phone.recordStorage.setItem(meta, JSON.stringify({ h: { days: 'work', priority: 2 } }));
+    assert.throws(() => phone.syncedRows('owner', [memo.key]), /Unsynced/);
+    assert.throws(() => phone.syncedRows('owner', dayKeys), /Unsynced/);
+    await phone.exchangeRecords('owner', async () => [
+      ...tx.updates.map(u => ({ record_key: u.key, revision: u.revision + 1, payload: u.value })),
+      { record_key: memo.key, revision: 2, payload: memo.value },
+    ]);
+    // Simulate process death with no detach or outstanding UI state.
+    const restart = await device('&restart=1');
+    await restart.exchangeRecords('owner', async (known, changes) => {
+      assert.equal(known[calendar], 1);
+      assert.equal(known[dayKeys[2]], 1);
+      assert.deepEqual(changes.find(c => c.key === meta)?.value, { h: { days: 'rest', priority: 2 } });
+      const value = changes.find(c => c.key === memo.key)?.value as { content: string; otherTexts: string[] };
+      assert.equal(value.content, 'C');
+      assert.ok(value.otherTexts.includes('B'));
+      assert.equal(changes.length, 2);
+      return changes.map(c => ({ record_key: c.key, revision: c.revision + 1, payload: c.value }));
+    });
+    assert.deepEqual(dayTransaction(restart.syncedRows('owner', dayKeys), [], 'undo').updates[1].value,
+      { h: { days: 'work', priority: 2 } });
+  } finally { hooks.deregister(); }
+});
+
+test('MCP restore uses separate opaque slots and ignores malformed or consumed snapshots', async () => {
+  const hooks = memoryDevices();
+  try {
+    const phone: typeof import('./storage.ts') = await import('./storage.ts?device=mcpRecovery');
+    await phone.bindRecords('owner', 'owner');
+    const tasks = 'dayframe-overdue-previous-v1';
+    const log = 'dayframe-cleared-previous-v1';
+    const id = '11111111-1111-4111-8111-111111111111';
+    const item = { id, stamp: '2026-01-02', original: '2026-01-01' };
+    const cleared = { version: 1, name: 'A', log_date: '2026-01-01', habit_id: id, future: true };
+    await phone.exchangeRecords('owner', async () => [
+      { record_key: tasks, revision: 3, payload: { version: 1, tasks: [item] } },
+      { record_key: log, revision: 1, payload: cleared },
+    ]);
+    assert.equal(recoveryAction('overdue', phone.recoveryRow('owner', tasks))?.expected, 3);
+    assert.equal(recoveryAction('cleared', phone.recoveryRow('owner', log))?.habit, id);
+    for (const key of [tasks, log]) {
+      assert.equal(await phone.recordStorage.getItem(key), null);
+      assert.equal(phone.recoveryRow('other', key), undefined);
+    }
+    await phone.exchangeRecords('owner', async (known, changes) => {
+      assert.deepEqual(changes, []);
+      assert.equal(known[tasks], 3);
+      return [{ record_key: tasks, revision: 4, payload: null }];
+    });
+    assert.equal(recoveryAction('overdue', phone.recoveryRow('owner', tasks)), undefined);
+    for (const payload of [null, {}, 'A', { version: 1, tasks: [null] }, { ...cleared, version: 2 },
+      { ...cleared, name: {} }, { version: 1, tasks: Array(5000).fill(item) }]) {
+      for (const kind of ['overdue', 'cleared'] as const) assert.equal(recoveryAction(kind, { revision: 1, payload }), undefined);
+    }
   } finally { hooks.deregister(); }
 });

@@ -52,7 +52,7 @@ export function onRecordChange(key: string, fn: (raw: string | null) => void) {
   const set = listeners.get(key) ?? new Set();
   listeners.set(key, set);
   set.add(fn);
-  return () => { set.delete(fn); };
+  return () => { set.delete(fn); if (!set.size) listeners.delete(key); };
 }
 export function onRecordEdit(fn: () => void) {
   edits.add(fn);
@@ -392,7 +392,8 @@ async function ensureBaseLoaded(r: Replica): Promise<void> {
       if (value) {
         try {
           const row = JSON.parse(value) as (Partial<Row> & { applied?: boolean }) | null;
-          if (row && typeof row.record_key === 'string' && typeof row.revision === 'number') {
+          if (row && typeof row.record_key === 'string' && storageKey === prefix + row.record_key
+            && typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision > 0 && 'payload' in row) {
             // Older builds cached unknown rows without applying them. Comparing an empty
             // local diary to that revision on upgrade would submit a deletion.
             if (needsAppliedMarker(row.record_key) && !row.applied) continue;
@@ -405,6 +406,7 @@ async function ensureBaseLoaded(r: Replica): Promise<void> {
       }
     }
     r.baseLoaded = true;
+    for (const key of listeners.keys()) if (key.endsWith('-previous-v1') && r.base.has(key)) publish(key, null);
   })().finally(() => {
     if (!r.baseLoaded) r.baseLoadPromise = undefined;
   });
@@ -426,6 +428,29 @@ export async function reloadWidgetRecord(id: string) {
       publish(key, raw);
     }
   }
+}
+
+// Recovery keys stay opaque to the legacy mirror, even after an upgrade.
+// Read the acknowledged rows without registering a new editable domain.
+export function syncedRows(owner: string, keys: readonly string[]) {
+  const r = replica;
+  if (!r || r.id !== owner || !r.baseLoaded) throw new Error('Sync required');
+  return keys.map(key => {
+    const row = r.base.get(key);
+    const domain = domainOf(key);
+    if (allowed.has(domain)) {
+      const raw = r.raw.get(domain);
+      const value = domain === key ? (raw == null ? null : JSON.parse(raw)) : unpack(domain, raw ?? null)[key] ?? null;
+      if (r.pendingDisk.has(domain) || !same(value, row?.payload ?? null)) {
+        throw new Error('Unsynced edit');
+      }
+    }
+    return row;
+  });
+}
+
+export function recoveryRow(owner: string, key: string) {
+  return replica?.id === owner ? replica.base.get(key) : undefined;
 }
 
 function refreshRecords(r: Replica) {
@@ -604,11 +629,14 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
       else pairs.push([key,raw]);
     }
     if (removes.length) await recordDisk.multiRemove(removes);
-    if (pairs.length) await recordDisk.multiSet(pairs);
-    if (mirrorRows.length) await recordDisk.multiSet(mirrorRows.map(row => [
+    // Commit the visible values and their acknowledged revisions in one
+    // Android multiSet. A restart between separate writes used to look like
+    // an offline edit of a just-downloaded calendar or weekly memo.
+    for (const row of mirrorRows) pairs.push([
       basePrefix(id) + row.record_key,
       JSON.stringify(needsAppliedMarker(row.record_key) ? { ...row, applied: true } : row),
-    ]));
+    ]);
+    if (pairs.length) await recordDisk.multiSet(pairs);
     for (const book of books) await book.receive(r, rows);
     if (replica === r && r.bucket && incomingBucket) {
       try {
@@ -636,6 +664,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
   for (const row of mirrorRows) {
     r.base.set(row.record_key,row);
     r.known[row.record_key] = row.revision;
+    if (row.record_key.endsWith('-previous-v1')) publish(row.record_key, null);
   }
   if (bucketError) throw bucketError;
   return hasMoreLocalChanges

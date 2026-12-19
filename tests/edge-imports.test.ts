@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync, realpathSync } from "node:fs";
-import { sep } from "node:path";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { join, sep } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
@@ -8,20 +8,29 @@ import ts from "typescript";
 test("the API import graph stays in the edge function and shared packages with only mapped dependencies", () => {
   const api = new URL("../supabase/functions/api/", import.meta.url);
   const shared = new URL("../packages/shared/", import.meta.url);
-  const roots = [api, shared].map(url => realpathSync(url) + sep);
+  const apiRoot = realpathSync(api) + sep;
+  const sharedRoot = realpathSync(shared) + sep;
   const { imports } = JSON.parse(readFileSync(new URL("deno.json", api), "utf8"));
   const visited = new Set<string>();
 
   function visit(url: URL) {
     const file = realpathSync(url);
-    assert.ok(roots.some(root => file.startsWith(root)), "Outside the edge bundle: " + file);
+    assert.ok(file.startsWith(apiRoot) || file.startsWith(sharedRoot), "Outside the edge bundle: " + file);
     if (visited.has(file)) return;
     visited.add(file);
     const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
     function follow(specifier: ts.Node | undefined) {
       assert.ok(specifier && ts.isStringLiteralLike(specifier), "Unresolvable import in " + file);
       const name = specifier.text;
-      if (name.startsWith("./") || name.startsWith("../")) visit(new URL(name, pathToFileURL(file)));
+      const relative = name.startsWith("./") || name.startsWith("../");
+      // Node resolves from packages/shared, never from apps/mobile/node_modules.
+      // Neither Metro pins nor the Deno import map help the mobile test runner.
+      if (file.startsWith(sharedRoot)) {
+        assert.ok(relative, file + " imports " + name + ". Shared code must use relative imports only.");
+        assert.ok(realpathSync(new URL(name, pathToFileURL(file))).startsWith(sharedRoot),
+          file + " imports outside packages/shared: " + name);
+      }
+      if (relative) visit(new URL(name, pathToFileURL(file)));
       else assert.ok(Object.hasOwn(imports, name), file + " imports " + name + " without a deno.json mapping");
     }
     // Walk syntax rather than executing index.ts or using Node's package resolution.
@@ -39,4 +48,8 @@ test("the API import graph stays in the edge function and shared packages with o
 
   visit(new URL("index.ts", api));
   assert.ok(visited.has(realpathSync(new URL("workout.ts", shared))));
+  // Also check mobile-only modules and new files before an edge entry point imports them.
+  for (const name of readdirSync(sharedRoot, { recursive: true, encoding: "utf8", withFileTypes: false })) {
+    if (/\.[cm]?[jt]sx?$/.test(name)) visit(pathToFileURL(join(sharedRoot, name)));
+  }
 });

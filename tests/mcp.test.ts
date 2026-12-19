@@ -13,7 +13,7 @@ const projectId = "11111111-1111-4111-8111-111111111111";
 const backupKey = "dayframe-workout-previous-v1";
 
 /** A stand-in for Supabase Auth and PostgREST that records every data request the tools make. */
-async function backend(options: { tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; race?: boolean; paged?: boolean } = {}) {
+async function backend(options: { oversized?: boolean; legacy?: boolean; personal?: boolean; tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; race?: boolean; paged?: boolean } = {}) {
   const owner = options.owner ?? defaultOwner;
   const hash = await hashToken(token);
   const calls: Array<{ method: string; path: string; query: URLSearchParams; body?: Record<string, unknown>; bearer: string }> = [];
@@ -28,7 +28,10 @@ async function backend(options: { tasks?: object[]; habits?: object[]; logs?: ob
     const path = url.pathname;
     if (path === "/rest/v1/mcp_connections" && bearer === "service-key") {
       if (method === "PATCH") return new Response(null, { status: 204 });
-      return Response.json(url.searchParams.get("token_hash") === "eq." + hash ? [{ id: "c1", user_id: owner }] : []);
+      if (options.legacy && url.searchParams.get("select")?.includes("personal_records")) {
+        return Response.json({ code: "42703" }, { status: 400 });
+      }
+      return Response.json(url.searchParams.get("token_hash") === "eq." + hash ? [{ id: "c1", user_id: owner, personal_records: options.personal ?? false }] : []);
     }
     if (path === "/auth/v1/admin/users/" + owner && bearer === "service-key") return Response.json({ email: "me@example.com" });
     // Like Supabase Auth, each new sign-in link replaces the one before it.
@@ -43,13 +46,34 @@ async function backend(options: { tasks?: object[]; habits?: object[]; logs?: ob
     assert.equal(bearer, "owner-session", "data requests must run as the connection's owner, never as the service role");
     calls.push({ method, path, query: url.searchParams, body, bearer });
     if (path === "/rest/v1/dayframe_account_records") {
-      if (url.searchParams.get("record_key") === "in.(" + routinesKey + "," + backupKey + ")") {
-        return Response.json([backupKey, routinesKey].filter(k => records.has(k)).map(record_key => ({
+      const filter = url.searchParams.get("record_key");
+      if (filter?.startsWith("in.(")) {
+        return Response.json(filter.slice(4, -1).split(",").reverse().filter(k => records.has(k)).map(record_key => ({
           record_key, ...records.get(record_key),
         })));
       }
       const row = records.get(url.searchParams.get("record_key")!.slice(3));
       return Response.json(row ? [row] : []);
+    }
+    if (path === "/rest/v1/rpc/dayframe_mcp_change") {
+      if (options.legacy) return Response.json({ code: "PGRST202" }, { status: 404 });
+      if (options.race) return Response.json({ code: "PT409" }, { status: 409 });
+      return Response.json(body.operation === "clear" ? 1 : options.oversized ? -4001 : 2);
+    }
+    if (path === "/rest/v1/rpc/reschedule_overdue") return Response.json({ count: 2 });
+    if (path === "/rest/v1/rpc/dayframe_save_weekly_memo") {
+      const { record_name, expected, memo } = body;
+      if (options.race || (records.get(record_name)?.revision ?? 0) !== expected) return Response.json({ code: "PT409" }, { status: 409 });
+      records.set(record_name, { revision: expected + 1, payload: memo });
+      return Response.json(expected + 1);
+    }
+    if (path === "/rest/v1/rpc/dayframe_save_day_types") {
+      if (options.legacy) return Response.json({ code: "PGRST202" }, { status: 404 });
+      for (const { key, revision } of body.updates) {
+        if (options.race || (records.get(key)?.revision ?? 0) !== revision) return Response.json({ code: "PT409" }, { status: 409 });
+      }
+      for (const { key, revision, value } of body.updates) records.set(key, { revision: revision + 1, payload: value });
+      return Response.json(true);
     }
     if (path === "/rest/v1/rpc/dayframe_save_workout_routines") {
       const prior = records.get(routinesKey);
@@ -120,8 +144,8 @@ test("protocol handshake, tool listing, notifications and batches", async () => 
   const listed = (await rpc("tools/list")).body.result.tools as Array<{ name: string; inputSchema: { type: string }; annotations: Record<string, boolean> }>;
   assert.deepEqual(listed.map((tool) => tool.name), tools.map((tool) => tool.name));
   assert.ok(listed.every((tool) => tool.inputSchema.type === "object" && !("run" in tool)));
-  assert.deepEqual(listed.filter((tool) => tool.annotations.destructiveHint).map((tool) => tool.name), ["delete_task", "remove_habit"]);
-  assert.deepEqual(listed.filter((tool) => tool.annotations.readOnlyHint).map((tool) => tool.name), ["get_skincare_routine", "get_workout_routines", "list_tasks", "list_projects", "list_habits"]);
+  assert.deepEqual(listed.filter((tool) => tool.annotations.destructiveHint).map((tool) => tool.name), ["merge_day_type", "delete_day_type", "delete_task", "remove_habit"]);
+  assert.deepEqual(listed.filter((tool) => tool.annotations.readOnlyHint).map((tool) => tool.name), ["get_personal_record", "list_history", "get_day_types", "get_skincare_routine", "get_workout_routines", "list_tasks", "list_projects", "list_habits"]);
 
   const post = (body: unknown) => handler(new Request("https://edge.invalid/functions/v1/api/mcp/" + token, { method: "POST", body: JSON.stringify(body) }));
   assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
@@ -185,7 +209,7 @@ test("tool failures are returned to the assistant as readable errors", async () 
   assert.equal(calls.some((item) => item.method !== "GET"), false);
 });
 
-test("list_tasks filters by view and delete_task removes the named task", async () => {
+test("list_tasks filters by view and keeps permanent deletion and overdue moves", async () => {
   const day = (offset: number) => Temporal.Now.plainDateISO("Asia/Seoul").add({ days: offset })
     .toZonedDateTime({ timeZone: "Asia/Seoul", plainTime: "09:00" }).toInstant().toString();
   const base = { project_id: null, parent_task_id: null, notes: null, recurrence_rule: null, timezone: "Asia/Seoul", all_day: false, priority: 4 };
@@ -200,9 +224,9 @@ test("list_tasks filters by view and delete_task removes the named task", async 
   const listed = JSON.parse((await call("list_tasks", { view: "overdue" })).text);
   assert.deepEqual([listed.total, listed.tasks[0].status, listed.tasks[0].due.slice(11)], [1, "overdue", "09:00"]);
 
-  assert.equal((await call("delete_task", { task_id: taskId })).isError, false);
-  const removed = calls.find((item) => item.method === "DELETE")!;
-  assert.deepEqual([removed.path, removed.query.get("id")], ["/rest/v1/tasks", "eq." + taskId]);
+  assert.deepEqual(JSON.parse((await call("move_overdue_to_today")).text), { moved: 2 });
+  assert.deepEqual(JSON.parse((await call("delete_task", { task_id: taskId })).text), { deleted: "어제 일" });
+  assert.ok(calls.some(item => item.method === "DELETE" && item.path.endsWith("/tasks")));
 });
 
 test("connections are created with a one-time URL, listed without secrets and capped", async () => {
@@ -252,7 +276,7 @@ test("tool arguments cannot steer a request to another route", async () => {
     assert.deepEqual([result.isError, result.text], [true, "date must be YYYY-MM-DD"]);
   }
   assert.equal((await call("log_habit", { habit_id: habit, date: "2026-02-30" })).isError, true);
-  assert.equal((await call("delete_task", { task_id: "../" + "a".repeat(33) })).isError, true);
+  assert.equal((await call("edit_item", { area: "tags", id: "../" + "a".repeat(33), name: "A" })).isError, true);
   assert.deepEqual(calls.filter((item) => item.method !== "GET"), []);
 });
 
@@ -543,4 +567,164 @@ test("workout MCP · reject invalid values, extra fields, bad IDs, stale writes 
   assert.ok((await put({ revision: 2, restore_previous: true })).isError);
   assert.ok((await put({ revision: 2, routines: [] })).isError);
   assert.deepEqual(records.get(routinesKey), valid);
+});
+
+test("day management uses the owner calendar, not a list inferred from active habits", async () => {
+  const { call, records } = await backend({ habits: [{ id: taskId, name: "A", archived_at: "2026-01-01" }] });
+  const calendar = { kinds: {}, week: {}, auto: [], custom: [{ id: "a", label: "A" }] };
+  records.set("dayframe-day-type-v1", { revision: 2, payload: calendar });
+  records.set("dayframe-habit-meta-v1", { revision: 3, payload: { [taskId]: { days: ["work", "old"] } } });
+  const view = JSON.parse((await call("get_day_types")).text);
+  assert.deepEqual(view.revisions, [2, 3, 0]);
+  assert.equal(view.habits[0].status, "archived");
+  assert.deepEqual(view.habits[0].orphaned, ["old"]);
+  const args = { revisions: view.revisions, source: "work" };
+  assert.equal((await call("delete_day_type", args)).isError, true);
+  assert.equal((await call("merge_day_type", { ...args, target: "old" })).isError, true);
+  assert.equal((await call("merge_day_type", { ...args, target: "a", extra: null })).isError, true);
+  const moved = JSON.parse((await call("merge_day_type", { ...args, target: "a" })).text);
+  assert.deepEqual(moved.counts, { habits: 1, dates: 0, weekdays: 5 });
+  assert.equal(moved.habits[0].name, "A");
+  assert.equal((await call("merge_day_type", { ...args, target: "a" })).isError, true);
+  const race = await backend({ race: true });
+  assert.match((await race.call("merge_day_type", { revisions: [0,0,0], source: "work", target: "rest" })).text, /changed/);
+  assert.equal(race.records.size, 0);
+});
+
+test("personal reads require an explicit grant, weekly edits keep copies and fail closed", async () => {
+  const locked = await backend();
+  const date = "2026-12-12";
+  const args = { area: "weekly_memo", date };
+  assert.equal((await locked.call("get_personal_record", args)).isError, true);
+  assert.equal((await locked.call("set_weekly_memo", { date, revision: 0, content: "A" })).isError, true);
+  assert.equal(locked.calls.length, 0);
+  const { call, records } = await backend({ personal: true });
+  const key = "dayframe-mistake-weekly-memos-v1/" + date;
+  const save = (revision: number, content: string) => call("set_weekly_memo", { date, revision, content });
+  assert.equal((await call("get_personal_record", { area: "rewrite", date })).isError, true);
+  assert.equal((await call("get_personal_record", { ...args, date: "2026-12-11" })).isError, true);
+  assert.equal((await save(0, "A")).isError, false);
+  assert.equal((await save(0, "B")).isError, true);
+  assert.equal((await save(1, "B")).isError, false);
+  assert.deepEqual(records.get(key)?.payload, { content: "B", otherTexts: ["A"] });
+  assert.deepEqual(JSON.parse((await call("get_personal_record", args)).text).value, { content: "B" });
+  assert.equal((await save(2, " ")).isError, true);
+  records.set(key, { revision: 3, payload: { content: "A", version: 2 } });
+  assert.equal((await save(3, "C")).isError, true);
+  assert.equal(records.get(key)?.revision, 3);
+  const race = await backend({ race: true, personal: true });
+  assert.equal((await race.call("set_weekly_memo", { date, revision: 0, content: "A" })).isError, true);
+});
+
+test("history uses fixed routes and item edits reject unrelated fields", async () => {
+  const { call, calls } = await backend();
+  for (const area of ["focus", "completed", "completions", "habit"]) {
+    assert.equal((await call("list_history", { area, ...(area === "habit" ? { habit_id: taskId } : {}) })).isError, false);
+  }
+  assert.equal((await call("list_history", { area: "tasks" })).isError, true);
+  assert.equal((await call("edit_item", { area: "projects", name: "A", extra: 1 })).isError, true);
+  assert.equal((await call("edit_item", { area: "projects", name: "A" })).isError, false);
+  assert.ok(!calls.some(c => c.method === "DELETE"));
+});
+
+test("personal tools use exact v1 keys and exclude deleted items, alternatives and draft pages", async () => {
+  const { call, records } = await backend({ personal: true });
+  const date = "2026-12-12";
+  const read = async (area: string, key: string, payload: unknown, dated = false) => {
+    records.set(key, { revision: 5, payload });
+    const reply = await call("get_personal_record", { area, ...(dated ? { date } : {}) });
+    assert.equal(reply.isError, false, area + ": " + reply.text);
+    const result = JSON.parse(reply.text);
+    assert.equal(result.revision, 5);
+    return result.value;
+  };
+  assert.deepEqual(await read("thought", "dayframe-diary-entries-v1/" + date,
+    { content: "A", otherTexts: ["B"] }, true), { content: "A" });
+  const notes = { entries: [], reviews: {} };
+  assert.deepEqual(await read("mistakes", "dayframe-mistake-notes-v1", notes), notes);
+  const point = { id: "a", kind: "insight", text: "A", createdAt: date };
+  assert.deepEqual(await read("insights", "dayframe-insights-v1", [point]), [point]);
+  const wish = { id: "a", title: "A", done: false };
+  assert.deepEqual(await read("bucket", "dayframe-bucket-v1", {
+    wishes: [{ ...wish, alternatives: ["B"] }], deletedIds: ["b"],
+  }), [wish]);
+  const page = { version: 1, items: [], deletedIds: ["b"] };
+  assert.deepEqual(await read("practices", "dayframe-practices-v1", page), []);
+  for (const part of ["day", "week"]) {
+    assert.deepEqual(await read("practice_" + part, "dayframe-practice-" + part + "s-v1/" + date, page, true), []);
+  }
+  const checks = { version: 1, checked: ["0:a"], exercise: false };
+  assert.deepEqual(await read("skin_checks", "dayframe-skin-days-v1/" + date, checks, true), checks);
+  assert.deepEqual(await read("workout_month", "dayframe-workout-v1-2026-12",
+    { version: 1, rows: [{ id: "a", deleted: true }] }, true), []);
+  records.set("dayframe-practices-v1", { revision: 6, payload: { ...page, version: 2 } });
+  for (const args of [{ area: "practices" }, { area: "bucket", date }, { area: "workout_month", date: ".active" }]) {
+    assert.equal((await call("get_personal_record", args)).isError, true);
+  }
+});
+
+test("old schema and disabled permission keep existing tools working and fail closed on new writes", async () => {
+  for (const legacy of [true, false]) {
+    const { call } = await backend({ legacy });
+    for (const name of ["list_tasks", "list_habits", "get_skincare_routine", "get_workout_routines"]) {
+      assert.equal((await call(name)).isError, false, name);
+    }
+    assert.equal((await call("get_personal_record", { area: "bucket" })).isError, true);
+    if (legacy) assert.match((await call("merge_day_type", { revisions: [0,0,0], source: "work", target: "rest" })).text, /migration/);
+  }
+});
+
+test("conditional item edits and rotation restores reject intervening phone changes", async () => {
+  const { call, calls, records } = await backend();
+  const change = { area: "projects", id: projectId, name: "B" };
+  assert.equal((await call("edit_item", change)).isError, true);
+  assert.match((await call("edit_item", { ...change, expected: "A" })).text, /Item changed/);
+  assert.equal(calls.at(-1)?.query.get("name"), "eq.A");
+  await call("edit_item", { area: "habits", id: taskId, archive: true, expected: null });
+  assert.equal(calls.at(-1)?.query.get("archived_at"), "is.null");
+  await call("set_workout_routines", { revision: 0, routines: [routine] });
+  const phone = { ...records.get(routinesKey)!, revision: 2 };
+  records.set(routinesKey, phone);
+  assert.match((await call("set_workout_routines", { revision: 2, restore_previous: true })).text, /phone edits/);
+  assert.deepEqual(records.get(routinesKey), phone);
+});
+
+test("existing archive calls retain the habit and never erase history", async () => {
+  const { call, calls } = await backend({ habits: [{ id: taskId, name: "A" }] });
+  const result = await call("remove_habit", { habit_id: taskId, mode: "archive" });
+  assert.deepEqual(JSON.parse(result.text), { archived: "A" });
+  assert.deepEqual(calls.map(c => c.method), ["GET", "PATCH"]);
+  assert.deepEqual(JSON.parse((await call("remove_habit", { habit_id: taskId, mode: "delete" })).text), { deleted: "A" });
+  assert.equal(calls.at(-1)?.method, "DELETE");
+  for (const name of ["delete_task", "remove_habit"]) {
+    assert.match(tools.find(tool => tool.name === name)!.description, /cannot be undone/);
+  }
+});
+
+test("clear and move use owner RPC without personal access, fallback only on missing migration", async () => {
+  for (const mode of ["current", "legacy", "race"]) {
+    const { call, calls } = await backend({ legacy: mode === "legacy", race: mode === "race",
+      habits: [{ id: taskId, name: "A", timezone: "UTC" }] });
+    const clear = await call("log_habit", { habit_id: taskId, status: "clear", date: "2026-01-01" });
+    const move = await call("move_overdue_to_today");
+    assert.deepEqual(calls.filter(c => c.path.endsWith("/dayframe_mcp_change")).map(c => c.body), [
+      { operation: "clear", habit: taskId, day: "2026-01-01" }, { operation: "overdue" },
+    ]);
+    assert.equal(calls.some(c => c.method === "DELETE"), mode === "legacy");
+    assert.equal(calls.some(c => c.path.endsWith("/reschedule_overdue")), mode === "legacy");
+    assert.equal(clear.isError, mode === "race");
+    assert.equal(move.isError, mode === "race");
+    if (mode !== "race") {
+      assert.equal(JSON.parse(clear.text).status, "cleared");
+      assert.equal(JSON.parse(move.text).moved, 2);
+      for (const text of [clear.text, move.text]) assert.equal(text.includes("cannot be undone"), mode === "legacy");
+    }
+  }
+});
+
+test("oversized moves preserve the shipped count and warn about missing undo", async () => {
+  const { call } = await backend({ oversized: true });
+  const reply = JSON.parse((await call("move_overdue_to_today")).text);
+  assert.equal(reply.moved, 4001);
+  assert.match(reply.warning, /cannot be undone/);
 });

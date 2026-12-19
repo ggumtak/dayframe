@@ -1,7 +1,12 @@
 import * as Clipboard from 'expo-clipboard';
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, Share, View } from 'react-native';
 
+import { useSession } from '@/data/session';
+import { claimedAccountId, queryClient } from '@/data/client';
+import { keys } from '@/data/keys';
+import { recoveryAction } from '@/features/sync/mcpRecovery';
+import { accountRpc, refreshAccount, useRecovery } from '@/features/sync/assistantSave';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Card, Header, IconButton, Loading, Row, safeBack, Screen, Sheet, Txt } from '@/components/ui';
 import { MAX_CONNECTIONS, useConnections, useCreateConnection, useRemoveConnection } from '@/data/connections';
@@ -58,7 +63,94 @@ async function shareAddress(url: string) {
   }
 }
 
+function PersonalAccess({ id }: { id: string }) {
+  const owner = useSession().account?.id;
+  const [enabled, setEnabled] = useState<boolean>();
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const read = new AbortController();
+    request.current = read;
+    if (owner) void accountRpc<boolean>(owner, 'dayframe_personal_access', { connection_id: id }, read.signal)
+      .then(value => { if (!read.signal.aborted && typeof value === 'boolean') setEnabled(value); }).catch(() => {});
+    return () => { request.current?.abort(); request.current = null; };
+  }, [owner, id]);
+
+  function change(next?: boolean) {
+    if (!owner || busy) return;
+    setBusy(true);
+    request.current?.abort();
+    const save = new AbortController();
+    request.current = save;
+    void accountRpc<boolean>(owner, 'dayframe_personal_access', { connection_id: id, enabled: next }, save.signal)
+      .then(value => {
+        if (save.signal.aborted) return;
+        if (typeof value !== 'boolean') throw new Error('Access unknown');
+        setEnabled(value);
+      }).catch(() => {
+        if (save.signal.aborted) return;
+        setEnabled(undefined);
+        showToast('개인 기록 권한을 확인하지 못했어요.', { tone: 'error' });
+      }).finally(() => { if (!save.signal.aborted) setBusy(false); });
+  }
+
+  return <>
+    <Button kind="secondary" disabled={busy}
+      label={enabled === undefined ? '개인 기록 권한 확인' : enabled ? '개인 기록 공유 중 · 끄기' : '개인 기록 공유 설정'}
+      onPress={() => enabled === false ? setConfirm(true) : change(enabled ? false : undefined)} />
+    <ConfirmSheet visible={confirm} title="이 연결에 개인 기록을 공유할까요?"
+      message="이 주소를 가진 사람이 생각일기·실수노트·깨달음·버킷리스트·성장·피부 체크·운동 기록을 읽고 주간 메모를 읽거나 수정할 수 있어요. 우정잉 일기는 제외돼요."
+      confirmKind="primary" confirmLabel="공유하기" icon="book-open" onClose={() => setConfirm(false)} onConfirm={() => change(true)} />
+  </>;
+}
+
+function McpRecovery({ owner }: { owner: string }) {
+  const moved = useRecovery(owner, 'dayframe-overdue-previous-v1');
+  const cleared = useRecovery(owner, 'dayframe-cleared-previous-v1');
+  const tasks = useMemo(() => recoveryAction('overdue', moved), [moved]);
+  const entry = useMemo(() => recoveryAction('cleared', cleared), [cleared]);
+  const [choice, choose] = useState<ReturnType<typeof recoveryAction>>();
+  const [busy, setBusy] = useState(false);
+  if (!tasks && !entry && !choice) return null;
+
+  async function restore() {
+    if (busy || !choice || claimedAccountId() !== owner) return;
+    if (queryClient.isMutating({ mutationKey: ['write'] })) {
+      showToast('보내지 않은 변경을 동기화한 뒤 다시 시도해 주세요.', { tone: 'error' });
+      return;
+    }
+    const { operation, expected, habit } = choice;
+    setBusy(true);
+    try {
+      const count = await accountRpc<number>(owner, 'dayframe_mcp_change', { operation, expected });
+      if (claimedAccountId() !== owner) return;
+      if (!Number.isSafeInteger(count) || count < 1) throw new Error('Unknown result');
+      for (const queryKey of habit ? [keys.habitLogs(habit), keys.habitStats(habit)] : [keys.tasks]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+      showToast('이전 상태로 되돌렸어요.');
+    } catch {
+      if (claimedAccountId() === owner) showToast('복원을 확인하지 못했어요. 이후 변경은 덮어쓰지 않아요. 동기화 후 확인해 주세요.', { tone: 'error' });
+    } finally {
+      if (claimedAccountId() === owner) await refreshAccount(owner).catch(() => {});
+      setBusy(false);
+    }
+  }
+
+  return <Card style={{ gap: space.sm }}>
+    <Txt variant="bodyStrong">외부 AI 변경 되돌리기</Txt>
+    <Txt variant="small" tone="muted">지난 일 이동과 습관 기록 삭제를 각각 마지막 한 번까지 되돌릴 수 있어요.</Txt>
+    {[tasks, entry].map(item => item && <Button key={item.operation} label={item.label}
+      kind="secondary" disabled={busy} onPress={() => choose(item)} />)}
+    <ConfirmSheet visible={!!choice} title="이전 상태로 되돌릴까요?"
+      message={choice?.label + '\n이후 할 일이 바뀌었거나 새 습관 기록이 있으면 복원하지 않아요.'}
+      confirmKind="primary" confirmLabel="되돌리기" icon="rotate-ccw" onClose={() => choose(undefined)} onConfirm={() => void restore()} />
+  </Card>;
+}
+
 export default function AiConnections() {
+  const owner = useSession().account?.id;
   const { colors } = useTheme();
   const { timeFormat } = usePersonalPrefs();
   const { data: connections, isPending, isError, refetch } = useConnections();
@@ -74,7 +166,7 @@ export default function AiConnections() {
     <Screen>
       <Header title="외부 AI 연동 (MCP)" left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />} />
       <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: space.xxl * 2 }}>
-        <Txt variant="small" tone="muted">Claude·ChatGPT에서 할 일과 습관을 관리합니다.</Txt>
+        <Txt variant="small" tone="muted">연결 주소로 할 일·습관·하루 유형·피부와 운동 루틴을 관리하고 집중 기록을 볼 수 있어요.</Txt>
 
         {fresh ? (
           <Card style={{ gap: space.md }}>
@@ -100,6 +192,7 @@ export default function AiConnections() {
           </View>
         )}
 
+        {owner ? <McpRecovery key={owner} owner={owner} /> : null}
         <View style={{ gap: space.sm }}>
           <Txt variant="section" tone="muted">연결된 AI</Txt>
           {isPending ? <Loading /> : isError && !connections ? (
@@ -110,7 +203,8 @@ export default function AiConnections() {
           ) : connections?.length ? (
             <Card style={{ gap: space.md }}>
               {connections.map((connection) => (
-                <View key={connection.id} style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+                <View key={connection.id} style={{ gap: space.sm }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
                   <View style={{ flex: 1, gap: 2 }}>
                     <Txt variant="bodyStrong" numberOfLines={1}>{connection.label}</Txt>
                     <Txt variant="small" tone="muted">
@@ -119,6 +213,8 @@ export default function AiConnections() {
                     </Txt>
                   </View>
                   <Button label="해제" kind="danger" style={{ minHeight: 36, paddingHorizontal: space.md }} onPress={() => setRemoving(connection)} />
+                </View>
+                <PersonalAccess id={connection.id} />
                 </View>
               ))}
             </Card>

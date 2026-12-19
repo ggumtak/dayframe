@@ -1,12 +1,12 @@
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AppState, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { ProgressBar, Txt } from '@/components/ui';
 import { CARD_INSET, radius, useTheme } from '@/theme';
 
 import { Action, styles } from './Controls';
-import { adjust, clock, clocks, current, type Draft, type Rest, sequence } from './model';
+import { adjust, clock, clocks, current, type Draft, type Rest } from './model';
 
 function useNow(focused: boolean) {
   const [now, set] = useState(Date.now);
@@ -14,9 +14,17 @@ function useNow(focused: boolean) {
     if (!focused) return;
     const tick = () => set(Date.now());
     tick();
-    const app = AppState.addEventListener('change', tick);
-    const id = setInterval(tick, 500);
-    return () => { app.remove(); clearInterval(id); };
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const update = (state: string) => {
+      clearInterval(timer);
+      if (state === 'active') {
+        tick();
+        timer = setInterval(tick, 500);
+      }
+    };
+    const app = AppState.addEventListener('change', update);
+    update(AppState.currentState ?? 'active');
+    return () => { app.remove(); clearInterval(timer); };
   }, [focused]);
   return now;
 }
@@ -35,9 +43,15 @@ export function Live({ draft, focused, change, compact }: {
   };
   const now = useNow(focused);
   const { total, rest, stale } = clocks(draft, now);
-  const spot = current(draft);
-  const sets = sequence(draft.blocks);
-  const done = sets.filter(s => s.set.done).length;
+  const spot = useMemo(() => current(draft), [draft]);
+  const progress = useMemo(() => {
+    let done = 0, count = 0;
+    for (const group of draft.blocks) for (const ex of group) for (const set of ex.sets) {
+      count++;
+      if (set.done) done++;
+    }
+    return count ? done / count : 0;
+  }, [draft.blocks]);
   const grouped = spot && spot.group.length > 1;
   const awake = focused && !stale;
   useEffect(() => {
@@ -64,7 +78,7 @@ export function Live({ draft, focused, change, compact }: {
         {grouped && <Txt variant="smallStrong" tone="muted" style={limit(13, 14)}>
           슈퍼세트 {spot.member + 1}/{spot.group.length} · {spot.round + 1}라운드
         </Txt>}
-        <View style={styles.fill}><ProgressBar value={sets.length ? done / sets.length : 0} height={4} /></View>
+        <View style={styles.fill}><ProgressBar value={progress} height={4} /></View>
         <Txt variant="section" tone="muted" tabular style={limit(14, 16)}>총 {clock(total)}</Txt>
       </View>
       {timer && rest && <View style={[styles.row, { gap: 8 }]}>

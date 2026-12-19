@@ -46,6 +46,7 @@ export interface AskGlobalSummary {
 }
 
 export interface RunAskInBackgroundOptions {
+  signal?: AbortSignal;
   roomId: string;
   text: string;
   previewOnly: boolean;
@@ -247,10 +248,11 @@ export function useAskGlobalSummary(): AskGlobalSummary {
 }
 
 /**
- * Runs a `자유 부탁` AI request independently of React component mount/unmount.
- * Cancels only a prior in-flight request for the same `roomId`; navigating away or switching rooms never aborts it.
+ * Rooms may run concurrently while the screen is focused. Its signal
+ * cancels outstanding requests on blur, without clearing completed drafts.
  */
 export async function runAskInBackground(options: RunAskInBackgroundOptions): Promise<AiResult<CommandReply> | null> {
+  if (options.signal?.aborted) return null;
   const { roomId, text, previewOnly, execute, onFinish, onError } = options;
   const entry = getOrCreateRoom(roomId);
   entry.controller?.abort();
@@ -268,6 +270,8 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
   };
   emitRoom(roomId, entry);
 
+  const cancel = () => { if (entry.controller === controller) cancelAskRoom(roomId); };
+  options.signal?.addEventListener('abort', cancel, { once: true });
   let result: AiResult<CommandReply>;
   try {
     result = await execute(controller.signal);
@@ -291,6 +295,8 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
       });
     }
     return null;
+  } finally {
+    options.signal?.removeEventListener('abort', cancel);
   }
 
   if (entry.controller !== controller) return null;

@@ -1,10 +1,9 @@
 import { z } from "zod";
 import {
-  archive, type Entry, exerciseInfo, type File as Page, lift, openDraft, readWorkout, routinesKey, validKg, validReps,
+  restoreRotation, workoutBackupKey as backupKey, archive, type Entry, exerciseInfo, type File as Page, lift, openDraft, readWorkout, routinesKey, validKg, validReps,
 } from "../../../packages/shared/workout.ts";
 import { ApiProblem, type Supabase } from "./http.ts";
 
-const backupKey = "dayframe-workout-previous-v1";
 const stale = "Revision changed. Call get_workout_routines again, reconcile edits and use its revision.";
 export class InvalidWorkout extends Error {}
 
@@ -114,11 +113,8 @@ function replace(page: Page, next: Entry[]) {
 
 function restore(page: Page, previous?: Page) {
   if (!previous) throw new InvalidWorkout("There is no previous workout revision to restore.");
-  // Restore even the old tombstone positions. IDs created since then must
-  // remain retired, and the phone may have saved more alternate orders.
-  const prior = new Set(previous.rows.map(r => r.id));
-  const removed = page.rows.filter(r => !prior.has(r.id)).map(tombstone);
-  return readPage({ ...page, rows: [...previous.rows, ...removed] });
+  try { return restoreRotation(page, previous); }
+  catch { throw new InvalidWorkout("Unreadable workout recovery record."); }
 }
 
 export async function setWorkoutRoutines(db: Supabase, args: unknown) {
@@ -131,6 +127,9 @@ export async function setWorkoutRoutines(db: Supabase, args: unknown) {
   if (!!routines === !!restore_previous) throw new InvalidWorkout("Supply revision and either routines or restore_previous set to true.");
   const current = await load(db);
   if (current.revision !== revision) throw new InvalidWorkout(stale);
+  if (restore_previous && current.previous && current.previous.revision !== revision - 1) {
+    throw new InvalidWorkout("Routines changed since the backup. Review phone edits and reconcile manually.");
+  }
   const page = routines ? replace(current.page, entries(current.page, routines)) : restore(current.page, current.previous?.page);
   try {
     const saved = await db.rest<number>("rpc/dayframe_save_workout_routines", {}, "POST", { expected: revision, page });

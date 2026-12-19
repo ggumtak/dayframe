@@ -103,3 +103,11 @@ export function rotationSummaryLabel(group: PomodoroRotationGroup): string {
     subjects: group.items,
   });
 }
+
+/** Undo one removal without replacing concurrent changes or duplicating a restored ID. */
+export function restoreRotationGroup(groups: PomodoroRotationGroup[], group: PomodoroRotationGroup, index: number) {
+  if (groups.some(g => g.id === group.id)) return groups;
+  const copy = groups.slice();
+  copy.splice(index, 0, group);
+  return copy;
+}
