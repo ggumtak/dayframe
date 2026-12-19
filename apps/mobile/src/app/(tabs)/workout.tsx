@@ -13,8 +13,9 @@ import { accessWorkouts, onRecordChange, retryWorkouts, workoutSnapshot } from '
 import { Action, Link, Option, SortPanel, styles } from '@/features/workout/Controls';
 import { Editor } from '@/features/workout/Editor';
 import { archive, type Draft, type Entry, exerciseInfo, nextRoutine, openDraft, uid } from '@/features/workout/model';
+import { recentSessions } from '@/features/workout/previous';
 import {
-  createWorkoutSelector, finish, history, liveOf, orderRoutines, otherOrders, restoreEntry, routines, saveEntry, saveLive, type WorkoutBook, workoutPrefix,
+  createHistorySelector, createWorkoutSelector, finish, liveOf, orderRoutines, otherOrders, restoreEntry, routines, saveEntry, saveLive, type WorkoutBook, workoutPrefix,
 } from '@/features/workout/state';
 import { prepareAlerts } from '@/lib/alerts';
 import { useTabScrollTop } from '@/lib/tabScroll';
@@ -85,14 +86,15 @@ function Workout({ owner }: { owner: string }) {
     return () => { mounted = false; };
   }, [owner, book, attempt]);
   const plans = useMemo(() => book ? routines(book) : [], [book]);
-  const logs = useMemo(() => book ? history(book) : [], [book]);
+  const selectHistory = useMemo(() => createHistorySelector(), []);
+  const logs = useMemo(() => book ? selectHistory(book) : [], [book, selectHistory]);
 
-  const entries = useMemo(() => [...logs, ...plans], [logs, plans]);
   const change = useCallback((fn: (before: WorkoutBook) => WorkoutBook) => {
     return accessWorkouts(owner, fn).then(() => {});
   }, [owner]);
   const start = useCallback((plan: Entry | null) => {
-    const draft = openDraft(plan, true, logs);
+    const now = Date.now();
+    const draft = openDraft(plan, true, recentSessions(logs, now, plan?.id), now);
     expand('');
     if (Platform.OS !== 'web') void prepareAlerts().then(granted => {
       if (!granted) showToast('알림 권한이 없어 휴식 종료 알림이 꺼져 있어요.');
@@ -113,7 +115,7 @@ function Workout({ owner }: { owner: string }) {
     <Option label="다시 시도" run={() => { fail(false); retryWorkouts(owner); retry(n => n + 1); }} />
   </Card> : <Loading />}</Screen>;
   const draft = active ?? edit;
-  if (draft) return <Screen><Editor key={draft.id} initial={draft} focused={focused} live={!!active} entries={entries}
+  if (draft) return <Screen><Editor key={draft.id} initial={draft} focused={focused} live={!!active} logs={logs} plans={plans}
     persist={d => change(b => saveLive(b, d, d.id))}
     commit={async (d, update, end = Date.now()) => {
       await change(b => active ? finish(b, d, update, end) : saveEntry(b, archive(d, !past, end), d.source ?? undefined));

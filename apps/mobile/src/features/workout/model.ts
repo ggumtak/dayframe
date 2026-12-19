@@ -22,6 +22,15 @@ export const common = ['벤치프레스', '스쿼트', '데드리프트', '랫 �
   '레그 프레스', '레그 컬', '레그 익스텐션', '덤벨 컬', '푸시업', '런지', '사이드 레터럴 레이즈'];
 export const weight = (kg: string) => kg ? kg + ' kg' : '맨몸';
 
+export function setCounts(blocks: Block[]) {
+  let done = 0, count = 0;
+  for (const group of blocks) for (const ex of group) {
+    count += ex.sets.length;
+    for (const set of ex.sets) if (set.done) done++;
+  }
+  return { done, count };
+}
+
 export function sequence(blocks: Block[]) {
   return blocks.flatMap(group => Array.from({ length: group.reduce((max, e) => Math.max(max, e.sets.length), 0) }, (_, round) =>
     group.flatMap((exercise, member) => {
@@ -80,9 +89,15 @@ export function changeBlocks(d: Draft, blocks: Block[]): Draft {
 }
 
 export function mark(d: Draft, id: string, now = Date.now()): Draft {
-  const spot = sequence(d.blocks).find(s => s.set.id === id);
-  if (!spot) return d;
-  const { exercise, set, group, round } = spot;
+  for (const group of d.blocks) for (const exercise of group) {
+    const round = exercise.sets.findIndex(s => s.id === id);
+    if (round >= 0) return markRound(d, group, exercise, round, now);
+  }
+  return d;
+}
+
+function markRound(d: Draft, group: Block, exercise: Exercise, round: number, now: number): Draft {
+  const set = exercise.sets[round], id = set.id;
   const sets = exercise.sets.map(s => s === set ? { ...s, done: !s.done } : s);
   const blocks = replaceExercise(d.blocks, { ...exercise, sets });
   if (set.done) {
@@ -95,6 +110,40 @@ export function mark(d: Draft, id: string, now = Date.now()): Draft {
   const next = group.slice(group.indexOf(exercise) + 1).find(e => e.sets[round] && !e.sets[round].done) ?? partner;
   return { ...d, blocks, selected: next?.sets[round].id ?? null, rest, lastAction: now,
     undo: { id, rest: d.rest, selected: d.selected, lastAction: d.lastAction } };
+}
+
+export type BulkUndo = Pick<Draft, 'rest' | 'selected' | 'lastAction' | 'undo'> & {
+  exerciseId: string; ids: Set<string>;
+};
+
+export function completeRemaining(d: Draft, now = Date.now()) {
+  const spot = current(d);
+  if (!spot) return;
+  const { exercise, group } = spot;
+  const ids = new Set<string>();
+  let last = 0;
+  const sets = exercise.sets.map((s, i) => {
+    if (s.done) return s;
+    ids.add(s.id);
+    last = i;
+    return { ...s, done: true };
+  });
+  const { rest, selected, lastAction, undo } = d;
+  const before: BulkUndo = { exerciseId: exercise.id, ids, rest, selected, lastAction, undo };
+  const timer = sets[last];
+  const partner = group.some(e => e !== exercise && e.sets[last] && !e.sets[last].done);
+  const next: Draft = { ...d, blocks: replaceExercise(d.blocks, { ...exercise, sets }), selected: null,
+    lastAction: now, undo: null, rest: partner ? null :
+      { from: timer.id, start: now, end: timer.seconds ? now + timer.seconds * 1000 : null } };
+  return { next, before };
+}
+
+export function undoRemaining(d: Draft, before: BulkUndo): Draft {
+  const { exerciseId, ids, rest, selected, lastAction, undo } = before;
+  const exercise = d.blocks.find(g => g.some(e => e.id === exerciseId))?.find(e => e.id === exerciseId);
+  if (!exercise) return d;
+  const sets = exercise.sets.map(s => ids.has(s.id) ? { ...s, done: false } : s);
+  return { ...d, blocks: replaceExercise(d.blocks, { ...exercise, sets }), rest, selected, lastAction, undo };
 }
 
 export function adjust(rest: Rest, seconds: number, now: number) {
