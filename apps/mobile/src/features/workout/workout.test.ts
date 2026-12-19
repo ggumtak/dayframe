@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { mergeDevice, sanitizeDevice } from '../backup/device.ts';
 import {
-  adjust, archive, changeBlocks, clocks, current, type Draft, type Entry, mark, openDraft, regroup, sequence,
+  adjust, archive, changeBlocks, clocks, current, type Draft, type Entry, mark, nextRoutine, openDraft, regroup, sequence,
 } from './model.ts';
 import {
   exportWorkouts, finish, history, importWorkout, liveKey, liveOf, monthKey, orderRoutines, otherOrders, readWorkout, restoreEntry,
@@ -18,6 +18,83 @@ const plan: Entry = { id: 'plan', start: 0, end: 0, name: '구름', blocks: [
 ] };
 const begin = () => openDraft(plan, true, [], start);
 const done = (d: Draft, at = start) => mark(d, current(d)!.set.id, at);
+
+test('rotation follows the latest finish by source id, even after swaps, edits and rest days', () => {
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(id => ({ ...plan, id }));
+  const plans = [a, b, c, d]; // Deliberately identical names.
+  assert.equal(nextRoutine([], []), undefined);
+  assert.equal(nextRoutine(plans, []), a);
+  const session = openDraft(c, true, [], start);
+  const old = archive(openDraft(a, true, [], start + 1), false, start + 2);
+  const book = saveLive(saveEntry(new Map(), old), session, undefined);
+  assert.equal(nextRoutine(plans, history(book)), b);
+  assert.equal(nextRoutine(plans, history(saveLive(book, null, session.id))), b);
+  const logs = history(finish(book, done(session), false, start + 3));
+  const free = archive({ ...session, id: 'free', source: null }, false, start + 100);
+  assert.equal(nextRoutine(plans, [free, ...logs]), d);
+  const edited = archive(openDraft(logs[1], false, []), false, logs[1].end);
+  assert.equal(edited.id, session.id);
+  assert.equal(nextRoutine([b, { ...c, name: '새 이름' }, a], [edited]), a);
+  assert.equal(nextRoutine([b, a, c], [edited]), b);
+  assert.equal(nextRoutine([a, b], logs), a);
+  assert.equal(nextRoutine(plans, [archive(openDraft(d, true, []), false, Date.now())]), a);
+});
+
+test('v1 notes survive live restart, sync, conflicting edits and backup without changing the 3.5.0 shapes', () => {
+  const draft = openDraft(plan, false, []);
+  const note = '기구 없으면 덤벨로\n비고\u2063 · 천천히';
+  draft.blocks[0][0].note = note;
+  const saved = archive(draft, true, 0);
+  const d = done(openDraft(saved, true, [], start));
+  assert.equal(d.blocks[0][0].name, '가');
+  assert.equal(d.blocks[0][0].note, note);
+  const book = saveLive(saveEntry(new Map(), saved), d, undefined);
+  const disk = JSON.parse(JSON.stringify(book.get(liveKey)!));
+  // These are the unmodified 3.5.0 validators, including the nested source.
+  workoutPages.readPage(liveKey, disk.pending);
+  assert.deepEqual(Object.keys(disk.pending.live.blocks[0][0]).sort(), ['id', 'name', 'sets']);
+  assert.deepEqual(liveOf(new Map([[liveKey, disk]])), d);
+  assert.throws(() => workoutPages.readPage(liveKey, { version: 1, live: d }));
+  const finished = finish(book, d, true, start + 10);
+  const backup = exportWorkouts(finished);
+  assert.deepEqual(sanitizeDevice(backup), backup);
+  assert.deepEqual(mergeDevice({}, backup), backup);
+  const incoming = Object.entries(backup).map(([record_key, raw]) => ({ record_key, payload: JSON.parse(raw), revision: 1 }));
+  const remote = workoutPages.receivePages(new Map(), incoming, new Map());
+  let imported: WorkoutBook = new Map();
+  for (const [key, raw] of Object.entries(backup)) imported = importWorkout(imported, key, raw);
+  for (const restored of [remote, imported]) {
+    assert.deepEqual(routines(restored), [saved]);
+    assert.deepEqual(history(restored), history(finished));
+    const [log] = history(restored);
+    assert.equal(openDraft(log, false, []).blocks[0][0].note, note);
+    assert.equal(openDraft(plan, true, [log]).blocks[0][0].sets[0].last?.kg, '2.5');
+    assert.equal(nextRoutine([saved, { ...plan, id: 'b' }], [log])?.id, 'b');
+  }
+  draft.blocks[0][0].note = '다른 비고';
+  const local = saveEntry(remote, archive(draft, true, 0), saved);
+  const conflict = workoutPages.receivePages(local, [{ record_key: routinesKey, revision: 2,
+    payload: { version: 1, rows: [{ ...saved, name: '수정' }] } }], new Map());
+  assert.deepEqual(routines(conflict).map(e => openDraft(e, false, []).blocks[0][0].note), [note, '다른 비고']);
+});
+
+test('3.5.0 backup and active session need no migration and old free text stays intact', () => {
+  const original = structuredClone(plan);
+  original.blocks[0][0][0] = '가\n비고 · 기존 이름';
+  const old = { ...original, id: 'old', start, end: start + 100 };
+  const page = (entry: Entry) => JSON.stringify({ version: 1, rows: [entry] });
+  const backup = { [routinesKey]: page(original), [monthKey(start)]: page(old) };
+  let book: WorkoutBook = new Map();
+  for (const [key, raw] of Object.entries(sanitizeDevice(backup))) book = importWorkout(book, key, raw);
+  assert.deepEqual(exportWorkouts(book), backup);
+  assert.deepEqual(archive(openDraft(old, false, []), false, old.end), old);
+  const live = { ...openDraft(original, true, [], start), id: 'oldlive' };
+  book = saveLive(book, live, undefined);
+  assert.deepEqual(liveOf(book), live);
+  const plans = [original, { ...plan, id: 'second' }];
+  assert.equal(nextRoutine(plans, history(book)), original);
+  assert.equal(nextRoutine(plans, history(finish(book, live, false, start + 200))), plans[1]);
+});
 
 test('uneven rounds advance through partners, rest on the actual last member and allow undo and out of order', () => {
   let d = begin();

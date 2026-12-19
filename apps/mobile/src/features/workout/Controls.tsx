@@ -5,7 +5,7 @@ import { SortableList, SortScrollContext, useSortScroll } from '@/components/Sor
 import { Button, Card, Icon, IconButton, type IconName, Txt } from '@/components/ui';
 import { CARD_GAP, CARD_INSET, radius, type, useTheme } from '@/theme';
 
-import { type Lift, validKg, validReps, weight } from './model';
+import { validKg, validReps } from './model';
 
 export const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 4 },
@@ -33,28 +33,24 @@ export function Input({ label, value, change, numeric, focus, auto }: {
   label: string; value: string; change: (v: string) => void; numeric?: 'kg' | 'int'; focus?: () => void; auto?: boolean;
 }) {
   const { colors } = useTheme();
-  return <TextInput accessibilityLabel={label} autoFocus={auto} value={value} selectTextOnFocus={!!numeric}
+  return <TextInput accessibilityLabel={label} autoFocus={auto} value={value} selectTextOnFocus={auto || !!numeric}
     keyboardType={numeric === 'kg' ? 'decimal-pad' : numeric ? 'number-pad' : 'default'}
     onFocus={focus} onChangeText={raw => {
       const v = numeric === 'kg' ? raw.replace(',', '.') : raw;
       if (!numeric || (numeric === 'kg' ? validKg(v) : validReps(v))) change(v);
     }} placeholder={!numeric ? label : numeric === 'kg' ? '맨몸' : '–'} placeholderTextColor={colors.textFaint}
-    style={[styles.input, { textAlign: numeric ? 'center' : 'left', color: colors.text, backgroundColor: colors.surfaceMuted }]} />;
+    style={[styles.input, numeric && { minHeight: 54, paddingHorizontal: 3, borderRadius: radius.lg }, { textAlign: numeric ? 'center' : 'left', color: colors.text, backgroundColor: colors.surfaceMuted }]} />;
 }
 
-export function LiftFields({ set, edit, focus }: { set: Lift; edit: (s: Lift) => void; focus?: () => void }) {
-  return <View style={styles.stack}>
-    <View style={styles.row}>
-      <View style={styles.fill}>
-        <Txt variant="smallStrong" tone="muted" style={{ textAlign: 'center' }}>kg</Txt>
-        <Input label="무게 kg" numeric="kg" value={set.kg} focus={focus} change={kg => edit({ ...set, kg })} />
-      </View>
-      <View style={styles.fill}>
-        <Txt variant="smallStrong" tone="muted" style={{ textAlign: 'center' }}>횟수</Txt>
-        <Input label="횟수" numeric="int" value={set.reps} focus={focus} change={reps => edit({ ...set, reps })} />
-      </View>
-    </View>
-    {set.last && <Txt variant="small" tone="muted">지난번　{weight(set.last.kg)} · {set.last.reps || '–'}회</Txt>}
+export function Note({ name, value, change, focus }: {
+  name: string; value: string; change: (v: string) => void; focus: () => void;
+}) {
+  const { colors } = useTheme();
+  return <View style={{ flexDirection: 'row', paddingHorizontal: 6, gap: 8, minHeight: 44 }}>
+    {!!value && <Txt variant="body" tone="muted" style={{ paddingTop: 10 }}>비고</Txt>}
+    <TextInput accessibilityLabel={name + ' 비고'} multiline value={value} onFocus={focus} onChangeText={change}
+      placeholder="비고" placeholderTextColor={colors.textFaint} numberOfLines={Platform.OS === 'web' && !value ? 1 : undefined}
+      style={[styles.fill, type.body, { paddingVertical: 10, paddingHorizontal: 0, textAlignVertical: 'top', maxHeight: 150, color: colors.text }]} />
   </View>;
 }
 
@@ -92,13 +88,15 @@ export function SortPanel<T>({ title, items, keyOf, describe, change, close }: {
   </SortScrollContext.Provider>;
 }
 
+export function revealInput(scroll: ScrollViewInstance | null) {
+  if (Platform.OS === 'web') return;
+  const input = TextInput.State.currentlyFocusedInput();
+  if (input) scroll?.scrollResponderScrollNativeHandleToKeyboard(input, 48, true);
+}
+
 export function Panel({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const scroll = useRef<ScrollViewInstance>(null);
-  function revealField() {
-    if (Platform.OS === 'web') return;
-    const input = TextInput.State.currentlyFocusedInput();
-    if (input) scroll.current?.scrollResponderScrollNativeHandleToKeyboard(input, 80, true);
-  }
+  const revealField = () => revealInput(scroll.current);
   return <ScrollView ref={scroll} onLayout={revealField} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}>
     <Card style={styles.stack}>
       <View style={styles.line}>

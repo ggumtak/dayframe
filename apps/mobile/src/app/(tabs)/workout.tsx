@@ -1,21 +1,22 @@
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform, ScrollView, type ScrollViewInstance, View } from 'react-native';
+import { Platform, Pressable, ScrollView, type ScrollViewInstance, View } from 'react-native';
 
-import { Button, Card, Header, Loading, Screen, Txt } from '@/components/ui';
+import { Button, Card, Divider, Header, Icon, Loading, Screen, SectionCard, Segmented, Txt } from '@/components/ui';
 import { useSession } from '@/data/session';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { accessWorkouts, onRecordChange, retryWorkouts, workoutSnapshot } from '@/features/sync/storage';
 import { Action, Link, Option, SortPanel, styles } from '@/features/workout/Controls';
 import { Editor } from '@/features/workout/Editor';
-import { archive, type Draft, type Entry, openDraft, uid } from '@/features/workout/model';
+import { archive, type Draft, type Entry, exerciseInfo, nextRoutine, openDraft, uid } from '@/features/workout/model';
 import {
   finish, history, liveOf, orderRoutines, otherOrders, restoreEntry, routines, saveEntry, saveLive, type WorkoutBook, workoutPrefix,
 } from '@/features/workout/state';
 import { prepareAlerts } from '@/lib/alerts';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { showToast } from '@/lib/toast';
+import { useTheme } from '@/theme';
 
 export default function WorkoutTab() {
   const { account } = useSession();
@@ -23,6 +24,7 @@ export default function WorkoutTab() {
 }
 
 function Workout({ owner }: { owner: string }) {
+  const { colors } = useTheme();
   const focused = useScreenFocused();
   useScreenContext('workout', focused);
   useAssistantSource(focused, { screen: 'workout' });
@@ -79,7 +81,7 @@ function Workout({ owner }: { owner: string }) {
     commit={async (d, update, end = Date.now()) => {
       await change(b => active ? finish(b, d, update, end) : saveEntry(b, archive(d, !past, end), d.source ?? undefined));
       open(undefined);
-      if (active) showPast(true);
+      if (active) showPast(false);
     }}
     close={async () => {
       if (active) await change(b => saveLive(b, null, active.id));
@@ -90,56 +92,80 @@ function Workout({ owner }: { owner: string }) {
     change={next => { void change(b => orderRoutines(b, next)).catch(error); }} close={() => sorting(false)} /></Screen>;
 
   const rows = past ? logs.slice(0, count) : plans;
+  const next = nextRoutine(plans, logs);
+  const exercises = next?.blocks.flat() ?? [];
+  const names = (entry: Entry) => entry.blocks.flat().map(([label]) => exerciseInfo(label).name).join(' · ');
+  const create = () => open(openDraft(null, false, []));
   return <Screen>
     <Header title="운동" right={<View style={styles.row}>
       <AssistantButton />
       <Action icon="settings" label="설정" run={() => router.push('/settings')} />
     </View>} />
     <ScrollView ref={scroll} contentContainerStyle={styles.pad}>
-      <View style={styles.row}>
-        <Button style={[styles.fill, { paddingHorizontal: 2 }]} kind={past ? 'ghost' : 'secondary'} label="루틴" onPress={() => { showPast(false); expand(''); }} />
-        <Button style={[styles.fill, { paddingHorizontal: 2 }]} kind={!past ? 'ghost' : 'secondary'} accessibilityLabel="운동 기록" label="기록" onPress={() => { showPast(true); expand(''); }} />
-      </View>
-      {!past && <View style={[styles.wrap, { justifyContent: 'space-between' }]}>
-        <Link text="+ 새 루틴" label="새 루틴" run={() => open(openDraft(null, false, []))} />
-        {plans.length > 1 && <Link text="순서" label="루틴 순서" run={() => sorting(true)} />}
-      </View>}
+      <Segmented value={past ? 'history' : 'plans'} options={[{ value: 'plans', label: '루틴' }, { value: 'history', label: '운동 기록' }]}
+        onChange={v => { showPast(v === 'history'); expand(''); }} />
+      {!past && next && <Card style={styles.stack}>
+        <View style={styles.wrap}>
+          <Txt variant="section" tone="accent">다음 운동</Txt>
+          <View style={styles.fill} />
+          <Txt variant="smallStrong" tone="muted">{exercises.length}종목 · {exercises.flatMap(e => e[1]).length}세트</Txt>
+        </View>
+        <Txt variant="title">{next.name}</Txt>
+        <Txt tone="muted" numberOfLines={2}>{names(next)}</Txt>
+        <Button label="운동 시작" accessibilityLabel={next.name + ' 시작'} icon="play" style={{ marginTop: 6 }} onPress={() => start(next)} />
+      </Card>}
+      {!rows.length ? <Card style={styles.stack}>
+        <Txt tone="muted">{past ? '아직 운동 기록이 없어요.' : '아직 저장한 루틴이 없어요.'}</Txt>
+        {!past && <Button icon="plus" label="새 루틴" onPress={create} />}
+      </Card> : <SectionCard flush header={!past && <View style={[styles.wrap, { paddingHorizontal: 12, justifyContent: 'space-between' }]}>
+        <Txt variant="section" accessibilityRole="header">분할 순서</Txt>
+        <View style={styles.row}>
+          <Link text="+ 새 루틴" label="새 루틴" run={create} />
+          {plans.length > 1 && <Action icon="move" label="루틴 순서" run={() => sorting(true)} />}
+        </View>
+      </View>}>
+        {rows.map((entry, i) => {
+          const sets = entry.blocks.flat().flatMap(e => e[1]);
+          const here = !past && entry === next;
+          const editEntry = () => { expand(''); open(openDraft(entry, false, [])); };
+          return <View key={entry.id}>
+            {!!i && <Divider inset={14} />}
+            <View style={[styles.row, { paddingHorizontal: 10, paddingVertical: 6 }, here && { backgroundColor: colors.accentSoft }]}>
+              <Pressable accessibilityRole="button" accessibilityLabel={entry.name + (past ? ' 기록 열기' : ' 편집')}
+                onPress={editEntry} style={[styles.fill, styles.line, { paddingLeft: 4 }]}>
+                {!past && <Txt variant="section" tone={here ? 'accent' : 'muted'} tabular style={{ minWidth: 20 }}>{i + 1}</Txt>}
+                <View style={[styles.fill, { gap: 3 }]}>
+                  {past && <Txt variant="small" tone="muted">{new Date(entry.start).toLocaleDateString('ko-KR')} · {Math.floor((entry.end - entry.start) / 60000)}분</Txt>}
+                  <View style={styles.wrap}>
+                    <Txt variant="bodyStrong" style={{ flexShrink: 1 }}>{entry.name}</Txt>
+                    {here && <Txt variant="smallStrong" tone="accent">다음</Txt>}
+                  </View>
+                  <Txt variant="small" tone="muted" numberOfLines={1}>{past && sets.filter(s => s[3]).length + '/' + sets.length + '세트 · '}{names(entry)}</Txt>
+                </View>
+              </Pressable>
+              <Action icon="more-horizontal" label={entry.name + ' 메뉴'} run={() => expand(menu === entry.id ? '' : entry.id)} />
+              {past ? <Action icon="chevron-right" label="열기" run={editEntry} /> :
+                <Pressable accessibilityRole="button" accessibilityLabel={entry.name + (here ? ' 바로 시작' : ' 시작')} onPress={() => start(entry)}
+                  style={[styles.action, { borderRadius: 24, backgroundColor: here ? colors.surface : colors.surfaceMuted }]}>
+                  <Icon name="play" color={here ? colors.accentText : colors.text} />
+                </Pressable>}
+            </View>
+            {menu === entry.id && <View style={[styles.wrap, { paddingHorizontal: 12, justifyContent: 'flex-end' }]}>
+              <Link text="편집" run={editEntry} />
+              {!past && <Link text="복제" run={() => {
+                expand('');
+                void change(b => saveEntry(b, { ...entry, id: uid(), name: entry.name + ' 복사본' })).catch(error);
+              }} />}
+              <Link text="삭제" danger run={() => remove(entry)} />
+            </View>}
+          </View>;
+        })}
+      </SectionCard>}
       {!past && otherOrders(book).map((order, i) =>
         <Option key={i} label={'보관한 순서 · ' + order.map(e => e.name).join(' → ')}
           run={() => { void change(b => orderRoutines(b, order, true)).catch(error); }} />)}
-      {!rows.length && <Card><Txt tone="muted">{past ? '아직 운동 기록이 없어요.' : '아직 저장한 루틴이 없어요.'}</Txt></Card>}
-      {rows.map(entry => {
-        const exercises = entry.blocks.flat();
-        const sets = exercises.flatMap(e => e[1]);
-        const editEntry = () => { expand(''); open(openDraft(entry, false, [])); };
-        return <Card key={entry.id} style={styles.stack}>
-          {past && <Txt variant="smallStrong" tone="muted">{new Date(entry.start).toLocaleDateString('ko-KR')} · {Math.floor((entry.end - entry.start) / 60000)}분</Txt>}
-          <View style={styles.row}>
-            <Txt variant="heading" style={styles.fill}>{entry.name}</Txt>
-            <Action icon="more-horizontal" label={entry.name + ' 메뉴'} run={() => expand(menu === entry.id ? '' : entry.id)} />
-          </View>
-          <Txt tone="muted" numberOfLines={2}>{exercises.map(e => e[0]).join(' · ')}</Txt>
-          <View style={[styles.wrap, { justifyContent: 'flex-end' }]}>
-            <Txt variant="smallStrong" tone="muted">
-              {exercises.length}종목 · {past ? sets.filter(s => s[3]).length + '/' : ''}{sets.length}세트
-            </Txt>
-            <View style={styles.fill} />
-            {past ? <Link text="열기" label={entry.name + ' 기록 열기'} run={editEntry} /> : <>
-              <Action icon="edit-2" label={entry.name + ' 편집'} run={editEntry} />
-              <Button style={{ paddingHorizontal: 12 }} kind="secondary" icon="play" accessibilityLabel={entry.name + ' 시작'} label="시작" onPress={() => start(entry)} />
-            </>}
-          </View>
-          {menu === entry.id && <View style={styles.wrap}>
-            {!past && <Link text="복제" run={() => {
-              expand('');
-              void change(b => saveEntry(b, { ...entry, id: uid(), name: entry.name + ' 복사본' })).catch(error);
-            }} />}
-            <Link text="삭제" danger run={() => remove(entry)} />
-          </View>}
-        </Card>;
-      })}
       {past && rows.length < logs.length && <Option label="이전 기록" run={() => more(n => n + 20)} />}
-      {!past && <Button label="자유 운동 시작" icon="play" kind={plans.length ? 'secondary' : 'primary'} onPress={() => start(null)} />}
+      {!past && <Option label="자유 운동 시작" icon="play" run={() => start(null)} />}
     </ScrollView>
   </Screen>;
 }

@@ -2,7 +2,7 @@ import { object } from '../bucket/list.ts';
 import { type Book, type Change, type Incoming, pageStore } from '../sync/pages.ts';
 import { same } from '../sync/records.ts';
 
-import { archive, type Draft, type Entry, uid, validKg, validReps, validTime } from './model.ts';
+import { archive, type Draft, type Entry, exerciseInfo, exerciseLabel, uid, validKg, validReps, validTime } from './model.ts';
 
 export const workoutPrefix = (owner: string) => 'local/workout-v1/' + encodeURIComponent(owner) + '/';
 export const routinesKey = 'dayframe-workout-v1';
@@ -78,9 +78,13 @@ const active = (row: Row): row is Entry => !('deleted' in row);
 export const routines = (book: WorkoutBook) => rows(book, routinesKey).filter(active);
 export const history = (book: WorkoutBook) => [...book.keys()].filter(k => k !== liveKey && k !== routinesKey)
   .flatMap(k => rows(book, k).filter(active)).sort((a, b) => b.start - a.start);
-export function liveOf(book: WorkoutBook) {
+function storedLive(book: WorkoutBook) {
   const current = page(book, liveKey);
   return current && 'live' in current ? current.live : null;
+}
+export function liveOf(book: WorkoutBook) {
+  const d = storedLive(book);
+  return d && { ...d, blocks: d.blocks.map(g => g.map(e => ({ ...e, ...exerciseInfo(e.name) }))) };
 }
 
 function write(book: WorkoutBook, key: string, pending: Page): WorkoutBook {
@@ -89,9 +93,12 @@ function write(book: WorkoutBook, key: string, pending: Page): WorkoutBook {
 }
 
 export function saveLive(book: WorkoutBook, live: Draft | null, expected: string | undefined) {
-  if (liveOf(book)?.id !== expected) throw new Error('Workout changed');
+  if (storedLive(book)?.id !== expected) throw new Error('Workout changed');
+  const stored = live && { ...live, blocks: live.blocks.map(g => g.map(({ note, ...e }) => ({
+    ...e, name: exerciseLabel(e.name, note),
+  }))) };
   // Never carry a restarted draft's unconfirmed snapshot into a discard.
-  const pending = readPage(liveKey, { version: 1, live });
+  const pending = readPage(liveKey, { version: 1, live: stored });
   return new Map(book).set(liveKey, { revision: 0, pending });
 }
 

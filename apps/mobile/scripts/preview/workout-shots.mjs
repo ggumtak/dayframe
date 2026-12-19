@@ -5,17 +5,23 @@ import { largeText, rpc } from './record-preview.mjs';
 
 const prefix = 'local/workout-v1/' + USER_ID + '/';
 const key = 'dayframe-workout-v1';
-const plan = { id: 'one', name: '월요일 상체', start: 0, end: 0, blocks: [
-  [['벤치프레스', [['32.5', '10', 60, false], ['35', '8', 75, false], ['35', '8', 90, false]]],
-    ['시티드 로우', [['25', '12', 90, false], ['27.5', '10', 90, false]]]],
+const cue = '기구 없으면 덤벨로';
+const plan = { id: 'two', name: '후면 A', start: 0, end: 0, blocks: [
+  [['벤치프레스\n비고\u2063 · ' + cue, [['32.5', '10', 60, false], ['35', '8', 75, false], ['35', '8', 90, false]]],
+    ['시티드 로우\n비고\u2063 · 어깨 힘 빼기', [['25', '12', 90, false], ['27.5', '10', 90, false]]]],
   [['푸시업', [['', '10', 45, false]]]],
+  ...['스쿼트', '랫 풀다운', '덤벨 컬', '런지', '레그 컬'].map(name =>
+    [[name, Array.from({ length: 3 }, () => ['10', '12', 80, false])]]),
 ] };
-const prior = { ...plan, id: 'prior', start: Date.UTC(2026, 4, 8, 6), end: Date.UTC(2026, 4, 8, 6, 38),
-  blocks: plan.blocks.map(g => g.map(([n, sets]) => [n, sets.map(([kg, reps, sec]) => [kg, reps, sec, true])])) };
+const first = { ...plan, id: 'one', name: '전면 A', blocks: [[plan.blocks[0][0]], plan.blocks[1]] };
+const prior = { ...first, id: 'prior/routine/one', start: Date.UTC(2026, 4, 8, 6), end: Date.UTC(2026, 4, 8, 6, 38),
+  blocks: first.blocks.map(g => g.map(([n, sets]) => [n.split('\n')[0], sets.map(([kg, reps, sec]) => [kg, reps, sec, true])])) };
 const page = rows => JSON.stringify({ version: 1, revision: 1, base: { version: 1, rows } });
 const storage = {
   'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID,
-  [prefix + key]: page([plan, { ...plan, id: 'two', name: '가벼운 날', blocks: plan.blocks.slice(1) }]),
+  [prefix + key]: page([first, plan,
+    { ...plan, id: 'three', name: '전면 B', blocks: [[['스쿼트', [['20', '8', 60, false]]]], plan.blocks[1]] },
+    { ...plan, id: 'four', name: '후면 B', blocks: [[plan.blocks[0][1]]] }]),
   [prefix + key + '-2026-05']: page([prior]),
 };
 const tap = label => ({ click: { label } });
@@ -34,10 +40,12 @@ for (const width of [320, 360, 412]) for (const large of [false, true]) {
       deviceScaleFactor: 1, storage: name === 'empty' ? {} : storage, initScript: rpc + releases + (large ? largeText : '') + init });
   }
   shot('empty', []);
-  shot('history', [snap('list'), tap('월요일 상체 편집'), snap('editor'), tap('취소'), tap('운동 기록')]);
-  shot('keyboard', [tap('월요일 상체 시작'), snap('active'), tap('세트 완료'), snap('partner'), tap('세트 완료'),
+  shot('history', [snap('split-list'), tap('후면 A 편집'), snap('collapsed'),
+    tap('벤치프레스 펼치기'), snap('editor'), tap('벤치프레스 메뉴'), snap('menu'), tap('닫기'), tap('취소'), tap('운동 기록')]);
+  shot('keyboard', [tap('후면 A 시작'), snap('active'), tap('벤치프레스 접기'), snap('collapsed'),
+    tap('벤치프레스 펼치기'), tap('세트 완료'), snap('partner'), tap('세트 완료'),
     snap('rest'), tap('운동 순서'), snap('reorder'), tap('순서 변경 완료'),
-    { viewport: { width, height: 480 } }, { fill: { label: '무게 kg', value: '37.5' } }]);
+    { viewport: { width, height: 480 } }, { fill: { label: '벤치프레스 2세트 무게 kg', value: '37.5' } }]);
   const live = { id: 'local', name: plan.name, source: plan, selected: null, undo: null,
     blocks: plan.blocks.map((g, i) => g.map(([name, sets], j) => ({ id: 'e' + i + j, name,
       sets: sets.map(([kg, reps, seconds], k) => ({ id: 's' + i + j + k, kg, reps, seconds, done: !i && !k, last: { kg, reps } })) }))) };
@@ -54,18 +62,43 @@ for (const width of [320, 360, 412]) for (const large of [false, true]) {
 
 const fill = (label, value) => ({ fill: { label, value } });
 shots.push({
+  name: 'workout-cards', path: '/workout', viewport: { width: 320, height: 780 }, deviceScaleFactor: 1,
+  initScript: rpc + releases, storage, steps: [
+    tap('후면 A 편집'), tap('운동 추가'), tap('풀업'), snap('added'), tap('풀업 세트 추가'),
+    tap('풀업 메뉴'), tap('교체'), tap('딥스'), tap('딥스 메뉴'), tap('세트 삭제'), tap('2세트, 맨몸 · –회'),
+    tap('삭제'), tap('저장'), tap('후면 A 시작'), tap('런지 펼치기'), tap('런지 2세트 선택'),
+    tap('세트 완료'), tap('완료 취소'), fill('런지 2세트 횟수', '9'),
+  ],
+});
+shots.push({
+  name: 'workout-swap', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
+  initScript: rpc + releases, storage, steps: [
+    tap('전면 B 시작'), tap('세트 완료'), tap('세트 완료'), tap('마치기'), tap('기록만 저장'),
+    snap('next'), tap('후면 B 바로 시작'), { expectText: '어깨 힘 빼기' },
+  ],
+});
+shots.push({
   name: 'workout-flow', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, steps: [
-    tap('새 루틴'), fill('루틴 이름', '달빛'), tap('운동 추가'), tap('스쿼트'), tap('스쿼트 세트 추가'),
-    tap('스쿼트 1세트 수정'), fill('무게 kg', '32.5'), fill('횟수', '8'), fill('휴식 초', '45'),
-    tap('모든 세트에 휴식 적용'), tap('운동 추가'), fill('운동 이름', '별걸음'), tap('추가'),
+    tap('새 루틴'), fill('루틴 이름', '달빛'), tap('운동 추가'), tap('스쿼트'), fill('스쿼트 비고', '천천히'), tap('스쿼트 세트 추가'),
+    fill('스쿼트 1세트 무게 kg', '32.5'), fill('스쿼트 1세트 횟수', '8'), tap('스쿼트 메뉴'),
+    tap('휴식, 1분 30초'), fill('휴식 초', '45'), tap('모두 적용'),
+    tap('스쿼트 메뉴'), tap('휴식, 45초'), tap('1세트, 45초'), fill('휴식 초', '60'), tap('적용'),
+    tap('스쿼트 메뉴'), tap('휴식, 45초 ~ 1분'), snap('override'), tap('닫기'), tap('닫기'), tap('운동 추가'), fill('운동 이름', '별걸음'), tap('추가'),
     tap('별걸음 메뉴'), tap('슈퍼세트로 묶기'), tap('스쿼트'), tap('저장'),
-    tap('달빛 시작'), tap('세트 완료'), tap('세트 완료'), tap('휴식 15초 늘리기'), tap('완료 취소'),
+    tap('달빛 시작'), { expectText: '천천히' }, tap('세트 완료'), tap('세트 완료'), tap('휴식 15초 늘리기'), tap('완료 취소'),
     tap('세트 완료'), tap('건너뛰기'), tap('스쿼트 메뉴'), tap('세트 순서'),
-    tap('2세트 · 맨몸 · –회 · 45초 위로'), tap('순서 변경 완료'), fill('무게 kg', '35'),
-    tap('세트 완료'), tap('마치기'), tap('루틴에도 반영'), tap('달빛 기록 열기'),
-    tap('스쿼트 1세트 수정'), fill('횟수', '7'), tap('완료'), tap('저장'), tap('루틴'), tap('달빛 편집'),
+    tap('2세트 · 맨몸 · –회 · 45초 위로'), tap('순서 변경 완료'), fill('스쿼트 1세트 무게 kg', '35'),
+    tap('세트 완료'), tap('마치기'), tap('루틴에도 반영'), tap('운동 기록'), tap('달빛 기록 열기'),
+    fill('스쿼트 1세트 횟수', '7'), tap('저장'), tap('루틴'), tap('달빛 편집'),
   ],
 });
 
+// Intermediate taps target controls that Playwright waits for. Settle before
+// captures, text entry and the final check, including after a screen change.
+for (const { steps } of shots) {
+  steps.forEach((step, i) => {
+    if (steps[i + 1]?.click && !step.snap) step.noSettle = true;
+  });
+}
 export default shots;
