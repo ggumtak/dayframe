@@ -18,6 +18,9 @@ node scripts/preview/run.mjs --shots scripts/preview/daily-ux-shots.mjs   # dail
 node scripts/preview/run.mjs --shots scripts/preview/progress-shots.mjs   # check-ins, planning, goals and reflection
 node scripts/preview/run.mjs --shots scripts/preview/review-shots.mjs --only review-summary,review-summary-large  # 실수노트, long summary, 원문 and fix plan at normal and 320 dp large type
 node scripts/preview/run.mjs --shots scripts/preview/workout-shots.mjs  # 운동, nine tabs, timers, focused fields with simulated keyboard space
+node scripts/preview/run.mjs --shots scripts/preview/workout-batch1-shots.mjs --out scripts/preview/out/batch1/light  # swap, records, finish and rest at 320/360 dp, normal and double text
+node scripts/preview/run.mjs --skip-build --dark --shots scripts/preview/workout-batch1-shots.mjs --out scripts/preview/out/batch1/dark
+node scripts/preview/run.mjs --skip-build --shots scripts/preview/workout-render-shots.mjs  # assert commit counts, interval cleanup and timestamp recovery
 node scripts/preview/run.mjs --shots scripts/preview/skin-shots.mjs       # 피부, 320/360 dp, large text and the eight-tab bar
 node scripts/preview/run.mjs --shots scripts/preview/growth-shots.mjs     # 성장, linked records, weekly slots and the responsive bar
 node scripts/preview/run.mjs --shots my-shots.mjs   # a different shot list (same format as shots.mjs)

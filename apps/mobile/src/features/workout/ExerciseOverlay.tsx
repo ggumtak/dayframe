@@ -29,7 +29,7 @@ function focus(node: ViewInstance | null) {
 // children element stays identical when the menu opens or focus moves.
 export function ExerciseOverlay({ ref, children, scale, focused, live, apply, swap }: {
   ref: Ref<OverlayHandle>; children: ReactNode; scale: number; focused: boolean; live: boolean;
-  apply: (picker: Picker, name: string, save: boolean) => void; swap: (picker: Picker) => void;
+  apply: (picker: Picker, name: string, save: boolean, reuse: boolean) => void; swap: (picker: Picker) => void;
 }) {
   const frame = useRef<ViewInstance>(null);
   const [menu, setMenu] = useState<Menu>();
@@ -80,7 +80,7 @@ export function ExerciseOverlay({ ref, children, scale, focused, live, apply, sw
     {menu && <Popover menu={menu} close={dismissMenu} choose={run => { setMenu(undefined); run(); }} />}
     <AlternativesPicker picker={picker} live={live} close={() => pick(undefined)}
       swap={() => { pick(undefined); if (picker) swap(picker); }}
-      apply={(name, save) => { pick(undefined); if (picker) apply(picker, name, save); }} />
+      apply={(name, save, reuse) => { pick(undefined); if (picker) apply(picker, name, save, reuse); }} />
   </View>;
 }
 

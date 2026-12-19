@@ -108,6 +108,11 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   share one muted area, one line each. Tap a line to expand it by up to 164 dp, then scroll to read more. 한 줄 메모 opens the
   system keyboard and stays available on folded live cards. ⋮ opens beside the button and includes 메모 기록
   and 팁 편집. The routine editor also offers 팁 below 비고. Edit a session line in 운동 기록.
+  최근 기록 shares the memo row on open cards. Expand it for up to three dates, kg×회, gaps and memos.
+  A swap leaves checked sets and their memo under the performed name. The picker previews the replacement
+  and offers 지난 값 사용. The rest bar keeps its ±15 and skip controls while typing.
+  종료 lists checked sets missing reps and unchecked sets per exercise. Tap a row to correct it or use
+  이대로 저장 to keep the log as entered.
   Hairlines separate sets. Only the current row has an accent edge and wash, plus a previous-result chip if available.
   Empty fields use small regular `textFaint`, suggestions use medium `textMuted`, and entries use bold `text`.
   All three meet 4.5:1 on both row backgrounds. Controls have 48 dp targets. Large text stacks the fields.

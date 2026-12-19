@@ -1,4 +1,5 @@
 import { type Block, validKg, validReps } from './model.ts';
+import { members } from './rounds.ts';
 
 export type Field = 'kg' | 'reps' | 'seconds';
 export type Target = { id: string; field: Field };
@@ -24,7 +25,8 @@ export function pressKey(field: Field, value: string, key: string, selection: Ra
 export function nextField(blocks: Block[], target: Target, past = false): Target | undefined {
   if (target.field === 'seconds') return;
   let found = false;
-  for (const group of blocks) {
+  for (const block of blocks) {
+    const group = members(block);
     let round = 0, member = -1;
     if (!found) {
       member = group.findIndex(ex => (round = ex.sets.findIndex(s => s.id === target.id)) >= 0);

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { changeDefault, parseAlternatives, perform, promote, promoteChoice, sourceSlot, writeAlternatives } from './alternatives.ts';
-import { type Entry, exerciseInfo, exerciseLabel, mark, openDraft, previous, regroup } from './model.ts';
+import { completeRemaining, current, type Entry, exerciseInfo, exerciseLabel, lift, mark, openDraft, previous, regroup, sequence, setCounts, undoRemaining } from './model.ts';
+import { nextField } from './keypad.ts';
 import { previousByExercise, previousSet, recentSessions } from './previous.ts';
 import {
   createWorkoutSelector, exportWorkouts, finish, history, liveKey, liveOf, monthKey, readWorkout, routines, routinesKey,
@@ -47,46 +48,203 @@ const past: Entry = { ...plan, id: 'past/routine/night', start: start - 10, end:
 const index = previousByExercise([past]);
 const begin = () => openDraft(plan, true, [past], start);
 
-test('performed name survives strict v1 pages, restart and history, including a superset and swap back', () => {
+test('a mid-session swap keeps completed values, hints and memo on their performed name through restart and finish', () => {
   const d = begin();
   const ex = d.blocks[0][0];
   ex.sets[0].kg = '17.5';
+  ex.memo = '종이별 하나';
   const checked = mark(d, ex.sets[0].id, start + 1);
   const next = perform(checked, checked.blocks[0][0], '달빛 B', index);
-  const changed = next.blocks[0][0];
+  const [old, changed, partner] = next.blocks[0];
   assert.equal(next.blocks[1], checked.blocks[1]);
-  assert.equal(next.blocks[0][1], checked.blocks[0][1]);
+  assert.equal(partner, checked.blocks[0][1]);
   assert.equal(next.selected, d.blocks[0][1].sets[0].id);
   assert.equal(next.undo, checked.undo);
-  assert.deepEqual(changed.sets[0], { ...checked.blocks[0][0].sets[0], last: { kg: '21', reps: '6' } });
-  assert.equal(changed.sets[1].last, null);
-  assert.deepEqual(perform(next, changed, '달빛 A', index), checked);
-  const book = saveLive(saveEntry(new Map(), plan), next, undefined);
+  assert.equal(old.name, ex.name);
+  assert.equal(old.sets[0], checked.blocks[0][0].sets[0]);
+  assert.equal(old.memo, ex.memo);
+  assert.equal(old.sets[0].last?.kg, '7');
+  assert.equal(changed.memo, undefined);
+  assert.deepEqual(changed.sets, [{ ...ex.sets[1], kg: '', reps: '', last: { kg: '21', reps: '6' } }]);
+  assert.equal(perform(next, old, '달빛 B', index), next);
+  const back = perform(next, changed, '달빛 A', index, true);
+  assert.equal(back.blocks[0][1].sets[0].kg, '7');
+  assert.equal(back.blocks[0][0], old);
+  changed.sets[0].kg = '23';
+  changed.sets[0].reps = '4';
+  const finished = mark(mark(next, next.selected!, start + 2), changed.sets[0].id, start + 3);
+  assert.equal(finished.rest?.from, changed.sets[0].id);
+  const book = saveLive(saveEntry(new Map(), plan), finished, undefined);
   const disk = JSON.parse(JSON.stringify(book.get(liveKey)));
   workoutPages.readPage(liveKey, disk.pending);
   assert.deepEqual(Object.keys(disk.pending.live.blocks[0][0]).sort(), ['id', 'name', 'sets']);
   const resumed = liveOf(new Map([[liveKey, disk]]))!;
-  assert.deepEqual(resumed, next);
+  assert.deepEqual(resumed, finished);
   assert.equal(sourceSlot(resumed.source, changed.id)?.[0], label);
   for (const update of [false, true]) {
-    const saved = finish(book, resumed, update, start + 2);
+    const saved = finish(book, resumed, update, start + 4);
     const pages = exportWorkouts(saved);
     const month = monthKey(start);
     const file = readWorkout(month, JSON.parse(pages[month]));
     readWorkout(routinesKey, JSON.parse(pages[routinesKey]));
     const log = history(saved)[0];
     assert.deepEqual(file.rows, [log]);
-    assert.equal(exerciseInfo(log.blocks[0][0][0]).name, '달빛 B');
+    assert.deepEqual(log.blocks.map(g => g.map(([label]) => exerciseInfo(label).name)), [['달빛 A'], ['달빛 B', '은하'], ['가짜 별']]);
+    assert.equal(exerciseInfo(log.blocks[0][0][0]).memo, ex.memo);
+    assert.equal(exerciseInfo(log.blocks[1][0][0]).memo, undefined);
     const lookup = previousByExercise(recentSessions([log, past], start + 10, plan.id));
-    assert.equal(previousSet(lookup(' 달 빛 b '), 0)?.[0], '17.5');
-    assert.equal(previousSet(lookup('달빛 A'), 0)?.[0], '7');
-    assert.deepEqual(previous([log], '달빛 A'), []);
-    assert.equal(previous([log], '달빛 B')[0][0], '17.5');
+    assert.equal(previousSet(lookup(' 달 빛 b '), 0)?.[0], '23');
+    assert.equal(previousSet(lookup('달빛 A'), 0)?.[0], '17.5');
+    assert.equal(previousSet(lookup('달빛 A'), 1), undefined);
+    assert.equal(previous([log], '달빛 A')[0][0], '17.5');
+    assert.equal(previous([log], '달빛 B')[0][0], '23');
     const [routine] = routines(saved);
     assert.equal(routine.blocks[0][0][0], label);
-    assert.equal(openDraft(routine, true, [log]).blocks[0][0].name, '달빛 A');
+    assert.equal(openDraft(routine, true, [log]).blocks[0][0].sets[0].kg, '17.5');
+    assert.equal(routine.blocks[0].length, 2);
+    assert.equal(routine.blocks[0][0][1][1][0], '13');
     if (!update) assert.deepEqual(routine, plan);
   }
+});
+
+test('out-of-order splits, repeated choices, undo and the keypad preserve uneven superset turns', () => {
+  const source = structuredClone(plan);
+  source.blocks[0][0][1].push(['14', '6', 75, false], ['16', '5', 90, false]);
+  source.blocks[0][1][1].push(['', '8', 50, false], ['', '9', 55, false]);
+  let d = openDraft(source, true, [], start);
+  const before = sequence(d.blocks).map(row => row.set.id);
+  const [a, b, c, e] = d.blocks[0][0].sets, [p, q, r] = d.blocks[0][1].sets;
+  d = mark(d, b.id, start + 1);
+  d = perform(d, d.blocks[0][0], '달빛 B', index, true);
+  assert.equal(current(d)?.set.id, q.id);
+  assert.equal(current(d)?.memberCount, 2);
+  assert.equal(mark(d, b.id).blocks[0][0].sets[0].done, false);
+  assert.equal(mark(d, b.id).blocks[0][0].name, '달빛 A');
+  assert.equal(nextField(d.blocks, { id: p.id, field: 'reps' })?.id, q.id);
+  assert.equal(nextField(d.blocks, { id: q.id, field: 'reps' })?.id, c.id);
+  assert.equal(d.blocks[0][1].sets[0].kg, '21');
+  assert.equal(d.blocks[0][1].sets[1].kg, '');
+  d = mark(d, q.id, start + 2);
+  assert.equal(d.rest?.from, q.id);
+  d = mark(d, a.id, start + 3);
+  assert.equal(d.rest, null);
+  d = perform(d, d.blocks[0][1], '밤별 C', index);
+  d = liveOf(saveLive(new Map(), d, undefined))!;
+  assert.deepEqual(sequence(d.blocks).map(row => row.set.id), before);
+  assert.equal(current(d)?.set.id, p.id);
+  d = mark(d, p.id, start + 4);
+  assert.equal(current(d)?.round, 2);
+  assert.equal(current(d)?.exercise.name, '밤별 C');
+  assert.equal(completeRemaining(d)?.next.rest?.from, e.id);
+  d = mark(d, c.id, start + 5);
+  assert.equal(d.rest, null);
+  assert.equal(current(d)?.set.id, r.id);
+  d = mark(d, r.id, start + 6);
+  assert.equal(d.rest?.from, r.id);
+  assert.equal(current(d)?.set.id, e.id);
+  d = mark(d, e.id, start + 7);
+  assert.equal(d.rest?.from, e.id);
+  assert.deepEqual(setCounts(d.blocks), { count: 8, done: 7 });
+  assert.equal(perform(d, d.blocks[0][2], '새별 D', index), d);
+});
+
+test('saving a new default after a split changes one slot, keeps both performed names and supports undo', () => {
+  const d = begin(), ex = d.blocks[0][0];
+  const book = saveLive(saveEntry(new Map(), plan), d, undefined);
+  const checked = mark(d, ex.sets[0].id);
+  const next = perform(checked, checked.blocks[0][0], '달빛 B', index, true);
+  const value = changeDefault(plan, next.blocks[0][1].id, '달빛 B');
+  const edit = saveDefault(book, next, value);
+  assert.deepEqual(routines(edit.book), [value]);
+  assert.deepEqual(liveOf(undoDefault(edit.book, edit.undo!)), next);
+  const ended = finish(edit.book, liveOf(edit.book)!, true, start + 7);
+  const [saved] = routines(ended);
+  assert.equal(saved.blocks[0].length, 2);
+  assert.equal(saved.blocks[0][0][0], value.blocks[0][0][0]);
+  assert.deepEqual(saved.blocks[0][0][1], [['12', '8', 45, false], ['21', '6', 60, false]]);
+  assert.equal(previous(history(ended), '달빛 A')[0][0], '7');
+  assert.deepEqual(previous(history(ended), '달빛 B'), []);
+});
+
+test('changing both partners during rest keeps one timer, each round and only performed results', () => {
+  const source = structuredClone(plan);
+  source.blocks[0][1][1].push(['', '6', 75, false], ['', '4', 30, false]);
+  let d = openDraft(source, true, [], start);
+  const [[a, b]] = d.blocks;
+  const ids = sequence(d.blocks).map(t => t.set.id);
+  d = mark(mark(d, a.sets[0].id, start + 1), b.sets[0].id, start + 2);
+  const rest = d.rest;
+  assert.equal(rest?.from, b.sets[0].id);
+  d = perform(d, d.blocks[0][0], '달빛 B', index, true);
+  d = perform(d, d.blocks[0][2], '별무리', index);
+  assert.equal(d.rest, rest);
+  assert.deepEqual(sequence(d.blocks).map(t => t.set.id), ids);
+  assert.equal(current(d)?.memberCount, 2);
+  d = mark(d, a.sets[1].id, start + 3);
+  assert.equal(d.rest, null);
+  assert.equal(current(d)?.set.id, b.sets[1].id);
+  d = mark(d, b.sets[1].id, start + 4);
+  assert.equal(d.rest?.end, start + 4 + 75000);
+  assert.equal(current(d)?.set.id, b.sets[2].id);
+  const book = saveLive(saveEntry(new Map(), source), d, undefined);
+  const ended = finish(book, liveOf(book)!, true, start + 5);
+  const [log] = history(ended);
+  assert.deepEqual(log.blocks.map(g => g.map(([label]) => exerciseInfo(label).name)),
+    [['달빛 A'], ['은하'], ['달빛 B', '별무리'], ['가짜 별']]);
+  assert.deepEqual(previous([log], '은하'), [['', '5', 60, true]]);
+  assert.deepEqual(previous([log], '별무리'), [['', '', 75, true], ['', '', 30, false]]);
+  assert.deepEqual(routines(ended), [source]);
+});
+
+test('a fully checked card can save a new default without relabeling any set or replacing its targets', () => {
+  const done = completeRemaining(begin(), start + 1)!.next;
+  const ex = done.blocks[0][0];
+  const next = perform(done, ex, '달빛 B', index, true);
+  assert.equal(next, done);
+  const value = changeDefault(plan, ex.id, '달빛 B');
+  const book = saveLive(saveEntry(new Map(), plan), done, undefined);
+  const saved = saveDefault(book, next, value);
+  const ended = finish(saved.book, next, true, start + 2);
+  assert.deepEqual(routines(ended), [value]);
+  assert.deepEqual(previous(history(ended), '달빛 B'), []);
+  assert.deepEqual(previous(history(ended), ex.name), [['7', '3', 45, true], ['13', '7', 60, true]]);
+});
+
+test('bulk undo still finds the performed card after adding a set and swapping only that set', () => {
+  const d = begin();
+  const { next, before } = completeRemaining(d, start + 1)!;
+  const ex = next.blocks[0][0];
+  const extra = lift();
+  ex.sets.push(extra);
+  const split = perform(next, ex, '달빛 B', index, true);
+  const undone = undoRemaining(split, before);
+  assert.deepEqual(undone.blocks[0][0].sets, d.blocks[0][0].sets);
+  assert.equal(undone.blocks[0][1].sets[0].kg, '21');
+  assert.equal(undone.blocks[0][1].sets[0].id, extra.id);
+  assert.equal(undone.rest, d.rest);
+  assert.equal(current(undone)?.set.id, d.blocks[0][0].sets[0].id);
+});
+
+test('free additions keep both names on explicit routine update and regroup as one superset member', () => {
+  const d = begin();
+  const extra = { ...d.blocks[0][0], id: 'extra', name: '노을 감기',
+    sets: d.blocks[0][0].sets.map((s, i) => ({ ...s, id: 'added' + i, last: null })) };
+  d.blocks.push([extra]);
+  const checked = mark(d, extra.sets[0].id, start + 1);
+  const changed = perform(checked, checked.blocks[2][0], '하늘 펴기', index);
+  const other = changed.blocks[2][1];
+  const paired = { ...changed, blocks: regroup(changed.blocks, other.id, d.blocks[1][0].id) };
+  assert.equal(paired.blocks.length, 2);
+  assert.equal(paired.blocks[1].length, 3);
+  const row = sequence(paired.blocks).find(s => s.set.id === other.sets[0].id)!;
+  assert.equal(row.memberCount, 2);
+  assert.equal(row.round, 1);
+  const book = saveLive(saveEntry(new Map(), plan), paired, undefined);
+  const saved = finish(book, liveOf(book)!, true, start + 2);
+  const [updated] = routines(saved);
+  assert.deepEqual(updated.blocks.slice(1).map(g => g.map(([n]) => exerciseInfo(n).name)), [['노을 감기'], ['가짜 별', '하늘 펴기']]);
+  assert.deepEqual(updated.blocks[1][0][1], [['7', '3', 45, false]]);
+  assert.deepEqual(updated.blocks[2][1][1], [['', '', 60, false]]);
 });
 
 test('default targets the original slot after regrouping, undo preserves later live input and rejects a later routine edit', () => {

@@ -94,6 +94,7 @@ async function settle(page, inflight) {
 
 async function runStep(page, step) {
   const visible = (locator) => locator.filter({ visible: true }).first();
+  if (typeof step.measure === 'function') return step.measure(page);
   if (step.viewport) return page.setViewportSize(step.viewport);
   if (step.rejectText !== undefined) {
     const leaked = await page.evaluate((text) => document.body.innerText.includes(text)

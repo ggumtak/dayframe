@@ -15,23 +15,45 @@ function preceding(logs: Entry[], before: number) {
   return logs.slice(low, low + 100).filter(log => log.start > 0 && log.end > 0 && log.end <= before);
 }
 
+function fromRoutine(log: Entry, routineId?: string) {
+  const i = log.id.indexOf(routineOrigin);
+  return i >= 0 && log.id.slice(i + routineOrigin.length) === routineId;
+}
+
 export function recentSessions(logs: Entry[], before: number, routineId?: string) {
-  const preferred = (log: Entry) => {
-    const i = log.id.indexOf(routineOrigin);
-    return i >= 0 && log.id.slice(i + routineOrigin.length) === routineId;
-  };
+  const preferred = (log: Entry) => fromRoutine(log, routineId);
   return preceding(logs, before).sort((a, b) => Number(preferred(b)) - Number(preferred(a)) || b.end - a.end);
 }
 
-export function previousByExercise(sessions: Entry[]) {
-  const index = new Map<string, SavedSets>();
+export type RecentSession = {
+  id: string; start: number; routine: string; fallback: boolean;
+  parts: { sets: SavedSets; memo?: string }[];
+};
+
+// Share the bounded, routine-first pass with per-set hints. Keep references
+// to the tuples; dates, gap markers and text are formatted only on expansion.
+export function previousByExercise(sessions: Entry[], routineId?: string) {
+  const index = new Map<string, RecentSession[]>();
   for (const session of sessions) {
+    const fallback = !!routineId && !fromRoutine(session, routineId);
     for (const group of session.blocks) for (const [label, sets] of group) {
-      const key = clean(exerciseInfo(label).name);
-      if (!index.has(key) && sets.some(s => s[3])) index.set(key, sets);
+      const { name, memo } = exerciseInfo(label);
+      const key = clean(name);
+      const rows = index.get(key) ?? [];
+      let last = rows[rows.length - 1];
+      if ((rows.length >= 3 && last.id !== session.id) || !sets.some(s => s[3])) continue;
+      if (last?.id !== session.id) {
+        last = { id: session.id, start: session.start, routine: session.name, fallback, parts: [] };
+        rows.push(last);
+        index.set(key, rows);
+      }
+      // A return to an earlier name still counts as one session. Keep each
+      // occurrence separate so hints match openDraft's first performed slot.
+      last.parts.push({ sets, memo });
     }
   }
-  return (name: string) => index.get(clean(name));
+  const recent = (name: string) => index.get(clean(name));
+  return Object.assign((name: string) => recent(name)?.[0].parts[0].sets, { recent });
 }
 
 export type MemoLine = { id: string; start: number; text: string };

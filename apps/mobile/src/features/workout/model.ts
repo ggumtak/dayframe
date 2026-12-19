@@ -1,6 +1,7 @@
 import {
   type Block, type Draft, type Entry, type Exercise, type Rest, routineOrigin as origin,
 } from '../../../../../packages/shared/workout.ts';
+import { type Member, members, performed } from './rounds.ts';
 
 export {
   archive, type Block, clean, type Draft, type Entry, type Exercise, exerciseInfo, exerciseLabel, type Lift, lift,
@@ -31,12 +32,19 @@ export function setCounts(blocks: Block[]) {
   return { done, count };
 }
 
+function position(group: Block, turns: Member[], member: number, round: number) {
+  const turn = turns[member], set = turn.sets[round];
+  const exercise = performed(turn, round);
+  return { group, member, memberCount: turns.length, exercise, set, round,
+    index: exercise === turn ? round : exercise.sets.indexOf(set) };
+}
+
 export function sequence(blocks: Block[]) {
-  return blocks.flatMap(group => Array.from({ length: group.reduce((max, e) => Math.max(max, e.sets.length), 0) }, (_, round) =>
-    group.flatMap((exercise, member) => {
-      const set = exercise.sets[round];
-      return set ? [{ group, member, exercise, set, round }] : [];
-    })).flat());
+  return blocks.flatMap(group => {
+    const turns = members(group);
+    return Array.from({ length: turns.reduce((max, e) => Math.max(max, e.sets.length), 0) }, (_, round) =>
+      turns.flatMap((turn, member) => turn.sets[round] ? [position(group, turns, member, round)] : [])).flat();
+  });
 }
 
 // Find the earliest unfinished round without allocating every set in the
@@ -44,15 +52,16 @@ export function sequence(blocks: Block[]) {
 export function current(d: Draft) {
   let first: ReturnType<typeof sequence>[number] | undefined;
   for (const group of d.blocks) {
-    for (let member = 0; member < group.length; member++) {
-      const exercise = group[member];
+    const turns = members(group);
+    for (let member = 0; member < turns.length; member++) {
+      const exercise = turns[member];
       const round = exercise.sets.findIndex(s => !s.done);
       if (round >= 0 && (!first || (first.group === group && round < first.round))) {
-        first = { group, member, exercise, set: exercise.sets[round], round };
+        first = position(group, turns, member, round);
       }
       if (d.selected) {
         const index = exercise.sets.findIndex(s => s.id === d.selected && !s.done);
-        if (index >= 0) return { group, member, exercise, set: exercise.sets[index], round: index };
+        if (index >= 0) return position(group, turns, member, index);
       }
     }
     if (first && !d.selected) return first;
@@ -74,10 +83,11 @@ export function regroup(blocks: Block[], id: string, target?: string) {
   const member = blocks.flat().find(e => e.id === id);
   if (!member || id === target) return blocks;
   const from = blocks.findIndex(g => g.includes(member));
-  const result = blocks.map(g => g.filter(e => e !== member));
+  const moved = members(blocks[from]).find(m => m.parts?.includes(member))?.parts ?? [member];
+  const result = blocks.map(g => g.filter(e => !moved.includes(e)));
   const into = result.find(g => g.some(e => e.id === target));
-  if (into) into.push(member);
-  else result.splice(from + 1, 0, [member]);
+  if (into) into.push(...moved);
+  else result.splice(from + 1, 0, moved);
   return result.filter(g => g.length);
 }
 
@@ -96,8 +106,8 @@ export function mark(d: Draft, id: string, now = Date.now()): Draft {
   return d;
 }
 
-function markRound(d: Draft, group: Block, exercise: Exercise, round: number, now: number): Draft {
-  const set = exercise.sets[round], id = set.id;
+function markRound(d: Draft, group: Block, exercise: Exercise, index: number, now: number): Draft {
+  const set = exercise.sets[index], id = set.id;
   const sets = exercise.sets.map(s => s === set ? { ...s, done: !s.done } : s);
   const blocks = replaceExercise(d.blocks, { ...exercise, sets });
   if (set.done) {
@@ -105,9 +115,12 @@ function markRound(d: Draft, group: Block, exercise: Exercise, round: number, no
     return { ...d, blocks, selected: id, rest: d.rest?.from === id ? null : d.rest };
   }
   // The member that actually completes the round supplies its timer, even out of order.
-  const partner = group.find(e => e !== exercise && e.sets[round] && !e.sets[round].done);
+  const turns = members(group);
+  const member = turns.findIndex(e => e === exercise || e.parts?.includes(exercise));
+  const round = turns[member].sets.indexOf(set);
+  const partner = turns.find((e, i) => i !== member && e.sets[round] && !e.sets[round].done);
   const rest = partner ? null : { from: id, start: now, end: set.seconds ? now + set.seconds * 1000 : null };
-  const next = group.slice(group.indexOf(exercise) + 1).find(e => e.sets[round] && !e.sets[round].done) ?? partner;
+  const next = turns.slice(member + 1).find(e => e.sets[round] && !e.sets[round].done) ?? partner;
   return { ...d, blocks, selected: next?.sets[round].id ?? null, rest, lastAction: now,
     undo: { id, rest: d.rest, selected: d.selected, lastAction: d.lastAction } };
 }
@@ -131,7 +144,9 @@ export function completeRemaining(d: Draft, now = Date.now()) {
   const { rest, selected, lastAction, undo } = d;
   const before: BulkUndo = { exerciseId: exercise.id, ids, rest, selected, lastAction, undo };
   const timer = sets[last];
-  const partner = group.some(e => e !== exercise && e.sets[last] && !e.sets[last].done);
+  const turns = members(group);
+  const round = turns[spot.member].sets.indexOf(exercise.sets[last]);
+  const partner = turns.some((e, i) => i !== spot.member && e.sets[round] && !e.sets[round].done);
   const next: Draft = { ...d, blocks: replaceExercise(d.blocks, { ...exercise, sets }), selected: null,
     lastAction: now, undo: null, rest: partner ? null :
       { from: timer.id, start: now, end: timer.seconds ? now + timer.seconds * 1000 : null } };
@@ -140,7 +155,9 @@ export function completeRemaining(d: Draft, now = Date.now()) {
 
 export function undoRemaining(d: Draft, before: BulkUndo): Draft {
   const { exerciseId, ids, rest, selected, lastAction, undo } = before;
-  const exercise = d.blocks.find(g => g.some(e => e.id === exerciseId))?.find(e => e.id === exerciseId);
+  // Appending and then swapping a set gives the completed card a fresh
+  // exercise id. Its original set ids are still unique in the live draft.
+  const exercise = d.blocks.flat().find(e => e.id === exerciseId || e.sets.some(s => ids.has(s.id)));
   if (!exercise) return d;
   const sets = exercise.sets.map(s => ids.has(s.id) ? { ...s, done: false } : s);
   return { ...d, blocks: replaceExercise(d.blocks, { ...exercise, sets }), rest, selected, lastAction, undo };

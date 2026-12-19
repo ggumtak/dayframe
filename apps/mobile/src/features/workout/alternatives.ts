@@ -1,5 +1,6 @@
 import { clean, type Draft, type Entry, type Exercise, exerciseInfo, exerciseLabel, replaceExercise } from './model.ts';
 import { type previousByExercise, previousSet } from './previous.ts';
+import { splitIds } from './rounds.ts';
 
 export const maxAlternatives = 12;
 const separator = /[,，、､﹐]/u;
@@ -79,12 +80,30 @@ export function changeDefault(source: Entry, id: string, choice: string): Entry 
   return { ...source, blocks: source.blocks.map(g => g.map(e => e === slot ? [exerciseLabel(name, note), e[1]] : e)) };
 }
 
-export function perform(d: Draft, ex: Exercise, name: string, previous: ReturnType<typeof previousByExercise>) {
-  if (ex.name === name) return d;
+// Called only after confirming the change. The new exercise starts at its
+// own first set. A previous result is a hint unless explicitly reused.
+export function perform(d: Draft, ex: Exercise, name: string, previous: ReturnType<typeof previousByExercise>, reuse = false): Draft {
+  if (ex.name === name || !name.trim()) return d;
+  const group = d.blocks.find(g => g.some(e => e.id === ex.id));
+  const original = group?.find(e => e.id === ex.id);
+  if (!group || !original || original.name !== ex.name) return d;
+  const remaining = original.sets.filter(s => !s.done);
+  if (!remaining.length) return d;
   const prior = previous(name);
-  const sets = ex.sets.map((s, i) => {
-    const last = previousSet(prior, i);
-    return { ...s, last: last ? { kg: last[0], reps: last[1] } : null };
+  const sets = remaining.map((s, i) => {
+    const match = previousSet(prior, i);
+    const last = match ? { kg: match[0], reps: match[1] } : null;
+    return { ...s, kg: reuse && last ? last.kg : '', reps: reuse && last ? last.reps : '', last };
   });
-  return { ...d, blocks: replaceExercise(d.blocks, { ...ex, name, sets }) };
+  if (remaining.length === original.sets.length) {
+    return { ...d, blocks: replaceExercise(d.blocks, { ...ex, name, sets }) };
+  }
+  // Fresh ids also isolate both cards from a pending memo journal for the
+  // old id. The caller snapshots that text into the completed portion first.
+  const [oldId, newId] = splitIds(original, group);
+  const finished = { ...original, id: oldId, sets: original.sets.filter(s => s.done) };
+  const next: Exercise = { id: newId, name, sets };
+  if (ex.note) next.note = ex.note;
+  return { ...d, blocks: d.blocks.map(g => g !== group ? g :
+    g.flatMap(e => e === original ? [finished, next] : [e])) };
 }

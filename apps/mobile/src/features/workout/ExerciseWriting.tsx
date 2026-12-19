@@ -1,14 +1,44 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { FlatList, Keyboard, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, View } from 'react-native';
+import { FlatList, Keyboard, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, View, type ViewInstance } from 'react-native';
 
-import { Button, Card, Icon, Txt } from '@/components/ui';
+import { Button, Card, Divider, Icon, Txt } from '@/components/ui';
 import { CARD_INSET, radius, space, type, useTheme } from '@/theme';
 import { memoLimit, tipLimit } from '../../../../../packages/shared/workout';
 import type { Tip } from '../../../../../packages/shared/workoutWriting';
 
 import { Action, Link, Panel, styles } from './Controls';
 import { type memoBuffer, writingInput, type WritingJournal } from './memoDraft';
-import type { MemoLine } from './previous';
+import type { MemoLine, RecentSession } from './previous';
+
+function recentDate(start: number) {
+  const d = new Date(start);
+  return [d.getFullYear() % 100, d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('.');
+}
+
+function RecentRecords({ rows, scale }: { rows: RecentSession[]; scale: number }) {
+  const { colors } = useTheme();
+  const size = { fontSize: Math.min(14, 18 / scale), lineHeight: Math.min(20, 25 / scale) };
+  return <ScrollView nestedScrollEnabled persistentScrollbar keyboardShouldPersistTaps="handled"
+    style={{ maxHeight: scale > 1.3 ? 202 : 174, backgroundColor: colors.surfaceMuted, borderRadius: radius.md, marginBottom: 6 }}
+    contentContainerStyle={{ paddingHorizontal: space.sm }}>
+    {rows.map(({ id, start, routine, fallback, parts }, i) => <View key={id}>
+      {i > 0 && <Divider />}
+      <View style={{ paddingVertical: 5 }}>
+        <View style={[styles.row, { alignItems: 'flex-start', gap: space.sm }]}>
+          <Txt variant="smallStrong" tone="muted" tabular style={size}
+            accessibilityLabel={new Date(start).toLocaleDateString('ko-KR') + ', ' + routine}>{recentDate(start)}</Txt>
+          <View style={styles.fill}>
+            {parts.map(({ sets }, k) => <Txt key={k} variant="smallStrong" tabular style={size}>
+              {sets.map(([kg, reps, , done]) => done ? (kg || '맨몸') + '×' + (reps || '–') : '–').join(' · ')}
+            </Txt>)}
+          </View>
+        </View>
+        {fallback && <Txt variant="small" tone="muted" numberOfLines={1} style={size}>다른 루틴 · {routine}</Txt>}
+        {parts.map(({ memo }, k) => memo && <Txt key={k} variant="small" tone="muted" numberOfLines={1} style={size}>{memo}</Txt>)}
+      </View>
+    </View>)}
+  </ScrollView>;
+}
 
 // The field already draws the theme's focus ring around its full tap target.
 const inputStyle = Platform.select({ web: { outlineStyle: 'none' } as object, default: {} });
@@ -18,6 +48,7 @@ export type Writing = {
   attach(input: TextInputInstance | null): void;
   begin(): void;
   reveal(): void;
+  records(node: ViewInstance): void;
   flush(): void;
 };
 
@@ -64,19 +95,40 @@ export function ExerciseInfo({ note, tip, last, scale }: { note: string; tip?: s
 
 // The caret and composition belong to this field. Typing never sets state
 // on Editor, its FlatList or the siblings containing set inputs.
-export const MemoField = memo(function MemoField({ id, name, initial, writing: { buffer, begin, attach, reveal, flush } }: {
-  id: string; name: string; initial?: string; writing: Writing;
+export const MemoField = memo(function MemoField({ id, name, initial, writing: { buffer, begin, attach, reveal, flush, records }, recent, scale }: {
+  id: string; name: string; initial?: string; writing: Writing; recent?: RecentSession[]; scale: number;
 }) {
   const { colors } = useTheme();
   const [editing, edit] = useState(false);
+  const [show, expand] = useState(false);
+  const history = useRef<ViewInstance>(null);
   const [text, setText] = useState(() => buffer.read(id) ?? initial ?? '');
   const label = name + ' 한 줄 메모';
-  if (!editing) return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={text}
-    onPress={() => { begin(); edit(true); }}
-    style={({ pressed }) => [styles.line, sheet.field, { backgroundColor: pressed ? colors.surfaceMuted : 'transparent' }]}>
-    <Icon name="edit-3" size={15} color={colors.textMuted} />
-    <Txt numberOfLines={1} variant="small" tone="muted" style={[styles.fill, sheet.line]}>{text.trim() || '한 줄 메모'}</Txt>
-  </Pressable>;
+  if (!editing) return <>
+    <View style={styles.row}>
+      <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={text}
+        onPointerDown={e => { if (Platform.OS === 'web') e.preventDefault(); }}
+        onPress={() => { begin(); expand(false); edit(true); }}
+        style={({ pressed }) => [styles.fill, styles.line, sheet.field, { backgroundColor: pressed ? colors.surfaceMuted : 'transparent' }]}>
+        <Icon name="edit-3" size={15} color={colors.textMuted} />
+        <Txt key={scale} numberOfLines={1} variant="small" tone="muted" style={[styles.fill, sheet.line,
+          { fontSize: Math.min(14, 19 / scale), lineHeight: Math.min(21, 26 / scale) }]}>{text.trim() || '한 줄 메모'}</Txt>
+      </Pressable>
+      {recent && <Pressable accessibilityRole="button" accessibilityLabel={name + ' 최근 기록 ' + (show ? '접기' : '펼치기')}
+        accessibilityState={{ expanded: show }} onPress={() => { Keyboard.dismiss(); expand(!show); }}
+        style={[styles.line, { gap: 4, paddingHorizontal: 5 }]}>
+        {show && <Txt variant="small" tone="muted"
+          style={{ fontSize: Math.min(13, 15 / scale), lineHeight: Math.min(20, 22 / scale) }}>kg×회</Txt>}
+        <Txt key={scale} variant="smallStrong" tone={show ? 'accent' : 'muted'}
+          style={{ fontSize: Math.min(14, 18 / scale), lineHeight: Math.min(21, 25 / scale) }}>최근 기록</Txt>
+        <Icon name={show ? 'chevron-up' : 'chevron-down'} size={16} color={show ? colors.accentText : colors.textMuted} />
+      </Pressable>}
+    </View>
+    {show && recent && <View ref={history} collapsable={false}
+      onLayout={() => { if (history.current) records(history.current); }}>
+      <RecentRecords rows={recent} scale={scale} />
+    </View>}
+  </>;
   return <View style={[styles.line, sheet.field, { backgroundColor: colors.surfaceMuted, paddingRight: 0, borderWidth: 1, borderColor: colors.accent }]}>
     <TextInput ref={attach} accessibilityLabel={label} autoFocus value={text} maxLength={memoLimit}
       placeholder="한 줄 메모" placeholderTextColor={colors.textMuted} returnKeyType="done" submitBehavior="blurAndSubmit"
