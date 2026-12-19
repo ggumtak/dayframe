@@ -21,7 +21,7 @@ export type Incoming = { record_key: string; revision: number; payload: unknown 
 
 export function pageStore<Page extends Json>(prefixFor: (owner: string) => string, matches: (key: string) => boolean,
   readPage: (key: string, raw: unknown) => Page,
-  receivePages: (book: Book<Page>, rows: Incoming[], sent: Map<string, Change<Page>>) => Book<Page>) {
+  receivePages: (book: Book<Page>, rows: Incoming[], sent: Map<string, Change<Page>>, blocked?: Set<string>) => Book<Page>) {
   const protection = '.protected';
   async function loadBook(owner: string, disk: typeof recordDisk, blocked = new Set<string>()): Promise<Book<Page>> {
     const prefix = prefixFor(owner);
@@ -55,12 +55,17 @@ export function pageStore<Page extends Json>(prefixFor: (owner: string) => strin
     return book;
   }
 
-  async function writeBook(owner: string, disk: typeof recordDisk, before: Book<Page>, after: Book<Page>, blocked?: Set<string>) {
+  function writes(owner: string, before: Book<Page>, after: Book<Page>, blocked?: Set<string>) {
     const pairs: [string, string][] = [];
     if (blocked) pairs.push([prefixFor(owner) + protection, JSON.stringify([...blocked])]);
     for (const [key, row] of after) {
       if (row !== before.get(key)) pairs.push([prefixFor(owner) + key, JSON.stringify({ ...row, version: 1 })]);
     }
+    return pairs;
+  }
+
+  async function writeBook(owner: string, disk: typeof recordDisk, before: Book<Page>, after: Book<Page>, blocked?: Set<string>) {
+    const pairs = writes(owner, before, after, blocked);
     if (pairs.length) await disk.multiSet(pairs);
   }
 
@@ -78,5 +83,5 @@ export function pageStore<Page extends Json>(prefixFor: (owner: string) => strin
     return result ?? edited;
   }
 
-  return { prefixFor, matches, readPage, receivePages, loadBook, writeBook, duringExchange };
+  return { prefixFor, matches, readPage, receivePages, loadBook, writeBook, writes, duringExchange };
 }

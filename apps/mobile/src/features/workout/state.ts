@@ -242,6 +242,14 @@ function receive(book: WorkoutBook, incoming: Incoming[], sent: Map<string, Chan
 }
 
 const pages = pageStore(workoutPrefix, k => k === liveKey || isWorkoutKey(k), readPage, receive);
+export async function clearFinishedJournal(owner: string, disk: Parameters<typeof pages.writeBook>[1],
+  before: WorkoutBook, after: WorkoutBook) {
+  if (before.get(liveKey) !== after.get(liveKey) && !storedLive(after)) {
+    // The atomic finish/discard already succeeded. An obsolete recovery
+    // copy can never apply to the next session, even if cleanup fails.
+    await disk.removeItem(writingPrefix(owner) + 'live').catch(() => {});
+  }
+}
 export const workoutPages: typeof pages = {
   ...pages,
   async loadBook(owner, disk, blocked) {
@@ -259,11 +267,7 @@ export const workoutPages: typeof pages = {
   },
   async writeBook(owner, disk, before, after, blocked) {
     await pages.writeBook(owner, disk, before, after, blocked);
-    if (before.get(liveKey) !== after.get(liveKey) && !storedLive(after)) {
-      // The atomic finish/discard already succeeded. An obsolete recovery
-      // copy can never apply to the next session, even if cleanup fails.
-      await disk.removeItem(writingPrefix(owner) + 'live').catch(() => {});
-    }
+    await clearFinishedJournal(owner, disk, before, after);
   },
 };
 export const exportWorkouts = (book: WorkoutBook): Record<string, string> =>

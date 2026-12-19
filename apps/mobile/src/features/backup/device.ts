@@ -18,6 +18,7 @@ import { joinPreference, splitPreference } from '../settings/preferenceFields.ts
 import { normalizePersonalPrefs } from '../settings/prefs.ts';
 import { isTabName, normalizeTabBar } from '../settings/tabBar.ts';
 import { exportWorkouts, importWorkout, isWorkoutKey, readWorkout, type WorkoutBook } from '../workout/state.ts';
+import { checkedProgramBackup, isProgramBackupKey, programBackupChanges } from '../workout/program/backup.ts';
 import { exportSkin, importSkin, isSkinKey, readSkin, type SkinBook } from '../skin/state.ts';
 import { askChatKey, diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, same, weeklyMemoKey } from '../sync/records.ts';
 import { parseDismissedCompletions } from '../tasks/dismissedCompletionsModel.ts';
@@ -214,8 +215,9 @@ function sanitize(key: string, raw: string): string | null | undefined {
 }
 
 export function sanitizeDevice(device: Device): Device {
-  const kept: Device = {};
+  const kept: Device = checkedProgramBackup(device);
   for (const [key, raw] of Object.entries(device)) {
+    if (isProgramBackupKey(key)) continue;
     if (isWorkoutKey(key)) {
       kept[key] = JSON.stringify(readWorkout(key, JSON.parse(raw)));
       continue;
@@ -327,8 +329,8 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
 /** Pass the *original* destination rows so local app bindings, active sessions, etc.
  * survive. The result is a write set for this device only. Never export it as-is. */
 export function mergeDevice(current: Device, incoming: Device): Device {
-  const writes: Device = {};
   const clean = sanitizeDevice(incoming);
+  const writes: Device = programBackupChanges(current, clean);
   // Old files have just one global string. Import a different one alongside the local original.
   if (Object.hasOwn(current, mistakeMemoKey) && clean[mistakeMemoKey]) {
     const other: string = JSON.parse(clean[mistakeMemoKey]);
@@ -339,6 +341,7 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     }
   }
   for (const [key, raw] of Object.entries(clean)) {
+    if (isProgramBackupKey(key)) continue;
     if (isWorkoutKey(key)) {
       const book: WorkoutBook = current[key] ? importWorkout(new Map(), key, current[key]) : new Map();
       const updated = importWorkout(book, key, raw);

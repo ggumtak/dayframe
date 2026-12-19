@@ -5,6 +5,17 @@ import { test } from 'node:test';
 import { dayKeys, dayTransaction } from '../../../../../packages/shared/dayChanges.ts';
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
 import { setSessionMemo } from '../../../../../packages/shared/workoutWriting.ts';
+import {
+  type DayRef, indexKey, logKey, maxKey, type ProgramDraft, type ProgramTemplate, readinessKey, templateKey,
+} from '../../../../../packages/shared/workoutProgram.ts';
+import { lift } from '../../../../../packages/shared/workout.ts';
+import { exportPrograms, restoreProgramBackup } from '../workout/program/backup.ts';
+import { finishRegular, regularDraft, saveRegularDraft } from '../workout/program/regular.ts';
+import { programDiskPrefix } from '../workout/program/replica.ts';
+import {
+  addProgram, createProgramHistorySelector, extraFor, finishProgram, maximaOf, programDraft, programIndex, readinessOf,
+  saveMax, saveProgramDraft, saveReadiness,
+} from '../workout/program/state.ts';
 import { parseDayTypeState } from '../dayType/model.ts';
 import { parseWeeklyMemos } from '../diary/weeklyMemo.ts';
 import { writingPrefix } from '../workout/memoDraft.ts';
@@ -16,10 +27,19 @@ import {
 import { checksKey, checksOf, exportSkin, fileOf, parseRoutine, replace, save, skinKey, skinPrefix, toggle } from '../skin/state.ts';
 
 import { recoveryAction } from './mcpRecovery.ts';
-import { diaryKey, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, weeklyMemoKey } from './records.ts';
+import { diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, weeklyMemoKey } from './records.ts';
+
+// Node loads one isolated module per simulated device or restart.
+const loadStorage = (query: string): Promise<typeof import('./storage.ts')> => import('./storage.ts?' + query);
 
 function memoryDevices() {
   return registerHooks({ resolve(specifier, context, next) {
+    if (specifier === '../workout/program/replica.ts' && new URL(context.parentURL!).searchParams.has('noPrograms')) {
+      const url = next(specifier, context).url;
+      const code = 'import { programPages as p } from "' + url + '"; export * from "' + url
+        + '"; export const programPages = {...p, matches: () => false};';
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
+    }
     if (specifier === '../workout/state.ts' && new URL(context.parentURL!).searchParams.has('legacy')) {
       const url = next(specifier, context).url;
       const code = 'import { workoutPages as p } from "' + url + '"; export * from "' + url
@@ -396,7 +416,7 @@ test('corrupt shadow/base JSON and missing record chunks never block bindRecords
     backing.set('account-sync/local/user-corrupt/' + diaryKey, '~dayframe-record-parts:2');
     backing.set('record-parts/account-sync/local/user-corrupt/' + diaryKey + '/0', '"part-only"');
 
-    const storage = await import('./storage.ts?corrupt-test=1') as typeof import('./storage.ts');
+    const storage = await loadStorage('corrupt-test=1');
     // Must not throw or lock the user out of sign-in.
     await storage.bindRecords('user-corrupt', null);
 
@@ -654,16 +674,209 @@ test('workout · private drafts survive restart, independent devices, legacy rou
   } finally { hooks.deregister(); }
 });
 
+test('program · regular sessions and their metadata are durable in one batch through a failed write or lost reply', async () => {
+  const hooks = memoryDevices();
+  try {
+    const owner = 'synth', start = Date.UTC(2026, 0, 1);
+    const device = 'duet';
+    const phone = await loadStorage('device=' + device);
+    const { recordDisk }: typeof import('./disk.ts') = await import('./disk.ts?device=' + device);
+    await phone.bindRecords(owner, owner);
+    const draft = openDraft(null, true, [], start);
+    const set = { ...lift(), done: true, reps: '7', kg: '2' };
+    draft.blocks = [[{ name: '별 잇기', id: 'ex', sets: [set], memo: '도착' }]];
+    const live: ProgramDraft = { draft, version: 1, date: '2026-01-01', exercises: [{
+      id: 'ex', groups: [{ id: 'x', kind: 'backoff', reps: 7, sets: 1, targetRpe: 6.5 }],
+      sets: [{ id: set.id, groupId: 'x', actualRpe: 7.5 }],
+    }] };
+    const active = await phone.accessWorkoutPair(owner, pair => saveRegularDraft(pair, live));
+    assert.deepEqual(regularDraft(active), live);
+    const backup = exportPrograms(active.programs);
+    assert.deepEqual(regularDraft(restoreProgramBackup({ programs: new Map(), workouts: new Map() }, backup)), live);
+    const changed = structuredClone(draft);
+    changed.blocks[0][0].sets[0].kg = '3';
+    assert.throws(() => regularDraft({ ...active, workouts: saveLive(active.workouts, changed, draft.id) }), /changed/);
+    assert.equal(programDraft(active.programs)?.exercises[0].sets[0].actualRpe, 7.5);
+    const multiSet = recordDisk.multiSet;
+    for (const commit of [false, true]) {
+      let calls = 0;
+      recordDisk.multiSet = async (pairs: [string, string][]) => {
+        calls++;
+        assert.deepEqual(pairs.map(([key]) => key).sort(), [
+          workoutPrefix(owner) + liveKey, workoutPrefix(owner) + monthKey(start),
+          programDiskPrefix(owner) + liveKey, programDiskPrefix(owner) + logKey(start, 0, true),
+        ].sort());
+        if (commit) await multiSet(pairs);
+        throw new Error('interruption');
+      };
+      await assert.rejects(phone.accessWorkoutPair(owner, pair => finishRegular(pair, draft.id, false, start + 100)), /interruption/);
+      recordDisk.multiSet = multiSet;
+      assert.equal(calls, 1);
+      const recovered = await phone.accessWorkoutPair(owner);
+      if (!commit) {
+        assert.deepEqual(regularDraft(recovered), live);
+        assert.equal(history(recovered.workouts).length, 0);
+        assert.equal(recovered.programs.size, 1);
+      }
+    }
+    await phone.detachRecords(owner);
+    const restart = await loadStorage('device=duet&restart=1');
+    await restart.bindRecords(owner, owner);
+    const after = await restart.accessWorkoutPair(owner);
+    assert.equal(regularDraft(after), null);
+    assert.equal(liveOf(after.workouts), null);
+    const [log] = history(after.workouts);
+    assert.deepEqual(log.blocks[0][0][1], [['2', '7', 90, true]]);
+    assert.equal(extraFor(after.programs, log)!.blocks[0][0].sets[0].actualRpe, 7.5);
+    assert.equal(regularDraft(restoreProgramBackup(after, backup)), null);
+  } finally { hooks.deregister(); }
+});
+
+test('program · private restart, concurrent offline finishes, CAS, opaque downgrade, account switch and erase', async () => {
+  const hooks = memoryDevices();
+  try {
+    const owner = 'constellation', date = '2026-02-01', start = Date.parse(date);
+    const device = async (name: string) => {
+      const api: typeof import('./storage.ts') = await import('./storage.ts?device=' + name);
+      await api.bindRecords(owner, owner);
+      return api;
+    };
+    const a = await device('north'), b = await device('south');
+    const rows = new Map(), batches: string[][] = [];
+    const exchange: Parameters<typeof a.exchangeRecords>[1] = async (known, changes) => {
+      assert.ok(!(liveKey in known));
+      if (changes.length) batches.push(changes.map(c => c.key));
+      for (const c of changes) {
+        assert.notEqual(c.key, liveKey);
+        if (c.key.startsWith('dayframe-wp-')) assert.equal(typeof c.value, 'string');
+        const revision = rows.get(c.key)?.revision ?? 0;
+        if (c.revision === revision) rows.set(c.key, { record_key: c.key, revision: revision + 1, payload: c.value });
+      }
+      return [...rows.values()].filter(v => v.revision !== known[v.record_key]).slice(0, 48);
+    };
+    async function drain(d: typeof a) {
+      for (let n = 0; n < 12; n++) if (!await d.exchangeRecords(owner, exchange)) return;
+      assert.fail('program exchange did not settle');
+    }
+    const template: ProgramTemplate = { id: 'o', name: '달빛', version: 1, importedAt: start,
+      days: Array.from({ length: 48 }, (_, i) => ({
+        ...{ block: Math.floor(i / 16) + 1, week: Math.floor(i / 4) % 4 + 1, day: i % 4 + 1 } as DayRef, optional: false,
+        items: [{ type: 'note', id: 'n' + i, text: '별'.repeat(1200) + i }],
+      })),
+    };
+    const begin = (): ProgramDraft => {
+      const draft = openDraft(null, true, [], start);
+      const set = { ...lift(), done: true };
+      draft.blocks = [[{ id: 'ex', name: '별 꿰기', memo: '동그랗게', sets: [set] }]];
+      return { version: 1, draft, date, program: { id: 'o', day: { block: 1, week: 1, day: 1 }, expectedCursorId: 'cursor' },
+        exercises: [{ id: 'ex', groups: [{ id: 'g', kind: 'work', sets: 1, reps: 2, targetRpe: 4 }],
+          sets: [{ id: set.id, groupId: 'g', actualRpe: 3.5 }] }],
+      };
+    };
+    const left = begin(), right = begin(), reading = { id: 'ready', date, sleep: 6 as const };
+    await a.accessPrograms(owner, book => saveProgramDraft(addProgram(book, {
+      template, readiness: [reading], maxima: [],
+    }, 'cursor'), left));
+    await drain(a);
+    assert.ok(batches.findIndex(keys => keys.includes(templateKey('o'))) < batches.findIndex(keys => keys.includes(indexKey)));
+    await drain(b);
+    assert.equal(programDraft(await b.accessPrograms(owner)), null);
+    await a.detachRecords(owner);
+    const restart = await device('north&restart=1');
+    assert.deepEqual(programDraft(await restart.accessPrograms(owner)), left);
+    await b.accessPrograms(owner, book => saveProgramDraft(book, right));
+    await restart.accessPrograms(owner, book => finishProgram(saveReadiness(book, { ...reading, sleep: 7 }, reading),
+      left.draft.id, start + 100));
+    await b.accessPrograms(owner, book => finishProgram(saveReadiness(book, { ...reading, stress: 2 }, reading),
+      right.draft.id, start + 200));
+    await drain(restart);
+    await drain(b);
+    await drain(restart);
+    const synced = await restart.accessPrograms(owner);
+    const select = createProgramHistorySelector();
+    assert.equal(select(synced).length, 2);
+    assert.equal(select(synced)[0].blocks[0][0].sets[0].actualRpe, 3.5);
+    assert.equal(programIndex(synced).progress[0].next?.day, 2);
+    assert.equal(programIndex(synced).otherProgress, undefined);
+    assert.deepEqual(readinessOf(synced, date), [{ ...reading, sleep: 7, stress: 2 }]);
+    assert.deepEqual(exportPrograms(synced), exportPrograms(await b.accessPrograms(owner)));
+    assert.ok(rows.has(logKey(start)));
+    const legacy = await device('returning&noPrograms=1');
+    const before = structuredClone(rows);
+    await drain(legacy);
+    assert.equal((await legacy.accessPrograms(owner)).size, 0);
+    await legacy.recordStorage.setItem(diaryKey, JSON.stringify({ [date]: { content: '별' } }));
+    await drain(legacy);
+    for (const [key, row] of before) assert.deepEqual(rows.get(key), row);
+    await legacy.detachRecords(owner);
+    const upgrade = await device('returning');
+    await drain(upgrade);
+    assert.deepEqual(exportPrograms(await upgrade.accessPrograms(owner)), exportPrograms(synced));
+    await upgrade.detachRecords(owner);
+    await upgrade.bindRecords('second', null);
+    await assert.rejects(upgrade.accessPrograms(owner, book => saveProgramDraft(book, left)));
+    assert.equal((await upgrade.accessPrograms('second')).size, 0);
+    await upgrade.eraseWorkouts(owner);
+    assert.equal(await upgrade.recordStorage.getItem(programDiskPrefix(owner) + templateKey('o')), null);
+    assert.equal(await upgrade.recordStorage.getItem('account-sync/base/' + owner + '/' + indexKey), null);
+  } finally { hooks.deregister(); }
+});
+
+test('program · lost ACK, edit during exchange, future page isolation and resuming protected revisions', async () => {
+  const hooks = memoryDevices();
+  try {
+    const owner = 'eclipse', date = '2026-01-04';
+    const phone = await loadStorage('device=spark');
+    await phone.bindRecords(owner, owner);
+    const a = { id: 'a', date, benchKg: 1 }, b = { ...a, benchKg: 2 }, c = { ...a, benchKg: 3 };
+    await phone.accessPrograms(owner, book => saveMax(book, a));
+    let accepted: Json = null;
+    await assert.rejects(phone.exchangeRecords(owner, async (_, changes) => {
+      accepted = changes.find(change => change.key === maxKey)!.value;
+      await phone.accessPrograms(owner, book => saveMax(book, b, a));
+      throw new Error('lost');
+    }));
+    await phone.detachRecords(owner);
+    const restart = await loadStorage('device=spark&restart=1');
+    await restart.bindRecords(owner, owner);
+    await restart.exchangeRecords(owner, async () => [{ record_key: maxKey, revision: 1, payload: accepted }]);
+    assert.deepEqual(maximaOf(await restart.accessPrograms(owner)), [b]);
+    const reading = { id: 'r', date, sleep: 4 as const };
+    await restart.accessPrograms(owner, book => saveReadiness(book, reading));
+    await restart.exchangeRecords(owner, async (_, changes) => {
+      await restart.accessPrograms(owner, book => saveMax(book, c, b));
+      return [
+        { record_key: maxKey, revision: 2, payload: changes.find(row => row.key === maxKey)!.value },
+        { record_key: readinessKey(date), revision: 2, payload: '{"version":9}' },
+      ];
+    });
+    assert.deepEqual(maximaOf(await restart.accessPrograms(owner)), [c]);
+    await assert.rejects(restart.accessPrograms(owner, book => saveReadiness(book, null, reading)));
+    await restart.exchangeRecords(owner, async (known, changes) => {
+      assert.equal(known[readinessKey(date)], 2);
+      assert.ok(!changes.some(row => row.key === readinessKey(date)));
+      return [
+        { record_key: maxKey, revision: 3, payload: changes.find(row => row.key === maxKey)!.value },
+        { record_key: readinessKey(date), revision: 3, payload: JSON.stringify({ version: 1, rows: [reading] }) },
+      ];
+    });
+    const durable = await restart.accessPrograms(owner);
+    assert.deepEqual(readinessOf(durable, date), [reading]);
+    assert.equal(durable.get(readinessKey(date))?.pending, undefined);
+    assert.equal(durable.get(maxKey)?.pending, undefined);
+  } finally { hooks.deregister(); }
+});
+
 test('day recovery remains an opaque mirror with v1 calendar, habit and weekly memo data', async () => {
   const hooks = memoryDevices();
   try {
-    const phone: typeof import('./storage.ts') = await import('./storage.ts?device=dayRecovery');
+    const phone = await loadStorage('device=dayRecovery');
     await phone.bindRecords('owner', 'owner');
     const initial = [undefined, { revision: 1, payload: { h: { days: 'work' } } }, undefined];
     const { updates } = dayTransaction(initial, [], [{ source: 'work', target: 'rest' }]);
     const date = '2026-12-12';
     const memo = memoChange(date, { content: 'A' }, 'B');
-    const rows = updates.map(u => ({ record_key: u.key, revision: u.revision + 1, payload: u.value }));
+    const rows = updates.map(u => ({ record_key: u.key, revision: u.revision + 1, payload: JSON.parse(JSON.stringify(u.value)) }));
     await phone.exchangeRecords('owner', async () => [
       ...rows, { record_key: memo.key, revision: 2, payload: memo.value },
     ]);
@@ -708,7 +921,7 @@ test('offline phone edits survive an assistant save, merge and restart without s
     assert.throws(() => phone.syncedRows('owner', [memo.key]), /Unsynced/);
     assert.throws(() => phone.syncedRows('owner', dayKeys), /Unsynced/);
     await phone.exchangeRecords('owner', async () => [
-      ...tx.updates.map(u => ({ record_key: u.key, revision: u.revision + 1, payload: u.value })),
+      ...tx.updates.map(u => ({ record_key: u.key, revision: u.revision + 1, payload: JSON.parse(JSON.stringify(u.value)) })),
       { record_key: memo.key, revision: 2, payload: memo.value },
     ]);
     // Simulate process death with no detach or outstanding UI state.
@@ -731,7 +944,7 @@ test('offline phone edits survive an assistant save, merge and restart without s
 test('MCP restore uses separate opaque slots and ignores malformed or consumed snapshots', async () => {
   const hooks = memoryDevices();
   try {
-    const phone: typeof import('./storage.ts') = await import('./storage.ts?device=mcpRecovery');
+    const phone = await loadStorage('device=mcpRecovery');
     await phone.bindRecords('owner', 'owner');
     const tasks = 'dayframe-overdue-previous-v1';
     const log = 'dayframe-cleared-previous-v1';

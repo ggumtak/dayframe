@@ -2,7 +2,9 @@ import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucke
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
 import { growthPages } from '../growth/state.ts';
-import { liveKey, workoutPages } from '../workout/state.ts';
+import { clearFinishedJournal, liveKey, workoutPages } from '../workout/state.ts';
+import { canSendProgramPage, programLiveKey, programPages } from '../workout/program/replica.ts';
+import type { WorkoutPair } from '../workout/program/regular.ts';
 import { createWritingJournal, writingPrefix } from '../workout/memoDraft.ts';
 import { skinPages } from '../skin/state.ts';
 
@@ -132,7 +134,8 @@ export function accessBucket(owner: string, change?: (before: BucketState) => Bu
 
 // Separate account-local books share the disk queue, exchange and retry machinery.
 // Quarantine a newer book independently so other features continue to sync.
-function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, deviceOnly?: string) {
+function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, deviceOnly?: string,
+  independentPage?: (key: string, book: Book<P>, blocked?: ReadonlySet<string>) => boolean) {
   const { prefixFor, matches, loadBook, writeBook, duringExchange, receivePages, readPage } = pages;
   type State = {
     book?: Book<P>;
@@ -156,7 +159,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
   function snapshot(owner: string) {
     const r = replica;
     const state = r && get(r);
-    return !owner || r?.id !== owner || !state ? undefined : state.erased || state.blocked?.size ? null : state.book;
+    return !owner || r?.id !== owner || !state ? undefined : state.erased || (!independentPage && state.blocked?.size) ? null : state.book;
   }
 
   // A re-read of a bad remote row must never make it writable in the interim.
@@ -197,10 +200,11 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
         state.blocked = blocked;
         publish(prefixFor(owner), null);
       }
-      if (state.blocked?.size) throw new Error('Record unavailable');
+      if (!independentPage && state.blocked?.size) throw new Error('Record unavailable');
       const before = state.book;
       const next = change ? duringExchange(before, change(before), state.sent) : before;
       if (before !== next) {
+        for (const key of state.blocked ?? []) if (before.get(key) !== next.get(key)) throw new Error('Record unavailable');
         await persist(r, before, next);
         if (replica !== r || state.erased) throw new Error('Record account changed');
         if (!deviceOnly || [...next].some(([k, v]) => k !== deviceOnly && before.get(k) !== v)) edits.forEach(fn => fn());
@@ -243,13 +247,18 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
     }
   }
 
+  function sendable(state: State, key: string) {
+    if (!state.book || state.needsRead || key === deviceOnly || state.blocked?.has(key)) return false;
+    return independentPage ? independentPage(key, state.book, state.blocked) : !state.blocked?.size;
+  }
+
   function collect(r: Replica, changes: Change[], known: Record<string, number>) {
     const state = get(r);
     state.sent.clear();
     for (const [key, { revision, pending }] of state.book ?? []) {
       if (key === deviceOnly) continue;
       if (revision && !state.blocked?.has(key)) known[key] = revision;
-      if (!pending || state.needsRead || state.blocked?.size || changes.length >= CHANGE_BATCH) continue;
+      if (!pending || changes.length >= CHANGE_BATCH || !sendable(state, key)) continue;
       const change = { key, revision, value: pending };
       changes.push(change);
       state.sent.set(key, change);
@@ -258,7 +267,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
 
   function pending(r: Replica) {
     const state = get(r);
-    return state.book && !state.needsRead && !state.blocked?.size && [...state.book].some(([key, row]) => key !== deviceOnly && row.pending);
+    return state.book && [...state.book].some(([key, row]) => row.pending && sendable(state, key));
   }
 
   async function receive(r: Replica, rows: Row[]) {
@@ -284,8 +293,8 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
         }
       }
       if (state.book) {
+        const next = receivePages(state.book, valid, state.sent, blocked);
         const changed = blocked.size !== state.blocked?.size || [...blocked].some(key => !state.blocked?.has(key));
-        const next = receivePages(state.book, valid, state.sent);
         await persist(r, state.book, next, changed ? blocked : undefined);
         if (replica === r && !state.erased) {
           state.book = next;
@@ -301,15 +310,53 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
     }
   }
 
-  return { snapshot, access, retry, erase, prepare, collect, pending, receive, matches, prefixFor };
+  return { snapshot, access, retry, erase, prepare, collect, pending, receive, matches, prefixFor, get };
 }
 
 const growth = scopedStore(growthPages);
 const skin = scopedStore(skinPages);
 // Commit the device draft and archive together. Never send or acknowledge the draft.
 const workouts = scopedStore(workoutPages, liveKey);
-const books = [growth, skin, workouts];
+const programs = scopedStore(programPages, programLiveKey, canSendProgramPage);
+const books = [growth, skin, workouts, programs];
+export const { snapshot: programSnapshot, access: accessPrograms, retry: retryPrograms } = programs;
 export const { snapshot: workoutSnapshot, access: accessWorkouts, retry: retryWorkouts } = workouts;
+
+// Only ordinary workouts with annotations span two namespaces. Commit their
+// exact v1 record and its separate metadata in a single disk transaction.
+// The usual workout and program-only edit paths remain independent.
+export async function accessWorkoutPair(owner: string, change?: (current: WorkoutPair) => WorkoutPair): Promise<WorkoutPair> {
+  const r = replica;
+  const [v1, extra] = await Promise.all([accessWorkouts(owner), accessPrograms(owner)]);
+  if (!r || r !== replica || r.id !== owner) throw new Error('Record account changed');
+  if (!change) return { workouts: v1, programs: extra };
+  return ordered(async () => {
+    const w = workouts.get(r), p = programs.get(r);
+    const before = workoutSnapshot(owner), prior = programSnapshot(owner);
+    if (replica !== r || !before || !prior || w.needsRead || p.needsRead) throw new Error('Record unavailable');
+    const value = change({ workouts: before, programs: prior });
+    const next = workoutPages.duringExchange(before, value.workouts, w.sent);
+    const metadata = programPages.duringExchange(prior, value.programs, p.sent);
+    for (const key of p.blocked ?? []) if (prior.get(key) !== metadata.get(key)) throw new Error('Record unavailable');
+    const writes = [...workoutPages.writes(owner, before, next), ...programPages.writes(owner, prior, metadata)];
+    if (writes.length) {
+      try { await recordDisk.multiSet(writes); }
+      catch (error) {
+        w.needsRead = p.needsRead = true;
+        throw error;
+      }
+      await clearFinishedJournal(owner, recordDisk, before, next);
+      if (r !== replica || w.erased || p.erased) throw new Error('Record account changed');
+      w.book = next;
+      p.book = metadata;
+      if (before !== next) publish(workoutPages.prefixFor(owner), null);
+      if (prior !== metadata) publish(programPages.prefixFor(owner), null);
+      if ([...next].some(([key, row]) => key !== liveKey && before.get(key) !== row) ||
+        [...metadata].some(([key, row]) => key !== programLiveKey && prior.get(key) !== row)) edits.forEach(fn => fn());
+    }
+    return { workouts: next, programs: metadata };
+  });
+}
 
 // Share the account guard and write ordering with finish, discard and
 // explicit device erasure. Never publish a keystroke or enqueue it for sync.
@@ -324,7 +371,7 @@ export function workoutJournal(owner: string) {
 }
 
 export async function eraseWorkouts(owner: string) {
-  await workouts.erase(owner);
+  await Promise.all([workouts.erase(owner), programs.erase(owner)]);
   await ordered(async () => {
     const prefix = writingPrefix(owner);
     const keys = (await recordDisk.getAllKeys()).filter(k => k.startsWith(prefix) || k.startsWith('record-parts/' + prefix));
