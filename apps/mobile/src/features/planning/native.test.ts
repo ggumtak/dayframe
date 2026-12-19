@@ -5,6 +5,7 @@ import { after, beforeEach, test } from 'node:test';
 import { Temporal } from '@js-temporal/polyfill';
 
 import type { NativePlanning } from '../../../modules/focus-app-guard/planning.ts';
+import { planningReviewRuleName } from './copy.ts';
 
 import { changePlanning, planningDay, planningWindow, type PlanningBook, type PlanningDay } from './state.ts';
 
@@ -55,7 +56,7 @@ function reply() {
 }
 
 const native: NativePlanning = {
-  capability: () => 1,
+  capability: () => 2,
   async sync(raw) {
     snapshot = JSON.parse(raw);
     calls.push('sync');
@@ -89,7 +90,7 @@ const today = () => planningWindow(Temporal.Now.zonedDateTimeISO(deviceTimeZone(
 
 test('old APK, web and partial or incompatible planning modules keep local completion safe', async () => {
   const { finishPlanning, syncPlanning } = await import('./native.ts');
-  for (const mod of [null, {}, { capability: () => 1 }, { ...native, capability: () => 2 }]) {
+  for (const mod of [null, {}, { capability: () => 2 }, { ...native, capability: () => 1 }, { ...native, capability: () => 3 }]) {
     lookup = () => mod;
     assert.equal(await syncPlanning(owner), null);
   }
@@ -97,6 +98,34 @@ test('old APK, web and partial or incompatible planning modules keep local compl
   assert.equal(await finishPlanning(owner, today(), 'done'), null);
   assert.equal(planningDay(book, today())?.status, 'done');
   assert.deepEqual(calls, ['disk']);
+});
+
+test('only an open or quiet enrollment requests a foreground start for a pending day', async () => {
+  const { syncPlanning } = await import('./native.ts');
+  await syncPlanning(owner);
+  assert.equal(snapshot.requestStart, false);
+  await syncPlanning(owner, 'boot');
+  assert.equal(snapshot.requestStart, false);
+  await syncPlanning(owner, undefined, true);
+  assert.equal(snapshot.requestStart, true);
+  assert.equal(snapshot.ruleName, planningReviewRuleName);
+  assert.equal('consent' in snapshot, false);
+  await syncPlanning(owner, 'quiet');
+  assert.equal(snapshot.requestStart, true);
+  book = changePlanning(book, { quietUntilDone: false });
+  await syncPlanning(owner, undefined, true);
+  assert.equal(snapshot.requestStart, false);
+  book = changePlanning(book, { enabled: false, quietUntilDone: true });
+  await syncPlanning(owner, undefined, true);
+  assert.equal(snapshot.requestStart, false);
+});
+
+test('opening after completion reports settled and never asks to start again', async () => {
+  const { finishPlanning, syncPlanning } = await import('./native.ts');
+  await finishPlanning(owner, today(), 'done');
+  await syncPlanning(owner, undefined, true);
+  assert.equal(snapshot.settled, true);
+  assert.equal(snapshot.requestStart, false);
 });
 
 test('a downloaded setting never implies device enrollment, and a settled day is mirrored', async () => {
@@ -113,7 +142,8 @@ test('a downloaded setting never implies device enrollment, and a settled day is
   await syncPlanning(owner, 'boot');
   assert.equal(snapshot.consent, 'boot');
   await finishPlanning(owner, today(), 'skipped');
-  await syncPlanning(owner);
+  await syncPlanning(owner, undefined, true);
+  assert.equal(snapshot.requestStart, false);
   assert.equal(snapshot.settled, true);
   assert.equal('consent' in snapshot, false);
   assert.equal(planningDay(book, today())?.status, 'skipped');
@@ -160,5 +190,6 @@ test('only day boundary changes refresh the device and the listener detaches wit
   await detachPlanning(owner);
   assert.equal(preferences.size, 0);
   assert.equal(snapshot.hour, 2);
+  assert.equal(snapshot.requestStart, false);
   assert.deepEqual(calls, ['sync', 'owner detach']);
 });

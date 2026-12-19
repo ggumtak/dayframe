@@ -11,7 +11,7 @@ class PlanningModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("DayframePlanning")
-    Function("capability") { 1 }
+    Function("capability") { 2 }
     AsyncFunction("sync") { snapshot: String -> PlanningController.sync(app, snapshot) }
     AsyncFunction("finish") { owner: String, date: String, outcome: String, at: String ->
       PlanningController.finish(app, owner, date, outcome, at)

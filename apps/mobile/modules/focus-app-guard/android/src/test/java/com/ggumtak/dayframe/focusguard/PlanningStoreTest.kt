@@ -34,6 +34,24 @@ class PlanningStoreTest {
     assertNull(open().lastBoot)
   }
 
+  @Test fun authorizedDateSurvivesSameOwnerSyncOnlyWhileEnrolled() {
+    fun config(owner: String, enabled: Boolean = true) = JSONObject().put("owner", owner)
+      .put("quietEnrolled", enabled).put("quiet", true)
+    val first = open()
+    first.config = config("a").put("authorizedDate", day)
+    first.quiet = PlanningQuiet(active = lease.copy(needsResume = true))
+    first.commit()
+    val loaded = open()
+    assertTrue(loaded.quiet.active!!.needsResume)
+    loaded.config = config("a")
+    assertEquals(day, loaded.config!!.getString("authorizedDate"))
+    loaded.config = config("b")
+    assertFalse(loaded.config!!.has("authorizedDate"))
+    loaded.config = config("a").put("authorizedDate", day)
+    loaded.config = config("a", false)
+    assertFalse(loaded.config!!.has("authorizedDate"))
+  }
+
   @Test fun processDeathBetweenOutcomeAndFalsePreservesBothTheClaimAndSuppression() {
     val first = open()
     first.quiet = PlanningQuiet(ruleId = "mine", active = lease).suppress(day)

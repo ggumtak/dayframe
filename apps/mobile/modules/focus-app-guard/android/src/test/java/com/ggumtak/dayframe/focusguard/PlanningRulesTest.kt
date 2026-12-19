@@ -14,7 +14,6 @@ class PlanningRulesTest {
 
   private class Fake : PlanningDevice {
     var state = PlanningQuiet()
-    var startWorks = true
     var endWorks = true
     var granted = true
     var otherDnd = false
@@ -22,7 +21,7 @@ class PlanningRulesTest {
     var allowActivation = true
     var allowRelease = true
     var writesWork = true
-    var wall: Long? = null
+    var legacyStart = true
     var alarm: PlanningLease? = null
     val events = mutableListOf<String>()
     override fun save(state: PlanningQuiet) {
@@ -30,10 +29,7 @@ class PlanningRulesTest {
       this.state = state
       events += "save"
     }
-    override fun startAt(wallTime: Long?): Boolean {
-      wall = wallTime
-      return startWorks
-    }
+    override fun cancelStart() { legacyStart = false }
     override fun endAt(lease: PlanningLease): Boolean {
       events += "schedule"
       if (endWorks) alarm = lease
@@ -58,7 +54,64 @@ class PlanningRulesTest {
   private fun step(
     wall: Long = now, uptime: Long = time, boot: Int = 3, wanted: Boolean = true,
     token: String? = null, filter: Boolean = false, window: PlanningWindow = today,
-  ) = PlanningCycle(os).reconcile(os.state, wanted, window, wall, uptime, boot, token, filter)
+    foreground: Boolean = true,
+  ) = PlanningCycle(os).reconcile(os.state, wanted, window, wall, uptime, boot, token, filter) { foreground }
+
+  @Test fun onlyARealOpeningTodayOrForegroundEnrollmentCanApproveTheOwner() {
+    val opened = PlanningOpening(today.start - 1)
+    assertFalse(opened.approve("a", today, requested = true, enrolling = false))
+    assertFalse(opened.approve("a", today, requested = false, enrolling = true))
+    assertTrue(opened.approve("a", today, requested = true, enrolling = true))
+    assertTrue(opened.approved("a", today.date))
+    assertFalse(opened.approved("b", today.date))
+    assertFalse(opened.approved("a", "2026-12-20"))
+    val resumed = PlanningOpening(now)
+    assertFalse(resumed.approved("a", today.date))
+    assertFalse(resumed.approve("a", today, requested = false, enrolling = false))
+    assertTrue(resumed.approve("a", today, requested = true, enrolling = false))
+  }
+
+  @Test fun overnightAndRebootBeforeOpeningCannotStartEvenOnAFilterChange() {
+    assertEquals(PlanningStatus.OFF, step(foreground = false))
+    assertFalse(os.legacyStart)
+    assertEquals(PlanningStatus.OFF, step(boot = 4, foreground = false))
+    assertEquals(PlanningStatus.OFF, step(boot = 4, filter = true, foreground = false))
+    assertTrue(os.events.isEmpty())
+    assertNull(os.alarm)
+    assertEquals(PlanningStatus.ACTIVE, step(boot = 4))
+  }
+
+  @Test fun backgroundReconcilesAnAuthorizedLeaseAndEndSuppressesRepeatedOpens() {
+    step()
+    val original = os.alarm!!
+    assertEquals(PlanningStatus.ACTIVE, step(foreground = false))
+    assertEquals(PlanningStatus.ACTIVE, step())
+    assertEquals(original, os.alarm)
+    assertEquals(PlanningStatus.RELEASED, step(token = original.token, foreground = false))
+    assertEquals(PlanningStatus.RELEASED, step())
+    assertNull(os.alarm)
+    assertEquals(1, os.events.count { it == "on" })
+    assertEquals(1, os.events.count { it == "off" })
+  }
+
+  @Test fun sleepingThroughRolloverReleasesTheOldLeaseWithoutStartingAnother() {
+    step()
+    val next = PlanningWindow.at(today.next, seoul, 4, 720)
+    assertEquals(PlanningStatus.OFF, step(wall = today.next, window = next, foreground = false))
+    assertNull(os.alarm)
+    assertEquals(today.date, os.state.releasedThrough)
+    assertEquals(1, os.events.count { it == "on" })
+    assertEquals(PlanningStatus.ACTIVE, step(wall = today.next, window = next))
+  }
+
+  @Test fun losingForegroundDuringAlarmSetupCannotMuteOrSuppressALaterResume() {
+    var checks = 0
+    assertEquals(PlanningStatus.OFF, PlanningCycle(os).reconcile(os.state, true, today, now, time, 3) { ++checks == 1 })
+    assertNull(os.state.active)
+    assertNull(os.alarm)
+    assertFalse(os.events.contains("on"))
+    assertEquals(PlanningStatus.ACTIVE, step())
+  }
 
   @Test fun optInAndDuplicateBootNeverOpen() {
     fun action(old: Int?, new: Int?, enabled: Boolean = true) =
@@ -114,9 +167,6 @@ class PlanningRulesTest {
     os.valid = false
     assertEquals(PlanningStatus.RULE_UNAVAILABLE, step())
     os.valid = true
-    os.startWorks = false
-    assertEquals(PlanningStatus.NO_ALARM, step())
-    os.startWorks = true
     os.endWorks = false
     assertEquals(PlanningStatus.NO_ALARM, step())
     assertFalse(os.events.contains("on"))
@@ -126,7 +176,7 @@ class PlanningRulesTest {
   @Test fun durableClaimAndEndBeforeActivationAndNoDuplicateTrue() {
     assertEquals(PlanningStatus.ACTIVE, step())
     assertEquals(listOf("save", "schedule", "save", "on"), os.events)
-    assertEquals(today.next, os.wall)
+    assertFalse(os.legacyStart)
     assertEquals(time + 3 * hour, os.alarm?.elapsed)
     step()
     assertEquals(1, os.events.count { it == "on" })
@@ -137,6 +187,8 @@ class PlanningRulesTest {
     assertEquals(PlanningStatus.WAITING, step())
     assertTrue(os.events.isEmpty())
     os.otherDnd = false
+    assertEquals(PlanningStatus.OFF, step(filter = true, foreground = false))
+    assertTrue(os.events.isEmpty())
     assertEquals(PlanningStatus.ACTIVE, step(filter = true))
     os.otherDnd = true
     os.state = os.state.suppress(today.date)
@@ -176,7 +228,12 @@ class PlanningRulesTest {
   @Test fun rebootRebuildsOnlyRemainingTime() {
     step()
     os.alarm = null
+    assertEquals(PlanningStatus.OFF, step(wall = now + hour, uptime = 3000, boot = 4, foreground = false))
+    assertEquals(1, os.events.count { it == "on" })
+    assertTrue(os.state.active!!.needsResume)
+    assertNull(os.state.contributingId(now + hour, 3000, 4))
     assertEquals(PlanningStatus.ACTIVE, step(wall = now + hour, uptime = 3000, boot = 4))
+    assertEquals(2, os.events.count { it == "on" })
     assertEquals(3000 + 2 * hour, os.alarm?.elapsed)
     assertEquals(today.end, os.alarm?.deadline)
     assertEquals(PlanningStatus.OUTSIDE_WINDOW, step(wall = today.end, uptime = 4000, boot = 5))
@@ -220,7 +277,7 @@ class PlanningRulesTest {
     assertEquals(PlanningStatus.NO_ALARM, step())
     assertNull(os.alarm)
     assertEquals(PlanningStatus.OFF, step(wanted = false))
-    assertNull(os.wall)
+    assertFalse(os.legacyStart)
     assertEquals(1, os.events.count { it == "off" })
   }
 
@@ -268,7 +325,7 @@ class PlanningRulesTest {
     os.valid = false
     assertEquals(PlanningStatus.RULE_UNAVAILABLE, step())
     assertEquals(PlanningStatus.OFF, step(wanted = false))
-    assertNull(os.wall)
+    assertFalse(os.legacyStart)
     assertNull(os.alarm)
     os.valid = true
     assertEquals(PlanningStatus.RELEASED, step())

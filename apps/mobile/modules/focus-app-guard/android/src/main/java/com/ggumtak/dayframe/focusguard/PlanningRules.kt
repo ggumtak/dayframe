@@ -37,11 +37,26 @@ internal fun bootAction(
   else -> BootAction.OPEN
 }
 
+/** One actual Activity resume. Neither a saved authorization nor a broadcast can recreate it. */
+internal class PlanningOpening(private val at: Long) {
+  private var waiting: Pair<String, String>? = null
+
+  fun approve(owner: String, window: PlanningWindow, requested: Boolean, enrolling: Boolean): Boolean {
+    if (!requested || (!enrolling && !window.contains(at))) return false
+    waiting = owner to window.date
+    return true
+  }
+
+  fun approved(owner: String, date: String) = waiting == (owner to date)
+}
+
 /** The elapsed deadline prevents a wall-clock rollback extending quiet. Elapsed time resets at boot. */
 internal data class PlanningLease(
   val date: String, val deadline: Long, val elapsed: Long, val boot: Int?,
   // Correlation only, for an immutable alarm to a private receiver. No entropy dependency during boot.
   val token: String = "$date:$boot:${System.nanoTime()}",
+  // After reboot the alarm must be restored even if Android dropped the condition.
+  val needsResume: Boolean = false,
 )
 
 internal data class PlanningQuiet(
@@ -56,7 +71,7 @@ internal data class PlanningQuiet(
   fun contributingId(now: Long, elapsed: Long, boot: Int?): String? {
     val lease = active ?: return null
     return ruleId?.takeIf {
-      !releasePending && lease.date > releasedThrough && boot != null && lease.boot == boot &&
+      !releasePending && !lease.needsResume && lease.date > releasedThrough && boot != null && lease.boot == boot &&
         now < lease.deadline && elapsed < lease.elapsed
     }
   }
@@ -69,7 +84,7 @@ internal enum class PlanningStatus {
 /** All system calls are made while holding the controller's lock. A failed write must throw. */
 internal interface PlanningDevice {
   fun save(state: PlanningQuiet)
-  fun startAt(wallTime: Long?): Boolean
+  fun cancelStart()
   fun endAt(lease: PlanningLease): Boolean
   fun cancelEnd()
   fun allowed(): Boolean
@@ -98,9 +113,9 @@ internal class PlanningCycle(private val device: PlanningDevice) {
 
   fun reconcile(
     prior: PlanningQuiet, wanted: Boolean, window: PlanningWindow, now: Long, elapsed: Long, boot: Int?,
-    expiredToken: String? = null, filterChanged: Boolean = false,
+    expiredToken: String? = null, filterChanged: Boolean = false, canStart: () -> Boolean = { false },
   ): PlanningStatus {
-    val scheduled = device.startAt(if (wanted) window.next else null)
+    device.cancelStart()
     var state = prior
     val active = state.active
     val permitted = wanted && device.allowed()
@@ -108,8 +123,8 @@ internal class PlanningCycle(private val device: PlanningDevice) {
     val sameBoot = active != null && active.boot == boot
     if (active != null) {
       val expired = expiredToken == active.token || now >= active.deadline || (sameBoot && elapsed >= active.elapsed)
-      val overridden = filterChanged && sameBoot && permitted && device.dndOff()
-      if (expired || overridden || !scheduled || !permitted || !inWindow || active.date != window.date ||
+      val overridden = filterChanged && sameBoot && !active.needsResume && permitted && device.dndOff()
+      if (expired || overridden || !permitted || !inWindow || active.date != window.date ||
         state.releasePending || state.releasedThrough >= active.date) {
         state = release(state)
         if (state.releasePending) return PlanningStatus.RELEASE_PENDING
@@ -117,13 +132,12 @@ internal class PlanningCycle(private val device: PlanningDevice) {
     }
     if (!wanted) return PlanningStatus.OFF
     if (!permitted) return PlanningStatus.NO_ACCESS
-    if (!scheduled) return PlanningStatus.NO_ALARM
     if (!inWindow) return PlanningStatus.OUTSIDE_WINDOW
     if (state.releasedThrough >= window.date) return PlanningStatus.RELEASED
 
     val running = state.active
-    // Do not capture an existing manual/Sleep mode. The policy-granted filter-change
-    // broadcast lets a pending morning begin if that mode ends within the window.
+    // Only the current foreground opening can start, including after another mode ends.
+    if (running == null && !canStart()) return PlanningStatus.OFF
     if (running == null && !device.dndOff()) return PlanningStatus.WAITING
     val rule = device.resolveRule(state.ruleId)
     if (rule == null) {
@@ -138,7 +152,9 @@ internal class PlanningCycle(private val device: PlanningDevice) {
     // Reconciliation may shorten an active window, never lengthen it.
     val until = minOf(window.end, running?.deadline ?: Long.MAX_VALUE)
     val limit = minOf(elapsed + (until - now), if (sameBoot && running != null) running.elapsed else Long.MAX_VALUE)
-    val lease = running?.copy(deadline = until, elapsed = limit, boot = boot)
+    val restore = running != null && (running.needsResume || (!sameBoot && device.dndOff()))
+    val defer = restore && (!canStart() || !device.dndOff())
+    val lease = running?.copy(deadline = until, elapsed = limit, boot = boot, needsResume = defer)
       ?: PlanningLease(window.date, until, limit, boot)
     if (!device.endAt(lease)) {
       if (running != null && release(state).releasePending) return PlanningStatus.RELEASE_PENDING
@@ -148,8 +164,14 @@ internal class PlanningCycle(private val device: PlanningDevice) {
       state = state.copy(active = lease)
       device.save(state)
     }
-    // Never fight a manual snooze. A fresh boot loses the OS alarm and may lose the condition.
-    if (running == null || (!sameBoot && device.dndOff())) {
+    if (defer) return if (canStart()) PlanningStatus.WAITING else PlanningStatus.OFF
+    if (running == null || restore) {
+      // Recheck after disk and alarm I/O. Never assert TRUE on a background recovery.
+      if (!device.dndOff() || !canStart()) {
+        device.save(state.copy(active = if (restore) lease.copy(needsResume = true) else null))
+        if (!restore) device.cancelEnd()
+        return if (canStart()) PlanningStatus.WAITING else PlanningStatus.OFF
+      }
       if (!device.setActive(rule, true)) {
         if (release(state).releasePending) return PlanningStatus.RELEASE_PENDING
         return PlanningStatus.RULE_UNAVAILABLE

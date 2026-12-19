@@ -72,3 +72,7 @@ export const planningAiFinish = '오늘 계획 완료';
 export const planningAiDetail = (date: string) => `${date} 계획을 완료하고 Dayframe 방해 금지를 해제해요.`;
 export const planningAiDevice = '이 기기에서 처음 사용할 때는 설정에서 허용해 주세요.';
 export const planningKeywords = ['계획', '재시작', '첫 잠금 해제', '방해 금지', 'DND'];
+
+export const planningOpenQuietHint = '자동 해제 시각 전에 앱을 열면 오늘 계획을 마칠 때까지 방해 금지를 켜요. 직접 켠 방해 금지나 수면 모드는 그대로 둬요.';
+export const planningOpenWindowHint = (time: string) => `앱을 열지 않으면 켜지지 않아요. 자동 해제 시각은 하루 시작 시각(${time})에서 최대 12시간 뒤까지 정할 수 있어요.`;
+export const planningReviewRuleName = 'Dayframe · 계획 검토하기';

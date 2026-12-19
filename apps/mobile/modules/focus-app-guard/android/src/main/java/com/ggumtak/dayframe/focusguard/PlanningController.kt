@@ -14,6 +14,10 @@ import org.json.JSONObject
 
 /** The only writer of the non-backed-up snapshot. Receivers never need React, SQLite or the network. */
 internal object PlanningController {
+  // Lifecycle callbacks must not block on the controller lock. A pause immediately invalidates
+  // the opening, even while an asynchronous sync is arming its safety alarm.
+  @Volatile internal var opening: PlanningOpening? = null
+
   private fun boot(app: Context) = runCatching {
     Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT).takeIf { it >= 0 }
   }.getOrNull()
@@ -23,17 +27,23 @@ internal object PlanningController {
     now, ZoneId.systemDefault(), store.config?.getInt("hour") ?: 0, store.config?.getInt("cutoff") ?: 0,
   )
 
-  private fun reconcile(app: Context, store: PlanningStore, event: Intent? = null): PlanningStatus {
+  private fun reconcile(app: Context, store: PlanningStore, event: Intent? = null, request: PlanningOpening? = null): PlanningStatus {
     if (Build.VERSION.SDK_INT < 29) return PlanningStatus.OFF
     val now = System.currentTimeMillis()
     val config = store.config
     val wanted = config?.optBoolean("quietEnrolled") == true && config.getBoolean("quiet")
     if (!wanted && store.quiet.active == null && config == null) return PlanningStatus.OFF
     val token = if (event?.action == PlanningAlarms.END) event.getStringExtra(PlanningAlarms.TOKEN) else null
+    val filterChanged = event?.action == NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED
+    val foreground = if (filterChanged) opening else request
+    val window = window(store, now)
     return PlanningCycle(PlanningAlarms(app, store)).reconcile(
-      store.quiet, wanted, window(store, now), now, SystemClock.elapsedRealtime(), boot(app), token,
-      filterChanged = event?.action == NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED,
-    )
+      store.quiet, wanted, window, now, SystemClock.elapsedRealtime(), boot(app), token, filterChanged,
+    ) {
+      foreground != null && opening === foreground && BootLauncher.visible &&
+        config?.optString("authorizedDate") == window.date && foreground.approved(config.getString("owner"), window.date) &&
+        window.contains(System.currentTimeMillis())
+    }
   }
 
   private fun response(app: Context, store: PlanningStore, owner: String, status: PlanningStatus): String {
@@ -91,13 +101,25 @@ internal object PlanningController {
       store.quiet = store.quiet.copy(ruleId = null)
     }
     store.config = config
+    var request: PlanningOpening? = null
     if (Build.VERSION.SDK_INT >= 29) {
+      val foreground = opening
       val date = input.getString("date")
-      check(date == window(store, System.currentTimeMillis()).date)
-      if (input.getBoolean("settled")) store.quiet = store.quiet.suppress(date)
+      val now = System.currentTimeMillis()
+      val window = window(store, now)
+      check(date == window.date)
+      // Wait for a fresh signed-in snapshot. A later OTA can supply a habit log as settled
+      // and omit requestStart until its history is ready. Resume alone never assumes "unfinished".
+      if (input.getBoolean("settled")) {
+        store.quiet = store.quiet.suppress(date)
+      } else if (config.getBoolean("quietEnrolled") && config.getBoolean("quiet") && window.contains(now) && BootLauncher.visible &&
+        foreground?.approve(owner, window, input.optBoolean("requestStart"), consent == "quiet") == true) {
+        config.put("authorizedDate", date)
+        request = foreground
+      }
     }
     store.commit()
-    return response(app, store, owner, reconcile(app, store))
+    return response(app, store, owner, reconcile(app, store, request = request))
   }
 
   @Synchronized
@@ -145,7 +167,7 @@ internal object PlanningController {
     store.commit()
     if (outgoing) {
       val alarms = PlanningAlarms(app, store)
-      alarms.startAt(null)
+      alarms.cancelStart()
       reconcile(app, store)
     }
   }

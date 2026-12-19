@@ -6,7 +6,7 @@ import { onPreferenceChange } from '../settings/accountPreferences.ts';
 import { getPersonalPrefs } from '../settings/prefsStore.ts';
 import { accessPlanning, planningSnapshot } from '../sync/storage.ts';
 
-import { bootChannel, bootMessage, bootTitle, ruleName } from './copy.ts';
+import { bootChannel, bootMessage, bootTitle, planningReviewRuleName } from './copy.ts';
 import {
   defaultPlanning, planningDay, planningDayKey, planningSettings, planningWindow, readPlanningDay,
   recordPlanningDay, type PlanningDay,
@@ -58,7 +58,7 @@ async function apply(owner: string, mod: NativePlanning, raw: string, local?: Pl
 }
 
 /** Pass consent only for an explicit on-device action. A restored/synced setting cannot enroll a new phone. */
-export function syncPlanning(owner: string, consent?: PlanningConsent): Promise<PlanningDevice | null> {
+export function syncPlanning(owner: string, consent?: PlanningConsent, opened = false): Promise<PlanningDevice | null> {
   return ordered(async () => {
     const mod = nativePlanning();
     if (!mod) return null;
@@ -67,9 +67,11 @@ export function syncPlanning(owner: string, consent?: PlanningConsent): Promise<
     const { enabled, openOnBoot, quietUntilDone, cutoffMinutes } = book ? planningSettings(book) : defaultPlanning;
     const hour = getPersonalPrefs().dayStartHour;
     const date = today(hour, cutoffMinutes);
+    const settled = !!book && !!planningDay(book, date);
     const raw = await mod.sync(JSON.stringify({
       owner, consent, enabled, openOnBoot, quietUntilDone, cutoffMinutes, hour, date,
-      settled: !!book && !!planningDay(book, date), bootChannel, bootTitle, bootMessage, ruleName,
+      settled, requestStart: (opened || consent === 'quiet') && enabled && quietUntilDone && !settled,
+      bootChannel, bootTitle, bootMessage, ruleName: planningReviewRuleName,
     }));
     return apply(owner, mod, raw);
   });

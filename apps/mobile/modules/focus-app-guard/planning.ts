@@ -12,7 +12,7 @@ export interface NativePlanning {
 export function nativePlanning(): NativePlanning | null {
   try {
     const mod = requireOptionalNativeModule<NativePlanning>('DayframePlanning');
-    return mod?.capability?.() === 1 && typeof mod.sync === 'function' && typeof mod.finish === 'function' &&
+    return mod?.capability?.() === 2 && typeof mod.sync === 'function' && typeof mod.finish === 'function' &&
       typeof mod.acknowledge === 'function' && typeof mod.detach === 'function' ? mod : null;
   } catch {
     return null;

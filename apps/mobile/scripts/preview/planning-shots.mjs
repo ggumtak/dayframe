@@ -23,7 +23,7 @@ const device = (granted = true) => rpc + releases + `(() => {
   const response = () => JSON.stringify({ status: !allowed ? 'NO_ACCESS' : released ? 'RELEASED' : 'ACTIVE', pending: {},
     quietSupported: true, policyAccess: allowed, exactAlarms: true, overlay: allowed, bootEnrolled: true, quietEnrolled: true });
   window.ExpoDomWebView = { expoModulesProxy: { DayframePlanning: {
-    capability: () => 1, sync: async () => response(), acknowledge: async () => {}, detach: async () => {},
+    capability: () => 2, sync: async () => response(), acknowledge: async () => {}, detach: async () => {},
     finish: async (owner, date, outcome) => { released = true; window.planningResult = outcome; return response(); }
   } } };
 })();`;

@@ -15,7 +15,7 @@ internal class PlanningAlarms(private val app: Context, private val store: Plann
   private val manager = app.getSystemService(NotificationManager::class.java)
 
   companion object {
-    const val START = "com.ggumtak.dayframe.planning.START"
+    private const val START = "com.ggumtak.dayframe.planning.START"
     const val END = "com.ggumtak.dayframe.planning.END"
     const val TOKEN = "token"
     private const val REQ_START = 42601
@@ -31,25 +31,26 @@ internal class PlanningAlarms(private val app: Context, private val store: Plann
     alarms != null && (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms())
   }.getOrDefault(false)
 
-  private fun schedule(action: String, code: Int, type: Int, at: Long?, token: String? = null): Boolean = runCatching {
-    val service = alarms ?: return false
-    val intent = Intent(app, PlanningReceiver::class.java).setAction(action)
-    if (at == null) {
+  private fun cancel(action: String, code: Int) {
+    runCatching {
+      val intent = Intent(app, PlanningReceiver::class.java).setAction(action)
       PendingIntent.getBroadcast(app, code, intent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
-        ?.let { service.cancel(it) }
-    } else {
-      if (!exact()) return false
-      token?.let { intent.putExtra(TOKEN, it) }
-      val pending = PendingIntent.getBroadcast(app, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-      service.setExactAndAllowWhileIdle(type, at, pending)
+        ?.let { alarms?.cancel(it) }
     }
+  }
+
+  // Keep the old PendingIntent identity solely to retire alarms from earlier builds.
+  override fun cancelStart() = cancel(START, REQ_START)
+  override fun cancelEnd() = cancel(END, REQ_END)
+
+  override fun endAt(lease: PlanningLease): Boolean = runCatching {
+    val service = alarms ?: return false
+    if (!exact()) return false
+    val intent = Intent(app, PlanningReceiver::class.java).setAction(END).putExtra(TOKEN, lease.token)
+    val pending = PendingIntent.getBroadcast(app, REQ_END, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    service.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, lease.elapsed, pending)
     true
   }.getOrDefault(false)
-
-  override fun startAt(wallTime: Long?) = schedule(START, REQ_START, AlarmManager.RTC_WAKEUP, wallTime)
-  override fun endAt(lease: PlanningLease) =
-    schedule(END, REQ_END, AlarmManager.ELAPSED_REALTIME_WAKEUP, lease.elapsed, lease.token)
-  override fun cancelEnd() { schedule(END, REQ_END, AlarmManager.ELAPSED_REALTIME_WAKEUP, null) }
 
   override fun allowed() = runCatching {
     Build.VERSION.SDK_INT >= 29 && manager?.isNotificationPolicyAccessGranted == true

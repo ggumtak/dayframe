@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { clearReminders } from '@/features/reminders/notify';
 import { planningPrefix } from '@/features/planning/state';
@@ -79,19 +80,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!owner) return;
     let stopped = false;
     let stopClock: (() => void) | undefined;
-    const refresh = () => {
+    const refresh = (opened = false) => {
       const book = planningSnapshot(owner);
-      if (book === undefined || book?.size === 0) return;
+      if ((!opened && book === undefined) || book?.size === 0) return;
       void import('../features/planning/native').then(m => {
         if (stopped) return;
         stopClock ??= m.watchPlanningClock(owner);
-        return m.syncPlanning(owner);
+        return m.syncPlanning(owner, undefined, opened);
       }).catch(() => {});
     };
-    refresh();
-    const stopRecords = onRecordChange(planningPrefix(owner), refresh);
+    // Read the local day on cold and warm opens, even offline and on a non-Today startup tab.
+    refresh(true);
+    const app = AppState.addEventListener('change', state => { if (state === 'active') refresh(true); });
+    const stopRecords = onRecordChange(planningPrefix(owner), () => refresh());
     return () => {
       stopped = true;
+      app.remove();
       stopRecords();
       stopClock?.();
     };

@@ -52,7 +52,7 @@ function Cutoff({ minutes, save }: { minutes: number; save: (minutes: number) =>
     {!valid(minutes) ? <Txt tone="danger" variant="small" style={styles.note}>{copy.planningInvalidTime}</Txt> : null}
     <Sheet title={copy.planningCutoff} visible={text !== undefined} onClose={() => setText(undefined)}>
       <View style={{ gap: space.md }}>
-        <Txt tone="muted" variant="small">{copy.planningWindowHint(timeInputText(start, timeFormat))}</Txt>
+        <Txt tone="muted" variant="small">{copy.planningOpenWindowHint(timeInputText(start, timeFormat))}</Txt>
         <TextInput autoFocus selectTextOnFocus value={text} accessibilityLabel={copy.planningCutoff}
           placeholder="12:00" placeholderTextColor={colors.textFaint} onChangeText={setText} maxLength={16}
           style={[styles.input, { color: colors.text, borderColor: colors.border }]} />
@@ -77,7 +77,7 @@ function QuietHelp({ device, enabled, quiet, enroll, release }: {
   if (!quiet) return null;
   if (!device.quietSupported) return <Txt style={styles.note} tone="muted">{copy.planningUnsupported}</Txt>;
   if (!enabled) return <Txt style={styles.note} tone="muted">{copy.planningNeedsDaily}</Txt>;
-  if (!device.quietEnrolled) return <Help text={copy.planningQuietHint} action={copy.planningDeviceOnly} onPress={enroll} />;
+  if (!device.quietEnrolled) return <Help text={copy.planningOpenQuietHint} action={copy.planningDeviceOnly} onPress={enroll} />;
   if (!device.policyAccess || device.status === 'NO_ACCESS') {
     return <Help text={copy.planningNeedPolicy} action={copy.planningAllowPolicy} onPress={policy} />;
   }
@@ -158,8 +158,8 @@ export default function PlanningSettingsScreen() {
                 : openAndroid('android.settings.action.MANAGE_OVERLAY_PERMISSION', true)} /> : null}
           </> : null}
       </SettingsGroup>
-      <SettingsGroup list note={copy.planningWindowHint(timeInputText(dayStartHour * 60, timeFormat))}>
-        <ToggleRow label={copy.planningQuiet} icon="moon" value={settings.quietUntilDone} description={copy.planningQuietHint}
+      <SettingsGroup list note={copy.planningOpenWindowHint(timeInputText(dayStartHour * 60, timeFormat))}>
+        <ToggleRow label={copy.planningQuiet} icon="moon" value={settings.quietUntilDone} description={copy.planningOpenQuietHint}
           onValueChange={quietUntilDone => void edit({ quietUntilDone }, quietUntilDone ? 'quiet' : 'removeQuiet')} />
         {device ? <QuietHelp device={device} enabled={settings.enabled} quiet={settings.quietUntilDone}
           enroll={() => refresh('quiet')} release={async () => { await finishPlanning(owner, date, 'release'); await refresh(); }} /> : null}

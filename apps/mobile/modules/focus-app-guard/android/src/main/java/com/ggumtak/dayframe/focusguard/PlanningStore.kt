@@ -43,7 +43,14 @@ internal class PlanningStore(source: ByteArray?, private val persist: (ByteArray
 
   var config: JSONObject?
     get() = root.optJSONObject("config")
-    set(value) { root.put("config", value) }
+    set(value) {
+      val old = config
+      if (value != null && old != null && value.getString("owner") == old.getString("owner") &&
+        value.optBoolean("quietEnrolled") && value.optBoolean("quiet") && old.has("authorizedDate")) {
+        value.put("authorizedDate", old.getString("authorizedDate"))
+      }
+      root.put("config", value)
+    }
 
   var lastBoot: Int?
     get() = root.optInt("lastBoot", -1).takeIf { it >= 0 }
@@ -54,7 +61,7 @@ internal class PlanningStore(source: ByteArray?, private val persist: (ByteArray
     releasedThrough = root.optString("releasedThrough"),
     active = root.optJSONObject("active")?.let {
       PlanningLease(it.getString("date"), it.getLong("deadline"), it.getLong("elapsed"),
-        it.optInt("boot", -1).takeIf { n -> n >= 0 }, it.getString("token"))
+        it.optInt("boot", -1).takeIf { n -> n >= 0 }, it.getString("token"), it.optBoolean("needsResume"))
     },
     releasePending = root.optBoolean("releasePending"),
   )
@@ -91,7 +98,7 @@ internal class PlanningStore(source: ByteArray?, private val persist: (ByteArray
       .put("releasePending", quiet.releasePending)
       .put("active", quiet.active?.let {
         JSONObject().put("date", it.date).put("deadline", it.deadline).put("elapsed", it.elapsed)
-          .put("boot", it.boot).put("token", it.token)
+          .put("boot", it.boot).put("token", it.token).put("needsResume", it.needsResume)
       })
     persist(root.toString().toByteArray(Charsets.UTF_8))
   }

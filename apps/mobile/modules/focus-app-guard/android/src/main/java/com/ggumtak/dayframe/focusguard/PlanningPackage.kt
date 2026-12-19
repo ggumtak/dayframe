@@ -10,9 +10,13 @@ class PlanningPackage : Package {
   override fun createReactActivityLifecycleListeners(activityContext: Context) =
     listOf<ReactActivityLifecycleListener>(object : ReactActivityLifecycleListener {
       override fun onResume(activity: Activity) {
+        PlanningController.opening = PlanningOpening(System.currentTimeMillis())
         BootLauncher.resumed()
         PlanningReceiver.dispatch(null, activity, null)
       }
-      override fun onPause(activity: Activity) = BootLauncher.paused()
+      override fun onPause(activity: Activity) {
+        PlanningController.opening = null
+        BootLauncher.paused()
+      }
     })
 }
