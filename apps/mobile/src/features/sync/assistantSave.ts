@@ -30,12 +30,15 @@ export async function refreshAccount(owner: string) {
   }
 }
 
+// One atomic, revision-guarded day-type transaction (assistant and 하루 유형 관리). An undo may also pin all three
+// revisions it was previewed from, so what the owner confirmed is exactly what is replayed.
 export async function saveDays(owner: string, habits: DayHabit[], request:
-  { changes: Removal[]; preview: DayData; revisions?: number[]; results: unknown[] } | { undoRevision: number }) {
+  { changes: Removal[]; preview: DayData; revisions?: number[]; results: unknown[] } | { undoRevision: number; revisions?: number[] }) {
   const rows = syncedRows(owner, dayKeys);
   const undo = 'undoRevision' in request;
-  if (undo ? request.undoRevision !== rows[2]?.revision
-    : !equalData(request.revisions, rows.map(r => r?.revision ?? 0)) || !sameAssignments(request.preview, readDayData(rows[0]?.payload, rows[1]?.payload))) throw new Error('Stale');
+  const revisions = rows.map(r => r?.revision ?? 0);
+  if (undo ? request.undoRevision !== rows[2]?.revision || (request.revisions !== undefined && !equalData(request.revisions, revisions))
+    : !equalData(request.revisions, revisions) || !sameAssignments(request.preview, readDayData(rows[0]?.payload, rows[1]?.payload))) throw new Error('Stale');
   const { updates, results } = dayTransaction(rows, habits, undo ? 'undo' : request.changes);
   if (!undo && !equalData(results, request.results)) throw new Error('Changed preview');
   if (await accountRpc(owner, 'dayframe_save_day_types', { updates }) !== true) throw new Error('Save failed');

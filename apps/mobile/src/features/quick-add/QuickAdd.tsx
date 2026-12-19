@@ -53,9 +53,12 @@ import { analyzeTask, type Priority, type TaskAnalysis, type TaskToken } from '@
 import { showToast } from '@/lib/toast';
 import { elevation, priorityTone, radius, space, type, useMotion, useTheme } from '@/theme';
 
+import { parseErrorMessage, quickAddCopy } from './copy';
 import { HighlightInput, type PillPalette } from './HighlightInput';
-import { parseErrorMessage } from './messages';
-import { draftKey, hasAnchoredDate, shiftLiterals, updateBatch } from './shownDay';
+import {
+  changeInput, deriveAppliedValues, editAnalysisLine, type InputState, keepLiteral, resetInput,
+} from './inputModel';
+import { draftKey, hasAnchoredDate } from './shownDay';
 import {
   activeMention, applyMention, applyPresetTokens, applyPriority, applyProject, applyScheduleWord, clearDuration,
   matchNames, parseChecklistEntries, removeChecklistEntry, removeTokens, toggleTag,
@@ -220,7 +223,6 @@ function analyzeDraft(text: string, timezone: string, isMultiLine: boolean, plai
 }
 
 interface PresetMeta {
-  icon: IconName;
   kinds: Set<TaskToken['kind']>;
   projectName: string | null;
   tagNames: string[];
@@ -229,29 +231,18 @@ interface PresetMeta {
 function presetMetaFor(preset: string, timezone: string): PresetMeta {
   const trimmed = preset.trim();
   if (trimmed.startsWith('#')) {
-    return { icon: 'hash', kinds: new Set(['project']), projectName: trimmed.slice(1).replace(/^"|"$/g, ''), tagNames: [] };
+    return { kinds: new Set(['project']), projectName: trimmed.slice(1).replace(/^"|"$/g, ''), tagNames: [] };
   }
   if (trimmed.startsWith('@')) {
-    return { icon: 'tag', kinds: new Set(['tag']), projectName: null, tagNames: [trimmed.slice(1).replace(/^"|"$/g, '')] };
+    return { kinds: new Set(['tag']), projectName: null, tagNames: [trimmed.slice(1).replace(/^"|"$/g, '')] };
   }
   try {
     const { task, tokens } = analyzeTask({ text: '작업 ' + trimmed, timezone }, { draft: true });
-    const kinds = new Set(tokens.map((token) => token.kind));
-    const kind = tokens[0]?.kind;
-    let icon: IconName = 'zap';
-    if (kind === 'date') {
-      icon = trimmed.includes('내일') ? 'sunrise' : trimmed.includes('주말') ? 'coffee' : 'sun';
-    } else if (kind === 'time') icon = 'clock';
-    else if (kind === 'duration') icon = 'watch';
-    else if (kind === 'recurrence') icon = 'repeat';
-    else if (kind === 'priority') icon = 'flag';
-    else if (kind === 'project') icon = 'hash';
-    else if (kind === 'tag') icon = 'tag';
-    return { icon, kinds, projectName: task.project, tagNames: task.tags };
+    return { kinds: new Set(tokens.map((token) => token.kind)), projectName: task.project, tagNames: task.tags };
   } catch {
-    // Fall back to neutral quick icon.
+    // An unrecognized preset is inserted as plain text.
   }
-  return { icon: 'zap', kinds: new Set(), projectName: null, tagNames: [] };
+  return { kinds: new Set(), projectName: null, tagNames: [] };
 }
 
 interface PillToneColors {
@@ -262,11 +253,13 @@ interface PillToneColors {
 }
 
 function EditablePill({
-  icon, label, active, toneColors, onEdit, onClear, editLabel, clearLabel,
+  icon, label, active, muted, toneColors, onEdit, onClear, editLabel, clearLabel,
 }: {
   icon?: IconName;
   label: string;
   active?: boolean;
+  /** A default rather than something typed or picked: no fill, muted text, so it never reads as applied. */
+  muted?: boolean;
   toneColors?: PillToneColors;
   /** Absent for a pill that only shows a parsed value (its x still clears it). */
   onEdit?: () => void;
@@ -275,15 +268,17 @@ function EditablePill({
   clearLabel?: string;
 }) {
   const { colors } = useTheme();
-  const bg = toneColors ? toneColors.background : (active ? colors.accentSoft : colors.surfaceMuted);
+  const quiet = muted && !active && !toneColors;
+  const bg = toneColors ? toneColors.background : (active ? colors.accentSoft : quiet ? 'transparent' : colors.surfaceMuted);
   const border = toneColors ? toneColors.border : (active ? colors.accent : colors.border);
-  const fg = toneColors ? toneColors.foreground : (active ? colors.accentText : colors.text);
-  const iconFg = toneColors ? toneColors.icon : (active ? colors.accentText : colors.textMuted);
+  const fg = toneColors ? toneColors.foreground : (active ? colors.accentText : quiet ? colors.textMuted : colors.text);
+  const iconFg = toneColors ? toneColors.icon : (active ? colors.accentText : quiet ? colors.textFaint : colors.textMuted);
   const closeFg = toneColors ? toneColors.foreground : (active ? colors.accentText : colors.textFaint);
   return (
     <View
       style={[
         styles.editablePill,
+        quiet && styles.mutedPill,
         {
           borderColor: border,
           backgroundColor: bg,
@@ -376,9 +371,12 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const [restored] = useState(() => readDraft(key));
   const [otherDraft] = useState(() => [...drafts.keys()].reverse()
     .map(readDraft).find((d) => d && !d.defaults.parentTaskId && !d.defaults.initialText));
-  const [literalTokens, setLiteralTokens] = useState<TaskToken[]>(restored?.literalTokens ?? []);
+  // Text and kept-literal offsets change together, always from the real previous state (see inputModel).
+  const [inputState, setInputState] = useState<InputState>(() => (restored
+    ? { text: restored.text, literalTokens: restored.literalTokens }
+    : resetInput(defaults.initialText ?? '')));
+  const { text, literalTokens } = inputState;
   const clearSavedQuickAddDraft = useCallback(() => { drafts.delete(key); }, [key]);
-  const [text, setText] = useState(restored?.text ?? defaults.initialText ?? '');
   const [cursor, setCursor] = useState<number | null>(null);
   const [notes, setNotes] = useState(restored?.notes ?? recovery?.notes ?? '');
   const [showNotes, setShowNotes] = useState(restored?.showNotes ?? !!recovery?.notes);
@@ -449,7 +447,13 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   );
   const { analysis } = result;
   const parsed = plainText ? undefined : (analysis?.task.title ? analysis.task : undefined);
-  const draft = plainText ? undefined : analysis?.task;
+  // Chips come only from the current text and explicit choices: a deleted word stops looking applied at once.
+  const applied = useMemo(
+    () => deriveAppliedValues(analysisSource, plainText ? undefined : analysis, { defaultsToToday, undated, reminder: reminderChoice }),
+    [analysisSource, plainText, analysis, defaultsToToday, undated, reminderChoice],
+  );
+  const draft = applied.task ?? undefined;
+  const parsedTokens = applied.tokens;
   const draftProject = draft?.project;
   // The date a task gets when none is typed: the day the screen shows (할 일 on another day), else today.
   const defaultDate = useMemo(() => {
@@ -460,12 +464,12 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
   }, [defaults.dueDate, todayDate]);
   const defaultLabel = datePhrase(defaultDate, todayDate);
-  const typedDate = !!analysis?.tokens.some((token) => token.kind === 'date');
-  const typedTime = !!analysis?.tokens.some((token) => token.kind === 'time');
-  const typedPriority = !!analysis?.tokens.some((token) => token.kind === 'priority');
-  const typedDuration = !!analysis?.tokens.some((token) => token.kind === 'duration');
-  const typedRecurrence = !!analysis?.tokens.some((token) => token.kind === 'recurrence');
-  const anchoredDate = !!hasAnchoredDate(analysis?.tokens);
+  const typedDate = parsedTokens.some((token) => token.kind === 'date');
+  const typedTime = parsedTokens.some((token) => token.kind === 'time');
+  const typedPriority = parsedTokens.some((token) => token.kind === 'priority');
+  const typedDuration = parsedTokens.some((token) => token.kind === 'duration');
+  const typedRecurrence = parsedTokens.some((token) => token.kind === 'recurrence');
+  const anchoredDate = hasAnchoredDate(parsedTokens);
   const draftDue = draft?.due_at ?? null;
   const draftPlainDate = draftDue ? dueDate({ due_at: draftDue, timezone }) : (defaultsToToday && !undated ? defaultDate : null);
   const draftDateKey = draftPlainDate?.toString() ?? null;
@@ -546,9 +550,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     haptic.tap();
     clearSavedQuickAddDraft();
     stickyPrefixRef.current = '';
-    setText('');
+    setInputState(resetInput());
     setCursor(null);
-    setLiteralTokens([]);
     setNotes('');
     setShowNotes(false);
     setPlainText(false);
@@ -613,25 +616,24 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   );
   const effectiveSectionId = availableSections.some((s) => s.id === chosenSectionId) ? (chosenSectionId ?? null) : null;
 
-  const tokens: TaskToken[] = !plainText && analysis && analysis.text === analysisSource ? analysis.tokens : [];
+  // Painted behind the field only where the raw text is the parser's text, so offsets line up glyph for glyph.
+  const highlightTokens = analysis && analysis.text === analysisSource ? parsedTokens : [];
 
+  /** Explicit edits re-analyze the text as it is when the update runs, never tokens from an earlier render. */
   const updateAnalysisLine = (updater: (line: string, lineTokens: TaskToken[]) => string) => {
     setCursor(null);
-    setText((current) => {
-      if (!checklistMode && isMultiLine) {
-        return updateBatch(current, (line) => analyzeTask({ text: line, timezone }, { draft: true }), updater);
-      }
-      if (!checklistMode || !current.includes('\n')) return updater(current, tokens);
-      const newlineIndex = current.indexOf('\n');
-      const head = current.slice(0, newlineIndex);
-      const tail = current.slice(newlineIndex);
-      return updater(head, tokens).replace(/\s+$/, '') + tail;
-    });
+    const context = { timezone, checklistMode, shownDate: defaults.dueDate, plainText };
+    setInputState((current) => editAnalysisLine(current, context, updater));
+  };
+
+  /** Typed text, a suggestion or a checklist change: the text is taken as given, literals follow it. */
+  const updateText = (change: (current: string) => string) => {
+    setInputState((current) => changeInput(current, change(current.text)));
   };
 
   const buildStickyPrefix = (): string => {
     if (plainText) return '';
-    const preserved = tokens
+    const preserved = parsedTokens
       .filter((t) => t.kind === 'date' || t.kind === 'project' || t.kind === 'tag')
       .sort((a, b) => a.start - b.start)
       .map((t) => t.text.trim())
@@ -724,9 +726,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     clearSavedQuickAddDraft();
     const stickyPrefix = isKeepOpenOn ? buildStickyPrefix() : '';
     stickyPrefixRef.current = stickyPrefix;
-    setText(stickyPrefix);
+    setInputState(resetInput(stickyPrefix));
     setCursor(stickyPrefix.length || null);
-    setLiteralTokens([]);
     setNotes('');
     setShowNotes(false);
     setPlainText(false);
@@ -785,8 +786,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     acknowledge(() => {
       if (invalid.length) {
         clearSavedQuickAddDraft();
-        setText(invalid.map(line => line.rawLine).join('\n'));
-        setLiteralTokens([]);
+        setInputState(resetInput(invalid.map(line => line.rawLine).join('\n')));
         setCursor(null);
         setLastAdded(null);
         setAdded(count => count + ids.length);
@@ -989,14 +989,14 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
   const appendChecklistLine = () => {
     haptic.tap();
-    setText((current) => (current.endsWith('\n') ? current : current + '\n'));
+    updateText((current) => (current.endsWith('\n') ? current : current + '\n'));
     setCursor(null);
     input.current?.focus();
   };
 
   const removeChecklistItem = (rawLineIndex: number) => {
     haptic.tap();
-    setText((current) => removeChecklistEntry(current, rawLineIndex));
+    updateText((current) => removeChecklistEntry(current, rawLineIndex));
     setCursor(null);
   };
 
@@ -1042,7 +1042,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       if (probe.tokens.length > 1) {
         if (probe.tokens.some((token) => token.kind === 'date')) setUndated(false);
         if (probe.tokens.some((token) => token.kind === 'project')) setClearedDefaultProject(false);
-        const lineCursor = !checklistMode && !isMultiLine && cursor !== null ? cursor : undefined;
+        // The line is edited in the parser's NFC coordinates, so the native (possibly NFD) cursor is converted to match.
+        const lineCursor = !checklistMode && !isMultiLine && cursor !== null ? (plainText ? cursor : text.slice(0, cursor).normalize('NFC').length) : undefined;
         updateAnalysisLine((current, lineTokens) => isMultiLine && !checklistMode && probe.tokens.some((t) => t.kind === 'date') && hasAnchoredDate(lineTokens)
           ? current : applyPresetTokens(current, trimmed, lineTokens, probe.tokens, lineCursor));
         input.current?.focus();
@@ -1051,7 +1052,8 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       const firstKind = probe.tokens[0]?.kind;
       if (firstKind === 'date' || firstKind === 'time' || firstKind === 'duration' || firstKind === 'recurrence') {
         if (firstKind === 'date') setUndated(false);
-        const lineCursor = !checklistMode && !isMultiLine && cursor !== null ? cursor : undefined;
+        // The line is edited in the parser's NFC coordinates, so the native (possibly NFD) cursor is converted to match.
+        const lineCursor = !checklistMode && !isMultiLine && cursor !== null ? (plainText ? cursor : text.slice(0, cursor).normalize('NFC').length) : undefined;
         updateAnalysisLine((current, lineTokens) => isMultiLine && !checklistMode && firstKind === 'date' && hasAnchoredDate(lineTokens)
           ? current : applyScheduleWord(current, trimmed, firstKind, lineTokens, lineCursor));
         input.current?.focus();
@@ -1113,8 +1115,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const pickSuggestion = (name: string) => {
     if (!mention) return;
     haptic.tap();
-    const nextText = applyMention(text, mention, name);
-    setText(nextText);
+    // The mention's offsets belong to the rendered text: a newer text keeps what was typed.
+    const shown = text;
+    updateText((current) => (current === shown ? applyMention(current, mention, name) : current));
     setCursor(null);
     setSuggestionIndex(0);
     input.current?.focus();
@@ -1233,7 +1236,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const retryOnly = saving === 'failed';
   const canSend = retryOnly || (!saving && ((plainText ? !!text.trim() : !!parsed) || isMultiLine));
   const nextMonday = todayDate.add({ days: 8 - todayDate.dayOfWeek });
-  const hasRawTokens = tokens.length > 0 || plainText || !!result.error || isMultiLine;
+  const hasRawTokens = parsedTokens.length > 0 || plainText || !!result.error || isMultiLine;
   const hasAnyInput = text.trim().length > 0 || notes.trim().length > 0;
   const draftTagsLower = useMemo(() => new Set((draft?.tags ?? []).map((t) => t.toLowerCase())), [draft?.tags]);
   // Keep parsing off the opening frame. A fast first keystroke can use the same result without waiting on idle work.
@@ -1361,14 +1364,14 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           value={text}
           onChangeText={(next) => {
             setLengthError(false);
-            setLiteralTokens((prev) => shiftLiterals(text, next, prev));
-            setText(next);
+            // Exactly what the keyboard sent: a composing syllable is never normalized or rewritten here.
+            setInputState((current) => changeInput(current, next));
             if (lastAdded && next.trim()) setLastAdded(null);
           }}
           onSelectionChange={(event) => {
             setCursor(event.nativeEvent.selection.end);
           }}
-          tokens={checklistMode && text.includes('\n') ? [] : tokens}
+          tokens={checklistMode && text.includes('\n') ? [] : highlightTokens}
           palette={palette}
           disableHighlight={plainText}
           multilineEnter={checklistMode}
@@ -1739,16 +1742,16 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         {openPane === 'more' ? (
           <View style={[styles.paneBox, { backgroundColor: colors.surfaceMuted }]}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 6 }}>
-              {!isMultiLine && !plainText ? tokens.map((token) => (
+              {!isMultiLine && !plainText ? parsedTokens.map((token) => (
                 <Chip key={token.start} icon="type" label={'‘' + token.text + '’ 제목에 남기기'}
                   onPress={() => {
-                    setLiteralTokens((prev) => [...prev, token]);
+                    setInputState((current) => keepLiteral(current, token));
                     closePane();
                     input.current?.focus();
                   }} />
               )) : null}
               {literalTokens.length > 0 ? (
-                <Chip icon="rotate-ccw" label="다시 인식" onPress={() => setLiteralTokens([])} />
+                <Chip icon="rotate-ccw" label="다시 인식" onPress={() => setInputState((current) => resetInput(current.text))} />
               ) : null}
               {hasRawTokens ? (
                 <Chip
@@ -1783,7 +1786,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                     if (!addInsight('insight', text)) return;
                     haptic.success();
                     clearSavedQuickAddDraft();
-                    setText('');
+                    setInputState(resetInput());
                     closePane();
                     showToast('깨달음으로 남겼어요. 기록 > 깨달음에서 볼 수 있어요.');
                     closeSheet(false);
@@ -1818,24 +1821,33 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   clearLabel="일정 지우기"
                   onEdit={toggleCalendarPane}
                   onClear={() => {
-                    const hasDateOrTime = tokens.some((token) => token.kind === 'date' || token.kind === 'time');
-                    if (hasDateOrTime) {
-                      stripToken((token) => token.kind === 'date' || token.kind === 'time');
-                    } else {
+                    if (applied.schedule === 'recurrence') {
                       stripToken((token) => token.kind === 'recurrence');
+                    } else {
+                      stripToken((token) => token.kind === 'date' || token.kind === 'time');
                     }
                     setUndated(true);
                   }} />
               </Animated.View>
-            ) : defaultsToToday ? (
+            ) : applied.defaultDate === 'undated' ? (
+              // An explicit picker choice, shown like any applied value.
               <EditablePill
-                icon={undated ? 'slash' : 'calendar'}
-                label={undated ? '날짜 없음' : defaultLabel}
+                icon="slash"
+                label="날짜 없음"
                 active={openPane === 'calendar'}
-                editLabel={undated ? '날짜 선택' : `${defaultLabel} 일정 변경`}
+                editLabel="날짜 선택"
+                onEdit={toggleCalendarPane} />
+            ) : applied.defaultDate === 'default' ? (
+              // Not a token: a muted caption that still opens the picker and can choose 날짜 없음.
+              <EditablePill
+                muted
+                icon="calendar"
+                label={quickAddCopy.defaultDate(defaultLabel)}
+                active={openPane === 'calendar'}
+                editLabel={`${defaultLabel} 일정 변경`}
                 clearLabel={`${defaultLabel} 기본 일정 해제`}
                 onEdit={toggleCalendarPane}
-                onClear={undated ? undefined : () => {
+                onClear={() => {
                   setUndated(true);
                   input.current?.focus();
                 }} />
@@ -1909,6 +1921,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               </Animated.View>
             ) : defaultProjectName ? (
               <EditablePill
+                muted
                 icon="hash"
                 label={selectedSectionName ? `${defaultProjectName} · ${selectedSectionName}` : defaultProjectName}
                 active={openPane === 'project'}
@@ -1976,20 +1989,24 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
             horizontal
             showsHorizontalScrollIndicator={false}
             keyboardShouldPersistTaps="always"
-            contentContainerStyle={{ gap: 6 }}
+            contentContainerStyle={styles.presetRowContent}
             style={styles.presetRow}>
+            {/* Shortcuts that insert a word. A reappearing one never animates in like an applied chip. */}
+            <Txt variant="caption" tone="faint" accessibilityElementsHidden importantForAccessibility="no">
+              {quickAddCopy.insertRow}
+            </Txt>
             {presetItems.map((item) => (
               <Pressable
                 key={item.label}
                 accessibilityRole="button"
-                accessibilityLabel={item.label + ' 넣기'}
+                accessibilityLabel={quickAddCopy.insertA11y(item.label)}
                 accessibilityHint={item.kinds.has('date') && bulkDateCount !== null ? '날짜 없는 할 일 ' + bulkDateCount + '개에 적용' : undefined}
                 onPress={() => applyPresetChip(item.label)}
                 style={({ pressed }) => [
                   styles.presetChip,
-                  { borderColor: colors.border, backgroundColor: colors.surface, opacity: pressed ? 0.65 : 1 },
+                  { borderColor: colors.border, opacity: pressed ? 0.65 : 1 },
                 ]}>
-                <Icon name={item.icon} size={12} color={colors.textFaint} />
+                <Icon name="plus" size={12} color={colors.textFaint} />
                 <Txt variant="caption" tone="muted" style={{ fontWeight: '600' }}>
                   {item.label}{item.kinds.has('date') && bulkDateCount !== null ? ' · ' + bulkDateCount + '개' : ''}
                 </Txt>
@@ -2340,6 +2357,7 @@ const styles = StyleSheet.create({
   editablePill: {
     flexDirection: 'row', alignItems: 'center', borderRadius: radius.sm, borderWidth: 1, height: 30, overflow: 'hidden',
   },
+  mutedPill: { borderStyle: 'dashed' },
   editablePillMain: {
     flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 8, paddingRight: 6, height: '100%',
   },
@@ -2353,9 +2371,11 @@ const styles = StyleSheet.create({
   presetRow: {
     marginTop: space.sm,
   },
+  presetRowContent: { gap: 6, alignItems: 'center' },
+  // Insertion shortcuts: outlined, unfilled and led by +, never the filled look of an applied value.
   presetChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: radius.pill,
-    paddingHorizontal: 10, height: 28,
+    flexDirection: 'row', alignItems: 'center', gap: 3, borderWidth: 1, borderStyle: 'dashed', borderRadius: radius.pill,
+    paddingHorizontal: 10, height: 28, backgroundColor: 'transparent',
   },
   actionBar: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 2, marginTop: space.sm,

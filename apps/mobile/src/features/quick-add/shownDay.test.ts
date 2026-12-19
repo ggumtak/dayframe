@@ -41,3 +41,31 @@ test('editing around an ignored word preserves its position until the word itsel
   assert.deepEqual(shiftLiterals('신문 매일 경제', '신문 매일 경제 읽기', moved), moved);
   assert.deepEqual(shiftLiterals(text, '매주 경제', original), []);
 });
+
+test('literal offsets count NFC syllables before and after edits, and a cleared field keeps none', () => {
+  const original: TaskToken[] = [{ kind: 'recurrence', start: 3, end: 5, text: '매일' }];
+  // A decomposed word typed in front still moves the literal by its NFC length (신문 = 2 + space).
+  const moved = shiftLiterals('경제 매일', '신문 경제 매일'.normalize('NFD'), original);
+  assert.deepEqual(moved.map((t) => [t.start, t.end]), [[6, 8]]);
+  // Typing after it, including an emoji, leaves it where it is.
+  assert.deepEqual(shiftLiterals('경제 매일', '경제 매일 🙂', original), original);
+  // Editing inside the word drops it, and so does clearing the field.
+  assert.deepEqual(shiftLiterals('경제 매일', '경제 매', original), []);
+  assert.deepEqual(shiftLiterals('경제 매일', ' \n', original), []);
+});
+
+test('bulk edits on a checklist-shaped paste change only dated words, line by line', () => {
+  const analyzeLine = (raw: string) => {
+    const text = raw.normalize('NFC');
+    const at = text.indexOf('오늘');
+    return { text, tokens: at >= 0 ? [{ kind: 'date' as const, start: at, end: at + 2, text: '오늘' }] : [] };
+  };
+  const raw = '- 우유 오늘\n\n- 계란'.normalize('NFD');
+  const changed = updateBatch(raw, analyzeLine, (line, tokens) => applyScheduleWord(line, '내일', 'date', tokens));
+  assert.equal(changed, '- 우유 내일\n\n- 계란 내일');
+  // A line the parser rejects is returned exactly as typed.
+  assert.equal(updateBatch('ok\nbad', (line) => {
+    if (line === 'bad') throw new Error('nope');
+    return { text: line, tokens: [] };
+  }, (line) => line + '!'), 'ok!\nbad');
+});

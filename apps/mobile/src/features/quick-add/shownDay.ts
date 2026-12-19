@@ -37,9 +37,13 @@ export function hasAnchoredDate(tokens: readonly Pick<TaskToken, 'kind' | 'text'
   return tokens.some((token) => token.kind === 'date' || (token.kind === 'time' && RELATIVE_TIME_PATTERN.test(token.text)));
 }
 
-/** Keep a deliberately ignored word anchored across edits before or after it. */
+/**
+ * Keep a deliberately ignored word anchored across edits before or after it. Offsets are in NFC, the
+ * parser's coordinates, so a decomposed syllable counts once. A cleared field keeps nothing.
+ */
 export function shiftLiterals(previous: string, next: string, tokens: TaskToken[]): TaskToken[] {
   if (!tokens.length) return tokens;
+  if (!next.trim()) return [];
   const before = previous.normalize('NFC');
   const after = next.normalize('NFC');
   let prefix = 0;
