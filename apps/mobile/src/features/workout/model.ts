@@ -1,6 +1,6 @@
 export type Values = { kg: string; reps: string };
 export type Lift = Values & { id: string; seconds: number; done: boolean; last: Values | null };
-export type Exercise = { id: string; name: string; sets: Lift[] };
+export type Exercise = { id: string; name: string; note?: string; sets: Lift[] };
 export type Block = Exercise[];
 export type Rest = { from: string; start: number; end: number | null };
 
@@ -15,6 +15,30 @@ export type Draft = {
 };
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
+
+// v1 requires exact keys and tuple lengths, even in .active. Keep the second
+// line readable there. U+2063 distinguishes it from ordinary pasted text.
+const noteLine = '\n비고\u2063 · ';
+export function exerciseInfo(label: string) {
+  const at = label.indexOf(noteLine);
+  return at > 0 ? { name: label.slice(0, at), note: label.slice(at + noteLine.length) } : { name: label };
+}
+export const exerciseLabel = (name: string, note?: string) => note ? name + noteLine + note : name;
+
+// 3.5.0 generated base36 ids. Keep each session unique and its origin stable
+// through renames, reorders and edits to a history entry.
+const origin = '/routine/';
+export function nextRoutine(plans: Entry[], logs: Entry[]): Entry | undefined {
+  let last: Entry | undefined;
+  for (const log of logs) {
+    if (log.id.includes(origin) && (!last || log.end > last.end)) last = log;
+  }
+  if (!last) return plans[0];
+  const id = last.id.slice(last.id.indexOf(origin) + origin.length);
+  const i = plans.findIndex(plan => plan.id === id);
+  return plans[i + 1] ?? plans[0];
+}
+
 export const common = ['벤치프레스', '스쿼트', '데드리프트', '랫 풀다운', '시티드 로우', '풀업', '딥스', '숄더 프레스',
   '레그 프레스', '레그 컬', '레그 익스텐션', '덤벨 컬', '푸시업', '런지', '사이드 레터럴 레이즈'];
 export const clean = (s: string) => s.toLowerCase().replace(/\s/g, '');
@@ -26,7 +50,7 @@ export const validTime = (n: unknown): n is number => typeof n === 'number' && N
 export function previous(history: Entry[], name: string) {
   for (const row of history) {
     for (const group of row.blocks) for (const [exercise, sets] of group) {
-      if (clean(exercise) === clean(name) && sets.some(s => s[3])) return sets;
+      if (clean(exerciseInfo(exercise).name) === clean(name) && sets.some(s => s[3])) return sets;
     }
   }
   return [];
@@ -39,20 +63,24 @@ export function lift(target?: Values & { seconds: number }, last?: SavedSet): Li
 }
 
 export function openDraft(source: Entry | null, live: boolean, history: Entry[], now = Date.now()): Draft {
-  const blocks = source?.blocks.map(group => group.map(([name, rows]) => {
-    const last = live ? previous(history, name) : [];
-    return { id: uid(), name, sets: rows.map(([kg, reps, seconds, done], i) => ({
+  const blocks = source?.blocks.map(group => group.map(([label, rows]) => {
+    const info = exerciseInfo(label);
+    const last = live ? previous(history, info.name) : [];
+    return { id: uid(), ...info, sets: rows.map(([kg, reps, seconds, done], i) => ({
       ...lift({ kg, reps, seconds }, last[i]), done: !live && done,
     })) };
   })) ?? [];
-  return { id: live ? uid() : source?.id ?? uid(), name: source?.name ?? (live ? '자유 운동' : ''),
+  return { id: live ? uid() + (source ? origin + source.id : '') : source?.id ?? uid(), name: source?.name ?? (live ? '자유 운동' : ''),
     start: live ? now : source?.start ?? 0, source, blocks, selected: null, rest: null, undo: null, lastAction: now };
 }
 
 export function archive(draft: Draft, routine: boolean, end: number): Entry {
-  return { id: routine ? draft.source?.id ?? draft.id : draft.id, name: draft.name.trim(),
+  // A live session started on 3.5.0 still has its source when finished here.
+  const id = draft.source?.start === 0 && !draft.id.includes(origin) ? draft.id + origin + draft.source.id : draft.id;
+  return { id: routine ? draft.source?.id ?? draft.id : id, name: draft.name.trim(),
     start: routine ? 0 : draft.start, end: routine ? 0 : Math.max(draft.start, end),
-    blocks: draft.blocks.map(group => group.map(ex => [ex.name, ex.sets.map(s => [s.kg === '.' ? '' : s.kg, s.reps, s.seconds, !routine && s.done])])) };
+    blocks: draft.blocks.map(group => group.map(ex => [exerciseLabel(ex.name, ex.note),
+      ex.sets.map(s => [s.kg === '.' ? '' : s.kg, s.reps, s.seconds, !routine && s.done])])) };
 }
 
 export function sequence(blocks: Block[]) {

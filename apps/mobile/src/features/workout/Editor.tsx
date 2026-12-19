@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { BackHandler, Keyboard, Platform, Pressable, ScrollView, type ScrollViewInstance, useWindowDimensions, View } from 'react-native';
+import { BackHandler, Keyboard, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, useWindowDimensions, View, type ViewInstance } from 'react-native';
 
 import { CheckMark } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
-import { Button, Card, Divider, Header, Txt } from '@/components/ui';
+import { Button, Card, Divider, Header, Icon, Row, Txt } from '@/components/ui';
 import { CARD_INSET, radius, useTheme } from '@/theme';
 
-import { Action, Input, LiftFields, Link, Option, Panel, SortPanel, styles } from './Controls';
+import { Action, Input, Link, Note, Option, Panel, revealInput, SortPanel, styles } from './Controls';
 import { Live } from './Live';
 import {
-  changeBlocks, clean, clocks, common, current, type Draft, type Entry, type Exercise, type Lift,
+  changeBlocks, clean, clocks, common, current, type Draft, type Entry, type Exercise, exerciseInfo, type Lift,
   lift, mark, previous, regroup, replaceExercise, sequence, uid, weight,
 } from './model';
 
-type Mode = 'main' | 'sort' | 'exercise' | 'members' | 'sets' | 'group' | 'add' | 'rename' | 'set' | 'finish';
+type Mode = 'main' | 'sort' | 'exercise' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish';
 export type Commit = (d: Draft, update: boolean, end?: number) => Promise<void>;
 const byId = (v: { id: string }) => v.id;
 const summary = (s: Lift) => weight(s.kg) + ' · ' + (s.reps || '–') + '회';
@@ -27,53 +27,84 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
   const [mode, modeTo] = useState<Mode>('main');
   const [target, select] = useState('');
   const [query, typeName] = useState('');
-  const [seconds, typeSeconds] = useState('');
+  const [expanded, expand] = useState(() => {
+    const exercises = initial.blocks.flat();
+    if (!live) return new Set(exercises.length <= 3 ? exercises.map(byId) : []);
+    const active = current(initial);
+    return new Set(active ? [active.exercise.id] : []);
+  });
   const [remove, ask] = useState<{ title: string; run: () => void }>();
   const [error, report] = useState(false);
   const [busy, lock] = useState(false);
-  const { height } = useWindowDimensions();
+  const { height, width, fontScale } = useWindowDimensions();
+  const [line, measure] = useState(20);
+  const large = width / Math.max(fontScale, line / 20) < 306;
   const [stale, setStale] = useState(false);
   const [keyboard, showKeyboard] = useState(false);
-  const compact = keyboard || (Platform.OS === 'web' && height < 560);
+  const compact = keyboard || height < 560;
   const serial = useRef(0);
   const scroll = useRef<ScrollViewInstance>(null);
-  const top = () => scroll.current?.scrollTo({ y: 0, animated: false });
+  const activeRow = useRef<ViewInstance>(null);
+  const offset = useRef(0);
+  const reveal = () => revealInput(scroll.current);
   const { colors } = useTheme();
   const past = !live && !!initial.start;
   const order = sequence(d.blocks);
   const spot = current(d);
-  const picked = order.find(s => s.set.id === target);
-  const exercise = picked?.exercise ?? d.blocks.flat().find(e => e.id === target);
+  const exercise = d.blocks.flat().find(e => e.id === target);
   const group = exercise && d.blocks.find(g => g.includes(exercise));
 
+  // Follow the active set when it changes. Manual scrolling and folding are
+  // left alone between checks, including while the user edits a later card.
+  const activeId = live ? spot?.set.id : undefined;
+  useEffect(() => {
+    if (mode === 'main' && offset.current) scroll.current?.scrollTo({ y: offset.current, animated: false });
+  }, [mode]);
+  useEffect(() => {
+    if (!activeId || mode !== 'main') return;
+    const frame = requestAnimationFrame(() => {
+      const list = scroll.current, row = activeRow.current;
+      if (!list || !row) return;
+      list.measureInWindow((_x, top, _w, height) => row.measureInWindow((_left, y, _width, h) => {
+        if (row !== activeRow.current || list !== scroll.current) return;
+        if (y < top || y + h > top + height) {
+          list.scrollTo({ y: Math.max(0, offset.current + y - top - (height - h) / 2), animated: false });
+        }
+      }));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeId, mode, compact, large]);
+
+  function toggle(id: string) {
+    const next = new Set(expanded);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    expand(next);
+  }
   function go(next: Mode = 'main', id?: string) {
     Keyboard.dismiss();
     if (id) select(id);
     if (next === 'finish') setStale(clocks(d).stale);
     modeTo(next);
-    top();
   }
   function edit(next: Draft) {
     if (busy) return;
     setDraft(next);
     if (!live) return;
+    const nextSpot = current(next);
+    if (nextSpot?.set.id !== activeId) expand(new Set(nextSpot ? [nextSpot.exercise.id] : []));
     const n = ++serial.current;
     void persist(next).then(() => { if (n === serial.current) report(false); })
       .catch(() => { if (n === serial.current) report(true); });
   }
   function blocks(next: Exercise[][]) { edit(changeBlocks(d, next)); }
   function replace(ex: Exercise) { blocks(replaceExercise(d.blocks, ex)); }
-  function changeSet(ex: Exercise, set: Lift, all = false) {
-    replace({ ...ex, sets: ex.sets.map(s => s.id === set.id ? set : all ? { ...s, seconds: set.seconds } : s) });
-  }
-  function setPanel(set: Lift) {
-    typeSeconds(String(set.seconds));
-    go('set', set.id);
+  function changeSet(ex: Exercise, set: Lift) {
+    replace({ ...ex, sets: ex.sets.map(s => s.id === set.id ? set : s) });
   }
   function check(id: string) {
     edit(mark(d, id));
     Keyboard.dismiss();
-    top();
   }
   function save(update = false, end?: number) {
     if (busy) return;
@@ -87,7 +118,7 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
   }
   useEffect(() => {
     if (!focused) return;
-    const show = Keyboard.addListener('keyboardDidShow', () => { showKeyboard(true); top(); });
+    const show = Keyboard.addListener('keyboardDidShow', () => showKeyboard(true));
     const hide = Keyboard.addListener('keyboardDidHide', () => showKeyboard(false));
     return () => { show.remove(); hide.remove(); };
   }, [focused]);
@@ -109,11 +140,16 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
   }
   function add(name: string) {
     if (!name.trim()) return;
-    if (mode === 'rename' && exercise) replace({ ...exercise, name: name.trim() });
-    else {
+    if (mode === 'swap' && exercise) {
+      const prior = live ? previous(entries.filter(r => r.start), name) : [];
+      replace({ ...exercise, name: name.trim(), sets: exercise.sets.map((s, i) => ({
+        ...s, last: prior[i]?.[3] ? { kg: prior[i][0], reps: prior[i][1] } : null,
+      })) });
+    } else {
       const last = live ? previous(entries.filter(r => r.start), name)[0] : undefined;
       const ex = { id: uid(), name: name.trim(), sets: [{ ...lift(undefined, last), done: past }] };
       blocks([...d.blocks, [ex]]);
+      expand(ids => new Set(ids).add(ex.id));
     }
     go();
     if (d.blocks.length && mode === 'add') requestAnimationFrame(() => scroll.current?.scrollToEnd());
@@ -128,14 +164,14 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
     if (mode === 'sets' && exercise) return <SortPanel title="세트 순서" items={exercise.sets} keyOf={byId}
       describe={(s, i) => (i + 1) + '세트 · ' + summary(s) + ' · ' + s.seconds + '초' + (s.done ? ' · 완료' : '')}
       change={sets => replace({ ...exercise, sets })} close={() => go()} />;
-    if (mode === 'add' || mode === 'rename') {
+    if (mode === 'add' || mode === 'swap') {
       const used = new Set(d.blocks.flat().map(e => e.name));
-      for (const entry of entries) for (const g of entry.blocks) for (const [name] of g) used.add(name);
+      for (const entry of entries) for (const g of entry.blocks) for (const [name] of g) used.add(exerciseInfo(name).name);
       for (const name of common) used.add(name);
-      return <Panel title={mode === 'add' ? '운동 추가' : '이름 수정'} close={() => go()}>
+      return <Panel title={mode === 'add' ? '운동 추가' : '운동 교체'} close={() => go()}>
         <Input auto label="운동 이름" value={query} change={typeName} />
-        <Button disabled={!query.trim()} label={mode === 'add' ? '추가' : '수정'} onPress={() => add(query)} />
-        {[...used].filter(n => clean(n).includes(clean(query))).slice(0, 18).map(n =>
+        <Button disabled={!query.trim()} label={mode === 'add' ? '추가' : '교체'} onPress={() => add(query)} />
+        {[...used].filter(n => query === exercise?.name || clean(n).includes(clean(query))).slice(0, 18).map(n =>
           <Pressable key={n} accessibilityLabel={n} accessibilityRole="button" style={styles.line} onPress={() => add(n)}><Txt>{n}</Txt></Pressable>)}
       </Panel>;
     }
@@ -156,92 +192,140 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
           go();
         }} />)}
     </Panel>;
-    if (mode === 'exercise' && group && exercise) return <Panel title={exercise.name} close={() => go()}>
-      <Option label="이름 수정" run={() => { typeName(exercise.name); go('rename'); }} />
-      {exercise.sets.length > 1 && <Option label="세트 순서" run={() => go('sets')} />}
-      {d.blocks.length > 1 && <Option label={group.length > 1 ? '슈퍼세트에 추가' : '슈퍼세트로 묶기'} run={() => go('group')} />}
-      {group.length > 1 && <>
-        <Option label="슈퍼세트 순서" run={() => go('members')} />
-        <Option label="이 운동만 분리" run={() => { blocks(regroup(d.blocks, exercise.id)); go(); }} />
-        <Option label="슈퍼세트 해제" run={() => { blocks(d.blocks.flatMap(g => g === group ? g.map(e => [e]) : [g])); go(); }} />
-      </>}
-      <Link danger text="운동 삭제" run={() => ask({ title: exercise.name + ' 운동을 삭제할까요?', run: () => {
-        blocks(d.blocks.map(g => g.filter(e => e !== exercise)).filter(g => g.length)); go();
-      } })} />
-    </Panel>;
-    if (mode === 'set' && picked) {
-      const { exercise: ex, set, round } = picked;
-      return <Panel title={ex.name + ' · ' + (round + 1) + '세트'} close={() => go()}>
-        <LiftFields set={set} edit={s => changeSet(ex, s)} />
-        <Txt variant="smallStrong" tone="muted">휴식 (초)</Txt>
-        <Input label="휴식 초" numeric="int" value={seconds} change={v => {
-          if (+v <= 86400) { typeSeconds(v); changeSet(ex, { ...set, seconds: +v }); }
-        }} />
-        {ex.sets.length > 1 && <Option label="모든 세트에 휴식 적용" run={() => { changeSet(ex, set, true); go(); }} />}
-        <Button label="완료" onPress={() => go()} />
-        {ex.sets.length > 1 && <Link danger text="세트 삭제" run={() => ask({ title: (round + 1) + '세트를 삭제할까요?',
-          run: () => { replace({ ...ex, sets: ex.sets.filter(s => s !== set) }); go(); } })} />}
+    if (mode === 'exercise' && group && exercise) {
+      const times = exercise.sets.map(s => s.seconds);
+      const min = Math.min(...times), max = Math.max(...times);
+      const rest = min === max ? duration(min) : duration(min) + ' ~ ' + duration(max);
+      return <Panel title={exercise.name} close={() => go()}>
+        <View>
+          <Row icon="repeat" label="교체" onPress={() => { typeName(exercise.name); go('swap'); }} />
+          <Row icon="clock" label="휴식" detail={rest} detailBelow={large || rest.length > 11} onPress={() => go('rest')} />
+          {exercise.sets.length > 1 && <>
+            <Row icon="move" label="세트 순서" onPress={() => go('sets')} />
+            <Row icon="minus-circle" label="세트 삭제" tone="danger" onPress={() => go('removeSet')} />
+          </>}
+          <Row icon="trash-2" label="운동 삭제" tone="danger" onPress={() => ask({
+            title: exercise.name + ' 운동을 삭제할까요?', run: () => {
+              blocks(d.blocks.map(g => g.filter(e => e !== exercise)).filter(g => g.length)); go();
+            },
+          })} />
+          {(d.blocks.length > 1 || group.length > 1) && <Divider />}
+          {d.blocks.length > 1 && <Row icon="link" label={group.length > 1 ? '슈퍼세트에 추가' : '슈퍼세트로 묶기'} onPress={() => go('group')} />}
+          {group.length > 1 && <>
+            <Row icon="move" label="슈퍼세트 순서" onPress={() => go('members')} />
+            <Row icon="minus" label="이 운동만 분리" onPress={() => { blocks(regroup(d.blocks, exercise.id)); go(); }} />
+            {group.length > 2 && <Row icon="layers" label="슈퍼세트 해제" onPress={() => {
+              blocks(d.blocks.flatMap(g => g === group ? g.map(e => [e]) : [g])); go();
+            }} />}
+          </>}
+        </View>
       </Panel>;
     }
+    if (mode === 'rest' && exercise) return <RestPanel exercise={exercise} large={large}
+      apply={sets => { replace({ ...exercise, sets }); go(); }} close={() => go('exercise')} />;
+    if (mode === 'removeSet' && exercise) return <Panel title="세트 삭제" close={() => go('exercise')}>
+      {exercise.sets.map((s, i) => <Row key={s.id} label={i + 1 + '세트'} detail={summary(s)} detailBelow={large}
+        onPress={() => ask({ title: (i + 1) + '세트를 삭제할까요?', run: () => {
+          replace({ ...exercise, sets: exercise.sets.filter(row => row !== s) }); go();
+        } })} />)}
+    </Panel>;
 
+    const addExercise = () => { typeName(''); go('add'); };
+    const tools = <View style={[styles.wrap, { justifyContent: 'space-between' }]}>
+      {live && large ? <Action icon="plus" label="운동 추가" run={addExercise} />
+        : <Link text="+ 운동 추가" label="운동 추가" run={addExercise} />}
+      {live && d.blocks.length > 1 && <Action icon="move" label="운동 순서" run={() => go('sort')} />}
+      {live && spot && <Link text="마치기" run={() => go('finish')} />}
+    </View>;
     return <>
+      <Txt accessible={false} aria-hidden onLayout={e => measure(e.nativeEvent.layout.height)}
+        style={{ position: 'absolute', opacity: 0, lineHeight: 20 }}>가</Txt>
       {!live && <Header title={past ? '기록' : '루틴'}
         left={<Action label="취소" icon="x" run={cancel} />}
         right={<View style={styles.row}>
           {d.blocks.length > 1 && <Action icon="move" label="운동 순서" run={() => go('sort')} />}
           <Button style={{ paddingHorizontal: 12 }} label="저장" disabled={!valid || busy} onPress={() => save(false, d.source?.end)} />
         </View>} />}
-      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}>
-        {live ? spot && <Card style={styles.stack}>
-          <LiftFields key={spot.set.id} set={spot.set} edit={s => changeSet(spot.exercise, s)} focus={top} />
-          <View style={styles.row}>
-            <Button label="세트 완료" icon="check" style={styles.fill} onPress={() => check(spot.set.id)} />
-            {d.undo && <Action icon="rotate-ccw" label="완료 취소" run={() => check(d.undo!.id)} />}
-          </View>
-        </Card> : <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })} />}
-        {live && !spot && d.undo && <Option icon="rotate-ccw" label="완료 취소" run={() => check(d.undo!.id)} />}
-        {d.blocks.map((g, i) => <Card key={g[0].id} style={{ paddingHorizontal: 12, paddingVertical: 8 }}>
-          {g.length > 1 && <View style={styles.line}>
-            <Txt variant="bodyStrong" tone="accent" style={styles.fill}>슈퍼세트 · {g.length}종목</Txt>
-            <Action icon="move" label={'슈퍼세트 ' + (i + 1) + ' 순서'} run={() => go('members', g[0].id)} />
-          </View>}
-          {g.map((ex, j) => <View key={ex.id}>
-            {j > 0 && <Divider />}
-            <View style={styles.line}>
-              <Txt variant="bodyStrong" style={styles.fill}>{g.length > 1 ? (j + 1) + '. ' : ''}{ex.name}</Txt>
-              <Action icon="more-horizontal" label={ex.name + ' 메뉴'} run={() => go('exercise', ex.id)} />
-            </View>
-            {ex.sets.map((s, k) => {
-              const here = live && spot?.set.id === s.id;
-              const label = ex.name + ' ' + (k + 1) + '세트';
-              return <View key={s.id} style={[styles.row, { borderRadius: radius.md }, here && { backgroundColor: colors.accentSoft }]}>
-                <Pressable accessibilityRole="button" accessibilityLabel={label + (live && !s.done ? ' 선택' : ' 수정')}
-                  onPress={() => {
-                    if (!live || s.done) return setPanel(s);
-                    edit({ ...d, selected: s.id }); top();
-                  }} style={[styles.line, styles.fill, { paddingLeft: 6 }]}>
-                  <Txt variant="bodyStrong" tone={here ? 'accent' : 'muted'}>{k + 1}</Txt>
-                  <Txt style={styles.fill} tone={s.done && live ? 'muted' : 'default'} tabular>{summary(s)}</Txt>
+      <ScrollView ref={scroll} onLayout={reveal} onScroll={e => { offset.current = e.nativeEvent.contentOffset.y; }}
+        scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}>
+        {live ? tools : <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })} />}
+        {d.blocks.map(g => <Card key={g[0].id} style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
+          {g.length > 1 && <View accessibilityLabel="슈퍼세트" style={{ position: 'absolute', left: 2, top: 14,
+            bottom: 14, width: 3, borderRadius: radius.pill, backgroundColor: colors.accent }} />}
+          {g.map((ex, j) => {
+            const open = expanded.has(ex.id);
+            return <View key={ex.id}>
+              {j > 0 && <Divider />}
+              <View style={styles.row}>
+                <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
+                  accessibilityLabel={ex.name + (open ? ' 접기' : ' 펼치기')} onPress={() => toggle(ex.id)}
+                  style={[styles.line, styles.fill, { paddingVertical: 9, gap: 10 }]}>
+                  <Icon name={open ? 'chevron-down' : 'chevron-right'} color={colors.textMuted} />
+                  <View style={styles.fill}>
+                    <Txt variant="bodyStrong">{ex.name}</Txt>
+                    {!open && <View style={styles.row}>
+                      <Txt variant="small" tone="muted">{ex.sets.length} 세트</Txt>
+                      {!!ex.note && <Txt variant="small" tone="muted" numberOfLines={1} style={styles.fill}>· {ex.note}</Txt>}
+                    </View>}
+                  </View>
                 </Pressable>
-                <Pressable accessibilityLabel={label + ' 휴식'} accessibilityRole="button" onPress={() => setPanel(s)} style={styles.action}>
-                  <Txt tone="muted" variant="smallStrong">{s.seconds}초</Txt>
-                </Pressable>
-                {(live || past) && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: s.done }}
-                  accessibilityLabel={label + ' 완료'} style={styles.action}
-                  onPress={() => live ? check(s.id) : changeSet(ex, { ...s, done: !s.done })}>
-                  <CheckMark checked={s.done} size={26} />
-                </Pressable>}
-              </View>;
-            })}
-            <Link text="+ 세트 추가" label={ex.name + ' 세트 추가'} run={() => addSet(ex)} />
-          </View>)}
+                <Action icon="more-vertical" label={ex.name + ' 메뉴'} run={() => go('exercise', ex.id)} />
+              </View>
+              {open && <View style={{ paddingBottom: 8 }}>
+                {live ? !!ex.note && <Txt tone="muted" style={{ marginLeft: 30, marginBottom: 10 }}>{ex.note}</Txt> :
+                  <Note name={ex.name} value={ex.note ?? ''} change={note => replace({ ...ex, note })} focus={reveal} />}
+                {ex.sets.map((s, k) => {
+                  const here = activeId === s.id;
+                  const label = ex.name + ' ' + (k + 1) + '세트';
+                  const choose = () => { if (live && !s.done && !here) edit({ ...d, selected: s.id }); };
+                  const focus = () => { choose(); reveal(); };
+                  return <View key={s.id} ref={here ? activeRow : undefined} collapsable={false}
+                    style={[styles.row, { paddingVertical: large ? 10 : 4 },
+                      large && k > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }]}>
+                    <Pressable disabled={!live || s.done} accessibilityRole={live ? 'button' : undefined}
+                      accessibilityLabel={label + (live && !s.done ? ' 선택' : '')} onPress={choose}
+                      style={[styles.action, { minWidth: live ? 44 : 30 }]}>
+                      {here && <View style={{ position: 'absolute', left: 1, width: 7, height: 7, borderRadius: radius.pill, backgroundColor: colors.accent }} />}
+                      <Txt variant="bodyStrong" tone={here ? 'accent' : 'muted'}>{k + 1}</Txt>
+                    </Pressable>
+                    <View style={[styles.fill, large ? styles.stack : styles.row]}>
+                      <View style={[styles.row, !large && styles.fill]}>
+                        <View style={styles.fill}><Input label={label + ' 무게 kg'} numeric="kg" value={s.kg} focus={focus}
+                          change={kg => changeSet(ex, { ...s, kg })} /></View>
+                        <Txt variant="smallStrong" tone="muted" style={large && { width: 34 }}>KG</Txt>
+                      </View>
+                      <View style={[styles.row, !large && styles.fill]}>
+                        <View style={styles.fill}><Input label={label + ' 횟수'} numeric="int" value={s.reps} focus={focus}
+                          change={reps => changeSet(ex, { ...s, reps })} /></View>
+                        <Txt variant="smallStrong" tone="muted" style={large && { width: 34 }}>회</Txt>
+                      </View>
+                    </View>
+                    {(live || past) && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: s.done }}
+                      accessibilityLabel={label + ' 완료'} style={styles.action}
+                      onPress={() => live ? check(s.id) : changeSet(ex, { ...s, done: !s.done })}>
+                      <CheckMark checked={s.done} size={26} />
+                    </Pressable>}
+                  </View>;
+                })}
+                <Button kind="secondary" icon="plus" label="세트 추가" accessibilityLabel={ex.name + ' 세트 추가'}
+                  style={{ marginTop: 6, borderRadius: radius.lg }} onPress={() => addSet(ex)} />
+              </View>}
+            </View>;
+          })}
         </Card>)}
       </ScrollView>
-      {!compact && <View style={[styles.wrap, { justifyContent: 'space-between', paddingHorizontal: CARD_INSET, backgroundColor: colors.surface }]}>
-        <Link text="+ 운동 추가" label="운동 추가" run={() => { typeName(''); go('add'); }} />
-        {live && d.blocks.length > 1 && <Action icon="move" label="운동 순서" run={() => go('sort')} />}
-        {live && <Button label="마치기" kind={spot || !valid ? 'secondary' : 'primary'} onPress={() => go('finish')} />}
-      </View>}
+      <View style={{ paddingHorizontal: CARD_INSET, paddingVertical: 6, gap: 6, backgroundColor: colors.surface }}>
+        {!live ? tools : <>
+          {spot?.set.last && !compact && <Txt variant="small" tone="muted" tabular>
+            지난번　{weight(spot.set.last.kg)} · {spot.set.last.reps || '–'}회
+          </Txt>}
+          <View style={styles.row}>
+            {d.undo && <Action icon="rotate-ccw" label="완료 취소" run={() => check(d.undo!.id)} />}
+            {spot ? <Button label="세트 완료" icon="check" style={[styles.fill, { minHeight: 54, paddingHorizontal: 4 }]} onPress={() => check(spot.set.id)} />
+              : <Button label="마치기" kind={valid ? 'primary' : 'secondary'} style={styles.fill} onPress={() => go('finish')} />}
+          </View>
+        </>}
+      </View>
     </>;
   }
 
@@ -251,4 +335,30 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
     <View style={styles.fill} pointerEvents={busy ? 'none' : 'auto'}>{panel()}</View>
     <ConfirmSheet visible={!!remove} title={remove?.title ?? ''} onConfirm={() => remove?.run()} onClose={() => ask(undefined)} />
   </ScreenKeyboardAvoid>;
+}
+
+function duration(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  if (!minutes) return seconds + '초';
+  return minutes + '분' + (seconds % 60 ? ' ' + seconds % 60 + '초' : '');
+}
+
+function RestPanel({ exercise, large, apply, close }: {
+  exercise: Exercise; large: boolean; apply: (sets: Lift[]) => void; close: () => void;
+}) {
+  const [index, select] = useState<number>();
+  const [seconds, type] = useState(String(exercise.sets[0].seconds));
+  const all = index === undefined;
+  return <Panel key={index ?? 'all'} title="휴식" close={close}>
+    <Txt variant="bodyStrong">{all ? '전체 세트' : index + 1 + '세트'} (초)</Txt>
+    <Input label="휴식 초" numeric="int" value={seconds} change={v => { if (+v <= 86400) type(v); }} />
+    <Button label={all ? '모두 적용' : '적용'} disabled={!seconds}
+      onPress={() => apply(exercise.sets.map((s, i) => all || i === index ? { ...s, seconds: +seconds } : s))} />
+    {exercise.sets.length > 1 && <View>
+      <Divider />
+      {!all && <Row label="전체 세트" onPress={() => select(undefined)} />}
+      {exercise.sets.map((s, i) => <Row key={s.id} label={i + 1 + '세트'} detail={duration(s.seconds)} detailBelow={large}
+        radioChecked={index === i} onPress={() => { select(i); type(String(s.seconds)); }} />)}
+    </View>}
+  </Panel>;
 }
