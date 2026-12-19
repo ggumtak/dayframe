@@ -177,6 +177,7 @@ async function takeShot(browser, baseUrl, shot, options) {
   const { api, outDir, dark } = options;
   const log = { consoleErrors: [], pageErrors: [], aborted: [], unknownRoutes: [], mockErrors: [], anthropic: [] };
   api.reset();
+  shot.prepare?.(api.db);
   const context = await browser.newContext({
     viewport: shot.viewport ?? VIEWPORT, deviceScaleFactor: shot.deviceScaleFactor ?? 2, isMobile: true, hasTouch: true, locale: 'ko-KR', timezoneId: 'Asia/Seoul',
     colorScheme: dark ? 'dark' : 'light',

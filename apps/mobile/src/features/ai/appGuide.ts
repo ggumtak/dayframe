@@ -5,6 +5,7 @@ import * as reading from '../reading/copy.ts';
 import { availableScreens, SETTINGS_DOMAINS, SETTINGS_ENTRIES } from '../settings/settingsIndex.ts';
 import { fitTabs, hiddenTabs, TAB_ICONS, TAB_LABELS, type TabBarConfig, type TabName, visibleTabs } from '../settings/tabBar.ts';
 import { AI_ROUTES } from './routes.ts';
+import { planningGuide, planningLocation, planningTitle } from '../planning/copy.ts';
 import { programGuide } from '../workout/program/copy.ts';
 
 export interface ScreenOrigin {
@@ -42,6 +43,7 @@ const guides: Record<TabName, string> = {
 };
 
 const other: GuideEntry[] = [
+  { id: 'planning', title: planningTitle, icon: 'sunrise', route: '/morning-plan', location: planningLocation, description: planningGuide },
   { id: 'reading', title: reading.title, icon: 'book-open', location: reading.guideLocation, description: reading.guideDescription, search: reading.guideSearch, route: '/reading' },
   { id: 'settings', title: '설정', icon: 'settings', location: '서랍 · 오른쪽 위 톱니바퀴', description: '위쪽 검색창에서 설정 이름을 찾을 수 있어요.', route: '/settings' },
   { id: 'search', title: '검색', icon: 'search', location: '왼쪽 위 서랍 · 목록 · 예정', description: '할 일을 검색하고 결과를 눌러 상세 화면을 열어요.', route: '/search' },

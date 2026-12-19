@@ -6,6 +6,7 @@
 import type { IconName } from '@/components/ui';
 
 import { matchScore } from '../../lib/search.ts';
+import * as planning from '../planning/copy.ts';
 
 export const SETTINGS_DOMAINS = [
   { id: 'display', title: '화면 · 탐색' },
@@ -19,7 +20,7 @@ export type SettingsDomain = (typeof SETTINGS_DOMAINS)[number]['id'];
 
 export type SettingsScreenId =
   | 'account' | 'appearance' | 'tabBar' | 'today' | 'gestures' | 'focus' | 'focusBlock' | 'reminders' | 'aiKey' | 'mcp'
-  | 'data' | 'keyboard' | 'appUpdate';
+  | 'data' | 'keyboard' | 'appUpdate' | 'planning';
 
 export interface SettingsScreen {
   id: SettingsScreenId;
@@ -36,6 +37,7 @@ export interface SettingsScreen {
 export const SETTINGS_HUB_ROUTE = '/settings';
 
 export const SETTINGS_SCREENS: readonly SettingsScreen[] = [
+  { id: 'planning', title: planning.planningSettingsTitle, route: '/settings/planning', icon: 'sunrise', domain: 'tasks', keywords: [planning.planningTitle] },
   { id: 'account', title: '계정', route: '/settings/account', icon: 'user', domain: null, keywords: ['계정', '프로필', 'account'] },
   { id: 'appearance', title: '테마 및 화면', route: '/appearance', icon: 'droplet', domain: 'display', keywords: ['외관', '테마', 'theme', 'appearance'] },
   { id: 'tabBar', title: '탭 바 및 시작 화면', route: '/tab-bar', icon: 'sidebar', domain: 'display', keywords: ['탭 바', '하단 탭', 'tab bar'] },
@@ -63,6 +65,9 @@ export interface SettingsEntry {
 
 /** Every individual setting, by the words someone would type to find it. */
 export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
+  { screen: 'planning', label: planning.planningEnabled, keywords: [planning.planningTitle] },
+  { screen: 'planning', label: planning.planningBoot },
+  { screen: 'planning', label: planning.planningCutoff },
   { screen: 'account', label: '이메일', keywords: ['계정', '로그인', 'email'] },
   { screen: 'account', label: '시간대', keywords: ['타임존', 'timezone', '지역'] },
   { screen: 'account', label: '로그아웃', keywords: ['sign out', 'logout', '계정 전환'] },
@@ -104,6 +109,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'focus', label: '상태바 타이머', keywords: ['실시간 알림', '상태 표시줄', 'live update'], androidOnly: true },
   { screen: 'focus', label: '다른 앱 위에 타이머', keywords: ['오버레이', '떠 있는 타이머', 'overlay'], androidOnly: true },
   { screen: 'focus', label: '끝날 때 소리', keywords: ['알림음', '이어폰', '미리 듣기', '소리', 'sound', 'chime'] },
+  { screen: 'planning', label: planning.planningQuiet, keywords: planning.planningKeywords },
 
   { screen: 'focusBlock', label: '집중 중 차단할 앱', keywords: ['차단', '유튜브', '인스타그램', '접근성', 'block'], androidOnly: true },
   { screen: 'focusBlock', label: '허용 앱', keywords: ['루틴 실행', '루틴 허용 앱', 'routine'], androidOnly: true },

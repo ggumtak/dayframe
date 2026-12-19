@@ -45,6 +45,7 @@ import { DoneToday } from '@/features/tasks/DoneToday';
 import { EmptyTaskCard } from '@/features/tasks/EmptyTaskCard';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
+import { PlanningEntry } from '@/features/planning/PlanningEntry';
 import { RepeatPreview } from '@/features/tasks/RepeatPreview';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { nextTasks, taskWindow, todayChain } from '@/features/tasks/nextTask';
@@ -933,6 +934,7 @@ export default function Today() {
       )} />
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
+          <PlanningEntry today={isToday && !selecting} focused={isFocused} />
           {isLoading ? <Loading /> : mainView === 'list' ? list : (
             <>
               {top}

@@ -1,4 +1,6 @@
 import { isQuickFilterKey, QUICK_FILTER_LABELS } from '../../lib/search.ts';
+import { canFinishPlanning, type PlanningContext } from '../planning/assistant.ts';
+import { planningAiDetail, planningAiFinish } from '../planning/copy.ts';
 import type { NewSavedFilterInput, SavedFilter } from '../tasks/savedFiltersLogic.ts';
 import { type DiaryEntry, MAX_FIX_PLAN_CHARS, MAX_MISTAKE_RAW_CHARS, type MistakeEntry } from '../diary/model.ts';
 import { FOCUS_LIMITS, type FocusMode } from '../focus/model.ts';
@@ -19,6 +21,7 @@ import { changeDays, dayView, describeMove, type DayData, type Removal } from '.
 
 export const WORKSPACE_LABELS = {
   ...readingLabels,
+  complete_planning: planningAiFinish,
   set_workout_program: programAi.label,
   set_weekly_memo: '주간 메모 저장',
   set_workout_memo: '운동 한 줄 메모', set_workout_tip: '운동 팁',
@@ -35,6 +38,7 @@ export const WORKSPACE_KINDS = Object.keys(WORKSPACE_LABELS) as WorkspaceKind[];
 
 interface Named { id: string; name: string }
 export interface Workspace {
+  planning?: PlanningContext;
   guide: readonly GuideEntry[];
   origin: ScreenOrigin;
   tabs: TabBarConfig;
@@ -60,6 +64,7 @@ export type DayOperation = {
 };
 type Operation =
   | ReadingEdit
+  | { kind: 'complete_planning'; date: string }
   | ProgramEdit
   | WorkoutEdit
   | { kind: 'set_weekly_memo'; key: string; value: ReturnType<typeof memoChange>['value']; prior: unknown; revision: number }
@@ -111,6 +116,10 @@ export function parseWorkspaceOperation(
     return trimmed && trimmed.length <= max ? trimmed : undefined;
   };
   const only = (...allowed: string[]) => [...fields.keys()].every(key => allowed.includes(key) && get(key) !== undefined);
+  if (kind === 'complete_planning') {
+    if (id !== today || !only() || !canFinishPlanning(w.planning, today)) return null;
+    return { kind, date: today, title: planningAiFinish, detail: planningAiDetail(today) };
+  }
   if (kind === 'set_workout_memo' || kind === 'set_workout_tip') {
     const link = w.attachment;
     const text = fields.get('diary_content');
@@ -339,6 +348,7 @@ export function workspacePrompt(w: Workspace): string {
     filters: w.filters.map(({ id, name, quickFilters, query, pinned }) => ({ id, name, quickFilters, query, pinned })),
     tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
     focus: { ...focus, running: !!id },
+    planning: w.planning,
     writingAttached: w.shareWriting,
     attachment: w.attachment && attachmentExcerpt(w.attachment),
     dayTypes: w.directory ?? (w.dayData && dayDirectory(w.dayData, w.habits)),

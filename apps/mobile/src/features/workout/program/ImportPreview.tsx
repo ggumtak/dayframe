@@ -38,10 +38,10 @@ export function ImportPreview({ preview, close, save, busy }: {
         <Txt>{item.text}</Txt>
         <Divider />
       </View>} />
-    <View style={[styles.row, { marginTop: space.md }]}>
-      <Button label={copy.cancel} kind="ghost" disabled={busy} onPress={close} />
-      <Button style={styles.fill} label={copy.importConfirm} disabled={busy || !name.trim()}
+    <View style={{ gap: space.sm, marginTop: space.md, flexShrink: 0 }}>
+      <Button style={{ paddingHorizontal: space.sm }} label={copy.importConfirm} disabled={busy || !name.trim()}
         onPress={() => save(name.trim())} />
+      <Button label={copy.cancel} kind="ghost" disabled={busy} onPress={close} />
     </View>
   </Sheet>;
 }
