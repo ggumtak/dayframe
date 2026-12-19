@@ -1,0 +1,134 @@
+import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Platform, Pressable, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { Icon, Txt } from '@/components/ui';
+import { CARD_INSET, radius, space, type, useTheme } from '@/theme';
+
+import { type Field, pressKey, type Range, type Target, validNumber } from './keypad';
+
+type Controls = {
+  open: (target: Target) => void;
+  blur: (target: Target) => void;
+  register: (handler: (key: string) => void) => () => void;
+  send: (key: string) => void;
+};
+export const PadContext = createContext<Controls>(null!);
+
+export function useNumberPad() {
+  const [target, open] = useState<Target>();
+  const receiver = useRef<Controls['send'] | null>(null);
+  const controls = useMemo<Controls>(() => ({
+    register: handler => {
+      receiver.current = handler;
+      return () => { if (receiver.current === handler) receiver.current = null; };
+    },
+    send: key => receiver.current?.(key),
+    open: next => open(t => t?.id === next.id && t.field === next.field ? t : next),
+    blur: ({ id, field }) => open(t => t?.id === id && t.field === field ? undefined : t),
+  }), []);
+  return { target, open, controls };
+}
+
+function moveCursor(node: TextInputInstance, at: number) {
+  if (Platform.OS === 'web') (node as unknown as HTMLInputElement).setSelectionRange(at, at);
+  else node.setSelection(at, at);
+}
+
+export function NumberInput({ id, field, label, value, change, focus, active, muted, readOnly, live }: {
+  id: string; field: Field; label: string; value: string; change: (v: string) => void;
+  focus?: () => void; active: boolean; muted?: boolean; readOnly?: boolean; live?: boolean;
+}) {
+  const { colors } = useTheme();
+  const pad = useContext(PadContext);
+  const input = useRef<TextInputInstance>(null);
+  const range = useRef<Range>({ start: 0, end: 0 });
+  const fresh = useRef(false);
+  const cursor = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const node = input.current;
+    if (!node || !active || readOnly) return;
+    if (!node.isFocused()) node.focus();
+    if (cursor.current !== undefined) {
+      moveCursor(node, cursor.current);
+      cursor.current = undefined;
+    }
+    return pad.register(key => {
+      // The pointer-up from the focusing tap can report a collapsed caret
+      // after selectTextOnFocus. The first pad key still replaces the value.
+      const next = pressKey(field, value, key, fresh.current ? { start: 0, end: value.length } : range.current);
+      if (!next) return;
+      fresh.current = false;
+      range.current = { start: next.cursor, end: next.cursor };
+      if (next.value === value) moveCursor(node, next.cursor);
+      else cursor.current = next.cursor;
+      change(next.value);
+    });
+  });
+  return <TextInput ref={input} accessibilityLabel={label} value={value} readOnly={readOnly}
+    showSoftInputOnFocus={false} inputMode="none" selectTextOnFocus
+    onPressIn={() => { if (active) fresh.current = false; }}
+    onFocus={() => {
+      if (readOnly) return;
+      fresh.current = true;
+      range.current = { start: 0, end: value.length };
+      pad.open({ id, field });
+      focus?.();
+    }}
+    onBlur={() => pad.blur({ id, field })}
+    onSelectionChange={e => { range.current = e.nativeEvent.selection; }}
+    onChangeText={raw => {
+      fresh.current = false;
+      const next = field === 'kg' ? raw.replace(',', '.') : raw;
+      if (validNumber(field, next)) change(next);
+    }}
+    placeholder={field === 'kg' ? '맨몸' : '–'} placeholderTextColor={colors.textFaint}
+    style={[sheet.input, Platform.OS === 'web' && { outlineWidth: 0 }, { backgroundColor: live ? colors.surface : colors.surfaceMuted,
+      color: muted || readOnly ? colors.textMuted : colors.text, borderColor: active ? colors.accent : 'transparent' }]} />;
+}
+
+const rows = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['.', '0', '00']];
+const labels: Record<string, string> = { '.': '소수점', backspace: '한 자리 지우기', hide: '숫자판 닫기', next: '다음 입력칸' };
+
+export const NumberPad = memo(function NumberPad({ field, scale, next, hide }: {
+  field: Field; scale: number; next: () => void; hide: () => void;
+}) {
+  const { colors } = useTheme();
+  const { height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const pad = useContext(PadContext);
+  const keyHeight = height < 700 ? 44 : 50;
+  function key(k: string) {
+    const disabled = k === '.' && field !== 'kg';
+    const primary = k === 'next';
+    const color = primary ? colors.onAccent : colors.text;
+    return <Pressable key={k} accessibilityRole="button" accessibilityLabel={labels[k] ?? k}
+      disabled={disabled} accessibilityState={{ disabled }}
+      onPointerDown={e => { if (Platform.OS === 'web') e.preventDefault(); }}
+      onPress={primary ? next : k === 'hide' ? hide : () => pad.send(k)}
+      style={({ pressed }) => [sheet.key, !primary && k !== 'backspace' && k !== 'hide' && { flex: 1 }, { height: primary ? keyHeight * 2 + 6 : keyHeight,
+        backgroundColor: primary ? colors.accent : pressed ? colors.border : colors.surface,
+        opacity: disabled ? 0.35 : pressed && primary ? 0.8 : 1 }]}>
+      {k === 'backspace' || k === 'hide' ? <Icon name={k === 'hide' ? 'chevrons-down' : 'delete'} color={color} size={22} /> :
+        <Txt variant={primary ? 'bodyStrong' : 'heading'} tabular numberOfLines={1}
+          style={{ color, fontSize: Math.min(primary ? 17 : 22, (primary ? 24 : 30) / scale), lineHeight: Math.min(28, 36 / scale) }}>
+          {primary ? '다음' : k}
+        </Txt>}
+    </Pressable>;
+  }
+  // The tab bar owns the bottom inset. The pad sits inside the screen column.
+  return <View style={[sheet.pad, { backgroundColor: colors.surfaceMuted, paddingLeft: CARD_INSET + insets.left,
+    paddingRight: CARD_INSET + insets.right, borderTopColor: colors.border }]}>
+    <View style={{ flex: 3, gap: 6 }}>
+      {rows.map(row => <View key={row[0]} style={{ flexDirection: 'row', gap: 6 }}>{row.map(key)}</View>)}
+    </View>
+    <View style={{ flex: 1, gap: 6 }}>{key('backspace')}{key('hide')}{key('next')}</View>
+  </View>;
+});
+
+const sheet = StyleSheet.create({
+  input: { ...type.heading, textAlign: 'center', minHeight: 46, paddingVertical: space.xs, paddingHorizontal: 2,
+    fontVariant: ['tabular-nums'], borderWidth: 1.5, borderRadius: radius.md },
+  pad: { flexDirection: 'row', paddingVertical: space.sm, gap: 6, borderTopWidth: StyleSheet.hairlineWidth },
+  key: { justifyContent: 'center', alignItems: 'center', borderRadius: radius.md },
+});

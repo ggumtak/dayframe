@@ -103,9 +103,12 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   uses the title 이번 주 연습. Wishes stay in 기록 with a link in each direction.
 - **피부** opens the current morning or evening. A whole numbered row toggles its check. Notes stay in order,
   and narrow tables repeat the column headings for each row. Other weekdays are read-only.
-- **운동** keeps the current exercise, set, superset member and round, elapsed rest and total time above the
-  scrolling list. The primary action advances one set. Rest keeps counting after the alert. Reorder views
-  have both drag and labelled arrows. At 360 dp 목록 and 기록 move to 더, at 412 dp all nine fit at normal scale.
+- **운동** keeps the workout name, elapsed time, 종료 pill and rest timer above the scrolling cards. Each
+  exercise shows completed sets and one menu. A round check, set number and two inputs share a rounded row.
+  The current row has an accent edge, a light accent wash and a chip for the previous result when available.
+  Following values use muted ink. Large text stacks the fields. The number pad takes the action bar's place
+  while editing. 다음 changes fields and 다음 세트 기록 records a set. Rest keeps counting after the alert.
+  Reorder views have drag and labelled arrows. At 360 dp 목록 and 기록 move to 더, at 412 dp all nine fit at normal scale.
 - **AI 비서** opens from all nine tabs, task and habit detail, and settings. Its first card shows the source,
   local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.

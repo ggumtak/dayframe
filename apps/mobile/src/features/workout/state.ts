@@ -19,6 +19,20 @@ const active = (row: Row): row is Entry => !('deleted' in row);
 export const routines = (book: WorkoutBook) => rows(book, routinesKey).filter(active);
 export const history = (book: WorkoutBook) => [...book.keys()].filter(k => k !== liveKey && k !== routinesKey)
   .flatMap(k => rows(book, k).filter(active)).sort((a, b) => b.start - a.start);
+
+// Starting or updating a draft changes the book, but not the monthly pages.
+export function createHistorySelector() {
+  let prior: WorkoutBook | undefined;
+  let logs: Entry[] = [];
+  return (book: WorkoutBook) => {
+    const months = [...book.keys()].filter(k => k !== liveKey && k !== routinesKey);
+    if (!prior || months.length !== prior.size || months.some(k => prior?.get(k) !== book.get(k))) {
+      prior = new Map(months.map(k => [k, book.get(k)!]));
+      logs = history(prior);
+    }
+    return logs;
+  };
+}
 function storedLive(book: WorkoutBook) {
   const current = page(book, liveKey);
   return current && 'live' in current ? current.live : null;

@@ -1,29 +1,35 @@
-import { memo, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { router } from 'expo-router';
+import { memo, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Keyboard, Pressable, FlatList, StyleSheet, useWindowDimensions, View, type ViewInstance } from 'react-native';
 
-import { CheckMark } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
-import { Button, Card, Divider, Header, Icon, Row, Txt } from '@/components/ui';
-import { CARD_INSET, radius, useTheme } from '@/theme';
+import { Button, Card, Divider, Header, Icon, Row, SelectBox, Txt } from '@/components/ui';
+import { CARD_INSET, radius, space, useTheme } from '@/theme';
 
 import { Action, Input, Link, Note, Option, Panel, revealInput, SortPanel, styles } from './Controls';
 import { Live } from './Live';
+import { NumberInput, NumberPad, PadContext, useNumberPad } from './NumberPad';
+import { type Field, nextField, type Target } from './keypad';
+import { addedSet, applyRestToAll, type AutoFields, carry, type Following, reuseValues, type SetEdit } from './carry';
 import {
-  changeBlocks, clean, clocks, common, current, type Draft, type Entry, type Exercise, exerciseInfo, type Lift,
-  lift, mark, previous, regroup, replaceExercise, sequence, uid, weight,
+  type BulkUndo, changeBlocks, clean, clocks, common, completeRemaining, current, type Draft, type Entry, type Exercise,
+  exerciseInfo, type Lift, lift, mark, regroup, replaceExercise, setCounts, uid, undoRemaining, type Values, weight,
 } from './model';
+import { previousByExercise, previousSet, type PreviousSet, recentSessions } from './previous';
 
 type Mode = 'main' | 'sort' | 'exercise' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish';
 export type Commit = (d: Draft, update: boolean, end?: number) => Promise<void>;
 const byId = (v: { id: string }) => v.id;
 const summary = (s: Lift) => weight(s.kg) + ' · ' + (s.reps || '–') + '회';
 
-export function Editor({ initial, live, focused, entries, persist, commit, close }: {
-  initial: Draft; live: boolean; focused: boolean; entries: Entry[];
+export function Editor({ initial, live, focused, logs, plans, persist, commit, close }: {
+  initial: Draft; live: boolean; focused: boolean; logs: Entry[]; plans: Entry[];
   persist: (d: Draft) => Promise<void>; commit: Commit; close: () => Promise<void>;
 }) {
-  const [d, setDraft] = useState(initial);
+  const [{ draft: d, following, counts }, setDraft] = useState(() => ({
+    draft: initial, following: new Map<string, Following>(), counts: setCounts(live ? initial.blocks : []),
+  }));
   const [mode, modeTo] = useState<Mode>('main');
   const [target, select] = useState('');
   const [query, typeName] = useState('');
@@ -34,14 +40,20 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
     return new Set(active ? [active.exercise.id] : []);
   });
   const [remove, ask] = useState<{ title: string; run: () => void }>();
+  const [confirmAll, askAll] = useState(false);
+  const [bulk, setBulk] = useState<BulkUndo>();
   const [error, report] = useState(false);
   const [busy, lock] = useState(false);
   const { height, width, fontScale } = useWindowDimensions();
   const [line, measure] = useState(20);
-  const large = width / Math.max(fontScale, line / 20) < 306;
+  const scale = Math.max(fontScale, line / 20);
+  const large = width / scale < 306;
+  const { target: pad, open: showPad, controls } = useNumberPad();
+  const hidePad = useCallback(() => { showPad(undefined); Keyboard.dismiss(); }, [showPad]);
+  useEffect(() => { if (!focused && pad) showPad(undefined); }, [focused, pad, showPad]);
   const [stale, setStale] = useState(false);
   const [keyboard, showKeyboard] = useState(false);
-  const compact = keyboard || height < 560;
+  const compact = !!pad || keyboard || height < 560;
   const serial = useRef(0);
   const appendFrame = useRef<number | undefined>(undefined);
   useEffect(() => () => {
@@ -51,23 +63,32 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
   const scroll = useRef<FlatList<Exercise[]>>(null);
   const activeRow = useRef<ViewInstance>(null);
   const offset = useRef(0);
-  const reveal = () => revealInput(scroll.current?.getNativeScrollRef() ?? null);
+  const reveal = () => { if (!pad) revealInput(scroll.current?.getNativeScrollRef() ?? null); };
   const { colors } = useTheme();
   const past = !live && !!initial.start;
-  const order = useMemo(() => mode === 'finish' ? sequence(d.blocks) : [], [d.blocks, mode]);
+  const [before] = useState(() => initial.start || Date.now());
+  const routineId = initial.source?.id;
+  const previous = useMemo(() => previousByExercise(past ? [] : recentSessions(logs, before, routineId)),
+    [past, logs, before, routineId]);
   const spot = useMemo(() => live ? current(d) : undefined, [live, d]);
-  const activeIndex = spot ? d.blocks.indexOf(spot.group) : -1;
-  const exercise = d.blocks.flat().find(e => e.id === target);
+  const exercise = mode !== 'main' && target ? d.blocks.flat().find(e => e.id === target) : undefined;
   const group = exercise && d.blocks.find(g => g.includes(exercise));
 
   // Follow the active set when it changes. Manual scrolling and folding are
   // left alone between checks, including while the user edits a later card.
   const activeId = live ? spot?.set.id : undefined;
+  const padId = pad?.field !== 'seconds' ? pad?.id : undefined;
+  const padExercise = padId && padId !== activeId
+    ? d.blocks.find(g => g.some(e => e.sets.some(s => s.id === padId)))?.find(e => e.sets.some(s => s.id === padId))
+    : spot?.exercise;
+  const activeIndex = padId ? d.blocks.findIndex(g => !!padExercise && g.includes(padExercise)) :
+    spot ? d.blocks.indexOf(spot.group) : -1;
+  const followId = padId ?? activeId;
   useEffect(() => {
     if (mode === 'main' && offset.current) scroll.current?.scrollToOffset({ offset: offset.current, animated: false });
   }, [mode]);
   useEffect(() => {
-    if (!activeId || mode !== 'main') return;
+    if (!followId || mode !== 'main') return;
     const frame = requestAnimationFrame(() => {
       const list = scroll.current?.getNativeScrollRef(), row = activeRow.current;
       if (!row && activeIndex >= 0) scroll.current?.scrollToIndex({ index: activeIndex, animated: false });
@@ -80,40 +101,72 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
       }));
     });
     return () => cancelAnimationFrame(frame);
-  }, [activeId, activeIndex, mode, compact, large]);
+  }, [followId, activeIndex, mode, compact, large, pad?.field, height, width]);
 
   function toggle(id: string) {
+    if (pad) hidePad();
     const next = new Set(expanded);
     if (next.has(id)) next.delete(id);
     else next.add(id);
     expand(next);
   }
   function go(next: Mode = 'main', id?: string) {
-    Keyboard.dismiss();
+    hidePad();
     if (id) select(id);
     if (next === 'finish') setStale(clocks(d).stale);
     modeTo(next);
   }
-  function edit(next: Draft) {
+  function edit(next: Draft, nextFollowing = following, valueOnly = false) {
     if (busy) return;
-    setDraft(next);
+    const recount = live && !valueOnly && next.blocks !== d.blocks;
+    setDraft({ draft: next, following: nextFollowing, counts: recount ? setCounts(next.blocks) : counts });
     if (!live) return;
-    const nextSpot = current(next);
-    if (nextSpot?.set.id !== activeId) expand(new Set(nextSpot ? [nextSpot.exercise.id] : []));
+    if (!valueOnly) {
+      const nextSpot = current(next);
+      if (nextSpot && nextSpot.set.id !== activeId) expand(new Set([nextSpot.exercise.id]));
+    }
     const n = ++serial.current;
     void persist(next).then(() => { if (n === serial.current) report(false); })
       .catch(() => { if (n === serial.current) report(true); });
   }
-  function blocks(next: Exercise[][]) { edit(changeBlocks(d, next)); }
+  function blocks(next: Exercise[][]) {
+    if (bulk) setBulk(undefined);
+    edit(changeBlocks(d, next));
+  }
   function replace(ex: Exercise) { blocks(replaceExercise(d.blocks, ex)); }
-  function changeSet(ex: Exercise, set: Lift) {
-    // A value edit preserves every ID, rest timer and selection.
-    const next = { ...ex, sets: ex.sets.map(s => s.id === set.id ? set : s) };
-    edit({ ...d, blocks: replaceExercise(d.blocks, next) });
+  function updateSets(ex: Exercise, result: { sets: Lift[]; following?: Following }) {
+    // Value edits and appends preserve IDs, the rest timer and selection.
+    const auto = result.following;
+    const next = auto && auto !== following.get(ex.id) ? new Map(following).set(ex.id, auto) : following;
+    edit({ ...d, blocks: replaceExercise(d.blocks, { ...ex, sets: result.sets }) }, next, ex.sets.length === result.sets.length);
   }
   function check(id: string) {
+    setBulk(undefined);
     edit(mark(d, id));
-    Keyboard.dismiss();
+    hidePad();
+  }
+  function completeAll() {
+    const result = completeRemaining(d);
+    if (!result) return;
+    setBulk(result.before);
+    edit(result.next);
+  }
+  function undoAll() {
+    if (!bulk) return;
+    edit(undoRemaining(d, bulk));
+    setBulk(undefined);
+  }
+  function nextInput() {
+    const next = pad && nextField(d.blocks, pad, past);
+    if (!next) return hidePad();
+    if (next.id !== pad?.id) {
+      if (live) edit({ ...d, selected: next.id });
+      else {
+        const ex = d.blocks.flat().find(e => e.sets.some(s => s.id === next.id));
+        if (ex) expand(ids => new Set(ids).add(ex.id));
+      }
+    }
+    showPad(next);
   }
   function save(update = false, end?: number) {
     if (busy) return;
@@ -134,30 +187,32 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
   useEffect(() => {
     if (!focused) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (mode !== 'main') modeTo('main');
+      if (pad) hidePad();
+      else if (mode !== 'main') modeTo('main');
       else if (!live) void close();
       else return false;
       return true;
     });
     return () => back.remove();
-  }, [focused, mode, live, close]);
+  }, [focused, mode, live, close, pad, hidePad]);
 
   function addSet(ex: Exercise) {
-    const last = live ? previous(entries.filter(r => r.start), ex.name)[ex.sets.length] : undefined;
-    const set = lift(ex.sets[ex.sets.length - 1], last);
-    replace({ ...ex, sets: [...ex.sets, { ...set, done: past }] });
+    const last = live ? previousSet(previous(ex.name), ex.sets.length) : undefined;
+    const set = { ...lift(ex.sets[ex.sets.length - 1], last), done: past };
+    updateSets(ex, { sets: [...ex.sets, set], following: past ? undefined : addedSet(following.get(ex.id), set) });
   }
   function add(name: string) {
     if (!name.trim()) return;
     if (mode === 'swap' && exercise) {
-      const prior = live ? previous(entries.filter(r => r.start), name) : [];
+      const prior = live ? previous(name) : undefined;
       replace({ ...exercise, name: name.trim(), sets: exercise.sets.map((s, i) => ({
-        ...s, last: prior[i]?.[3] ? { kg: prior[i][0], reps: prior[i][1] } : null,
+        ...s, last: prior?.[i]?.[3] ? { kg: prior[i][0], reps: prior[i][1] } : null,
       })) });
     } else {
-      const last = live ? previous(entries.filter(r => r.start), name)[0] : undefined;
+      const last = live ? previousSet(previous(name), 0) : undefined;
       const ex = { id: uid(), name: name.trim(), sets: [{ ...lift(undefined, last), done: past }] };
-      blocks([...d.blocks, [ex]]);
+      edit(changeBlocks(d, [...d.blocks, [ex]]), past ? following :
+        new Map(following).set(ex.id, addedSet(undefined, ex.sets[0])));
       expand(ids => new Set(ids).add(ex.id));
     }
     go();
@@ -170,20 +225,30 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
   // Stable dispatch to the last committed render. A memoized sibling must
   // never write an old copy of the draft over a more recent set edit.
   const actions = useRef<EditorActions>(null!);
+  const advance = useCallback(() => actions.current.nextInput(), []);
   useLayoutEffect(() => {
     const find = (id: string) => d.blocks.find(g => g.some(e => e.id === id))?.find(e => e.id === id);
     actions.current = {
-      toggle, reveal, check, addSet,
+      toggle, reveal, check, addSet, nextInput,
       menu: id => go('exercise', id),
       choose: selected => edit({ ...d, selected }),
       note: (id, note) => {
         const ex = find(id);
         if (ex) replace({ ...ex, note });
       },
-      value: (id, setId, patch) => {
+      reuse: (id, setId, values) => {
         const ex = find(id);
-        const set = ex?.sets.find(s => s.id === setId);
-        if (ex && set) changeSet(ex, { ...set, ...patch });
+        if (ex && !past) updateSets(ex, reuseValues(ex.sets, following.get(id), setId, values));
+      },
+      value: (id, setId, change) => {
+        const ex = find(id);
+        if (!ex) return;
+        if (past) {
+          const patch = 'done' in change ? change : { [change.field]: change.value };
+          updateSets(ex, { sets: ex.sets.map(s => s.id === setId ? { ...s, ...patch } : s) });
+        } else if (!('done' in change)) {
+          updateSets(ex, carry(ex.sets, following.get(id), setId, change));
+        }
       },
     };
   });
@@ -199,7 +264,9 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
       change={sets => replace({ ...exercise, sets })} close={() => go()} />;
     if (mode === 'add' || mode === 'swap') {
       const used = new Set(d.blocks.flat().map(e => e.name));
-      for (const entry of entries) for (const g of entry.blocks) for (const [name] of g) used.add(exerciseInfo(name).name);
+      for (const list of [logs, plans]) for (const entry of list) {
+        for (const g of entry.blocks) for (const [name] of g) used.add(exerciseInfo(name).name);
+      }
       for (const name of common) used.add(name);
       return <Panel title={mode === 'add' ? '운동 추가' : '운동 교체'} close={() => go()}>
         <Input auto label="운동 이름" value={query} change={typeName} />
@@ -210,8 +277,8 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
     }
     if (mode === 'finish') {
       return <Panel title="운동 마치기" close={() => go()}>
-        <Txt tone="muted">{order.filter(s => s.set.done).length}/{order.length}세트 완료</Txt>
-        {stale && order.some(s => s.set.done) && <Option label="마지막 세트로 마침" run={() => save(false, d.lastAction)} />}
+        <Txt tone="muted">{counts.done}/{counts.count}세트 완료</Txt>
+        {stale && counts.done > 0 && <Option label="마지막 세트로 마침" run={() => save(false, d.lastAction)} />}
         <Button label="기록만 저장" disabled={!valid || busy} onPress={() => save()} />
         {d.source && valid && <Option label="루틴에도 반영" run={() => save(true)} />}
         <Link text="운동 버리기" danger run={() => ask({ title: '진행 중인 운동을 버릴까요?', run: cancel })} />
@@ -226,7 +293,7 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
         }} />)}
     </Panel>;
     if (mode === 'exercise' && group && exercise) {
-      const times = exercise.sets.map(s => s.seconds);
+      const times = exercise.sets.length ? exercise.sets.map(s => s.seconds) : [0];
       const min = times.reduce((a, b) => Math.min(a, b)), max = times.reduce((a, b) => Math.max(a, b));
       const rest = min === max ? duration(min) : duration(min) + ' ~ ' + duration(max);
       return <Panel title={exercise.name} close={() => go()}>
@@ -254,8 +321,16 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
         </View>
       </Panel>;
     }
-    if (mode === 'rest' && exercise) return <RestPanel exercise={exercise} large={large}
-      apply={sets => { replace({ ...exercise, sets }); go(); }} close={() => go('exercise')} />;
+    if (mode === 'rest' && exercise) return <RestPanel exercise={exercise} large={large} past={past} active={pad?.field === 'seconds'}
+      hide={hidePad}
+      apply={(seconds, id) => {
+        const auto = following.get(exercise.id);
+        const { sets } = exercise;
+        if (past) updateSets(exercise, { sets: sets.map(s => !id || s.id === id ? { ...s, seconds } : s) });
+        else updateSets(exercise, id ? carry(sets, auto, id, { field: 'seconds', value: seconds })
+          : applyRestToAll(sets, auto, seconds));
+        go();
+      }} close={() => go('exercise')} />;
     if (mode === 'removeSet' && exercise) return <Panel title="세트 삭제" close={() => go('exercise')}>
       {exercise.sets.map((s, i) => <Row key={s.id} label={i + 1 + '세트'} detail={summary(s)} detailBelow={large}
         onPress={() => ask({ title: (i + 1) + '세트를 삭제할까요?', run: () => {
@@ -265,10 +340,8 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
 
     const addExercise = () => { typeName(''); go('add'); };
     const tools = <View style={[styles.wrap, { justifyContent: 'space-between' }]}>
-      {live && large ? <Action icon="plus" label="운동 추가" run={addExercise} />
-        : <Link text="+ 운동 추가" label="운동 추가" run={addExercise} />}
+      <Link text="+ 운동 추가" label="운동 추가" run={addExercise} />
       {live && d.blocks.length > 1 && <Action icon="move" label="운동 순서" run={() => go('sort')} />}
-      {live && spot && <Link text="마치기" run={() => go('finish')} />}
     </View>;
     return <>
       <Txt accessible={false} aria-hidden onLayout={e => measure(e.nativeEvent.layout.height)}
@@ -283,109 +356,165 @@ export function Editor({ initial, live, focused, entries, persist, commit, close
         onScrollToIndexFailed={({ index, averageItemLength }) =>
           scroll.current?.scrollToOffset({ offset: index * averageItemLength, animated: false })} onLayout={reveal} onScroll={e => { offset.current = e.nativeEvent.contentOffset.y; }}
         scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}
-        ListHeaderComponent={live ? tools : <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })} />}
+        ListHeaderComponent={live ? undefined : <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })} />}
+        ListFooterComponent={live && d.blocks.length ? tools : undefined}
         renderItem={({ item: g }) => <Card style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
-          {g.length > 1 && <View accessibilityLabel="슈퍼세트" style={{ position: 'absolute', left: 2, top: 14,
-            bottom: 14, width: 3, borderRadius: radius.pill, backgroundColor: colors.accent }} />}
+          {g.length > 1 && <View style={[styles.row, { marginTop: space.sm, paddingHorizontal: space.xs }]}>
+            <Icon name="link" size={15} color={colors.accentText} />
+            <Txt tone="accent" variant="smallStrong">슈퍼세트</Txt>
+          </View>}
           {g.map((ex, j) => <ExerciseRow key={ex.id} ex={ex} j={j} open={expanded.has(ex.id)}
+            following={following.get(ex.id)} previous={previous} pad={padExercise === ex ? pad : undefined}
             activeId={spot?.exercise.id === ex.id ? activeId : undefined} {...{ live, past, large, actions, activeRow }} />)}
         </Card>} />
-      <View style={{ paddingHorizontal: CARD_INSET, paddingVertical: 6, gap: 6, backgroundColor: colors.surface }}>
-        {!live ? tools : <>
-          {spot?.set.last && !compact && <Txt variant="small" tone="muted" tabular>
-            지난번　{weight(spot.set.last.kg)} · {spot.set.last.reps || '–'}회
-          </Txt>}
-          <View style={styles.row}>
-            {d.undo && <Action icon="rotate-ccw" label="완료 취소" run={() => check(d.undo!.id)} />}
-            {spot ? <Button label="세트 완료" icon="check" style={[styles.fill, { minHeight: 54, paddingHorizontal: 4 }]} onPress={() => check(spot.set.id)} />
-              : <Button label="마치기" kind={valid ? 'primary' : 'secondary'} style={styles.fill} onPress={() => go('finish')} />}
-          </View>
-        </>}
-      </View>
+      {!pad && <View key={scale} style={{ paddingHorizontal: CARD_INSET, paddingVertical: space.sm, backgroundColor: colors.surface,
+        borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
+        {!live ? tools : !d.blocks.length ? <Button label="운동 추가" icon="plus" onPress={addExercise} /> :
+          <View style={[styles.row, { gap: space.sm }]}>
+            {bulk ? <Action icon="rotate-ccw" label="모두 완료 취소" run={undoAll} /> :
+              d.undo && <Action icon="rotate-ccw" label="완료 취소" run={() => check(d.undo!.id)} />}
+            {spot && <Pressable accessibilityRole="button" accessibilityLabel="모두" onPress={() => askAll(true)}
+              style={({ pressed }) => [styles.action, { width: 56, height: 54, borderRadius: radius.lg,
+                backgroundColor: pressed ? colors.border : colors.surfaceMuted }]}>
+              <Icon name="check-circle" color={colors.textMuted} size={18} />
+              <Txt variant="smallStrong" numberOfLines={1} style={{ fontSize: Math.min(13, 18 / scale), lineHeight: Math.min(19, 23 / scale) }}>모두</Txt>
+            </Pressable>}
+            <Pressable accessibilityRole="button" accessibilityLabel={spot ? '다음 세트 기록' : '마치기'}
+              onPress={() => spot ? check(spot.set.id) : go('finish')}
+              style={({ pressed }) => [styles.fill, styles.action, { backgroundColor: colors.accent, minHeight: 54,
+                borderRadius: radius.lg, opacity: pressed ? 0.85 : 1 }]}>
+              <Txt variant="bodyStrong" numberOfLines={1} adjustsFontSizeToFit style={{ color: colors.onAccent,
+                fontSize: Math.min(17, 21 / scale), lineHeight: Math.min(24, 28 / scale) }}>
+                {spot ? '다음 세트 기록' : '마치기'}
+              </Txt>
+            </Pressable>
+          </View>}
+      </View>}
     </>;
   }
 
-  return <ScreenKeyboardAvoid>
-    {live && <Live draft={d} focused={focused} compact={compact} change={rest => edit({ ...d, rest })} />}
+  return <PadContext.Provider value={controls}><ScreenKeyboardAvoid>
+    {live && <Live draft={d} focused={focused} compact={compact || mode !== 'main'} change={rest => edit({ ...d, rest })}
+      spot={spot} progress={counts.count ? counts.done / counts.count : 0}
+      finish={() => go('finish')} back={() => {
+        if (pad) hidePad();
+        else if (mode !== 'main') go();
+        else if (router.canGoBack()) router.back();
+        else router.navigate('/');
+      }} />}
     {error && <Link danger text="저장 실패 · 다시 시도" run={() => live ? edit(d) : save(false, d.source?.end)} />}
     <View style={styles.fill} pointerEvents={busy ? 'none' : 'auto'}>{panel()}</View>
+    {pad && <NumberPad field={pad.field} scale={scale} next={advance} hide={hidePad} />}
+    <ConfirmSheet visible={confirmAll} title={(spot?.exercise.name ?? '') + ' 남은 세트를 모두 완료할까요?'}
+      confirmLabel="모두 완료" confirmKind="primary" icon="check-circle" onConfirm={completeAll} onClose={() => askAll(false)} />
     <ConfirmSheet visible={!!remove} title={remove?.title ?? ''} onConfirm={() => remove?.run()} onClose={() => ask(undefined)} />
-  </ScreenKeyboardAvoid>;
+  </ScreenKeyboardAvoid></PadContext.Provider>;
 }
 
 type EditorActions = {
+  nextInput(): void;
   toggle(id: string): void; menu(id: string): void; choose(id: string): void;
   note(id: string, text: string): void; reveal(): void; check(id: string): void; addSet(ex: Exercise): void;
-  value(id: string, setId: string, patch: Partial<Pick<Lift, 'kg' | 'reps' | 'done'>>): void;
+  value(id: string, setId: string, change: SetEdit | { done: boolean }): void;
+  reuse(id: string, setId: string, values: Values): void;
 };
 type RowProps = {
   live: boolean; past: boolean; large: boolean;
   actions: RefObject<EditorActions>; activeRow: RefObject<ViewInstance | null>;
 };
 
-const ExerciseRow = memo(function ExerciseRow({ ex, j, open, activeId, live, past, large, actions, activeRow }:
-  RowProps & { ex: Exercise; j: number; open: boolean; activeId?: string }) {
+const ExerciseRow = memo(function ExerciseRow({ ex, j, open, activeId, following, previous, pad, live, past, large, actions, activeRow }:
+  RowProps & { ex: Exercise; j: number; open: boolean; activeId?: string; following?: Following;
+    previous: ReturnType<typeof previousByExercise>; pad?: Target }) {
   const { colors } = useTheme();
+  const last = useMemo(() => previous(ex.name), [previous, ex.name]);
   return <View key={ex.id}>
     {j > 0 && <Divider />}
     <View style={styles.row}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
         accessibilityLabel={ex.name + (open ? ' 접기' : ' 펼치기')} onPress={() => actions.current.toggle(ex.id)}
         style={[styles.line, styles.fill, { paddingVertical: 9, gap: 10 }]}>
-        <Icon name={open ? 'chevron-down' : 'chevron-right'} color={colors.textMuted} />
         <View style={styles.fill}>
-          <Txt variant="bodyStrong">{ex.name}</Txt>
+          <Txt key={String(large)} variant={live && !large ? 'heading' : 'bodyStrong'} numberOfLines={open ? 3 : 1}>{ex.name}</Txt>
+          {live && <Txt variant="smallStrong" tone="muted" tabular style={{ marginTop: 2 }}>
+            {ex.sets.reduce((count, s) => count + Number(s.done), 0)}/{ex.sets.length} 완료
+          </Txt>}
           {!open && <View style={styles.row}>
-            <Txt variant="small" tone="muted">{ex.sets.length} 세트</Txt>
-            {!!ex.note && <Txt variant="small" tone="muted" numberOfLines={1} style={styles.fill}>· {ex.note}</Txt>}
+            {!live && <Txt variant="small" tone="muted">{ex.sets.length} 세트</Txt>}
+            {!!ex.note && <Txt variant="small" tone="muted" numberOfLines={1} style={styles.fill}>{live ? '' : '· '}{ex.note}</Txt>}
           </View>}
         </View>
+        <Icon name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
       </Pressable>
       <Action icon="more-vertical" label={ex.name + ' 메뉴'} run={() => actions.current.menu(ex.id)} />
     </View>
     {open && <View style={{ paddingBottom: 8 }}>
-      {live ? !!ex.note && <Txt tone="muted" style={{ marginLeft: 30, marginBottom: 10 }}>{ex.note}</Txt> :
+      {live ? !!ex.note && <Txt variant="small" tone="muted" style={{ marginBottom: space.sm }}>{ex.note}</Txt> :
         <Note name={ex.name} value={ex.note ?? ''} change={note => actions.current.note(ex.id, note)} focus={() => actions.current.reveal()} />}
       {ex.sets.map((s, k) => <SetRow key={s.id} s={s} k={k} name={ex.name} id={ex.id}
+        auto={s.done ? undefined : following?.get(s.id)} last={previousSet(last, k)} field={pad?.id === s.id ? pad.field : undefined}
         here={s.id === activeId} {...{ live, past, large, actions, activeRow }} />)}
-      <Button kind="secondary" icon="plus" label="세트 추가" accessibilityLabel={ex.name + ' 세트 추가'}
+      <Button kind={live ? 'ghost' : 'secondary'} icon="plus" label="세트 추가" accessibilityLabel={ex.name + ' 세트 추가'}
         style={{ marginTop: 6, borderRadius: radius.lg }} onPress={() => actions.current.addSet(ex)} />
     </View>}
   </View>;
 });
 
-const SetRow = memo(function SetRow({ id, name, k, s, here, live, past, large, actions, activeRow }:
-  RowProps & { id: string; name: string; k: number; s: Lift; here: boolean }) {
+const SetRow = memo(function SetRow({ id, name, k, s, auto, last, field, here, live, past, large, actions, activeRow }:
+  RowProps & { id: string; name: string; k: number; s: Lift; here: boolean; auto?: AutoFields; last?: PreviousSet; field?: Field }) {
   const { colors } = useTheme();
   const label = name + ' ' + (k + 1) + '세트';
   const choose = () => { if (live && !s.done && !here) actions.current.choose(s.id); };
-  const focus = () => { choose(); actions.current.reveal(); };
-  return <View key={s.id} ref={here ? activeRow : undefined} collapsable={false}
-    style={[styles.row, { paddingVertical: large ? 10 : 4 },
-      large && k > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }]}>
-    <Pressable disabled={!live || s.done} accessibilityRole={live ? 'button' : undefined}
-      accessibilityLabel={label + (live && !s.done ? ' 선택' : '')} onPress={choose}
-      style={[styles.action, { minWidth: live ? 44 : 30 }]}>
-      {here && <View style={{ position: 'absolute', left: 1, width: 7, height: 7, borderRadius: radius.pill, backgroundColor: colors.accent }} />}
-      <Txt variant="bodyStrong" tone={here ? 'accent' : 'muted'}>{k + 1}</Txt>
-    </Pressable>
-    <View style={[styles.fill, large ? styles.stack : styles.row]}>
-      <View style={[styles.row, !large && styles.fill]}>
-        <View style={styles.fill}><Input label={label + ' 무게 kg'} numeric="kg" value={s.kg} focus={focus}
-          change={kg => actions.current.value(id, s.id, { kg })} /></View>
-        <Txt variant="smallStrong" tone="muted" style={large && { width: 34 }}>KG</Txt>
-      </View>
-      <View style={[styles.row, !large && styles.fill]}>
-        <View style={styles.fill}><Input label={label + ' 횟수'} numeric="int" value={s.reps} focus={focus}
-          change={reps => actions.current.value(id, s.id, { reps })} /></View>
-        <Txt variant="smallStrong" tone="muted" style={large && { width: 34 }}>회</Txt>
+  const value = last && weight(last[0]) + ' × ' + (last[1] || '–') + '회';
+  const chip = live && here;
+  const hint = last && (chip ? '최근 사용 ' : '지난번 ') + value;
+  const input = (kind: 'kg' | 'reps') => <View style={[styles.row, !large && styles.fill]}>
+    <View style={styles.fill}>
+      <NumberInput id={s.id} field={kind} live={live} label={label + (kind === 'kg' ? ' 무게 kg' : ' 횟수')}
+        value={s[kind]} focus={choose} active={field === kind} muted={auto?.[kind]} readOnly={!past && s.done}
+        change={text => actions.current.value(id, s.id, { field: kind, value: text })} />
+    </View>
+    <Txt variant="metaStrong" tone="muted" style={large && { width: 38 }}>{kind === 'kg' ? 'KG' : '회'}</Txt>
+  </View>;
+  return <View ref={(live ? here : !!field) ? activeRow : undefined} collapsable={false}
+    style={live ? { paddingVertical: space.sm, paddingLeft: space.xs, paddingRight: space.sm,
+      marginVertical: space.xs, borderRadius: radius.lg, backgroundColor: here ? colors.accentSoft : colors.surfaceMuted } :
+      { paddingVertical: space.xs }}>
+    {here && <View style={{ position: 'absolute', left: 0, top: large ? 54 : 15, width: 3, height: 32,
+      borderRadius: radius.pill, backgroundColor: colors.accent }} />}
+    <View style={[styles.row, { gap: 0 }]}>
+      {(live || past) && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: s.done }}
+        accessibilityLabel={label + ' 완료'} style={styles.action}
+        onPress={() => live ? actions.current.check(s.id) : actions.current.value(id, s.id, { done: !s.done })}>
+        <SelectBox selected={s.done} size={24} />
+      </Pressable>}
+      <Pressable disabled={!live || s.done} accessibilityRole={live ? 'button' : undefined}
+        accessibilityLabel={label + (live && !s.done ? ' 선택' : '')} onPress={choose}
+        style={[styles.action, { minWidth: 30, maxWidth: 46, paddingLeft: 0, paddingRight: 6 }]}>
+        <Txt variant="bodyStrong" tabular numberOfLines={1} adjustsFontSizeToFit tone={here ? 'accent' : 'muted'}>{k + 1}</Txt>
+      </Pressable>
+      <View style={[styles.fill, large ? styles.stack : styles.row, { gap: space.sm }]}>
+        {input('kg')}
+        {input('reps')}
       </View>
     </View>
-    {(live || past) && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: s.done }}
-      accessibilityLabel={label + ' 완료'} style={styles.action}
-      onPress={() => live ? actions.current.check(s.id) : actions.current.value(id, s.id, { done: !s.done })}>
-      <CheckMark checked={s.done} size={26} />
-    </Pressable>}
+    {!past && (!live || last) && (last && !s.done ?
+      <Pressable accessibilityRole="button" accessibilityLabel={label + ' ' + hint + ' 적용'}
+        onPress={() => actions.current.reuse(id, s.id, { kg: last[0], reps: last[1] })}
+        style={({ pressed }) => [styles.row, { alignSelf: 'center', maxWidth: '100%', opacity: pressed ? 0.6 : 1 },
+          chip && { gap: space.sm, paddingTop: space.xs }]}>
+        {chip ? <>
+          {!large && <Txt variant="small" tone="muted">최근 사용</Txt>}
+          <View style={[styles.row, { flexShrink: 1, borderRadius: radius.pill, backgroundColor: colors.surface,
+            paddingHorizontal: space.md, paddingVertical: 5 }]}>
+            <Icon name="rotate-ccw" size={15} color={colors.accentText} />
+            <Txt variant="smallStrong" tone="accent" tabular numberOfLines={1} adjustsFontSizeToFit
+              style={{ flexShrink: 1 }}>{value}</Txt>
+          </View>
+        </> : <Txt variant="small" tone="muted" tabular style={styles.hint} numberOfLines={1} adjustsFontSizeToFit>{hint}</Txt>}
+      </Pressable> :
+      <Txt variant="small" tone="muted" tabular style={styles.hint} numberOfLines={1} adjustsFontSizeToFit
+        aria-hidden={!last}>{hint ?? '\u00a0'}</Txt>)}
   </View>;
 });
 
@@ -395,22 +524,23 @@ function duration(seconds: number) {
   return minutes + '분' + (seconds % 60 ? ' ' + seconds % 60 + '초' : '');
 }
 
-function RestPanel({ exercise, large, apply, close }: {
-  exercise: Exercise; large: boolean; apply: (sets: Lift[]) => void; close: () => void;
+function RestPanel({ exercise, large, past, active, hide, apply, close }: {
+  active: boolean; hide: () => void;
+  exercise: Exercise; large: boolean; past: boolean; apply: (seconds: number, id?: string) => void; close: () => void;
 }) {
   const [index, select] = useState<number>();
-  const [seconds, type] = useState(String(exercise.sets[0].seconds));
+  const [seconds, type] = useState(String(exercise.sets[0]?.seconds ?? 0));
   const all = index === undefined;
   return <Panel key={index ?? 'all'} title="휴식" close={close}>
     <Txt variant="bodyStrong">{all ? '전체 세트' : index + 1 + '세트'} (초)</Txt>
-    <Input label="휴식 초" numeric="int" value={seconds} change={v => { if (+v <= 86400) type(v); }} />
-    <Button label={all ? '모두 적용' : '적용'} disabled={!seconds}
-      onPress={() => apply(exercise.sets.map((s, i) => all || i === index ? { ...s, seconds: +seconds } : s))} />
+    <NumberInput label="휴식 초" id="" field="seconds" active={active} value={seconds} change={type} />
+    <Button label={all ? '모두 적용' : '적용'} disabled={!seconds || (!past && !all && exercise.sets[index]?.done)}
+      onPress={() => apply(+seconds, all ? undefined : exercise.sets[index].id)} />
     {exercise.sets.length > 1 && <View>
       <Divider />
-      {!all && <Row label="전체 세트" onPress={() => select(undefined)} />}
+      {!all && <Row label="전체 세트" onPress={() => { hide(); select(undefined); }} />}
       {exercise.sets.map((s, i) => <Row key={s.id} label={i + 1 + '세트'} detail={duration(s.seconds)} detailBelow={large}
-        radioChecked={index === i} onPress={() => { select(i); type(String(s.seconds)); }} />)}
+        radioChecked={index === i} onPress={() => { hide(); select(i); type(String(s.seconds)); }} />)}
     </View>}
   </Panel>;
 }

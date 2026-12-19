@@ -1,5 +1,4 @@
-// Invented routines. The keyboard shot focuses the real field and reserves IME space
-// by shrinking the viewport. Chromium has no Android number keyboard.
+// Invented routines. Exercise the in-screen pad as well as hardware text entry.
 import { USER_ID } from './fixtures.mjs';
 import { largeText, rpc } from './record-preview.mjs';
 
@@ -41,11 +40,11 @@ for (const width of [320, 360, 412]) for (const large of [false, true]) {
   }
   shot('empty', []);
   shot('history', [snap('split-list'), tap('후면 A 편집'), snap('collapsed'),
-    tap('벤치프레스 펼치기'), snap('editor'), tap('벤치프레스 메뉴'), snap('menu'), tap('닫기'), tap('취소'), tap('운동 기록')]);
-  shot('keyboard', [tap('후면 A 시작'), snap('active'), tap('벤치프레스 접기'), snap('collapsed'),
-    tap('벤치프레스 펼치기'), tap('세트 완료'), snap('partner'), tap('세트 완료'),
+    tap('벤치프레스 펼치기'), { expectText: '지난번 32.5 kg × 10회' }, snap('editor'), tap('벤치프레스 메뉴'), snap('menu'), tap('닫기'), tap('취소'), tap('운동 기록')]);
+  shot('keyboard', [tap('후면 A 시작'), { expectText: '32.5 kg × 10회' }, snap('active'), tap('벤치프레스 접기'), snap('collapsed'),
+    tap('벤치프레스 펼치기'), tap('다음 세트 기록'), snap('partner'), tap('다음 세트 기록'),
     snap('rest'), tap('운동 순서'), snap('reorder'), tap('순서 변경 완료'),
-    { viewport: { width, height: 480 } }, { fill: { label: '벤치프레스 2세트 무게 kg', value: '37.5' } }]);
+    tap('벤치프레스 2세트 무게 kg'), tap('3'), tap('7'), tap('소수점'), tap('5')]);
   const live = { id: 'local', name: plan.name, source: plan, selected: null, undo: null,
     blocks: plan.blocks.map((g, i) => g.map(([name, sets], j) => ({ id: 'e' + i + j, name,
       sets: sets.map(([kg, reps, seconds], k) => ({ id: 's' + i + j + k, kg, reps, seconds, done: !i && !k, last: { kg, reps } })) }))) };
@@ -61,19 +60,61 @@ for (const width of [320, 360, 412]) for (const large of [false, true]) {
 }
 
 const fill = (label, value) => ({ fill: { label, value } });
+const blankPlan = { ...first, blocks: [[['푸시업', Array.from({ length: 4 }, () => ['', '', 60, false])]]] };
+for (const width of [320, 360]) {
+  const name = '덤벨 인클라인 벤치프레스 (천천히 내리기)';
+  const long = { ...blankPlan, name: '상체 근력 운동 · 가슴과 어깨 집중하는 날', blocks: [[[name, blankPlan.blocks[0][0][1]]]] };
+  shots.push({
+    name: 'workout-' + width + '-bulk', path: '/workout', viewport: { width, height: 780 }, deviceScaleFactor: 1,
+    initScript: rpc + releases + (width === 320 ? largeText : ''), storage: { ...storage, [prefix + key]: page([long]) },
+    steps: [tap(long.name + ' 시작'), snap('long'), tap(name + ' 1세트 무게 kg'), tap('2'), tap('0'),
+      tap('다음 입력칸'), tap('1'), tap('0'), snap('pad'), tap('숫자판 닫기'),
+      tap('모두'), tap('모두 완료'), { expectText: '모든 세트 완료' }, snap('done'), tap('모두 완료 취소')],
+  });
+}
+shots.push({
+  name: 'workout-pad-next', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
+  initScript: rpc + releases, storage, steps: [
+    tap('후면 A 시작'), tap('벤치프레스 1세트 무게 kg'), tap('4'), tap('0'), tap('다음 입력칸'), tap('9'),
+    tap('다음 입력칸'), tap('2'), tap('5'), snap('partner'), tap('다음 입력칸'), tap('다음 입력칸'),
+    tap('숫자판 닫기'), tap('벤치프레스 메뉴'), tap('휴식, 1분 ~ 1분 30초'), tap('휴식 초'), tap('6'), tap('0'),
+  ],
+});
+const partial = { ...prior, blocks: [[['푸시업\n비고\u2063 · 천천히', [
+  ['20', '10', 60, true], ['15', '8', 60, false], ['', '12', 60, true],
+]]]] };
+shots.push({
+  name: 'workout-previous', path: '/workout', viewport: { width: 320, height: 780 }, deviceScaleFactor: 1,
+  initScript: rpc + releases, storage: { ...storage, [prefix + key]: page([blankPlan]), [prefix + key + '-2026-05']: page([partial]) },
+  steps: [
+    tap('전면 A 편집'), snap('before'), tap('푸시업 1세트 지난번 20 kg × 10회 적용'), snap('routine'),
+    tap('취소'), tap('전면 A 시작'), { expectText: '지난번 맨몸 × 12회' },
+    fill('푸시업 1세트 무게 kg', '15'), tap('푸시업 1세트 최근 사용 20 kg × 10회 적용'),
+  ],
+});
+shots.push({
+  name: 'workout-carry', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
+  initScript: rpc + releases, steps: [
+    tap('자유 운동 시작'), tap('운동 추가'), tap('스쿼트'),
+    tap('스쿼트 세트 추가'), tap('스쿼트 세트 추가'), tap('스쿼트 세트 추가'),
+    tap('스쿼트 1세트 무게 kg'), { press: '2', noSettle: true }, { press: '0' },
+    tap('다음 입력칸'), tap('1'), tap('00'), tap('한 자리 지우기'), snap('live'),
+    fill('스쿼트 3세트 횟수', '8'), fill('스쿼트 1세트 횟수', '12'),
+  ],
+});
 shots.push({
   name: 'workout-cards', path: '/workout', viewport: { width: 320, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, storage, steps: [
     tap('후면 A 편집'), tap('운동 추가'), tap('풀업'), snap('added'), tap('풀업 세트 추가'),
     tap('풀업 메뉴'), tap('교체'), tap('딥스'), tap('딥스 메뉴'), tap('세트 삭제'), tap('2세트, 맨몸 · –회'),
     tap('삭제'), tap('저장'), tap('후면 A 시작'), tap('런지 펼치기'), tap('런지 2세트 선택'),
-    tap('세트 완료'), tap('완료 취소'), fill('런지 2세트 횟수', '9'),
+    tap('다음 세트 기록'), tap('완료 취소'), fill('런지 2세트 횟수', '9'),
   ],
 });
 shots.push({
   name: 'workout-swap', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, storage, steps: [
-    tap('전면 B 시작'), tap('세트 완료'), tap('세트 완료'), tap('마치기'), tap('기록만 저장'),
+    tap('전면 B 시작'), tap('다음 세트 기록'), tap('다음 세트 기록'), tap('마치기'), tap('기록만 저장'),
     snap('next'), tap('후면 B 바로 시작'), { expectText: '어깨 힘 빼기' },
   ],
 });
@@ -81,15 +122,15 @@ shots.push({
   name: 'workout-flow', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
   initScript: rpc + releases, steps: [
     tap('새 루틴'), fill('루틴 이름', '달빛'), tap('운동 추가'), tap('스쿼트'), fill('스쿼트 비고', '천천히'), tap('스쿼트 세트 추가'),
-    fill('스쿼트 1세트 무게 kg', '32.5'), fill('스쿼트 1세트 횟수', '8'), tap('스쿼트 메뉴'),
+    fill('스쿼트 1세트 무게 kg', '32.5'), fill('스쿼트 1세트 횟수', '8'), snap('routine'), tap('스쿼트 메뉴'),
     tap('휴식, 1분 30초'), fill('휴식 초', '45'), tap('모두 적용'),
     tap('스쿼트 메뉴'), tap('휴식, 45초'), tap('1세트, 45초'), fill('휴식 초', '60'), tap('적용'),
     tap('스쿼트 메뉴'), tap('휴식, 45초 ~ 1분'), snap('override'), tap('닫기'), tap('닫기'), tap('운동 추가'), fill('운동 이름', '별걸음'), tap('추가'),
     tap('별걸음 메뉴'), tap('슈퍼세트로 묶기'), tap('스쿼트'), tap('저장'),
-    tap('달빛 시작'), { expectText: '천천히' }, tap('세트 완료'), tap('세트 완료'), tap('휴식 15초 늘리기'), tap('완료 취소'),
-    tap('세트 완료'), tap('건너뛰기'), tap('스쿼트 메뉴'), tap('세트 순서'),
-    tap('2세트 · 맨몸 · –회 · 45초 위로'), tap('순서 변경 완료'), fill('스쿼트 1세트 무게 kg', '35'),
-    tap('세트 완료'), tap('마치기'), tap('루틴에도 반영'), tap('운동 기록'), tap('달빛 기록 열기'),
+    tap('달빛 시작'), { expectText: '천천히' }, tap('다음 세트 기록'), tap('다음 세트 기록'), tap('휴식 15초 늘리기'), tap('완료 취소'),
+    tap('다음 세트 기록'), tap('건너뛰기'), tap('스쿼트 메뉴'), tap('세트 순서'),
+    tap('2세트 · 32.5 kg · 8회 · 45초 위로'), tap('순서 변경 완료'), fill('스쿼트 1세트 무게 kg', '35'), tap('숫자판 닫기'),
+    tap('다음 세트 기록'), tap('종료'), tap('루틴에도 반영'), tap('운동 기록'), tap('달빛 기록 열기'),
     fill('스쿼트 1세트 횟수', '7'), tap('저장'), tap('루틴'), tap('달빛 편집'),
   ],
 });

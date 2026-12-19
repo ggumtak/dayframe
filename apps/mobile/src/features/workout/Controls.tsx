@@ -5,8 +5,6 @@ import { SortableList, SortScrollContext, useSortScroll } from '@/components/Sor
 import { Button, Card, Icon, IconButton, type IconName, Txt } from '@/components/ui';
 import { CARD_GAP, CARD_INSET, radius, type, useTheme } from '@/theme';
 
-import { validKg, validReps } from './model';
-
 export const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   wrap: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
@@ -15,6 +13,7 @@ export const styles = StyleSheet.create({
   pad: { padding: CARD_INSET, gap: CARD_GAP, paddingBottom: 36 },
   action: { minWidth: 44, minHeight: 44, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
   input: { ...type.heading, minHeight: 50, paddingHorizontal: 8, paddingVertical: 6, borderRadius: radius.md },
+  hint: { textAlign: 'center', paddingVertical: 7 },
   line: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 6 },
 });
 
@@ -29,17 +28,13 @@ export function Link({ text, label, run, danger }: { text: string; label?: strin
   </Pressable>;
 }
 
-export function Input({ label, value, change, numeric, focus, auto }: {
-  label: string; value: string; change: (v: string) => void; numeric?: 'kg' | 'int'; focus?: () => void; auto?: boolean;
+export function Input({ label, value, change, auto }: {
+  label: string; value: string; change: (v: string) => void; auto?: boolean;
 }) {
   const { colors } = useTheme();
-  return <TextInput accessibilityLabel={label} autoFocus={auto} value={value} selectTextOnFocus={auto || !!numeric}
-    keyboardType={numeric === 'kg' ? 'decimal-pad' : numeric ? 'number-pad' : 'default'}
-    onFocus={focus} onChangeText={raw => {
-      const v = numeric === 'kg' ? raw.replace(',', '.') : raw;
-      if (!numeric || (numeric === 'kg' ? validKg(v) : validReps(v))) change(v);
-    }} placeholder={!numeric ? label : numeric === 'kg' ? '맨몸' : '–'} placeholderTextColor={colors.textFaint}
-    style={[styles.input, numeric && { minHeight: 54, paddingHorizontal: 3, borderRadius: radius.lg }, { textAlign: numeric ? 'center' : 'left', color: colors.text, backgroundColor: colors.surfaceMuted }]} />;
+  return <TextInput accessibilityLabel={label} autoFocus={auto} value={value} selectTextOnFocus={auto}
+    onChangeText={change} placeholder={label} placeholderTextColor={colors.textFaint}
+    style={[styles.input, { color: colors.text, backgroundColor: colors.surfaceMuted }]} />;
 }
 
 export function Note({ name, value, change, focus }: {
