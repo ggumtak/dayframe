@@ -7,7 +7,7 @@ import { ApiProblem, Supabase, type SupabaseConfig } from "./http.ts";
 import { parseTask } from "./parser.ts";
 import { isPlanningArea, planningAreas, planningRecord, type PlanningRest } from "./planning.ts";
 import { isPersonalEditArea, personalEdit, personalEditAreas } from "./personalEdits.ts";
-import { ConfirmFailure, confirmHint, confirmProperties, deleteStep, requireExpected } from "./deleteConfirmation.ts";
+import { changedNote, ConfirmFailure, confirmHint, confirmProperties, confirmToken, deleteStep, requireExpected } from "./deleteConfirmation.ts";
 import { instantOn, InvalidSchedule } from "./schedule.ts";
 import { getWorkoutRoutines, InvalidWorkout, setWorkoutRoutines, workoutSchema } from "./workout.ts";
 import { readingDay } from "../../../packages/shared/readingMonth.ts";
@@ -37,7 +37,7 @@ const INSTRUCTIONS = "Dayframe is the user's one and only to-do list, schedule a
   + "In Dayframe a user's list of tasks is called 목록 (a project in the API). Dates and times are in the user's own time zone. "
   + "Call list_tasks or list_habits to get IDs before changing anything. add_task takes the user's words as they are, "
   + "in Korean or English, for example \"내일 저녁 7시 운동 매주 월수금 #건강 @외출 p1\". Delete tasks or habits permanently only on explicit request. These deletions cannot be undone. "
-  + "delete_task and remove_habit mode delete first return a preview and delete nothing; delete only after the owner confirms that preview, with expected and confirm_delete. Report any recovery warning. "
+  + "delete_task and remove_habit mode delete first return a preview and delete nothing; delete only after the owner confirms that preview, with expected, the preview's confirm_token and confirm_delete. A changed item returns a fresh preview instead. Report any recovery warning. "
   + "Use list_history for focus, completions or logs. Use list_projects for project, tag or section edits, get_day_types for archived habit IDs. "
   + "For 독서 계획, read get_personal_record area reading first. Use list_history area reading for logs. Only on explicit request use edit_item area reading. "
   + "Keep reading separate from tasks, habits and practice notes. Never guess page counts, book IDs or finishes. Ask if an edition or bookmark is ambiguous. "
@@ -577,7 +577,7 @@ export const tools: Tool[] = [
       + "Read planning_settings without a date, or planning_day with optional YYYY-MM-DD (defaults to current logical day). "
       + "planning_bindings (no date) gives the bound morning and evening planning habits, their availability and today's status. "
       + "planning_draft takes optional date (current logical day or tomorrow, default tomorrow) and returns the saved draft, active day types and candidate tasks due that day. "
-      + "daily_focus (no date) gives today's mit_ids (오늘의 핵심) and evening_ids (오늘 저녁). today_order (no date) gives the live part of the manual Today order. "
+      + "daily_focus (no date) gives today's mit_ids (오늘의 핵심) and evening_ids (오늘 저녁). today_order (no date) gives the live part of the manual Today order, which the phone uses only while Today is sorted manually (직접 정렬). "
       + "Supply YYYY-MM-DD for thought, weekly_memo (Saturday), practice_day, practice_week (week key), skin_checks, workout_month or workout_memos (any date in the UTC month). "
       + "workout_memos lists each performed slot with started_at, name and 한 줄 메모. Check the adjacent UTC month at a local month boundary. No hidden diary or drafts. "
       + "workout_program gives four weeks of plans and saved sets for program_id (default active), block 1–3 (default current), optional exact exercise name and offset. Follow next_offset. "
@@ -884,33 +884,46 @@ export const tools: Tool[] = [
   {
     name: "delete_task", title: "Delete a task", annotations: destroy,
     description: "Permanently deletes a task and all of its subtasks and completion history. This cannot be undone. "
-      + "Without confirm_delete it only returns a preview (title, subtasks, completed state) and deletes nothing. "
-      + "After the owner explicitly confirms that preview, call again with expected = the exact title and confirm_delete true.",
+      + "Without confirm_delete and confirm_token it only returns a preview (title, subtasks, completed state, confirm_token) and deletes nothing. "
+      + "After the owner explicitly confirms that preview, call again with expected = the exact title, its confirm_token and confirm_delete true. "
+      + "If the task changed since the preview, a fresh preview comes back and nothing is deleted.",
     inputSchema: object({ task_id: taskId, ...confirmProperties }, ["task_id"]),
     async run(api, args) {
       const id = identifier(args.task_id, "task_id");
       const step = deleteStep(args);
       const task = await api.call<Task>("GET", "tasks/" + id);
-      // Subtasks level by level (usually one request), bounded so a preview never walks a huge tree.
+      // Subtasks level by level, every parent in batches of 20 requests, with an overall cap so a preview never walks
+      // a huge tree. A capped count is reported as "N+": the delete itself still cascades to every subtask.
+      const limit = 2000;
       const descendants = new Map<string, Task>();
-      for (let parents = [id]; parents.length && descendants.size < 500;) {
-        const children = (await Promise.all(parents.slice(0, 20).map(parent => api.all<Task>("tasks?parent_task_id=" + parent, 500)))).flat();
+      let capped = false;
+      for (let parents = [id]; parents.length;) {
+        const children: Task[] = [];
+        for (let i = 0; i < parents.length && !capped; i += 20) {
+          const batch = await Promise.all(parents.slice(i, i + 20).map(parent => api.all<Task>("tasks?parent_task_id=" + parent, limit)));
+          children.push(...batch.flat());
+          capped = descendants.size + children.length >= limit;
+        }
         parents = children.filter(child => !descendants.has(child.id) && child.id !== id).map(child => child.id);
         for (const child of children) descendants.set(child.id, child);
+        if (capped) break;
       }
-      const open = [...descendants.values()].filter(item => !item.completed_at).length;
+      const found = [...descendants.values()];
+      const open = found.filter(item => !item.completed_at).length;
+      const token = await confirmToken([id, task.title, task.updated_at, task.completed_at, descendants.size, open, capped,
+        found.reduce((latest, item) => item.updated_at > latest ? item.updated_at : latest, "")]);
       const summary = { id, title: task.title, completed: !!task.completed_at, repeats: task.recurrence_rule,
-        subtasks: descendants.size, open_subtasks: open };
-      if (step === "preview") {
-        return { preview: true, deleted: false, permanent: true, task: summary,
-          warning: "Permanent: the task, its subtasks and its completion history are erased and cannot be restored.", hint: confirmHint };
-      }
+        subtasks: capped ? descendants.size + "+" : descendants.size, open_subtasks: capped ? open + "+" : open };
+      const preview = { preview: true, deleted: false, permanent: true, task: summary, confirm_token: token,
+        warning: "Permanent: the task, its subtasks and its completion history are erased and cannot be restored.", hint: confirmHint };
+      if (step === "preview") return preview;
       requireExpected(args, task.title);
+      if (args.confirm_token !== token) return { ...preview, refused: changedNote };
       // Conditional on the confirmed title, under the owner's RLS policy: a rename since the read deletes nothing.
       const rows = await api.records(db => db.rest<Json[]>("tasks", { id: "eq." + id, title: "eq." + task.title },
         "DELETE", undefined, "return=representation"));
       if (!Array.isArray(rows) || rows.length !== 1) throw new ToolFailure("Task changed. Nothing was deleted. Preview again.");
-      return { deleted: task.title, subtasks: descendants.size };
+      return { deleted: task.title, subtasks: summary.subtasks };
     },
   },
   {
@@ -978,6 +991,7 @@ export const tools: Tool[] = [
     inputSchema: object({
       habit_id: habitId, status: { type: "string", enum: ["completed", "skipped", "frozen", "clear"] },
       count: { type: "integer", minimum: 1, maximum: 100 }, date: { type: "string", description: "YYYY-MM-DD" },
+      expected: confirmProperties.expected, confirm_token: confirmProperties.confirm_token,
       confirm_delete: { type: "boolean", description: "Only for clear on a legacy server, after the owner accepted that it cannot be undone." },
     }, ["habit_id"]),
     async run(api, args) {
@@ -988,15 +1002,20 @@ export const tools: Tool[] = [
       const habit = await api.call<Habit>("GET", "habits/" + id);
       const date = Temporal.PlainDate.from(args.date ?? Temporal.Now.plainDateISO(habit.timezone), { overflow: "reject" }).toString();
       const status = typeof args.status === "string" ? args.status : "completed";
-      if (args.confirm_delete !== undefined && typeof args.confirm_delete !== "boolean") throw new ToolFailure("confirm_delete must be true or false.");
+      const step = deleteStep(args);
       if (status === "clear") {
         const count = await recoverableChange(api, { operation: "clear", habit: id, day: date });
         const result = { habit: habit.name, date, status: "cleared" };
         if (count !== null) return result;
-        // Without the recovery migration a clear is permanent: never fall back to it unconfirmed.
-        if (args.confirm_delete !== true) {
-          return { habit: habit.name, date, status: "not cleared", warning: "Legacy server. A clear here cannot be undone. " + confirmHint.replace("expected set to the exact name and ", "") };
-        }
+        // Without the recovery migration a clear is permanent: the same preview and confirmation as a delete.
+        const entry = await logOn(api, id, date);
+        const token = await confirmToken([id, habit.name, date, entry?.status ?? null, entry?.count ?? null]);
+        const preview = { habit: habit.name, date, status: "not cleared", preview: true,
+          entry: entry ? { status: entry.status, count: entry.count } : null, confirm_token: token,
+          warning: "Legacy server. A clear here cannot be undone.", hint: confirmHint };
+        if (step === "preview") return preview;
+        requireExpected(args, habit.name);
+        if (args.confirm_token !== token) return { ...preview, refused: changedNote };
         await api.call("DELETE", "habits/" + id + "/logs/" + date);
         return { ...result, warning: "Legacy server. This clear cannot be undone." };
       }
@@ -1012,7 +1031,8 @@ export const tools: Tool[] = [
   {
     name: "remove_habit", title: "Archive or delete a habit", annotations: destroy,
     description: "mode archive hides the habit and keeps its history. mode delete erases the habit and every entry, which cannot be undone. "
-      + "mode delete without confirm_delete only returns a preview and deletes nothing. After the owner explicitly confirms, call again with expected = the exact name and confirm_delete true.",
+      + "mode delete without confirm_delete and confirm_token only returns a preview (with confirm_token) and deletes nothing. "
+      + "After the owner explicitly confirms, call again with expected = the exact name, its confirm_token and confirm_delete true. A changed habit returns a fresh preview.",
     inputSchema: object({ habit_id: habitId, mode: { type: "string", enum: ["archive", "delete"] }, ...confirmProperties }, ["habit_id", "mode"]),
     async run(api, args) {
       const id = identifier(args.habit_id, "habit_id");
@@ -1023,14 +1043,16 @@ export const tools: Tool[] = [
         await api.call("PATCH", "habits/" + id, { archive: true });
         return { archived: habit.name };
       }
-      if (step === "preview") {
-        const stats = await api.call<HabitStats>("GET", "habits/" + id + "/stats").catch(() => undefined);
-        return { preview: true, deleted: false, permanent: true,
-          habit: { id, name: habit.name, archived: !!habit.archived_at, cadence: habit.cadence, target: habit.target_count },
-          ...stats && { history: { completed_periods: stats.completed_periods, current_streak: stats.current_streak, longest_streak: stats.longest_streak } },
-          warning: "Permanent: the habit and every entry are erased. mode archive keeps the history instead.", hint: confirmHint };
-      }
+      const stats = await api.call<HabitStats>("GET", "habits/" + id + "/stats").catch(() => undefined);
+      const history = stats && { completed_periods: stats.completed_periods, current_streak: stats.current_streak, longest_streak: stats.longest_streak };
+      const token = await confirmToken([id, habit.name, habit.archived_at, habit.cadence, habit.target_count, history ?? null]);
+      const preview = { preview: true, deleted: false, permanent: true, confirm_token: token,
+        habit: { id, name: habit.name, archived: !!habit.archived_at, cadence: habit.cadence, target: habit.target_count },
+        ...history && { history },
+        warning: "Permanent: the habit and every entry are erased. mode archive keeps the history instead.", hint: confirmHint };
+      if (step === "preview") return preview;
       requireExpected(args, habit.name);
+      if (args.confirm_token !== token) return { ...preview, refused: changedNote };
       const rows = await api.records(db => db.rest<Json[]>("habits", { id: "eq." + id, name: "eq." + habit.name },
         "DELETE", undefined, "return=representation"));
       if (!Array.isArray(rows) || rows.length !== 1) throw new ToolFailure("Habit changed. Nothing was deleted. Preview again.");
@@ -1045,7 +1067,7 @@ export const tools: Tool[] = [
       + "planning_bindings: revision plus morning_habit_id and/or evening_habit_id (a daily, target-1, every-day habit ID, or null to clear). "
       + "planning_draft: revision, date = tomorrow, day_kind (active ID or null for the calendar) and mit_ids (0–3 candidate task IDs). Saving never accepts the draft, completes planning or logs a habit. "
       + "daily_focus: revision, date = current logical day, mit_ids (0–3) and/or evening_ids of open tasks; omitted lists stay. "
-      + "today_order: revision and ordered_ids (open task IDs or habit:<habit ID>); they go first in that order, everything else keeps its order. "
+      + "today_order: revision and ordered_ids (open task IDs or habit:<habit ID>); they go first in that order, everything else keeps its order. It applies only while Today is sorted manually on the phone (a device setting this cannot read or change). "
       + "For reading only, personal permission and explicit request required. Use action and revision from a fresh get_personal_record. "
       + "set_goal: date=month, target_books (null stops) and/or minimum_pages. For an approved prorated start, save the regular target first with date=nextMonth and revision=nextRevision if unscheduled, then reread and save the original suggestedFirstMonth for month. Report partial saves. "
       + "reorder: date=month and ordered_ids of all active books. add_book: id=newBookId, revision=0, title, optional author, publisher, isbn, initial_page, started_on. "

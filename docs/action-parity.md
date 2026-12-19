@@ -26,9 +26,9 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |T5 skip one occurrence|Swipe, detail|task queue|`skip_task_occurrence`|none yet|none|yes|no|app toast|queued|ai.test|next|
 |T6 subtasks and promote|Detail|task queue|`add_task` parent, `promote_subtask`|`add_task` parent only|none|yes|no|app toast|queued|ai.test|next|
 |T7 overdue to today|Today banner|task queue|`reschedule_overdue`|`move_overdue_to_today`|none|yes|no|app toast, MCP recovery RPC|queued|mcp.test|implemented|
-|T8 delete task|Swipe, detail|task delete|`delete_task` (confirm dialog, completed warning)|`delete_task` preview_only, expected, confirm_delete (E)|none|yes, MCP preview first (E)|yes, MCP needs exact title + confirm_delete (E)|app toast for open tasks; none for completed|online only|mcp.test "delete preview cannot mutate", "changed expected name refuses delete"|implemented|
+|T8 delete task|Swipe, detail|task delete|`delete_task` (confirm dialog, completed warning)|`delete_task` preview_only, expected, confirm_delete (E)|none|yes, MCP preview first (E)|yes, MCP needs exact title + preview token + confirm_delete (E)|app toast for open tasks; none for completed|online only|mcp.test "delete preview cannot mutate", "changed expected name refuses delete"|implemented|
 |T9 오늘의 핵심 and 오늘 저녁|Today, detail|`dayframe-daily-focus-v1`|`update_task` is_mit/is_evening|`edit_item` area daily_focus (E)|personal|yes|no|app toast|record sync|mcp.test "stale revision cannot overwrite"|implemented|
-|T10 Today order|Drag on Today|`dayframe-today-order-v1`|`reorder_today`|`edit_item` area today_order (E)|personal|yes|no|app toast|record sync|mcp.test "Today order keeps every unlisted key"|implemented|
+|T10 Today order|Drag on Today|`dayframe-today-order-v1`|`reorder_today`|`edit_item` area today_order (E); the phone applies it only under manual sort (`applies_when`)|personal|yes|no|app toast|record sync|mcp.test "Today order keeps every unlisted key"|implemented|
 |T11 start conditions|Detail|`dayframe-task-links-v1`|`update_task` task_after|none yet|none|yes|no|app toast|record sync|ai.test|next|
 |T12 per-task reminders|Detail|`dayframe-reminder-overrides`|`update_task` reminder_minutes|none yet|none|yes|no|app toast|record sync|ai.test|next|
 |T13 checklist templates|List menu|`dayframe-checklist-templates`|none yet|none yet|none|—|—|direct|record sync|—|next|
@@ -41,9 +41,9 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |L2 sections|List screen|section queue|`add_section`, `update_section`, `delete_section`|`edit_item` sections (create, rename)|none|yes|delete confirms|delete none|queued|ai.test, mcp.test|next|
 |L3 tags|Tag screen|tag queue|`add_tag`, `update_tag`, `delete_tag`|`edit_item` tags (create, rename)|none|yes|delete confirms|delete none|queued|ai.test, mcp.test|next|
 |H1 habit create and edit|Habit tab|habit queue, `dayframe-habit-meta-v1`|`add_habit`, `update_habit`|`add_habit`, `list_habits`, `edit_item` habits (rename)|none|yes|cadence/target change warns|app toast|queued|ai.test, mcp.test|implemented|
-|H2 log habit|Habit row|habit log queue|`log_habit`|`log_habit` (clear on a legacy server needs confirm_delete, E)|none|yes|legacy clear confirms (E)|app toast, MCP recovery RPC|queued|mcp.test "fallback only on missing migration"|implemented|
+|H2 log habit|Habit row|habit log queue|`log_habit`|`log_habit` (clear on a legacy server needs the delete confirmation, E)|none|yes|legacy clear confirms (E)|app toast, MCP recovery RPC|queued|mcp.test "fallback only on missing migration"|implemented|
 |H3 archive and restore habit|Habit detail|habit queue|`archive_habit`, `unarchive_habit`|`remove_habit` archive, `edit_item` habits archive|none|yes|no|app toast|queued|mcp.test|implemented|
-|H4 delete habit|Habit detail|habit delete|`delete_habit` (irreversible confirm)|`remove_habit` delete with preview_only, expected, confirm_delete (E)|none|yes, MCP preview first (E)|yes, MCP exact name + confirm_delete (E)|none|online only|mcp.test "existing archive calls retain the habit"|implemented|
+|H4 delete habit|Habit detail|habit delete|`delete_habit` (irreversible confirm)|`remove_habit` delete with preview_only, expected, confirm_delete (E)|none|yes, MCP preview first (E)|yes, MCP exact name + preview token + confirm_delete (E)|none|online only|mcp.test "existing archive calls retain the habit"|implemented|
 |H5 habit reminders|Habit detail|habit meta|`set_habit_reminder`|none yet|personal|yes|no|app toast|record sync|ai.test|next|
 |H6 habit order|Drag on habit tab|`dayframe-habit-order-v1`|`reorder_habits`|`edit_item` habits position|personal|yes|no|app toast|record sync|mcp.test|implemented|
 |H7 habit schedule and extras (days, weekdays, time of day, app, emoji, quote, focus links)|Habit detail|`dayframe-habit-meta-v1`, `dayframe-routine-apps-v1`, `dayframe-routine-durations-v1`|`update_habit` params|read in `get_day_types`; writes none yet|personal|yes|no|app toast|record sync|ai.test|next|
@@ -207,10 +207,13 @@ pages live in their own books and are covered by rows P1–P6 and X3.
 ## Hard confirmation for permanent deletes
 
 - MCP `delete_task` and `remove_habit` (mode delete): an ID alone returns a preview (title or name, subtasks, completed
-  and repeat state, history) and deletes nothing. Deleting needs `expected` equal to the current exact name and
-  `confirm_delete: true`; the delete itself is conditional on that name, so a rename in between deletes nothing.
-  `preview_only: true` always previews.
-- MCP `log_habit` clear: when the recovery migration is missing, the permanent fallback runs only with `confirm_delete: true`.
+  and repeat state, history) with a `confirm_token`, and deletes nothing. Deleting needs `expected` equal to the current
+  exact name, that `confirm_token` and `confirm_delete: true`. A call without the token only previews. The token is a
+  digest of the previewed state (name, last change, subtask counts, completion, habit history); if it no longer matches,
+  the call returns a fresh preview with `refused` and deletes nothing. The delete itself is also conditional on the name.
+  `preview_only: true` always previews. Subtask counts walk every parent and are capped at 2000, shown as "N+".
+- MCP `log_habit` clear: when the recovery migration is missing, the permanent fallback follows the same contract
+  (preview with `confirm_token`, then `expected` habit name, token and `confirm_delete: true`).
 - 에일리: every delete already opens the confirmation dialog, with the completed-task warning for permanent ones.
 
 ## Next batch (P1)

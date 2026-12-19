@@ -23,6 +23,8 @@ const orderKey = "dayframe-today-order-v1";
 const stale = "Changed on another device. Read get_personal_record again before editing.";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_MIT = 3;
+// The Today sort is a per-device setting that is never synced, so the server can't read it.
+const manualNote = "manual sort (직접 정렬) on the phone; other sorts ignore this order";
 
 function only(args: Args, allowed: readonly string[]) {
   if (Object.keys(args).some(k => k !== "area" && !allowed.includes(k))) throw new RecordError("Supply only fields for this area.");
@@ -105,7 +107,7 @@ export async function personalEdit(db: Supabase, read: Read, zone: string, hour:
       only(args, []);
       // The record is one global array covering many days. Only keys that are still live are shown.
       const live = saved.filter(key => label(key) !== undefined);
-      return { area, revision, total: saved.length,
+      return { area, revision, total: saved.length, applies_when: manualNote,
         order: live.slice(0, 200).map(key => ({ key, kind: key.startsWith("habit:") ? "habit" : "task", title: label(key) })) };
     }
     only(args, ["revision", "ordered_ids"]);
@@ -120,8 +122,8 @@ export async function personalEdit(db: Supabase, read: Read, zone: string, hour:
     // Like the in-app assistant: the listed keys go first in that order, every other key keeps its relative order.
     const chosen = new Set(ids as string[]);
     const next = [...ids as string[], ...saved.filter(key => !chosen.has(key))];
-    if (equalData(next, saved)) return { area, revision, changed: false };
-    return { area, revision: await write(db, read, orderKey, revision, next), changed: true };
+    if (equalData(next, saved)) return { area, revision, changed: false, applies_when: manualNote };
+    return { area, revision: await write(db, read, orderKey, revision, next), changed: true, applies_when: manualNote };
   }
   throw new RecordError("Invalid area");
 }

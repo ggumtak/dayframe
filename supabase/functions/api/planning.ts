@@ -6,7 +6,7 @@ import {
 } from "../../../packages/shared/planning.ts";
 import {
   boundHabitId, MAX_DRAFT_PRIORITIES, planningBindingsKey, planningDraftKey, type PlanningRole, readPlanningBindings,
-  readPlanningDraft, sameDraftContent, setPlanningBinding, unboundPlanning,
+  readPlanningDraft, sameDraftContent, unboundPlanning,
 } from "../../../packages/shared/planningExtras.ts";
 import { readDayData } from "../../../packages/shared/dayChanges.ts";
 import { allDayKinds, habitDaysList, normalizeWeekdays } from "../../../packages/shared/dayTypes.ts";
@@ -222,16 +222,17 @@ async function bindings(db: Supabase, read: Read, zone: string, hour: number, ar
   if (args.revision !== revision) throw new RecordError(stale);
   const date = logicalDay(zone, hour);
   const habits = await rest.habits();
-  let next = value ?? unboundPlanning;
+  // Both roles are applied first and the pair is validated once, so a swap in one call works.
+  const pair = { morning: boundHabitId(value, "morning"), evening: boundHabitId(value, "evening") };
   for (const role of roles) {
     const id = args[role + "_habit_id"];
     if (id !== null && (typeof id !== "string" || !uuid.test(id.toLowerCase()))) throw new RecordError(role + "_habit_id must be a habit ID or null.");
     const habitId = id === null ? null : (id as string).toLowerCase();
     if (habitId && habitId !== boundHabitId(value, role)) await bindable(db, read, habits, habitId, date);
-    try { next = setPlanningBinding(next, role, habitId); } catch {
-      throw new RecordError("One habit cannot hold both planning roles.");
-    }
+    pair[role] = habitId;
   }
+  if (pair.morning && pair.morning === pair.evening) throw new RecordError("One habit cannot hold both planning roles.");
+  const next = { ...(value ?? unboundPlanning), morningHabitId: pair.morning, eveningHabitId: pair.evening };
   if (value && value.morningHabitId === next.morningHabitId && value.eveningHabitId === next.eveningHabitId) {
     return { area: "planning_bindings", revision, changed: false };
   }

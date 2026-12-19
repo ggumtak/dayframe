@@ -371,11 +371,16 @@ test("list_tasks filters by view and keeps permanent deletion and overdue moves"
   const preview = JSON.parse((await call("delete_task", { task_id: taskId })).text);
   assert.deepEqual([preview.preview, preview.deleted, preview.task.title, preview.task.subtasks], [true, false, "어제 일", 0]);
   assert.equal((await call("delete_task", { task_id: taskId, expected: "어제 일", preview_only: true, confirm_delete: true })).text.includes("\"preview\":true"), true);
-  assert.match((await call("delete_task", { task_id: taskId, expected: "다른 일", confirm_delete: true })).text, /does not match/);
+  assert.match((await call("delete_task", { task_id: taskId, expected: "다른 일", confirm_token: preview.confirm_token, confirm_delete: true })).text, /does not match/);
   assert.equal((await call("delete_task", { task_id: taskId, confirm_delete: "yes" })).isError, true);
+  // An old client that confirms without the preview's token still only gets a preview.
+  const tokenless = JSON.parse((await call("delete_task", { task_id: taskId, expected: "어제 일", confirm_delete: true })).text);
+  assert.deepEqual([tokenless.preview, tokenless.confirm_token], [true, preview.confirm_token]);
+  const wrong = JSON.parse((await call("delete_task", { task_id: taskId, expected: "어제 일", confirm_token: "0000", confirm_delete: true })).text);
+  assert.match(wrong.refused, /Changed since the preview/);
   assert.equal(calls.some(item => item.method === "DELETE"), false);
-  assert.deepEqual(JSON.parse((await call("delete_task", { task_id: taskId, expected: "어제 일", confirm_delete: true })).text),
-    { deleted: "어제 일", subtasks: 0 });
+  assert.deepEqual(JSON.parse((await call("delete_task", { task_id: taskId, expected: "어제 일", confirm_token: preview.confirm_token,
+    confirm_delete: true })).text), { deleted: "어제 일", subtasks: 0 });
   const removal = calls.filter(item => item.method === "DELETE");
   assert.equal(removal.length, 1);
   assert.equal(removal[0].query.get("title"), "eq.어제 일");
@@ -1418,9 +1423,12 @@ test("existing archive calls retain the habit and never erase history", async ()
   assert.deepEqual(calls.map(c => c.method), ["GET", "PATCH"]);
   const preview = JSON.parse((await call("remove_habit", { habit_id: taskId, mode: "delete" })).text);
   assert.deepEqual([preview.preview, preview.deleted, preview.habit.name], [true, false, "A"]);
-  assert.match((await call("remove_habit", { habit_id: taskId, mode: "delete", expected: "B", confirm_delete: true })).text, /does not match/);
+  const token = preview.confirm_token;
+  assert.match((await call("remove_habit", { habit_id: taskId, mode: "delete", expected: "B", confirm_token: token, confirm_delete: true })).text, /does not match/);
+  assert.equal(JSON.parse((await call("remove_habit", { habit_id: taskId, mode: "delete", expected: "A", confirm_delete: true })).text).preview, true);
+  assert.match(JSON.parse((await call("remove_habit", { habit_id: taskId, mode: "delete", expected: "A", confirm_token: "ff", confirm_delete: true })).text).refused, /Changed/);
   assert.equal(calls.some(c => c.method === "DELETE"), false);
-  assert.deepEqual(JSON.parse((await call("remove_habit", { habit_id: taskId, mode: "delete", expected: "A", confirm_delete: true })).text), { deleted: "A" });
+  assert.deepEqual(JSON.parse((await call("remove_habit", { habit_id: taskId, mode: "delete", expected: "A", confirm_token: token, confirm_delete: true })).text), { deleted: "A" });
   assert.equal(calls.at(-1)?.method, "DELETE");
   assert.equal(calls.at(-1)?.query.get("name"), "eq.A");
   for (const name of ["delete_task", "remove_habit"]) {
@@ -1432,14 +1440,21 @@ test("clear and move use owner RPC without personal access, fallback only on mis
   for (const mode of ["current", "legacy", "race"]) {
     const { call, calls } = await backend({ legacy: mode === "legacy", race: mode === "race",
       habits: [{ id: taskId, name: "A", timezone: "UTC" }] });
+    let confirm = {};
     if (mode === "legacy") {
-      // Without the recovery migration a clear is permanent, so it needs the owner's explicit yes.
-      const unconfirmed = JSON.parse((await call("log_habit", { habit_id: taskId, status: "clear", date: "2026-01-01" })).text);
-      assert.equal(unconfirmed.status, "not cleared");
+      // Without the recovery migration a clear is permanent: preview, exact name and token, like a delete.
+      const clear = { habit_id: taskId, status: "clear", date: "2026-01-01" };
+      const unconfirmed = JSON.parse((await call("log_habit", clear)).text);
+      assert.deepEqual([unconfirmed.status, unconfirmed.preview], ["not cleared", true]);
+      // confirm_delete alone on the first call never clears.
+      assert.equal(JSON.parse((await call("log_habit", { ...clear, confirm_delete: true })).text).status, "not cleared");
+      assert.match((await call("log_habit", { ...clear, expected: "B", confirm_token: unconfirmed.confirm_token, confirm_delete: true })).text, /does not match/);
+      assert.match(JSON.parse((await call("log_habit", { ...clear, expected: "A", confirm_token: "00", confirm_delete: true })).text).refused, /Changed/);
       assert.equal(calls.some(c => c.method === "DELETE"), false);
       calls.length = 0;
+      confirm = { expected: "A", confirm_token: unconfirmed.confirm_token, confirm_delete: true };
     }
-    const clear = await call("log_habit", { habit_id: taskId, status: "clear", date: "2026-01-01", ...mode === "legacy" && { confirm_delete: true } });
+    const clear = await call("log_habit", { habit_id: taskId, status: "clear", date: "2026-01-01", ...confirm });
     const move = await call("move_overdue_to_today");
     assert.deepEqual(calls.filter(c => c.path.endsWith("/dayframe_mcp_change")).map(c => c.body), [
       { operation: "clear", habit: taskId, day: "2026-01-01" }, { operation: "overdue" },
@@ -1587,6 +1602,7 @@ test("stale revision cannot overwrite daily focus, and the Today order keeps eve
   records.set("dayframe-today-order-v1", { revision: 1, payload: ["habit:" + eveningId, "gone", other, taskId] });
   const order = JSON.parse((await call("get_personal_record", { area: "today_order" })).text);
   assert.deepEqual(order.order.map((row: { key: string }) => row.key), ["habit:" + eveningId, other, taskId]);
+  assert.match(order.applies_when, /manual sort/);
   assert.match((await call("edit_item", { area: "today_order", revision: 1, ordered_ids: ["habit:" + projectId] })).text, /may only contain/);
   assert.equal(JSON.parse((await call("edit_item", { area: "today_order", revision: 1, ordered_ids: [taskId, "habit:" + morningId] })).text).changed, true);
   assert.deepEqual(records.get("dayframe-today-order-v1")!.payload, [taskId, "habit:" + morningId, "habit:" + eveningId, "gone", other]);
@@ -1631,4 +1647,54 @@ test("a delete preview counts subtasks and names the permanent loss", async () =
   const preview = JSON.parse((await call("delete_task", { task_id: taskId, preview_only: true })).text);
   assert.deepEqual([preview.task.subtasks, preview.task.open_subtasks, preview.task.repeats, preview.permanent], [1, 1, "FREQ=DAILY", true]);
   assert.equal(calls.some(c => c.method === "DELETE"), false);
+});
+
+test("the delete token binds the confirmation to the previewed state", async () => {
+  const child = "44444444-4444-4444-8444-444444444444";
+  const base = { project_id: null, notes: null, recurrence_rule: null, timezone: "Asia/Seoul", completed_at: null, updated_at: "2026-01-01T00:00:00Z" };
+  const tasks: Array<Record<string, unknown>> = [{ ...base, id: taskId, title: "부모", parent_task_id: null }];
+  const { call, calls } = await backend({ tasks });
+  const preview = JSON.parse((await call("delete_task", { task_id: taskId })).text);
+  // A subtask added after the preview changes the state the owner confirmed: a fresh preview, nothing deleted.
+  tasks.push({ ...base, id: child, title: "새 자식", parent_task_id: taskId });
+  const confirm = { task_id: taskId, expected: "부모", confirm_token: preview.confirm_token, confirm_delete: true };
+  const changed = JSON.parse((await call("delete_task", confirm)).text);
+  assert.deepEqual([changed.deleted, changed.task.subtasks, changed.confirm_token !== preview.confirm_token], [false, 1, true]);
+  assert.match(changed.refused, /Changed since the preview/);
+  // The same for an edit to the task itself.
+  const again = JSON.parse((await call("delete_task", { task_id: taskId })).text);
+  tasks[0].updated_at = "2026-01-02T00:00:00Z";
+  assert.equal(JSON.parse((await call("delete_task", { ...confirm, confirm_token: again.confirm_token })).text).deleted, false);
+  assert.equal(calls.some(c => c.method === "DELETE"), false);
+});
+
+test("a subtask count walks every parent in batches and caps as N+", async () => {
+  const base = { project_id: null, notes: null, recurrence_rule: null, timezone: "Asia/Seoul", completed_at: null, updated_at: "2026-01-01T00:00:00Z" };
+  const hex = (n: number) => n.toString(16).padStart(12, "0");
+  const level1 = Array.from({ length: 30 }, (_, i) => ({ ...base, id: "55555555-5555-4555-8555-" + hex(i), title: "a" + i, parent_task_id: taskId }));
+  // One grandchild under each of the 30 children: the 21st to 30th parents must count too.
+  const level2 = level1.map((p, i) => ({ ...base, id: "66666666-6666-4666-8666-" + hex(i), title: "b" + i, parent_task_id: p.id }));
+  const { call } = await backend({ tasks: [{ ...base, id: taskId, title: "부모", parent_task_id: null }, ...level1, ...level2] });
+  assert.equal(JSON.parse((await call("delete_task", { task_id: taskId })).text).task.subtasks, 60);
+
+  const many = Array.from({ length: 2001 }, (_, i) => ({ ...base, id: "77777777-7777-4777-8777-" + hex(i), title: "c" + i, parent_task_id: taskId }));
+  const big = await backend({ tasks: [{ ...base, id: taskId, title: "부모", parent_task_id: null }, ...many] });
+  assert.match(String(JSON.parse((await big.call("delete_task", { task_id: taskId })).text).task.subtasks), /^\d+\+$/);
+});
+
+test("planning roles swap in one call and the pair is validated once", async () => {
+  const habits = [
+    { id: "55555555-5555-4555-8555-555555555555", name: "아침 습관", cadence: "daily", target_count: 1, timezone: "Asia/Seoul", start_date: "2020-01-01", archived_at: null },
+    { id: "66666666-6666-4666-8666-666666666666", name: "저녁 습관", cadence: "daily", target_count: 1, timezone: "Asia/Seoul", start_date: "2020-01-01", archived_at: null },
+  ];
+  const [m, e] = habits.map(h => h.id);
+  const { call, records } = await backend({ personal: true, habits });
+  const area = "planning_bindings";
+  await call("edit_item", { area, revision: 0, morning_habit_id: m, evening_habit_id: e });
+  const swapped = JSON.parse((await call("edit_item", { area, revision: 1, morning_habit_id: e, evening_habit_id: m })).text);
+  assert.equal(swapped.changed, true);
+  assert.deepEqual([(records.get("dayframe-planning-bindings-v1")!.payload as { morningHabitId: string }).morningHabitId,
+    (records.get("dayframe-planning-bindings-v1")!.payload as { eveningHabitId: string }).eveningHabitId], [e, m]);
+  assert.match((await call("edit_item", { area, revision: 2, morning_habit_id: m, evening_habit_id: m })).text, /both planning roles/);
+  assert.match((await call("edit_item", { area, revision: 2, morning_habit_id: m })).text, /both planning roles/);
 });
