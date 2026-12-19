@@ -175,3 +175,32 @@ export const confirmNeedsFocus = '어느 핵심으로 할지 먼저 골라 주�
 export const confirmFocusKept = '오늘 정해 둔 핵심은 그대로 둬요.';
 /** While the morning's state is still loading: open the full review without last night's draft. */
 export const confirmOpenFull = '어젯밤 계획 없이 바로 열기';
+
+// E: 에일리 planning previews and results (placeholder wording, 해요체; a copywriter revises later)
+
+export const aiBindLabel = '계획 습관';
+export const aiSkipLabel = '계획 건너뛰기';
+export const aiSaveDraftLabel = '내일 계획 저장';
+export const aiAcceptDraftLabel = '어젯밤 계획 적용';
+export const aiUndoDayLabel = '하루 유형 되돌리기';
+export const aiRole = (role: 'morning' | 'evening') => role === 'morning' ? planningMorningHabit : planningEveningHabit;
+export const aiBindDetail = (role: 'morning' | 'evening', name: string) => `‘${name}’ 습관을 ${aiRole(role)}으로 연결해요.`;
+export const aiUnbindTitle = (role: 'morning' | 'evening') => `${aiRole(role)} 연결 해제`;
+export const aiUnbindDetail = (name: string) => `‘${name}’ 습관과 기록은 그대로 두고 연결만 풀어요.`;
+export const aiFinishEveningTitle = '오늘 저녁 계획 완료';
+export const aiFinishHabitDetail = (name: string) => `‘${name}’ 습관을 오늘 완료로 기록해요.`;
+export const aiFinishMorningHabitDetail = (name: string) => `‘${name}’ 습관을 오늘 완료로 기록하고 오늘 계획을 마쳐요..`;
+export const aiSkipMorningTitle = '오늘 아침 계획 건너뛰기';
+export const aiSkipEveningTitle = '오늘 저녁 계획 건너뛰기';
+export const aiSkipDetail = (name: string | undefined) => name
+  ? `‘${name}’ 습관은 오늘 건너뜀으로 기록해요.` : '오늘 아침 계획을 건너뛰고 Dayframe 방해 금지를 해제해요.';
+export const aiDraftTitle = (date: string) => `${date} 계획`;
+export const aiDraftKind = (label: string) => `하루 유형 ${label}`;
+export const aiDraftCalendarKind = '하루 유형은 달력 그대로';
+export const aiDraftPriorities = (titles: readonly string[]) => titles.length ? `핵심 ${titles.join(', ')}` : '핵심 없음';
+export const aiDraftNote = '아침에 확인하고 시작할 때 반영돼요.';
+export const aiAcceptTitle = (date: string) => `${date} 어젯밤 계획 적용`;
+export const aiAcceptDetail = (kind: string | undefined, count: number) =>
+  [kind ? `하루 유형 ${kind}` : '', count ? `핵심 ${count}개` : '', '오늘 계획을 마쳐요.'].filter(Boolean).join(' · ');
+export const aiUndoDayTitle = '가장 최근 변경';
+export const aiPlanningStale = '그사이 계획 상태가 바뀌었어요. 다시 확인해 주세요.';

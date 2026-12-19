@@ -26,7 +26,12 @@ type Targets = { run: ReturnType<typeof useTaskRun>; tasks: ReadonlyMap<string, 
 export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Applied | null {
   switch (op.kind) {
     case 'complete_planning':
-      // The asynchronous native release and durable account write run in ask.tsx.
+    case 'skip_planning':
+    case 'bind_planning_habit':
+    case 'save_planning_draft':
+    case 'accept_planning_draft':
+    case 'undo_day_type_change':
+      // The asynchronous native release, habit logs and durable account writes run in ask.tsx.
       return null;
     case 'set_reading_goal':
     case 'add_reading_book':

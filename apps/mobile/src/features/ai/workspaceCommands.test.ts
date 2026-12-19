@@ -17,6 +17,8 @@ import { buildDeleteConfirmCopy, isDeleteAction } from './commandMeta.ts';
 import { parseCommandReply } from './schemas.ts';
 import { applyWorkoutEdit, workoutAttachment } from './workoutWriting.ts';
 import { programAttachment } from './programWriting.ts';
+import { planningAssist } from './planningCommands.ts';
+import type { Habit } from '../../lib/shared.ts';
 import { createDirectoryReader, attachmentExcerpt, type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
 
 const today = Temporal.PlainDate.from('2026-12-12');
@@ -39,6 +41,27 @@ const running = { ...workspace, focus: { ...workspace.focus, id: 'session' } };
 const startable = { ...workspace, taskRun: { key: 'snapshot', current: 'A', next: 'A', count: 2, active: false, canStart: true } };
 const inRun = { ...running, taskRun: { ...startable.taskRun, active: true, next: 'B' } };
 const planning: Workspace = { ...workspace, planning: { date, hour: 4, enabled: true, status: 'pending' } };
+// E: planning roles, drafts and day-type undo. Fixture ids only.
+const morningId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const eveningId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const freeId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const habitRow = (id: string, name: string, patch: Partial<Habit> = {}) => ({ id, name, cadence: 'daily', target_count: 1,
+  timezone: 'UTC', start_date: '2020-01-01', archived_at: null, ...patch }) as Habit;
+const tomorrow = today.add({ days: 1 }).toString();
+const review = { date, writeId: 'draft-w', items: [], ids: ['t'], newTimed: [], focus: { before: [], conflict: false },
+  kind: { draft: null, calendar: 'work', manual: null, state: 'calendar' as const, active: ['work'] } };
+const assist = (patch: Partial<Parameters<typeof planningAssist>[0]> = {}) => planningAssist({
+  date, tomorrow, bindings: { version: 1, morningHabitId: morningId, eveningHabitId: eveningId },
+  habits: [habitRow(morningId, '아침 정리'), habitRow(eveningId, '저녁 정리'), habitRow(freeId, '물'),
+    habitRow('dddddddd-dddd-4ddd-8ddd-dddddddddddd', '주간', { cadence: 'weekly' })],
+  schedules: {}, history: () => [],
+  draft: { ready: true, tasks: [{ id: 't', name: '보고서', due: tomorrow + 'T01:00:00Z' }], kinds: [{ id: 'work', label: '출근' }] },
+  accept: { writeId: 'draft-w', review, settled: false },
+  ...patch,
+});
+const planned: Workspace = { ...planning, planningAssist: assist(),
+  dayUndo: { available: true, revision: 3, results: [{ source: 'x', name: 'X', target: 'work', targetName: '출근', builtin: false,
+    habits: [], dates: [], weekdays: [] } as never] } };
 const paperTime = Date.parse(date + 'T01:00:00Z');
 const book = saveEntry(new Map(), {
   id: 'paper', name: '종이하늘', start: paperTime, end: paperTime + 60000,
@@ -167,6 +190,11 @@ test('every workspace action produces an identified preview and none can auto-ap
     log_reading: ['reading-0', { date, reading_mode: 'through', reading_value: '13' }, reading],
     update_reading_book: ['reading-0', { reading_shelf: 'paused' }, reading],
     complete_planning: [date, {}, planning],
+    skip_planning: [date, { planning_role: 'evening' }, planned],
+    bind_planning_habit: [freeId, { planning_role: 'morning' }, planned],
+    save_planning_draft: [tomorrow, { day_kind: 'work', ordered_ids: 't' }, planned],
+    accept_planning_draft: [date, {}, planned],
+    undo_day_type_change: ['', {}, planned],
     set_workout_program: [date, { workout_action: 'readiness', overall: '7' }, { ...workspace,
       attachment: programAttachment({ workouts: book, programs: new Map() }, 'paper-owner', date, 'UTC', 0, 'monday') }],
     set_weekly_memo: [date, { diary_content: 'A' }, { ...workspace, attachment: { area: '주간 메모', date, record: null, revision: 0 } }],
@@ -399,4 +427,79 @@ test('large directories retain every active type and exact totals with bounded s
     get later() { throw new Error('Past the budget'); } } });
   assert.equal(excerpt.excerpt.length, 16000);
   assert.equal(excerpt.truncated, true);
+});
+
+test('E: planning roles finish through the bound habit, and evening never settles the morning', () => {
+  const [morning] = parse([make('complete_planning', date)], planned).actions;
+  assert.deepEqual([morning.operation?.kind, (morning.operation as { role: string }).role, (morning.operation as { habitId: string }).habitId],
+    ['complete_planning', 'morning', morningId]);
+  const [evening] = parse([make('complete_planning', date, { planning_role: 'evening' })], planned).actions;
+  assert.deepEqual([(evening.operation as { role: string }).role, (evening.operation as { habitId: string }).habitId], ['evening', eveningId]);
+  // Unknown history, a finished role, a wrong role name or day: nothing is offered.
+  const unknown = { ...planned, planningAssist: assist({ history: () => undefined }) };
+  assert.deepEqual(parse([make('complete_planning', date)], unknown).actions, []);
+  assert.deepEqual(parse([make('skip_planning', date, { planning_role: 'evening' })], unknown).actions, []);
+  const done = { ...planned, planningAssist: assist({ history: id => [{ log_date: date, status: 'completed', count: 1, habit_id: id } as never] }) };
+  assert.deepEqual(parse([make('complete_planning', date, { planning_role: 'evening' })], done).actions, []);
+  assert.deepEqual(parse([make('complete_planning', date, { planning_role: 'noon' })], planned).actions, []);
+  assert.deepEqual(parse([make('skip_planning', tomorrow)], planned).actions, []);
+  // One planning transition per request.
+  assert.equal(parse([make('complete_planning', date), make('skip_planning', date, { planning_role: 'evening' })], planned).actions.length, 1);
+  // An archived morning habit falls back to the planning day alone.
+  const archived = { ...planned, planningAssist: assist({ habits: [habitRow(morningId, '아침 정리', { archived_at: nowIso }), habitRow(eveningId, '저녁 정리')] }) };
+  assert.equal((parse([make('complete_planning', date)], archived).actions[0].operation as { habitId: null }).habitId, null);
+});
+
+test('E: binding needs an explicit compatible habit, one role at a time, and clearing keeps the habit', () => {
+  const bind = (id: string, params: Record<string, string>, w: Workspace = planned) => parse([make('bind_planning_habit', id, params)], w).actions;
+  const [ok] = bind(freeId, { planning_role: 'morning' });
+  assert.deepEqual([(ok.operation as { expected: string }).expected, ok.operation?.title], [morningId, '물']);
+  assert.deepEqual(bind(eveningId, { planning_role: 'morning' }), [], 'one habit cannot hold both roles');
+  assert.deepEqual(bind('dddddddd-dddd-4ddd-8ddd-dddddddddddd', { planning_role: 'evening' }), [], 'weekly habits never bind');
+  assert.deepEqual(bind(morningId, { planning_role: 'morning' }), [], 'already bound');
+  assert.deepEqual(bind(freeId, {}), []);
+  assert.deepEqual(bind('물', { planning_role: 'morning' }), [], 'never matched by title');
+  const [clear] = bind('', { planning_role: 'evening', clear_binding: 'true' });
+  assert.equal((clear.operation as { habitId: null }).habitId, null);
+  assert.deepEqual(bind('', { planning_role: 'evening', clear_binding: 'false' }), []);
+  assert.deepEqual(bind(freeId, { planning_role: 'morning' }, { ...planned, planningAssist: assist({ bindings: undefined }) }), [], 'loading');
+  assert.equal(parse([make('bind_planning_habit', freeId, { planning_role: 'morning' }),
+    make('bind_planning_habit', '', { planning_role: 'morning', clear_binding: 'true' })], planned).actions.length, 1);
+});
+
+test('E: a draft is saved only for tomorrow from its due tasks, and acceptance needs no choice', () => {
+  const save = (id: string, params: Record<string, string>, w: Workspace = planned) => parse([make('save_planning_draft', id, params)], w).actions;
+  const [ok] = save(tomorrow, { day_kind: 'work', ordered_ids: 't' });
+  assert.deepEqual([(ok.operation as { dayKind: string }).dayKind, (ok.operation as { mitIds: string[] }).mitIds], ['work', ['t']]);
+  assert.equal((save(tomorrow, { day_kind: 'default', ordered_ids: 'none' })[0].operation as { dayKind: null }).dayKind, null);
+  assert.deepEqual(save(date, { day_kind: 'work', ordered_ids: 't' }), []);
+  assert.deepEqual(save(tomorrow, { day_kind: 'gone', ordered_ids: 't' }), []);
+  assert.deepEqual(save(tomorrow, { day_kind: 'work', ordered_ids: 'x' }), []);
+  assert.deepEqual(save(tomorrow, { day_kind: 'work', ordered_ids: 't,t' }), []);
+  assert.deepEqual(save(tomorrow, { day_kind: 'work' }), []);
+  const same = { ...planned, planningAssist: assist({ draft: { ...planned.planningAssist!.draft!, current: { dayKind: 'work', mitIds: ['t'], writeId: 'w' } } }) };
+  assert.deepEqual(save(tomorrow, { day_kind: 'work', ordered_ids: 't' }, same), [], 'nothing to change');
+  assert.equal((save(tomorrow, { day_kind: 'default', ordered_ids: 't' }, same)[0].operation as { expectedWriteId: string }).expectedWriteId, 'w');
+
+  const accept = (w: Workspace) => parse([make('accept_planning_draft', date)], w).actions;
+  assert.equal(accept(planned).length, 1);
+  for (const patch of [{ settled: true }, { settled: undefined }, { review: { ...review, focus: { before: ['x'], conflict: true } } },
+    { review: { ...review, kind: { ...review.kind, state: 'missing' as const, draft: 'gone' } } },
+    { review: { ...review, kind: { ...review.kind, state: 'conflict' as const, draft: 'work', manual: 'rest' } } }]) {
+    assert.deepEqual(accept({ ...planned, planningAssist: assist({ accept: { writeId: 'draft-w', review, settled: false, ...patch } }) }), []);
+  }
+  assert.equal(parse([make('accept_planning_draft', date), make('add_task', '', { title: '운동' })], planned).actions.length, 1,
+    'acceptance is submitted alone');
+});
+
+test('E: day-type undo previews the exact latest change and runs alone', () => {
+  const [undo] = parse([make('undo_day_type_change')], planned).actions;
+  assert.match(undo.operation?.detail ?? '', /X → 출근/);
+  assert.deepEqual(parse([make('undo_day_type_change')], { ...planned, dayUndo: { available: false, reason: 'No previous day types.' } }).actions, []);
+  assert.deepEqual(parse([make('undo_day_type_change', 'x')], planned).actions, []);
+  assert.deepEqual(parse([make('undo_day_type_change'), make('delete_day_type', 'x')], planned).actions.map(a => a.kind), ['delete_day_type']);
+  const prompt = workspacePrompt(planned);
+  assert.match(prompt, /"dayTypeUndo":\{"available":true/);
+  assert.match(prompt, /"planningRoles"/);
+  assert.doesNotMatch(prompt, /draft-w/, 'write ids stay on the phone');
 });

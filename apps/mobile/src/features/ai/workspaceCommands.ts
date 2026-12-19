@@ -3,7 +3,8 @@ import type { RunPreview } from '../taskRun/model.ts';
 import { resolveTaskFocusLaunch } from '../focus/focusLaunch.ts';
 import { isQuickFilterKey, QUICK_FILTER_LABELS } from '../../lib/search.ts';
 import { canFinishPlanning, type PlanningContext } from '../planning/assistant.ts';
-import { planningAiDetail, planningAiFinish } from '../planning/copy.ts';
+import { type DayUndo, type PlanningAssist, type PlanningOperation, parsePlanningOperation, planningLabels, planningPrompt } from './planningCommands.ts';
+import { planningAiFinish } from '../planning/copy.ts';
 import type { NewSavedFilterInput, SavedFilter } from '../tasks/savedFiltersLogic.ts';
 import { type DiaryEntry, MAX_FIX_PLAN_CHARS, MAX_MISTAKE_RAW_CHARS, type MistakeEntry } from '../diary/model.ts';
 import { FOCUS_LIMITS, type FocusMode } from '../focus/model.ts';
@@ -25,6 +26,7 @@ import { changeDays, dayView, describeMove, type DayData, type Removal } from '.
 export const WORKSPACE_LABELS = {
   ...readingLabels, ...runLabels,
   complete_planning: planningAiFinish,
+  ...planningLabels,
   set_workout_program: programAi.label,
   set_weekly_memo: '주간 메모 저장',
   set_workout_memo: '운동 한 줄 메모', set_workout_tip: '운동 팁',
@@ -42,6 +44,10 @@ export const WORKSPACE_KINDS = Object.keys(WORKSPACE_LABELS) as WorkspaceKind[];
 interface Named { id: string; name: string }
 export interface Workspace {
   planning?: PlanningContext;
+  /** E: planning roles, tomorrow's draft and today's draft. Absent on screens that never built it. */
+  planningAssist?: PlanningAssist;
+  /** E: whether the latest day-type change can be undone, by the same replay check the save runs. */
+  dayUndo?: DayUndo;
   guide: readonly GuideEntry[];
   origin: ScreenOrigin;
   tabs: TabBarConfig;
@@ -68,7 +74,7 @@ export type DayOperation = {
 };
 type Operation =
   | ReadingEdit
-  | { kind: 'complete_planning'; date: string }
+  | PlanningOperation
   | ProgramEdit
   | WorkoutEdit
   | { kind: 'set_weekly_memo'; key: string; value: ReturnType<typeof memoChange>['value']; prior: unknown; revision: number }
@@ -121,9 +127,9 @@ export function parseWorkspaceOperation(
     return trimmed && trimmed.length <= max ? trimmed : undefined;
   };
   const only = (...allowed: string[]) => [...fields.keys()].every(key => allowed.includes(key) && get(key) !== undefined);
-  if (kind === 'complete_planning') {
-    if (id !== today || !only() || !canFinishPlanning(w.planning, today)) return null;
-    return { kind, date: today, title: planningAiFinish, detail: planningAiDetail(today) };
+  if (kind === 'complete_planning' || Object.hasOwn(planningLabels, kind)) {
+    return parsePlanningOperation(kind as Parameters<typeof parsePlanningOperation>[0], id, get, only, w.planningAssist,
+      w.planning, w.dayUndo, today);
   }
   if (kind === 'set_workout_memo' || kind === 'set_workout_tip') {
     const link = w.attachment;
@@ -370,6 +376,7 @@ export function workspacePrompt(w: Workspace): string {
     focus: { ...focus, running: !!id },
     taskRun: w.taskRun && { active: w.taskRun.active, canStart: w.taskRun.canStart, count: w.taskRun.count },
     planning: w.planning,
+    ...planningPrompt(w.planningAssist, w.dayUndo),
     writingAttached: w.shareWriting,
     attachment: w.attachment && attachmentExcerpt(w.attachment),
     dayTypes: w.directory ?? (w.dayData && dayDirectory(w.dayData, w.habits)),
