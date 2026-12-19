@@ -2,6 +2,9 @@ import { router } from 'expo-router';
 
 import { createMistake, editMistake, getDiaryMap, getMistakeStore, removeDiaryEntry, removeMistake,
   restoreDeletedDiary, restoreMistakeChange, saveMistakeFixPlan, toggleMistakeDone } from '@/features/diary/store';
+import { isRoutineRunActive } from '@/features/routineRun/run';
+import { habitModalOpen } from '@/features/taskRun/store';
+import type { useTaskRun } from '@/features/taskRun/controller';
 import type { FocusStatusValue } from '@/features/focus/runtime';
 import { insights, removeInsight, restoreInsight, updateInsight } from '@/features/insights/store';
 import { deleteSavedFilter, getSavedFilters, saveFilter, undoFilterChange } from '@/features/tasks/savedFilters';
@@ -17,7 +20,7 @@ interface Applied {
   timer?: boolean;
 }
 
-type Targets = { tasks: ReadonlyMap<string, unknown>; lists: ReadonlyMap<string, unknown>; habits: ReadonlyMap<string, unknown> };
+type Targets = { run: ReturnType<typeof useTaskRun>; tasks: ReadonlyMap<string, unknown>; lists: ReadonlyMap<string, unknown>; habits: ReadonlyMap<string, unknown> };
 
 /** Called only after preview (and, for deletions, the separate confirmation). A null result is a stale draft. */
 export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Applied | null {
@@ -83,11 +86,14 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
         if (JSON.stringify(getTabBarConfig()) === JSON.stringify(next)) setTabBarConfig(before);
       } };
     }
+    case 'start_run_focus':
+    case 'advance_run_focus':
+    case 'stop_run_focus':
+      return current.run.execute(op.kind, op.key) ? { timer: true } : null;
     case 'start_focus':
-      if (focus.running || focus.onBreak || (op.target && !(op.target.kind === 'task'
+      if (isRoutineRunActive() || habitModalOpen() || focus.running || focus.onBreak || (op.target && !(op.target.kind === 'task'
         ? current.tasks : current.habits).has(op.target.id))) return null;
-      focus.start({ mode: op.mode, minutes: op.minutes, target: op.target });
-      return { timer: true };
+      return focus.start({ mode: op.mode, minutes: op.minutes, target: op.target }) ? { timer: true } : null;
     case 'pause_focus':
     case 'resume_focus':
     case 'finish_focus':

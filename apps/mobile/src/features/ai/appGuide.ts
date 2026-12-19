@@ -1,3 +1,4 @@
+import { runCopy } from '../taskRun/copy.ts';
 import type { IconName } from '@/components/ui';
 import { SKIN_DESCRIPTION, SKIN_KEYWORDS, SKIN_LABEL, SKIN_LOCATION } from '../skin/copy.ts';
 import { SECTION_LABELS } from '../diary/sections.ts';
@@ -32,7 +33,7 @@ export interface GuideEntry {
 }
 
 const guides: Record<TabName, string> = {
-  index: '상단 주간 달력에서 날짜를 고르고, 진행률 옆에서 목록·타임라인·매트릭스를 바꿔요. 시간대 옆 +로 할 일을 추가해요. 진행률을 누르면 하루 한눈에가 열려요.',
+  index: '상단 주간 달력에서 날짜를 고르고, 진행률 옆에서 목록·타임라인·매트릭스를 바꿔요. 시간대 옆 +로 할 일을 추가해요. 진행률을 누르면 하루 한눈에가 열려요. ' + runCopy.guide,
   inbox: '위쪽은 목록과 고정 필터, 그 아래는 오늘까지·날짜 없음·중요·하위 작업 필터예요. 미분류는 정리, 날짜 없는 일은 날짜 정리로 하나씩 처리해요. 길게 누르면 여러 개를 선택해요.',
   upcoming: '상단에서 주·월·년을 바꿔요. 달력의 날짜를 누르면 아래에 일정이 나와요. 빨간 점은 지난 일, 빈 점은 반복 예정이에요. 주 보기의 주간 비교에서 요일별 개수와 예상 시간을 봐요.',
   habits: '하루 유형 관리에서 기본·추가 유형을 보고 비서가 합치거나 삭제한 유형과 연결을 되돌려요. 주간 달성률 옆에서 오늘 남은 습관만 보고 차례로 시작해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',

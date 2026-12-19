@@ -3,6 +3,8 @@ import { AppState, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useFocusStatus } from '@/features/focus/runtime';
+import { blockHabitRun, taskRun, trackHabitModal } from '@/features/taskRun/store';
 import { ToastHost } from '@/components/ToastHost';
 import { Button, Card, Chip, Divider, Icon, IconButton, ProgressBar, Txt } from '@/components/ui';
 import { requireHabitDay, requireHabitHistory, useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
@@ -122,7 +124,13 @@ export function RoutineRunner({
   initialRepeatAll = false,
   onClose,
 }: RoutineRunnerProps) {
-  if (!visible || (!group && !rotation)) return null;
+  const run = taskRun.useValue();
+  const { running } = useFocusStatus();
+  const blocked = !!running?.task_id || (!!run && run.index < run.steps.length);
+  useEffect(() => {
+    if (visible && blocked && blockHabitRun()) onClose();
+  }, [blocked, visible, onClose]);
+  if (!visible || blocked || (!group && !rotation)) return null;
   return (
     <RoutineRunnerBody
       covered={covered}
@@ -156,6 +164,7 @@ function RoutineRunnerBody({
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { column } = useLayout();
+  useEffect(trackHabitModal, []);
   const { dayStartHour, startOfWeek } = usePersonalPrefs();
   const focusPrefs = useFocusPrefs();
   const longBreakRule = useMemo<LongBreakRule>(() => ({

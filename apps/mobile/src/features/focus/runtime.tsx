@@ -1,10 +1,16 @@
+import { useIsRestoring } from '@tanstack/react-query';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
 import { createContext, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Platform, View } from 'react-native';
 
 import { Button, Sheet, Txt } from '@/components/ui';
-import { useFocusActions, useFocusSessions } from '@/data/focus';
+import { queryClient } from '@/data/client';
+import { keys } from '@/data/keys';
+import { TaskRunProvider } from '@/features/taskRun/controller';
+import { runCopy } from '@/features/taskRun/copy';
+import { claimRunTap, habitModalOpen, ownsSession, taskRun } from '@/features/taskRun/store';
+import { hasUnpublishedStart, useFocusActions, useFocusSessions } from '@/data/focus';
 import { loadHabitHistory, periodProgress, requireHabitHistory, useHabitActions, useHabits } from '@/data/habits';
 import { useTaskIndex, useTasks } from '@/data/tasks';
 import {
@@ -27,7 +33,7 @@ import { showToast } from '@/lib/toast';
 import FocusLiveNotification from '../../../modules/focus-live-notification';
 import { space } from '@/theme';
 
-import { completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS } from './model';
+import { completedFocusEnd, logicalDateRangeBoundsMs, MIN_RECORD_SECONDS, startableSessions } from './model';
 import { chimeTimes } from '@/features/focus/chimes';
 import { dnd } from '@/features/focusDnd/native';
 import { useRoutineRunnerLongBreak } from '@/features/focusGuard/longBreakStore';
@@ -38,7 +44,7 @@ import { useRoutineLockSync } from '@/features/focusGuard/useRoutineLockSync';
 import { getHabitMetaMap } from '@/features/habits/habitMeta';
 import { isLongBreakStepId } from '@/features/routineRun/plan';
 import { getHabitProgressToday, habitPlannedTotalSets, recordHabitSetDone } from '@/features/routineRun/pomodoroProgress';
-import { useRoutineRun } from '@/features/routineRun/run';
+import { isRoutineRunActive, useRoutineRun } from '@/features/routineRun/run';
 
 import { breakBannerSchedule } from './breakPopupModel';
 import { resolveHabitFocusLaunch, resolveTaskFocusLaunch } from './focusLaunch';
@@ -232,7 +238,7 @@ export interface FocusStatusValue {
     shortBreakMinutes?: number | null;
     targetRounds?: number | null;
     totalRounds?: number | null;
-  }) => void;
+  }) => boolean;
   startFor: (options: StartForOptions) => void;
   togglePause: () => void;
   extendFiveMin: () => void;
@@ -489,6 +495,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const personalPrefs = usePersonalPrefs();
   const rest = restStore.useValue();
   const meta = metaStore.useValue();
+  const metaReady = metaStore.useHydrated();
+  const restoring = useIsRestoring();
+  const runReady = taskRun.useHydrated();
 
   const [target, setTargetState] = useState<FocusTarget>(null);
   const [durationOverride, setDurationOverrideState] = useState<number | null>(null);
@@ -556,7 +565,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
 
   // Bind the running session's ID to its mode/prefs right after creation so restarts & Pomodoro counts stay accurate.
   useEffect(() => {
-    if (!running) return;
+    if (!running || !metaReady || finishedRef.current.has(running.id)) return;
     if (meta.active?.id === running.id) return;
     const pending = pendingStartMetaRef.current;
     if (pending) {
@@ -571,7 +580,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       ? 'stopwatch'
       : (meta.modes[running.id] ?? prefs.mode);
     recordSessionMeta(running.id, inferredMode, { ...prefs, mode: inferredMode });
-  }, [running, meta.active?.id, meta.modes, prefs]);
+  }, [running, metaReady, meta.active?.id, meta.modes, prefs]);
 
   const activeMetaOverride = running && meta.active?.id === running.id ? meta.active.targetOverride : undefined;
   const activeTarget = useMemo<FocusTarget>(() => {
@@ -752,9 +761,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     return {};
   }, [byId, complete, habits, logHabitFromFocus]);
 
-  const scheduleRunningAlert = useCallback((remainingSec: number, plannedSec: number, runPrefs: FocusPrefs, roundsBefore: number) => {
+  const scheduleRunningAlert = useCallback((remainingSec: number, plannedSec: number, runPrefs: FocusPrefs, roundsBefore: number, sessionId?: string) => {
     if (runPrefs.mode === 'stopwatch' || remainingSec <= 1) return;
-    const earned = nextBreak(runPrefs, roundsBefore);
+    const earned = sessionId && ownsSession(sessionId) ? null : nextBreak(runPrefs, roundsBefore);
     const alertBody = earned
       ? (earned.long ? `긴 휴식입니다. ${earned.minutes}분 쉬어 가세요.` : `${earned.minutes}분 쉬어 가세요.`)
       : '설정한 타이머가 끝났습니다.';
@@ -818,11 +827,27 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     sessionId?: string;
     roundsBefore?: number;
   }) => {
+    const useTarget = override && 'target' in override ? (override.target ?? null) : target;
+    // Direct starts (Focus tab, suggestions) follow the same task rules as startFor. Habit starts are unchanged.
+    if (useTarget?.kind === 'task') {
+      if (isRoutineRunActive() || habitModalOpen()) {
+        showToast(runCopy.routine);
+        return false;
+      }
+      if (claimRunTap(useTarget.id, false)) return false;
+    }
+    // A second tap can arrive before React Query publishes the optimistic session.
+    // An explicit switch/advance already finished its old session synchronously.
+    const cached = startableSessions(queryClient.getQueryState<FocusSession[]>(keys.focus), restoring);
+    if (!cached || cached.some(s => s.status === 'running' && !finishedRef.current.has(s.id))
+      || hasUnpublishedStart(cached)) {
+      showToast(cached ? runCopy.busy : runCopy.loading);
+      return false;
+    }
     haptic.medium();
     endRest();
     setFocusSessionMod(EMPTY_SESSION_MOD);
     const useMode = override?.mode ?? prefs.mode;
-    const useTarget = override && 'target' in override ? (override.target ?? null) : target;
     const isStopwatch = useMode === 'stopwatch';
     if (isStopwatch) setDurationOverrideState(null);
     const useMinutes = isStopwatch
@@ -888,7 +913,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
         },
       });
     }
-  }, [actions, durationOverride, endRest, personalPrefs.focusQuiet, pomodoroRoundsToday, prefs, scheduleRunningAlert, target]);
+    return true;
+  }, [actions, durationOverride, endRest, personalPrefs.focusQuiet, pomodoroRoundsToday, prefs, restoring, scheduleRunningAlert, target]);
 
   /** Starts the break earned by a round that ended at `from` (the round's own end, not when the app noticed it). */
   const beginRest = useCallback((
@@ -899,6 +925,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     effectiveTarget?: FocusTarget,
     roundsMeta?: { remainingRounds?: number; totalRounds?: number },
   ): RestOutcome => {
+    if (ownsSession(session.id)) return 'skipped';
     const earned = nextBreak(runPrefs, roundsBefore);
     if (!earned) return 'none';
     const endsAt = from + earned.seconds * 1000;
@@ -1036,7 +1063,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const currentElapsed = Math.max(0, (t - new Date(state.running.started_at).getTime() - state.activeMod.pausedMs) / 1000);
       const currentPlanned = state.running.planned_seconds + state.activeMod.extraSeconds;
       const currentRemaining = Math.max(0, currentPlanned - currentElapsed);
-      state.scheduleRunningAlert(currentRemaining, currentPlanned, state.activeSessionPrefs, state.pomodoroRoundsToday);
+      state.scheduleRunningAlert(currentRemaining, currentPlanned, state.activeSessionPrefs, state.pomodoroRoundsToday, state.running.id);
     } else if (!state.running && state.rest && state.rest.endsAt > Date.now()) {
       void scheduleRestAlert(state.rest.endsAt, state.rest.long, state.rest.autoNextFocus !== false);
     }
@@ -1074,7 +1101,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   }, [running, isRunningStopwatch, isPaused, activeMod.extraSeconds, activeMod.pausedMs, sessionsLoaded, breakEndsAt]);
 
   useEffect(() => {
-    if (deadlineMs === null) return;
+    // The ordered disk reads also restore pause/extension state before an overdue timer can finish.
+    if (!metaReady || !runReady || deadlineMs === null) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const checkDeadline = () => {
@@ -1120,7 +1148,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
             void cancelAlert('rest');
           }
           const setDetail = setProgress ? ` (${setProgress.completedSets}/${setProgress.totalSets}세트)` : '';
-          const message = finishedFiniteTarget
+          const message = finishedFiniteTarget && effectiveTarget?.kind !== 'task'
             ? `목표 뽀모도로 세트를 모두 마쳤습니다.${setDetail}`
             : restOutcome === 'resting'
               ? `${formatMinutes(planned)} 집중을 마쳤습니다.${setDetail} 휴식을 시작합니다.`
@@ -1204,7 +1232,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       if (timer) clearTimeout(timer);
       appSub?.remove();
     };
-  }, [deadlineMs, sessionsLoaded]);
+  }, [deadlineMs, metaReady, runReady, sessionsLoaded]);
 
   // Only keep the screen awake while a focus session is actively running and the user opted in.
   const shouldKeepAwake = !!running && !isPaused && personalPrefs.focusKeepAwake;
@@ -1217,6 +1245,11 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   }, [shouldKeepAwake]);
 
   const startFor = useCallback((options: StartForOptions) => {
+    if (options.taskId && (isRoutineRunActive() || habitModalOpen())) {
+      showToast(runCopy.routine);
+      return;
+    }
+    if (options.taskId && claimRunTap(options.taskId, true)) return;
     const nextTarget: FocusTarget = options.taskId
       ? { kind: 'task', id: options.taskId }
       : options.habitId
@@ -1277,7 +1310,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const currentElapsed = Math.max(0, (t - new Date(running.started_at).getTime() - nextPausedMs) / 1000);
       const currentPlanned = running.planned_seconds + activeMod.extraSeconds;
       const currentRemaining = Math.max(0, currentPlanned - currentElapsed);
-      if (!isRunningStopwatch) scheduleRunningAlert(currentRemaining, currentPlanned, activeSessionPrefs, pomodoroRoundsToday);
+      if (!isRunningStopwatch) scheduleRunningAlert(currentRemaining, currentPlanned, activeSessionPrefs, pomodoroRoundsToday, running.id);
     } else {
       void cancelAlert('focus');
       void cancelAlert('rest');
@@ -1296,7 +1329,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const currentElapsed = Math.max(0, (t - new Date(running.started_at).getTime() - activeMod.pausedMs) / 1000);
       const nextPlanned = running.planned_seconds + nextExtra;
       const nextRemaining = Math.max(0, nextPlanned - currentElapsed);
-      scheduleRunningAlert(nextRemaining, nextPlanned, activeSessionPrefs, pomodoroRoundsToday);
+      scheduleRunningAlert(nextRemaining, nextPlanned, activeSessionPrefs, pomodoroRoundsToday, running.id);
     }
     showToast('집중 시간을 5분 연장했습니다.');
   }, [activeMod, activeSessionPrefs, isPaused, isRunningStopwatch, pomodoroRoundsToday, running, scheduleRunningAlert]);
@@ -1314,7 +1347,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (!isPaused) {
       const nextPlanned = running.planned_seconds + nextExtra;
       const nextRemaining = Math.max(0, nextPlanned - currentElapsed);
-      scheduleRunningAlert(nextRemaining, nextPlanned, activeSessionPrefs, pomodoroRoundsToday);
+      scheduleRunningAlert(nextRemaining, nextPlanned, activeSessionPrefs, pomodoroRoundsToday, running.id);
     }
     showToast('집중 시간을 5분 줄였습니다.');
   }, [activeMod, activeSessionPrefs, isPaused, isRunningStopwatch, pomodoroRoundsToday, running, scheduleRunningAlert]);
@@ -1432,8 +1465,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const key = `${running.id}:${linkedTaskId}:${at}`;
       if (handledTaskCompletionsRef.current.has(key)) return;
       handledTaskCompletionsRef.current.add(key);
-      // Completed externally while the app was asleep: settle the session without showing a stale prompt.
-      if (Date.now() - at > 60_000) {
+      // A run offers its next task in place. Older external completions also settle without a prompt.
+      if (ownsSession(running.id) || Date.now() - at > 60_000) {
         stop('completed', { taskCompletedAt: at });
         if (target?.kind === 'task' && target.id === linkedTaskId) setTargetState(null);
         return;
@@ -1553,7 +1586,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   return (
     <FocusActionsContext.Provider value={stableActionsValue}>
       <FocusStatusContext.Provider value={statusValue}>
-        {children}
+        <TaskRunProvider focus={statusValue} tasks={tasksLoaded ? byId : undefined} sessions={sessions}>
+          {children}
+        </TaskRunProvider>
         <RoutineLockBridge onLongBreak={onLongBreak} />
         {linkedTaskId && linkedSince ? (
           <TaskFocusCompletion taskId={linkedTaskId} startedAt={linkedSince} onComplete={finishLinkedTask} />
@@ -1607,7 +1642,7 @@ export function useFocusStatus(): FocusStatusValue {
       nameOf: () => undefined,
       setTarget: noop,
       setDurationOverride: noop,
-      start: noop,
+      start: () => false,
       startFor: noop,
       togglePause: noop,
       extendFiveMin: noop,

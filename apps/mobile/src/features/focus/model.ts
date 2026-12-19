@@ -224,3 +224,14 @@ export function parseFocusRestState(raw: string, now = Date.now()): FocusRestSta
     ...(!hasTaskId && typeof parsed.habitId === 'string' && parsed.habitId ? { habitId: parsed.habitId } : {}),
   };
 }
+
+/**
+ * The focus list a new start must not double. With no list yet, only a first read in flight (or the saved
+ * cache still being restored) can reveal a running session; offline with nothing saved there is none to know.
+ */
+export function startableSessions<T>(
+  state: { data?: T[]; fetchStatus: string } | undefined, restoring: boolean,
+): T[] | undefined {
+  if (state?.data) return state.data;
+  return restoring || state?.fetchStatus === 'fetching' ? undefined : [];
+}
