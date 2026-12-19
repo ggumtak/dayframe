@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { analyzeTask, type TaskToken } from '../../lib/shared.ts';
+import { analyzeTask, type TaskToken } from '../apps/mobile/src/lib/shared.ts';
 import {
   changeInput, deriveAppliedValues, editAnalysisLine, type InputState, keepLiteral, resetInput,
-} from './inputModel.ts';
-import { applyScheduleWord, removeTokens } from './suggest.ts';
+} from '../apps/mobile/src/features/quick-add/inputModel.ts';
+import { applyScheduleWord, removeTokens } from '../apps/mobile/src/features/quick-add/suggest.ts';
 
 const timezone = 'Asia/Seoul';
 const single = { timezone, checklistMode: false };
