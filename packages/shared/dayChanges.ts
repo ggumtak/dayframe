@@ -1,3 +1,4 @@
+import { parseRecordDate } from './recordDate.ts';
 import {
   allDayKinds, EMPTY_DAY_TYPE_STATE, habitDaysList, hiddenBuiltinOptions, normalizeHabitDays,
   parseDayTypeState, weekdayKind, withRemovedDayKind, type DayTypeState, type HabitDays,
@@ -35,7 +36,7 @@ function readCalendar(raw: unknown) {
   // Allow missing legacy fields but never silently discard unknown fields or bad links on save.
   check(equalData({ ...EMPTY_DAY_TYPE_STATE, hiddenBuiltins: [], ...raw }, { hiddenBuiltins: [], ...parsed }));
   for (const date of Object.keys(parsed.kinds)) {
-    check(/^\d{4}-\d\d-\d\d$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date));
+    check(parseRecordDate(date));
   }
   return parsed;
 }

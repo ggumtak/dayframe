@@ -1,4 +1,4 @@
-import { parsePlainDate } from './diary.ts';
+import { parseRecordDate } from './recordDate.ts';
 
 export type WeeklyMemo = { content: string; otherTexts?: string[] };
 export type WeeklyMemos = Record<string, WeeklyMemo>;
@@ -20,7 +20,7 @@ function memo(content: string, copies: string[]): WeeklyMemo {
 
 export function parseWeeklyMemo(week: string, value: unknown): WeeklyMemo | null {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('content' in value)
-    || typeof value.content !== 'string' || parsePlainDate(week)?.dayOfWeek !== 6) return null;
+    || typeof value.content !== 'string' || parseRecordDate(week)?.getUTCDay() !== 6) return null;
   return memo(value.content, memoCopies('otherTexts' in value ? value.otherTexts : []));
 }
 
@@ -55,7 +55,7 @@ export function hydrateWeeklyMemos(stored: WeeklyMemos, current: WeeklyMemos): W
 
 export function writeWeeklyMemo(map: WeeklyMemos, week: string, content: string, expected: string): WeeklyMemos {
   const prior = map[week];
-  if (prior?.content === content || parsePlainDate(week)?.dayOfWeek !== 6) return map;
+  if (prior?.content === content || parseRecordDate(week)?.getUTCDay() !== 6) return map;
   // A sync can land between typing and autosave, or between an AI rewrite and undo.
   const next = prior ? mergeWeeklyMemo({ content }, prior, { content: expected }) : { content };
   return { ...map, [week]: next };

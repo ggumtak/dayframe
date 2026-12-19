@@ -1,4 +1,5 @@
-import { parseDiaryMap, parseMistakeStoreState, parsePlainDate } from './diary.ts';
+import { parseRecordDate } from './recordDate.ts';
+import { parseDiaryMap, parseMistakeStoreState } from './diary.ts';
 import { parseWeeklyMemo } from './weeklyMemo.ts';
 import { parseInsights, sortInsights } from './insights.ts';
 import { parseList } from './bucket.ts';
@@ -18,11 +19,11 @@ export function personalKey(area: Area, date?: string) {
     bucket: 'dayframe-bucket-v1', practices: practicesKey,
   };
   if (Object.hasOwn(single, area) && date === undefined) return single[area as keyof typeof single];
-  const day = parsePlainDate(date);
+  const day = parseRecordDate(date);
   if (date && day) {
     switch (area) {
       case 'thought': return 'dayframe-diary-entries-v1/' + date;
-      case 'weekly_memo': if (day.dayOfWeek === 6) return 'dayframe-mistake-weekly-memos-v1/' + date; break;
+      case 'weekly_memo': if (day.getUTCDay() === 6) return 'dayframe-mistake-weekly-memos-v1/' + date; break;
       case 'practice_day': return daysKey + '/' + date;
       case 'practice_week': return weeksKey + '/' + date;
       case 'skin_checks': return checksKey(date);

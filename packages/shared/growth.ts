@@ -1,3 +1,4 @@
+import { parseRecordDate } from './recordDate.ts';
 import { object, validId, validIds } from './bucket.ts';
 
 export const practicesKey = 'dayframe-practices-v1';
@@ -56,9 +57,7 @@ const text = (v: unknown, limit: number) => typeof v === 'string' && v.length <=
   && !!v.trim() && !v.includes('\0') && !/[\uD800-\uDFFF]/u.test(v);
 const time = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && v < 253402300800000;
 export function validDay(v: unknown): v is string {
-  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
-  const date = new Date(v);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === v;
+  return parseRecordDate(v) !== null;
 }
 export function isGrowthKey(key: string) {
   if (key === practicesKey) return true;
