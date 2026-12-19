@@ -7,6 +7,7 @@ import { appInfo } from '@/features/diagnostics/appInfo';
 import { fileSessionCount } from '@/features/growth/journal';
 import { isGrowthKey, readPage } from '@/features/growth/model';
 import { exportPages, importPage } from '@/features/growth/state';
+import { exportPlanning, importPlanning, isPlanningKey } from '@/features/planning/state';
 import { restorePreference } from '@/features/settings/accountPreferences';
 import { preferenceKeys } from '@/features/settings/preferenceFields';
 import { exportWorkouts, importWorkout, isWorkoutKey } from '@/features/workout/state';
@@ -14,7 +15,7 @@ import { exportPrograms, isProgramBackupKey, restoreProgramBackup } from '@/feat
 import { exportSkin, importSkin, isSkinKey, skinKey } from '@/features/skin/state';
 import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
-import { accessGrowth, accessSkin, accessWorkoutPair, accessWorkouts, restoreRecord } from '@/features/sync/storage';
+import { accessGrowth, accessPlanning, accessSkin, accessWorkoutPair, accessWorkouts, restoreRecord } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
 import { backupApi } from '@/lib/backupApi';
 import { reloadAccountLocalStores } from '@/lib/localStore';
@@ -62,9 +63,10 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
   const programs = exportPrograms(pair.programs);
   const skin = exportSkin(await accessSkin(owner));
   const growth = exportPages(await accessGrowth(owner));
+  const planning = exportPlanning(await accessPlanning(owner));
   checkAccount(owner);
   return { ...Object.fromEntries(pairs.filter((pair): pair is [string, string] => pair[1] !== null)),
-    ...growth, ...skin, ...workouts, ...programs };
+    ...growth, ...skin, ...workouts, ...programs, ...planning };
 }
 
 export async function exportBackup(owner: string) {
@@ -123,6 +125,11 @@ export async function pickBackup(owner: string) {
 async function restoreDevice(owner: string, incoming: BackupFile['device']) {
   const before = await deviceData(owner);
   const writes = Object.entries(mergeDevice(before, incoming));
+  const planning = writes.filter(([key]) => isPlanningKey(key));
+  if (planning.length) {
+    checkAccount(owner);
+    await accessPlanning(owner, book => planning.reduce((next, [key, raw]) => importPlanning(next, key, raw), book));
+  }
   const workouts = writes.filter(([key]) => isWorkoutKey(key));
   if (workouts.length) {
     checkAccount(owner);
@@ -144,7 +151,7 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
       importPage(result, key, readPage(key, JSON.parse(incoming[key]))), book));
   }
   for (const [key, raw] of writes) {
-    if (isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key)) continue;
+    if (isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key)) continue;
     checkAccount(owner);
     const expected = before[key] ?? null;
     if (recordKeys.includes(key)) {

@@ -26,5 +26,8 @@ class RoutineReceiver : BroadcastReceiver() {
         Intent.ACTION_BOOT_COMPLETED -> RoutineEngine.onBoot(context)
       }
     }
+    if (intent?.action == Intent.ACTION_BOOT_COMPLETED || intent?.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+      PlanningReceiver.dispatch(this, context, intent)
+    }
   }
 }

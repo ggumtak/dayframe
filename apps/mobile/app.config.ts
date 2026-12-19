@@ -49,11 +49,10 @@ const config: ExpoConfig = {
       monochromeImage: './assets/images/android-icon-monochrome.png',
     },
     // Lets the in-app updater hand a downloaded APK to the system installer.
-    // The exact-alarm permissions let a focus timer's alert arrive on time while the phone sleeps.
+    // Timers and the planning cutoff use exact alarms. The guard manifest covers Android 12/12L.
     permissions: [
       'android.permission.REQUEST_INSTALL_PACKAGES',
       'android.permission.USE_EXACT_ALARM',
-      'android.permission.SCHEDULE_EXACT_ALARM',
       'android.permission.POST_PROMOTED_NOTIFICATIONS',
       // The focus timer as a small pill over other apps, once the owner allows 다른 앱 위에 표시.
       'android.permission.SYSTEM_ALERT_WINDOW',

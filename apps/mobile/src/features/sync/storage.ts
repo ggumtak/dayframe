@@ -2,6 +2,7 @@ import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucke
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
 import { growthPages } from '../growth/state.ts';
+import { planningPages } from '../planning/state.ts';
 import { clearFinishedJournal, liveKey, workoutPages } from '../workout/state.ts';
 import { canSendProgramPage, programJournalKey, programLiveKey, programPages } from '../workout/program/replica.ts';
 import { programDraft } from '../workout/program/state.ts';
@@ -315,11 +316,13 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
 }
 
 const growth = scopedStore(growthPages);
+const planning = scopedStore(planningPages);
 const skin = scopedStore(skinPages);
 // Commit the device draft and archive together. Never send or acknowledge the draft.
 const workouts = scopedStore(workoutPages, liveKey);
 const programs = scopedStore(programPages, programLiveKey, canSendProgramPage);
-const books = [growth, skin, workouts, programs];
+const books = [growth, skin, workouts, programs, planning];
+export const { snapshot: planningSnapshot, access: accessPlanning, retry: retryPlanning, erase: erasePlanning } = planning;
 export const { snapshot: programSnapshot, access: accessPrograms, retry: retryPrograms } = programs;
 export function programProtection(owner: string) {
   return replica?.id === owner ? programs.get(replica).blocked : undefined;

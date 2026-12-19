@@ -125,7 +125,10 @@ import { applyWorkoutEdit } from '@/features/ai/workoutWriting';
 import { restoreRotationGroup } from '@/features/routineRun/rotationsModel';
 import { createDirectoryReader } from '@/features/ai/workspaceCommands';
 import { dayKeys } from '../../../../../packages/shared/dayChanges';
-import { accessWorkoutPair, accessWorkouts, programProtection, recoveryRow } from '@/features/sync/storage';
+import { applyPlanningSetting, canFinishPlanning, describePlanning } from '@/features/planning/assistant';
+import * as planningCopy from '@/features/planning/copy';
+import { finishPlanning } from '@/features/planning/native';
+import { accessPlanning, accessWorkoutPair, accessWorkouts, programProtection, recoveryRow } from '@/features/sync/storage';
 import { programAi } from '@/features/workout/program/copy';
 import { saveDays, saveMemo } from '@/features/sync/assistantSave';
 import { applyWorkspaceOperation } from '@/features/ai/workspaceRuntime';
@@ -344,6 +347,10 @@ const MESSAGE_STATUS_LABEL: Record<ChatMessageStatus, string> = {
 };
 
 const SETTING_LABEL: Record<AiSettingKey, string> = {
+  planning_enabled: planningCopy.planningEnabled,
+  planning_open_on_boot: planningCopy.planningBoot,
+  planning_quiet_until_done: planningCopy.planningQuiet,
+  planning_cutoff_minutes: planningCopy.planningCutoff,
   theme_mode: '화면 모드',
   accent: '강조색',
   density: '목록 밀도',
@@ -403,6 +410,11 @@ function formatSettingValue(key: AiSettingKey, value: string, timeFormat: TimeFo
       return labelOf(TODAY_BADGE_OPTIONS, value as TodayBadgeMode) || value;
     case 'startup_tab':
       return STARTUP_LABELS[value as StartupTab] ?? value;
+    case 'planning_cutoff_minutes':
+      return timeInputText(Number(value), timeFormat);
+    case 'planning_open_on_boot':
+    case 'planning_quiet_until_done':
+    case 'planning_enabled':
     case 'quick_add_keep_open':
     case 'auto_next_focus':
     case 'focus_keep_awake':
@@ -1044,9 +1056,11 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const val = action.settingKey && action.settingValue !== null
       ? formatSettingValue(action.settingKey, action.settingValue, timeFormat)
       : null;
+    const deviceHint = action.settingValue === 'true' &&
+      (action.settingKey === 'planning_open_on_boot' || action.settingKey === 'planning_quiet_until_done');
     return {
       title: label,
-      detail: val ? `→ ${val}` : null,
+      detail: val ? `→ ${val}` + (deviceHint ? ' · ' + planningCopy.planningAiDevice : '') : null,
       priority: null,
       subtasks: [],
       danger: false,
@@ -2036,6 +2050,7 @@ export default function AskAssistant() {
       const deletedInBatch = new Set<string>();
       let appliedCount = 0;
       let allUndoable = true;
+      let releasePending = false;
       let hadPermanentDelete = false;
       let flowHandledToast = false;
       let navigate: (() => void) | undefined;
@@ -2115,7 +2130,24 @@ export default function AskAssistant() {
         describeCtx.rotationById = new Map(pomodoroRotations.get().map((group) => [group.id, group]));
         const summary = describeAction(action, describeCtx);
 
-        if (action.operation) {
+        if (action.operation?.kind === 'complete_planning') {
+          const { date } = action.operation;
+          const hour = getPersonalPrefs().dayStartHour;
+          try {
+            const book = account && claimedAccountId() === account.id ? await accessPlanning(account.id) : null;
+            if (!account || !book || !canFinishPlanning(describePlanning(book, logicalToday(zone, hour).toString(), hour).planning, date)) {
+              staleCount += 1;
+              continue;
+            }
+            const result = await finishPlanning(account.id, date, 'done');
+            releasePending = result?.status === 'RELEASE_PENDING';
+            allUndoable = false;
+            appliedCount += 1;
+          } catch {
+            staleCount += 1;
+            continue;
+          }
+        } else if (action.operation) {
           const outcome = applyWorkspaceOperation(action.operation, focusRef.current, {
             tasks: liveTaskById, lists: liveProjectById, habits: liveHabitById,
           });
@@ -3182,6 +3214,21 @@ export default function AskAssistant() {
 
           let settingApplied = true;
           switch (key) {
+            case 'planning_enabled':
+            case 'planning_open_on_boot':
+            case 'planning_quiet_until_done':
+            case 'planning_cutoff_minutes': {
+              if (account && claimedAccountId() === account.id) {
+                try {
+                  await accessPlanning(account.id, book => applyPlanningSetting(book, key, val, getPersonalPrefs().dayStartHour));
+                  allUndoable = false;
+                  break;
+                } catch { /* Keep the preview stale if the account or logical day changed. */ }
+              }
+              settingApplied = false;
+              staleCount += 1;
+              break;
+            }
             case 'theme_mode': {
               const prevMode = currentThemeMode;
               const nextMode = val as ThemeMode;
@@ -3541,6 +3588,10 @@ export default function AskAssistant() {
       }
 
       navigate?.();
+      if (releasePending) {
+        showToast(planningCopy.planningPending);
+        return { appliedCount, showedToast: true };
+      }
       if (flowHandledToast) return { appliedCount, showedToast: true };
 
       const onlyDeletes = appliedKinds.every(isDeleteAction);
@@ -3817,7 +3868,11 @@ export default function AskAssistant() {
       summary: rotationSummaryLabel(group),
     }));
 
+    const planningInfo = account && claimedAccountId() === account.id
+      ? await accessPlanning(account.id).then(book => describePlanning(book, currentTodayIso, livePrefs.dayStartHour)).catch(() => undefined)
+      : undefined;
     const contextSettings: Record<string, string | number | boolean | null> = {
+      ...planningInfo?.settings,
       theme_mode: themeModeRef.current,
       accent: themeAccentRef.current,
       density: livePrefs.density,
@@ -3878,6 +3933,7 @@ export default function AskAssistant() {
     const recent = <T extends { date: string }>(a: T, b: T) =>
       Number(b.date === selectedDate) - Number(a.date === selectedDate) || b.date.localeCompare(a.date);
     const workspace: Workspace = {
+      planning: planningInfo?.planning,
       origin, tabs: tabConfig, guide: appGuide(tabConfig, Platform.OS === 'android', Dimensions.get('window').width, Dimensions.get('window').fontScale),
       tasks: liveOpen.map(({ id, title }) => ({ id, name: title })),
       habits: directoryHabits.all, lists: contextLists, filters,
