@@ -12,27 +12,29 @@ export type Picker = {
   id: string; current: string; original: string; names: string[]; sourceLabel?: string;
 };
 
-export function AlternativesPicker({ picker, live, close, apply }: {
-  picker?: Picker; live: boolean; close: () => void; apply: (name: string, save: boolean) => void;
+export function AlternativesPicker({ picker, live, close, apply, swap }: {
+  picker?: Picker; live: boolean; close: () => void; swap: () => void; apply: (name: string, save: boolean) => void;
 }) {
   return <Sheet visible={!!picker} title={live ? '운동 교체' : '기본 운동 선택'} onClose={close}>
-    {picker && <Choices {...{ picker, live, apply }} />}
+    {picker && <Choices {...{ picker, live, apply, swap }} />}
   </Sheet>;
 }
 
-function Choices({ picker, live, apply }: {
-  picker: Picker; live: boolean; apply: (name: string, save: boolean) => void;
+function Choices({ picker, live, apply, swap }: {
+  picker: Picker; live: boolean; swap: () => void; apply: (name: string, save: boolean) => void;
 }) {
   const { colors } = useTheme();
   const { current, original, names, sourceLabel } = picker;
   const [choice, select] = useState(current);
-  const items = [original, ...names];
+  const [added, setAdded] = useState<string[]>([]);
+  const options = names.length ? names : added;
+  const items = [original, ...options];
   if (!items.includes(current)) items.push(current);
   const canSave = !live || !!sourceLabel;
   const representable = validAlternative(original);
   return <>
     <FlatList data={items} keyExtractor={name => name} initialNumToRender={6} windowSize={3}
-      style={{ flexGrow: 0, flexShrink: 1 }} renderItem={({ item }) => {
+      keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 1 }} renderItem={({ item }) => {
         const selected = choice === item;
         const status = [item === original && '기본', item === current && '현재'].filter(Boolean).join(' · ');
         return <Pressable accessibilityRole="radio" accessibilityLabel={item + (status ? ', ' + status : '')}
@@ -40,15 +42,20 @@ function Choices({ picker, live, apply }: {
           style={[styles.line, { gap: space.sm, borderRadius: radius.lg, padding: space.md,
             backgroundColor: selected ? colors.accentSoft : 'transparent' }]}>
           <Icon name={selected ? 'check-circle' : 'circle'} size={19} color={selected ? colors.accentText : colors.textFaint} />
-          <Txt style={styles.fill} variant={selected ? 'bodyStrong' : 'body'} tone={selected ? 'accent' : 'default'}
-            numberOfLines={3}>{item}</Txt>
-          {!!status && <Txt variant="smallStrong" tone="muted">{status}</Txt>}
+          <View style={[styles.fill, styles.wrap, { justifyContent: 'space-between' }]}>
+            <Txt style={{ flexShrink: 1 }} variant={selected ? 'bodyStrong' : 'body'} tone={selected ? 'accent' : 'default'}
+              numberOfLines={3}>{item}</Txt>
+            {!!status && <Txt variant="smallStrong" tone="muted">{status}</Txt>}
+          </View>
         </Pressable>;
       }} />
     <View style={{ marginTop: space.md, gap: space.sm }}>
-      {live && <Button label="이번 운동에만 적용" disabled={choice === current} onPress={() => apply(choice, false)} />}
-      {canSave && <Button kind={live ? 'secondary' : 'primary'} label={live ? '기본으로 저장' : '기본 운동 변경'}
-        disabled={!representable || !names.includes(choice)} onPress={() => apply(choice, true)} />}
+      {!names.length && !added.length && <AlternativeChips name={original} names={[]} focus={() => {}}
+        change={values => { setAdded(values); select(values[0]); }} />}
+      {live && items.length > 1 && <Button label="이번 운동만" accessibilityLabel="이번 운동에만 적용" disabled={choice === current} onPress={() => apply(choice, false)} />}
+      {canSave && !!options.length && <Button kind={live ? 'secondary' : 'primary'} label={live ? '기본으로 저장' : '기본 운동 변경'}
+        disabled={!representable || !options.includes(choice)} onPress={() => apply(choice, true)} />}
+      <Button label="다른 운동 찾기" kind="ghost" onPress={swap} />
       {canSave && !representable && <Txt variant="small" tone="muted">기본 이름은 쉼표나 줄바꿈 없이 60자까지 가능해요.</Txt>}
     </View>
   </>;
@@ -73,7 +80,7 @@ export function AlternativeChips({ name, names, change, focus }: {
     {!!names.length && <View style={styles.wrap}>
       {names.map(n => <Pressable key={n} accessibilityRole="button" accessibilityLabel={n + ' 대체 운동 삭제'}
         onPress={() => change(names.filter(v => v !== n))}
-        style={[styles.row, { maxWidth: '100%', minHeight: 38, paddingHorizontal: space.md,
+        style={[styles.row, { maxWidth: '100%', minHeight: 48, paddingHorizontal: space.md,
           backgroundColor: colors.accentSoft, borderRadius: radius.pill }]}>
         <Txt tone="accent" variant="smallStrong" style={{ flexShrink: 1 }} numberOfLines={2}>{n}</Txt>
         <Icon name="x" size={15} color={colors.accentText} />
@@ -82,7 +89,7 @@ export function AlternativeChips({ name, names, change, focus }: {
     {!full && <View style={styles.row}>
       <TextInput accessibilityLabel={name + ' 대체 운동 이름'} value={value} placeholder="운동 이름"
         placeholderTextColor={colors.textFaint} onChangeText={typeName} onFocus={focus} returnKeyType="done" onSubmitEditing={add}
-        style={[styles.fill, styles.input, type.body, { minHeight: 44, backgroundColor: colors.surfaceMuted, color: colors.text }]} />
+        style={[styles.fill, styles.input, type.body, { minHeight: 48, backgroundColor: colors.surfaceMuted, color: colors.text }]} />
       <Pressable accessibilityRole="button" accessibilityLabel={name + ' 대체 운동 추가'} onPress={add}
         disabled={!valid} style={styles.action}>
         <Txt variant="bodyStrong" tone={valid ? 'accent' : 'muted'}>추가</Txt>

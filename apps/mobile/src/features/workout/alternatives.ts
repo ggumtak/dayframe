@@ -58,6 +58,13 @@ export function promote(info: { name: string; note?: string }, choice: string) {
   return { name: choice, note: writeAlternatives(choice, info.note, names.map(n => n === choice ? info.name : n)) };
 }
 
+// An empty picker can propose one new choice. Keep the same validation
+// and rotation rules as an alternative added with the editor chips.
+export function promoteChoice(info: { name: string; note?: string }, choice: string) {
+  if (parseAlternatives(info.name, info.note).names.length) return promote(info, choice);
+  return promote({ ...info, note: writeAlternatives(info.name, info.note, [choice]) }, choice);
+}
+
 // The source is an immutable snapshot. Its coordinates stay fixed even
 // when the session is reordered or two members have identical labels.
 export function sourceSlot(source: Entry | null, id: string) {
@@ -68,7 +75,7 @@ export function sourceSlot(source: Entry | null, id: string) {
 export function changeDefault(source: Entry, id: string, choice: string): Entry {
   const slot = sourceSlot(source, id);
   if (!slot) throw new Error('Missing routine exercise');
-  const { name, note } = promote(exerciseInfo(slot[0]), choice);
+  const { name, note } = promoteChoice(exerciseInfo(slot[0]), choice);
   return { ...source, blocks: source.blocks.map(g => g.map(e => e === slot ? [exerciseLabel(name, note), e[1]] : e)) };
 }
 

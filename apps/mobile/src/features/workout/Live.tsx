@@ -29,9 +29,9 @@ function useNow(focused: boolean) {
   return now;
 }
 
-export function Live({ draft, focused, change, compact, back, finish, spot, progress }: {
+export function Live({ draft, focused, change, compact, back, finish, spot, counts }: {
   draft: Draft; focused: boolean; change: (rest: Rest | null) => void; compact: boolean;
-  spot: ReturnType<typeof current>; progress: number;
+  spot: ReturnType<typeof current>; counts: { done: number; count: number };
   back: () => void; finish: () => void;
 }) {
   const { colors } = useTheme();
@@ -73,7 +73,7 @@ export function Live({ draft, focused, change, compact, back, finish, spot, prog
       </View>
       {(!compact || height >= 700) && <View style={[styles.row, { gap: 8, paddingBottom: 3 }]} accessibilityLiveRegion="polite">
         <Txt variant="smallStrong" tone="muted" style={[limit(13, 15), styles.fill]} numberOfLines={1}>
-          {spot ? spot.exercise.name : draft.blocks.length ? '모든 세트 완료' : '운동을 추가해 주세요'}
+          {spot ? '전체 ' + counts.done + '/' + counts.count + ' 완료' : draft.blocks.length ? '모든 세트 완료' : '운동을 추가해 주세요'}
         </Txt>
         {spot && !grouped && <Txt variant="smallStrong" tone="muted" tabular style={limit(13, 15)}>
           {spot.round + 1}/{spot.exercise.sets.length} 세트
@@ -82,7 +82,7 @@ export function Live({ draft, focused, change, compact, back, finish, spot, prog
           슈퍼세트 {spot.member + 1}/{spot.group.length} · {spot.round + 1}라운드
         </Txt>}
       </View>}
-      <ProgressBar value={progress} height={3} />
+      <ProgressBar value={counts.count ? counts.done / counts.count : 0} height={3} />
       {timer && rest && <View style={[styles.row, { gap: 8 }]}>
         <View key={String(compact)} style={[styles.fill, compact && styles.row]}>
           <Txt variant="display" tone="accent" tabular numberOfLines={1} adjustsFontSizeToFit

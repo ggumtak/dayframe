@@ -19,7 +19,19 @@ export const largeText = `document.addEventListener('DOMContentLoaded', () => {
     const s = getComputedStyle(el);
     if (/Feather/i.test(s.fontFamily)) return;
     const px = parseFloat(s.fontSize), h = parseFloat(s.lineHeight);
-    el.dataset.scaled = '1';
+    // A field can change typography as it goes from placeholder to value.
+    // Reapply the preview scale when React replaces both inline metrics.
+    if (el.matches('input, textarea')) {
+      const observer = new MutationObserver(() => {
+        if (el.style.fontSize === el.dataset.scaled) return;
+        const style = getComputedStyle(el);
+        const size = parseFloat(style.fontSize), height = parseFloat(style.lineHeight);
+        el.dataset.scaled = el.style.fontSize = 2 * size + 'px';
+        if (height) el.style.lineHeight = 2 * height + 'px';
+      });
+      observer.observe(el, { attributes: true, attributeFilter: ['style'] });
+    }
+    el.dataset.scaled = 2 * px + 'px';
     el.style.fontSize = 2 * px + 'px';
     if (h) el.style.lineHeight = 2 * h + 'px';
   });

@@ -162,7 +162,10 @@ export function finish(book: WorkoutBook, d: Draft, update: boolean, end: number
       const slot = sourceSlot(source, ex.id);
       if (!slot) return;
       const { name, note } = exerciseInfo(slot[0]);
-      if (name === ex.name || parseAlternatives(name, note).names.includes(ex.name)) plan.blocks[i][j][0] = slot[0];
+      const choices = parseAlternatives(name, note).names;
+      // A first alternative entered during this session lives only in its local note.
+      const options = choices.length ? choices : parseAlternatives(name, ex.note).names;
+      if (name === ex.name || options.includes(ex.name)) plan.blocks[i][j][0] = slot[0];
     }));
     next = saveEntry(recorded, plan, source);
   }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { changeDefault, parseAlternatives, perform, promote, sourceSlot, writeAlternatives } from './alternatives.ts';
+import { changeDefault, parseAlternatives, perform, promote, promoteChoice, sourceSlot, writeAlternatives } from './alternatives.ts';
 import { type Entry, exerciseInfo, exerciseLabel, mark, openDraft, previous, regroup } from './model.ts';
 import { previousByExercise, previousSet, recentSessions } from './previous.ts';
 import {
@@ -144,4 +144,22 @@ test('old active pages link unique labels and identical concurrent saves refresh
   assert.equal(saved.undo, undefined);
   assert.equal(liveOf(select(saved.book)!)?.source, value);
   assert.deepEqual(routines(saved.book), [value]);
+});
+
+test('first alternative can be used for a single session or saved with the old default intact', () => {
+  const d = begin(), ex = d.blocks[0][1];
+  const name = '물별';
+  const note = writeAlternatives(ex.name, ex.note, [name]);
+  const next = perform(d, { ...ex, note }, name, index);
+  const active = saveLive(saveEntry(new Map(), plan), next, undefined);
+  const resumed = liveOf(active)!;
+  const saved = finish(active, resumed, true, start + 1);
+  assert.equal(routines(saved)[0].blocks[0][1][0], ex.name);
+  assert.equal(exerciseInfo(history(saved)[0].blocks[0][1][0]).name, name);
+  const changed = changeDefault(plan, ex.id, name);
+  assert.equal(changed.blocks[0][1][0], exerciseLabel(name, '대체: ' + ex.name));
+  assert.deepEqual(promoteChoice(ex, name), { name, note: '대체: ' + ex.name });
+  assert.throws(() => promoteChoice(ex, '두,이름'));
+  assert.throws(() => promoteChoice(ex, ex.name));
+  assert.throws(() => promoteChoice(d.blocks[0][0], name));
 });
