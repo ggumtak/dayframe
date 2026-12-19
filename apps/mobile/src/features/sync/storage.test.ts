@@ -409,6 +409,61 @@ test('corrupt shadow/base JSON and missing record chunks never block bindRecords
   }
 });
 
+test('workout · MCP recovery row is only mirrored, never applied, quarantined or uploaded', async () => {
+  const hooks = memoryDevices();
+  try {
+    const owner = 'owner';
+    const device = async (suffix: string) => {
+      const api: typeof import('./storage.ts') = await import('./storage.ts?device=recovery' + suffix);
+      await api.bindRecords(owner, owner);
+      return api;
+    };
+    const phone = await device('');
+    const a: Entry = { id: 'a', name: 'A', start: 0, end: 0, blocks: [[['X', [['', '1', 0, false]]]]] };
+    const b = { ...a, id: 'b', name: 'B' };
+    const previous = { version: 1, rows: [a, b] };
+    await phone.exchangeRecords(owner, async () => [{ record_key: routinesKey, revision: 1, payload: previous }]);
+    const edit = { ...a, name: 'Phone' };
+    await phone.accessWorkouts(owner, book => saveEntry(book, edit, a));
+
+    const key = 'dayframe-workout-previous-v1';
+    const backup = { record_key: key, revision: 1, payload: { version: 1, revision: 1, previous } };
+    const deleted = { id: b.id, deleted: true };
+    const added = { ...a, id: 'c', name: 'C' };
+    const remote = { version: 1, rows: [a, deleted, added] };
+    const tab = 'dayframe-last-tab-v1';
+    const pending = await phone.exchangeRecords(owner, async () => [
+      backup, { record_key: routinesKey, revision: 2, payload: remote }, { record_key: tab, revision: 1, payload: 'workout' },
+    ]);
+    assert.equal(pending, true);
+    const book = await phone.accessWorkouts(owner);
+    assert.deepEqual([...book.keys()], [routinesKey]);
+    assert.deepEqual(routines(book), [edit, added]);
+    assert.equal((await phone.accessGrowth(owner)).size, 0);
+    assert.equal((await phone.accessSkin(owner)).size, 0);
+    assert.equal(await phone.recordStorage.getItem(tab), 'workout');
+    assert.equal(await phone.recordStorage.getItem(key), null);
+    assert.equal(await phone.recordStorage.getItem(workoutPrefix(owner) + key), null);
+    assert.deepEqual(JSON.parse(await phone.recordStorage.getItem('account-sync/base/owner/' + key) ?? 'null'), backup);
+
+    // A cold start reloads the opaque mirror, including its revision. Only
+    // the merged routine page should be in the outgoing changes.
+    await phone.detachRecords(owner);
+    const restart = await device('&restart=1');
+    const merged = { version: 1, rows: [edit, deleted, added] };
+    assert.equal(await restart.exchangeRecords(owner, async (known, changes) => {
+      assert.equal(known[key], backup.revision);
+      assert.deepEqual(changes, [{ key: routinesKey, revision: 2, value: merged }]);
+      return [{ record_key: routinesKey, revision: 3, payload: merged }];
+    }), false);
+    await restart.exchangeRecords(owner, async (known, changes) => {
+      assert.equal(known[key], backup.revision);
+      assert.deepEqual(changes, []);
+      return [];
+    });
+  } finally { hooks.deregister(); }
+});
+
 test('workout · private drafts survive restart, independent devices, legacy round trip, erase and quarantine', async () => {
   const hooks = memoryDevices();
   try {

@@ -55,6 +55,10 @@ A single Edge Function exposes the anonymous version route and the authenticated
 
 The same function serves the AI assistant endpoint at `/functions/v1/api/mcp/<token>`, also reachable as `https://<ref>.functions.supabase.co/api/mcp/<token>`, the form new connections are given. It needs the `SUPABASE_SERVICE_ROLE_KEY` that Supabase provides to every Edge Function, and uses it only to resolve a connection token to its owner and open a session for that owner. The update manifest route uses the same key, read-only, to look up the newest row of `app_updates`. Data is always read and written with the owner's session.
 
+Apply [the workout save migration](supabase/migrations/20261219000000_save_workout_routines.sql) before deploying the [workout MCP tools](API_CONTRACT.md#workout-routines). The phone accepts only the v1 page fields on `dayframe-workout-v1`. The security-invoker function checks the revision under the same account lock as `dayframe_exchange_records` and uses that exchange to save both the page and one snapshot at `dayframe-workout-previous-v1`. A failed comparison leaves both rows intact.
+
+The phone caches the complete recovery row in its per-account sync mirror and acknowledges the revision in `known`. The key matches no page store or editable record domain, so the app never applies it as a workout or sends it back in `changes`.
+
 Projects have a membership relation reserved for future invitations. Owner-scoped primary and foreign keys prevent a user from joining their rows to another owner's projects, tasks, tags, habits or logs. Sharing can add membership-aware policies and invitation flows to the existing project relation. Keep private habits, focus history and account profiles owner-only.
 
 ## Publish an APK update

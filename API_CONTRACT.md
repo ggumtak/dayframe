@@ -93,7 +93,7 @@ POST `/focus-sessions` to start a session. Omit `started_at` for server time. Th
 
 `POST /mcp-connections` with an optional `{"label":"Claude"}` creates a connection and returns it with a `url`. `GET /mcp-connections` lists connections with `label`, `created_at` and `last_used_at`. `DELETE /mcp-connections/{id}` removes one. An account can hold five.
 
-The `url` has the form `https://<ref>.functions.supabase.co/api/mcp/<token>` on a hosted project (`/functions/v1/api/mcp/<token>`, which also works, elsewhere) and is shown only in the creation response; the server keeps a hash. It is a [Model Context Protocol](https://modelcontextprotocol.io) endpoint over Streamable HTTP with JSON replies. Add it to an assistant as a custom connector with no sign-in. The token in the path is the only credential, so anyone holding the URL can read, change and delete the account's tasks and habits until the connection is removed.
+The `url` has the form `https://<ref>.functions.supabase.co/api/mcp/<token>` on a hosted project (`/functions/v1/api/mcp/<token>`, which also works, elsewhere) and is shown only in the creation response. The server keeps a hash. It is a [Model Context Protocol](https://modelcontextprotocol.io) endpoint over Streamable HTTP with JSON replies. Add it to an assistant as a custom connector with no sign-in. Anyone holding the URL can read and change the account's tasks, habits, skincare and workout routines, including removing routines, until the connection is revoked.
 
 | Tool | Behavior |
 | --- | --- |
@@ -103,8 +103,31 @@ The `url` has the form `https://<ref>.functions.supabase.co/api/mcp/<token>` on 
 | `complete_task`, `reopen_task`, `move_overdue_to_today` | Same behavior as the REST routes |
 | `delete_task`, `remove_habit` | Permanent deletion (or archiving a habit); marked destructive |
 | `add_habit`, `log_habit` | Create a habit, or set, skip, freeze or clear one day's entry |
+| `get_skincare_routine`, `set_skincare_routine` | Read the document and today's checks, or save the document or one section against its revision |
+| `get_workout_routines`, `set_workout_routines` | Read, replace or restore the split rotation. Excludes workout history and the live workout |
 
-Each tool call runs through the REST routes with a session for the connection's owner, so validation and row-level security are the same as for the app.
+Each tool uses the connection owner's session. Task and habit tools call the REST routes. Routine tools use the app's owner-scoped account records.
+
+### Workout routines
+
+`get_workout_routines({})` returns the current rotation and the snapshot taken immediately before the last successful MCP save. The initial response is `{"revision":0,"routines":[],"previous":null}`. Tool results are JSON encoded in MCP text content.
+
+~~~ts
+type SetTarget = { kg: string, reps: string, seconds: number }
+type Exercise = { name: string, note?: string, sets: SetTarget[] }
+type Routine = { id: string, name: string, blocks: Exercise[][] }
+type Rotation = { revision: number, routines: Routine[] }
+type GetResult = Rotation & { previous: Rotation | null }
+type SetInput = { revision: number, routines: (Omit<Routine, "id"> & { id?: string })[] }
+              | { revision: number, restore_previous: true }
+type SetResult = { revision: number }
+~~~
+
+Each block holds one exercise or several in superset order. Names must contain non-whitespace text. Supply 비고 separately as `note`. Each routine needs at least one nonempty block, each exercise at least one set. Use strings for kg (digits with up to one decimal point) and reps (digits). Empty strings are allowed and the editor saves a lone decimal point as empty. Rest is an integer from 0 through 86400 seconds.
+
+Call `set_workout_routines` with the current revision and the **entire** list in rotation order. Keep existing IDs once each, omit IDs for new routines and read again for generated IDs. Omitted routines are deleted and `[]` clears the rotation. A stale revision returns an MCP tool error. Read again and reconcile edits before retrying.
+
+To undo, read again and review `previous` and the current rotation. Phone edits can have occurred since that save. Send `{"revision":N,"restore_previous":true}` with the **current** revision N. This replaces the rotation, restores the original IDs and makes the displaced list the next recovery copy. The restored list appears under 운동 → 루틴 after account sync. The tab has no standalone MCP undo button. 보관한 순서 applies only to saved order conflicts.
 
 ## App updates
 

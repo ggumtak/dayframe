@@ -1,33 +1,12 @@
-export type Values = { kg: string; reps: string };
-export type Lift = Values & { id: string; seconds: number; done: boolean; last: Values | null };
-export type Exercise = { id: string; name: string; note?: string; sets: Lift[] };
-export type Block = Exercise[];
-export type Rest = { from: string; start: number; end: number | null };
+import {
+  type Block, type Draft, type Entry, type Exercise, type Rest, routineOrigin as origin,
+} from '../../../../../packages/shared/workout.ts';
 
-// No UI ids or previous-value snapshots in the archive.
-type SavedSet = [kg: string, reps: string, seconds: number, done: boolean];
-type SavedExercise = [name: string, sets: SavedSet[]];
-export type Entry = { id: string; name: string; start: number; end: number; blocks: SavedExercise[][] };
-export type Draft = {
-  id: string; name: string; start: number; source: Entry | null; blocks: Block[];
-  selected: string | null; rest: Rest | null; lastAction: number;
-  undo: { id: string; rest: Rest | null; selected: string | null; lastAction: number } | null;
-};
+export {
+  archive, type Block, clean, type Draft, type Entry, type Exercise, exerciseInfo, exerciseLabel, type Lift, lift,
+  openDraft, previous, type Rest, uid, validKg, validReps, validTime, type Values,
+} from '../../../../../packages/shared/workout.ts';
 
-export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
-
-// v1 requires exact keys and tuple lengths, even in .active. Keep the second
-// line readable there. U+2063 distinguishes it from ordinary pasted text.
-const noteLine = '\n비고\u2063 · ';
-export function exerciseInfo(label: string) {
-  const at = label.indexOf(noteLine);
-  return at > 0 ? { name: label.slice(0, at), note: label.slice(at + noteLine.length) } : { name: label };
-}
-export const exerciseLabel = (name: string, note?: string) => note ? name + noteLine + note : name;
-
-// 3.5.0 generated base36 ids. Keep each session unique and its origin stable
-// through renames, reorders and edits to a history entry.
-const origin = '/routine/';
 export function nextRoutine(plans: Entry[], logs: Entry[]): Entry | undefined {
   let last: Entry | undefined;
   for (const log of logs) {
@@ -41,47 +20,7 @@ export function nextRoutine(plans: Entry[], logs: Entry[]): Entry | undefined {
 
 export const common = ['벤치프레스', '스쿼트', '데드리프트', '랫 풀다운', '시티드 로우', '풀업', '딥스', '숄더 프레스',
   '레그 프레스', '레그 컬', '레그 익스텐션', '덤벨 컬', '푸시업', '런지', '사이드 레터럴 레이즈'];
-export const clean = (s: string) => s.toLowerCase().replace(/\s/g, '');
 export const weight = (kg: string) => kg ? kg + ' kg' : '맨몸';
-export const validKg = (s: string) => /^\d*([.]\d*)?$/.test(s);
-export const validReps = (s: string) => /^\d*$/.test(s);
-export const validTime = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= 253402300799999;
-
-export function previous(history: Entry[], name: string) {
-  for (const row of history) {
-    for (const group of row.blocks) for (const [exercise, sets] of group) {
-      if (clean(exerciseInfo(exercise).name) === clean(name) && sets.some(s => s[3])) return sets;
-    }
-  }
-  return [];
-}
-
-export function lift(target?: Values & { seconds: number }, last?: SavedSet): Lift {
-  const prior = last?.[3] ? { kg: last[0], reps: last[1] } : null;
-  return { id: uid(), kg: prior?.kg ?? target?.kg ?? '', reps: prior?.reps || target?.reps || '',
-    seconds: target?.seconds ?? 90, done: false, last: prior };
-}
-
-export function openDraft(source: Entry | null, live: boolean, history: Entry[], now = Date.now()): Draft {
-  const blocks = source?.blocks.map(group => group.map(([label, rows]) => {
-    const info = exerciseInfo(label);
-    const last = live ? previous(history, info.name) : [];
-    return { id: uid(), ...info, sets: rows.map(([kg, reps, seconds, done], i) => ({
-      ...lift({ kg, reps, seconds }, last[i]), done: !live && done,
-    })) };
-  })) ?? [];
-  return { id: live ? uid() + (source ? origin + source.id : '') : source?.id ?? uid(), name: source?.name ?? (live ? '자유 운동' : ''),
-    start: live ? now : source?.start ?? 0, source, blocks, selected: null, rest: null, undo: null, lastAction: now };
-}
-
-export function archive(draft: Draft, routine: boolean, end: number): Entry {
-  // A live session started on 3.5.0 still has its source when finished here.
-  const id = draft.source?.start === 0 && !draft.id.includes(origin) ? draft.id + origin + draft.source.id : draft.id;
-  return { id: routine ? draft.source?.id ?? draft.id : id, name: draft.name.trim(),
-    start: routine ? 0 : draft.start, end: routine ? 0 : Math.max(draft.start, end),
-    blocks: draft.blocks.map(group => group.map(ex => [exerciseLabel(ex.name, ex.note),
-      ex.sets.map(s => [s.kg === '.' ? '' : s.kg, s.reps, s.seconds, !routine && s.done])])) };
-}
 
 export function sequence(blocks: Block[]) {
   return blocks.flatMap(group => Array.from({ length: Math.max(...group.map(e => e.sets.length)) }, (_, round) =>

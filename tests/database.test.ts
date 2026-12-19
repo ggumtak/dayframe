@@ -376,3 +376,35 @@ test("피부 document and daily checks use the existing owner-only revision exch
   assert.deepEqual(changed[0], saved[0]);
   assert.equal(changed[1].revision, 2);
 });
+
+test("workout saves share phone revisions and rotate the owner-only backup only on a winning write", async () => {
+  const key = "dayframe-workout-v1", backup = "dayframe-workout-previous-v1";
+  const empty = { version: 1, rows: [] };
+  const page = { version: 1, rows: [{ id: "a", start: 0, end: 0, name: "A", blocks: [[["X", [["", "1", 0, false]]]]] }] };
+  const removed = { version: 1, rows: [{ id: "a", deleted: true }] };
+  const save = async (revision: number, value: object) =>
+    (await db.query("select dayframe_save_workout_routines($1, $2)::integer as revision", [revision, JSON.stringify(value)])).rows;
+  const phone = async (changes: object[] = []) =>
+    (await db.query<{ record_key: string; revision: number; payload: unknown }>(
+      "select record_key, revision::integer, payload from dayframe_exchange_records('{}', $1) order by record_key",
+      [JSON.stringify(changes)])).rows;
+  await as("anon");
+  await assert.rejects(save(0, page), { code: "42501" });
+  await as("authenticated", bob);
+  assert.deepEqual(await save(0, page), [{ revision: 1 }]);
+  const first = { record_key: backup, revision: 1, payload: { version: 1, revision: 0, previous: empty } };
+  assert.deepEqual(await phone([{ key, revision: 0, value: empty }]), [first, { record_key: key, revision: 1, payload: page }]);
+  await phone([{ key, revision: 1, value: removed }]);
+  // Even identical content must not claim the phone's revision as an MCP success.
+  await assert.rejects(save(1, removed), { code: "PT409" });
+  assert.deepEqual(await phone(), [first, { record_key: key, revision: 2, payload: removed }]);
+  assert.deepEqual(await save(2, page), [{ revision: 3 }]);
+  await assert.rejects(save(2, page), { code: "PT409" });
+  assert.deepEqual(await phone(), [
+    { record_key: backup, revision: 2, payload: { version: 1, revision: 2, previous: removed } },
+    { record_key: key, revision: 3, payload: page },
+  ]);
+  await as("authenticated", alice);
+  assert.ok((await phone()).every(row => row.record_key !== key && row.record_key !== backup));
+  await assert.rejects(save(3, empty), { code: "PT409" });
+});

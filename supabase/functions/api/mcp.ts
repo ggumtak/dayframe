@@ -4,11 +4,12 @@ import { checksKey, emptyChecks, InvalidRoutine, mark, maxTableColumns, parseRou
 import { ApiProblem, Supabase, type SupabaseConfig } from "./http.ts";
 import { parseTask } from "./parser.ts";
 import { instantOn, InvalidSchedule } from "./schedule.ts";
+import { getWorkoutRoutines, InvalidWorkout, setWorkoutRoutines, workoutSchema } from "./workout.ts";
 
 /**
  * Model Context Protocol endpoint, so an AI assistant (Claude, ChatGPT, ...) can read and change one
- * account's tasks and habits. A connection is addressed by an unguessable token in the URL path. Each
- * tool call is replayed through the REST handler with a session for the connection's owner, so the
+ * account's tasks, habits and routines. A connection is addressed by an unguessable token in the URL path. Each
+ * tool call uses the REST handler or account records with a session for the connection's owner, so the
  * same validation and row-level security apply as for the mobile app.
  */
 
@@ -17,9 +18,10 @@ const INSTRUCTIONS = "Dayframe is the user's one and only to-do list, schedule a
   + "things to do, plans, reminders or habits, even when they do not name Dayframe: Korean requests such as \"할 일 추가해 줘\", "
   + "\"내일 3시에 치과 넣어 줘\", \"오늘 뭐 해야 돼?\", \"이거 끝냈어\", \"다음 주로 미뤄 줘\", \"운동했어\" or \"물 마셨어\" all mean this app. "
   + "For 피부 루틴 use get_skincare_routine first and set_skincare_routine only when asked to save the user's wording. "
+  + "For 분할 운동 or 운동 루틴 read get_workout_routines first. Use set_workout_routines only when asked to save or restore the rotation. "
   + "In Dayframe a user's list of tasks is called 목록 (a project in the API). Dates and times are in the user's own time zone. "
   + "Call list_tasks or list_habits to get IDs before changing anything. add_task takes the user's words as they are, "
-  + "in Korean or English, for example \"내일 저녁 7시 운동 매주 월수금 #건강 @외출 p1\". Deleting cannot be undone.";
+  + "in Korean or English, for example \"내일 저녁 7시 운동 매주 월수금 #건강 @외출 p1\". Task and habit deletion cannot be undone.";
 
 type Json = Record<string, unknown>;
 type Api = (request: Request) => Promise<Response>;
@@ -387,6 +389,25 @@ export const tools: Tool[] = [
     },
   },
   {
+    name: "get_workout_routines", title: "Read 운동 루틴", annotations: read,
+    description: "Read the user's split routines in rotation order, current revision and previous MCP snapshot. Each block is one exercise or a superset. Excludes workout history and live sessions.",
+    inputSchema: object(),
+    async run(api, args) {
+      if (Object.keys(args).length) throw new ToolFailure("get_workout_routines takes no arguments.");
+      return api.records(getWorkoutRoutines);
+    },
+  },
+  {
+    name: "set_workout_routines", title: "Save 운동 루틴", annotations: write,
+    description: "Read first. Supply the current revision and the complete ordered routines. Reuse IDs for edits, omit IDs for new routines. "
+      + "Omitted routines are removed. [] clears all. Preserve names, notes (비고), sets and superset groups. "
+      + "To undo, review previous and any intervening phone edits, then supply the current revision and restore_previous: true instead of routines.",
+    inputSchema: workoutSchema,
+    async run(api, args) {
+      return api.records(db => setWorkoutRoutines(db, args));
+    },
+  },
+  {
     name: "list_tasks", title: "List tasks", annotations: read,
     description: "Lists the user's open tasks (할 일, 투두, 일정): \"오늘 뭐 해야 돼?\", \"이번 주 일정\", \"밀린 거\". view: today (due today plus overdue, the default), overdue, upcoming (after today), inbox (no project), or all.",
     inputSchema: object({
@@ -648,14 +669,16 @@ async function dispatch(message: Message, api: () => Context): Promise<Json> {
       try {
         // Some assistants send null for the optional arguments they leave out.
         const args = message.params?.arguments ?? {};
-        const strict = tool.name.endsWith("_skincare_routine");
-        if (strict && (typeof args !== "object" || Array.isArray(args))) throw new ToolFailure("Expected an object");
+        const strict = tool.name.endsWith("_skincare_routine") || tool.name.endsWith("_workout_routines");
+        if (strict && (message.params?.arguments === null || typeof args !== "object" || Array.isArray(args))) {
+          throw new ToolFailure("Expected an object");
+        }
         const given = Object.entries(args).filter(([, value]) => strict || value !== null);
         const result = await tool.run(api(), Object.fromEntries(given));
         return done({ content: [{ type: "text", text: JSON.stringify(result) }] });
       } catch (error) {
         // Bad input is reported to the assistant so it can correct itself; anything else stays generic.
-        const reason = error instanceof ToolFailure || error instanceof InvalidRoutine || error instanceof InvalidSchedule ? error.message
+        const reason = error instanceof ToolFailure || error instanceof InvalidRoutine || error instanceof InvalidWorkout || error instanceof InvalidSchedule ? error.message
           : error instanceof RangeError ? "That date or time does not exist" : "Dayframe could not complete this right now";
         return done({ content: [{ type: "text", text: reason }], isError: true });
       }

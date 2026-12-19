@@ -1,73 +1,14 @@
-import { object } from '../bucket/list.ts';
+import {
+  archive, type Draft, type Entry, exerciseInfo, exerciseLabel, type File, isWorkoutKey, liveKey, monthKey, type Page,
+  readWorkout, readWorkoutPage as readPage, type Row, routinesKey, uid,
+} from '../../../../../packages/shared/workout.ts';
 import { type Book, type Change, type Incoming, pageStore } from '../sync/pages.ts';
 import { same } from '../sync/records.ts';
 
-import { archive, type Draft, type Entry, exerciseInfo, exerciseLabel, uid, validKg, validReps, validTime } from './model.ts';
+export { isWorkoutKey, liveKey, monthKey, readWorkout, routinesKey } from '../../../../../packages/shared/workout.ts';
 
 export const workoutPrefix = (owner: string) => 'local/workout-v1/' + encodeURIComponent(owner) + '/';
-export const routinesKey = 'dayframe-workout-v1';
-export const liveKey = '.active';
-export const monthKey = (start: number) => routinesKey + '-' + new Date(start).toISOString().slice(0, 7);
-export const isWorkoutKey = (key: string) => key === routinesKey || /^dayframe-workout-v1-\d{4}-(0[1-9]|1[012])$/.test(key);
-type Row = Entry | { id: string; deleted: true };
-type File = { version: 1; rows: Row[]; orders?: string[][] };
-type Page = File | { version: 1; live: Draft | null };
 export type WorkoutBook = Book<Page>;
-
-const name = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
-const fields = (v: unknown, keys: string): v is Record<string, unknown> =>
-  object(v) && Object.keys(v).sort().join() === keys;
-const duration = (v: unknown) => validTime(v) && v <= 86400;
-const values = (kg: unknown, reps: unknown) => typeof kg === 'string' && validKg(kg) && typeof reps === 'string' && validReps(reps);
-const idOrNull = (id: unknown) => id === null || name(id);
-const validRest = (v: unknown) => v === null || (fields(v, 'end,from,start') && name(v.from)
-  && validTime(v.start) && (v.end === null || (validTime(v.end) && v.end > v.start)));
-function unique() {
-  const seen = new Set<string>();
-  return (v: unknown) => name(v) && !seen.has(v) && !!seen.add(v);
-}
-
-function validEntry(key: string, v: unknown) {
-  return fields(v, 'blocks,end,id,name,start') && name(v.id) && name(v.name)
-    && validTime(v.start) && validTime(v.end) && v.end >= v.start
-    && (key === routinesKey ? !v.start && !v.end : v.start > 0 && monthKey(v.start) === key)
-    && Array.isArray(v.blocks) && v.blocks.every(g => Array.isArray(g) && g.length && g.every(ex =>
-      Array.isArray(ex) && ex.length === 2 && name(ex[0]) && Array.isArray(ex[1]) && ex[1].length
-      && ex[1].every(s => Array.isArray(s) && s.length === 4 && values(s[0], s[1]) && duration(s[2]) && typeof s[3] === 'boolean')));
-}
-
-function validLive(d: unknown) {
-  const fresh = unique();
-  return fields(d, 'blocks,id,lastAction,name,rest,selected,source,start,undo') && name(d.id) && name(d.name)
-    && validTime(d.start) && d.start > 0 && validTime(d.lastAction) && idOrNull(d.selected)
-    && (d.source === null || validEntry(routinesKey, d.source)) && validRest(d.rest)
-    && (d.undo === null || (fields(d.undo, 'id,lastAction,rest,selected') && name(d.undo.id) && validTime(d.undo.lastAction)
-      && idOrNull(d.undo.selected) && validRest(d.undo.rest)))
-    && Array.isArray(d.blocks) && d.blocks.every(g => Array.isArray(g) && g.length && g.every(e =>
-      fields(e, 'id,name,sets') && fresh(e.id) && name(e.name) && Array.isArray(e.sets) && e.sets.length
-      && e.sets.every(s => fields(s, 'done,id,kg,last,reps,seconds') && fresh(s.id) && values(s.kg, s.reps)
-        && typeof s.done === 'boolean' && duration(s.seconds)
-        && (s.last === null || (fields(s.last, 'kg,reps') && values(s.last.kg, s.last.reps))))));
-}
-
-export function readWorkout(key: string, raw: unknown): File {
-  const fresh = unique();
-  const withOrders = key === routinesKey && fields(raw, 'orders,rows,version') && Array.isArray(raw.orders)
-    && raw.orders.every(order => Array.isArray(order) && order.every(unique()));
-  if (!isWorkoutKey(key) || !(fields(raw, 'rows,version') || withOrders) || raw.version !== 1 || !Array.isArray(raw.rows)
-    || !raw.rows.every(v => object(v) && fresh(v.id) && ((fields(v, 'deleted,id') && v.deleted === true) || validEntry(key, v)))) {
-    throw new Error('Unreadable workout archive');
-  }
-  return raw as File;
-}
-
-function readPage(key: string, raw: unknown): Page {
-  if (key !== liveKey) return readWorkout(key, raw);
-  if (!fields(raw, 'live,version') || raw.version !== 1 || (raw.live !== null && !validLive(raw.live))) {
-    throw new Error('Unreadable local workout');
-  }
-  return raw as Page;
-}
 
 function page(book: WorkoutBook, key: string) {
   const row = book.get(key);

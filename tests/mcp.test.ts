@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { Temporal } from "@js-temporal/polyfill";
 import { createHandler } from "../supabase/functions/api/handler.ts";
 import { connectionUrl, hashToken, tools } from "../supabase/functions/api/mcp.ts";
+import { archive, openDraft, readWorkout, routinesKey } from "../packages/shared/workout.ts";
 
 const upstream = "https://project.supabase.invalid";
 const defaultOwner = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const token = "A".repeat(43);
 const taskId = "33333333-3333-4333-8333-333333333333";
 const projectId = "11111111-1111-4111-8111-111111111111";
+const backupKey = "dayframe-workout-previous-v1";
 
 /** A stand-in for Supabase Auth and PostgREST that records every data request the tools make. */
 async function backend(options: { tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; race?: boolean; paged?: boolean } = {}) {
@@ -41,8 +43,23 @@ async function backend(options: { tasks?: object[]; habits?: object[]; logs?: ob
     assert.equal(bearer, "owner-session", "data requests must run as the connection's owner, never as the service role");
     calls.push({ method, path, query: url.searchParams, body, bearer });
     if (path === "/rest/v1/dayframe_account_records") {
+      if (url.searchParams.get("record_key") === "in.(" + routinesKey + "," + backupKey + ")") {
+        return Response.json([backupKey, routinesKey].filter(k => records.has(k)).map(record_key => ({
+          record_key, ...records.get(record_key),
+        })));
+      }
       const row = records.get(url.searchParams.get("record_key")!.slice(3));
       return Response.json(row ? [row] : []);
+    }
+    if (path === "/rest/v1/rpc/dayframe_save_workout_routines") {
+      const prior = records.get(routinesKey);
+      const { expected, page } = body;
+      if (options.race || (prior?.revision ?? 0) !== expected) return Response.json({ code: "PT409" }, { status: 409 });
+      records.set(backupKey, { revision: (records.get(backupKey)?.revision ?? 0) + 1, payload: {
+        version: 1, revision: expected, previous: prior?.payload ?? { version: 1, rows: [] },
+      } });
+      records.set(routinesKey, { revision: expected + 1, payload: page });
+      return Response.json(expected + 1);
     }
     if (path === "/rest/v1/rpc/dayframe_exchange_records") {
       const [{ key, revision, value }] = body.changes;
@@ -104,7 +121,7 @@ test("protocol handshake, tool listing, notifications and batches", async () => 
   assert.deepEqual(listed.map((tool) => tool.name), tools.map((tool) => tool.name));
   assert.ok(listed.every((tool) => tool.inputSchema.type === "object" && !("run" in tool)));
   assert.deepEqual(listed.filter((tool) => tool.annotations.destructiveHint).map((tool) => tool.name), ["delete_task", "remove_habit"]);
-  assert.deepEqual(listed.filter((tool) => tool.annotations.readOnlyHint).map((tool) => tool.name), ["get_skincare_routine", "list_tasks", "list_projects", "list_habits"]);
+  assert.deepEqual(listed.filter((tool) => tool.annotations.readOnlyHint).map((tool) => tool.name), ["get_skincare_routine", "get_workout_routines", "list_tasks", "list_projects", "list_habits"]);
 
   const post = (body: unknown) => handler(new Request("https://edge.invalid/functions/v1/api/mcp/" + token, { method: "POST", body: JSON.stringify(body) }));
   assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
@@ -418,4 +435,112 @@ test("skincare MCP · malformed inputs, race after read and unknown stored versi
   const result = await race.call("set_skincare_routine", { revision: 0, document: doc });
   assert.ok(result.isError);
   assert.match(result.text, /get_skincare_routine/);
+});
+
+const set = { kg: "2.5", reps: "08", seconds: 0 };
+const exercise = { name: "X", sets: [set] };
+const routine = { name: "A", blocks: [[exercise]] };
+
+test("workout MCP · app archive, rotation, supersets, notes, tombstones and one-step restore", async () => {
+  const { call, rpc, calls, records } = await backend();
+  assert.match((await rpc("initialize")).body.result.instructions, /get_workout_routines/);
+  const get = async () => JSON.parse((await call("get_workout_routines")).text);
+  const put = async (revision: number, args: object) => {
+    assert.deepEqual(await call("set_workout_routines", { revision, ...args }),
+      { isError: false, text: JSON.stringify({ revision: revision + 1 }) });
+  };
+  const page = () => readWorkout(routinesKey, records.get(routinesKey)!.payload);
+  assert.deepEqual(await get(), { revision: 0, routines: [], previous: null });
+  const note = " 천천히\n비고\u2063 · 2 ";
+  const pair = { name: "B", blocks: [[{ ...exercise, note }, { name: "Y", sets: [
+    { kg: "", reps: "", seconds: 86400 }, { kg: ".5", reps: "1", seconds: 5 },
+  ] }], [exercise]] };
+  await put(0, { routines: [routine, pair] });
+  const { routines: [a, b] } = await get();
+  assert.ok(a.id && b.id && a.id !== b.id);
+  assert.deepEqual(await get(), { revision: 1, routines: [{ ...routine, id: a.id }, { ...pair, id: b.id }],
+    previous: { revision: 0, routines: [] } });
+  const entry = page().rows[1];
+  assert.ok(!("deleted" in entry));
+  assert.equal(entry.start, 0);
+  assert.equal(entry.end, 0);
+  assert.deepEqual(entry.blocks[0][0][1], [["2.5", "08", 0, false]]);
+  const draft = openDraft(entry, false, []);
+  assert.equal(draft.blocks[0][0].note, note);
+  assert.deepEqual(archive(draft, true, 0), entry);
+  const orders = [[b.id, a.id, "old"]];
+  const prior = { ...page(), rows: [...page().rows, { id: "old", deleted: true }], orders };
+  records.set(routinesKey, { revision: 2, payload: prior });
+  const renamed = { ...b, name: "C" };
+  await put(2, { routines: [renamed, routine, a] });
+  const saved = await get();
+  const c = saved.routines[1];
+  assert.ok(![a.id, b.id, "old"].includes(c.id));
+  assert.deepEqual(saved.routines, [renamed, c, a]);
+  assert.deepEqual(saved.previous, { revision: 2, routines: [a, b] });
+  assert.deepEqual((records.get(backupKey)!.payload as { previous: unknown }).previous, prior);
+  await put(3, { routines: [] });
+  assert.deepEqual(page(), { version: 1, orders, rows: [b.id, c.id, a.id, "old"].map(id => ({ id, deleted: true })) });
+  await put(4, { restore_previous: true });
+  assert.deepEqual(await get(), { revision: 5, routines: saved.routines, previous: { revision: 4, routines: [] } });
+  assert.deepEqual(page().orders, orders);
+  assert.deepEqual(page().rows.at(-1), { id: "old", deleted: true });
+  assert.ok(calls.every(c => c.method === "GET" ? c.query.get("record_key") === "in.(" + routinesKey + "," + backupKey + ")"
+    : c.path === "/rest/v1/rpc/dayframe_save_workout_routines"));
+  assert.deepEqual([...records.keys()].sort(), [backupKey, routinesKey]);
+});
+
+test("workout MCP · removed rows stay in place and restore retires new IDs", async () => {
+  const { call, records } = await backend();
+  const rows = () => readWorkout(routinesKey, records.get(routinesKey)!.payload).rows;
+  await call("set_workout_routines", { revision: 0, routines: [routine, routine] });
+  const [a, b] = rows();
+  await call("set_workout_routines", { revision: 1, routines: [{ ...routine, id: a.id }, { ...routine, name: "New" }] });
+  const added = rows()[2];
+  assert.deepEqual(rows(), [a, { id: b.id, deleted: true }, { ...a, id: added.id, name: "New" }]);
+  await call("set_workout_routines", { revision: 2, restore_previous: true });
+  assert.deepEqual(rows(), [a, b, { id: added.id, deleted: true }]);
+});
+
+test("workout MCP · reject invalid values, extra fields, bad IDs, stale writes and unsupported records", async () => {
+  const { call, records, rpc } = await backend();
+  const put = (args: object) => call("set_workout_routines", args);
+  const input = { revision: 0, routines: [routine] };
+  assert.ok((await call("get_workout_routines", { extra: null })).isError);
+  assert.ok((await rpc("tools/call", { name: "get_workout_routines", arguments: null })).body.result.isError);
+  for (const args of [[], {}, { revision: 0 }, { ...input, revision: "0" }, { ...input, revision: -1 }, { ...input, extra: null },
+    { ...input, restore_previous: true }, { revision: 0, restore_previous: true },
+    ...[{ name: " " }, { name: "\ud800" }, { id: "unknown" }, { blocks: [] }, { blocks: [[]] }, { start: 0 },
+      ...[{ name: " " }, { name: "X\n비고\u2063 · Y" }, { note: "\0" }, { note: null }, { sets: [] }, { extra: 0 },
+        ...[{ kg: "1.2.3" }, { kg: "-1" }, { kg: 0 }, { reps: "1.1" }, { reps: " 2" }, { reps: 1 },
+          { seconds: -1 }, { seconds: 86401 }, { seconds: 0.5 }, { seconds: "0" }, { done: false },
+        ].map(s => ({ sets: [{ ...set, ...s }] })),
+      ].map(e => ({ blocks: [[{ ...exercise, ...e }]] })),
+    ].map(r => ({ revision: 0, routines: [{ ...routine, ...r }] }))]) {
+    const result = await put(args);
+    assert.ok(result.isError);
+    assert.doesNotMatch(result.text, /could not complete/);
+  }
+  assert.equal(records.size, 0);
+  const race = await backend({ race: true });
+  assert.match((await race.call("set_workout_routines", input)).text, /get_workout_routines/);
+  assert.equal((await put(input)).isError, false);
+  const { routines: [a] } = JSON.parse((await call("get_workout_routines")).text);
+  assert.match((await put({ revision: 1, routines: [a, a] })).text, /unique/);
+  assert.match((await put(input)).text, /get_workout_routines/);
+  await put({ revision: 1, routines: [] });
+  assert.match((await put({ revision: 2, routines: [a] })).text, /current ID/);
+  assert.match((await put({ revision: 1, restore_previous: true })).text, /get_workout_routines/);
+  const valid = records.get(routinesKey);
+  for (const payload of [{ version: 2, rows: [] }, { version: 1, rows: [], writeId: "x" }, null]) {
+    records.set(routinesKey, { revision: 3, payload });
+    assert.ok((await call("get_workout_routines")).isError);
+    assert.ok((await put({ revision: 3, routines: [] })).isError);
+    assert.deepEqual(records.get(routinesKey), { revision: 3, payload });
+  }
+  records.set(routinesKey, valid!);
+  records.set(backupKey, { revision: 2, payload: { version: 1, revision: 1, previous: { version: 2, rows: [] } } });
+  assert.ok((await put({ revision: 2, restore_previous: true })).isError);
+  assert.ok((await put({ revision: 2, routines: [] })).isError);
+  assert.deepEqual(records.get(routinesKey), valid);
 });
