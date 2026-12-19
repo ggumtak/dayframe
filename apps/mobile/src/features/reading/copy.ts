@@ -6,10 +6,10 @@ export const back = '뒤로';
 export const open = '독서 계획 열기';
 export const todayOpen = '오늘 독서 기록하기';
 export const todayPages = '오늘 읽을 분량';
-export const todayDone = '오늘 분량을 읽었어요';
+export const todayDone = '오늘 분량을 다 읽었어요';
 export const todayComplete = '오늘 분량 완료';
 export const todayReview = '오늘 분량 확인';
-export const summaryEmpty = '매달 읽을 책 수를 정해 보세요';
+export const summaryEmpty = '매달 몇 권 읽을지 정해 보세요';
 export const startGoal = '독서 목표 정하기';
 export const editGoal = '목표 수정';
 export const goalName = '독서 목표';
@@ -19,19 +19,19 @@ export const unitPages = '쪽';
 export const save = '저장';
 export const cancel = '취소';
 export const pausePlan = '목표 잠시 멈추기';
-export const pauseConfirm = '책과 기록은 그대로 두고 할 일에서 독서 분량을 숨겨요.';
-export const stop = '목표 멈추기';
+export const pauseConfirm = '책과 기록은 그대로 두고 할 일에서 오늘 읽을 분량만 숨겨요.';
+export const stop = '잠시 멈추기';
 export const firstMonth = '이번 달은 남은 날에 맞춰 가볍게 시작할까요?';
 export const minNote = '남은 쪽수가 더 적으면 남은 만큼만 안내해요.';
 export const goalError = '한 달 목표와 하루 최소 쪽수는 1부터 50까지 정할 수 있어요.';
 export const today = '오늘';
-export const monthGoal = '이달의 목표';
+export const monthGoal = '이번 달 목표';
 export const queue = '읽을 순서';
 export const later = '그다음에 읽을 책';
 export const history = '독서 기록';
 export const noHistory = '아직 남긴 기록이 없어요.';
 export const finished = '완독';
-export const paused = '쉬는 책';
+export const paused = '잠시 쉬는 책';
 export const moreHistory = '이전 기록 더 보기';
 export const moreBooks = '책 더 보기';
 export const allHistory = '기록 전체 보기';
@@ -39,13 +39,13 @@ export const reorder = '순서 바꾸기';
 export const reorderDone = '순서 저장';
 export const firstBook = '읽을 책을 골라 보세요';
 export const noBooks = '책을 추가하면 오늘 읽을 분량을 알려 드려요.';
-export const complete = '이번 달 목표를 채웠어요';
+export const complete = '이번 달 목표를 이뤘어요';
 export const unknown = '쪽수를 몰라도 기록할 수 있어요';
-export const unknownHelp = '전체 쪽수를 입력하기 전까지 하루 최소 쪽수만 표시해요.';
-export const unknownPages = '전체 쪽수 미정';
-export const missingHelp = '쪽수를 아는 책만 나눴어요. 나머지 책을 위한 날은 남겨 뒀어요.';
-export const outsidePlan = '이번 달 읽을 순서에 없는 책이에요. 기록은 남지만 오늘 분량에는 들어가지 않아요.';
-export const unmeasured = '이 책의 쪽수를 입력하면 오늘 분량에 함께 반영돼요.';
+export const unknownHelp = '전체 쪽수를 입력하기 전까지는 하루 최소 쪽수로 안내해요.';
+export const unknownPages = '쪽수 미입력';
+export const missingHelp = '쪽수가 있는 책만 나눴어요. 나머지 책 읽을 날은 남겨 뒀어요.';
+export const outsidePlan = '이번 달 읽을 순서에 없는 책이에요. 기록은 남지만 오늘 분량에는 반영되지 않아요.';
+export const unmeasured = '이 책의 전체 쪽수를 입력하면 오늘 분량에 함께 반영돼요.';
 export const split = (n: number) => '이 책을 다 읽은 뒤 다른 책에서 ' + marks(n) + ' 더 읽으면 돼요.';
 export const status = {
   onTrack: '좋은 흐름이에요', caution: '조금씩 이어 가요', behind: '분량을 다시 맞춰 볼까요?',
@@ -53,7 +53,7 @@ export const status = {
 } as const;
 export const gentleStart = '오늘부터 가볍게 시작해요';
 export const replan = '계획 조정';
-export const log = '읽은 쪽 기록';
+export const log = '읽은 분량 기록';
 export const editLog = '독서 기록 수정';
 export const progress = '읽은 만큼 기록하기';
 export const selectBook = '책 바꾸기';
@@ -63,19 +63,19 @@ export const percent = '퍼센트';
 export const inputPage = '읽은 쪽';
 export const inputMore = '더 읽은 쪽수';
 export const inputPercent = '읽은 비율';
-export const percentHelp = '전체 쪽수를 기준으로 가장 가까운 쪽에 표시해요.';
+export const percentHelp = '전체 쪽수를 기준으로 가장 가까운 쪽수로 계산해요.';
 export const logDate = '읽은 날';
 export const moreLog = '날짜와 기록 수정';
-export const percentRange = '0부터 100 사이의 비율을 입력해 주세요.';
+export const percentRange = '0부터 100 사이로 입력해 주세요.';
 export const finish = '완독으로 기록';
-export const unfinish = '다시 읽는 중으로';
+export const unfinish = '읽는 중으로 되돌리기';
 export const lastPage = '마지막 쪽이에요. 완독으로 기록할까요?';
 export const fullBook = '이 책의 마지막 쪽까지';
 export const deleteLog = '이날 기록 지우기';
-export const deleteCheck = '이날 기록을 지울까요? 다음 기록의 읽은 양도 달라져요.';
+export const deleteCheck = '이날 기록을 지울까요? 이후 기록의 읽은 쪽수도 달라져요.';
 export const confirmDelete = '기록 지우기';
-export const correction = '앞으로 옮긴 책갈피에 맞춰 읽은 양이 줄어들어요.';
-export const laterLog = '이후 책갈피는 그대로 두고 날짜별 읽은 양만 바꿔요.';
+export const correction = '책갈피를 이전 쪽으로 옮겨 읽은 쪽수가 줄어들어요.';
+export const laterLog = '이후 책갈피는 그대로 두고 날짜별 읽은 쪽수만 바꿔요.';
 export const logError = '읽은 쪽과 날짜를 확인해 주세요.';
 export const addBook = '책 추가';
 export const editBook = '책 정보 수정';
@@ -85,33 +85,33 @@ export const author = '지은이';
 export const publisher = '출판사';
 export const total = '전체 쪽수';
 export const optional = '선택';
-export const manualHelp = '모르면 비워 두세요. 나중에 직접 입력해도 돼요.';
+export const manualHelp = '모르면 비워 둬도 돼요. 나중에 입력할 수 있어요.';
 export const initial = '이미 읽은 쪽';
 export const startDay = '읽기 시작한 날';
-export const initialHelp = '이미 읽은 쪽은 오늘 읽은 양에서 빼요.';
-export const initialError = '처음 읽은 날과 책갈피가 이후 기록보다 앞서야 해요.';
+export const initialHelp = '이미 읽은 쪽은 오늘 읽은 분량에 포함하지 않아요.';
+export const initialError = '읽기 시작한 날과 이미 읽은 쪽이 이후 기록보다 앞서야 해요.';
 export const extraFields = '판본과 시작 정보';
 export const loadPages = '쪽수 찾기';
-export const searchHelp = '제목과 지은이 또는 ISBN으로 오픈 라이브러리에서 찾아요.';
+export const searchHelp = '제목·지은이나 ISBN으로 오픈 라이브러리에서 찾아요.';
 export const lookupBusy = '판본을 찾고 있어요';
 export const searchEditions = '판본 선택';
 export const otherEditions = '다른 판본';
 export const nextEditions = '다음 판본 보기';
 export const catalog = '오픈 라이브러리';
 export const editionLanguage = (language: string | null) => language === 'kor' ? '한국어' : language;
-export const isbnError = 'ISBN을 확인하거나 비워 두세요.';
+export const isbnError = 'ISBN을 확인하거나 비워 주세요.';
 export const titleError = '책 제목을 입력해 주세요.';
 export const pagesError = '전체 쪽수는 1부터 100,000까지 입력해 주세요.';
-export const smallerTotal = '전체 쪽수가 책갈피보다 적어요. 기록을 먼저 확인해 주세요.';
+export const smallerTotal = '전체 쪽수가 지금까지 읽은 쪽보다 적어요. 기록을 먼저 확인해 주세요.';
 export const lookupErrors = {
-  invalid: '제목이나 ISBN을 확인해 주세요.', notFound: '맞는 판본을 찾지 못했어요. 직접 입력하거나 비워 두세요.',
+  invalid: '제목이나 ISBN을 확인해 주세요.', notFound: '맞는 판본을 찾지 못했어요. 직접 입력하거나 비워 둬도 돼요.',
   unavailable: '지금은 찾을 수 없어요. 쪽수 없이도 책을 추가할 수 있어요.',
-  timeout: '응답이 늦어지고 있어요. 직접 입력하거나 나중에 찾아보세요.',
+  timeout: '응답이 늦어지고 있어요. 직접 입력하거나 나중에 다시 찾아보세요.',
   limited: '잠시 뒤 다시 찾아보세요. 책은 지금 추가해도 돼요.', cancelled: '',
 };
 export const pause = '잠시 쉬기';
 export const resume = '다시 읽기';
-export const reread = '새로 한 번 더 읽기';
+export const reread = '한 번 더 읽기';
 export const remove = '책 빼기';
 export const removeCheck = '이 책을 계획과 기록에서 뺄까요? 완독 권수도 달라질 수 있어요.';
 export const retry = '다시 시도';
@@ -123,7 +123,7 @@ export const protectedDetail = '다른 버전이거나 한 번에 합치기 어�
 export const loadError = '독서 기록을 열지 못했어요. 저장된 내용은 그대로예요.';
 export const stale = '기록이 바뀌었어요. 닫고 최신 기록을 확인해 주세요.';
 export const saveError = '저장하지 못했어요. 입력한 내용과 기록을 확인해 주세요.';
-export const limitError = '이 기록에 저장할 수 있는 양을 넘었어요. 기존 기록은 그대로예요.';
+export const limitError = '저장할 수 있는 한도를 넘었어요. 기존 기록은 그대로예요.';
 export const review = '두 기록 확인';
 export const keep = '이 기록 사용';
 export const compare = '두 기기에 서로 다른 내용이 있어요. 남길 기록을 선택해 주세요.';
@@ -134,7 +134,7 @@ export const none = '없음';
 export const conflictNames: Record<string, string> = {
   target, minimum, order: queue, edition: editBook, start: startDay, shelf: manage, finishedOn: finished,
 };
-export const shelves = { paused: pause, active: '읽는 중', removed: '목록에서 뺌' };
+export const shelves = { paused: pause, active: '읽는 중', removed: '목록에서 제외' };
 export const marks = (n: number) => n + '쪽';
 export const amount = (n: number, total: number) => n + '/' + total + '쪽';
 export const quota = (n: number, total: number) => n + ' / ' + total + '권';
@@ -151,7 +151,7 @@ export const fullChoice = (n: number) => '이번 달도 ' + n + '권으로 시�
 export const scheduled = (n: number) => '다음 달 목표는 ' + n + '권이에요.';
 export const goalHint = (n: number) => '매달 ' + n + '권';
 export const capped = (required: number, cap: number) =>
-  '하루 ' + required + '쪽이 필요하지만, 오늘은 ' + cap + '쪽까지만 제안해요.';
+  '하루 ' + required + '쪽 분량이지만, 오늘은 ' + cap + '쪽까지만 안내해요.';
 export const bookmark = (n: number) => '지금 ' + n + '쪽';
 export const converted = (n: number) => '책갈피 ' + n + '쪽';
 export const bounds = (min: number, max: number) => min + '쪽부터 ' + max + '쪽 사이로 입력해 주세요.';
@@ -160,20 +160,20 @@ export const span = (from: number, to: number) => from + ' → ' + to + '쪽';
 export const up = (name: string) => name + ' 위로';
 export const down = (name: string) => name + ' 아래로';
 export const manageBook = (name: string) => name + ' 관리';
-export const finishToast = (name: string) => '『' + name + '』을 다 읽었어요!';
-export const monthToast = (name: string, n: number) => '『' + name + '』 완독! 이번 달 ' + n + '권 목표를 채웠어요.';
+export const finishToast = (name: string) => '『' + name + '』 마지막 장까지 다 읽었어요.';
+export const monthToast = (name: string, n: number) => '『' + name + '』 완독 · 이번 달 ' + n + '권 목표를 이뤘어요.';
 export const recordLabel = (name: string, day: string) => name + ' ' + date(day) + ' 기록 수정';
 export const bookLine = (name: string, total: number | null) => name + ' · ' + (total ? marks(total) : unknownPages);
 export const guideLocation = '성장 → 계획';
-export const guideDescription = '매달 읽을 책 수와 하루 최소 쪽수를 정해요. 책을 추가하고 할 일에서 오늘 읽은 쪽을 기록해요. 비서에게는 자료 → 독서를 첨부해요.';
+export const guideDescription = '매달 읽을 권수와 하루 최소 쪽수를 정해요. 책을 추가하고 할 일에서 오늘 읽은 분량을 기록해요. 비서에게는 자료 → 독서를 첨부해요.';
 export const guideSearch = '독서 책 읽기 쪽수 페이지 완독 독서량 독서 목표 책갈피';
 
 export const readingLabels = {
   set_reading_goal: goalName, add_reading_book: addBook, log_reading: log, update_reading_book: manage,
 };
 export const readingSaved = '독서 기록에 저장했어요.';
-export const selectReadingOnly = '같은 제안의 독서 항목만 선택해 주세요. 한 책에는 한 번에 한 가지 변경만 적용할 수 있어요.';
-export const refreshReading = '독서 자료를 새로 첨부해 주세요. 기록이 바뀌었거나 저장하지 못했어요.';
+export const selectReadingOnly = '같은 제안의 독서 항목만 선택해 주세요. 한 책은 한 번에 한 가지만 바꿀 수 있어요.';
+export const refreshReading = '기록이 바뀌었거나 저장하지 못했어요. 독서 자료를 새로 첨부해 주세요.';
 export const aiMinimum = (n: number) => '하루 최소 ' + marks(n);
 export const aiOrder = (names: string[]) => queue + ' · ' + names.join(' → ');
 export const aiCount = (n: number) => total + ' ' + marks(n);
