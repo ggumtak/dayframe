@@ -1,17 +1,20 @@
 import { router } from 'expo-router';
 import { memo, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Keyboard, Pressable, FlatList, ScrollView, StyleSheet, useWindowDimensions, View, type ViewInstance } from 'react-native';
+import { AppState, BackHandler, Keyboard, Pressable, FlatList, StyleSheet, type TextInputInstance, useWindowDimensions, View, type ViewInstance } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Card, Divider, Header, Icon, Row, Txt } from '@/components/ui';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
+import type { Tips } from '../../../../../packages/shared/workoutWriting';
 
 import { Action, Input, Link, Note, Option, Panel, revealInput, SortPanel, styles } from './Controls';
 import { AlternativeChips, type Picker } from './AlternativesPicker';
 import { changeDefault, parseAlternatives, perform, promoteChoice, sourceSlot, validAlternative, writeAlternatives } from './alternatives';
 import { ExerciseOverlay, type MenuItem, type OverlayHandle } from './ExerciseOverlay';
+import { ExerciseInfo, MemoField, MemoHistory, type SaveTip, TipEditor, type Writing } from './ExerciseWriting';
+import { memoBuffer, type WritingJournal } from './memoDraft';
 import { Live } from './Live';
 import { NumberInput, NumberPad, PadContext, useNumberPad } from './NumberPad';
 import { type Field, nextField, type Target } from './keypad';
@@ -20,21 +23,23 @@ import {
   type BulkUndo, changeBlocks, clean, clocks, common, completeRemaining, current, type Draft, type Entry, type Exercise,
   exerciseInfo, type Lift, lift, mark, regroup, replaceExercise, setCounts, uid, undoRemaining, type Values, weight,
 } from './model';
-import { previousByExercise, previousSet, type PreviousSet, recentSessions } from './previous';
+import { memoIndex, previousByExercise, previousSet, type PreviousSet, recentSessions } from './previous';
 
-type Mode = 'main' | 'sort' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish';
+type Mode = 'main' | 'sort' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish' | 'memos' | 'tip';
 export type Commit = (d: Draft, update: boolean, end?: number) => Promise<void>;
 const byId = (v: { id: string }) => v.id;
 const summary = (s: Lift) => weight(s.kg) + ' · ' + (s.reps || '–') + '회';
 
-export function Editor({ initial, live, focused, logs, plans, persist, commit, close }: {
+export function Editor({ initial, live, focused, logs, plans, tips, persistTip, journal, persist, commit, close }: {
   initial: Draft; live: boolean; focused: boolean; logs: Entry[]; plans: Entry[];
+  tips: Tips; persistTip: SaveTip; journal: WritingJournal;
   persist: (d: Draft, preferred?: Entry) => Promise<void>; commit: Commit; close: () => Promise<void>;
 }) {
   const [{ draft: d, following, counts }, setDraft] = useState(() => ({
     draft: initial, following: initialFollowing(initial, live), counts: setCounts(live ? initial.blocks : []),
   }));
   const [mode, modeTo] = useState<Mode>('main');
+  const actions = useRef<EditorActions>(null!);
   const overlay = useRef<OverlayHandle>(null);
   const [target, select] = useState('');
   const [query, typeName] = useState('');
@@ -60,6 +65,29 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
   const [keyboard, showKeyboard] = useState(false);
   const compact = !!pad || keyboard || height < 560;
   const serial = useRef(0);
+  const memoInput = useRef<TextInputInstance>(null);
+  const [buffer] = useState(() => memoBuffer(initial.id, value => {
+    const write = live ? journal.live(value) : journal.history(actions.current.draft(), value);
+    void write.catch(() => report(true));
+  }));
+  const writing = useMemo<Writing>(() => ({
+    attach: node => { memoInput.current = node; },
+    begin: () => { memoInput.current?.blur(); showPad(undefined); },
+    reveal: () => actions.current.reveal(),
+    flush: () => actions.current.flush(),
+    buffer,
+  }), [buffer, showPad]);
+  useEffect(() => {
+    if (!focused) {
+      memoInput.current?.blur();
+      writing.buffer.commit();
+      return;
+    }
+    const listener = AppState.addEventListener('change', state => {
+      if (state !== 'active') writing.buffer.commit();
+    });
+    return () => { listener.remove(); writing.buffer.commit(); };
+  }, [focused, writing]);
   const appendFrame = useRef<number | undefined>(undefined);
   useEffect(() => () => {
     serial.current++;
@@ -72,6 +100,8 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
   const { colors } = useTheme();
   const past = !live && !!initial.start;
   const [before] = useState(() => initial.start || Date.now());
+  const [memoBefore] = useState(() => live ? initial.start : Date.now());
+  const memos = useMemo(() => memoIndex(logs, memoBefore), [logs, memoBefore]);
   const routineId = initial.source?.id;
   const previous = useMemo(() => previousByExercise(past ? [] : recentSessions(logs, before, routineId)),
     [past, logs, before, routineId]);
@@ -95,6 +125,7 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
   useEffect(() => {
     if (!followId || mode !== 'main') return;
     const frame = requestAnimationFrame(() => {
+      if (memoInput.current?.isFocused()) return;
       const list = scroll.current?.getNativeScrollRef(), row = activeRow.current;
       if (!row && activeIndex >= 0) scroll.current?.scrollToIndex({ index: activeIndex, animated: false });
       if (!list || !row) return;
@@ -120,14 +151,14 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
       list?.measureInWindow((_x, top, _w, height) => header.measureInWindow((_left, y, _width, h) => {
         if (list !== scroll.current?.getNativeScrollRef() || !h) return;
         const room = top + height - y - h;
-        const reveal = Math.min(y - top, (large ? 210 : 144) - room);
+        const reveal = Math.min(y - top, (large ? 340 : 220) - room);
         if (reveal > 0) list.scrollTo({ y: offset.current + reveal, animated: false });
       }));
     });
     return () => cancelAnimationFrame(frame);
   }, [expanded, large]);
   function toggle(id: string, header: ViewInstance | null) {
-    if (pad) hidePad();
+    if (pad || memoInput.current) hidePad();
     const next = new Set(expanded);
     opening.current = next.has(id) ? null : header;
     if (next.has(id)) next.delete(id);
@@ -136,6 +167,7 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
   }
   function go(next: Mode = 'main', id?: string) {
     hidePad();
+    if (mode === 'tip' && exercise) void journal.tip(exercise.name, null).catch(() => report(true));
     if (id) select(id);
     if (next === 'finish') setStale(clocks(d).stale);
     modeTo(next);
@@ -149,8 +181,13 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
       const nextSpot = current(next);
       if (nextSpot && nextSpot.set.id !== activeId) expand(new Set([nextSpot.exercise.id]));
     }
+    persistDraft(next, preferred);
+  }
+  function persistDraft(next: Draft, preferred?: Entry) {
+    writing.buffer.cancel();
     const n = ++serial.current;
-    void persist({ ...next, source: initial.source }, preferred).then(() => { if (n === serial.current) report(false); })
+    const write = persist(writing.buffer.apply({ ...next, source: initial.source }), preferred);
+    void journal.checkpoint(write).then(() => { if (n === serial.current) report(false); })
       .catch(() => {
         if (preferred) showToast('기본 운동을 저장하지 못했어요.', { tone: 'error' });
         if (n === serial.current) report(true);
@@ -221,32 +258,36 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
   function save(update = false, end?: number) {
     if (busy) return;
     lock(true);
-    void commit(d, update, end).catch(() => { lock(false); report(true); });
+    writing.buffer.cancel();
+    void commit(writing.buffer.apply(d), update, end).catch(() => { lock(false); report(true); });
   }
   function cancel() {
     if (busy) return;
     lock(true);
+    writing.buffer.cancel();
     void close().catch(() => { lock(false); report(true); });
   }
   useEffect(() => {
     if (!focused) return;
     const show = Keyboard.addListener('keyboardDidShow', () => showKeyboard(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => showKeyboard(false));
+    const hide = Keyboard.addListener('keyboardDidHide', () => { showKeyboard(false); memoInput.current?.blur(); });
     return () => { show.remove(); hide.remove(); };
   }, [focused]);
   useEffect(() => {
     if (!focused) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       if (overlay.current?.dismissMenu()) return true;
-      if (pad) hidePad();
+      if (memoInput.current?.isFocused()) memoInput.current.blur();
+      else if (pad) hidePad();
       else if (overlay.current?.dismissPicker()) return true;
-      else if (mode !== 'main') modeTo('main');
+      else if (keyboard) Keyboard.dismiss();
+      else if (mode !== 'main') actions.current.back();
       else if (!live) void close();
       else return false;
       return true;
     });
     return () => back.remove();
-  }, [focused, mode, live, close, pad, hidePad]);
+  }, [focused, mode, live, close, pad, hidePad, keyboard]);
 
   function addSet(ex: Exercise) {
     const last = live ? previousSet(previous(ex.name), ex.sets.length) : undefined;
@@ -278,12 +319,14 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
 
   // Stable dispatch to the last committed render. A memoized sibling must
   // never write an old copy of the draft over a more recent set edit.
-  const actions = useRef<EditorActions>(null!);
   const advance = useCallback(() => actions.current.nextInput(), []);
   useLayoutEffect(() => {
     const find = (id: string) => d.blocks.find(g => g.some(e => e.id === id))?.find(e => e.id === id);
     actions.current = {
+      draft: () => d, back: () => go(),
       toggle, reveal, check, addSet, nextInput,
+      flush: () => { if (live && !busy) persistDraft(d); },
+      tip: id => go('tip', id),
       pick: picker => { hidePad(); overlay.current?.pick(picker); },
       menu: (picker, anchor) => {
         const ex = find(picker.id);
@@ -294,6 +337,8 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
         const max = times.reduce((a, b) => Math.max(a, b), 0);
         const items: MenuItem[] = [
           { icon: 'repeat', label: '교체', run: () => past ? freeSwap(picker) : actions.current.pick(picker) },
+          { icon: 'book-open', label: '메모 기록', run: () => go('memos', ex.id) },
+          { icon: 'zap', label: '팁 편집', run: () => go('tip', ex.id) },
           { icon: 'clock', label: '휴식 타이머', detail: (min === max ? min : min + '–' + max) + '초', run: () => go('rest', ex.id) },
         ];
         if (ex.sets.length > 1) items.push(
@@ -344,6 +389,9 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
 
   const valid = !!d.name.trim() && !!d.blocks.length;
   function panel() {
+    if (mode === 'memos' && exercise) return <MemoHistory name={exercise.name} lines={memos.get(clean(exercise.name))} close={() => go()} />;
+    if (mode === 'tip' && exercise) return <TipEditor name={exercise.name} tips={tips.get(clean(exercise.name))}
+      journal={journal} save={persistTip} close={() => go()} />;
     if (mode === 'sort') return <SortPanel title="운동 순서" items={d.blocks} keyOf={g => g[0].id} change={blocks}
       describe={g => (g.length > 1 ? '슈퍼세트 · ' : '') + g.map(e => e.name).join(' + ')} close={() => go()} />;
     if (mode === 'members' && group) return <SortPanel title="슈퍼세트 순서" items={group} keyOf={byId}
@@ -420,7 +468,7 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
         ListFooterComponent={live && d.blocks.length ? tools : undefined}
         renderItem={({ item }) => <ExerciseCard group={item} source={live ? initial.source : null}
           activeExercise={spot?.exercise.id} padExercise={pad && padExercise?.id}
-          {...{ activeId, expanded, following, previous, pad, live, past, large, actions, activeRow }} />} />
+          {...{ activeId, expanded, following, previous, memos, tips, writing, scale, pad, live, past, large, actions, activeRow }} />} />
       {!pad && <View key={scale} style={{ paddingHorizontal: CARD_INSET, paddingVertical: space.sm, backgroundColor: colors.surface,
         borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
         {!live ? tools : !d.blocks.length ? <Button label="운동 추가" icon="plus" onPress={addExercise} /> :
@@ -452,7 +500,7 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
       {live && <Live draft={d} focused={focused} compact={compact || mode !== 'main'} change={rest => edit({ ...d, rest })}
         spot={spot} counts={counts}
         finish={() => go('finish')} back={() => {
-          if (pad) hidePad();
+          if (pad || memoInput.current?.isFocused() || keyboard) hidePad();
           else if (mode !== 'main') go();
           else if (router.canGoBack()) router.back();
           else router.navigate('/');
@@ -468,6 +516,10 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
 }
 
 type EditorActions = {
+  draft(): Draft;
+  back(): void;
+  flush(): void;
+  tip(id: string): void;
   nextInput(): void;
   toggle(id: string, header: ViewInstance | null): void;
   menu(picker: Picker, anchor: ViewInstance): void;
@@ -482,9 +534,10 @@ type RowProps = {
   actions: RefObject<EditorActions>; activeRow: RefObject<ViewInstance | null>;
 };
 
-const ExerciseCard = memo(function ExerciseCard({ group, source, expanded, following, previous, pad, padExercise,
+const ExerciseCard = memo(function ExerciseCard({ group, source, expanded, following, previous, memos, tips, writing, scale, pad, padExercise,
   activeExercise, activeId, ...row }: RowProps & {
   group: Exercise[]; source: Entry | null; expanded: Set<string>; following: Map<string, Following>;
+  memos: ReturnType<typeof memoIndex>; tips: Tips; writing: Writing; scale: number;
   previous: ReturnType<typeof previousByExercise>; pad?: Target; padExercise?: string; activeExercise?: string; activeId?: string;
 }) {
   const { colors } = useTheme();
@@ -495,12 +548,14 @@ const ExerciseCard = memo(function ExerciseCard({ group, source, expanded, follo
     </View>}
     {group.map((ex, j) => <ExerciseRow key={ex.id} ex={ex} j={j} open={expanded.has(ex.id)}
       sourceLabel={sourceSlot(source, ex.id)?.[0]} following={following.get(ex.id)} previous={previous}
+      writing={writing} scale={scale} lastMemo={memos.get(clean(ex.name))?.[0]?.text} tip={tips.get(clean(ex.name))?.[0]?.text}
       pad={padExercise === ex.id ? pad : undefined} activeId={activeExercise === ex.id ? activeId : undefined} {...row} />)}
   </Card>;
 });
 
-const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, activeId, following, previous, pad, live, past, large, actions, activeRow }:
+const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, activeId, following, previous, lastMemo, tip, writing, scale, pad, live, past, large, actions, activeRow }:
   RowProps & { ex: Exercise; sourceLabel?: string; j: number; open: boolean; activeId?: string; following?: Following;
+    lastMemo?: string; tip?: string; writing: Writing; scale: number;
     previous: ReturnType<typeof previousByExercise>; pad?: Target }) {
   const { colors } = useTheme();
   const anchor = useRef<ViewInstance>(null);
@@ -539,13 +594,22 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
         <Icon name="more-vertical" size={20} color={colors.textMuted} />
       </Pressable>
     </View>
-    {!open && !!text.trim() && <Txt variant="small" tone="muted" numberOfLines={1}
+    {live && <ExerciseInfo key={ex.name} note={text.trim()} tip={tip} last={lastMemo} scale={scale} />}
+    {!live && !open && !!text.trim() && <Txt variant="small" tone="muted" numberOfLines={1}
       style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{text.trim().replace(/\s+/g, ' ')}</Txt>}
+    {(live || (past && open)) && <MemoField id={ex.id} name={ex.name} initial={ex.memo} writing={writing} />}
     {open && <View style={{ paddingBottom: 4 }}>
-      {live ? !!text.trim() && <LiveNote text={text.trim()} /> :
-        <Note name={ex.name} value={text} change={value => actions.current.note(ex.id, value, names)} focus={() => actions.current.reveal()} />}
-      {!live && !past && <AlternativeChips name={ex.name} names={names} focus={() => actions.current.reveal()}
-        change={values => actions.current.note(ex.id, text, values)} />}
+      {!live && <Note name={ex.name} value={text} change={value => actions.current.note(ex.id, value, names)} focus={() => actions.current.reveal()} />}
+      {!live && !past && <>
+        <Pressable accessibilityRole="button" accessibilityLabel={ex.name + ' 팁 편집'} onPress={() => actions.current.tip(ex.id)}
+          style={[styles.line, { paddingHorizontal: 6 }]}>
+          <Icon name="zap" size={15} color={colors.textMuted} />
+          <Txt variant="small" tone="muted" numberOfLines={1} style={styles.fill}>{tip ? '팁 ' + tip : '팁 추가'}</Txt>
+          <Icon name="edit-3" size={15} color={colors.textMuted} />
+        </Pressable>
+        <AlternativeChips name={ex.name} names={names} focus={() => actions.current.reveal()}
+          change={values => actions.current.note(ex.id, text, values)} />
+      </>}
       {live && !large && <View style={[styles.row, { gap: 0, paddingVertical: 4 }]}>
         {['세트', 'kg', '회', '완료'].map((label, i) => <Txt key={label} variant="smallStrong" tone="muted"
           style={[i === 1 || i === 2 ? styles.fill : { width: 48 }, { textAlign: 'center' }]}>{label}</Txt>)}
@@ -558,20 +622,6 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
     </View>}
   </View>;
 });
-
-function LiveNote({ text }: { text: string }) {
-  const [expanded, expand] = useState(false);
-  const { colors } = useTheme();
-  const content = <Pressable accessibilityRole="button" accessibilityLabel={expanded ? '비고 접기' : '비고 펼치기'}
-    accessibilityHint={text} accessibilityState={{ expanded }} onPress={() => expand(!expanded)}
-    style={[styles.line, { paddingHorizontal: 4, paddingVertical: 4, alignItems: expanded ? 'flex-start' : 'center' }]}>
-    <View style={expanded && { paddingTop: 3 }}><Icon name="info" size={16} color={colors.textMuted} /></View>
-    <Txt variant="small" tone="muted" numberOfLines={expanded ? undefined : 1}
-      style={[styles.fill, { fontSize: 14, lineHeight: 21 }]}>{expanded ? text : text.replace(/\s+/g, ' ')}</Txt>
-  </Pressable>;
-  return expanded ? <ScrollView nestedScrollEnabled persistentScrollbar keyboardShouldPersistTaps="handled"
-    style={{ maxHeight: 134, marginBottom: 6 }}>{content}</ScrollView> : content;
-}
 
 const SetRow = memo(function SetRow({ id, name, k, s, auto, last, field, here, live, past, large, actions, activeRow }:
   RowProps & { id: string; name: string; k: number; s: Lift; here: boolean; auto?: AutoFields; last?: PreviousSet; field?: Field }) {

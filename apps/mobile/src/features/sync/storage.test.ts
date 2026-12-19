@@ -4,10 +4,15 @@ import { test } from 'node:test';
 
 import { dayKeys, dayTransaction } from '../../../../../packages/shared/dayChanges.ts';
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
+import { setSessionMemo } from '../../../../../packages/shared/workoutWriting.ts';
 import { parseDayTypeState } from '../dayType/model.ts';
 import { parseWeeklyMemos } from '../diary/weeklyMemo.ts';
-import { mark, openDraft, type Entry } from '../workout/model.ts';
-import { finish, history, liveKey, liveOf, routines, routinesKey, saveEntry, saveLive, workoutPrefix } from '../workout/state.ts';
+import { writingPrefix } from '../workout/memoDraft.ts';
+import { archive, exerciseInfo, mark, openDraft, type Entry } from '../workout/model.ts';
+import {
+  exportWorkouts, finish, history, liveKey, liveOf, monthKey, routines, routinesKey,
+  saveEntry, saveLive, saveProgress, saveTip, tipsOf, workoutPrefix,
+} from '../workout/state.ts';
 import { checksKey, checksOf, exportSkin, fileOf, parseRoutine, replace, save, skinKey, skinPrefix, toggle } from '../skin/state.ts';
 
 import { recoveryAction } from './mcpRecovery.ts';
@@ -466,6 +471,115 @@ test('workout · MCP recovery row is only mirrored, never applied, quarantined o
       assert.deepEqual(changes, []);
       return [];
     });
+  } finally { hooks.deregister(); }
+});
+
+test('workout · restart between keystroke and debounce, private history and tip recovery, offline conflicts and erase', async () => {
+  const hooks = memoryDevices();
+  try {
+    const owner = 'paper', name = '해무리 접기', start = Date.UTC(2026, 8, 6);
+    const month = monthKey(start);
+    const slot = { name, block: 0, exercise: 0 };
+    const plan: Entry = { id: 'sun', name: '빛의 고리', start: 0, end: 0, blocks: [[[name, [['3', '6', 30, false]]]]] };
+    const d = openDraft(plan, true, [], start);
+    const device = async (id: string) => {
+      const api: typeof import('./storage.ts') = await import('./storage.ts?device=' + id);
+      await api.bindRecords(owner, owner);
+      await api.accessWorkouts(owner);
+      return api;
+    };
+    const phone = await device('paper');
+    const server = new Map();
+    async function sync(api: typeof phone) {
+      for (let n = 0; n < 8; n++) {
+        const more = await api.exchangeRecords(owner, async (known, changes) => {
+          assert.ok(!(liveKey in known));
+          for (const c of changes) {
+            assert.ok([routinesKey, month].includes(c.key));
+            const revision = server.get(c.key)?.revision ?? 0;
+            if (revision === c.revision) server.set(c.key, { record_key: c.key, revision: revision + 1, payload: c.value });
+          }
+          return [...server.values()].filter(v => v.revision !== known[v.record_key]);
+        });
+        if (!more) return;
+      }
+      assert.fail('workout exchange did not settle');
+    }
+    const journal = phone.workoutJournal(owner);
+    await phone.accessWorkouts(owner, b => saveLive(b, d, undefined));
+    let changes = 0;
+    const stop = phone.onRecordChange(workoutPrefix(owner), () => changes++);
+    await Promise.all(['해', '해가', '해가 떴다'].map(text =>
+      journal.live({ session: d.id, lines: [[d.blocks[0][0].id, text]] })));
+    await journal.tip(name, '가장자리만');
+    stop();
+    assert.equal(changes, 0);
+    assert.deepEqual(liveOf(await phone.accessWorkouts(owner)), d);
+    assert.deepEqual(exportWorkouts(await phone.accessWorkouts(owner)), {});
+    await sync(phone);
+    assert.equal(server.size, 0);
+    // A new module shares only the persisted device contents. No blur,
+    // lifecycle callback, timer or orderly sign-out ran before the restart.
+    const restart = await device('paper&restart=1'), recovered = restart.workoutJournal(owner);
+    const live = liveOf(await restart.accessWorkouts(owner))!;
+    assert.equal(live.blocks[0][0].memo, '해가 떴다');
+    assert.equal(await recovered.readTip(name), '가장자리만');
+    assert.equal(await restart.recordStorage.getItem(writingPrefix(owner) + 'live'), null);
+    const textKey = writingPrefix(owner) + 'live';
+    const pending = (text: string) => recovered.live({ session: d.id, lines: [[d.blocks[0][0].id, text]] });
+    await pending('노을');
+    const firstSave = restart.accessWorkouts(owner, b => saveProgress(b, d)).then(() => {});
+    const cleanup = recovered.checkpoint(firstSave);
+    await pending('해가 떴다');
+    await cleanup;
+    assert.match((await restart.recordStorage.getItem(textKey))!, /해가 떴다/);
+    await recovered.checkpoint(restart.accessWorkouts(owner, b => saveProgress(b, live)).then(() => {}));
+    assert.equal(await restart.recordStorage.getItem(textKey), null);
+    await restart.accessWorkouts(owner, b => finish(saveTip(b, name, '살짝만'), live, false, start + 1));
+    await recovered.tip(name, null);
+    await assert.rejects(recovered.live({ session: d.id, lines: [] }));
+    await sync(restart);
+    const other = await device('paper-tablet');
+    await sync(other);
+    const [log] = history(await other.accessWorkouts(owner));
+    assert.equal(exerciseInfo(log.blocks[0][0][0]).memo, '해가 떴다');
+    const draft = openDraft(log, false, []);
+    const jot = (text: string) => recovered.history(draft, { session: log.id, lines: [[draft.blocks[0][0].id, text]] });
+    await jot('동');
+    await jot('동그란 해');
+    await recovered.tip(name, '양 끝을 맞추기');
+    const newer = await device('paper&restart=2'), again = newer.workoutJournal(owner);
+    const edited = (await again.readHistory(log))!;
+    assert.equal(edited.blocks[0][0].memo, '동그란 해');
+    assert.equal(await again.readTip('해무리접기'), '양 끝을 맞추기');
+    assert.equal(exerciseInfo(history(await newer.accessWorkouts(owner))[0].blocks[0][0][0]).memo, '해가 떴다');
+    await newer.accessWorkouts(owner, b => saveTip(saveEntry(b, archive(edited, false, log.end), edited.source!),
+      name, '양 끝을 맞추기', tipsOf(b).get('해무리접기')));
+    await again.clearHistory(log.id);
+    await again.tip(name, null);
+    await other.accessWorkouts(owner, b => saveTip(saveEntry(b, setSessionMemo(log, slot, '은빛 고리'), log),
+      name, '작은 빛부터', tipsOf(b).get('해무리접기')));
+    await sync(other);
+    await sync(newer);
+    await sync(other);
+    for (const device of [newer, other]) {
+      const book = await device.accessWorkouts(owner);
+      assert.deepEqual(history(book).map(item => exerciseInfo(item.blocks[0][0][0]).memo).sort(), ['동그란 해', '은빛 고리'].sort());
+      assert.deepEqual(tipsOf(book).get('해무리접기')?.map(v => v.text).sort(), ['양 끝을 맞추기', '작은 빛부터'].sort());
+      assert.equal(await device.workoutJournal(owner).readHistory(log), undefined);
+      assert.equal(await device.workoutJournal(owner).readTip(name), undefined);
+    }
+    await again.tip(name, '사라질 초안');
+    await again.history(edited, { session: log.id, lines: [[edited.blocks[0][0].id, '초안']] });
+    await newer.detachRecords(owner);
+    await newer.bindRecords('lantern', null);
+    await newer.accessWorkouts('lantern');
+    await assert.rejects(again.readTip(name));
+    assert.equal(await newer.workoutJournal('lantern').readTip(name), undefined);
+    await newer.eraseWorkouts(owner);
+    for (const key of ['tip/해무리접기', 'row/' + log.id, 'lines/' + log.id]) {
+      assert.equal(await newer.recordStorage.getItem(writingPrefix(owner) + key), null);
+    }
   } finally { hooks.deregister(); }
 });
 

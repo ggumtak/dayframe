@@ -4,7 +4,8 @@
 // (hub → key screen → 저장 → back) and then moves on by tapping, never by reloading. Requests to
 // api.anthropic.com are answered by mock-anthropic.mjs; nothing reaches Anthropic.
 
-import { ids } from './fixtures.mjs';
+import { ids, USER_ID } from './fixtures.mjs';
+import { releases, rpc } from './record-preview.mjs';
 
 const KEY = 'sk-ant-api03-preview' + 'x'.repeat(60) + 'abcd';
 const WRONG_KEY = 'sk-ant-api03-wrong' + 'x'.repeat(60) + 'zzzz';
@@ -21,7 +22,27 @@ const saveKey = (key = KEY) => [
 const MEMO = '내일 오전 10시에 치과 전화. 금요일까지 분기 보고서 초안 마무리해야 함 (매출 표 바꾸고 결론 요약). '
   + '주말에 장보기 우유 계란 사과. 오늘 저녁 7시 반에 운동 다시 시작! 엄마한테 안부 전화도 해야지';
 
+const paper = { id: 'paper', name: '종이행성', start: 0, end: 0, blocks: [[['종이별 돌리기', [['', '4', 15, false]]]]] };
+const log = { ...paper, id: 'moon', start: Date.now() - 1000, end: Date.now() };
+const prefix = 'local/workout-v1/' + USER_ID + '/dayframe-workout-v1';
+const page = row => JSON.stringify({ version: 1, revision: 1, base: { version: 1, rows: [row] } });
+const workoutRequest = (message, text) => [
+  { click: { label: '자료' } }, { click: { label: '운동' } },
+  { fill: { label: '자유 부탁 메시지', value: message + text } }, { click: { label: '보내기' } },
+  { expectText: text }, { click: { label: '선택한 1개 적용' } },
+];
+
 export default [
+  { name: 'ai-workout-writing', path: '/workout', initScript: rpc + releases, storage: {
+    'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID,
+    [prefix]: page(paper), [prefix + '-' + new Date(log.start).toISOString().slice(0, 7)]: page(log),
+  }, steps: [
+    { click: { label: '에일리 AI 비서 열기' } }, ...saveKey(), { click: { label: '자유 부탁' } },
+    ...workoutRequest('오늘 종이별 돌리기 메모: ', '별빛이 고르게 번졌다.'),
+    ...workoutRequest('종이별 돌리기 팁: ', '별을 천천히 돌리기'),
+    { click: { label: '뒤로' } }, { click: { label: '뒤로' } }, { click: { label: '종이행성 시작' } },
+    { expectText: '지난번: 별빛이 고르게 번졌다.' }, { expectText: '팁 별을 천천히 돌리기' },
+  ] },
   { name: 'ai-hub-no-key', path: '/assistant' },
   { name: 'ai-from-focus', path: '/focus', steps: [{ click: { label: '에일리 AI 비서 열기' } }, ...saveKey()] },
   { name: 'ai-find-screen', path: '/assistant', steps: [

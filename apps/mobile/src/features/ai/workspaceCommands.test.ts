@@ -4,12 +4,15 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
+import { exerciseInfo, openDraft } from '../../../../../packages/shared/workout.ts';
 import { addMistakeEntry, EMPTY_MISTAKE_STATE, upsertDiaryEntry } from '../diary/model.ts';
 import { SECTION_OPTIONS } from '../diary/sections.ts';
 import { DEFAULT_TAB_BAR, setTabHidden } from '../settings/tabBar.ts';
+import { history, saveEntry, saveLive, saveTip, tipsOf } from '../workout/state.ts';
 import { appGuide, guideMatches, guideRoute, screenTitle } from './appGuide.ts';
 import { buildDeleteConfirmCopy, isDeleteAction } from './commandMeta.ts';
 import { parseCommandReply } from './schemas.ts';
+import { applyWorkoutEdit, workoutAttachment } from './workoutWriting.ts';
 import { createDirectoryReader, attachmentExcerpt, type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
 
 const today = Temporal.PlainDate.from('2026-12-12');
@@ -29,6 +32,12 @@ const workspace: Workspace = {
   shareWriting: false,
 };
 const running = { ...workspace, focus: { ...workspace.focus, id: 'session' } };
+const paperTime = Date.parse(date + 'T01:00:00Z');
+const book = saveEntry(new Map(), {
+  id: 'paper', name: '종이하늘', start: paperTime, end: paperTime + 60000,
+  blocks: [[['별 접기', [['', '7', 60, true]]]]],
+});
+const attached = { ...workspace, attachment: workoutAttachment(book, 'paper-owner', date, 'Asia/Seoul', 0) };
 const paused = { ...running, focus: { ...running.focus, paused: true } };
 const make = (kind: string, id = '', params: Record<string, string> = {}) => ({
   kind, target_id: id, params: Object.entries(params).map(([key, value]) => ({ key, value })),
@@ -134,6 +143,8 @@ test('the assistant can open 우정잉 일기, but the source is only a screen I
 test('every workspace action produces an identified preview and none can auto-apply', () => {
   const cases: Record<WorkspaceKind, [string, Record<string, string>?, Workspace?]> = {
     set_weekly_memo: [date, { diary_content: 'A' }, { ...workspace, attachment: { area: '주간 메모', date, record: null, revision: 0 } }],
+    set_workout_memo: ['memo-0', { diary_content: '세 번째 별이 선명했다', date }, attached],
+    set_workout_tip: ['tip-0', { diary_content: '종이 끝을 맞추기' }, attached],
     merge_day_type: ['work', { day_kind: 'rest' }], delete_day_type: ['x'],
     open_screen: ['settings.tabBar'], open_task: ['t'], open_habit: ['h'], open_list: ['p'],
     open_filter: ['f'], add_filter: ['', { title: '기한 지난 일', quick_filters: 'overdue' }],
@@ -158,6 +169,44 @@ test('every workspace action produces an identified preview and none can auto-ap
     assert.deepEqual(parse([raw], state, 'answer').actions, []);
     assert.equal(parse([make('add_task', '', { title: '운동' }), raw], state).autoAdd, undefined);
   }
+});
+
+test('workout edits require one visible attached slot, its local date, the owner and unchanged saved text', () => {
+  const line = '조금 더 큰 별을 접었다';
+  const cue = '모서리부터 천천히';
+  const memo = make('set_workout_memo', 'memo-0', { diary_content: line, date });
+  const tip = make('set_workout_tip', 'tip-0', { diary_content: cue });
+  assert.deepEqual(parse([memo, tip]).actions, []);
+  assert.deepEqual(parse([memo, tip], { ...workspace, attachment: {
+    ...attached.attachment, record: { padding: '가'.repeat(16001), ...attached.attachment.record },
+  } }).actions, []);
+  assert.deepEqual(parse([
+    make('set_workout_memo', 'memo-0', { date: '2026-12-11', diary_content: line }),
+    make('set_workout_memo', 'memo-0', { date, diary_content: line.repeat(30) }),
+    make('set_workout_memo', 'memo-0', { date, diary_content: line + '\n' + line }),
+    make('set_workout_tip', 'tip-0', { date, diary_content: cue }),
+    make('set_workout_tip', 'tip-1', { diary_content: cue }),
+    make('set_workout_tip', 'tip-0', { diary_content: cue.repeat(70) }),
+  ], attached).actions, []);
+  const op = parse([memo], attached).actions[0].operation;
+  const form = parse([tip], attached).actions[0].operation;
+  assert.ok(op?.kind === 'set_workout_memo' && form?.kind === 'set_workout_tip');
+  assert.match(op.title, /별 접기/);
+  assert.equal(op.detail, line);
+  assert.equal(form.detail, cue);
+  assert.throws(() => applyWorkoutEdit(book, 'other', op));
+  assert.throws(() => applyWorkoutEdit(saveTip(book, '별 접기', '다른 연습'), 'paper-owner', form));
+  const saved = applyWorkoutEdit(applyWorkoutEdit(book, 'paper-owner', op), 'paper-owner', form);
+  assert.throws(() => applyWorkoutEdit(saved, 'paper-owner', op));
+  assert.equal(exerciseInfo(history(saved)[0].blocks[0][0][0]).memo, line);
+  assert.equal(tipsOf(saved).get('별접기')?.[0].text, cue);
+  const active = saveLive(saved, { ...openDraft(null, true, []), name: '공유하지 않는 구름' }, undefined);
+  const attachment = workoutAttachment(active, 'paper-owner', date, 'America/New_York', 4);
+  assert.equal(attachment.workout.slots[0].view.date, '2026-12-11');
+  const prompt = workspacePrompt({ ...workspace, attachment });
+  assert.match(prompt, new RegExp(line));
+  assert.match(prompt, new RegExp(cue));
+  assert.doesNotMatch(prompt, /공유하지 않는 구름|paper-owner/);
 });
 
 test('invalid destinations, IDs, date ranges, tab configs, timer states and record patches fail closed', () => {

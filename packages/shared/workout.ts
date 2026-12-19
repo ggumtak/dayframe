@@ -1,6 +1,6 @@
 export type Values = { kg: string; reps: string };
 export type Lift = Values & { id: string; seconds: number; done: boolean; last: Values | null };
-export type Exercise = { id: string; name: string; note?: string; sets: Lift[] };
+export type Exercise = { id: string; name: string; note?: string; memo?: string; sets: Lift[] };
 export type Block = Exercise[];
 export type Rest = { from: string; start: number; end: number | null };
 
@@ -19,11 +19,27 @@ export const uid = () => Date.now().toString(36) + Math.random().toString(36).sl
 // v1 requires exact keys and tuple lengths, even in .active. Keep the second
 // line readable there. U+2063 distinguishes it from ordinary pasted text.
 const noteLine = '\n비고\u2063 · ';
-export function exerciseInfo(label: string) {
+// Put the session line BEFORE the note. Pasting even an exact memo marker
+// into a multiline note cannot turn it into a diary entry or an alternative.
+const memoLine = '\n메모\u2063 · ';
+export const memoLimit = 200;
+export const tipLimit = 500;
+export const validWriting = (s: unknown, kind: 'memo' | 'tip'): s is string =>
+  typeof s === 'string' && s.length <= (kind === 'memo' ? memoLimit : tipLimit)
+  && !/[\0\uD800-\uDFFF]/u.test(s) && (kind !== 'memo' || !/[\r\n\u2028\u2029]/.test(s));
+
+export function exerciseInfo(label: string): { name: string; note?: string; memo?: string } {
   const at = label.indexOf(noteLine);
-  return at > 0 ? { name: label.slice(0, at), note: label.slice(at + noteLine.length) } : { name: label };
+  const name = at > 0 ? label.slice(0, at) : label;
+  const line = name.indexOf(memoLine);
+  const memo = line > 0 ? name.slice(line + memoLine.length) : '';
+  const info = memo && validWriting(memo, 'memo') ? { name: name.slice(0, line), memo } : { name };
+  return at > 0 ? { ...info, note: label.slice(at + noteLine.length) } : info;
 }
-export const exerciseLabel = (name: string, note?: string) => note ? name + noteLine + note : name;
+export function exerciseLabel(name: string, note?: string, memo?: string) {
+  if (memo && !validWriting(memo, 'memo')) throw new Error('Invalid workout memo');
+  return name + (memo?.trim() ? memoLine + memo.trim() : '') + (note ? noteLine + note : '');
+}
 
 // 3.5.0 generated base36 ids. Keep each session unique and its origin stable
 // through renames, reorders and edits to a history entry.
@@ -51,6 +67,8 @@ export function lift(target?: Values & { seconds: number }, last?: SavedSet): Li
 export function openDraft(source: Entry | null, live: boolean, history: Entry[], now = Date.now()): Draft {
   const blocks = source?.blocks.map((group, i) => group.map(([label, rows], j) => {
     const info = exerciseInfo(label);
+    // A 3.5.0 client may have copied the whole performed label into a routine.
+    if (live || !source.start) delete info.memo;
     const last = live ? previous(history, info.name) : [];
     // The existing opaque live id links back to this slot after sorting or regrouping.
     const id = live ? uid() + '/slot/' + i + '/' + j : uid();
@@ -67,7 +85,7 @@ export function archive(draft: Draft, routine: boolean, end: number): Entry {
   const id = draft.source?.start === 0 && !draft.id.includes(routineOrigin) ? draft.id + routineOrigin + draft.source.id : draft.id;
   return { id: routine ? draft.source?.id ?? draft.id : id, name: draft.name.trim(),
     start: routine ? 0 : draft.start, end: routine ? 0 : Math.max(draft.start, end),
-    blocks: draft.blocks.map(group => group.map(ex => [exerciseLabel(ex.name, ex.note),
+    blocks: draft.blocks.map(group => group.map(ex => [exerciseLabel(ex.name, ex.note, routine ? undefined : ex.memo),
       ex.sets.map(s => [s.kg === '.' ? '' : s.kg, s.reps, s.seconds, !routine && s.done])])) };
 }
 

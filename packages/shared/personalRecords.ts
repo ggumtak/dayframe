@@ -5,18 +5,19 @@ import { parseInsights, sortInsights } from './insights.ts';
 import { parseList } from './bucket.ts';
 import { daysKey, weeksKey, practicesKey, readPage } from './growth.ts';
 import { readChecks, checksKey } from './skincare.ts';
-import { readWorkout, monthKey } from './workout.ts';
+import { exerciseInfo, readWorkout, monthKey, routinesKey } from './workout.ts';
+import { splitOrders } from './workoutWriting.ts';
 import { equalData } from './dayChanges.ts';
 
 export const areas = ['thought', 'mistakes', 'weekly_memo', 'insights', 'bucket', 'practices', 'practice_day',
-  'practice_week', 'skin_checks', 'workout_month'] as const;
+  'practice_week', 'skin_checks', 'workout_month', 'workout_memos', 'workout_tips'] as const;
 export type Area = typeof areas[number];
 export class RecordError extends Error {}
 
 export function personalKey(area: Area, date?: string) {
   const single = {
     mistakes: 'dayframe-mistake-notes-v1', insights: 'dayframe-insights-v1',
-    bucket: 'dayframe-bucket-v1', practices: practicesKey,
+    bucket: 'dayframe-bucket-v1', practices: practicesKey, workout_tips: routinesKey,
   };
   if (Object.hasOwn(single, area) && date === undefined) return single[area as keyof typeof single];
   const day = parseRecordDate(date);
@@ -27,6 +28,7 @@ export function personalKey(area: Area, date?: string) {
       case 'practice_day': return daysKey + '/' + date;
       case 'practice_week': return weeksKey + '/' + date;
       case 'skin_checks': return checksKey(date);
+      case 'workout_memos':
       case 'workout_month': return monthKey(Date.parse(date));
     }
   }
@@ -65,6 +67,15 @@ export function personalValue(area: Area, date: string | undefined, raw: unknown
     case 'practice_week': return readPage(key, raw).items;
     case 'skin_checks': return readChecks(raw);
     case 'workout_month': return readWorkout(key, raw).rows.filter(row => !('deleted' in row));
+    case 'workout_tips': return [...splitOrders(readWorkout(key, raw).orders).tips.values()].map(versions =>
+      ({ ...versions[0], conflicted: versions.length > 1 }));
+    case 'workout_memos': return readWorkout(key, raw).rows.flatMap(row => 'deleted' in row ? [] : [{
+      session_id: row.id, started_at: new Date(row.start).toISOString(), session: row.name,
+      exercises: row.blocks.flatMap((group, block) => group.map(([label], exercise) => {
+        const { name, memo } = exerciseInfo(label);
+        return { block, exercise, name, text: memo ?? '' };
+      })),
+    }]).sort((a, b) => b.started_at.localeCompare(a.started_at));
   }
   throw new RecordError('Unreadable record or unsupported version.');
 }

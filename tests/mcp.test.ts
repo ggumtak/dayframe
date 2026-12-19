@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { Temporal } from "@js-temporal/polyfill";
 import { createHandler } from "../supabase/functions/api/handler.ts";
 import { connectionUrl, hashToken, tools } from "../supabase/functions/api/mcp.ts";
-import { archive, openDraft, readWorkout, routinesKey } from "../packages/shared/workout.ts";
+import { archive, exerciseInfo, exerciseLabel, monthKey, openDraft, readWorkout, routinesKey } from "../packages/shared/workout.ts";
+import { setTip } from "../packages/shared/workoutWriting.ts";
 
 const upstream = "https://project.supabase.invalid";
 const defaultOwner = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -464,6 +465,73 @@ test("skincare MCP · malformed inputs, race after read and unknown stored versi
 const set = { kg: "2.5", reps: "08", seconds: 0 };
 const exercise = { name: "X", sets: [set] };
 const routine = { name: "A", blocks: [[exercise]] };
+
+test("workout writing · scoped reads and exact v1 slot edits through the existing tools, including paginated replies", async () => {
+  const { records, call } = await backend({ personal: true, paged: true });
+  const day = "2026-05-31", start = Date.parse(day + "T16:00:00Z"), key = monthKey(start);
+  const name = "은빛 종이 접기", note = "네 번\n대체: 색종이 엮기";
+  const entry = { id: "paper", start, end: start + 20, name: "종이 하늘",
+    blocks: [[[exerciseLabel(name, note, "푸른빛이 남았다."), [["", "3", 90, true]]],
+      [exerciseLabel(name, note), [["", "4", 60, false]]]]] };
+  records.set(key, { revision: 4, payload: { version: 1, rows: [entry, { id: "gone", deleted: true }] } });
+  const read = async (area: string, date?: string) => {
+    const reply = await call("get_personal_record", { area, date });
+    assert.equal(reply.isError, false);
+    return JSON.parse(reply.text);
+  };
+  const current = await read("workout_memos", day);
+  assert.equal(current.revision, 4);
+  assert.equal(current.value.length, 1);
+  const [first, second] = current.value[0].exercises;
+  assert.deepEqual(first, { name, block: 0, exercise: 0, text: "푸른빛이 남았다." });
+  assert.equal(second.text, "");
+  const memo = { ...second, session_id: "paper", date: day, text: "두 번째는 별을 그렸다." };
+  const put = (args: object) => call("set_workout_routines", { revision: 4, ...args });
+  for (const patch of [{ date: "2026-05-30" }, { name: "다른 종이" }, { session_id: "gone" }, { block: -1 },
+    { exercise: 3 }, { text: "달".repeat(201) }, { text: "두\n줄" }, { text: " " }, { text: "\ud800" }, { extra: true }]) {
+    assert.ok((await put({ memo: { ...memo, ...patch } })).isError);
+  }
+  assert.ok((await put({ memo, routines: [] })).isError);
+  assert.ok((await put({ memo, revision: 3 })).isError);
+  assert.equal((await put({ memo })).isError, false);
+  const raw = readWorkout(key, records.get(key)!.payload);
+  const saved = raw.rows[0];
+  assert.ok(!("deleted" in saved));
+  assert.deepEqual(exerciseInfo(saved.blocks[0][1][0]), { name, note, memo: memo.text });
+  assert.deepEqual(saved.blocks[0][0], entry.blocks[0][0]);
+  assert.deepEqual(saved.blocks[0][1][1], entry.blocks[0][1][1]);
+  assert.deepEqual(raw.rows[1], { id: "gone", deleted: true });
+  assert.equal((await read("workout_memos", day)).value[0].exercises[1].text, memo.text);
+  assert.equal((await put({ memo })).isError, true);
+  const tip = { name, text: "하얀 모서리부터 천천히" };
+  assert.equal((await read("workout_tips")).revision, 0);
+  assert.ok((await put({ revision: 0, tip: { ...tip, text: "별".repeat(501) } })).isError);
+  assert.equal((await put({ revision: 0, tip })).isError, false);
+  assert.equal(records.has(backupKey), false);
+  assert.deepEqual((await read("workout_tips")).value, [{ ...tip, conflicted: false }]);
+  assert.equal((await put({ revision: 1, routines: [routine] })).isError, false);
+  assert.equal((await put({ revision: 2, restore_previous: true })).isError, false);
+  assert.deepEqual((await read("workout_tips")).value, [{ ...tip, conflicted: false }]);
+  assert.doesNotMatch((await call("get_workout_routines")).text, /모서리|은빛|그렸다/);
+});
+
+test("workout writing · private permission, malformed pages, concurrent writes and competing tips", async () => {
+  const tip = { name: "종이 물결", text: "파란 선을 따라가요." };
+  const denied = await backend();
+  for (const area of ["workout_memos", "workout_tips"]) assert.ok((await denied.call("get_personal_record", { area })).isError);
+  for (const field of ["tip", "memo"]) assert.match((await denied.call("set_workout_routines", { revision: 0, [field]: tip })).text, /disabled/);
+  assert.equal(denied.calls.length, 0);
+  const race = await backend({ personal: true, race: true });
+  assert.match((await race.call("set_workout_routines", { revision: 0, tip })).text, /changed/);
+  const { records, call } = await backend({ personal: true });
+  const p = setTip({ version: 1, rows: [] }, tip.name, "반짝이는 종이를 찾아요.");
+  const q = setTip(p, tip.name, "왼쪽부터");
+  for (const payload of [null, { ...p, version: 2 }, { ...p, orders: [...p.orders!, ...q.orders!] }]) {
+    records.set(routinesKey, { payload, revision: 1 });
+    assert.ok((await call("set_workout_routines", { revision: 1, tip })).isError);
+    assert.deepEqual(records.get(routinesKey), { payload, revision: 1 });
+  }
+});
 
 test("workout MCP · app archive, rotation, supersets, notes, tombstones and one-step restore", async () => {
   const { call, rpc, calls, records } = await backend();

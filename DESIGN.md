@@ -104,8 +104,10 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **피부** opens the current morning or evening. A whole numbered row toggles its check. Notes stay in order,
   and narrow tables repeat the column headings for each row. Other weekdays are read-only.
 - **운동** keeps the workout name, elapsed time, 종료, rest timer and progress above the cards. The exercise
-  title appears once. Tap it or the repeat icon to switch. The chevron folds the card, the info line expands
-  a note within a limited height, and ⋮ opens a menu beside the button in both live and edit views.
+  title appears once. Tap it or the repeat icon to switch. The chevron folds the card. 비고, 팁 and 지난번
+  share one muted area, one line each. Tap a line to expand it by up to 164 dp, then scroll to read more. 한 줄 메모 opens the
+  system keyboard and stays available on folded live cards. ⋮ opens beside the button and includes 메모 기록
+  and 팁 편집. The routine editor also offers 팁 below 비고. Edit a session line in 운동 기록.
   Hairlines separate sets. Only the current row has an accent edge and wash, plus a previous-result chip if available.
   Empty fields use small regular `textFaint`, suggestions use medium `textMuted`, and entries use bold `text`.
   All three meet 4.5:1 on both row backgrounds. Controls have 48 dp targets. Large text stacks the fields.

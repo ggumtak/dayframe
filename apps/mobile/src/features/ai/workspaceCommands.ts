@@ -7,12 +7,15 @@ import { isMovableTab, MOVABLE_TABS, type MovableTab, TAB_LABELS, type TabBarCon
 
 import { type GuideEntry, guidePrompt, type ScreenOrigin } from './appGuide.ts';
 import { parseIsoDate } from './time.ts';
+import type { WorkoutEdit, WorkoutTargets } from './workoutWriting.ts';
 
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
+import { validWriting } from '../../../../../packages/shared/workout.ts';
 import { changeDays, dayView, describeMove, type DayData, type Removal } from '../../../../../packages/shared/dayChanges.ts';
 
 export const WORKSPACE_LABELS = {
   set_weekly_memo: '주간 메모 저장',
+  set_workout_memo: '운동 한 줄 메모', set_workout_tip: '운동 팁',
   merge_day_type: '하루 유형 합치기', delete_day_type: '하루 유형 삭제',
   open_screen: '화면 열기', open_task: '할 일 열기', open_list: '목록 열기', open_habit: '습관 열기',
   search_tasks: '할 일 검색', open_filter: '필터 열기', add_filter: '필터 추가', update_filter: '필터 수정', delete_filter: '필터 삭제',
@@ -34,7 +37,7 @@ export interface Workspace {
   dayData?: DayData;
   directory?: ReturnType<typeof dayDirectory>;
   dayRevisions?: number[];
-  attachment?: { area: string; date: string; record: unknown; revision?: number; prior?: unknown };
+  attachment?: { area: string; date: string; record: unknown; revision?: number; prior?: unknown; workout?: WorkoutTargets };
   lists: Named[];
   filters: SavedFilter[];
   focus: { id?: string; paused: boolean; rest: boolean; mode: FocusMode; minutes: number; name?: string; count: number; totalMinutes: number };
@@ -49,6 +52,7 @@ export type DayOperation = {
   result: ReturnType<typeof changeDays>['results'][number];
 };
 type Operation =
+  | WorkoutEdit
   | { kind: 'set_weekly_memo'; key: string; value: ReturnType<typeof memoChange>['value']; prior: unknown; revision: number }
   | DayOperation
   | { kind: 'search_tasks'; query: string }
@@ -86,6 +90,25 @@ export function parseWorkspaceOperation(
     return trimmed && trimmed.length <= max ? trimmed : undefined;
   };
   const only = (...allowed: string[]) => [...fields.keys()].every(key => allowed.includes(key) && get(key) !== undefined);
+  if (kind === 'set_workout_memo' || kind === 'set_workout_tip') {
+    const link = w.attachment;
+    const text = fields.get('diary_content');
+    if (link?.area !== '운동' || !link.workout || !validWriting(text, kind === 'set_workout_memo' ? 'memo' : 'tip') || !text.trim()) return null;
+    const { owner, slots, cues } = link.workout;
+    // A large routine list can truncate the attachment. Only act on a
+    // complete, visible target, even if the model guesses another ID.
+    const shown = (view: object) => attachmentExcerpt(link).excerpt.includes(JSON.stringify(view));
+    if (kind === 'set_workout_memo') {
+      const target = slots.find(t => t.view.target_id === id);
+      if (!target || !only('diary_content', 'date') || get('date') !== target.view.date || !shown(target.view)
+        || target.view.memo === text.trim()) return null;
+      const { date, time, workout, position, name } = target.view;
+      return { kind, owner, target, text, title: date + ' ' + time + ' · ' + workout + ' · ' + position + '번 ' + name, detail: text };
+    }
+    const target = cues.find(t => t.view.target_id === id);
+    if (!target || !only('diary_content') || !shown(target.view) || target.view.tip === text.trim()) return null;
+    return { kind, owner, target, text, title: target.view.name + ' 팁 · 모든 루틴', detail: text };
+  }
   if (kind === 'set_weekly_memo') {
     const link = w.attachment;
     if (link?.area !== '주간 메모' || attachmentExcerpt(link).truncated || link.revision === undefined || id !== link.date || !only('diary_content')) return null;

@@ -1,6 +1,8 @@
 // Invented routines. Exercise the in-screen pad as well as hardware text entry.
 import { USER_ID } from './fixtures.mjs';
-import { largeText, rpc } from './record-preview.mjs';
+import { largeText, releases, rpc } from './record-preview.mjs';
+import { exerciseLabel } from '../../../../packages/shared/workout.ts';
+import { setTip } from '../../../../packages/shared/workoutWriting.ts';
 
 const prefix = 'local/workout-v1/' + USER_ID + '/';
 const key = 'dayframe-workout-v1';
@@ -26,12 +28,6 @@ const storage = {
 const tap = label => ({ click: { label } });
 const outside = { click: { label: '메뉴 닫기', position: { x: 4, y: 4 } } };
 const snap = snap => ({ snap });
-// Keep even the unrelated app update check local.
-const releases = `(() => {
-  const original = window.fetch.bind(window);
-  window.fetch = (url, options) => String(url).startsWith('https://api.github.com/')
-    ? Promise.resolve(Response.json({ tag_name: 'v1.0.0', assets: [] })) : original(url, options);
-})();`;
 const shots = [];
 for (const width of [320, 360, 412]) for (const large of [false, true]) {
   const viewport = { width, height: width === 412 ? 890 : 780 };
@@ -198,6 +194,60 @@ shots.push({ name: 'workout-read-editor', path: '/workout', viewport: { width: 3
     tap(dawn.name + ' 기록 열기'), clean,
   ],
 });
+
+const cueName = '구름 접기', swapName = '물결 접기';
+const cueNote = '종이 구름 세 장을 차례로 포개요.\n대체: ' + swapName;
+const cueTip = '접힌 선을 따라 천천히 펼쳐요.';
+const lines = [
+  '마지막 구름은 작게 접으니 모양이 더 또렷했다.',
+  '두 번째부터 파란 가장자리가 잘 맞았다.',
+  '은빛 점을 먼저 찾으니 편했다.',
+  '바람이 멈출 때까지 기다려 봤다.',
+  '한 장씩 가볍게 포갰다.',
+  '노란색 종이가 가장 부드러웠다.',
+  '작은 구름부터 시작해 봤다.',
+];
+const flight = { ...first, id: 'paper', name: '종이 하늘', blocks: [
+  [[exerciseLabel(cueName, cueNote), [['12', '8', 60, false], ['14', '6', 60, false], ['14', '6', 60, false]]]],
+  [pair('노을 엮기')],
+] };
+const stories = lines.map((line, i) => {
+  const start = Date.UTC(2026, 4, 26 - i * 3, 6);
+  return { ...flight, id: 'cloud' + i, start, end: start + 1800000,
+    blocks: [[[exerciseLabel(cueName, undefined, line), [['12', '8', 60, true], ['14', '6', 60, true]]]]] };
+});
+const writingStorage = { ...storage, [prefix + key]: JSON.stringify({ version: 1, revision: 1,
+  base: setTip(setTip({ version: 1, rows: [flight] }, cueName, cueTip), swapName, '가느다란 물결부터 펼쳐요.') }),
+  [prefix + key + '-2026-05']: page(stories) };
+for (const width of [360, 320]) for (const large of [false, true]) {
+  const viewport = { width, height: 780 };
+  const field = cueName + ' 한 줄 메모';
+  shots.push({ name: 'workout-memo-' + width + (large ? '-large' : ''), path: '/workout', viewport, deviceScaleFactor: 1,
+    storage: writingStorage, initScript: rpc + releases + (large ? largeText : ''), steps: [
+      tap(flight.name + ' 시작'), clean, { expectText: '지난번: ' + lines[0] }, snap('card'),
+      { click: { label: '지난번 메모 펼치기', position: { x: 78, y: large ? 68 : 58 } } },
+      snap('expanded'), tap('지난번 메모 접기'),
+      tap(field), fill(field, '은빛 끝부터'), { rejectText: '숫자판 닫기' },
+      snap('typing'), { viewport: { width, height: 510 } }, snap('keyboard'), { viewport },
+      large ? tap('메모 입력 완료') : { press: 'Enter' },
+      tap(cueName + ' 메뉴'), snap('menu'), tap('메모 기록'), { expectText: lines[0] }, snap('history'), tap('닫기'),
+      tap(cueName + ' 메뉴'), tap('팁 편집'), fill(cueName + ' 팁', '가운데 선을 먼저 맞추고 양쪽 끝을 가볍게 펴요.'), snap('tip'),
+      tap('팁 저장'), { expectText: '은빛 끝부터' }, clean,
+    ] });
+}
+shots.push({ name: 'workout-memo-flow', path: '/workout', viewport: { width: 360, height: 780 }, deviceScaleFactor: 1,
+  storage: writingStorage, initScript: rpc + releases, steps: [
+    tap(flight.name + ' 편집'), tap(cueName + ' 팁 편집'), fill(cueName + ' 팁', '빛나는 선부터'), tap('팁 저장'),
+    tap('저장'), tap(flight.name + ' 시작'), { expectText: '팁 빛나는 선부터' },
+    tap(cueName + ' 운동 교체'), tap(swapName), tap('이번 운동에만 적용'), { expectText: '팁 가느다란 물결부터 펼쳐요.' },
+    { rejectText: lines[0] }, tap(swapName + ' 1세트 무게 kg'), tap(swapName + ' 한 줄 메모'),
+    fill(swapName + ' 한 줄 메모', '세 번째 물결이 밝았다.'), { rejectText: '숫자판 닫기' },
+    tap('종료'), tap('루틴에도 반영'), tap('운동 기록'), tap(flight.name + ' 기록 열기'),
+    { expectText: '세 번째 물결이 밝았다.' }, tap(swapName + ' 한 줄 메모'), fill(swapName + ' 한 줄 메모', '네 번째 물결이 밝았다.'),
+    tap('저장'), tap(flight.name + ' 기록 열기'), { expectText: '네 번째 물결이 밝았다.' }, tap('취소'),
+    tap('루틴'), tap(flight.name + ' 시작'), tap(cueName + ' 운동 교체'), tap(swapName), tap('이번 운동에만 적용'),
+    { expectText: '지난번: 네 번째 물결이 밝았다.' }, clean,
+  ] });
 
 // Intermediate taps target controls that Playwright waits for. Settle before
 // captures, text entry and the final check, including after a screen change.

@@ -3,6 +3,7 @@ import { memoCopies } from '../diary/weeklyMemo.ts';
 
 import { growthPages } from '../growth/state.ts';
 import { liveKey, workoutPages } from '../workout/state.ts';
+import { createWritingJournal, writingPrefix } from '../workout/memoDraft.ts';
 import { skinPages } from '../skin/state.ts';
 
 import type { Book, Change as PageChange, pageStore } from './pages.ts';
@@ -308,7 +309,28 @@ const skin = scopedStore(skinPages);
 // Commit the device draft and archive together. Never send or acknowledge the draft.
 const workouts = scopedStore(workoutPages, liveKey);
 const books = [growth, skin, workouts];
-export const { snapshot: workoutSnapshot, access: accessWorkouts, retry: retryWorkouts, erase: eraseWorkouts } = workouts;
+export const { snapshot: workoutSnapshot, access: accessWorkouts, retry: retryWorkouts } = workouts;
+
+// Share the account guard and write ordering with finish, discard and
+// explicit device erasure. Never publish a keystroke or enqueue it for sync.
+export function workoutJournal(owner: string) {
+  return createWritingJournal(owner, fn => ordered(async () => {
+    const book = workoutSnapshot(owner);
+    if (!book) throw new Error('Record unavailable');
+    const row = book.get(liveKey);
+    const page = row?.pending ?? row?.base;
+    return fn(recordDisk, page && 'live' in page ? page.live?.id : undefined);
+  }));
+}
+
+export async function eraseWorkouts(owner: string) {
+  await workouts.erase(owner);
+  await ordered(async () => {
+    const prefix = writingPrefix(owner);
+    const keys = (await recordDisk.getAllKeys()).filter(k => k.startsWith(prefix) || k.startsWith('record-parts/' + prefix));
+    if (keys.length) await recordDisk.multiRemove(keys);
+  });
+}
 const privateKey = (key: string) => books.some(b => b.matches(key));
 export const { snapshot: growthSnapshot, access: accessGrowth, retry: retryGrowth, erase: eraseGrowth } = growth;
 export const { snapshot: skinSnapshot, access: accessSkin, retry: retrySkin, erase: eraseSkin } = skin;

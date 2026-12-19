@@ -231,9 +231,11 @@ if open_drag 1; then
     open_drag 4 || drag_failures+=("run 4 did not open")
     adb shell input swipe "$dx" "$dy" "$dx" "$(( dy - 700 ))" 140 || true
     drag_expect 4 "scroll run=4 y=[1-9]" "drop run=4\|hold run=4" "quick vertical swipe scrolls"
-    # (e) A habit row is dragged among the tasks: Echo goes up to just above Bravo.
+    # (e) Move Echo to slot 1. Its centre travels by the heights of the three
+    # displaced tasks (as in settleDistance). Aiming 30% above Bravo put the
+    # release within 5 px of slot 0, inside API 37's observed 12 px overshoot.
     open_drag 5 || drag_failures+=("run 5 did not open")
-    long_drag "$ex" "$ey" "$ex" "$(( by - bh * 3 / 10 ))"
+    long_drag "$ex" "$ey" "$ex" "$(( ey - bh - ch - dh ))"
     drag_expect 5 "drop run=5 order=a,e,b,c,d,f" "" "a habit row is dragged among the task rows"
     # (f) and (g): a row held at an edge of the list scrolls it, and lands near that end. The list (16 rows) sits in a
     # viewport between a fixed bar and a fixed footer, as on 할 일.
