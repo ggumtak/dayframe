@@ -1,10 +1,8 @@
+import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { useSession } from '@/data/session';
-import { saveDays, useRecovery } from '@/features/sync/assistantSave';
-import { dayKeys } from '../../../../../packages/shared/dayChanges';
-import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Divider, Icon, IconButton, Sheet, Txt } from '@/components/ui';
 import { weekdayOrder, weekdayShortName } from '@/features/habits/schedule';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -25,7 +23,6 @@ import {
   dayKindIcon,
   dayKindLabel,
   dayKindOn,
-  type DayKindOption,
   dayKindShortLabel,
   hiddenBuiltinOptions,
   isoWeekday,
@@ -36,7 +33,11 @@ import {
   otherDayKind,
   weekdayKind,
 } from './model';
-import { addCustomDayKind, dayTypes, removeDayKind, restoreBuiltinDayKind, setDayKind, setWeekdayKind } from './store';
+import {
+  DayKindCleanupConfirm, DayKindCleanupNotices, DayKindCleanupPanel, DayKindFlowStatus, DayKindUndo, DayKindUsageRow,
+  useDayCleanupFlow, useDayCleanupSource,
+} from './DayKindCleanup';
+import { addCustomDayKind, dayTypes, restoreBuiltinDayKind, setDayKind, setWeekdayKind } from './store';
 
 /**
  * 요일별 기본 하루 유형: with built-in 출근/쉬는 날 only, seven chips toggle work vs rest;
@@ -78,27 +79,34 @@ export function WorkWeekPicker() {
 }
 
 /**
- * 하루 유형 관리: lets the owner create and delete any day category (including built-in 출근하는 날 / 쉬는 날
- * and custom categories like 짱, 주간, 비번). Deleted built-ins can be restored in one tap or by re-adding their name.
+ * 하루 유형 관리: create day categories, see where each one is used (habits incl. archived and missing links, dates,
+ * weekdays), spot duplicates and orphaned links, and merge or delete through one atomic server transaction with a
+ * persistent undo. Hidden built-ins can be restored in one tap or by re-adding their name.
+ *
+ * `onRemoved(source, target?)` fires after a committed merge (target) or delete, so an open local editor can swap
+ * the source for its target instead of writing a deleted ID back.
  */
 export function DayKindManageSheet({
   visible,
   onClose,
   onCreated,
-  onDeleted,
+  onRemoved,
 }: {
   visible: boolean;
   onClose: () => void;
   onCreated?: (created: CustomDayKind) => void;
-  onDeleted?: (id: string) => void;
+  onRemoved?: (source: string, target?: string) => void;
 }) {
+  const { account } = useSession();
   if (!visible) return null;
+  // A different account starts from a clean flow: no preview or failure carries across.
   return (
     <DayKindManageSheetInner
+      key={account?.id ?? ''}
       visible={visible}
       onClose={onClose}
       onCreated={onCreated}
-      onDeleted={onDeleted}
+      onRemoved={onRemoved}
     />
   );
 }
@@ -107,26 +115,23 @@ function DayKindManageSheetInner({
   visible,
   onClose,
   onCreated,
-  onDeleted,
+  onRemoved,
 }: {
   visible: boolean;
   onClose: () => void;
   onCreated?: (created: CustomDayKind) => void;
-  onDeleted?: (id: string) => void;
+  onRemoved?: (source: string, target?: string) => void;
 }) {
   const { colors } = useTheme();
   const { height: windowHeight } = useWindowDimensions();
   const { custom, hiddenBuiltins } = dayTypes.useValue();
-  const options = allDayKinds(custom, hiddenBuiltins);
   const hiddenOptions = hiddenBuiltinOptions(hiddenBuiltins);
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<DayKindIcon>('shield');
-  const { account } = useSession();
-  const previous = useRecovery(account?.id ?? '', dayKeys[2]);
-  const [restoreRevision, setRestoreRevision] = useState<number>();
-  const [saving, setSaving] = useState(false);
-  const frames = (previous?.payload as { frames?: unknown[] } | undefined)?.frames;
-  const [deleteTarget, setDeleteTarget] = useState<DayKindOption | null>(null);
+  const { view, block, owner } = useDayCleanupSource();
+  const [sourceId, setSourceId] = useState<string | null>(null);
+  const flow = useDayCleanupFlow(owner, { onRemoved, onApplied: () => setSourceId(null) });
+  const cleaning = sourceId ? view.types.find((type) => type.id === sourceId) : undefined;
 
   const trimmed = name.trim();
   const matchesHiddenBuiltin = hiddenOptions.some((opt) => trimmed === opt.label || trimmed === opt.shortLabel);
@@ -155,147 +160,126 @@ function DayKindManageSheetInner({
   return (
     <>
       <Sheet visible={visible} onClose={onClose} title="하루 유형 관리">
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          style={{ maxHeight: Math.min(300, Math.round(windowHeight * 0.38)) }}>
-          {options.length === 0 ? (
-            <View style={styles.emptyManage}>
-              <Txt variant="small" tone="muted">활성화된 하루 유형이 없어요. 아래에서 새 유형을 추가하거나 기본 유형을 되살릴 수 있어요.</Txt>
-            </View>
-          ) : (
-            options.map((opt, idx) => (
-              <View key={opt.id}>
-                {idx > 0 ? <Divider /> : null}
-                <View style={styles.manageRow}>
-                  <View style={[styles.manageIconBadge, { backgroundColor: colors.surfaceMuted }]}>
-                    <Icon name={opt.icon} size={15} color={colors.textMuted} />
-                  </View>
-                  <Txt variant="body" style={{ flex: 1 }} numberOfLines={1}>{opt.label}</Txt>
-                  <IconButton
-                    name="trash-2"
-                    label={`${opt.label} 삭제`}
-                    size={17}
-                    color={colors.textMuted}
+        {cleaning ? (
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            style={{ maxHeight: Math.round(windowHeight * 0.7) }}>
+            <DayKindCleanupPanel
+              key={cleaning.id}
+              type={cleaning}
+              view={view}
+              block={block}
+              flow={flow}
+              onBack={() => setSourceId(null)} />
+          </ScrollView>
+        ) : (
+          <>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            style={{ maxHeight: Math.min(360, Math.round(windowHeight * 0.42)) }}>
+            <DayKindCleanupNotices
+              view={view}
+              onOpenHabit={(id) => {
+                onClose();
+                router.push({ pathname: '/habit/[id]', params: { id } });
+              }} />
+            {view.types.length === 0 ? (
+              <View style={styles.emptyManage}>
+                <Txt variant="small" tone="muted">활성화된 하루 유형이 없어요. 아래에서 새 유형을 추가하거나 기본 유형을 되살릴 수 있어요.</Txt>
+              </View>
+            ) : (
+              view.types.map((type, idx) => (
+                <View key={type.id}>
+                  {idx > 0 ? <Divider /> : null}
+                  <DayKindUsageRow type={type} onOpen={() => {
+                    flow.reset();
+                    setSourceId(type.id);
+                  }} />
+                </View>
+              ))
+            )}
+          </ScrollView>
+
+          <DayKindUndo owner={owner} block={block} flow={flow} view={view} />
+          <DayKindFlowStatus block={block} flow={flow} />
+
+          {hiddenOptions.length > 0 ? (
+            <View style={styles.restoreBlock}>
+              <Txt variant="caption" tone="muted">삭제한 기본 유형 다시 추가</Txt>
+              <View style={styles.restoreRow}>
+                {hiddenOptions.map((opt) => (
+                  <Chip
+                    key={opt.id}
+                    label={`${opt.label} 복원`}
+                    icon={opt.icon}
+                    accessibilityLabel={`${opt.label} 다시 추가`}
                     onPress={() => {
-                      haptic.tap();
-                      setDeleteTarget(opt);
+                      haptic.success();
+                      restoreBuiltinDayKind(opt.id as 'work' | 'rest');
+                      showToast(`‘${opt.label}’ 유형을 다시 추가했어요.`);
                     }}
                   />
-                </View>
+                ))}
               </View>
-            ))
-          )}
-        </ScrollView>
+            </View>
+          ) : null}
 
-        {previous && Array.isArray(frames) && frames.length > 0 ? (
-          <Button kind="secondary" icon="rotate-ccw" label="비서의 마지막 변경 되돌리기"
-            disabled={saving} onPress={() => setRestoreRevision(previous.revision)} />
-        ) : null}
+          <Divider style={{ marginVertical: space.sm }} />
 
-        {hiddenOptions.length > 0 ? (
-          <View style={styles.restoreBlock}>
-            <Txt variant="caption" tone="muted">삭제한 기본 유형 다시 추가</Txt>
-            <View style={styles.restoreRow}>
-              {hiddenOptions.map((opt) => (
-                <Chip
-                  key={opt.id}
-                  label={`${opt.label} 복원`}
-                  icon={opt.icon}
-                  accessibilityLabel={`${opt.label} 다시 추가`}
-                  onPress={() => {
-                    haptic.success();
-                    restoreBuiltinDayKind(opt.id as 'work' | 'rest');
-                    showToast(`‘${opt.label}’ 유형을 다시 추가했어요.`);
-                  }}
-                />
-              ))}
+          <View style={styles.addBlock}>
+            <Txt variant="eyebrow" tone="muted">새 유형 추가</Txt>
+            <View style={styles.addInputRow}>
+              <TextInput
+                value={name}
+                onChangeText={setName}
+                maxLength={MAX_DAY_KIND_LABEL_CHARS}
+                placeholder="예: 짱, 주간, 비번"
+                placeholderTextColor={colors.textFaint}
+                accessibilityLabel="새 하루 유형 이름"
+                returnKeyType="done"
+                onSubmitEditing={handleAdd}
+                style={[styles.addInput, { backgroundColor: colors.surfaceMuted, color: colors.text }]}
+              />
+              <Button
+                label="추가"
+                kind="primary"
+                icon="plus"
+                disabled={!canAdd}
+                onPress={handleAdd}
+                style={styles.addBtn}
+              />
+            </View>
+            <View style={styles.iconRow}>
+              {CUSTOM_DAY_KIND_ICONS.map((candidate) => {
+                const selected = candidate === icon;
+                return (
+                  <Pressable
+                    key={candidate}
+                    accessibilityRole="button"
+                    accessibilityLabel={`아이콘 ${candidate}`}
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      haptic.tap();
+                      setIcon(candidate);
+                    }}
+                    style={[
+                      styles.iconChoice,
+                      {
+                        backgroundColor: selected ? colors.accentSoft : colors.surfaceMuted,
+                        borderColor: selected ? colors.accent : colors.surfaceMuted,
+                      },
+                    ]}>
+                    <Icon name={candidate} size={15} color={selected ? colors.accentText : colors.textMuted} />
+                  </Pressable>
+                );
+              })}
             </View>
           </View>
-        ) : null}
-
-        <Divider style={{ marginVertical: space.sm }} />
-
-        <View style={styles.addBlock}>
-          <Txt variant="eyebrow" tone="muted">새 유형 추가</Txt>
-          <View style={styles.addInputRow}>
-            <TextInput
-              value={name}
-              onChangeText={setName}
-              maxLength={MAX_DAY_KIND_LABEL_CHARS}
-              placeholder="예: 짱, 주간, 비번"
-              placeholderTextColor={colors.textFaint}
-              accessibilityLabel="새 하루 유형 이름"
-              returnKeyType="done"
-              onSubmitEditing={handleAdd}
-              style={[styles.addInput, { backgroundColor: colors.surfaceMuted, color: colors.text }]}
-            />
-            <Button
-              label="추가"
-              kind="primary"
-              icon="plus"
-              disabled={!canAdd}
-              onPress={handleAdd}
-              style={styles.addBtn}
-            />
-          </View>
-          <View style={styles.iconRow}>
-            {CUSTOM_DAY_KIND_ICONS.map((candidate) => {
-              const selected = candidate === icon;
-              return (
-                <Pressable
-                  key={candidate}
-                  accessibilityRole="button"
-                  accessibilityLabel={`아이콘 ${candidate}`}
-                  accessibilityState={{ selected }}
-                  onPress={() => {
-                    haptic.tap();
-                    setIcon(candidate);
-                  }}
-                  style={[
-                    styles.iconChoice,
-                    {
-                      backgroundColor: selected ? colors.accentSoft : colors.surfaceMuted,
-                      borderColor: selected ? colors.accent : colors.surfaceMuted,
-                    },
-                  ]}>
-                  <Icon name={candidate} size={15} color={selected ? colors.accentText : colors.textMuted} />
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
+          </>
+        )}
       </Sheet>
 
-      <ConfirmSheet visible={restoreRevision !== undefined} title="하루 유형을 되돌릴까요?" confirmLabel="되돌리기" confirmKind="primary" icon="rotate-ccw"
-        message="마지막 합치기 또는 삭제 전의 유형과 습관, 날짜, 요일 연결을 복원해요."
-        onClose={() => setRestoreRevision(undefined)}
-        onConfirm={() => {
-          if (!account || !restoreRevision || saving) return;
-          setSaving(true);
-          setRestoreRevision(undefined);
-          void saveDays(account.id, [], { undoRevision: restoreRevision })
-            .then(ok => showToast(ok ? '하루 유형을 되돌렸어요.' : '복원했어요. 동기화를 기다리고 있어요.'))
-            .catch(() => showToast('연결이 달라졌거나 동기화가 필요해요.', { tone: 'error' }))
-            .finally(() => setSaving(false));
-        }} />
-      <ConfirmSheet
-        visible={!!deleteTarget}
-        title={deleteTarget ? `‘${deleteTarget.label}’ 유형을 삭제할까요?` : ''}
-        message={deleteTarget?.builtin
-          ? '이 유형으로 지정된 날짜와 요일 설정이 정리되고, 연결된 습관은 모든 날로 바뀝니다. 원하면 언제든 다시 추가할 수 있어요.'
-          : '이 유형으로 지정된 날짜는 요일 기본값으로 돌아가고, 연결된 습관은 모든 날로 바뀝니다.'}
-        onConfirm={() => {
-          if (!deleteTarget) return;
-          const id = deleteTarget.id;
-          const label = deleteTarget.label;
-          removeDayKind(id);
-          onDeleted?.(id);
-          setDeleteTarget(null);
-          haptic.medium();
-          showToast(`‘${label}’ 유형을 삭제했습니다.`);
-        }}
-        onClose={() => setDeleteTarget(null)}
-      />
+      <DayKindCleanupConfirm flow={flow} />
     </>
   );
 }
