@@ -1,36 +1,41 @@
 import { router } from 'expo-router';
 import { memo, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Keyboard, Pressable, FlatList, StyleSheet, useWindowDimensions, View, type ViewInstance } from 'react-native';
+import { BackHandler, Keyboard, Pressable, FlatList, ScrollView, StyleSheet, useWindowDimensions, View, type ViewInstance } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
-import { Button, Card, Divider, Header, Icon, Row, SelectBox, Txt } from '@/components/ui';
+import { Button, Card, Divider, Header, Icon, Row, Txt } from '@/components/ui';
+import { showToast } from '@/lib/toast';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
 
 import { Action, Input, Link, Note, Option, Panel, revealInput, SortPanel, styles } from './Controls';
+import { AlternativeChips, type Picker } from './AlternativesPicker';
+import { changeDefault, parseAlternatives, perform, promoteChoice, sourceSlot, validAlternative, writeAlternatives } from './alternatives';
+import { ExerciseOverlay, type MenuItem, type OverlayHandle } from './ExerciseOverlay';
 import { Live } from './Live';
 import { NumberInput, NumberPad, PadContext, useNumberPad } from './NumberPad';
 import { type Field, nextField, type Target } from './keypad';
-import { addedSet, applyRestToAll, type AutoFields, carry, type Following, reuseValues, type SetEdit } from './carry';
+import { addedSet, applyRestToAll, type AutoFields, carry, initialFollowing, type Following, reuseValues, type SetEdit } from './carry';
 import {
   type BulkUndo, changeBlocks, clean, clocks, common, completeRemaining, current, type Draft, type Entry, type Exercise,
   exerciseInfo, type Lift, lift, mark, regroup, replaceExercise, setCounts, uid, undoRemaining, type Values, weight,
 } from './model';
 import { previousByExercise, previousSet, type PreviousSet, recentSessions } from './previous';
 
-type Mode = 'main' | 'sort' | 'exercise' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish';
+type Mode = 'main' | 'sort' | 'members' | 'sets' | 'group' | 'add' | 'swap' | 'rest' | 'removeSet' | 'finish';
 export type Commit = (d: Draft, update: boolean, end?: number) => Promise<void>;
 const byId = (v: { id: string }) => v.id;
 const summary = (s: Lift) => weight(s.kg) + ' · ' + (s.reps || '–') + '회';
 
 export function Editor({ initial, live, focused, logs, plans, persist, commit, close }: {
   initial: Draft; live: boolean; focused: boolean; logs: Entry[]; plans: Entry[];
-  persist: (d: Draft) => Promise<void>; commit: Commit; close: () => Promise<void>;
+  persist: (d: Draft, preferred?: Entry) => Promise<void>; commit: Commit; close: () => Promise<void>;
 }) {
   const [{ draft: d, following, counts }, setDraft] = useState(() => ({
-    draft: initial, following: new Map<string, Following>(), counts: setCounts(live ? initial.blocks : []),
+    draft: initial, following: initialFollowing(initial, live), counts: setCounts(live ? initial.blocks : []),
   }));
   const [mode, modeTo] = useState<Mode>('main');
+  const overlay = useRef<OverlayHandle>(null);
   const [target, select] = useState('');
   const [query, typeName] = useState('');
   const [expanded, expand] = useState(() => {
@@ -103,9 +108,28 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
     return () => cancelAnimationFrame(frame);
   }, [followId, activeIndex, mode, compact, large, pad?.field, height, width]);
 
-  function toggle(id: string) {
+  // A card opened at the bottom edge can otherwise show only its up arrow.
+  // Reveal the start of the body once, without following subsequent scrolls.
+  const opening = useRef<ViewInstance | null>(null);
+  useEffect(() => {
+    const header = opening.current;
+    opening.current = null;
+    if (!header) return;
+    const frame = requestAnimationFrame(() => {
+      const list = scroll.current?.getNativeScrollRef();
+      list?.measureInWindow((_x, top, _w, height) => header.measureInWindow((_left, y, _width, h) => {
+        if (list !== scroll.current?.getNativeScrollRef() || !h) return;
+        const room = top + height - y - h;
+        const reveal = Math.min(y - top, (large ? 210 : 144) - room);
+        if (reveal > 0) list.scrollTo({ y: offset.current + reveal, animated: false });
+      }));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [expanded, large]);
+  function toggle(id: string, header: ViewInstance | null) {
     if (pad) hidePad();
     const next = new Set(expanded);
+    opening.current = next.has(id) ? null : header;
     if (next.has(id)) next.delete(id);
     else next.add(id);
     expand(next);
@@ -116,7 +140,7 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
     if (next === 'finish') setStale(clocks(d).stale);
     modeTo(next);
   }
-  function edit(next: Draft, nextFollowing = following, valueOnly = false) {
+  function edit(next: Draft, nextFollowing = following, valueOnly = false, preferred?: Entry) {
     if (busy) return;
     const recount = live && !valueOnly && next.blocks !== d.blocks;
     setDraft({ draft: next, following: nextFollowing, counts: recount ? setCounts(next.blocks) : counts });
@@ -126,8 +150,34 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
       if (nextSpot && nextSpot.set.id !== activeId) expand(new Set([nextSpot.exercise.id]));
     }
     const n = ++serial.current;
-    void persist(next).then(() => { if (n === serial.current) report(false); })
-      .catch(() => { if (n === serial.current) report(true); });
+    void persist({ ...next, source: initial.source }, preferred).then(() => { if (n === serial.current) report(false); })
+      .catch(() => {
+        if (preferred) showToast('기본 운동을 저장하지 못했어요.', { tone: 'error' });
+        if (n === serial.current) report(true);
+      });
+  }
+  function applyChoice(picker: Picker, name: string, save: boolean) {
+    if (busy) return;
+    const ex = d.blocks.find(g => g.some(e => e.id === picker.id))?.find(e => e.id === picker.id);
+    if (!ex || ex.name !== picker.current) return;
+    if (!live) {
+      replace({ ...ex, ...promoteChoice(ex, name) });
+      return;
+    }
+    const source = initial.source;
+    if (picker.sourceLabel !== sourceSlot(source, ex.id)?.[0]) {
+      showToast('기본 운동이 바뀌었어요. 다시 선택해 주세요.');
+      return;
+    }
+    // Older sessions with ambiguous labels have no safe routine target.
+    // Rotate their local choices so a single alternative still swaps back.
+    let local = ex;
+    if (!picker.sourceLabel && validAlternative(ex.name)) local = { ...ex, note: promoteChoice(ex, name).note };
+    else if (picker.sourceLabel && !picker.names.length && name !== picker.original) {
+      local = { ...ex, note: writeAlternatives(picker.original, ex.note, [name]) };
+    }
+    const next = perform(d, local, name, previous);
+    edit(next, following, true, save && source ? changeDefault(source, ex.id, name) : undefined);
   }
   function blocks(next: Exercise[][]) {
     if (bulk) setBulk(undefined);
@@ -187,7 +237,9 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
   useEffect(() => {
     if (!focused) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (overlay.current?.dismissMenu()) return true;
       if (pad) hidePad();
+      else if (overlay.current?.dismissPicker()) return true;
       else if (mode !== 'main') modeTo('main');
       else if (!live) void close();
       else return false;
@@ -201,13 +253,15 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
     const set = { ...lift(ex.sets[ex.sets.length - 1], last), done: past };
     updateSets(ex, { sets: [...ex.sets, set], following: past ? undefined : addedSet(following.get(ex.id), set) });
   }
+  function freeSwap(picker: Picker) {
+    typeName(picker.current);
+    go('swap', picker.id);
+  }
   function add(name: string) {
     if (!name.trim()) return;
     if (mode === 'swap' && exercise) {
-      const prior = live ? previous(name) : undefined;
-      replace({ ...exercise, name: name.trim(), sets: exercise.sets.map((s, i) => ({
-        ...s, last: prior?.[i]?.[3] ? { kg: prior[i][0], reps: prior[i][1] } : null,
-      })) });
+      if (live) edit(perform(d, exercise, name.trim(), previous), following, true);
+      else replace({ ...exercise, name: name.trim() });
     } else {
       const last = live ? previousSet(previous(name), 0) : undefined;
       const ex = { id: uid(), name: name.trim(), sets: [{ ...lift(undefined, last), done: past }] };
@@ -230,11 +284,46 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
     const find = (id: string) => d.blocks.find(g => g.some(e => e.id === id))?.find(e => e.id === id);
     actions.current = {
       toggle, reveal, check, addSet, nextInput,
-      menu: id => go('exercise', id),
+      pick: picker => { hidePad(); overlay.current?.pick(picker); },
+      menu: (picker, anchor) => {
+        const ex = find(picker.id);
+        const members = ex && d.blocks.find(g => g.includes(ex));
+        if (!ex || !members) return;
+        const times = ex.sets.map(s => s.seconds);
+        const min = times.reduce((a, b) => Math.min(a, b), times[0] ?? 0);
+        const max = times.reduce((a, b) => Math.max(a, b), 0);
+        const items: MenuItem[] = [
+          { icon: 'repeat', label: '교체', run: () => past ? freeSwap(picker) : actions.current.pick(picker) },
+          { icon: 'clock', label: '휴식 타이머', detail: (min === max ? min : min + '–' + max) + '초', run: () => go('rest', ex.id) },
+        ];
+        if (ex.sets.length > 1) items.push(
+          { icon: 'move', label: '세트 순서', run: () => go('sets', ex.id) },
+          { icon: 'minus-circle', label: '세트 삭제', danger: true, run: () => go('removeSet', ex.id) },
+        );
+        items.push({ icon: 'trash-2', label: '운동 삭제', danger: true, run: () => {
+          hidePad();
+          ask({ title: ex.name + ' 운동을 삭제할까요?', run: () => {
+            blocks(d.blocks.map(g => g.filter(e => e !== ex)).filter(g => g.length));
+          } });
+        } });
+        const grouped = members.length > 1;
+        const other = d.blocks.length > 1;
+        if (other) items.push({ icon: 'link', divider: true, label: grouped ? '슈퍼세트에 추가' : '슈퍼세트로 묶기',
+          run: () => go('group', ex.id) });
+        if (grouped) items.push(
+          { icon: 'move', divider: !other, label: '슈퍼세트 순서', run: () => go('members', ex.id) },
+          { icon: 'minus', label: '이 운동만 분리', run: () => { hidePad(); blocks(regroup(d.blocks, ex.id)); } },
+        );
+        if (members.length > 2) items.push({ icon: 'layers', label: '슈퍼세트 해제', run: () => {
+          hidePad();
+          blocks(d.blocks.flatMap(g => g === members ? g.map(e => [e]) : [g]));
+        } });
+        overlay.current?.menu(anchor, items);
+      },
       choose: selected => edit({ ...d, selected }),
-      note: (id, note) => {
+      note: (id, text, names) => {
         const ex = find(id);
-        if (ex) replace({ ...ex, note });
+        if (ex) replace({ ...ex, note: writeAlternatives(ex.name, text, names) });
       },
       reuse: (id, setId, values) => {
         const ex = find(id);
@@ -292,35 +381,6 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
           go();
         }} />)}
     </Panel>;
-    if (mode === 'exercise' && group && exercise) {
-      const times = exercise.sets.length ? exercise.sets.map(s => s.seconds) : [0];
-      const min = times.reduce((a, b) => Math.min(a, b)), max = times.reduce((a, b) => Math.max(a, b));
-      const rest = min === max ? duration(min) : duration(min) + ' ~ ' + duration(max);
-      return <Panel title={exercise.name} close={() => go()}>
-        <View>
-          <Row icon="repeat" label="교체" onPress={() => { typeName(exercise.name); go('swap'); }} />
-          <Row icon="clock" label="휴식" detail={rest} detailBelow={large || rest.length > 11} onPress={() => go('rest')} />
-          {exercise.sets.length > 1 && <>
-            <Row icon="move" label="세트 순서" onPress={() => go('sets')} />
-            <Row icon="minus-circle" label="세트 삭제" tone="danger" onPress={() => go('removeSet')} />
-          </>}
-          <Row icon="trash-2" label="운동 삭제" tone="danger" onPress={() => ask({
-            title: exercise.name + ' 운동을 삭제할까요?', run: () => {
-              blocks(d.blocks.map(g => g.filter(e => e !== exercise)).filter(g => g.length)); go();
-            },
-          })} />
-          {(d.blocks.length > 1 || group.length > 1) && <Divider />}
-          {d.blocks.length > 1 && <Row icon="link" label={group.length > 1 ? '슈퍼세트에 추가' : '슈퍼세트로 묶기'} onPress={() => go('group')} />}
-          {group.length > 1 && <>
-            <Row icon="move" label="슈퍼세트 순서" onPress={() => go('members')} />
-            <Row icon="minus" label="이 운동만 분리" onPress={() => { blocks(regroup(d.blocks, exercise.id)); go(); }} />
-            {group.length > 2 && <Row icon="layers" label="슈퍼세트 해제" onPress={() => {
-              blocks(d.blocks.flatMap(g => g === group ? g.map(e => [e]) : [g])); go();
-            }} />}
-          </>}
-        </View>
-      </Panel>;
-    }
     if (mode === 'rest' && exercise) return <RestPanel exercise={exercise} large={large} past={past} active={pad?.field === 'seconds'}
       hide={hidePad}
       apply={(seconds, id) => {
@@ -330,8 +390,8 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
         else updateSets(exercise, id ? carry(sets, auto, id, { field: 'seconds', value: seconds })
           : applyRestToAll(sets, auto, seconds));
         go();
-      }} close={() => go('exercise')} />;
-    if (mode === 'removeSet' && exercise) return <Panel title="세트 삭제" close={() => go('exercise')}>
+      }} close={() => go()} />;
+    if (mode === 'removeSet' && exercise) return <Panel title="세트 삭제" close={() => go()}>
       {exercise.sets.map((s, i) => <Row key={s.id} label={i + 1 + '세트'} detail={summary(s)} detailBelow={large}
         onPress={() => ask({ title: (i + 1) + '세트를 삭제할까요?', run: () => {
           replace({ ...exercise, sets: exercise.sets.filter(row => row !== s) }); go();
@@ -358,15 +418,9 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
         scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}
         ListHeaderComponent={live ? undefined : <Input label={past ? '운동 이름' : '루틴 이름'} value={d.name} change={name => edit({ ...d, name })} />}
         ListFooterComponent={live && d.blocks.length ? tools : undefined}
-        renderItem={({ item: g }) => <Card style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
-          {g.length > 1 && <View style={[styles.row, { marginTop: space.sm, paddingHorizontal: space.xs }]}>
-            <Icon name="link" size={15} color={colors.accentText} />
-            <Txt tone="accent" variant="smallStrong">슈퍼세트</Txt>
-          </View>}
-          {g.map((ex, j) => <ExerciseRow key={ex.id} ex={ex} j={j} open={expanded.has(ex.id)}
-            following={following.get(ex.id)} previous={previous} pad={padExercise === ex ? pad : undefined}
-            activeId={spot?.exercise.id === ex.id ? activeId : undefined} {...{ live, past, large, actions, activeRow }} />)}
-        </Card>} />
+        renderItem={({ item }) => <ExerciseCard group={item} source={live ? initial.source : null}
+          activeExercise={spot?.exercise.id} padExercise={pad && padExercise?.id}
+          {...{ activeId, expanded, following, previous, pad, live, past, large, actions, activeRow }} />} />
       {!pad && <View key={scale} style={{ paddingHorizontal: CARD_INSET, paddingVertical: space.sm, backgroundColor: colors.surface,
         borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
         {!live ? tools : !d.blocks.length ? <Button label="운동 추가" icon="plus" onPress={addExercise} /> :
@@ -394,17 +448,19 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
   }
 
   return <PadContext.Provider value={controls}><ScreenKeyboardAvoid>
-    {live && <Live draft={d} focused={focused} compact={compact || mode !== 'main'} change={rest => edit({ ...d, rest })}
-      spot={spot} progress={counts.count ? counts.done / counts.count : 0}
-      finish={() => go('finish')} back={() => {
-        if (pad) hidePad();
-        else if (mode !== 'main') go();
-        else if (router.canGoBack()) router.back();
-        else router.navigate('/');
-      }} />}
-    {error && <Link danger text="저장 실패 · 다시 시도" run={() => live ? edit(d) : save(false, d.source?.end)} />}
-    <View style={styles.fill} pointerEvents={busy ? 'none' : 'auto'}>{panel()}</View>
-    {pad && <NumberPad field={pad.field} scale={scale} next={advance} hide={hidePad} />}
+    <ExerciseOverlay ref={overlay} {...{ scale, focused, live }} apply={applyChoice} swap={freeSwap}>
+      {live && <Live draft={d} focused={focused} compact={compact || mode !== 'main'} change={rest => edit({ ...d, rest })}
+        spot={spot} counts={counts}
+        finish={() => go('finish')} back={() => {
+          if (pad) hidePad();
+          else if (mode !== 'main') go();
+          else if (router.canGoBack()) router.back();
+          else router.navigate('/');
+        }} />}
+      {error && <Link danger text="저장 실패 · 다시 시도" run={() => live ? edit(d) : save(false, d.source?.end)} />}
+      <View style={styles.fill} pointerEvents={busy ? 'none' : 'auto'}>{panel()}</View>
+      {pad && <NumberPad field={pad.field} scale={scale} next={advance} hide={hidePad} />}
+    </ExerciseOverlay>
     <ConfirmSheet visible={confirmAll} title={(spot?.exercise.name ?? '') + ' 남은 세트를 모두 완료할까요?'}
       confirmLabel="모두 완료" confirmKind="primary" icon="check-circle" onConfirm={completeAll} onClose={() => askAll(false)} />
     <ConfirmSheet visible={!!remove} title={remove?.title ?? ''} onConfirm={() => remove?.run()} onClose={() => ask(undefined)} />
@@ -413,8 +469,11 @@ export function Editor({ initial, live, focused, logs, plans, persist, commit, c
 
 type EditorActions = {
   nextInput(): void;
-  toggle(id: string): void; menu(id: string): void; choose(id: string): void;
-  note(id: string, text: string): void; reveal(): void; check(id: string): void; addSet(ex: Exercise): void;
+  toggle(id: string, header: ViewInstance | null): void;
+  menu(picker: Picker, anchor: ViewInstance): void;
+  choose(id: string): void;
+  pick(picker: Picker): void;
+  note(id: string, text: string, names: string[]): void; reveal(): void; check(id: string): void; addSet(ex: Exercise): void;
   value(id: string, setId: string, change: SetEdit | { done: boolean }): void;
   reuse(id: string, setId: string, values: Values): void;
 };
@@ -423,34 +482,74 @@ type RowProps = {
   actions: RefObject<EditorActions>; activeRow: RefObject<ViewInstance | null>;
 };
 
-const ExerciseRow = memo(function ExerciseRow({ ex, j, open, activeId, following, previous, pad, live, past, large, actions, activeRow }:
-  RowProps & { ex: Exercise; j: number; open: boolean; activeId?: string; following?: Following;
+const ExerciseCard = memo(function ExerciseCard({ group, source, expanded, following, previous, pad, padExercise,
+  activeExercise, activeId, ...row }: RowProps & {
+  group: Exercise[]; source: Entry | null; expanded: Set<string>; following: Map<string, Following>;
+  previous: ReturnType<typeof previousByExercise>; pad?: Target; padExercise?: string; activeExercise?: string; activeId?: string;
+}) {
+  const { colors } = useTheme();
+  return <Card style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
+    {group.length > 1 && <View style={[styles.row, { marginTop: space.sm, paddingHorizontal: space.xs }]}>
+      <Icon name="link" size={15} color={colors.accentText} />
+      <Txt tone="accent" variant="smallStrong">슈퍼세트</Txt>
+    </View>}
+    {group.map((ex, j) => <ExerciseRow key={ex.id} ex={ex} j={j} open={expanded.has(ex.id)}
+      sourceLabel={sourceSlot(source, ex.id)?.[0]} following={following.get(ex.id)} previous={previous}
+      pad={padExercise === ex.id ? pad : undefined} activeId={activeExercise === ex.id ? activeId : undefined} {...row} />)}
+  </Card>;
+});
+
+const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, activeId, following, previous, pad, live, past, large, actions, activeRow }:
+  RowProps & { ex: Exercise; sourceLabel?: string; j: number; open: boolean; activeId?: string; following?: Following;
     previous: ReturnType<typeof previousByExercise>; pad?: Target }) {
   const { colors } = useTheme();
+  const anchor = useRef<ViewInstance>(null);
   const last = useMemo(() => previous(ex.name), [previous, ex.name]);
-  return <View key={ex.id}>
+  const { original, text, names } = useMemo(() => {
+    const info = sourceLabel ? exerciseInfo(sourceLabel) : { name: ex.name, note: ex.note };
+    const parsed = parseAlternatives(info.name, info.note);
+    if (sourceLabel && !parsed.names.length) parsed.names = parseAlternatives(info.name, ex.note).names;
+    return { original: info.name, ...parsed };
+  }, [sourceLabel, ex.name, ex.note]);
+  const picker = { id: ex.id, current: ex.name, original, names, sourceLabel };
+  const select = () => actions.current.pick(picker);
+  const toggle = () => actions.current.toggle(ex.id, anchor.current);
+  const count = live ? ex.sets.reduce((n, s) => n + Number(s.done), 0) + '/' + ex.sets.length + ' 완료' : ex.sets.length + ' 세트';
+  const title = <Txt key={String(large)} variant={large ? 'bodyStrong' : 'heading'} numberOfLines={open ? 3 : large ? 2 : 1}>{ex.name}</Txt>;
+  return <View>
     {j > 0 && <Divider />}
-    <View style={styles.row}>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
-        accessibilityLabel={ex.name + (open ? ' 접기' : ' 펼치기')} onPress={() => actions.current.toggle(ex.id)}
-        style={[styles.line, styles.fill, { paddingVertical: 9, gap: 10 }]}>
-        <View style={styles.fill}>
-          <Txt key={String(large)} variant={live && !large ? 'heading' : 'bodyStrong'} numberOfLines={open ? 3 : 1}>{ex.name}</Txt>
-          {live && <Txt variant="smallStrong" tone="muted" tabular style={{ marginTop: 2 }}>
-            {ex.sets.reduce((count, s) => count + Number(s.done), 0)}/{ex.sets.length} 완료
-          </Txt>}
-          {!open && <View style={styles.row}>
-            {!live && <Txt variant="small" tone="muted">{ex.sets.length} 세트</Txt>}
-            {!!ex.note && <Txt variant="small" tone="muted" numberOfLines={1} style={styles.fill}>{live ? '' : '· '}{ex.note}</Txt>}
-          </View>}
-        </View>
-        <Icon name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
+    <View style={[styles.row, { gap: 0, paddingTop: 2 }, large && { flexWrap: 'wrap' }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={live ? ex.name + ' 운동 교체' : ex.name}
+        accessibilityState={live ? undefined : { expanded: open }} onPress={live ? select : toggle}
+        style={[large ? { width: '100%' } : styles.fill, { minHeight: 48, paddingLeft: 4, justifyContent: 'center' }]}>
+        {title}
+        {!large && !open && <Txt tone="muted" tabular variant="small">{count}</Txt>}
       </Pressable>
-      <Action icon="more-vertical" label={ex.name + ' 메뉴'} run={() => actions.current.menu(ex.id)} />
+      {large && <Txt variant="small" tone="muted" tabular style={[styles.fill, { paddingLeft: 4 }]}>{count}</Txt>}
+      {!past && (live || !!names.length) && <Pressable accessibilityRole="button" style={styles.action}
+        accessibilityLabel={ex.name + ' 대체 운동 선택'} onPress={select}>
+        <Icon name="repeat" size={18} color={colors.accentText} />
+      </Pressable>}
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={toggle}
+        accessibilityLabel={ex.name + (open ? ' 접기' : ' 펼치기')} style={styles.action}>
+        <Icon name={open ? 'chevron-up' : 'chevron-down'} size={20} color={colors.textMuted} />
+      </Pressable>
+      <Pressable ref={anchor} collapsable={false} accessibilityRole="button" accessibilityLabel={ex.name + ' 메뉴'}
+        style={styles.action} onPress={() => { if (anchor.current) actions.current.menu(picker, anchor.current); }}>
+        <Icon name="more-vertical" size={20} color={colors.textMuted} />
+      </Pressable>
     </View>
-    {open && <View style={{ paddingBottom: 8 }}>
-      {live ? !!ex.note && <Txt variant="small" tone="muted" style={{ marginBottom: space.sm }}>{ex.note}</Txt> :
-        <Note name={ex.name} value={ex.note ?? ''} change={note => actions.current.note(ex.id, note)} focus={() => actions.current.reveal()} />}
+    {!open && !!text.trim() && <Txt variant="small" tone="muted" numberOfLines={1}
+      style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{text.trim().replace(/\s+/g, ' ')}</Txt>}
+    {open && <View style={{ paddingBottom: 4 }}>
+      {live ? !!text.trim() && <LiveNote text={text.trim()} /> :
+        <Note name={ex.name} value={text} change={value => actions.current.note(ex.id, value, names)} focus={() => actions.current.reveal()} />}
+      {!live && !past && <AlternativeChips name={ex.name} names={names} focus={() => actions.current.reveal()}
+        change={values => actions.current.note(ex.id, text, values)} />}
+      {live && !large && <View style={[styles.row, { gap: 0, paddingVertical: 4 }]}>
+        {['세트', 'kg', '회', '완료'].map((label, i) => <Txt key={label} variant="smallStrong" tone="muted"
+          style={[i === 1 || i === 2 ? styles.fill : { width: 48 }, { textAlign: 'center' }]}>{label}</Txt>)}
+      </View>}
       {ex.sets.map((s, k) => <SetRow key={s.id} s={s} k={k} name={ex.name} id={ex.id}
         auto={s.done ? undefined : following?.get(s.id)} last={previousSet(last, k)} field={pad?.id === s.id ? pad.field : undefined}
         here={s.id === activeId} {...{ live, past, large, actions, activeRow }} />)}
@@ -460,6 +559,20 @@ const ExerciseRow = memo(function ExerciseRow({ ex, j, open, activeId, following
   </View>;
 });
 
+function LiveNote({ text }: { text: string }) {
+  const [expanded, expand] = useState(false);
+  const { colors } = useTheme();
+  const content = <Pressable accessibilityRole="button" accessibilityLabel={expanded ? '비고 접기' : '비고 펼치기'}
+    accessibilityHint={text} accessibilityState={{ expanded }} onPress={() => expand(!expanded)}
+    style={[styles.line, { paddingHorizontal: 4, paddingVertical: 4, alignItems: expanded ? 'flex-start' : 'center' }]}>
+    <View style={expanded && { paddingTop: 3 }}><Icon name="info" size={16} color={colors.textMuted} /></View>
+    <Txt variant="small" tone="muted" numberOfLines={expanded ? undefined : 1}
+      style={[styles.fill, { fontSize: 14, lineHeight: 21 }]}>{expanded ? text : text.replace(/\s+/g, ' ')}</Txt>
+  </Pressable>;
+  return expanded ? <ScrollView nestedScrollEnabled persistentScrollbar keyboardShouldPersistTaps="handled"
+    style={{ maxHeight: 134, marginBottom: 6 }}>{content}</ScrollView> : content;
+}
+
 const SetRow = memo(function SetRow({ id, name, k, s, auto, last, field, here, live, past, large, actions, activeRow }:
   RowProps & { id: string; name: string; k: number; s: Lift; here: boolean; auto?: AutoFields; last?: PreviousSet; field?: Field }) {
   const { colors } = useTheme();
@@ -468,41 +581,40 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last, field, here, l
   const value = last && weight(last[0]) + ' × ' + (last[1] || '–') + '회';
   const chip = live && here;
   const hint = last && (chip ? '최근 사용 ' : '지난번 ') + value;
-  const input = (kind: 'kg' | 'reps') => <View style={[styles.row, !large && styles.fill]}>
+  const input = (kind: 'kg' | 'reps') => <View style={[styles.row, !large && styles.fill, { paddingHorizontal: 2 }]}>
     <View style={styles.fill}>
       <NumberInput id={s.id} field={kind} live={live} label={label + (kind === 'kg' ? ' 무게 kg' : ' 횟수')}
-        value={s[kind]} focus={choose} active={field === kind} muted={auto?.[kind]} readOnly={!past && s.done}
+        value={s[kind]} focus={choose} active={field === kind} muted={!!auto?.[kind]} readOnly={!past && s.done}
         change={text => actions.current.value(id, s.id, { field: kind, value: text })} />
     </View>
-    <Txt variant="metaStrong" tone="muted" style={large && { width: 38 }}>{kind === 'kg' ? 'KG' : '회'}</Txt>
+    {(!live || large) && <Txt variant="metaStrong" tone="muted" style={large && { width: 38 }}>{kind === 'kg' ? 'kg' : '회'}</Txt>}
   </View>;
   return <View ref={(live ? here : !!field) ? activeRow : undefined} collapsable={false}
-    style={live ? { paddingVertical: space.sm, paddingLeft: space.xs, paddingRight: space.sm,
-      marginVertical: space.xs, borderRadius: radius.lg, backgroundColor: here ? colors.accentSoft : colors.surfaceMuted } :
-      { paddingVertical: space.xs }}>
-    {here && <View style={{ position: 'absolute', left: 0, top: large ? 54 : 15, width: 3, height: 32,
+    style={{ paddingVertical: 2, borderTopWidth: here ? 0 : StyleSheet.hairlineWidth, borderColor: colors.border,
+      backgroundColor: here ? colors.accentSoft : colors.surface, borderRadius: here ? radius.md : 0 }}>
+    {here && <View style={{ position: 'absolute', left: 0, top: 7, bottom: 7, width: 3,
       borderRadius: radius.pill, backgroundColor: colors.accent }} />}
     <View style={[styles.row, { gap: 0 }]}>
-      {(live || past) && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: s.done }}
-        accessibilityLabel={label + ' 완료'} style={styles.action}
-        onPress={() => live ? actions.current.check(s.id) : actions.current.value(id, s.id, { done: !s.done })}>
-        <SelectBox selected={s.done} size={24} />
-      </Pressable>}
       <Pressable disabled={!live || s.done} accessibilityRole={live ? 'button' : undefined}
-        accessibilityLabel={label + (live && !s.done ? ' 선택' : '')} onPress={choose}
-        style={[styles.action, { minWidth: 30, maxWidth: 46, paddingLeft: 0, paddingRight: 6 }]}>
+        accessibilityState={live ? { selected: here } : undefined}
+        accessibilityLabel={label + (live && !s.done ? ' 선택' : '')} onPress={choose} style={styles.action}>
         <Txt variant="bodyStrong" tabular numberOfLines={1} adjustsFontSizeToFit tone={here ? 'accent' : 'muted'}>{k + 1}</Txt>
       </Pressable>
-      <View style={[styles.fill, large ? styles.stack : styles.row, { gap: space.sm }]}>
+      <View style={[styles.fill, large ? styles.stack : styles.row, { gap: live ? 0 : 4 }]}>
         {input('kg')}
         {input('reps')}
       </View>
+      {(live || past) && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: s.done }}
+        accessibilityLabel={label + ' 완료'} style={styles.action}
+        onPress={() => live ? actions.current.check(s.id) : actions.current.value(id, s.id, { done: !s.done })}>
+        <Icon name={s.done ? 'check-square' : 'square'} size={22} color={s.done || here ? colors.accentText : colors.control} />
+      </Pressable>}
     </View>
-    {!past && (!live || last) && (last && !s.done ?
+    {!past && last && (!s.done ?
       <Pressable accessibilityRole="button" accessibilityLabel={label + ' ' + hint + ' 적용'}
         onPress={() => actions.current.reuse(id, s.id, { kg: last[0], reps: last[1] })}
-        style={({ pressed }) => [styles.row, { alignSelf: 'center', maxWidth: '100%', opacity: pressed ? 0.6 : 1 },
-          chip && { gap: space.sm, paddingTop: space.xs }]}>
+        style={({ pressed }) => [styles.row, { alignSelf: 'center', justifyContent: 'center', minHeight: 48, maxWidth: '100%', opacity: pressed ? 0.6 : 1 },
+          chip && { gap: space.sm }]}>
         {chip ? <>
           {!large && <Txt variant="small" tone="muted">최근 사용</Txt>}
           <View style={[styles.row, { flexShrink: 1, borderRadius: radius.pill, backgroundColor: colors.surface,
@@ -513,8 +625,7 @@ const SetRow = memo(function SetRow({ id, name, k, s, auto, last, field, here, l
           </View>
         </> : <Txt variant="small" tone="muted" tabular style={styles.hint} numberOfLines={1} adjustsFontSizeToFit>{hint}</Txt>}
       </Pressable> :
-      <Txt variant="small" tone="muted" tabular style={styles.hint} numberOfLines={1} adjustsFontSizeToFit
-        aria-hidden={!last}>{hint ?? '\u00a0'}</Txt>)}
+      <Txt variant="small" tone="muted" tabular style={styles.hint} numberOfLines={1} adjustsFontSizeToFit>{hint}</Txt>)}
   </View>;
 });
 

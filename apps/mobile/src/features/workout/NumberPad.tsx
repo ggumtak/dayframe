@@ -82,9 +82,11 @@ export function NumberInput({ id, field, label, value, change, focus, active, mu
       const next = field === 'kg' ? raw.replace(',', '.') : raw;
       if (validNumber(field, next)) change(next);
     }}
+    accessibilityHint={value && muted ? '자동 입력' : undefined}
     placeholder={field === 'kg' ? '맨몸' : '–'} placeholderTextColor={colors.textFaint}
-    style={[sheet.input, Platform.OS === 'web' && { outlineWidth: 0 }, { backgroundColor: live ? colors.surface : colors.surfaceMuted,
-      color: muted || readOnly ? colors.textMuted : colors.text, borderColor: active ? colors.accent : 'transparent' }]} />;
+    style={[sheet.input, !value ? type.small : muted ? { ...type.bodyStrong, fontSize: 17, fontWeight: '500' } : type.heading,
+      Platform.OS === 'web' && { outlineWidth: 0 }, { backgroundColor: live ? 'transparent' : colors.surfaceMuted,
+      color: muted ? colors.textMuted : colors.text, borderColor: active ? colors.accent : 'transparent' }]} />;
 }
 
 const rows = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['.', '0', '00']];
@@ -97,7 +99,7 @@ export const NumberPad = memo(function NumberPad({ field, scale, next, hide }: {
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const pad = useContext(PadContext);
-  const keyHeight = height < 700 ? 44 : 50;
+  const keyHeight = height < 700 ? 48 : 50;
   function key(k: string) {
     const disabled = k === '.' && field !== 'kg';
     const primary = k === 'next';
@@ -127,7 +129,7 @@ export const NumberPad = memo(function NumberPad({ field, scale, next, hide }: {
 });
 
 const sheet = StyleSheet.create({
-  input: { ...type.heading, textAlign: 'center', minHeight: 46, paddingVertical: space.xs, paddingHorizontal: 2,
+  input: { textAlign: 'center', minHeight: 48, paddingVertical: space.xs, paddingHorizontal: 2,
     fontVariant: ['tabular-nums'], borderWidth: 1.5, borderRadius: radius.md },
   pad: { flexDirection: 'row', paddingVertical: space.sm, gap: 6, borderTopWidth: StyleSheet.hairlineWidth },
   key: { justifyContent: 'center', alignItems: 'center', borderRadius: radius.md },

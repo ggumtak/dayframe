@@ -95,10 +95,17 @@ async function settle(page, inflight) {
 async function runStep(page, step) {
   const visible = (locator) => locator.filter({ visible: true }).first();
   if (step.viewport) return page.setViewportSize(step.viewport);
+  if (step.rejectText !== undefined) {
+    const leaked = await page.evaluate((text) => document.body.innerText.includes(text)
+      || [...document.querySelectorAll('input, textarea, [aria-label]')].some(el =>
+        el.value?.includes(text) || el.getAttribute('aria-label')?.includes(text)), step.rejectText);
+    if (leaked) throw new Error('Unexpected text on screen');
+    return;
+  }
   if (step.expectText !== undefined) return visible(page.getByText(step.expectText, { exact: true })).waitFor({ timeout: 3000 });
   if (step.click?.text !== undefined) return visible(page.getByText(step.click.text)).click({ timeout: 5000 });
   if (step.click?.label !== undefined) {
-    return visible(page.locator(`[aria-label="${step.click.label.replaceAll('"', '\\"')}"]`)).click({ timeout: 5000 });
+    return visible(page.locator(`[aria-label="${step.click.label.replaceAll('"', '\\"')}"]`)).click({ timeout: 5000, position: step.click.position });
   }
   if (step.press !== undefined) return page.keyboard.press(step.press);
   if (step.hold?.text !== undefined || step.hold?.label !== undefined) {

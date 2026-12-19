@@ -11,7 +11,7 @@ export const styles = StyleSheet.create({
   fill: { flex: 1, minWidth: 0 },
   stack: { gap: 8 },
   pad: { padding: CARD_INSET, gap: CARD_GAP, paddingBottom: 36 },
-  action: { minWidth: 44, minHeight: 44, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
+  action: { minWidth: 48, minHeight: 48, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
   input: { ...type.heading, minHeight: 50, paddingHorizontal: 8, paddingVertical: 6, borderRadius: radius.md },
   hint: { textAlign: 'center', paddingVertical: 7 },
   line: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 6 },
@@ -41,10 +41,10 @@ export function Note({ name, value, change, focus }: {
   name: string; value: string; change: (v: string) => void; focus: () => void;
 }) {
   const { colors } = useTheme();
-  return <View style={{ flexDirection: 'row', paddingHorizontal: 6, gap: 8, minHeight: 44 }}>
+  return <View style={{ flexDirection: 'row', paddingHorizontal: 6, gap: 8, minHeight: 48 }}>
     {!!value && <Txt variant="body" tone="muted" style={{ paddingTop: 10 }}>비고</Txt>}
     <TextInput accessibilityLabel={name + ' 비고'} multiline value={value} onFocus={focus} onChangeText={change}
-      placeholder="비고" placeholderTextColor={colors.textFaint} numberOfLines={Platform.OS === 'web' && !value ? 1 : undefined}
+      placeholder="비고" placeholderTextColor={colors.textFaint} numberOfLines={Platform.OS === 'web' ? (value ? 4 : 1) : undefined}
       style={[styles.fill, type.body, { paddingVertical: 10, paddingHorizontal: 0, textAlignVertical: 'top', maxHeight: 150, color: colors.text }]} />
   </View>;
 }

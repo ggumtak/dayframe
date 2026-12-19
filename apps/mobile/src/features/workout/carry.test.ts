@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { addedSet, applyRestToAll, carry, type Following, reuseValues, type SetEdit } from './carry.ts';
+import { addedSet, applyRestToAll, carry, type Following, initialFollowing, reuseValues, type SetEdit } from './carry.ts';
 import { archive, lift, openDraft, replaceExercise, type Lift } from './model.ts';
 import { liveKey, liveOf, readWorkout, routinesKey, saveLive, workoutPages } from './state.ts';
 
@@ -80,7 +80,7 @@ test('added copies follow, previous workout values and explicit rest timers (inc
 
 test('same-name superset partners and other blocks retain identity, v1 reload forgets following', () => {
   const d = openDraft(null, true, []);
-  const ex = { id: 'a', name: '스쿼트', sets: [blank(), blank()] };
+  const ex = { id: 'a', name: '구름 펴기', sets: [blank(), blank()] };
   const partner = { ...ex, id: 'b', sets: [blank(), blank()] };
   d.blocks = [[ex, partner], [{ ...ex, id: 'c', sets: [blank()] }]];
   const { sets } = edit(ex, 0, kg('20'));
@@ -116,4 +116,20 @@ test('missing targets and long exercises are safe', () => {
   const sets = Array.from({ length: 100_000 }, (_, i) => ({ ...blank(), id: String(i) }));
   assert.equal(carry(sets, undefined, 'missing', kg('1')).sets, sets);
   assert.equal(edit({ sets }, 0, reps('0')).sets.at(-1)?.reps, '0');
+});
+
+test('live history and target prefills are muted but protected until claimed independently', () => {
+  const draft = openDraft({ id: 'sky', name: '밤하늘', start: 0, end: 0,
+    blocks: [[['새벽별', [['', '', 60, false], ['12', '8', 60, false]]]]] }, true, []);
+  const ex = draft.blocks[0][0];
+  const second = ex.sets[1];
+  second.last = { kg: '20', reps: '' };
+  second.kg = '20';
+  const following = initialFollowing(draft, true).get(ex.id);
+  assert.deepEqual(following?.get(second.id), { kg: 'prefill', reps: 'prefill' });
+  const first = edit({ sets: ex.sets, following }, 0, kg('25'));
+  assert.equal(first.sets[1], second);
+  const claimed = edit(first, 1, kg('20'));
+  assert.deepEqual(claimed.following?.get(second.id), { kg: false, reps: 'prefill' });
+  assert.equal(initialFollowing(draft, false).size, 0);
 });

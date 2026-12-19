@@ -545,7 +545,8 @@ export const tools: Tool[] = [
   },
   {
     name: "get_workout_routines", title: "Read 운동 루틴", annotations: read,
-    description: "Read the user's split routines in rotation order, current revision and previous MCP snapshot. Each block is one exercise or a superset. Excludes workout history and live sessions.",
+    description: "Read the user's split routines in rotation order, current revision and previous MCP snapshot. Each block is one exercise or a superset. Excludes workout history and live sessions. "
+      + "The last line of an exercise note may list approved alternatives as 대체: 가짜 운동 A, 가짜 운동 B.",
     inputSchema: object(),
     async run(api, args) {
       if (Object.keys(args).length) throw new ToolFailure("get_workout_routines takes no arguments.");
@@ -556,6 +557,7 @@ export const tools: Tool[] = [
     name: "set_workout_routines", title: "Save 운동 루틴", annotations: write,
     description: "Read first. Supply the current revision and the complete ordered routines. Reuse IDs for edits, omit IDs for new routines. "
       + "Omitted routines are removed. [] clears all. Preserve names, notes (비고), sets and superset groups. "
+      + "Write approved alternatives on the last line of the exercise note as 대체: 가짜 운동 A, 가짜 운동 B (up to 12 comma-separated names of at most 60 characters each). "
       + "To undo, review previous and any intervening phone edits, then supply the current revision and restore_previous: true instead of routines.",
     inputSchema: workoutSchema,
     async run(api, args) {

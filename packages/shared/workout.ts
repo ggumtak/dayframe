@@ -49,10 +49,12 @@ export function lift(target?: Values & { seconds: number }, last?: SavedSet): Li
 }
 
 export function openDraft(source: Entry | null, live: boolean, history: Entry[], now = Date.now()): Draft {
-  const blocks = source?.blocks.map(group => group.map(([label, rows]) => {
+  const blocks = source?.blocks.map((group, i) => group.map(([label, rows], j) => {
     const info = exerciseInfo(label);
     const last = live ? previous(history, info.name) : [];
-    return { id: uid(), ...info, sets: rows.map(([kg, reps, seconds, done], i) => ({
+    // The existing opaque live id links back to this slot after sorting or regrouping.
+    const id = live ? uid() + '/slot/' + i + '/' + j : uid();
+    return { id, ...info, sets: rows.map(([kg, reps, seconds, done], i) => ({
       ...lift({ kg, reps, seconds }, last[i]), done: !live && done,
     })) };
   })) ?? [];
