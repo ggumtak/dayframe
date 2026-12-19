@@ -13,6 +13,7 @@ import { COMPLETION_EFFECTS } from '../settings/prefs.ts';
 import { LIST_COLORS, type ListColorId } from '../tasks/listColors.ts';
 import { canFollowTask, type TaskLink } from '../tasks/taskChain.ts';
 import { parseWorkspaceOperation, type Workspace, WORKSPACE_KINDS, type WorkspaceOperation } from './workspaceCommands.ts';
+import { programParams } from './programWriting.ts';
 import { formatHHMM, parseHHMM, parseIsoDate } from './time.ts';
 
 /** A JSON schema for the request plus the check that turns an untyped reply into `T`, or null when unusable. */
@@ -305,6 +306,7 @@ export const AI_SETTING_KEYS = [
 export type AiSettingKey = typeof AI_SETTING_KEYS[number];
 
 export const COMMAND_PARAM_KEYS = [
+  ...programParams,
   'title',
   'parent_task_id',
   'date',
@@ -1603,6 +1605,13 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
   for (const item of raw.actions) {
     if (!isRecord(item) || !isCommandKind(item.kind)) continue;
     const { kind } = item;
+    // Never copy an attached program into an unrelated action or its history.
+    if (context.workspace?.attachment?.program && (kind !== 'set_workout_program' || raw.actions.length !== 1)) continue;
+    if (kind === 'set_workout_program' && (!Array.isArray(item.params) ||
+      Object.keys(item).some(k => !['kind', 'target_id', 'params'].includes(k)) ||
+      item.params.some(p => !isRecord(p) || typeof p.value !== 'string' || !p.value.trim()
+        || Object.keys(p).some(k => k !== 'key' && k !== 'value')) ||
+      new Set(item.params.map(p => p.key)).size !== item.params.length)) continue;
     const input = extractActionInput(item);
     const getRaw = (key: CommandParamKey) => input.scalars.get(key);
     const base = emptyCommandAction(kind);

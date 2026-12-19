@@ -13,6 +13,7 @@ import { appGuide, guideMatches, guideRoute, screenTitle } from './appGuide.ts';
 import { buildDeleteConfirmCopy, isDeleteAction } from './commandMeta.ts';
 import { parseCommandReply } from './schemas.ts';
 import { applyWorkoutEdit, workoutAttachment } from './workoutWriting.ts';
+import { programAttachment } from './programWriting.ts';
 import { createDirectoryReader, attachmentExcerpt, type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
 
 const today = Temporal.PlainDate.from('2026-12-12');
@@ -142,6 +143,8 @@ test('the assistant can open 우정잉 일기, but the source is only a screen I
 
 test('every workspace action produces an identified preview and none can auto-apply', () => {
   const cases: Record<WorkspaceKind, [string, Record<string, string>?, Workspace?]> = {
+    set_workout_program: [date, { workout_action: 'readiness', overall: '7' }, { ...workspace,
+      attachment: programAttachment({ workouts: book, programs: new Map() }, 'paper-owner', date, 'UTC', 0, 'monday') }],
     set_weekly_memo: [date, { diary_content: 'A' }, { ...workspace, attachment: { area: '주간 메모', date, record: null, revision: 0 } }],
     set_workout_memo: ['memo-0', { diary_content: '세 번째 별이 선명했다', date }, attached],
     set_workout_tip: ['tip-0', { diary_content: '종이 끝을 맞추기' }, attached],

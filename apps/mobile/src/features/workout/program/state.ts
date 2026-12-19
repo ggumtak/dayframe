@@ -1,4 +1,5 @@
 import { equalData } from '../../../../../../packages/shared/dayChanges.ts';
+import { matchRegular } from '../../../../../../packages/shared/workoutActions.ts';
 import { archive, type Entry, exerciseInfo } from '../../../../../../packages/shared/workout.ts';
 import {
   bytesOf, dayKey, encodeProgramDraft, groupsKey, indexKey, type Item, logKey, maxKey, type OneRM, type ProgramDraft,
@@ -45,10 +46,15 @@ function logKeys(book: ProgramBook, start: number, regular: boolean) {
   const prefix = logKey(start, 0, regular).slice(0, -1);
   return [...book.keys()].filter(k => k.startsWith(prefix)).sort((a, b) => +a.slice(prefix.length) - +b.slice(prefix.length));
 }
+const originalExtra = new WeakMap<SessionExtra, SessionExtra>();
 export function extraFor(book: ProgramBook, entry: Entry) {
   for (const key of logKeys(book, entry.start, true)) {
-    const extra = visible(records<SessionExtra>(book, key)).find(row => row.id === entry.id && equalData(row.basis, entry));
-    if (extra) return extra;
+    const extra = visible(records<SessionExtra>(book, key)).find(row => row.id === entry.id);
+    if (extra) {
+      const match = matchRegular(extra, entry);
+      if (match && match !== extra) originalExtra.set(match, extra);
+      return match;
+    }
   }
 }
 
@@ -92,7 +98,10 @@ export function saveSession(book: ProgramBook, value: SessionLog | SessionExtra 
   const regular = 'basis' in ref;
   const keys = logKeys(book, ref.start, regular);
   const existing = keys.find(key => records(book, key).rows.some(row => row.id === ref.id));
-  if (existing) return edit(book, existing, value, before);
+  // A memo-only v1 rebind is a view. Compare against the exact original
+  // metadata that was opened, including its old memo, on the next write.
+  if (existing) return edit(book, existing, value,
+    before && 'basis' in before ? originalExtra.get(before) ?? before : before);
   if (before) throw new ProgramError('changed');
   // Leave room for offline concurrent additions and future annotations.
   const last = keys.at(-1);
