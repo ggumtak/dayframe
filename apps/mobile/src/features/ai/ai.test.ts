@@ -1277,25 +1277,25 @@ test('commandMeta classifies delete actions, covers every label, and formats det
   assert.match(listCopy.title, /#업무/);
   assert.match(listCopy.message, /할 일 5개/);
   assert.match(listCopy.message, /섹션 2개/);
-  assert.match(listCopy.message, /되돌릴 수 없습니다/);
+  assert.match(listCopy.message, /되돌릴 수 없어요./);
   assert.equal(listCopy.confirmLabel, '삭제');
 
   const habitCopy = buildDeleteConfirmCopy([makeAction('delete_habit', { habitId: 'h1' })], lookup);
   assert.match(habitCopy.title, /아침 운동/);
   assert.match(habitCopy.message, /모든 기록/);
-  assert.match(habitCopy.message, /되돌릴 수 없습니다/);
+  assert.match(habitCopy.message, /되돌릴 수 없어요./);
 
   const sectionCopy = buildDeleteConfirmCopy([makeAction('delete_section', { sectionId: 's1' })], lookup);
   assert.match(sectionCopy.message, /할 일은 목록에 남고/);
-  assert.match(sectionCopy.message, /되돌릴 수 없습니다/);
+  assert.match(sectionCopy.message, /되돌릴 수 없어요./);
 
   const tagCopy = buildDeleteConfirmCopy([makeAction('delete_tag', { tagId: 'tag1' })], lookup);
   assert.match(tagCopy.message, /모든 할 일에서 빠지며/);
-  assert.match(tagCopy.message, /되돌릴 수 없습니다/);
+  assert.match(tagCopy.message, /되돌릴 수 없어요./);
 
   const rotationCopy = buildDeleteConfirmCopy([makeAction('delete_rotation', { rotationId: 'rot1' })], lookup);
   assert.match(rotationCopy.title, /일본어·독서 교차/);
-  assert.match(rotationCopy.message, /‘일본어·독서 교차’ 교차 뽀모도로 그룹이 삭제됩니다/);
+  assert.match(rotationCopy.message, /‘일본어·독서 교차’ 교차 뽀모도로 그룹이 삭제돼요/);
   assert.equal(rotationCopy.confirmLabel, '삭제');
 
   const taskWithSubs = buildDeleteConfirmCopy([makeAction('delete_task', { taskId: 't1' })], lookup);
@@ -1313,8 +1313,8 @@ test('commandMeta classifies delete actions, covers every label, and formats det
   assert.match(mixed.title, /2개 삭제/);
   assert.match(mixed.items![0], /#업무.*할 일 5개.*섹션 2개/);
   assert.match(mixed.items![1], /아침 운동.*모든 기록/);
-  assert.match(mixed.message, /되돌릴 수 없습니다/);
-  assert.doesNotMatch(mixed.items!.join(''), /되돌릴 수 없습니다/);
+  assert.match(mixed.message, /되돌릴 수 없어요./);
+  assert.doesNotMatch(mixed.items!.join(''), /되돌릴 수 없어요./);
   assert.match(mixed.message, /그 외 변경 2건/);
   assert.equal(mixed.confirmLabel, '삭제하고 적용');
 });
@@ -1326,7 +1326,7 @@ test('large habit confirmations preserve every name and state the shared warning
     const copy = buildDeleteConfirmCopy(actions, { habitName });
     assert.equal(copy.confirmLabel, count + '개 삭제');
     assert.deepEqual(copy.items, actions.map(action => '습관 ‘' + habitName(action.habitId!) + '’'));
-    assert.equal(copy.message, '모든 기록이 사라지며 되돌릴 수 없습니다');
+    assert.equal(copy.message, '모든 기록이 사라지며 되돌릴 수 없어요.');
   }
 });
 
@@ -1336,7 +1336,7 @@ test('completed tasks share one warning without dropping different subtask count
     completedTask: () => true, taskTitle: id => id, taskSubtaskCount: id => id === 'a' ? 0 : 3,
   });
   assert.deepEqual(copy.items, ['할 일 ‘a’', '할 일 ‘b’ — 하위 작업 3개도 함께 삭제됩니다']);
-  assert.match(copy.message, /완료 기록 삭제는 되돌릴 수 없습니다/);
+  assert.match(copy.message, /완료 기록 삭제는 되돌릴 수 없어요./);
   assert.match(copy.message, /그 외 변경 1건/);
   assert.match(copy.message, /다른 변경도 실행 취소/);
   assert.equal(copy.confirmLabel, '삭제하고 적용');
@@ -1348,8 +1348,8 @@ test('list deletion shares only identical impacts', () => {
   assert.deepEqual(same.items, ['목록 #a', '목록 #b']);
   assert.match(same.message, /할 일 2개/);
   const different = buildDeleteConfirmCopy(actions, { listName: id => id, listTaskCount: id => id === 'b' ? 1 : 0 });
-  assert.deepEqual(different.items, ['목록 #a', '목록 #b — 할 일 1개가 함께 삭제됩니다']);
-  assert.equal(different.message, '되돌릴 수 없습니다');
+  assert.deepEqual(different.items, ['목록 #a', '목록 #b — 할 일 1개가 함께 삭제돼요']);
+  assert.equal(different.message, '되돌릴 수 없어요.');
 });
 
 // ---------------------------------------------------------------------------------------------- prompts
