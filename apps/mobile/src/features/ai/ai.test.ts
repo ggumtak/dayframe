@@ -1310,10 +1310,45 @@ test('commandMeta classifies delete actions, covers every label, and formats det
     makeAction('set_day_kind', { dayKind: 'rest' }),
   ], lookup);
   assert.match(mixed.title, /2개 삭제/);
-  assert.match(mixed.message, /#업무/);
-  assert.match(mixed.message, /아침 운동/);
+  assert.match(mixed.items![0], /#업무.*할 일 5개.*섹션 2개/);
+  assert.match(mixed.items![1], /아침 운동.*모든 기록/);
+  assert.match(mixed.message, /되돌릴 수 없습니다/);
+  assert.doesNotMatch(mixed.items!.join(''), /되돌릴 수 없습니다/);
   assert.match(mixed.message, /그 외 변경 2건/);
   assert.equal(mixed.confirmLabel, '삭제하고 적용');
+});
+
+test('large habit confirmations preserve every name and state the shared warning once', () => {
+  for (const count of [4, 5, 36, 300, 500]) {
+    const actions = Array.from({ length: count }, (_, index) => makeAction('delete_habit', { habitId: String(index) }));
+    const habitName = (id: string) => '운동 — 아침\n• ' + id;
+    const copy = buildDeleteConfirmCopy(actions, { habitName });
+    assert.equal(copy.confirmLabel, count + '개 삭제');
+    assert.deepEqual(copy.items, actions.map(action => '습관 ‘' + habitName(action.habitId!) + '’'));
+    assert.equal(copy.message, '모든 기록이 사라지며 되돌릴 수 없습니다');
+  }
+});
+
+test('completed tasks share one warning without dropping different subtask counts or related changes', () => {
+  const actions = ['a', 'b'].map(taskId => makeAction('delete_task', { taskId }));
+  const copy = buildDeleteConfirmCopy([...actions, makeAction('add_task')], {
+    completedTask: () => true, taskTitle: id => id, taskSubtaskCount: id => id === 'a' ? 0 : 3,
+  });
+  assert.deepEqual(copy.items, ['할 일 ‘a’', '할 일 ‘b’ — 하위 작업 3개도 함께 삭제됩니다']);
+  assert.match(copy.message, /완료 기록 삭제는 되돌릴 수 없습니다/);
+  assert.match(copy.message, /그 외 변경 1건/);
+  assert.match(copy.message, /다른 변경도 실행 취소/);
+  assert.equal(copy.confirmLabel, '삭제하고 적용');
+});
+
+test('list deletion shares only identical impacts', () => {
+  const actions = ['a', 'b'].map(projectId => makeAction('delete_list', { projectId }));
+  const same = buildDeleteConfirmCopy(actions, { listName: id => id, listTaskCount: () => 2 });
+  assert.deepEqual(same.items, ['목록 #a', '목록 #b']);
+  assert.match(same.message, /할 일 2개/);
+  const different = buildDeleteConfirmCopy(actions, { listName: id => id, listTaskCount: id => id === 'b' ? 1 : 0 });
+  assert.deepEqual(different.items, ['목록 #a', '목록 #b — 할 일 1개가 함께 삭제됩니다']);
+  assert.equal(different.message, '되돌릴 수 없습니다');
 });
 
 // ---------------------------------------------------------------------------------------------- prompts

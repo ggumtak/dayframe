@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { confirmCopy } from '@/components/confirmCopy';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Chip, Divider, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
 import { requireHabitHistory, useHabitActions } from '@/data/habits';
@@ -864,7 +865,8 @@ export function HabitBatchBar({
       <ConfirmSheet
         visible={confirmDelete}
         title={`선택한 습관 ${count}개를 삭제할까요?`}
-        message="기록이 모두 사라지며 되돌릴 수 없습니다."
+        message={confirmCopy.habitWarning}
+        items={confirmDelete ? selected.map(habit => habit.name) : undefined}
         onConfirm={confirmBatchDelete}
         onClose={() => setConfirmDelete(false)}
       />

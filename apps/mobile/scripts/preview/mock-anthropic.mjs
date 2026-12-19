@@ -231,6 +231,10 @@ function command(user) {
   }
 
   if (/삭제|지워|없애/.test(requestText)) {
+    if (requestText === '습관 36개 삭제해줘') {
+      return { intent: 'suggest', reply: '삭제할 습관을 확인해 주세요.',
+        actions: habits.slice(0, 36).map(habit => commandAction('delete_habit', habit.id)) };
+    }
     const matchedHabit = habits.find((habit) => habit.name && requestText.includes(habit.name))
       ?? (/습관/.test(requestText) ? habits[0] : null);
     if (matchedHabit?.id) {
