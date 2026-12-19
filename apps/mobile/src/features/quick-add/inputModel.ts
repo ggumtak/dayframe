@@ -37,6 +37,8 @@ export interface LineContext {
   /** Line 1 is the parent task; the lines after it are kept untouched. */
   checklistMode: boolean;
   shownDate?: string;
+  /** Recognition is off: the line is edited exactly as typed. */
+  plainText?: boolean;
 }
 
 const multiLine = (text: string) => text.includes('\n') && parseChecklistEntries(text).length >= 2;
@@ -61,7 +63,8 @@ export function editAnalysisLine(
     const tail = split >= 0 ? text.slice(split) : '';
     let line = head;
     let tokens: TaskToken[] = [];
-    try {
+    // With recognition off the line is edited exactly as typed, with nothing recognized (as before).
+    if (!context.plainText) try {
       const analysis = analyzeTask({ text: head, timezone: context.timezone }, {
         draft: true, shownDate: context.shownDate, literalTokens: state.literalTokens,
       });

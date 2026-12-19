@@ -146,3 +146,14 @@ test('checklist first line and multiline bulk edits use the current lines', () =
   const gone = editAnalysisLine({ text: '오늘', literalTokens: [] }, single, (line, tokens) => removeTokens(line, tokens, schedule));
   assert.deepEqual(gone, resetInput(''));
 });
+
+test('with recognition off an explicit edit sees the line as typed and no tokens', () => {
+  const seen: { line: string; count: number }[] = [];
+  const state = changeInput({ text: '', literalTokens: [] }, '오늘 회의');
+  const next = editAnalysisLine(state, { timezone: 'Asia/Seoul', checklistMode: false, plainText: true }, (line, tokens) => {
+    seen.push({ line, count: tokens.length });
+    return `${line} 내일`;
+  });
+  assert.deepEqual(seen, [{ line: '오늘 회의', count: 0 }]);
+  assert.equal(next.text, '오늘 회의 내일');
+});

@@ -622,7 +622,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   /** Explicit edits re-analyze the text as it is when the update runs, never tokens from an earlier render. */
   const updateAnalysisLine = (updater: (line: string, lineTokens: TaskToken[]) => string) => {
     setCursor(null);
-    const context = { timezone, checklistMode, shownDate: defaults.dueDate };
+    const context = { timezone, checklistMode, shownDate: defaults.dueDate, plainText };
     setInputState((current) => editAnalysisLine(current, context, updater));
   };
 
@@ -1043,7 +1043,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         if (probe.tokens.some((token) => token.kind === 'date')) setUndated(false);
         if (probe.tokens.some((token) => token.kind === 'project')) setClearedDefaultProject(false);
         // The line is edited in the parser's NFC coordinates, so the native (possibly NFD) cursor is converted to match.
-        const lineCursor = !checklistMode && !isMultiLine && cursor !== null ? text.slice(0, cursor).normalize('NFC').length : undefined;
+        const lineCursor = !checklistMode && !isMultiLine && cursor !== null ? (plainText ? cursor : text.slice(0, cursor).normalize('NFC').length) : undefined;
         updateAnalysisLine((current, lineTokens) => isMultiLine && !checklistMode && probe.tokens.some((t) => t.kind === 'date') && hasAnchoredDate(lineTokens)
           ? current : applyPresetTokens(current, trimmed, lineTokens, probe.tokens, lineCursor));
         input.current?.focus();
@@ -1053,7 +1053,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       if (firstKind === 'date' || firstKind === 'time' || firstKind === 'duration' || firstKind === 'recurrence') {
         if (firstKind === 'date') setUndated(false);
         // The line is edited in the parser's NFC coordinates, so the native (possibly NFD) cursor is converted to match.
-        const lineCursor = !checklistMode && !isMultiLine && cursor !== null ? text.slice(0, cursor).normalize('NFC').length : undefined;
+        const lineCursor = !checklistMode && !isMultiLine && cursor !== null ? (plainText ? cursor : text.slice(0, cursor).normalize('NFC').length) : undefined;
         updateAnalysisLine((current, lineTokens) => isMultiLine && !checklistMode && firstKind === 'date' && hasAnchoredDate(lineTokens)
           ? current : applyScheduleWord(current, trimmed, firstKind, lineTokens, lineCursor));
         input.current?.focus();
