@@ -57,7 +57,7 @@ test('only the chosen day is materialised and timed reps are separate from rest 
   assert.equal(live.draft.source, null);
   assert.equal(live.draft.blocks.length, 2);
   assert.deepEqual(dayRef(plan()), firstDay());
-  assert.deepEqual(live.exercises[0].groups.map(groupLabel), ['워밍업 1×8', '탑 1×5 @8', '백오프 3×8~12 @7.5']);
+  assert.deepEqual(live.exercises[0].groups.map(groupLabel), ['워밍업 1×8', '탑세트 1×5 @8', '백오프 3×8~12 @7.5']);
   const timed = live.draft.blocks[1][0].sets[0];
   assert.equal(timed.reps, '30');
   live.draft = mark(live.draft, timed.id, now);

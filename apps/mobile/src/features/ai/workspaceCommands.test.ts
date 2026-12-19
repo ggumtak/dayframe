@@ -60,13 +60,16 @@ test('record proposals show all proposed writing before applying it', () => {
 });
 
 test('screen finder and AI use the actual tab order, visibility and registered screens', () => {
-  const guide = appGuide({ ...tabs, order: ['focus', 'habits', 'diary', 'inbox', 'upcoming', 'growth', 'skin', 'workout'] }, true);
+  const guide = appGuide({ ...tabs, order: ['focus', 'habits', 'diary', 'inbox', 'upcoming', 'growth', 'workout'] }, true);
   assert.deepEqual(guide.slice(0, 5).map(s => s.id), ['index', 'focus', 'habits', 'inbox', 'upcoming']);
   assert.equal(guide[5].id, 'growth');
-  assert.equal(guide[7].id, 'workout');
-  assert.match(guide[8].location, /숨긴/);
+  assert.equal(guide[6].id, 'workout');
+  assert.match(guide[7].location, /숨긴/);
   assert.ok(guideMatches(guide, '앱 업 데 이 트').some(s => s.id === 'settings.appUpdate'));
   assert.ok(!appGuide(tabs, false).some(s => s.id === 'settings.focusBlock'));
+  const skin = guideMatches(guide, 'skincare').find(s => s.id === 'skin')!;
+  assert.equal(skin.location, '습관 → 피부');
+  assert.match(guideRoute(skin, date), /^\/habits\?section=skin&at=/);
   assert.equal(guide.length, new Set(guide.map(s => s.id)).size);
   for (const item of guide) {
     const path = item.route.split('?')[0];
@@ -100,6 +103,13 @@ test('기록 guide destinations and source labels stay available with a hidden t
     assert.equal(entry.route, '/diary?section=' + value);
     assert.ok(guide.find(item => item.id === 'diary')?.description.includes(label));
   }
+});
+
+test('skin origin never includes habit selection or private product text', () => {
+  const origin = { screen: 'skin', view: 'private product', habitIds: ['selected habit'] };
+  const prompt = workspacePrompt({ ...workspace, origin });
+  assert.match(prompt, /"origin":\{"screen":"skin"\}/);
+  assert.doesNotMatch(prompt, /private product|selected habit/);
 });
 
 test('growth route cannot expose names, commitment or writing through the assistant snapshot', () => {
@@ -152,7 +162,7 @@ test('every workspace action produces an identified preview and none can auto-ap
     open_screen: ['settings.tabBar'], open_task: ['t'], open_habit: ['h'], open_list: ['p'],
     open_filter: ['f'], add_filter: ['', { title: '기한 지난 일', quick_filters: 'overdue' }],
     update_filter: ['f', { title: '매일', pinned: 'false' }], delete_filter: ['f'], search_tasks: ['', { query: '업무' }],
-    hide_tab: ['focus'], show_tab: ['diary'], reorder_tabs: ['', { ordered_ids: 'index,focus,diary,habits,upcoming,inbox,growth,skin,workout' }],
+    hide_tab: ['focus'], show_tab: ['diary'], reorder_tabs: ['', { ordered_ids: 'index,focus,diary,habits,upcoming,inbox,growth,workout' }],
     start_focus: ['t', { duration_minutes: '25', focus_mode: 'pomodoro' }],
     pause_focus: ['', {}, running], resume_focus: ['', {}, paused], finish_focus: ['', {}, running],
     delete_diary: [date], update_insight: ['i', { insight_text: '잠 잘 자기', pinned: 'true' }], delete_insight: ['i'],

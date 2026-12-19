@@ -1,4 +1,5 @@
 import type { IconName } from '@/components/ui';
+import { SKIN_DESCRIPTION, SKIN_KEYWORDS, SKIN_LABEL, SKIN_LOCATION } from '../skin/copy.ts';
 import { SECTION_LABELS } from '../diary/sections.ts';
 import { availableScreens, SETTINGS_DOMAINS, SETTINGS_ENTRIES } from '../settings/settingsIndex.ts';
 import { fitTabs, hiddenTabs, TAB_ICONS, TAB_LABELS, type TabBarConfig, type TabName, visibleTabs } from '../settings/tabBar.ts';
@@ -35,7 +36,6 @@ const guides: Record<TabName, string> = {
   habits: '하루 유형 관리에서 기본·추가 유형을 보고 비서가 합치거나 삭제한 유형과 연결을 되돌려요. 주간 달성률 옆에서 오늘 남은 습관만 보고 차례로 시작해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',
   focus: '위에서 하루 목표와 뽀모도로·타이머·스톱워치를 선택해요. 시계 아래에서 시간을 정하고 할 일·습관을 연결해요. 시작 버튼 아래에서 오늘의 추천으로 짧게 시작하거나 기록을 봐요.',
   workout: '운동 루틴 · 세트 · 휴식 · 슈퍼세트. 한 줄 메모는 운동 기록에서 고쳐요. 종목 메뉴에서 메모 기록과 루틴 공통 팁을 열어요. 비서에게는 자료 → 운동을 첨부해요. 대체 운동은 비고 마지막 줄에 “대체: 가짜 운동 A, 가짜 운동 B”처럼 쉼표로 구분해요. ' + programGuide,
-  skin: '피부 루틴 · 아침 · 저녁 · 일주일',
   growth: '연습 기록 · 이번 주 한 가지 · 처음과 지금 · 자기계발 · 목표',
   diary: SECTION_LABELS,
 };
@@ -44,6 +44,7 @@ const other: GuideEntry[] = [
   { id: 'settings', title: '설정', icon: 'settings', location: '서랍 · 오른쪽 위 톱니바퀴', description: '위쪽 검색창에서 설정 이름을 찾을 수 있어요.', route: '/settings' },
   { id: 'search', title: '검색', icon: 'search', location: '왼쪽 위 서랍 · 목록 · 예정', description: '할 일을 검색하고 결과를 눌러 상세 화면을 열어요.', route: '/search' },
   { id: 'completed', title: '완료한 일', icon: 'check-circle', location: '왼쪽 위 서랍', description: '완료 기록을 확인하고 할 일을 다시 열어요.', route: '/completed' },
+  { id: 'skin', title: SKIN_LABEL, icon: 'droplet', location: SKIN_LOCATION, description: SKIN_DESCRIPTION, search: SKIN_KEYWORDS.join(' '), route: '/habits?section=skin' },
   { id: 'routines', title: '루틴', icon: 'play', location: '습관', description: '습관을 정해 둔 순서로 실행해요.', route: '/routines' },
   { id: 'newHabit', title: '새 습관', icon: 'plus', location: '습관 오른쪽 위', description: '목표 횟수, 요일, 알림, 순서를 정해요.', route: '/habit/new' },
   { id: 'habitOrder', title: '습관 순서', icon: 'sliders', location: '습관 오른쪽 위', description: '하루 유형에 맞춰 습관을 정렬해요.', route: '/habit-order' },

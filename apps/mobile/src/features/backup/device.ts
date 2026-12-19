@@ -16,7 +16,7 @@ import { normalizeRotationGroups } from '../routineRun/rotationsModel.ts';
 import { isAccentId, MODE_LABELS } from '../settings/palettes.ts';
 import { joinPreference, splitPreference } from '../settings/preferenceFields.ts';
 import { normalizePersonalPrefs } from '../settings/prefs.ts';
-import { isTabName, normalizeTabBar } from '../settings/tabBar.ts';
+import { resumeTab, storedTabs } from '../settings/tabBar.ts';
 import { exportWorkouts, importWorkout, isWorkoutKey, readWorkout, type WorkoutBook } from '../workout/state.ts';
 import { checkedProgramBackup, isProgramBackupKey, programBackupChanges } from '../workout/program/backup.ts';
 import { exportSkin, importSkin, isSkinKey, readSkin, type SkinBook } from '../skin/state.ts';
@@ -50,14 +50,14 @@ const plain: Record<string, (raw: string) => boolean> = {
   'dayframe-matrix-scope': raw => raw === 'near' || raw === 'all',
   'dayframe-matrix-collapsed': raw => raw === '' || /^q[1-4](,q[1-4]){0,3}$/.test(raw),
   'dayframe-diary-section': raw => ['thought', 'mistake', 'insight', 'rewrite'].includes(raw),
-  'dayframe-last-tab-v1': isTabName,
+  'dayframe-last-tab-v1': raw => !!resumeTab(raw),
   'dayframe-onboarding-dismissed-v1': raw => raw === '1',
 };
 
 const preferences: Record<string, (row: Row) => object> = {
-  'dayframe-personal-prefs-v1': normalizePersonalPrefs,
+  'dayframe-personal-prefs-v1': v => ({ ...normalizePersonalPrefs(v), ...(v.startupTab === 'skin' && { startupTab: 'skin' }) }),
   'dayframe-tab-bar-v1': v => ({
-    ...normalizeTabBar({ order: v.order, hidden: v.hidden }),
+    order: storedTabs(v.order), hidden: storedTabs(v.hidden),
     workoutHidden: typeof v.workoutHidden === 'boolean' ? v.workoutHidden : undefined,
     skinHidden: typeof v.skinHidden === 'boolean' ? v.skinHidden : undefined,
     growthHidden: typeof v.growthHidden === 'boolean' ? v.growthHidden : undefined,

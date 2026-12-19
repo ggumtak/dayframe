@@ -30,6 +30,7 @@ import { useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { DENSITIES, type Density } from '@/features/settings/prefs';
 import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
 import { availableScreens, screenKeywords } from '@/features/settings/settingsIndex';
+import { SKIN_KEYWORDS, SKIN_LABEL } from '@/features/skin/copy';
 import { TAB_ICONS, TAB_LABELS, type TabName, visibleTabs } from '@/features/settings/tabBar';
 import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { priorityMark } from '@/features/tasks/priority';
@@ -58,10 +59,9 @@ const TAB_ROUTES: Record<TabName, Href> = {
   index: '/',
   inbox: '/inbox',
   upcoming: '/upcoming',
-  habits: '/habits',
+  habits: '/habits?section=habits',
   focus: '/focus',
   workout: '/workout',
-  skin: '/skin',
   growth: '/growth',
   diary: '/diary',
 };
@@ -73,7 +73,6 @@ const TAB_KEYWORDS: Record<TabName, readonly string[]> = {
   habits: ['habits', '루틴'],
   focus: ['focus', '타이머', '뽀모도로', '스톱워치'],
   workout: ['workout', '운동', '슈퍼세트'],
-  skin: ['skin', '피부', '피부 루틴'],
   growth: ['growth', '성장', '자기계발', '연습 기록', '이번 주 한 가지', '목표'],
   diary: ['diary', 'journal', '기록', '일기', '생각일기', '실수노트', '깨달음', '복습', '메모'],
 };
@@ -347,11 +346,11 @@ function CommandPaletteOverlay() {
     const visible = visibleTabs(tabConfig);
     const shortcutByTab = new Map<TabName, string>();
     visible.forEach((tab, idx) => {
-      shortcutByTab.set(tab, String(idx + 1));
+      if (idx < 7) shortcutByTab.set(tab, String(idx + 1));
     });
     const orderedTabs: TabName[] = [
       ...visible,
-      ...tabConfig.order.filter((tab) => !shortcutByTab.has(tab)),
+      ...tabConfig.order.filter((tab) => !visible.includes(tab)),
     ];
     const tabItems: PaletteItem[] = orderedTabs.map((tab) => {
       const shortcut = shortcutByTab.get(tab);
@@ -360,7 +359,7 @@ function CommandPaletteOverlay() {
         group: 'navigate',
         icon: TAB_ICONS[tab],
         label: TAB_LABELS[tab],
-        detail: shortcut ? undefined : '숨긴 탭',
+        detail: visible.includes(tab) ? undefined : '숨긴 탭',
         shortcut,
         keywords: TAB_KEYWORDS[tab],
         run: () => navigateTab(TAB_ROUTES[tab]),
@@ -378,6 +377,15 @@ function CommandPaletteOverlay() {
         searchOnly: true,
         keywords: ['긍정', '다시 쓰기', 'rewrite'],
         run: () => navigateTab({ pathname: '/diary', params: { section: 'rewrite', at: String(Date.now()) } }),
+      },
+      {
+        id: 'nav:skin',
+        group: 'navigate',
+        icon: 'droplet',
+        label: SKIN_LABEL,
+        detail: TAB_LABELS.habits,
+        keywords: SKIN_KEYWORDS,
+        run: () => navigateTab({ pathname: '/habits', params: { section: 'skin', at: String(Date.now()) } }),
       },
       {
         id: 'nav:bucket',

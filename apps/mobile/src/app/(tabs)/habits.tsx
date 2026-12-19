@@ -1,11 +1,11 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, memo, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
 import {
-  Button, Card, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, SelectBox,
+  Button, Card, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, Segmented, SelectBox,
   Sheet, Txt, useRowBackground,
 } from '@/components/ui';
 import { requireHabitDay, useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
@@ -52,6 +52,8 @@ import {
 } from '@/features/routineRun/rotations';
 import { RotationSheet } from '@/features/routineRun/RotationSheet';
 import { routineRunsAvailable, startRotationRun } from '@/features/routineRun/run';
+import { HABITS_LABEL, SKIN_LABEL } from '@/features/skin/copy';
+import type { SkinEdit } from '@/features/skin/SkinView';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { toggleSelectAll, toggleSelected } from '@/features/tasks/batchUndo';
 import { habitPriority } from '@/features/habits/priority';
@@ -163,13 +165,63 @@ const HabitGroupHeaderRow = memo(function HabitGroupHeaderRow({
   );
 });
 
+const SkinView = lazy(() => import('@/features/skin/SkinView'));
+const sections = [
+  { value: 'habits', label: HABITS_LABEL },
+  { value: 'skin', label: SKIN_LABEL },
+] as const;
+
 export default function Habits() {
+  const focused = useScreenFocused();
+  const { section } = useLocalSearchParams<{ section?: string }>();
+  const [skin, select] = useState(section === 'skin');
+  // A deep link is a one-shot request. Consume it so a frozen tab cannot
+  // replay it on the next normal visit. Keep independent routine parameters.
+  const requested = section === 'skin' || section === 'habits' ? section : undefined;
+  if (requested && skin !== (requested === 'skin')) select(requested === 'skin');
+  useEffect(() => {
+    if (focused && requested) router.setParams({ section: undefined });
+  }, [focused, requested]);
+  useFocusEffect(useCallback(() => () => select(false), []));
+  // Drafts are session-only, scoped to the owner, and survive unmounting the reader.
+  const [edit, onEdit] = useState<SkinEdit>();
+  const showHabits = useCallback(() => select(false), []);
+  useScreenContext(skin ? 'skin' : 'habits', focused);
+  useAssistantSource(focused && skin, { screen: 'skin' });
+  useKeyHandler(event => {
+    if (event.editing || event.modal || (skin && edit)) return false;
+    if (!['tab', '[', ']'].some(key => matchesCombo(event, key))) return false;
+    if (!event.repeat) select(!skin);
+    return true;
+  }, { priority: KEY_PRIORITY.screen, enabled: focused });
+
+  const switcher = useMemo(() => (
+    <View style={{ paddingHorizontal: CARD_INSET }}>
+      <Segmented options={sections} value={skin ? 'skin' : 'habits'} onChange={value => select(value === 'skin')} />
+    </View>
+  ), [skin]);
+
+  return <View style={{ flex: 1 }}>
+    {/* Preserve layout, scroll offset, selection and the latched runner while covered. */}
+    <View style={skin ? styles.covered : styles.visible} pointerEvents={skin ? 'none' : 'auto'}
+      accessibilityElementsHidden={skin} importantForAccessibility={skin ? 'no-hide-descendants' : 'auto'} aria-hidden={skin}>
+      <HabitList focused={focused} onReturn={skin ? showHabits : undefined} switcher={switcher} />
+    </View>
+    {skin && <Suspense fallback={<Screen><Header title={SKIN_LABEL} />{switcher}<Loading /></Screen>}>
+      <SkinView switcher={switcher} edit={edit} onEdit={onEdit} />
+    </Suspense>}
+  </View>;
+}
+
+const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
+  focused: boolean; onReturn?: () => void; switcher: ReactNode;
+}) {
+  const covered = !!onReturn;
+  const isFocused = focused && !covered;
   const { width, fontScale } = useWindowDimensions();
   const compact = width / Math.max(1, fontScale) < 380;
   const { colors } = useTheme();
   const prefs = usePersonalPrefs();
-  const isFocused = useScreenFocused();
-  useScreenContext('habits', isFocused);
   const { data, isLoading, refetch } = useHabits();
   const habitActions = useHabitActions();
   const habitMeta = useHabitMetaMap();
@@ -197,7 +249,7 @@ export default function Habits() {
   const [selectedHabitIds, setSelectedHabitIds] = useState<Set<string> | null>(null);
   const selecting = selectedHabitIds !== null;
   const scrollRef = useRef<ScrollViewInstance>(null);
-  useTabScrollTop('habits', scrollRef);
+  useTabScrollTop('habits', scrollRef, onReturn);
   const {
     context: sortScroll, scrollEnabled, onScroll, onScrollBeginDrag, onLayout, onContentSizeChange,
   } = useSortScroll(scrollRef, {
@@ -550,13 +602,13 @@ export default function Habits() {
   const orderedHabits = useMemo(() => groupedHabits.flatMap((group) => group.items), [groupedHabits]);
 
   useFocusEffect(useCallback(() => {
-    if (!selecting) return undefined;
+    if (!isFocused || !selecting) return undefined;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       setSelectedHabitIds(null);
       return true;
     });
     return () => back.remove();
-  }, [selecting]));
+  }, [isFocused, selecting]));
   useFocusEffect(useCallback(() => () => setSelectedHabitIds(null), []));
 
   const enterHabitSelection = useCallback(() => {
@@ -748,7 +800,7 @@ export default function Habits() {
   return (
     <Screen>
       <Header
-        title="습관"
+        title={HABITS_LABEL}
         accessory={(
           <DayKindChip
             compact={compact}
@@ -788,6 +840,7 @@ export default function Habits() {
             {!compact ? <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} /> : null}
           </View>
         )} />
+      {switcher}
       {isLoading ? <Loading /> : (
         <SortScrollContext.Provider value={sortScroll}>
           <ScrollView
@@ -1374,7 +1427,7 @@ export default function Habits() {
         </SortScrollContext.Provider>
       )}
 
-      {selecting ? (
+      {isFocused && selecting ? (
         <HabitBatchBar
           selected={selectedHabits}
           allHabits={data ?? []}
@@ -1387,7 +1440,7 @@ export default function Habits() {
       ) : null}
 
       <HabitAdjustSheet
-        visible={!!kbdMenuHabit}
+        visible={!covered && !!kbdMenuHabit}
         onClose={() => setKbdMenuHabit(null)}
         habit={kbdMenuHabit}
         date={kbdMenuDate}
@@ -1488,6 +1541,7 @@ export default function Habits() {
 
       {runnerVisible ? (
         <RoutineRunner
+          covered={covered}
           key={activeRunKey ?? 'idle'}
           group={anchor ? (anchor === WAKE ? 'morning' : habitTimeGroup(anchor, (id) => habitMeta[id], new Set((data ?? []).map((habit) => habit.id)))) : remainingRun ? 'anytime' : runnerGroup}
           visible
@@ -1505,6 +1559,7 @@ export default function Habits() {
 
       {activeRotationRun ? (
         <RoutineRunner
+          covered={covered}
           key={`rotation:${activeRotationRun.id}`}
           visible
           rotation={activeRotationRun}
@@ -1513,9 +1568,11 @@ export default function Habits() {
       ) : null}
     </Screen>
   );
-}
+});
 
 const styles = StyleSheet.create({
+  visible: { flex: 1 },
+  covered: { ...StyleSheet.absoluteFill, opacity: 0 },
   kindFilter: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   previewBanner: {
     flexDirection: 'row',
