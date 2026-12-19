@@ -76,3 +76,43 @@ export const planningKeywords = ['계획', '재시작', '첫 잠금 해제', '�
 export const planningOpenQuietHint = '자동 해제 시각 전에 앱을 열면 오늘 계획을 마칠 때까지 방해 금지를 켜요. 직접 켠 방해 금지나 수면 모드는 그대로 둬요.';
 export const planningOpenWindowHint = (time: string) => `앱을 열지 않으면 켜지지 않아요. 자동 해제 시각은 하루 시작 시각(${time})에서 최대 12시간 뒤까지 정할 수 있어요.`;
 export const planningReviewRuleName = 'Dayframe · 계획 검토하기';
+
+// Planning as two habits. Placeholders until the copy pass.
+export const planningHabitsTitle = '계획 습관';
+export const planningHabitsNote = '고른 습관은 할 일 화면 맨 위와 맨 아래에 따로 보여요. 체크하면 계획 완료로 기록해요.';
+export const planningMorningHabit = '아침 계획 습관';
+export const planningEveningHabit = '저녁 계획 습관';
+export const planningHabitNone = '선택 안 함';
+export const planningHabitPick = '습관 고르기';
+export const planningHabitClear = '선택 해제';
+export const planningHabitEdit = '습관 수정';
+export const planningHabitEmpty = '고를 수 있는 습관이 없어요. 매일 1회 습관을 먼저 만들어 주세요.';
+export const planningHabitArchived = '보관된 습관이에요. 다시 골라 주세요.';
+export const planningHabitMissing = '습관을 찾을 수 없어요. 다시 골라 주세요.';
+export const planningHabitIncompatible = '매일 1회 습관이 아니에요. 다시 골라 주세요.';
+export const planningHabitLoading = '불러오는 중이에요.';
+export const planningHabitBlocked = '새 버전에서 저장한 설정이에요. 앱을 업데이트하면 바꿀 수 있어요.';
+export const planningHabitConflict = '다른 기기에서도 설정이 바뀌었어요. 다시 골라 주세요.';
+export const planningHabitProblem = {
+  archived: '보관된 습관',
+  notDaily: '매일 1회 습관만 가능',
+  notStarted: '아직 시작 전',
+  restricted: '요일·하루 유형 제한',
+  otherRole: '다른 계획에서 사용 중',
+} as const;
+export const planningEveningHint = '오늘을 돌아보고 내일 계획 짜기';
+export const planningRoleDone = '완료';
+export const planningRoleSkipped = '건너뜀';
+export const planningRoleFrozen = '쉬어감';
+export const planningRepair = '계획 습관을 다시 골라 주세요.';
+export const planningCheck = (name: string) => `${name} 완료`;
+export const planningUncheck = (name: string) => `${name} 완료 취소`;
+export const planningOpen = (name: string) => `${name} 열기`;
+export const planningBadgeMorning = '아침 계획';
+export const planningBadgeEvening = '저녁 계획';
+export const planningStale = '날짜나 설정이 바뀌었어요. 다시 시도해 주세요.';
+export const planningHistoryMissing = '습관 기록을 불러오지 못했어요.';
+export const planningLogFailed = '습관을 기록하지 못했어요. 다시 시도해 주세요.';
+export const planningSettleFailed = '습관은 기록했지만 방해 금지를 끄지 못했어요. 다시 시도해 주세요.';
+export const planningBannerReturn = '계획으로';
+export const planningBannerUntil = (time: string) => `${time}에 자동 해제`;

@@ -29,6 +29,8 @@ import { useRoutineReconcile } from '@/features/routineRun/useRoutineReconcile';
 import { FocusRuntimeProvider } from '@/features/focus/runtime';
 import { GrowthBridge } from '@/features/growth/GrowthBridge';
 import { CommandPalette, GlobalShortcuts, KeyboardProvider, ShortcutHelpSheet } from '@/features/keyboard';
+import { PlanningActiveBanner, usePlanningBannerShown } from '@/features/planning/PlanningActiveBanner';
+import { PlanningBridge } from '@/features/planning/PlanningBridge';
 import { FAB_SIZE, hasQuickAddFab, QuickAddProvider, TAB_BAR_HEIGHT, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
 import { purgeRetiredRecords } from '@/features/sync/purgeRetired';
@@ -119,11 +121,14 @@ function RoutineReconcile() {
 
 function SignedInShell() {
   const topBarVisible = useFocusTopBarVisible();
+  const planningBanner = usePlanningBannerShown();
   return (
-    <TopChromeInsetContext.Provider value={topBarVisible}>
+    <TopChromeInsetContext.Provider value={topBarVisible || planningBanner}>
       <FocusLiveNotificationBridge />
       <RoutineReconcile />
+      <PlanningBridge />
       <FocusLiveTopBar />
+      <PlanningActiveBanner belowTopBar={topBarVisible} />
       <View style={{ flex: 1 }}>
         <Routes signedIn />
       </View>

@@ -179,6 +179,55 @@ test('completion, incoming mirror and account detach are serialized, with explic
   assert.equal(snapshot.settled, true);
 });
 
+test('an unhydrated morning habit never requests a start, a terminal log settles, every caller shares the evidence', async () => {
+  const { finishPlanning, syncPlanning } = await import('./native.ts');
+  const { planningDeviceSnapshot, setPlanningEvidence } = await import('./coordination.ts');
+  // The bridge has not resolved the bound habit's history yet.
+  setPlanningEvidence(owner, { date: today(), settled: false, known: false });
+  await syncPlanning(owner, undefined, true);
+  assert.equal(snapshot.requestStart, false);
+  assert.equal(snapshot.settled, false);
+  await syncPlanning(owner, 'quiet');
+  assert.equal(snapshot.requestStart, false);
+  // Delayed hydration: the same opening may now ask once.
+  setPlanningEvidence(owner, { date: today(), settled: false, known: true });
+  await syncPlanning(owner, undefined, true);
+  assert.equal(snapshot.requestStart, true);
+  // A completed morning habit logged elsewhere settles without a planning day.
+  setPlanningEvidence(owner, { date: today(), settled: true, known: true, outcome: 'done' });
+  await syncPlanning(owner, undefined, true);
+  assert.deepEqual([snapshot.settled, snapshot.requestStart], [true, false]);
+  assert.equal(planningDay(book, today()), undefined);
+  // Evidence for another day or account is never applied to today.
+  setPlanningEvidence(owner, { date: '1999-12-31', settled: true, known: true });
+  await syncPlanning(owner, undefined, true);
+  assert.deepEqual([snapshot.settled, snapshot.requestStart], [false, false]);
+  setPlanningEvidence(owner, undefined);
+  await syncPlanning(owner, undefined, true);
+  assert.equal(snapshot.requestStart, true);
+  // An existing planning day stays settled whatever the evidence says (a cleared log never rearms).
+  await finishPlanning(owner, today(), 'done');
+  setPlanningEvidence(owner, { date: today(), settled: false, known: false });
+  await syncPlanning(owner, undefined, true);
+  assert.deepEqual([snapshot.settled, snapshot.requestStart], [true, false]);
+  setPlanningEvidence(owner, undefined);
+  // The device snapshot is published per account and cleared on detach.
+  assert.equal((planningDeviceSnapshot(owner) as { status: string } | undefined)?.status, 'RELEASED');
+  assert.equal(planningDeviceSnapshot('someone else'), undefined);
+});
+
+test('a detached account loses its device snapshot and an old APK publishes no-module', async () => {
+  const { detachPlanning, syncPlanning } = await import('./native.ts');
+  const { planningDeviceSnapshot } = await import('./coordination.ts');
+  await syncPlanning(owner);
+  assert.ok(planningDeviceSnapshot(owner));
+  await detachPlanning(owner);
+  assert.equal(planningDeviceSnapshot(owner), undefined);
+  lookup = () => null;
+  await syncPlanning(owner);
+  assert.equal(planningDeviceSnapshot(owner), null);
+});
+
 test('only day boundary changes refresh the device and the listener detaches with the owner', async () => {
   const { detachPlanning, watchPlanningClock } = await import('./native.ts');
   const stop = watchPlanningClock(owner);

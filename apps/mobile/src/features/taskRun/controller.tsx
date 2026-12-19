@@ -5,7 +5,9 @@ import { queryClient } from '@/data/client';
 import { keys, writes } from '@/data/keys';
 import { resolveTaskFocusLaunch } from '@/features/focus/focusLaunch';
 import type { FocusStatusValue } from '@/features/focus/runtime';
+import { resolveMorningSettlement } from '@/features/planning/settlement';
 import { usePlanning } from '@/features/planning/usePlanning';
+import { usePlanningRoles } from '@/features/planning/usePlanningRoles';
 import { isRoutineRunActive, useRoutineRun } from '@/features/routineRun/run';
 import { uuid } from '@/lib/ids';
 import type { FocusSession, Task } from '@/lib/shared';
@@ -42,6 +44,8 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const saved = taskRun.useValue();
   const hydrated = taskRun.useHydrated();
   const { owner, date, day, settings, error } = usePlanning();
+  const { morning } = usePlanningRoles();
+  const morningSettled = resolveMorningSettlement(day, morning);
   const routine = useRoutineRun();
   const starting = useIsMutating({ mutationKey: writes.startFocus, predicate: m =>
     (m.state.variables as { id: string } | undefined)?.id === saved?.session }) > 0;
@@ -59,7 +63,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const current = tasks?.get(queue.steps[queue.index]?.id);
   const following = tasks && active && run.session ? advance(run, tasks) : queue;
   const next = tasks?.get(following.steps[following.index]?.id);
-  const blocked = pending ? 'loading' : planningBlock(settings, day, error)
+  const blocked = pending ? 'loading' : planningBlock(settings, morningSettled.settled, error, morningSettled.ready)
     ?? (routine.active ? 'routine' : focus.onBreak || (focus.running && !queue.session) ? 'busy' : undefined);
   // Bind AI approval to this exact list, cursor, focus session and task settings.
   const preview: RunPreview = {

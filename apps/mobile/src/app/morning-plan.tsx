@@ -11,6 +11,8 @@ import { finishPlanning, type PlanningOutcome } from '@/features/planning/native
 import { reviewTasks } from '@/features/planning/review';
 import { usePlanning } from '@/features/planning/usePlanning';
 import { usePlanningDevice } from '@/features/planning/usePlanningDevice';
+import { useFinishPlanningRole } from '@/features/planning/useFinishPlanningRole';
+import { usePlanningRoles } from '@/features/planning/usePlanningRoles';
 import { TodayPlans } from '@/features/reading/TodayPlans';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { MAX_MIT_COUNT } from '@/features/tasks/mit';
@@ -26,6 +28,11 @@ export default function MorningPlan() {
   const plan = usePlanning();
   const { date, owner, day, settings, error, retry } = plan;
   const { device, refresh } = usePlanningDevice(plan);
+  // A bound morning habit owns achievement: done/skip write its log, then settle as before.
+  const { morning } = usePlanningRoles();
+  const habit = morning.availability === 'live';
+  const finishRole = useFinishPlanningRole();
+  const achieved = habit ? morning.status : day?.status;
   const [busy, setBusy] = useState<PlanningOutcome>();
   const saving = useRef(false);
   const pending = device?.status === 'RELEASE_PENDING';
@@ -35,6 +42,15 @@ export default function MorningPlan() {
     saving.current = true;
     setBusy(outcome);
     try {
+      if (habit && outcome !== 'release') {
+        // Failures already explained by a toast with their recovery; retry never double-counts.
+        const result = await finishRole(date, 'morning', outcome, morning.id);
+        if (result === 'pending') await refresh();
+        if (result !== 'ok') return;
+        showToast(outcome === 'done' ? copy.planningComplete : copy.planningSkipped);
+        safeBack();
+        return;
+      }
       const result = await finishPlanning(owner, date, outcome);
       if (result?.status === 'RELEASE_PENDING') {
         showToast(copy.planningPending, { tone: 'error' });
@@ -59,18 +75,20 @@ export default function MorningPlan() {
         {error ? <>
           <Txt tone="danger">{copy.planningError}</Txt>
           <Button label={copy.planningRetry} onPress={retry} />
-        </> : !settings ? <Txt>{copy.planningLoad}</Txt> : !settings.enabled ? <>
+        </> : !settings ? <Txt>{copy.planningLoad}</Txt> : !settings.enabled && !habit ? <>
           <Txt>{copy.planningOff}</Txt>
           <Button label={copy.planningSettingsTitle} onPress={openSettings} />
         </> : <>
+          {habit && morning.name ? <Txt variant="bodyStrong">{morning.name}</Txt> : null}
           <Review key={date} date={date} />
-          {day ? <Txt tone="accent" variant="bodyStrong">{day.status === 'done' ? copy.planningComplete : copy.planningSkipped}</Txt> : null}
-          {day?.status !== 'done' ? <Button icon="check" label={copy.planningDone} onPress={() => finish('done')}
+          {achieved && achieved !== 'pending' ? <Txt tone="accent" variant="bodyStrong">
+            {achieved === 'done' ? copy.planningComplete : copy.planningSkipped}</Txt> : null}
+          {achieved !== 'done' ? <Button icon="check" label={copy.planningDone} onPress={() => finish('done')}
             disabled={!!busy} loading={busy === 'done'} /> : null}
           <View style={styles.actions}>
             {release ? <Button kind="ghost" label={copy.planningRelease} onPress={() => finish('release')}
               disabled={!!busy} loading={busy === 'release'} style={styles.action} /> : null}
-            {!day ? <Button kind="ghost" label={copy.planningSkip} onPress={() => finish('skipped')}
+            {!achieved || achieved === 'pending' ? <Button kind="ghost" label={copy.planningSkip} onPress={() => finish('skipped')}
               disabled={!!busy} loading={busy === 'skipped'} style={styles.action} /> : null}
           </View>
         </>}

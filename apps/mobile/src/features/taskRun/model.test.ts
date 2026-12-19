@@ -76,4 +76,8 @@ test('a failed or quarantined planning book does not hold the run in loading', (
   assert.equal(planningBlock({ enabled: true }, undefined, false), 'planning');
   assert.equal(planningBlock({ enabled: true }, { status: 'done' }, false), undefined);
   assert.equal(planningBlock({ enabled: false }, undefined, false), undefined);
+  // A bound morning habit whose history is still unknown holds the run without guessing either way.
+  assert.equal(planningBlock({ enabled: true }, false, false, false), 'loading');
+  assert.equal(planningBlock({ enabled: true }, true, false, true), undefined);
+  assert.equal(planningBlock({ enabled: false }, false, false, false), undefined);
 });

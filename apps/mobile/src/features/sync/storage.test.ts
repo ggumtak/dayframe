@@ -43,6 +43,12 @@ function memoryDevices() {
         + '"; export const planningPages = {...p, matches: () => false};';
       return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
     }
+    if (specifier === '../planning/extras.ts' && new URL(context.parentURL!).searchParams.has('noExtras')) {
+      const url = next(specifier, context).url;
+      const code = 'import { planningExtrasPages as p } from "' + url + '"; export * from "' + url
+        + '"; export const planningExtrasPages = {...p, matches: () => false};';
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) };
+    }
     if (specifier === '../workout/program/replica.ts' && new URL(context.parentURL!).searchParams.has('noPrograms')) {
       const url = next(specifier, context).url;
       const code = 'import { programPages as p } from "' + url + '"; export * from "' + url
@@ -154,6 +160,68 @@ test('planning · offline completion wins, settings merge and a legacy phone pul
     await assert.rejects(a.accessPlanning('owner', book => recordPlanningDay(book, day)));
     await sync(a);
     assert.deepEqual(rows.get(dayKey), future);
+  } finally { hooks.deregister(); }
+});
+
+test('planning bindings · 3.6.0 keeps its records, an opaque mirror never acknowledges them, erase removes both', async () => {
+  const hooks = memoryDevices();
+  try {
+    const device = async (name: string) => {
+      const api: typeof import('./storage.ts') = await import('./storage.ts?device=' + name);
+      await api.bindRecords('owner', 'owner');
+      return api;
+    };
+    // Generic fixtures only.
+    const morning = '00000000-0000-4000-8000-0000000000a1';
+    const evening = '00000000-0000-4000-8000-0000000000b2';
+    const date = '2026-12-20';
+    const rows = new Map();
+    const exchange: Parameters<Awaited<ReturnType<typeof device>>['exchangeRecords']>[1] = async (known, changes) => {
+      for (const c of changes) {
+        const revision = rows.get(c.key)?.revision ?? 0;
+        if (c.revision === revision) rows.set(c.key, { record_key: c.key, revision: revision + 1, payload: c.value });
+      }
+      return [...rows.values()].filter(r => known[r.record_key] !== r.revision).slice(0, 48);
+    };
+    const sync = async (d: Awaited<ReturnType<typeof device>>) => { while (await d.exchangeRecords('owner', exchange)) { /* drain */ } };
+    const a = await device('bind-a');
+    const { bindRole, planningBindings, planningBindingsKey, planningExtrasPrefix } = await import('../planning/extras.ts');
+    await a.accessPlanning('owner', book => recordPlanningDay(changePlanning(book, { enabled: true, quietUntilDone: true }),
+      { version: 1, date, status: 'done', at: '2026-12-20T00:00:00.000Z' }));
+    await a.accessPlanningExtras('owner', book => bindRole(bindRole(book, 'morning', morning), 'evening', evening));
+    await sync(a);
+    const legacySettings = structuredClone(rows.get(planningKey));
+    // A 3.6.0 phone: the companion record is an unknown row it only caches, never applies.
+    const legacy = await device('bind-old&noExtras=1');
+    await sync(legacy);
+    assert.equal(legacy.planningExtrasSnapshot('owner')?.size, 0);
+    assert.deepEqual(planningSettings(await legacy.accessPlanning('owner')), { ...defaultPlanning, enabled: true, quietUntilDone: true });
+    assert.equal(planningDay(await legacy.accessPlanning('owner'), date)?.status, 'done');
+    assert.deepEqual(JSON.parse(await legacy.recordStorage.getItem('account-sync/base/owner/' + planningBindingsKey) ?? 'null'),
+      rows.get(planningBindingsKey));
+    await legacy.detachRecords('owner');
+    // The same phone after this update: the cached opaque revision must not count as already read.
+    const upgraded = await device('bind-old');
+    await sync(upgraded);
+    assert.deepEqual(planningBindings(await upgraded.accessPlanningExtras('owner')),
+      { version: 1, morningHabitId: morning, eveningHabitId: evening });
+    assert.deepEqual(rows.get(planningKey), legacySettings);
+    // Unbinding is a real record that syncs, and 3.6.0's strict settings record is never touched.
+    await upgraded.accessPlanningExtras('owner', book => bindRole(book, 'evening', null));
+    await sync(upgraded);
+    await sync(a);
+    assert.deepEqual(planningBindings(await a.accessPlanningExtras('owner')),
+      { version: 1, morningHabitId: morning, eveningHabitId: null });
+    assert.deepEqual(rows.get(planningKey), legacySettings);
+    // Signing out keeps unsynced pages; an explicit erase removes the pages and any opaque mirror copy.
+    await upgraded.accessPlanningExtras('owner', book => bindRole(book, 'evening', evening));
+    await upgraded.detachRecords('owner');
+    await upgraded.bindRecords('owner', null);
+    assert.equal(planningBindings(await upgraded.accessPlanningExtras('owner'))?.eveningHabitId, evening);
+    await upgraded.erasePlanningExtras('owner');
+    assert.equal(await upgraded.recordStorage.getItem(planningExtrasPrefix('owner') + planningBindingsKey), null);
+    assert.equal(await upgraded.recordStorage.getItem('account-sync/base/owner/' + planningBindingsKey), null);
+    assert.equal(upgraded.planningExtrasSnapshot('owner'), null);
   } finally { hooks.deregister(); }
 });
 

@@ -11,6 +11,7 @@ import { type DayKind, dayKindOn, shiftDate } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import { useRewriteStatus } from '@/features/diary/rewriteStore';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { usePlanningBoundIds } from '@/features/planning/usePlanningRoles';
 import { habitPriority } from '@/features/habits/priority';
 import { habitDisplayOrder } from '@/features/habits/layout';
 import { habitDayStatus, type HabitSchedule, scheduledOn, showsToday } from '@/features/habits/schedule';
@@ -169,6 +170,8 @@ export function BackgroundSync() {
     [dayState],
   );
   const habitsReady = allHabits !== undefined && habitLogs.every((logs) => logs !== undefined);
+  // Like 오늘, the widget leaves the planning habits out of its habit rows. Their alerts are unchanged.
+  const planningIds = usePlanningBoundIds();
 
   // Every habit with a configured alert feeds reminders; the widget lists the ones 오늘 lists (schedule.ts).
   const { widgetHabits, habitAlerts } = useMemo(() => {
@@ -182,7 +185,9 @@ export function BackgroundSync() {
       const log = logs.find((item) => item.log_date === date);
       const figures = habitFigures(habit, logs, date, log);
       const status = habitDayStatus(habit, habitMeta[habit.id], log, date, kindOf(date));
-      if (showsToday(status)) nextWidgetHabits.push({ ...figures, priority: habitPriority(habitMeta[habit.id]) });
+      if (showsToday(status) && !planningIds.has(habit.id)) {
+        nextWidgetHabits.push({ ...figures, priority: habitPriority(habitMeta[habit.id]) });
+      }
 
       const time = overrides.habits[habit.id];
       if (time) {
@@ -200,7 +205,7 @@ export function BackgroundSync() {
       }
     }
     return { widgetHabits: nextWidgetHabits, habitAlerts: nextHabitAlerts };
-  }, [habitsReady, habits, habitLogs, deviceZone, todayKey, dayStartHour, habitMeta, kindOf, overrides.habits]);
+  }, [habitsReady, habits, habitLogs, deviceZone, todayKey, dayStartHour, habitMeta, kindOf, overrides.habits, planningIds]);
 
   const widgetFocus = useMemo(
     () => (sessions ? focusFigures(sessions, dayStartHour, focusMod, todayKey, deviceZone) : undefined),

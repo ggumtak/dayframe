@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 
 import { habitHistory, useHabitActions } from '@/data/habits';
 import { useHabitMetaHydrated, useHabitMetaMap } from '@/features/habits/habitMeta';
+import { usePlanningRoleIds } from '@/features/planning/usePlanningRoles';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
 import type { Habit, HabitLog } from '@/lib/shared';
@@ -32,12 +33,14 @@ export function useDayTypeFreezes(
   const state = dayTypes.useValue();
   const dayTypesHydrated = dayTypes.useHydrated();
   const actions = useHabitActions();
+  // A bound planning habit is due every day; a frozen mark would read as a skipped morning and settle it.
+  const planning = usePlanningRoleIds();
   useEffect(() => {
-    if (!dayTypesHydrated || !metaHydrated || !habits.length) return;
+    if (!dayTypesHydrated || !metaHydrated || !planning.ready || !habits.length) return;
     // Recheck the live cache here: another screen may have refreshed or edited it after render.
     const history = new Map<string, readonly HabitLog[]>();
     const dailyHabits = habits.filter(habit => {
-      if (habit.cadence !== 'daily' || !details.get(habit.id)?.logsReady) return false;
+      if (habit.cadence !== 'daily' || planning.ids.has(habit.id) || !details.get(habit.id)?.logsReady) return false;
       const logs = habitHistory(habit.id, effectiveTodayIso, true);
       if (!logs) return false;
       history.set(habit.id, logs);
@@ -105,5 +108,5 @@ export function useDayTypeFreezes(
     const frozen = freeze.filter(mark => actions.setLog({ habitId: mark.habitId, date: mark.date, status: 'frozen', count: 0 }, false));
     const released = release.filter(mark => actions.setLog({ habitId: mark.habitId, date: mark.date, status: null, count: 0 }, false));
     recordAutoFreezes(frozen.map(mark => autoKey(mark.habitId, mark.date)), released.map(mark => autoKey(mark.habitId, mark.date)));
-  }, [dayTypesHydrated, metaHydrated, habits, details, meta, state, actions, effectiveTodayIso]);
+  }, [dayTypesHydrated, metaHydrated, planning, habits, details, meta, state, actions, effectiveTodayIso]);
 }

@@ -5,6 +5,7 @@ import { useHabitLogsMap, useHabits } from '@/data/habits';
 import { dayKindOn } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
+import { usePlanningBoundIds } from '@/features/planning/usePlanningRoles';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, Temporal } from '@/lib/dates';
@@ -37,7 +38,12 @@ export function useRoutineLockSync(onLongBreak: boolean): void {
 
   const { data: habitsData } = useHabits();
   const habitsLoaded = habitsData !== undefined;
-  const live = useMemo(() => (habitsData ?? []).filter((habit) => !habit.archived_at), [habitsData]);
+  // Planning habits are excluded before log readiness: their history never holds or arms the lock.
+  const planningIds = usePlanningBoundIds();
+  const live = useMemo(
+    () => (habitsData ?? []).filter((habit) => !habit.archived_at && !planningIds.has(habit.id)),
+    [habitsData, planningIds],
+  );
   // Gate log subscriptions behind `lockWanted` so zero habit log/stats queries run when routine locks are off.
   const logsMap = useHabitLogsMap(live, lockWanted);
   const metaMap = useHabitMetaMap();

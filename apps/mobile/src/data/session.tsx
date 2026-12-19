@@ -1,13 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { AppState } from 'react-native';
 
 import { clearReminders } from '@/features/reminders/notify';
-import { planningPrefix } from '@/features/planning/state';
 import { bindPreferences, unbindPreferences } from '@/features/settings/accountPreferences';
 import { usePreferenceSync } from '@/features/settings/usePreferenceSync';
-import { bindRecords, detachRecords, onRecordChange, planningSnapshot, programSnapshot, workoutSnapshot } from '@/features/sync/storage';
+import { bindRecords, detachRecords, onRecordChange, programSnapshot, workoutSnapshot } from '@/features/sync/storage';
 import { programRestEnd } from '@/features/workout/program/state';
 import { programDiskPrefix } from '@/features/workout/program/replica';
 import { useRecordSync } from '@/features/sync/useRecordSync';
@@ -74,32 +72,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useRecordSync(account?.id);
 
   const owner = account?.id;
-  // The account exchange loads pages lazily. Never send default settings during hydration
-  // or tear down a native schedule simply because React unmounted.
-  useEffect(() => {
-    if (!owner) return;
-    let stopped = false;
-    let stopClock: (() => void) | undefined;
-    const refresh = (opened = false) => {
-      const book = planningSnapshot(owner);
-      if ((!opened && book === undefined) || book?.size === 0) return;
-      void import('../features/planning/native').then(m => {
-        if (stopped) return;
-        stopClock ??= m.watchPlanningClock(owner);
-        return m.syncPlanning(owner, undefined, opened);
-      }).catch(() => {});
-    };
-    // Read the local day on cold and warm opens, even offline and on a non-Today startup tab.
-    refresh(true);
-    const app = AppState.addEventListener('change', state => { if (state === 'active') refresh(true); });
-    const stopRecords = onRecordChange(planningPrefix(owner), () => refresh());
-    return () => {
-      stopped = true;
-      app.remove();
-      stopRecords();
-      stopClock?.();
-    };
-  }, [owner]);
+  // Planning's foreground observer, clock and device sync live in PlanningBridge (one per signed-in shell).
 
   // Observe durable rest changes even when the tab isn't mounted. A cold start
   // must not cancel an OS alarm while its local page is still loading.

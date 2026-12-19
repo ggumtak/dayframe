@@ -45,7 +45,8 @@ import { DoneToday } from '@/features/tasks/DoneToday';
 import { EmptyTaskCard } from '@/features/tasks/EmptyTaskCard';
 import { OverdueBar } from '@/features/tasks/OverdueBar';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
-import { PlanningEntry } from '@/features/planning/PlanningEntry';
+import { PlanningEntry, PlanningEveningEntry } from '@/features/planning/PlanningEntry';
+import { usePlanningBoundIds } from '@/features/planning/usePlanningRoles';
 import { RepeatPreview } from '@/features/tasks/RepeatPreview';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { nextTasks, taskWindow, todayChain } from '@/features/tasks/nextTask';
@@ -230,12 +231,16 @@ export default function Today() {
   );
   const kindOf = useMemo(() => kindOfDate(dayTypeState), [dayTypeState]);
   const habitMeta = useHabitMetaMap();
+  // The two planning habits are pinned entries of their own (top and bottom), never ordinary habit rows,
+  // counts, drag order or day-type freezes.
+  const planningIds = usePlanningBoundIds();
   const { startedHabits, habitDates } = useMemo(() => {
     const habitDates = new Map<string, string>();
     // The habits' own order is the one the 습관 tab lists them in: by time group, each habit followed by the ones set to
     // start after it (layout.ts).
     const all = habitData ?? [];
-    const live = habitDisplayOrder(all.filter(habit => !habit.archived_at), id => habitMeta[id], all.map(habit => habit.id));
+    const live = habitDisplayOrder(all.filter(habit => !habit.archived_at && !planningIds.has(habit.id)), id => habitMeta[id],
+      all.map(habit => habit.id));
     const startedHabits = live.filter(habit => {
       let on = habitDates.get(habit.timezone);
       if (!on) {
@@ -246,7 +251,7 @@ export default function Today() {
       return habit.start_date <= on;
     });
     return { startedHabits, habitDates };
-  }, [habitData, habitMeta, prefs.dayStartHour, timeZone, date, dayOffset]);
+  }, [habitData, habitMeta, planningIds, prefs.dayStartHour, timeZone, date, dayOffset]);
   const habitDetails = useHabitDetails(startedHabits);
   useDayTypeFreezes(startedHabits, habitDetails, todayIso);
   // How each habit stands today (schedule.ts): off for this kind of day, excused (건너뛰기 / 쉬어가기), done or open.
@@ -892,6 +897,7 @@ export default function Today() {
               </SectionCard>
             ) : null}
             {habitsPosition === 'bottom' ? <TodayHabits habits={slotHabits} details={habitDetails} dates={habitDates} readOnly={habitsReadOnly} /> : null}
+            <PlanningEveningEntry today={isToday && !selecting} />
             {!selecting && timeTab === 'all' ? <DoneToday items={done} dayLabel={dayLabel} isToday={isToday} /> : null}
           </Animated.View>
         )}
