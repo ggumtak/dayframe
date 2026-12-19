@@ -11,7 +11,7 @@ import { haptic } from '@/lib/haptics';
 import { emitTabReselect } from '@/lib/tabScroll';
 import { showToast, triggerActiveToastAction } from '@/lib/toast';
 
-import { useKeyboard, useKeyHandler } from './manager';
+import { useCurrentScreenContext, useKeyboard, useKeyHandler } from './manager';
 import { matchesCombo } from './normalize';
 import { type HardwareKeyEvent, KEY_PRIORITY } from './types';
 
@@ -29,8 +29,6 @@ function tabRoute(name: TabName): Href {
       return '/focus';
     case 'workout':
       return '/workout';
-    case 'skin':
-      return '/skin';
     case 'growth':
       return '/growth';
     case 'diary':
@@ -39,6 +37,7 @@ function tabRoute(name: TabName): Href {
 }
 
 export function GlobalShortcuts() {
+  const inSkin = useCurrentScreenContext() === 'skin';
   const segments: string[] = useSegments();
   const quickAdd = useQuickAdd();
   const tabConfig = useTabBarConfig();
@@ -136,6 +135,7 @@ export function GlobalShortcuts() {
         if (!event.repeat) quickAdd.open();
         return true;
       }
+      if (inSkin && (matchesCombo(event, 'n') || matchesCombo(event, 'shift+n'))) return false;
       if (matchesCombo(event, 'n')) {
         if (!event.repeat) {
           if (segments[0] === '(tabs)' && segments[1] === 'habits') {
@@ -184,7 +184,7 @@ export function GlobalShortcuts() {
 
       return false;
     },
-    [blurActiveInput, drawerOpen, navigateToTab, quickAdd, segments, singleKeyShortcuts, toggleHelp, togglePalette],
+    [blurActiveInput, drawerOpen, inSkin, navigateToTab, quickAdd, segments, singleKeyShortcuts, toggleHelp, togglePalette],
   );
 
   useKeyHandler(handleKey, { priority: KEY_PRIORITY.global });

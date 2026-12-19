@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { joinPreference, splitPreference } from './preferenceFields.ts';
 import { STARTUP_LABELS } from './labels.ts';
 import {
-  DEFAULT_TAB_BAR, fitTabs, hiddenTabs, isDefaultTabBar, isTabName, moveTab, normalizeTabBar, parseTabBar, setTabHidden, tabBarPatch, TAB_LABELS, visibleTabs,
+  DEFAULT_TAB_BAR, fitTabs, hiddenTabs, isDefaultTabBar, isTabName, moveTab, normalizeTabBar, parseStoredBar, parseTabBar, resumeTab, setTabHidden, tabBarPatch, TAB_LABELS, visibleTabs,
 } from './tabBar.ts';
 
 test('stock six-tab order inserts 성장, custom order appends once, hidden survives a missing order field', () => {
@@ -13,7 +13,7 @@ test('stock six-tab order inserts 성장, custom order appends once, hidden surv
   assert.deepEqual(normalizeTabBar({ order: old, hidden: ['habits'] }).hidden, ['habits']);
   const custom = { order: [...old].reverse(), hidden: ['focus'] };
   const upgraded = normalizeTabBar(custom);
-  assert.deepEqual(upgraded.order, [...custom.order, 'growth', 'skin', 'workout']);
+  assert.deepEqual(upgraded.order, [...custom.order, 'growth', 'workout']);
   const hidden = setTabHidden(upgraded, 'growth', true);
   assert.deepEqual(parseTabBar(JSON.stringify(hidden)), hidden);
   assert.ok(!visibleTabs(normalizeTabBar({ hidden: ['growth'] })).includes('growth'));
@@ -34,10 +34,10 @@ test('old six-tab hidden-field edits cannot undo an explicit choice about 성장
 
 test('bar preserves 44dp, custom order and hidden flags through compact layouts', () => {
   const names = visibleTabs(DEFAULT_TAB_BAR);
-  assert.deepEqual(fitTabs(names, 360).more, ['inbox', 'diary']);
+  assert.deepEqual(fitTabs(names, 360).more, []);
   assert.deepEqual(fitTabs(names, 412).bar, names);
   assert.ok(fitTabs(names, 351).more.length);
-  assert.deepEqual(fitTabs(names, 320), { bar: ['index', 'upcoming', 'habits', 'focus', 'growth', 'workout'], more: ['inbox', 'skin', 'diary'] });
+  assert.deepEqual(fitTabs(names, 320), { bar: ['index', 'upcoming', 'habits', 'focus', 'growth', 'workout'], more: ['inbox', 'diary'] });
   assert.equal(fitTabs(names, 360, 2).bar.length, 5);
   for (const n of [names, visibleTabs(setTabHidden(DEFAULT_TAB_BAR, 'growth', true)), ['index', ...names.slice(1).reverse()] as typeof names]) {
     for (const width of [280, 320, 360, 390, 860]) for (const scale of [1, 1.5, 2]) {
@@ -61,30 +61,30 @@ test('nothing stored, or something unreadable, gives the default bar', () => {
   for (const raw of [null, undefined, '', 'not json', '42', 'null', '"inbox"', '[]']) {
     assert.deepEqual(parseTabBar(raw), DEFAULT_TAB_BAR, String(raw));
   }
-  assert.deepEqual(visibleTabs(DEFAULT_TAB_BAR), ['index', 'inbox', 'upcoming', 'habits', 'focus', 'growth', 'skin', 'workout', 'diary']);
+  assert.deepEqual(visibleTabs(DEFAULT_TAB_BAR), ['index', 'inbox', 'upcoming', 'habits', 'focus', 'growth', 'workout', 'diary']);
   assert.equal(isDefaultTabBar(DEFAULT_TAB_BAR), true);
 });
 
 test('a stored config round-trips', () => {
-  const config = { order: ['diary', 'focus', 'habits', 'inbox', 'upcoming', 'growth', 'skin', 'workout'], hidden: ['inbox'] };
+  const config = { order: ['diary', 'focus', 'habits', 'inbox', 'upcoming', 'growth', 'workout'], hidden: ['inbox'] };
   assert.deepEqual(parseTabBar(JSON.stringify(config)), config);
 });
 
 test('unknown ids and duplicates are dropped, missing tabs are appended in default order', () => {
   const parsed = parseTabBar(JSON.stringify({ order: ['habits', 'calendar', 'habits', 7, 'index'], hidden: ['focus', 'focus', 'calendar', 'index'] }));
-  assert.deepEqual(parsed, { order: ['habits', 'inbox', 'upcoming', 'focus', 'diary', 'growth', 'skin', 'workout'], hidden: ['focus'] });
+  assert.deepEqual(parsed, { order: ['habits', 'inbox', 'upcoming', 'focus', 'diary', 'growth', 'workout'], hidden: ['focus'] });
   // 오늘 can never be hidden or moved.
-  assert.deepEqual(visibleTabs(parsed), ['index', 'habits', 'inbox', 'upcoming', 'diary', 'growth', 'skin', 'workout']);
+  assert.deepEqual(visibleTabs(parsed), ['index', 'habits', 'inbox', 'upcoming', 'diary', 'growth', 'workout']);
 });
 
 test('fields of the wrong type are ignored', () => {
   assert.deepEqual(normalizeTabBar({ order: 'focus', hidden: { focus: true } }), DEFAULT_TAB_BAR);
-  assert.deepEqual(normalizeTabBar({ hidden: ['upcoming'] }), { order: ['inbox', 'upcoming', 'habits', 'focus', 'growth', 'skin', 'workout', 'diary'], hidden: ['upcoming'] });
+  assert.deepEqual(normalizeTabBar({ hidden: ['upcoming'] }), { order: ['inbox', 'upcoming', 'habits', 'focus', 'growth', 'workout', 'diary'], hidden: ['upcoming'] });
 });
 
 test('moving a tab swaps it with its neighbour and stops at the ends', () => {
   const moved = moveTab(DEFAULT_TAB_BAR, 'habits', -1);
-  assert.deepEqual(moved.order, ['inbox', 'habits', 'upcoming', 'focus', 'growth', 'skin', 'workout', 'diary']);
+  assert.deepEqual(moved.order, ['inbox', 'habits', 'upcoming', 'focus', 'growth', 'workout', 'diary']);
   assert.deepEqual(moveTab(moved, 'habits', 1).order, DEFAULT_TAB_BAR.order);
   assert.equal(moveTab(DEFAULT_TAB_BAR, 'inbox', -1), DEFAULT_TAB_BAR);
   assert.equal(moveTab(DEFAULT_TAB_BAR, 'diary', 1), DEFAULT_TAB_BAR);
@@ -93,11 +93,11 @@ test('moving a tab swaps it with its neighbour and stops at the ends', () => {
 
 test('hiding and showing tabs', () => {
   const hidden = setTabHidden(setTabHidden(DEFAULT_TAB_BAR, 'focus', true), 'inbox', true);
-  assert.deepEqual(visibleTabs(hidden), ['index', 'upcoming', 'habits', 'growth', 'skin', 'workout', 'diary']);
+  assert.deepEqual(visibleTabs(hidden), ['index', 'upcoming', 'habits', 'growth', 'workout', 'diary']);
   assert.deepEqual(hiddenTabs(hidden), ['inbox', 'focus']);
   assert.equal(setTabHidden(hidden, 'focus', true), hidden);
   const shown = setTabHidden(hidden, 'inbox', false);
-  assert.deepEqual(visibleTabs(shown), ['index', 'inbox', 'upcoming', 'habits', 'growth', 'skin', 'workout', 'diary']);
+  assert.deepEqual(visibleTabs(shown), ['index', 'inbox', 'upcoming', 'habits', 'growth', 'workout', 'diary']);
   assert.deepEqual(shown.order, DEFAULT_TAB_BAR.order);
 });
 
@@ -110,8 +110,8 @@ test('every movable tab can be hidden, leaving 오늘 alone', () => {
 test('a bar saved while the retired 퀘스트 tab existed drops it and keeps everything else', () => {
   const saved = JSON.stringify({ order: ['rpg', 'habits', 'inbox', 'upcoming', 'focus', 'diary'], hidden: ['rpg', 'focus'] });
   const parsed = parseTabBar(saved);
-  assert.deepEqual(parsed, { order: ['habits', 'inbox', 'upcoming', 'focus', 'diary', 'growth', 'skin', 'workout'], hidden: ['focus'] });
-  assert.deepEqual(visibleTabs(parsed), ['index', 'habits', 'inbox', 'upcoming', 'diary', 'growth', 'skin', 'workout']);
+  assert.deepEqual(parsed, { order: ['habits', 'inbox', 'upcoming', 'focus', 'diary', 'growth', 'workout'], hidden: ['focus'] });
+  assert.deepEqual(visibleTabs(parsed), ['index', 'habits', 'inbox', 'upcoming', 'diary', 'growth', 'workout']);
   assert.equal(isDefaultTabBar(normalizeTabBar({ order: ['rpg', ...DEFAULT_TAB_BAR.order], hidden: ['rpg'] })), true);
   // A last tab stored as 'rpg' is no longer a tab, so start-up falls back to 오늘.
   assert.equal(isTabName('rpg'), false);
@@ -119,28 +119,42 @@ test('a bar saved while the retired 퀘스트 tab existed drops it and keeps eve
   assert.equal(isTabName('diary'), true);
 });
 
-test('seven-tab upgrade keeps custom order and protects 피부 across legacy visibility changes', () => {
-  const old = DEFAULT_TAB_BAR.order.filter(t => t !== 'skin' && t !== 'workout');
-  assert.deepEqual(normalizeTabBar({ order: old }), DEFAULT_TAB_BAR);
-  const order = old.reverse();
-  const upgraded = normalizeTabBar({ order });
-  assert.deepEqual(upgraded.order, [...order, 'skin', 'workout']);
-  const key = 'dayframe-tab-bar-v1';
-  const hide = tabBarPatch(upgraded, setTabHidden(upgraded, 'skin', true));
-  const fields = splitPreference(key, JSON.stringify(hide));
-  const legacy = splitPreference(key, JSON.stringify({ hidden: ['inbox'], order }));
-  assert.deepEqual(parseTabBar(joinPreference(key, { ...fields, ...legacy })).hidden, ['inbox', 'skin']);
+test('old stock bars upgrade, custom bars keep every relative position before projecting out skin', () => {
+  const seven = DEFAULT_TAB_BAR.order.filter(t => t !== 'workout');
+  const eight = [...seven.slice(0, -1), 'skin', 'diary'];
+  for (const old of [seven, eight]) {
+    assert.deepEqual(normalizeTabBar({ order: old }), DEFAULT_TAB_BAR);
+    const order = [...old].reverse();
+    assert.deepEqual(normalizeTabBar({ order }).order, [...order.filter(t => t !== 'skin'), 'workout']);
+  }
+  const custom = ['skin', ...seven];
+  assert.deepEqual(normalizeTabBar({ order: custom }).order, [...seven, 'workout']);
+  assert.equal(isTabName('skin'), false);
+  assert.equal(resumeTab('skin'), 'habits');
+  assert.equal(resumeTab('unknown'), undefined);
 });
 
-test('eight-tab upgrade preserves custom order, workout visibility and chosen overflow', () => {
+test('reading and unrelated edits preserve legacy visibility, slot and independent hidden flags', () => {
   const key = 'dayframe-tab-bar-v1';
-  const old = DEFAULT_TAB_BAR.order.filter(t => t !== 'workout');
-  assert.deepEqual(normalizeTabBar({ order: old }), DEFAULT_TAB_BAR);
-  const order = old.reverse();
-  const next = normalizeTabBar({ order });
-  assert.deepEqual(next.order, [...order, 'workout']);
-  assert.deepEqual(fitTabs(visibleTabs(next), 360).bar, ['index', ...order.slice(0, 6)]);
-  const hide = splitPreference(key, JSON.stringify(tabBarPatch(next, setTabHidden(next, 'workout', true))));
-  const legacy = splitPreference(key, JSON.stringify({ order, hidden: ['skin'] }));
-  assert.deepEqual(parseTabBar(joinPreference(key, { ...hide, ...legacy })).hidden, ['skin', 'workout']);
+  for (const skinHidden of [undefined, true, false]) for (const slot of [0, 3, 7]) {
+    const order: string[] = [...DEFAULT_TAB_BAR.order].reverse();
+    order.splice(slot, 0, 'skin');
+    const raw = JSON.stringify({ order, hidden: ['skin', 'focus'], skinHidden });
+    const wire = parseStoredBar(raw);
+    const active = parseTabBar(raw);
+    assert.deepEqual(active.hidden, ['focus']);
+    assert.deepEqual(tabBarPatch(wire, active), {});
+    const moved = moveTab(active, 'habits', -1);
+    const next = setTabHidden(moved, 'workout', true);
+    const patch = tabBarPatch(wire, next);
+    assert.equal(patch.order?.[slot], 'skin');
+    assert.equal(patch.hidden?.includes('skin'), skinHidden !== false);
+    assert.ok(!Object.hasOwn(patch, 'skinHidden'));
+    const fields = { ...splitPreference(key, raw), ...splitPreference(key, JSON.stringify(patch)) };
+    const merged = joinPreference(key, fields);
+    assert.deepEqual(parseTabBar(merged), next);
+    assert.equal(parseStoredBar(merged).hidden.includes('skin'), skinHidden !== false);
+    const legacy = splitPreference(key, JSON.stringify({ hidden: ['inbox', 'skin'] }));
+    assert.deepEqual(parseTabBar(joinPreference(key, { ...fields, ...legacy })).hidden.sort(), ['inbox', 'workout']);
+  }
 });

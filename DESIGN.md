@@ -76,8 +76,9 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **Navigation and capture**: the selected bottom tab has a tinted icon background and bold label. Segmented controls
   give the current option a distinct surface. Quick add pairs each toolbar icon with a short label and shows the number
   of tasks on the add button for multi-line entry. The 연속 switch applies only to the current sheet. 집중 and 예정
-  use a header + button to keep controls clear on short screens. The default bar shows 할 일 · 목록 · 예정 · 습관 · 집중 · 성장 · 피부 · 운동 · 기록.
-  If labels or 44 dp wide targets no longer fit, 더 lists the overflow in the saved order. Hidden tabs stay hidden.
+  use a header + button to keep controls clear on short screens. The default bar shows 할 일 · 목록 · 예정 · 습관 · 집중 · 성장 · 운동 · 기록.
+  At normal scale all eight fit at 360 and 412 dp. At 320 dp 목록 and 기록 move to 더. If labels or 44 dp wide targets
+  no longer fit, 더 lists the overflow in the saved order. Hidden tabs stay hidden.
 - **Canvas and cards**: content sits on `background` in cards (`SectionCard`: `surface`, 16 dp radius (`radius.card`),
   hairline border, 12 dp from the screen edges (`CARD_INSET`), 10 dp apart (`CARD_GAP`)). A card's optional header line
   is inside it (section title, count, an action on the right); rows run edge to edge inside and keep their own inset
@@ -101,8 +102,11 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   leave it intact. Resume from the last written cue, see one weekly commitment and compare dated records under
   처음과 지금. Keep measurements neutral. Linked practice details stay local to the app's views. The calendar
   uses the title 이번 주 연습. Wishes stay in 기록 with a link in each direction.
-- **피부** opens the current morning or evening. A whole numbered row toggles its check. Notes stay in order,
-  and narrow tables repeat the column headings for each row. Other weekdays are read-only.
+- **습관** opens on the habit list. A single slim 습관 · 피부 strip sits under the header. Keep the list mounted
+  during a switch so the scroll position, filter, selection and active routine survive. Load skincare only on demand.
+  The 피부 section opens on today's logical weekday and shows morning and evening products together. The current
+  period uses the accent. Whole rows toggle today's checks. Other weekdays and the week overview are read-only.
+  자세히 shows the original steps, notes, references and saved versions. Narrow tables repeat each column heading.
 - **운동** keeps the workout name, elapsed time, 종료, rest timer and progress above the cards. The exercise
   title appears once. Tap it or the repeat icon to switch. The chevron folds the card. 비고, 팁 and 지난번
   share one muted area, one line each. Tap a line to expand it by up to 164 dp, then scroll to read more. 한 줄 메모 opens the
@@ -120,8 +124,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   while editing. 다음 changes fields and 다음 세트 기록 records a set. Rest keeps counting after the alert.
   The sheet marks the current exercise and
   routine default separately. Routine edits show removable chips below the note, hiding the 대체: line.
-  Reorder views have drag and labelled arrows. At 360 dp 목록 and 기록 move to 더, at 412 dp all nine fit at normal scale.
-- **AI 비서** opens from all nine tabs, task and habit detail, and settings. Its first card shows the source,
+  Reorder views have drag and labelled arrows.
+- **AI 비서** opens from all eight tabs, 피부, task and habit detail, and settings. Its first card shows the source,
   local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
 - **기록** uses `생각일기 · 실수노트 · 깨달음 · 우정잉 일기 · 버킷리스트`. The strip scrolls horizontally when needed.
