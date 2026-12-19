@@ -5,6 +5,7 @@ import { createHandler } from "../supabase/functions/api/handler.ts";
 import { connectionUrl, hashToken, tools } from "../supabase/functions/api/mcp.ts";
 import { archive, exerciseInfo, exerciseLabel, monthKey, openDraft, readWorkout, routinesKey } from "../packages/shared/workout.ts";
 import { setTip } from "../packages/shared/workoutWriting.ts";
+import { planningKey, planningDayKey, planningWindow, readPlanningDay, readPlanningSettings } from "../packages/shared/planning.ts";
 
 const upstream = "https://project.supabase.invalid";
 const defaultOwner = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -14,7 +15,7 @@ const projectId = "11111111-1111-4111-8111-111111111111";
 const backupKey = "dayframe-workout-previous-v1";
 
 /** A stand-in for Supabase Auth and PostgREST that records every data request the tools make. */
-async function backend(options: { oversized?: boolean; legacy?: boolean; personal?: boolean; tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; race?: boolean; paged?: boolean } = {}) {
+async function backend(options: { dayStart?: number; oversized?: boolean; legacy?: boolean; personal?: boolean; tasks?: object[]; habits?: object[]; logs?: object[]; owner?: string; newTaskDate?: "today" | "none"; race?: boolean; paged?: boolean } = {}) {
   const owner = options.owner ?? defaultOwner;
   const hash = await hashToken(token);
   const calls: Array<{ method: string; path: string; query: URLSearchParams; body?: Record<string, unknown>; bearer: string }> = [];
@@ -43,7 +44,9 @@ async function backend(options: { oversized?: boolean; legacy?: boolean; persona
     if (path === "/auth/v1/verify") {
       return body.token_hash === "hashed-" + links ? Response.json({ access_token: "owner-session", expires_in: 3600 }) : Response.json({}, { status: 403 });
     }
-    if (path === "/auth/v1/user") return bearer === "owner-session" ? Response.json({ id: owner }) : Response.json({}, { status: 401 });
+    if (path === "/auth/v1/user") return bearer === "owner-session" ? Response.json({ id: owner,
+      user_metadata: options.dayStart === undefined ? {} : { df1_personal_prefs_v1_dayStartHour: "00000001:00000002|" + options.dayStart },
+    }) : Response.json({}, { status: 401 });
     assert.equal(bearer, "owner-session", "data requests must run as the connection's owner, never as the service role");
     calls.push({ method, path, query: url.searchParams, body, bearer });
     if (path === "/rest/v1/dayframe_account_records") {
@@ -132,6 +135,84 @@ test("a connection URL is the only credential and unknown ones are refused witho
   const unconfigured = createHandler({ url: upstream, key: "anon-key", fetch: async () => Response.json([]) });
   const response = await unconfigured(new Request("https://edge.invalid/api/mcp/" + token, { method: "POST", body: "{}" }));
   assert.equal(response.status, 503);
+});
+
+test("planning extends two existing tools and preserves all 23 MCP names", async () => {
+  const { rpc } = await backend();
+  const listed = (await rpc("tools/list")).body.result.tools;
+  assert.deepEqual(listed.map((tool: { name: string }) => tool.name), [
+    "get_personal_record", "set_weekly_memo", "list_history", "get_day_types", "merge_day_type", "delete_day_type",
+    "get_skincare_routine", "set_skincare_routine", "get_workout_routines", "set_workout_routines",
+    "list_tasks", "add_task", "update_task", "complete_task", "reopen_task", "delete_task", "move_overdue_to_today",
+    "list_projects", "list_habits", "add_habit", "log_habit", "remove_habit", "edit_item",
+  ]);
+  for (const tool of [listed[0], listed[22]]) {
+    assert.deepEqual(tool.inputSchema.properties.area.enum.slice(-2), ["planning_settings", "planning_day"]);
+  }
+});
+
+test("planning requires personal access before reading even the account clock", async () => {
+  const { call, calls, records } = await backend();
+  for (const area of ["planning_settings", "planning_day"]) {
+    for (const tool of ["get_personal_record", "edit_item"]) assert.match((await call(tool, { area })).text, /Private records disabled/);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(records.size, 0);
+});
+
+test("planning edits are partial, revisioned and phone-independent, even when RPC results are paged", async () => {
+  const { call, records } = await backend({ personal: true, paged: true, dayStart: 4 });
+  const area = "planning_settings";
+  const read = async () => JSON.parse((await call("get_personal_record", { area })).text);
+  const first = await read();
+  assert.equal(first.revision, 0);
+  assert.equal(first.day_start_hour, 4);
+  assert.equal(first.date, planningWindow(Temporal.Now.zonedDateTimeISO("Asia/Seoul"), 4, 720).date);
+  assert.deepEqual(first.value, { enabled: false, open_on_boot: false, quiet_until_done: false, cutoff_minutes: 720 });
+  assert.equal((await call("edit_item", { area, revision: 0, enabled: true, quiet_until_done: true, cutoff_minutes: 960 })).isError, false);
+  assert.match((await call("edit_item", { area, revision: 0, enabled: false })).text, /changed/);
+  assert.equal((await call("edit_item", { area, revision: 1, open_on_boot: true })).isError, false);
+  assert.deepEqual((await read()).value, { enabled: true, open_on_boot: true, quiet_until_done: true, cutoff_minutes: 960 });
+  assert.equal(readPlanningSettings(records.get(planningKey)!.payload).cutoffMinutes, 960);
+  assert.equal(records.size, 1);
+});
+
+test("planning day is explicit, current, enabled and monotonic with idempotent retries", async () => {
+  const { call, records } = await backend({ personal: true });
+  const area = "planning_day";
+  const read = async () => JSON.parse((await call("get_personal_record", { area })).text);
+  const { date, value } = await read();
+  assert.equal(value.status, "pending");
+  const edit = (revision: number, status: string) => call("edit_item", { area, date, revision, status });
+  assert.equal((await edit(0, "done")).isError, true);
+  await call("edit_item", { area: "planning_settings", revision: 0, enabled: true });
+  for (const patch of [{ date: null }, { date: "2000-01-01" }, { date: "2099-02-29" }, { status: "clear" }, { date, enabled: false }]) {
+    assert.equal((await call("edit_item", { area, revision: 0, status: "done", ...patch })).isError, true);
+  }
+  assert.equal((await edit(0, "skipped")).isError, false);
+  assert.equal((await read()).value.status, "skipped");
+  assert.equal((await edit(1, "done")).isError, false);
+  assert.equal((await edit(2, "skipped")).isError, true);
+  assert.equal((await edit(2, "done")).isError, false);
+  const key = planningDayKey(date);
+  const day = readPlanningDay(key, records.get(key)!.payload);
+  assert.deepEqual((await read()).value, { status: "done", at: day.at });
+  assert.equal(records.get(key)!.revision, 2);
+});
+
+test("planning refuses malformed input, unknown data and lost races", async () => {
+  const { call, records } = await backend({ personal: true, dayStart: 4 });
+  const area = "planning_settings";
+  for (const patch of [{}, { enabled: null }, { quiet_until_done: 1 }, { bootEnrolled: true }, { cutoff_minutes: 240 },
+    { cutoff_minutes: 961 }, { cutoff_minutes: 241.5 }, { date: "2026-02-12" }, { revision: null, enabled: true }]) {
+    assert.equal((await call("edit_item", { area, revision: 0, ...patch })).isError, true);
+  }
+  assert.equal(records.size, 0);
+  records.set(planningKey, { revision: 1, payload: { version: 2 } });
+  assert.equal((await call("edit_item", { area, revision: 1, enabled: true })).isError, true);
+  assert.deepEqual(records.get(planningKey), { revision: 1, payload: { version: 2 } });
+  const race = await backend({ personal: true, race: true });
+  assert.match((await race.call("edit_item", { area, revision: 0, enabled: true })).text, /changed/);
 });
 
 test("protocol handshake, tool listing, notifications and batches", async () => {
