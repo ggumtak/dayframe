@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 
 import type { Priority } from '@/lib/shared';
 import type { IconName } from '@/components/ui';
-import { type HabitDays, withoutHabitDay } from '@/features/dayType/model';
+import { type HabitDays } from '@/features/dayType/model';
 import { setHabitReminder } from '@/features/reminders/overrides';
 import type { PomodoroStep } from '@/features/routineRun/durations';
 import type { TaskLink } from '@/features/tasks/taskChain';
@@ -321,18 +321,6 @@ export function relinkUnarchivedHabit(habitId: string, liveIds: ReadonlySet<stri
   if (!applyRelinkUnarchivedToCache(habitId, liveIds)) return;
   notify();
   save();
-}
-
-/** Removes a deleted day category from every habit's `days` (falling back to everyday when none remain). */
-export function clearHabitDayKind(kindId: string): void {
-  ensureLoaded();
-  for (const [habitId, meta] of Object.entries(cache)) {
-    if (!meta?.days) continue;
-    const next = withoutHabitDay(meta.days, kindId);
-    if (next !== meta.days) {
-      setHabitMeta(habitId, { days: next });
-    }
-  }
 }
 
 export function getHabitMetaMap(): Record<string, HabitMeta> {

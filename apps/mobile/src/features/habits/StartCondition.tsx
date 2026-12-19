@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Button, Chip, Divider, Icon, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import { useHabits } from '@/data/habits';
+import { replaceHabitDaysSource } from '@/features/dayType/cleanup';
 import { DayKindManageSheet } from '@/features/dayType/DayKindSettings';
 import {
   allDayKinds,
@@ -13,7 +14,6 @@ import {
   normalizeWeekdays,
   toggleHabitDay,
   weekdayKind,
-  withoutHabitDay,
 } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
@@ -297,8 +297,9 @@ export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days'];
       visible={manageOpen}
       onClose={() => setManageOpen(false)}
       onCreated={(created) => onChange(toggleHabitDay(value, created.id, [...activeIds, created.id]))}
-      onDeleted={(id) => {
-        const next = withoutHabitDay(value, id);
+      onRemoved={(source, target) => {
+        // A merge points this form at the target; it must never write the removed ID back.
+        const next = replaceHabitDaysSource(value, source, target);
         if (next !== value) onChange(next);
       }}
     />

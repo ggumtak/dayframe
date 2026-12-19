@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { changeDays, dayView, dayTransaction, readDayData } from "../packages/shared/dayChanges.ts";
-import { parseDayTypeState } from "../packages/shared/dayTypes.ts";
+import { dayKindOn, parseDayTypeState } from "../packages/shared/dayTypes.ts";
 
 const calendar = { kinds: { "2026-01-01": "rest", "2026-01-02": "a" }, week: { 7: "a" }, auto: ["x"],
   custom: [{ id: "a", label: "A" }, { id: "b", label: "B" }, { id: "c", label: "C" }] };
@@ -72,4 +72,70 @@ test("a killed writer cannot mutate the original input and malformed day links a
   assert.throws(() => readDayData(calendar, { h: { days: {} } }));
   const invalid = { calendar: data.calendar, meta: { h: { days: {} as string } } };
   assert.deepEqual(dayView(invalid, habits).habits[0].days, []);
+});
+
+// 하루 유형 정리 (phone management sheet): the shared transaction is the only destructive path.
+type Rows = import("../packages/shared/dayChanges.ts").DayRow[];
+const commit = (rows: Rows, habitList: { id: string; name: string; archived?: boolean }[],
+  changes: import("../packages/shared/dayChanges.ts").Removal[] | "undo"): Rows =>
+  dayTransaction(rows, habitList, changes).updates.map(u => ({ revision: u.revision + 1, payload: JSON.parse(JSON.stringify(u.value)) }));
+
+test("implicit weekday merge", () => {
+  // No stored week: 월–금 are 출근하는 날 only by the default rule.
+  const cal = { kinds: {}, auto: [], week: {}, custom: [{ id: "a", label: "평일" }] };
+  const rows = commit([{ revision: 1, payload: cal }, undefined, undefined], [], [{ source: "work", target: "a" }]);
+  const now = readDayData(rows[0]!.payload, rows[1]!.payload).calendar;
+  assert.deepEqual(now.week, { 1: "a", 2: "a", 3: "a", 4: "a", 5: "a" });
+  assert.deepEqual(now.hiddenBuiltins, ["work"]);
+  assert.equal(dayKindOn("2026-12-21", now.kinds, now.week, now.custom, now.hiddenBuiltins), "a"); // Monday
+  assert.equal(dayKindOn("2026-12-26", now.kinds, now.week, now.custom, now.hiddenBuiltins), "rest"); // Saturday
+});
+
+test("archived and missing habit links move", () => {
+  const cal = { kinds: { "2026-12-01": "a" }, auto: [], week: {}, custom: [{ id: "a", label: "주간" }, { id: "b", label: "야간" }] };
+  const links = { live: { days: "a" }, old: { days: ["a", "rest"] }, gone: { days: ["b", "a"] } };
+  const list = [{ id: "live", name: "물 마시기" }, { id: "old", name: "스트레칭", archived: true }];
+  const tx = dayTransaction([{ revision: 1, payload: cal }, { revision: 1, payload: links }, undefined], list, [{ source: "a", target: "b" }]);
+  assert.deepEqual(tx.results[0].habits.map(h => [h.id, h.status]), [["live", "active"], ["old", "archived"], ["gone", "missing"]]);
+  assert.deepEqual(tx.updates[1].value, { live: { days: "b" }, old: { days: ["b", "rest"] }, gone: { days: "b" } });
+  assert.deepEqual((tx.updates[0].value as { kinds: object }).kinds, { "2026-12-01": "b" });
+});
+
+test("duplicates collapse without losing metadata", () => {
+  // Same visible name in two Unicode forms: two distinct IDs survive parsing.
+  const cal = { kinds: {}, auto: [], week: { 6: "b" }, custom: [{ id: "a", label: "주말" }, { id: "b", label: "주말".normalize("NFD") }] };
+  const links = { h: { days: ["a", "b"], priority: 2, emoji: "💧", after: "wake" }, i: { days: "b", weekdays: [1, 3] } };
+  assert.equal(readDayData(cal, links).calendar.custom.length, 2);
+  const tx = dayTransaction([{ revision: 3, payload: cal }, { revision: 4, payload: links }, undefined], [], [{ source: "b", target: "a" }]);
+  assert.deepEqual(tx.updates[1].value, { h: { days: "a", priority: 2, emoji: "💧", after: "wake" }, i: { days: "a", weekdays: [1, 3] } });
+  assert.deepEqual((tx.updates[0].value as { week: object }).week, { 6: "a" });
+  assert.deepEqual(tx.updates.map(u => u.revision), [3, 4, 0]);
+});
+
+test("in-use deletion refused", () => {
+  const cal = { kinds: {}, auto: [], week: {}, custom: [{ id: "a", label: "주간" }, { id: "b", label: "야간" }] };
+  assert.throws(() => dayTransaction([{ revision: 1, payload: cal }, { revision: 1, payload: { h: { days: ["a"] } } }, undefined], [], [{ source: "a" }]), /Type in use/);
+  assert.throws(() => dayTransaction([{ revision: 1, payload: { ...cal, kinds: { "2026-12-01": "a" } } }, undefined, undefined], [], [{ source: "a" }]), /Type in use/);
+  assert.throws(() => dayTransaction([{ revision: 1, payload: { ...cal, week: { 3: "a" } } }, undefined, undefined], [], [{ source: "a" }]), /Type in use/);
+  // Implicit weekday defaults count as use too.
+  assert.throws(() => dayTransaction([{ revision: 1, payload: cal }, undefined, undefined], [], [{ source: "rest" }]), /Type in use/);
+  assert.equal(dayTransaction([{ revision: 1, payload: cal }, undefined, undefined], [], [{ source: "b" }]).results[0].target, null);
+});
+
+test("undo preserves new auto freezes", () => {
+  const cal = { kinds: {}, auto: ["h|2026-12-01"], week: {}, custom: [{ id: "a", label: "주간" }, { id: "b", label: "야간" }] };
+  let rows = commit([{ revision: 1, payload: cal }, { revision: 1, payload: { h: { days: "a" } } }, undefined], [], [{ source: "a", target: "b" }]);
+  // The log engine adds and releases freeze markers after the merge; undo must not roll those back.
+  rows[0] = { revision: rows[0]!.revision + 1, payload: { ...(rows[0]!.payload as object), auto: ["h|2026-12-02"] } };
+  rows = commit(rows, [], "undo");
+  assert.deepEqual(rows[0]!.payload, { ...cal, auto: ["h|2026-12-02"] });
+  assert.deepEqual(rows[1]!.payload, { h: { days: "a" } });
+  assert.deepEqual(rows[2]!.payload, { version: 1, frames: [] });
+});
+
+test("removed metadata prevents replay", () => {
+  const cal = { kinds: {}, auto: [], week: {}, custom: [{ id: "a", label: "주간" }, { id: "b", label: "야간" }] };
+  const rows = commit([{ revision: 1, payload: cal }, { revision: 1, payload: { h: { days: "a" }, i: { days: "b" } } }, undefined], [], [{ source: "a", target: "b" }]);
+  rows[1] = { revision: rows[1]!.revision + 1, payload: { i: { days: "b" } } };
+  assert.throws(() => dayTransaction(rows, [], "undo"), /Habit removed/);
 });
