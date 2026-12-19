@@ -9,6 +9,7 @@ import type {
   HabitLogInput, HabitPatch, HabitStats, McpConnection, NewMcpConnection, Page, Project, ProjectInput, RescheduleResult,
   Section, SectionInput, SectionPatch, Tag, Task, TaskCompletion, TaskInput, TaskPatch, TaskTag, User, UserPatch,
 } from './shared';
+import { fetchText } from './supabaseFetch';
 
 export {
   ApiFailure, isPermanentFailure, isServerError, isUnreachable, MutationAbortedError, rejectsField, shouldRetryWrite,
@@ -43,13 +44,29 @@ interface Options {
   owner?: string; insertTable?: BackupTable;
 }
 
-interface Exchange { status: number; ok: boolean; text: string }
+function parsePayload(text: string): unknown {
+  try { return text ? JSON.parse(text) : undefined; }
+  catch { return undefined; }
+}
+
+function apiFailure(status: number, text: string, insert?: BackupTable): ApiFailure {
+  const payload = parsePayload(text);
+  if (insert) {
+    // A foreign-key rejection and a duplicate can both be HTTP 409. Only 23505 is a duplicate.
+    const code = (payload as { code?: string } | null)?.code;
+    if (code === '23505') return new ApiFailure(409, 'CONFLICT', 'Already exists');
+    if (status === 409) return new ApiFailure(400, 'INVALID_REFERENCE', 'Rejected relation');
+    return new ApiFailure(status, 'HTTP_' + status, 'Insert rejected');
+  }
+  const detail = (payload as ApiError | undefined)?.error;
+  return new ApiFailure(status, detail?.code ?? 'HTTP_' + status, detail?.message ?? 'Request failed', detail?.fields);
+}
 
 /**
  * One HTTP round trip, body included, abandoned after `REQUEST_TIMEOUT_MS`. A stalled request would otherwise
  * hold up every write queued behind it. The abort surfaces as a plain error, which callers treat as unreachable.
  */
-async function send(path: string, options: Options, token: string | null): Promise<Exchange> {
+async function send(path: string, options: Options, token: string | null) {
   const search = Object.entries(options.query ?? {})
     .filter(([, value]) => value !== undefined)
     .map(([key, value]) => encodeURIComponent(key) + '=' + encodeURIComponent(String(value)))
@@ -58,7 +75,7 @@ async function send(path: string, options: Options, token: string | null): Promi
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? REQUEST_TIMEOUT_MS);
   try {
     const url = options.insertTable ? env.supabaseUrl + '/rest/v1/' + options.insertTable : apiBase + path;
-    const response = await fetch(url + (search ? '?' + search : ''), {
+    return await fetchText(url + (search ? '?' + search : ''), {
       method: options.method ?? 'GET',
       headers: {
         apikey: env.supabaseKey,
@@ -67,9 +84,7 @@ async function send(path: string, options: Options, token: string | null): Promi
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
       signal: controller.signal,
-    });
-    const text = response.status === 204 ? '' : await response.text();
-    return { status: response.status, ok: response.ok, text };
+    }, fetch, (status, text) => apiFailure(status, text, options.insertTable));
   } finally {
     clearTimeout(timer);
   }
@@ -84,25 +99,8 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
     token = await refreshedToken(options.owner);
     if (token) response = await send(path, options, token);
   }
-  if (response.status === 204) return undefined as T;
-  let payload: unknown;
-  try {
-    payload = response.text ? JSON.parse(response.text) : undefined;
-  } catch {
-    payload = undefined;
-  }
-  if (!response.ok) {
-    if (options.insertTable) {
-      // A foreign-key rejection and a duplicate can both be HTTP 409. Only 23505 is a duplicate.
-      const code = (payload as { code?: string } | null)?.code;
-      if (code === '23505') throw new ApiFailure(409, 'CONFLICT', 'Already exists');
-      if (response.status === 409) throw new ApiFailure(400, 'INVALID_REFERENCE', 'Rejected relation');
-      throw new ApiFailure(response.status, 'HTTP_' + response.status, 'Insert rejected');
-    }
-    const detail = (payload as ApiError | undefined)?.error;
-    throw new ApiFailure(response.status, detail?.code ?? 'HTTP_' + response.status, detail?.message ?? 'Request failed', detail?.fields);
-  }
-  return payload as T;
+  if (response.failure) throw response.failure;
+  return parsePayload(response.text) as T;
 }
 
 /** A manual transfer must never pick up a different account's session between pages or writes. */

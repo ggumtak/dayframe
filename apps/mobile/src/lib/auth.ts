@@ -3,6 +3,7 @@ import { AuthClient, isAuthRetryableFetchError } from '@supabase/auth-js';
 import { AppState } from 'react-native';
 
 import { env } from './env';
+import { authFetch } from './supabaseFetch';
 
 export const AUTH_STORAGE_KEY = 'dayframe-auth';
 
@@ -10,6 +11,7 @@ export const AUTH_STORAGE_KEY = 'dayframe-auth';
 export const auth = new AuthClient({
   url: (env.supabaseUrl || 'http://localhost') + '/auth/v1',
   headers: { apikey: env.supabaseKey, Authorization: 'Bearer ' + env.supabaseKey },
+  fetch: authFetch,
   storageKey: AUTH_STORAGE_KEY,
   storage: AsyncStorage,
   autoRefreshToken: true,

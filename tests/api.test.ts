@@ -316,6 +316,7 @@ test("invalid JSON, oversized streaming input and malformed methods receive stab
       Authorization: "Bearer t", "Content-Type": "application/json",
     } }));
     assert.equal(result.status, status);
+    assert.equal(result.headers.get("access-control-expose-headers"), "sb-request-id, x-request-id, cf-ray");
   }
   assert.equal((await handler(request("tasks/parse", "GET"))).status, 405);
   assert.equal((await handler(request("tasks", "OPTIONS", undefined, ""))).status, 204);

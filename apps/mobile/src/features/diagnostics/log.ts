@@ -1,5 +1,8 @@
 // The error log's pure rules (no React Native), tested with node:test.
 
+import { ApiFailure } from '../../lib/apiErrors.ts';
+import { appCode, formatTrace, type RequestTrace } from './requestLog.ts';
+
 export type ErrorKind = 'crash' | 'error' | 'promise' | 'write' | 'read';
 
 export interface ErrorEntry {
@@ -44,6 +47,11 @@ export function describeError(error: unknown): { message: string; stack?: string
 }
 
 export function makeEntry(error: unknown, kind: ErrorKind, now: Date, screen?: string, context?: string): ErrorEntry {
+  // The same failure may reach the general log via React Query. Omit server messages, query IDs and screen paths.
+  if (error instanceof ApiFailure) {
+    const message = ['ApiFailure', error.status, appCode(error.code)].filter(Boolean).join(' ');
+    return { at: now.toISOString(), kind, message };
+  }
   const { message, stack } = describeError(error);
   return {
     at: now.toISOString(), kind, message: context ? context + ': ' + message : message,
@@ -76,13 +84,15 @@ export function parseEntries(raw: string | null): ErrorEntry[] {
 }
 
 /** Plain text for the clipboard: the versions first, then each entry, newest first. */
-export function formatReport(entries: readonly ErrorEntry[], versionLines: readonly string[], now: Date): string {
+export function formatReport(entries: readonly ErrorEntry[], versionLines: readonly string[], now: Date,
+  requests: readonly RequestTrace[] = []): string {
   const head = ['Dayframe 오류 기록', ...versionLines, '복사한 시각 ' + now.toISOString(), '오류 ' + entries.length + '개'];
   const body = [...entries].reverse().map((entry) => [
     entry.at + ' [' + entry.kind + ']' + (entry.screen ? ' ' + entry.screen : ''),
     entry.message,
     ...(entry.stack ? [entry.stack] : []),
   ].join('\n'));
+  if (requests.length) body.unshift(['최근 요청 실패 ' + requests.length + '개 (UTC)', ...requests.map(formatTrace)].join('\n'));
   return [head.join('\n'), ...body].join('\n\n');
 }
 

@@ -1,7 +1,9 @@
+import { useSyncExternalStore } from 'react';
 import { ScrollView, View } from 'react-native';
 
 import { Button, Divider, Sheet, Txt } from '@/components/ui';
 import { useBackup } from '@/features/backup/useBackup';
+import { formatTrace, requestLog } from '@/features/diagnostics/requestLog';
 import { useAbout } from '@/features/diagnostics/useAbout';
 import { useScreenContext } from '@/features/keyboard';
 import { InfoRow, LinkRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
@@ -13,6 +15,7 @@ export default function DataSettings() {
   const backup = useBackup();
   const about = useAbout();
   const records = useRecordSyncStatus();
+  const latest = useSyncExternalStore(requestLog.subscribe, requestLog.latest, requestLog.latest);
   useScreenContext('settings');
 
   return (
@@ -41,10 +44,11 @@ export default function DataSettings() {
         <InfoRow icon="book-open" label="일기 · 버킷리스트" value={records} />
       </SettingsGroup>
 
-      <SettingsGroup title="기록" list>
+      <SettingsGroup title="기록" list note={latest && '최근 요청 실패 (UTC)\n' + formatTrace(latest)}>
         <LinkRow icon="check-circle" label="완료한 일" href="/completed" />
         <Divider inset={48} />
-        <LinkRow icon="copy" label="오류 기록 복사" detail={`${about.errorCount}개`} onPress={about.copyLog} />
+        <LinkRow icon="copy" label="오류 기록 복사" onPress={about.copyLog}
+          detail={latest ? `오류 ${about.errorCount}개 · 요청 실패 ${requestLog.size}개` : `${about.errorCount}개`} />
       </SettingsGroup>
 
       <Sheet

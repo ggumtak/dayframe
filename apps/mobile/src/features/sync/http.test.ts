@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { requestLog } from '../diagnostics/requestLog.ts';
 import { syncFetchJson } from './http.ts';
 
 const sessionFor = (id: string, token: string) => ({
@@ -14,7 +15,7 @@ test('syncFetchJson refreshes token once on 401 and retries with the refreshed t
     const authHeader = (init?.headers as Record<string, string>)?.Authorization ?? '';
     seenTokens.push(authHeader);
     if (seenTokens.length === 1) {
-      return new Response('unauthorized', { status: 401 });
+      return new Response('unauthorized', { status: 401, headers: { 'sb-request-id': 'before-refresh' } });
     }
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   };
@@ -37,6 +38,8 @@ test('syncFetchJson refreshes token once on 401 and retries with the refreshed t
 
   assert.deepEqual(result, { ok: true });
   assert.equal(refreshed, 1);
+  assert.equal(requestLog.size, 1);
+  assert.equal(requestLog.latest()?.ids['sb-request-id'], 'before-refresh');
   assert.deepEqual(seenTokens, ['Bearer old-token', 'Bearer new-token']);
 });
 
