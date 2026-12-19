@@ -6,6 +6,7 @@
 import type { Temporal } from '@js-temporal/polyfill';
 
 import { type BuiltinDayKind, type DayKind, normalizeHabitDays, normalizeWeekdays } from '../dayType/model.ts';
+import { MAX_MISTAKE_SUMMARY_CHARS } from '../diary/model.ts';
 import { MAX_POMODORO_SUBJECTS, normalizePomodoro, type PomodoroStep, type PomodoroSubject } from '../routineRun/durations.ts';
 import type { RotationRepeatMode } from '../routineRun/rotationsModel.ts';
 import { COMPLETION_EFFECTS } from '../settings/prefs.ts';
@@ -33,11 +34,13 @@ const arr = (items: Json): Json => ({ type: 'array', items });
 const isRecord = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
-/** Trimmed, single-spaced, cut to `max` characters; empty becomes null. */
+/** Keep display prose intact. Only bounded fields such as task titles need a character limit. */
+function prose(value: unknown): string | null {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() || null : null;
+}
+
 export function cleanText(value: unknown, max = 200): string | null {
-  if (typeof value !== 'string') return null;
-  const text = value.replace(/\s+/g, ' ').trim();
-  return text ? text.slice(0, max) : null;
+  return prose(value)?.slice(0, max) ?? null;
 }
 
 /** A whole number within [min, max], or null. */
@@ -130,8 +133,8 @@ export function parseRawPlan(raw: unknown): RawPlan | null {
   const blocks = raw.blocks.filter(isRecord).flatMap((block) => (typeof block.task_id === 'string'
     ? [{ taskId: block.task_id, start: parseHHMM(block.start), minutes: wholeIn(block.minutes, 1, 24 * 60) }] : []));
   const leftOut = list(raw.left_out).filter(isRecord).flatMap((item) => (typeof item.task_id === 'string'
-    ? [{ taskId: item.task_id, reason: cleanText(item.reason, 60) }] : []));
-  return { blocks, leftOut, note: cleanText(raw.note, 300) };
+    ? [{ taskId: item.task_id, reason: prose(item.reason) }] : []));
+  return { blocks, leftOut, note: prose(raw.note) };
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -188,14 +191,14 @@ export function reviewSchema(): AiSchema<WeeklyReview> {
 }
 
 const sentences = (value: unknown, max: number) =>
-  list(value).map((item) => cleanText(item, 240)).filter((item): item is string => !!item).slice(0, max);
+  list(value).map(prose).filter((item): item is string => !!item).slice(0, max);
 
 export function parseReview(raw: unknown): WeeklyReview | null {
   if (!isRecord(raw)) return null;
-  const headline = cleanText(raw.headline, 200);
+  const headline = prose(raw.headline);
   if (!headline) return null;
   const suggestions = list(raw.suggestions).filter(isRecord).flatMap((item) => {
-    const title = cleanText(item.title, 200);
+    const title = item.as_task === true ? cleanText(item.title, 500) : prose(item.title);
     return title ? [{ title, asTask: item.as_task === true }] : [];
   }).slice(0, 5);
   return {
@@ -2269,7 +2272,7 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
     if (actions.length >= MAX_COMMAND_ACTIONS) break;
   }
 
-  const reply = cleanText(raw.reply, 1200);
+  const reply = prose(raw.reply);
   if (!reply && actions.length === 0) return null;
   if (raw.intent === 'clarify' || raw.intent === 'answer') return reply ? { reply, actions: [] } : null;
 
@@ -2303,7 +2306,7 @@ export function parseDiaryPrompts(raw: unknown): DiaryPromptsReply | null {
   const seen = new Set<string>();
   const prompts: string[] = [];
   for (const item of raw.prompts) {
-    const cleaned = cleanText(item, 140);
+    const cleaned = cleanText(item, 300);
     if (!cleaned) continue;
     const key = cleaned.replace(/\s+/g, '').toLowerCase();
     if (seen.has(key)) continue;
@@ -2378,12 +2381,12 @@ export function parseOrganizedMistakeWeek(raw: unknown, validEntryIds: string[])
       .replace(/^(?:[-*•]|\d+\s*[.)])\s*/, '').replace(/\s+/g, ' ').trim().replace(/([.!?。])\s+.*$/, '$1');
     const identity = item.id + '\n' + sentence;
     if (!sentence || seenSummaries.has(identity)) continue;
-    const chars = Array.from(sentence);
-    const summary = chars.length <= 40 ? sentence : chars.slice(0, 39).join('').trimEnd() + '…';
+    // The 40-character prompt is a writing target. Keep the sentence up to the store limit.
+    const summary = sentence.slice(0, MAX_MISTAKE_SUMMARY_CHARS).replace(/[\uD800-\uDBFF]$/, '');
     const order = wholeIn(item.order, 1, Math.max(validEntryIds.length * MAX_MISTAKES_PER_NOTE, 100)) ?? (items.length + 1);
-    const category = cleanText(item.category, 24) ?? '기록';
+    const category = cleanText(item.category, 40) ?? '기록';
     const repeated = item.repeated === true;
-    const repeatNote = repeated ? cleanText(item.repeat_note, 160) : null;
+    const repeatNote = repeated ? cleanText(item.repeat_note, 200) : null;
     perIdCount.set(item.id, perId + 1);
     seenSummaries.add(identity);
     items.push({ id: item.id, order, summary, category, repeated, repeatNote, rawPart: cleanText(item.raw_part, 2000) });
@@ -2392,7 +2395,7 @@ export function parseOrganizedMistakeWeek(raw: unknown, validEntryIds: string[])
   if (validEntryIds.length > 0 && items.length === 0) return null;
   items.sort((a, b) => a.order - b.order);
   return {
-    weeklyInsight: cleanText(raw.weekly_insight, 280),
+    weeklyInsight: cleanText(raw.weekly_insight, 300),
     items: items.map((item, idx) => ({ ...item, order: idx + 1 })),
   };
 }

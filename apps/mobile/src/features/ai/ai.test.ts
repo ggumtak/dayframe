@@ -321,6 +321,20 @@ test('breakdown steps skip existing subtasks and duplicates, and cap at eight', 
 
 // ---------------------------------------------------------------------------------------------- 주간 돌아보기
 
+test('display prose keeps the ending of long assistant replies, plan explanations and weekly reviews', () => {
+  const text = '처음에 세웠던 계획을 다시 살펴봅니다. '.repeat(16) + '끝입니다.';
+  const reply = text.repeat(5);
+  const ctx = { listNames: [], taskIds: [], habitIds: [], today: TODAY };
+  assert.equal(parseCommandReply({ reply, actions: [] }, ctx)?.reply, reply);
+  const plan = parseRawPlan({ blocks: [], left_out: [{ task_id: 'a', reason: text }], note: text });
+  assert.equal(plan?.leftOut[0]?.reason, text);
+  assert.equal(plan?.note, text);
+  const review = parseReview({ headline: text, patterns: [text], suggestions: [{ title: text, as_task: true }] });
+  assert.equal(review?.headline, text);
+  assert.equal(review?.patterns[0], text);
+  assert.equal(review?.suggestions[0]?.title, text);
+});
+
 test('review replies are checked field by field', () => {
   assert.deepEqual(parseReview({
     headline: ' 집중이 꾸준한 한 주였습니다 ', wins: ['a', 3, ''], slipped: [], patterns: 'x',
@@ -1330,6 +1344,17 @@ test('diary prompt schema deduplicates, trims and rejects empty replies', () => 
   assert.equal(parseDiaryPrompts({}), null);
 });
 
+test('diary prompts and review notes retain text up to their stored field lengths', () => {
+  const prompt = '가'.repeat(299) + '?';
+  const note = '나'.repeat(199) + '.';
+  assert.equal(parseDiaryPrompts({ prompts: [prompt] })?.prompts[0], prompt);
+  const week = parseOrganizedMistakeWeek({ weekly_insight: prompt, items: [
+    { id: 'a', summary: '실수', repeated: true, repeat_note: note },
+  ] }, ['a']);
+  assert.equal(week?.weeklyInsight, prompt);
+  assert.equal(week?.items[0]?.repeatNote, note);
+});
+
 test('mistake memo organize schema condenses duplicate lines to plain bullets and rejects empty replies', () => {
   const schema = mistakeMemoOrganizeSchema();
   assert.equal(schema.rootKey, 'organized_memo');
@@ -2188,12 +2213,13 @@ test('mistakeOrganizeSchema uses static string id while parser still filters unk
 });
 
 
-test('mistake summaries keep a single unnumbered short line, including when the model rambles', () => {
+test('mistake summaries keep the full first sentence past 40 characters, bounded at storage length', () => {
   const result = parseOrganizedMistakeWeek({ items: [
     { id: 'a', summary: '• 자료를 늦게 보냈다. 다음엔 미리 보내자.\n- 덧붙임' },
     { id: 'b', summary: '1. ' + '가'.repeat(38) + '🌙길다' },
-  ] }, ['a', 'b']);
-  assert.deepEqual(result?.items.map(item => item.summary), ['자료를 늦게 보냈다.', '가'.repeat(38) + '🌙…']);
+    { id: 'c', summary: '나'.repeat(399) + '🌙길다' },
+  ] }, ['a', 'b', 'c']);
+  assert.deepEqual(result?.items.map(item => item.summary), ['자료를 늦게 보냈다.', '가'.repeat(38) + '🌙길다', '나'.repeat(399)]);
 });
 
 test('habit priorities use task command values and edits require a preview', () => {

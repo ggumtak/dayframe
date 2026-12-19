@@ -370,6 +370,51 @@ function MemoCopies({ texts }: { texts?: string[] }) {
   ) : null);
 }
 
+function MistakeTitle({ entry, num }: { entry: MistakeEntry; num: number }) {
+  const { colors } = useTheme();
+  const [expanded, setExpanded] = useState(false);
+  const [previewHeight, setPreviewHeight] = useState(0);
+  const [threeLineHeight, setThreeLineHeight] = useState(0);
+  const canExpand = expanded || (previewHeight > 0 && threeLineHeight > previewHeight);
+  const color = entry.reviewed ? colors.textFaint : entry.aiRepeated ? colors.danger : colors.accentText;
+  const title = (
+    <>
+      <Text style={[styles.orderPrefix, { color }]}>{`${num}. `}</Text>
+      {entry.aiSummary ?? entry.rawText}
+    </>
+  );
+  const style = [styles.entrySummary, entry.reviewed && styles.reviewedText];
+  const tone = entry.reviewed ? 'muted' : 'default';
+  if (!entry.aiSummary) return <Txt tone={tone} style={[style, { flex: 1 }]}>{title}</Txt>;
+
+  // Compare actual wrapping at the current width and font scale, including on web.
+  const text = (
+    <View style={{ flex: 1 }}>
+      <Txt tone={tone} style={style} numberOfLines={expanded ? undefined : 2}
+        onLayout={expanded ? undefined : e => setPreviewHeight(e.nativeEvent.layout.height)}>
+        {title}
+      </Txt>
+      {!expanded ? (
+        <Txt aria-hidden pointerEvents="none" numberOfLines={3} style={[style, styles.summaryMeasure]}
+          onLayout={e => setThreeLineHeight(e.nativeEvent.layout.height)}>
+          {title}
+        </Txt>
+      ) : null}
+    </View>
+  );
+  if (!canExpand) return text;
+  return (
+    <Pressable accessibilityRole="button"
+      accessibilityLabel={`${num}번 실수 요약 ${expanded ? '접기' : '펼치기'}, ${entry.aiSummary}`}
+      accessibilityState={{ expanded }}
+      onPress={() => setExpanded(open => !open)}
+      style={styles.summaryToggle}>
+      {text}
+      <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
+    </Pressable>
+  );
+}
+
 function errorMessageFor(kind: AiErrorKind): string {
   if (kind === 'model_unavailable') {
     return '지금 키로는 정리에 쓰는 AI 모델을 사용할 수 없습니다.';
@@ -866,7 +911,6 @@ export function MistakeNoteView({
               const num = idx + 1;
               const dayObj = parsePlainDate(entry.date);
               const dayMeta = dayObj ? `${dayObj.month}.${dayObj.day} ${diaryWeekday(dayObj)}` : entry.date;
-              const displaySummary = entry.aiSummary ?? entry.rawText;
               const hasSummary = Boolean(entry.aiSummary);
               const rawExpanded = expandedRawIds.has(entry.id);
               const metaParts = [dayMeta, entry.aiCategory].filter(Boolean).join(' · ');
@@ -886,29 +930,7 @@ export function MistakeNoteView({
                           label={`${num}번 실수 복습 완료`}
                         />
                       </View>
-                      <Txt
-                        variant="body"
-                        tone={entry.reviewed ? 'muted' : 'default'}
-                        numberOfLines={hasSummary ? 1 : undefined}
-                        accessibilityRole={hasSummary ? 'button' : undefined}
-                        accessibilityState={hasSummary ? { expanded: rawExpanded } : undefined}
-                        onPress={hasSummary ? () => toggleRawPreview(entry.id) : undefined}
-                        style={[styles.entrySummary, { flex: 1 }, entry.reviewed && styles.reviewedText]}>
-                        <Text
-                          style={[
-                            styles.orderPrefix,
-                            {
-                              color: entry.reviewed
-                                ? colors.textFaint
-                                : entry.aiRepeated
-                                  ? colors.danger
-                                  : colors.accentText,
-                            },
-                          ]}>
-                          {`${num}. `}
-                        </Text>
-                        {displaySummary}
-                      </Txt>
+                      <MistakeTitle key={entry.aiSummary} entry={entry} num={num} />
                       <IconButton
                         name="more-horizontal"
                         label={`${num}번 실수 더 보기`}
@@ -929,7 +951,7 @@ export function MistakeNoteView({
                             </Txt>
                           </View>
                         ) : null}
-                        <Txt variant="meta" tone="faint" tabular numberOfLines={1} style={{ flexShrink: 1 }}>
+                        <Txt variant="meta" tone="faint" tabular style={{ flexShrink: 1 }}>
                           {metaParts}
                           {entry.aiStatus === 'pending' && !entry.aiSummary ? ' · 정리 대기' : ''}
                         </Txt>
@@ -1408,6 +1430,7 @@ const styles = StyleSheet.create({
   },
   bucketHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
     paddingTop: space.lg,
@@ -1494,6 +1517,12 @@ const styles = StyleSheet.create({
   },
   entrySummary: {
     lineHeight: 23,
+  },
+  summaryMeasure: {
+    position: 'absolute', left: 0, right: 0, opacity: 0,
+  },
+  summaryToggle: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 44,
   },
   reviewedText: {
     textDecorationLine: 'line-through',

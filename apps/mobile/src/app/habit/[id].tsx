@@ -580,7 +580,7 @@ export default function HabitDetail() {
                       {todayStatusHeadline}
                     </Txt>
                     {meta?.quote ? (
-                      <Txt variant="small" tone="muted" numberOfLines={2}>“{meta.quote}”</Txt>
+                      <Txt variant="small" tone="muted">“{meta.quote}”</Txt>
                     ) : null}
                     <Txt variant="meta" tone="faint" tabular numberOfLines={1}>{cadenceSummary}</Txt>
                   </View>
@@ -599,7 +599,7 @@ export default function HabitDetail() {
                 <Divider />
               </>
             ) : meta?.quote ? (
-              <Txt variant="small" tone="muted" numberOfLines={2}>“{meta.quote}”</Txt>
+              <Txt variant="small" tone="muted">“{meta.quote}”</Txt>
             ) : null}
 
             <View style={styles.statsRow}>

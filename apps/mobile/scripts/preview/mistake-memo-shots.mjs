@@ -35,7 +35,7 @@ export default [
   { name: 'mistake-memo-past', path, storage, steps: past },
   { name: 'mistake-memo-narrow', path, storage, viewport, steps: [...opened, { scroll: 350 }] },
   { name: 'mistake-memo-original', path, storage, viewport, steps: [
-    ...past, { click: { text: '버스 시간을 놓쳐' } }, { expectText: rawText },
+    ...past, tap('원문 보기'), { expectText: rawText },
   ] },
   { name: 'mistake-memo-edit', path, storage, steps: [
     ...past, tap('이 주 메모'), { fill: { label: '이 주 메모', value: '지난주에 새로 쓴 메모' } },

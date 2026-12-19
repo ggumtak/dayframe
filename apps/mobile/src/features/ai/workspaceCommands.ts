@@ -158,12 +158,12 @@ export function parseWorkspaceOperation(
     if ((fields.has('insight_text') && !text) || (type && !['insight', 'commitment'].includes(type)) || (pinned && !['true', 'false'].includes(pinned))) return null;
     return { kind, entry, title, patch: { ...(text ? { text } : {}),
       ...(type ? { kind: type === 'commitment' ? 'resolve' : 'insight' } : {}), ...(pinned ? { pinned: pinned === 'true' } : {}) },
-      detail: [text && snippet(text), type && (type === 'insight' ? '깨달음으로 변경' : '다짐으로 변경'), pinned && (pinned === 'true' ? '상단 고정' : '고정 해제')].filter(Boolean).join(' · ') };
+      detail: [text, type && (type === 'insight' ? '깨달음으로 변경' : '다짐으로 변경'), pinned && (pinned === 'true' ? '상단 고정' : '고정 해제')].filter(Boolean).join(' · ') };
   }
   if (kind === 'add_mistake') {
     const date = get('date') ?? today;
     const text = get('mistake_text', MAX_MISTAKE_RAW_CHARS);
-    return !id && only('date', 'mistake_text') && parseIsoDate(date) && text ? { kind, date, text, title: date + ' 실수노트', detail: snippet(text) } : null;
+    return !id && only('date', 'mistake_text') && parseIsoDate(date) && text ? { kind, date, text, title: date + ' 실수노트', detail: text } : null;
   }
   if (kind === 'update_mistake' || kind === 'delete_mistake') {
     const entry = w.mistakes.find(row => row.id === id);
@@ -177,7 +177,7 @@ export function parseWorkspaceOperation(
     const done = get('reviewed');
     if (done && !['true', 'false'].includes(done)) return null;
     return { kind, entry, text, plan, reviewed: done ? done === 'true' : undefined, title,
-      detail: [text && snippet(text), plan && '개선 계획 ' + snippet(plan), done && (done === 'true' ? '검토 완료' : '검토 전')].filter(Boolean).join(' · ') };
+      detail: [text, plan && '개선 계획 ' + plan, done && (done === 'true' ? '검토 완료' : '검토 전')].filter(Boolean).join(' · ') };
   }
   return null;
 }
