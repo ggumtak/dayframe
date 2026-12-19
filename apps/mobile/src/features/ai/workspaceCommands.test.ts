@@ -13,6 +13,7 @@ import { appGuide, guideMatches, guideRoute, screenTitle } from './appGuide.ts';
 import { buildDeleteConfirmCopy, isDeleteAction } from './commandMeta.ts';
 import { parseCommandReply } from './schemas.ts';
 import { applyWorkoutEdit, workoutAttachment } from './workoutWriting.ts';
+import { programAttachment } from './programWriting.ts';
 import { createDirectoryReader, attachmentExcerpt, type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
 
 const today = Temporal.PlainDate.from('2026-12-12');
@@ -60,13 +61,16 @@ test('record proposals show all proposed writing before applying it', () => {
 });
 
 test('screen finder and AI use the actual tab order, visibility and registered screens', () => {
-  const guide = appGuide({ ...tabs, order: ['focus', 'habits', 'diary', 'inbox', 'upcoming', 'growth', 'skin', 'workout'] }, true);
+  const guide = appGuide({ ...tabs, order: ['focus', 'habits', 'diary', 'inbox', 'upcoming', 'growth', 'workout'] }, true);
   assert.deepEqual(guide.slice(0, 5).map(s => s.id), ['index', 'focus', 'habits', 'inbox', 'upcoming']);
   assert.equal(guide[5].id, 'growth');
-  assert.equal(guide[7].id, 'workout');
-  assert.match(guide[8].location, /숨긴/);
+  assert.equal(guide[6].id, 'workout');
+  assert.match(guide[7].location, /숨긴/);
   assert.ok(guideMatches(guide, '앱 업 데 이 트').some(s => s.id === 'settings.appUpdate'));
   assert.ok(!appGuide(tabs, false).some(s => s.id === 'settings.focusBlock'));
+  const skin = guideMatches(guide, 'skincare').find(s => s.id === 'skin')!;
+  assert.equal(skin.location, '습관 → 피부');
+  assert.match(guideRoute(skin, date), /^\/habits\?section=skin&at=/);
   assert.equal(guide.length, new Set(guide.map(s => s.id)).size);
   for (const item of guide) {
     const path = item.route.split('?')[0];
@@ -100,6 +104,13 @@ test('기록 guide destinations and source labels stay available with a hidden t
     assert.equal(entry.route, '/diary?section=' + value);
     assert.ok(guide.find(item => item.id === 'diary')?.description.includes(label));
   }
+});
+
+test('skin origin never includes habit selection or private product text', () => {
+  const origin = { screen: 'skin', view: 'private product', habitIds: ['selected habit'] };
+  const prompt = workspacePrompt({ ...workspace, origin });
+  assert.match(prompt, /"origin":\{"screen":"skin"\}/);
+  assert.doesNotMatch(prompt, /private product|selected habit/);
 });
 
 test('growth route cannot expose names, commitment or writing through the assistant snapshot', () => {
@@ -144,6 +155,8 @@ test('the assistant can open 우정잉 일기, but the source is only a screen I
 test('every workspace action produces an identified preview and none can auto-apply', () => {
   const cases: Record<WorkspaceKind, [string, Record<string, string>?, Workspace?]> = {
     complete_planning: [date, {}, planning],
+    set_workout_program: [date, { workout_action: 'readiness', overall: '7' }, { ...workspace,
+      attachment: programAttachment({ workouts: book, programs: new Map() }, 'paper-owner', date, 'UTC', 0, 'monday') }],
     set_weekly_memo: [date, { diary_content: 'A' }, { ...workspace, attachment: { area: '주간 메모', date, record: null, revision: 0 } }],
     set_workout_memo: ['memo-0', { diary_content: '세 번째 별이 선명했다', date }, attached],
     set_workout_tip: ['tip-0', { diary_content: '종이 끝을 맞추기' }, attached],
@@ -151,7 +164,7 @@ test('every workspace action produces an identified preview and none can auto-ap
     open_screen: ['settings.tabBar'], open_task: ['t'], open_habit: ['h'], open_list: ['p'],
     open_filter: ['f'], add_filter: ['', { title: '기한 지난 일', quick_filters: 'overdue' }],
     update_filter: ['f', { title: '매일', pinned: 'false' }], delete_filter: ['f'], search_tasks: ['', { query: '업무' }],
-    hide_tab: ['focus'], show_tab: ['diary'], reorder_tabs: ['', { ordered_ids: 'index,focus,diary,habits,upcoming,inbox,growth,skin,workout' }],
+    hide_tab: ['focus'], show_tab: ['diary'], reorder_tabs: ['', { ordered_ids: 'index,focus,diary,habits,upcoming,inbox,growth,workout' }],
     start_focus: ['t', { duration_minutes: '25', focus_mode: 'pomodoro' }],
     pause_focus: ['', {}, running], resume_focus: ['', {}, paused], finish_focus: ['', {}, running],
     delete_diary: [date], update_insight: ['i', { insight_text: '잠 잘 자기', pinned: 'true' }], delete_insight: ['i'],

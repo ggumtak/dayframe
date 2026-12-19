@@ -17,8 +17,9 @@ import { normalizeRotationGroups } from '../routineRun/rotationsModel.ts';
 import { isAccentId, MODE_LABELS } from '../settings/palettes.ts';
 import { joinPreference, splitPreference } from '../settings/preferenceFields.ts';
 import { normalizePersonalPrefs } from '../settings/prefs.ts';
-import { isTabName, normalizeTabBar } from '../settings/tabBar.ts';
+import { resumeTab, storedTabs } from '../settings/tabBar.ts';
 import { exportWorkouts, importWorkout, isWorkoutKey, readWorkout, type WorkoutBook } from '../workout/state.ts';
+import { checkedProgramBackup, isProgramBackupKey, programBackupChanges } from '../workout/program/backup.ts';
 import { exportSkin, importSkin, isSkinKey, readSkin, type SkinBook } from '../skin/state.ts';
 import { askChatKey, diaryKey, type Json, legacyMemoCopiesKey, mistakeMemoKey, rewriteKey, same, weeklyMemoKey } from '../sync/records.ts';
 import { parseDismissedCompletions } from '../tasks/dismissedCompletionsModel.ts';
@@ -50,14 +51,14 @@ const plain: Record<string, (raw: string) => boolean> = {
   'dayframe-matrix-scope': raw => raw === 'near' || raw === 'all',
   'dayframe-matrix-collapsed': raw => raw === '' || /^q[1-4](,q[1-4]){0,3}$/.test(raw),
   'dayframe-diary-section': raw => ['thought', 'mistake', 'insight', 'rewrite'].includes(raw),
-  'dayframe-last-tab-v1': isTabName,
+  'dayframe-last-tab-v1': raw => !!resumeTab(raw),
   'dayframe-onboarding-dismissed-v1': raw => raw === '1',
 };
 
 const preferences: Record<string, (row: Row) => object> = {
-  'dayframe-personal-prefs-v1': normalizePersonalPrefs,
+  'dayframe-personal-prefs-v1': v => ({ ...normalizePersonalPrefs(v), ...(v.startupTab === 'skin' && { startupTab: 'skin' }) }),
   'dayframe-tab-bar-v1': v => ({
-    ...normalizeTabBar({ order: v.order, hidden: v.hidden }),
+    order: storedTabs(v.order), hidden: storedTabs(v.hidden),
     workoutHidden: typeof v.workoutHidden === 'boolean' ? v.workoutHidden : undefined,
     skinHidden: typeof v.skinHidden === 'boolean' ? v.skinHidden : undefined,
     growthHidden: typeof v.growthHidden === 'boolean' ? v.growthHidden : undefined,
@@ -215,12 +216,13 @@ function sanitize(key: string, raw: string): string | null | undefined {
 }
 
 export function sanitizeDevice(device: Device): Device {
-  const kept: Device = {};
+  const kept: Device = checkedProgramBackup(device);
   for (const [key, raw] of Object.entries(device)) {
     if (isPlanningKey(key)) {
       kept[key] = JSON.stringify(readPlanning(key, JSON.parse(raw)));
       continue;
     }
+    if (isProgramBackupKey(key)) continue;
     if (isWorkoutKey(key)) {
       kept[key] = JSON.stringify(readWorkout(key, JSON.parse(raw)));
       continue;
@@ -332,8 +334,8 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
 /** Pass the *original* destination rows so local app bindings, active sessions, etc.
  * survive. The result is a write set for this device only. Never export it as-is. */
 export function mergeDevice(current: Device, incoming: Device): Device {
-  const writes: Device = {};
   const clean = sanitizeDevice(incoming);
+  const writes: Device = programBackupChanges(current, clean);
   // Old files have just one global string. Import a different one alongside the local original.
   if (Object.hasOwn(current, mistakeMemoKey) && clean[mistakeMemoKey]) {
     const other: string = JSON.parse(clean[mistakeMemoKey]);
@@ -348,6 +350,7 @@ export function mergeDevice(current: Device, incoming: Device): Device {
       if (!Object.hasOwn(current, key)) writes[key] = raw;
       continue;
     }
+    if (isProgramBackupKey(key)) continue;
     if (isWorkoutKey(key)) {
       const book: WorkoutBook = current[key] ? importWorkout(new Map(), key, current[key]) : new Map();
       const updated = importWorkout(book, key, raw);

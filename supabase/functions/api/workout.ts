@@ -6,6 +6,7 @@ import {
 } from "../../../packages/shared/workout.ts";
 import { setSessionMemo, setTip, splitOrders } from "../../../packages/shared/workoutWriting.ts";
 import { ApiProblem, type Supabase } from "./http.ts";
+import { programInput, ProgramFailure, writeProgram } from "./workoutProgram.ts";
 
 const stale = "Revision changed. Call get_workout_routines again, reconcile edits and use its revision.";
 export class InvalidWorkout extends Error {}
@@ -41,9 +42,10 @@ const input = z.strictObject({
   restore_previous: z.literal(true).optional(),
   memo: memo.optional(),
   tip: tip.optional(),
+  program: programInput.optional(),
 });
 const { $schema: _dialect, ...schema } = z.toJSONSchema(input, { io: "input" });
-const choices = ["routines", "restore_previous", "memo", "tip"] as const;
+const choices = ["routines", "restore_previous", "memo", "tip", "program"] as const;
 export const workoutSchema = { ...schema, oneOf: choices.map(key => ({ required: [key] })) };
 
 function readPage(value: unknown) {
@@ -175,15 +177,20 @@ async function saveWriting(db: Supabase, { revision, memo, tip }: z.infer<typeof
   return { revision: saved.revision };
 }
 
-export async function setWorkoutRoutines(db: Supabase, args: unknown) {
+export async function setWorkoutRoutines(db: Supabase, args: unknown, zone?: string) {
   const parsed = input.safeParse(args);
   if (!parsed.success) {
+    if (args && typeof args === "object" && "program" in args) throw new ProgramFailure();
     const issue = parsed.error.issues[0];
     throw new InvalidWorkout([issue.path.join("."), issue.message].filter(Boolean).join(" — "));
   }
   const { revision, routines, restore_previous } = parsed.data;
   if (choices.filter(key => parsed.data[key] !== undefined).length !== 1) {
-    throw new InvalidWorkout("Supply revision and exactly one of routines, restore_previous, memo or tip.");
+    throw new InvalidWorkout("Supply revision and exactly one of routines, restore_previous, memo, tip or program.");
+  }
+  if (parsed.data.program) {
+    if (!zone) throw new ProgramFailure();
+    return writeProgram(db, revision, parsed.data.program, zone);
   }
   if (parsed.data.memo || parsed.data.tip) return saveWriting(db, parsed.data);
   const current = await load(db);

@@ -6,6 +6,9 @@ import { connectionUrl, hashToken, tools } from "../supabase/functions/api/mcp.t
 import { archive, exerciseInfo, exerciseLabel, monthKey, openDraft, readWorkout, routinesKey } from "../packages/shared/workout.ts";
 import { setTip } from "../packages/shared/workoutWriting.ts";
 import { planningKey, planningDayKey, planningWindow, readPlanningDay, readPlanningSettings } from "../packages/shared/planning.ts";
+import { type DayRef, encodeProgramPage, indexKey, logKey, maxKey, type ProgramTemplate, readinessKey,
+  readProgramPage, templateKey } from "../packages/shared/workoutProgram.ts";
+import { emptyIndex, registerProgram } from "../packages/shared/workoutProgress.ts";
 
 const upstream = "https://project.supabase.invalid";
 const defaultOwner = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -51,6 +54,12 @@ async function backend(options: { dayStart?: number; oversized?: boolean; legacy
     calls.push({ method, path, query: url.searchParams, body, bearer });
     if (path === "/rest/v1/dayframe_account_records") {
       const filter = url.searchParams.get("record_key");
+      if (filter?.startsWith("like.")) {
+        const offset = Number(url.searchParams.get("offset"));
+        const keys = [...records.keys()].filter(k => k.startsWith(filter.slice(5, -1))).sort();
+        return Response.json(keys.slice(offset, offset + Number(url.searchParams.get("limit")))
+          .map(record_key => ({ record_key, ...records.get(record_key) })));
+      }
       if (filter?.startsWith("in.(")) {
         return Response.json(filter.slice(4, -1).split(",").reverse().filter(k => records.has(k)).map(record_key => ({
           record_key, ...records.get(record_key),
@@ -137,15 +146,18 @@ test("a connection URL is the only credential and unknown ones are refused witho
   assert.equal(response.status, 503);
 });
 
-test("planning extends two existing tools and preserves all 23 MCP names", async () => {
+test("connector cache contract: tools/list has exactly the shipped names, in order", async () => {
   const { rpc } = await backend();
   const listed = (await rpc("tools/list")).body.result.tools;
   assert.deepEqual(listed.map((tool: { name: string }) => tool.name), [
     "get_personal_record", "set_weekly_memo", "list_history", "get_day_types", "merge_day_type", "delete_day_type",
-    "get_skincare_routine", "set_skincare_routine", "get_workout_routines", "set_workout_routines",
-    "list_tasks", "add_task", "update_task", "complete_task", "reopen_task", "delete_task", "move_overdue_to_today",
-    "list_projects", "list_habits", "add_habit", "log_habit", "remove_habit", "edit_item",
+    "get_skincare_routine", "set_skincare_routine", "get_workout_routines", "set_workout_routines", "list_tasks",
+    "add_task", "update_task", "complete_task", "reopen_task", "delete_task", "move_overdue_to_today", "list_projects",
+    "list_habits", "add_habit", "log_habit", "remove_habit", "edit_item",
   ]);
+  assert.deepEqual(listed[8].inputSchema.properties.view.enum, ["programs", "day"]);
+  assert.ok(listed[9].inputSchema.properties.program);
+  assert.ok(listed[0].inputSchema.properties.area.enum.includes("workout_program"));
   for (const tool of [listed[0], listed[22]]) {
     assert.deepEqual(tool.inputSchema.properties.area.enum.slice(-2), ["planning_settings", "planning_day"]);
   }
@@ -661,6 +673,135 @@ test("workout MCP · app archive, rotation, supersets, notes, tombstones and one
   assert.ok(calls.every(c => c.method === "GET" ? c.query.get("record_key") === "in.(" + routinesKey + "," + backupKey + ")"
     : c.path === "/rest/v1/rpc/dayframe_save_workout_routines"));
   assert.deepEqual([...records.keys()].sort(), [backupKey, routinesKey]);
+});
+
+async function training(options: Parameters<typeof backend>[0] = {}) {
+  const api = await backend({ personal: true, ...options });
+  let index = emptyIndex();
+  for (const id of ["arc", "orb"]) {
+    const template: ProgramTemplate = {
+      version: 1, id, importedAt: 1234, name: "paper-" + id, home: { goals: "hidden-home" },
+      days: Array.from({ length: 48 }, (_, i) => ({
+        ...{ block: Math.floor(i / 16) + 1, week: Math.floor(i / 4) % 4 + 1, day: i % 4 + 1 } as DayRef,
+        optional: false, items: [{ type: "exercise", id: "e" + i, name: "paper orbit " + i,
+          groups: [{ id: "g", kind: "top", sets: 2, reps: 5, targetRpe: 8 }] }],
+      })),
+    };
+    index = registerProgram(index, template, "cursor-" + id);
+    api.records.set(templateKey(id), { revision: 1, payload: encodeProgramPage(templateKey(id), template) });
+  }
+  api.records.set(indexKey, { revision: 2, payload: encodeProgramPage(indexKey, index) });
+  const put = (revision: number, program: object) => api.call("set_workout_routines", { revision, program });
+  const read = async (args: object, tool = "get_personal_record") => {
+    const reply = await api.call(tool, args);
+    assert.equal(reply.isError, false, reply.isError ? reply.text : "");
+    return JSON.parse(reply.text);
+  };
+  return { ...api, put, read };
+}
+
+test("program MCP keeps the ordinary read isolated and gates every personal path", async () => {
+  const { call, records, calls } = await training({ personal: false });
+  assert.deepEqual(JSON.parse((await call("get_workout_routines")).text), { revision: 0, routines: [], previous: null });
+  const count = calls.length;
+  for (const view of ["programs", "day"]) assert.match((await call("get_workout_routines", { view })).text, /disabled/);
+  for (const area of ["workout_program", "workout_readiness", "workout_1rm", "workout_sets"])
+    assert.match((await call("get_personal_record", { area })).text, /disabled/);
+  assert.match((await call("set_workout_routines", { revision: 2, program: { action: "activate", program_id: "arc" } })).text, /disabled/);
+  assert.equal(calls.length, count);
+  assert.equal(records.size, 3);
+});
+
+test("program MCP partial logging, memo and set corrections, single guarded advance and explicit jump", async () => {
+  const { read, put, records, calls } = await training({ paged: true });
+  const date = Temporal.Now.plainDateISO("Asia/Seoul").toString();
+  const cursor = { program_id: "orb", cursor_id: "cursor-orb" };
+  const slot = { block: 0, exercise: 0, name: "paper orbit 0" };
+  const readPlans = (view: string) => read({ view }, "get_workout_routines");
+  assert.equal((await readPlans("programs")).activeId, "orb");
+  const today = await readPlans("day");
+  assert.equal(today.day.items[0].name, slot.name);
+  assert.doesNotMatch(JSON.stringify(today), /hidden-home|paper orbit 1/);
+  const history = () => read({ area: "workout_program" });
+  const first = await history();
+  assert.equal(first.plans.length, 16);
+  const input = { action: "record", ...cursor, ...slot, date, index_revision: first.index_revision,
+    set: 1, kg: "20", reps: "5", rpe: 8.5 };
+  assert.equal((await put(first.record_revision, input)).isError, false);
+  assert.equal((await put(first.record_revision, input)).isError, true);
+  const [{ session_id, revision, exercises }] = (await history()).value;
+  assert.equal(exercises[0].sets[0].actualRpe, 8.5);
+  assert.equal(exercises[0].sets[1].done, false);
+  assert.equal((await readPlans("day")).next.day, 1);
+  const edit = { ...slot, session_id, program_id: "orb" };
+  assert.equal((await put(revision, { ...edit, action: "memo", memo: "quiet paper" })).isError, false);
+  assert.ok((await put(revision, { ...edit, action: "set", set: 1, rpe: 9 })).isError);
+  assert.ok(!(await put(revision + 1, { ...edit, action: "set", set: 2, reps: "3", kind: "backoff", rpe: 7 })).isError);
+  const session = (await history()).value[0];
+  assert.equal(session.exercises[0].memo, "quiet paper");
+  assert.equal(session.exercises[0].groups[1].kind, "backoff");
+  const advance = { ...cursor, action: "advance", session_id, log_revision: session.revision };
+  assert.ok((await put(2, { ...advance, log_revision: 1 })).isError);
+  assert.ok(!(await put(2, advance)).isError);
+  assert.ok((await put(3, advance)).isError);
+  const next = await readPlans("day");
+  assert.equal(next.next.day, 2);
+  assert.ok((await put(3, { ...input, cursor_id: next.cursor_id, index_revision: 3, name: "paper orbit 1" })).isError);
+  assert.ok(!(await put(3, { action: "jump", ...cursor, cursor_id: next.cursor_id, day: { block: 2, week: 4, day: 2 } })).isError);
+  assert.equal((await readPlans("day")).day.week, 4);
+  assert.ok(!(await put(4, { action: "activate", program_id: "arc" })).isError);
+  assert.equal((await readPlans("programs")).activeId, "arc");
+  assert.equal(typeof records.get(logKey(Date.now()))?.payload, "string");
+  assert.ok(calls.every(c => !/paper|quiet/.test(c.query.toString())));
+  assert.ok(!records.has(routinesKey));
+});
+
+test("program MCP bounds, revision races and unreadable pages return fixed errors without record text", async () => {
+  const { put, records, read, call } = await training();
+  const date = "2026-02-28";
+  const input = { action: "readiness", date, bodyweightKg: 72.5, stress: 4, overall: 10 };
+  const key = readinessKey(date);
+  for (const bad of [{ stress: 0 }, { date: "2026-02-29" }, { other: "private-string" }, { fatigue: 1.5 }]) {
+    const reply = await put(0, { ...input, ...bad });
+    assert.ok(reply.isError);
+    assert.doesNotMatch(reply.text, /private-string/);
+  }
+  assert.ok(!records.has(key));
+  assert.ok(!(await put(0, input)).isError);
+  assert.equal((await read({ area: "workout_readiness", date })).value[0].overall, 10);
+  assert.ok((await put(0, input)).isError);
+  assert.ok(!(await put(0, { action: "max", date, benchKg: 45.5 })).isError);
+  assert.equal((await read({ area: "workout_1rm" })).value[0].benchKg, 45.5);
+  readProgramPage(maxKey, records.get(maxKey)!.payload as string);
+  records.set(key, { revision: 2, payload: "private-string" });
+  for (const reply of [await call("get_personal_record", { area: "workout_readiness", date }), await put(2, input)]) {
+    assert.ok(reply.isError);
+    assert.doesNotMatch(reply.text, /private-string/);
+  }
+  assert.equal(records.get(key)?.payload, "private-string");
+  const race = await training({ race: true });
+  assert.ok((await race.put(0, input)).isError);
+});
+
+test("program MCP regular annotations bind to the unchanged v1 session and survive a memo-only legacy edit", async () => {
+  const { records, read, put, call } = await training();
+  const date = "2026-03-01", start = Date.parse(date);
+  const entry = { id: "fold", start, end: start + 500, name: "Fold", blocks: [[["paper orbit", [["5", "3", 90, true]]]]] };
+  const prior = { revision: 1, payload: { version: 1, rows: [entry] } };
+  records.set(monthKey(start), prior);
+  const sets = () => read({ area: "workout_sets", date });
+  const month = await sets();
+  const slot = { session_id: "fold", date, block: 0, exercise: 0, name: "paper orbit" };
+  const input = { ...slot, month_revision: month.month_revision, action: "routine_set", set: 1, rpe: 9.5, kind: "top" };
+  assert.ok(!(await put(month.value[0].revision, input)).isError);
+  assert.equal(records.get(monthKey(start)), prior);
+  assert.ok(!(await call("set_workout_routines", { revision: 1, memo: { ...slot, text: "new line" } })).isError);
+  const exercise = (await sets()).value[0].blocks[0][0];
+  assert.equal(exercise.memo, "new line");
+  assert.equal(exercise.sets[0].actualRpe, 9.5);
+  assert.equal(exercise.groups[0].kind, "top");
+  assert.ok((await put(1, input)).isError);
+  assert.equal(records.get(indexKey)?.revision, 2);
 });
 
 test("workout MCP · removed rows stay in place and restore retires new IDs", async () => {

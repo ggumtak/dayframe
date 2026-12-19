@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
+import { productLabel, products } from './products.ts';
 import { mergeDevice, sanitizeDevice } from '../backup/device.ts';
 import { buildBackup } from '../backup/format.ts';
 import { decodeBackup, encodeBackup } from '../backup/streamFormat.ts';
@@ -92,4 +93,24 @@ test('skin · an open editor and an additive backup both preserve a different do
   assert.deepEqual(readFile(JSON.parse(writes[skinKey])).copies, [remote, draft]);
   assert.equal(writes[checksKey(day)], pages[checksKey(day)]);
   assert.throws(() => sanitizeDevice({ [skinKey]: '{"version":2}' }));
+});
+
+test('product view preserves step IDs, order, daily halves and every byte of the source', () => {
+  const original = structuredClone(doc);
+  const [am, pm] = original.routines;
+  am.blocks.push({ bullets: ['비공개'] }, { table: [['a', 'b'], ['1', '2']] },
+    { steps: [{ id: 'last', text: 'B-5 SPF 50+\n가볍게 펴 바르기' }] });
+  original.week[6] = [pm.id, am.id];
+  const before = JSON.stringify(original);
+  const morning = products(original, 0, 0, false)[0].steps;
+  assert.deepEqual(morning.map(s => s.text), ['별비 폼', '가루별 밤', 'B-5 SPF 50+']);
+  assert.deepEqual(morning.map(s => s.id), plan(original, 0, 0, false).steps.map(s => s.id));
+  assert.deepEqual(products(original, 6, 1, true)[0].steps, morning);
+  assert.deepEqual(products(original, 0, 0, true).map(g => g.steps[0].text), ['비눗별', '바람꽃', '별비 폼']);
+  assert.equal(mark(0, morning[2]), '0:last');
+  assert.equal(mark(1, morning[2]), '1:last');
+  assert.equal(JSON.stringify(original), before);
+  assert.equal(productLabel('밤 2% 사용법: 살짝'), '밤 2%');
+  assert.equal(productLabel('A/B: 10-20%'), 'A/B: 10-20%');
+  assert.equal(productLabel('사용법: 그대로'), '사용법: 그대로');
 });

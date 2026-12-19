@@ -6,7 +6,9 @@ import { clearReminders } from '@/features/reminders/notify';
 import { planningPrefix } from '@/features/planning/state';
 import { bindPreferences, unbindPreferences } from '@/features/settings/accountPreferences';
 import { usePreferenceSync } from '@/features/settings/usePreferenceSync';
-import { bindRecords, detachRecords, onRecordChange, planningSnapshot, workoutSnapshot } from '@/features/sync/storage';
+import { bindRecords, detachRecords, onRecordChange, planningSnapshot, programSnapshot, workoutSnapshot } from '@/features/sync/storage';
+import { programRestEnd } from '@/features/workout/program/state';
+import { programDiskPrefix } from '@/features/workout/program/replica';
 import { useRecordSync } from '@/features/sync/useRecordSync';
 import { saveWidget } from '@/features/widget/render';
 import { api, errorMessage } from '@/lib/api';
@@ -103,14 +105,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     function refresh(id: string) {
       const book = workoutSnapshot(id);
       if (book === undefined) return;
-      const end = (book && liveOf(book)?.rest?.end) || 0;
+      const routine = book && liveOf(book);
+      const programs = programSnapshot(id);
+      const end = routine ? routine.rest?.end ?? 0 : programs && programRestEnd(programs);
+      if (end == null) return;
       if (end === last) return;
       last = end;
       if (end > Date.now()) void scheduleAlert('workout', end, '운동 휴식 끝', '다음 세트 시간이에요.');
       else void cancelAlert('workout');
     }
     refresh(owner);
-    return onRecordChange(workoutPrefix(owner), () => refresh(owner));
+    const regular = onRecordChange(workoutPrefix(owner), () => refresh(owner));
+    const programs = onRecordChange(programDiskPrefix(owner), () => refresh(owner));
+    return () => { regular(); programs(); };
   }, [owner]);
 
   useEffect(() => {

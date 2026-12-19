@@ -1,3 +1,4 @@
+import { SECTION_SHORTCUT, SKIN_LABEL } from '../skin/copy.ts';
 import { SECTION_LABELS } from '../diary/sections.ts';
 import type { ShortcutContextId, ShortcutSection } from './types.ts';
 
@@ -101,6 +102,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     title: '습관 화면',
     context: 'habits',
     items: [
+      SECTION_SHORTCUT,
       { keys: ['J', 'K', '↑', '↓'], label: '습관 이동' },
       { keys: ['Space', 'X'], label: '오늘 체크인' },
       { keys: ['Enter'], label: '상세 보기' },
@@ -110,6 +112,9 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { keys: ['O'], label: '기록 한눈에 보기' },
       { keys: ['G'], label: '습관 갤러리' },
     ],
+  },
+  {
+    id: 'skin', title: SKIN_LABEL, context: 'skin', items: [SECTION_SHORTCUT],
   },
   {
     id: 'focus',

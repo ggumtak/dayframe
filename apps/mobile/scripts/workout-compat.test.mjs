@@ -8,6 +8,9 @@ import { test } from 'node:test';
 import { archive, exerciseInfo, exerciseLabel, mark, openDraft } from '../src/features/workout/model.ts';
 import { perform } from '../src/features/workout/alternatives.ts';
 import { previousByExercise } from '../src/features/workout/previous.ts';
+import { logFromDraft, saveGroups, saveSession, extraFor, groupsFor } from '../src/features/workout/program/state.ts';
+import { exportPrograms } from '../src/features/workout/program/backup.ts';
+import { indexKey, logKey, maxKey, readinessKey, templateKey } from '../../../packages/shared/workoutProgram.ts';
 import {
   exportWorkouts, finish, history, importWorkout, liveKey, liveOf, monthKey, routinesKey, saveEntry,
   saveLive, saveTip, tipsOf,
@@ -15,6 +18,7 @@ import {
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const release = '4f46faafcae528b15db4321c27908a52ca2f3084'; // v3.5.0
+const beforePrograms = '820fb39eea3d13371888cdd4425c5e199b3e59ee'; // #114
 const server = '43dd78c8f29558f2dbb2e089b1680e2d6036f2e8'; // main immediately before exercise writing
 const old = 'apps/mobile/src/features/workout/';
 
@@ -38,6 +42,43 @@ async function fromGit(revision, path) {
   });
   try { return await import(base + path); } finally { hooks.deregister(); }
 }
+
+test('v3.5.0 and #114 read all v1 pages alongside groups and RPE, without seeing the new namespace', async () => {
+  const start = Date.UTC(2026, 2, 5), end = start + 45000;
+  const plan = { id: 'p', name: '종이별', start: 0, end: 0, blocks: [[['별 접기', [['1', '5', 30, false]]]]] };
+  const draft = openDraft(plan, true, [], start);
+  const ex = draft.blocks[0][0];
+  ex.sets[0].done = true;
+  ex.memo = '가볍게';
+  const groups = [{ id: 't', kind: 'top', sets: 1, reps: 5, targetRpe: 6.5 }];
+  const extra = logFromDraft({ version: 1, draft, date: '2026-03-05', exercises: [
+    { id: ex.id, groups, sets: [{ id: ex.sets[0].id, groupId: 't', actualRpe: 7.5 }] },
+  ] }, end);
+  const programs = saveSession(saveGroups(new Map(), { id: plan.id, basis: plan, slots: [{ block: 0, exercise: 0, groups }] }), extra);
+  const active = saveLive(saveEntry(new Map(), plan), draft);
+  const saved = finish(active, draft, false, end);
+  const keys = [...Object.keys(exportPrograms(programs)), indexKey, templateKey('example'), maxKey,
+    readinessKey('2026-03-05'), logKey(start)];
+  for (const rev of [release, beforePrograms]) {
+    const legacy = await fromGit(rev, old + 'state.ts');
+    for (const key of keys) assert.equal(legacy.workoutPages.matches(key), false);
+    for (const book of [active, saved]) for (const [key, row] of book) {
+      const page = JSON.parse(JSON.stringify(row.pending));
+      assert.deepEqual(legacy.workoutPages.readPage(key, page), page);
+    }
+    let rolledBack = new Map();
+    for (const [key, raw] of Object.entries(exportWorkouts(saved))) rolledBack = legacy.importWorkout(rolledBack, key, raw);
+    const [original] = legacy.history(rolledBack);
+    assert.deepEqual(original, extra.basis);
+    assert.deepEqual(extraFor(programs, original), extra);
+    assert.ok(groupsFor(programs, legacy.routines(rolledBack)[0]));
+    const changed = structuredClone(original);
+    changed.blocks[0][0][1][0][0] = '3';
+    const edited = legacy.saveEntry(rolledBack, changed, original);
+    assert.equal(extraFor(programs, legacy.history(edited)[0]), undefined);
+    assert.equal(extraFor(programs, original).blocks[0][0].sets[0].actualRpe, 7.5);
+  }
+});
 
 test('split names and checked sets are ordinary v1 exercises even to a rolled-back client', async () => {
   const validator = await fromGit(server, 'packages/shared/workout.ts');

@@ -15,7 +15,7 @@ import { type Block, fileOf, InvalidRoutine, maxTableColumns, parseRoutine, type
 
 const step = () => ({ id: uuid(), text: '' });
 const section = (): Section => ({ id: uuid(), title: '', blocks: [{ steps: [step()] }] });
-function blank(): Routine {
+export function blank(): Routine {
   const am = section(), pm = section();
   return { title: '', routines: [am, pm], week: days.map(() => [am.id, pm.id]) };
 }
@@ -146,10 +146,9 @@ function SectionEditor({ value, label, set, remove, message, initial }: {
   </Fold>;
 }
 
-export function Editor({ owner, initial, base, close, saved }: {
-  owner: string; initial?: Routine; base?: Routine; close: () => void; saved: (conflict: boolean) => void;
+export function Editor({ owner, doc, base, close, saved, onDraft }: {
+  owner: string; onDraft: (doc: Routine) => void; doc: Routine; base?: Routine; close: () => void; saved: (conflict: boolean) => void;
 }) {
-  const [doc, set] = useState(initial ?? blank);
   const [busy, wait] = useState(false);
   const [error, report] = useState('');
   const [ask, confirm] = useState(false);
@@ -159,7 +158,7 @@ export function Editor({ owner, initial, base, close, saved }: {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { if (!busy) confirm(true); return true; });
     return () => sub.remove();
   }, [focused, busy]);
-  const patch: Patch = part => { report(''); set({ ...doc, ...part }); };
+  const patch: Patch = part => { report(''); onDraft({ ...doc, ...part }); };
   const exercise = doc.exercise;
   const refs = doc.references ?? [];
   async function submit() {

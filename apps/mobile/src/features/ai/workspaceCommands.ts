@@ -10,6 +10,8 @@ import { isMovableTab, MOVABLE_TABS, type MovableTab, TAB_LABELS, type TabBarCon
 import { type GuideEntry, guidePrompt, type ScreenOrigin } from './appGuide.ts';
 import { parseIsoDate } from './time.ts';
 import type { WorkoutEdit, WorkoutTargets } from './workoutWriting.ts';
+import { programAi } from '../workout/program/copy.ts';
+import { previewProgram, type ProgramEdit, type ProgramTargets } from './programWriting.ts';
 
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
 import { validWriting } from '../../../../../packages/shared/workout.ts';
@@ -17,6 +19,7 @@ import { changeDays, dayView, describeMove, type DayData, type Removal } from '.
 
 export const WORKSPACE_LABELS = {
   complete_planning: planningAiFinish,
+  set_workout_program: programAi.label,
   set_weekly_memo: '주간 메모 저장',
   set_workout_memo: '운동 한 줄 메모', set_workout_tip: '운동 팁',
   merge_day_type: '하루 유형 합치기', delete_day_type: '하루 유형 삭제',
@@ -41,7 +44,7 @@ export interface Workspace {
   dayData?: DayData;
   directory?: ReturnType<typeof dayDirectory>;
   dayRevisions?: number[];
-  attachment?: { area: string; date: string; record: unknown; revision?: number; prior?: unknown; workout?: WorkoutTargets };
+  attachment?: { area: string; date: string; record: unknown; revision?: number; prior?: unknown; workout?: WorkoutTargets; program?: ProgramTargets };
   lists: Named[];
   filters: SavedFilter[];
   focus: { id?: string; paused: boolean; rest: boolean; mode: FocusMode; minutes: number; name?: string; count: number; totalMinutes: number };
@@ -57,6 +60,7 @@ export type DayOperation = {
 };
 type Operation =
   | { kind: 'complete_planning'; date: string }
+  | ProgramEdit
   | WorkoutEdit
   | { kind: 'set_weekly_memo'; key: string; value: ReturnType<typeof memoChange>['value']; prior: unknown; revision: number }
   | DayOperation
@@ -88,6 +92,11 @@ export function parseWorkspaceOperation(
 ): WorkspaceOperation | null {
   if (target !== undefined && typeof target !== 'string') return null;
   const id = target?.trim() ?? '';
+  if (kind === 'set_workout_program') {
+    const link = w.attachment;
+    return link?.area === programAi.area && link.program
+      ? previewProgram(link.program, attachmentExcerpt(link).excerpt, id, fields, today) : null;
+  }
   const get = (key: string, max = 4000) => {
     const value = fields.get(key);
     if (typeof value !== 'string') return undefined;

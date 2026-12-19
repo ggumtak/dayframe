@@ -26,6 +26,7 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
       // The asynchronous native release and durable account write run in ask.tsx.
       return null;
     case 'set_workout_memo':
+    case 'set_workout_program':
     case 'set_workout_tip':
     case 'set_weekly_memo':
     case 'merge_day_type':

@@ -1,5 +1,5 @@
 import { type Block, validKg, validReps } from './model.ts';
-import { members } from './rounds.ts';
+import { workingTurns } from './rounds.ts';
 
 export type Field = 'kg' | 'reps' | 'seconds';
 export type Target = { id: string; field: Field };
@@ -22,11 +22,11 @@ export function pressKey(field: Field, value: string, key: string, selection: Ra
 
 // Follow the same interleaved rounds as the live timer. Find the next eligible
 // round per member without constructing a sequence for the whole workout.
-export function nextField(blocks: Block[], target: Target, past = false): Target | undefined {
+export function nextField(blocks: Block[], target: Target, past = false, warmups?: ReadonlySet<string>): Target | undefined {
   if (target.field === 'seconds') return;
   let found = false;
   for (const block of blocks) {
-    const group = members(block);
+    const group = workingTurns(block, warmups?.has(target.id) ? undefined : warmups);
     let round = 0, member = -1;
     if (!found) {
       member = group.findIndex(ex => (round = ex.sets.findIndex(s => s.id === target.id)) >= 0);

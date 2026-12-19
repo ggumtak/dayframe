@@ -15,10 +15,12 @@ export function useTabScrollTop(
     scrollTo?: (opts: { y: number; animated?: boolean }) => void;
     scrollToOffset?: (opts: { offset: number; animated?: boolean }) => void;
   } | null>,
+  onReselect?: () => void,
 ) {
   useEffect(() => {
     const handler: Listener = (name) => {
       if (name !== routeName) return;
+      if (onReselect) return onReselect();
       if (ref.current?.scrollToOffset) ref.current.scrollToOffset({ offset: 0, animated: true });
       else ref.current?.scrollTo?.({ y: 0, animated: true });
     };
@@ -26,5 +28,5 @@ export function useTabScrollTop(
     return () => {
       listeners.delete(handler);
     };
-  }, [routeName, ref]);
+  }, [routeName, ref, onReselect]);
 }

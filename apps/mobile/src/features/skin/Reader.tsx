@@ -1,20 +1,22 @@
-import { Fragment, type ReactNode, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { CheckMark } from '@/components/Checkbox';
-import { AppSwitch, Card, Divider, Icon, ProgressBar, Segmented, Txt } from '@/components/ui';
+import { AppSwitch, Card, Divider, Icon, Txt } from '@/components/ui';
 import { radius, space, useTheme } from '@/theme';
 
+import * as copy from './copy';
+import { products } from './products';
 import { type Block, type Checks, mark, plan, type Routine, type Section, type Step } from './state';
 
-export const days = ['월', '화', '수', '목', '금', '토', '일'];
-export const times = ['아침', '저녁'];
+export const days = copy.SKIN_DAYS;
+export const times = copy.SKIN_TIMES;
 export const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   stack: { gap: space.md },
   flex: { flex: 1, minWidth: 0 },
   target: { minHeight: 48, justifyContent: 'center' },
-  step: { minHeight: 58, paddingVertical: space.sm, gap: space.md },
+  step: { minHeight: 44, paddingVertical: space.xs, gap: space.sm },
   wrap: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.sm },
   cell: { paddingVertical: space.sm, paddingHorizontal: space.xs, flexGrow: 1 },
   measure: { position: 'absolute', left: 0, right: 0, height: 1, overflow: 'hidden', opacity: 0 },
@@ -114,73 +116,89 @@ function Reference({ section }: { section: Section }) {
   </Fold>;
 }
 
-type PickDay = (day: number, half: number) => void;
-export function Week({ doc, today, pick }: { doc: Routine; today: number; pick: PickDay }) {
+type CalendarProps = {
+  doc: Routine; today: number; order: number[]; pick: (day: number) => void; checks: Checks;
+};
+
+export function Week({ doc, today, order, pick, checks }: CalendarProps) {
   const { colors } = useTheme();
   return <Card style={{ paddingHorizontal: space.sm }}>
     <View style={[styles.row, styles.day]}>
-      <View style={{ width: 48 }} />
+      <View style={{ width: 36 }} />
       {times.map(t => <Txt key={t} style={styles.flex} variant="smallStrong" tone="muted">{t}</Txt>)}
     </View>
-    {doc.week.map((pair, i) => <View key={i} style={[styles.row, styles.day, i === today && { backgroundColor: colors.accentSoft }]}>
-      <View style={{ width: 48 }}>
-        <Txt variant="bodyStrong" tone={i === today ? 'accent' : 'default'}>{days[i]}</Txt>
-        {i === today && <Txt variant="caption" tone="accent">오늘</Txt>}
-      </View>
-      {pair.map((id, j) => <Pressable key={j} style={[styles.flex, styles.target]} accessibilityRole="button"
-        accessibilityLabel={days[i] + '요일 ' + times[j]} onPress={() => pick(i, j)}>
-        <Txt variant="smallStrong">{doc.routines.find(s => s.id === id)?.title}</Txt>
-      </Pressable>)}
-    </View>)}
+    {order.map(i => <Pressable key={i} accessibilityRole="button" onPress={() => pick(i)}
+      style={[styles.row, styles.target, styles.day, i === today && { backgroundColor: colors.accentSoft }]}>
+      <Txt variant="bodyStrong" style={{ width: 36 }} tone={i === today ? 'accent' : 'default'}>{days[i]}</Txt>
+      {times.map((t, half) => <Txt key={half} style={styles.flex} variant="small">
+        {products(doc, i, half, i === today && checks.exercise).flatMap(g => g.steps.map(s => s.text)).join('\n')}
+      </Txt>)}
+    </Pressable>)}
   </Card>;
 }
 
-export function Reader({ doc, checks, today, day, half, pick, toggle }: {
-  doc: Routine; checks: Checks; today: number; day: number; half: number; pick: PickDay; toggle: (id?: string) => void;
+export function DayPicker({ order, today, day, pick }: Pick<CalendarProps, 'order' | 'today' | 'pick'> & { day: number }) {
+  const { colors } = useTheme();
+  return <View accessibilityRole="tablist" style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+    {order.map(i => <Pressable key={i} accessibilityRole="tab" accessibilityState={{ selected: day === i }}
+      accessibilityLabel={(today === i ? copy.TODAY + ' ' : '') + days[i] + copy.WEEKDAY_SUFFIX}
+      style={[styles.flex, styles.target, { minWidth: 40, alignItems: 'center', borderRadius: radius.md },
+        day === i && { backgroundColor: colors.accentSoft }]} onPress={() => pick(i)}>
+      <Txt variant="bodyStrong" tone={day === i || today === i ? 'accent' : 'muted'}>{days[i]}</Txt>
+    </Pressable>)}
+  </View>;
+}
+
+export function Reader({ doc, checks, today, day, half, detailed, toggle }: {
+  doc: Routine; checks: Checks; today: number; day: number; half: number; detailed: boolean; toggle: (id?: string) => void;
 }) {
   const active = today === day;
-  const { routine, extra, groups, steps } = plan(doc, day, half, active && checks.exercise);
-  const tracking = active ? { checked: checks.checked, half, onCheck: toggle } : undefined;
-  const count = steps.filter(s => checks.checked.includes(mark(half, s))).length;
+  const { colors } = useTheme();
   const exercise = doc.exercise;
   return <>
-    <Segmented options={[{ value: '0', label: '아침', icon: 'sun' }, { value: '1', label: '저녁', icon: 'moon' }]}
-      value={String(half)} onChange={v => pick(day, Number(v))} />
-    <Card style={styles.stack}>
-      <View style={styles.row}>
-        <Txt variant="heading" style={styles.flex}>{routine.title}</Txt>
-        {active && <Txt tone="accent" variant="bodyStrong" tabular>{count} / {steps.length}</Txt>}
-      </View>
-      {routine.subtitle ? <Txt tone="muted">{routine.subtitle}</Txt> : null}
-      {active && <ProgressBar value={count / steps.length} height={4} />}
-      {active && !half && exercise && <View style={[styles.row, styles.target]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="오늘 운동 전환" style={[styles.target, styles.flex]} onPress={() => toggle()}>
-          <Txt variant="bodyStrong">오늘 운동</Txt>
-        </Pressable>
-        <AppSwitch value={checks.exercise} label="오늘 운동" onValueChange={() => toggle()} />
-      </View>}
-      {extra && <>
-        <Txt variant="bodyStrong">{extra.title}</Txt>
-        {extra.subtitle ? <Txt tone="muted">{extra.subtitle}</Txt> : null}
-      </>}
-      {groups.map(({ label, blocks }, i) => <Fragment key={label}>
-        {i > 0 && <Divider />}
-        {label ? <Txt variant="smallStrong" tone="accent">{label}</Txt> : null}
-        <Blocks blocks={blocks} tracking={tracking && { ...tracking, group: label }} />
-      </Fragment>)}
-    </Card>
-    {exercise && !extra && <Fold title={exercise.title}>
-      {exercise.subtitle ? <Txt tone="muted">{exercise.subtitle}</Txt> : null}
-      <Txt variant="smallStrong" tone="muted">운동 전</Txt><Blocks blocks={exercise.before} />
-      <Txt variant="smallStrong" tone="muted">운동 후</Txt><Blocks blocks={exercise.after} />
-    </Fold>}
-    {doc.alternative && <Reference section={doc.alternative} />}
-    <Card style={styles.stack}>
-      <Txt variant="heading">{doc.title}</Txt>
-      {doc.subtitle ? <Txt tone="muted">{doc.subtitle}</Txt> : null}
-      {doc.intro && <Blocks blocks={doc.intro} />}
-    </Card>
-    {doc.references?.map(s => <Reference key={s.id} section={s} />)}
-    {doc.closing ? <Txt tone="muted" style={{ padding: space.sm }}>{doc.closing}</Txt> : null}
+    {active && exercise && <View style={[styles.row, styles.target]}>
+      <Pressable style={[styles.target, styles.flex]} accessibilityRole="button" accessibilityLabel={copy.TOGGLE_EXERCISE} onPress={() => toggle()}>
+        <Txt variant="bodyStrong">{copy.EXERCISE}</Txt>
+      </Pressable>
+      <AppSwitch value={checks.exercise} label={copy.EXERCISE} onValueChange={() => toggle()} />
+    </View>}
+    {times.map((time, period) => {
+      const exercising = active && checks.exercise;
+      const full = detailed ? plan(doc, day, period, exercising) : undefined;
+      const shown = full?.groups ?? products(doc, day, period, exercising)
+        .map(({ label, steps }) => ({ label, blocks: [{ steps }] }));
+      const current = active && period === half;
+      return <Card key={period} style={{ gap: space.xs, paddingVertical: space.sm }}>
+        <View style={[styles.row, { paddingVertical: space.xs }]}>
+          <Icon name={period ? 'moon' : 'sun'} size={18} color={current ? colors.accentText : colors.textMuted} />
+          <Txt accessibilityRole="header" variant="heading" tone={current ? 'accent' : 'default'}>{time}</Txt>
+        </View>
+        {full && <>
+          <Txt variant="bodyStrong">{full.routine.title}</Txt>
+          {full.routine.subtitle ? <Txt tone="muted">{full.routine.subtitle}</Txt> : null}
+          {full.extra && <Txt variant="bodyStrong">{full.extra.title}</Txt>}
+          {full.extra?.subtitle ? <Txt tone="muted">{full.extra.subtitle}</Txt> : null}
+        </>}
+        {shown.map(({ label, blocks }) => <View key={label} style={{ gap: space.xs }}>
+          {label ? <Txt variant="smallStrong" tone="accent">{label}</Txt> : null}
+          <Blocks blocks={blocks} tracking={active ? { checked: checks.checked, half: period, group: label || time, onCheck: toggle } : undefined} />
+        </View>)}
+      </Card>;
+    })}
+    {detailed && <>
+      {exercise && !(active && checks.exercise) && <Fold title={exercise.title}>
+        {exercise.subtitle ? <Txt tone="muted">{exercise.subtitle}</Txt> : null}
+        <Txt variant="smallStrong" tone="muted">{copy.BEFORE_EXERCISE}</Txt><Blocks blocks={exercise.before} />
+        <Txt variant="smallStrong" tone="muted">{copy.AFTER_EXERCISE}</Txt><Blocks blocks={exercise.after} />
+      </Fold>}
+      {doc.alternative && <Reference section={doc.alternative} />}
+      <Card style={styles.stack}>
+        <Txt variant="heading">{doc.title}</Txt>
+        {doc.subtitle ? <Txt tone="muted">{doc.subtitle}</Txt> : null}
+        {doc.intro && <Blocks blocks={doc.intro} />}
+      </Card>
+      {doc.references?.map(s => <Reference key={s.id} section={s} />)}
+      {doc.closing ? <Txt tone="muted" style={{ padding: space.sm }}>{doc.closing}</Txt> : null}
+    </>}
   </>;
 }

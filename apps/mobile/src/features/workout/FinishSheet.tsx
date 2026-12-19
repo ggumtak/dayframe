@@ -10,6 +10,7 @@ import { finishIssues, type Issue } from './review';
 
 type ReviewProps = {
   draft: Draft; counts: { done: number; count: number }; busy: boolean; stale: boolean; large: boolean;
+  warmups?: ReadonlySet<string>;
   width: number; height: number;
   jump(issue: Issue): void; save(update?: boolean, end?: number): void; discard(): void;
 };
@@ -24,12 +25,12 @@ export function FinishSheet({ visible, close, exited, ...props }: ReviewProps & 
 
 // Sheet mounts its contents only while open. Checking a set, typing and
 // ticking the clock never build this list.
-function Review({ draft, counts, busy, stale, large, width, height, jump, save, discard }: ReviewProps) {
+function Review({ draft, counts, busy, stale, large, width, height, jump, save, discard, warmups }: ReviewProps) {
   const { colors } = useTheme();
   const short = height < 540 || (height < 640 && stale && !!draft.source);
   const wide = short && width >= 560;
-  const issues = useMemo(() => finishIssues(draft.blocks), [draft.blocks]);
-  const valid = !!draft.name.trim() && counts.count > 0;
+  const issues = useMemo(() => finishIssues(draft.blocks, warmups), [draft.blocks, warmups]);
+  const valid = !!draft.name.trim() && (counts.count > 0 || draft.blocks.some(g => g.some(ex => ex.sets.some(s => s.done))));
   const options = <View style={{ gap: 4, marginTop: space.sm }}>
     {draft.source && valid && <Button label="루틴에도 반영" kind="ghost" disabled={busy} onPress={() => save(true)} />}
     {stale && counts.done > 0 && <Button label="마지막 세트로 마침" kind="ghost" disabled={busy}
