@@ -466,6 +466,60 @@ function requirePersonal(api: Context) {
   if (!api.personal) throw new ToolFailure("Private records disabled or permission migration pending. Owner can enable 개인 기록 in 설정 → 외부 AI 연동 for this connection.");
 }
 
+async function moveHabit(api: Context, id: string, position: unknown) {
+  requirePersonal(api);
+  let anchor: string | undefined;
+  let after = false;
+  if (position !== "top" && position !== "bottom") {
+    const entries = position && typeof position === "object" ? Object.entries(position) : [];
+    if (entries.length !== 1 || !["before", "after"].includes(entries[0][0])) {
+      throw new ToolFailure("Supply top, bottom, {before: habit_id} or {after: habit_id}.");
+    }
+    const [side, target] = entries[0];
+    anchor = identifier(target, side);
+    if (anchor === id) throw new ToolFailure("Choose a different habit as the reference.");
+    after = side === "after";
+  }
+
+  const key = "dayframe-habit-order-v1";
+  return api.records(async db => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const row = await record(db, key);
+      const revision = row?.revision ?? 0;
+      const saved = row?.payload ?? [];
+      if (!Array.isArray(saved) || !saved.every(item => typeof item === "string")) {
+        throw new ToolFailure("Unreadable habit order. Do not overwrite.");
+      }
+      const habits = await api.all<Habit>("habits", Infinity);
+      const live = new Set(habits.filter(h => !h.archived_at).map(h => h.id));
+      if (!live.has(id) || (anchor && !live.has(anchor))) throw new ToolFailure("Use active habit IDs from list_habits.");
+
+      // orderByIds ranks by the last occurrence, then appends unranked habits in REST order.
+      const rank = new Map(saved.map((item, i) => [item, i]));
+      const slots = saved.filter((item, i) => rank.get(item) === i);
+      for (const item of live) if (!rank.has(item)) slots.push(item);
+      const ordered = slots.filter(item => live.has(item));
+      const from = ordered.indexOf(id);
+      ordered.splice(from, 1);
+      const to = anchor ? ordered.indexOf(anchor) + Number(after) : position === "top" ? 0 : ordered.length;
+      if (from === to) return { id, changed: false, revision };
+      ordered.splice(to, 0, id);
+
+      // Like mergeHabitOrder, only refill live slots. Keep archived and unknown IDs in place.
+      let cursor = 0;
+      const value = slots.map(item => live.has(item) ? ordered[cursor++] : item);
+      const rows = await db.rest<RecordRow[]>("rpc/dayframe_exchange_records", { record_key: "eq." + key }, "POST",
+        { known: {}, changes: [{ key, revision, value }] });
+      // A conflict returns the competing row. The exchange page can also end before our key.
+      const result = rows[0] ?? await record(db, key);
+      if (result?.revision === revision + 1 && equalData(result.payload, value)) {
+        return { id, changed: true, revision: result.revision };
+      }
+    }
+    throw new ToolFailure("Habit order kept changing. Read again before retrying.");
+  });
+}
+
 async function readingToday(api: Context, args: Json, run: typeof getReading | typeof editReading) {
   const zone = await api.timezone();
   return api.records(async db => {
@@ -872,7 +926,7 @@ export const tools: Tool[] = [
   },
   {
     name: "edit_item", title: "목록·섹션·태그·습관 관리", annotations: write,
-    description: "Create or rename one project, tag or section (project_id on section creation only). Supply id for rename. For habits, supply id and either name or archive true/false to archive/restore. Use add_habit for new habits. Supply expected = exact current name for rename, or archived_at (null if active) from get_day_types for archive/restore. "
+    description: "Create or rename one project, tag or section (project_id on section creation only). Supply id for rename. For habits, supply id and name, archive true/false, or position (top, bottom, {before: habit_id} or {after: habit_id}, active habits only, personal permission required). Use add_habit for new habits. Supply expected for rename (exact current name) or archive/restore (archived_at from get_day_types, null if active). "
       + "Planning requires personal permission and revision from get_personal_record. For planning_settings patch enabled, open_on_boot, quiet_until_done or cutoff_minutes (local minutes after midnight, after day start within 12h). For planning_day supply current logical date and status. No device permissions or direct DND control. "
       + "For reading only, personal permission and explicit request required. Use action and revision from a fresh get_personal_record. "
       + "set_goal: date=month, target_books (null stops) and/or minimum_pages. For an approved prorated start, save the regular target first with date=nextMonth and revision=nextRevision if unscheduled, then reread and save the original suggestedFirstMonth for month. Report partial saves. "
@@ -883,7 +937,9 @@ export const tools: Tool[] = [
       revision: { type: "integer", minimum: 0 }, date: line, status: { type: "string", enum: ["done", "skipped"] },
       enabled: { type: "boolean" }, open_on_boot: { type: "boolean" }, quiet_until_done: { type: "boolean" },
       cutoff_minutes: { type: "integer", minimum: 1, maximum: 1439 },
-      id: line, project_id: line, name: line, archive: { type: "boolean" }, expected: { type: ["string", "null"] } }, ["area"]),
+      id: line, project_id: line, name: line, archive: { type: "boolean" }, expected: { type: ["string", "null"] },
+      position: { oneOf: [{ type: "string", enum: ["top", "bottom"] }, object({ before: habitId }, ["before"]), object({ after: habitId }, ["after"])] },
+    }, ["area"]),
     async run(api, args) {
       const { area, archive } = args;
       if (isPlanningArea(area)) return planning(api, args, true);
@@ -893,6 +949,10 @@ export const tools: Tool[] = [
       }
       if (typeof area !== "string" || !["projects", "sections", "tags", "habits"].includes(area)) throw new ToolFailure("Invalid area");
       const id = "id" in args ? identifier(args.id, "id") : undefined;
+      if ("position" in args) {
+        if (area !== "habits" || !id || Object.keys(args).length !== 3) throw new ToolFailure("Supply only area habits, id and position.");
+        return moveHabit(api, id, args.position);
+      }
       const creatingSection = area === "sections" && !id;
       if (area === "habits" && !id || Object.keys(args).length !== 2 + 2 * Number(!!id) + Number(creatingSection)) {
         throw new ToolFailure("Supply exactly the fields for one edit");
