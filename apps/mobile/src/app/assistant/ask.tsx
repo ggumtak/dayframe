@@ -499,11 +499,6 @@ function formatOrderedPreview(names: readonly string[]): string {
   return `${names.slice(0, 4).join(' → ')} 외 ${names.length - 4}개`;
 }
 
-function previewTextSnippet(text: string, maxChars = 60): string {
-  const single = text.replace(/\s+/g, ' ').trim();
-  return single.length > maxChars ? `${single.slice(0, maxChars - 1)}…` : single;
-}
-
 function formatHabitWeekdaysForPrompt(weekdays: readonly number[] | undefined, startOfWeek: StartOfWeek): string | null {
   const normalized = normalizeWeekdays(weekdays);
   if (!normalized) return null;
@@ -1132,10 +1127,9 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const dateObj = action.diaryDate ? parseIsoDate(action.diaryDate) : null;
     const dateLabel = dateObj ? formatDate(dateObj, now) : '오늘';
     const modeLabel = action.diaryMode === 'replace' ? '덮어쓰기' : '이어 쓰기';
-    const snippet = action.diaryContent ? previewTextSnippet(action.diaryContent, 56) : null;
     return {
       title: `${dateLabel} 생각일기`,
-      detail: [modeLabel, snippet].filter(Boolean).join(' · '),
+      detail: [modeLabel, action.diaryContent].filter(Boolean).join(' · '),
       priority: null,
       subtasks: [],
       danger: false,
@@ -1146,7 +1140,7 @@ function describeAction(action: CommandAction, context: DescribeContext): Action
     const label = action.insightKind === 'commitment' ? '다짐 기록' : '깨달음 기록';
     return {
       title: label,
-      detail: action.insightText ? previewTextSnippet(action.insightText, 70) : null,
+      detail: action.insightText,
       priority: null,
       subtasks: [],
       danger: false,
@@ -1416,7 +1410,7 @@ const ActionPreviewRow = memo(function ActionPreviewRow({
         <Pressable
           accessibilityRole="checkbox"
           accessibilityState={{ checked: draft.include }}
-          accessibilityLabel={`${kindLabel} ${summary.title}`}
+          accessibilityLabel={[`${kindLabel} ${summary.title}`, summary.detail].filter(Boolean).join(', ')}
           onPress={handleToggle}
           style={{ flex: 1, gap: 4 }}>
           <View style={styles.rowTitleLine}>
@@ -1425,7 +1419,7 @@ const ActionPreviewRow = memo(function ActionPreviewRow({
                 {kindLabel}
               </Txt>
             </View>
-            <Txt variant="bodyStrong" style={{ flex: 1 }} numberOfLines={2}>
+            <Txt variant="bodyStrong" style={{ flex: 1 }}>
               {summary.title}
             </Txt>
           </View>
@@ -1438,7 +1432,7 @@ const ActionPreviewRow = memo(function ActionPreviewRow({
                 </View>
               ) : null}
               {summary.detail ? (
-                <Txt variant="caption" tone={dangerAction ? 'danger' : 'muted'}>
+                <Txt variant="caption" tone={dangerAction ? 'danger' : 'muted'} style={{ flexShrink: 1 }}>
                   {summary.detail}
                 </Txt>
               ) : null}

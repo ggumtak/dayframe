@@ -115,7 +115,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   seven days. 우정잉 일기는 하루에 여러 편을 쓴 순서대로 보여 주며, 원문은 글마다 그 자리에서 열고 날짜나 화면을 벗어나면 다시 가린다.
   고마웠던 건은 짧은 질문을 곁들이고, 오늘의 행복 기준은 글 수와 별개로 날짜마다 한 줄을 자동 저장한다.
   실수노트 links to the most recent unfinished review from the previous eight weeks.
-  이번 주 메모 belongs to the selected Sun–Sat week, 지난 메모 folds earlier notes, and each one-line AI summary opens 원문.
+  이번 주 메모 belongs to the selected Sun–Sat week, 지난 메모 folds earlier notes, and AI summaries expand beyond two lines independently of 원문.
 - **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · 에일리 · ⋯) → meta line (checkbox ·
   one `날짜 · 시간 · 반복` button that opens the date sheet, which also holds duration, alert and repeat · the priority
   flag on the right, opening the four-colour picker) → title (20 px bold) and note, link chips, then chips only for what

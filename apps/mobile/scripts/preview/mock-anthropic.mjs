@@ -185,6 +185,13 @@ function command(user) {
   })).filter((habit) => habit.id);
   const requestText = /<request>\n([\s\S]*?)\n<\/request>/.exec(user)?.[1]?.trim() ?? '';
 
+  if (requestText === '아침 루틴을 지키는 다짐을 제안해 줘') {
+    return { intent: 'suggest', reply: '다짐과 첫 할 일을 준비했습니다.', actions: [
+      commandAction('add_insight', '', [['insight_kind', 'commitment'],
+        ['insight_text', '아침에 시간이 부족해도 루틴을 건너뛰지 않고 오늘 꼭 해야 할 일 하나를 골라서 가장 먼저 시작하겠습니다. 바쁜 날에는 첫 단계만이라도 마치겠습니다.']]),
+      commandAction('add_task', '', [['title', '아침에 일어나서 휴대폰을 보기 전에 루틴을 확인하고 오늘 가장 중요한 일 하나를 고르기']]),
+    ] };
+  }
   if (requestText === '집중 탭을 두 번째로 옮기고 설정 열어 줘') {
     const state = JSON.parse(/<screen_state>\n([^\n]+)\n<\/screen_state>/.exec(user)[1]);
     return {
