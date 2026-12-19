@@ -54,6 +54,23 @@ export function performed(member: Member, round: number) {
   return member.owners?.[round] ?? member;
 }
 
+// A warm-up in just one side of a superset must not shift every subsequent
+// partner or rest timer. Keep the original exercise for focus and edits.
+export function workingTurns(group: Block, warmups?: ReadonlySet<string>) {
+  const turns = members(group);
+  if (!warmups?.size) return turns;
+  return turns.map(member => {
+    if (!member.sets.some(s => warmups.has(s.id))) return member;
+    const owners: Exercise[] = [];
+    const sets = member.sets.filter((s, i) => {
+      if (warmups.has(s.id)) return false;
+      owners.push(performed(member, i));
+      return true;
+    });
+    return { ...member, sets, owners };
+  });
+}
+
 // Earlier names stand alone in the log. Only an existing, linked routine
 // slot can be recombined on explicit routine update. Free additions keep
 // their own targets instead of inheriting another name's load.

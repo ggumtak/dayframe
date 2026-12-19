@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
-test('leaving the assistant aborts each running room and ignores a late result', async () => {
+async function withRuntime(run: (runtime: typeof import('./askRuntime.ts')) => Promise<void>) {
   const stubs = new Map([
     ['expo-router', 'export const router = {};'],
     ['@/lib/localStore', 'export function registerAccountStoreReset() {}'],
@@ -15,7 +15,29 @@ test('leaving the assistant aborts each running room and ignores a late result',
     return stub ? { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(stub) } : next(specifier, context);
   } });
   try {
-    const runtime = await import('./askRuntime.ts');
+    await run(await import('./askRuntime.ts'));
+  } finally { hooks.deregister(); }
+}
+
+test('program turns never hit chat persistence or retry history and clear on account reset', () => withRuntime(async runtime => {
+  let persisted = false;
+  const roomId = 'private';
+  await runtime.runAskInBackground({
+    roomId, privateTurn: true, text: 'synthetic request', previewOnly: false,
+    execute: async () => ({ data: { reply: 'synthetic reply', actions: [{ kind: 'set_workout_program' }] } } as never),
+    onFinish: () => { persisted = true; },
+  });
+  const state = runtime.getAskRoomRuntime(roomId);
+  assert.equal(persisted, false);
+  assert.equal(state.privateTurn?.reply, 'synthetic reply');
+  assert.equal(state.lastSubmit, null);
+  assert.equal(state.drafts?.length, 1);
+  runtime.resetAllAskRuntimes();
+  assert.equal(runtime.getAskRoomRuntime(roomId).privateTurn, undefined);
+  assert.equal(runtime.getAskRoomRuntime(roomId).drafts, null);
+}));
+
+test('leaving the assistant aborts each running room and ignores a late result', () => withRuntime(async runtime => {
     const scope = new AbortController();
     let stopped = 0;
     let applied = 0;
@@ -35,5 +57,4 @@ test('leaving the assistant aborts each running room and ignores a late result',
     assert.equal(await start('c'), null);
     assert.equal(applied, 0);
     assert.equal(runtime.getAskGlobalSummary().activeCount, 0);
-  } finally { hooks.deregister(); }
-});
+}));

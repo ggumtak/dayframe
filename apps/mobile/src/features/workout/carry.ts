@@ -25,13 +25,14 @@ export function initialFollowing(draft: Draft, live: boolean) {
   return result;
 }
 
-export function carry(sets: Lift[], following: Following | undefined, id: string, { field, value }: SetEdit) {
+export function carry(sets: Lift[], following: Following | undefined, id: string, { field, value }: SetEdit,
+  within?: ReadonlySet<string>) {
   const start = sets.findIndex(s => s.id === id);
   if (start < 0 || sets[start].done) return { sets, following };
   const forward = value !== '' && value !== '.';
   let changed: Map<string, AutoFields> | undefined;
   const next = sets.map((s, i) => {
-    if (i < start || s.done) return s;
+    if (i < start || s.done || (within && !within.has(s.id))) return s;
     const auto = following?.get(s.id);
     const later = i > start;
     if (later && (!forward || (s[field] !== '' && auto?.[field] !== true))) return s;
@@ -44,9 +45,10 @@ export function carry(sets: Lift[], following: Following | undefined, id: string
   return { sets: next, following: changed ?? following };
 }
 
-export function reuseValues(sets: Lift[], following: Following | undefined, id: string, { kg, reps }: Values) {
-  const weight = carry(sets, following, id, { field: 'kg', value: kg });
-  return carry(weight.sets, weight.following, id, { field: 'reps', value: reps });
+export function reuseValues(sets: Lift[], following: Following | undefined, id: string, { kg, reps }: Values,
+  within?: ReadonlySet<string>) {
+  const weight = carry(sets, following, id, { field: 'kg', value: kg }, within);
+  return carry(weight.sets, weight.following, id, { field: 'reps', value: reps }, within);
 }
 
 // Adding a set copies its neighbour, except where a previous workout supplied

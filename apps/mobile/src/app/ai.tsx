@@ -6,6 +6,7 @@ import { useSession } from '@/data/session';
 import { claimedAccountId, queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { recoveryAction } from '@/features/sync/mcpRecovery';
+import { personalWorkoutAccess } from '@/features/workout/program/copy';
 import { accountRpc, refreshAccount, useRecovery } from '@/features/sync/assistantSave';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Card, Header, IconButton, Loading, Row, safeBack, Screen, Sheet, Txt } from '@/components/ui';
@@ -100,7 +101,7 @@ function PersonalAccess({ id }: { id: string }) {
       label={enabled === undefined ? '개인 기록 권한 확인' : enabled ? '개인 기록 공유 중 · 끄기' : '개인 기록 공유 설정'}
       onPress={() => enabled === false ? setConfirm(true) : change(enabled ? false : undefined)} />
     <ConfirmSheet visible={confirm} title="이 연결에 개인 기록을 공유할까요?"
-      message="이 주소를 가진 사람이 생각일기·실수노트·깨달음·버킷리스트·성장·피부 체크·운동 기록을 읽고 주간 메모를 읽거나 수정할 수 있어요. 우정잉 일기는 제외돼요."
+      message={personalWorkoutAccess}
       confirmKind="primary" confirmLabel="공유하기" icon="book-open" onClose={() => setConfirm(false)} onConfirm={() => change(true)} />
   </>;
 }

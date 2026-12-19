@@ -1,0 +1,127 @@
+import { useMemo, useState } from 'react';
+
+import { accessPrograms, accessWorkoutPair, accessWorkouts, workoutJournal } from '@/features/sync/storage';
+import { showToast } from '@/lib/toast';
+import { dayKey, indexKey, ProgramError, type SessionLog } from '../../../../../../packages/shared/workoutProgram';
+import type { Tips } from '../../../../../../packages/shared/workoutWriting';
+import { Editor } from '../Editor';
+import { archive, type Draft, type Entry } from '../model';
+import {
+  type DefaultUndo, finish, liveOf, saveDefault, saveEntry, saveLive, saveProgress, saveTip, undoDefault, type WorkoutBook,
+} from '../state';
+import { copy } from './copy';
+import { historyEntry, historyIds, initialGroups, supportsGroups } from './live';
+import { finishRegular, rebindDefault, regularDraft, saveRegularDraft, saveRegularEntry } from './regular';
+import { extraFor, finishProgram, groupsFor, logFromDraft, programTemplate, saveProgramDraft, saveSession } from './state';
+import type { usePrograms } from './usePrograms';
+
+export function WorkoutEditor({ draft, live, owner, focused, logs, plans, tips, record, programs, close }: {
+  draft: Draft; live: boolean; owner: string; focused: boolean; logs: Entry[]; plans: Entry[]; tips: Tips;
+  record?: SessionLog; programs: ReturnType<typeof usePrograms>; close: () => void;
+}) {
+  const { date, view, legacy, weeks } = programs;
+  // Freeze the exact basis the user opened. External updates can never
+  // silently move an RPE to a different set while an editor is open.
+  const [opened] = useState(() => {
+    const session = live && view.current?.draft.id === draft.id && !legacy ? view.current : undefined;
+    const origin = session?.program ?? record?.program;
+    const source = draft.source;
+    const extra = !live && source?.start && !record ? extraFor(view.readable, source) : undefined;
+    const routine = !live && source && !source.start ? groupsFor(view.readable, source) : undefined;
+    const initial = historyIds(draft, record ?? extra);
+    const details = session?.exercises ?? ((!legacy || record) && supportsGroups(initial) && (!live || !view.current) ?
+      initialGroups(initial, routine, record ?? extra) : undefined);
+    return { initial, details, origin, session, record, basis: routine ?? extra, date };
+  });
+  const { details, origin, session, basis } = opened;
+  const day = useMemo(() => {
+    if (!origin || !live) return;
+    try { return programTemplate(view.readable, origin.id).days.find(d => dayKey(d) === dayKey(origin.day)); }
+    catch { return; }
+  }, [live, origin, view.readable]);
+  const archiveOnly = live && !!origin && (!day || view.bad.has(indexKey) || !view.index.progress.some(p => p.id === origin.id));
+  const guidance = archiveOnly ? copy.archiveOnly :
+    day?.items.map(i => i.type === 'exercise' ? i.note : i.text).filter(Boolean).join('\n');
+  const journal = useMemo(() => workoutJournal(owner, !!origin), [owner, origin]);
+  const history = useMemo(() => origin ?
+    view.logs.filter(log => log.program?.id === origin.id && log.id !== draft.id).slice(0, 100).map(historyEntry) :
+    logs, [logs, view.logs, origin, draft.id]);
+  const change = (fn: (book: WorkoutBook) => WorkoutBook) => accessWorkouts(owner, fn).then(() => {});
+  const undo = (saved: DefaultUndo) => {
+    const write = !details ? change(b => undoDefault(b, saved)) : accessWorkoutPair(owner, pair => {
+      const current = regularDraft(pair);
+      const workouts = undoDefault(pair.workouts, saved);
+      return current?.draft.id === saved.session ? rebindDefault(pair, workouts, current) : { ...pair, workouts };
+    });
+    void write.catch(() => showToast(copy.undoError, { tone: 'error' }));
+  };
+
+  return <Editor initial={live ? draft : opened.initial} {...{ live, focused, plans, tips, journal, details, guidance }}
+    program={!!origin} max={view.max} logs={history}
+    openWeeks={(name, exerciseId) => weeks(name, origin?.id, origin?.day, exerciseId)}
+    persistTip={(name, text, before) => change(b => saveTip(b, name, text, before))}
+    persist={async (d, preferred, exercises) => {
+      if (origin && session) {
+        await accessPrograms(owner, b => saveProgramDraft(b, { ...session, draft: d, exercises }, d.id));
+        return;
+      }
+      let saved: DefaultUndo | undefined;
+      if (!details) {
+        await change(b => {
+          if (!preferred) return saveProgress(b, d);
+          const result = saveDefault(b, d, preferred);
+          saved = result.undo;
+          return result.book;
+        });
+      } else {
+        await accessWorkoutPair(owner, pair => {
+          const value = { version: 1 as const, date: opened.date, ...session, draft: d, exercises };
+          if (!preferred) {
+            const source = liveOf(pair.workouts)?.source ?? null;
+            return saveRegularDraft(pair, { ...value, draft: { ...d, source } }, d.id);
+          }
+          const result = saveDefault(pair.workouts, d, preferred);
+          saved = result.undo;
+          return rebindDefault(pair, result.book, value);
+        });
+      }
+      const action = saved;
+      if (action) showToast(action.before ? copy.defaultSaved : copy.defaultCopy, {
+        actionLabel: copy.undo, onAction: () => undo(action),
+      });
+    }}
+    commit={async (d, update, end = Date.now(), exercises) => {
+      if (origin) {
+        await accessPrograms(owner, book => {
+          if (session) {
+            const next = saveProgramDraft(book, { ...session, draft: d, exercises }, d.id);
+            return finishProgram(next, d.id, end, undefined, archiveOnly);
+          }
+          const old = opened.record;
+          if (!old) throw new ProgramError('changed');
+          const value = logFromDraft({ version: 1, draft: { ...d, source: null }, exercises, date: old.date, program: origin,
+            ...(old.readinessId ? { readinessId: old.readinessId } : {}) }, end);
+          return saveSession(book, value, old);
+        });
+      } else if (!details) {
+        await change(b => live ? finish(b, d, update, end) : saveEntry(b, archive(d, !d.start, end), d.source ?? undefined));
+      } else {
+        await accessWorkoutPair(owner, pair => {
+          if (!live) return saveRegularEntry(pair, d, exercises, opened.date, basis);
+          const source = liveOf(pair.workouts)?.source ?? null;
+          const next = saveRegularDraft(pair, { version: 1, date: opened.date, ...session, draft: { ...d, source }, exercises }, d.id);
+          return finishRegular(next, d.id, update, end);
+        });
+      }
+      if (!live && d.start) await journal.clearHistory(d.id).catch(() => showToast(copy.failed));
+      close();
+    }}
+    close={async () => {
+      if (live) {
+        if (origin) await accessPrograms(owner, b => saveProgramDraft(b, null, draft.id));
+        else if (details) await accessWorkoutPair(owner, pair => saveRegularDraft(pair, null, draft.id));
+        else await change(b => saveLive(b, null, draft.id));
+      } else if (draft.start) await journal.clearHistory(draft.id);
+      close();
+    }} />;
+}

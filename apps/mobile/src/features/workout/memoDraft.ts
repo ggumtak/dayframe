@@ -44,7 +44,7 @@ export function resumeMemos(draft: Draft, raw: string | null) {
 // work local, too. In history, write the set snapshot only on a structural
 // edit. Subsequent keystrokes need just the small id -> text journal.
 type Access = <T>(fn: (disk: typeof recordDisk, live?: string) => Promise<T>) => Promise<T>;
-export function createWritingJournal(owner: string, access: Access) {
+export function createWritingJournal(owner: string, access: Access, liveKey = 'live') {
   const prefix = writingPrefix(owner);
   const tipKey = (name: string) => prefix + 'tip/' + clean(name);
   const pastKeys = (id: string) => ['row/', 'lines/'].map(part => prefix + part + id);
@@ -55,7 +55,7 @@ export function createWritingJournal(owner: string, access: Access) {
       pending = value;
       return access(async (disk, live) => {
         if (live !== value.session) throw new Error('Workout changed');
-        await disk.setItem(prefix + 'live', JSON.stringify(value));
+        await disk.setItem(prefix + liveKey, JSON.stringify(value));
       });
     },
     // Retire only the journal incorporated in this particular .active save.
@@ -66,7 +66,7 @@ export function createWritingJournal(owner: string, access: Access) {
       if (!saved || pending !== saved) return;
       await access(async (disk, live) => {
         if (pending !== saved) return;
-        if (live === saved.session) await disk.removeItem(prefix + 'live');
+        if (live === saved.session) await disk.removeItem(prefix + liveKey);
         if (pending === saved) pending = undefined;
       });
     },

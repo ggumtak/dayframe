@@ -1,11 +1,12 @@
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { AppState, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Icon, ProgressBar, Txt } from '@/components/ui';
 import { CARD_INSET, radius, useTheme } from '@/theme';
 
 import { Action, styles } from './Controls';
+import { copy } from './program/copy';
 import { adjust, clock, clocks, type current, type Draft, type Rest } from './model';
 
 function useNow(focused: boolean) {
@@ -28,7 +29,8 @@ function useNow(focused: boolean) {
   return now;
 }
 
-export function Live({ draft, focused, change, compact, padOpen, back, finish, spot, counts }: {
+export function Live({ draft, focused, change, compact, padOpen, back, finish, spot, counts, warmups, rating, program }: {
+  warmups?: ReadonlySet<string>; rating?: ReactNode; program?: boolean;
   draft: Draft; focused: boolean; change: (rest: Rest | null) => void; compact: boolean; padOpen: boolean;
   spot: ReturnType<typeof current>; counts: { done: number; count: number };
   back: () => void; finish: () => void;
@@ -46,6 +48,7 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, s
   // A check can land between ticks. Never display an extra second at start.
   const { total, rest, stale } = clocks(draft, Math.max(now, draft.rest?.start ?? 0));
   const grouped = spot && spot.memberCount > 1;
+  const work = spot && (warmups?.size ? spot.exercise.sets.filter(s => !warmups.has(s.id)) : spot.exercise.sets);
   const awake = focused && !stale;
   useEffect(() => {
     if (!awake || Platform.OS === 'web') return;
@@ -91,7 +94,9 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, s
       <View style={[styles.row, { marginLeft: -8, gap: 8 }]}>
         <Action icon="arrow-left" label="뒤로" run={back} />
         {(!combined || width >= 560) && <Txt variant="appBar" accessibilityRole="header"
-          style={[styles.fill, limit(20, 21)]} numberOfLines={1}>{draft.name}</Txt>}
+          style={[styles.fill, program ? limit(16, 17) : limit(20, 21)]} numberOfLines={program ? 2 : 1}>
+          {program ? copy.liveTitle(draft.name) : draft.name}
+        </Txt>}
         {combined ? restBar : <Txt variant="title" tabular style={limit(27, total >= 6000 ? 20 : 26)}>{clock(total)}</Txt>}
         {(!combined || width >= 480) && <Pressable accessibilityRole="button" accessibilityLabel="종료" onPress={finish}
           style={({ pressed }) => [styles.action, { paddingHorizontal: 14, borderRadius: radius.pill,
@@ -103,8 +108,8 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, s
         <Txt variant="smallStrong" tone="muted" style={[limit(13, 15), styles.fill]} numberOfLines={1}>
           {spot ? '전체 ' + counts.done + '/' + counts.count + ' 완료' : draft.blocks.length ? '모든 세트 완료' : '운동을 추가해 주세요'}
         </Txt>
-        {spot && !grouped && <Txt variant="smallStrong" tone="muted" tabular style={limit(13, 15)}>
-          {spot.index + 1}/{spot.exercise.sets.length} 세트
+        {spot && work && !grouped && !warmups?.has(spot.set.id) && <Txt variant="smallStrong" tone="muted" tabular style={limit(13, 15)}>
+          {work.indexOf(spot.set) + 1}/{work.length} 세트
         </Txt>}
         {grouped && <Txt variant="smallStrong" tone="accent" style={limit(13, 14)}>
           슈퍼세트 {spot.member + 1}/{spot.memberCount} · {spot.round + 1}라운드
@@ -112,6 +117,7 @@ export function Live({ draft, focused, change, compact, padOpen, back, finish, s
       </View>}
       {!short && <ProgressBar value={counts.count ? counts.done / counts.count : 0} height={3} />}
       {!combined && restBar}
+      {!compact && rating}
     </View>
     {stale && !compact && <Txt tone="muted" variant="small">마지막 세트 시각으로 저장할 수 있어요.</Txt>}
   </View>;

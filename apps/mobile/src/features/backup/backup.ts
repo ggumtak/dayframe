@@ -10,10 +10,11 @@ import { exportPages, importPage } from '@/features/growth/state';
 import { restorePreference } from '@/features/settings/accountPreferences';
 import { preferenceKeys } from '@/features/settings/preferenceFields';
 import { exportWorkouts, importWorkout, isWorkoutKey } from '@/features/workout/state';
+import { exportPrograms, isProgramBackupKey, restoreProgramBackup } from '@/features/workout/program/backup';
 import { exportSkin, importSkin, isSkinKey, skinKey } from '@/features/skin/state';
 import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
-import { accessGrowth, accessSkin, accessWorkouts, restoreRecord } from '@/features/sync/storage';
+import { accessGrowth, accessSkin, accessWorkoutPair, accessWorkouts, restoreRecord } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
 import { backupApi } from '@/lib/backupApi';
 import { reloadAccountLocalStores } from '@/lib/localStore';
@@ -56,11 +57,14 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
   checkAccount(owner);
   const keys = (await recordDisk.getAllKeys()).filter(isDeviceStoreKey);
   const pairs = await recordDisk.multiGet(keys, true);
-  const workouts = exportWorkouts(await accessWorkouts(owner));
+  const pair = await accessWorkoutPair(owner);
+  const workouts = exportWorkouts(pair.workouts);
+  const programs = exportPrograms(pair.programs);
   const skin = exportSkin(await accessSkin(owner));
   const growth = exportPages(await accessGrowth(owner));
   checkAccount(owner);
-  return { ...Object.fromEntries(pairs.filter((pair): pair is [string, string] => pair[1] !== null)), ...growth, ...skin, ...workouts };
+  return { ...Object.fromEntries(pairs.filter((pair): pair is [string, string] => pair[1] !== null)),
+    ...growth, ...skin, ...workouts, ...programs };
 }
 
 export async function exportBackup(owner: string) {
@@ -107,7 +111,7 @@ export async function pickBackup(owner: string) {
     `할 일 ${tasks.length} · 목록 ${projects.length} · 습관 ${habits.length}`,
     `생각일기 ${diary} · 우정잉 일기 ${rewrites}`,
     `완료 이력 ${task_completions.length} · 습관 기록 ${habit_logs.length} · 집중 ${focus_sessions.length}`,
-    ...(Object.keys(file.device).some(isWorkoutKey) ? ['운동 기록 포함'] : []),
+    ...(Object.keys(file.device).some(key => isWorkoutKey(key) || isProgramBackupKey(key)) ? ['운동 기록 포함'] : []),
     ...(file.device[skinKey] ? ['피부 루틴 포함'] : []),
     ...(practices ? [`연습 기록 ${practices}개`] : []),
     `버킷리스트 ${file.bucket.length}개 중 ${newWishes}개 추가 예정`,
@@ -124,6 +128,10 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
     checkAccount(owner);
     await accessWorkouts(owner, book => workouts.reduce((next, [key]) => importWorkout(next, key, incoming[key]), book));
   }
+  if (writes.some(([key]) => isProgramBackupKey(key))) {
+    checkAccount(owner);
+    await accessWorkoutPair(owner, pair => restoreProgramBackup(pair, incoming));
+  }
   const skin = writes.filter(([key]) => isSkinKey(key));
   if (skin.length) {
     checkAccount(owner);
@@ -136,7 +144,7 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
       importPage(result, key, readPage(key, JSON.parse(incoming[key]))), book));
   }
   for (const [key, raw] of writes) {
-    if (isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key)) continue;
+    if (isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key)) continue;
     checkAccount(owner);
     const expected = before[key] ?? null;
     if (recordKeys.includes(key)) {
