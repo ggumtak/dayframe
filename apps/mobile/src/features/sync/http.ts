@@ -1,6 +1,8 @@
 // Shared authenticated JSON fetch for record and preference sync, with per-request timeout and 401 refresh.
 // Kept free of React Native so timeout and 401 retry behavior can be tested directly with node:test.
 
+import { fetchText } from '../../lib/supabaseFetch.ts';
+
 export const SYNC_REQUEST_TIMEOUT_MS = 20_000;
 
 export interface SyncSession {
@@ -35,9 +37,7 @@ async function sendOnce(
   parentSignal.addEventListener('abort', onParentAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetchImpl(url, { ...init, signal: controller.signal });
-    const text = response.status === 204 ? '' : await response.text();
-    return { status: response.status, ok: response.ok, text };
+    return await fetchText(url, { ...init, signal: controller.signal }, fetchImpl);
   } finally {
     clearTimeout(timer);
     parentSignal.removeEventListener('abort', onParentAbort);

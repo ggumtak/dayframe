@@ -11,6 +11,7 @@ import { appInfo, readChipStatus, versionLines } from './appInfo';
 import { readErrorLog, useErrorLog } from './errorLog';
 import { useLastSync } from './lastSync';
 import { formatReport, relativeTime } from './log';
+import { requestLog } from './requestLog';
 
 /** The settings "정보" rows: versions, last sync, and the error log. */
 export function useAbout() {
@@ -35,8 +36,8 @@ export function useAbout() {
 
   const copyLog = async () => {
     try {
-      const entries = await readErrorLog();
-      await Clipboard.setStringAsync(formatReport(entries, versionLines(), new Date()) + guardReport());
+      const [entries] = await Promise.all([readErrorLog(), requestLog.load()]);
+      await Clipboard.setStringAsync(formatReport(entries, versionLines(), new Date(), requestLog.snapshot()) + guardReport());
       showToast('복사했습니다');
     } catch {
       showToast('복사하지 못했습니다', { tone: 'error' });

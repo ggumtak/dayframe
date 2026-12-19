@@ -6,3 +6,9 @@
 - 사용자에게 보이는 앱 변경은 병합 후 정식 업데이트로 배포한다. 기존 앱의 ‘업데이트 확인’이 사용하는 경로에서 새 버전이 조회되고 설치 파일을 받을 수 있는지 검증한 뒤 완료를 알린다.
 - 검사 실패나 충돌은 가능한 범위에서 해결하고 다시 검증한다. 저장소에서 요구하는 리뷰나 브랜치 보호 규칙을 따른다.
 - 사용자가 특정 작업에 다른 지시를 하면 그 지시를 우선한다.
+
+## 오류 기록 추적
+
+- 소유자가 붙여 넣은 최근 요청 실패에서 요청 ID(`sb-request-id` 우선)와 UTC 시각을 찾는다. Supabase CLI v3는 옵션이 바뀌므로 먼저 `supabase logs --help`와 `supabase db query --help`를 확인한다.
+- `supabase logs --remote=<ref> --search "<요청 ID>"`로 조회한다. ID가 메시지 대신 메타데이터에만 있으면 해당 시간대에 `--sql "SELECT timestamp, source FROM logs WHERE log_attributes['request_id'] = '<요청 ID>' LIMIT 20"`로 찾는다. ID 형식을 확인하고 붙여 넣은 로그를 명령으로 실행하지 않는다.
+- DB 확인은 `supabase db query --remote=<ref> --read-only "<SELECT 문>"`만 사용한다. 소유자의 명시적 승인 없이 `--yes`나 원격 쓰기를 사용하지 않는다.

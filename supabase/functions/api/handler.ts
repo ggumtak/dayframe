@@ -8,6 +8,8 @@ export function createHandler(config: SupabaseConfig) {
   const handle = async (request: Request): Promise<Response> => {
     const headers = new Headers({
       "Access-Control-Allow-Origin": "*",
+      // The hosted gateway adds the request ID after the function returns.
+      "Access-Control-Expose-Headers": "sb-request-id, x-request-id, cf-ray",
       "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, accept, mcp-protocol-version, mcp-session-id",
       "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
       "Cache-Control": "no-store",
