@@ -21,11 +21,11 @@ export type Incoming = { record_key: string; revision: number; payload: unknown 
 
 export function pageStore<Page extends Json>(prefixFor: (owner: string) => string, matches: (key: string) => boolean,
   readPage: (key: string, raw: unknown) => Page,
-  receivePages: (book: Book<Page>, rows: Incoming[], sent: Map<string, Change<Page>>) => Book<Page>) {
+  receivePages: (book: Book<Page>, rows: Incoming[], sent: Map<string, Change<Page>>, blocked?: Set<string>) => Book<Page>) {
   const protection = '.protected';
-  async function loadBook(owner: string, disk: typeof recordDisk, blocked = new Set<string>()): Promise<Book<Page>> {
+  async function loadBook(owner: string, disk: typeof recordDisk, blocked = new Set<string>(), inventory?: readonly string[]): Promise<Book<Page>> {
     const prefix = prefixFor(owner);
-    const keys = (await disk.getAllKeys()).filter(key => key.startsWith(prefix));
+    const keys = (inventory ?? await disk.getAllKeys()).filter(key => key.startsWith(prefix));
     const book = new Map<string, ReplicaPage<Page>>();
     if (!keys.length) return book;
     for (const [name, raw] of await disk.multiGet(keys, true)) {

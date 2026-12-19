@@ -2,6 +2,7 @@ import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucke
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
 import { growthPages } from '../growth/state.ts';
+import { readingPages } from '../reading/state.ts';
 import { liveKey, workoutPages } from '../workout/state.ts';
 import { createWritingJournal, writingPrefix } from '../workout/memoDraft.ts';
 import { skinPages } from '../skin/state.ts';
@@ -24,6 +25,7 @@ interface Replica {
   base: Map<string, Row>;
   baseLoaded: boolean;
   baseLoadPromise?: Promise<void>;
+  initialKeys?: readonly string[];
   known: Record<string, number>;
   raw: Map<string, string | null>;
   records: Record<string, Json>;
@@ -189,7 +191,7 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
       if (state.erased) throw new Error('Record unavailable');
       if (!state.book || state.needsRead) {
         const blocked = new Set<string>();
-        const loaded = await loadBook(owner, recordDisk, blocked);
+        const loaded = await loadBook(owner, recordDisk, blocked, state.needsRead ? undefined : r.initialKeys);
         if (replica !== r || state.erased) throw new Error('Record account changed');
         for (const key of Object.keys(r.known)) if (matches(key)) delete r.known[key];
         state.book = loaded;
@@ -284,8 +286,8 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
         }
       }
       if (state.book) {
+        const next = receivePages(state.book, valid, state.sent, blocked);
         const changed = blocked.size !== state.blocked?.size || [...blocked].some(key => !state.blocked?.has(key));
-        const next = receivePages(state.book, valid, state.sent);
         await persist(r, state.book, next, changed ? blocked : undefined);
         if (replica === r && !state.erased) {
           state.book = next;
@@ -305,10 +307,12 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
 }
 
 const growth = scopedStore(growthPages);
+const reading = scopedStore(readingPages);
+export const { snapshot: readingSnapshot, access: accessReading, retry: retryReading, erase: eraseReading } = reading;
 const skin = scopedStore(skinPages);
 // Commit the device draft and archive together. Never send or acknowledge the draft.
 const workouts = scopedStore(workoutPages, liveKey);
-const books = [growth, skin, workouts];
+const books = [growth, skin, workouts, reading];
 export const { snapshot: workoutSnapshot, access: accessWorkouts, retry: retryWorkouts } = workouts;
 
 // Share the account guard and write ordering with finish, discard and
@@ -427,6 +431,8 @@ async function ensureBaseLoaded(r: Replica): Promise<void> {
         }
       }
     }
+    // Reuse the first exchange's inventory for unopened account stores.
+    r.initialKeys = allKeys;
     r.baseLoaded = true;
     for (const key of listeners.keys()) if (key.endsWith('-previous-v1') && r.base.has(key)) publish(key, null);
   })().finally(() => {
@@ -536,6 +542,7 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     try { await accessBucket(id); } catch (error) { bucketError = error; }
   }
   for (const book of books) await book.prepare(r);
+  r.initialKeys = undefined;
   if (replica !== r) return false;
   refreshRecords(r);
 

@@ -17,7 +17,7 @@ import {
 import { auth } from '@/lib/auth';
 import { isConfigured } from '@/lib/env';
 import { uuid } from '@/lib/ids';
-import { eraseGrowth, eraseSkin, eraseWorkouts } from '@/features/sync/storage';
+import { eraseGrowth, eraseReading, eraseSkin, eraseWorkouts } from '@/features/sync/storage';
 import { resetAccountLocalStores } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
 
@@ -262,7 +262,7 @@ export function usePendingWriteCount(): number {
   return useIsMutating({ mutationKey: ['write'] });
 }
 
-/** Explicit clears include owner-scoped growth and skin data. Sign-out passes null after detaching the replica. */
+/** Explicit clears include owner-scoped records. Sign-out passes null after detaching the replica. */
 export async function clearLocalData(eraseAccount: string | null = claimedAccountId()): Promise<void> {
   setClaimedAccount(null);
   const abortedError = new MutationAbortedError();
@@ -292,5 +292,5 @@ export async function clearLocalData(eraseAccount: string | null = claimedAccoun
   await queryClient.cancelQueries();
   queryClient.clear();
   await Promise.all([persister.removeClient(), clearPendingQuickAdds(), resetAccountLocalStores(),
-    eraseAccount ? Promise.all([eraseGrowth(eraseAccount), eraseSkin(eraseAccount), eraseWorkouts(eraseAccount)]) : undefined]);
+    eraseAccount ? Promise.all([eraseGrowth(eraseAccount), eraseReading(eraseAccount), eraseSkin(eraseAccount), eraseWorkouts(eraseAccount)]) : undefined]);
 }

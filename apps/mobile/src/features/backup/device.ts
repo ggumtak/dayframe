@@ -8,6 +8,7 @@ import { normalizeFocusPrefs } from '../focus/model.ts';
 import { isGrowthKey, readPage } from '../growth/model.ts';
 import { exportPages, importPage, type Book } from '../growth/state.ts';
 import { parseInsights } from '../insights/model.ts';
+import { isReadingKey, readReading } from '../reading/state.ts';
 import { cleanReminder } from '../reminders/lead.ts';
 import { isReminderTime } from '../reminders/plan.ts';
 import { normalizeDurations, normalizePomodoro } from '../routineRun/durations.ts';
@@ -216,6 +217,10 @@ function sanitize(key: string, raw: string): string | null | undefined {
 export function sanitizeDevice(device: Device): Device {
   const kept: Device = {};
   for (const [key, raw] of Object.entries(device)) {
+    if (isReadingKey(key)) {
+      kept[key] = JSON.stringify(readReading(key, JSON.parse(raw)));
+      continue;
+    }
     if (isWorkoutKey(key)) {
       kept[key] = JSON.stringify(readWorkout(key, JSON.parse(raw)));
       continue;
@@ -339,6 +344,10 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     }
   }
   for (const [key, raw] of Object.entries(clean)) {
+    if (isReadingKey(key)) {
+      if (!Object.hasOwn(current, key)) writes[key] = raw;
+      continue;
+    }
     if (isWorkoutKey(key)) {
       const book: WorkoutBook = current[key] ? importWorkout(new Map(), key, current[key]) : new Map();
       const updated = importWorkout(book, key, raw);
