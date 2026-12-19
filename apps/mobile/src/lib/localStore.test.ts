@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+
+test('commit resolves only on disk and puts the stored value back when the write fails', async t => {
+  const mocks = new Map([
+    ['@/features/sync/storage', `
+      export const disk = new Map([['k', '1']]);
+      export const fail = { next: 0, gate: null };
+      export const recordStorage = {
+        getItem: async key => disk.get(key) ?? null,
+        setItem: async (key, value) => {
+          await null;
+          if (fail.gate) await fail.gate;
+          if (fail.next) { fail.next -= 1; throw new Error('disk full'); }
+          disk.set(key, value);
+        },
+        removeItem: async key => { disk.delete(key); },
+      };
+      export const onRecordChange = () => {};
+    `],
+  ]);
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    const mock = mocks.get(specifier);
+    if (mock) return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(mock) };
+    return next(specifier, context);
+  } });
+  t.after(() => hooks.deregister());
+  const { createLocalStore } = await import('./localStore.ts');
+  const storage = await import('@/features/sync/storage') as unknown as { disk: Map<string, string>; fail: { next: number; gate: Promise<void> | null } };
+  const store = createLocalStore<number>({ key: 'k', initial: 0, parse: Number });
+  let heard = 0;
+  store.subscribe(() => { heard += 1; });
+
+  await store.commit(prev => prev + 1);
+  assert.deepEqual([store.get(), storage.disk.get('k')], [2, '2']);
+
+  // A failed write: memory goes back to what is on disk, and listeners hear about it.
+  storage.fail.next = 1;
+  const before = heard;
+  await assert.rejects(store.commit(5), /disk full/);
+  assert.deepEqual([store.get(), storage.disk.get('k')], [2, '2']);
+  assert.ok(heard >= before + 2);
+  // The retry writes again instead of trusting memory.
+  await store.commit(5);
+  assert.deepEqual([store.get(), storage.disk.get('k')], [5, '5']);
+
+  // An unchanged value is still written (a commit means "on disk"), and a failure leaves the value alone.
+  storage.fail.next = 1;
+  await assert.rejects(store.commit(prev => prev), /disk full/);
+  assert.equal(store.get(), 5);
+
+  // A newer change made while the failing write was in flight is never undone.
+  let open = () => {};
+  storage.fail.gate = new Promise<void>(resolve => { open = resolve; });
+  storage.fail.next = 1;
+  const failing = store.commit(7);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(store.get(), 7);
+  store.set(8);
+  open();
+  await assert.rejects(failing, /disk full/);
+  assert.equal(store.get(), 8);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(storage.disk.get('k'), '8');
+});

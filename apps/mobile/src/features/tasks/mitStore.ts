@@ -8,6 +8,7 @@ import {
   forLogicalDate,
   parseDailyFocus,
   pruneMitState,
+  replaceMitIds,
   toggleEvening as toggleEveningState,
   toggleMit as toggleMitState,
 } from './mit';
@@ -40,6 +41,26 @@ export function toggleEveningTask(logicalDate: string, taskId: string): void {
 
 export function pruneDailyFocus(logicalDate: string, validIds: ReadonlySet<string> | readonly string[]): void {
   store.set((prev) => pruneMitState(prev, logicalDate, validIds));
+}
+
+/** Whether the stored priorities have been read: before that the day reads as empty. */
+export const useDailyFocusHydrated = () => store.useHydrated();
+
+export class DailyFocusChanged extends Error {
+  constructor() { super('Daily priorities changed'); }
+}
+
+/**
+ * Writes the reviewed priorities for `date` once the stored value has loaded, resolving only when they are on disk.
+ * `expected` is what the review showed: if the day's list has since changed to anything else (another device), it
+ * rejects with `DailyFocusChanged` instead of replacing it unseen.
+ */
+export async function applyDailyPriorities(date: string, ids: readonly string[], expected?: readonly string[]): Promise<void> {
+  await store.commit((prev) => {
+    const now = forLogicalDate(prev, date).mitIds;
+    if (expected && now.join('\n') !== expected.join('\n') && now.join('\n') !== ids.join('\n')) throw new DailyFocusChanged();
+    return replaceMitIds(prev, date, ids);
+  });
 }
 
 export function resetDailyFocus(): Promise<void> {

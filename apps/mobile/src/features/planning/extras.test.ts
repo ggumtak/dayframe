@@ -7,6 +7,7 @@ import {
   planningBindingsKey, planningExtrasPages, planningExtrasPrefix, type PlanningExtra, type PlanningExtrasBook,
 } from './extras.ts';
 import type { Change } from '../sync/pages.ts';
+import { planningDraftsPrefix } from './draft.ts';
 
 // Generic fixtures only. Never a real account's habit ids.
 const A = '00000000-0000-4000-8000-00000000000a';
@@ -116,7 +117,9 @@ test('unknown draft cannot block bindings', async () => {
     };
     const sync = async () => { while (await api.exchangeRecords('owner', exchange)) { /* drain */ } };
     await sync();
-    assert.deepEqual([...api.planningExtrasProtection('owner') ?? []], [draftKey]);
+    // Drafts route to their own book (B), which quarantines this malformed one; the bindings book never sees it.
+    assert.deepEqual([...api.planningExtrasProtection('owner') ?? []], []);
+    assert.deepEqual([...api.planningDraftsProtection('owner') ?? []], [draftKey]);
     assert.ok(api.planningExtrasSnapshot('owner'));
     await api.accessPlanningExtras('owner', book => bindRole(book, 'morning', A));
     await sync();
@@ -124,6 +127,7 @@ test('unknown draft cannot block bindings', async () => {
     // The quarantined draft is neither rewritten nor stored as a local page.
     assert.equal(rows.get(draftKey)?.revision, 4);
     assert.equal(await api.recordStorage.getItem(planningExtrasPrefix('owner') + draftKey), null);
+    assert.equal(await api.recordStorage.getItem(planningDraftsPrefix('owner') + draftKey), null);
     // A newer bindings shape is quarantined on its own too, and cannot be edited over.
     rows.set(planningBindingsKey, row(9, { version: 2, roles: {} }));
     await sync();

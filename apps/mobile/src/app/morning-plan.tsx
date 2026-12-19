@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -6,11 +6,15 @@ import { Button, Card, Chip, Divider, Header, Icon, IconButton, safeBack, Screen
 import { bySchedule, useSubtaskProgress, useTaskIndex } from '@/data/tasks';
 import { applyDayKindWithUndo } from '@/features/dayType/DayKindChip';
 import { dayTypes, useDayKind, useDayKinds } from '@/features/dayType/store';
+import { ConfirmReview, editingDraft } from '@/features/planning/ConfirmReview';
 import * as copy from '@/features/planning/copy';
+import { EveningReview } from '@/features/planning/EveningReview';
 import { finishPlanning, type PlanningOutcome } from '@/features/planning/native';
 import { reviewTasks } from '@/features/planning/review';
+import { resolveMorningSettlement } from '@/features/planning/settlement';
 import { usePlanning } from '@/features/planning/usePlanning';
 import { usePlanningDevice } from '@/features/planning/usePlanningDevice';
+import { usePlanningDraft } from '@/features/planning/usePlanningDraft';
 import { useFinishPlanningRole } from '@/features/planning/useFinishPlanningRole';
 import { usePlanningRoles } from '@/features/planning/usePlanningRoles';
 import { TodayPlans } from '@/features/reading/TodayPlans';
@@ -24,7 +28,26 @@ import { CARD_INSET, space, useTheme } from '@/theme';
 
 const openSettings = () => router.push('/settings/planning');
 
-export default function MorningPlan() {
+/** Morning review, or with `?mode=evening` tomorrow's draft from the evening entry. One route, no new deep link. */
+export default function PlanningScreen() {
+  const { mode } = useLocalSearchParams<{ mode?: string }>();
+  return mode === 'evening' ? <EveningPlan /> : <MorningPlan />;
+}
+
+function EveningPlan() {
+  const { owner, date } = usePlanning();
+  return (
+    <Screen>
+      <Header title={copy.eveningTitle} subtitle={Temporal.PlainDate.from(date).add({ days: 1 }).toString()}
+        left={<IconButton name="arrow-left" label={copy.planningBack} onPress={safeBack} />} />
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {owner ? <EveningReview owner={owner} source={date} /> : <Txt>{copy.planningLoad}</Txt>}
+      </ScrollView>
+    </Screen>
+  );
+}
+
+function MorningPlan() {
   const plan = usePlanning();
   const { date, owner, day, settings, error, retry } = plan;
   const { device, refresh } = usePlanningDevice(plan);
@@ -37,8 +60,18 @@ export default function MorningPlan() {
   const saving = useRef(false);
   const pending = device?.status === 'RELEASE_PENDING';
   const release = pending || device?.status === 'ACTIVE' || device?.status === 'WAITING';
-  async function finish(outcome: PlanningOutcome) {
-    if (saving.current) return;
+  // B: last night's draft opens the compact confirmation while the morning is still open.
+  const { draft } = usePlanningDraft(date);
+  const settlement = resolveMorningSettlement(day, morning);
+  const settled = settlement.ready ? settlement.settled : undefined;
+  const [edit, setEdit] = useState(false);
+  const confirming = !!draft && settled === false && !edit && !editingDraft(owner, draft);
+  // Until both the draft and the morning's state are known, neither screen (nor 완료) shows: a quick 완료 must not
+  // skip last night's draft, and switching screens afterwards would drop edits. No draft: the review as before.
+  const waiting = !edit && ((draft === undefined && settled !== true) || (!!draft && settled === undefined));
+  /** True once the morning is finished (and the screen is closing). */
+  async function finish(outcome: PlanningOutcome): Promise<boolean> {
+    if (saving.current) return false;
     saving.current = true;
     setBusy(outcome);
     try {
@@ -46,21 +79,23 @@ export default function MorningPlan() {
         // Failures already explained by a toast with their recovery; retry never double-counts.
         const result = await finishRole(date, 'morning', outcome, morning.id);
         if (result === 'pending') await refresh();
-        if (result !== 'ok') return;
+        if (result !== 'ok') return false;
         showToast(outcome === 'done' ? copy.planningComplete : copy.planningSkipped);
         safeBack();
-        return;
+        return true;
       }
       const result = await finishPlanning(owner, date, outcome);
       if (result?.status === 'RELEASE_PENDING') {
         showToast(copy.planningPending, { tone: 'error' });
         await refresh();
-        return;
+        return false;
       }
       showToast(outcome === 'release' ? copy.planningReleased : outcome === 'done' ? copy.planningComplete : copy.planningSkipped);
       safeBack();
+      return true;
     } catch {
       showToast(copy.planningError, { tone: 'error' });
+      return false;
     } finally {
       saving.current = false;
       setBusy(undefined);
@@ -80,10 +115,15 @@ export default function MorningPlan() {
           <Button label={copy.planningSettingsTitle} onPress={openSettings} />
         </> : <>
           {habit && morning.name ? <Txt variant="bodyStrong">{morning.name}</Txt> : null}
-          <Review key={date} date={date} />
+          {waiting ? <>
+            <Txt>{copy.planningLoad}</Txt>
+            {draft ? <Chip label={copy.confirmOpenFull} onPress={() => setEdit(true)} style={styles.more} /> : null}
+          </> : confirming ? <ConfirmReview
+            key={owner + '\n' + date + '\n' + draft.writeId} owner={owner} date={date} draft={draft} settled={settled}
+            finish={() => finish('done')} onEdit={() => setEdit(true)} /> : <Review key={date} date={date} />}
           {achieved && achieved !== 'pending' ? <Txt tone="accent" variant="bodyStrong">
             {achieved === 'done' ? copy.planningComplete : copy.planningSkipped}</Txt> : null}
-          {achieved !== 'done' ? <Button icon="check" label={copy.planningDone} onPress={() => finish('done')}
+          {achieved !== 'done' && !confirming && !waiting ? <Button icon="check" label={copy.planningDone} onPress={() => finish('done')}
             disabled={!!busy} loading={busy === 'done'} /> : null}
           <View style={styles.actions}>
             {release ? <Button kind="ghost" label={copy.planningRelease} onPress={() => finish('release')}

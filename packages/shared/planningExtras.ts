@@ -3,8 +3,8 @@ import { parseRecordDate } from './recordDate.ts';
 // Companion records for daily planning. 3.6.0 reads `dayframe-planning-v1` with a strict
 // validator that rejects unknown fields, so role bindings live in their own record.
 export const planningBindingsKey = 'dayframe-planning-bindings-v1';
-// Reserved for the evening draft. This version recognizes the family but cannot read it,
-// so such a row is quarantined on its own and never blocks a valid binding.
+// The evening draft for one target day. `readPlanningExtra` still refuses it (bindings only): drafts live in
+// their own account book, so a client without drafts quarantines the row and never blocks a valid binding.
 const draftPrefix = 'dayframe-planning-drafts-v1/';
 
 export type PlanningRole = 'morning' | 'evening';
@@ -85,4 +85,85 @@ export function mergeBindings(base: PlanningBindings | undefined, local: Plannin
   if (merged.morningHabitId === remote.morningHabitId && merged.eveningHabitId === remote.eveningHabitId) return remote;
   // A synthesized value is a new write. Never reuse either side's write id.
   return { version: 1, ...merged };
+}
+
+// ---- B: the evening draft ---------------------------------------------------------------------------------------
+// Tomorrow's proposed frame, saved the night before and confirmed in the morning. Proposals only: saving one never
+// moves a task, changes the calendar or writes the day's priorities. The morning acceptance does that, once.
+
+export const MAX_DRAFT_PRIORITIES = 3;
+export type DraftOccurrence = { id: string; due: string };
+export type PlanningDraft = {
+  version: 1;
+  /** The target day, equal to the key suffix. */
+  date: string;
+  /** null: keep the calendar's kind for that day. Otherwise a day-kind id, revalidated before it is applied. */
+  dayKind: string | null;
+  /** 0–3 unique task ids in the chosen order. */
+  mitIds: string[];
+  /** The chosen tasks' exact `due_at` at save time, same order: a repeating task keeps its id when it advances. */
+  occurrences: DraftOccurrence[];
+  /** Canonical UTC ISO. With `writeId` it orders concurrent saves. */
+  updatedAt: string;
+  writeId: string;
+};
+
+export function planningDraftKey(date: string): string {
+  if (!parseRecordDate(date)) throw new Error('Invalid planning date');
+  return draftPrefix + date;
+}
+export const planningDraftDate = (key: string) => key.slice(draftPrefix.length);
+
+const dayKindId = /^[A-Za-z0-9_-]{1,64}$/;
+const instant = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const validInstant = (value: unknown) => typeof value === 'string' && instant.test(value) && Number.isFinite(Date.parse(value));
+const canonicalUtc = (value: unknown) => typeof value === 'string' && validInstant(value) && new Date(value).toISOString() === value;
+const exactly = (row: Record<string, unknown>, keys: readonly string[]) =>
+  Object.keys(row).length === keys.length && keys.every(k => Object.hasOwn(row, k));
+const draftFields = ['version', 'date', 'dayKind', 'mitIds', 'occurrences', 'updatedAt', 'writeId'] as const;
+
+/** Strict: unknown fields and versions are refused, so a newer shape is quarantined rather than half-read. */
+export function readPlanningDraft(key: string, raw: unknown): PlanningDraft {
+  check(isPlanningDraftKey(key) && raw && typeof raw === 'object' && !Array.isArray(raw));
+  const row = raw as Record<string, unknown>;
+  check(row.version === 1 && exactly(row, draftFields) && row.date === planningDraftDate(key));
+  check(row.dayKind === null || (typeof row.dayKind === 'string' && dayKindId.test(row.dayKind)));
+  const ids = row.mitIds, occurrences = row.occurrences;
+  check(Array.isArray(ids) && ids.length <= MAX_DRAFT_PRIORITIES && new Set(ids).size === ids.length);
+  check(ids.every(id => typeof id === 'string' && uuid.test(id)));
+  check(Array.isArray(occurrences) && occurrences.length === ids.length);
+  occurrences.forEach((item: unknown, i) => {
+    check(item && typeof item === 'object' && !Array.isArray(item));
+    const o = item as Record<string, unknown>;
+    check(exactly(o, ['id', 'due']) && o.id === ids[i] && validInstant(o.due));
+  });
+  check(canonicalUtc(row.updatedAt) && typeof row.writeId === 'string' && uuid.test(row.writeId));
+  return row as PlanningDraft;
+}
+
+/** What the owner chose, ignoring when and where it was saved. */
+export function sameDraftContent(a: PlanningDraft, b: PlanningDraft) {
+  return a.date === b.date && a.dayKind === b.dayKind && a.mitIds.join() === b.mitIds.join()
+    && a.occurrences.every((o, i) => o.due === b.occurrences[i]?.due) && a.occurrences.length === b.occurrences.length;
+}
+
+/** The later save by `(updatedAt, writeId)`. Deterministic on every device. */
+export function laterDraft(a: PlanningDraft, b: PlanningDraft): PlanningDraft {
+  if (a.updatedAt !== b.updatedAt) return a.updatedAt > b.updatedAt ? a : b;
+  return a.writeId >= b.writeId ? a : b;
+}
+
+/**
+ * Whole-draft merge. An unchanged side yields to the changed side. Two different saves since the last acknowledged
+ * version keep the later `(updatedAt, writeId)`; the other comes back as `loser` (only when its choices differ) so
+ * the device can keep a recoverable copy. Priority arrays are never unioned.
+ */
+export function mergePlanningDrafts(base: PlanningDraft | undefined, local: PlanningDraft | undefined, remote: PlanningDraft):
+  { value: PlanningDraft; loser?: PlanningDraft } {
+  if (!local || local.writeId === remote.writeId) return { value: remote };
+  if (base && local.writeId === base.writeId) return { value: remote };
+  if (base && remote.writeId === base.writeId) return { value: local };
+  const value = laterDraft(local, remote);
+  const loser = value === local ? remote : local;
+  return sameDraftContent(value, loser) ? { value } : { value, loser };
 }

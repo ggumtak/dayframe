@@ -2,7 +2,11 @@ import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucke
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
 import { growthPages } from '../growth/state.ts';
-import { canSendPlanningExtra, planningExtrasPages } from '../planning/extras.ts';
+import {
+  canSendPlanningDraft, draftConflictDate, draftConflictKey, draftConflictPrefix, planningDraftsPages, readDraftConflicts,
+  wroteDraftConflicts,
+} from '../planning/draft.ts';
+import { canSendPlanningExtra, planningExtrasPages, type PlanningDraft } from '../planning/extras.ts';
 import { planningPages } from '../planning/state.ts';
 import { readingPages } from '../reading/state.ts';
 import { clearFinishedJournal, liveKey, workoutPages } from '../workout/state.ts';
@@ -328,7 +332,16 @@ const skin = scopedStore(skinPages);
 // Commit the device draft and archive together. Never send or acknowledge the draft.
 const workouts = scopedStore(workoutPages, liveKey);
 const programs = scopedStore(programPages, programLiveKey, canSendProgramPage);
-const books = [growth, skin, workouts, programs, planning, planningExtras, reading];
+// B: evening drafts, one page per target day, each protected on its own.
+const planningDrafts = scopedStore({
+  ...planningDraftsPages,
+  async writeBook(owner, disk, before, after, blocked) {
+    await planningDraftsPages.writeBook(owner, disk, before, after, blocked);
+    // Only a save that lost to another device's tells an open screen to read the copies again.
+    if (wroteDraftConflicts(after)) publish(draftConflictPrefix(owner), null);
+  },
+}, undefined, canSendPlanningDraft);
+const books = [growth, skin, workouts, programs, planning, planningExtras, planningDrafts, reading];
 export const { snapshot: planningSnapshot, access: accessPlanning, retry: retryPlanning, erase: erasePlanning } = planning;
 export const {
   snapshot: planningExtrasSnapshot, access: accessPlanningExtras, retry: retryPlanningExtras, erase: erasePlanningExtras,
@@ -336,6 +349,50 @@ export const {
 /** Keys of this account's planning extras quarantined as unreadable (for example a newer version's page). */
 export function planningExtrasProtection(owner: string): ReadonlySet<string> | undefined {
   return replica?.id === owner ? planningExtras.get(replica).blocked : undefined;
+}
+export const { snapshot: planningDraftsSnapshot, access: accessPlanningDrafts, retry: retryPlanningDrafts } = planningDrafts;
+/** Draft keys quarantined as unreadable, for example a newer version's draft. Those days can't be edited here. */
+export function planningDraftsProtection(owner: string): ReadonlySet<string> | undefined {
+  return replica?.id === owner ? planningDrafts.get(replica).blocked : undefined;
+}
+/** An explicit local erase also removes the local conflict copies. Switching accounts keeps both. */
+export async function erasePlanningDrafts(owner: string) {
+  await planningDrafts.erase(owner);
+  await ordered(async () => {
+    const prefix = draftConflictPrefix(owner);
+    const keys = (await recordDisk.getAllKeys()).filter(k => k.startsWith(prefix) || k.startsWith('record-parts/' + prefix));
+    if (keys.length) await recordDisk.multiRemove(keys);
+  });
+}
+function conflictGuard(owner: string) {
+  if (!owner || replica?.id !== owner) throw new Error('Record unavailable');
+}
+/**
+ * Local copies of drafts for `date` that lost to a concurrent save on another device, newest first. Copies for
+ * days before `today` are past use and are removed here (the only place that lists them).
+ */
+export function planningDraftConflicts(owner: string, date: string, today: string): Promise<PlanningDraft[]> {
+  return ordered(async () => {
+    conflictGuard(owner);
+    const prefix = draftConflictPrefix(owner);
+    const keys = (await recordDisk.getAllKeys()).filter(k => k.startsWith(prefix));
+    const past = keys.filter(k => { const day = draftConflictDate(owner, k); return !!day && day < today; });
+    if (past.length) await recordDisk.multiRemove(past);
+    const wanted = keys.filter(k => draftConflictDate(owner, k) === date);
+    const pairs = wanted.length ? await recordDisk.multiGet(wanted) : [];
+    conflictGuard(owner);
+    return readDraftConflicts(owner, date, pairs);
+  });
+}
+/** Keeps (`save`) or forgets one conflict copy. Restoring one keeps the replaced draft the same way. */
+export function changePlanningDraftConflict(owner: string, draft: PlanningDraft, save: boolean): Promise<void> {
+  return ordered(async () => {
+    conflictGuard(owner);
+    const key = draftConflictKey(owner, draft);
+    if (save) await recordDisk.setItem(key, JSON.stringify(draft));
+    else await recordDisk.removeItem(key);
+    publish(draftConflictPrefix(owner), null);
+  });
 }
 export const { snapshot: programSnapshot, access: accessPrograms, retry: retryPrograms } = programs;
 export function programProtection(owner: string) {

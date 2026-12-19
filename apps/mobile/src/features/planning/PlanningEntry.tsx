@@ -109,7 +109,8 @@ function RoleEntry({ role, date }: { role: RoleState; date: string }) {
   };
   const open = () => {
     if (morning) router.push('/morning-plan');
-    else if (role.id) router.push({ pathname: '/habit/[id]', params: { id: role.id } });
+    // B: the evening entry drafts tomorrow. Saving there logs this habit; the checkbox stays a plain check.
+    else router.push({ pathname: '/morning-plan', params: { mode: 'evening' } });
   };
   return (
     <View style={{

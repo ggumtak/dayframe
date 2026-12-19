@@ -130,3 +130,14 @@ export function pruneMitState(
   }
   return { date, mitIds, eveningIds };
 }
+
+/**
+ * Sets `date`'s priorities to exactly `ids` (at most three, in order), keeping that day's evening list.
+ * For an accepted evening draft: the morning applies the reviewed list once instead of toggling.
+ */
+export function replaceMitIds(state: DailyFocusState, date: string, ids: readonly string[]): DailyFocusState {
+  const current = forLogicalDate(state, date);
+  const mitIds = uniqueIds(ids, MAX_MIT_COUNT);
+  if (current === state && mitIds.join('\n') === current.mitIds.join('\n')) return state;
+  return { ...current, mitIds };
+}

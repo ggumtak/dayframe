@@ -282,3 +282,16 @@ test('backup preserves legacy skin startup, slot and sparse visibility without i
     assert.deepEqual(sanitizeDevice(raw), raw);
   }
 });
+
+test('evening drafts travel in device backups additively, and an unreadable one is left out alone', () => {
+  const key = 'dayframe-planning-drafts-v1/2026-12-21';
+  const task = '00000000-0000-4000-8000-000000000001';
+  const draft = { version: 1, date: '2026-12-21', dayKind: null, mitIds: [task], occurrences: [{ id: task, due: '2026-12-21T00:00:00Z' }],
+    updatedAt: '2026-12-20T13:00:00.000Z', writeId: '00000000-0000-4000-8000-000000000002' };
+  const newer = 'dayframe-planning-drafts-v1/2026-12-22';
+  const clean = sanitizeDevice({ [key]: JSON.stringify(draft), [newer]: JSON.stringify({ version: 2 }) });
+  assert.deepEqual(clean, { [key]: JSON.stringify(draft) });
+  assert.deepEqual(mergeDevice({}, clean), clean);
+  // A draft already on this phone is kept.
+  assert.deepEqual(mergeDevice({ [key]: JSON.stringify({ ...draft, mitIds: [], occurrences: [] }) }, clean), {});
+});
