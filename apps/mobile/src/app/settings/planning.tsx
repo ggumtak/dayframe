@@ -10,6 +10,7 @@ import { finishPlanning, type PlanningConsent, type PlanningDevice } from '@/fea
 import { changePlanning, type PlanningOptions } from '@/features/planning/state';
 import { usePlanning } from '@/features/planning/usePlanning';
 import { usePlanningDevice } from '@/features/planning/usePlanningDevice';
+import { PlanningHabits } from '@/features/planning/PlanningHabits';
 import { openNotificationSettings, type PermissionState, reminderPermission, requestReminderPermission } from '@/features/reminders/notify';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { LinkRow, SettingsGroup, SettingsPage, ToggleRow } from '@/features/settings/SettingsKit';
@@ -173,6 +174,7 @@ export default function PlanningSettingsScreen() {
         {trouble ? <Txt variant="small" tone="muted">{copy.planningSamsung}</Txt> : null}
       </> : null}
     </>}
+    <PlanningHabits />
   </SettingsPage>;
 }
 

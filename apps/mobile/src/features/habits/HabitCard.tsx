@@ -580,6 +580,8 @@ export interface HabitCardProps {
   parentName?: string;
   /** True when directly following its parent inside the same card: subtle title indent. */
   indented?: boolean;
+  /** Bound as a planning habit (아침 계획 / 저녁 계획): a quiet badge in its meta line. */
+  planningRole?: string;
   /** Selection mode for batch habit actions. */
   selectable?: boolean;
   selected?: boolean;
@@ -653,7 +655,7 @@ const HabitWeekStripCard = memo(function HabitWeekStripCard({
 
 const HabitCardMain = memo(function HabitCardMain({
   habit, logs, missing, stats, meta, date, focused, isLast, sharedName, parentName, indented,
-  selectable, selected, onToggleSelect, part = 'all',
+  selectable, selected, onToggleSelect, part = 'all', planningRole,
 }: HabitCardProps) {
   const { colors } = useTheme();
   const onCard = useOnCard();
@@ -709,6 +711,7 @@ const HabitCardMain = memo(function HabitCardMain({
       ? minutesLabel(meta.minutes)
       : '';
   const quietMeta = [
+    planningRole ?? '',
     chainText,
     durationText,
     meta?.appLabel ?? '',

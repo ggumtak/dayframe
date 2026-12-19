@@ -16,6 +16,7 @@ import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { useHabitMetaMap } from '@/features/habits/habitMeta';
 import { habitDisplayOrder } from '@/features/habits/layout';
 import { RoutineRunner } from '@/features/habits/RoutineRunner';
+import { usePlanningBoundIds } from '@/features/planning/usePlanningRoles';
 import { habitDayStatus } from '@/features/habits/schedule';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -61,7 +62,12 @@ const RoutineClockText = memo(function RoutineClockText({ run, paused, timed }: 
 /** Today's habits as the routine planner sees them plus pending routine-lock count (weekly-met aware). */
 function useRoutineBarData(): { habits: PlanHabit[]; pendingCount: number; todayKey: string } {
   const { data: rawHabits } = useHabits();
-  const live = useMemo(() => (rawHabits ?? []).filter((habit) => !habit.archived_at), [rawHabits]);
+  // The planning habits are pinned entries with their own quiet rule: never routine steps or lock obligations.
+  const planningIds = usePlanningBoundIds();
+  const live = useMemo(
+    () => (rawHabits ?? []).filter((habit) => !habit.archived_at && !planningIds.has(habit.id)),
+    [rawHabits, planningIds],
+  );
   const logsMap = useHabitLogsMap(live);
   const meta = useHabitMetaMap();
   const { dayStartHour, startOfWeek } = usePersonalPrefs();

@@ -17,6 +17,13 @@ const storage = {
     version: 1, enabled: true, openOnBoot: true, quietUntilDone: true, cutoffMinutes: 720,
   } }),
 };
+const habitId = index => '00000000-0000-4000-8005-' + String(index).padStart(12, '0');
+const fixtureHabits = createFixtures().habits;
+const morningName = fixtureHabits.find(habit => habit.id === habitId(2)).name;
+const eveningName = fixtureHabits.find(habit => habit.id === habitId(4)).name;
+const bound = { ...storage, ['local/planning-extras-v1/' + encodeURIComponent(USER_ID) + '/dayframe-planning-bindings-v1']: JSON.stringify({
+  version: 1, revision: 1, base: { version: 1, morningHabitId: habitId(2), eveningHabitId: habitId(4) },
+}) };
 const device = (granted = true) => rpc + releases + `(() => {
   const allowed = ${granted};
   let released = false;
@@ -50,7 +57,8 @@ export default [
   { name: 'planning-access', path: '/settings/planning', initScript: device(false),
     steps: [expect(copy.planningAllowPolicy), expect(copy.planningAllowOverlay)] },
   { name: 'planning-cutoff', path: '/settings/planning', steps: [
-    { click: { text: copy.planningCutoff } }, { fill: { label: copy.planningCutoff, value: '12:01' } },
+    // Whole-text match: the quiet hint above also contains the row's title.
+    { click: { text: new RegExp('^' + copy.planningCutoff + '$') } }, { fill: { label: copy.planningCutoff, value: '12:01' } },
     expect(copy.planningInvalidTime), { fill: { label: copy.planningCutoff, value: '10:30' } }, tap(copy.planningSave),
     { measure: async page => {
       const row = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), prefix + 'dayframe-planning-v1');
@@ -61,4 +69,20 @@ export default [
     tap(createFixtures().tasks.find(task => task.id === ids.detailTask).title),
     expect('0 / 3'), { click: { text: copy.planningTriage } }, expect('오늘 정리'),
   ] },
-].map(shot => ({ viewport, storage, initScript: device(), ...shot }));
+  // Two existing synthetic daily habits bound as planning habits (open today in the fixtures).
+  { name: 'planning-habit-today', path: '/', storage: bound, steps: [
+    expect(morningName), expect(eveningName), tap(copy.planningCheck(morningName)), expect(copy.planningRoleDone),
+    { measure: async page => {
+      if (await page.evaluate(() => window.planningResult) !== 'done') throw Error('Morning habit did not settle planning');
+    } },
+  ] },
+  { name: 'planning-habit-evening', path: '/', storage: bound, steps: [
+    tap(copy.planningCheck(eveningName)),
+    { measure: async page => {
+      if (await page.evaluate(() => window.planningResult) !== undefined) throw Error('Evening habit touched the device');
+    } },
+  ] },
+  { name: 'planning-habit-settings', path: '/settings/planning', storage: bound, steps: [
+    expect(copy.planningHabitsTitle), expect(copy.planningMorningHabit), expect(morningName), expect(eveningName),
+  ] },
+].map(shot => ({ viewport, initScript: device(), ...shot, storage: shot.storage ?? storage }));

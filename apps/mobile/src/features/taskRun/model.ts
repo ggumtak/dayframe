@@ -60,10 +60,15 @@ export function waitingStep(run: TaskRun | null) {
   return run && !run.session && run.index < run.steps.length ? run.steps[run.index].id : undefined;
 }
 
-/** Only a planning book that is still loading holds the run. A failed or quarantined one is not pending. */
-export function planningBlock(settings: { enabled: boolean } | undefined, day: unknown, error: boolean) {
+/**
+ * Only a planning book that is still loading holds the run. A failed or quarantined one is not pending.
+ * `settled` is the morning settlement (a planning day or a terminal morning habit log); `ready` is false
+ * while a bound morning habit's history is still unknown.
+ */
+export function planningBlock(settings: { enabled: boolean } | undefined, settled: unknown, error: boolean, ready = true) {
   if (!settings) return error ? undefined : 'loading';
-  return settings.enabled && !day ? 'planning' : undefined;
+  if (settings.enabled && !ready) return 'loading';
+  return settings.enabled && !settled ? 'planning' : undefined;
 }
 
 export type RunPreview = {

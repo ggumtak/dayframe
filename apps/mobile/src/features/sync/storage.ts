@@ -2,6 +2,7 @@ import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucke
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
 import { growthPages } from '../growth/state.ts';
+import { canSendPlanningExtra, planningExtrasPages } from '../planning/extras.ts';
 import { planningPages } from '../planning/state.ts';
 import { readingPages } from '../reading/state.ts';
 import { clearFinishedJournal, liveKey, workoutPages } from '../workout/state.ts';
@@ -319,14 +320,23 @@ function scopedStore<P extends Json>(pages: ReturnType<typeof pageStore<P>>, dev
 
 const growth = scopedStore(growthPages);
 const planning = scopedStore(planningPages);
+// Role bindings (and later drafts) beside the strict 3.6.0 planning book, each page protected on its own.
+const planningExtras = scopedStore(planningExtrasPages, undefined, canSendPlanningExtra);
 const reading = scopedStore(readingPages);
 export const { snapshot: readingSnapshot, access: accessReading, retry: retryReading, erase: eraseReading } = reading;
 const skin = scopedStore(skinPages);
 // Commit the device draft and archive together. Never send or acknowledge the draft.
 const workouts = scopedStore(workoutPages, liveKey);
 const programs = scopedStore(programPages, programLiveKey, canSendProgramPage);
-const books = [growth, skin, workouts, programs, planning, reading];
+const books = [growth, skin, workouts, programs, planning, planningExtras, reading];
 export const { snapshot: planningSnapshot, access: accessPlanning, retry: retryPlanning, erase: erasePlanning } = planning;
+export const {
+  snapshot: planningExtrasSnapshot, access: accessPlanningExtras, retry: retryPlanningExtras, erase: erasePlanningExtras,
+} = planningExtras;
+/** Keys of this account's planning extras quarantined as unreadable (for example a newer version's page). */
+export function planningExtrasProtection(owner: string): ReadonlySet<string> | undefined {
+  return replica?.id === owner ? planningExtras.get(replica).blocked : undefined;
+}
 export const { snapshot: programSnapshot, access: accessPrograms, retry: retryPrograms } = programs;
 export function programProtection(owner: string) {
   return replica?.id === owner ? programs.get(replica).blocked : undefined;

@@ -7,6 +7,10 @@ import {
   defaultPlanning, isPlanningKey, planningDayKey, planningKey, planningMaxMs, planningWindow, readPlanning,
   readPlanningSettings,
 } from '../packages/shared/planning.ts';
+import {
+  bindingConflicts, isPlanningExtraKey, mergeBindings, planningBindingsKey, readPlanningBindings, readPlanningExtra,
+  setPlanningBinding, unboundPlanning,
+} from '../packages/shared/planningExtras.ts';
 
 const date = '2026-12-19';
 const key = planningDayKey(date);
@@ -68,4 +72,51 @@ test('the 12 hour maximum is elapsed time, the next day is a calendar boundary a
   assert.equal(window('2026-11-01', 1).startMs, Date.parse('2026-11-01T05:00Z'));
   const gap = Temporal.ZonedDateTime.from('2026-03-08T03:10[America/New_York]');
   assert.equal(planningWindow(gap, 3, 150).inWindow, false);
+});
+
+// Generic fixtures only. Never a real account's habit ids.
+const morningId = '00000000-0000-4000-8000-0000000000a1';
+const eveningId = '00000000-0000-4000-8000-0000000000b2';
+
+test('legacy settings stay readable with companion bindings', () => {
+  const bindings = { version: 1 as const, morningHabitId: morningId, eveningHabitId: eveningId };
+  // The companion record is its own key family on the same server pattern, never a field of the 3.6.0 record.
+  assert.ok([planningBindingsKey, 'dayframe-planning-drafts-v1/' + date]
+    .every(k => isPlanningExtraKey(k) && !isPlanningKey(k) && /^dayframe-[a-z0-9-]+(\/\d{4}-\d{2}-\d{2})?$/.test(k)));
+  assert.equal(isPlanningExtraKey(planningKey), false);
+  assert.equal(isPlanningExtraKey('dayframe-planning-drafts-v1/2026-02-30'), false);
+  // Exactly the strict 3.6.0 reader: the settings record never carries a binding.
+  assert.throws(() => readPlanningSettings({ ...defaultPlanning, morningHabitId: morningId }));
+  assert.deepEqual(readPlanning(planningKey, { ...defaultPlanning, enabled: true }), { ...defaultPlanning, enabled: true });
+  assert.deepEqual(readPlanningExtra(planningBindingsKey, bindings), bindings);
+  assert.deepEqual(readPlanningBindings({ ...bindings, writeId: 'mcp-ID_1' }), { ...bindings, writeId: 'mcp-ID_1' });
+  // An explicitly cleared record is a real record. A draft is recognized but unread in this version.
+  assert.deepEqual(setPlanningBinding(bindings, 'evening', null), { version: 1, morningHabitId: morningId, eveningHabitId: null });
+  assert.deepEqual(setPlanningBinding(undefined, 'morning', null), unboundPlanning);
+  assert.throws(() => readPlanningExtra('dayframe-planning-drafts-v1/' + date, { version: 1 }));
+  // Three-way merge per role: unchanged sides yield, concurrent unbinding wins, never one id in both roles.
+  const base = { version: 1 as const, morningHabitId: morningId, eveningHabitId: null };
+  assert.deepEqual(mergeBindings(base, { ...base, eveningHabitId: eveningId }, { ...base, morningHabitId: null }),
+    { version: 1, morningHabitId: null, eveningHabitId: eveningId });
+  assert.deepEqual(mergeBindings(base, { ...base, morningHabitId: null }, { ...base, morningHabitId: eveningId }),
+    { version: 1, morningHabitId: null, eveningHabitId: null });
+  const collision = { ...base, morningHabitId: eveningId, writeId: 'remote' };
+  assert.equal(mergeBindings(base, { ...base, eveningHabitId: eveningId }, collision), collision);
+  assert.deepEqual(bindingConflicts(base, { ...base, eveningHabitId: eveningId }, collision), ['morning', 'evening']);
+  assert.deepEqual(bindingConflicts(undefined, { ...unboundPlanning, morningHabitId: morningId },
+    { ...unboundPlanning, morningHabitId: eveningId }), ['morning']);
+});
+
+test('invalid and duplicate role ids are rejected', () => {
+  const ok = { version: 1 as const, morningHabitId: morningId, eveningHabitId: null };
+  for (const patch of [{ version: 2 }, { morningHabitId: 'habit-1' }, { morningHabitId: morningId.toUpperCase() },
+    { eveningHabitId: morningId }, { eveningHabitId: 7 }, { morningHabitId: undefined }, { writeId: 'bad id' },
+    { title: 'Morning' }, { enabled: true }]) {
+    assert.throws(() => readPlanningBindings({ ...ok, ...patch }), JSON.stringify(patch));
+  }
+  assert.throws(() => readPlanningBindings({ version: 1, morningHabitId: null }));
+  assert.throws(() => readPlanningBindings([ok]));
+  assert.throws(() => setPlanningBinding(ok, 'evening', morningId));
+  assert.throws(() => setPlanningBinding(ok, 'evening', 'not-a-uuid'));
+  assert.deepEqual(readPlanningBindings({ version: 1, morningHabitId: null, eveningHabitId: null }), unboundPlanning);
 });

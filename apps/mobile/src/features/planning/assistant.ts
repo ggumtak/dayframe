@@ -1,3 +1,4 @@
+import type { PlanningEvidence } from './coordination.ts';
 import {
   changePlanning, planningDay, planningSettings, type PlanningBook, type PlanningDay,
 } from './state.ts';
@@ -6,11 +7,19 @@ export const planningKeys = [
   'planning_enabled', 'planning_open_on_boot', 'planning_quiet_until_done', 'planning_cutoff_minutes',
 ] as const;
 export type PlanningKey = typeof planningKeys[number];
-export type PlanningContext = { date: string; enabled: boolean; status: 'pending' | PlanningDay['status']; hour: number };
+export type PlanningContext = {
+  date: string; enabled: boolean; status: 'pending' | PlanningDay['status']; hour: number;
+  /** False while a bound morning habit's history is unknown. Nothing is offered on a guess. */
+  ready?: boolean;
+};
 
-export function describePlanning(book: PlanningBook, date: string, hour: number) {
+/** `evidence` is the account's resolved morning settlement (a terminal morning habit log counts). */
+export function describePlanning(book: PlanningBook, date: string, hour: number, evidence?: PlanningEvidence) {
   const { enabled, openOnBoot, quietUntilDone, cutoffMinutes } = planningSettings(book);
-  const planning: PlanningContext = { date, enabled, status: planningDay(book, date)?.status ?? 'pending', hour };
+  const day = planningDay(book, date)?.status;
+  const proof = evidence?.date === date ? evidence : undefined;
+  const planning: PlanningContext = { date, enabled, status: day ?? proof?.outcome ?? 'pending', hour };
+  if (!day && proof && !proof.known) planning.ready = false;
   return { planning, settings: {
     planning_enabled: enabled, planning_open_on_boot: openOnBoot,
     planning_quiet_until_done: quietUntilDone, planning_cutoff_minutes: cutoffMinutes,
@@ -22,7 +31,7 @@ export function validCutoff(minutes: number | null, hour: number): minutes is nu
 }
 
 export function canFinishPlanning(context: PlanningContext | undefined, date: string) {
-  return context?.enabled && context.date === date && context.status === 'pending';
+  return context?.enabled && context.date === date && context.status === 'pending' && context.ready !== false;
 }
 
 /** Previewed changes update the account only. Device enrollment always requires an on-phone action. */

@@ -7,6 +7,7 @@ import { getPersonalPrefs } from '../settings/prefsStore.ts';
 import { accessPlanning, planningSnapshot } from '../sync/storage.ts';
 
 import { bootChannel, bootMessage, bootTitle, planningReviewRuleName } from './copy.ts';
+import { planningEvidence, publishPlanningDevice, type PlanningEvidence } from './coordination.ts';
 import {
   defaultPlanning, planningDay, planningDayKey, planningSettings, planningWindow, readPlanningDay,
   recordPlanningDay, type PlanningDay,
@@ -57,23 +58,37 @@ async function apply(owner: string, mod: NativePlanning, raw: string, local?: Pl
   return device;
 }
 
-/** Pass consent only for an explicit on-device action. A restored/synced setting cannot enroll a new phone. */
-export function syncPlanning(owner: string, consent?: PlanningConsent, opened = false): Promise<PlanningDevice | null> {
+/**
+ * Pass consent only for an explicit on-device action. A restored/synced setting cannot enroll a new phone.
+ * `evidence` defaults to what the account's PlanningBridge published, so every caller sends the same
+ * `settled`. Unknown evidence (bindings or a bound habit's history still loading) never requests a start.
+ */
+export function syncPlanning(owner: string, consent?: PlanningConsent, opened = false,
+  evidence?: PlanningEvidence): Promise<PlanningDevice | null> {
   return ordered(async () => {
     const mod = nativePlanning();
-    if (!mod) return null;
+    if (!mod) {
+      publishPlanningDevice(owner, null);
+      return null;
+    }
     const book = planningSnapshot(owner) === null ? null : await accessPlanning(owner);
     if (consent && !book) throw new Error('Planning unavailable');
     const { enabled, openOnBoot, quietUntilDone, cutoffMinutes } = book ? planningSettings(book) : defaultPlanning;
     const hour = getPersonalPrefs().dayStartHour;
     const date = today(hour, cutoffMinutes);
-    const settled = !!book && !!planningDay(book, date);
+    const day = !!book && !!planningDay(book, date);
+    const proof = day ? undefined : evidence?.date === date ? evidence : planningEvidence(owner, date);
+    // Only a planning day or a terminal morning log settles: it suppresses the rule through that date.
+    const settled = day || !!proof?.settled;
+    const known = day || !proof || proof.known;
     const raw = await mod.sync(JSON.stringify({
       owner, consent, enabled, openOnBoot, quietUntilDone, cutoffMinutes, hour, date,
-      settled, requestStart: (opened || consent === 'quiet') && enabled && quietUntilDone && !settled,
+      settled, requestStart: (opened || consent === 'quiet') && enabled && quietUntilDone && !settled && known,
       bootChannel, bootTitle, bootMessage, ruleName: planningReviewRuleName,
     }));
-    return apply(owner, mod, raw);
+    const device = await apply(owner, mod, raw);
+    publishPlanningDevice(owner, device);
+    return device;
   });
 }
 
@@ -96,12 +111,20 @@ export function finishPlanning(owner: string, date: string, outcome: PlanningOut
     const at = new Date().toISOString();
     const local: PlanningDay | undefined = outcome === 'release' ? undefined : { version: 1, date, status: outcome, at };
     const mod = nativePlanning();
-    if (mod) return apply(owner, mod, await mod.finish(owner, date, outcome, at), local);
+    if (mod) {
+      const device = await apply(owner, mod, await mod.finish(owner, date, outcome, at), local);
+      publishPlanningDevice(owner, device);
+      return device;
+    }
     if (local) await accessPlanning(owner, book => recordPlanningDay(book, local));
     return null;
   });
 }
 
 export function detachPlanning(owner: string, erase = false) {
-  return ordered(async () => { await nativePlanning()?.detach(owner, erase); });
+  publishPlanningDevice(owner, undefined);
+  return ordered(async () => {
+    await nativePlanning()?.detach(owner, erase);
+    publishPlanningDevice(owner, undefined);
+  });
 }

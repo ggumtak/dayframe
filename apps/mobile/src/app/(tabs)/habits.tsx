@@ -39,6 +39,8 @@ import { habitDayStatus, type HabitKindFilter, habitsTabView, scheduledOn, weekd
 import { weekHabitSummary } from '@/features/habits/weekSummary';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor, useScreenContext, useScreenFocused } from '@/features/keyboard';
+import * as planningCopy from '@/features/planning/copy';
+import { usePlanningExtras } from '@/features/planning/usePlanningRoles';
 import { useFocusPrefs } from '@/features/focus/prefs';
 import { FAB_CLEARANCE } from '@/features/quick-add/QuickAdd';
 import type { PomodoroSubject } from '@/features/routineRun/durations';
@@ -225,6 +227,12 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
   const { data, isLoading, refetch } = useHabits();
   const habitActions = useHabitActions();
   const habitMeta = useHabitMetaMap();
+  const { bindings: planningBindings } = usePlanningExtras();
+  const planningRoleOf = useMemo(() => {
+    const morning = planningBindings?.morningHabitId, evening = planningBindings?.eveningHabitId;
+    return (id: string) => id === morning ? planningCopy.planningBadgeMorning
+      : id === evening ? planningCopy.planningBadgeEvening : undefined;
+  }, [planningBindings?.morningHabitId, planningBindings?.eveningHabitId]);
   const clipboard = useItemClipboard();
   const savedRotations = pomodoroRotations.useValue();
   const [refreshing, setRefreshing] = useState(false);
@@ -1042,7 +1050,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                         <HabitCard part="header" habit={habit} missing={details.get(habit.id)?.logsMissing} logs={details.get(habit.id)?.logs ?? NO_LOGS}
                           stats={details.get(habit.id)?.stats} meta={habitMeta[habit.id]} date={habitDateFor(habit)}
                           focused={cursor.focusedId === habit.id} sharedName={sharedNames.has(habit.id)}
-                          parentName={habitNameById.get(habitMeta[habit.id]?.after ?? '')} />
+                          parentName={habitNameById.get(habitMeta[habit.id]?.after ?? '')} planningRole={planningRoleOf(habit.id)} />
                       </Fragment>
                     ))}
                   </SectionCard>
@@ -1119,6 +1127,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                             sharedName={sharedNames.has(habit.id)}
                             parentName={directParentId ? habitNameById.get(directParentId) : undefined}
                             indented={indented}
+                            planningRole={planningRoleOf(habit.id)}
                           />
                         );
                       }}

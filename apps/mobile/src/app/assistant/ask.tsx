@@ -128,6 +128,7 @@ import { restoreRotationGroup } from '@/features/routineRun/rotationsModel';
 import { createDirectoryReader } from '@/features/ai/workspaceCommands';
 import { dayKeys } from '../../../../../packages/shared/dayChanges';
 import { applyPlanningSetting, canFinishPlanning, describePlanning } from '@/features/planning/assistant';
+import { planningEvidence } from '@/features/planning/coordination';
 import * as planningCopy from '@/features/planning/copy';
 import { finishPlanning } from '@/features/planning/native';
 import { accessPlanning, accessWorkoutPair, accessWorkouts, programProtection, recoveryRow } from '@/features/sync/storage';
@@ -2150,7 +2151,8 @@ export default function AskAssistant() {
           const hour = getPersonalPrefs().dayStartHour;
           try {
             const book = account && claimedAccountId() === account.id ? await accessPlanning(account.id) : null;
-            if (!account || !book || !canFinishPlanning(describePlanning(book, logicalToday(zone, hour).toString(), hour).planning, date)) {
+            const now = logicalToday(zone, hour).toString();
+            if (!account || !book || !canFinishPlanning(describePlanning(book, now, hour, planningEvidence(account.id, now)).planning, date)) {
               staleCount += 1;
               continue;
             }
@@ -3884,7 +3886,8 @@ export default function AskAssistant() {
     }));
 
     const planningInfo = account && claimedAccountId() === account.id
-      ? await accessPlanning(account.id).then(book => describePlanning(book, currentTodayIso, livePrefs.dayStartHour)).catch(() => undefined)
+      ? await accessPlanning(account.id).then(book => describePlanning(book, currentTodayIso, livePrefs.dayStartHour,
+        planningEvidence(account.id, currentTodayIso))).catch(() => undefined)
       : undefined;
     const contextSettings: Record<string, string | number | boolean | null> = {
       ...planningInfo?.settings,

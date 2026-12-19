@@ -1,23 +1,23 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import { AppState } from 'react-native';
 
 import { syncPlanning, type PlanningConsent, type PlanningDevice } from './native';
+import { usePlanningDeviceSnapshot } from './usePlanningDeviceSnapshot';
 import type { usePlanning } from './usePlanning';
 
-/** Recheck grants on return from system settings and on logical day changes while focused. */
+/**
+ * The device state the account's PlanningBridge keeps current (foreground returns, day changes, records).
+ * A screen only asks once on focus and for explicit local actions. No AppState listener of its own.
+ */
 export function usePlanningDevice({ owner, date, settings, day }: ReturnType<typeof usePlanning>) {
-  const [device, setDevice] = useState<PlanningDevice | null>();
+  const device = usePlanningDeviceSnapshot<PlanningDevice>(owner);
   const [failed, setFailed] = useState(false);
   const generation = useRef(0);
-  const refresh = useCallback(async (consent?: PlanningConsent, opened = false) => {
+  const refresh = useCallback(async (consent?: PlanningConsent) => {
     const ticket = ++generation.current;
     try {
-      const result = await syncPlanning(owner, consent, opened);
-      if (ticket === generation.current) {
-        setFailed(false);
-        setDevice(result);
-      }
+      await syncPlanning(owner, consent);
+      if (ticket === generation.current) setFailed(false);
     } catch {
       if (ticket === generation.current) setFailed(true);
     }
@@ -25,10 +25,7 @@ export function usePlanningDevice({ owner, date, settings, day }: ReturnType<typ
   useFocusEffect(useCallback(() => {
     if (!settings || (day && day.date !== date)) return;
     void refresh();
-    const sub = AppState.addEventListener('change', state => {
-      if (state === 'active') void refresh(undefined, true);
-    });
-    return () => { generation.current++; sub.remove(); };
+    return () => { generation.current++; };
   }, [settings, day, date, refresh]));
   return { device, failed, refresh };
 }

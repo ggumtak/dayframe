@@ -8,6 +8,7 @@ import { normalizeFocusPrefs } from '../focus/model.ts';
 import { isGrowthKey, readPage } from '../growth/model.ts';
 import { exportPages, importPage, type Book } from '../growth/state.ts';
 import { parseInsights } from '../insights/model.ts';
+import { isPlanningExtraKey, readPlanningExtra } from '../planning/extras.ts';
 import { isPlanningKey, readPlanning } from '../planning/state.ts';
 import { isReadingKey, readReading } from '../reading/state.ts';
 import { cleanReminder } from '../reminders/lead.ts';
@@ -223,6 +224,11 @@ export function sanitizeDevice(device: Device): Device {
       kept[key] = JSON.stringify(readPlanning(key, JSON.parse(raw)));
       continue;
     }
+    if (isPlanningExtraKey(key)) {
+      // A newer page this version can't read (an evening draft) is left out, never the whole file.
+      try { kept[key] = JSON.stringify(readPlanningExtra(key, JSON.parse(raw))); } catch { /* Skip it. */ }
+      continue;
+    }
     if (isReadingKey(key)) {
       kept[key] = JSON.stringify(readReading(key, JSON.parse(raw)));
       continue;
@@ -351,7 +357,7 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     }
   }
   for (const [key, raw] of Object.entries(clean)) {
-    if (isPlanningKey(key) || isReadingKey(key)) {
+    if (isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) {
       if (!Object.hasOwn(current, key)) writes[key] = raw;
       continue;
     }
