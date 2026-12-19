@@ -185,6 +185,10 @@ function command(user) {
   })).filter((habit) => habit.id);
   const requestText = /<request>\n([\s\S]*?)\n<\/request>/.exec(user)?.[1]?.trim() ?? '';
 
+  const runCommand = new Map([['할 일 순서대로 시작', 'start_run_focus'], ['다음 할 일로', 'advance_run_focus'],
+    ['순서대로 집중 종료', 'stop_run_focus']]).get(requestText);
+  if (runCommand) return { intent: 'apply', reply: requestText, actions: [commandAction(runCommand)] };
+
   const writing = /^(?:오늘 )?종이별 돌리기 (메모|팁): (.+)$/.exec(requestText);
   if (writing) {
     const state = JSON.parse(/<screen_state>\n([^\n]+)\n<\/screen_state>/.exec(user)[1]);

@@ -67,6 +67,7 @@ import { DateStrip, DaySwipe } from '@/features/today/DateStrip';
 import { habitRemaining } from '@/features/habits/remaining';
 import { DayPanel } from '@/features/today/DayPanel';
 import { DayOverview } from '@/features/today/DayOverview';
+import { TaskRunBar } from '@/features/taskRun/TaskRunBar';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import { TodayList, type TodayListEntry } from '@/features/today/TodayList';
 import {
@@ -100,6 +101,7 @@ const SPLIT_VIEWS: readonly TodayView[] = ['list', 'matrix'];
 
 const taskId = (task: Task) => task.id;
 
+const noTimeline = () => [];
 const NO_HABITS: Habit[] = [];
 const EMPTY_IDS: readonly string[] = [];
 const EMPTY_TASKS: Task[] = [];
@@ -121,7 +123,6 @@ export default function Today() {
   const prefs = usePersonalPrefs();
   const { model: listModel, sheets: listSheets, flow, index, dailyFocus } = useTaskListModel();
   const { tasks, roots, byId, isLoading, isError, refetch } = index;
-  const { data: sessions } = useFocusSessions();
   const { data: habitData } = useHabits();
   const taskActions = useTaskActions();
   const habitActions = useHabitActions();
@@ -133,6 +134,7 @@ export default function Today() {
   const { twoPane, widthClass } = useLayout();
   const views = twoPane ? SPLIT_VIEWS : PHONE_VIEWS;
   const mainView: TodayView = twoPane && view === 'timeline' ? 'list' : view;
+  const { data: sessions } = useFocusSessions(twoPane || mainView === 'timeline' ? undefined : noTimeline);
   const phone = widthClass === 'compact';
   const condensed = phone && mainView === 'list';
   const listCardStyle = condensed ? styles.phoneListCard : undefined;
@@ -524,12 +526,12 @@ export default function Today() {
   const visibleListTasks = useMemo(() => {
     if (mainView !== 'list') return [];
     const past = selecting || overdueOpen ? slotOverdue : [];
-    if (!grouped) return [...past, ...todayList];
+    if (!grouped) return [...past, ...(selecting ? todayList : todayEntries.flatMap(entry => entry.kind === 'task' ? [entry.task] : []))];
     const daytime = displayGroups.flatMap((group) => (
       !selecting && foldedGroups.has(group.key) ? [] : [...group.overdue, ...group.due]
     ));
     return [...past, ...mitList, ...daytime, ...eveningTasks];
-  }, [mainView, slotOverdue, overdueOpen, grouped, todayList, eveningTasks, displayGroups, selecting, foldedGroups, mitList]);
+  }, [mainView, slotOverdue, overdueOpen, grouped, todayList, todayEntries, eveningTasks, displayGroups, selecting, foldedGroups, mitList]);
 
   const cursor = useListCursor(visibleListTasks, taskId, {
     enabled: isFocused && mainView === 'list',
@@ -935,6 +937,7 @@ export default function Today() {
       <View style={twoPane ? styles.panes : styles.single}>
         <View style={twoPane ? { width: twoPane.listWidth } : styles.single}>
           <PlanningEntry today={isToday && !selecting} focused={isFocused} />
+          {isToday && mainView === 'list' && !selecting && !isLoading ? <TaskRunBar rows={visibleListTasks} /> : null}
           {isLoading ? <Loading /> : mainView === 'list' ? list : (
             <>
               {top}

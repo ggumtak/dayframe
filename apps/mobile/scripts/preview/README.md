@@ -14,6 +14,7 @@ npm run preview                           # same thing
 node scripts/preview/run.mjs --dark       # dark color scheme (system theme follows it)
 node scripts/preview/run.mjs --skip-build --only today,task-detail
 node scripts/preview/run.mjs --out /tmp/shots
+node scripts/preview/run.mjs --shots scripts/preview/task-run-shots.mjs  # Today, gestures, Ailey, restart and 27-row render counts
 node scripts/preview/run.mjs --shots scripts/preview/daily-ux-shots.mjs   # daily navigation, narrow screens, focus goals
 node scripts/preview/run.mjs --shots scripts/preview/progress-shots.mjs   # check-ins, planning, goals and reflection
 node scripts/preview/run.mjs --shots scripts/preview/planning-shots.mjs --out scripts/preview/out/planning/light  # 360dp, synthetic account and device grants
