@@ -1,0 +1,12 @@
+<resources>
+  <string name="meditation_name">명상</string>
+  <string name="meditation_pause">일시정지</string>
+  <string name="meditation_resume">이어하기</string>
+  <string name="meditation_stop">종료</string>
+  <string name="meditation_private">내 음악</string>
+  <string name="meditation_title">%1$s · %2$d분 명상</string>
+  <string name="meditation_rain">빗소리</string>
+  <string name="meditation_waves">파도 소리</string>
+  <string name="meditation_drone">깊은 울림</string>
+  <string name="meditation_dawn">새벽 안개</string>
+</resources>

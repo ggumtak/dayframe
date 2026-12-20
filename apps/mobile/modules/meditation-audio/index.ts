@@ -1,0 +1,37 @@
+import { requireOptionalNativeModule } from 'expo';
+
+import type { Frozen, Receipt } from '../../src/features/meditation/settlement';
+
+export type Live = {
+  id: string; generation: number; phase: 'playing' | 'paused' | 'preparing'; reason?: 'user' | 'route' | 'focus';
+  spec: Frozen; bed: number; bell: number; source: string; active: number; remaining: number; total: number;
+};
+export type Snapshot = {
+  version: 1; owner: string; sequence: number; pending: number; interrupted: boolean;
+  notifications: boolean; tracks: Record<string, string>; local: string; live?: Live;
+};
+type Operation = 'attach' | 'snapshot' | 'reserve' | 'release' | 'start' | 'pause' | 'resume' | 'extend' | 'levels' | 'stop'
+  | 'interrupt' | 'checkpoint' | 'ack' | 'detach' | 'import' | 'cancelImport' | 'rename' | 'delete' | 'select'
+  | 'preview' | 'clearNotice';
+type Native = {
+  call(op: Operation | 'pending', payload: string): Promise<string>;
+  addListener(event: 'change', listener: () => void): { remove(): void };
+  pick(): Promise<{ name: string; uri: string } | null>;
+  stopPreview(): Promise<void>;
+};
+const native = requireOptionalNativeModule<Native>('DayframeMeditationAudio');
+
+export const audio = {
+  available: !!native,
+  subscribe: (fn: () => void) => native?.addListener('change', fn),
+  async call(owner: string, op: Operation, input: object = {}): Promise<Snapshot> {
+    if (!native || !owner) throw new Error('Unavailable');
+    return JSON.parse(await native.call(op, JSON.stringify({ ...input, owner })));
+  },
+  async pending(owner: string): Promise<Receipt[]> {
+    if (!native || !owner) return [];
+    return JSON.parse(await native.call('pending', JSON.stringify({ owner })));
+  },
+  pick: () => native?.pick(),
+  stopPreview: () => native?.stopPreview(),
+};

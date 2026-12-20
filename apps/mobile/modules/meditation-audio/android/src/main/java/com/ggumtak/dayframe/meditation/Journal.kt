@@ -1,0 +1,48 @@
+package com.ggumtak.dayframe.meditation
+
+import android.content.Context
+import android.util.AtomicFile
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+internal class Journal(context: Context, val owner: String) {
+  val dir = File(context.noBackupFilesDir, "meditation/" + UUID.fromString(owner))
+  val tracks = File(dir, "tracks")
+  private val file = AtomicFile(File(dir, "journal"))
+  var data = if (file.baseFile.exists() || File(dir,"journal.bak").exists())
+    JSONObject(String(file.readFully(), Charsets.UTF_8))
+  else JSONObject().put("queue", org.json.JSONArray()).put("tracks", JSONObject()).put("generation", 0)
+    private set
+
+  // Only the coordinator mutates the journal. Publish only after a committed batch.
+  fun edit(change: (JSONObject) -> Unit) {
+    val next = JSONObject(data.toString())
+    change(next)
+    val bytes = next.toString().toByteArray()
+    check(bytes.size <= 2_000_000)
+    val stream = file.startWrite()
+    try {
+      stream.write(bytes)
+      stream.fd.sync()
+      file.finishWrite(stream)
+    } catch (e: Throwable) {
+      file.failWrite(stream)
+      throw e
+    }
+    check(file.readFully().contentEquals(bytes))
+    data = next
+  }
+
+  fun clean() {
+    tracks.mkdirs()
+    tracks.listFiles()?.forEach {
+      if (!data.getJSONObject("tracks").has(it.name)) it.delete()
+    }
+  }
+
+  fun source(id: String): File {
+    check(data.getJSONObject("tracks").has(id))
+    return File(tracks, UUID.fromString(id).toString()).also { check(it.isFile) }
+  }
+}
