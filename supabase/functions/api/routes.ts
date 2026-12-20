@@ -85,6 +85,12 @@ async function createResource(request: Request, db: Supabase, table: Exclude<Res
   if (table === "tasks") {
     const input = await readJson(request, schema.task);
     const tz = input.timezone ?? onlyResult(await db.rest<User[]>("users", { id: uuidFilter(userId), select: "timezone" })).timezone;
+    if (input.kind) {
+      const task = onlyResult(await db.rest<Task[]>("rpc/create_tasks_with_kind", {}, "POST", {
+        p_tasks: [{ ...input, timezone: tz }],
+      }));
+      return { status: 201, data: { ...task, kind: input.kind } };
+    }
     return { status: 201, data: await insert<Task>(db, table, { ...input, timezone: tz }) };
   }
   const input = await readJson(request, createSchemas[table] as z.ZodType<object>);
@@ -279,15 +285,16 @@ export async function authenticatedRoute(
 
   if (!Object.hasOwn(resourceNames, resource) || parts.length > 4) throw notFound();
   const table = resourceNames[resource];
+  const source = table === "tasks" && params.get("include_kind") === "true" ? "tasks_with_kind" : table;
   if (parts.length === 1) {
-    if (method === "GET") return { data: await list<Row>(db, table, params, filters(table, params)) };
+    if (method === "GET") return { data: await list<Row>(db, source, params, filters(table, params)) };
     if (method === "POST" && table !== "subtasks") return createResource(request, db, table, userId);
     throw unsupported();
   }
   const id = validate(schema.uuid, key);
   const filter = { id: uuidFilter(id) };
   if (parts.length === 2) {
-    if (method === "GET") return { data: onlyResult(await db.rest<Row[]>(table, filter)) };
+    if (method === "GET") return { data: onlyResult(await db.rest<Row[]>(source, filter)) };
     if (method === "PATCH" && table !== "subtasks" && table !== "focus_sessions") {
       return { data: await editResource(request, db, table, filter) };
     }

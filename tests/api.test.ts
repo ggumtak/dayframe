@@ -321,3 +321,21 @@ test("invalid JSON, oversized streaming input and malformed methods receive stab
   assert.equal((await handler(request("tasks/parse", "GET"))).status, 405);
   assert.equal((await handler(request("tasks", "OPTIONS", undefined, ""))).status, 204);
 });
+
+test("kind-aware create is one RPC, legacy create and patch contracts are unchanged", async () => {
+  const calls: string[] = [];
+  const handler = createHandler({ url: upstream, key: "anon-key", fetch: async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/auth/v1/user") return Response.json({ id: userId });
+    calls.push(path);
+    const body = JSON.parse(String(init?.body));
+    return Response.json(body.p_tasks ?? [body]);
+  } });
+  const row = { title: "test", timezone: "UTC", id: habitId };
+  assert.deepEqual(await (await handler(request("tasks", "POST", row))).json(), row);
+  const check = { ...row, kind: "check" };
+  assert.deepEqual(await (await handler(request("tasks", "POST", check))).json(), check);
+  assert.equal((await handler(request("tasks", "POST", { ...row, kind: "other" }))).status, 400);
+  assert.equal((await handler(request("tasks/" + habitId, "PATCH", { kind: "check" }))).status, 400);
+  assert.deepEqual(calls, ["/rest/v1/tasks", "/rest/v1/rpc/create_tasks_with_kind"]);
+});

@@ -130,6 +130,14 @@ async function backend(options: { tags?: object[]; taskTags?: object[]; projects
     if (path === "/rest/v1/task_tags" && method === "GET") return Response.json(options.taskTags ?? []);
     if (path === "/rest/v1/tags" && method === "POST") return Response.json([{ id: "12121212-1212-4121-8121-121212121212", ...body }]);
     if (path === "/rest/v1/projects") return Response.json(method === "POST" ? [{ id: projectId, ...body }] : options.projects ?? []);
+    if (path === "/rest/v1/tasks_with_kind") {
+      const offset = Number(url.searchParams.get("offset"));
+      const limit = Number(url.searchParams.get("limit")) || Infinity;
+      return Response.json((options.tasks ?? []).slice(offset, offset + limit).map(task => ({ kind: "focus", ...task })));
+    }
+    if (path === "/rest/v1/rpc/create_tasks_with_kind") {
+      return Response.json([{ parent_task_id: null, project_id: null, recurrence_rule: null, ...body.p_tasks[0] }]);
+    }
     if (path === "/rest/v1/tasks" && method === "POST") {
       return Response.json([{ id: taskId, project_id: null, parent_task_id: null, notes: null, recurrence_rule: null, timezone: "Asia/Seoul", ...body }]);
     }
@@ -306,7 +314,10 @@ test("add_task parses natural language, creates the project and stores the task 
   const { calls, call } = await backend();
   const result = await call("add_task", { text: "내일 저녁 7시 운동 #건강 p1", notes: "준비물: 운동화" });
   assert.equal(result.isError, false);
-  const created = calls.find((item) => item.path === "/rest/v1/tasks" && item.method === "POST")!.body!;
+  const created = (calls.find((item) => item.path === "/rest/v1/rpc/create_tasks_with_kind")!.body!.p_tasks as Record<string, unknown>[])[0];
+  assert.equal(created.kind, "check");
+  assert.ok(created.id);
+  assert.ok(!calls.some(row => row.path.includes("task_tags") || row.path.endsWith("/tags")));
   assert.equal(created.title, "운동");
   assert.equal(created.priority, 1);
   assert.equal(created.project_id, projectId);
@@ -321,7 +332,7 @@ test("add_task parses natural language, creates the project and stores the task 
 
   const timed = await call("add_task", { text: "내일 오후 2시 1시간 30분 동안 디자인 리뷰 완료 후 2주마다" });
   assert.equal(timed.isError, false);
-  const timedBody = calls.filter((item) => item.path === "/rest/v1/tasks" && item.method === "POST").at(-1)!.body!;
+  const timedBody = (calls.filter((item) => item.path === "/rest/v1/rpc/create_tasks_with_kind").at(-1)!.body!.p_tasks as Record<string, unknown>[])[0];
   assert.equal(timedBody.duration_minutes, 90);
   assert.equal(timedBody.recurrence_mode, "completion");
   assert.equal(timedBody.recurrence_rule, "FREQ=WEEKLY;INTERVAL=2");
@@ -331,15 +342,15 @@ test("add_task puts an undated task on today unless the user keeps undated tasks
   const today = Temporal.Now.plainDateISO("Asia/Seoul");
   const onToday = await backend();
   await onToday.call("add_task", { text: "우유 사기" });
-  const created = onToday.calls.find((item) => item.path === "/rest/v1/tasks" && item.method === "POST")!.body!;
+  const created = (onToday.calls.find((item) => item.path === "/rest/v1/rpc/create_tasks_with_kind")!.body!.p_tasks as Record<string, unknown>[])[0];
   assert.equal(created.all_day, true);
   assert.equal(Temporal.Instant.from(created.due_at as string).toZonedDateTimeISO("Asia/Seoul").toPlainDate().toString(), today.toString());
   // A subtask follows its parent, and the "none" setting keeps the old behaviour.
   await onToday.call("add_task", { text: "우유 2개", parent_task_id: taskId });
-  assert.equal(onToday.calls.filter((item) => item.path === "/rest/v1/tasks" && item.method === "POST")[1].body!.due_at, undefined);
+  assert.equal((onToday.calls.filter((item) => item.path === "/rest/v1/rpc/create_tasks_with_kind")[1].body!.p_tasks as Record<string, unknown>[])[0].due_at, undefined);
   const inList = await backend({ newTaskDate: "none" });
   await inList.call("add_task", { text: "우유 사기" });
-  assert.equal(inList.calls.find((item) => item.path === "/rest/v1/tasks" && item.method === "POST")!.body!.due_at, undefined);
+  assert.equal((inList.calls.find((item) => item.path === "/rest/v1/rpc/create_tasks_with_kind")!.body!.p_tasks as Record<string, unknown>[])[0].due_at, undefined);
 });
 
 test("tool failures are returned to the assistant as readable errors", async () => {
@@ -1706,7 +1717,7 @@ test("task kinds never expose a reserved tag, including tag IDs and parsed names
   const id = "12121212-1212-4121-8121-121212121212";
   const { call, calls } = await backend({
     tags: [{ name: hidden, id }], taskTags: [{ tag_id: id, task_id: taskId }],
-    tasks: [{ id: taskId, title: "치약 사기", timezone: "Asia/Seoul", project_id: null }],
+    tasks: [{ id: taskId, kind: "check", title: "치약 사기", timezone: "Asia/Seoul", project_id: null }],
   });
   const result = await call("list_tasks", { view: "all", kind: "check" });
   assert.equal(JSON.parse(result.text).tasks[0].kind, "check");
@@ -1746,4 +1757,12 @@ test("task creation honours explicit, inferred and list kinds and metadata edits
   assert.equal(await add("오늘 오후 3시 회의 30분간"), "focus");
   assert.equal((await edit(false)).isError, false);
   assert.equal(await add("치약 #쇼핑"), "focus");
+});
+
+test("list_tasks uses joined kind even when historical links fill the ordinary tag pages", async () => {
+  const { call } = await backend({ tasks: [{ id: taskId, title: "test", kind: "check" }],
+    taskTags: Array.from({ length: 101 }, (_, i) => ({ task_id: "old" + i, tag_id: "other" })) });
+  assert.equal(JSON.parse((await call("list_tasks", { view: "all", kind: "focus" })).text).total, 0);
+  const incomplete = await backend({ tasks: [{ id: taskId, kind: null }] });
+  assert.equal((await incomplete.call("list_tasks", { view: "all" })).isError, true);
 });

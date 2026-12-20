@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { appointmentDecision, appointments, nextAppointment, observeAppointments, occurrence } from './appointments.ts';
+import { appointmentDecision, appointments, nextAppointment, observeAppointments, observeRun, occurrence } from './appointments.ts';
 import { parseRun } from './model.ts';
 
 const run = { owner: 'me', date: '2026-12-20', steps: [{ id: 'work', due: 'date' }], index: 0, session: 'mine' };
@@ -50,4 +50,29 @@ test('a new past edit cannot interrupt focus, an already scheduled boundary surv
   assert.deepEqual(observeAppointments(updated, 105, known).map(t => t.id), ['b']);
   assert.deepEqual(observeAppointments(updated, 105, new Set()), []);
   assert.deepEqual(observeAppointments(updated, 105), updated);
+});
+
+test('legacy ISO keys and equivalent offsets represent a single occurrence after restart', () => {
+  const due = '2026-12-20T10:00:00Z';
+  const equivalent = '2026-12-20T19:00:00.000+09:00';
+  const restored = parseRun(JSON.stringify({ ...run, pausedAlerts: ['a|' + due, 'a|' + equivalent] }))!;
+  const at = Date.parse(due);
+  const live = [{ id: 'a', due: equivalent, at }];
+  assert.deepEqual(restored.pausedAlerts, [occurrence(live[0])]);
+  assert.equal(nextAppointment(live, restored, at - 10), undefined);
+  assert.equal(appointmentDecision(at - 10, at, restored, session, live), undefined);
+});
+
+test('owned observations survive cold start: rejected past edit stays silent, scheduled crossing catches up', () => {
+  const scheduled = observeRun(run, items, 10).run;
+  const moved = appointments([task('a', 70), task('b')], checks, 0, 500);
+  const saved = observeRun(scheduled, moved, 80);
+  const restored = parseRun(JSON.stringify(saved.run))!;
+  const next = observeRun(restored, moved, 110);
+  assert.equal(next.run, restored);
+  assert.deepEqual(next.items.map(item => item.id), ['b']);
+  assert.equal(appointmentDecision(10, 110, restored, session, next.items)?.run.appointment.id, 'b');
+  const empty = observeRun(scheduled, moved.slice(0, 1), 80);
+  assert.deepEqual(observeRun(parseRun(JSON.stringify(empty.run))!, moved.slice(0, 1), 110).items, []);
+  assert.equal(parseRun(JSON.stringify({ ...saved.run, session: 'new' }))?.observed, undefined);
 });

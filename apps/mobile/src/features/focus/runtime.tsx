@@ -1,4 +1,4 @@
-import { appointmentDecision, appointments, nextAppointment, observeAppointments, occurrence } from '@/features/taskRun/appointments';
+import { appointmentDecision, dayAppointments, nextAppointment, observeRun, occurrence } from '@/features/taskRun/appointments';
 import { liveKinds, TaskKinds, useKindProjection } from '@/features/tasks/useTaskKinds';
 import { useIsRestoring } from '@tanstack/react-query';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
@@ -499,7 +499,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const { data: sessions } = useFocusSessions();
   const { data: habits } = useHabits();
   const habitActions = useHabitActions();
-  const { data: tasksData } = useTasks();
+  const { data: tasksData, isError: tasksFailed } = useTasks();
   const tasksLoaded = tasksData !== undefined;
   const { byId } = useTaskIndex();
   const actions = useFocusActions();
@@ -513,7 +513,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const restoring = useIsRestoring();
   const runReady = taskRun.useHydrated();
   const savedRun = taskRun.useValue();
-  const kinds = useKindProjection();
+  const kinds = useKindProjection(tasksData, tasksFailed);
 
   const [target, setTargetState] = useState<FocusTarget>(null);
   const [durationOverride, setDurationOverrideState] = useState<number | null>(null);
@@ -851,7 +851,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     // Direct starts (Focus tab, suggestions) follow the same task rules as startFor. Habit starts are unchanged.
     if (useTarget?.kind === 'task') {
       const live = liveKinds();
-      if (!live.ready || live.checks.has(useTarget.id)) return false;
+      if (!live.ready || live.checks.has(useTarget.id)
+        || !queryClient.getQueryData<Task[]>(keys.tasks)?.some(task => task.id === useTarget.id)) return false;
       if (isRoutineRunActive() || habitModalOpen()) {
         showToast(runCopy.routine);
         return false;
@@ -1111,12 +1112,11 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   useEffect(() => () => setFocusClockTicking(false), []);
 
   // Exact deadline timeout for countdown/break auto-transitions (zero periodic polling in FocusRuntimeProvider!).
-  const observed = useRef<{ session: string; keys: Set<string> } | null>(null);
   const appointmentSchedule = useMemo(() => {
     if (!savedRun?.session || savedRun.date !== todayKey || !kinds.ready || !tasksLoaded) return null;
     const step = savedRun.steps[savedRun.index];
     if (kinds.checks.has(step.id)) return null;
-    // #121 has no inter-step rest. A future owned rest must explicitly reserve its next session ID.
+    // The task run has no inter-step rest. A future owned rest must explicitly reserve its next session ID.
     const from = running
       ? (savedRun.session === running.id && running.task_id === step.id
         && activeTarget?.kind === 'task' && activeTarget.id === step.id ? Date.parse(running.started_at) : null)
@@ -1125,7 +1125,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const start = logicalDayStart(day, timeZone, personalPrefs.dayStartHour).epochMilliseconds;
     const end = logicalDayStart(day.add({ days: 1 }), timeZone, personalPrefs.dayStartHour).epochMilliseconds;
     return { from, start, end, run: savedRun, session: savedRun.session,
-      items: appointments(byId.values(), kinds.checks, start, end) };
+      byId, checks: kinds.checks, dayStartHour: personalPrefs.dayStartHour };
   }, [savedRun, todayKey, kinds, tasksLoaded, running, activeTarget, rest, day, timeZone, personalPrefs.dayStartHour, byId]);
 
   const focusDeadline = useMemo(() => {
@@ -1143,10 +1143,17 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     // The ordered disk reads also restore pause/extension state before an overdue timer can finish.
     if (!metaReady || !runReady) return;
     const schedule = appointmentSchedule;
-    const items = schedule ? observeAppointments(schedule.items, Date.now(),
-      observed.current?.session === schedule.session ? observed.current.keys : undefined) : [];
+    const now = Date.now();
+    const observation = schedule && observeRun(schedule.run, dayAppointments(schedule.byId.values(),
+      schedule.checks, schedule.start, schedule.end, now, schedule.dayStartHour), now);
+    if (schedule && observation && observation.run !== schedule.run && taskRun.get() === schedule.run
+      && schedule.run.owner === claimedAccountId()) {
+      // The store notification re-arms this same deadline effect with the persisted snapshot.
+      taskRun.set(observation.run);
+      return;
+    }
+    const items = observation?.items ?? [];
     const keysAtStart = new Set(items.map(occurrence));
-    if (schedule) observed.current = { session: schedule.session, keys: keysAtStart };
     const next = schedule && nextAppointment(items, schedule.run, schedule.from);
     const deadlineMs = next ? Math.min(next.at, focusDeadline ?? Infinity) : focusDeadline;
     if (deadlineMs === null) return;
@@ -1171,7 +1178,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
           const decision = appointmentDecision(from, time, run, {
             id: run.session!, date: logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString(),
             paused: mod.id === run.session && mod.pausedAt !== null, endsAt: session ? focusDeadline : null,
-          }, appointments(tasks.filter(t => !isTaskHidden(t.id)), live.checks, start, end)
+          }, dayAppointments(tasks.filter(t => !isTaskHidden(t.id)), live.checks, start, end, time, getPersonalPrefs().dayStartHour)
             .filter(item => keysAtStart.has(occurrence(item))), { start, end });
           if (decision) {
             if (!session) {
@@ -1326,7 +1333,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     }
     if (options.taskId) {
       const live = liveKinds();
-      if (!live.ready || live.checks.has(options.taskId) || claimRunTap(options.taskId, true)) return;
+      if (!live.ready || live.checks.has(options.taskId)
+        || !queryClient.getQueryData<Task[]>(keys.tasks)?.some(task => task.id === options.taskId)
+        || claimRunTap(options.taskId, true)) return;
     }
     const nextTarget: FocusTarget = options.taskId
       ? { kind: 'task', id: options.taskId }

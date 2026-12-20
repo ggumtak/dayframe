@@ -57,6 +57,7 @@ export interface WidgetSnapshot {
   calendarSelectedDate?: string | null;
   /** A short note for the header, such as a failed completion. */
   notice?: string | null;
+  repairs?: import('./capture').Repair[];
 }
 
 export interface WidgetRow {

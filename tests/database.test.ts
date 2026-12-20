@@ -535,3 +535,23 @@ test("an exceptionally large move stays available without publishing an oversize
   assert.equal(await count("dayframe_account_records where record_key='dayframe-overdue-previous-v1' and payload is null"), 1);
   await assert.rejects(db.query("select dayframe_mcp_change('undo_overdue',1)"), { code: "PT409" });
 });
+
+test("initial kind is atomic, scoped to owner and never replayed for a duplicate ID", async () => {
+  await as("authenticated", alice);
+  const id = crypto.randomUUID();
+  const row = { id, title: "test", kind: "check" };
+  const insert = (rows: object[]) => db.query("select * from create_tasks_with_kind($1)", [JSON.stringify(rows)]);
+  const read = async () => (await db.query("select kind from tasks_with_kind where id=$1", [id])).rows;
+  await assert.rejects(insert([row, { title: "", kind: "focus" }]), { code: "23514" });
+  assert.deepEqual(await read(), []);
+  await insert([row]);
+  assert.deepEqual(await read(), [{ kind: "check" }]);
+  await insert([{ title: "second", kind: "check" }]);
+  await db.query("delete from task_tags where task_id=$1", [id]);
+  await assert.rejects(insert([row]), { code: "23505" });
+  assert.deepEqual(await read(), [{ kind: "focus" }]);
+  await as("authenticated", bob);
+  assert.deepEqual(await read(), []);
+  await insert([row]);
+  assert.deepEqual(await read(), [{ kind: "check" }]);
+});

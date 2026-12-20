@@ -616,6 +616,7 @@ export function BatchBar({
    * hides & defers deletion of originals, and provides 1-tap 실행 취소.
    */
   const adoptIntoParent = (
+    kindOf: NonNullable<ReturnType<typeof kindReader>>,
     roots: readonly Task[],
     targetParentId: string,
     startPosition: number,
@@ -627,7 +628,6 @@ export function BatchBar({
     const idMap = new Map<string, string>();
     const clonedTopIds: string[] = [];
 
-    const kindOf = kindReader();
     const cloneDescendants = (oldParentId: string, newParentId: string) => {
       const directChildren = open
         .filter((item) => item.parent_task_id === oldParentId)
@@ -751,6 +751,8 @@ export function BatchBar({
   };
 
   const groupIntoNewParent = () => {
+    const kindOf = kindReader();
+    if (!kindOf) return;
     const trimmed = groupParentTitle.trim();
     const roots = groupTargets.roots;
     if (!trimmed || !roots.length) return;
@@ -770,7 +772,7 @@ export function BatchBar({
     });
     const what = roots.length === 1 ? `‘${roots[0].title}’` : `할 일 ${roots.length}개`;
     adoptIntoParent(
-      roots,
+      kindOf, roots,
       parentId,
       1024,
       parentId,
@@ -779,13 +781,15 @@ export function BatchBar({
   };
 
   const groupUnderExistingParent = (target: Task) => {
+    const kindOf = kindReader();
+    if (!kindOf) return;
     const roots = groupTargets.roots;
     if (!roots.length) return;
     haptic.success();
     const existingSubs = children.get(target.id) ?? [];
     const what = roots.length === 1 ? `‘${roots[0].title}’` : `할 일 ${roots.length}개`;
     adoptIntoParent(
-      roots,
+      kindOf, roots,
       target.id,
       nextPosition(existingSubs),
       null,
@@ -1028,6 +1032,8 @@ export function BatchBar({
   };
 
   const batchPromoteSubtasks = () => {
+    const kindOf = kindReader();
+    if (!kindOf) return;
     if (!selectedSubtasks.length) return;
     const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const completed = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
@@ -1044,7 +1050,6 @@ export function BatchBar({
     const createdRootIds: string[] = [];
     const idMap = new Map<string, string>();
 
-    const kindOf = kindReader();
     const cloneDescendants = (oldParentId: string, newParentId: string) => {
       const directChildren = open
         .filter((item) => item.parent_task_id === oldParentId)
@@ -1161,6 +1166,8 @@ export function BatchBar({
   };
 
   const batchDuplicate = () => {
+    const kindOf = kindReader();
+    if (!kindOf) return;
     const targets = groupTargets.roots;
     if (!targets.length) return;
     haptic.success();
@@ -1169,7 +1176,6 @@ export function BatchBar({
     const createdRootIds: string[] = [];
     let totalSubs = 0;
 
-    const kindOf = kindReader();
     const cloneSubtreeChildren = (oldParentId: string, newParentId: string) => {
       const openSubs = (children.get(oldParentId) ?? []);
       const doneSubs = (completedChildren.get(oldParentId) ?? []);

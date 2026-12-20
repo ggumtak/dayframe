@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import {
-  defaultShouldDehydrateQuery, focusManager, MutationCache, onlineManager, QueryCache, QueryClient, useIsMutating,
+  defaultShouldDehydrateQuery, dehydrate, focusManager, MutationCache, onlineManager, QueryCache, QueryClient, useIsMutating,
 } from '@tanstack/react-query';
 import type { PersistQueryClientOptions } from '@tanstack/react-query-persist-client';
 import { useSyncExternalStore } from 'react';
@@ -175,6 +175,13 @@ export const persistOptions: Omit<PersistQueryClientOptions, 'queryClient'> = {
     shouldDehydrateMutation: (mutation) => mutation.state.status === 'pending',
   },
 };
+
+/** Snapshot in-place progress before the next attachment can fail, even without a query notification. */
+export async function checkpointWrites() {
+  persister.persistClient({ timestamp: Date.now(), buster: persistOptions.buster ?? '',
+    clientState: dehydrate(queryClient, persistOptions.dehydrateOptions) });
+  await flushPersistedClient();
+}
 
 type Key = readonly unknown[];
 const settleQueue = new SettleQueue();

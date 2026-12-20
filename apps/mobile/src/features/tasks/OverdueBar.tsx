@@ -12,10 +12,11 @@ import { radius, space, useMotion, useTheme } from '@/theme';
  * `open`/`onToggle` the label folds the overdue rows below it.
  */
 export function OverdueBar({
-  count, onOpen, openLabel, onSpread, onMoveToday, spreadLabel = '여러 날에 나누어 배정하기', moveTodayLabel = '모두 오늘로 옮기기',
+  count, moveText, onOpen, openLabel, onSpread, onMoveToday, spreadLabel = '여러 날에 나누어 배정하기', moveTodayLabel = '모두 오늘로 옮기기',
   open, onToggle, separator = false,
 }: {
   count: number;
+  moveText?: string;
   /** One tap target for the whole row (no inline actions). */
   onOpen?: () => void;
   openLabel?: string;
@@ -94,12 +95,12 @@ export function OverdueBar({
           ) : null}
           {onMoveToday ? (
             <Pressable
-              accessibilityRole="button" accessibilityLabel={moveTodayLabel} hitSlop={PILL_HIT} onPress={onMoveToday}
+              accessibilityRole="button" accessibilityLabel={moveText ?? moveTodayLabel} hitSlop={PILL_HIT} onPress={onMoveToday}
               style={({ pressed }) => [
                 styles.actionPill,
                 { backgroundColor: pressed ? colors.border : colors.surfaceMuted },
               ]}>
-              <Txt variant="caption" tone="default" style={styles.actionText}>모두 오늘로</Txt>
+              <Txt variant="caption" tone="default" style={styles.actionText}>{moveText ?? '모두 오늘로'}</Txt>
             </Pressable>
           ) : null}
         </View>
@@ -120,6 +121,6 @@ const styles = StyleSheet.create({
   // On the canvas (no card around it): inset like the list below it, so their hairlines line up.
   openRow: { marginHorizontal: space.lg, paddingHorizontal: 0 },
   actions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.sm, flexShrink: 1 },
-  actionPill: { minHeight: 32, paddingHorizontal: 9, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  actionPill: { flexShrink: 1, minHeight: 32, paddingHorizontal: 9, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   actionText: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
 });

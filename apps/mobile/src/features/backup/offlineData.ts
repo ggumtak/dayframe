@@ -67,9 +67,12 @@ export function mergeSnapshots(current: BackupServerData, incoming: BackupServer
     ...row, project_id: projects.aliases.get(row.project_id ?? '') ?? row.project_id,
     section_id: sections.aliases.get(row.section_id ?? '') ?? row.section_id,
   })) : incoming.tasks;
-  const links = tags.aliases.size ? incoming.task_tags.map(row => ({
+  const existing = new Set(current.tasks.map(id));
+  const hidden = new Set([...current.tags, ...incoming.tags].filter(t => isHiddenTag(t.name)).map(id));
+  const allowed = incoming.task_tags.filter(l => !hidden.has(l.tag_id) || !existing.has(l.task_id));
+  const links = tags.aliases.size ? allowed.map(row => ({
     ...row, tag_id: tags.aliases.get(row.tag_id) ?? row.tag_id,
-  })) : incoming.task_tags;
+  })) : allowed;
   return {
     profile: current.profile ?? incoming.profile,
     projects: projects.rows, sections: sections.rows, tags: tags.rows,
@@ -107,23 +110,34 @@ export function cachedData(client: QueryClient, owner: string): BackupServerData
     focus_sessions: (client.getQueryData<BackupServerData['focus_sessions']>(keys.focus) ?? [])
       .filter((row) => row.status !== 'running').map(normalize),
   };
-  // A queued change can outlive the app. Export its effective link only when a real tag ID exists.
-  const tag = data.tags.find(t => isHiddenTag(t.name));
-  if (tag) {
-    const changes = new Map<string, boolean>();
-    for (const mutation of client.getMutationCache().findAll({ mutationKey: ['write', 'task'], status: 'pending' })) {
-      const change = pendingKind(mutation.options.mutationKey?.[2], mutation.state.variables);
-      if (change) changes.set(change.taskId, change.kind === 'check');
-    }
-    if (changes.size) {
-      data.task_tags = data.task_tags.filter(link => link.tag_id !== tag.id || !changes.has(link.task_id));
-      for (const task of data.tasks) {
-        if (changes.get(task.id)) data.task_tags.push({ user_id: owner, task_id: task.id, tag_id: tag.id });
-      }
-    }
-  }
+  applyKindMetadata(client, owner, data);
   assertOwner(owner, data);
   return data;
+}
+
+/** Apply pending changes last, including when an online export also has a server row. */
+export function applyKindMetadata(client: QueryClient, owner: string, data: BackupServerData) {
+  // Joined reads and queued writes can precede the first tags refresh. Store check
+  // metadata on the actual task ID, never a made-up FK. Latest queued choice wins.
+  const hidden = new Set(data.tags.filter(t => isHiddenTag(t.name)).map(id));
+  const tagId = hidden.values().next().value;
+  const changes = new Map<string, boolean>();
+  for (const task of data.tasks) if (task.kind) changes.set(task.id, task.kind === 'check');
+  for (const mutation of client.getMutationCache().findAll({ mutationKey: ['write', 'task'], status: 'pending' })) {
+    const change = pendingKind(mutation.options.mutationKey?.[2], mutation.state.variables);
+    if (change) changes.set(change.taskId, change.kind === 'check');
+  }
+  if (changes.size) {
+    data.task_tags = data.task_tags.filter(link => !hidden.has(link.tag_id) || !changes.has(link.task_id));
+    data.tasks = data.tasks.map(task => {
+      if (!changes.has(task.id)) return task;
+      const { kind: _kind, ...row } = task;
+      if (!changes.get(task.id)) return row;
+      if (!tagId) return { ...row, kind: 'check' };
+      data.task_tags.push({ user_id: owner, task_id: task.id, tag_id: tagId });
+      return row;
+    });
+  }
 }
 
 /** Compute additions only. Keep the first row on collision, including conflicts between completed and open tasks. */
@@ -135,6 +149,10 @@ export function additions(current: BackupServerData, incoming: BackupServerData)
     if (key === 'task_completions') continue;
     Object.assign(out, { [key]: merged[key].slice(current[key].length) });
   }
+  // A tag already present on this device may not be part of the staged delta.
+  const hidden = new Set(merged.tags.filter(t => isHiddenTag(t.name)).map(id));
+  const checks = new Set(out.task_tags.filter(l => hidden.has(l.tag_id)).map(l => l.task_id));
+  out.tasks = out.tasks.map(task => checks.has(task.id) ? { ...task, kind: 'check' } : task);
   const existing = new Set(current.task_completions);
   out.task_completions = merged.task_completions.filter((row) => !existing.has(row));
   return out;
@@ -180,7 +198,11 @@ export function showTransfer(
   bind(keys.projects, data.projects, id);
   bind(keys.sections, data.sections, id);
   bind(keys.tags, data.tags, id);
-  bind(keys.taskTags, data.task_tags, linkKey);
+  // Use row metadata for staged checks. A subsequent server refresh may replace
+  // our placeholder with an existing focus task, even before manual upload.
+  const hidden = new Set((client.getQueryData<BackupServerData['tags']>(keys.tags) ?? []).filter(t => isHiddenTag(t.name)).map(id));
+  const checks = new Set(data.task_tags.filter(l => hidden.has(l.tag_id)).map(l => l.task_id));
+  bind(keys.taskTags, data.task_tags.filter(l => !hidden.has(l.tag_id)), linkKey);
   bind(keys.habits, data.habits, id);
   const groups = new Map<string, HabitLog[]>();
   for (const log of data.habit_logs) {
@@ -193,12 +215,13 @@ export function showTransfer(
 
   if (data.tasks.length) {
     // A server row can have moved to the opposite list. Only remove our own unedited placeholder in that case.
+    const staged = data.tasks.map(task => ({ ...task, kind: task.kind ?? (checks.has(task.id) ? 'check' as const : 'focus' as const) }));
     const inserted = new WeakSet<Task>();
     const showTasks = () => {
       const open = client.getQueryData<Task[]>(keys.tasks) ?? [];
       const completed = client.getQueryData<Task[]>(keys.completedTasks) ?? [];
       const existing = new Set([...open, ...completed].filter(task => !inserted.has(task)).map(id));
-      const missing = data.tasks.filter(task => !existing.has(task.id));
+      const missing = staged.filter(task => !existing.has(task.id));
       function show(key: readonly string[], before: Task[], done: boolean) {
         const kept = before.filter(task => !inserted.has(task));
         const added = missing.filter(task => !!task.completed_at === done);

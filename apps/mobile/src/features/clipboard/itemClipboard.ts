@@ -108,6 +108,7 @@ export function copyTasksToClipboard(
 
   const sourceTasks = topTasks.length > 0 ? topTasks : unique;
   const kindOf = kindReader();
+  if (!kindOf) return;
   const items = sourceTasks.map((task) => snapshotTask(task, {
     kindOf, tagNames: lookup?.tagsOf?.(task.id),
     subtasks: lookup?.childrenOf?.(task.id) ?? selectedChildren.get(task.id),
@@ -164,6 +165,7 @@ export function pasteTasksFromClipboard(
   const current = payload;
   if (!current || current.kind !== 'tasks' || current.items.length === 0) return [];
 
+  if (!kindReader()) return [];
   const createdParentIds: string[] = [];
   for (const item of current.items) {
     const spec = resolveTaskPasteSpec(item, target);

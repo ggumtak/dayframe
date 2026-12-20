@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 
 import { Temporal } from '@js-temporal/polyfill';
 
+import { CHECK_ONLY_TAG, isHiddenTag } from '../../../../packages/shared/taskKind.ts';
 import { createFixtures, fakeSession, TIME_ZONE, USER_ID } from './fixtures.mjs';
 
 const API_PREFIX = '/functions/v1/api/v1';
@@ -284,6 +285,11 @@ export function createMockApi() {
   }
 
   function handleTasks(method, parts, params, body) {
+    const classified = task => {
+      if (params.get('include_kind') !== 'true') return task;
+      const check = db.taskTags.some(l => l.task_id === task.id && db.tags.some(t => t.id === l.tag_id && isHiddenTag(t.name)));
+      return { ...task, kind: check ? 'check' : 'focus' };
+    };
     const [, key, suffix, extra] = parts;
     if (key === 'reschedule-overdue' && method === 'POST') {
       const start = today().toZonedDateTime({ timeZone: TIME_ZONE }).toInstant();
@@ -309,7 +315,7 @@ export function createMockApi() {
       const items = db.tasks.filter((t) => (state === 'open' ? !t.completed_at : state === 'completed' ? !!t.completed_at : true))
         .filter((t) => !project || t.project_id === project)
         .filter((t) => parent === null || (parent === 'root' ? !t.parent_task_id : t.parent_task_id === parent))
-        .sort(byPosition);
+        .sort(byPosition).map(classified);
       return ok(page(items, params));
     }
     if (parts.length === 1 && method === 'POST') {
@@ -322,13 +328,22 @@ export function createMockApi() {
         duration_minutes: null, completed_at: null, ...body,
       };
       task.recurrence_anchor_at = task.recurrence_rule ? task.due_at : null;
+      if (body?.kind === 'check') {
+        let tag = db.tags.find(t => isHiddenTag(t.name));
+        if (!tag) {
+          tag = { id: randomUUID(), user_id: USER_ID, name: CHECK_ONLY_TAG, created_at: now };
+          db.tags.push(tag);
+        }
+        db.taskTags.push({ user_id: USER_ID, task_id: task.id, tag_id: tag.id });
+      }
+      delete task.kind;
       db.tasks.push(task);
-      return ok(task, 201);
+      return ok(body?.kind ? { ...task, kind: body.kind } : task, 201);
     }
     const task = db.tasks.find((t) => t.id === key);
     if (!task) return notFoundItem();
     if (parts.length === 2) {
-      if (method === 'GET') return ok(task);
+      if (method === 'GET') return ok(classified(task));
       if (method === 'PATCH') {
         const { preserve_recurrence: preserve, expected_due_at: _expected, ...patch } = body ?? {};
         if (preserve) Object.assign(task, { due_at: patch.due_at, occurrence_at: task.occurrence_at ?? task.due_at });

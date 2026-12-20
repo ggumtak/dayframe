@@ -4,10 +4,13 @@ import { test } from 'node:test';
 import { Temporal } from '@js-temporal/polyfill';
 
 import type { Task } from '../../lib/shared';
+import { dayAppointments } from '../taskRun/appointments.ts';
+import { runSteps } from '../taskRun/model.ts';
+import { kindCopy } from './taskKindCopy.ts';
 import { nextTasks, taskWindow, todayChain } from './nextTask.ts';
 import {
   buildShareText, createTodayReuser, dayProgress, dayQuickAddDefaults, deriveToday, filterTasksByTimeSlot, groupByPriority, groupByProject,
-  groupByTimeOfDay, INBOX_GROUP, partitionDailyFocus, planAutoTimeSlots, splitToday, taskTimeBucket,
+  groupByTimeOfDay, INBOX_GROUP, overdueMoveCount, partitionDailyFocus, planAutoTimeSlots, splitToday, taskTimeBucket,
   timeSlotCounts, timeSlotQuickAddPrefill, todayBadge, tomorrowChoices,
 } from './todayList.ts';
 
@@ -384,4 +387,23 @@ test('badge changes at the actual start and end, with no recommendation for a ge
   assert.equal(todayBadge(task, start + 45 * 60000, false), null);
   assert.equal(todayBadge(makeTask('b'), 570, true)?.label, '추천');
   assert.equal(todayBadge(makeTask('b'), 570, false), null);
+});
+
+test('visible appointment child shares Today parent eligibility, focus queue stays root only', () => {
+  const due_at = new Date(nowMs + 1000).toISOString();
+  const child = makeTask('child', { parent_task_id: 'parent', due_at });
+  const select = (parent: Task) => dayAppointments([child, parent], new Set(['child']), nowMs, nowMs + 2000, nowMs, 0);
+  assert.equal(select(makeTask('parent'))[0].id, child.id);
+  assert.deepEqual(select(makeTask('parent', { due_at })), []);
+  assert.deepEqual(runSteps([child]), []);
+});
+
+test('overdue move count includes appointments and nested rows, separate from visible row count', () => {
+  const past = { due_at: new Date(nowMs - 86400000).toISOString() };
+  const tasks = [makeTask('work', past), makeTask('appointment', past)];
+  const checks = new Set(['appointment']);
+  const count = overdueMoveCount(tasks, checks, nowMs, 0);
+  assert.deepEqual(count, { total: 2, appointments: 1 });
+  assert.match(kindCopy.moveAll(count.total, count.appointments), /약속.*1개.*2개/);
+  assert.equal(overdueMoveCount([...tasks, makeTask('child', { ...past, parent_task_id: 'work' })], checks, nowMs, 0).total, 3);
 });

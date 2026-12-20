@@ -1,3 +1,4 @@
+import { sameInstant } from '@/lib/dates';
 import { useMinute } from '@/lib/clock';
 import { claimedAccountId, queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
@@ -70,7 +71,7 @@ export function TaskRunBar({ rows, showOrder }: { rows: readonly Task[]; showOrd
   );
   const alert = run.appointment;
   const item = alert && byId.get(alert.id);
-  if (alert && (isPaused || !run.session) && item && checks.has(item.id) && !item.all_day && item.due_at === alert.due) {
+  if (alert && (isPaused || !run.session) && item && checks.has(item.id) && !item.all_day && sameInstant(item.due_at, alert.due)) {
     const late = Math.floor(minute - Date.parse(alert.due) / 60000);
     const valid = () => !pending && taskRun.get() === run && claimedAccountId() === run.owner;
     return (
@@ -80,8 +81,9 @@ export function TaskRunBar({ rows, showOrder }: { rows: readonly Task[]; showOrd
         <View style={styles.actions}>
           <RunAction icon="check" label={kindCopy.complete} a11y={kindCopy.complete} onPress={() => {
             const live = queryClient.getQueryData<Task[]>(keys.tasks)?.find(t => t.id === alert.id);
-            if (valid() && live && !live.completed_at && !live.all_day && live.due_at === alert.due
-              && liveKinds().checks.has(live.id)) complete(live);
+            const kinds = liveKinds();
+            if (valid() && kinds.ready && live && !live.completed_at && !live.all_day && sameInstant(live.due_at, alert.due)
+              && kinds.checks.has(live.id)) complete(live);
           }} />
           <RunAction icon="play" label={kindCopy.resume} a11y={kindCopy.resume} accent onPress={() => {
             if (!valid()) return;

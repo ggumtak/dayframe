@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import type { Capture } from './capture';
 import type { Task } from '@/lib/shared';
 
 import { adjustCalendar, snapshotTasks, type WidgetSnapshot } from './items';
@@ -9,8 +10,7 @@ export const PENDING_ADDS_KEY = 'dayframe-widget-pending-adds';
 const empty: WidgetSnapshot = { signedIn: false, tasks: [] };
 
 /** A widget quick add the server has not taken yet, kept until it does (retried by retryPendingQuickAdds). */
-export interface PendingQuickAdd {
-  taskKind?: 'focus' | 'check';
+export interface PendingQuickAdd extends Capture {
   /** The task id, the same on every try, so a try that did reach the server is not added twice. */
   id: string;
   text: string;
@@ -22,7 +22,7 @@ export interface PendingQuickAdd {
 
 let pendingAddsQueue: Promise<unknown> = Promise.resolve();
 
-export function changePendingAdds(change: (items: PendingQuickAdd[]) => PendingQuickAdd[]): Promise<void> {
+export function changePendingAdds(change: (items: PendingQuickAdd[]) => PendingQuickAdd[], strict = false): Promise<void> {
   const run = pendingAddsQueue.then(async () => {
     let items: PendingQuickAdd[] = [];
     try {
@@ -32,7 +32,8 @@ export function changePendingAdds(change: (items: PendingQuickAdd[]) => PendingQ
         items = parsed.filter((item): item is PendingQuickAdd => !!item && typeof item.id === 'string'
           && typeof item.text === 'string' && typeof item.defaultDate === 'string' && typeof item.at === 'string');
       }
-    } catch {
+    } catch (error) {
+      if (strict) throw error;
       // A malformed list is dropped.
     }
     const next = change(items);
@@ -40,7 +41,7 @@ export function changePendingAdds(change: (items: PendingQuickAdd[]) => PendingQ
     else await AsyncStorage.removeItem(PENDING_ADDS_KEY);
   });
   pendingAddsQueue = run.catch(() => {});
-  return run.catch(() => {});
+  return strict ? run : run.catch(() => {});
 }
 
 export async function readPendingAdds(): Promise<PendingQuickAdd[]> {

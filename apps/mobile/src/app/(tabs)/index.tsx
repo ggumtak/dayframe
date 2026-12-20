@@ -1,4 +1,5 @@
 import { CheckOnlyCard } from '@/features/tasks/CheckOnlyCard';
+import { kindCopy } from '@/features/tasks/taskKindCopy';
 import { useTaskKinds } from '@/features/tasks/useTaskKinds';
 import { useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -60,7 +61,7 @@ import { TodayGroups } from '@/features/tasks/TodayGroups';
 import {
   buildShareText, buildTodayGroups, createTodayReuser, dayQuickAddDefaults, dayWord, filterTasksByTimeSlot, groupByPriority,
   partitionDailyFocus, splitToday, todayBadge, timeSlotCounts, tomorrowChoices, type TodayGrouping,
-  type TodayTimeSlot,
+  type TodayTimeSlot, overdueMoveCount,
 } from '@/features/tasks/todayList';
 import { weekDays } from '@/features/tasks/weekNav';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
@@ -572,12 +573,14 @@ export default function Today() {
     setRefreshing(false);
   }, [refetch]);
 
+  const moveCount = useMemo(() => overdue.length ? overdueMoveCount(tasks, checks, dayRefMs, prefs.dayStartHour)
+    : { total: 0, appointments: 0 }, [tasks, checks, dayRefMs, prefs.dayStartHour, overdue.length]);
   const moveOverdue = useCallback(() => {
     if (!overdue.length) return;
     haptic.success();
     const undo = flow.moveOverdueToday(overdue);
-    showToast(`기한 지난 할 일 ${overdue.length}개를 오늘로 옮겼습니다.`, { actionLabel: '실행 취소', onAction: undo });
-  }, [flow, overdue]);
+    showToast(kindCopy.moved(moveCount.total), { actionLabel: '실행 취소', onAction: undo });
+  }, [flow, overdue, moveCount.total]);
 
   const deferRemainingToTomorrow = useCallback((targets: readonly Task[]) => {
     if (!targets.length) return;
@@ -773,7 +776,8 @@ export default function Today() {
     mainView === 'list' ? (
       <SectionCard style={listCardStyle}
         header={(
-          <OverdueBar count={slotOverdue.length} open={selecting || overdueOpen}
+          <OverdueBar count={slotOverdue.length} moveText={kindCopy.moveAll(moveCount.total, moveCount.appointments)}
+            open={selecting || overdueOpen}
             onToggle={selecting ? undefined : togglePast}
             onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue} />
         )}>

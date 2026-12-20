@@ -189,12 +189,14 @@ function context(config: SupabaseConfig, { userId, personal }: { userId: string;
     },
     async all<T>(path: string, limit = 2000) {
       const items: T[] = [];
-      for (let offset: number | null = 0; offset !== null && items.length < limit;) {
+      const complete = path === "tags" || path.includes("include_kind=true");
+      for (let offset: number | null = 0; offset !== null && (complete || items.length < limit);) {
         const page: Page<T> = await self.call("GET", path + (path.includes("?") ? "&" : "?") + "limit=100&offset=" + offset);
         items.push(...page.items);
-        if (page.nextOffset !== null && (!Number.isSafeInteger(page.nextOffset) || page.nextOffset <= offset)) {
+        if (page.nextOffset !== null && (!Number.isSafeInteger(page.nextOffset) || !page.items.length || page.nextOffset !== items.length)) {
           throw new ToolFailure("Invalid page offset");
         }
+        if (complete && page.nextOffset !== null && items.length >= 250000) throw new ToolFailure("Collection too large");
         offset = page.nextOffset;
       }
       return items;
@@ -308,7 +310,7 @@ async function names(api: Context) {
 function describe(task: Task, project: string | null, tags: string[]) {
   return {
     id: task.id, title: task.title, due: localDue(task), status: dueStatus(task), repeats: task.recurrence_rule, priority: "p" + task.priority,
-    project, kind: tags.some(isHiddenTag) ? "check" : "focus", tags: tags.filter(name => name && !isHiddenTag(name)),
+    project, kind: task.kind ?? (tags.some(isHiddenTag) ? "check" : "focus"), tags: tags.filter(name => name && !isHiddenTag(name)),
     ...(task.recurrence_mode === "completion" ? { recurrence_mode: "completion" } : {}),
     ...(task.duration_minutes ? { duration_minutes: task.duration_minutes } : {}),
     ...(task.notes ? { notes: task.notes } : {}), ...(task.parent_task_id ? { parent_task_id: task.parent_task_id } : {}),
@@ -793,11 +795,12 @@ export const tools: Tool[] = [
       if (!["today", "overdue", "upcoming", "inbox", "all"].includes(view as string)) {
         throw new ToolFailure("view must be today, overdue, upcoming, inbox or all");
       }
-      const [tasks, lookup] = await Promise.all([api.all<Task>("tasks?state=open"), names(api)]);
+      const [tasks, lookup] = await Promise.all([api.all<Task>("tasks?state=open&include_kind=true"), names(api)]);
       const wanted = typeof args.project === "string" ? lookup.projects.find((item) => sameName(item.name, args.project as string))?.id ?? "none" : null;
       const kind = taskKind(args.kind);
       const selected = tasks.filter((task) => {
-        if (kind && lookup.tagsOf(task.id).some(isHiddenTag) !== (kind === "check")) return false;
+        if (!taskKind(task.kind)) throw new ToolFailure("Task kind unavailable");
+        if (kind && task.kind !== kind) return false;
         const status = dueStatus(task);
         if (wanted !== null && task.project_id !== wanted) return false;
         if (view === "today") return status === "today" || status === "overdue";
@@ -841,7 +844,7 @@ export const tools: Tool[] = [
       const siblings = (await api.all<Task>("tasks?state=open&parent_task_id=" + (parent ?? "root")))
         .filter((task) => parent || task.project_id === (project?.id ?? null));
       const created = await api.call<Task>("POST", "tasks", {
-        title: parsed.title, priority: parsed.priority, timezone,
+        id: crypto.randomUUID(), kind, title: parsed.title, priority: parsed.priority, timezone,
         position: siblings.reduce((max, task) => Math.max(max, task.position), 0) + 1024,
         ...(parsed.due_at ? { due_at: parsed.due_at, all_day: parsed.all_day } : {}),
         ...(parsed.recurrence_rule ? { recurrence_rule: parsed.recurrence_rule, recurrence_mode: parsed.recurrence_mode } : {}),
@@ -852,10 +855,6 @@ export const tools: Tool[] = [
       });
       const attached: string[] = [];
       try {
-        if (kind === "check") {
-          await writeTaskKind(api, created.id, kind);
-          attached.push(CHECK_ONLY_TAG);
-        }
         const tags = parsed.tags.length ? await api.all<Tag>("tags") : [];
         for (const name of parsed.tags) {
           const tag = tags.find((item) => sameName(item.name, name)) ?? await api.call<Tag>("POST", "tags", { name });
@@ -884,7 +883,8 @@ export const tools: Tool[] = [
     async run(api, args) {
       const id = identifier(args.task_id, "task_id");
       // Looked up first so a wrong ID fails before a project is created for it.
-      const current = await api.call<Task>("GET", "tasks/" + id);
+      const current = await api.call<Task>("GET", "tasks/" + id + "?include_kind=true");
+      if (!taskKind(current.kind)) throw new ToolFailure("Task kind unavailable");
       const patch: Json = {};
       if (args.title !== undefined) patch.title = text(args.title, "title", 500);
       if (typeof args.notes === "string") patch.notes = args.notes.trim() ? args.notes.slice(0, 10000) : null;
@@ -935,7 +935,7 @@ export const tools: Tool[] = [
       }
       for (const tag of dropping) await api.call("DELETE", "tasks/" + id + "/tags/" + tag.id);
       const lookup = await names(api);
-      return { updated: describe(task, lookup.project(task.project_id), lookup.tagsOf(task.id)) };
+      return { updated: describe({ ...task, kind: kind ?? current.kind }, lookup.project(task.project_id), lookup.tagsOf(task.id)) };
     },
   },
   {

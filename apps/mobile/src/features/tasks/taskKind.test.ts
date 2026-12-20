@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { ApiFailure, MutationAbortedError } from '../../lib/apiErrors.ts';
 import { rejectedLine } from '../../data/quickBatch.ts';
-import { attachCheck, CHECK_ONLY_TAG, pendingKind, projectKinds, resolveTag } from './taskKind.ts';
+import { attachCheck, CHECK_ONLY_TAG, pendingKind, projectKinds, readKinds, resolveTag } from './taskKind.ts';
 
 const tag = { id: 'server', name: CHECK_ONLY_TAG, user_id: 'me', created_at: 'now' };
 const link = { user_id: 'me', task_id: 't', tag_id: tag.id };
@@ -12,6 +12,7 @@ test('persisted offline creation and the last pending kind win before any real l
   const queued = JSON.parse(JSON.stringify({ id: 't', taskKind: 'check', tagNames: [CHECK_ONLY_TAG, 'shop'] }));
   const pending = [pendingKind('create', queued)];
   assert.ok(projectKinds([], [], pending).checks.has('t'));
+  assert.equal(pendingKind('create', { ...queued, created: true }), undefined);
   pending.push(pendingKind('kind', { taskId: 't', kind: 'focus' }));
   assert.ok(!projectKinds([tag], [link], pending).checks.has('t'));
   pending.push(pendingKind('kind', { taskId: 't', kind: 'check' }));
@@ -43,4 +44,24 @@ test('logout during resolution or attachment cannot publish an old link, repair 
   current = true;
   await assert.rejects(attachCheck('t', ensure, async () => { throw new ApiFailure(400, 'INVALID_INPUT', ''); }, check), ApiFailure);
   assert.equal(await attachCheck('t', ensure, async id => assert.equal(id, 't'), check), 'server');
+});
+
+test('joined check beats an older empty link snapshot and a missing kind blocks copying and starts', () => {
+  const old = Array.from({ length: 5000 }, (_, i) => ({ ...link, task_id: 'old' + i }));
+  const snapshot = projectKinds([tag], old, [], [{ id: 't', kind: 'check' }]);
+  assert.equal(readKinds(snapshot)?.('t'), 'check');
+  for (const unknown of [projectKinds([tag], old, [], [{ id: 't' }]), projectKinds(undefined, [link], []),
+    projectKinds([tag], undefined, [])]) {
+    assert.equal(unknown.ready, false);
+    assert.equal(readKinds(unknown), null);
+  }
+});
+
+test('one unknown child blocks the entire subtree even with a classified parent', () => {
+  const parent = { id: 'parent', kind: 'focus' as const };
+  const child = { id: 'child' };
+  assert.equal(readKinds(projectKinds([], [], [], [parent, child])), null);
+  const ready = readKinds(projectKinds([], [], [{ taskId: child.id, kind: 'check' }], [parent, child]));
+  assert.equal(ready?.(child.id), 'check');
+  assert.equal(ready?.(parent.id), 'focus');
 });

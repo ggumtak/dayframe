@@ -365,6 +365,7 @@ export function useTaskFlow() {
 
   const duplicate = useCallback((task: Task, options: { openSubtasks?: Task[]; completedSubtasks?: Task[]; tagNames?: string[] } = {}) => {
     const kindOf = kindReader();
+    if (!kindOf) return;
     const allOpen = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const siblings = allOpen.filter((item) => (task.parent_task_id
       ? item.parent_task_id === task.parent_task_id

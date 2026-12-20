@@ -32,12 +32,13 @@ export function usePromoteSubtask() {
   const { byId } = useTaskIndex();
   const reminderOverrides = useReminderOverrides();
   return useCallback((task: Task) => {
+    const kindOf = kindReader();
+    if (!kindOf) return false;
     haptic.success();
     const open = queryClient.getQueryData<Task[]>(keys.tasks) ?? [];
     const completed = queryClient.getQueryData<Task[]>(keys.completedTasks) ?? [];
     const completedParent = completed.find((item) => item.id === task.parent_task_id);
     const owner = (task.parent_task_id ? byId.get(task.parent_task_id) : undefined) ?? completedParent;
-    const kindOf = kindReader();
     const input = promotedSubtaskInput(task, owner, rootSiblingsIn(open, owner?.project_id ?? null));
     const copyId = actions.create({ input, taskKind: kindOf(task.id), tagNames: tagNames.get(task.id) });
 
@@ -156,6 +157,7 @@ export function usePromoteSubtask() {
         });
       },
     });
+    return true;
   }, [actions, tagNames, byId, reminderOverrides.tasks]);
 }
 

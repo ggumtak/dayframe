@@ -1,6 +1,6 @@
 import { onlineManager } from '@tanstack/react-query';
 
-import { claimedAccountId, invalidateAppQueries } from '@/data/client';
+import { claimedAccountId, invalidateAppQueries, queryClient } from '@/data/client';
 import { exportWishes, importWishes } from '@/features/bucket/bucket';
 import { countRewrites, parseRewriteMap } from '@/features/diary/rewrite';
 import { appInfo } from '@/features/diagnostics/appInfo';
@@ -32,7 +32,7 @@ import type { HabitLog } from '@/lib/shared';
 import { mergeDevice } from './device';
 import { type BackupFile, type BackupServerData, buildBackup, isDeviceStoreKey } from './format';
 import { clearPendingRestore, mergeSnapshots, offlineSnapshot, pendingRestore, stageOffline } from './offline';
-import { additions, assertOwner, countRows } from './offlineData';
+import { additions, applyKindMetadata, assertOwner, countRows } from './offlineData';
 import { insertMissing } from './serverRestore';
 import { pickFile, saveFile } from './streamIO';
 
@@ -94,7 +94,9 @@ export async function exportBackup(owner: string) {
   const [device, list] = await Promise.all([deviceData(owner), exportWishes(owner)]);
   checkAccount(owner);
   const partial = !remote;
-  const backup = buildBackup(remote ? mergeSnapshots(remote, cached) : cached, device, appInfo(), new Date(), {
+  const snapshot = remote ? mergeSnapshots(remote, cached) : cached;
+  if (remote) applyKindMetadata(queryClient, owner, snapshot);
+  const backup = buildBackup(snapshot, device, appInfo(), new Date(), {
     owner, bucket: list.wishes, deletedIds: list.deletedIds, partial,
   });
   return { ...await saveFile(backup, () => checkAccount(owner)), partial };

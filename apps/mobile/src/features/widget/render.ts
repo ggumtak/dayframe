@@ -1,4 +1,6 @@
-import { attachCheck, inferTaskKind, isHiddenTag, resolveTag, visibleTags } from '@/features/tasks/taskKind';
+import { captureTask, repairCheck, repairNotice } from './capture';
+import { MutationAbortedError } from '@/lib/apiErrors';
+import { isHiddenTag } from '@/features/tasks/taskKind';
 import { kindCopy } from '@/features/tasks/taskKindCopy';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { recordStorage } from '@/features/sync/storage';
@@ -162,7 +164,7 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
       });
     }
     case WIDGETS.quickAdd:
-      return quickAddWidget({ accent, focusMinutes: prefs.focusPrimaryMinutes, notice });
+      return quickAddWidget({ accent, focusMinutes: prefs.focusPrimaryMinutes, notice, repairId: snapshot.repairs?.[0]?.id });
     case WIDGETS.calendar: {
       const offset = snapshot.calendarOffset ?? 0;
       const grid = calendarGrid(now, zone, offset, snapshot.calendar ?? {}, dayStartHour, startOfWeek);
@@ -214,7 +216,7 @@ let queue: Promise<unknown> = Promise.resolve();
 
 function update(change: (snapshot: WidgetSnapshot) => WidgetSnapshot | Promise<WidgetSnapshot>): Promise<WidgetSnapshot> {
   const run = queue.then(async () => {
-    const next = await change(await readSnapshot());
+    const next = repairNotice(await change(await readSnapshot()));
     await writeSnapshot(next);
     await redrawWidgets(next);
     return next;
@@ -253,6 +255,7 @@ export async function saveWidget(
     calendar: extra.calendar ?? previous.calendar,
     calendarOffset: previous.calendarOffset,
     calendarSelectedDate: previous.calendarSelectedDate,
+    repairs: previous.repairs,
   } : { signedIn: false, tasks: [] }));
 }
 
@@ -681,8 +684,9 @@ async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPr
     priority: Number.isFinite(rawPriority) ? rawPriority : null,
     at: new Date().toISOString(),
   };
+  await changePendingAdds(items => [...items, item], true);
   const outcome = await addQuickTask(item, prefs, true);
-  if (outcome === 'retry') await changePendingAdds((items) => [...items.filter((other) => other.id !== item.id), item]);
+  if (outcome === 'done' || outcome === 'dropped') await changePendingAdds(items => items.filter(other => other.id !== item.id));
 }
 
 let retryingAdds: Promise<void> | null = null;
@@ -697,8 +701,9 @@ export function retryPendingQuickAdds(): Promise<void> {
       const settled = new Set<string>();
       for (const item of items) {
         if (!item || typeof item.id !== 'string') continue;
-        // An entry that cannot even be read back (a broken `at`) is dropped rather than retried forever.
-        const outcome = await addQuickTask(item, prefs, false).catch(() => 'dropped' as const);
+        if (!Number.isFinite(Date.parse(item.at))) { settled.add(item.id); continue; }
+        const outcome = await addQuickTask(item, prefs, false).catch(() => 'retry' as const);
+        if (outcome === 'tags') continue;
         if (outcome !== 'retry') settled.add(item.id);
         // Still offline: the rest would fail the same way.
         else break;
@@ -715,7 +720,7 @@ export function retryPendingQuickAdds(): Promise<void> {
  * Creates one quick-add task. A first try (`fresh`) shows the task in the widget at once and takes it back if
  * the server does not accept it; 'retry' means it should be kept and sent again later.
  */
-async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fresh: boolean): Promise<'done' | 'retry' | 'dropped'> {
+async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fresh: boolean): Promise<'done' | 'retry' | 'tags' | 'dropped'> {
   const { id, text: rawText, defaultDate } = item;
   const account = () => AsyncStorage.getItem('dayframe-account');
   const owner = await account();
@@ -779,43 +784,29 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
   }
 
   let created: Task;
-  let matchedProject: { id: string; name: string } | undefined;
   try {
-    if (parsed?.project) {
-      const projects = await api.projects().catch(() => []);
-      matchedProject = projects.find((project) => project.name.toLowerCase() === parsed!.project!.toLowerCase());
-    }
-    if (!item.taskKind) {
-      const meta = matchedProject ? await recordStorage.getItem('dayframe-project-meta-v1') : null;
-      let listDefault = false;
-      try { listDefault = !!matchedProject && !!meta && JSON.parse(meta)?.[matchedProject.id]?.checkOnlyDefault === true; }
-      catch { /* Unreadable list settings have no default. */ }
-      item.taskKind = inferTaskKind({ listDefault, timed: !!schedule.due_at && !schedule.all_day,
-        durationMinutes: parsed?.duration_minutes ?? null });
-    }
-    if (owner !== await account()) return 'dropped';
-    created = await api.createTask({
-      id,
-      title,
-      priority,
-      timezone: zone,
+    created = await captureTask(item, {
+      title, priority, timezone: zone,
       ...(schedule.due_at ? { due_at: schedule.due_at, all_day: schedule.all_day } : {}),
       ...(parsed?.recurrence_rule ? { recurrence_rule: parsed.recurrence_rule, recurrence_mode: parsed.recurrence_mode } : {}),
       ...(parsed?.recurrence_local_time ? { recurrence_local_time: parsed.recurrence_local_time } : {}),
       ...(parsed?.duration_minutes ? { duration_minutes: parsed.duration_minutes } : {}),
-      ...(matchedProject ? { project_id: matchedProject.id } : {}),
+    }, parsed?.project ?? null, parsed?.tags ?? [], api, () => recordStorage.getItem('dayframe-project-meta-v1'),
+    async () => !!owner && owner === await account(),
+    () => changePendingAdds(items => items.map(other => other.id === id ? item : other), true),
+    async repair => {
+      await update(current => ({ ...current, repairs: [...(current.repairs ?? []).filter(r => r.id !== id), repair] }));
     });
   } catch (error) {
-    // A conflict on this id means an earlier try did reach the server.
-    if (!fresh && error instanceof ApiFailure && error.status === 409) {
-      if (item.taskKind === 'check') {
-        const result = await attachWidgetKind();
-        if (result === 'retry') return result;
-      }
-      externalChange();
-      return 'done';
-    }
+    if (error instanceof MutationAbortedError) return 'dropped';
     const again = retryable(error);
+    if (item.created) {
+      if (owner !== await account()) return 'dropped';
+      // A link failure is never a reason to undo the created task or lose the remaining tags.
+      await update(current => ({ ...current, notice: kindCopy.tagsPending }));
+      externalChange();
+      return again ? 'retry' : 'tags';
+    }
     if (fresh) {
       await update((current) => ({
         ...current,
@@ -827,33 +818,12 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
     return again ? 'retry' : 'dropped';
   }
 
-  async function attachWidgetKind() {
-    try {
-      if (owner !== await account()) return 'dropped';
-      const tags = await api.tags();
-      if (owner !== await account()) return 'dropped';
-      await attachCheck(id, async name => tags.find(tag => isHiddenTag(tag.name)) ?? resolveTag(name, api, () => true),
-        async (taskId, tagId) => { if (owner === await account()) await api.attachTag(taskId, tagId); }, () => true);
-    } catch (error) {
-      if (retryable(error)) return 'retry';
-      await update(current => ({ ...current, notice: kindCopy.repair(title) }));
-    }
-    return 'done';
-  }
-  if (item.taskKind === 'check' && await attachWidgetKind() === 'retry') return 'retry';
   if (owner !== await account()) return 'dropped';
-  if (parsed?.tags?.length) {
-    const existingTags = await api.tags().catch(() => []);
-    const tagMap = new Map(visibleTags(existingTags).map((tag) => [tag.name.toLowerCase(), tag.id]));
-    await Promise.allSettled(parsed.tags.map((name) => {
-      const tagId = tagMap.get(name.toLowerCase());
-      return tagId ? api.attachTag(created.id, tagId) : Promise.resolve();
-    }));
-  }
+  const matchedProject = item.project;
   await update((current) => {
     const nextSnapshot = withTask(current, id, created);
     return matchedProject
-      ? { ...nextSnapshot, tasks: nextSnapshot.tasks.map((task) => (task.id === created.id ? { ...task, projectName: matchedProject!.name } : task)) }
+      ? { ...nextSnapshot, tasks: nextSnapshot.tasks.map((task) => (task.id === created.id ? { ...task, projectName: matchedProject.name } : task)) }
       : nextSnapshot;
   });
   externalChange();
@@ -1132,6 +1102,19 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
       await extendFocus(String(data.id ?? ''), Number(data.addSeconds) || 300);
     } else if (clickAction === ACTIONS.completeFocus) {
       await completeFocus(String(data.id ?? ''), prefs);
+    } else if (clickAction === ACTIONS.repairKind) {
+      const id = String(data.id ?? '');
+      const owner = await AsyncStorage.getItem('dayframe-account');
+      const guard = async () => {
+        if (!owner || owner !== await AsyncStorage.getItem('dayframe-account')) throw new MutationAbortedError();
+      };
+      if (owner && (await readSnapshot()).repairs?.some(r => r.id === id)) {
+        try {
+          await repairCheck(api, id, guard);
+          await update(current => ({ ...current, notice: null, repairs: current.repairs?.filter(r => r.id !== id) }));
+          externalChange();
+        } catch { /* Preserve the explicit repair action until the link is confirmed. */ }
+      }
     } else if (clickAction === ACTIONS.quickAdd) {
       await quickAddTask(data, prefs);
     } else if (clickAction === ACTIONS.quickAddHabit) {

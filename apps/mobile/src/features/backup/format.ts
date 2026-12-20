@@ -1,3 +1,4 @@
+import { isHiddenTag } from '../tasks/taskKind.ts';
 import { ApiFailure, isUnreachable } from '../../lib/apiErrors.ts';
 import type {
   CompleteTaskInput, FocusSession, Habit, HabitLog, HabitLogInput, Project, Section, Tag, Task, TaskCompletion, TaskInput,
@@ -17,7 +18,8 @@ export interface BackupServerData {
   projects: Project[];
   sections: Section[];
   tags: Tag[];
-  /** Open and completed. */
+  /** Open and completed. An optional kind on each ID carries checks without a real tag yet.
+   * Older v2 readers project away this extra metadata. Keep rows individually streamable. */
   tasks: Task[];
   task_tags: TaskTag[];
   task_completions: TaskCompletion[];
@@ -176,11 +178,16 @@ export function planRestore(backup: BackupServerData, server: ServerSnapshot): R
   const tags = matchByIdOrName(backup.tags, server.tags);
 
   const serverTaskIds = new Set(server.tasks.map((task) => task.id));
-  const tasks = parentsFirst(backup.tasks.filter((task) => !serverTaskIds.has(task.id)));
+  // A hidden link is an initial value for a new ID only. Never upload it independently:
+  // a retry after an interrupted batch must preserve any intervening destination edit.
+  const reserved = new Set([...backup.tags, ...server.tags].filter(t => isHiddenTag(t.name)).map(t => t.id));
+  const checks = new Set(backup.task_tags.filter(l => reserved.has(l.tag_id)).map(l => l.task_id));
+  const tasks = parentsFirst(backup.tasks.filter(task => !serverTaskIds.has(task.id))
+    .map(task => checks.has(task.id) ? { ...task, kind: 'check' as const } : task));
   const knownTasks = new Set([...serverTaskIds, ...tasks.map((task) => task.id)]);
   const knownTags = new Set([...backup.tags, ...server.tags].map((tag) => tag.id));
   const linked = new Set(server.task_tags.map((link) => link.task_id + ':' + link.tag_id));
-  const taskTags = backup.task_tags.filter((link) => knownTasks.has(link.task_id) && knownTags.has(link.tag_id)
+  const taskTags = backup.task_tags.filter((link) => !reserved.has(link.tag_id) && knownTasks.has(link.task_id) && knownTags.has(link.tag_id)
     && !linked.has(link.task_id + ':' + (tags.ids.get(link.tag_id) ?? link.tag_id)));
 
   const serverHabitIds = new Set(server.habits.map((habit) => habit.id));

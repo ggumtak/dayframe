@@ -1,3 +1,5 @@
+import { Temporal } from '@js-temporal/polyfill';
+
 import type { FocusSession, Task } from '../../lib/shared.ts';
 
 export type Step = { id: string; due: string };
@@ -6,8 +8,22 @@ export type TaskRun = {
   /** Only this session belongs to the run. Null means waiting for the owner or finished. */
   session: string | null;
   pausedAlerts?: string[];
+  observed?: { session: string; keys: string[] };
   appointment?: Step;
 };
+
+export const occurrence = ({ id, due }: Step) => id + '|' + Temporal.Instant.from(due).toString();
+
+function parseKeys(raw: unknown) {
+  if (!Array.isArray(raw)) return null;
+  const result = new Set<string>();
+  for (const key of raw) {
+    if (typeof key !== 'string' || !/^[^|]+\|[^|]+$/.test(key)) return null;
+    const [id, due] = key.split('|');
+    try { result.add(occurrence({ id, due })); } catch { return null; }
+  }
+  return [...result];
+}
 
 export function parseRun(raw: string): TaskRun | null {
   const run = JSON.parse(raw);
@@ -18,9 +34,14 @@ export function parseRun(raw: string): TaskRun | null {
     || !Number.isInteger(run.index) || run.index < 0 || run.index > run.steps.length
     || (run.session !== null && (!text(run.session) || run.index === run.steps.length))) return null;
   if (run.pausedAlerts !== undefined) {
-    if (!Array.isArray(run.pausedAlerts) || run.pausedAlerts.some((key: unknown) =>
-      typeof key !== 'string' || !/^[^|]+\|[^|]+$/.test(key) || !Number.isFinite(Date.parse(key.split('|')[1])))) return null;
-    run.pausedAlerts = [...new Set(run.pausedAlerts)];
+    run.pausedAlerts = parseKeys(run.pausedAlerts);
+    if (!run.pausedAlerts) return null;
+  }
+  if (run.observed !== undefined) {
+    const keys = parseKeys(run.observed?.keys);
+    if (!keys || !text(run.observed.session)) return null;
+    if (run.observed.session === run.session) run.observed.keys = keys;
+    else delete run.observed;
   }
   if (run.appointment !== undefined && (!text(run.appointment?.id) || !text(run.appointment?.due)
     || !Number.isFinite(Date.parse(run.appointment.due)))) return null;
@@ -46,7 +67,7 @@ export function nextOpen(run: TaskRun, tasks: ReadonlyMap<string, Row>, checks: 
 }
 
 export function advance(run: TaskRun, tasks: ReadonlyMap<string, Row>, checks: ReadonlySet<string> = none) {
-  const { appointment: _appointment, ...rest } = run;
+  const { appointment: _appointment, observed: _observed, ...rest } = run;
   return nextOpen({ ...rest, session: null, index: run.index + 1 }, tasks, checks);
 }
 

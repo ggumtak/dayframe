@@ -57,6 +57,21 @@ export function splitToday(
   dayStartHour = 0,
   dayOffset = 0,
 ): { overdue: Task[]; due: Task[] } {
+  const buckets = todayBuckets(tasks, nowMs, dayStartHour, dayOffset);
+  const overdue: Task[] = [];
+  const due: Task[] = [];
+  for (const task of tasks) {
+    const bucket = buckets.get(task.id);
+    if (!bucket) continue;
+    if (task.parent_task_id && buckets.has(task.parent_task_id)) continue;
+    (bucket === 'overdue' ? overdue : due).push(task);
+  }
+  overdue.sort(compare);
+  due.sort(compare);
+  return { overdue, due };
+}
+
+function todayBuckets(tasks: readonly Task[], nowMs: number, dayStartHour: number, dayOffset: number) {
   const now = Temporal.Instant.fromEpochMilliseconds(nowMs);
   const todayByZone = new Map<string, Temporal.PlainDate>();
   const buckets = new Map<string, 'overdue' | 'today'>();
@@ -76,17 +91,19 @@ export function splitToday(
     if (order < 0 && dayOffset === 0) buckets.set(task.id, 'overdue');
     else if (order === 0) buckets.set(task.id, 'today');
   }
-  const overdue: Task[] = [];
-  const due: Task[] = [];
-  for (const task of tasks) {
-    const bucket = buckets.get(task.id);
-    if (!bucket) continue;
-    if (task.parent_task_id && buckets.has(task.parent_task_id)) continue;
-    (bucket === 'overdue' ? overdue : due).push(task);
+  return buckets;
+}
+
+/** The bulk action also moves nested rows and appointments displayed in the separate card. */
+export function overdueMoveCount(tasks: readonly Task[], checks: ReadonlySet<string>, nowMs: number, dayStartHour: number) {
+  let total = 0;
+  let appointments = 0;
+  for (const [id, bucket] of todayBuckets(tasks, nowMs, dayStartHour, 0)) {
+    if (bucket !== 'overdue') continue;
+    total++;
+    if (checks.has(id)) appointments++;
   }
-  overdue.sort(compare);
-  due.sort(compare);
-  return { overdue, due };
+  return { total, appointments };
 }
 
 export function groupByProject(overdue: readonly Task[], due: readonly Task[], projectIds: readonly string[]): TodayGroup[] {

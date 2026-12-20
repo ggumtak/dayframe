@@ -648,9 +648,9 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   // original is hidden until the undo toast goes).
   const splitOff = () => {
     const latest = flushEdits();
+    if (!promoteSubtask(latest)) return;
     skipSave.current = true;
     onExiting();
-    promoteSubtask(latest);
     safeBack();
   };
 
