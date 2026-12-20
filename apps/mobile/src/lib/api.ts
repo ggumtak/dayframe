@@ -1,3 +1,4 @@
+import type { Resolution, Settlement } from '../../../../packages/shared/meditation';
 import { readHabitHistory } from '../data/habitHistory';
 
 import { ApiFailure } from './apiErrors';
@@ -107,6 +108,11 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
 export function accountRead<T>(owner: string, path: string, query?: Query): Promise<T> {
   if (!owner) throw new ApiFailure(401, 'UNAUTHORIZED', 'Missing account');
   return request<T>(path, { owner, query });
+}
+
+export function settleMeditation(owner: string, body: Settlement) {
+  if (!owner) throw new ApiFailure(401, 'UNAUTHORIZED', 'Missing account');
+  return request<{ result: Resolution }>('/meditations/settle', { owner, method: 'POST', body });
 }
 
 /** PostgREST defaults to a plain INSERT. Never send an upsert preference or an on_conflict query. */

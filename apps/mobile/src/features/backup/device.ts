@@ -1,3 +1,4 @@
+import { meditationKey, readMeditation } from '../meditation/state.ts';
 import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askChatModel.ts';
 import { isModelId } from '../ai/models.ts';
 import { normalizeHabitDays, normalizeWeekdays, parseDayTypeState } from '../dayType/model.ts';
@@ -190,7 +191,7 @@ const lists: Record<string, (v: Json[], raw: string) => unknown[]> = {
 };
 
 export function transferableDeviceKey(key: string): boolean {
-  return key === askChatKey || key === mistakeMemoKey || [plain, preferences, notes, maps, lists].some(group => Object.hasOwn(group, key));
+  return key === meditationKey || key === askChatKey || key === mistakeMemoKey || [plain, preferences, notes, maps, lists].some(group => Object.hasOwn(group, key));
 }
 
 function sanitize(key: string, raw: string): string | null | undefined {
@@ -220,6 +221,10 @@ function sanitize(key: string, raw: string): string | null | undefined {
 export function sanitizeDevice(device: Device): Device {
   const kept: Device = checkedProgramBackup(device);
   for (const [key, raw] of Object.entries(device)) {
+    if (key === meditationKey) {
+      try { kept[key] = JSON.stringify(readMeditation(key, JSON.parse(raw))); } catch { /* Skip newer formats. */ }
+      continue;
+    }
     if (isPlanningKey(key)) {
       kept[key] = JSON.stringify(readPlanning(key, JSON.parse(raw)));
       continue;
@@ -360,7 +365,7 @@ export function mergeDevice(current: Device, incoming: Device): Device {
     }
   }
   for (const [key, raw] of Object.entries(clean)) {
-    if (isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) {
+    if (key === meditationKey || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) {
       if (!Object.hasOwn(current, key)) writes[key] = raw;
       continue;
     }

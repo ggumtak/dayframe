@@ -1,3 +1,4 @@
+import { meditationFields, meditationRecord, rejectMeditationFields } from "./meditation.ts";
 import { areas, type Area, memoChange, personalKey, personalValue, RecordError } from "../../../packages/shared/personalRecords.ts";
 import { DayError, dayKeys, dayTransaction, dayView, equalData, readDayData } from "../../../packages/shared/dayChanges.ts";
 import { Temporal } from "@js-temporal/polyfill";
@@ -574,6 +575,7 @@ export const tools: Tool[] = [
   {
     name: "get_personal_record", title: "개인 기록 읽기", annotations: read,
     description: "Requires personal permission. No date for mistakes (실수노트), insights, bucket, practices or workout_tips (persistent by name). "
+      + "Read meditation_settings for account defaults and binding only. No playback or device files. "
       + "Read planning_settings without a date, or planning_day with optional YYYY-MM-DD (defaults to current logical day). "
       + "planning_bindings (no date) gives the bound morning and evening planning habits, their availability and today's status. "
       + "planning_draft takes optional date (current logical day or tomorrow, default tomorrow) and returns the saved draft, active day types and candidate tasks due that day. "
@@ -584,10 +586,15 @@ export const tools: Tool[] = [
       + "workout_sets takes a UTC month date for regular sets. workout_readiness requires a local date. workout_1rm takes no date. "
       + "For reading (독서), omit date. Returns today's combined pace, monthly goal, active and paused books, this month's finishes and per-record revisions. "
       + "Follow nextOffset with offset. Optional target_books previews a first-month suggestion. Or pass book_id alone for one book.",
-    inputSchema: object({ area: { type: "string", enum: [...areas, ...programAreas, "reading", ...planningAreas, ...personalEditAreas] }, date: line,
+    inputSchema: object({ area: { type: "string", enum: [...areas, ...programAreas, "reading", "meditation_settings", ...planningAreas, ...personalEditAreas] }, date: line,
       program_id: line, block: { type: "integer", minimum: 1, maximum: 3 }, name: line,
       book_id: line, offset: { type: "integer", minimum: 0 }, target_books: { type: "integer", minimum: 1, maximum: 50 } }, ["area"]),
     async run(api, args) {
+      if (args.area === "meditation_settings") {
+        requirePersonal(api);
+        return api.records(db => meditationRecord(db, record, args, false));
+      }
+      rejectMeditationFields(args);
       if (isPlanningArea(args.area)) return planning(api, args, false);
       if (isPersonalEditArea(args.area)) return personal(api, args, false);
       requirePersonal(api);
@@ -1062,6 +1069,7 @@ export const tools: Tool[] = [
   {
     name: "edit_item", title: "목록·섹션·태그·습관 관리", annotations: write,
     description: "Create or rename one project, tag or section (project_id on section creation only). Supply id for rename. For habits, supply id and name, archive true/false, or position (top, bottom, {before: habit_id} or {after: habit_id}, active habits only, personal permission required). Use add_habit for new habits. Supply expected for rename (exact current name) or archive/restore (archived_at from get_day_types, null if active). "
+      + "For meditation_settings use the fresh revision, explicitly requested defaults only, and completion_target only for an explicit task or habit ID or none. No playback. "
       + "Planning requires personal permission and revision from get_personal_record. For planning_settings patch enabled, open_on_boot, quiet_until_done or cutoff_minutes (local minutes after midnight, after day start within 12h). For planning_day supply current logical date and status. No device permissions or direct DND control. "
       + "planning_day status logs the bound morning habit once (count 1, never an increment) and then settles the day. role evening with date and status (no revision) logs only the bound evening habit. "
       + "planning_bindings: revision plus morning_habit_id and/or evening_habit_id (a daily, target-1, every-day habit ID, or null to clear). "
@@ -1073,7 +1081,7 @@ export const tools: Tool[] = [
       + "reorder: date=month and ordered_ids of all active books. add_book: id=newBookId, revision=0, title, optional author, publisher, isbn, initial_page, started_on. "
       + "Other book actions require id and that book's revision. update_book changes supplied fields. Only add/update may set verified total_pages with pages_confirmed=true. "
       + "log: logical date and one of through_page (absolute, also for corrections), pages (additional), percent (known total). finish: date and optional bookmark. Also pause, resume or reopen. Never retry a conflict blindly.",
-    inputSchema: object({ ...readingEditProperties, area: { type: "string", enum: ["projects", "sections", "tags", "habits", "reading", ...planningAreas, ...personalEditAreas] },
+    inputSchema: object({ ...readingEditProperties, ...meditationFields, area: { type: "string", enum: ["projects", "sections", "tags", "habits", "reading", "meditation_settings", ...planningAreas, ...personalEditAreas] },
       revision: { type: "integer", minimum: 0 }, date: line, status: { type: "string", enum: ["done", "skipped"] },
       role: { type: "string", enum: ["morning", "evening"] },
       morning_habit_id: { type: ["string", "null"] }, evening_habit_id: { type: ["string", "null"] },
@@ -1086,6 +1094,11 @@ export const tools: Tool[] = [
     }, ["area"]),
     async run(api, args) {
       const { area, archive } = args;
+      if (area === "meditation_settings") {
+        requirePersonal(api);
+        return api.records(db => meditationRecord(db, record, args, true));
+      }
+      rejectMeditationFields(args);
       if (isPlanningArea(area)) return planning(api, args, true);
       if (isPersonalEditArea(area)) return personal(api, args, true);
       if (area === "reading") {

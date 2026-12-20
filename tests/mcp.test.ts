@@ -1698,3 +1698,19 @@ test("planning roles swap in one call and the pair is validated once", async () 
   assert.match((await call("edit_item", { area, revision: 2, morning_habit_id: m, evening_habit_id: m })).text, /both planning roles/);
   assert.match((await call("edit_item", { area, revision: 2, morning_habit_id: m })).text, /both planning roles/);
 });
+
+test("meditation settings are personal, revisioned, strict and never accept files or unrelated fields", async () => {
+  const area = "meditation_settings";
+  const denied = await backend();
+  assert.match((await denied.call("get_personal_record", { area })).text, /Private records disabled/);
+  assert.equal(denied.calls.length, 0);
+  const { call } = await backend({ personal: true, paged: true });
+  const read = async () => JSON.parse((await call("get_personal_record", { area })).text);
+  assert.equal((await read()).value.duration_minutes, 10);
+  assert.equal((await call("edit_item", { area, revision: 0, duration_minutes: 17 })).isError, false);
+  for (const patch of [{ revision: 0, end_bell: false }, { sound_id: "file" }, { archive: false },
+    { completion_target: { kind: "none", id: "fake" } }, { area: "tasks", sound_volume: 1 }, { end_bell: "false" }]) {
+    assert.equal((await call("edit_item", { area, revision: 1, ...patch })).isError, true);
+  }
+  assert.equal((await read()).value.duration_minutes, 17);
+});

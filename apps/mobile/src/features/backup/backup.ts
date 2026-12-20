@@ -1,3 +1,4 @@
+import { exportMeditation, importMeditation, meditationKey } from '@/features/meditation/state';
 import { onlineManager } from '@tanstack/react-query';
 
 import { claimedAccountId, invalidateAppQueries } from '@/data/client';
@@ -20,7 +21,7 @@ import { exportSkin, importSkin, isSkinKey, skinKey } from '@/features/skin/stat
 import { recordDisk } from '@/features/sync/disk';
 import { diaryKey, recordKeys, rewriteKey } from '@/features/sync/records';
 import {
-  accessGrowth, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
+  accessGrowth, accessMeditation, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
   restoreRecord,
 } from '@/features/sync/storage';
 import { isUnreachable } from '@/lib/apiErrors';
@@ -77,7 +78,7 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
   const reading = exportReading(await accessReading(owner));
   checkAccount(owner);
   return { ...Object.fromEntries(pairs.filter((pair): pair is [string, string] => pair[1] !== null)),
-    ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading };
+    ...exportMeditation(await accessMeditation(owner)), ...growth, ...skin, ...workouts, ...programs, ...planning, ...planningExtras, ...planningDrafts, ...reading };
 }
 
 export async function exportBackup(owner: string) {
@@ -136,6 +137,9 @@ export async function pickBackup(owner: string) {
 async function restoreDevice(owner: string, incoming: BackupFile['device']) {
   const before = await deviceData(owner);
   const writes = Object.entries(mergeDevice(before, incoming));
+  for (const [key, raw] of writes) {
+    if (key === meditationKey) await accessMeditation(owner, book => importMeditation(book, raw));
+  }
   const planning = writes.filter(([key]) => isPlanningKey(key));
   if (planning.length) {
     checkAccount(owner);
@@ -179,7 +183,7 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
     await accessReading(owner, book => reading.reduce((next, [key, raw]) => importReading(next, key, raw), book));
   }
   for (const [key, raw] of writes) {
-    if (isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) continue;
+    if (key === meditationKey || isGrowthKey(key) || isSkinKey(key) || isWorkoutKey(key) || isProgramBackupKey(key) || isPlanningKey(key) || isPlanningExtraKey(key) || isReadingKey(key)) continue;
     checkAccount(owner);
     const expected = before[key] ?? null;
     if (recordKeys.includes(key)) {
