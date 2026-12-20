@@ -1,3 +1,5 @@
+import { blockMeditation } from '@/features/meditation/transport';
+import { isMeditation } from '@/features/meditation/state';
 import { useIsRestoring } from '@tanstack/react-query';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
@@ -616,6 +618,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       if (!sessionDay.equals(day)) continue;
       count += 1;
       seconds += Math.max(0, (Date.parse(session.ended_at) - startedMs) / 1000);
+      if (isMeditation(session.id)) continue;
       if (session.planned_seconds !== STOPWATCH_MAX_SECONDS) {
         const recordedMode = meta.modes[session.id];
         if (recordedMode ? recordedMode === 'pomodoro' : session.planned_seconds === prefs.focusMinutes * 60) {
@@ -827,6 +830,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     sessionId?: string;
     roundsBefore?: number;
   }) => {
+    if (blockMeditation()) return false;
     const useTarget = override && 'target' in override ? (override.target ?? null) : target;
     // Direct starts (Focus tab, suggestions) follow the same task rules as startFor. Habit starts are unchanged.
     if (useTarget?.kind === 'task') {
@@ -1245,6 +1249,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   }, [shouldKeepAwake]);
 
   const startFor = useCallback((options: StartForOptions) => {
+    if (blockMeditation()) return;
     if (options.taskId && (isRoutineRunActive() || habitModalOpen())) {
       showToast(runCopy.routine);
       return;

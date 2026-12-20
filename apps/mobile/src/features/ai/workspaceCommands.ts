@@ -1,3 +1,4 @@
+import { type MeditationContext, parseMeditation, safeMeditation } from '../meditation/assistant.ts';
 import { runCopy, runLabels } from '../taskRun/copy.ts';
 import type { RunPreview } from '../taskRun/model.ts';
 import { resolveTaskFocusLaunch } from '../focus/focusLaunch.ts';
@@ -43,6 +44,7 @@ export const WORKSPACE_KINDS = Object.keys(WORKSPACE_LABELS) as WorkspaceKind[];
 
 interface Named { id: string; name: string }
 export interface Workspace {
+  meditation?: MeditationContext;
   planning?: PlanningContext;
   /** E: planning roles, tomorrow's draft and today's draft. Absent on screens that never built it. */
   planningAssist?: PlanningAssist;
@@ -73,6 +75,7 @@ export type DayOperation = {
   result: ReturnType<typeof changeDays>['results'][number];
 };
 type Operation =
+  | import('../meditation/assistant.ts').MeditationApproval
   | ReadingEdit
   | PlanningOperation
   | ProgramEdit
@@ -230,6 +233,11 @@ export function parseWorkspaceOperation(
       : !run.active ? runCopy.count(run.count) : w.focus.id ? runCopy.skipDetail : runCopy.next;
     return { kind, key: run.key, title: title || runLabels[kind], detail };
   }
+  if ((kind === 'start_focus' && get('focus_mode') === 'meditation') ||
+    (w.meditation?.running && ['pause_focus', 'resume_focus', 'finish_focus'].includes(kind))) {
+    return parseMeditation(kind, id, fields, w);
+  }
+  if (w.meditation?.running && (kind === 'start_run_focus' || kind === 'start_focus')) return null;
   if (kind === 'start_focus') {
     if (w.focus.id || w.focus.rest || !only('focus_mode', 'duration_minutes')) return null;
     const task = w.tasks.find(item => item.id === id);
@@ -373,6 +381,7 @@ export function workspacePrompt(w: Workspace): string {
     origin: ['rewrite', 'bucket', 'growth', 'skin', 'workout', 'reading'].includes(w.origin.screen) ? { screen: w.origin.screen } : w.origin,
     filters: w.filters.map(({ id, name, quickFilters, query, pinned }) => ({ id, name, quickFilters, query, pinned })),
     tabOrder: w.tabs.order, hiddenTabs: w.tabs.hidden,
+    meditation: safeMeditation(w.meditation),
     focus: { ...focus, running: !!id },
     taskRun: w.taskRun && { active: w.taskRun.active, canStart: w.taskRun.canStart, count: w.taskRun.count },
     planning: w.planning,

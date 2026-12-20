@@ -266,6 +266,11 @@ export function usePendingWriteCount(): number {
 
 /** Explicit clears include owner-scoped records. Sign-out passes null after detaching the replica. */
 export async function clearLocalData(eraseAccount: string | null = claimedAccountId()): Promise<void> {
+  const previousOwner = claimedAccountId();
+  const detach = import('../features/meditation/transport').then(async m => {
+    if (previousOwner) await m.detachMeditation(previousOwner, previousOwner === eraseAccount);
+    if (eraseAccount && previousOwner !== eraseAccount) await m.detachMeditation(eraseAccount, true);
+  });
   setClaimedAccount(null);
   const abortedError = new MutationAbortedError();
   const mutations = queryClient.getMutationCache().getAll();
@@ -294,7 +299,9 @@ export async function clearLocalData(eraseAccount: string | null = claimedAccoun
   await queryClient.cancelQueries();
   queryClient.clear();
   await Promise.all([persister.removeClient(), clearPendingQuickAdds(), resetAccountLocalStores(),
+    detach,
     eraseAccount ? Promise.all([
+      AsyncStorage.removeItem('local/meditation-tab/' + eraseAccount),
       eraseGrowth(eraseAccount), eraseMeditation(eraseAccount), erasePlanning(eraseAccount), erasePlanningExtras(eraseAccount), erasePlanningDrafts(eraseAccount),
       eraseReading(eraseAccount), eraseSkin(eraseAccount), eraseWorkouts(eraseAccount),
       import('../features/planning/native').then(m => m.detachPlanning(eraseAccount, true)),

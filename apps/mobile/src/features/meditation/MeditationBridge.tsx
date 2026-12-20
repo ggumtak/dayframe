@@ -1,0 +1,132 @@
+import { onlineManager, useIsRestoring } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { AppState } from 'react-native';
+
+import { claimedAccountId, queryClient } from '@/data/client';
+import { keys } from '@/data/keys';
+import { useSession } from '@/data/session';
+import { dayTypes } from '@/features/dayType/store';
+import { useFocusStatus } from '@/features/focus/runtime';
+import { restStore } from '@/features/focus/rest';
+import { useHabitMetaHydrated } from '@/features/habits/habitMeta';
+import { accessMeditation } from '@/features/sync/storage';
+import { taskRun } from '@/features/taskRun/store';
+import { accountInsert, accountRead, ApiFailure, settleMeditation } from '@/lib/api';
+import { josa } from '@/lib/josa';
+import type { FocusSession } from '@/lib/shared';
+import { showToast } from '@/lib/toast';
+
+import { copy } from './copy';
+import { reconcile, type Receipt } from './settlement';
+import { onSettingConflict } from './state';
+import { ready } from './targets';
+import { attach, audio, command, invoke, report, useMeditation } from './transport';
+
+async function read<T>(owner: string, path: string) {
+  try { return await accountRead<T>(owner, path); }
+  catch (e) { if (e instanceof ApiFailure && e.status === 404) return; throw e; }
+}
+
+const workers = new Set<string>();
+const announced = new Set<string>();
+async function drain(owner: string, current: () => boolean) {
+  if (workers.has(owner) || !onlineManager.isOnline() || !current() || queryClient.isMutating()) return;
+  workers.add(owner);
+  try {
+    const blocked = new Set<string>();
+    for (const r of await audio.pending(owner)) {
+      if (r.owner !== owner || !current()) return;
+      const target = r.spec.target?.id ?? r.id;
+      if (blocked.has(target)) continue;
+      if (r.step === 'review') { blocked.add(target); continue; }
+      try {
+        await reconcile(r, {
+          current,
+          checkpoint: async (id, step, patch) => { await invoke(owner, 'checkpoint', { id, step, patch }); },
+          insert: row => accountInsert(owner, 'focus_sessions', row),
+          read: id => read<FocusSession>(owner, '/focus-sessions/' + id),
+          missing: async t => !await read(owner, '/' + t.kind + 's/' + t.id),
+          apply: async request => {
+            try { return (await settleMeditation(owner, request)).result; }
+            catch (e) {
+              if (e instanceof ApiFailure && [400, 409, 422].includes(e.status)) return 'review';
+              throw e;
+            }
+          },
+          refresh: async receipt => {
+            await Promise.all([keys.focus, ['tasks'], keys.habits, ['habit-logs'], ['habit-stats']].map(queryKey =>
+              queryClient.invalidateQueries({ queryKey }, { throwOnError: true })));
+            if (!current() || announced.has(receipt.id)) return;
+            announced.add(receipt.id);
+            if (receipt.result === 'review') blocked.add(target);
+            showToast(resultMessage(receipt));
+          },
+          ack: async id => { await invoke(owner, 'ack', { id }); },
+        });
+      } catch { blocked.add(target); }
+    }
+  } finally { workers.delete(owner); }
+}
+function resultMessage(r: Receipt) {
+  const mins = Math.floor(r.active / 60000);
+  const name = r.spec.name;
+  if (r.result === 'review') return copy.review;
+  if (r.result === 'skipped') return copy.changed;
+  return r.result === 'applied' && name
+    ? mins + '분 명상을 마치고 ‘' + name + '’' + josa(name, '을/를') + ' 완료했어요.'
+    : mins + '분 명상을 마쳤어요.';
+}
+
+export function MeditationBridge() {
+  const owner = useSession().account?.id;
+  const restoring = useIsRestoring();
+  const meta = useHabitMetaHydrated();
+  const runs = taskRun.useHydrated();
+  const day = dayTypes.useHydrated();
+  const rest = restStore.useHydrated();
+  const { running } = useFocusStatus();
+  const state = useMeditation();
+  useEffect(() => {
+    ready(!!owner && !restoring && meta && runs && day && rest);
+    return () => ready(false);
+  }, [owner, restoring, meta, runs, day, rest]);
+  useEffect(() => {
+    if (!owner || restoring) return;
+    const off = onSettingConflict(() => showToast(copy.conflict));
+    void accessMeditation(owner).catch(() => {});
+    if (!audio.available) return off;
+    let active = true;
+    let bound = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let wait = 3000;
+    const valid = () => active && claimedAccountId() === owner;
+    const refresh = async () => {
+      if (!valid() || AppState.currentState !== 'active') return;
+      clearTimeout(retry);
+      try {
+        const value = await (bound ? invoke(owner, 'snapshot') : attach(owner));
+        if (!valid()) return;
+        bound = true;
+        if (!value.pending) return;
+        await drain(owner, valid);
+      } catch { if (!bound && valid()) showToast(copy.error); }
+      if (!valid()) return;
+      clearTimeout(retry);
+      retry = setTimeout(refresh, wait);
+      wait = Math.min(60000, wait * 2);
+    };
+    const subscription = audio.subscribe(refresh);
+    const app = AppState.addEventListener('change', status => {
+      if (status === 'active') void refresh();
+      else { clearTimeout(retry); void audio.stopPreview(); }
+    });
+    const network = onlineManager.subscribe(up => { if (up) void refresh(); });
+    void refresh();
+    return () => { active = false; clearTimeout(retry); network(); subscription?.remove(); app.remove(); off(); };
+  }, [owner, restoring]);
+  const live = state?.owner === owner ? state?.live : undefined;
+  useEffect(() => {
+    if (running && live && live.phase !== 'preparing') report(command(live, 'interrupt'));
+  }, [running, live]);
+  return null;
+}

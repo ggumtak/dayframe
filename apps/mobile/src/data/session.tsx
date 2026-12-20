@@ -43,6 +43,7 @@ async function storedAccount(): Promise<Account | null> {
 // account signs in or on an explicit sign-out, never because a token refresh failed while offline.
 let ownership: Promise<void> = Promise.resolve();
 async function detachAccount(previous: string | null) {
+  if (previous) await import('../features/meditation/transport').then(m => m.detachMeditation(previous, false));
   await detachRecords(previous);
   if (previous) await import('../features/planning/native').then(m => m.detachPlanning(previous));
 }

@@ -1,3 +1,4 @@
+import { blockMeditation, useOccupied } from '@/features/meditation/transport';
 import { useIsMutating } from '@tanstack/react-query';
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 
@@ -63,7 +64,8 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
   const current = tasks?.get(queue.steps[queue.index]?.id);
   const following = tasks && active && run.session ? advance(run, tasks) : queue;
   const next = tasks?.get(following.steps[following.index]?.id);
-  const blocked = pending ? 'loading' : planningBlock(settings, morningSettled.settled, error, morningSettled.ready)
+  const meditating = useOccupied();
+  const blocked = meditating ? 'busy' : pending ? 'loading' : planningBlock(settings, morningSettled.settled, error, morningSettled.ready)
     ?? (routine.active ? 'routine' : focus.onBreak || (focus.running && !queue.session) ? 'busy' : undefined);
   // Bind AI approval to this exact list, cursor, focus session and task settings.
   const preview: RunPreview = {
@@ -81,6 +83,7 @@ export function TaskRunProvider({ children, focus, sessions, tasks }: {
       || queryClient.getQueryData(keys.focus) !== sessions) return false;
     const stop = action === 'stop_run_focus';
     if (action === 'start_run_focus' ? active : !active) return false;
+    if (!stop && blockMeditation()) return false;
     if (!stop && (blocked || isRoutineRunActive() || habitModalOpen())) {
       showToast(copy[blocked ?? 'routine']);
       return false;

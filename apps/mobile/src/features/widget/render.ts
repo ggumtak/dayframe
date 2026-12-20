@@ -1089,7 +1089,13 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
         && rawMinutes <= FOCUS_LIMITS.focus.max
         ? Math.round(rawMinutes)
         : prefs.focusPrimaryMinutes;
-      await startFocus(validMinutes);
+      const { audio, reserve } = await import('../meditation/transport');
+      if (!audio.available) await startFocus(validMinutes);
+      else {
+        const { auth } = await import('../../lib/auth');
+        const owner = (await auth.getSession()).data.session?.user.id;
+        if (owner) await reserve(owner, () => startFocus(validMinutes), true).catch(() => {});
+      }
     } else if (clickAction === ACTIONS.stopFocus) await stopFocus(String(data.id ?? ''), prefs);
     else if (clickAction === ACTIONS.extendFocus) {
       await extendFocus(String(data.id ?? ''), Number(data.addSeconds) || 300);

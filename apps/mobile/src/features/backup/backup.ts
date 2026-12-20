@@ -204,6 +204,8 @@ async function restoreDevice(owner: string, incoming: BackupFile['device']) {
 /** The same path works without connectivity. Keep the file until every step succeeds.
  * Re-selecting it after interruption computes the remaining additions from disk. */
 export async function restoreBackup(owner: string, file: BackupFile) {
+  const { audio, occupied } = await import('../meditation/transport');
+  if (occupied() || (audio.available && (await audio.call(owner, 'snapshot')).pending)) throw Error('busy');
   checkAccount(owner);
   if (owner !== file.owner) throw new Error('owner');
   assertOwner(owner, file.server);

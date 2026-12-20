@@ -1,3 +1,5 @@
+import { MeditationPill } from '@/features/meditation/Meditation';
+import { occupied, useMeditation } from '@/features/meditation/transport';
 import { router, useSegments } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -97,7 +99,8 @@ export function useFocusTopBarVisible(): boolean {
   );
   const onFocusTab = segments[0] === '(tabs)' && segments[1] === 'focus';
   const onModalRoute = MODAL_ROUTES.has(segments.join('/'));
-  const sessionKey = focusPillSessionKey(running, rest);
+  const meditation = useMeditation()?.live;
+  const sessionKey = meditation ? 'meditation:' + meditation.id : focusPillSessionKey(running, rest);
 
   useEffect(() => {
     if (shouldResetDismissedPill(dismissedKey, sessionKey, onFocusTab)) {
@@ -105,7 +108,7 @@ export function useFocusTopBarVisible(): boolean {
     }
   }, [dismissedKey, sessionKey, onFocusTab]);
 
-  if (!isActive || onFocusTab || onModalRoute) return false;
+  if ((!isActive && !meditation) || onFocusTab || onModalRoute) return false;
   if (isPillDismissedForSession(dismissedKey, sessionKey)) return false;
   return true;
 }
@@ -164,6 +167,7 @@ function FocusLiveNotificationBridgeInner() {
   useEffect(() => {
     if (!FocusLiveNotification) return;
     const sub = FocusLiveNotification.addListener('onFocusLiveAction', ({ action }: { action: FocusLiveAction }) => {
+      if (occupied()) return;
       const h = handlersRef.current;
       if (action === 'pause' && !h.isPaused) h.togglePause();
       else if (action === 'resume' && h.isPaused) h.togglePause();
@@ -217,7 +221,9 @@ function FocusLiveNotificationBridgeInner() {
  */
 export function FocusLiveTopBar() {
   const visible = useFocusTopBarVisible();
+  const meditation = useMeditation();
   if (!visible) return null;
+  if (meditation?.live) return <MeditationPill state={meditation} dismiss={() => setDismissedPillKey('meditation:' + meditation.live!.id)} />;
   return <FocusLiveTopBarInner />;
 }
 

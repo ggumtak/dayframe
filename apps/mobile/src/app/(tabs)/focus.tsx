@@ -1,3 +1,5 @@
+import { MeditationPanel, ModePicker, useMeditationTab } from '@/features/meditation/Meditation';
+import { isMeditation } from '@/features/meditation/state';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -9,7 +11,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import {
-  Button, Card, Chip, Divider, Header, Icon, IconButton, ProgressBar, Row, Screen, SectionCard, Segmented, SelectBox, Sheet, Txt,
+  Button, Card, Chip, Divider, Header, Icon, IconButton, ProgressBar, Row, Screen, SectionCard, SelectBox, Sheet, Txt,
 } from '@/components/ui';
 import { useDeleteFocus, useFocusSessions } from '@/data/focus';
 import { periodProgress, requireHabitDay, useHabitActions, useHabitLogs, useHabits } from '@/data/habits';
@@ -387,7 +389,9 @@ export default function Focus() {
     endRest,
   } = status;
 
-  useAssistantSource(isFocused, { screen: 'focus', view: running ? status.activeMode : prefs.mode,
+  const meditation = useMeditationTab();
+  const meditating = !running && !onBreak && (!!meditation.live || meditation.selected);
+  useAssistantSource(isFocused, { screen: 'focus', view: meditating ? 'meditation' : running ? status.activeMode : prefs.mode,
     taskIds: activeTarget?.kind === 'task' ? [activeTarget.id] : [], habitIds: activeTarget?.kind === 'habit' ? [activeTarget.id] : [] });
   const [picking, setPicking] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
@@ -819,7 +823,7 @@ export default function Focus() {
     },
     {
       priority: KEY_PRIORITY.screen,
-      enabled: isFocused && !choosingGoal && !configuring && !pickerOpen && !pickedRecord && !confirmCancel && !confirmComplete && !confirmRecordDelete && !confirmBatchRecordDelete && !menuOpen,
+      enabled: isFocused && !meditating && !choosingGoal && !configuring && !pickerOpen && !pickedRecord && !confirmCancel && !confirmComplete && !confirmRecordDelete && !confirmBatchRecordDelete && !menuOpen,
     },
   );
 
@@ -913,20 +917,12 @@ export default function Focus() {
 
   // A short window (a landscape tablet) puts the dial and its controls side by side so both stay above the fold.
   const { short: sideBySide } = useLayout();
-  const modePicker = !running ? (
-    <View style={{ alignSelf: 'stretch' }}>
-      <Segmented<FocusMode>
-        value={prefs.mode}
-        onChange={(mode) => {
-          if (mode !== 'pomodoro' && onBreak) endRest();
-          setFocusPrefs({ mode });
-        }}
-        options={[
-          { value: 'pomodoro', label: '뽀모도로', icon: 'repeat' },
-          { value: 'timer', label: '타이머', icon: 'clock' },
-          { value: 'stopwatch', label: '스톱워치', icon: 'play-circle' },
-        ]} />
-    </View>
+  const modePicker = !running && !meditation.live ? (
+    <ModePicker value={meditating ? 'meditation' : prefs.mode} onBreak={onBreak} pick={mode => {
+      if (mode !== 'pomodoro' && onBreak) endRest();
+      meditation.select(mode === 'meditation');
+      if (mode !== 'meditation') setFocusPrefs({ mode });
+    }} />
   ) : null;
 
   const roundDots = (
@@ -1006,17 +1002,17 @@ export default function Focus() {
           <View style={styles.headerActions}>
             <AssistantButton />
             {!running && !onBreak ? <QuickAddHeaderButton /> : null}
-            <IconButton
+            {!meditating && <IconButton
               name="more-horizontal"
               label="더 보기"
               onPress={() => { haptic.tap(); setMenuOpen(true); }}
               color={selectingRecords ? colors.accentText : colors.textMuted}
-            />
+            />}
             <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
           </View>
         )} />
       <ScrollView ref={scrollRef} contentContainerStyle={{ padding: space.lg, paddingTop: space.xs, paddingBottom: space.xl, gap: space.md, alignItems: 'center' }}>
-        {running ? null : <View style={{ alignSelf: 'stretch', marginHorizontal: -space.lg, marginTop: -space.sm }}><RoutineBar wake={false} /></View>}
+        {running || meditation.live ? null : <View style={{ alignSelf: 'stretch', marginHorizontal: -space.lg, marginTop: -space.sm }}><RoutineBar wake={false} /></View>}
         {goalMinutes > 0 ? (
           <Pressable accessibilityRole="button" accessibilityHint="하루 집중 목표 변경"
             accessibilityLabel={`오늘 집중 ${todayMinutes}분, 목표 ${goalMinutes}분${reachedGoal ? ', 목표 달성' : ''}`}
@@ -1034,6 +1030,10 @@ export default function Focus() {
           </Pressable>
         ) : null}
 
+        {meditating ? <>
+          {modePicker}
+          <MeditationPanel key={meditation.live?.id ?? 'idle'} tasks={tasks} habits={habits ?? []} date={day.toString()} />
+        </> : <>
         <View style={sideBySide ? styles.dialRow : styles.dialStack}>
           {sideBySide ? null : modePicker}
           <FocusTimerDial
@@ -1244,6 +1244,8 @@ export default function Focus() {
           <FocusStarter tasks={tasks} habits={habits} />
         ) : null}
 
+        </>}
+
         {weekly.totalCount > 0 || allRecent.length > 0 ? (
           <SectionCard flush style={{ alignSelf: 'stretch' }} folded={!historyOpen} header={historyHeader}>
             {historyOpen ? (
@@ -1404,8 +1406,8 @@ export default function Focus() {
                             accessibilityRole={selectingRecords ? 'checkbox' : 'button'}
                             accessibilityState={selectingRecords ? { checked: isSelected } : undefined}
                             accessibilityLabel={selectingRecords
-                              ? (nameOf(session) ?? '자유 집중')
-                              : (nameOf(session) ?? '자유 집중') + ' 기록 보기'}
+                              ? (isMeditation(session.id) ? '명상' : nameOf(session) ?? '자유 집중')
+                              : (isMeditation(session.id) ? '명상' : nameOf(session) ?? '자유 집중') + ' 기록 보기'}
                             onPress={() => {
                               if (selectingRecords) {
                                 toggleRecordSelect(session.id);
@@ -1427,7 +1429,7 @@ export default function Focus() {
                                 color={session.status === 'completed' ? colors.textMuted : colors.textFaint} />
                             )}
                             <View style={{ flex: 1 }}>
-                              <Txt numberOfLines={1}>{nameOf(session) ?? '자유 집중'}</Txt>
+                              <Txt numberOfLines={1}>{isMeditation(session.id) ? '명상' : nameOf(session) ?? '자유 집중'}</Txt>
                               <Txt variant="small" tone="muted" tabular>{rangeText}</Txt>
                             </View>
                             <Txt variant="smallStrong" tone={session.status === 'completed' ? 'default' : 'faint'} tabular>
@@ -1659,7 +1661,7 @@ export default function Focus() {
           return (
             <View style={{ gap: space.sm }}>
               <View style={styles.recordHead}>
-                <Txt variant="bodyStrong" style={{ flex: 1 }}>{nameOf(pickedRecord) ?? '자유 집중'}</Txt>
+                <Txt variant="bodyStrong" style={{ flex: 1 }}>{isMeditation(pickedRecord.id) ? '명상' : nameOf(pickedRecord) ?? '자유 집중'}</Txt>
                 <View style={[styles.statusBadge, { backgroundColor: completed ? colors.accentSoft : colors.surfaceMuted }]}>
                   <Icon name={completed ? 'check-circle' : 'x-circle'} size={13} color={completed ? colors.accentText : colors.textMuted} />
                   <Txt variant="caption" tone={completed ? 'accent' : 'muted'} style={{ fontWeight: '700' }}>
